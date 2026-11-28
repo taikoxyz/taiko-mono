@@ -30,7 +30,7 @@ type ethClient interface {
 // signals that the backend does not support the eth_maxPriorityFeePerGas
 // method. In this case, the caller should fallback to using the constant above.
 func IsMaxPriorityFeePerGasNotFoundError(err error) bool {
-	return strings.Contains(
+	return err != nil && strings.Contains(
 		err.Error(), ErrMaxPriorityFeePerGasNotFound.Error(),
 	)
 }

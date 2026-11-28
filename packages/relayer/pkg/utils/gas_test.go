@@ -15,6 +15,7 @@ import (
 )
 
 func Test_IsMaxPriorityFeePerGasNotFoundError(t *testing.T) {
+	assert.Equal(t, false, IsMaxPriorityFeePerGasNotFoundError(nil))
 	assert.Equal(t,
 		false,
 		IsMaxPriorityFeePerGasNotFoundError(errors.New("asdf")))
