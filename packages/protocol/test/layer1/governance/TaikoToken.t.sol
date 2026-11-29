@@ -13,7 +13,7 @@ contract TaikoTokenTest is CommonTest {
     }
 
     function _seed(address _to, uint256 _amount) internal {
-        token.transfer(_to, _amount);
+        assertTrue(token.transfer(_to, _amount));
         vm.prank(_to);
         token.delegate(_to);
     }
@@ -122,11 +122,11 @@ contract TaikoTokenTest is CommonTest {
         token.renounceVotingPower();
 
         vm.prank(Alice);
-        token.transfer(Bob, 30 ether);
+        assertTrue(token.transfer(Bob, 30 ether));
         assertEq(token.balanceOf(Alice), 70 ether);
         assertEq(token.balanceOf(Bob), 30 ether);
 
-        token.transfer(Alice, 10 ether);
+        assertTrue(token.transfer(Alice, 10 ether));
         assertEq(token.balanceOf(Alice), 80 ether);
 
         _advance();
@@ -146,7 +146,7 @@ contract TaikoTokenTest is CommonTest {
     }
 
     function test_inboundDelegatorLosesPower_whenDelegateRenounces() public {
-        token.transfer(Bob, 75 ether);
+        assertTrue(token.transfer(Bob, 75 ether));
         vm.prank(Bob);
         token.delegate(Alice);
         _advance();
