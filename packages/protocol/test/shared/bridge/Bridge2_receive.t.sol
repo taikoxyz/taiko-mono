@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import "./TestBridge2Base.sol";
 
 contract TestBridge2_receive is TestBridge2Base {
-    function getPauser() internal override returns (address) {
+    function getPauser() internal view override returns (address) {
         return Alice;
     }
 
