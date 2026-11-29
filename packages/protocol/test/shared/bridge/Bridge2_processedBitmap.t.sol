@@ -441,6 +441,19 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         _assertStatus(other, IBridge.Status.NEW, IBridge.Status.NEW);
     }
 
+    /// @notice `getMessageStatus` never answers from the bitmap for a message of this chain: on its
+    /// source chain a message's status is its `messageStatus` entry.
+    /// @dev `processMessage` cannot set a bit under this chain's own ID, so the test plants one
+    /// in storage. It pins the guard in `getMessageStatus`, which no reachable state exercises.
+    function test_getMessageStatus_IgnoresTheBitmapForMessageOfThisChain() public {
+        vm.store(address(eBridge), _wordSlot(ethereumChainId, CUTOFF), bytes32(type(uint256).max));
+        IBridge.Message memory outgoing = _taikoMessage(CUTOFF, Zachary);
+        outgoing.srcChainId = ethereumChainId;
+        outgoing.destChainId = taikoChainId;
+
+        _assertStatus(outgoing, IBridge.Status.NEW, IBridge.Status.NEW);
+    }
+
     // ---------------------------------------------------------------
     // Relayer fee
     // ---------------------------------------------------------------
