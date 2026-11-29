@@ -25,4 +25,5 @@ pragma solidity ^0.8.26;
 //   __reserved2                    | uint256                                            | Slot: 255  | Offset: 0    | Bytes: 32  
 //   __reserved3                    | uint256                                            | Slot: 256  | Offset: 0    | Bytes: 32  
 //   _processedIds                  | mapping(uint64 => mapping(uint256 => uint256))     | Slot: 257  | Offset: 0    | Bytes: 32  
-//   __gap                          | uint256[43]                                        | Slot: 258  | Offset: 0    | Bytes: 1376
+//   _clearedMessages               | mapping(bytes32 => bool)                           | Slot: 258  | Offset: 0    | Bytes: 32  
+//   __gap                          | uint256[42]                                        | Slot: 259  | Offset: 0    | Bytes: 1344

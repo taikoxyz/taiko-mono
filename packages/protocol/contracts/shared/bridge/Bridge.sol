@@ -56,6 +56,13 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// This value should be fine-tuned with production data.
     uint32 public constant GAS_OVERHEAD = 120_000;
 
+    /// @notice The version of the processed-ID record this implementation keeps.
+    /// @dev The upgrade floor. This implementation can only be replaced by one that reports this
+    /// version or a higher one, see `_authorizeUpgrade`. An implementation that does not read
+    /// the processed-ID bitmap has no such function, so the proxy cannot be upgraded or rolled
+    /// back to it. A later implementation must keep this function and never report less.
+    uint256 public constant PROCESSED_IDS_VERSION = 1;
+
     ///@dev The max proof size for a message to be processable by a relayer.
     uint256 public constant RELAYER_MAX_PROOF_BYTES = 200_000;
 
@@ -153,10 +160,16 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// and its signal stays provable forever, so an implementation that does not read this
     /// bitmap in `processMessage` would process every such message a second time. Once this
     /// implementation has been live, the proxy must never be upgraded, or rolled back, to an
-    /// implementation that does not read the bitmap.
+    /// implementation that does not read the bitmap. `_authorizeUpgrade` enforces this through
+    /// `PROCESSED_IDS_VERSION`.
     mapping(uint64 srcChainId => mapping(uint256 wordIndex => uint256 bits)) private _processedIds;
 
-    uint256[43] private __gap;
+    /// @dev Slot 8. The hashes of the forged messages that `clearProcessedIds` has handled. A
+    /// message is only ever handled once: handling it again after the genuine message with the
+    /// same ID has been processed would clear the genuine message's bit.
+    mapping(bytes32 msgHash => bool cleared) private _clearedMessages;
+
+    uint256[42] private __gap;
 
     // ---------------------------------------------------------------
     // Modifiers
@@ -254,12 +267,22 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// message passed is the one that did. Confirm it from the `MessageProcessed` event of the
     /// transaction that took the ID. Releasing an ID that a genuine message took would let that
     /// message be processed a second time.
+    /// @dev A message can be passed only once. Without that rule, passing a forged message again
+    /// after the genuine message with its ID has been processed would clear the genuine
+    /// message's bit and let it be processed a second time.
+    /// @dev Only callable while the bridge is paused, so that no message is processed between
+    /// the release and its verification. An owner that acts through this bridge, as the
+    /// DelegateController does on L2, pauses, releases and unpauses within one message.
     /// @param _messages The forged messages whose IDs are released.
-    function clearProcessedIds(Message[] calldata _messages) external onlyOwner {
+    function clearProcessedIds(Message[] calldata _messages) external onlyOwner whenPaused {
         if (_messages.length == 0) revert B_INVALID_VALUE();
         for (uint256 i; i < _messages.length; ++i) {
             Message calldata message = _messages[i];
             if (message.destChainId != block.chainid) revert B_INVALID_CHAINID();
+
+            bytes32 msgHash = hashMessage(message);
+            if (_clearedMessages[msgHash]) revert B_INVALID_STATUS();
+            _clearedMessages[msgHash] = true;
 
             mapping(uint256 wordIndex => uint256 bits) storage words =
                 _processedIds[message.srcChainId];
@@ -269,7 +292,6 @@ contract Bridge is EssentialResolverContract, IBridge {
             if ((bits & mask) == 0) revert B_INVALID_STATUS();
             words[wordIndex] = bits & ~mask;
 
-            bytes32 msgHash = hashMessage(message);
             messageStatus[msgHash] = Status.DONE;
             emit MessageStatusChanged(msgHash, Status.DONE);
             emit ProcessedIdCleared(message.srcChainId, message.id, msgHash);
@@ -637,6 +659,19 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @dev Authorizes the owner or the designated immutable pauser to pause/unpause.
     function _authorizePause(address, bool) internal view override onlyFromOwnerOr(pauser) { }
 
+    /// @dev Authorizes the owner to upgrade, and only to an implementation that keeps the
+    /// processed-ID record: it must report a `PROCESSED_IDS_VERSION` at least as high as this
+    /// one's. An implementation without the bitmap has no such function and is refused, because
+    /// it would process every bitmap-delivered message a second time.
+    /// @param _newImpl The implementation to upgrade to.
+    function _authorizeUpgrade(address _newImpl) internal view override onlyOwner {
+        try Bridge(payable(_newImpl)).PROCESSED_IDS_VERSION() returns (uint256 version) {
+            if (version < PROCESSED_IDS_VERSION) revert B_INVALID_UPGRADE();
+        } catch {
+            revert B_INVALID_UPGRADE();
+        }
+    }
+
     /// @notice Invokes a call message on the Bridge.
     /// @param _message The call message to be invoked.
     /// @param _msgHash The hash of the message.
@@ -939,6 +974,7 @@ contract Bridge is EssentialResolverContract, IBridge {
     error B_INVALID_FEE();
     error B_INVALID_GAS_LIMIT();
     error B_INVALID_STATUS();
+    error B_INVALID_UPGRADE();
     error B_INVALID_VALUE();
     error B_MESSAGE_NOT_SENT();
     error B_PERMISSION_DENIED();
