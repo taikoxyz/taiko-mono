@@ -211,8 +211,9 @@ contract TestSignalService is CommonTest {
         vm.chainId(originalChainId);
     }
 
-    /// @dev The read-only path the Bridge relies on: a valid proof is accepted on its own merits,
-    /// and verifying it does not cache the signal, so an empty proof is still rejected afterwards.
+    /// @notice The read-only path the Bridge relies on: a valid proof is accepted on its own
+    /// merits, and verifying it does not cache the signal, so an empty proof is still rejected
+    /// afterwards.
     function test_verifySignalReceived_AcceptsValidProofWithoutCaching() public {
         _saveCheckpoint(VALID_PROOF_BLOCK_ID, VALID_PROOF_STATE_ROOT);
 

@@ -11,6 +11,7 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 
 /// @dev A recipient that rejects every Ether transfer, so a delivery to it fails.
 contract EtherRejectingRecipient {
+    /// @notice Rejects every Ether transfer.
     receive() external payable {
         revert("rejected");
     }
@@ -41,6 +42,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
     /// @dev The remote block the next checkpoint is saved for.
     uint48 private nextCheckpointBlock = 100;
 
+    /// @dev Deploys the Taiko bridge and points two unmodified signal services at each other.
     function setUpOnTaiko() internal override {
         // Both signal services are the unmodified contract. Each attests to the storage of the
         // other, and takes its checkpoints from this test in place of the inbox or the anchor.
@@ -63,7 +65,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
     // processMessage
     // ---------------------------------------------------------------
 
-    /// @dev A claim with a merkle proof leaves the signal service untouched and writes a single
+    /// @notice A claim with a merkle proof leaves the signal service untouched and writes a single
     /// slot of the bridge: its status entry for the message.
     function test_processMessage_MerkleProofLeavesSignalServiceUnwritten() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary);
@@ -113,9 +115,9 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
         assertFalse(taikoBridge.isMessageReceived(sent, EMPTY_PROOF));
     }
 
-    /// @dev The production cache path: David proves the signal to the signal service himself, which
-    /// caches it, and the message is then claimed without a proof. The claim does not write the
-    /// signal service either.
+    /// @notice The production cache path: David proves the signal to the signal service himself,
+    /// which caches it, and the message is then claimed without a proof. The claim does not write
+    /// the signal service either.
     function test_processMessage_EmptyProofSucceedsWhenSignalCachedBeforehand() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary);
         bytes memory proof = _checkpointAndProveMessageSignal(hash);
@@ -142,7 +144,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
         assertEq(Zachary.balance, VALUE);
     }
 
-    /// @dev The fixture's proofs are not accepted for just anything: one is rejected until the
+    /// @notice The fixture's proofs are not accepted for just anything: one is rejected until the
     /// state root it is taken against has been checkpointed, and never vouches for a message other
     /// than the one whose signal it proves.
     function test_processMessage_RevertWhen_MerkleProofDoesNotVerify() public {
@@ -178,7 +180,8 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
     // recallMessage
     // ---------------------------------------------------------------
 
-    /// @dev A recall with a merkle proof of the failure signal leaves the signal service untouched.
+    /// @notice A recall with a merkle proof of the failure signal leaves the signal service
+    /// untouched.
     function test_recallMessage_MerkleProofLeavesSignalServiceUnwritten() public {
         (IBridge.Message memory sent, bytes32 hash) = _sendAndFailOnTaiko();
         bytes32 failureSignal = eBridge.signalForFailedMessage(hash);
@@ -216,7 +219,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
         assertFalse(eBridge.isMessageFailed(sent, EMPTY_PROOF));
     }
 
-    /// @dev The production cache path for a recall: once David has proven the failure signal to
+    /// @notice The production cache path for a recall: once David has proven the failure signal to
     /// the signal service, the message is recalled without a proof, again without a write.
     function test_recallMessage_EmptyProofSucceedsWhenSignalCachedBeforehand() public {
         (IBridge.Message memory sent, bytes32 hash) = _sendAndFailOnTaiko();

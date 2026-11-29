@@ -388,8 +388,9 @@ contract Bridge is EssentialResolverContract, IBridge {
                             - gasleft()
                     );
 
-                    // Widened to uint256 on purpose: in this unchecked block the uint32 * uint64
-                    // product with `_message.fee` below would otherwise wrap at 2^64.
+                    // Keep this a uint256 local. Multiplying the uint32 stats field by the uint64
+                    // `_message.fee` directly would be computed in uint64 and, in this unchecked
+                    // block, wrap silently.
                     uint256 gasCharged = stats.gasUsedInFeeCalc;
                     uint256 maxFee = gasCharged * _message.fee / _message.gasLimit;
                     uint256 baseFee = gasCharged * block.basefee;

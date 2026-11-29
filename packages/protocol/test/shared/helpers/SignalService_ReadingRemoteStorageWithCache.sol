@@ -17,12 +17,18 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 /// unwritten nor serve a signal from it.
 /// @custom:security-contact security@taiko.xyz
 contract SignalService_ReadingRemoteStorageWithCache is SignalService {
+    /// @notice Creates the double.
+    /// @dev The parameters are not named after the base contract's `_authorizedSyncer` and
+    /// `_remoteSignalService` immutables, which they would shadow.
+    /// @param _syncer Address that can save checkpoints to this contract.
+    /// @param _remote Address of the remote signal service, whose storage stands in for proofs.
+    /// @param _pauser Address authorized to pause alongside the owner. May be zero.
     constructor(
-        address authorizedSyncer,
-        address remoteSignalService,
+        address _syncer,
+        address _remote,
         address _pauser
     )
-        SignalService(authorizedSyncer, remoteSignalService, _pauser)
+        SignalService(_syncer, _remote, _pauser)
     { }
 
     /// @inheritdoc ISignalService

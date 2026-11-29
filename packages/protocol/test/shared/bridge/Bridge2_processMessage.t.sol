@@ -688,9 +688,9 @@ contract TestBridge2_processMessage is TestBridge2Base {
         eBridge.context();
     }
 
-    /// @dev The proof size cap binds relayers only: one byte over RELAYER_MAX_PROOF_BYTES a relayed
-    /// claim is rejected while the owner may still claim with that proof, and at exactly the cap a
-    /// relayed claim goes through.
+    /// @notice The proof size cap binds relayers only: one byte over RELAYER_MAX_PROOF_BYTES a
+    /// relayed claim is rejected while the owner may still claim with that proof, and at exactly
+    /// the cap a relayed claim goes through.
     function test_bridge2_processMessage_RevertWhen_relayer_proof_too_large() public {
         IBridge.Message memory message;
         message.destChainId = ethereumChainId;

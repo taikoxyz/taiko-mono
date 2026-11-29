@@ -17,10 +17,13 @@ import {
 contract SwitchableEtherRecipient {
     bool public rejecting = true;
 
+    /// @notice Sets whether the recipient rejects Ether.
+    /// @param _rejecting True to reject Ether transfers, false to accept them.
     function setRejecting(bool _rejecting) external {
         rejecting = _rejecting;
     }
 
+    /// @notice Accepts Ether unless the recipient is set to reject it.
     receive() external payable {
         require(!rejecting, "rejected");
     }
@@ -57,6 +60,8 @@ contract TestBridge2_signalCache is TestBridge2Base {
     Bridge private taikoBridge;
     SwitchableEtherRecipient private recipient;
 
+    /// @dev Deploys the Taiko bridge and links both signal services through the caching
+    /// double.
     function setUpOnTaiko() internal override {
         // Link the two signal services through the caching double, in both directions.
         tSignalService = registerSignalService(
@@ -84,6 +89,8 @@ contract TestBridge2_signalCache is TestBridge2Base {
     // processMessage
     // ---------------------------------------------------------------
 
+    /// @notice A claim with a proof verifies the signal read-only and writes nothing to the
+    /// signal service.
     function test_processMessage_NonEmptyProofLeavesSignalServiceUnwritten() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary, 0);
         vm.chainId(taikoChainId);
@@ -125,9 +132,9 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertFalse(taikoBridge.isMessageReceived(sent, EMPTY_PROOF));
     }
 
-    /// @dev The storage footprint of a plain claim, Ether to an account without code and no quota
-    /// manager: the bridge creates its status entry for the message and writes nothing else, and
-    /// the signal service is not written at all. One new slot per claim, not two.
+    /// @notice The storage footprint of a plain claim, Ether to an account without code and no
+    /// quota manager: the bridge creates its status entry for the message and writes nothing else,
+    /// and the signal service is not written at all. One new slot per claim, not two.
     function test_processMessage_WritesOnlyTheMessageStatusSlot() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary, 0);
         bytes32 statusSlot = keccak256(abi.encode(hash, MESSAGE_STATUS_SLOT));
@@ -140,11 +147,14 @@ contract TestBridge2_signalCache is TestBridge2Base {
         (, bytes32[] memory bridgeWrites) = vm.accesses(address(taikoBridge));
         _assertReadButNotWritten(tSignalService);
 
+        // The exact count is the point: a second bridge write would be a second slot per claim.
         assertEq(bridgeWrites.length, 1, "bridge storage writes");
         assertEq(bridgeWrites[0], statusSlot, "bridge wrote a slot other than the message status");
         assertEq(vm.load(address(taikoBridge), statusSlot), bytes32(uint256(IBridge.Status.DONE)));
     }
 
+    /// @notice A claim with an empty proof succeeds once the signal was cached through the
+    /// signal service directly.
     function test_processMessage_EmptyProofSucceedsWhenSignalCachedBeforehand() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary, 0);
         _cacheMessageSignal(hash);
@@ -181,6 +191,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertEq(Zachary.balance, VALUE);
     }
 
+    /// @notice A claim with an empty proof is rejected while the signal is not cached.
     function test_processMessage_RevertWhen_EmptyProofAndSignalNotCached() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary, 0);
 
@@ -195,7 +206,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertEq(Zachary.balance, VALUE);
     }
 
-    /// @dev The read-only check still authenticates the message: neither a proof nor the cache
+    /// @notice The read-only check still authenticates the message: neither a proof nor the cache
     /// entry of the genuine message vouches for an altered copy of it.
     function test_processMessage_RevertWhen_MessageNotSentOnSource() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary, 0);
@@ -215,7 +226,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertEq(Zachary.balance, VALUE);
     }
 
-    /// @dev `verifySignalReceived` is unavailable while the signal service is paused. The bridge
+    /// @notice `verifySignalReceived` is unavailable while the signal service is paused. The bridge
     /// reports that as a signal it did not receive, whether a proof or a cache entry would
     /// otherwise vouch for it, and the message stays NEW for when the signal service is back.
     function test_processMessage_RevertWhen_SignalServicePaused() public {
@@ -239,7 +250,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertEq(Zachary.balance, VALUE);
     }
 
-    /// @dev `ProcessingStats.numCacheOps` stays in the event for ABI compatibility and is always
+    /// @notice `ProcessingStats.numCacheOps` stays in the event for ABI compatibility and is always
     /// zero, and no per-cache-operation refund is deducted any more: the relayer is paid for all
     /// of the gas the bridge measured.
     function test_processMessage_ReportsZeroCacheOpsAndChargesFeeOnAllMeasuredGas() public {
@@ -284,7 +295,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertEq(Zachary.balance, VALUE);
     }
 
-    /// @dev The signal was not cached and a proof for it still verifies, so the message status
+    /// @notice The signal was not cached and a proof for it still verifies, so the message status
     /// alone keeps the message from being delivered twice.
     function test_processMessage_RevertWhen_AlreadyProcessedWithoutCachedSignal() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary, 0);
@@ -298,7 +309,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertEq(Zachary.balance, VALUE);
     }
 
-    /// @dev The cache entry outlives the message, so its signal keeps verifying even without a
+    /// @notice The cache entry outlives the message, so its signal keeps verifying even without a
     /// proof. Again the message status alone keeps the message from being delivered twice.
     function test_processMessage_RevertWhen_AlreadyProcessedWithCachedSignal() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary, 0);
@@ -313,9 +324,9 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertEq(Zachary.balance, VALUE);
     }
 
-    /// @dev A message parked as RETRIABLE has left NEW as well, with its value still in the bridge.
-    /// It cannot be processed again, and the retry that delivers it does not consult the signal
-    /// service: nothing reads the cache entry that `processMessage` no longer writes.
+    /// @notice A message parked as RETRIABLE has left NEW as well, with its value still in the
+    /// bridge. It cannot be processed again, and the retry that delivers it does not consult the
+    /// signal service: nothing reads the cache entry that `processMessage` no longer writes.
     function test_retryMessage_DeliversRetriableMessageWithoutCachedSignal() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(address(recipient), 0);
         assertTrue(_process(sent, Carol, PROOF) == IBridge.Status.RETRIABLE);
@@ -348,6 +359,8 @@ contract TestBridge2_signalCache is TestBridge2Base {
     // recallMessage
     // ---------------------------------------------------------------
 
+    /// @notice A recall with a proof verifies the failure signal read-only and writes nothing to
+    /// the signal service.
     function test_recallMessage_NonEmptyProofLeavesSignalServiceUnwritten() public {
         (IBridge.Message memory sent, bytes32 hash) = _sendAndFailOnTaiko();
         bytes32 failureSignal = eBridge.signalForFailedMessage(hash);
@@ -385,6 +398,8 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertFalse(eBridge.isMessageFailed(sent, EMPTY_PROOF));
     }
 
+    /// @notice A recall with an empty proof succeeds once the failure signal was cached through
+    /// the signal service directly.
     function test_recallMessage_EmptyProofSucceedsWhenSignalCachedBeforehand() public {
         (IBridge.Message memory sent, bytes32 hash) = _sendAndFailOnTaiko();
         bytes32 failureSignal = eBridge.signalForFailedMessage(hash);
@@ -415,6 +430,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertEq(Bob.balance, VALUE);
     }
 
+    /// @notice A recall with an empty proof is rejected while the failure signal is not cached.
     function test_recallMessage_RevertWhen_EmptyProofAndSignalNotCached() public {
         (IBridge.Message memory sent, bytes32 hash) = _sendAndFailOnTaiko();
 
@@ -428,7 +444,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertEq(Bob.balance, VALUE);
     }
 
-    /// @dev Same as for `processMessage`: a paused signal service reads as a failure signal that
+    /// @notice Same as for `processMessage`: a paused signal service reads as a failure signal that
     /// was not received, and the message stays NEW, recallable once the signal service is back.
     function test_recallMessage_RevertWhen_SignalServicePaused() public {
         (IBridge.Message memory sent, bytes32 hash) = _sendAndFailOnTaiko();
@@ -455,7 +471,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertEq(Bob.balance, VALUE);
     }
 
-    /// @dev The failure signal was not cached and a proof for it still verifies, so the message
+    /// @notice The failure signal was not cached and a proof for it still verifies, so the message
     /// status alone keeps the value from being refunded twice.
     function test_recallMessage_RevertWhen_AlreadyRecalledWithoutCachedSignal() public {
         (IBridge.Message memory sent, bytes32 hash) = _sendAndFailOnTaiko();
@@ -468,8 +484,8 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertTrue(eBridge.messageStatus(hash) == IBridge.Status.RECALLED);
     }
 
-    /// @dev The cache entry outlives the recall, so the failure signal keeps verifying even without
-    /// a proof. Again the message status alone keeps the value from being refunded twice.
+    /// @notice The cache entry outlives the recall, so the failure signal keeps verifying even
+    /// without a proof. Again the message status alone keeps the value from being refunded twice.
     function test_recallMessage_RevertWhen_AlreadyRecalledWithCachedSignal() public {
         (IBridge.Message memory sent, bytes32 hash) = _sendAndFailOnTaiko();
         _cacheFailureSignal(hash);
@@ -486,6 +502,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
     // Private Functions
     // ---------------------------------------------------------------
 
+    /// @dev Deploys a caching signal service double that reads `_remote`.
     function _newCachingSignalService(address _remote) private returns (address) {
         return address(
             new SignalService_ReadingRemoteStorageWithCache(address(this), _remote, address(0))
@@ -541,6 +558,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         );
     }
 
+    /// @dev Processes `_sent` on the Taiko bridge as `_by` and returns the resulting status.
     function _process(
         IBridge.Message memory _sent,
         address _by,
@@ -554,6 +572,8 @@ contract TestBridge2_signalCache is TestBridge2Base {
         (status_,) = taikoBridge.processMessage(_sent, _proof);
     }
 
+    /// @dev Expects `processMessage` on the Taiko bridge, called by `_by`, to revert with
+    /// `_error`.
     function _expectProcessRevert(
         IBridge.Message memory _sent,
         address _by,
@@ -574,6 +594,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         eBridge.recallMessage(_sent, _proof);
     }
 
+    /// @dev Expects `recallMessage` on the Ethereum bridge to revert with `_error`.
     function _expectRecallRevert(
         IBridge.Message memory _sent,
         bytes memory _proof,
@@ -585,6 +606,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         _recall(_sent, _proof);
     }
 
+    /// @dev Returns the Taiko bridge's `isMessageReceived` for `_sent` and `_proof`.
     function _isMessageReceived(
         IBridge.Message memory _sent,
         bytes memory _proof
