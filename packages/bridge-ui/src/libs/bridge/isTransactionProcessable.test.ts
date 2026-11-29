@@ -5,23 +5,52 @@
  * was certain to reject.
  */
 import { getPublicClient, readContract } from '@wagmi/core';
+import { encodeAbiParameters, getAbiItem, keccak256 } from 'viem';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$libs/chain', () => ({ isL2Chain: (chainId: number) => chainId === 2 }));
 vi.mock('$libs/wagmi', () => ({ config: {} }));
 
+import { bridgeAbi } from '$abi';
+
 import { isTransactionProcessable } from './isTransactionProcessable';
-import { type BridgeTransaction, MessageStatus } from './types';
+import { type BridgeTransaction, type Message, MessageStatus } from './types';
 
 // 10867665 - the block a message was sent in, in the shape a relayer row carries it
 const SENT_AT = '0xa5d3d1';
+
+const OWNER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+
+/** A message and the hash its source bridge gives it, as a row carries the two */
+const sent = (srcChainId: bigint, destChainId: bigint) => {
+  const message: Message = {
+    id: 1n,
+    fee: 0n,
+    gasLimit: 0,
+    from: OWNER,
+    srcChainId,
+    srcOwner: OWNER,
+    destChainId,
+    destOwner: OWNER,
+    to: OWNER,
+    value: 0n,
+    data: '0x',
+  };
+  const msgHash = keccak256(
+    encodeAbiParameters(
+      [{ type: 'string' }, getAbiItem({ abi: bridgeAbi, name: 'hashMessage' }).inputs[0]],
+      ['TAIKO_MESSAGE', message],
+    ),
+  );
+  return { message, msgHash };
+};
 
 const l2ToL1 = (overrides: Partial<BridgeTransaction> = {}) =>
   ({
     srcChainId: 2n,
     destChainId: 1n,
     msgStatus: MessageStatus.NEW,
-    message: { id: 1n },
+    ...sent(2n, 1n),
     blockNumber: SENT_AT,
     ...overrides,
   }) as unknown as BridgeTransaction;
@@ -31,7 +60,7 @@ const l1ToL2 = (overrides: Partial<BridgeTransaction> = {}) =>
     srcChainId: 1n,
     destChainId: 2n,
     msgStatus: MessageStatus.NEW,
-    message: { id: 1n },
+    ...sent(1n, 2n),
     blockNumber: SENT_AT,
     ...overrides,
   }) as unknown as BridgeTransaction;
@@ -66,6 +95,35 @@ describe('isTransactionProcessable', () => {
 
   it('is false when the source block is in a shape BigInt cannot read', async () => {
     await expect(isTransactionProcessable(l2ToL1({ blockNumber: 'not a number' as never }))).resolves.toBe(false);
+  });
+
+  describe('a message that is not the one its hash belongs to', () => {
+    // A relayer row keeps the relayer's own body when no receipt log was there to replace it.
+    // The bridge hashes whatever a claim sends, so a claim with this body can only be refused
+    const { message } = sent(2n, 1n);
+    const notItsMessage = {
+      'a body with one field changed': { message: { ...message, fee: message.fee + 1n } },
+      'a hash that belongs to another message': { msgHash: sent(1n, 2n).msgHash },
+      'a body that cannot be encoded': { message: { id: 1n } as never },
+    };
+
+    for (const [how, overrides] of Object.entries(notItsMessage)) {
+      it(`is false while it reads NEW, for ${how}, without reading any chain`, async () => {
+        // Settled, not unknown: its NEW was read by hash alone, where a message the bridge has
+        // delivered through its processed-ID bitmap reads NEW as well. No claim may be offered on it
+        vi.mocked(getPublicClient).mockReturnValue(clientWithCheckpoints([10_868_490n]) as never);
+
+        await expect(isTransactionProcessable(l2ToL1(overrides))).resolves.toBe(false);
+        expect(getPublicClient).not.toHaveBeenCalled();
+      });
+    }
+
+    it('is still true once the message has left NEW: a status recorded under the hash is its own', async () => {
+      // The row then shows that status. A DONE read by hash is true whatever body the row carries
+      await expect(
+        isTransactionProcessable(l2ToL1({ ...notItsMessage['a body with one field changed'], msgStatus: 2 })),
+      ).resolves.toBe(true);
+    });
   });
 
   describe('L2 to L1', () => {

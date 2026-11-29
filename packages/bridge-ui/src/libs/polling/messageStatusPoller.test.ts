@@ -39,6 +39,7 @@ vi.mock('viem', async (importOriginal) => ({
 
 import { type BridgeTransaction, MessageStatus } from '$libs/bridge';
 
+import { resetMessageStatusMemory } from '../bridge/getMessageStatusForMsgHash';
 import { PollingEvent, startPolling } from './messageStatusPoller';
 
 const tx = (overrides: Partial<BridgeTransaction> = {}) =>
@@ -64,6 +65,9 @@ const sent = (id: bigint) => {
   );
   return { message, msgHash };
 };
+
+// Which bridges have answered getMessageStatus is remembered in the status read's module
+beforeEach(() => resetMessageStatusMemory());
 
 describe('startPolling', () => {
   it('refuses a transaction with no message hash', () => {
@@ -216,13 +220,15 @@ describe('startPolling', () => {
     vi.useRealTimers();
   });
 
-  it('reports nothing while the status cannot be read, and asks again on the next tick', async () => {
-    // An unreachable RPC is not the bridge lacking the function. Falling back to `messageStatus`
-    // for it would put a claim button on a message that may already have been delivered.
+  it('reports nothing when a bridge that has answered cannot be read, and asks again on the next tick', async () => {
+    // Once the bridge has answered `getMessageStatus` it has the function, and by hash it reads NEW
+    // for a message it delivered. Falling back to `messageStatus` for a failed read would put a
+    // claim button on that message.
     vi.useFakeTimers();
     messageStatusRead.mockReset().mockResolvedValue(MessageStatus.NEW);
     getMessageStatusRead
       .mockReset()
+      .mockResolvedValueOnce(MessageStatus.NEW)
       .mockRejectedValueOnce(new Error('destination rpc down'))
       .mockResolvedValue(MessageStatus.DONE);
 
@@ -232,12 +238,16 @@ describe('startPolling', () => {
     polling?.emitter.on(PollingEvent.STATUS, onStatus);
 
     await vi.advanceTimersByTimeAsync(1);
-    expect(getMessageStatusRead).toHaveBeenCalledOnce();
-    expect(messageStatusRead).not.toHaveBeenCalled();
-    expect(onStatus).not.toHaveBeenCalled();
+    expect(onStatus).toHaveBeenCalledExactlyOnceWith(MessageStatus.NEW);
 
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(onStatus).toHaveBeenCalledExactlyOnceWith(MessageStatus.DONE);
+    expect(getMessageStatusRead).toHaveBeenCalledTimes(2);
+    expect(messageStatusRead).not.toHaveBeenCalled();
+    expect(onStatus).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onStatus).toHaveBeenLastCalledWith(MessageStatus.DONE);
+    expect(onStatus).toHaveBeenCalledTimes(2);
 
     polling?.destroy({});
     vi.useRealTimers();

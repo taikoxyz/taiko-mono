@@ -78,6 +78,7 @@ import {
 } from '$libs/error';
 
 import { ERC20Bridge } from './ERC20Bridge';
+import { resetMessageStatusMemory } from './getMessageStatusForMsgHash';
 import { getRecallState } from './recall';
 import { type BridgeTransaction, MessageStatus } from './types';
 
@@ -124,6 +125,8 @@ const bridgeTx = (overrides: Partial<BridgeTransaction> = {}): BridgeTransaction
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Which bridges have answered getMessageStatus is remembered in the module
+  resetMessageStatusMemory();
   delete publicEnv.PUBLIC_BRIDGE_RECALL_ENABLED;
   recallRead.mockReset().mockResolvedValue(true);
   pausedRead.mockReset().mockResolvedValue(false);
@@ -415,38 +418,49 @@ describe('Bridge.processMessage preconditions', () => {
     warn.mockRestore();
   });
 
-  it('does not claim, or fall back to messageStatus, while the status cannot be read', async () => {
-    // By hash a delivered message reads NEW, so falling back here would send a second claim
-    readContract.mockImplementation(async (_config: unknown, { functionName }: { functionName: string }) => {
-      if (functionName !== 'getMessageStatus') return MessageStatus.NEW;
-      throw new Error('RPC timeout');
-    });
+  it('does not claim while neither status read can be made', async () => {
+    readContract.mockRejectedValue(new Error('RPC timeout'));
 
     await expect(
       new ERC20Bridge(prover as never).processMessage({ bridgeTx: bridgeTx(), wallet: walletOn(destChainId) }),
     ).rejects.toThrow('RPC timeout');
-    expect(readContract).toHaveBeenCalledOnce();
     expect(prover.getEncodedSignalProof).not.toHaveBeenCalled();
     expect(writeContract).not.toHaveBeenCalled();
   });
 
-  it('does not claim, or fall back to messageStatus, when getMessageStatus reverts with data', async () => {
-    // Revert data is the bridge refusing the call, not a bridge without the function
-    readContract.mockImplementation(async (_config: unknown, { functionName }: { functionName: string }) => {
-      if (functionName !== 'getMessageStatus') return MessageStatus.NEW;
-      throw new ContractFunctionExecutionError(
-        new ContractFunctionRevertedError({ abi: [], functionName, data: '0x815e1d64' }),
-        { abi: [], functionName },
-      );
-    });
+  it.each([
+    ['cannot be reached', new Error('RPC timeout')],
+    [
+      'reverts',
+      new ContractFunctionExecutionError(
+        new ContractFunctionRevertedError({ abi: [], functionName: 'getMessageStatus', message: 'execution reverted' }),
+        { abi: [], functionName: 'getMessageStatus' },
+      ),
+    ],
+  ])(
+    'does not claim, or fall back to messageStatus, when a bridge that has answered getMessageStatus %s',
+    async (_how, failure) => {
+      // Given: the bridge has answered once, so it has the function, and by hash it reads NEW for
+      // a message it delivered. Falling back from here on would send a second claim
+      readContract.mockResolvedValue(MessageStatus.NEW);
+      await new ERC20Bridge(prover as never).processMessage({ bridgeTx: bridgeTx(), wallet: walletOn(destChainId) });
+      vi.clearAllMocks();
 
-    await expect(
-      new ERC20Bridge(prover as never).processMessage({ bridgeTx: bridgeTx(), wallet: walletOn(destChainId) }),
-    ).rejects.toBeInstanceOf(ContractFunctionExecutionError);
-    expect(readContract).toHaveBeenCalledOnce();
-    expect(prover.getEncodedSignalProof).not.toHaveBeenCalled();
-    expect(writeContract).not.toHaveBeenCalled();
-  });
+      // When: the next read of it fails
+      readContract.mockImplementation(async (_config: unknown, { functionName }: { functionName: string }) => {
+        if (functionName !== 'getMessageStatus') return MessageStatus.NEW;
+        throw failure;
+      });
+
+      // Then
+      await expect(
+        new ERC20Bridge(prover as never).processMessage({ bridgeTx: bridgeTx(), wallet: walletOn(destChainId) }),
+      ).rejects.toBe(failure);
+      expect(readContract).toHaveBeenCalledOnce();
+      expect(prover.getEncodedSignalProof).not.toHaveBeenCalled();
+      expect(writeContract).not.toHaveBeenCalled();
+    },
+  );
 
   it('refuses to claim from a wallet on the wrong chain', async () => {
     readContract.mockResolvedValue(MessageStatus.NEW);

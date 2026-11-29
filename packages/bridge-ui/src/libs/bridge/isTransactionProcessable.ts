@@ -7,6 +7,7 @@ import { anchorGetBlockStateAbi, MAX_CHECKPOINT_SEARCH_BLOCKS } from '$libs/proo
 import { getLogger } from '$libs/util/logger';
 import { config } from '$libs/wagmi';
 
+import { messageHashesTo } from './messageHash';
 import { type BridgeTransaction, MessageStatus } from './types';
 
 const log = getLogger('libs:bridge:isTransactionProcessable');
@@ -17,19 +18,27 @@ const log = getLogger('libs:bridge:isTransactionProcessable');
  * `null` is not a quieter `false`. It says the question could not be answered, which for this gate
  * means only one thing: the destination chain's synced height could not be read. `false` says the
  * claim cannot be made from this row as it stands - the destination has not synced the source block
- * yet, or the row carries nothing to prove against. Callers that only render a pending state may
- * treat the two alike, but anything offering the user an action must not: an action offered on a
- * `false` is one BridgeProver is about to reject.
+ * yet, the row carries nothing to prove against, or the message it carries is not the one its hash
+ * was computed from. Callers that only render a pending state may treat the two alike, but anything
+ * offering the user an action must not: an action offered on a `false` is one that is about to be
+ * rejected.
  */
 export type Processability = boolean | null;
 
 export async function isTransactionProcessable(bridgeTx: BridgeTransaction): Promise<Processability> {
-  const { message, srcChainId, destChainId, msgStatus } = bridgeTx;
+  const { message, msgHash, srcChainId, destChainId, msgStatus } = bridgeTx;
 
   // Settled rather than unknown: every claim path throws on a missing message body, so there is
   // nothing here for the destination chain to sync towards.
   if (!message) return false;
   if (msgStatus !== MessageStatus.NEW) return true;
+
+  // Settled as well. A claim sends the message itself and the bridge hashes what it is sent, so a
+  // body that is not the message behind the row's hash can only be refused. Its NEW is not to be
+  // acted on either: it was read by hash alone, where a message the bridge delivered through its
+  // processed-ID bitmap reads NEW too. A relayer row can carry such a body when no receipt log was
+  // there to replace it.
+  if (!messageHashesTo(message, msgHash)) return false;
 
   // Settled for the same reason. A row with no readable source height is one BridgeProver rejects
   // outright with `Block number is not defined`, so no chain state can turn it into a claim that

@@ -12,6 +12,8 @@ import {
 
 import { bridgeAbi, erc20VaultAbi, erc721VaultAbi, erc1155VaultAbi } from '$abi';
 import { type Message, MessageStatus } from '$libs/bridge';
+import { resetMessageStatusMemory } from '$libs/bridge/getMessageStatusForMsgHash';
+import { isTransactionProcessable } from '$libs/bridge/isTransactionProcessable';
 import { TokenType } from '$libs/token';
 
 import { parseApiBigInt, parseRelayerApiResponse, RelayerAPIService } from './RelayerAPIService';
@@ -81,6 +83,8 @@ describe('RelayerAPIService', () => {
   afterEach(() => {
     vi.clearAllMocks();
     vi.resetAllMocks();
+    // Which bridges have answered getMessageStatus is remembered in the status read's module
+    resetMessageStatusMemory();
   });
 
   // Given
@@ -342,6 +346,64 @@ describe('RelayerAPIService', () => {
       expect(keccak256(encodeAbiParameters([{ type: 'string' }, messageStruct], ['TAIKO_MESSAGE', args[0]]))).toEqual(
         GOOD_MSG_HASH,
       );
+    },
+  );
+
+  test.each([
+    ['a receipt with no MessageSent log for this user', () => createReceiptWithMessageSentLogs([])],
+    [
+      'no receipt yet',
+      () => {
+        const notMined = new Error('Transaction receipt with hash "0x..." could not be found.');
+        notMined.name = 'TransactionReceiptNotFoundError';
+        throw notMined;
+      },
+    ],
+  ])(
+    'getAllBridgeTransactionByAddress offers no claim on a relayer body that is not the message behind its hash, given %s',
+    async (_given, receipt) => {
+      // Given: the relayer's body differs from the message its msgHash was computed from, and
+      // nothing from the source chain replaces it, so the relayer's own pair stays on the row.
+      // By hash the bridge has nothing recorded, which is what a message it delivered through its
+      // processed-ID bitmap reads too
+      const relayerAPIService = new RelayerAPIService('http://example.com');
+      const relayerItem = createRelayerItem({
+        id: 1553882,
+        messageId: '6268',
+        msgHash: GOOD_MSG_HASH,
+        blockNumber: '0x7baa21',
+        fee: '1',
+      });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      mockedAxios.get.mockResolvedValue(createApiResponse([relayerItem]));
+      mockedGetTransactionReceipt.mockImplementation((async () => receipt()) as never);
+      mockedReadContract.mockImplementation((async (_config: unknown, { functionName }: { functionName: string }) =>
+        functionName === 'getMessageStatus' ? MessageStatus.DONE : MessageStatus.NEW) as never);
+
+      // When
+      const result = await relayerAPIService.getAllBridgeTransactionByAddress(
+        USER_ADDRESS,
+        { page: 1, size: 10 },
+        167000,
+      );
+
+      // Then: the row is listed with what the hash alone says, and the bridge was not asked about
+      // a message that is not this one
+      expect(result.txs).toHaveLength(1);
+      const [row] = result.txs;
+      expect(row.msgHash).toEqual(GOOD_MSG_HASH);
+      expect(row.message?.fee).toEqual(1n);
+      expect(row.msgStatus).toEqual(MessageStatus.NEW);
+      expect(mockedReadContract).toHaveBeenCalledOnce();
+      expect(mockedReadContract).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ functionName: 'messageStatus', args: [GOOD_MSG_HASH] }),
+      );
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('does not hash to its msgHash'), expect.anything());
+      // ...but a claim with that body can only fail, so the row is not claimable: it shows as processing
+      await expect(isTransactionProcessable(row)).resolves.toBe(false);
+      warn.mockRestore();
     },
   );
 
