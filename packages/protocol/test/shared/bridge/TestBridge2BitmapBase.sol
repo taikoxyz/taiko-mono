@@ -43,17 +43,19 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
         rejectingRecipient = new MessageReceiver_RejectingUntilSwitched();
     }
 
-    /// @dev Upgrades the bridge proxy to a new implementation with the given bitmap parameters,
-    /// keeping its storage.
+    /// @dev Deploys a bridge implementation with the given bitmap parameters and the fixture's
+    /// other settings.
     /// @param _cutoffMessageId The implementation's `cutoffMessageId`.
     /// @param _legacyStatusCheckEndId The implementation's `legacyStatusCheckEndId`.
-    function _upgradeBridge(
+    /// @return impl_ The implementation.
+    function _newBridgeImpl(
         uint64 _cutoffMessageId,
         uint64 _legacyStatusCheckEndId
     )
         internal
+        returns (address impl_)
     {
-        address impl = address(
+        impl_ = address(
             new Bridge(
                 address(resolver),
                 address(eSignalService),
@@ -64,8 +66,21 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
                 _legacyStatusCheckEndId
             )
         );
+    }
+
+    /// @dev Upgrades the bridge proxy to an implementation, keeping its storage.
+    /// @param _impl The implementation.
+    function _upgradeBridgeTo(address _impl) internal {
         vm.prank(deployer);
-        eBridge.upgradeTo(impl);
+        eBridge.upgradeTo(_impl);
+    }
+
+    /// @dev Upgrades the bridge proxy to a new implementation with the given bitmap parameters,
+    /// keeping its storage.
+    /// @param _cutoffMessageId The implementation's `cutoffMessageId`.
+    /// @param _legacyStatusCheckEndId The implementation's `legacyStatusCheckEndId`.
+    function _upgradeBridge(uint64 _cutoffMessageId, uint64 _legacyStatusCheckEndId) internal {
+        _upgradeBridgeTo(_newBridgeImpl(_cutoffMessageId, _legacyStatusCheckEndId));
         assertEq(eBridge.cutoffMessageId(), _cutoffMessageId);
         assertEq(eBridge.legacyStatusCheckEndId(), _legacyStatusCheckEndId);
     }
