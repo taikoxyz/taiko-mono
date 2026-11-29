@@ -132,8 +132,8 @@ func (i *Indexer) handleMessageSentEvent(
 	return nil
 }
 
-// eventStatusFromMsgHash will check the event's msgHash/signal, and
-// get its on-chain current status.
+// eventStatusFromMsgHash will get the on-chain current status of the event's
+// message from the destination bridge.
 func (i *Indexer) eventStatusFromMsgHash(
 	ctx context.Context,
 	event *bridge.BridgeMessageSent,

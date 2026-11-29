@@ -34,8 +34,8 @@ var (
 
 const gasRefundPerCacheOperation uint64 = 20_000
 
-// eventStatusFromMsgHash will check the event's msgHash/signal, and
-// get its on-chain current status.
+// eventStatusFromMsgHash will get the on-chain current status of the event's
+// message from the destination bridge.
 func (p *Processor) eventStatusFromMsgHash(
 	ctx context.Context,
 	event *bridge.BridgeMessageSent,

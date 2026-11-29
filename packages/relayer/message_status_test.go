@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -65,19 +66,48 @@ func (b *statusBridge) MessageStatus(opts *bind.CallOpts, msgHash [32]byte) (uin
 	return uint8(b.hashStatus), b.hashStatusErr
 }
 
-// jsonRPCError is an error response from a node, the shape go-ethereum's rpc.Error describes.
+// jsonRPCError is an error response from a node as go-ethereum's client returns it: a code, a
+// message, and whatever the response's data field held, nil if it had none.
 type jsonRPCError struct {
+	code int
+	msg  string
+	data interface{}
+}
+
+func (e jsonRPCError) Error() string          { return e.msg }
+func (e jsonRPCError) ErrorCode() int         { return e.code }
+func (e jsonRPCError) ErrorData() interface{} { return e.data }
+
+var (
+	_ rpc.Error     = jsonRPCError{}
+	_ rpc.DataError = jsonRPCError{}
+)
+
+// codeOnlyError is an error with a JSON-RPC code and no way to ask it for data.
+type codeOnlyError struct {
 	code int
 	msg  string
 }
 
-func (e jsonRPCError) Error() string  { return e.msg }
-func (e jsonRPCError) ErrorCode() int { return e.code }
+func (e codeOnlyError) Error() string  { return e.msg }
+func (e codeOnlyError) ErrorCode() int { return e.code }
 
-var _ rpc.Error = jsonRPCError{}
+// errReverted is a node's answer to a call that reverted without returning data, as a call to a
+// function the contract does not have does.
+var errReverted = jsonRPCError{code: 3, msg: "execution reverted", data: "0x"}
 
-// errReverted is a node's answer to a call that reverted.
-var errReverted = jsonRPCError{code: 3, msg: "execution reverted"}
+// reasonRevertData is the data of a revert with a reason string: Error(string), ABI-encoded.
+func reasonRevertData(t *testing.T, reason string) string {
+	t.Helper()
+
+	stringType, err := abi.NewType("string", "", nil)
+	require.NoError(t, err)
+
+	encoded, err := abi.Arguments{{Type: stringType}}.Pack(reason)
+	require.NoError(t, err)
+
+	return hexutil.Encode(append(crypto.Keccak256([]byte("Error(string)"))[:4], encoded...))
+}
 
 func destMessageStatusEvent() *bridge.BridgeMessageSent {
 	return &bridge.BridgeMessageSent{
@@ -123,8 +153,8 @@ func TestDestMessageStatusReturnsWhatGetMessageStatusAnswers(t *testing.T) {
 	}
 }
 
-// A bridge implementation without getMessageStatus reverts the call. Its messageStatus holds
-// every status, and the relayer has to keep working against it.
+// A bridge implementation without getMessageStatus reverts the call without data. Its
+// messageStatus holds every status, and the relayer has to keep working against it.
 func TestDestMessageStatusFallsBackToMessageStatusWhenGetMessageStatusReverts(t *testing.T) {
 	for _, status := range allEventStatuses {
 		t.Run(status.String(), func(t *testing.T) {
@@ -145,19 +175,32 @@ func TestDestMessageStatusFallsBackToMessageStatusWhenGetMessageStatusReverts(t 
 	}
 }
 
-func TestDestMessageStatusRecognizesARevert(t *testing.T) {
+// The forms in which a node says that a call reverted and returned nothing.
+func TestDestMessageStatusFallsBackOnARevertWithoutData(t *testing.T) {
 	tests := []struct {
 		name string
 		err  error
 	}{
 		{
-			name: "revert error code",
-			err:  errReverted,
+			name: "revert error code, empty data",
+			err:  jsonRPCError{code: 3, msg: "execution reverted", data: "0x"},
+		},
+		{
+			name: "revert error code, no data field",
+			err:  jsonRPCError{code: 3, msg: "execution reverted"},
+		},
+		{
+			name: "revert error code, empty data string",
+			err:  jsonRPCError{code: 3, msg: "execution reverted", data: ""},
+		},
+		{
+			name: "revert error code, no way to ask for data",
+			err:  codeOnlyError{code: 3, msg: "execution reverted"},
 		},
 		{
 			// The code alone identifies the revert, whatever the node calls it.
 			name: "revert error code with another message",
-			err:  jsonRPCError{code: 3, msg: "VM execution error."},
+			err:  jsonRPCError{code: 3, msg: "VM execution error.", data: "0x"},
 		},
 		{
 			name: "generic error code with the revert message",
@@ -165,7 +208,7 @@ func TestDestMessageStatusRecognizesARevert(t *testing.T) {
 		},
 		{
 			name: "capitalized revert message",
-			err:  jsonRPCError{code: -32000, msg: "Execution reverted"},
+			err:  jsonRPCError{code: -32000, msg: "Execution reverted", data: "0x"},
 		},
 		{
 			name: "wrapped",
@@ -190,8 +233,59 @@ func TestDestMessageStatusRecognizesARevert(t *testing.T) {
 	}
 }
 
-// Only a revert means the bridge has no getMessageStatus. Anything else leaves the status
-// unknown, and reading it from messageStatus instead would call a delivered message NEW.
+// A revert that returns data is the bridge's own, which a bridge without getMessageStatus cannot
+// raise. The status is unknown then, and messageStatus would call a delivered message NEW.
+func TestDestMessageStatusReturnsARevertThatCarriesData(t *testing.T) {
+	reason := reasonRevertData(t, "B_SOMETHING")
+
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "reason string",
+			err:  jsonRPCError{code: 3, msg: "execution reverted: B_SOMETHING", data: reason},
+		},
+		{
+			name: "custom error",
+			err:  jsonRPCError{code: 3, msg: "execution reverted", data: "0x1e4ec46b"},
+		},
+		{
+			name: "generic error code with the revert message",
+			err:  jsonRPCError{code: -32000, msg: "Execution reverted", data: "0x1e4ec46b"},
+		},
+		{
+			name: "wrapped",
+			err:  fmt.Errorf("eth_call: %w", jsonRPCError{code: 3, msg: "execution reverted", data: reason}),
+		},
+		{
+			// Whether this holds any returned bytes cannot be told, so it is not taken for none.
+			name: "data that is not a hex string",
+			err: jsonRPCError{
+				code: 3,
+				msg:  "execution reverted",
+				data: map[string]interface{}{"message": "reverted"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// messageStatus has an answer ready, which must not be taken.
+			b := &statusBridge{statusErr: tt.err, hashStatus: EventStatusNew}
+
+			got, err := DestMessageStatus(&bind.CallOpts{}, b, destMessageStatusEvent())
+
+			require.ErrorContains(t, err, "destBridge.GetMessageStatus")
+			assert.Equal(t, tt.err, errors.Unwrap(err))
+			assert.Equal(t, EventStatus(0), got)
+			assert.Zero(t, b.hashStatusCalls)
+		})
+	}
+}
+
+// Only a revert without data means the bridge has no getMessageStatus. Anything else leaves the
+// status unknown, and reading it from messageStatus instead would call a delivered message NEW.
 func TestDestMessageStatusReturnsAGetMessageStatusErrorThatIsNotARevert(t *testing.T) {
 	tests := []struct {
 		name string
@@ -299,19 +393,24 @@ func (n *bridgeNode) Call(args ethCallArgs, _ string) (hexutil.Bytes, error) {
 	}
 }
 
-// revertedCall is the error go-ethereum answers an eth_call with when the call reverts without
-// data, as a call to a function the contract does not have does.
-type revertedCall struct{}
+// revertedCall is the error go-ethereum answers an eth_call with when the call reverts: the
+// revert code, and the returned bytes as hex in the data field. A call to a function the contract
+// does not have returns none, which reads "0x".
+type revertedCall struct {
+	data string
+}
 
-func (revertedCall) Error() string          { return "execution reverted" }
-func (revertedCall) ErrorCode() int         { return 3 }
-func (revertedCall) ErrorData() interface{} { return "0x" }
+func (revertedCall) Error() string            { return "execution reverted" }
+func (revertedCall) ErrorCode() int           { return 3 }
+func (e revertedCall) ErrorData() interface{} { return e.data }
 
 func statusWord(status EventStatus) hexutil.Bytes {
 	return common.LeftPadBytes([]byte{byte(status)}, 32)
 }
 
 func TestDestMessageStatusAgainstANode(t *testing.T) {
+	reason := reasonRevertData(t, "B_SOMETHING")
+
 	tests := []struct {
 		name      string
 		node      *bridgeNode
@@ -332,11 +431,30 @@ func TestDestMessageStatusAgainstANode(t *testing.T) {
 		{
 			name: "bridge without getMessageStatus",
 			node: &bridgeNode{
-				getMessageStatusErr: revertedCall{},
+				getMessageStatusErr: revertedCall{data: "0x"},
 				messageStatusOutput: statusWord(EventStatusRetriable),
 			},
 			want:      EventStatusRetriable,
 			wantCalls: []string{"getMessageStatus", "messageStatus"},
+		},
+		{
+			// The server leaves the data field out for an error that has no data to give.
+			name: "bridge without getMessageStatus, node that sends no data field",
+			node: &bridgeNode{
+				getMessageStatusErr: codeOnlyError{code: 3, msg: "execution reverted"},
+				messageStatusOutput: statusWord(EventStatusRetriable),
+			},
+			want:      EventStatusRetriable,
+			wantCalls: []string{"getMessageStatus", "messageStatus"},
+		},
+		{
+			name: "getMessageStatus that reverts with data",
+			node: &bridgeNode{
+				getMessageStatusErr: revertedCall{data: reason},
+				messageStatusOutput: statusWord(EventStatusNew),
+			},
+			wantErr:   "destBridge.GetMessageStatus: execution reverted",
+			wantCalls: []string{"getMessageStatus"},
 		},
 		{
 			name: "node that cannot answer",
