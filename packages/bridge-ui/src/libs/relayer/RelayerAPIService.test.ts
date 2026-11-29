@@ -345,6 +345,50 @@ describe('RelayerAPIService', () => {
     },
   );
 
+  test('getAllBridgeTransactionByAddress reads the destination status again on every load, so a transfer that was DONE can come back NEW', async () => {
+    // Given: the bridge answers DONE for a message while another message occupies its ID, and NEW
+    // again once that ID has been cleared. The relayer's own record does not follow: it still says
+    // DONE on the second load. Nothing here may remember the first answer, because loading the
+    // list again is the only way an open page finds out that the transfer can be claimed
+    const relayerAPIService = new RelayerAPIService('http://example.com');
+    const relayerItem = createRelayerItem({
+      id: 1553882,
+      messageId: '6268',
+      msgHash: GOOD_MSG_HASH,
+      blockNumber: '0x7baa21',
+      status: MessageStatus.DONE,
+    });
+
+    mockedAxios.get.mockResolvedValue(createApiResponse([relayerItem]));
+    mockedGetTransactionReceipt.mockResolvedValue(createReceiptWithMessageSentLog());
+    mockedReadContract
+      .mockResolvedValueOnce(MessageStatus.DONE as never)
+      .mockResolvedValueOnce(MessageStatus.NEW as never);
+
+    // When: the list is loaded, and loaded again
+    const first = await relayerAPIService.getAllBridgeTransactionByAddress(USER_ADDRESS, { page: 1, size: 10 }, 167000);
+    const second = await relayerAPIService.getAllBridgeTransactionByAddress(
+      USER_ADDRESS,
+      { page: 1, size: 10 },
+      167000,
+    );
+
+    // Then
+    expect(first.txs[0].msgStatus).toEqual(MessageStatus.DONE);
+    expect(second.txs).toHaveLength(1);
+    expect(second.txs[0].msgStatus).toEqual(MessageStatus.NEW);
+    expect(second.txs[0].status).toEqual(MessageStatus.NEW);
+    // Still everything a claim needs: the message, its hash and the source height
+    expect(second.txs[0].msgHash).toEqual(GOOD_MSG_HASH);
+    expect(second.txs[0].message?.id).toEqual(6268n);
+    expect(second.txs[0].blockNumber).toBeDefined();
+    expect(mockedReadContract).toHaveBeenCalledTimes(2);
+    expect(mockedReadContract).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ functionName: 'getMessageStatus', args: [second.txs[0].message] }),
+    );
+  });
+
   test('getAllBridgeTransactionByAddress routes status lookup using receipt message chain IDs', async () => {
     // Given
     const baseUrl = 'http://example.com';

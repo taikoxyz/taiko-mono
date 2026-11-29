@@ -242,4 +242,40 @@ describe('startPolling', () => {
     polling?.destroy({});
     vi.useRealTimers();
   });
+
+  it('polls again a message it stopped polling as DONE, once a reloaded row reads NEW', async () => {
+    // The bridge answers DONE for a message while another message occupies its ID, and NEW again
+    // once that ID is cleared. A poller that stopped on DONE never learns of it; the row a reload
+    // of the list brings back has to get a poller of its own, for the same message hash
+    vi.useFakeTimers();
+    messageStatusRead.mockReset();
+    getMessageStatusRead.mockReset().mockResolvedValue(MessageStatus.DONE);
+    const { message, msgHash } = sent(BigInt(10));
+
+    const stopped = startPolling(tx({ msgHash, message, msgStatus: MessageStatus.NEW, blockNumber: '0x1' }));
+    const onStopped = vi.fn();
+    stopped?.emitter.on(PollingEvent.STATUS, onStopped);
+    await vi.advanceTimersByTimeAsync(20_000 * 2);
+    expect(onStopped).toHaveBeenCalledExactlyOnceWith(MessageStatus.DONE);
+
+    // A row loaded while the bridge still answers DONE is not polled at all
+    expect(startPolling(tx({ msgHash, message, msgStatus: MessageStatus.DONE }))).toBeUndefined();
+
+    getMessageStatusRead.mockResolvedValue(MessageStatus.NEW);
+    const reloaded = startPolling(tx({ msgHash, message, msgStatus: MessageStatus.NEW, blockNumber: '0x1' }));
+    const onReloaded = vi.fn();
+    reloaded?.emitter.on(PollingEvent.STATUS, onReloaded);
+
+    expect(reloaded?.emitter).toBeDefined();
+    expect(reloaded?.emitter).not.toBe(stopped?.emitter);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onReloaded).toHaveBeenCalledExactlyOnceWith(MessageStatus.NEW);
+    // ...and it keeps polling, so the claim that follows is seen
+    getMessageStatusRead.mockResolvedValue(MessageStatus.DONE);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onReloaded).toHaveBeenLastCalledWith(MessageStatus.DONE);
+    expect(onStopped).toHaveBeenCalledTimes(1);
+
+    vi.useRealTimers();
+  });
 });
