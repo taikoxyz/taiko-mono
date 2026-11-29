@@ -35,12 +35,13 @@
 ### bridge
 
 - proxy: `0x6a4cf607DaC2C4784B7D934Bcb3AD7F2ED18Ed80`
-- impl: `0x0F1d7ce7Bd5D3692963314dA199d9A37B2f586e1`
+- impl: `0x73494Eb5231873A52c864f59A3FdD3Bb7FcE26dF`
 - owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
   - upgraded on Sep 3, 2026 at commit `dd6aad6`
   - upgraded on Nov 29, 2026 at commit `2ee89cf`
+  - upgraded on Nov 29, 2026 at commit `bd48a19f29`
 
 ### erc20_vault
 
@@ -127,13 +128,14 @@
 ### bridge
 
 - proxy: `0x1670130000000000000000000000000000000001`
-- impl: `0x906a45e1F0275cD106BacA1909F5626C83F4Dd8F`
+- impl: `0x342D0d96dCd01e275e9F07E601f97c87e5cDf018`
 - owner: `0xF7176c3aC622be8bab1B839b113230396E6877ab`
 - logs:
   - transferred ownership to `0xF7176c3aC622be8bab1B839b113230396E6877ab` on Nov 26, 2025
   - upgraded on Feb 27, 2026 at commit `a8a3a06`
   - upgraded on Sep 3, 2026 at commit `dd6aad6`
   - upgraded on Nov 29, 2026 at commit `2ee89cf`
+  - upgraded on Nov 29, 2026 at commit `bd48a19f29`
 
 ### erc20_vault
 
