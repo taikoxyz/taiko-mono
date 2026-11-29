@@ -98,6 +98,21 @@ func (i *Indexer) saveEventToDB(
 
 				return id, nil
 			}
+
+			// A message stored as done that the contract reports as new is not delivered after
+			// all: the processed ID a forged message had taken from it was cleared, or its claim
+			// was reorged out. The caller queues it again, so the stored status has to follow.
+			if i.watchMode == CrawlPastBlocks &&
+				existingEvent.Status == relayer.EventStatusDone && eventStatus == relayer.EventStatusNew {
+				slog.Info("message stored as done is new on the destination bridge again",
+					"msgHash", msgHash,
+					"id", id,
+				)
+
+				if err := i.eventRepo.UpdateStatus(ctx, id, relayer.EventStatusNew); err != nil {
+					return 0, errors.Wrap(err, fmt.Sprintf("i.eventRepo.UpdateStatus, id: %v", id))
+				}
+			}
 		}
 	}
 

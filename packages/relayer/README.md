@@ -149,6 +149,69 @@ claim this relayer could land must not be skipped, so the message keeps coming b
 `message_sent_events_requeued_transient_ops_total` and the `TimesRequeued` count carried on the
 message are what make one that never resolves visible.
 
+### Re-queueing a message after `clearProcessedIds`
+
+A forged message that gets through `processMessage` on a destination bridge takes the processed ID
+of a genuine message. While it holds the ID the bridge reports the genuine message as delivered, so
+the indexer stores its `MessageSent` event with status `2` (done) and keeps it off the queue. When
+the bridge owner releases the ID with `clearProcessedIds`, the bridge reports the genuine message
+as new again, but nothing tells the relayer: the source chain does not emit `MessageSent` a second
+time, and the relayer does not watch `ProcessedIdCleared`. Until then the message is delivered only
+if someone claims it by hand, such as its owner in the bridge UI.
+
+What brings the message back is a crawl over the source block of its `MessageSent` event. An
+indexer in `crawl-past-blocks` mode reads the destination status again for every `MessageSent`
+event in the blocks it covers, also for one that is already stored. A message stored as done that
+the bridge now reports as new has its stored status set back to `0` (new) and is published to the
+processing queue under the row it already has. A message the bridge still reports as delivered is
+left alone.
+
+After `clearProcessedIds` has run and the bridge is unpaused:
+
+1. Find the source block of each genuine message's `MessageSent` event. It is the
+   `emitted_block_id` of the message's row:
+
+   ```sql
+   SELECT id, status, emitted_block_id FROM events
+   WHERE event = 'MessageSent' AND msg_hash = '<genuine message hash>';
+   ```
+
+2. Run an indexer for that direction in crawl mode over the block. Start from the environment file
+   of the regular indexer for the direction, so that it has the same RPC URLs, bridge addresses,
+   database and queue, and add:
+
+   ```sh
+   WATCH_MODE=crawl-past-blocks
+   TARGET_BLOCK_NUMBER=<source block>
+   ```
+
+   `TARGET_BLOCK_NUMBER` only takes effect in this mode, and makes the crawl cover that one block.
+   To cover several messages at once, leave it unset and size the window instead: the crawl then
+   covers the source blocks from `head - NUM_LATEST_BLOCKS_START_WHEN_CRAWLING` (default 50400) to
+   `head - NUM_LATEST_BLOCKS_END_WHEN_CRAWLING` (default 300). A crawler that is already deployed
+   picks a message up by itself on its next pass if the block is inside its window. Give the
+   indexer its own `METRICS_HTTP_PORT` if it runs next to another one.
+
+3. Expect, for each message, its row back at status `0`, `message_sent_events_indexed_ops_total`
+   up by one, and this log line:
+
+   ```
+   message stored as done is new on the destination bridge again
+   ```
+
+   The processor for the direction then claims the message as it claims any other on its queue,
+   and the row ends at status `2`.
+
+4. Stop the indexer. It repeats its pass every 10 seconds, and on each pass it publishes a message
+   again for as long as the bridge reports it as new, which is what a crawler does for every
+   message that is not delivered yet. The processor reads the destination status when it takes a
+   message off the queue and again right before it sends the claim, so a repeat that arrives after
+   the delivery is acknowledged without a claim.
+
+A crawl before the ID is released queues nothing, and neither does one after the delivery. As in
+regular indexing, a message with a zero gas limit or a fee below `MIN_FEE_TO_INDEX` is not queued:
+its stored status is set back to new, and the claim is left to its owner.
+
 ### Keeping claims out of the public mempool
 
 `processMessage` is permissionless and pays the processing fee to whoever lands it first. A claim

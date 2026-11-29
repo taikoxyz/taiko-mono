@@ -2,12 +2,17 @@ package indexer
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"log"
 	"math/big"
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
@@ -15,6 +20,7 @@ import (
 	signalservice "github.com/taikoxyz/taiko-mono/packages/relayer/bindings/v4/signalservice"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/db"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/mock"
+	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/queue"
 )
 
 func newTestService(syncMode SyncMode, watchMode WatchMode) (*Indexer, relayer.Bridge) {
@@ -124,6 +130,151 @@ func TestFilterCrawlPastBlocksClampsCrawlWindowsToAvailableHistory(t *testing.T)
 			assert.Equal(t, tt.wantCursor, i.latestIndexedBlockNumber)
 		})
 	}
+}
+
+// sentLogs is a source chain's MessageSent logs, served to the bridge binding's filter.
+type sentLogs struct {
+	logs []types.Log
+}
+
+func (s *sentLogs) FilterLogs(_ context.Context, query ethereum.FilterQuery) ([]types.Log, error) {
+	var matched []types.Log
+
+	for _, sent := range s.logs {
+		if sent.BlockNumber >= query.FromBlock.Uint64() && sent.BlockNumber <= query.ToBlock.Uint64() {
+			matched = append(matched, sent)
+		}
+	}
+
+	return matched, nil
+}
+
+func (s *sentLogs) SubscribeFilterLogs(
+	context.Context,
+	ethereum.FilterQuery,
+	chan<- types.Log,
+) (ethereum.Subscription, error) {
+	return nil, errors.New("sentLogs serves past logs only")
+}
+
+// sourceBridge is the mock bridge with the binding's own MessageSent filter over sentLogs, so
+// that the indexer reads an event from a block range the way it does from a chain.
+type sourceBridge struct {
+	mock.Bridge
+	filterer *bridge.BridgeFilterer
+}
+
+func (b *sourceBridge) FilterMessageSent(
+	opts *bind.FilterOpts,
+	msgHash [][32]byte,
+) (*bridge.BridgeMessageSentIterator, error) {
+	return b.filterer.FilterMessageSent(opts, msgHash)
+}
+
+func messageSentLog(t *testing.T, msgHash [32]byte, message bridge.IBridgeMessage, blockNumber uint64) types.Log {
+	t.Helper()
+
+	bridgeABI, err := bridge.BridgeMetaData.GetAbi()
+	require.NoError(t, err)
+
+	messageSent := bridgeABI.Events[relayer.EventNameMessageSent]
+
+	data, err := messageSent.Inputs.NonIndexed().Pack(message)
+	require.NoError(t, err)
+
+	return types.Log{
+		Topics:      []common.Hash{messageSent.ID, msgHash},
+		Data:        data,
+		BlockNumber: blockNumber,
+		TxHash:      mock.SucceedTxHash,
+	}
+}
+
+// A forged message can take the ID of a genuine one on the destination bridge. The genuine
+// MessageSent is then stored as done and kept off the queue, and the source chain does not emit
+// it again when clearProcessedIds releases the ID. What brings it back is a crawl over its source
+// block: the message goes on the queue under the row it already has, and the row says new again.
+func TestCrawlRequeuesAStoredMessageWhoseProcessedIDWasCleared(t *testing.T) {
+	const sentInBlock = uint64(7)
+
+	msgHash := [32]byte{0xab}
+	owner := common.HexToAddress("0xC4279588B8dA563D264e286E2ee7CE8c244444d6")
+	genuine := bridge.IBridgeMessage{
+		Id:          42,
+		Fee:         1,
+		GasLimit:    100_000,
+		From:        owner,
+		SrcChainId:  mock.MockChainID.Uint64(),
+		SrcOwner:    owner,
+		DestChainId: mock.MockChainID.Uint64(),
+		DestOwner:   owner,
+		To:          owner,
+		Value:       big.NewInt(1),
+		Data:        []byte{},
+	}
+	sent := messageSentLog(t, msgHash, genuine, sentInBlock)
+
+	filterer, err := bridge.NewBridgeFilterer(common.Address{}, &sentLogs{logs: []types.Log{sent}})
+	require.NoError(t, err)
+
+	// The forged message holds the ID, so the bridge reports the genuine one as delivered.
+	destBridge := &mock.Bridge{HasGetMessageStatus: true, GetMessageStatusResult: relayer.EventStatusDone}
+	repo := mock.NewEventRepository()
+	q := &publishRecordingQueue{}
+
+	svc, _ := newTestService(Sync, FilterAndSubscribe)
+	svc.bridge = &sourceBridge{filterer: filterer}
+	svc.destBridge = destBridge
+	svc.eventRepo = repo
+	svc.queue = q
+	svc.cfg = &Config{ConfirmationTimeout: time.Second, BackOffRetryInterval: time.Millisecond}
+	svc.confirmations = 1
+
+	storedStatus := func() relayer.EventStatus {
+		saved := repo.SavedEvents()
+		require.Len(t, saved, 1, "the message keeps the one row it was given")
+
+		return saved[0].Status
+	}
+
+	// The indexer handles the genuine event as it is emitted.
+	event, err := filterer.ParseMessageSent(sent)
+	require.NoError(t, err)
+	require.NoError(t, svc.handleMessageSentEvent(context.Background(), mock.MockChainID, event, false))
+	require.Equal(t, relayer.EventStatusDone, storedStatus())
+	require.Empty(t, q.published)
+
+	// From here on the source event is only ever read back from its block by the crawler.
+	svc.watchMode = CrawlPastBlocks
+	svc.syncMode = Resync
+	target := sentInBlock
+	svc.targetBlockNumber = &target
+
+	// A crawl while the ID is still taken changes nothing.
+	require.NoError(t, svc.filter(context.Background()))
+	assert.Equal(t, relayer.EventStatusDone, storedStatus())
+	assert.Empty(t, q.published)
+
+	// clearProcessedIds releases the ID, and the bridge reports the genuine message as new.
+	destBridge.GetMessageStatusResult = relayer.EventStatusNew
+
+	require.NoError(t, svc.filter(context.Background()))
+	assert.Equal(t, relayer.EventStatusNew, storedStatus())
+	require.Len(t, q.published, 1)
+
+	var body queue.QueueMessageSentBody
+
+	require.NoError(t, json.Unmarshal(q.published[0], &body))
+	assert.Equal(t, repo.SavedEvents()[0].ID, body.ID, "the processor writes its claim back to the stored row")
+	assert.Equal(t, msgHash, body.Event.MsgHash)
+	assert.Equal(t, genuine, body.Event.Message)
+
+	// Once the message is delivered, a further crawl records that and queues nothing more.
+	destBridge.GetMessageStatusResult = relayer.EventStatusDone
+
+	require.NoError(t, svc.filter(context.Background()))
+	assert.Equal(t, relayer.EventStatusDone, storedStatus())
+	assert.Len(t, q.published, 1)
 }
 
 func TestHandleMessageProcessedEventSkipsIgnoredMessageHash(t *testing.T) {

@@ -733,14 +733,17 @@ func Test_ProcessMessage_unprofitable(t *testing.T) {
 	assert.False(t, shouldRequeue)
 }
 
-// claimingTxManager delivers the message on the bridge when the claim is sent. The bridge then
-// reports it as done through getMessageStatus and gives it no messageStatus entry.
+// claimingTxManager delivers the message on the bridge when the claim is sent, and counts the
+// claims. The bridge then reports the message as done through getMessageStatus and gives it no
+// messageStatus entry.
 type claimingTxManager struct {
 	mock.TxManager
 	bridge *mock.Bridge
+	claims int
 }
 
 func (m *claimingTxManager) Send(_ context.Context, _ txmgr.TxCandidate) (*types.Receipt, error) {
+	m.claims++
 	m.bridge.GetMessageStatusResult = relayer.EventStatusDone
 
 	return &types.Receipt{Status: types.ReceiptStatusSuccessful}, nil
@@ -748,44 +751,55 @@ func (m *claimingTxManager) Send(_ context.Context, _ txmgr.TxCandidate) (*types
 
 // The status stored after a claim is read back from the bridge, where the delivered message has
 // no messageStatus entry. Storing what messageStatus says would reset the event to new.
+//
+// What the event is stored as beforehand does not decide whether it is claimed. A message that
+// is queued again once clearProcessedIds has released its ID can still be stored as done, from
+// the time a forged message held the ID, and is claimed like any other the bridge reports as new.
 func Test_ProcessMessage_storesADeliveredMessageAsDone(t *testing.T) {
-	p := newTestProcessor(false)
-	// New until the claim is sent. messageStatus reports this event's SuccessMsgHash as NEW
-	// throughout.
-	destBridge := &mock.Bridge{HasGetMessageStatus: true}
-	p.destBridge = destBridge
-	p.txmgr = &claimingTxManager{bridge: destBridge}
-	repo := mock.NewEventRepository()
-	p.eventRepo = repo
+	for _, stored := range []relayer.EventStatus{relayer.EventStatusNew, relayer.EventStatusDone} {
+		t.Run("stored as "+stored.String(), func(t *testing.T) {
+			p := newTestProcessor(false)
+			// New until the claim is sent. messageStatus reports this event's SuccessMsgHash as NEW
+			// throughout.
+			destBridge := &mock.Bridge{HasGetMessageStatus: true}
+			p.destBridge = destBridge
+			txManager := &claimingTxManager{bridge: destBridge}
+			p.txmgr = txManager
+			repo := mock.NewEventRepository()
+			p.eventRepo = repo
 
-	event := newProcessMessageEvent(1)
+			event := newProcessMessageEvent(1)
 
-	saved, err := repo.Save(context.Background(), &relayer.SaveEventOpts{
-		Name:        relayer.EventNameMessageSent,
-		Event:       relayer.EventNameMessageSent,
-		Data:        "{}",
-		ChainID:     mock.MockChainID,
-		DestChainID: mock.MockChainID,
-		Status:      relayer.EventStatusNew,
-		MsgHash:     common.Hash(event.MsgHash).Hex(),
-	})
-	require.NoError(t, err)
+			saved, err := repo.Save(context.Background(), &relayer.SaveEventOpts{
+				Name:        relayer.EventNameMessageSent,
+				Event:       relayer.EventNameMessageSent,
+				Data:        "{}",
+				ChainID:     mock.MockChainID,
+				DestChainID: mock.MockChainID,
+				Status:      stored,
+				MsgHash:     common.Hash(event.MsgHash).Hex(),
+			})
+			require.NoError(t, err)
 
-	marshalled, err := json.Marshal(queue.QueueMessageSentBody{Event: event, ID: saved.ID})
-	require.NoError(t, err)
+			marshalled, err := json.Marshal(queue.QueueMessageSentBody{Event: event, ID: saved.ID})
+			require.NoError(t, err)
 
-	doneBefore := testutil.ToFloat64(relayer.DoneEvents)
+			doneBefore := testutil.ToFloat64(relayer.DoneEvents)
 
-	// Internal is set on a message that came off the queue, the only kind whose status is stored.
-	shouldRequeue, _, err := p.processMessage(
-		context.Background(),
-		queue.Message{Body: marshalled, Internal: struct{}{}},
-	)
+			// Internal is set on a message that came off the queue, the only kind whose status is
+			// stored.
+			shouldRequeue, _, err := p.processMessage(
+				context.Background(),
+				queue.Message{Body: marshalled, Internal: struct{}{}},
+			)
 
-	require.NoError(t, err)
-	assert.False(t, shouldRequeue)
-	assert.Equal(t, relayer.EventStatusDone, repo.SavedEvents()[0].Status)
-	assert.Equal(t, float64(1), testutil.ToFloat64(relayer.DoneEvents)-doneBefore)
+			require.NoError(t, err)
+			assert.False(t, shouldRequeue)
+			assert.Equal(t, 1, txManager.claims)
+			assert.Equal(t, relayer.EventStatusDone, repo.SavedEvents()[0].Status)
+			assert.Equal(t, float64(1), testutil.ToFloat64(relayer.DoneEvents)-doneBefore)
+		})
+	}
 }
 
 func TestGenerateEncodedSignalProofUsesDestChainCheckpoint(t *testing.T) {

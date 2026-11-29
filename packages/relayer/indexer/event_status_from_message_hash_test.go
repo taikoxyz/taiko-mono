@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
@@ -75,20 +76,20 @@ func Test_eventStatusFromMsgHash(t *testing.T) {
 	}
 }
 
-// publishCountingQueue counts the messages handed to the processor.
-type publishCountingQueue struct {
+// publishRecordingQueue records the messages handed to the processor.
+type publishRecordingQueue struct {
 	mock.Queue
-	published int
+	published [][]byte
 }
 
-func (q *publishCountingQueue) Publish(
+func (q *publishRecordingQueue) Publish(
 	_ context.Context,
 	_ string,
-	_ []byte,
+	msg []byte,
 	_ map[string]interface{},
 	_ *string,
 ) error {
-	q.published++
+	q.published = append(q.published, msg)
 
 	return nil
 }
@@ -114,7 +115,7 @@ func TestHandleMessageSentEventQueuesOnlyAMessageTheBridgeHasNotProcessed(t *tes
 			repo := mock.NewEventRepository()
 			svc.eventRepo = repo
 
-			q := &publishCountingQueue{}
+			q := &publishRecordingQueue{}
 			svc.queue = q
 
 			// The mock bridge's messageStatus reports SuccessMsgHash as NEW in both cases.
@@ -134,7 +135,106 @@ func TestHandleMessageSentEventQueuesOnlyAMessageTheBridgeHasNotProcessed(t *tes
 			saved := repo.SavedEvents()
 			require.Len(t, saved, 1)
 			assert.Equal(t, tt.status, saved[0].Status)
-			assert.Equal(t, tt.wantPublished, q.published)
+			assert.Len(t, q.published, tt.wantPublished)
+		})
+	}
+}
+
+// What the indexer does with a MessageSent event it has stored before depends on what the
+// destination bridge says now. Only a message the bridge reports as new is queued, and the crawl
+// brings the stored status in line where a delivery was recorded or turned out not to stand.
+func TestHandleMessageSentEventOnAStoredMessage(t *testing.T) {
+	tests := []struct {
+		name          string
+		watchMode     WatchMode
+		stored        relayer.EventStatus
+		onBridge      relayer.EventStatus
+		wantStored    relayer.EventStatus
+		wantPublished int
+	}{
+		{
+			name:          "crawl, delivered and still delivered",
+			watchMode:     CrawlPastBlocks,
+			stored:        relayer.EventStatusDone,
+			onBridge:      relayer.EventStatusDone,
+			wantStored:    relayer.EventStatusDone,
+			wantPublished: 0,
+		},
+		{
+			// The processed ID a forged message had taken was cleared.
+			name:          "crawl, stored as delivered but new on the bridge",
+			watchMode:     CrawlPastBlocks,
+			stored:        relayer.EventStatusDone,
+			onBridge:      relayer.EventStatusNew,
+			wantStored:    relayer.EventStatusNew,
+			wantPublished: 1,
+		},
+		{
+			name:          "crawl, delivered since it was stored",
+			watchMode:     CrawlPastBlocks,
+			stored:        relayer.EventStatusNew,
+			onBridge:      relayer.EventStatusDone,
+			wantStored:    relayer.EventStatusDone,
+			wantPublished: 0,
+		},
+		{
+			name:          "crawl, not delivered yet",
+			watchMode:     CrawlPastBlocks,
+			stored:        relayer.EventStatusNew,
+			onBridge:      relayer.EventStatusNew,
+			wantStored:    relayer.EventStatusNew,
+			wantPublished: 1,
+		},
+		{
+			// Outside the crawl the stored status is left for the processor to write after its claim.
+			name:          "regular indexing, stored as delivered but new on the bridge",
+			watchMode:     FilterAndSubscribe,
+			stored:        relayer.EventStatusDone,
+			onBridge:      relayer.EventStatusNew,
+			wantStored:    relayer.EventStatusDone,
+			wantPublished: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, _ := newTestService(Sync, tt.watchMode)
+			svc.destBridge = &mock.Bridge{HasGetMessageStatus: true, GetMessageStatusResult: tt.onBridge}
+
+			repo := mock.NewEventRepository()
+			svc.eventRepo = repo
+
+			q := &publishRecordingQueue{}
+			svc.queue = q
+
+			event := &bridge.BridgeMessageSent{
+				MsgHash: [32]byte{0xab},
+				Message: bridge.IBridgeMessage{
+					Id:          1,
+					SrcChainId:  mock.MockChainID.Uint64(),
+					DestChainId: mock.MockChainID.Uint64(),
+					GasLimit:    100_000,
+					Value:       big.NewInt(1),
+				},
+			}
+
+			_, err := repo.Save(context.Background(), &relayer.SaveEventOpts{
+				Name:        relayer.EventNameMessageSent,
+				Event:       relayer.EventNameMessageSent,
+				Data:        "{}",
+				ChainID:     mock.MockChainID,
+				DestChainID: mock.MockChainID,
+				Status:      tt.stored,
+				MsgHash:     common.Hash(event.MsgHash).Hex(),
+			})
+			require.NoError(t, err)
+
+			require.NoError(t, svc.handleMessageSentEvent(context.Background(), mock.MockChainID, event, false))
+
+			saved := repo.SavedEvents()
+			require.Len(t, saved, 1)
+			assert.Equal(t, tt.wantStored, saved[0].Status)
+			assert.Len(t, q.published, tt.wantPublished)
 		})
 	}
 }
