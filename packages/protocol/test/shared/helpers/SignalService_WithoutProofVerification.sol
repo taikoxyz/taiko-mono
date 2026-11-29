@@ -34,7 +34,7 @@ contract SignalService_WithoutProofVerification is SignalService {
 
     function verifySignalReceived(
         uint64, /*srcChainId*/
-        address, /*app*/
+        address _app,
         bytes32, /*signal*/
         bytes calldata /*proof*/
     )
@@ -42,6 +42,9 @@ contract SignalService_WithoutProofVerification is SignalService {
         pure
         override
     {
-        // Skip proof verification for testing
+        // Skip proof verification for testing, but keep rejecting the zero address as the real
+        // signal service does: the bridge relies on that to tell a signal service that verifies
+        // from one that executes no code.
+        require(_app != address(0), ZERO_ADDRESS());
     }
 }

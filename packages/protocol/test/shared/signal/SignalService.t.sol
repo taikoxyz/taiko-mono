@@ -112,6 +112,33 @@ contract TestSignalService is CommonTest {
         signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
     }
 
+    /// @notice The Bridge relies on this to tell a signal service that verifies from one that
+    /// executes no code: a signal from the zero address is rejected, whatever the chain, the
+    /// signal and the proof.
+    function testFuzz_verifySignalReceived_RevertWhen_AppIsZeroAddress(
+        uint64 _chainId,
+        bytes32 _signal,
+        bytes calldata _proof
+    )
+        public
+    {
+        vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
+        signalService.verifySignalReceived(_chainId, address(0), _signal, _proof);
+    }
+
+    /// @notice Nor can a signal from the zero address be proven, so the received-signal cache
+    /// never holds an entry that would let one verify with an empty proof.
+    function testFuzz_proveSignalReceived_RevertWhen_AppIsZeroAddress(
+        uint64 _chainId,
+        bytes32 _signal,
+        bytes calldata _proof
+    )
+        public
+    {
+        vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
+        signalService.proveSignalReceived(_chainId, address(0), _signal, _proof);
+    }
+
     function test_verifySignalReceived_RevertWhen_OnlyDeprecatedCacheExists() public {
         bytes32 slot = signalService.getSignalSlot(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL);
         bytes32 deprecatedCacheSlot = keccak256(abi.encode(slot, uint256(253)));

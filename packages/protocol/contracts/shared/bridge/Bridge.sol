@@ -742,8 +742,9 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @dev Reverts unless the signal was received. The check is read-only: it does not write the
     /// signal service's received-signal cache. Both callers move the message out of NEW in the
     /// same call and the signal is never verified again after that, so a cache entry would only
-    /// create a storage slot that is never read. An empty proof still passes if the signal was
-    /// cached beforehand by calling the signal service's `proveSignalReceived` directly.
+    /// create a storage slot that is never read. Whether an empty proof can pass is up to the
+    /// signal service: one that keeps a received-signal cache accepts it for a signal cached
+    /// beforehand through its own `proveSignalReceived`.
     /// @param _signalService The signal service address.
     /// @param _signal The signal.
     /// @param _chainId The ID of the chain the signal is stored on.
@@ -786,6 +787,12 @@ contract Bridge is EssentialResolverContract, IBridge {
     }
 
     /// @notice Checks if the signal was received, without writing any state.
+    /// @dev `verifySignalReceived` returns nothing, so a call that executes no code looks the same
+    /// as a successful verification. That is what a proxy or fork router pointed at an address
+    /// without code does: every call succeeds with empty return data. The second call below is a
+    /// control for that case. No signal can come from the zero address and every real signal
+    /// service rejects one, so if the control succeeds the signal service is not verifying
+    /// anything and the first answer is not trusted.
     /// @param _signalService The signal service address.
     /// @param _signal The signal.
     /// @param _chainId The ID of the chain the signal is stored on.
@@ -803,10 +810,15 @@ contract Bridge is EssentialResolverContract, IBridge {
     {
         try _signalService.verifySignalReceived(
             _chainId, resolve(_chainId, LibNames.B_BRIDGE, false), _signal, _proof
-        ) {
-            return true;
-        } catch {
+        ) { }
+        catch {
             return false;
+        }
+
+        try _signalService.verifySignalReceived(_chainId, address(0), _signal, "") {
+            return false;
+        } catch {
+            return true;
         }
     }
 
