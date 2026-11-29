@@ -202,7 +202,9 @@ PRIVATE_KEY=<deployer> FOUNDRY_PROFILE=layer2 forge script \
 Then, in one follow-up change:
 
 1. Set `BRIDGE_NEW_IMPL_L1` and `BRIDGE_NEW_IMPL_L2` in `Proposal0027.s.sol` to the logged
-   addresses and fill in their codediff links.
+   addresses, and put the same addresses into the `newimpl` of the codediff links above those
+   constants and in the table under [Deployed Addresses](#deployed-addresses).
+   `test_codediffLinks_NameTheNewImplementations` fails until both files follow the constants.
 2. Set `DEPLOYED_BRIDGE_IMPL_L1` and `DEPLOYED_BRIDGE_IMPL_L2` in `Proposal0027.t.sol` to the same
    two addresses, typed in rather than copied from the script.
 3. Fill in [Deployed Addresses](#deployed-addresses) and the expected values under
@@ -226,10 +228,14 @@ Codediff of each change, `addr` being the implementation it replaces. Each diff 
 #22431: the status write moved ahead of the fee measurement, `_checkInvocationGas` in place of
 `_checkForwardedGas`, the new error, and the documentation around them.
 
-| Contract  | codediff                                                                                                                  |
-| --------- | ------------------------------------------------------------------------------------------------------------------------- |
-| L1 Bridge | `https://codediff.taiko.xyz/?addr=0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6&newimpl=<BRIDGE_NEW_IMPL_L1>&chainid=1`      |
-| L2 Bridge | `https://codediff.taiko.xyz/?addr=0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3&newimpl=<BRIDGE_NEW_IMPL_L2>&chainid=167000` |
+`newimpl` is zero until the implementations are deployed, so the links show no diff yet. Codediff
+reads verified source from Etherscan and Taikoscan, so they load once the new implementations are
+verified there, which `--verify` in the commands above does.
+
+| Contract  | codediff                                                                                                                                      |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| L1 Bridge | https://codediff.taiko.xyz/?addr=0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6&newimpl=0x0000000000000000000000000000000000000000&chainid=1      |
+| L2 Bridge | https://codediff.taiko.xyz/?addr=0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3&newimpl=0x0000000000000000000000000000000000000000&chainid=167000 |
 
 ## Verification
 

@@ -21,6 +21,11 @@ contract Proposal0027Test is Test {
     address internal constant DEPLOYED_BRIDGE_IMPL_L1 = address(0);
     address internal constant DEPLOYED_BRIDGE_IMPL_L2 = address(0);
 
+    // The implementations Proposal0025 installed, which this proposal replaces: the `addr` of the
+    // codediff links.
+    address internal constant OUTGOING_BRIDGE_IMPL_L1 = 0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6;
+    address internal constant OUTGOING_BRIDGE_IMPL_L2 = 0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3;
+
     Proposal0027Harness internal proposal;
 
     function setUp() external {
@@ -88,17 +93,39 @@ contract Proposal0027Test is Test {
 
         if (proposal.placeholdersPending()) return;
 
+        // Fed with the proposal's own constants, so this fails on drift between the stand-in and
+        // the builders only; the tests above are what check the constants themselves.
+        address implL1 = proposal.BRIDGE_NEW_IMPL_L1();
+        address implL2 = proposal.BRIDGE_NEW_IMPL_L2();
         assertEq(
-            abi.encode(
-                proposal.standInAllActions(DEPLOYED_BRIDGE_IMPL_L1, DEPLOYED_BRIDGE_IMPL_L2)
-            ),
+            abi.encode(proposal.standInAllActions(implL1, implL2)),
             abi.encode(proposal.exposedBuildAllActions()),
             "the stand-in batch drifted from the proposal"
         );
         assertEq(
-            abi.encode(proposal.standInL2Message(DEPLOYED_BRIDGE_IMPL_L2)),
+            abi.encode(proposal.standInL2Message(implL2)),
             abi.encode(proposal.exposedBuildL2Message())
         );
+    }
+
+    /// @dev Each constant in `Proposal0027.s.sol` carries a codediff link against the
+    /// implementation it replaces, and `Proposal0027.md` repeats both. The links are text, so
+    /// nothing else ties them to the constants: this fails when a constant changes and its link,
+    /// in either file, still names another `newimpl`.
+    function test_codediffLinks_NameTheNewImplementations() external {
+        string memory l1Link =
+            _codediffLink(OUTGOING_BRIDGE_IMPL_L1, proposal.BRIDGE_NEW_IMPL_L1(), "1");
+        string memory l2Link =
+            _codediffLink(OUTGOING_BRIDGE_IMPL_L2, proposal.BRIDGE_NEW_IMPL_L2(), "167000");
+
+        string[2] memory paths = [
+            "script/layer1/proposals/Proposal0027.s.sol", "script/layer1/proposals/Proposal0027.md"
+        ];
+        for (uint256 i; i < paths.length; ++i) {
+            string memory file = vm.toLowercase(vm.readFile(paths[i]));
+            assertTrue(vm.contains(file, l1Link), string.concat(paths[i], ": L1 codediff link"));
+            assertTrue(vm.contains(file, l2Link), string.concat(paths[i], ": L2 codediff link"));
+        }
     }
 
     /// @dev The two constants are filled in together: a batch that upgrades one chain while the
@@ -202,5 +229,28 @@ contract Proposal0027Test is Test {
         assertEq(_action.target, _proxy);
         assertEq(_action.value, 0);
         assertEq(_action.data, abi.encodeCall(UUPSUpgradeable.upgradeTo, (_newImpl)));
+    }
+
+    /// @dev The codediff link for one upgrade, lower-cased so the comparison ignores how the
+    /// addresses in the files are checksummed.
+    function _codediffLink(
+        address _oldImpl,
+        address _newImpl,
+        string memory _chainId
+    )
+        internal
+        pure
+        returns (string memory)
+    {
+        return vm.toLowercase(
+            string.concat(
+                "https://codediff.taiko.xyz/?addr=",
+                vm.toString(_oldImpl),
+                "&newimpl=",
+                vm.toString(_newImpl),
+                "&chainid=",
+                _chainId
+            )
+        );
     }
 }

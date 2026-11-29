@@ -60,9 +60,9 @@ contract Proposal0027ToggleReceiver {
 /// While the constants in `Proposal0027.s.sol` are still placeholders, the implementations are
 /// built from this tree inside the fork, with the immutables the deploy scripts bake in, and the
 /// batch is the harness's stand-in for the proposal's; once the constants name deployed
-/// contracts, those and the proposal's own batch are used and nothing is deployed. A fork whose bridge
-/// no longer runs the implementation Proposal0025 installed is past this proposal, and the
-/// rehearsal skips.
+/// contracts, those and the proposal's own batch are used and nothing is deployed. A fork whose
+/// bridge no longer runs the implementation Proposal0025 installed is past this proposal, and
+/// the rehearsal skips.
 ///
 /// On each chain the rehearsal first pins what the outgoing implementation does: a relayer can
 /// settle a message while handing its recipient about half its invocation budget, and a relayer
