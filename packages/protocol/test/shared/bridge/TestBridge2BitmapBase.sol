@@ -24,6 +24,9 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
     /// @dev The slot of `Bridge._processedIds`, see `Bridge_Layout.sol`.
     uint256 internal constant PROCESSED_IDS_SLOT = 257;
 
+    /// @dev The slot of `Bridge._clearedMessages`, see `Bridge_Layout.sol`.
+    uint256 internal constant CLEARED_MESSAGES_SLOT = 258;
+
     /// @dev The Ether value of the messages built by `_taikoMessage`.
     uint256 internal constant VALUE = 1 ether;
 
@@ -147,13 +150,71 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
         assertEq(writes[0], _slot, "written slot");
     }
 
-    /// @dev Calls `clearProcessedIds` as the bridge owner for a single message.
+    /// @dev Pauses the bridge as its owner.
+    function _pause() internal {
+        vm.prank(deployer);
+        eBridge.pause();
+    }
+
+    /// @dev Unpauses the bridge as its owner.
+    function _unpause() internal {
+        vm.prank(deployer);
+        eBridge.unpause();
+    }
+
+    /// @dev Releases the ID of a single message the way the owner does it on a chain where it
+    /// acts on the bridge directly: pause, `clearProcessedIds`, unpause.
     /// @param _message The message whose ID is released.
     function _clear(IBridge.Message memory _message) internal {
-        IBridge.Message[] memory messages = new IBridge.Message[](1);
-        messages[0] = _message;
+        _clear(_one(_message));
+    }
+
+    /// @dev Releases the IDs of several messages: pause, `clearProcessedIds`, unpause, all as the
+    /// bridge owner.
+    /// @param _messages The messages whose IDs are released.
+    function _clear(IBridge.Message[] memory _messages) internal {
+        _pause();
+        _clearWhilePaused(_messages);
+        _unpause();
+    }
+
+    /// @dev Calls `clearProcessedIds` as the bridge owner, without touching the pause state. The
+    /// bridge has to be paused already for the call to go through.
+    /// @param _messages The messages whose IDs are released.
+    function _clearWhilePaused(IBridge.Message[] memory _messages) internal {
         vm.prank(deployer);
-        eBridge.clearProcessedIds(messages);
+        eBridge.clearProcessedIds(_messages);
+    }
+
+    /// @dev Expects the owner's release of a single message's ID to revert on the paused bridge,
+    /// and unpauses the bridge again.
+    /// @param _message The message.
+    /// @param _error The selector of the expected error.
+    function _expectClearRevert(IBridge.Message memory _message, bytes4 _error) internal {
+        _expectClearRevert(_one(_message), _error);
+    }
+
+    /// @dev Expects the owner's release of several messages' IDs to revert on the paused bridge,
+    /// and unpauses the bridge again.
+    /// @param _messages The messages.
+    /// @param _error The selector of the expected error.
+    function _expectClearRevert(IBridge.Message[] memory _messages, bytes4 _error) internal {
+        _pause();
+        vm.expectRevert(_error);
+        _clearWhilePaused(_messages);
+        _unpause();
+    }
+
+    /// @dev Wraps a message in an array of one.
+    /// @param _message The message.
+    /// @return messages_ The array.
+    function _one(IBridge.Message memory _message)
+        internal
+        pure
+        returns (IBridge.Message[] memory messages_)
+    {
+        messages_ = new IBridge.Message[](1);
+        messages_[0] = _message;
     }
 
     /// @dev Writes a `messageStatus` entry straight into the bridge's storage, leaving the bitmap
@@ -278,6 +339,24 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
     /// @return slot_ The slot.
     function _statusSlot(bytes32 _hash) internal pure returns (bytes32 slot_) {
         slot_ = keccak256(abi.encode(_hash, MESSAGE_STATUS_SLOT));
+    }
+
+    /// @dev Returns the storage slot in which the bridge records that `clearProcessedIds` has
+    /// handled a message hash.
+    /// @param _hash The message hash.
+    /// @return slot_ The slot.
+    function _clearedSlot(bytes32 _hash) internal pure returns (bytes32 slot_) {
+        slot_ = keccak256(abi.encode(_hash, CLEARED_MESSAGES_SLOT));
+    }
+
+    /// @dev Reads from the Ethereum bridge's storage whether `clearProcessedIds` has handled a
+    /// message. The bridge has no view for it.
+    /// @param _message The message.
+    /// @return cleared_ True if the message's hash is recorded as cleared.
+    function _isCleared(IBridge.Message memory _message) internal view returns (bool cleared_) {
+        bytes32 value = vm.load(address(eBridge), _clearedSlot(eBridge.hashMessage(_message)));
+        assertTrue(value == bytes32(0) || value == bytes32(uint256(1)), "cleared flag");
+        cleared_ = value != bytes32(0);
     }
 
     /// @dev Returns the storage slot of the bitmap word that holds the bit of a message ID.

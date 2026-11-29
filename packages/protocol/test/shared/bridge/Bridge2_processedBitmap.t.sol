@@ -58,6 +58,10 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     /// @dev Reference model: the `messageStatus` entry a correct bridge holds for a message hash.
     mapping(bytes32 msgHash => IBridge.Status status) private _modelStatus;
 
+    /// @dev Reference model: the message hashes a correct bridge has released an ID for, each of
+    /// which it accepts only once.
+    mapping(bytes32 msgHash => bool cleared) private _modelCleared;
+
     /// @dev Reference model: the Ether a correct bridge has paid out to message recipients.
     uint256 private _modelPaid;
 
@@ -820,7 +824,8 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     /// which is what a replay or an attempt to ride on a processed ID looks like. The model is the
     /// rule the bridge is meant to follow: a claim is refused if the message's ID is marked or its
     /// hash has a status entry; a retry needs the hash to be RETRIABLE; a release needs the ID to
-    /// be marked, unmarks it and records the hash as DONE.
+    /// be marked and the message not to have been released before, unmarks the ID and records the
+    /// hash as DONE.
     /// @param _seed The seed the sequence is derived from.
     function testFuzz_processMessage_MatchesReferenceModel(uint256 _seed) public {
         uint64 otherChainId = _registerOtherSourceChain();
@@ -966,19 +971,22 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         }
     }
 
-    /// @dev Has the owner release the ID of a message through `clearProcessedIds`, expecting the
-    /// outcome the reference model predicts, and records an accepted release in the model.
+    /// @dev Has the owner pause the bridge, release the ID of a message through
+    /// `clearProcessedIds` and unpause it, expecting the outcome the reference model predicts, and
+    /// records an accepted release in the model.
     /// @param _message The message.
     function _releaseOnBridgeAndModel(IBridge.Message memory _message) private {
-        bool marked = _modelMarked(_message);
+        bytes32 hash = eBridge.hashMessage(_message);
+        if (_modelCleared[hash] || !_modelMarked(_message)) {
+            _expectClearRevert(_message, Bridge.B_INVALID_STATUS.selector);
+            return;
+        }
 
-        if (!marked) vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
         _clear(_message);
 
-        if (marked) {
-            _modelWords[_message.srcChainId][_message.id >> 8] &= ~_bit(_message.id);
-            _modelStatus[eBridge.hashMessage(_message)] = IBridge.Status.DONE;
-        }
+        _modelCleared[hash] = true;
+        _modelWords[_message.srcChainId][_message.id >> 8] &= ~_bit(_message.id);
+        _modelStatus[hash] = IBridge.Status.DONE;
     }
 
     /// @dev Asserts that the three bitmap words in play hold exactly the model's bits for both
@@ -1010,6 +1018,7 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
                 "messageStatus slot"
             );
             _assertRecord(_presented[i], _modelStatus[hash], _modelMarked(_presented[i]));
+            assertEq(_isCleared(_presented[i]), _modelCleared[hash], "cleared flag");
         }
     }
 

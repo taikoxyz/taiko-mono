@@ -6,22 +6,21 @@ import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge } from "src/shared/bridge/IBridge.sol";
 
 /// @title TestBridge2_processedBitmapUpgrade
-/// @notice The bitmap on a bridge that existed before it: messages recorded in `messageStatus`
-/// only, the legacy status check that keeps honouring those records, and what an upgrade to this
-/// implementation keeps.
+/// @notice The bitmap next to records it did not write: `messageStatus` entries of messages that
+/// were processed before the bitmap existed, the legacy status check that keeps honouring them,
+/// hashes marked by `init3`, and an upgrade from one bitmap implementation to the next.
 /// @dev The implementation deployed before the bitmap recorded every received message as one
 /// `messageStatus` entry, in the mapping at slot 252, and wrote nothing at slot 257, which was
-/// part of its storage gap. That implementation is not part of this repository any more, so the
-/// tests write its records straight into the proxy's storage, at the slots it used, instead of
-/// producing them through it. What is under test is this implementation reading them.
+/// part of its storage gap. These tests write such entries straight into the proxy's storage,
+/// which also reaches statuses no claim leaves behind. `Bridge2_processedBitmapLegacy.t.sol`
+/// produces the same records by running that implementation and upgrades the proxy from it.
 /// @custom:security-contact security@taiko.xyz
 contract TestBridge2_processedBitmapUpgrade is TestBridge2BitmapBase {
     /// @dev The ID of a message that was processed before the bitmap existed.
     uint64 private constant _LEGACY_ID = 350;
 
-    /// @dev Taiko's `nextMessageId` at the upgrade in the scenario: every ID below it may have a
-    /// legacy record, every ID from it on is recorded on the bitmap.
-    uint64 private constant _TAIKO_NEXT_ID_AT_UPGRADE = 400;
+    /// @dev The ID of a message that is processed with the bitmap in place.
+    uint64 private constant _BITMAP_ID = 400;
 
     /// @dev The slot that holds `Bridge.nextMessageId`, see `Bridge_Layout.sol`.
     uint256 private constant _NEXT_MESSAGE_ID_SLOT = 251;
@@ -29,18 +28,6 @@ contract TestBridge2_processedBitmapUpgrade is TestBridge2BitmapBase {
     /// @dev The ERC-1967 implementation slot of the bridge proxy.
     bytes32 private constant _IMPLEMENTATION_SLOT =
         0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
-
-    /// @dev The messages a bridge had handled before the upgrade.
-    struct LegacyMessages {
-        // Received from Taiko and delivered.
-        IBridge.Message delivered;
-        // Received from Taiko and left RETRIABLE.
-        IBridge.Message parked;
-        // Received from Taiko, left RETRIABLE and then failed.
-        IBridge.Message failed;
-        // Sent to Taiko and recalled.
-        IBridge.Message recalled;
-    }
 
     // ---------------------------------------------------------------
     // The legacy status check
@@ -179,8 +166,8 @@ contract TestBridge2_processedBitmapUpgrade is TestBridge2BitmapBase {
     /// bitmap does not release its message ID. Another message under that ID stays blocked until
     /// the owner releases the ID through `clearProcessedIds`.
     function test_init3_DoesNotReleaseTheMessageId() public {
-        IBridge.Message memory forged = _taikoMessage(_TAIKO_NEXT_ID_AT_UPGRADE, David);
-        IBridge.Message memory genuine = _taikoMessage(_TAIKO_NEXT_ID_AT_UPGRADE, Zachary);
+        IBridge.Message memory forged = _taikoMessage(_BITMAP_ID, David);
+        IBridge.Message memory genuine = _taikoMessage(_BITMAP_ID, Zachary);
         assertEq(uint8(_process(forged, Carol)), uint8(IBridge.Status.DONE));
 
         bytes32[] memory hashes = new bytes32[](1);
@@ -204,116 +191,20 @@ contract TestBridge2_processedBitmapUpgrade is TestBridge2BitmapBase {
     // Upgrade
     // ---------------------------------------------------------------
 
-    /// @notice Upgrading a proxy that holds legacy records to this implementation leaves its
-    /// storage as it was: the message counter, the owner, every `messageStatus` entry, and an
-    /// empty bitmap, whose slot is untouched. `getMessageStatus` reports every legacy message by
-    /// its `messageStatus` entry.
-    function test_upgradeTo_KeepsLegacyRecordsAndLeavesTheBitmapEmpty() public {
-        LegacyMessages memory legacy = _plantLegacyRecords();
-        bytes32 counterSlot = vm.load(address(eBridge), bytes32(_NEXT_MESSAGE_ID_SLOT));
-        address owner = eBridge.owner();
-        assertEq(eBridge.nextMessageId(), 3);
-
-        _upgradeToNewImpl();
-
-        assertEq(eBridge.nextMessageId(), 3);
-        assertEq(vm.load(address(eBridge), bytes32(_NEXT_MESSAGE_ID_SLOT)), counterSlot);
-        assertEq(eBridge.owner(), owner);
-        _assertRecord(legacy.delivered, IBridge.Status.DONE, false);
-        _assertRecord(legacy.parked, IBridge.Status.RETRIABLE, false);
-        _assertRecord(legacy.failed, IBridge.Status.FAILED, false);
-        _assertRecord(legacy.recalled, IBridge.Status.RECALLED, false);
-
-        // The bitmap starts out empty: its slot was an unused gap slot before.
-        assertEq(vm.load(address(eBridge), bytes32(PROCESSED_IDS_SLOT)), bytes32(0), "slot 257");
-        assertEq(_word(taikoChainId, _LEGACY_ID), 0, "bitmap word");
-
-        // The counter carries on where it was.
-        vm.deal(Carol, VALUE);
-        vm.prank(Carol);
-        (, IBridge.Message memory next) =
-            eBridge.sendMessage{ value: VALUE }(_l1ToL2Message(Carol, VALUE));
-        assertEq(next.id, 3);
-        assertEq(eBridge.nextMessageId(), 4);
-    }
-
-    /// @notice After the upgrade the messages handled before it stay unprocessable, a legacy
-    /// RETRIABLE message is still delivered by a retry, and messages claimed from then on are
-    /// recorded on the bitmap, which is first written by the first of them.
-    /// @dev The scenario: Taiko has assigned the message IDs below 400 when the upgrade happens.
-    /// The IDs 350 to 352 were processed before it; 399 was sent before it and is claimed after
-    /// it; 400 is the first message sent after it.
-    function test_upgradeTo_OldMessagesStayUnprocessableAndNewOnesUseTheBitmap() public {
-        LegacyMessages memory legacy = _plantLegacyRecords();
-        uint256 bridgeBalance = address(eBridge).balance;
-        _upgradeToNewImpl();
-
-        // Nothing handled before the upgrade is processed again, and trying leaves the bitmap
-        // unwritten.
-        _assertNotProcessable(legacy.delivered);
-        _assertNotProcessable(legacy.parked);
-        _assertNotProcessable(legacy.failed);
-        rejectingRecipient.setRejecting(false);
-        _assertNotProcessable(legacy.parked);
-        _assertNotProcessable(legacy.failed);
-        assertEq(_word(taikoChainId, _LEGACY_ID), 0, "bitmap word before first use");
-        assertEq(vm.load(address(eBridge), bytes32(PROCESSED_IDS_SLOT)), bytes32(0), "slot 257");
-
-        // The parked message is delivered by a retry, the failed one stays failed.
-        vm.prank(Carol);
-        eBridge.retryMessage(legacy.parked, false);
-        _assertRecord(legacy.parked, IBridge.Status.DONE, false);
-        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
-        vm.prank(Bob);
-        eBridge.retryMessage(legacy.failed, false);
-        assertEq(address(rejectingRecipient).balance, VALUE);
-
-        // A message sent before the upgrade and claimed after it, and the first message sent
-        // after it, both go on the bitmap, in the word the legacy IDs lie in.
-        IBridge.Message memory unclaimed = _taikoMessage(_TAIKO_NEXT_ID_AT_UPGRADE - 1, Zachary);
-        IBridge.Message memory fresh = _taikoMessage(_TAIKO_NEXT_ID_AT_UPGRADE, Zachary);
-        bytes32 wordSlot = _wordSlot(taikoChainId, _LEGACY_ID);
-        assertEq(_wordSlot(taikoChainId, _TAIKO_NEXT_ID_AT_UPGRADE), wordSlot);
-
-        _deliverWritingOnly(unclaimed, wordSlot);
-        _deliverWritingOnly(fresh, wordSlot);
-
-        assertEq(
-            _word(taikoChainId, _LEGACY_ID),
-            _bit(_TAIKO_NEXT_ID_AT_UPGRADE - 1) | _bit(_TAIKO_NEXT_ID_AT_UPGRADE),
-            "bitmap word"
-        );
-        _assertRecord(unclaimed, IBridge.Status.NEW, true);
-        _assertRecord(fresh, IBridge.Status.NEW, true);
-        _assertNotProcessable(unclaimed);
-        _assertNotProcessable(fresh);
-
-        // The legacy messages are still told apart by their status entries alone, and the
-        // mapping's own slot is never written.
-        _assertRecord(legacy.delivered, IBridge.Status.DONE, false);
-        _assertRecord(legacy.failed, IBridge.Status.FAILED, false);
-        _assertNotProcessable(legacy.delivered);
-        _assertNotProcessable(legacy.parked);
-        assertEq(vm.load(address(eBridge), bytes32(PROCESSED_IDS_SLOT)), bytes32(0), "slot 257");
-
-        assertEq(Zachary.balance, 2 * VALUE);
-        assertEq(address(eBridge).balance, bridgeBalance - 3 * VALUE);
-    }
-
     /// @notice A later implementation that reads the bitmap keeps every message that was recorded
     /// on it unprocessable: the bits live in the proxy's storage and survive the upgrade.
     function test_upgradeTo_KeepsProcessedIds() public {
-        IBridge.Message memory delivered = _taikoMessage(_TAIKO_NEXT_ID_AT_UPGRADE, Zachary);
+        IBridge.Message memory delivered = _taikoMessage(_BITMAP_ID, Zachary);
         IBridge.Message memory parked =
-            _taikoMessage(_TAIKO_NEXT_ID_AT_UPGRADE + 1, address(rejectingRecipient));
+            _taikoMessage(_BITMAP_ID + 1, address(rejectingRecipient));
         _process(delivered, Carol);
         _process(parked, Carol);
-        uint256 word = _word(taikoChainId, _TAIKO_NEXT_ID_AT_UPGRADE);
-        assertEq(word, _bit(_TAIKO_NEXT_ID_AT_UPGRADE) | _bit(_TAIKO_NEXT_ID_AT_UPGRADE + 1));
+        uint256 word = _word(taikoChainId, _BITMAP_ID);
+        assertEq(word, _bit(_BITMAP_ID) | _bit(_BITMAP_ID + 1));
 
         _upgradeToNewImpl();
 
-        assertEq(_word(taikoChainId, _TAIKO_NEXT_ID_AT_UPGRADE), word, "bitmap word");
+        assertEq(_word(taikoChainId, _BITMAP_ID), word, "bitmap word");
         _assertRecord(delivered, IBridge.Status.NEW, true);
         _assertRecord(parked, IBridge.Status.RETRIABLE, true);
         _assertNotProcessable(delivered);
@@ -348,31 +239,6 @@ contract TestBridge2_processedBitmapUpgrade is TestBridge2BitmapBase {
     // ---------------------------------------------------------------
     // Private Functions
     // ---------------------------------------------------------------
-
-    /// @dev Gives the bridge the records of an earlier life: three messages sent to Taiko, the
-    /// last of them recalled, and three messages received from Taiko with the legacy status
-    /// entries of a delivered, a parked and a failed message. None of them has a bit.
-    /// @return legacy_ The recalled message and the three received ones.
-    function _plantLegacyRecords() private returns (LegacyMessages memory legacy_) {
-        vm.deal(Carol, 3 * VALUE);
-        IBridge.Message memory outgoing = _l1ToL2Message(Carol, VALUE);
-        for (uint256 i; i < 3; ++i) {
-            vm.prank(Carol);
-            (, legacy_.recalled) = eBridge.sendMessage{ value: VALUE }(outgoing);
-        }
-        vm.prank(Carol);
-        eBridge.recallMessage(legacy_.recalled, FAKE_PROOF);
-
-        legacy_.delivered = _taikoMessage(_LEGACY_ID, Zachary);
-        legacy_.parked = _taikoMessage(_LEGACY_ID + 1, address(rejectingRecipient));
-        legacy_.failed = _taikoMessage(_LEGACY_ID + 2, address(rejectingRecipient));
-        _storeLegacyStatus(legacy_.delivered, IBridge.Status.DONE);
-        _storeLegacyStatus(legacy_.parked, IBridge.Status.RETRIABLE);
-        _storeLegacyStatus(legacy_.failed, IBridge.Status.FAILED);
-
-        assertEq(vm.load(address(eBridge), bytes32(PROCESSED_IDS_SLOT)), bytes32(0), "slot 257");
-        assertEq(_word(taikoChainId, _LEGACY_ID), 0, "bitmap word");
-    }
 
     /// @dev Upgrades the bridge proxy to a newly deployed implementation, keeping its storage.
     /// @return impl_ The new implementation.
