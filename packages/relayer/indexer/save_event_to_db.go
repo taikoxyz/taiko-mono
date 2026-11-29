@@ -104,14 +104,14 @@ func (i *Indexer) saveEventToDB(
 			// was reorged out. The caller queues it again, so the stored status has to follow.
 			if i.watchMode == CrawlPastBlocks &&
 				existingEvent.Status == relayer.EventStatusDone && eventStatus == relayer.EventStatusNew {
+				if err := i.eventRepo.UpdateStatus(ctx, id, relayer.EventStatusNew); err != nil {
+					return 0, errors.Wrap(err, fmt.Sprintf("i.eventRepo.UpdateStatus, id: %v", id))
+				}
+
 				slog.Info("message stored as done is new on the destination bridge again",
 					"msgHash", msgHash,
 					"id", id,
 				)
-
-				if err := i.eventRepo.UpdateStatus(ctx, id, relayer.EventStatusNew); err != nil {
-					return 0, errors.Wrap(err, fmt.Sprintf("i.eventRepo.UpdateStatus, id: %v", id))
-				}
 			}
 		}
 	}

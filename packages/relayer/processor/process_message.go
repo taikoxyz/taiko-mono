@@ -44,7 +44,7 @@ func (p *Processor) eventStatusFromMsgHash(
 
 	defer cancel()
 
-	return relayer.DestMessageStatus(&bind.CallOpts{Context: ctx}, p.destBridge, event)
+	return p.destMessageStatus.Read(&bind.CallOpts{Context: ctx}, p.destBridge, event)
 }
 
 // processMessage prepares and calls `processMessage` on the bridge, given a
@@ -126,6 +126,20 @@ func (p *Processor) processMessage(
 		p.relayerAddr,
 		uint64(msgBody.Event.Message.GasLimit),
 	) {
+		// The message is acked here, and the bridge has just said what became of it. The stored
+		// status can still say new: someone else claimed the message, or a crawl queued it on a
+		// stale read. internal is only set for an actual queue message, whose ID is its row's.
+		if msg.Internal != nil && eventStatus != relayer.EventStatusNew {
+			if err := p.eventRepo.UpdateStatus(ctx, msgBody.ID, eventStatus); err != nil {
+				// The message is not claimable either way, so a failed write must not fail it.
+				slog.Error("error storing the status of a message that is not claimable",
+					"id", msgBody.ID,
+					"status", eventStatus.String(),
+					"err", err.Error(),
+				)
+			}
+		}
+
 		return false, msgBody.TimesRetried, nil
 	}
 
@@ -197,11 +211,9 @@ func (p *Processor) processMessage(
 		return false, msgBody.TimesRetried, err
 	}
 
-	messageStatus, err := relayer.DestMessageStatus(&bind.CallOpts{
-		Context: ctx,
-	}, p.destBridge, msgBody.Event)
+	messageStatus, err := p.eventStatusFromMsgHash(ctx, msgBody.Event)
 	if err != nil {
-		return false, msgBody.TimesRetried, errors.Wrap(err, "relayer.DestMessageStatus")
+		return false, msgBody.TimesRetried, errors.Wrap(err, "p.eventStatusFromMsgHash after the claim")
 	}
 
 	// internal will only be set if it's an actual queue message, not a targeted

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
@@ -16,7 +17,21 @@ import (
 // executionRevertedErrorCode is the JSON-RPC error code of a call that reverted.
 const executionRevertedErrorCode = 3
 
-// DestMessageStatus returns the status of a sent message on its destination bridge.
+// ErrStaleBridgeRead is returned for a getMessageStatus call that was answered as if the bridge
+// did not have the function, by a reader that has seen the bridge answer it. The answer comes
+// from a node whose state is older than the bridge upgrade, so the read is worth repeating.
+var ErrStaleBridgeRead = errors.New("getMessageStatus is missing on a bridge that has answered it before")
+
+// MessageStatusReader reads the status of sent messages on a destination bridge and remembers
+// whether that bridge has answered getMessageStatus, so there has to be one per destination
+// bridge. The zero value is ready to use, and a reader is safe for concurrent use.
+type MessageStatusReader struct {
+	// hasGetMessageStatus is set once getMessageStatus has answered. It is not persisted: after a
+	// restart it is unset until the first status is read.
+	hasGetMessageStatus atomic.Bool
+}
+
+// Read returns the status of a sent message on its destination bridge.
 //
 // The status is read with getMessageStatus. messageStatus does not tell whether a message was
 // delivered: a bridge that records processed messages in its ID bitmap keeps no messageStatus
@@ -29,20 +44,32 @@ const executionRevertedErrorCode = 3
 // carries data included, because falling back on it would read a delivered message as NEW and
 // send a claim for it.
 //
+// Once the bridge has answered getMessageStatus, the fallback is closed for good and a revert
+// without data is returned as ErrStaleBridgeRead. A bridge with the bitmap cannot be moved back
+// to an implementation without it, so such a revert no longer says that the bridge lacks the
+// function. It comes from a node that has not reached the upgrade yet, and the messageStatus
+// read that would follow could reach one that has, where it reads NEW for a delivered message.
+//
 // getMessageStatus does not authenticate the message, and its DONE may rest on the source chain
 // and message ID alone, so the event has to be one the source bridge emitted.
-func DestMessageStatus(
+func (r *MessageStatusReader) Read(
 	opts *bind.CallOpts,
 	destBridge Bridge,
 	event *bridge.BridgeMessageSent,
 ) (EventStatus, error) {
 	status, err := destBridge.GetMessageStatus(opts, event.Message)
 	if err == nil {
+		r.hasGetMessageStatus.Store(true)
+
 		return EventStatus(status), nil
 	}
 
 	if !isExecutionReverted(err) || hasRevertData(err) {
 		return 0, fmt.Errorf("destBridge.GetMessageStatus: %w", err)
+	}
+
+	if r.hasGetMessageStatus.Load() {
+		return 0, fmt.Errorf("destBridge.GetMessageStatus: %w: %v", ErrStaleBridgeRead, err)
 	}
 
 	// Every status read takes this path until the bridge is upgraded.

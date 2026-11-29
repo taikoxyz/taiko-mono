@@ -486,6 +486,17 @@ func TestIsTransientProcessMessageError(t *testing.T) {
 			err:  fmt.Errorf("aborted tx send due to critical error: %w", core.ErrNonceTooLow),
 			want: true,
 		},
+		{
+			// A status answered by a node behind the bridge upgrade says nothing about the message,
+			// and dead-lettering on it would lose a claim. Its text is a revert's, which is not
+			// retried, so only the sentinel tells it apart.
+			name: "a status read from before the bridge upgrade",
+			err: fmt.Errorf(
+				"p.eventStatusFromMsgHash: destBridge.GetMessageStatus: %w: execution reverted",
+				relayer.ErrStaleBridgeRead,
+			),
+			want: true,
+		},
 	}
 
 	for _, tt := range tests {

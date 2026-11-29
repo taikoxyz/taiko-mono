@@ -142,5 +142,5 @@ func (i *Indexer) eventStatusFromMsgHash(
 
 	defer cancel()
 
-	return relayer.DestMessageStatus(&bind.CallOpts{Context: ctx}, i.destBridge, event)
+	return i.destMessageStatus.Read(&bind.CallOpts{Context: ctx}, i.destBridge, event)
 }

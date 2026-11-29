@@ -244,6 +244,17 @@ func TestCrawlRequeuesAStoredMessageWhoseProcessedIDWasCleared(t *testing.T) {
 	require.Equal(t, relayer.EventStatusDone, storedStatus())
 	require.Empty(t, q.published)
 
+	// An operator finds the row by the ID the forged message took, which the README's query reads
+	// from the stored event at $.Message.Id.
+	var (
+		stored        map[string]json.RawMessage
+		storedMessage map[string]interface{}
+	)
+
+	require.NoError(t, json.Unmarshal(repo.SavedEvents()[0].Data, &stored))
+	require.NoError(t, json.Unmarshal(stored["Message"], &storedMessage))
+	require.EqualValues(t, genuine.Id, storedMessage["Id"])
+
 	// From here on the source event is only ever read back from its block by the crawler.
 	svc.watchMode = CrawlPastBlocks
 	svc.syncMode = Resync

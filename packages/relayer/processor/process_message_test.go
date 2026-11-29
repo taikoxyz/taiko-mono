@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/big"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -800,6 +801,189 @@ func Test_ProcessMessage_storesADeliveredMessageAsDone(t *testing.T) {
 			assert.Equal(t, float64(1), testutil.ToFloat64(relayer.DoneEvents)-doneBefore)
 		})
 	}
+}
+
+// The first eligibility check reads getMessageStatus: a delivered message is acked there,
+// before confirmations, proof generation or the pre-estimate check.
+func Test_ProcessMessage_firstCheckAcksADeliveredMessage(t *testing.T) {
+	p := newTestProcessor(false)
+	p.destBridge = &mock.Bridge{HasGetMessageStatus: true, GetMessageStatusResult: relayer.EventStatusDone}
+	txManager := &candidateTxManager{}
+	p.txmgr = txManager
+
+	// The mock bridge's messageStatus reports SuccessMsgHash, which this event carries, as NEW.
+	body, err := json.Marshal(queue.QueueMessageSentBody{Event: newProcessMessageEvent(1), ID: 1})
+	require.NoError(t, err)
+
+	shouldRequeue, _, err := p.processMessage(context.Background(), queue.Message{Body: body})
+
+	require.NoError(t, err)
+	assert.False(t, shouldRequeue)
+	assert.Nil(t, txManager.candidate)
+}
+
+// updateStatusErrRepo fails every status write.
+type updateStatusErrRepo struct {
+	*mock.EventRepository
+}
+
+func (r *updateStatusErrRepo) UpdateStatus(context.Context, int, relayer.EventStatus) error {
+	return errors.New("record not found")
+}
+
+// A message acked at the first check leaves the queue for good, so what the bridge said about it
+// is stored on the way out. Without that, a row that says new for a delivered message, because
+// someone else claimed it or because a crawl queued it on a stale read, keeps saying so.
+func Test_ProcessMessage_firstCheckStoresTheStatusOfAMessageItAcks(t *testing.T) {
+	tests := []struct {
+		name       string
+		onBridge   relayer.EventStatus
+		internal   interface{}
+		failWrites bool
+		wantStored relayer.EventStatus
+	}{
+		{
+			name:       "delivered",
+			onBridge:   relayer.EventStatusDone,
+			internal:   struct{}{},
+			wantStored: relayer.EventStatusDone,
+		},
+		{
+			name:       "left retriable",
+			onBridge:   relayer.EventStatusRetriable,
+			internal:   struct{}{},
+			wantStored: relayer.EventStatusRetriable,
+		},
+		{
+			// A transaction targeted by flag carries no row ID, and whatever its body says is one
+			// must not be written to.
+			name:       "delivered, not from the queue",
+			onBridge:   relayer.EventStatusDone,
+			internal:   nil,
+			wantStored: relayer.EventStatusNew,
+		},
+		{
+			// The message is not claimable whether or not the write succeeds, so it is acked.
+			name:       "delivered, the write fails",
+			onBridge:   relayer.EventStatusDone,
+			internal:   struct{}{},
+			failWrites: true,
+			wantStored: relayer.EventStatusNew,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newTestProcessor(false)
+			p.destBridge = &mock.Bridge{HasGetMessageStatus: true, GetMessageStatusResult: tt.onBridge}
+			txManager := &candidateTxManager{}
+			p.txmgr = txManager
+			repo := mock.NewEventRepository()
+			p.eventRepo = repo
+
+			if tt.failWrites {
+				p.eventRepo = &updateStatusErrRepo{EventRepository: repo}
+			}
+
+			event := newProcessMessageEvent(1)
+
+			saved, err := repo.Save(context.Background(), &relayer.SaveEventOpts{
+				Name:        relayer.EventNameMessageSent,
+				Event:       relayer.EventNameMessageSent,
+				Data:        "{}",
+				ChainID:     mock.MockChainID,
+				DestChainID: mock.MockChainID,
+				Status:      relayer.EventStatusNew,
+				MsgHash:     common.Hash(event.MsgHash).Hex(),
+			})
+			require.NoError(t, err)
+
+			body, err := json.Marshal(queue.QueueMessageSentBody{Event: event, ID: saved.ID})
+			require.NoError(t, err)
+
+			shouldRequeue, _, err := p.processMessage(
+				context.Background(),
+				queue.Message{Body: body, Internal: tt.internal},
+			)
+
+			require.NoError(t, err)
+			assert.False(t, shouldRequeue)
+			assert.Nil(t, txManager.candidate)
+			assert.Equal(t, tt.wantStored, repo.SavedEvents()[0].Status)
+		})
+	}
+}
+
+// slowAfterClaimBridge reports the message as new until the claim is sent, and from then on does
+// not answer before its caller gives up, or before a wait no bounded read gets to the end of.
+type slowAfterClaimBridge struct {
+	mock.Bridge
+	claimed atomic.Bool
+}
+
+func (b *slowAfterClaimBridge) GetMessageStatus(opts *bind.CallOpts, _ bridge.IBridgeMessage) (uint8, error) {
+	if !b.claimed.Load() {
+		return uint8(relayer.EventStatusNew), nil
+	}
+
+	select {
+	case <-opts.Context.Done():
+		return 0, opts.Context.Err()
+	case <-time.After(5 * time.Second):
+		return uint8(relayer.EventStatusDone), nil
+	}
+}
+
+// slowAfterClaimTxManager sends the claim that makes slowAfterClaimBridge slow.
+type slowAfterClaimTxManager struct {
+	mock.TxManager
+	bridge *slowAfterClaimBridge
+}
+
+func (m *slowAfterClaimTxManager) Send(context.Context, txmgr.TxCandidate) (*types.Receipt, error) {
+	m.bridge.claimed.Store(true)
+
+	return &types.Receipt{Status: types.ReceiptStatusSuccessful}, nil
+}
+
+// The status read after the claim is bounded like the reads before it. Its failure is a timeout,
+// which keeps the message for another try instead of holding the worker on a node that hangs.
+func Test_ProcessMessage_boundsTheStatusReadAfterTheClaim(t *testing.T) {
+	p := newTestProcessor(false)
+	p.ethClientTimeout = 50 * time.Millisecond
+	destBridge := &slowAfterClaimBridge{}
+	p.destBridge = destBridge
+	p.txmgr = &slowAfterClaimTxManager{bridge: destBridge}
+
+	body, err := json.Marshal(queue.QueueMessageSentBody{Event: newProcessMessageEvent(1), ID: 1})
+	require.NoError(t, err)
+
+	_, _, err = p.processMessage(context.Background(), queue.Message{Body: body})
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.True(t, isTransientProcessMessageError(err))
+}
+
+// The processor keeps one reader for its destination bridge, so what a read has learned about
+// the bridge holds for the reads after it: once getMessageStatus has answered, a node that
+// answers as if the bridge lacked it is not taken at its word, and the message is retried.
+func Test_eventStatusFromMsgHashDoesNotFallBackOnceTheBridgeHasAnswered(t *testing.T) {
+	p := newTestProcessor(false)
+	destBridge := &mock.Bridge{HasGetMessageStatus: true, GetMessageStatusResult: relayer.EventStatusDone}
+	p.destBridge = destBridge
+
+	status, err := p.eventStatusFromMsgHash(context.Background(), newProcessMessageEvent(0))
+	require.NoError(t, err)
+	require.Equal(t, relayer.EventStatusDone, status)
+
+	// A node behind the bridge upgrade. Its messageStatus has NEW ready for this event.
+	destBridge.HasGetMessageStatus = false
+
+	status, err = p.eventStatusFromMsgHash(context.Background(), newProcessMessageEvent(0))
+
+	require.ErrorIs(t, err, relayer.ErrStaleBridgeRead)
+	assert.Equal(t, relayer.EventStatus(0), status)
+	assert.True(t, isTransientProcessMessageError(err))
 }
 
 func TestGenerateEncodedSignalProofUsesDestChainCheckpoint(t *testing.T) {

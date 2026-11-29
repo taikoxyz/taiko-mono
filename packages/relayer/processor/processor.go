@@ -87,6 +87,9 @@ type Processor struct {
 	destERC721Vault  relayer.TokenVault
 	destQuotaManager relayer.QuotaManager
 
+	// destMessageStatus reads message statuses from destBridge, and from no other bridge.
+	destMessageStatus relayer.MessageStatusReader
+
 	prover *proof.Prover
 
 	relayerAddr             common.Address
@@ -790,6 +793,9 @@ func isTransientProcessMessageError(err error) bool {
 		// dead-lettered, and the dead-letter queue has no consumer. A claim nobody had processed
 		// was parked there for good. The sentinel is %w-wrapped, so this matches it exactly.
 		errors.Is(err, core.ErrNonceTooLow) ||
+		// The status came from a node whose state is older than the bridge upgrade. That says
+		// nothing about the message, and the next read can reach a node that is caught up.
+		errors.Is(err, relayer.ErrStaleBridgeRead) ||
 		isTransientRPCError(err) ||
 		strings.Contains(err.Error(), "timeout") ||
 		strings.Contains(err.Error(), "i/o") ||

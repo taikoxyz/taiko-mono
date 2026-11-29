@@ -76,6 +76,31 @@ func Test_eventStatusFromMsgHash(t *testing.T) {
 	}
 }
 
+// The indexer keeps one reader for its destination bridge, so what a read has learned about the
+// bridge holds for the reads after it: once getMessageStatus has answered, a node that answers
+// as if the bridge lacked it is not taken at its word. Its messageStatus would read new for a
+// delivered message, and the indexer would queue it.
+func Test_eventStatusFromMsgHashDoesNotFallBackOnceTheBridgeHasAnswered(t *testing.T) {
+	svc, _ := newTestService(Sync, FilterAndSubscribe)
+	destBridge := &mock.Bridge{HasGetMessageStatus: true, GetMessageStatusResult: relayer.EventStatusDone}
+	svc.destBridge = destBridge
+
+	// The mock bridge's messageStatus reports SuccessMsgHash as NEW.
+	event := &bridge.BridgeMessageSent{MsgHash: mock.SuccessMsgHash}
+
+	status, err := svc.eventStatusFromMsgHash(context.Background(), event)
+	require.NoError(t, err)
+	require.Equal(t, relayer.EventStatusDone, status)
+
+	// A node behind the bridge upgrade.
+	destBridge.HasGetMessageStatus = false
+
+	status, err = svc.eventStatusFromMsgHash(context.Background(), event)
+
+	require.ErrorIs(t, err, relayer.ErrStaleBridgeRead)
+	assert.Equal(t, relayer.EventStatus(0), status)
+}
+
 // publishRecordingQueue records the messages handed to the processor.
 type publishRecordingQueue struct {
 	mock.Queue
@@ -178,6 +203,9 @@ func TestHandleMessageSentEventOnAStoredMessage(t *testing.T) {
 			wantPublished: 0,
 		},
 		{
+			// Also a message whose processed ID was cleared, when its row never said delivered: the
+			// forged message took the ID while the processor was at work on the genuine one, which
+			// it then gave up at its last check before the claim, without a write.
 			name:          "crawl, not delivered yet",
 			watchMode:     CrawlPastBlocks,
 			stored:        relayer.EventStatusNew,

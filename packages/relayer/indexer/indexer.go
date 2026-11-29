@@ -86,6 +86,9 @@ type Indexer struct {
 	bridge     relayer.Bridge
 	destBridge relayer.Bridge
 
+	// destMessageStatus reads message statuses from destBridge, and from no other bridge.
+	destMessageStatus relayer.MessageStatusReader
+
 	signalService *signalservice.SignalService
 
 	blockBatchSize      uint64

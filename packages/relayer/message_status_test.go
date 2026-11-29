@@ -7,6 +7,8 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -129,7 +131,7 @@ func destMessageStatusEvent() *bridge.BridgeMessageSent {
 }
 
 // getMessageStatus answers for every message, so its answer is final and costs one call.
-func TestDestMessageStatusReturnsWhatGetMessageStatusAnswers(t *testing.T) {
+func TestMessageStatusReaderReturnsWhatGetMessageStatusAnswers(t *testing.T) {
 	for _, status := range allEventStatuses {
 		t.Run(status.String(), func(t *testing.T) {
 			// messageStatus would say something else, and would fail the call, if it were read.
@@ -141,7 +143,7 @@ func TestDestMessageStatusReturnsWhatGetMessageStatusAnswers(t *testing.T) {
 			opts := &bind.CallOpts{Context: context.Background()}
 			event := destMessageStatusEvent()
 
-			got, err := DestMessageStatus(opts, b, event)
+			got, err := new(MessageStatusReader).Read(opts, b, event)
 
 			require.NoError(t, err)
 			assert.Equal(t, status, got)
@@ -155,14 +157,14 @@ func TestDestMessageStatusReturnsWhatGetMessageStatusAnswers(t *testing.T) {
 
 // A bridge implementation without getMessageStatus reverts the call without data. Its
 // messageStatus holds every status, and the relayer has to keep working against it.
-func TestDestMessageStatusFallsBackToMessageStatusWhenGetMessageStatusReverts(t *testing.T) {
+func TestMessageStatusReaderFallsBackToMessageStatusWhenGetMessageStatusReverts(t *testing.T) {
 	for _, status := range allEventStatuses {
 		t.Run(status.String(), func(t *testing.T) {
 			b := &statusBridge{statusErr: errReverted, hashStatus: status}
 			opts := &bind.CallOpts{Context: context.Background()}
 			event := destMessageStatusEvent()
 
-			got, err := DestMessageStatus(opts, b, event)
+			got, err := new(MessageStatusReader).Read(opts, b, event)
 
 			require.NoError(t, err)
 			assert.Equal(t, status, got)
@@ -176,7 +178,7 @@ func TestDestMessageStatusFallsBackToMessageStatusWhenGetMessageStatusReverts(t 
 }
 
 // The forms in which a node says that a call reverted and returned nothing.
-func TestDestMessageStatusFallsBackOnARevertWithoutData(t *testing.T) {
+func TestMessageStatusReaderFallsBackOnARevertWithoutData(t *testing.T) {
 	tests := []struct {
 		name string
 		err  error
@@ -224,7 +226,7 @@ func TestDestMessageStatusFallsBackOnARevertWithoutData(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			b := &statusBridge{statusErr: tt.err, hashStatus: EventStatusRetriable}
 
-			got, err := DestMessageStatus(&bind.CallOpts{}, b, destMessageStatusEvent())
+			got, err := new(MessageStatusReader).Read(&bind.CallOpts{}, b, destMessageStatusEvent())
 
 			require.NoError(t, err)
 			assert.Equal(t, EventStatusRetriable, got)
@@ -235,7 +237,7 @@ func TestDestMessageStatusFallsBackOnARevertWithoutData(t *testing.T) {
 
 // A revert that returns data is the bridge's own, which a bridge without getMessageStatus cannot
 // raise. The status is unknown then, and messageStatus would call a delivered message NEW.
-func TestDestMessageStatusReturnsARevertThatCarriesData(t *testing.T) {
+func TestMessageStatusReaderReturnsARevertThatCarriesData(t *testing.T) {
 	reason := reasonRevertData(t, "B_SOMETHING")
 
 	tests := []struct {
@@ -274,7 +276,7 @@ func TestDestMessageStatusReturnsARevertThatCarriesData(t *testing.T) {
 			// messageStatus has an answer ready, which must not be taken.
 			b := &statusBridge{statusErr: tt.err, hashStatus: EventStatusNew}
 
-			got, err := DestMessageStatus(&bind.CallOpts{}, b, destMessageStatusEvent())
+			got, err := new(MessageStatusReader).Read(&bind.CallOpts{}, b, destMessageStatusEvent())
 
 			require.ErrorContains(t, err, "destBridge.GetMessageStatus")
 			assert.Equal(t, tt.err, errors.Unwrap(err))
@@ -286,7 +288,7 @@ func TestDestMessageStatusReturnsARevertThatCarriesData(t *testing.T) {
 
 // Only a revert without data means the bridge has no getMessageStatus. Anything else leaves the
 // status unknown, and reading it from messageStatus instead would call a delivered message NEW.
-func TestDestMessageStatusReturnsAGetMessageStatusErrorThatIsNotARevert(t *testing.T) {
+func TestMessageStatusReaderReturnsAGetMessageStatusErrorThatIsNotARevert(t *testing.T) {
 	tests := []struct {
 		name string
 		err  error
@@ -322,7 +324,7 @@ func TestDestMessageStatusReturnsAGetMessageStatusErrorThatIsNotARevert(t *testi
 			// messageStatus has an answer ready, which must not be taken.
 			b := &statusBridge{statusErr: tt.err, hashStatus: EventStatusNew}
 
-			got, err := DestMessageStatus(&bind.CallOpts{}, b, destMessageStatusEvent())
+			got, err := new(MessageStatusReader).Read(&bind.CallOpts{}, b, destMessageStatusEvent())
 
 			require.ErrorContains(t, err, "destBridge.GetMessageStatus")
 			// Wrapped rather than flattened: the processor tells a transient failure by its type.
@@ -333,7 +335,7 @@ func TestDestMessageStatusReturnsAGetMessageStatusErrorThatIsNotARevert(t *testi
 	}
 }
 
-func TestDestMessageStatusReturnsAnErrorOfTheFallbackRead(t *testing.T) {
+func TestMessageStatusReaderReturnsAnErrorOfTheFallbackRead(t *testing.T) {
 	// Not even a revert is read as a status here: messageStatus exists on every implementation.
 	for _, callErr := range []error{
 		&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")},
@@ -341,12 +343,157 @@ func TestDestMessageStatusReturnsAnErrorOfTheFallbackRead(t *testing.T) {
 	} {
 		b := &statusBridge{statusErr: errReverted, hashStatusErr: callErr}
 
-		got, err := DestMessageStatus(&bind.CallOpts{}, b, destMessageStatusEvent())
+		got, err := new(MessageStatusReader).Read(&bind.CallOpts{}, b, destMessageStatusEvent())
 
 		require.ErrorContains(t, err, "destBridge.MessageStatus")
 		assert.Equal(t, callErr, errors.Unwrap(err))
 		assert.Equal(t, EventStatus(0), got)
 	}
+}
+
+// Until getMessageStatus has answered, every revert without data means a bridge without the
+// function, however often it comes.
+func TestMessageStatusReaderKeepsFallingBackBeforeTheBridgeHasAnswered(t *testing.T) {
+	reader := new(MessageStatusReader)
+	b := &statusBridge{statusErr: errReverted, hashStatus: EventStatusRetriable}
+
+	for range 3 {
+		got, err := reader.Read(&bind.CallOpts{}, b, destMessageStatusEvent())
+
+		require.NoError(t, err)
+		assert.Equal(t, EventStatusRetriable, got)
+	}
+
+	assert.Equal(t, 3, b.hashStatusCalls)
+}
+
+// Once the bridge has answered getMessageStatus, a revert without data no longer says that it
+// lacks the function. The answer comes from a node behind the bridge upgrade, and the
+// messageStatus read that would follow could reach a node past it, where a delivered message
+// reads NEW. Every other failure is what it was before.
+func TestMessageStatusReaderDoesNotFallBackOnceTheBridgeHasAnswered(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")}
+
+	tests := []struct {
+		name      string
+		err       error
+		wantStale bool
+	}{
+		{name: "revert without data", err: errReverted, wantStale: true},
+		{name: "revert without a data field", err: jsonRPCError{code: 3, msg: "execution reverted"}, wantStale: true},
+		{name: "revert with data", err: jsonRPCError{code: 3, msg: "execution reverted", data: "0x1e4ec46b"}},
+		{name: "connection refused", err: refused},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := new(MessageStatusReader)
+			// messageStatus has NEW ready for a message that getMessageStatus reports as delivered.
+			b := &statusBridge{status: EventStatusDone, hashStatus: EventStatusNew}
+
+			got, err := reader.Read(&bind.CallOpts{}, b, destMessageStatusEvent())
+			require.NoError(t, err)
+			require.Equal(t, EventStatusDone, got)
+
+			b.statusErr = tt.err
+
+			got, err = reader.Read(&bind.CallOpts{}, b, destMessageStatusEvent())
+
+			require.ErrorContains(t, err, "destBridge.GetMessageStatus")
+			assert.Equal(t, tt.wantStale, errors.Is(err, ErrStaleBridgeRead))
+			// The node's own answer stays in the error either way.
+			assert.ErrorContains(t, err, tt.err.Error())
+			assert.Equal(t, EventStatus(0), got)
+			assert.Zero(t, b.hashStatusCalls)
+
+			// The next answer from a node that has the upgrade is taken as before.
+			b.statusErr = nil
+
+			got, err = reader.Read(&bind.CallOpts{}, b, destMessageStatusEvent())
+
+			require.NoError(t, err)
+			assert.Equal(t, EventStatusDone, got)
+		})
+	}
+}
+
+// What a reader has learned is its own, and is gone with it: another reader, as a restarted
+// relayer has, falls back on the same bridge until it has seen an answer itself.
+func TestMessageStatusReaderDoesNotShareWhatItHasLearned(t *testing.T) {
+	b := &statusBridge{status: EventStatusDone, hashStatus: EventStatusRetriable}
+
+	_, err := new(MessageStatusReader).Read(&bind.CallOpts{}, b, destMessageStatusEvent())
+	require.NoError(t, err)
+
+	b.statusErr = errReverted
+
+	got, err := new(MessageStatusReader).Read(&bind.CallOpts{}, b, destMessageStatusEvent())
+
+	require.NoError(t, err)
+	assert.Equal(t, EventStatusRetriable, got)
+}
+
+// flappingBridge answers getMessageStatus on every other call and reverts without data in
+// between, as nodes on either side of the bridge upgrade behind one endpoint do. Its
+// messageStatus reads NEW. It is safe for concurrent use.
+type flappingBridge struct {
+	Bridge
+	calls atomic.Uint64
+}
+
+func (b *flappingBridge) GetMessageStatus(*bind.CallOpts, bridge.IBridgeMessage) (uint8, error) {
+	if b.calls.Add(1)%2 == 1 {
+		return uint8(EventStatusDone), nil
+	}
+
+	return 0, errReverted
+}
+
+func (b *flappingBridge) MessageStatus(*bind.CallOpts, [32]byte) (uint8, error) {
+	return uint8(EventStatusNew), nil
+}
+
+func TestMessageStatusReaderIsSafeForConcurrentUse(t *testing.T) {
+	const (
+		goroutines = 8
+		reads      = 200
+	)
+
+	reader := new(MessageStatusReader)
+	b := &flappingBridge{}
+	event := destMessageStatusEvent()
+
+	var wg sync.WaitGroup
+
+	for range goroutines {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			for range reads {
+				status, err := reader.Read(&bind.CallOpts{}, b, event)
+				if err != nil {
+					assert.ErrorIs(t, err, ErrStaleBridgeRead)
+
+					continue
+				}
+
+				// DONE is the bridge's answer. NEW can only come from a fallback that was taken
+				// before the first answer was recorded.
+				assert.Contains(t, []EventStatus{EventStatusDone, EventStatusNew}, status)
+			}
+		}()
+	}
+
+	wg.Wait()
+
+	// The very first call was answered, so by now the fallback is closed: the next call reverts.
+	b.calls.Store(1)
+
+	_, err := reader.Read(&bind.CallOpts{}, b, event)
+
+	require.ErrorIs(t, err, ErrStaleBridgeRead)
 }
 
 // bridgeNode answers eth_call for a bridge. It is served by go-ethereum's RPC server and read
@@ -408,7 +555,7 @@ func statusWord(status EventStatus) hexutil.Bytes {
 	return common.LeftPadBytes([]byte{byte(status)}, 32)
 }
 
-func TestDestMessageStatusAgainstANode(t *testing.T) {
+func TestMessageStatusReaderAgainstANode(t *testing.T) {
 	reason := reasonRevertData(t, "B_SOMETHING")
 
 	tests := []struct {
@@ -481,7 +628,7 @@ func TestDestMessageStatusAgainstANode(t *testing.T) {
 
 			event := destMessageStatusEvent()
 
-			got, err := DestMessageStatus(&bind.CallOpts{Context: context.Background()}, destBridge, event)
+			got, err := new(MessageStatusReader).Read(&bind.CallOpts{Context: context.Background()}, destBridge, event)
 
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
