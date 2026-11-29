@@ -165,9 +165,10 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// `PROCESSED_IDS_VERSION`.
     mapping(uint64 srcChainId => mapping(uint256 wordIndex => uint256 bits)) private _processedIds;
 
-    /// @dev Slot 8. The hashes of the forged messages that `clearProcessedIds` has handled. A
-    /// message is only ever handled once: handling it again after the genuine message with the
-    /// same ID has been processed would clear the genuine message's bit.
+    /// @dev Slot 8. The hashes of the messages that `clearProcessedIds` or `invalidateMessages`
+    /// has handled. `clearProcessedIds` refuses them: releasing the ID of a handled message
+    /// again, after the genuine message with the same ID has been processed, would clear the
+    /// genuine message's bit.
     mapping(bytes32 msgHash => bool cleared) private _clearedMessages;
 
     uint256[42] private __gap;
@@ -243,23 +244,31 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @dev Intended for one-time recovery on already deployed contracts. Each listed message hash
     /// is force-marked as `DONE`, preventing retries and later processing as a new message.
     /// @dev Marks message hashes only. It does not release a message ID that a forged message
-    /// took in the processed-ID bitmap; `clearProcessedIds` does that. `invalidateMessages` does
-    /// the same marking on a contract that has already been reinitialized.
+    /// took in the processed-ID bitmap; `clearProcessedIds` does that. Unlike
+    /// `invalidateMessages`, it does not record the hashes as handled, so a message marked here
+    /// can still be passed to `clearProcessedIds`.
     /// @param _msgHashes The hashes of the messages to invalidate.
     function init3(bytes32[] calldata _msgHashes) external onlyOwner reinitializer(3) {
         _markDone(_msgHashes);
     }
 
     /// @notice Marks messages `DONE` by hash, so that they can never be processed, retried or
-    /// failed.
+    /// failed, and can never be passed to `clearProcessedIds` afterwards.
     /// @dev The repair for a wrong `clearProcessedIds` call. If a release was sent with a
     /// message that is not exactly the forged one, the forged message's own hash stays unmarked
     /// while its ID is released. That hash must not be passed to `clearProcessedIds` afterwards:
     /// by then a genuine message may have taken the ID, and releasing it again would let the
-    /// genuine message be processed a second time. Mark the forged hash here instead.
-    /// @dev Marks message hashes only and does not touch the processed-ID bitmap.
+    /// genuine message be processed a second time. Marking the hash here also records it as
+    /// handled, so that such a release is refused, including one in a message that is already
+    /// on its way.
+    /// @dev A hash marked here can therefore no longer release its ID. To release an ID, call
+    /// `clearProcessedIds` first; it marks the hash itself.
+    /// @dev Does not touch the processed-ID bitmap.
     /// @param _msgHashes The hashes of the messages to mark.
     function invalidateMessages(bytes32[] calldata _msgHashes) external onlyOwner {
+        for (uint256 i; i < _msgHashes.length; ++i) {
+            _clearedMessages[_msgHashes[i]] = true;
+        }
         _markDone(_msgHashes);
     }
 

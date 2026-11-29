@@ -61,8 +61,9 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     /// @dev Reference model: the `messageStatus` entry a correct bridge holds for a message hash.
     mapping(bytes32 msgHash => IBridge.Status status) private _modelStatus;
 
-    /// @dev Reference model: the message hashes a correct bridge has released an ID for, each of
-    /// which it accepts only once.
+    /// @dev Reference model: the message hashes a correct bridge has handled, by releasing an ID
+    /// for them or by marking them through `invalidateMessages`, and refuses to release an ID for
+    /// again.
     mapping(bytes32 msgHash => bool cleared) private _modelCleared;
 
     /// @dev Reference model: the Ether a correct bridge has paid out to message recipients.
@@ -828,8 +829,9 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     /// rule the bridge is meant to follow: a claim is refused if the message's ID is marked or its
     /// hash has a status entry; a retry needs the hash to be RETRIABLE; a release is refused if
     /// its expiry has passed, and otherwise needs the ID to be marked and the message not to have
-    /// been released before, unmarks the ID and records the hash as DONE; a marking through
-    /// `invalidateMessages` records the hash as DONE and changes nothing else.
+    /// been handled before, unmarks the ID and records the hash as DONE and as handled; a marking
+    /// through `invalidateMessages` records the hash as DONE and as handled, which closes a later
+    /// release to that message, and leaves the bitmap alone.
     /// @param _seed The seed the sequence is derived from.
     function testFuzz_processMessage_MatchesReferenceModel(uint256 _seed) public {
         uint64 otherChainId = _registerOtherSourceChain();
@@ -1015,12 +1017,14 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     }
 
     /// @dev Has the owner mark the hash of a message through `invalidateMessages`, which the
-    /// bridge accepts whatever the message's records are, and records the marking in the model.
+    /// bridge accepts whatever the message's records are, and records the marking in the model:
+    /// the hash is DONE and handled from then on.
     /// @param _message The message.
     function _invalidateOnBridgeAndModel(IBridge.Message memory _message) private {
         bytes32 hash = eBridge.hashMessage(_message);
         _invalidate(hash);
         _modelStatus[hash] = IBridge.Status.DONE;
+        _modelCleared[hash] = true;
     }
 
     /// @dev Asserts that the three bitmap words in play hold exactly the model's bits for both

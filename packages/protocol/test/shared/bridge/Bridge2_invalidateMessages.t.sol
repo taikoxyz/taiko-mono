@@ -7,14 +7,15 @@ import { IBridge } from "src/shared/bridge/IBridge.sol";
 
 /// @title TestBridge2_invalidateMessages
 /// @notice `invalidateMessages`, with which the owner marks message hashes DONE, so that the
-/// messages can never be processed, retried or failed. It does what `init3` does, at any time and
-/// as often as needed, and it is the repair for a `clearProcessedIds` call that was sent with a
-/// message that is not exactly the forged one: such a release frees the forged message's ID and
-/// leaves the forged message's own hash unmarked.
+/// messages can never be processed, retried or failed, and records them as handled, so that
+/// `clearProcessedIds` refuses them afterwards. It is the repair for a `clearProcessedIds` call
+/// that was sent with a message that is not exactly the forged one: such a release frees the
+/// forged message's ID and leaves the forged message's own hash unmarked. `init3` marks hashes
+/// DONE as well, once per contract, and does not record them as handled.
 /// @dev The fixture's signal service accepts every proof, so every message here verifies and only
 /// the bridge's own records hold one back. David receives the forged payouts, Zachary the genuine
 /// ones.
-/// @dev The tests whose name contains `Hazard` pin what the function does not protect against.
+/// @dev The tests whose name contains `Hazard` pin what a wrong call of the function does.
 /// They document behaviour to avoid, not behaviour to rely on.
 /// @custom:security-contact security@taiko.xyz
 contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
@@ -72,10 +73,10 @@ contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
     // Effects
     // ---------------------------------------------------------------
 
-    /// @notice Every listed hash ends up DONE, whatever it was before, and the event is emitted
-    /// for each one in order: a message the bridge has never seen, one delivered on the bitmap,
-    /// one left RETRIABLE, one that was failed and one that a retry delivered. The IDs the
-    /// messages hold in the bitmap stay as they were, and no Ether moves.
+    /// @notice Every listed hash ends up DONE and recorded as handled, whatever it was before,
+    /// and the event is emitted for each one in order: a message the bridge has never seen, one
+    /// delivered on the bitmap, one left RETRIABLE, one that was failed and one that a retry
+    /// delivered. The IDs the messages hold in the bitmap stay as they were, and no Ether moves.
     function test_invalidateMessages_MarksHashesDoneWhateverTheirStatus() public {
         IBridge.Message[] memory messages = new IBridge.Message[](5);
         messages[0] = _taikoMessage(_ID, Zachary);
@@ -108,6 +109,7 @@ contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
         for (uint256 i; i < 5; ++i) {
             hashes[i] = eBridge.hashMessage(messages[i]);
             _assertRecord(messages[i], before[i], marked[i]);
+            assertFalse(_isCleared(messages[i]));
         }
         uint256 word = _word(taikoChainId, _ID);
         uint256 bridgeBalance = address(eBridge).balance;
@@ -121,7 +123,7 @@ contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
 
         for (uint256 i; i < 5; ++i) {
             _assertRecord(messages[i], IBridge.Status.DONE, marked[i]);
-            assertFalse(_isCleared(messages[i]));
+            assertTrue(_isCleared(messages[i]));
         }
         assertEq(_word(taikoChainId, _ID), word, "bitmap word");
         assertEq(address(eBridge).balance, bridgeBalance, "bridge balance");
@@ -132,10 +134,11 @@ contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
         );
     }
 
-    /// @notice The call writes one `messageStatus` entry per hash and nothing else: no bitmap word
-    /// and no entry of the mapping that records released messages, neither of which it reads.
-    /// A hash listed twice is written twice.
-    function test_invalidateMessages_WritesOnlyTheStatusEntries() public {
+    /// @notice The call writes two slots per hash and nothing else: the entry of the mapping at
+    /// slot 258 that records the hash as handled, for every hash first, and then the
+    /// `messageStatus` entry, for every hash. It neither reads nor writes a bitmap word. A hash
+    /// listed twice is written twice.
+    function test_invalidateMessages_WritesOneHandledEntryAndOneStatusEntryPerHash() public {
         IBridge.Message memory unseen = _taikoMessage(_ID, Zachary);
         IBridge.Message memory delivered = _taikoMessage(_ID + 1, Zachary);
         IBridge.Message memory parked = _taikoMessage(_ID + 2, address(rejectingRecipient));
@@ -155,10 +158,17 @@ contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
         eBridge.invalidateMessages(hashes);
         (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(eBridge));
 
-        assertEq(writes.length, hashes.length, "bridge storage writes");
+        assertEq(writes.length, 2 * hashes.length, "bridge storage writes");
         for (uint256 i; i < hashes.length; ++i) {
-            assertEq(writes[i], _statusSlot(hashes[i]), "written slot");
-            assertFalse(_contains(reads, _clearedSlot(hashes[i])), "released-message entry read");
+            assertEq(
+                writes[i], keccak256(abi.encode(hashes[i], uint256(258))), "handled entry written"
+            );
+            assertEq(writes[hashes.length + i], _statusSlot(hashes[i]), "status entry written");
+            assertEq(
+                vm.load(address(eBridge), _clearedSlot(hashes[i])),
+                bytes32(uint256(1)),
+                "handled entry"
+            );
         }
         assertFalse(_contains(reads, _wordSlot(taikoChainId, _ID)), "bitmap word read");
 
@@ -166,13 +176,14 @@ contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
         _assertRecord(unseen, IBridge.Status.DONE, false);
         _assertRecord(delivered, IBridge.Status.DONE, true);
         _assertRecord(parked, IBridge.Status.DONE, true);
-        assertFalse(_isCleared(unseen));
-        assertFalse(_isCleared(delivered));
-        assertFalse(_isCleared(parked));
+        assertTrue(_isCleared(unseen));
+        assertTrue(_isCleared(delivered));
+        assertTrue(_isCleared(parked));
     }
 
-    /// @notice For any list of hashes: every one of them is DONE afterwards, and the call wrote
-    /// exactly their `messageStatus` entries, in order.
+    /// @notice For any list of hashes: every one of them is DONE and recorded as handled
+    /// afterwards, and the call wrote exactly their handled entries and then their `messageStatus`
+    /// entries, in order.
     /// @param _hashes The hashes to mark.
     function testFuzz_invalidateMessages_MarksEveryHashAndWritesNothingElse(bytes32[] memory _hashes)
         public
@@ -184,12 +195,15 @@ contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
         eBridge.invalidateMessages(_hashes);
         (, bytes32[] memory writes) = vm.accesses(address(eBridge));
 
-        assertEq(writes.length, _hashes.length, "bridge storage writes");
+        assertEq(writes.length, 2 * _hashes.length, "bridge storage writes");
         for (uint256 i; i < _hashes.length; ++i) {
-            assertEq(writes[i], _statusSlot(_hashes[i]), "written slot");
+            assertEq(writes[i], _clearedSlot(_hashes[i]), "handled entry written");
+            assertEq(writes[_hashes.length + i], _statusSlot(_hashes[i]), "status entry written");
             assertEq(uint8(eBridge.messageStatus(_hashes[i])), uint8(IBridge.Status.DONE));
             assertEq(
-                vm.load(address(eBridge), _clearedSlot(_hashes[i])), bytes32(0), "released entry"
+                vm.load(address(eBridge), _clearedSlot(_hashes[i])),
+                bytes32(uint256(1)),
+                "handled entry"
             );
         }
     }
@@ -250,6 +264,32 @@ contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
         for (uint256 i; i < hashes.length; ++i) {
             assertEq(uint8(eBridge.messageStatus(hashes[i])), uint8(IBridge.Status.DONE));
         }
+    }
+
+    /// @notice `init3` marks hashes DONE without recording them as handled: its entry of the
+    /// mapping at slot 258 stays empty, where `invalidateMessages` sets it. A forged message whose
+    /// hash `init3` marked can therefore still be passed to `clearProcessedIds`, which then
+    /// releases its ID and records the hash.
+    function test_init3_DoesNotRecordHashesAsHandled() public {
+        IBridge.Message memory byInit3 = _deliverForged(_ID);
+        IBridge.Message memory byInvalidate = _deliverForged(_ID + 1);
+
+        bytes32[] memory hashes = _oneHash(eBridge.hashMessage(byInit3));
+        vm.prank(deployer);
+        eBridge.init3(hashes);
+        _invalidate(eBridge.hashMessage(byInvalidate));
+
+        _assertRecord(byInit3, IBridge.Status.DONE, true);
+        _assertRecord(byInvalidate, IBridge.Status.DONE, true);
+        assertFalse(_isCleared(byInit3));
+        assertTrue(_isCleared(byInvalidate));
+
+        // The release is open to the first and closed to the second.
+        _expectClearRevert(byInvalidate, Bridge.B_INVALID_STATUS.selector);
+        _clear(byInit3);
+        _assertRecord(byInit3, IBridge.Status.DONE, false);
+        _assertRecord(byInvalidate, IBridge.Status.DONE, true);
+        assertTrue(_isCleared(byInit3));
     }
 
     // ---------------------------------------------------------------
@@ -316,9 +356,9 @@ contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
     /// @notice The repair, made before the genuine message arrives. A release was sent with one
     /// field of the forged message wrong: the forged message's ID is free and its own hash is not
     /// marked, so it could be processed again. The owner marks the forged hash with
-    /// `invalidateMessages`, which touches neither the bitmap nor the record of released messages.
-    /// The forged message can then be neither processed nor retried nor failed, and the genuine
-    /// message is delivered exactly once.
+    /// `invalidateMessages`, which writes the hash's status and its handled entry and leaves the
+    /// bitmap alone. The forged message can then be neither processed nor retried nor failed, and
+    /// the genuine message is delivered exactly once.
     function test_invalidateMessages_RepairsReleaseSentWithTheWrongMessage() public {
         (IBridge.Message memory forged, IBridge.Message memory wrong) = _releaseWithOneFieldWrong();
         IBridge.Message memory genuine = _taikoMessage(_ID, Zachary);
@@ -331,10 +371,11 @@ contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
         _invalidate(forgedHash);
         (, bytes32[] memory writes) = vm.accesses(address(eBridge));
 
-        assertEq(writes.length, 1, "bridge storage writes");
-        assertEq(writes[0], _statusSlot(forgedHash), "written slot");
+        assertEq(writes.length, 2, "bridge storage writes");
+        assertEq(writes[0], _clearedSlot(forgedHash), "first written slot");
+        assertEq(writes[1], _statusSlot(forgedHash), "second written slot");
         assertEq(_word(taikoChainId, _ID), 0, "bitmap word");
-        assertFalse(_isCleared(forged));
+        assertTrue(_isCleared(forged));
         assertTrue(_isCleared(wrong));
         _assertRecord(forged, IBridge.Status.DONE, false);
         _assertRecord(genuine, IBridge.Status.NEW, false);
@@ -375,10 +416,11 @@ contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
         _invalidate(forgedHash);
         (, bytes32[] memory writes) = vm.accesses(address(eBridge));
 
-        assertEq(writes.length, 1, "bridge storage writes");
-        assertEq(writes[0], _statusSlot(forgedHash), "written slot");
+        assertEq(writes.length, 2, "bridge storage writes");
+        assertEq(writes[0], _clearedSlot(forgedHash), "first written slot");
+        assertEq(writes[1], _statusSlot(forgedHash), "second written slot");
         assertEq(_word(taikoChainId, _ID), _bit(_ID), "bitmap word");
-        assertFalse(_isCleared(forged));
+        assertTrue(_isCleared(forged));
         assertFalse(_isCleared(genuine));
         assertTrue(_isCleared(wrong));
         _assertRecord(forged, IBridge.Status.DONE, true);
@@ -392,34 +434,73 @@ contract TestBridge2_invalidateMessages is TestBridge2BitmapBase {
         assertEq(address(eBridge).balance, bridgeBalance);
     }
 
-    // ---------------------------------------------------------------
-    // Hazards
-    // ---------------------------------------------------------------
-
-    /// @notice HAZARD, pinned so that it is not mistaken for safe: marking the forged hash does
-    /// not record the forged message as released. If the owner passes the forged message to
-    /// `clearProcessedIds` after the repair and after the genuine message was delivered, the call
-    /// is still accepted, clears the genuine message's bit and lets it be paid a second time.
-    /// @dev `invalidateMessages` does not write the record that makes `clearProcessedIds` refuse
-    /// a message, and a DONE status does not make it refuse one either. After the repair the
-    /// forged message must never be passed to `clearProcessedIds`.
-    function test_invalidateMessages_Hazard_DoesNotStopALaterReleaseWithTheForgedMessage() public {
+    /// @notice What the handled entry is for. After the repair, the owner passes the forged
+    /// message to `clearProcessedIds` all the same, when the genuine message has been delivered
+    /// and holds the ID. The release is refused, alone or in a batch, so the genuine message
+    /// keeps its bit and is not processed a second time. Without the entry the release would be
+    /// accepted: the forged message was never passed before, and its ID is marked.
+    function test_invalidateMessages_StopsALaterReleaseWithThatHash() public {
         (IBridge.Message memory forged,) = _releaseWithOneFieldWrong();
         IBridge.Message memory genuine = _taikoMessage(_ID, Zachary);
+        IBridge.Message memory otherForged = _deliverForged(_ID + 1);
 
         _invalidate(eBridge.hashMessage(forged));
         assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
         assertEq(Zachary.balance, VALUE);
-        _assertNotProcessable(genuine);
         uint256 bridgeBalance = address(eBridge).balance;
+        uint256 word = _word(taikoChainId, _ID);
+        assertEq(word, _bit(_ID) | _bit(_ID + 1));
 
-        // The repaired message, passed to the release all the same.
-        _clear(forged);
-        _assertRecord(genuine, IBridge.Status.NEW, false);
+        _expectClearRevert(forged, Bridge.B_INVALID_STATUS.selector);
+        IBridge.Message[] memory batch = new IBridge.Message[](2);
+        batch[0] = otherForged;
+        batch[1] = forged;
+        _expectClearRevert(batch, Bridge.B_INVALID_STATUS.selector);
 
+        assertEq(_word(taikoChainId, _ID), word, "bitmap word");
+        _assertRecord(genuine, IBridge.Status.NEW, true);
+        _assertRecord(otherForged, IBridge.Status.NEW, true);
+        _assertNotProcessable(genuine);
+        _assertNotProcessable(forged);
+        assertEq(Zachary.balance, VALUE);
+        assertEq(address(eBridge).balance, bridgeBalance);
+    }
+
+    // ---------------------------------------------------------------
+    // Hazards
+    // ---------------------------------------------------------------
+
+    /// @notice HAZARD, pinned so that it is not mistaken for safe: marking a forged message's
+    /// hash before its ID is released closes the release to that message. The ID stays taken and
+    /// the genuine message under it stays blocked. The remedy is the order: release first, since
+    /// `clearProcessedIds` marks the hash itself.
+    /// @dev Once the order has gone wrong, the ID can only be released with another message
+    /// under that ID, one that was never passed. The release cannot tell which message took an
+    /// ID, so it accepts that, and marks the hash of a message that never existed. That message
+    /// must not be the genuine one, which would be locked out by it.
+    function test_invalidateMessages_Hazard_MarkingForgedHashBeforeTheReleaseKeepsItsIdTaken()
+        public
+    {
+        IBridge.Message memory forged = _deliverForged(_ID);
+        IBridge.Message memory genuine = _taikoMessage(_ID, Zachary);
+
+        _invalidate(eBridge.hashMessage(forged));
+        _assertRecord(forged, IBridge.Status.DONE, true);
+
+        _expectClearRevert(forged, Bridge.B_INVALID_STATUS.selector);
+        assertTrue(_isMarked(taikoChainId, _ID));
+        _assertNotProcessable(genuine);
+        assertEq(Zachary.balance, 0);
+
+        // The way out: a release with a message that is neither the forged nor the genuine one.
+        IBridge.Message memory standIn = _copy(forged);
+        standIn.gasLimit += 1;
+        _clear(standIn);
+        _assertRecord(standIn, IBridge.Status.DONE, false);
+        _assertNotProcessable(forged);
         assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
-        assertEq(Zachary.balance, 2 * VALUE, "second delivery");
-        assertEq(address(eBridge).balance, bridgeBalance - VALUE, "bridge paid twice");
+        assertEq(Zachary.balance, VALUE);
+        _assertNotProcessable(genuine);
     }
 
     /// @notice HAZARD, pinned so that it is not mistaken for safe: marking the hash of a genuine

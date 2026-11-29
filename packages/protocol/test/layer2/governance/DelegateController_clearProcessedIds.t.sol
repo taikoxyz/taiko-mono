@@ -395,6 +395,88 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
     }
 
     // ---------------------------------------------------------------
+    // A corrected release left RETRIABLE
+    // ---------------------------------------------------------------
+
+    /// @notice What the handled entry of `invalidateMessages` is for. A release was sent with one
+    /// field of the forged message wrong, and a second batch with the right message found the ID
+    /// free, reverted and is kept as RETRIABLE. The owner then marks the forged hash with
+    /// `invalidateMessages`, and the genuine message takes the ID. From then on a retry of the
+    /// second batch reverts whoever calls, inside the window of its expiry as well: the release
+    /// is not applied, and the genuine message stays processed once.
+    function test_retryMessage_RevertWhen_ParkedReleaseListsHashMarkedByInvalidateMessages()
+        public
+        onTaiko
+    {
+        uint64 expiry = uint64(block.timestamp) + _RELEASE_WINDOW;
+        (IBridge.Message memory parked, IBridge.Message memory forged) =
+            _parkCorrectedRelease(expiry);
+        IBridge.Message memory genuine = _ethereumMessage(_FORGED_ID, Zachary, _VALUE);
+        bytes32 forgedHash = _tBridge.hashMessage(forged);
+
+        // 3. The owner marks the forged hash.
+        bytes32[] memory hashes = new bytes32[](1);
+        hashes[0] = forgedHash;
+        Controller.Action[] memory actions = new Controller.Action[](1);
+        actions[0] = _bridgeAction(abi.encodeCall(Bridge.invalidateMessages, (hashes)));
+        assertEq(
+            uint8(_process(_governanceMessage(_FORGED_ID + 3, 0, actions))),
+            uint8(IBridge.Status.DONE)
+        );
+        assertEq(uint8(_tBridge.messageStatus(forgedHash)), uint8(IBridge.Status.DONE));
+
+        // 4. The genuine message takes the ID.
+        assertEq(uint8(_process(genuine)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, _VALUE);
+        assertTrue(_isIdMarked(_FORGED_ID));
+        uint256 bridgeBalance = address(_tBridge).balance;
+
+        // 5. The batch of step 2 is retried inside its window, up to the last second. It lists
+        // a message that `clearProcessedIds` was never given, under an ID that is marked, and
+        // runs in any order: only the handled entry stands in its way.
+        uint256[2] memory timestamps = [block.timestamp, uint256(expiry)];
+        for (uint256 i; i < timestamps.length; ++i) {
+            vm.warp(timestamps[i]);
+            vm.expectRevert(Bridge.B_RETRY_FAILED.selector);
+            vm.prank(Carol);
+            _tBridge.retryMessage(parked, false);
+            vm.expectRevert(Bridge.B_RETRY_FAILED.selector);
+            vm.prank(parked.destOwner);
+            _tBridge.retryMessage(parked, true);
+
+            _assertReleaseNotApplied(parked, genuine, bridgeBalance);
+        }
+    }
+
+    /// @notice HAZARD, pinned so that it is not mistaken for safe: the mark has to land before
+    /// the genuine message does. If the genuine message takes the ID while the forged hash is
+    /// still unmarked, anyone can retry the corrected batch that was left RETRIABLE: its release
+    /// goes through, clears the genuine message's bit, and the genuine message is paid again.
+    /// @dev Until `invalidateMessages` has run, the batch is only bounded by its expiry.
+    function test_retryMessage_Hazard_ParkedCorrectedReleaseRetriedBeforeTheMarkPaysGenuineTwice()
+        public
+        onTaiko
+    {
+        uint64 expiry = uint64(block.timestamp) + _RELEASE_WINDOW;
+        (IBridge.Message memory parked,) = _parkCorrectedRelease(expiry);
+        IBridge.Message memory genuine = _ethereumMessage(_FORGED_ID, Zachary, _VALUE);
+
+        // 4. The genuine message takes the ID, with step 3 still to come.
+        assertEq(uint8(_process(genuine)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, _VALUE);
+        uint256 bridgeBalance = address(_tBridge).balance;
+
+        // 5. A relayer retries the batch.
+        vm.prank(Carol);
+        _tBridge.retryMessage(parked, false);
+        assertFalse(_isIdMarked(_FORGED_ID));
+
+        assertEq(uint8(_process(genuine)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, 2 * _VALUE, "second delivery");
+        assertEq(address(_tBridge).balance, bridgeBalance - _VALUE, "bridge paid twice");
+    }
+
+    // ---------------------------------------------------------------
     // Hazards on this path
     // ---------------------------------------------------------------
 
@@ -668,6 +750,49 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
         assertTrue(_isIdMarked(_UNTAKEN_ID));
         vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
         _process(genuine_);
+    }
+
+    /// @dev Steps 1 and 2 of a corrected release that is left RETRIABLE. 1. A forged message has
+    /// taken `_FORGED_ID`, and the owner's first release names it with one field wrong: the
+    /// release is accepted and frees the ID, and the forged message's own hash stays unmarked.
+    /// 2. A second batch names the right message. Its ID is no longer marked, so the release
+    /// reverts, and the bridge keeps the batch as RETRIABLE.
+    /// @param _expiry The expiry of both releases.
+    /// @return parked_ The second batch, left RETRIABLE.
+    /// @return forged_ The forged message.
+    function _parkCorrectedRelease(uint64 _expiry)
+        private
+        returns (IBridge.Message memory parked_, IBridge.Message memory forged_)
+    {
+        forged_ = _ethereumMessage(_FORGED_ID, David, 5 ether);
+        _process(forged_);
+
+        // 1.
+        IBridge.Message memory wrong = _ethereumMessage(_FORGED_ID, David, 5 ether);
+        wrong.gasLimit += 1;
+        assertEq(
+            uint8(
+                _process(
+                    _governanceMessage(_FORGED_ID + 1, 0, _releaseActions(_one(wrong), _expiry))
+                )
+            ),
+            uint8(IBridge.Status.DONE)
+        );
+        assertFalse(_isIdMarked(_FORGED_ID));
+        assertEq(
+            uint8(_tBridge.messageStatus(_tBridge.hashMessage(forged_))), uint8(IBridge.Status.NEW)
+        );
+
+        // 2.
+        parked_ = _governanceMessage(_FORGED_ID + 2, 0, _releaseActions(_one(forged_), _expiry));
+        vm.prank(Carol);
+        (IBridge.Status status, IBridge.StatusReason reason) = _tBridge.processMessage(parked_, "");
+        assertEq(uint8(status), uint8(IBridge.Status.RETRIABLE));
+        assertEq(uint8(reason), uint8(IBridge.StatusReason.INVOCATION_FAILED));
+        assertEq(
+            uint8(_tBridge.messageStatus(_tBridge.hashMessage(parked_))),
+            uint8(IBridge.Status.RETRIABLE)
+        );
     }
 
     /// @dev Asserts that the parked release has not been applied: the owner's message is still
