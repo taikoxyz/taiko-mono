@@ -266,7 +266,7 @@ contract Bridge is EssentialResolverContract, IBridge {
             uint256 wordIndex = uint256(message.id) >> 8;
             uint256 mask = uint256(1) << (uint256(message.id) & 255);
             uint256 bits = words[wordIndex];
-            if (bits & mask == 0) revert B_INVALID_STATUS();
+            if ((bits & mask) == 0) revert B_INVALID_STATUS();
             words[wordIndex] = bits & ~mask;
 
             bytes32 msgHash = hashMessage(message);

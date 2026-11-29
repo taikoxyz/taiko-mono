@@ -21,14 +21,14 @@ import {
 contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
     /// @dev The slot that holds `Bridge.nextMessageId` in its second 8 bytes, see
     /// `Bridge_Layout.sol`.
-    uint256 private constant NEXT_MESSAGE_ID_SLOT = 251;
+    uint256 private constant _NEXT_MESSAGE_ID_SLOT = 251;
 
-    SignalService private tSignalService;
-    Bridge private taikoBridge;
+    SignalService private _tSignalService;
+    Bridge private _taikoBridge;
 
     /// @dev Links the two signal services in both directions and deploys the Taiko bridge.
     function setUpOnTaiko() internal override {
-        tSignalService = registerSignalService(
+        _tSignalService = registerSignalService(
             SignalService(
                 deploy({
                     name: "",
@@ -37,14 +37,16 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
                 })
             )
         );
-        eSignalService.upgradeTo(_newCachingSignalService(address(tSignalService)));
+        eSignalService.upgradeTo(_newCachingSignalService(address(_tSignalService)));
 
-        taikoBridge = deployBridge(
+        _taikoBridge = deployBridge(
             address(
-                new Bridge(address(resolver), address(tSignalService), address(0), address(0), true)
+                new Bridge(
+                    address(resolver), address(_tSignalService), address(0), address(0), true
+                )
             )
         );
-        vm.deal(address(taikoBridge), 10_000 ether);
+        vm.deal(address(_taikoBridge), 10_000 ether);
     }
 
     // ---------------------------------------------------------------
@@ -73,7 +75,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
             assertEq(writes[0], wordSlot, "written slot");
 
             expected |= _bit(sent[i].id);
-            assertEq(vm.load(address(taikoBridge), wordSlot), bytes32(expected), "bitmap word");
+            assertEq(vm.load(address(_taikoBridge), wordSlot), bytes32(expected), "bitmap word");
             _assertTaikoRecord(sent[i], IBridge.Status.NEW, true);
         }
 
@@ -109,16 +111,16 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         _processOnTaiko(first, IBridge.Status.DONE);
 
         // Rewind the Ethereum bridge's counter and send another message under the same ID.
-        vm.store(address(eBridge), bytes32(NEXT_MESSAGE_ID_SLOT), bytes32(uint256(first.id) << 64));
+        vm.store(address(eBridge), bytes32(_NEXT_MESSAGE_ID_SLOT), bytes32(uint256(first.id) << 64));
         assertEq(eBridge.nextMessageId(), first.id);
         IBridge.Message memory second = _send(David, David);
         assertEq(second.id, first.id);
-        assertTrue(taikoBridge.hashMessage(second) != taikoBridge.hashMessage(first));
-        uint256 taikoBalance = address(taikoBridge).balance;
+        assertTrue(_taikoBridge.hashMessage(second) != _taikoBridge.hashMessage(first));
+        uint256 taikoBalance = address(_taikoBridge).balance;
 
         // The second message really is provable on Taiko, and is refused on its ID alone.
         vm.chainId(taikoChainId);
-        assertTrue(taikoBridge.isMessageReceived(second, SOME_PROOF));
+        assertTrue(_taikoBridge.isMessageReceived(second, SOME_PROOF));
         vm.chainId(ethereumChainId);
         _expectProcessRevert(second, SOME_PROOF, Bridge.B_INVALID_STATUS.selector);
         _assertTaikoRecord(second, IBridge.Status.NEW, true);
@@ -127,7 +129,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         // Never failed on Taiko, it cannot be recalled on Ethereum either.
         _expectRecallRevert(second, SOME_PROOF, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
         assertEq(David.balance, 0);
-        assertEq(address(taikoBridge).balance, taikoBalance);
+        assertEq(address(_taikoBridge).balance, taikoBalance);
     }
 
     // ---------------------------------------------------------------
@@ -156,7 +158,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         // Nor can anyone cache that signal on Ethereum to get around the proof.
         vm.expectRevert(SignalService.SS_SIGNAL_NOT_RECEIVED.selector);
         eSignalService.proveSignalReceived(
-            taikoChainId, address(taikoBridge), failureSignal, SOME_PROOF
+            taikoChainId, address(_taikoBridge), failureSignal, SOME_PROOF
         );
 
         _expectRecallRevert(sent, SOME_PROOF, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
@@ -186,7 +188,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
 
         vm.chainId(taikoChainId);
         vm.prank(Bob);
-        taikoBridge.failMessage(sent);
+        _taikoBridge.failMessage(sent);
         vm.chainId(ethereumChainId);
         _assertTaikoRecord(sent, IBridge.Status.FAILED, true);
         _expectProcessRevert(sent, SOME_PROOF, Bridge.B_INVALID_STATUS.selector);
@@ -261,8 +263,8 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
     {
         vm.record();
         vm.prank(Carol);
-        (IBridge.Status status,) = taikoBridge.processMessage(_sent, SOME_PROOF);
-        (, writes_) = vm.accesses(address(taikoBridge));
+        (IBridge.Status status,) = _taikoBridge.processMessage(_sent, SOME_PROOF);
+        (, writes_) = vm.accesses(address(_taikoBridge));
         assertEq(uint8(status), uint8(_expected), "status");
     }
 
@@ -282,7 +284,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         for (uint256 i; i < callers.length; ++i) {
             vm.expectRevert(_error);
             vm.prank(callers[i]);
-            taikoBridge.processMessage(_sent, _proof);
+            _taikoBridge.processMessage(_sent, _proof);
         }
     }
 
@@ -315,20 +317,20 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
     {
         vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
         vm.prank(_owner);
-        taikoBridge.failMessage(_sent);
+        _taikoBridge.failMessage(_sent);
 
         vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
         vm.prank(_owner);
-        taikoBridge.retryMessage(_sent, false);
+        _taikoBridge.retryMessage(_sent, false);
 
         vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
         vm.prank(_owner);
-        taikoBridge.retryMessage(_sent, true);
+        _taikoBridge.retryMessage(_sent, true);
 
         assertFalse(
-            tSignalService.isSignalSent(
-                address(taikoBridge),
-                taikoBridge.signalForFailedMessage(taikoBridge.hashMessage(_sent))
+            _tSignalService.isSignalSent(
+                address(_taikoBridge),
+                _taikoBridge.signalForFailedMessage(_taikoBridge.hashMessage(_sent))
             ),
             "failure signal sent on Taiko"
         );
@@ -348,10 +350,10 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         private
         onTaiko
     {
-        bytes32 hash = taikoBridge.hashMessage(_sent);
-        assertEq(uint8(taikoBridge.messageStatus(hash)), uint8(_status), "messageStatus on Taiko");
+        bytes32 hash = _taikoBridge.hashMessage(_sent);
+        assertEq(uint8(_taikoBridge.messageStatus(hash)), uint8(_status), "messageStatus on Taiko");
         assertEq(
-            _isMarked(taikoBridge, _sent.srcChainId, _sent.id),
+            _isMarked(_taikoBridge, _sent.srcChainId, _sent.id),
             _marked,
             "bit of the message ID on Taiko"
         );
@@ -359,7 +361,9 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         IBridge.Status reported =
             _status == IBridge.Status.NEW && _marked ? IBridge.Status.DONE : _status;
         assertEq(
-            uint8(taikoBridge.getMessageStatus(_sent)), uint8(reported), "getMessageStatus on Taiko"
+            uint8(_taikoBridge.getMessageStatus(_sent)),
+            uint8(reported),
+            "getMessageStatus on Taiko"
         );
     }
 }

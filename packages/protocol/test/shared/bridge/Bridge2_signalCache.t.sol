@@ -58,7 +58,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
     uint256 private constant MESSAGE_STATUS_SLOT = 252;
 
     /// @dev The slot of `Bridge._processedIds`, see `Bridge_Layout.sol`.
-    uint256 private constant PROCESSED_IDS_SLOT = 257;
+    uint256 private constant _PROCESSED_IDS_SLOT = 257;
 
     SignalService private tSignalService;
     Bridge private taikoBridge;
@@ -520,7 +520,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
 
     /// @dev The slot of the bitmap word in which the Taiko bridge marks the ID of `_sent`.
     function _processedIdsWordSlot(IBridge.Message memory _sent) private pure returns (bytes32) {
-        bytes32 wordsSlot = keccak256(abi.encode(uint256(_sent.srcChainId), PROCESSED_IDS_SLOT));
+        bytes32 wordsSlot = keccak256(abi.encode(uint256(_sent.srcChainId), _PROCESSED_IDS_SLOT));
         return keccak256(abi.encode(uint256(_sent.id) >> 8, wordsSlot));
     }
 

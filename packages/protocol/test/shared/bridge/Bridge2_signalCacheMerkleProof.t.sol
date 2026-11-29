@@ -36,7 +36,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
     uint256 private constant MESSAGE_STATUS_SLOT = 252;
 
     /// @dev The slot of `Bridge._processedIds`, see `Bridge_Layout.sol`.
-    uint256 private constant PROCESSED_IDS_SLOT = 257;
+    uint256 private constant _PROCESSED_IDS_SLOT = 257;
 
     SignalService private tSignalService;
     Bridge private taikoBridge;
@@ -78,7 +78,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
         bytes32 wordSlot = keccak256(
             abi.encode(
                 uint256(sent.id) >> 8,
-                keccak256(abi.encode(uint256(sent.srcChainId), PROCESSED_IDS_SLOT))
+                keccak256(abi.encode(uint256(sent.srcChainId), _PROCESSED_IDS_SLOT))
             )
         );
         // The message carries no fee, so no gas is measured, and nothing is ever cached.

@@ -49,7 +49,7 @@ contract BitmapReenteringRecipient is IMessageInvocable {
 /// @custom:security-contact security@taiko.xyz
 contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
     /// @dev The ID of the genuine message that the forgeries reuse.
-    uint64 private constant ID = 1000;
+    uint64 private constant _ID = 1000;
 
     // ---------------------------------------------------------------
     // A message left RETRIABLE
@@ -103,7 +103,7 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
         assertEq(address(eBridge).balance, bridgeBalance, "bridge balance");
         assertEq(_forged.destOwner.balance, ownerBalance, "forged owner balance");
         assertEq(_forged.to.balance, recipientBalance, "forged recipient balance");
-        assertEq(_word(taikoChainId, ID), _bit(ID), "bitmap word");
+        assertEq(_word(taikoChainId, _ID), _bit(_ID), "bitmap word");
         _assertGenuineRecord(genuine, _retriable);
     }
 
@@ -117,12 +117,12 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
     function test_processMessage_RevertWhen_RecipientProcessesSameIdDuringItsInvocation() public {
         BitmapReenteringRecipient recipient = new BitmapReenteringRecipient();
 
-        IBridge.Message memory genuine = _taikoMessage(ID, address(recipient));
+        IBridge.Message memory genuine = _taikoMessage(_ID, address(recipient));
         genuine.data = abi.encodeCall(IMessageInvocable.onMessageInvocation, (""));
         // Room for the recipient's bookkeeping, which creates storage slots, under the current gas
         // schedule and under Amsterdam's state gas.
         genuine.gasLimit = 3_000_000;
-        IBridge.Message memory forged = _taikoMessage(ID, David);
+        IBridge.Message memory forged = _taikoMessage(_ID, David);
         forged.destOwner = address(recipient);
         forged.value = 1000 ether;
         recipient.arm(abi.encodeCall(IBridge.processMessage, (forged, FAKE_PROOF)));
@@ -149,7 +149,7 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
     // Private Functions
     // ---------------------------------------------------------------
 
-    /// @dev Runs the forgery scenario: a genuine message with `ID` is processed, a series of
+    /// @dev Runs the forgery scenario: a genuine message with `_ID` is processed, a series of
     /// forgeries that reuse its ID is thrown at every entry point, and nothing may come of it.
     /// @param _retriable Whether the genuine message is left RETRIABLE rather than delivered.
     function _assertForgeriesGetNothing(bool _retriable) private {
@@ -163,7 +163,7 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
 
         assertEq(address(eBridge).balance, bridgeBalance, "bridge balance");
         assertEq(David.balance, 0, "attacker balance");
-        assertEq(_word(taikoChainId, ID), _bit(ID), "bitmap word");
+        assertEq(_word(taikoChainId, _ID), _bit(_ID), "bitmap word");
         _assertGenuineRecord(genuine, _retriable);
         if (!_retriable) return;
 
@@ -182,13 +182,13 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
         assertEq(David.balance, 0, "attacker balance");
     }
 
-    /// @dev Has the genuine message with `ID` processed, delivered to Zachary or left RETRIABLE at
+    /// @dev Has the genuine message with `_ID` processed, delivered to Zachary or left RETRIABLE at
     /// the rejecting recipient. Afterwards that recipient accepts Ether, so that a forged retry
     /// reaching the invocation would not be saved by a failing delivery.
     /// @param _retriable Whether the message is left RETRIABLE rather than delivered.
     /// @return genuine_ The genuine message.
     function _processGenuine(bool _retriable) private returns (IBridge.Message memory genuine_) {
-        genuine_ = _taikoMessage(ID, _retriable ? address(rejectingRecipient) : Zachary);
+        genuine_ = _taikoMessage(_ID, _retriable ? address(rejectingRecipient) : Zachary);
         IBridge.Status status = _process(genuine_, Carol);
         assertEq(uint8(status), uint8(_retriable ? IBridge.Status.RETRIABLE : IBridge.Status.DONE));
         rejectingRecipient.setRejecting(false);
