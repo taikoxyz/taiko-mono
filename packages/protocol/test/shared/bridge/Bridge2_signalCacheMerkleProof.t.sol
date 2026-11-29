@@ -69,6 +69,10 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary);
         bytes memory proof = _checkpointAndProveMessageSignal(hash);
         bytes32 statusSlot = keccak256(abi.encode(hash, MESSAGE_STATUS_SLOT));
+        // The message carries no fee, so no gas is measured, and nothing is ever cached.
+        Bridge.ProcessingStats memory stats;
+        stats.proofSize = uint32(proof.length);
+        stats.processedByRelayer = true;
         vm.chainId(taikoChainId);
 
         vm.expectCall(
@@ -87,15 +91,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
         vm.expectEmit();
         emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
         vm.expectEmit();
-        emit Bridge.MessageProcessed(
-            hash,
-            sent,
-            Bridge.ProcessingStats({
-                gasUsedInFeeCalc: 0,
-                proofSize: uint32(proof.length),
-                numCacheOps: 0,
-                processedByRelayer: true })
-        );
+        emit Bridge.MessageProcessed(hash, sent, stats);
 
         vm.record();
         vm.prank(Carol);

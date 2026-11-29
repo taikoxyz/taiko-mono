@@ -687,4 +687,33 @@ contract TestBridge2_processMessage is TestBridge2Base {
         vm.expectRevert(Bridge.B_INVALID_CONTEXT.selector);
         eBridge.context();
     }
+
+    /// @dev The proof size cap binds relayers only: one byte over RELAYER_MAX_PROOF_BYTES a relayed
+    /// claim is rejected while the owner may still claim with that proof, and at exactly the cap a
+    /// relayed claim goes through.
+    function test_bridge2_processMessage_RevertWhen_relayer_proof_too_large() public {
+        IBridge.Message memory message;
+        message.destChainId = ethereumChainId;
+        message.srcChainId = taikoChainId;
+        message.gasLimit = 1_000_000;
+        message.destOwner = Alice;
+        bytes32 hash = eBridge.hashMessage(message);
+
+        uint256 cap = eBridge.RELAYER_MAX_PROOF_BYTES();
+
+        vm.expectRevert(Bridge.B_PROOF_TOO_LARGE.selector);
+        vm.prank(Carol);
+        eBridge.processMessage(message, new bytes(cap + 1));
+        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.NEW);
+
+        vm.prank(Alice);
+        eBridge.processMessage(message, new bytes(cap + 1));
+        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+
+        message.id += 1;
+        hash = eBridge.hashMessage(message);
+        vm.prank(Carol);
+        eBridge.processMessage(message, new bytes(cap));
+        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+    }
 }

@@ -35,7 +35,8 @@ contract SwitchableEtherRecipient {
 /// @dev Both chains run `SignalService_ReadingRemoteStorageWithCache`: the cache behaves as in
 /// production, and a non-empty proof is accepted if and only if the other chain's signal service
 /// really holds the signal. The merkle proof and the checkpoint it is verified against are not
-/// exercised; `SignalService.t.sol` covers those against the unmodified contract.
+/// exercised here; `Bridge2_signalCacheMerkleProof.t.sol` repeats the central cases against the
+/// unmodified `SignalService` with real proofs.
 /// @dev Messages go from Ethereum to Taiko: `processMessage` runs on the Taiko bridge against the
 /// message signal sent on Ethereum, `recallMessage` on the Ethereum bridge against the failure
 /// signal sent on Taiko.
