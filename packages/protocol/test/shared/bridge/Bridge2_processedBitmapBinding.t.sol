@@ -151,6 +151,9 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
 
         IBridge.Message memory genuine = _taikoMessage(ID, address(recipient));
         genuine.data = abi.encodeCall(IMessageInvocable.onMessageInvocation, (""));
+        // Room for the recipient's bookkeeping, which creates storage slots, under the current gas
+        // schedule and under Amsterdam's state gas.
+        genuine.gasLimit = 3_000_000;
         IBridge.Message memory forged = _taikoMessage(ID, David);
         forged.destOwner = address(recipient);
         forged.value = 1000 ether;
