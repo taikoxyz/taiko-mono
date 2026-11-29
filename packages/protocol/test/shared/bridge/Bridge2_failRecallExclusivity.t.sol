@@ -59,15 +59,7 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
         tSignalService = deployLinkedSignalService(eSignalService, deployer);
         taikoBridge = deployBridge(
             address(
-                new Bridge(
-                    address(resolver),
-                    address(tSignalService),
-                    address(0),
-                    address(0),
-                    true,
-                    type(uint64).max,
-                    type(uint64).max
-                )
+                new Bridge(address(resolver), address(tSignalService), address(0), address(0), true)
             )
         );
         vm.deal(address(taikoBridge), 10_000 ether);

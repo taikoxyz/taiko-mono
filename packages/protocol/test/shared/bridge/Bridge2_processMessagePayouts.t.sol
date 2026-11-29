@@ -92,13 +92,7 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
     function test_processMessage_feeMeasurementIncludesStatusWrite() public {
         GasRecordingQuotaManager quotaManager = new GasRecordingQuotaManager();
         Bridge bridge = new Bridge(
-            address(resolver),
-            address(eSignalService),
-            address(quotaManager),
-            address(0),
-            true,
-            type(uint64).max,
-            type(uint64).max
+            address(resolver), address(eSignalService), address(quotaManager), address(0), true
         );
         vm.deal(address(bridge), 10 ether);
         FeeMeasuringRelayer relayer = new FeeMeasuringRelayer();

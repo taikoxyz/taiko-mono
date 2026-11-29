@@ -25,15 +25,7 @@ contract TestERC20Vault is CommonTest {
         eSignalService = _deployMockSignalService("ETH");
         eBridge = deployBridge(
             address(
-                new Bridge(
-                    address(resolver),
-                    address(eSignalService),
-                    address(0),
-                    address(0),
-                    true,
-                    type(uint64).max,
-                    type(uint64).max
-                )
+                new Bridge(address(resolver), address(eSignalService), address(0), address(0), true)
             )
         );
         eVault = deployERC20Vault();

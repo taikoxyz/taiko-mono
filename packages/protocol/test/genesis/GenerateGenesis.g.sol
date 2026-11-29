@@ -201,9 +201,7 @@ contract TestGenerateGenesis is Test {
                     getPredeployedContractAddress("SignalService"),
                     address(0),
                     address(0),
-                    false,
-                    type(uint64).max,
-                    type(uint64).max
+                    false
                 )
             )
         );

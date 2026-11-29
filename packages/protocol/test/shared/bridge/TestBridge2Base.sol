@@ -36,9 +36,7 @@ contract TestBridge2Base is CommonTest {
                     address(eSignalService),
                     getQuotaManager(),
                     getPauser(),
-                    getRecallEnabled(),
-                    type(uint64).max,
-                    type(uint64).max
+                    getRecallEnabled()
                 )
             )
         );

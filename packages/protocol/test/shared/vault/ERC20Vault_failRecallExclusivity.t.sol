@@ -117,15 +117,7 @@ contract TestERC20Vault_failRecallExclusivity is CommonTest {
     function _deployBridge(SignalService _signalService) private returns (Bridge) {
         return deployBridge(
             address(
-                new Bridge(
-                    address(resolver),
-                    address(_signalService),
-                    address(0),
-                    address(0),
-                    true,
-                    type(uint64).max,
-                    type(uint64).max
-                )
+                new Bridge(address(resolver), address(_signalService), address(0), address(0), true)
             )
         );
     }

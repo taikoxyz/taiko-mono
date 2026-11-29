@@ -41,6 +41,12 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @dev A debug event for fine-tuning gas related constants in the future.
     event MessageProcessed(bytes32 indexed msgHash, Message message, ProcessingStats stats);
 
+    /// @notice Emitted when `clearProcessedIds` releases a message ID in the processed-ID bitmap.
+    /// @param srcChainId The source chain ID the message ID belongs to.
+    /// @param id The released message ID.
+    /// @param msgHash The hash of the message that had taken the ID, now marked `DONE`.
+    event ProcessedIdCleared(uint64 indexed srcChainId, uint64 indexed id, bytes32 msgHash);
+
     /// @dev The amount of gas that will be deducted from message.gasLimit before calculating the
     /// invocation gas limit. This value should be fine-tuned with production data.
     uint32 public constant GAS_RESERVE = 800_000;
@@ -112,55 +118,6 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// are enabled.
     bool public immutable recallEnabled;
 
-    /// @notice The cutoff message ID: `processMessage` records a received message with this ID or
-    /// a higher one in the processed-ID bitmap instead of creating a `messageStatus` entry for it.
-    /// @dev Counts in the source chain's message IDs. Messages below the cutoff are handled
-    /// exactly as before. `type(uint64).max` disables the bitmap.
-    /// @dev The one value applies to every source chain, while each chain numbers its messages
-    /// independently. A bridge has a single source chain today, so the value is chosen from that
-    /// chain's counter. For any other source chain it is merely early or late, which is safe.
-    /// @dev Mainnet estimates for a cutoff around 2027-01-29, two months after these counters were
-    /// read on 2026-11-29. The low end extrapolates the last 30 to 90 days, the high end the last
-    /// 365 days:
-    /// - L1 Bridge implementation, which counts Taiko L2 message IDs: the L2 counter was 10,912
-    ///   and grew by 8 to 17 per day, giving about 11,400 to 11,900.
-    /// - L2 Bridge implementation, which counts Ethereum message IDs: the L1 counter was 40,655
-    ///   and grew by 1.5 to 7 per day, giving about 40,750 to 41,100.
-    /// For the first bitmap deployment, a cutoff that turns out too low is safe because of
-    /// `legacyStatusCheckEndId`, and one that is too high only delays the saving. Later
-    /// deployments are bound by the upgrade invariant below.
-    /// @dev Upgrade invariant. A message delivered through the bitmap has no `messageStatus`
-    /// entry, so an implementation that looks only at `messageStatus` for that message would
-    /// process it a second time. Once a bitmap implementation is live:
-    /// - no later implementation may raise this value, and
-    /// - the proxy must not be rolled back to an implementation without the bitmap,
-    /// unless the same upgrade first writes a `messageStatus` entry for every message the bitmap
-    /// has delivered. A later implementation may lower this value, subject to the condition on
-    /// `legacyStatusCheckEndId`.
-    uint64 public immutable cutoffMessageId;
-
-    /// @notice The first message ID for which `processMessage` no longer consults `messageStatus`
-    /// before processing a message that the bitmap shows as unprocessed.
-    /// @dev A message at or above `cutoffMessageId` that was processed before a bitmap
-    /// implementation was installed is recorded in `messageStatus` only, and its signal stays
-    /// provable forever. Below this ID `processMessage` therefore also requires `messageStatus` to
-    /// be `NEW`. The check cannot expire with time; it can only end at an ID that no such message
-    /// can have: this value must be at least the source chain's `nextMessageId` at the moment the
-    /// first bitmap implementation became active on this chain. That is known only afterwards, so
-    /// the first such deployment passes `type(uint64).max` (always check) and a later
-    /// implementation may lower it.
-    /// @dev If a later implementation lowers `cutoffMessageId`, messages between the new and the
-    /// old cutoff may have been processed through `messageStatus` in the meantime, so this value
-    /// must then be at least the source chain's `nextMessageId` at the moment that
-    /// implementation becomes active.
-    /// @dev A message that `init3` marked DONE before the first bitmap implementation went live
-    /// has an ID below this value and stays guarded.
-    /// @dev Like the cutoff, the one value applies to every source chain, and here that matters:
-    /// if the bridge accepts messages from more than one source chain, the value must be at least
-    /// the highest of their counters at that moment. A value taken from one chain's counter would
-    /// skip the check for another chain's earlier messages and let them be processed again.
-    uint64 public immutable legacyStatusCheckEndId;
-
     /// @notice The next message ID.
     /// @dev Slot 1.
     uint64 private __reserved1;
@@ -168,9 +125,10 @@ contract Bridge is EssentialResolverContract, IBridge {
 
     /// @notice Mapping to store the status of a message from its hash.
     /// @dev Slot 2.
-    /// @dev A received message at or above `cutoffMessageId` that is delivered by its first
-    /// `processMessage` call gets no entry here and reads as `NEW`. Use `getMessageStatus` to read
-    /// the status of any message.
+    /// @dev A received message that its `processMessage` call delivers gets no entry here and
+    /// reads as `NEW`: it is recorded in the processed-ID bitmap instead, see `isIdProcessed`.
+    /// Only a received message left `RETRIABLE` gets an entry, which `retryMessage` and
+    /// `failMessage` then update.
     mapping(bytes32 msgHash => Status status) public messageStatus;
 
     /// @dev Slots 3 and 4. Deprecated: the call context lives in transient storage (_CTX_SLOT);
@@ -183,13 +141,18 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @dev Slot 6.
     uint256 private __reserved3;
 
-    /// @dev Slot 7. One bit per received message at or above `cutoffMessageId`, set once
-    /// `processMessage` has handled it: 256 messages per word, keyed by source chain and
+    /// @dev Slot 7. The processed-ID bitmap: one bit per received message, set once
+    /// `processMessage` has handled it. 256 messages share a word, keyed by source chain and
     /// `id / 256`. A word is created by the first message that lands in it, so 255 of every 256
     /// messages rewrite an existing slot instead of creating one.
     /// @dev The bitmap is keyed by ID alone, so it only ever answers "has this ID been processed".
     /// Anything that must hold for one exact message, which is the RETRIABLE status that
     /// `retryMessage` and `failMessage` act on, stays in `messageStatus`, keyed by message hash.
+    /// @dev Upgrade floor. A message delivered through the bitmap has no `messageStatus` entry
+    /// and its signal stays provable forever, so an implementation that does not read this
+    /// bitmap in `processMessage` would process every such message a second time. Once this
+    /// implementation has been live, the proxy must never be upgraded, or rolled back, to an
+    /// implementation that does not read the bitmap.
     mapping(uint64 srcChainId => mapping(uint256 wordIndex => uint256 bits)) private _processedIds;
 
     uint256[43] private __gap;
@@ -220,28 +183,19 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @param _pauser Address authorized to pause/unpause alongside the owner, and to fund the
     /// bridge via plain Ether transfers. Optional (may be zero, which disables direct funding).
     /// @param _recallEnabled See `recallEnabled`.
-    /// @param _cutoffMessageId See `cutoffMessageId`.
-    /// @param _legacyStatusCheckEndId See `legacyStatusCheckEndId`. Must not be below
-    /// `_cutoffMessageId`.
     constructor(
         address _resolver,
         address _signalService,
         address _quotaManager,
         address _pauser,
-        bool _recallEnabled,
-        uint64 _cutoffMessageId,
-        uint64 _legacyStatusCheckEndId
+        bool _recallEnabled
     )
         EssentialResolverContract(_resolver)
     {
-        if (_legacyStatusCheckEndId < _cutoffMessageId) revert B_INVALID_VALUE();
-
         signalService = ISignalService(_signalService);
         quotaManager = IQuotaManager(_quotaManager);
         pauser = _pauser;
         recallEnabled = _recallEnabled;
-        cutoffMessageId = _cutoffMessageId;
-        legacyStatusCheckEndId = _legacyStatusCheckEndId;
     }
 
     // ---------------------------------------------------------------
@@ -273,14 +227,50 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @notice Invalidates stale bridge messages by marking them done.
     /// @dev Intended for one-time recovery on already deployed contracts. Each listed message hash
     /// is force-marked as `DONE`, preventing retries and later processing as a new message.
-    /// @dev Writes `messageStatus`, which `processMessage` does not consult for a message at or
-    /// above `legacyStatusCheckEndId`.
+    /// @dev Marks message hashes only. It does not release a message ID that a forged message
+    /// took in the processed-ID bitmap; `clearProcessedIds` does that.
     /// @param _msgHashes The hashes of the messages to invalidate.
     function init3(bytes32[] calldata _msgHashes) external onlyOwner reinitializer(3) {
         if (_msgHashes.length == 0) revert B_INVALID_VALUE();
         for (uint256 i; i < _msgHashes.length; ++i) {
             messageStatus[_msgHashes[i]] = Status.DONE;
             emit MessageStatusChanged(_msgHashes[i], Status.DONE);
+        }
+    }
+
+    /// @notice Releases message IDs that forged messages have taken in the processed-ID bitmap.
+    /// @dev Recovery after a forged proof. `processMessage` records a message by its source chain
+    /// and ID, so a forged message blocks the genuine message that the source chain later sends,
+    /// or has already sent, under the same ID. For each forged message this clears the ID's bit,
+    /// which lets the genuine message be processed, and marks the forged message's hash `DONE`,
+    /// which keeps the forged message itself from being processed or retried again for as long
+    /// as `processMessage` checks `messageStatus`.
+    /// @dev Pass the forged messages exactly as they were given to `processMessage` on this
+    /// chain, never the genuine messages from the source chain's `MessageSent` events: a message
+    /// passed here can never be processed afterwards.
+    /// @dev The bitmap does not record which message took an ID, so this cannot check that the
+    /// message passed is the one that did. Confirm it from the `MessageProcessed` event of the
+    /// transaction that took the ID. Releasing an ID that a genuine message took would let that
+    /// message be processed a second time.
+    /// @param _messages The forged messages whose IDs are released.
+    function clearProcessedIds(Message[] calldata _messages) external onlyOwner {
+        if (_messages.length == 0) revert B_INVALID_VALUE();
+        for (uint256 i; i < _messages.length; ++i) {
+            Message calldata message = _messages[i];
+            if (message.destChainId != block.chainid) revert B_INVALID_CHAINID();
+
+            mapping(uint256 wordIndex => uint256 bits) storage words =
+                _processedIds[message.srcChainId];
+            uint256 wordIndex = uint256(message.id) >> 8;
+            uint256 mask = uint256(1) << (uint256(message.id) & 255);
+            uint256 bits = words[wordIndex];
+            if (bits & mask == 0) revert B_INVALID_STATUS();
+            words[wordIndex] = bits & ~mask;
+
+            bytes32 msgHash = hashMessage(message);
+            messageStatus[msgHash] = Status.DONE;
+            emit MessageStatusChanged(msgHash, Status.DONE);
+            emit ProcessedIdCleared(message.srcChainId, message.id, msgHash);
         }
     }
 
@@ -437,9 +427,9 @@ contract Bridge is EssentialResolverContract, IBridge {
         _consumeEtherQuota(status_ == Status.DONE ? _message.value + _message.fee : _message.fee);
 
         // Record the outcome before the fee is computed, so the fee measures the portion of
-        // this write charged to gasleft(): a `messageStatus` entry, a bitmap bit, or both. State
-        // gas paid from the reservoir is invisible to this estimate. Payout failure rolls back
-        // the write.
+        // this write charged to gasleft(): the bitmap bit, plus a `messageStatus` entry if the
+        // message stays RETRIABLE. State gas paid from the reservoir is invisible to this
+        // estimate. Payout failure rolls back the write.
         _recordProcessed(_message, msgHash, status_);
 
         if (_message.fee != 0) {
@@ -584,15 +574,15 @@ contract Bridge is EssentialResolverContract, IBridge {
     }
 
     /// @inheritdoc IBridge
-    function getMessageStatus(Message calldata _message) external view returns (Status status_) {
-        status_ = messageStatus[hashMessage(_message)];
-        if (
-            status_ == Status.NEW && _message.srcChainId != block.chainid
-                && _message.destChainId == block.chainid && _message.id >= cutoffMessageId
-                && _isIdProcessed(_message.srcChainId, _message.id)
-        ) {
-            status_ = Status.DONE;
-        }
+    function isIdProcessed(
+        uint64 _srcChainId,
+        uint64 _id
+    )
+        external
+        view
+        returns (bool processed_)
+    {
+        return _isIdProcessed(_srcChainId, _id);
     }
 
     /// @inheritdoc IBridge
@@ -695,9 +685,8 @@ contract Bridge is EssentialResolverContract, IBridge {
         emit MessageStatusChanged(_msgHash, _status);
     }
 
-    /// @dev Records the outcome of `processMessage`. Below `cutoffMessageId` this is a
-    /// `messageStatus` entry, as before. At or above it the message ID is marked in the
-    /// processed-ID bitmap, and only a message left RETRIABLE also gets a `messageStatus` entry:
+    /// @dev Records the outcome of `processMessage`: marks the message ID in the processed-ID
+    /// bitmap, and gives the message a `messageStatus` entry only if it is left RETRIABLE.
     /// `retryMessage` and `failMessage` look that entry up by message hash, which is what ties a
     /// retry to the exact message that was proven here.
     /// @param _message The message, already proven to have been sent on its source chain.
@@ -710,15 +699,9 @@ contract Bridge is EssentialResolverContract, IBridge {
     )
         private
     {
-        if (_message.id < cutoffMessageId) {
-            _updateMessageStatus(_msgHash, _status);
-            return;
-        }
-
         uint256 wordIndex = uint256(_message.id) >> 8;
-        mapping(uint256 wordIndex => uint256 bits) storage words =
-            _processedIds[_message.srcChainId];
-        words[wordIndex] |= uint256(1) << (uint256(_message.id) & 255);
+        uint256 mask = uint256(1) << (uint256(_message.id) & 255);
+        _processedIds[_message.srcChainId][wordIndex] |= mask;
 
         if (_status == Status.DONE) {
             emit MessageStatusChanged(_msgHash, _status);
@@ -826,17 +809,24 @@ contract Bridge is EssentialResolverContract, IBridge {
         if (messageStatus[_msgHash] != _expectedStatus) revert B_INVALID_STATUS();
     }
 
-    /// @dev Reverts unless `processMessage` has never handled the message.
+    /// @dev Reverts unless `processMessage` has never handled the message: its ID must be unmarked
+    /// in the processed-ID bitmap and its hash must have no `messageStatus` entry.
     /// @param _message The message.
     /// @param _msgHash The hash of the message.
     function _checkUnprocessed(Message calldata _message, bytes32 _msgHash) private view {
-        uint64 id = _message.id;
-        if (id >= cutoffMessageId) {
-            if (_isIdProcessed(_message.srcChainId, id)) revert B_INVALID_STATUS();
-            // From `legacyStatusCheckEndId` on, no message can have been processed before the
-            // bitmap existed, so the bitmap alone decides.
-            if (id >= legacyStatusCheckEndId) return;
-        }
+        if (_isIdProcessed(_message.srcChainId, _message.id)) revert B_INVALID_STATUS();
+
+        // Legacy status check. A message processed before the bitmap existed is recorded in
+        // `messageStatus` only, and so is a hash that `init3` or `clearProcessedIds` marked DONE.
+        // Their signals stay provable forever, so this check cannot expire with time.
+        //
+        // NOTE: a later code update can expire this check, and save its cold storage read on
+        // every claim, by skipping it from a fixed message ID on. That ID must be at least the
+        // source chain's `nextMessageId` at the moment this implementation became active on this
+        // chain, or the highest such value if the bridge accepts more than one source chain. It
+        // must also be above the ID of every message that `init3` or `clearProcessedIds` marked
+        // and whose forged proof could still verify. The bound is only known after activation,
+        // which is why this implementation takes no such value.
         _checkStatus(_msgHash, Status.NEW);
     }
 

@@ -84,13 +84,7 @@ contract DeployProposal0025L2 is Script {
     function _deployContracts() private returns (Deployment memory deployment_) {
         deployment_.bridgeImpl = address(
             new Bridge(
-                LibL2Addrs.SHARED_RESOLVER,
-                LibL2Addrs.SIGNAL_SERVICE,
-                address(0),
-                address(0),
-                false,
-                type(uint64).max,
-                type(uint64).max
+                LibL2Addrs.SHARED_RESOLVER, LibL2Addrs.SIGNAL_SERVICE, address(0), address(0), false
             )
         );
         deployment_.erc20VaultImpl = address(new ERC20Vault(LibL2Addrs.SHARED_RESOLVER, address(0)));
