@@ -1,0 +1,315 @@
+# PROPOSAL-0027: Upgrade the Bridges for Amsterdam Gas Accounting
+
+> **Not ready to submit.** The two `Bridge` implementations are not deployed yet, so
+> `BRIDGE_NEW_IMPL_L1` and `BRIDGE_NEW_IMPL_L2` in `Proposal0027.s.sol` are still `address(0)` and
+> `Proposal0027.action.md` does not exist. See [Deployment](#deployment) for what David C has to
+> do before the action data can be generated.
+
+## Executive Summary
+
+Proposal0027 upgrades the bridge on both chains, two proxies in total, to implementations built
+from `main`. No contract source changes ship with it: deploy scripts, the DAO proposal, this
+runbook and tests only. It ships
+[PR #22431](https://github.com/taikoxyz/taiko-mono/pull/22431) to production, which prepares the
+bridge's gas accounting for Ethereum's Amsterdam fork
+([EIP-8037](https://eips.ethereum.org/EIPS/eip-8037),
+[EIP-8038](https://eips.ethereum.org/EIPS/eip-8038)). The same bytecode runs on both chains and is
+correct under today's Osaka rules and under Amsterdam's.
+
+- **Relayer fee.** `processMessage` measured the relayer's gas before it wrote the message status,
+  so the relayer was never paid for that write. It creates a fresh storage slot, about 20,000 gas
+  on Osaka and about 108,000 on Amsterdam. The status is now written before the measurement. A
+  failed payout still reverts the whole transaction, status included.
+- **Forwarded gas.** The bridge checked after the call that the recipient could have been given
+  its invocation gas, by looking at the gas left over. A relayer could settle a message while
+  handing the recipient far less than its sender paid for, as long as the recipient returned some
+  gas, and Amsterdam's refund of state gas on revert widens that gap. The check now runs before
+  the call and reverts with `B_INSUFFICIENT_INVOCATION_GAS` unless the whole invocation gas can be
+  forwarded.
+- **Recipients without code are exempt.** Nothing executes at such an address, so the gas
+  forwarded to it cannot matter, and a call that cannot pay for the transfer or the account
+  creation reverts the whole transaction. Ether claims to plain accounts, first deposits to
+  never-used addresses included, therefore need the same gas as today. Precompiles have no code
+  but do execute, so they stay under the check.
+
+The proposal executes **2 top-level L1 actions** and **1 L2 action**.
+
+## Scope
+
+| Chain | Contract                                                  | Change                          |
+| ----- | --------------------------------------------------------- | ------------------------------- |
+| L1    | Bridge proxy `0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC` | implementation → to be deployed |
+| L2    | Bridge proxy `0x1670000000000000000000000000000000000001` | implementation → to be deployed |
+
+Not touched: the vaults; the `QuotaManager` `0xBaCb003f0B13CeAF09Eb9Baf5915A640BD4Bc6cC` and its
+quotas; the signal services; every resolver entry; ownership (no `transferOwnership`,
+`acceptOwnership` or initializer call on any live contract); Hoodi and every other network.
+
+## Prerequisites
+
+### Proposal0025 has executed
+
+The implementations this proposal replaces are the ones Proposal0025 installed. Read on
+2026-11-28, the L1 proxy runs `0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6` and the L2 proxy
+`0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3`, both built from `3ef2366f6`. `Bridge.sol` at that
+commit is identical to `main` before #22431, so this upgrade ships #22431 and nothing else.
+
+### Relayers run #22432 first
+
+[PR #22432](https://github.com/taikoxyz/taiko-mono/pull/22432) makes the relayer estimate
+`processMessage` on the destination chain and raise its gas limit to the estimate plus 10% when
+its padded limit is too low. It works against both the live and the new bridge, so deploy it
+before this proposal executes.
+
+It matters because a relayer must now supply a message's whole invocation gas up front when the
+recipient has code (token vaults, the DelegateController, smart wallets, EIP-7702 accounts).
+Replaying real mainnet claims from November 2026 against the new implementation, at the gas limit
+each was originally sent with:
+
+| Claims replayed              | Live bridge | New bridge | What fails                              |
+| ---------------------------- | ----------- | ---------- | --------------------------------------- |
+| L1, 9 relayed (Osaka rules)  | 9 succeed   | 8 succeed  | 1 vault claim sent with too little gas  |
+| L2, 12 relayed (Osaka rules) | 12 succeed  | 8 succeed  | 4 vault claims sent with too little gas |
+
+Every Ether claim to an account without code needs within about 100 gas of the live bridge. The
+failing vault claims were sent with a fixed 1,000,000 gas, or with a node estimate plus 10%, for
+messages whose gas limit is 1,515,360 or more; the new bridge needs about 1,340,000 to 1,440,000
+for them. The relayer's padded limit (110% of the message gas limit for a contract recipient)
+covers it. A relayer that keeps a lower fixed limit has those claims revert with
+`B_INSUFFICIENT_INVOCATION_GAS` after burning roughly 630,000 to 710,000 gas each. Relayer
+operators outside Taiko should be told before execution.
+
+## What Changes
+
+Everything below is #22431; `Bridge.sol` has no other difference from the live implementations.
+
+- **`processMessage` writes the status before the payouts.** `MessageStatusChanged` is now emitted
+  before the relayer and owner payouts instead of after them, still ahead of `MessageProcessed`.
+  A payout recipient that reads `messageStatus` during its callback sees `DONE` or `RETRIABLE`
+  where it saw `NEW`. Every entry point is `nonReentrant`, as before.
+- **The relayer fee counts about 22,000 more gas per claim on Osaka** (about 110,000 on
+  Amsterdam), because the status write is now inside the measured interval while `GAS_OVERHEAD`
+  stays at 120,000. The destination owner's refund shrinks by the same amount, capped by the
+  message fee. Recalibrating `GAS_OVERHEAD` is a follow-up.
+- **`_checkInvocationGas` replaces `_checkForwardedGas`** on the relayer path. For a recipient
+  with code it requires the gas on hand to cover the invocation gas `g`, the `(g - 1) / 63` that
+  EIP-150 withholds, and a fixed reserve for the call itself. The destination owner's own
+  `processMessage` and every `retryMessage` are not checked, as before.
+- **A message whose invocation gas cannot fit in one transaction can only be processed by its
+  owner.** The transaction gas cap is 16,777,216, so a relayer cannot process a message to a
+  contract whose gas limit is above roughly 16,000,000. The live bridge let a relayer process it
+  when the recipient happened to need less.
+- **ABI.** One new error, `B_INSUFFICIENT_INVOCATION_GAS`. No function, event or constructor
+  change.
+
+## Upgrade Safety
+
+### Storage layout
+
+`Bridge_Layout.sol` is untouched by #22431, and `script/gen-layouts.sh shared` regenerates it
+without a diff: the change adds, removes or moves no storage variable and no immutable. No
+initializer runs in this proposal and none is needed. The fork rehearsal parks a message in
+`RETRIABLE` before the upgrade and retries it to `DONE` afterwards, which reads and writes
+`messageStatus` through both implementations.
+
+### The L2 bridge upgrades itself mid-call
+
+As in Proposal0024 and Proposal0025, the L2 bridge proxy is owned by the DelegateController,
+reachable only through a bridged message the L2 bridge itself processes, so `upgradeTo` on it
+executes inside the bridge's own `processMessage` frame:
+
+1. `_authorizeUpgrade` is `onlyOwner` with no `nonReentrant`.
+2. `DelegateController.onMessageInvocation` reads `IBridge(msg.sender).context()` before
+   `_executeActions`, from the transient `_CTX_SLOT` the outgoing implementation populated.
+3. Both implementations keep the call context in `_CTX_SLOT` and the reentrancy lock in the same
+   transient slot: #22431 touches neither constant.
+4. The outgoing implementation finishes the frame. Its remaining writes after the swap, the
+   context reset, `messageStatus`, the `MessageProcessed` event and the `nonReentrant` epilogue,
+   land on slots the new implementation agrees with, and the frame makes no call back into the
+   proxy. The message carries `value: 0` and `fee: 0`, so there is no payout.
+
+Because the outgoing implementation finishes the frame, the upgrade message itself is processed
+under the old rules: its relayer does not need to pass the new forwarding check. The upgrade is
+the only L2 action, so the batch makes no call after the bridge's code has changed under its
+frame. `test/layer1/proposals/Proposal0027Fork.t.sol` rehearses both legs against live state; see
+[Verification](#verification).
+
+### EVM version
+
+`evm_version = "osaka"` on both chains, as in Proposal0025. The new implementation reserves
+Amsterdam's access and value-transfer costs, which are at least Osaka's, so the forwarding
+guarantee holds on both rule sets.
+
+## Action Order
+
+### L1 — 2 top-level actions
+
+1. `upgradeTo(0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC, BRIDGE_NEW_IMPL_L1)` — the mainnet
+   bridge.
+2. `sendMessage(...)` on `0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC` — carries the L2 batch to
+   the DelegateController. Not written in `Proposal0027.s.sol`: `BuildProposal._buildAllActions()`
+   appends it whenever `buildL2Actions()` is non-empty, with `value: 0`, zero fee,
+   `gasLimit = 5_000_000`, `srcOwner` = the DAO controller, `to` = the DelegateController
+   `0xfA06E15B8b4c5BF3FC5d9cfD083d45c53Cbe8C7C` and `destOwner` = `PERMISSIONLESS_EXECUTOR`
+   `0x4EBeC8a624ac6f01Bb6C7F13947E6Af3727319CA`, so anyone can relay it.
+
+The message is sent through the just-upgraded bridge, so the new implementation's `sendMessage`
+runs in the same transaction it goes live. The L1 dry run and the fork rehearsal both prove that.
+
+### L2 — 1 action, `l2ExecutionId = 0`, `l2GasLimit = 5_000_000`
+
+1. `upgradeTo(0x1670000000000000000000000000000000000001, BRIDGE_NEW_IMPL_L2)` — the bridge's
+   mid-call self-upgrade.
+
+Parameter choices: `l2ExecutionId = 0` is the unordered mode Proposal0024 and Proposal0025 used;
+nothing else is pending for the DelegateController to order against. `l2GasLimit = 5_000_000`
+matches both; after the bridge deducts `GAS_RESERVE` (800,000) and the calldata charge (13,312 for
+this 388-byte message), a relayer-driven invocation gets 4,186,688 gas, against the roughly
+13,000 gas the `upgradeTo` uses in the fork rehearsal. `Proposal0027.t.sol` pins the 388 and the
+fork test's relayer case pins the 4,186,688; re-derive both together if the action list changes.
+
+The two legs are independent: the L1 upgrade takes effect when the DAO transaction executes, the
+L2 upgrade when someone relays the message. Until then L2 keeps running the live implementation,
+which is safe; the two chains do not need the same bridge version.
+
+## Deployment
+
+**To do (David C).** Both scripts deploy an implementation only, with no proxy upgrade and no
+initializer call. They pass the same five constructor arguments the live implementations were
+created with: checked on 2026-11-29 against the calldata of the two creation transactions (L1
+`0x8eb9d98094d3da7d02ae808d6989d3263fa2ca4d093c9022353a57714396f64a`, L2
+`0x3d2a982ffd70bf3f57651f9ca1df11cf93db9beba0c7ed8789d3bcee28842656`), the encoded arguments are
+byte for byte the same. Each reads the live bridge proxy before broadcasting and aborts unless it
+answers the resolver, signal service, quota manager, pauser and `recallEnabled = false` the script
+is about to bake in; after broadcasting, each aborts unless the new implementation carries the
+same five immutables. Run each once: a second run deploys a contract the constants do not point
+at.
+
+```bash
+cd packages/protocol
+export ETHERSCAN_API_KEY=<key>
+PRIVATE_KEY=<deployer> FOUNDRY_PROFILE=layer1 forge script \
+  script/layer1/mainnet/DeployProposal0027L1.s.sol:DeployProposal0027L1 \
+  --rpc-url <L1_RPC> --broadcast --verify
+```
+
+```bash
+PRIVATE_KEY=<deployer> FOUNDRY_PROFILE=layer2 forge script \
+  script/layer2/mainnet/DeployProposal0027L2.s.sol:DeployProposal0027L2 \
+  --rpc-url https://rpc.mainnet.taiko.xyz --broadcast --verify
+```
+
+Then, in one follow-up change:
+
+1. Set `BRIDGE_NEW_IMPL_L1` and `BRIDGE_NEW_IMPL_L2` in `Proposal0027.s.sol` to the logged
+   addresses and fill in their codediff links.
+2. Set `DEPLOYED_BRIDGE_IMPL_L1` and `DEPLOYED_BRIDGE_IMPL_L2` in `Proposal0027.t.sol` to the same
+   two addresses, typed in rather than copied from the script.
+3. Fill in [Deployed Addresses](#deployed-addresses) and the expected values under
+   [Verification](#verification), and remove the banner at the top of this file.
+4. Generate `Proposal0027.action.md` with `P=0027 pnpm proposal`.
+   `test_actionFileMatchesTheBuiltCalldata` compares it against the builders; a second reviewer
+   should re-run the command and diff the file.
+5. Re-run the unit tests, both dry runs and the fork rehearsal against the deployed contracts.
+
+Until step 1 the builders revert with `ImplementationNotDeployed`, so no action data can be
+printed or dry-run against a placeholder.
+
+## Deployed Addresses
+
+| What                       | Address        |               |
+| -------------------------- | -------------- | ------------- |
+| L1 `Bridge` implementation | to be deployed | proxy upgrade |
+| L2 `Bridge` implementation | to be deployed | proxy upgrade |
+
+Codediff of each change, `addr` being the implementation it replaces. Each diff should show only
+#22431: the status write moved ahead of the fee measurement, `_checkInvocationGas` in place of
+`_checkForwardedGas`, the new error, and the documentation around them.
+
+| Contract  | codediff                                                                                                                  |
+| --------- | ------------------------------------------------------------------------------------------------------------------------- |
+| L1 Bridge | `https://codediff.taiko.xyz/?addr=0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6&newimpl=<BRIDGE_NEW_IMPL_L1>&chainid=1`      |
+| L2 Bridge | `https://codediff.taiko.xyz/?addr=0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3&newimpl=<BRIDGE_NEW_IMPL_L2>&chainid=167000` |
+
+## Verification
+
+Every commented value is the expected result. `$NEW_L1` and `$NEW_L2` are the deployed
+implementations.
+
+```bash
+export L1_RPC=<l1 rpc>
+export L2_RPC=https://rpc.mainnet.taiko.xyz
+export IMPL_SLOT=0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc
+export NEW_L1=<BRIDGE_NEW_IMPL_L1>
+export NEW_L2=<BRIDGE_NEW_IMPL_L2>
+
+# Proposal0025 has executed: the proxies run the implementations this proposal replaces.
+cast storage 0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC $IMPL_SLOT --rpc-url $L1_RPC  # 0x…e6BF63dCc936063caD2300f32DaA67d9eE5c57b6
+cast storage 0x1670000000000000000000000000000000000001 $IMPL_SLOT --rpc-url $L2_RPC  # 0x…F372Db3F06AcaB3347697866d2047a54D1BA8eB3
+
+# New implementations' immutables; they must equal the live proxies'.
+cast call $NEW_L1 "resolver()(address)"      --rpc-url $L1_RPC  # 0x8Efa01564425692d0a0838DC10E300BD310Cb43e
+cast call $NEW_L1 "signalService()(address)" --rpc-url $L1_RPC  # 0x9e0a24964e5397B566c1ed39258e21aB5E35C77C
+cast call $NEW_L1 "quotaManager()(address)"  --rpc-url $L1_RPC  # 0xBaCb003f0B13CeAF09Eb9Baf5915A640BD4Bc6cC
+cast call $NEW_L1 "pauser()(address)"        --rpc-url $L1_RPC  # 0x9CBeE534B5D8a6280e01a14844Ee8aF350399C7F
+cast call $NEW_L1 "recallEnabled()(bool)"    --rpc-url $L1_RPC  # false
+cast call $NEW_L2 "resolver()(address)"      --rpc-url $L2_RPC  # 0x2ea05A9CD06984Cf533a1829d8b0BE6289a43984
+cast call $NEW_L2 "signalService()(address)" --rpc-url $L2_RPC  # 0x1670000000000000000000000000000000000005
+cast call $NEW_L2 "quotaManager()(address)"  --rpc-url $L2_RPC  # 0x0000000000000000000000000000000000000000
+cast call $NEW_L2 "pauser()(address)"        --rpc-url $L2_RPC  # 0x0000000000000000000000000000000000000000
+cast call $NEW_L2 "recallEnabled()(bool)"    --rpc-url $L2_RPC  # false
+
+# Authenticate the code, not just the getters. Pass signal: "Creation code matched with status full".
+# --ignore runtime: the runtime phase replays the creation tx on a fork and stalls on public RPCs.
+cd packages/protocol
+FOUNDRY_PROFILE=layer1 forge verify-bytecode $NEW_L1 \
+  contracts/shared/bridge/Bridge.sol:Bridge --rpc-url $L1_RPC --ignore runtime \
+  --encoded-constructor-args $(cast abi-encode "c(address,address,address,address,bool)" \
+    0x8Efa01564425692d0a0838DC10E300BD310Cb43e 0x9e0a24964e5397B566c1ed39258e21aB5E35C77C \
+    0xBaCb003f0B13CeAF09Eb9Baf5915A640BD4Bc6cC 0x9CBeE534B5D8a6280e01a14844Ee8aF350399C7F false)
+FOUNDRY_PROFILE=layer2 forge verify-bytecode $NEW_L2 \
+  contracts/shared/bridge/Bridge.sol:Bridge --rpc-url $L2_RPC --ignore runtime \
+  --encoded-constructor-args $(cast abi-encode "c(address,address,address,address,bool)" \
+    0x2ea05A9CD06984Cf533a1829d8b0BE6289a43984 0x1670000000000000000000000000000000000005 \
+    0x0000000000000000000000000000000000000000 0x0000000000000000000000000000000000000000 false)
+
+# Simulate both legs against the live chains; both revert with DryrunSucceeded().
+MODE=l1dryrun FOUNDRY_PROFILE=layer1 forge script script/layer1/proposals/Proposal0027.s.sol:Proposal0027 --rpc-url $L1_RPC
+MODE=l2dryrun FOUNDRY_PROFILE=layer1 forge script script/layer1/proposals/Proposal0027.s.sol:Proposal0027 --rpc-url $L2_RPC
+
+# Rehearse the exact batch against live state; all three tests must pass. While the constants are
+# placeholders the rehearsal builds the implementations from the tree and executes the harness's
+# stand-in for the batch, which a unit test compares with the proposal's own once the constants
+# are filled in. On each chain it first pins
+# the outgoing behaviour (a relay with 600,000 gas settles a message whose recipient was promised
+# 1,000,000, and a relayer being paid still reads the status as NEW) and parks one message in
+# RETRIABLE. It then upgrades: on L1 by executing both actions as the DAO controller, on L2 by
+# delivering the batch through processMessage, as the destination owner and as a relayer.
+# Afterwards the same starved relay reverts with B_INSUFFICIENT_INVOCATION_GAS, a sufficient one
+# hands over the whole budget, the relayer reads DONE while it is paid, Ether reaches a never-used
+# account from a relay with less gas than the invocation budget, the parked message is retried to
+# DONE, and the bridge keeps sending. On L2 a second governance message is then served through
+# the upgraded bridge.
+L1_FORK_URL=$L1_RPC L2_FORK_URL=$L2_RPC FOUNDRY_PROFILE=layer1 \
+  forge test --match-contract Proposal0027ForkTest -vv
+```
+
+The L2 dry run calls `DelegateController.dryrun` directly and so does not exercise the mid-call
+self-upgrade; only the fork test does.
+
+## After Execution
+
+- Record the two upgrades in `deployments/mainnet-contract-logs-L1.md` and
+  `deployments/mainnet-contract-logs-L2.md`.
+- Re-read the two implementation slots (first block of [Verification](#verification)) against the
+  new addresses, and confirm the five immutables through both proxies.
+- Relay the L2 message. Its `fee` is zero, so a profitability-filtering relayer skips it; anyone
+  can call `processMessage` for it.
+- Watch `MessageProcessed` on both chains for a day: `gasUsedInFeeCalc` should rise by about
+  22,000 per relayed claim, and no claim to an account without code should revert with
+  `B_INSUFFICIENT_INVOCATION_GAS`.
+- Follow-ups this proposal does not ship: recalibrating `GAS_OVERHEAD`, and, before Amsterdam
+  activates on L1, raising the fee quote and default gas limit for claims. Under Amsterdam rules a
+  default Ether claim on L1 needs about 870,000 gas to an existing account and about 1,080,000 to a
+  new one, on the live bridge as well as the new one, against the 846,990 the relayer's padded
+  limit gives it today.

@@ -8,8 +8,18 @@ import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 
 /// @dev Exposes the proposal's builders to `Proposal0027.t.sol` and `Proposal0027Fork.t.sol`.
+///
+/// The proposal encodes its two constants directly, so while they are placeholders its builders
+/// revert and cannot be rehearsed. The `standIn*` functions build the same batch against
+/// injectable addresses for that phase. They restate the proposal's two parameters, and
+/// `test_standInBatch_MatchesTheProposal` compares them with the real builders byte for byte once
+/// the constants are filled in, so they cannot drift from what the DAO executes.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0027Harness is Proposal0027 {
+    /// @dev The values `Proposal0027.buildL2Actions` returns, restated for the stand-in batch.
+    uint64 private constant _STAND_IN_L2_EXECUTION_ID = 0;
+    uint32 private constant _STAND_IN_L2_GAS_LIMIT = 5_000_000;
+
     error NotSendMessage();
 
     /// @dev What `BuildProposal._buildAllActions` builds and `P=0027 pnpm proposal` writes to
@@ -20,15 +30,26 @@ contract Proposal0027Harness is Proposal0027 {
     /// two fails that test instead of going unnoticed.
     /// @return The batch the DAO controller executes.
     function exposedBuildAllActions() external pure returns (Controller.Action[] memory) {
-        return _allActions(BRIDGE_NEW_IMPL_L1, BRIDGE_NEW_IMPL_L2);
+        (uint64 l2ExecutionId, uint32 l2GasLimit, Controller.Action[] memory l2Actions) =
+            buildL2Actions();
+        return _allActions(buildL1Actions(), _l2Message(l2ExecutionId, l2GasLimit, l2Actions));
     }
 
-    /// @dev The same batch against injectable addresses, for rehearsals that run while a constant
-    /// is still a placeholder.
+    /// @dev The message the last action of `exposedBuildAllActions` sends, as `sendMessage`
+    /// receives it.
+    /// @return The message.
+    function exposedBuildL2Message() external pure returns (IBridge.Message memory) {
+        (uint64 l2ExecutionId, uint32 l2GasLimit, Controller.Action[] memory l2Actions) =
+            buildL2Actions();
+        return _l2Message(l2ExecutionId, l2GasLimit, l2Actions);
+    }
+
+    /// @dev The batch `exposedBuildAllActions` would build if the proposal's constants were
+    /// `_bridgeImplL1` and `_bridgeImplL2`, for rehearsals that run while they are placeholders.
     /// @param _bridgeImplL1 The implementation the L1 bridge proxy upgrades to.
     /// @param _bridgeImplL2 The implementation the L2 bridge proxy upgrades to.
-    /// @return The batch the DAO controller executes.
-    function exposedBuildAllActions(
+    /// @return The stand-in batch.
+    function standInAllActions(
         address _bridgeImplL1,
         address _bridgeImplL2
     )
@@ -36,19 +57,20 @@ contract Proposal0027Harness is Proposal0027 {
         pure
         returns (Controller.Action[] memory)
     {
-        return _allActions(_bridgeImplL1, _bridgeImplL2);
+        Controller.Action[] memory l1Actions = new Controller.Action[](1);
+        l1Actions[0] = buildUpgradeAction(L1.BRIDGE, _bridgeImplL1);
+        return _allActions(l1Actions, _standInL2Message(_bridgeImplL2));
     }
 
-    /// @dev The message the last action of `exposedBuildAllActions` sends, against an injectable
-    /// L2 implementation, as `sendMessage` receives it.
+    /// @dev The message the last action of `standInAllActions` sends.
     /// @param _bridgeImplL2 The implementation the L2 bridge proxy upgrades to.
-    /// @return The message.
-    function exposedBuildL2Message(address _bridgeImplL2)
+    /// @return The stand-in message.
+    function standInL2Message(address _bridgeImplL2)
         external
         pure
         returns (IBridge.Message memory)
     {
-        return _l2Message(_bridgeImplL2);
+        return _standInL2Message(_bridgeImplL2);
     }
 
     /// @dev Decodes the message a `sendMessage` action carries.
@@ -69,14 +91,6 @@ contract Proposal0027Harness is Proposal0027 {
         return buildL1Actions();
     }
 
-    function exposedBuildL1Actions(address _bridgeImpl)
-        external
-        pure
-        returns (Controller.Action[] memory)
-    {
-        return buildL1Actions(_bridgeImpl);
-    }
-
     function exposedBuildL2Actions()
         external
         pure
@@ -85,57 +99,67 @@ contract Proposal0027Harness is Proposal0027 {
         return buildL2Actions();
     }
 
-    function exposedBuildL2Actions(address _bridgeImpl)
-        external
+    /// @return True while either implementation constant of the proposal is still zero.
+    function placeholdersPending() external pure returns (bool) {
+        return BRIDGE_NEW_IMPL_L1 == address(0) || BRIDGE_NEW_IMPL_L2 == address(0);
+    }
+
+    /// @dev The L2 message for a stand-in implementation.
+    /// @param _bridgeImplL2 The implementation the L2 bridge proxy upgrades to.
+    /// @return The message.
+    function _standInL2Message(address _bridgeImplL2)
+        private
         pure
-        returns (uint64, uint32, Controller.Action[] memory)
+        returns (IBridge.Message memory)
     {
-        return buildL2Actions(_bridgeImpl);
+        Controller.Action[] memory l2Actions = new Controller.Action[](1);
+        l2Actions[0] = buildUpgradeAction(L2.BRIDGE, _bridgeImplL2);
+        return _l2Message(_STAND_IN_L2_EXECUTION_ID, _STAND_IN_L2_GAS_LIMIT, l2Actions);
     }
 
     /// @dev Mirrors the message `BuildProposal._buildAllActions` wraps the L2 batch into.
-    /// @param _bridgeImplL2 The implementation the L2 bridge proxy upgrades to.
+    /// @param _l2ExecutionId The DelegateController execution id.
+    /// @param _l2GasLimit The gas limit the message carries.
+    /// @param _l2Actions The L2 batch.
     /// @return message_ The message, as `sendMessage` receives it.
-    function _l2Message(address _bridgeImplL2)
+    function _l2Message(
+        uint64 _l2ExecutionId,
+        uint32 _l2GasLimit,
+        Controller.Action[] memory _l2Actions
+    )
         private
         pure
         returns (IBridge.Message memory message_)
     {
-        (uint64 l2ExecutionId, uint32 l2GasLimit, Controller.Action[] memory l2Actions) =
-            buildL2Actions(_bridgeImplL2);
-
         message_.srcOwner = L1.DAO_CONTROLLER;
         message_.destOwner = L2.PERMISSIONLESS_EXECUTOR;
         message_.destChainId = 167_000;
-        message_.gasLimit = l2GasLimit;
+        message_.gasLimit = _l2GasLimit;
         message_.to = L2.DELEGATE_CONTROLLER;
         message_.data = abi.encodeCall(
             IMessageInvocable.onMessageInvocation,
-            (abi.encodePacked(l2ExecutionId, abi.encode(l2Actions)))
+            (abi.encodePacked(_l2ExecutionId, abi.encode(_l2Actions)))
         );
     }
 
     /// @dev Mirrors `BuildProposal._buildAllActions` for a proposal with an L2 leg.
-    /// @param _bridgeImplL1 The implementation the L1 bridge proxy upgrades to.
-    /// @param _bridgeImplL2 The implementation the L2 bridge proxy upgrades to.
-    /// @return actions_ The L1 action plus the bridge message carrying the L2 batch.
+    /// @param _l1Actions The L1 actions.
+    /// @param _message The bridge message carrying the L2 batch.
+    /// @return actions_ The L1 actions plus the `sendMessage` for `_message`.
     function _allActions(
-        address _bridgeImplL1,
-        address _bridgeImplL2
+        Controller.Action[] memory _l1Actions,
+        IBridge.Message memory _message
     )
         private
         pure
         returns (Controller.Action[] memory actions_)
     {
-        Controller.Action[] memory l1Actions = buildL1Actions(_bridgeImplL1);
-        IBridge.Message memory message = _l2Message(_bridgeImplL2);
-
-        actions_ = new Controller.Action[](l1Actions.length + 1);
-        for (uint256 i; i < l1Actions.length; ++i) {
-            actions_[i] = l1Actions[i];
+        actions_ = new Controller.Action[](_l1Actions.length + 1);
+        for (uint256 i; i < _l1Actions.length; ++i) {
+            actions_[i] = _l1Actions[i];
         }
-        actions_[l1Actions.length] = Controller.Action({
-            target: L1.BRIDGE, value: 0, data: abi.encodeCall(IBridge.sendMessage, (message))
+        actions_[_l1Actions.length] = Controller.Action({
+            target: L1.BRIDGE, value: 0, data: abi.encodeCall(IBridge.sendMessage, (_message))
         });
     }
 }

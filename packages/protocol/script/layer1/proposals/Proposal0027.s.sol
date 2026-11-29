@@ -28,7 +28,8 @@ contract Proposal0027 is BuildProposal {
     //    `Proposal0027.md`, then generate `Proposal0027.action.md` with `P=0027 pnpm proposal`.
     //
     // While either constant is zero the builders revert with `ImplementationNotDeployed`, so no
-    // action data can be printed or dry-run against a placeholder.
+    // action data can be printed or dry-run against a placeholder. Until then the fork rehearsal
+    // runs against stand-in batches that `Proposal0027Harness` builds for it.
 
     /// @dev To be deployed by `DeployProposal0027L1` on Ethereum mainnet. Replaces
     /// `0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6`, which Proposal0025 installed.
@@ -43,19 +44,7 @@ contract Proposal0027 is BuildProposal {
     error ImplementationNotDeployed();
 
     function buildL1Actions() internal pure override returns (Controller.Action[] memory actions) {
-        return buildL1Actions(BRIDGE_NEW_IMPL_L1);
-    }
-
-    /// @dev Encodes the L1 leg against an injectable address so tests can assert the encoding
-    /// while the constant above is still a placeholder.
-    /// @param _bridgeImpl The `Bridge` implementation the L1 bridge proxy upgrades to.
-    /// @return actions The single L1 action.
-    function buildL1Actions(address _bridgeImpl)
-        internal
-        pure
-        returns (Controller.Action[] memory actions)
-    {
-        require(_bridgeImpl != address(0), ImplementationNotDeployed());
+        require(BRIDGE_NEW_IMPL_L1 != address(0), ImplementationNotDeployed());
 
         actions = new Controller.Action[](1);
 
@@ -64,7 +53,7 @@ contract Proposal0027 is BuildProposal {
         // and #22431 adds, removes or moves no storage variable, so no initializer runs. The
         // `sendMessage` that `BuildProposal` appends after this action then leaves through the
         // new implementation in the same transaction it goes live, as in Proposal0024 and 0025.
-        actions[0] = buildUpgradeAction(L1.BRIDGE, _bridgeImpl);
+        actions[0] = buildUpgradeAction(L1.BRIDGE, BRIDGE_NEW_IMPL_L1);
     }
 
     function buildL2Actions()
@@ -73,21 +62,7 @@ contract Proposal0027 is BuildProposal {
         override
         returns (uint64 l2ExecutionId, uint32 l2GasLimit, Controller.Action[] memory actions)
     {
-        return buildL2Actions(BRIDGE_NEW_IMPL_L2);
-    }
-
-    /// @dev Encodes the L2 leg against an injectable address, for the same reason as the L1
-    /// overload.
-    /// @param _bridgeImpl The `Bridge` implementation the L2 bridge proxy upgrades to.
-    /// @return l2ExecutionId The DelegateController execution id; zero means unordered.
-    /// @return l2GasLimit The gas limit carried by the L1 to L2 message.
-    /// @return actions The single L2 action.
-    function buildL2Actions(address _bridgeImpl)
-        internal
-        pure
-        returns (uint64 l2ExecutionId, uint32 l2GasLimit, Controller.Action[] memory actions)
-    {
-        require(_bridgeImpl != address(0), ImplementationNotDeployed());
+        require(BRIDGE_NEW_IMPL_L2 != address(0), ImplementationNotDeployed());
 
         l2ExecutionId = 0;
         l2GasLimit = 5_000_000;
@@ -101,6 +76,6 @@ contract Proposal0027 is BuildProposal {
         // storage slot. It is the only action, so the batch makes no further call after the
         // bridge's own code has been swapped under its frame. The outgoing implementation
         // finishes the frame, so this message is still processed under the old gas rules.
-        actions[0] = buildUpgradeAction(L2.BRIDGE, _bridgeImpl);
+        actions[0] = buildUpgradeAction(L2.BRIDGE, BRIDGE_NEW_IMPL_L2);
     }
 }

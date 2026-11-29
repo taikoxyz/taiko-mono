@@ -58,8 +58,9 @@ contract Proposal0027ToggleReceiver {
 ///     FOUNDRY_PROFILE=layer1 forge test --match-contract Proposal0027ForkTest -vv
 ///
 /// While the constants in `Proposal0027.s.sol` are still placeholders, the implementations are
-/// built from this tree inside the fork, with the immutables the deploy scripts bake in; once the
-/// constants name deployed contracts, those are used and nothing is deployed. A fork whose bridge
+/// built from this tree inside the fork, with the immutables the deploy scripts bake in, and the
+/// batch is the harness's stand-in for the proposal's; once the constants name deployed
+/// contracts, those and the proposal's own batch are used and nothing is deployed. A fork whose bridge
 /// no longer runs the implementation Proposal0025 installed is past this proposal, and the
 /// rehearsal skips.
 ///
@@ -123,8 +124,7 @@ contract Proposal0027ForkTest is Test {
 
         // Execute the whole L1 batch the way the DAO controller will: the upgrade, then the
         // sendMessage that BuildProposal appends, through the just-upgraded bridge.
-        Controller.Action[] memory actions =
-            harness.exposedBuildAllActions(bridgeImpl, _l2BridgeImplForEncoding(harness));
+        Controller.Action[] memory actions = _l1Batch(harness, bridgeImpl);
         assertEq(actions.length, 2);
         _executeAs(L1.DAO_CONTROLLER, actions);
 
@@ -189,7 +189,9 @@ contract Proposal0027ForkTest is Test {
         private
     {
         Bridge bridge = Bridge(payable(L2.BRIDGE));
-        IBridge.Message memory message = _harness.exposedBuildL2Message(_bridgeImpl);
+        IBridge.Message memory message = _harness.placeholdersPending()
+            ? _harness.standInL2Message(_bridgeImpl)
+            : _harness.exposedBuildL2Message();
         message.id = _nextMessageId++;
         message.from = L1.DAO_CONTROLLER;
         message.srcChainId = 1;
@@ -509,17 +511,21 @@ contract Proposal0027ForkTest is Test {
         _assertL2Immutables(Bridge(payable(impl_)));
     }
 
-    /// @dev The L2 address the L1 leg encodes into its bridge message. The L2 leg itself is
-    /// rehearsed on the L2 fork, so while the constant is a placeholder any non-zero address gives
-    /// the L1 batch its final shape.
+    /// @dev The batch the DAO controller executes on L1: the proposal's own once its constants
+    /// are filled in, otherwise the harness's stand-in for it. The L2 leg is rehearsed on the L2
+    /// fork, so the stand-in only needs a non-zero L2 address to give the batch its final shape.
     /// @param _harness The proposal.
-    /// @return impl_ The L2 implementation, or a stand-in.
-    function _l2BridgeImplForEncoding(Proposal0027Harness _harness)
+    /// @param _bridgeImplL1 The implementation the L1 bridge proxy upgrades to.
+    /// @return The batch.
+    function _l1Batch(
+        Proposal0027Harness _harness,
+        address _bridgeImplL1
+    )
         private
-        returns (address impl_)
+        returns (Controller.Action[] memory)
     {
-        impl_ = _harness.BRIDGE_NEW_IMPL_L2();
-        if (impl_ == address(0)) impl_ = makeAddr("L2 bridge implementation");
+        if (!_harness.placeholdersPending()) return _harness.exposedBuildAllActions();
+        return _harness.standInAllActions(_bridgeImplL1, makeAddr("L2 bridge implementation"));
     }
 
     function _assertL1Immutables(Bridge _bridge) private view {
