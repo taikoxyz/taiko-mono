@@ -11,6 +11,7 @@ type Bridge interface {
 	FilterMessageSent(opts *bind.FilterOpts, msgHash [][32]byte) (*bridge.BridgeMessageSentIterator, error)
 	FilterMessageProcessed(opts *bind.FilterOpts, msgHash [][32]byte) (*bridge.BridgeMessageProcessedIterator, error)
 	MessageStatus(opts *bind.CallOpts, msgHash [32]byte) (uint8, error)
+	GetMessageStatus(opts *bind.CallOpts, _message bridge.IBridgeMessage) (uint8, error)
 	ProcessMessage(opts *bind.TransactOpts, _message bridge.IBridgeMessage, _proof []byte) (*types.Transaction, error)
 	FilterMessageStatusChanged(
 		opts *bind.FilterOpts,

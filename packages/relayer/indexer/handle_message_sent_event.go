@@ -65,7 +65,7 @@ func (i *Indexer) handleMessageSentEvent(
 	}
 
 	// get event status from msgHash on chain
-	eventStatus, err := i.eventStatusFromMsgHash(ctx, event.MsgHash)
+	eventStatus, err := i.eventStatusFromMsgHash(ctx, event)
 	if err != nil {
 		return errors.Wrap(err, "svc.eventStatusFromMsgHash")
 	}
@@ -132,24 +132,15 @@ func (i *Indexer) handleMessageSentEvent(
 	return nil
 }
 
+// eventStatusFromMsgHash will check the event's msgHash/signal, and
+// get its on-chain current status.
 func (i *Indexer) eventStatusFromMsgHash(
 	ctx context.Context,
-	signal [32]byte,
+	event *bridge.BridgeMessageSent,
 ) (relayer.EventStatus, error) {
-	var eventStatus relayer.EventStatus
-
 	ctx, cancel := context.WithTimeout(ctx, i.ethClientTimeout)
 
 	defer cancel()
 
-	messageStatus, err := i.destBridge.MessageStatus(&bind.CallOpts{
-		Context: ctx,
-	}, signal)
-	if err != nil {
-		return 0, errors.Wrap(err, "svc.destBridge.GetMessageStatus")
-	}
-
-	eventStatus = relayer.EventStatus(messageStatus)
-
-	return eventStatus, nil
+	return relayer.DestMessageStatus(&bind.CallOpts{Context: ctx}, i.destBridge, event)
 }

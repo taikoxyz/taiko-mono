@@ -553,6 +553,28 @@ func Test_sendProcessMessageCall_claimedMessageIsUnprocessableWithoutEstimating(
 	}
 }
 
+// A claimed message can also be one whose messageStatus still reads new: the bridge keeps no
+// entry for a message it delivered, and only getMessageStatus reports it as done. It is acked the
+// same way.
+func Test_sendProcessMessageCall_deliveredMessageIsUnprocessableWithoutEstimating(t *testing.T) {
+	p := newTestProcessor(false)
+	p.destBridge = &mock.Bridge{HasGetMessageStatus: true, GetMessageStatusResult: relayer.EventStatusDone}
+	ethClient := &estimateGasEthClient{
+		EthClient: &mock.EthClient{},
+		err:       errors.New("execution reverted"),
+	}
+	p.destEthClient = ethClient
+	txManager := &candidateTxManager{}
+	p.txmgr = txManager
+
+	// The mock bridge's messageStatus reports SuccessMsgHash, which this event carries, as NEW.
+	_, err := p.sendProcessMessageCall(context.Background(), 1, newProcessMessageEvent(1_000_000_000), []byte{})
+
+	require.ErrorIs(t, err, errUnprocessable)
+	assert.Zero(t, ethClient.estimateCalls)
+	assert.Nil(t, txManager.candidate)
+}
+
 func Test_relayerFeeFromReceipt_timesOutHeaderLookup(t *testing.T) {
 	event := newProcessMessageEvent(100_000_000)
 	receipt := &types.Receipt{
@@ -711,6 +733,61 @@ func Test_ProcessMessage_unprofitable(t *testing.T) {
 	assert.False(t, shouldRequeue)
 }
 
+// claimingTxManager delivers the message on the bridge when the claim is sent. The bridge then
+// reports it as done through getMessageStatus and gives it no messageStatus entry.
+type claimingTxManager struct {
+	mock.TxManager
+	bridge *mock.Bridge
+}
+
+func (m *claimingTxManager) Send(_ context.Context, _ txmgr.TxCandidate) (*types.Receipt, error) {
+	m.bridge.GetMessageStatusResult = relayer.EventStatusDone
+
+	return &types.Receipt{Status: types.ReceiptStatusSuccessful}, nil
+}
+
+// The status stored after a claim is read back from the bridge, where the delivered message has
+// no messageStatus entry. Storing what messageStatus says would reset the event to new.
+func Test_ProcessMessage_storesADeliveredMessageAsDone(t *testing.T) {
+	p := newTestProcessor(false)
+	// New until the claim is sent. messageStatus reports this event's SuccessMsgHash as NEW
+	// throughout.
+	destBridge := &mock.Bridge{HasGetMessageStatus: true}
+	p.destBridge = destBridge
+	p.txmgr = &claimingTxManager{bridge: destBridge}
+	repo := mock.NewEventRepository()
+	p.eventRepo = repo
+
+	event := newProcessMessageEvent(1)
+
+	saved, err := repo.Save(context.Background(), &relayer.SaveEventOpts{
+		Name:        relayer.EventNameMessageSent,
+		Event:       relayer.EventNameMessageSent,
+		Data:        "{}",
+		ChainID:     mock.MockChainID,
+		DestChainID: mock.MockChainID,
+		Status:      relayer.EventStatusNew,
+		MsgHash:     common.Hash(event.MsgHash).Hex(),
+	})
+	require.NoError(t, err)
+
+	marshalled, err := json.Marshal(queue.QueueMessageSentBody{Event: event, ID: saved.ID})
+	require.NoError(t, err)
+
+	doneBefore := testutil.ToFloat64(relayer.DoneEvents)
+
+	// Internal is set on a message that came off the queue, the only kind whose status is stored.
+	shouldRequeue, _, err := p.processMessage(
+		context.Background(),
+		queue.Message{Body: marshalled, Internal: struct{}{}},
+	)
+
+	require.NoError(t, err)
+	assert.False(t, shouldRequeue)
+	assert.Equal(t, relayer.EventStatusDone, repo.SavedEvents()[0].Status)
+	assert.Equal(t, float64(1), testutil.ToFloat64(relayer.DoneEvents)-doneBefore)
+}
+
 func TestGenerateEncodedSignalProofUsesDestChainCheckpoint(t *testing.T) {
 	const (
 		srcChainID  = uint64(1)
@@ -831,13 +908,29 @@ func (b *msgStatusErrBridge) MessageStatus(_ *bind.CallOpts, _ [32]byte) (uint8,
 	return 0, b.err
 }
 
+// The mock bridge has no getMessageStatus unless a test gives it one: the call reverts, as it
+// does on a bridge implementation without the function, and the status comes from messageStatus.
+// The relayer has to keep claiming against such a bridge.
 func Test_eventStatusFromMsgHash(t *testing.T) {
 	p := newTestProcessor(false)
 
-	status, err := p.eventStatusFromMsgHash(context.Background(), mock.SuccessMsgHash)
+	status, err := p.eventStatusFromMsgHash(context.Background(), newProcessMessageEvent(0))
 
 	require.NoError(t, err)
 	assert.Equal(t, relayer.EventStatusNew, status)
+}
+
+// The bridge keeps no messageStatus entry for a message processMessage delivered, so the status
+// read by hash would call it new and the relayer would claim it again.
+func Test_eventStatusFromMsgHashReadsGetMessageStatus(t *testing.T) {
+	p := newTestProcessor(false)
+	p.destBridge = &mock.Bridge{HasGetMessageStatus: true, GetMessageStatusResult: relayer.EventStatusDone}
+
+	// The mock bridge's messageStatus reports SuccessMsgHash, which this event carries, as NEW.
+	status, err := p.eventStatusFromMsgHash(context.Background(), newProcessMessageEvent(0))
+
+	require.NoError(t, err)
+	assert.Equal(t, relayer.EventStatusDone, status)
 }
 
 func Test_eventStatusFromMsgHashReturnsTheCallError(t *testing.T) {
@@ -846,9 +939,21 @@ func Test_eventStatusFromMsgHashReturnsTheCallError(t *testing.T) {
 
 	// An unreadable status must not read as EventStatusNew, which is the value a zero would give:
 	// that would send a claim for a message that may already be processed.
-	status, err := p.eventStatusFromMsgHash(context.Background(), mock.SuccessMsgHash)
+	status, err := p.eventStatusFromMsgHash(context.Background(), newProcessMessageEvent(0))
 
-	require.ErrorContains(t, err, "svc.destBridge.MessageStatus")
+	require.ErrorContains(t, err, "destBridge.MessageStatus")
+	assert.Equal(t, relayer.EventStatus(0), status)
+}
+
+func Test_eventStatusFromMsgHashReturnsTheGetMessageStatusCallError(t *testing.T) {
+	p := newTestProcessor(false)
+	p.destBridge = &mock.Bridge{GetMessageStatusErr: errors.New("dial tcp: connect: connection refused")}
+
+	// Nor may a failed getMessageStatus be made up for with messageStatus, which has NEW ready for
+	// this event's SuccessMsgHash: only a revert says the bridge lacks the function.
+	status, err := p.eventStatusFromMsgHash(context.Background(), newProcessMessageEvent(0))
+
+	require.ErrorContains(t, err, "destBridge.GetMessageStatus")
 	assert.Equal(t, relayer.EventStatus(0), status)
 }
 

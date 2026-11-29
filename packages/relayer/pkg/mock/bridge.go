@@ -6,6 +6,7 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/bindings/bridge"
 )
@@ -36,6 +37,15 @@ type Bridge struct {
 	// origin-chain RPC failure.
 	IsMessageSentErr  error
 	IsMessageSentOpts *bind.CallOpts
+	// HasGetMessageStatus makes GetMessageStatus answer with
+	// GetMessageStatusResult. Defaults to false: the mock is then a bridge
+	// implementation without the function, the call reverts, and the status
+	// is the one MessageStatus gives for the message hash.
+	HasGetMessageStatus    bool
+	GetMessageStatusResult relayer.EventStatus
+	// GetMessageStatusErr, when set, is returned by GetMessageStatus to
+	// simulate a destination-chain RPC failure.
+	GetMessageStatusErr error
 }
 
 func (b *Bridge) SuspendMessages(
@@ -84,6 +94,18 @@ func (b *Bridge) MessageStatus(opts *bind.CallOpts, msgHash [32]byte) (uint8, er
 	}
 
 	return uint8(relayer.EventStatusDone), nil
+}
+
+func (b *Bridge) GetMessageStatus(opts *bind.CallOpts, _message bridge.IBridgeMessage) (uint8, error) {
+	if b.GetMessageStatusErr != nil {
+		return 0, b.GetMessageStatusErr
+	}
+
+	if !b.HasGetMessageStatus {
+		return 0, vm.ErrExecutionReverted
+	}
+
+	return uint8(b.GetMessageStatusResult), nil
 }
 
 func (b *Bridge) ProcessMessage(

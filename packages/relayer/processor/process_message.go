@@ -38,24 +38,13 @@ const gasRefundPerCacheOperation uint64 = 20_000
 // get its on-chain current status.
 func (p *Processor) eventStatusFromMsgHash(
 	ctx context.Context,
-	signal [32]byte,
+	event *bridge.BridgeMessageSent,
 ) (relayer.EventStatus, error) {
-	var eventStatus relayer.EventStatus
-
 	ctx, cancel := context.WithTimeout(ctx, p.ethClientTimeout)
 
 	defer cancel()
 
-	messageStatus, err := p.destBridge.MessageStatus(&bind.CallOpts{
-		Context: ctx,
-	}, signal)
-	if err != nil {
-		return 0, errors.Wrap(err, "svc.destBridge.MessageStatus")
-	}
-
-	eventStatus = relayer.EventStatus(messageStatus)
-
-	return eventStatus, nil
+	return relayer.DestMessageStatus(&bind.CallOpts{Context: ctx}, p.destBridge, event)
 }
 
 // processMessage prepares and calls `processMessage` on the bridge, given a
@@ -125,7 +114,7 @@ func (p *Processor) processMessage(
 	}
 
 	// check message process eligibility before waiting for confirmations to process
-	eventStatus, err := p.eventStatusFromMsgHash(ctx, msgBody.Event.MsgHash)
+	eventStatus, err := p.eventStatusFromMsgHash(ctx, msgBody.Event)
 	if err != nil {
 		return false, msgBody.TimesRetried, errors.Wrap(err, "p.eventStatusFromMsgHash")
 	}
@@ -208,31 +197,31 @@ func (p *Processor) processMessage(
 		return false, msgBody.TimesRetried, err
 	}
 
-	messageStatus, err := p.destBridge.MessageStatus(&bind.CallOpts{
+	messageStatus, err := relayer.DestMessageStatus(&bind.CallOpts{
 		Context: ctx,
-	}, msgBody.Event.MsgHash)
+	}, p.destBridge, msgBody.Event)
 	if err != nil {
-		return false, msgBody.TimesRetried, errors.Wrap(err, "p.destBridge.GetMessageStatus")
+		return false, msgBody.TimesRetried, errors.Wrap(err, "relayer.DestMessageStatus")
 	}
 
 	// internal will only be set if it's an actual queue message, not a targeted
 	// transaction hash set via config flag.
 	if msg.Internal != nil {
 		// update message status
-		if err := p.eventRepo.UpdateStatus(ctx, msgBody.ID, relayer.EventStatus(messageStatus)); err != nil {
+		if err := p.eventRepo.UpdateStatus(ctx, msgBody.ID, messageStatus); err != nil {
 			return false, msgBody.TimesRetried, err
 		}
 	}
 
 	slog.Info(
 		"message status updated",
-		"status", relayer.EventStatus(messageStatus).String(),
+		"status", messageStatus.String(),
 		"occurredTxHash", msgBody.Event.Raw.TxHash.Hex(),
 	)
 
-	if messageStatus == uint8(relayer.EventStatusRetriable) {
+	if messageStatus == relayer.EventStatusRetriable {
 		relayer.RetriableEvents.Inc()
-	} else if messageStatus == uint8(relayer.EventStatusDone) {
+	} else if messageStatus == relayer.EventStatusDone {
 		relayer.DoneEvents.Inc()
 	}
 
@@ -387,7 +376,7 @@ func (p *Processor) sendProcessMessageCall(
 	// or the user themself has claimed this in the time it took
 	// for us to do this work. Check before estimating: the estimate of a claimed
 	// message reverts, and that error would dead-letter it instead of acking it.
-	eventStatus, err := p.eventStatusFromMsgHash(ctx, event.MsgHash)
+	eventStatus, err := p.eventStatusFromMsgHash(ctx, event)
 	if err != nil {
 		return nil, errors.Wrap(err, "p.eventStatusFromMsgHash")
 	}
