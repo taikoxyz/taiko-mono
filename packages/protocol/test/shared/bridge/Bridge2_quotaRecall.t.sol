@@ -153,7 +153,7 @@ contract TestBridge2_quotaRecall is TestBridge2Base {
         vm.expectCall(
             address(eSignalService),
             abi.encodeCall(
-                ISignalService.proveSignalReceived,
+                ISignalService.verifySignalReceived,
                 (
                     taikoChainId,
                     address(taikoBridge),
@@ -206,7 +206,7 @@ contract TestBridge2_quotaRecall is TestBridge2Base {
         // Unproven: the destination chain has not reported the failure.
         vm.mockCallRevert(
             address(eSignalService),
-            abi.encodeWithSelector(ISignalService.proveSignalReceived.selector),
+            abi.encodeWithSelector(ISignalService.verifySignalReceived.selector),
             ""
         );
         vm.expectRevert(Bridge.B_SIGNAL_NOT_RECEIVED.selector);
