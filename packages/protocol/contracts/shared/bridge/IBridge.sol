@@ -131,28 +131,19 @@ interface IBridge {
     /// @return ctx_ The context of the current bridge operation.
     function context() external view returns (Context memory ctx_);
 
-    /// @notice Returns whether `processMessage` has handled a message with the given ID from the
-    /// given source chain.
-    /// @dev `processMessage` records a received message under its source chain and ID, and gives
-    /// it a `messageStatus` entry only if it is left `RETRIABLE`. A received message whose
-    /// `messageStatus` is `NEW` has therefore been delivered if this returns true for its source
-    /// chain and ID.
-    /// @dev The answer is keyed by source chain and ID alone and does not authenticate a message.
-    /// It is true for any message that carries a processed ID, including one the source chain
-    /// never sent. Ask it about a message taken from the source chain's `MessageSent` event.
-    /// @dev A message processed before the bridge kept this record has a `messageStatus` entry
-    /// instead, and this returns false for it.
-    /// @param _srcChainId The source chain ID of the message.
-    /// @param _id The message ID assigned by the source chain's bridge.
-    /// @return processed_ True if `processMessage` has handled a message with this ID from this
-    /// source chain.
-    function isMessageProcessed(
-        uint64 _srcChainId,
-        uint64 _id
-    )
-        external
-        view
-        returns (bool processed_);
+    /// @notice Returns the status of a message on this chain.
+    /// @dev Works for every message, wherever the bridge keeps its status. On the message's source
+    /// chain the status is `NEW` or `RECALLED`; on its destination chain it is `NEW`, `RETRIABLE`,
+    /// `DONE` or `FAILED`. A delivered message has no `messageStatus` entry, so the public
+    /// `messageStatus` getter reads `NEW` for it; this function reports it as `DONE`.
+    /// @dev The answer does not authenticate the message. A message the bridge has never seen is
+    /// `NEW`, and a `DONE` answer may rest on the source chain ID, the destination chain ID and
+    /// the message ID alone, without regard to the rest of the message. Pass a message taken
+    /// from the source chain's `MessageSent` event, or check it with `isMessageSent` or
+    /// `isMessageReceived`.
+    /// @param _message The message.
+    /// @return status_ The message status.
+    function getMessageStatus(Message calldata _message) external view returns (Status status_);
 
     /// @notice Checks if the message was sent.
     /// @param _message The message.

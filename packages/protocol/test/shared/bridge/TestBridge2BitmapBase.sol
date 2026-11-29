@@ -158,11 +158,16 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
 
     /// @dev Writes a `messageStatus` entry straight into the bridge's storage, leaving the bitmap
     /// alone. This is the record of a message that was processed before the bitmap existed: the
-    /// earlier implementation kept one status entry per message, in the same slot, and nothing
-    /// else.
+    /// earlier implementation kept one status entry per received message, in the same mapping,
+    /// and nothing else.
     /// @param _message The message.
     /// @param _status The status to record for its hash.
-    function _storeLegacyStatus(IBridge.Message memory _message, IBridge.Status _status) internal {
+    function _storeLegacyStatus(
+        IBridge.Message memory _message,
+        IBridge.Status _status
+    )
+        internal
+    {
         bytes32 hash = eBridge.hashMessage(_message);
         vm.store(address(eBridge), _statusSlot(hash), bytes32(uint256(_status)));
         assertEq(uint8(eBridge.messageStatus(hash)), uint8(_status), "legacy status not stored");
@@ -240,11 +245,11 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
     /// of its hash and whether its ID is marked in the bitmap.
     /// @param _message The message.
     /// @param _status The expected `messageStatus` entry.
-    /// @param _idProcessed The expected `isIdProcessed` answer for its source chain and ID.
+    /// @param _processed The expected `isMessageProcessed` answer for its source chain and ID.
     function _assertRecord(
         IBridge.Message memory _message,
         IBridge.Status _status,
-        bool _idProcessed
+        bool _processed
     )
         internal
         view
@@ -252,7 +257,9 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
         bytes32 hash = eBridge.hashMessage(_message);
         assertEq(uint8(eBridge.messageStatus(hash)), uint8(_status), "messageStatus");
         assertEq(
-            eBridge.isIdProcessed(_message.srcChainId, _message.id), _idProcessed, "isIdProcessed"
+            eBridge.isMessageProcessed(_message.srcChainId, _message.id),
+            _processed,
+            "isMessageProcessed"
         );
     }
 

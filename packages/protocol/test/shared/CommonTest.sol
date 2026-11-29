@@ -270,14 +270,20 @@ abstract contract CommonTest is Test, Script {
     /// that one has a `messageStatus` entry as well, which `retryMessage` then moves to DONE.
     /// @param _bridge The bridge on the message's destination chain.
     /// @param _message The message.
-    function _assertMessageDelivered(Bridge _bridge, IBridge.Message memory _message) internal view {
+    function _assertMessageDelivered(
+        Bridge _bridge,
+        IBridge.Message memory _message
+    )
+        internal
+        view
+    {
         assertEq(
             uint8(_bridge.messageStatus(_bridge.hashMessage(_message))),
             uint8(IBridge.Status.NEW),
             "messageStatus of a delivered message"
         );
         assertTrue(
-            _bridge.isIdProcessed(_message.srcChainId, _message.id), "message ID not processed"
+            _bridge.isMessageProcessed(_message.srcChainId, _message.id), "message ID not processed"
         );
     }
 
@@ -299,7 +305,7 @@ abstract contract CommonTest is Test, Script {
             "messageStatus of an unprocessed message"
         );
         assertFalse(
-            _bridge.isIdProcessed(_message.srcChainId, _message.id), "message ID processed"
+            _bridge.isMessageProcessed(_message.srcChainId, _message.id), "message ID processed"
         );
     }
 

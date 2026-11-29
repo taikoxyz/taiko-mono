@@ -204,9 +204,7 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
         private
         view
     {
-        _assertRecord(
-            _genuine, _retriable ? IBridge.Status.RETRIABLE : IBridge.Status.NEW, true
-        );
+        _assertRecord(_genuine, _retriable ? IBridge.Status.RETRIABLE : IBridge.Status.NEW, true);
     }
 
     /// @dev Builds the forgeries: copies of the genuine message that keep its source chain and ID

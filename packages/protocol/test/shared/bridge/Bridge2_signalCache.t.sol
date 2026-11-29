@@ -157,9 +157,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         // The exact count is the point: a second bridge write would be a second slot per claim.
         assertEq(bridgeWrites.length, 1, "bridge storage writes");
         assertEq(bridgeWrites[0], wordSlot, "bridge wrote a slot other than the bitmap word");
-        assertEq(
-            vm.load(address(taikoBridge), wordSlot), bytes32(uint256(1) << (sent.id & 255))
-        );
+        assertEq(vm.load(address(taikoBridge), wordSlot), bytes32(uint256(1) << (sent.id & 255)));
         assertEq(vm.load(address(taikoBridge), statusSlot), bytes32(0));
     }
 
@@ -348,7 +346,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertFalse(_isMessageReceived(sent, EMPTY_PROOF));
         _assertNotProcessableAgain(sent);
         assertTrue(taikoBridge.messageStatus(hash) == IBridge.Status.RETRIABLE);
-        assertTrue(taikoBridge.isIdProcessed(sent.srcChainId, sent.id));
+        assertTrue(taikoBridge.isMessageProcessed(sent.srcChainId, sent.id));
 
         recipient.setRejecting(false);
         vm.chainId(taikoChainId);

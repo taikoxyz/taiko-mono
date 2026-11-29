@@ -126,7 +126,8 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @notice Mapping to store the status of a message from its hash.
     /// @dev Slot 2.
     /// @dev A received message that its `processMessage` call delivers gets no entry here and
-    /// reads as `NEW`: it is recorded in the processed-ID bitmap instead, see `isMessageProcessed`.
+    /// reads as `NEW`: it is recorded in the processed-ID bitmap instead. Use `getMessageStatus`
+    /// to read the status of any message.
     /// Only a received message left `RETRIABLE` gets an entry, which `retryMessage` and
     /// `failMessage` then update.
     mapping(bytes32 msgHash => Status status) public messageStatus;
@@ -574,15 +575,14 @@ contract Bridge is EssentialResolverContract, IBridge {
     }
 
     /// @inheritdoc IBridge
-    function isMessageProcessed(
-        uint64 _srcChainId,
-        uint64 _id
-    )
-        external
-        view
-        returns (bool processed_)
-    {
-        return _isMessageProcessed(_srcChainId, _id);
+    function getMessageStatus(Message calldata _message) external view returns (Status status_) {
+        status_ = messageStatus[hashMessage(_message)];
+        if (
+            status_ == Status.NEW && _message.destChainId == block.chainid
+                && _isMessageProcessed(_message.srcChainId, _message.id)
+        ) {
+            status_ = Status.DONE;
+        }
     }
 
     /// @inheritdoc IBridge

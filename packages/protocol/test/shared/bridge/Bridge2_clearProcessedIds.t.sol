@@ -1,0 +1,537 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import { TestBridge2BitmapBase } from "./TestBridge2BitmapBase.sol";
+import { Bridge } from "src/shared/bridge/Bridge.sol";
+import { IBridge } from "src/shared/bridge/IBridge.sol";
+import { EssentialContract } from "src/shared/common/EssentialContract.sol";
+
+/// @title TestBridge2_clearProcessedIds
+/// @notice `clearProcessedIds`, the owner's recovery after a forged proof: a forged message has
+/// taken a message ID in the processed-ID bitmap, which blocks the genuine message that the source
+/// chain sends under that ID. The function releases the ID and marks the forged message's hash
+/// DONE, so that the genuine message can be processed and the forged one cannot.
+/// @dev The fixture's signal service accepts every proof, which is the situation the function is
+/// for: every forged message here verifies, and only the bridge's own records hold it back. David
+/// receives the forged payouts, Zachary the genuine ones.
+/// @dev The tests whose name contains `Hazard` pin what a wrong call does. The bitmap does not
+/// record which message took an ID, so the function cannot check its input against it. They
+/// document behaviour to avoid, not behaviour to rely on.
+/// @custom:security-contact security@taiko.xyz
+contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
+    /// @dev A message ID in the second bitmap word, away from both of its ends.
+    uint64 private constant ID = 300;
+
+    /// @dev The bridge gets a pauser, who must not be able to release IDs.
+    /// @return The pauser, Emma.
+    function getPauser() internal view override returns (address) {
+        return Emma;
+    }
+
+    // ---------------------------------------------------------------
+    // Access and input checks
+    // ---------------------------------------------------------------
+
+    /// @notice Only the owner may release IDs: not the pauser, not the owner or the recipient of
+    /// the message, not a relayer.
+    function test_clearProcessedIds_RevertWhen_CallerIsNotOwner() public {
+        IBridge.Message memory forged = _deliverForged(ID);
+        IBridge.Message[] memory messages = new IBridge.Message[](1);
+        messages[0] = forged;
+        assertEq(eBridge.pauser(), Emma);
+        assertEq(eBridge.owner(), deployer);
+
+        address[5] memory callers = [Emma, Bob, David, Carol, address(this)];
+        for (uint256 i; i < callers.length; ++i) {
+            vm.expectRevert("Ownable: caller is not the owner");
+            vm.prank(callers[i]);
+            eBridge.clearProcessedIds(messages);
+        }
+
+        _assertRecord(forged, IBridge.Status.NEW, true);
+        assertEq(_word(taikoChainId, ID), _bit(ID), "bitmap word");
+    }
+
+    /// @notice An empty list is rejected.
+    function test_clearProcessedIds_RevertWhen_NoMessages() public {
+        vm.expectRevert(Bridge.B_INVALID_VALUE.selector);
+        vm.prank(deployer);
+        eBridge.clearProcessedIds(new IBridge.Message[](0));
+    }
+
+    /// @notice A message that names another chain as its destination is rejected, even when the
+    /// ID it carries is processed here: such a message was never processed on this chain, so
+    /// marking its hash would mark the wrong message.
+    function test_clearProcessedIds_RevertWhen_DestChainIsNotThisChain() public {
+        IBridge.Message memory forged = _deliverForged(ID);
+
+        uint64[3] memory elsewhere = [taikoChainId, ethereumChainId + 1, 0];
+        for (uint256 i; i < elsewhere.length; ++i) {
+            IBridge.Message memory other = _copy(forged);
+            other.destChainId = elsewhere[i];
+
+            vm.expectRevert(Bridge.B_INVALID_CHAINID.selector);
+            _clear(other);
+            _assertRecord(other, IBridge.Status.NEW, true);
+        }
+
+        _assertRecord(forged, IBridge.Status.NEW, true);
+
+        // Nothing but the destination chain made the difference.
+        _clear(forged);
+        _assertRecord(forged, IBridge.Status.DONE, false);
+    }
+
+    /// @notice A message whose ID is not marked as processed is rejected: an ID nobody processed,
+    /// the IDs next to a processed one, the same ID of another source chain or of this chain, and
+    /// an ID that was already released.
+    function test_clearProcessedIds_RevertWhen_IdNotProcessed() public {
+        IBridge.Message memory forged = _deliverForged(ID);
+
+        IBridge.Message memory other = _taikoMessage(ID - 1, David);
+        _expectClearRevertsWithInvalidStatus(other);
+        other.id = ID + 1;
+        _expectClearRevertsWithInvalidStatus(other);
+        other.id = ID + 256;
+        _expectClearRevertsWithInvalidStatus(other);
+
+        other = _copy(forged);
+        other.srcChainId = taikoChainId + 1;
+        _expectClearRevertsWithInvalidStatus(other);
+        other.srcChainId = ethereumChainId;
+        _expectClearRevertsWithInvalidStatus(other);
+        other.srcChainId = 0;
+        _expectClearRevertsWithInvalidStatus(other);
+
+        // Released once, the ID cannot be released again.
+        _assertRecord(forged, IBridge.Status.NEW, true);
+        _clear(forged);
+        _expectClearRevertsWithInvalidStatus(forged);
+        _assertRecord(forged, IBridge.Status.DONE, false);
+    }
+
+    /// @notice A message that was processed before the bitmap existed has a `messageStatus` entry
+    /// and no bit, so there is no ID to release and the call is rejected, whatever the entry says.
+    function test_clearProcessedIds_RevertWhen_MessageHasOnlyALegacyRecord() public {
+        IBridge.Message memory delivered = _taikoMessage(ID, Zachary);
+        IBridge.Message memory parked = _taikoMessage(ID + 1, address(rejectingRecipient));
+        _storeLegacyStatus(delivered, IBridge.Status.DONE);
+        _storeLegacyStatus(parked, IBridge.Status.RETRIABLE);
+
+        _expectClearRevertsWithInvalidStatus(delivered);
+        _expectClearRevertsWithInvalidStatus(parked);
+
+        _assertRecord(delivered, IBridge.Status.DONE, false);
+        _assertRecord(parked, IBridge.Status.RETRIABLE, false);
+    }
+
+    /// @notice A batch that names the same ID twice is rejected as a whole, whether it repeats one
+    /// message or lists two different messages under the ID: the second entry finds the bit
+    /// already cleared by the first.
+    function test_clearProcessedIds_RevertWhen_BatchRepeatsAnId() public {
+        IBridge.Message memory forged = _deliverForged(ID);
+        IBridge.Message memory other = _copy(forged);
+        other.value = 2 * VALUE;
+        IBridge.Message[] memory messages = new IBridge.Message[](2);
+        messages[0] = forged;
+
+        messages[1] = forged;
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(deployer);
+        eBridge.clearProcessedIds(messages);
+
+        messages[1] = other;
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(deployer);
+        eBridge.clearProcessedIds(messages);
+
+        // Nothing of the rejected batches stuck.
+        _assertRecord(forged, IBridge.Status.NEW, true);
+        _assertRecord(other, IBridge.Status.NEW, true);
+        assertEq(_word(taikoChainId, ID), _bit(ID), "bitmap word");
+    }
+
+    /// @notice One invalid entry rejects the whole batch: the valid entries before it are not
+    /// released.
+    function test_clearProcessedIds_RevertWhen_OneMessageOfTheBatchIsInvalid() public {
+        IBridge.Message[] memory messages = new IBridge.Message[](3);
+        messages[0] = _deliverForged(ID);
+        messages[1] = _deliverForged(ID + 1);
+        // Never processed.
+        messages[2] = _taikoMessage(ID + 2, David);
+
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(deployer);
+        eBridge.clearProcessedIds(messages);
+
+        // Processed, but destined for another chain.
+        messages[2] = _copy(messages[1]);
+        messages[2].destChainId = taikoChainId;
+        vm.expectRevert(Bridge.B_INVALID_CHAINID.selector);
+        vm.prank(deployer);
+        eBridge.clearProcessedIds(messages);
+
+        _assertRecord(messages[0], IBridge.Status.NEW, true);
+        _assertRecord(messages[1], IBridge.Status.NEW, true);
+        assertEq(_word(taikoChainId, ID), _bit(ID) | _bit(ID + 1), "bitmap word");
+    }
+
+    // ---------------------------------------------------------------
+    // Effects
+    // ---------------------------------------------------------------
+
+    /// @notice Releasing the ID of a forged message clears exactly its bit, records the message
+    /// hash as DONE, emits both events, and writes nothing else. No Ether moves: what the forged
+    /// message was paid is not taken back.
+    function test_clearProcessedIds_ClearsTheBitAndMarksTheHashDone() public {
+        IBridge.Message memory forged = _deliverForged(ID);
+        bytes32 hash = eBridge.hashMessage(forged);
+        uint256 bridgeBalance = address(eBridge).balance;
+        _assertRecord(forged, IBridge.Status.NEW, true);
+
+        vm.expectEmit();
+        emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
+        vm.expectEmit();
+        emit Bridge.ProcessedIdCleared(taikoChainId, ID, hash);
+        vm.record();
+        _clear(forged);
+        (, bytes32[] memory writes) = vm.accesses(address(eBridge));
+
+        assertEq(writes.length, 2, "bridge storage writes");
+        assertEq(writes[0], _wordSlot(taikoChainId, ID), "first written slot");
+        assertEq(writes[1], _statusSlot(hash), "second written slot");
+        assertEq(_word(taikoChainId, ID), 0, "bitmap word");
+        assertEq(
+            vm.load(address(eBridge), _statusSlot(hash)),
+            bytes32(uint256(IBridge.Status.DONE)),
+            "messageStatus slot"
+        );
+        _assertRecord(forged, IBridge.Status.DONE, false);
+        assertEq(address(eBridge).balance, bridgeBalance, "bridge balance");
+        assertEq(David.balance, VALUE);
+    }
+
+    /// @notice Releasing one ID leaves the other bits of its word, and the same ID of another
+    /// source chain, as they were, down to the first and the last bit of the word.
+    function test_clearProcessedIds_LeavesOtherBitsOfTheWordUntouched() public {
+        uint64 otherChainId = _registerOtherSourceChain();
+        IBridge.Message memory first = _deliverForged(256);
+        IBridge.Message memory middle = _deliverForged(ID);
+        IBridge.Message memory last = _deliverForged(511);
+        IBridge.Message memory fromOther = _taikoMessage(ID, David);
+        fromOther.srcChainId = otherChainId;
+        _process(fromOther, Carol);
+        assertEq(_word(taikoChainId, ID), (uint256(1) << 255) | _bit(ID) | 1);
+
+        _clear(middle);
+        assertEq(_word(taikoChainId, ID), (uint256(1) << 255) | 1, "bitmap word");
+        _assertRecord(middle, IBridge.Status.DONE, false);
+        _assertRecord(first, IBridge.Status.NEW, true);
+        _assertRecord(last, IBridge.Status.NEW, true);
+        _assertRecord(fromOther, IBridge.Status.NEW, true);
+
+        _clear(last);
+        assertEq(_word(taikoChainId, ID), 1, "bitmap word");
+        _assertRecord(last, IBridge.Status.DONE, false);
+        _assertRecord(first, IBridge.Status.NEW, true);
+
+        _clear(first);
+        assertEq(_word(taikoChainId, ID), 0, "bitmap word");
+        _assertRecord(first, IBridge.Status.DONE, false);
+
+        // The other chain's word never changed.
+        assertEq(_word(otherChainId, ID), _bit(ID), "other chain's bitmap word");
+        _assertRecord(fromOther, IBridge.Status.NEW, true);
+    }
+
+    /// @notice One call releases IDs across bitmap words and source chains, emitting both events
+    /// for every message in order, and leaves the processed IDs it does not name alone.
+    function test_clearProcessedIds_ReleasesBatchAcrossWordsAndSourceChains() public {
+        uint64 otherChainId = _registerOtherSourceChain();
+        IBridge.Message[] memory forged = new IBridge.Message[](6);
+        forged[0] = _taikoMessage(ID, David);
+        forged[1] = _taikoMessage(ID + 1, David);
+        forged[2] = _taikoMessage(600, David);
+        forged[3] = _taikoMessage(ID, David);
+        forged[3].srcChainId = otherChainId;
+        forged[4] = _taikoMessage(0, David);
+        forged[5] = _taikoMessage(type(uint64).max, David);
+        for (uint256 i; i < forged.length; ++i) {
+            assertEq(uint8(_process(forged[i], Carol)), uint8(IBridge.Status.DONE));
+        }
+        // A genuine message in the word of the first two.
+        IBridge.Message memory genuine = _taikoMessage(ID + 2, Zachary);
+        _process(genuine, Carol);
+
+        for (uint256 i; i < forged.length; ++i) {
+            bytes32 hash = eBridge.hashMessage(forged[i]);
+            vm.expectEmit();
+            emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
+            vm.expectEmit();
+            emit Bridge.ProcessedIdCleared(forged[i].srcChainId, forged[i].id, hash);
+        }
+        vm.prank(deployer);
+        eBridge.clearProcessedIds(forged);
+
+        for (uint256 i; i < forged.length; ++i) {
+            _assertRecord(forged[i], IBridge.Status.DONE, false);
+            _assertNotProcessable(forged[i]);
+        }
+        assertEq(_word(taikoChainId, ID), _bit(ID + 2), "word of the genuine message");
+        assertEq(_word(taikoChainId, 600), 0);
+        assertEq(_word(otherChainId, ID), 0);
+        assertEq(_word(taikoChainId, 0), 0);
+        assertEq(_word(taikoChainId, type(uint64).max), 0);
+        _assertRecord(genuine, IBridge.Status.NEW, true);
+        _assertNotProcessable(genuine);
+    }
+
+    /// @notice Of two processed IDs that differ in a single bit, whichever of the 64 it is,
+    /// releasing one leaves the other processed.
+    /// @param _id The ID that is released.
+    /// @param _bitIndex The index of the bit in which the other ID differs.
+    function testFuzz_clearProcessedIds_ClearsOnlyTheGivenId(
+        uint64 _id,
+        uint8 _bitIndex
+    )
+        public
+    {
+        uint64 otherId = _id ^ (uint64(1) << (_bitIndex % 64));
+        IBridge.Message memory forged = _deliverForged(_id);
+        IBridge.Message memory other = _deliverForged(otherId);
+
+        _clear(forged);
+
+        _assertRecord(forged, IBridge.Status.DONE, false);
+        _assertRecord(other, IBridge.Status.NEW, true);
+        assertEq(_word(taikoChainId, otherId), _bit(otherId), "word of the other ID");
+        if (_wordSlot(taikoChainId, _id) != _wordSlot(taikoChainId, otherId)) {
+            assertEq(_word(taikoChainId, _id), 0, "word of the released ID");
+        }
+        _assertNotProcessable(forged);
+        _assertNotProcessable(other);
+    }
+
+    // ---------------------------------------------------------------
+    // Recovery
+    // ---------------------------------------------------------------
+
+    /// @notice The recovery the function is for: a forged message took an ID, which blocks the
+    /// genuine message under that ID. After the release the genuine message is processed, and the
+    /// forged message cannot be processed again, neither while the ID is free nor afterwards.
+    function test_clearProcessedIds_GenuineMessageIsProcessedAndForgedOneIsNot() public {
+        IBridge.Message memory forged = _taikoMessage(ID, David);
+        forged.value = 5 ether;
+        IBridge.Message memory genuine = _taikoMessage(ID, Zachary);
+        uint256 bridgeBalance = address(eBridge).balance;
+
+        assertEq(uint8(_process(forged, Carol)), uint8(IBridge.Status.DONE));
+        assertEq(David.balance, 5 ether);
+
+        // The genuine message is turned away: the ID is taken.
+        _assertNotProcessable(genuine);
+        assertEq(Zachary.balance, 0);
+
+        _clear(forged);
+        _assertRecord(forged, IBridge.Status.DONE, false);
+        _assertRecord(genuine, IBridge.Status.NEW, false);
+
+        // The ID is free again, and the forged message still cannot take it a second time.
+        _assertNotProcessable(forged);
+        _assertNotRetriableOrFailable(forged);
+        _assertRecord(genuine, IBridge.Status.NEW, false);
+
+        vm.expectEmit();
+        emit IBridge.MessageStatusChanged(eBridge.hashMessage(genuine), IBridge.Status.DONE);
+        assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
+
+        assertEq(Zachary.balance, VALUE);
+        _assertRecord(genuine, IBridge.Status.NEW, true);
+        _assertRecord(forged, IBridge.Status.DONE, true);
+        _assertNotProcessable(genuine);
+        _assertNotProcessable(forged);
+        assertEq(David.balance, 5 ether);
+        assertEq(address(eBridge).balance, bridgeBalance - 5 ether - VALUE);
+    }
+
+    /// @notice A forged message that was left RETRIABLE holds its value in the bridge and could
+    /// still be retried. Releasing its ID moves its status entry from RETRIABLE to DONE, so it can
+    /// be neither retried nor failed nor processed afterwards, and its value stays in the bridge.
+    function test_clearProcessedIds_ForgedRetriableMessageCannotBeRetriedOrFailed() public {
+        IBridge.Message memory forged = _taikoMessage(ID, address(rejectingRecipient));
+        forged.value = 5 ether;
+        bytes32 hash = eBridge.hashMessage(forged);
+        assertEq(uint8(_process(forged, Carol)), uint8(IBridge.Status.RETRIABLE));
+        _assertRecord(forged, IBridge.Status.RETRIABLE, true);
+        uint256 bridgeBalance = address(eBridge).balance;
+
+        vm.expectEmit();
+        emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
+        vm.expectEmit();
+        emit Bridge.ProcessedIdCleared(taikoChainId, ID, hash);
+        _clear(forged);
+        _assertRecord(forged, IBridge.Status.DONE, false);
+
+        // The recipient would accept the Ether now, so only the records stand in the way.
+        rejectingRecipient.setRejecting(false);
+        _assertNotRetriableOrFailable(forged);
+        _assertNotProcessable(forged);
+        assertEq(address(rejectingRecipient).balance, 0);
+        assertEq(address(eBridge).balance, bridgeBalance);
+
+        // The genuine message under the ID is processed.
+        IBridge.Message memory genuine = _taikoMessage(ID, Zachary);
+        assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, VALUE);
+        _assertNotRetriableOrFailable(forged);
+        _assertNotProcessable(forged);
+        assertEq(address(rejectingRecipient).balance, 0);
+    }
+
+    /// @notice A forged message that a retry already delivered has its hash recorded as DONE and
+    /// still holds its ID. Releasing the ID works for it as well, and lets the genuine message in.
+    function test_clearProcessedIds_ReleasesIdOfForgedMessageDeliveredByRetry() public {
+        IBridge.Message memory forged = _taikoMessage(ID, address(rejectingRecipient));
+        bytes32 hash = eBridge.hashMessage(forged);
+        _process(forged, Carol);
+        rejectingRecipient.setRejecting(false);
+        vm.prank(Carol);
+        eBridge.retryMessage(forged, false);
+        _assertRecord(forged, IBridge.Status.DONE, true);
+        IBridge.Message memory genuine = _taikoMessage(ID, Zachary);
+        _assertNotProcessable(genuine);
+
+        vm.expectEmit();
+        emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
+        vm.expectEmit();
+        emit Bridge.ProcessedIdCleared(taikoChainId, ID, hash);
+        _clear(forged);
+
+        _assertRecord(forged, IBridge.Status.DONE, false);
+        _assertNotProcessable(forged);
+        assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, VALUE);
+        assertEq(address(rejectingRecipient).balance, VALUE);
+    }
+
+    /// @notice The recovery runs while the bridge is paused, as the runbook has it: the pauser
+    /// stops the bridge, the owner releases the forged IDs and checks the records, and only after
+    /// the bridge is unpaused is the genuine message processed.
+    function test_clearProcessedIds_WorksWhilePaused() public {
+        IBridge.Message memory forged = _deliverForged(ID);
+        IBridge.Message memory genuine = _taikoMessage(ID, Zachary);
+
+        vm.prank(Emma);
+        eBridge.pause();
+
+        _clear(forged);
+        assertFalse(eBridge.isMessageProcessed(taikoChainId, ID));
+        assertEq(
+            uint8(eBridge.messageStatus(eBridge.hashMessage(forged))), uint8(IBridge.Status.DONE)
+        );
+
+        _expectProcessRevert(
+            genuine, Carol, FAKE_PROOF, EssentialContract.INVALID_PAUSE_STATUS.selector
+        );
+        assertEq(Zachary.balance, 0);
+
+        vm.prank(deployer);
+        eBridge.unpause();
+        assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, VALUE);
+        _assertNotProcessable(forged);
+    }
+
+    // ---------------------------------------------------------------
+    // Hazards of a wrong call
+    // ---------------------------------------------------------------
+
+    /// @notice HAZARD, pinned so that it is not mistaken for safe: releasing an ID that a genuine,
+    /// delivered message took lets that message be processed a second time.
+    /// @dev The bitmap does not record which message took an ID. Here the genuine message took it
+    /// and the owner releases it with another message under that ID, taken for a forged one. The
+    /// call is accepted, marks the hash of a message that was never processed, and leaves the
+    /// delivered message with no record at all: its signal still verifies, so it is paid again.
+    /// The message passed must be the one in the `MessageProcessed` event of the transaction that
+    /// took the ID.
+    function test_clearProcessedIds_Hazard_ReleasingIdOfGenuineDeliveredMessagePaysItTwice()
+        public
+    {
+        IBridge.Message memory genuine = _taikoMessage(ID, Zachary);
+        assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, VALUE);
+        _assertNotProcessable(genuine);
+        uint256 bridgeBalance = address(eBridge).balance;
+
+        // Not the message that took the ID, and never processed.
+        IBridge.Message memory mistaken = _copy(genuine);
+        mistaken.to = David;
+        _clear(mistaken);
+        _assertRecord(mistaken, IBridge.Status.DONE, false);
+        _assertRecord(genuine, IBridge.Status.NEW, false);
+
+        // The delivered message is accepted again and paid out again.
+        assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, 2 * VALUE, "second delivery");
+        assertEq(address(eBridge).balance, bridgeBalance - VALUE, "bridge paid twice");
+
+        // Only now is it recorded again.
+        _assertRecord(genuine, IBridge.Status.NEW, true);
+        _assertNotProcessable(genuine);
+    }
+
+    /// @notice HAZARD, pinned so that it is not mistaken for safe: passing the genuine message
+    /// from the source chain, instead of the forged message that took its ID, turns the recovery
+    /// upside down. The genuine message can never be processed, and the forged one can be
+    /// processed again.
+    /// @dev The message passed is the one whose hash is marked DONE. The forged message keeps an
+    /// empty status entry and finds the ID free.
+    function test_clearProcessedIds_Hazard_PassingTheGenuineMessageBlocksItAndReopensTheForgedOne()
+        public
+    {
+        IBridge.Message memory forged = _deliverForged(ID);
+        IBridge.Message memory genuine = _taikoMessage(ID, Zachary);
+        uint256 bridgeBalance = address(eBridge).balance;
+
+        _clear(genuine);
+        _assertRecord(genuine, IBridge.Status.DONE, false);
+        _assertRecord(forged, IBridge.Status.NEW, false);
+
+        // The genuine message is locked out for good.
+        _assertNotProcessable(genuine);
+        _assertNotRetriableOrFailable(genuine);
+        assertEq(Zachary.balance, 0);
+
+        // The forged message is accepted a second time.
+        assertEq(uint8(_process(forged, Carol)), uint8(IBridge.Status.DONE));
+        assertEq(David.balance, 2 * VALUE, "forged message paid twice");
+        assertEq(address(eBridge).balance, bridgeBalance - VALUE);
+
+        // Releasing the ID with the right message afterwards stops the forged one, and the
+        // genuine message stays locked out.
+        _clear(forged);
+        _assertNotProcessable(forged);
+        _assertNotProcessable(genuine);
+        assertEq(Zachary.balance, 0);
+    }
+
+    // ---------------------------------------------------------------
+    // Private Functions
+    // ---------------------------------------------------------------
+
+    /// @dev Has a forged message with the given ID delivered: 1 ether of the bridge's Ether goes
+    /// to David, and the ID is taken.
+    /// @param _id The message ID the forged message carries.
+    /// @return forged_ The forged message.
+    function _deliverForged(uint64 _id) private returns (IBridge.Message memory forged_) {
+        forged_ = _taikoMessage(_id, David);
+        assertEq(uint8(_process(forged_, Carol)), uint8(IBridge.Status.DONE));
+    }
+
+    /// @dev Expects the owner's release of a message's ID to revert with `B_INVALID_STATUS`.
+    /// @param _message The message.
+    function _expectClearRevertsWithInvalidStatus(IBridge.Message memory _message) private {
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        _clear(_message);
+    }
+}

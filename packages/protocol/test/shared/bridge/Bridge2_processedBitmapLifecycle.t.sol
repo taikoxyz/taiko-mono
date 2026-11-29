@@ -86,7 +86,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
 
             // On its source chain the message has no record of either kind.
             _assertRecord(sent[i], IBridge.Status.NEW, false);
-            assertFalse(eBridge.isIdProcessed(taikoChainId, sent[i].id));
+            assertFalse(eBridge.isMessageProcessed(taikoChainId, sent[i].id));
         }
         assertEq(Zachary.balance, 4 * VALUE);
         assertEq(_word(ethereumChainId, 0), 0, "source bridge's word under its own chain ID");
@@ -170,7 +170,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
 
     /// @notice On its source chain a message is tracked in `messageStatus` only: recalling a
     /// message that failed on Taiko writes the status entry on Ethereum and no bitmap word, and
-    /// `isIdProcessed` stays false there, while on Taiko the message has both records.
+    /// `isMessageProcessed` stays false there, while on Taiko the message has both records.
     function test_recallMessage_SourceSideWritesOnlyTheMessageStatus() public {
         IBridge.Message memory sent = _send(Bob, address(rejectingRecipient));
         bytes32 hash = eBridge.hashMessage(sent);
@@ -203,7 +203,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         assertEq(_word(ethereumChainId, sent.id), 0, "bitmap word under this chain's ID");
         assertEq(_word(taikoChainId, sent.id), 0, "bitmap word under Taiko's ID");
         _assertRecord(sent, IBridge.Status.RECALLED, false);
-        assertFalse(eBridge.isIdProcessed(taikoChainId, sent.id));
+        assertFalse(eBridge.isMessageProcessed(taikoChainId, sent.id));
         assertEq(Bob.balance, VALUE);
 
         _expectRecallRevert(sent, SOME_PROOF, Bridge.B_INVALID_STATUS.selector);
@@ -335,11 +335,11 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
     /// @dev Asserts both records the Taiko bridge keeps of a received message.
     /// @param _sent The message.
     /// @param _status The expected `messageStatus` entry.
-    /// @param _idProcessed The expected `isIdProcessed` answer for its source chain and ID.
+    /// @param _processed The expected `isMessageProcessed` answer for its source chain and ID.
     function _assertTaikoRecord(
         IBridge.Message memory _sent,
         IBridge.Status _status,
-        bool _idProcessed
+        bool _processed
     )
         private
         view
@@ -347,9 +347,9 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         bytes32 hash = taikoBridge.hashMessage(_sent);
         assertEq(uint8(taikoBridge.messageStatus(hash)), uint8(_status), "messageStatus on Taiko");
         assertEq(
-            taikoBridge.isIdProcessed(_sent.srcChainId, _sent.id),
-            _idProcessed,
-            "isIdProcessed on Taiko"
+            taikoBridge.isMessageProcessed(_sent.srcChainId, _sent.id),
+            _processed,
+            "isMessageProcessed on Taiko"
         );
     }
 }

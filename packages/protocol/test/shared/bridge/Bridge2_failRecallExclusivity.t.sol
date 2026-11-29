@@ -175,7 +175,7 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
         _expectRecallRevert(sent, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
 
         _assertStatuses(hash, IBridge.Status.NEW, IBridge.Status.NEW);
-        assertTrue(taikoBridge.isIdProcessed(sent.srcChainId, sent.id), "ID not processed");
+        assertTrue(taikoBridge.isMessageProcessed(sent.srcChainId, sent.id), "ID not processed");
         assertFalse(_isFailureSignalSent(hash));
         assertEq(Bob.balance, 0);
     }
@@ -387,7 +387,7 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
         status_ = taikoBridge.messageStatus(_hash);
         if (
             status_ == IBridge.Status.NEW
-                && taikoBridge.isIdProcessed(_sent.srcChainId, _sent.id)
+                && taikoBridge.isMessageProcessed(_sent.srcChainId, _sent.id)
         ) {
             status_ = IBridge.Status.DONE;
         }

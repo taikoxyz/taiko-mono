@@ -7,10 +7,35 @@ import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge } from "src/shared/bridge/IBridge.sol";
 import { LibAddress } from "src/shared/libs/LibAddress.sol";
 
+/// @title ClaimGasMeter
+/// @notice A relayer that has a message delivered and reports the gas the `processMessage` call
+/// consumed, as its caller sees it: the gas left before the call minus the gas left after it.
+/// @custom:security-contact security@taiko.xyz
+contract ClaimGasMeter {
+    /// @notice Processes a message without a proof and requires it to be delivered.
+    /// @param _bridge The bridge.
+    /// @param _message The message.
+    /// @return gasUsed_ The gas the `processMessage` call consumed.
+    function claim(
+        Bridge _bridge,
+        IBridge.Message calldata _message
+    )
+        external
+        returns (uint256 gasUsed_)
+    {
+        uint256 gasBefore = gasleft();
+        (IBridge.Status status,) = _bridge.processMessage(_message, "");
+        gasUsed_ = gasBefore - gasleft();
+        require(status == IBridge.Status.DONE, NOT_DELIVERED());
+    }
+
+    error NOT_DELIVERED();
+}
+
 /// @title TestBridge2_processedBitmap
 /// @notice How `processMessage` records a received message: one bit in a bitmap word that 256
 /// message IDs of a source chain share, plus a `messageStatus` entry only when the message is left
-/// RETRIABLE. Covers the record itself, replays, the independence of IDs, the `isIdProcessed` view
+/// RETRIABLE. Covers the record itself, replays, the independence of IDs, the `isMessageProcessed` view
 /// and the relayer fee.
 /// @dev `Bridge2_processedBitmapBinding.t.sol` attacks the ID-keyed record with messages that
 /// reuse a processed ID, `Bridge2_processedBitmapUpgrade.t.sol` covers messages recorded before
@@ -71,8 +96,8 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         assertEq(Zachary.balance, VALUE);
 
         // The IDs next to it are untouched.
-        assertFalse(eBridge.isIdProcessed(taikoChainId, ID - 1));
-        assertFalse(eBridge.isIdProcessed(taikoChainId, ID + 1));
+        assertFalse(eBridge.isMessageProcessed(taikoChainId, ID - 1));
+        assertFalse(eBridge.isMessageProcessed(taikoChainId, ID + 1));
     }
 
     /// @notice A claim reads both records before it accepts a message, the bit of its ID and the
@@ -128,7 +153,9 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         // Exactly the five IDs are processed, none of the IDs around them.
         uint64[6] memory unprocessed = [uint64(255), 257, 299, 302, 510, 513];
         for (uint256 i; i < unprocessed.length; ++i) {
-            assertFalse(eBridge.isIdProcessed(taikoChainId, unprocessed[i]), "neighbour processed");
+            assertFalse(
+                eBridge.isMessageProcessed(taikoChainId, unprocessed[i]), "neighbour processed"
+            );
         }
         assertEq(Zachary.balance, 5 * VALUE);
     }
@@ -146,7 +173,7 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
 
         _deliverWritingOnly(_taikoMessage(255, Zachary), word0);
         assertEq(_word(taikoChainId, 255), uint256(1) << 255);
-        assertFalse(eBridge.isIdProcessed(taikoChainId, 256));
+        assertFalse(eBridge.isMessageProcessed(taikoChainId, 256));
         assertEq(_word(taikoChainId, 256), 0);
 
         _deliverWritingOnly(_taikoMessage(256, Zachary), word1);
@@ -155,7 +182,7 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
 
         _deliverWritingOnly(_taikoMessage(512, Zachary), word2);
         assertEq(_word(taikoChainId, 512), 1);
-        assertFalse(eBridge.isIdProcessed(taikoChainId, 511));
+        assertFalse(eBridge.isMessageProcessed(taikoChainId, 511));
         assertEq(_word(taikoChainId, 511), 1);
 
         _deliverWritingOnly(_taikoMessage(511, Zachary), word1);
@@ -165,12 +192,14 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         // The four IDs are processed and the IDs next to them are not.
         uint64[4] memory processed = [uint64(255), 256, 511, 512];
         for (uint256 i; i < processed.length; ++i) {
-            assertTrue(eBridge.isIdProcessed(taikoChainId, processed[i]));
+            assertTrue(eBridge.isMessageProcessed(taikoChainId, processed[i]));
             _assertNotProcessable(_taikoMessage(processed[i], Zachary));
         }
         uint64[5] memory unprocessed = [uint64(0), 254, 257, 510, 513];
         for (uint256 i; i < unprocessed.length; ++i) {
-            assertFalse(eBridge.isIdProcessed(taikoChainId, unprocessed[i]), "neighbour processed");
+            assertFalse(
+                eBridge.isMessageProcessed(taikoChainId, unprocessed[i]), "neighbour processed"
+            );
         }
         assertEq(Zachary.balance, 4 * VALUE);
     }
@@ -199,13 +228,37 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
 
         // The ID below the last one shares its word and is still unprocessed, and the two ends of
         // the ID range did not touch each other's word.
-        assertFalse(eBridge.isIdProcessed(taikoChainId, maxId - 1));
-        assertFalse(eBridge.isIdProcessed(taikoChainId, 1));
+        assertFalse(eBridge.isMessageProcessed(taikoChainId, maxId - 1));
+        assertFalse(eBridge.isMessageProcessed(taikoChainId, 1));
         assertEq(_word(taikoChainId, 0), 1);
         _deliverWritingOnly(_taikoMessage(maxId - 255, Zachary), lastWord);
         assertEq(vm.load(address(eBridge), lastWord), bytes32((uint256(1) << 255) | 1));
 
         assertEq(Zachary.balance, 3 * VALUE);
+    }
+
+    /// @notice Message IDs that agree in their low bits and differ in one high bit, up to the top
+    /// bit of the 64, lie in different words and are recorded independently: no part of the ID is
+    /// dropped on the way to the bitmap.
+    function test_processMessage_IdsDifferingOnlyInAHighBitAreIndependent() public {
+        uint8[8] memory highBits = [8, 9, 16, 31, 32, 40, 56, 63];
+        _deliverWritingOnly(_taikoMessage(ID, Zachary), _wordSlot(taikoChainId, ID));
+
+        for (uint256 i; i < highBits.length; ++i) {
+            uint64 id = ID ^ (uint64(1) << highBits[i]);
+            bytes32 slot = _wordSlot(taikoChainId, id);
+            assertTrue(slot != _wordSlot(taikoChainId, ID));
+            assertFalse(eBridge.isMessageProcessed(taikoChainId, id), "aliased with another ID");
+            assertEq(_word(taikoChainId, id), 0, "bitmap word before");
+
+            _deliverWritingOnly(_taikoMessage(id, Zachary), slot);
+
+            assertTrue(eBridge.isMessageProcessed(taikoChainId, id));
+            assertEq(_word(taikoChainId, id), _bit(ID), "bitmap word after");
+        }
+
+        assertEq(_word(taikoChainId, ID), _bit(ID), "word of the first ID");
+        assertEq(Zachary.balance, 9 * VALUE);
     }
 
     /// @notice Two message IDs that differ in a single bit, whichever of the 64 it is, are
@@ -424,13 +477,13 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         message.srcChainId = ethereumChainId;
         _expectProcessRevert(message, Carol, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
         _expectProcessRevert(message, Bob, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
-        assertFalse(eBridge.isIdProcessed(ethereumChainId, ID));
+        assertFalse(eBridge.isMessageProcessed(ethereumChainId, ID));
         assertEq(_word(ethereumChainId, ID), 0, "bitmap word of this chain");
 
         message.srcChainId = 0;
         _expectProcessRevert(message, Carol, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
         _expectProcessRevert(message, Bob, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
-        assertFalse(eBridge.isIdProcessed(0, ID));
+        assertFalse(eBridge.isMessageProcessed(0, ID));
         assertEq(_word(0, ID), 0, "bitmap word of chain zero");
 
         assertEq(Zachary.balance, 0);
@@ -466,17 +519,17 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     }
 
     // ---------------------------------------------------------------
-    // isIdProcessed
+    // isMessageProcessed
     // ---------------------------------------------------------------
 
-    /// @notice `isIdProcessed` is false for every ID the bridge has not processed, whatever the
+    /// @notice `isMessageProcessed` is false for every ID the bridge has not processed, whatever the
     /// source chain, including this chain and no chain.
-    function test_isIdProcessed_IsFalseForUnknownIds() public {
+    function test_isMessageProcessed_IsFalseForUnknownIds() public {
         uint64[4] memory chains = [taikoChainId, taikoChainId + 1, ethereumChainId, 0];
         uint64[5] memory ids = [uint64(0), 1, ID, 1 << 32, type(uint64).max];
         for (uint256 c; c < chains.length; ++c) {
             for (uint256 i; i < ids.length; ++i) {
-                assertFalse(eBridge.isIdProcessed(chains[c], ids[i]));
+                assertFalse(eBridge.isMessageProcessed(chains[c], ids[i]));
             }
         }
 
@@ -485,17 +538,17 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         for (uint256 c; c < chains.length; ++c) {
             for (uint256 i; i < ids.length; ++i) {
                 assertEq(
-                    eBridge.isIdProcessed(chains[c], ids[i]),
+                    eBridge.isMessageProcessed(chains[c], ids[i]),
                     chains[c] == taikoChainId && ids[i] == ID
                 );
             }
         }
     }
 
-    /// @notice `isIdProcessed` is true once `processMessage` has handled the ID, whether the
+    /// @notice `isMessageProcessed` is true once `processMessage` has handled the ID, whether the
     /// message was delivered or left RETRIABLE, and stays true when a RETRIABLE message is later
     /// delivered by a retry or failed.
-    function test_isIdProcessed_IsTrueAfterProcessing() public {
+    function test_isMessageProcessed_IsTrueAfterProcessing() public {
         IBridge.Message memory delivered = _taikoMessage(ID, Zachary);
         IBridge.Message memory retried = _taikoMessage(ID + 1, address(rejectingRecipient));
         IBridge.Message memory failed = _taikoMessage(ID + 2, address(rejectingRecipient));
@@ -519,12 +572,12 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         assertEq(_word(taikoChainId, ID), _bit(ID) | _bit(ID + 1) | _bit(ID + 2), "bitmap word");
     }
 
-    /// @notice Documented limitation: `isIdProcessed` is keyed by source chain and ID alone, so it
+    /// @notice Documented limitation: `isMessageProcessed` is keyed by source chain and ID alone, so it
     /// is true for any message that carries the source chain and ID of a processed one, whatever
     /// the rest of the message says, including when the processed message is only RETRIABLE.
     /// @dev The answer does not authenticate a message. The `messageStatus` entry, keyed by hash,
     /// is what tells the processed message from one that merely reuses its ID.
-    function test_isIdProcessed_DoesNotAuthenticateTheMessage() public {
+    function test_isMessageProcessed_DoesNotAuthenticateTheMessage() public {
         IBridge.Message memory delivered = _taikoMessage(ID, Zachary);
         IBridge.Message memory parked = _taikoMessage(ID + 1, address(rejectingRecipient));
         _process(delivered, Carol);
@@ -555,11 +608,11 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     }
 
     /// @notice Sending a message does not touch the bitmap: `sendMessage` writes the message
-    /// counter and nothing else, and `isIdProcessed` stays false for the sent ID, under this
+    /// counter and nothing else, and `isMessageProcessed` stays false for the sent ID, under this
     /// chain's ID and under the destination's.
     /// @dev The bitmap records received messages only. On its source chain a message is tracked
     /// in `messageStatus`, and only once it is recalled.
-    function test_isIdProcessed_IsNotAffectedBySendMessage() public {
+    function test_isMessageProcessed_IsNotAffectedBySendMessage() public {
         vm.deal(Carol, 3 * VALUE);
         IBridge.Message memory outgoing = _l1ToL2Message(Carol, VALUE);
 
@@ -573,8 +626,8 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
             assertEq(writes.length, 1, "bridge storage writes");
             assertEq(writes[0], bytes32(NEXT_MESSAGE_ID_SLOT), "written slot");
             assertTrue(eBridge.isMessageSent(sent));
-            assertFalse(eBridge.isIdProcessed(ethereumChainId, id));
-            assertFalse(eBridge.isIdProcessed(taikoChainId, id));
+            assertFalse(eBridge.isMessageProcessed(ethereumChainId, id));
+            assertFalse(eBridge.isMessageProcessed(taikoChainId, id));
         }
         assertEq(_word(ethereumChainId, 0), 0, "bitmap word under this chain's ID");
         assertEq(_word(taikoChainId, 0), 0, "bitmap word under Taiko's ID");
@@ -582,8 +635,40 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         // A message received from Taiko under one of those IDs is processed as usual.
         IBridge.Message memory incoming = _taikoMessage(1, Zachary);
         assertEq(uint8(_process(incoming, Carol)), uint8(IBridge.Status.DONE));
-        assertTrue(eBridge.isIdProcessed(taikoChainId, 1));
-        assertFalse(eBridge.isIdProcessed(ethereumChainId, 1));
+        assertTrue(eBridge.isMessageProcessed(taikoChainId, 1));
+        assertFalse(eBridge.isMessageProcessed(ethereumChainId, 1));
+    }
+
+    // ---------------------------------------------------------------
+    // Gas
+    // ---------------------------------------------------------------
+
+    /// @notice What the bitmap is for: a claim whose ID lands in a word that already holds another
+    /// bit rewrites an existing slot, and is cheaper than a claim that creates its word by at least
+    /// what separates creating a slot from rewriting one. Where in the word the bit lies makes no
+    /// difference.
+    /// @dev Every claim runs as a transaction of its own, so each starts with cold storage, and
+    /// with a gas limit below the per-transaction cap, so that under EIP-8037 no state-gas
+    /// reservoir pays for a new slot out of sight. Creating a slot costs 17,100 gas more than
+    /// rewriting one under the current schedule, and 97,920 more under EIP-8037.
+    /// forge-config: default.isolate = true
+    function test_processMessage_ClaimIntoExistingWordIsCheaperThanCreatingOne() public {
+        ClaimGasMeter meter = new ClaimGasMeter();
+        // The recipient exists already, so that no claim pays for creating its account.
+        vm.deal(Zachary, 1);
+
+        uint256 creating = meter.claim{ gas: 2_000_000 }(eBridge, _taikoMessage(ID, Zachary));
+        uint256 rewriting = meter.claim{ gas: 2_000_000 }(eBridge, _taikoMessage(ID + 1, Zachary));
+        uint256 rewritingTopBit =
+            meter.claim{ gas: 2_000_000 }(eBridge, _taikoMessage(511, Zachary));
+        uint256 creatingAgain = meter.claim{ gas: 2_000_000 }(eBridge, _taikoMessage(512, Zachary));
+
+        assertGe(creating - rewriting, 17_000, "saving of a claim into an existing word");
+        assertApproxEqAbs(rewritingTopBit, rewriting, 100, "claims into an existing word");
+        assertApproxEqAbs(creatingAgain, creating, 100, "claims creating a word");
+        assertEq(_word(taikoChainId, ID), (uint256(1) << 255) | _bit(ID) | _bit(ID + 1));
+        assertEq(_word(taikoChainId, 512), 1);
+        assertEq(Zachary.balance, 4 * VALUE + 1);
     }
 
     // ---------------------------------------------------------------
@@ -832,7 +917,7 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
 
     /// @dev Asserts that the three bitmap words in play hold exactly the model's bits for both
     /// source chains, and that every message presented so far has the model's `messageStatus`
-    /// entry and the model's answer from `isIdProcessed`.
+    /// entry and the model's answer from `isMessageProcessed`.
     /// @param _otherChainId The second source chain.
     /// @param _presented The messages presented so far, in its first `_count` elements.
     /// @param _count The number of messages presented so far.
@@ -859,9 +944,9 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
                 "messageStatus"
             );
             assertEq(
-                eBridge.isIdProcessed(_presented[i].srcChainId, _presented[i].id),
+                eBridge.isMessageProcessed(_presented[i].srcChainId, _presented[i].id),
                 _modelMarked(_presented[i]),
-                "isIdProcessed"
+                "isMessageProcessed"
             );
         }
     }
@@ -880,7 +965,7 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         IBridge.Message memory neighbour = _copy(_message);
         neighbour.id = _neighbourId;
         assertEq(
-            eBridge.isIdProcessed(neighbour.srcChainId, _neighbourId),
+            eBridge.isMessageProcessed(neighbour.srcChainId, _neighbourId),
             _modelMarked(neighbour),
             "neighbour"
         );

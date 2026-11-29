@@ -17,7 +17,7 @@ contract BridgePayoutReceiver {
     bool private _rejectEther;
     bytes private _retryCall;
 
-    event PaymentReceived(IBridge.Status status, bool idProcessed);
+    event PaymentReceived(IBridge.Status status, bool processed);
     event RetryAttempted(bool succeeded, bytes result);
 
     constructor(Bridge _bridgeAddress) {
@@ -38,7 +38,7 @@ contract BridgePayoutReceiver {
     receive() external payable {
         if (_rejectEther) revert ETH_REJECTED();
         emit PaymentReceived(
-            _bridge.messageStatus(_messageHash), _bridge.isIdProcessed(_srcChainId, _messageId)
+            _bridge.messageStatus(_messageHash), _bridge.isMessageProcessed(_srcChainId, _messageId)
         );
         if (_retryCall.length != 0) {
             (bool succeeded, bytes memory result) = address(_bridge).call(_retryCall);
@@ -99,9 +99,31 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
     /// message as processed. For a delivered message that record is one bit, and it is the first
     /// one in its bitmap word here. The gas between the quota call and that reading must
     /// therefore be about one fresh-slot write.
-    /// The bridge runs without a proxy so the gas operand is its exact starting gas.
     /// forge-config: default.isolate = true
     function test_processMessage_feeMeasurementIncludesStatusWrite() public {
+        (int256 afterQuotaCall, uint256 slotWriteGas) = _measureGasAfterQuotaCall(false);
+        assertApproxEqAbs(afterQuotaCall, int256(slotWriteGas), 5000);
+    }
+
+    /// @dev A message left RETRIABLE is recorded twice, by the bit of its ID and by a status entry
+    /// for its hash, each in a fresh slot here, and the fee reading comes after both: the gas
+    /// between the quota call and that reading must be about two fresh-slot writes.
+    /// forge-config: default.isolate = true
+    function test_processMessage_feeMeasurementIncludesBothWritesOfRetriableMessage() public {
+        (int256 afterQuotaCall, uint256 slotWriteGas) = _measureGasAfterQuotaCall(true);
+        assertApproxEqAbs(afterQuotaCall, int256(2 * slotWriteGas), 5000);
+    }
+
+    /// @dev Has a relayer process a fee-bearing message and derives, from the stats the bridge
+    /// reports, the gas the bridge measured between its quota call and its fee reading.
+    /// The bridge runs without a proxy so the gas operand is its exact starting gas.
+    /// @param _retriable Whether the message is left RETRIABLE rather than delivered.
+    /// @return afterQuotaCall_ The gas measured between the quota call and the fee reading.
+    /// @return slotWriteGas_ What a warm fresh-slot write cost the relayer in the same transaction.
+    function _measureGasAfterQuotaCall(bool _retriable)
+        private
+        returns (int256 afterQuotaCall_, uint256 slotWriteGas_)
+    {
         GasRecordingQuotaManager quotaManager = new GasRecordingQuotaManager();
         Bridge bridge = new Bridge(
             address(resolver), address(eSignalService), address(quotaManager), address(0), true
@@ -109,28 +131,40 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
         vm.deal(address(bridge), 10 ether);
         FeeMeasuringRelayer relayer = new FeeMeasuringRelayer();
 
-        // The bridge is the target, so the invocation is skipped. A gas limit of one makes the
-        // relayer earn the whole fee.
+        // A gas limit of one makes the relayer earn the whole fee.
         IBridge.Message memory message = _l2ToL1Message(Alice, 0);
-        message.to = address(bridge);
         message.fee = 1 ether;
         message.gasLimit = 1;
+        if (_retriable) {
+            // Value for an ordinary account is delivered by an invocation, and a gas limit of one
+            // leaves the invocation no gas: the message is left RETRIABLE without a call.
+            message.to = Zachary;
+            message.value = 1;
+        } else {
+            // The bridge is the target, so the invocation is skipped.
+            message.to = address(bridge);
+        }
 
         uint256 processGas = 1_000_000;
+        uint256 quotaCallGas;
         vm.recordLogs();
-        (uint256 slotWriteGas, uint256 quotaCallGas) =
+        (slotWriteGas_, quotaCallGas) =
             relayer.measure{ gas: 2_000_000 }(bridge, quotaManager, message, processGas);
 
         Bridge.ProcessingStats memory stats = _processingStats(address(bridge));
         assertTrue(stats.processedByRelayer);
         assertEq(address(relayer).balance, message.fee);
+        assertEq(
+            uint256(bridge.messageStatus(bridge.hashMessage(message))),
+            uint256(_retriable ? IBridge.Status.RETRIABLE : IBridge.Status.NEW)
+        );
+        assertTrue(bridge.isMessageProcessed(message.srcChainId, message.id));
 
         // Remove the fixed allowances to get the gas measured since processMessage started.
         uint256 calldataCost = bridge.getMessageMinGasLimit(0) - bridge.GAS_RESERVE();
         uint256 measured = stats.gasUsedInFeeCalc - bridge.GAS_OVERHEAD() - calldataCost;
         // The quota manager sees 63/64 of the bridge's gas at the call.
-        int256 afterQuotaCall = int256(quotaCallGas * 64 / 63 + measured) - int256(processGas);
-        assertApproxEqAbs(afterQuotaCall, int256(slotWriteGas), 5000);
+        afterQuotaCall_ = int256(quotaCallGas * 64 / 63 + measured) - int256(processGas);
     }
 
     function _processingStats(address _bridge)
@@ -248,7 +282,7 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
 
         assertEq(uint256(status), uint256(expectedStatus));
         assertEq(uint256(eBridge.messageStatus(hash)), uint256(expectedEntry));
-        assertTrue(eBridge.isIdProcessed(message.srcChainId, message.id));
+        assertTrue(eBridge.isMessageProcessed(message.srcChainId, message.id));
         assertEq(address(recipient).balance, _invocationSucceeds ? message.value : 0);
         assertEq(address(relayer).balance + address(owner).balance, message.fee);
     }
