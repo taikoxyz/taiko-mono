@@ -79,7 +79,12 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
     /// keeping its storage.
     /// @param _cutoffMessageId The implementation's `cutoffMessageId`.
     /// @param _legacyStatusCheckEndId The implementation's `legacyStatusCheckEndId`.
-    function _upgradeBridge(uint64 _cutoffMessageId, uint64 _legacyStatusCheckEndId) internal {
+    function _upgradeBridge(
+        uint64 _cutoffMessageId,
+        uint64 _legacyStatusCheckEndId
+    )
+        internal
+    {
         _upgradeBridgeTo(_newBridgeImpl(_cutoffMessageId, _legacyStatusCheckEndId));
         assertEq(eBridge.cutoffMessageId(), _cutoffMessageId);
         assertEq(eBridge.legacyStatusCheckEndId(), _legacyStatusCheckEndId);
