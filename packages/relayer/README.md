@@ -165,12 +165,32 @@ have the function, so it works on both sides of the upgrade. Two rules follow:
   new. Its crawler queues every delivered message in its window again on every pass.
 
 While the upgrade is settling, the nodes behind `DEST_RPC_URL` can be on either side of the upgrade
-block. A relayer process that has had an answer from `getMessageStatus` no longer takes "no such
-function" for an answer from that bridge, because the `messageStatus` read that would follow could
-reach a node past the upgrade and read a delivered message as new. The read fails instead, with
-`getMessageStatus is missing on a bridge that has answered it before`: the processor parks the
-message for another try, as after any transient failure, and the indexer retries its batch, as
-after any failed read. What a process has learned is not stored, so it starts over after a restart.
+block. A relayer process that has had an answer from `getMessageStatus` logs
+`destBridge has answered getMessageStatus, messageStatus is not read from now on`, once, and from
+then on does not take "no such function" for an answer from that bridge: the `messageStatus` read
+that would follow could reach a node past the upgrade and read a delivered message as new. Such a
+read fails with `getMessageStatus is missing on a bridge that has answered it before` and counts
+in `stale_bridge_reads_ops_total`. What becomes of it depends on who was reading:
+
+- The processor parks the message for another try, as after any transient failure.
+- An indexer outside crawl mode stores the event as new and queues it, with the warning
+  `destination status read is stale, indexing the message as new`. Nothing would come back to the
+  event otherwise, a message just sent is nearly always new, and the processor reads the status
+  itself before it claims.
+- A crawler fails the batch, and reads the same blocks again on its next pass.
+
+Only a restart makes a process forget that the bridge has answered. If the error keeps coming
+after the nodes have caught up, check whether the upgrade block was reorged out, and restart the
+relayer if it was: until the upgrade is back on the chain the bridge has no `getMessageStatus`,
+and a restarted process falls back to `messageStatus` again.
+
+A batch that fails for any other reason, such as a destination node that cannot be reached, is
+retried `BACKOFF_MAX_RETRIES` times (default 5), `BACKOFF_RETRY_INTERVAL` seconds apart (default
+12), and then skipped, with a count in `message_sent_events_after_retry_error_count`. Outside crawl
+mode a skipped batch is not revisited: the cursor moves on, and a restart resumes from the last
+event that was stored, so the events of the batch that were not stored stay unindexed. The remedy
+is a crawl over the affected blocks, run as in step 2 of the next section: it stores the missing
+events and queues the ones the bridge reports as new.
 
 ### Re-queueing a message after `clearProcessedIds`
 
@@ -211,9 +231,11 @@ After the transaction that calls `clearProcessedIds` has executed, and with the 
      AND JSON_EXTRACT(data, '$.Message.Id') = <message ID>;
    ```
 
-   No row means the relayer has not indexed a message with that ID, as a rule because the source
-   chain has not sent one yet. There is nothing to re-queue then: the message is indexed as new
-   when it is sent.
+   No row means the relayer has not indexed a message with that ID. As a rule the source chain
+   has not sent one yet, and there is nothing to re-queue: the message is indexed as new when it
+   is sent. If the source chain has sent it, the indexer skipped its batch after failed reads, as
+   described in the section above. Take the block from the `MessageSent` event on the source chain
+   then, and go on with step 2: the crawl stores the event and queues the message.
 
 2. Run an indexer for that direction in crawl mode over the block. Start from the environment file
    of the regular indexer for the direction, so that it has the same RPC URLs, bridge addresses,
