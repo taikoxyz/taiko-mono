@@ -68,6 +68,9 @@ fs_permissions = [
 # 2394: Transient storage warning
 # 3860: Contract initcode size is xxx bytes and exceeds 49152 bytes
 # 5574: Contract code size is xxx bytes and exceeds 24576 byte
+#       3860/5574 are ignored at compile time because large test and script contracts are never
+#       deployed. Deployable contracts are size-checked separately by `pnpm size:check`, which
+#       fails on any EIP-170/EIP-3860 violation (run in CI and before any testnet/mainnet deploy).
 # 5740: Unreachable code
 ignored_error_codes = [2394, 3860, 5574, 5740]
 
