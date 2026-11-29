@@ -242,14 +242,24 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @dev Intended for one-time recovery on already deployed contracts. Each listed message hash
     /// is force-marked as `DONE`, preventing retries and later processing as a new message.
     /// @dev Marks message hashes only. It does not release a message ID that a forged message
-    /// took in the processed-ID bitmap; `clearProcessedIds` does that.
+    /// took in the processed-ID bitmap; `clearProcessedIds` does that. `invalidateMessages` does
+    /// the same marking on a contract that has already been reinitialized.
     /// @param _msgHashes The hashes of the messages to invalidate.
     function init3(bytes32[] calldata _msgHashes) external onlyOwner reinitializer(3) {
-        if (_msgHashes.length == 0) revert B_INVALID_VALUE();
-        for (uint256 i; i < _msgHashes.length; ++i) {
-            messageStatus[_msgHashes[i]] = Status.DONE;
-            emit MessageStatusChanged(_msgHashes[i], Status.DONE);
-        }
+        _markDone(_msgHashes);
+    }
+
+    /// @notice Marks messages `DONE` by hash, so that they can never be processed, retried or
+    /// failed.
+    /// @dev The repair for a wrong `clearProcessedIds` call. If a release was sent with a
+    /// message that is not exactly the forged one, the forged message's own hash stays unmarked
+    /// while its ID is released. That hash must not be passed to `clearProcessedIds` afterwards:
+    /// by then a genuine message may have taken the ID, and releasing it again would let the
+    /// genuine message be processed a second time. Mark the forged hash here instead.
+    /// @dev Marks message hashes only and does not touch the processed-ID bitmap.
+    /// @param _msgHashes The hashes of the messages to mark.
+    function invalidateMessages(bytes32[] calldata _msgHashes) external onlyOwner {
+        _markDone(_msgHashes);
     }
 
     /// @notice Releases message IDs that forged messages have taken in the processed-ID bitmap.
@@ -274,8 +284,22 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// the release and its verification. An owner that can only act through this bridge, as the
     /// DelegateController on L2, must pause, release and unpause within one message: a bridge
     /// it pauses in a message of its own can never deliver the message that unpauses it.
+    /// @dev A release has to carry an expiry. A release that reverts inside a bridge message,
+    /// for example because it lists an ID that nothing has taken, leaves that message RETRIABLE,
+    /// and anyone can retry it later. Once a genuine message has taken the listed ID, the retry
+    /// would release it. The expiry bounds how long such a message stays usable, so set it
+    /// shortly after the planned execution.
     /// @param _messages The forged messages whose IDs are released.
-    function clearProcessedIds(Message[] calldata _messages) external onlyOwner whenPaused {
+    /// @param _expiry The last timestamp at which this call is accepted.
+    function clearProcessedIds(
+        Message[] calldata _messages,
+        uint64 _expiry
+    )
+        external
+        onlyOwner
+        whenPaused
+    {
+        if (block.timestamp > _expiry) revert B_RELEASE_EXPIRED();
         if (_messages.length == 0) revert B_INVALID_VALUE();
         for (uint256 i; i < _messages.length; ++i) {
             Message calldata message = _messages[i];
@@ -722,6 +746,16 @@ contract Bridge is EssentialResolverContract, IBridge {
         emit MessageStatusChanged(_msgHash, _status);
     }
 
+    /// @dev Marks messages `DONE` by hash, whatever their current status.
+    /// @param _msgHashes The hashes of the messages to mark. Must not be empty.
+    function _markDone(bytes32[] calldata _msgHashes) private {
+        if (_msgHashes.length == 0) revert B_INVALID_VALUE();
+        for (uint256 i; i < _msgHashes.length; ++i) {
+            messageStatus[_msgHashes[i]] = Status.DONE;
+            emit MessageStatusChanged(_msgHashes[i], Status.DONE);
+        }
+    }
+
     /// @dev Records the outcome of `processMessage`: marks the message ID in the processed-ID
     /// bitmap, and gives the message a `messageStatus` entry only if it is left RETRIABLE.
     /// `retryMessage` and `failMessage` look that entry up by message hash, which is what ties a
@@ -980,6 +1014,7 @@ contract Bridge is EssentialResolverContract, IBridge {
     error B_MESSAGE_NOT_SENT();
     error B_PERMISSION_DENIED();
     error B_PROOF_TOO_LARGE();
+    error B_RELEASE_EXPIRED();
     error B_RETRY_FAILED();
     error B_SIGNAL_NOT_RECEIVED();
 }
