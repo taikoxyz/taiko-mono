@@ -252,7 +252,7 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
             .staticcall(abi.encodeCall(Bridge.isMessageReceived, (forged, EMPTY_PROOF)));
         _assertRevertedOutsideSignalCheck(success, returnData);
 
-        assertTrue(bridge.messageStatus(bridge.hashMessage(forged)) == IBridge.Status.NEW);
+        _assertMessageUnprocessed(bridge, forged);
         assertEq(address(bridge).balance, 10 ether);
         assertEq(Emma.balance, 0);
     }
@@ -371,7 +371,7 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
         vm.prank(deployer);
         tSignalService.unpause();
 
-        assertTrue(taikoBridge.messageStatus(hash) == IBridge.Status.NEW);
+        _assertMessageUnprocessed(taikoBridge, sent);
         assertEq(address(taikoBridge).balance, bridgeBalance);
         assertEq(Zachary.balance, 0);
 
@@ -564,8 +564,8 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
         taikoBridge.processMessage(_sent, _proof);
         assertFalse(taikoBridge.isMessageReceived(_sent, _proof), "signal service not verifying");
 
-        assertTrue(taikoBridge.messageStatus(forgedHash) == IBridge.Status.NEW);
-        assertTrue(taikoBridge.messageStatus(taikoBridge.hashMessage(_sent)) == IBridge.Status.NEW);
+        _assertMessageUnprocessed(taikoBridge, forged);
+        _assertMessageUnprocessed(taikoBridge, _sent);
         assertEq(address(taikoBridge).balance, bridgeBalance);
         assertEq(Emma.balance, 0);
         assertEq(_sent.to.balance, 0);

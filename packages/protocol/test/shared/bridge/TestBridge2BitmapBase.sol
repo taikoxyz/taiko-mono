@@ -24,10 +24,6 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
     /// @dev The slot of `Bridge._processedIds`, see `Bridge_Layout.sol`.
     uint256 internal constant PROCESSED_IDS_SLOT = 257;
 
-    /// @dev The value of `cutoffMessageId` and `legacyStatusCheckEndId` that existing deployments
-    /// pass: no realistic message ID reaches it.
-    uint64 internal constant NEVER = type(uint64).max;
-
     /// @dev The Ether value of the messages built by `_taikoMessage`.
     uint256 internal constant VALUE = 1 ether;
 
@@ -43,51 +39,31 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
         rejectingRecipient = new MessageReceiver_RejectingUntilSwitched();
     }
 
-    /// @dev Deploys a bridge implementation with the given bitmap parameters and the fixture's
-    /// other settings.
-    /// @param _cutoffMessageId The implementation's `cutoffMessageId`.
-    /// @param _legacyStatusCheckEndId The implementation's `legacyStatusCheckEndId`.
+    // ---------------------------------------------------------------
+    // Fixture
+    // ---------------------------------------------------------------
+
+    /// @dev Deploys another bridge implementation with the fixture's settings.
     /// @return impl_ The implementation.
-    function _newBridgeImpl(
-        uint64 _cutoffMessageId,
-        uint64 _legacyStatusCheckEndId
-    )
-        internal
-        returns (address impl_)
-    {
+    function _newBridgeImpl() internal returns (address impl_) {
         impl_ = address(
             new Bridge(
                 address(resolver),
                 address(eSignalService),
                 getQuotaManager(),
                 getPauser(),
-                getRecallEnabled(),
-                _cutoffMessageId,
-                _legacyStatusCheckEndId
+                getRecallEnabled()
             )
         );
     }
 
-    /// @dev Upgrades the bridge proxy to an implementation, keeping its storage.
-    /// @param _impl The implementation.
-    function _upgradeBridgeTo(address _impl) internal {
+    /// @dev Registers a bridge for a second source chain, so that this bridge accepts its messages.
+    /// @return otherChainId_ The ID of that chain.
+    function _registerOtherSourceChain() internal returns (uint64 otherChainId_) {
+        otherChainId_ = taikoChainId + 1;
+        address otherBridge = randAddress();
         vm.prank(deployer);
-        eBridge.upgradeTo(_impl);
-    }
-
-    /// @dev Upgrades the bridge proxy to a new implementation with the given bitmap parameters,
-    /// keeping its storage.
-    /// @param _cutoffMessageId The implementation's `cutoffMessageId`.
-    /// @param _legacyStatusCheckEndId The implementation's `legacyStatusCheckEndId`.
-    function _upgradeBridge(
-        uint64 _cutoffMessageId,
-        uint64 _legacyStatusCheckEndId
-    )
-        internal
-    {
-        _upgradeBridgeTo(_newBridgeImpl(_cutoffMessageId, _legacyStatusCheckEndId));
-        assertEq(eBridge.cutoffMessageId(), _cutoffMessageId);
-        assertEq(eBridge.legacyStatusCheckEndId(), _legacyStatusCheckEndId);
+        resolver.registerAddress(otherChainId_, "bridge", otherBridge);
     }
 
     /// @dev Builds a message from Taiko to Ethereum that carries 1 ether and no fee, owned by Bob
@@ -126,6 +102,10 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
         copy_ = abi.decode(abi.encode(_message), (IBridge.Message));
     }
 
+    // ---------------------------------------------------------------
+    // Actions
+    // ---------------------------------------------------------------
+
     /// @dev Processes a message on the Ethereum bridge without a proof.
     /// @param _message The message.
     /// @param _by The caller.
@@ -156,6 +136,42 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
         (reads_, writes_) = vm.accesses(address(eBridge));
     }
 
+    /// @dev Has the relayer Carol deliver a message and asserts that the bridge wrote exactly one
+    /// storage slot in doing so.
+    /// @param _message The message.
+    /// @param _slot The slot the bridge is expected to write.
+    function _deliverWritingOnly(IBridge.Message memory _message, bytes32 _slot) internal {
+        (IBridge.Status status,, bytes32[] memory writes) = _processRecordingAccesses(_message);
+        assertEq(uint8(status), uint8(IBridge.Status.DONE), "status");
+        assertEq(writes.length, 1, "bridge storage writes");
+        assertEq(writes[0], _slot, "written slot");
+    }
+
+    /// @dev Calls `clearProcessedIds` as the bridge owner for a single message.
+    /// @param _message The message whose ID is released.
+    function _clear(IBridge.Message memory _message) internal {
+        IBridge.Message[] memory messages = new IBridge.Message[](1);
+        messages[0] = _message;
+        vm.prank(deployer);
+        eBridge.clearProcessedIds(messages);
+    }
+
+    /// @dev Writes a `messageStatus` entry straight into the bridge's storage, leaving the bitmap
+    /// alone. This is the record of a message that was processed before the bitmap existed: the
+    /// earlier implementation kept one status entry per message, in the same slot, and nothing
+    /// else.
+    /// @param _message The message.
+    /// @param _status The status to record for its hash.
+    function _storeLegacyStatus(IBridge.Message memory _message, IBridge.Status _status) internal {
+        bytes32 hash = eBridge.hashMessage(_message);
+        vm.store(address(eBridge), _statusSlot(hash), bytes32(uint256(_status)));
+        assertEq(uint8(eBridge.messageStatus(hash)), uint8(_status), "legacy status not stored");
+    }
+
+    // ---------------------------------------------------------------
+    // Assertions
+    // ---------------------------------------------------------------
+
     /// @dev Expects `processMessage` to revert for the given caller and proof.
     /// @param _message The message.
     /// @param _by The caller.
@@ -174,7 +190,7 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
         eBridge.processMessage(_message, _proof);
     }
 
-    /// @dev Asserts that the message cannot be processed again: not by its owner, not by a relayer,
+    /// @dev Asserts that the message cannot be processed: not by its owner, not by a relayer,
     /// with or without proof bytes, and without the bridge paying anything out.
     /// @param _message The message.
     function _assertNotProcessable(IBridge.Message memory _message) internal {
@@ -189,23 +205,60 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
         assertEq(address(eBridge).balance, balance, "bridge balance");
     }
 
-    /// @dev Asserts both views of a message's status: the raw `messageStatus` entry of its hash and
-    /// what `getMessageStatus` reports.
+    /// @dev Asserts that the message can be neither retried nor failed, by its owner or by a
+    /// relayer, that the bridge has sent no failure signal for it, and that no Ether moved.
     /// @param _message The message.
-    /// @param _raw The expected `messageStatus` entry.
-    /// @param _reported The expected `getMessageStatus` answer.
-    function _assertStatus(
+    function _assertNotRetriableOrFailable(IBridge.Message memory _message) internal {
+        uint256 balance = address(eBridge).balance;
+
+        address[2] memory callers = [_message.destOwner, Carol];
+        for (uint256 i; i < callers.length; ++i) {
+            vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+            vm.prank(callers[i]);
+            eBridge.retryMessage(_message, false);
+
+            vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+            vm.prank(callers[i]);
+            eBridge.retryMessage(_message, true);
+        }
+
+        // Only the owner gets past the permission check of `failMessage`.
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(_message.destOwner);
+        eBridge.failMessage(_message);
+
+        assertFalse(
+            eSignalService.isSignalSent(
+                address(eBridge), eBridge.signalForFailedMessage(eBridge.hashMessage(_message))
+            ),
+            "failure signal sent"
+        );
+        assertEq(address(eBridge).balance, balance, "bridge balance");
+    }
+
+    /// @dev Asserts both records the bridge keeps of a received message: the `messageStatus` entry
+    /// of its hash and whether its ID is marked in the bitmap.
+    /// @param _message The message.
+    /// @param _status The expected `messageStatus` entry.
+    /// @param _idProcessed The expected `isIdProcessed` answer for its source chain and ID.
+    function _assertRecord(
         IBridge.Message memory _message,
-        IBridge.Status _raw,
-        IBridge.Status _reported
+        IBridge.Status _status,
+        bool _idProcessed
     )
         internal
         view
     {
         bytes32 hash = eBridge.hashMessage(_message);
-        assertEq(uint8(eBridge.messageStatus(hash)), uint8(_raw), "messageStatus");
-        assertEq(uint8(eBridge.getMessageStatus(_message)), uint8(_reported), "getMessageStatus");
+        assertEq(uint8(eBridge.messageStatus(hash)), uint8(_status), "messageStatus");
+        assertEq(
+            eBridge.isIdProcessed(_message.srcChainId, _message.id), _idProcessed, "isIdProcessed"
+        );
     }
+
+    // ---------------------------------------------------------------
+    // Storage
+    // ---------------------------------------------------------------
 
     /// @dev Returns the storage slot of the `messageStatus` entry of a message hash.
     /// @param _hash The message hash.

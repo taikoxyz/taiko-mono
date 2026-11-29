@@ -5,21 +5,29 @@ import { Bridge, IBridge, LibAddress, TestBridge2Base } from "./TestBridge2Base.
 import { Vm } from "forge-std/src/Vm.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 
+/// @dev Reports, while it is being paid, what the bridge has recorded for the watched message: the
+/// `messageStatus` entry of its hash and whether its ID is marked as processed. A delivered
+/// message is recorded by its ID alone, so the status entry on its own would not show whether a
+/// payout comes before or after the record.
 contract BridgePayoutReceiver {
     Bridge private immutable _bridge;
     bytes32 private _messageHash;
+    uint64 private _srcChainId;
+    uint64 private _messageId;
     bool private _rejectEther;
     bytes private _retryCall;
 
-    event PaymentReceived(IBridge.Status status);
+    event PaymentReceived(IBridge.Status status, bool idProcessed);
     event RetryAttempted(bool succeeded, bytes result);
 
     constructor(Bridge _bridgeAddress) {
         _bridge = _bridgeAddress;
     }
 
-    function watch(bytes32 _hash, bool _reject) external {
-        _messageHash = _hash;
+    function watch(IBridge.Message calldata _message, bool _reject) external {
+        _messageHash = _bridge.hashMessage(_message);
+        _srcChainId = _message.srcChainId;
+        _messageId = _message.id;
         _rejectEther = _reject;
     }
 
@@ -29,7 +37,9 @@ contract BridgePayoutReceiver {
 
     receive() external payable {
         if (_rejectEther) revert ETH_REJECTED();
-        emit PaymentReceived(_bridge.messageStatus(_messageHash));
+        emit PaymentReceived(
+            _bridge.messageStatus(_messageHash), _bridge.isIdProcessed(_srcChainId, _messageId)
+        );
         if (_retryCall.length != 0) {
             (bool succeeded, bytes memory result) = address(_bridge).call(_retryCall);
             emit RetryAttempted(succeeded, result);
@@ -39,8 +49,8 @@ contract BridgePayoutReceiver {
     error ETH_REJECTED();
 }
 
-/// @dev Records the caller's gas at the quota call, which the bridge makes just before it writes
-/// the message status.
+/// @dev Records the caller's gas at the quota call, which the bridge makes just before it records
+/// the message as processed.
 contract GasRecordingQuotaManager {
     function consumeQuota(address, uint256) external {
         assembly {
@@ -85,8 +95,10 @@ contract FeeMeasuringRelayer {
 }
 
 contract TestBridge2_processMessagePayouts is TestBridge2Base {
-    /// @dev The relayer fee measures gas up to a reading taken after the status write. The gas
-    /// between the quota call and that reading must therefore be about one fresh-slot write.
+    /// @dev The relayer fee measures gas up to a reading taken after the bridge has recorded the
+    /// message as processed. For a delivered message that record is one bit, and it is the first
+    /// one in its bitmap word here. The gas between the quota call and that reading must
+    /// therefore be about one fresh-slot write.
     /// The bridge runs without a proxy so the gas operand is its exact starting gas.
     /// forge-config: default.isolate = true
     function test_processMessage_feeMeasurementIncludesStatusWrite() public {
@@ -136,12 +148,16 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
         revert("MessageProcessed not found");
     }
 
-    function test_processMessage_payoutsObserveDoneStatus() public {
-        _assertPayoutSequence(true, IBridge.Status.DONE);
+    /// @dev A delivered message is recorded by its ID alone, so both payouts see that mark and
+    /// no status entry.
+    function test_processMessage_payoutsObserveProcessedIdOfDeliveredMessage() public {
+        _assertPayoutSequence(true);
     }
 
+    /// @dev A message left RETRIABLE has its ID marked and a status entry, and both payouts see
+    /// both.
     function test_processMessage_payoutsObserveRetriableStatus() public {
-        _assertPayoutSequence(false, IBridge.Status.RETRIABLE);
+        _assertPayoutSequence(false);
     }
 
     function test_processMessage_RevertWhen_refundFailsAfterInvocationAndRelayerPayout() public {
@@ -152,12 +168,11 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
         IBridge.Message memory message = _l2ToL1Message(address(owner), 2 ether);
         message.fee = 5_000_000;
         message.to = address(recipient);
-        bytes32 hash = eBridge.hashMessage(message);
         uint256 bridgeBalance = address(eBridge).balance;
 
-        owner.watch(hash, true);
-        relayer.watch(hash, false);
-        recipient.watch(hash, false);
+        owner.watch(message, true);
+        relayer.watch(message, false);
+        recipient.watch(message, false);
 
         vm.expectCall(address(recipient), message.value, "");
         vm.expectCall(address(relayer), "");
@@ -166,29 +181,37 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
         vm.expectRevert(LibAddress.ETH_TRANSFER_FAILED.selector);
         eBridge.processMessage(message, FAKE_PROOF);
 
-        assertEq(uint256(eBridge.messageStatus(hash)), uint256(IBridge.Status.NEW));
+        // The failed refund rolled the claim back, the mark on the message ID included.
+        _assertMessageUnprocessed(eBridge, message);
         assertEq(address(recipient).balance, 0);
         assertEq(address(relayer).balance, 0);
         assertEq(address(owner).balance, 0);
         assertEq(address(eBridge).balance, bridgeBalance);
 
         // The same message can be processed once the refund receiver accepts payment.
-        owner.watch(hash, false);
+        owner.watch(message, false);
         vm.prank(address(relayer));
         eBridge.processMessage(message, FAKE_PROOF);
-        assertEq(uint256(eBridge.messageStatus(hash)), uint256(IBridge.Status.DONE));
+        _assertMessageDelivered(eBridge, message);
         assertEq(address(recipient).balance, message.value);
         assertGt(address(relayer).balance, 0);
         assertGt(address(owner).balance, 0);
         assertEq(address(relayer).balance + address(owner).balance, message.fee);
     }
 
-    function _assertPayoutSequence(
-        bool _invocationSucceeds,
-        IBridge.Status _expectedStatus
-    )
-        private
-    {
+    /// @dev Processes a message whose recipient, relayer and owner all report what the bridge has
+    /// recorded when they are paid, and asserts the order: the recipient is invoked before the
+    /// record exists, the relayer and the owner are paid after it.
+    /// @param _invocationSucceeds Whether the recipient accepts the message's value, which
+    /// delivers the message, or rejects it, which leaves the message RETRIABLE.
+    function _assertPayoutSequence(bool _invocationSucceeds) private {
+        // What `processMessage` returns and announces, and the status entry it leaves behind: none
+        // for a delivered message.
+        IBridge.Status expectedStatus =
+            _invocationSucceeds ? IBridge.Status.DONE : IBridge.Status.RETRIABLE;
+        IBridge.Status expectedEntry =
+            _invocationSucceeds ? IBridge.Status.NEW : IBridge.Status.RETRIABLE;
+
         BridgePayoutReceiver owner = new BridgePayoutReceiver(eBridge);
         BridgePayoutReceiver relayer = new BridgePayoutReceiver(eBridge);
         BridgePayoutReceiver recipient = new BridgePayoutReceiver(eBridge);
@@ -198,21 +221,21 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
         message.to = address(recipient);
         bytes32 hash = eBridge.hashMessage(message);
 
-        owner.watch(hash, false);
-        relayer.watch(hash, false);
-        recipient.watch(hash, !_invocationSucceeds);
+        owner.watch(message, false);
+        relayer.watch(message, false);
+        recipient.watch(message, !_invocationSucceeds);
         if (!_invocationSucceeds) owner.retryOnPayment(message);
 
         if (_invocationSucceeds) {
             vm.expectEmit(address(recipient));
-            emit BridgePayoutReceiver.PaymentReceived(IBridge.Status.NEW);
+            emit BridgePayoutReceiver.PaymentReceived(IBridge.Status.NEW, false);
         }
         vm.expectEmit(address(eBridge));
-        emit IBridge.MessageStatusChanged(hash, _expectedStatus);
+        emit IBridge.MessageStatusChanged(hash, expectedStatus);
         vm.expectEmit(address(relayer));
-        emit BridgePayoutReceiver.PaymentReceived(_expectedStatus);
+        emit BridgePayoutReceiver.PaymentReceived(expectedEntry, true);
         vm.expectEmit(address(owner));
-        emit BridgePayoutReceiver.PaymentReceived(_expectedStatus);
+        emit BridgePayoutReceiver.PaymentReceived(expectedEntry, true);
         if (!_invocationSucceeds) {
             vm.expectEmit(address(owner));
             emit BridgePayoutReceiver.RetryAttempted(
@@ -223,7 +246,9 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
         vm.prank(address(relayer));
         (IBridge.Status status,) = eBridge.processMessage(message, FAKE_PROOF);
 
-        assertEq(uint256(status), uint256(_expectedStatus));
+        assertEq(uint256(status), uint256(expectedStatus));
+        assertEq(uint256(eBridge.messageStatus(hash)), uint256(expectedEntry));
+        assertTrue(eBridge.isIdProcessed(message.srcChainId, message.id));
         assertEq(address(recipient).balance, _invocationSucceeds ? message.value : 0);
         assertEq(address(relayer).balance + address(owner).balance, message.fee);
     }

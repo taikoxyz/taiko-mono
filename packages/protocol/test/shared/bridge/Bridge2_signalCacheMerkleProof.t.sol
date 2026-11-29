@@ -35,6 +35,9 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
     /// @dev The slot of `Bridge.messageStatus`, see `Bridge_Layout.sol`.
     uint256 private constant MESSAGE_STATUS_SLOT = 252;
 
+    /// @dev The slot of `Bridge._processedIds`, see `Bridge_Layout.sol`.
+    uint256 private constant PROCESSED_IDS_SLOT = 257;
+
     SignalService private tSignalService;
     Bridge private taikoBridge;
     EtherRejectingRecipient private rejectingRecipient;
@@ -66,11 +69,18 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
     // ---------------------------------------------------------------
 
     /// @notice A claim with a merkle proof leaves the signal service untouched and writes a single
-    /// slot of the bridge: its status entry for the message.
+    /// slot of the bridge: the word of its processed-ID bitmap that holds the message ID. The
+    /// message gets no status entry.
     function test_processMessage_MerkleProofLeavesSignalServiceUnwritten() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary);
         bytes memory proof = _checkpointAndProveMessageSignal(hash);
         bytes32 statusSlot = keccak256(abi.encode(hash, MESSAGE_STATUS_SLOT));
+        bytes32 wordSlot = keccak256(
+            abi.encode(
+                uint256(sent.id) >> 8,
+                keccak256(abi.encode(uint256(sent.srcChainId), PROCESSED_IDS_SLOT))
+            )
+        );
         // The message carries no fee, so no gas is measured, and nothing is ever cached.
         Bridge.ProcessingStats memory stats;
         stats.proofSize = uint32(proof.length);
@@ -103,10 +113,11 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
         _assertReadButNotWritten(tSignalService);
 
         assertEq(bridgeWrites.length, 1, "bridge storage writes");
-        assertEq(bridgeWrites[0], statusSlot, "bridge wrote a slot other than the message status");
+        assertEq(bridgeWrites[0], wordSlot, "bridge wrote a slot other than the bitmap word");
+        assertEq(vm.load(address(taikoBridge), statusSlot), bytes32(0), "status entry");
         assertTrue(status == IBridge.Status.DONE);
         assertTrue(reason == IBridge.StatusReason.INVOCATION_OK);
-        assertTrue(taikoBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(taikoBridge, sent);
         assertEq(Zachary.balance, VALUE);
 
         // Nothing was cached: without a proof the signal service still does not know the signal.
@@ -167,7 +178,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
         vm.prank(Carol);
         taikoBridge.processMessage(sent, proof);
         sent.value = VALUE;
-        assertTrue(taikoBridge.messageStatus(hash) == IBridge.Status.NEW);
+        _assertMessageUnprocessed(taikoBridge, sent);
         assertEq(Zachary.balance, 0);
 
         vm.prank(Carol);
