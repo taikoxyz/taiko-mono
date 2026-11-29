@@ -105,8 +105,7 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
         vm.expectEmit(address(_tBridge));
         emit IBridge.MessageStatusChanged(releaseHash, IBridge.Status.DONE);
         vm.prank(Carol);
-        (IBridge.Status status, IBridge.StatusReason reason) =
-            _tBridge.processMessage(release, "");
+        (IBridge.Status status, IBridge.StatusReason reason) = _tBridge.processMessage(release, "");
 
         assertEq(uint8(status), uint8(IBridge.Status.DONE));
         assertEq(uint8(reason), uint8(IBridge.StatusReason.INVOCATION_OK));
@@ -170,14 +169,14 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
         Controller.Action[] memory pause = new Controller.Action[](1);
         pause[0] = _bridgeAction(abi.encodeCall(EssentialContract.pause, ()));
         assertEq(
-            uint8(_process(_governanceMessage(_FORGED_ID + 1, 0, pause))), uint8(IBridge.Status.DONE)
+            uint8(_process(_governanceMessage(_FORGED_ID + 1, 0, pause))),
+            uint8(IBridge.Status.DONE)
         );
         assertTrue(_tBridge.paused());
 
         // ...then the release cannot be delivered, by a relayer or by the message's owner.
         Controller.Action[] memory actions = new Controller.Action[](2);
-        actions[0] =
-            _bridgeAction(abi.encodeCall(Bridge.clearProcessedIds, (_one(forged))));
+        actions[0] = _bridgeAction(abi.encodeCall(Bridge.clearProcessedIds, (_one(forged))));
         actions[1] = _bridgeAction(abi.encodeCall(EssentialContract.unpause, ()));
         IBridge.Message memory release = _governanceMessage(_FORGED_ID + 2, 0, actions);
 

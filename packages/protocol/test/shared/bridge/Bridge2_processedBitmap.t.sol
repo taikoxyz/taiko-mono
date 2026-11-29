@@ -38,9 +38,11 @@ contract ClaimGasMeter {
 /// RETRIABLE. Covers the record itself, replays, the independence of IDs, the `getMessageStatus`
 /// view, the gas a claim saves and the relayer fee.
 /// @dev `Bridge2_processedBitmapBinding.t.sol` attacks the ID-keyed record with messages that
-/// reuse a processed ID, `Bridge2_processedBitmapUpgrade.t.sol` covers messages recorded before
-/// the bitmap existed, `Bridge2_processedBitmapLifecycle.t.sol` runs the bitmap between two real
-/// bridges, and `Bridge2_clearProcessedIds.t.sol` covers the owner's recovery function.
+/// reuse a processed ID, `Bridge2_processedBitmapUpgrade.t.sol` covers records the bitmap did not
+/// write, `Bridge2_processedBitmapLegacy.t.sol` upgrades a proxy from the implementation deployed
+/// before the bitmap, `Bridge2_upgradeFloor.t.sol` covers the refused way back,
+/// `Bridge2_processedBitmapLifecycle.t.sol` runs the bitmap between two real bridges, and
+/// `Bridge2_clearProcessedIds.t.sol` covers the owner's recovery function.
 /// @custom:security-contact security@taiko.xyz
 contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     /// @dev A message ID in the second bitmap word, away from both of its ends.

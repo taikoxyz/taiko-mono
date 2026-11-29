@@ -195,8 +195,7 @@ contract TestBridge2_processedBitmapUpgrade is TestBridge2BitmapBase {
     /// on it unprocessable: the bits live in the proxy's storage and survive the upgrade.
     function test_upgradeTo_KeepsProcessedIds() public {
         IBridge.Message memory delivered = _taikoMessage(_BITMAP_ID, Zachary);
-        IBridge.Message memory parked =
-            _taikoMessage(_BITMAP_ID + 1, address(rejectingRecipient));
+        IBridge.Message memory parked = _taikoMessage(_BITMAP_ID + 1, address(rejectingRecipient));
         _process(delivered, Carol);
         _process(parked, Carol);
         uint256 word = _word(taikoChainId, _BITMAP_ID);

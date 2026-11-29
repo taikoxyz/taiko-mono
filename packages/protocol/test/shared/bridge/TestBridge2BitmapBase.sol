@@ -198,7 +198,12 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
     /// and unpauses the bridge again.
     /// @param _messages The messages.
     /// @param _error The selector of the expected error.
-    function _expectClearRevert(IBridge.Message[] memory _messages, bytes4 _error) internal {
+    function _expectClearRevert(
+        IBridge.Message[] memory _messages,
+        bytes4 _error
+    )
+        internal
+    {
         _pause();
         vm.expectRevert(_error);
         _clearWhilePaused(_messages);
