@@ -149,6 +149,29 @@ claim this relayer could land must not be skipped, so the message keeps coming b
 `message_sent_events_requeued_transient_ops_total` and the `TimesRequeued` count carried on the
 message are what make one that never resolves visible.
 
+### Upgrading: deploy before the bridges record processed IDs
+
+The Bridge upgrade that records processed messages in an ID bitmap stops creating a `messageStatus`
+entry for a message that `processMessage` delivers. `messageStatus(msgHash)` then reads `0` (new)
+for that message for good, and only `getMessageStatus(message)` reports it as delivered. This
+release reads `getMessageStatus`, and falls back to `messageStatus` for as long as a bridge does not
+have the function, so it works on both sides of the upgrade. Two rules follow:
+
+- **Before either bridge is upgraded**, every processor and every indexer has to run this release
+  or a later one, in both directions, crawlers included.
+- **After the upgrade, never roll the relayer back below this release.** An older relayer reads
+  every message an upgraded bridge has delivered as new. Its processor works on a delivered message
+  again, as far as the gas estimate, which reverts, and stores a message it has just claimed as
+  new. Its crawler queues every delivered message in its window again on every pass.
+
+While the upgrade is settling, the nodes behind `DEST_RPC_URL` can be on either side of the upgrade
+block. A relayer process that has had an answer from `getMessageStatus` no longer takes "no such
+function" for an answer from that bridge, because the `messageStatus` read that would follow could
+reach a node past the upgrade and read a delivered message as new. The read fails instead, with
+`getMessageStatus is missing on a bridge that has answered it before`: the processor parks the
+message for another try, as after any transient failure, and the indexer retries its batch, as
+after any failed read. What a process has learned is not stored, so it starts over after a restart.
+
 ### Re-queueing a message after `clearProcessedIds`
 
 A forged message that gets through `processMessage` on a destination bridge takes the processed ID
@@ -159,22 +182,38 @@ as new again, but nothing tells the relayer: the source chain does not emit `Mes
 time, and the relayer does not watch `ProcessedIdCleared`. Until then the message is delivered only
 if someone claims it by hand, such as its owner in the bridge UI.
 
+A genuine message that was on the queue already when the forged one took its ID ends up the same
+way: the processor finds it delivered at its first check, acknowledges it without a claim and
+stores status `2`. Its row can also be left at `0` (new), which is what happens when the forged
+message lands while the processor is at work on the genuine one: that one is given up at the last
+check before the claim, and nothing is written.
+
 What brings the message back is a crawl over the source block of its `MessageSent` event. An
 indexer in `crawl-past-blocks` mode reads the destination status again for every `MessageSent`
-event in the blocks it covers, also for one that is already stored. A message stored as done that
-the bridge now reports as new has its stored status set back to `0` (new) and is published to the
-processing queue under the row it already has. A message the bridge still reports as delivered is
-left alone.
+event in the blocks it covers, also for one that is already stored, and publishes every message
+the bridge reports as new to the processing queue, under the row it already has. A row that said
+done is set back to `0` (new) on the way. A message the bridge still reports as delivered is left
+alone.
 
-After `clearProcessedIds` has run and the bridge is unpaused:
+After the transaction that calls `clearProcessedIds` has executed, and with the bridge not paused:
 
 1. Find the source block of each genuine message's `MessageSent` event. It is the
-   `emitted_block_id` of the message's row:
+   `emitted_block_id` of the message's row, which can be looked up by the hash of the genuine
+   message, or by the source chain and message ID that `ProcessedIdCleared` reports:
 
    ```sql
-   SELECT id, status, emitted_block_id FROM events
+   SELECT id, status, emitted_block_id, msg_hash FROM events
    WHERE event = 'MessageSent' AND msg_hash = '<genuine message hash>';
+
+   SELECT id, status, emitted_block_id, msg_hash FROM events
+   WHERE event = 'MessageSent'
+     AND chain_id = <source chain ID> AND dest_chain_id = <destination chain ID>
+     AND JSON_EXTRACT(data, '$.Message.Id') = <message ID>;
    ```
+
+   No row means the relayer has not indexed a message with that ID, as a rule because the source
+   chain has not sent one yet. There is nothing to re-queue then: the message is indexed as new
+   when it is sent.
 
 2. Run an indexer for that direction in crawl mode over the block. Start from the environment file
    of the regular indexer for the direction, so that it has the same RPC URLs, bridge addresses,
@@ -192,15 +231,16 @@ After `clearProcessedIds` has run and the bridge is unpaused:
    picks a message up by itself on its next pass if the block is inside its window. Give the
    indexer its own `METRICS_HTTP_PORT` if it runs next to another one.
 
-3. Expect, for each message, its row back at status `0`, `message_sent_events_indexed_ops_total`
-   up by one, and this log line:
+3. Expect `message_sent_events_indexed_ops_total` up by one for each message. A row that said `2`
+   is back at `0`, with this log line:
 
    ```
    message stored as done is new on the destination bridge again
    ```
 
-   The processor for the direction then claims the message as it claims any other on its queue,
-   and the row ends at status `2`.
+   A row that said `0` already is published all the same, without the log line and without a
+   change to the row, so neither is a sign that the crawl failed. The processor for the direction
+   then claims the message as it claims any other on its queue, and the row ends at status `2`.
 
 4. Stop the indexer. It repeats its pass every 10 seconds, and on each pass it publishes a message
    again for as long as the bridge reports it as new, which is what a crawler does for every
