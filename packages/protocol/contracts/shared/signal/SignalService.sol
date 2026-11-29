@@ -265,14 +265,20 @@ contract SignalService is EssentialContract, ISignalService {
         }
     }
 
+    /// @dev Reverts unless the signal is proven, or for an empty proof, cached as received.
+    /// @param _chainId The chain the signal was sent on.
+    /// @param _app The address that sent the signal.
+    /// @param _signal The signal.
+    /// @param _proof The encoded hop proof, or empty to check the cache.
     function _verifySignalReceived(
         uint64 _chainId,
         address _app,
         bytes32 _signal,
         bytes calldata _proof
     )
-        private
+        internal
         view
+        virtual
     {
         require(_app != address(0), ZERO_ADDRESS());
         require(_signal != bytes32(0), ZERO_VALUE());

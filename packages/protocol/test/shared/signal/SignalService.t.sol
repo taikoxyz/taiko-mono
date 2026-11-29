@@ -305,7 +305,7 @@ contract TestSignalService is CommonTest {
         assertEq(etna.getStateRoot(7), cp.stateRoot);
     }
 
-    function test_proveSignalReceived_EtnaL2UsesFullTimestampAndCachesProof() public {
+    function test_proveSignalReceived_EtnaL2UsesFullTimestampWithoutCaching() public {
         EtnaSignalService etna = _upgradeSignalService(true);
         ISignalService.HopProof[] memory proofs =
             abi.decode(VALID_SIGNAL_PROOF, (ISignalService.HopProof[]));
@@ -327,7 +327,31 @@ contract TestSignalService is CommonTest {
         vm.mockCallRevert(BEACON_ROOTS, query, hex"");
         vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
         etna.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, proof);
+        // Once its EIP-4788 entry is gone the signal needs a fresh proof: nothing was cached.
+        vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
         etna.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
+    }
+
+    function test_proveSignalReceived_EtnaWritesNoCacheAndIgnoresEarlierCache() public {
+        _saveCheckpoint(VALID_PROOF_BLOCK_ID, VALID_PROOF_STATE_ROOT);
+        // The Unzen implementation caches the signal, as a Bridge claim does today.
+        signalService.proveSignalReceived(
+            SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, VALID_SIGNAL_PROOF
+        );
+        signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
+
+        EtnaSignalService etna = _upgradeSignalService(false);
+        vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
+        etna.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
+        vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
+        etna.proveSignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
+
+        vm.record();
+        uint256 cacheOps =
+            etna.proveSignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, VALID_SIGNAL_PROOF);
+        (, bytes32[] memory writes) = vm.accesses(address(etna));
+        assertEq(cacheOps, 0);
+        assertEq(writes.length, 0, "Etna proveSignalReceived wrote storage");
     }
 
     // ---------------------------------------------------------------
