@@ -124,7 +124,11 @@ Finally, any unused funds are sent back to the user as a refund.
 4. Verify that a `ProcessedIdCleared` event was emitted and `messageStatus(forgedHash)` is "DONE" for each one, and that `getMessageStatus` returns "NEW" for any genuine message that already carries one of the IDs, then unpause.
 5. Have the relayer look at the genuine messages again. It recorded them as delivered while their IDs were taken, and the source chain does not emit `MessageSent` a second time. Until then their owners can claim them in the bridge UI, which reads the status afresh.
 
-On a chain where the owner acts through this bridge, as the DelegateController does on L2, a paused bridge cannot deliver the owner's message. There the bridge is unpaused once the hole is closed, and the owner's message pauses the bridge, calls `clearProcessedIds` and unpauses it, all in one execution.
+On a chain where the owner can only act through this bridge and there is no separate pauser, as on L2 with the DelegateController, the steps differ, because a paused bridge cannot deliver the owner's messages, including one that would unpause it:
+
+- Never pause such a bridge in a message of its own. Nothing could unpause it afterwards.
+- The owner's recovery message pauses the bridge, calls `clearProcessedIds` and unpauses it, all in one execution. Rehearse that message on a fork before sending it, and check that the bridge ends unpaused.
+- A forged message can also have taken the ID that the recovery message itself receives on the source chain. The recovery message is then rejected like any other, and has to be sent again under a new ID. An attacker with a working forged proof can take many future IDs this way, so close the hole first; until the source counter has passed the IDs taken, every message from that source chain is affected.
 
 `clearProcessedIds` accepts each forged message once. A second call with the same message reverts, because by then the genuine message may have been processed under that ID, and clearing the bit again would let it be processed a second time.
 

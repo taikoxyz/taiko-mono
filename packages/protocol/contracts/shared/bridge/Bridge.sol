@@ -271,8 +271,9 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// after the genuine message with its ID has been processed would clear the genuine
     /// message's bit and let it be processed a second time.
     /// @dev Only callable while the bridge is paused, so that no message is processed between
-    /// the release and its verification. An owner that acts through this bridge, as the
-    /// DelegateController does on L2, pauses, releases and unpauses within one message.
+    /// the release and its verification. An owner that can only act through this bridge, as the
+    /// DelegateController on L2, must pause, release and unpause within one message: a bridge
+    /// it pauses in a message of its own can never deliver the message that unpauses it.
     /// @param _messages The forged messages whose IDs are released.
     function clearProcessedIds(Message[] calldata _messages) external onlyOwner whenPaused {
         if (_messages.length == 0) revert B_INVALID_VALUE();
