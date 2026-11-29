@@ -264,6 +264,45 @@ abstract contract CommonTest is Test, Script {
         );
     }
 
+    /// @dev Asserts that `_bridge` holds the record `processMessage` leaves for a message it
+    /// delivered: the message ID is marked in the processed-ID bitmap, and the message hash has no
+    /// `messageStatus` entry, so it reads NEW. Not for a message that was left RETRIABLE first:
+    /// that one has a `messageStatus` entry as well, which `retryMessage` then moves to DONE.
+    /// @param _bridge The bridge on the message's destination chain.
+    /// @param _message The message.
+    function _assertMessageDelivered(Bridge _bridge, IBridge.Message memory _message) internal view {
+        assertEq(
+            uint8(_bridge.messageStatus(_bridge.hashMessage(_message))),
+            uint8(IBridge.Status.NEW),
+            "messageStatus of a delivered message"
+        );
+        assertTrue(
+            _bridge.isIdProcessed(_message.srcChainId, _message.id), "message ID not processed"
+        );
+    }
+
+    /// @dev Asserts that `_bridge` has no record of a received message at all: no `messageStatus`
+    /// entry for its hash and its ID unmarked in the processed-ID bitmap. `messageStatus` alone
+    /// cannot tell this from a delivered message, which reads NEW as well.
+    /// @param _bridge The bridge on the message's destination chain.
+    /// @param _message The message.
+    function _assertMessageUnprocessed(
+        Bridge _bridge,
+        IBridge.Message memory _message
+    )
+        internal
+        view
+    {
+        assertEq(
+            uint8(_bridge.messageStatus(_bridge.hashMessage(_message))),
+            uint8(IBridge.Status.NEW),
+            "messageStatus of an unprocessed message"
+        );
+        assertFalse(
+            _bridge.isIdProcessed(_message.srcChainId, _message.id), "message ID processed"
+        );
+    }
+
     function deployQuotaManager(
         address bridge,
         address erc20Vault

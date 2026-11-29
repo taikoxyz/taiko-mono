@@ -80,15 +80,12 @@ contract TestBridge1 is CommonTest {
         // corresponding to the message
         bytes memory proof = hex"00";
 
-        bytes32 msgHash = tBridge.hashMessage(message);
-
         vm.chainId(taikoChainId);
         vm.prank(Bob);
         tBridge.processMessage(message, proof);
 
-        IBridge.Status status = tBridge.messageStatus(msgHash);
-
-        assertEq(status == IBridge.Status.DONE, true);
+        // Delivered by `processMessage`: recorded under the message ID, with no status entry.
+        _assertMessageDelivered(tBridge, message);
         // Alice has 100 ether + 1000 wei balance, because we did not use the
         // 'sendMessage'
         // since we mocking the proof, so therefore the 1000 wei
@@ -116,15 +113,12 @@ contract TestBridge1 is CommonTest {
         // corresponding to the message
         bytes memory proof = hex"00";
 
-        bytes32 msgHash = tBridge.hashMessage(message);
-
         vm.chainId(taikoChainId);
         vm.prank(Bob);
         tBridge.processMessage(message, proof);
 
-        IBridge.Status status = tBridge.messageStatus(msgHash);
-
-        assertEq(status == IBridge.Status.DONE, true);
+        // Delivered by `processMessage`: recorded under the message ID, with no status entry.
+        _assertMessageDelivered(tBridge, message);
 
         // Bob (relayer) and goodContract has 1000 wei balance
         assertEq(address(eMessageReceiver).balance, 10_000);
@@ -152,15 +146,12 @@ contract TestBridge1 is CommonTest {
         // corresponding to the message
         bytes memory proof = hex"00";
 
-        bytes32 msgHash = tBridge.hashMessage(message);
-
         vm.chainId(taikoChainId);
         vm.prank(Bob);
         tBridge.processMessage(message, proof);
 
-        IBridge.Status status = tBridge.messageStatus(msgHash);
-
-        assertEq(status == IBridge.Status.DONE, true);
+        // Delivered by `processMessage`: recorded under the message ID, with no status entry.
+        _assertMessageDelivered(tBridge, message);
 
         // Carol and goodContract has 500 wei balance
         assertEq(address(eMessageReceiver).balance, 500);
@@ -321,14 +312,13 @@ contract TestBridge1 is CommonTest {
         });
 
         bytes memory proof = hex"00";
-        bytes32 msgHash = tBridge.hashMessage(message);
         vm.chainId(taikoChainId);
         vm.prank(Bob);
 
         tBridge.processMessage(message, proof);
 
-        IBridge.Status status = tBridge.messageStatus(msgHash);
-        assertEq(status == IBridge.Status.DONE, true); // test pass check
+        // test pass check: delivered, so recorded under the message ID with no status entry
+        _assertMessageDelivered(tBridge, message);
     }
 
     function test_processMessage_InvokeMessageCall_DoS2_testfail() public {

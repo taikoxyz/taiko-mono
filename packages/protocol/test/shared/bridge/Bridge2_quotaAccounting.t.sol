@@ -67,8 +67,7 @@ contract TestBridge2_quotaAccounting is TestBridge2Base {
         vm.prank(Carol);
         eBridge.processMessage(message, FAKE_PROOF);
 
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
         assertEq(_ethConsumed(), message.value + message.fee);
         assertEq(qm.totalConsumed(), message.value + message.fee);
     }
@@ -228,7 +227,7 @@ contract TestBridge2_quotaAccounting is TestBridge2Base {
         vm.prank(Carol);
         eBridge.processMessage(message, FAKE_PROOF);
 
-        assertTrue(eBridge.messageStatus(eBridge.hashMessage(message)) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
         assertEq(qm.calls(), 0);
     }
 
@@ -254,8 +253,7 @@ contract TestBridge2_quotaAccounting is TestBridge2Base {
         vm.prank(Carol);
         eBridge.processMessage(message, FAKE_PROOF);
 
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
         assertEq(address(wallet).balance, 2 ether);
         assertEq(wallet.receiveCount(), 1);
         assertEq(_ethConsumed(), message.value);

@@ -67,11 +67,10 @@ contract TestBridge2_processMessage is TestBridge2Base {
         eBridge.processMessage(message, FAKE_PROOF);
 
         message.gasLimit = 1_000_000;
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.NEW);
+        _assertMessageUnprocessed(eBridge, message);
 
         eBridge.processMessage(message, FAKE_PROOF);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
 
         vm.stopPrank();
 
@@ -107,19 +106,23 @@ contract TestBridge2_processMessage is TestBridge2Base {
         uint256 aliceBalance = Alice.balance;
         eBridge.processMessage(message, FAKE_PROOF);
         assertEq(Alice.balance, aliceBalance + 2 ether);
+        _assertMessageDelivered(eBridge, message);
 
+        // Every further message carries its own ID, as the source bridge assigns them: a second
+        // message under a processed ID is turned away.
+        message.id += 1;
         message.to = address(eBridge);
         aliceBalance = Alice.balance;
         eBridge.processMessage(message, FAKE_PROOF);
         assertEq(Alice.balance, aliceBalance + 2 ether);
+        _assertMessageDelivered(eBridge, message);
 
+        message.id += 1;
         message.to = address(eSignalService);
         aliceBalance = Alice.balance;
         eBridge.processMessage(message, FAKE_PROOF);
         assertEq(Alice.balance, aliceBalance + 2 ether);
-
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
     }
 
     function test_bridge2_processMessage__special_to_address__0_fee__0_gaslimit()
@@ -145,30 +148,34 @@ contract TestBridge2_processMessage is TestBridge2Base {
         uint256 aliceBalance = Alice.balance;
         eBridge.processMessage(message, FAKE_PROOF);
         assertEq(Alice.balance, aliceBalance + 2 ether);
+        _assertMessageDelivered(eBridge, message);
 
+        // Every further message carries its own ID, as the source bridge assigns them: a second
+        // message under a processed ID is turned away.
+        message.id += 1;
         message.to = address(eBridge);
         aliceBalance = Alice.balance;
         eBridge.processMessage(message, FAKE_PROOF);
         assertEq(Alice.balance, aliceBalance + 2 ether);
+        _assertMessageDelivered(eBridge, message);
 
+        message.id += 1;
         message.to = address(eSignalService);
         aliceBalance = Alice.balance;
         eBridge.processMessage(message, FAKE_PROOF);
         assertEq(Alice.balance, aliceBalance + 2 ether);
-
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
 
         vm.stopPrank();
 
+        message.id += 1;
         message.value = 3 ether;
 
         vm.prank(Bob);
         vm.expectRevert(Bridge.B_PERMISSION_DENIED.selector);
         eBridge.processMessage(message, FAKE_PROOF);
 
-        hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.NEW);
+        _assertMessageUnprocessed(eBridge, message);
     }
 
     function test_bridge2_processMessage__special_to_address__nonezero_fee__nonezero_gaslimit()
@@ -194,9 +201,10 @@ contract TestBridge2_processMessage is TestBridge2Base {
         assertEq(Bob.balance, bobBalance + 2 ether);
         assertEq(Alice.balance, aliceBalance + 5_000_000);
 
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
 
+        // The second message carries its own ID, as the source bridge assigns them.
+        message.id += 1;
         message.gasLimit = 10_000_000;
         bobBalance = Bob.balance;
         aliceBalance = Alice.balance;
@@ -204,6 +212,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
         eBridge.processMessage(message, FAKE_PROOF);
         assertTrue(Bob.balance > bobBalance + 2 ether);
         assertTrue(Alice.balance < aliceBalance + 5_000_000);
+        _assertMessageDelivered(eBridge, message);
     }
 
     function test_bridge2_processMessage__special_to_address__nonezero_fee__0_gaslimit()
@@ -227,8 +236,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
 
         assertEq(Alice.balance, aliceBalance + 2 ether + 5_000_000);
 
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
     }
 
     function test_bridge2_processMessage__eoa_address__0_fee__nonezero_gaslimit()
@@ -251,8 +259,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
         uint256 davidBalance = David.balance;
 
         eBridge.processMessage(message, FAKE_PROOF);
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
 
         assertEq(Alice.balance, aliceBalance);
         assertEq(David.balance, davidBalance + 2 ether);
@@ -277,8 +284,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
         uint256 davidBalance = David.balance;
 
         eBridge.processMessage(message, FAKE_PROOF);
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
 
         assertEq(David.balance, davidBalance + 2 ether);
     }
@@ -303,8 +309,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
         uint256 davidBalance = David.balance;
 
         eBridge.processMessage(message, FAKE_PROOF);
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
 
         assertEq(David.balance, davidBalance + 2 ether);
         assertTrue(Alice.balance > aliceBalance);
@@ -330,8 +335,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
         uint256 davidBalance = David.balance;
 
         eBridge.processMessage(message, FAKE_PROOF);
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
 
         assertEq(David.balance, davidBalance + 2 ether);
     }
@@ -354,15 +358,17 @@ contract TestBridge2_processMessage is TestBridge2Base {
 
         uint256 aliceBalance = Alice.balance;
         eBridge.processMessage(message, FAKE_PROOF);
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
         assertEq(Alice.balance, aliceBalance + 2 ether);
         assertEq(target.receivedEther(), 0 ether);
 
+        // Every further message carries its own ID, as the source bridge assigns them: a second
+        // message under a processed ID is turned away.
+        message.id += 1;
         message.data = "1";
         eBridge.processMessage(message, FAKE_PROOF);
-        hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        bytes32 hash = eBridge.hashMessage(message);
+        _assertMessageDelivered(eBridge, message);
         assertEq(target.receivedEther(), 2 ether);
 
         (bytes32 msgHash, address from, uint64 srcChainId) = target.ctx();
@@ -370,23 +376,24 @@ contract TestBridge2_processMessage is TestBridge2Base {
         assertEq(from, message.from);
         assertEq(srcChainId, message.srcChainId);
 
+        message.id += 1;
         message.to = Bob;
         message.data = "something else";
 
         uint256 aliceBalanceBefore = Alice.balance;
         eBridge.processMessage(message, FAKE_PROOF);
-        hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
         // With EIP-7702, EOAs can have code, so we no longer allow arbitrary function calls
         // to any address (EOA or contract). Value goes to destOwner when invocation is prohibited.
         assertEq(Bob.balance, 0);
         assertEq(Alice.balance, aliceBalanceBefore + 2 ether);
 
+        message.id += 1;
         message.to = address(target);
         message.data = abi.encodeCall(Target.onMessageInvocation, (""));
         eBridge.processMessage(message, FAKE_PROOF);
         hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
         assertEq(target.receivedEther(), 4 ether);
 
         (msgHash, from, srcChainId) = target.ctx();
@@ -424,8 +431,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
 
         eBridge.processMessage(message, FAKE_PROOF);
 
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
         assertEq(address(wallet).balance, 2 ether);
         assertEq(wallet.receiveCount(), 1);
         assertEq(address(eBridge).balance, bridgeBalance - 2 ether);
@@ -465,8 +471,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
 
         eBridge.processMessage(message, FAKE_PROOF);
 
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
         // The invocation delivered the value; the capped refund delivered the fee remainder.
         assertEq(invocationWallet.receiveCount(), 1);
         assertEq(refundWallet.receiveCount(), 1);
@@ -504,8 +509,8 @@ contract TestBridge2_processMessage is TestBridge2Base {
         vm.expectRevert(LibAddress.ETH_TRANSFER_FAILED.selector);
         eBridge.processMessage(message, FAKE_PROOF);
 
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.NEW);
+        // The failed payout rolled the claim back, the mark on the message ID included.
+        _assertMessageUnprocessed(eBridge, message);
         assertEq(address(wallet).balance, 0);
     }
 
@@ -562,8 +567,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
         vm.prank(address(wallet));
         eBridge.processMessage(message, FAKE_PROOF);
 
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
         // No relayer cut on this path: the value and the entire fee arrive in one send.
         assertEq(wallet.receiveCount(), 1);
         assertEq(address(wallet).balance, 2 ether + 5_000_000);
@@ -601,8 +605,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
         vm.prank(address(refundWallet));
         eBridge.processMessage(message, FAKE_PROOF);
 
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
         assertEq(invocationWallet.receiveCount(), 1);
         assertEq(refundWallet.receiveCount(), 1);
         assertEq(address(invocationWallet).balance, 2 ether);
@@ -635,8 +638,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
         vm.prank(address(relayerWallet));
         eBridge.processMessage(message, FAKE_PROOF);
 
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
         // The relayer's cut arrived through the capped send, as a first receive.
         assertEq(relayerWallet.receiveCount(), 1);
         uint256 relayerFee = address(relayerWallet).balance;
@@ -664,7 +666,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
 
         eBridge.processMessage(message, FAKE_PROOF);
         bytes32 hash1 = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash1) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
 
         (bytes32 msgHash,,) = target.ctx();
         assertEq(msgHash, hash1);
@@ -674,11 +676,13 @@ contract TestBridge2_processMessage is TestBridge2Base {
         vm.expectRevert(Bridge.B_INVALID_CONTEXT.selector);
         eBridge.context();
 
-        // A second invocation in the same transaction observes its own context.
+        // A second invocation in the same transaction observes its own context. It is a second
+        // message, so it carries its own ID.
+        message.id += 1;
         message.value = 2 ether;
         eBridge.processMessage(message, FAKE_PROOF);
         bytes32 hash2 = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash2) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
         assertTrue(hash2 != hash1);
 
         (msgHash,,) = target.ctx();
@@ -697,23 +701,22 @@ contract TestBridge2_processMessage is TestBridge2Base {
         message.srcChainId = taikoChainId;
         message.gasLimit = 1_000_000;
         message.destOwner = Alice;
-        bytes32 hash = eBridge.hashMessage(message);
 
         uint256 cap = eBridge.RELAYER_MAX_PROOF_BYTES();
 
         vm.expectRevert(Bridge.B_PROOF_TOO_LARGE.selector);
         vm.prank(Carol);
         eBridge.processMessage(message, new bytes(cap + 1));
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.NEW);
+        _assertMessageUnprocessed(eBridge, message);
 
         vm.prank(Alice);
         eBridge.processMessage(message, new bytes(cap + 1));
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
 
         message.id += 1;
-        hash = eBridge.hashMessage(message);
+        _assertMessageUnprocessed(eBridge, message);
         vm.prank(Carol);
         eBridge.processMessage(message, new bytes(cap));
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(eBridge, message);
     }
 }

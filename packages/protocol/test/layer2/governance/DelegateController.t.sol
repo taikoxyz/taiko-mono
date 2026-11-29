@@ -58,8 +58,7 @@ contract TestDelegateController is Layer2Test {
         vm.prank(Bob);
         tBridge.processMessage(message, "");
 
-        bytes32 hash = tBridge.hashMessage(message);
-        assertTrue(tBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(tBridge, message);
 
         assertEq(tDelegateController.lastExecutionId(), 1);
         assertTrue(stub1.paused());
@@ -119,8 +118,7 @@ contract TestDelegateController is Layer2Test {
         vm.prank(Bob);
         tBridge.processMessage(message, "");
 
-        bytes32 hash = tBridge.hashMessage(message);
-        assertTrue(tBridge.messageStatus(hash) == IBridge.Status.DONE);
+        _assertMessageDelivered(tBridge, message);
 
         assertEq(tDelegateController.lastExecutionId(), 1);
         assertTrue(stub1.paused());

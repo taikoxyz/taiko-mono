@@ -94,10 +94,14 @@ contract TestBridge2_quotaRecall is TestBridge2Base {
         assertEq(David.balance, ETH_QUOTA);
         assertEq(qm.availableQuota(ETHER, 0), 0);
 
-        // ...and the quota keeps bounding withdrawals...
+        // ...and the quota keeps bounding withdrawals. The next withdrawal carries the next
+        // message ID, as the source bridge assigns them: reusing the processed ID would be turned
+        // away before the quota is consulted.
+        IBridge.Message memory next = _l2ToL1Message(Emma, 1 ether);
+        next.id = 1;
         vm.prank(Carol);
         vm.expectRevert(QuotaManager.QM_OUT_OF_QUOTA.selector);
-        eBridge.processMessage(_l2ToL1Message(Emma, 1 ether), FAKE_PROOF);
+        eBridge.processMessage(next, FAKE_PROOF);
 
         // ...while recalls still go through with the quota exhausted.
         vm.prank(Bob);

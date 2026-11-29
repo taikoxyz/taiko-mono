@@ -75,10 +75,12 @@ contract TestBridge2_failMessage is TestBridge2Base {
         message.to = David;
 
         eBridge.processMessage(message, FAKE_PROOF);
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
+        // Delivered: recorded under the message ID, with no status entry for `failMessage` to act
+        // on.
+        _assertMessageDelivered(eBridge, message);
 
         vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
         eBridge.failMessage(message);
+        _assertMessageDelivered(eBridge, message);
     }
 }

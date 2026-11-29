@@ -165,9 +165,18 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
 
         assertTrue(_process(sent, Carol) == IBridge.Status.DONE);
         assertEq(address(target).balance, VALUE);
+        assertFalse(_isFailureSignalSent(hash));
 
         _expectRecallRevert(sent, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
-        _assertStatuses(hash, IBridge.Status.NEW, IBridge.Status.DONE);
+
+        // Delivered on the first attempt, the message has no status entry on Taiko: only its ID
+        // is marked as processed. That must not leave it failable, which would unlock the recall.
+        _assertSettledOnTaiko(sent, IBridge.Status.NEW);
+        _expectRecallRevert(sent, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
+
+        _assertStatuses(hash, IBridge.Status.NEW, IBridge.Status.NEW);
+        assertTrue(taikoBridge.isIdProcessed(sent.srcChainId, sent.id), "ID not processed");
+        assertFalse(_isFailureSignalSent(hash));
         assertEq(Bob.balance, 0);
     }
 
@@ -215,7 +224,7 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
             uint256 rand = uint256(keccak256(abi.encode(_seed, i)));
             _step(sent, rand % 2 == 0 ? Bob : Carol, (rand >> 1) % 6);
 
-            IBridge.Status taikoStatus = taikoBridge.messageStatus(hash);
+            IBridge.Status taikoStatus = _statusOnTaiko(sent, hash);
 
             assertLe(
                 taikoBalance - address(taikoBridge).balance,
@@ -364,6 +373,27 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
         );
     }
 
+    /// @dev The status of the message on Taiko, read the way a client reads it: the
+    /// `messageStatus` entry of its hash, or DONE when there is none and its ID is marked as
+    /// processed, which is how a first-attempt delivery is recorded.
+    function _statusOnTaiko(
+        IBridge.Message memory _sent,
+        bytes32 _hash
+    )
+        private
+        view
+        returns (IBridge.Status status_)
+    {
+        status_ = taikoBridge.messageStatus(_hash);
+        if (
+            status_ == IBridge.Status.NEW
+                && taikoBridge.isIdProcessed(_sent.srcChainId, _sent.id)
+        ) {
+            status_ = IBridge.Status.DONE;
+        }
+    }
+
+    /// @dev Asserts the raw `messageStatus` entries of the message hash on both bridges.
     function _assertStatuses(
         bytes32 _hash,
         IBridge.Status _onEthereum,
@@ -376,8 +406,10 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
         assertEq(uint8(taikoBridge.messageStatus(_hash)), uint8(_onTaiko), "status on Taiko");
     }
 
-    /// @dev Asserts the message is settled as `_status` on Taiko: neither its owner nor a
-    /// stranger can move it through any destination entry point, and the bridge pays nothing out.
+    /// @dev Asserts the message is settled on Taiko with `_status` as the `messageStatus` entry
+    /// of its hash, which is NEW for a message delivered on the first attempt: neither its owner
+    /// nor a stranger can move it through any destination entry point, and the bridge pays
+    /// nothing out.
     function _assertSettledOnTaiko(
         IBridge.Message memory _sent,
         IBridge.Status _status
