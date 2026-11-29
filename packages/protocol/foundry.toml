@@ -73,6 +73,9 @@ fs_permissions = [
 #       fails on any EIP-170/EIP-3860 violation (run in CI and before any testnet/mainnet deploy).
 # 5740: Unreachable code
 ignored_error_codes = [2394, 3860, 5574, 5740]
+# Silence compiler warnings from third-party dependencies we cannot edit (e.g. 6321 "unnamed return
+# variable can remain unassigned" in Automata's on-chain-pccs, surfaced by the layer1o build).
+ignored_warnings_from = ["node_modules"]
 
 [fmt]
 bracket_spacing = true
