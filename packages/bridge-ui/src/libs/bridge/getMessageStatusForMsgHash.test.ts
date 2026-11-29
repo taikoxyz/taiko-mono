@@ -1,9 +1,9 @@
 /**
  * A bridge with the processed-ID bitmap leaves a delivered message reading NEW in `messageStatus`
- * and answers for it through `getMessageStatus`, which a bridge that predates it reverts. What
- * tells that revert from an RPC that could not be reached is the shape viem gives the error, so
- * these cases go through a real viem client over a scripted provider: what is pinned is the error
- * the app sees, not one built by hand.
+ * and answers for it through `getMessageStatus`, which a bridge that predates it reverts with no
+ * data. What tells that revert from one the bridge raised itself, and from an RPC that could not be
+ * reached, is the shape viem gives the error, so these cases go through a real viem client over a
+ * scripted provider: what is pinned is the error the app sees, not one built by hand.
  */
 import {
   type Address,
@@ -12,6 +12,7 @@ import {
   custom,
   decodeAbiParameters,
   encodeAbiParameters,
+  encodeErrorResult,
   type Hash,
   type Hex,
   HttpRequestError,
@@ -21,7 +22,7 @@ import {
 import { vi } from 'vitest';
 
 /** What eth_call answers, by the selector it was called with: a result, a JSON-RPC error, or a failed request */
-type Answer = { result: Hex } | { error: { code: number; message: string; data?: Hex } } | { failure: Error };
+type Answer = { result: Hex } | { error: { code: number; message: string; data?: unknown } } | { failure: Error };
 let answers: Record<string, Answer> = {};
 /** Every eth_call the provider was sent, in order */
 let calls: { to: string; data: Hex }[] = [];
@@ -63,6 +64,8 @@ vi.mock('$bridgeConfig', () => ({
     167000: { 1: { bridgeAddress: '0x1670000000000000000000000000000000000001' } },
   },
 }));
+
+import { ConfigError } from '$libs/error';
 
 import { getMessageStatusForMsgHash } from './getMessageStatusForMsgHash';
 import { type Message, MessageStatus } from './types';
@@ -120,10 +123,54 @@ const statusAnswer = (status: MessageStatus): Answer => ({
 
 /** How a bridge that predates `getMessageStatus` answers it: the contract refused the call */
 const missingFunction: Record<string, Answer> = {
+  // The two shapes the bridges deployed today answer with, on Ethereum and on Taiko
   'a revert with no data, as most nodes report it': { error: { code: 3, message: 'execution reverted', data: '0x' } },
   'a revert carrying no data field at all': { error: { code: 3, message: 'execution reverted' } },
+  'a revert whose data is an empty string': { error: { code: 3, message: 'execution reverted', data: '' } },
   'a bare revert under the generic server error code': { error: { code: -32000, message: 'execution reverted' } },
+  'a revert with no data under the generic server error code': {
+    error: { code: -32000, message: 'execution reverted', data: '0x' },
+  },
+  'a revert with null data under the generic server error code': {
+    error: { code: -32000, message: 'execution reverted', data: null },
+  },
+  'a revert whose empty data the node wraps in an object': {
+    error: { code: -32000, message: 'execution reverted', data: { data: '0x' } },
+  },
   'a gateway relaying a revert under its own code': { error: { code: -32603, message: 'execution reverted' } },
+  'a call that returned no data at all': { result: '0x' },
+};
+
+const ERROR_STRING = encodeErrorResult({
+  abi: [{ type: 'error', name: 'Error', inputs: [{ name: 'message', type: 'string' }] }],
+  errorName: 'Error',
+  args: ['not today'],
+});
+const PANIC = encodeErrorResult({
+  abi: [{ type: 'error', name: 'Panic', inputs: [{ name: 'code', type: 'uint256' }] }],
+  errorName: 'Panic',
+  args: [0x11n],
+});
+/** One of the bridge's own custom errors. The `getMessageStatus` fragment does not declare it */
+const CUSTOM_ERROR = toFunctionSelector('B_INVALID_STATUS()');
+
+/** A revert the bridge raised itself: it has the function and refused the call */
+const revertsWithData: Record<string, Answer> = {
+  'an Error(string)': { error: { code: 3, message: 'execution reverted: not today', data: ERROR_STRING } },
+  'a custom error': { error: { code: 3, message: 'execution reverted', data: CUSTOM_ERROR } },
+  'a panic': { error: { code: 3, message: 'execution reverted', data: PANIC } },
+  'an Error(string) under the generic server error code': {
+    error: { code: -32000, message: 'execution reverted: not today', data: ERROR_STRING },
+  },
+  'a custom error under the generic server error code': {
+    error: { code: -32000, message: 'execution reverted', data: CUSTOM_ERROR },
+  },
+  'a custom error a gateway relays under its own code': {
+    error: { code: -32603, message: 'execution reverted', data: CUSTOM_ERROR },
+  },
+  'a custom error whose data the node wraps in an object': {
+    error: { code: -32000, message: 'execution reverted', data: { data: CUSTOM_ERROR } },
+  },
 };
 
 /** The ways a read fails that say nothing about the contract */
@@ -266,8 +313,34 @@ describe('getMessageStatusForMsgHash', () => {
       answers = { [GET_MESSAGE_STATUS]: answer, [MESSAGE_STATUS]: statusAnswer(MessageStatus.RETRIABLE) };
 
       expect(await read()).toBe(MessageStatus.RETRIABLE);
+      expect(calls.map(({ data }) => data.slice(0, 10))).toEqual([GET_MESSAGE_STATUS, MESSAGE_STATUS]);
     });
   }
+
+  for (const [how, answer] of Object.entries(revertsWithData)) {
+    it(`rejects without falling back when getMessageStatus reverts with ${how}`, async () => {
+      // Revert data means the bridge has the function and refused the call. `messageStatus` would
+      // answer NEW here, for a message the bridge may have delivered
+      answers = { [GET_MESSAGE_STATUS]: answer, [MESSAGE_STATUS]: statusAnswer(MessageStatus.NEW) };
+
+      await expect(read()).rejects.toBeInstanceOf(ContractFunctionExecutionError);
+      expect(calls.map(({ data }) => data.slice(0, 10))).toEqual([GET_MESSAGE_STATUS]);
+      expect(trace).not.toHaveBeenCalled();
+    });
+  }
+
+  it('rejects when a node reports the revert with a null data field, which viem cannot read', async () => {
+    // A limit, not a choice: under code 3 viem dereferences `data` while building its own error and
+    // throws a TypeError, so there is no revert left to classify. Under any other code the same
+    // null is read as no data, above
+    answers = {
+      [GET_MESSAGE_STATUS]: { error: { code: 3, message: 'execution reverted', data: null } },
+      [MESSAGE_STATUS]: statusAnswer(MessageStatus.NEW),
+    };
+
+    await expect(read()).rejects.toBeInstanceOf(TypeError);
+    expect(calls).toHaveLength(1);
+  });
 
   it('traces the fallback through the debug logger, and keeps it off the console', async () => {
     // Until the bridge is upgraded the fallback is every read of every row, on every poll tick
@@ -319,5 +392,18 @@ describe('getMessageStatusForMsgHash', () => {
     );
     expect(calls.map(({ data }) => data.slice(0, 10))).toEqual([MESSAGE_STATUS]);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['from a destination the configuration does not know', { srcChainId, destChainId: 424242 }],
+    ['back to a source the destination has no route to', { srcChainId: 424242, destChainId }],
+  ])('rejects with a ConfigError, reading nothing, for a route %s', async (_which, route) => {
+    const promise = getMessageStatusForMsgHash({ msgHash, message, ...route });
+
+    await expect(promise).rejects.toBeInstanceOf(ConfigError);
+    await expect(promise).rejects.toThrow(
+      `No bridge route configured from chain ${route.destChainId} to chain ${route.srcChainId}`,
+    );
+    expect(calls).toHaveLength(0);
   });
 });

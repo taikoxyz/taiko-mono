@@ -430,6 +430,24 @@ describe('Bridge.processMessage preconditions', () => {
     expect(writeContract).not.toHaveBeenCalled();
   });
 
+  it('does not claim, or fall back to messageStatus, when getMessageStatus reverts with data', async () => {
+    // Revert data is the bridge refusing the call, not a bridge without the function
+    readContract.mockImplementation(async (_config: unknown, { functionName }: { functionName: string }) => {
+      if (functionName !== 'getMessageStatus') return MessageStatus.NEW;
+      throw new ContractFunctionExecutionError(
+        new ContractFunctionRevertedError({ abi: [], functionName, data: '0x815e1d64' }),
+        { abi: [], functionName },
+      );
+    });
+
+    await expect(
+      new ERC20Bridge(prover as never).processMessage({ bridgeTx: bridgeTx(), wallet: walletOn(destChainId) }),
+    ).rejects.toBeInstanceOf(ContractFunctionExecutionError);
+    expect(readContract).toHaveBeenCalledOnce();
+    expect(prover.getEncodedSignalProof).not.toHaveBeenCalled();
+    expect(writeContract).not.toHaveBeenCalled();
+  });
+
   it('refuses to claim from a wallet on the wrong chain', async () => {
     readContract.mockResolvedValue(MessageStatus.NEW);
 
