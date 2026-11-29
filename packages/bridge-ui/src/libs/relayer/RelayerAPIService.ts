@@ -1,4 +1,4 @@
-import { getTransactionReceipt, readContract } from '@wagmi/core';
+import { getTransactionReceipt } from '@wagmi/core';
 import axios from 'axios';
 import { Buffer } from 'buffer';
 import {
@@ -18,6 +18,7 @@ import { routingContractsMap } from '$bridgeConfig';
 import { apiService } from '$config';
 import { type BridgeTransaction, type Message, MessageStatus } from '$libs/bridge';
 import { bridgeTxKey } from '$libs/bridge/bridgeTxIdentity';
+import { getMessageStatusForMsgHash } from '$libs/bridge/getMessageStatusForMsgHash';
 import {
   erc20InvocationParameters,
   erc721InvocationParameters,
@@ -385,10 +386,12 @@ export class RelayerAPIService {
 
   private static async _getBridgeMessageStatus({
     msgHash,
+    message,
     srcChainId,
     destChainId,
   }: {
     msgHash: Hash;
+    message: Maybe<Message>;
     srcChainId: number;
     destChainId: number;
   }) {
@@ -401,14 +404,7 @@ export class RelayerAPIService {
       return;
     }
 
-    const result = await readContract(config, {
-      address: bridgeAddress,
-      abi: bridgeAbi,
-      chainId: Number(destChainId),
-      functionName: 'messageStatus',
-      args: [msgHash],
-    });
-    return result as MessageStatus;
+    return getMessageStatusForMsgHash({ msgHash, message, srcChainId, destChainId });
   }
 
   private readonly baseUrl: string;
@@ -717,6 +713,7 @@ export class RelayerAPIService {
 
       const msgStatus = await RelayerAPIService._getBridgeMessageStatus({
         msgHash: bridgeTx.msgHash,
+        message: bridgeTx.message,
         srcChainId: Number(bridgeTx.srcChainId),
         destChainId: Number(bridgeTx.destChainId),
       });

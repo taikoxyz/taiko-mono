@@ -1,4 +1,4 @@
-import { getPublicClient, readContract, simulateContract, writeContract } from '@wagmi/core';
+import { getPublicClient, simulateContract, writeContract } from '@wagmi/core';
 import {
   type Abi,
   type Address,
@@ -27,6 +27,7 @@ import { getLogger } from '$libs/util/logger';
 import { config } from '$libs/wagmi';
 
 import { estimateMessageGasLimitWithMinimum, type MessageGasEstimateExtras } from './estimateMessageGasLimit';
+import { getMessageStatusForMsgHash } from './getMessageStatusForMsgHash';
 import { feeForGasLimit } from './messageFeeInvariant';
 import { assertFinalRetryEnabled, assertRecallEnabled } from './recall';
 import {
@@ -176,13 +177,7 @@ export abstract class Bridge {
       return { destBridgeAddress };
     }
 
-    const messageStatus = await readContract(config, {
-      address: destBridgeAddress,
-      abi: bridgeAbi,
-      functionName: 'messageStatus',
-      args: [msgHash],
-      chainId: destChainId,
-    });
+    const messageStatus = await getMessageStatusForMsgHash({ msgHash, message, srcChainId, destChainId });
 
     log(`Claiming message with status ${messageStatus}`);
 

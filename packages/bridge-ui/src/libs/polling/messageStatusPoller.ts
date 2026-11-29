@@ -11,6 +11,7 @@ import { getLogger } from '$libs/util/logger';
 import { nextTick } from '$libs/util/nextTick';
 import { config } from '$libs/wagmi';
 
+import { getMessageStatusForMsgHash } from '../bridge/getMessageStatusForMsgHash';
 import { isTransactionProcessable } from '../bridge/isTransactionProcessable';
 import { type BridgeTransaction, MessageStatus } from '../bridge/types';
 
@@ -74,23 +75,17 @@ export function startPolling(bridgeTx: BridgeTransaction, runImmediately = true)
   let emitter = hashEmitterMap[msgHash];
   let interval = hashIntervalMap[msgHash];
 
-  const destChainClient = createPublicClient({
-    chain: chains.find((chain) => chain.id === Number(destChainId)),
-    transport: http(),
-  });
-
   const srcChainClient = createPublicClient({
     chain: chains.find((chain) => chain.id === Number(srcChainId)),
     transport: http(),
   });
 
-  // We are gonna be polling the destination bridge contract
-  const destBridgeAddress = routingContractsMap[Number(destChainId)][Number(srcChainId)].bridgeAddress;
-  const destBridgeContract = getContract({
-    address: destBridgeAddress,
-    abi: bridgeAbi,
-    client: destChainClient,
-  });
+  // We are gonna be polling the destination bridge contract. The status read resolves this route
+  // itself on every tick, where a missing one would only ever be logged and retried, so it is
+  // refused here: polling a route that is not configured has always failed at the start
+  if (!routingContractsMap[Number(destChainId)]?.[Number(srcChainId)]) {
+    throw new BridgeTxPollingError('missing destination bridge route');
+  }
 
   // In case for recalled messages we need to check the source bridge contract
   const srcBridgeAddress = routingContractsMap[Number(srcChainId)][Number(destChainId)].bridgeAddress;
@@ -142,7 +137,12 @@ export function startPolling(bridgeTx: BridgeTransaction, runImmediately = true)
     }
 
     try {
-      const messageStatus: MessageStatus = await destBridgeContract.read.messageStatus([bridgeTx.msgHash]);
+      const messageStatus = await getMessageStatusForMsgHash({
+        msgHash,
+        message: bridgeTx.message,
+        srcChainId: Number(srcChainId),
+        destChainId: Number(destChainId),
+      });
       emitter.emit(PollingEvent.STATUS, messageStatus);
 
       // Terminal, so nothing below can change the answer - and nothing below may be allowed

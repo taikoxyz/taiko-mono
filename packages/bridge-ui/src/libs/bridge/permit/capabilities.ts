@@ -52,7 +52,7 @@ const keyOf = (chainId: number, address: Address) => `${chainId}:${address.toLow
  * @param error What readContract rejected with
  * @return answered_ Whether the contract itself refused the call
  */
-const contractAnswered = (error: unknown): boolean => {
+export const contractAnswered = (error: unknown): boolean => {
   if (!(error instanceof BaseError)) return false;
   const cause = error.walk(
     (candidate) =>

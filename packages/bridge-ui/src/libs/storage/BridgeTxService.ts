@@ -233,6 +233,7 @@ export class BridgeTxService {
 
     const status = await getMessageStatusForMsgHash({
       msgHash: msgHash,
+      message,
       srcChainId: Number(srcChainId),
       destChainId: Number(destChainId),
     });

@@ -1,9 +1,17 @@
 import { getTransactionReceipt, readContract } from '@wagmi/core';
 import axios from 'axios';
-import { type Address, encodeAbiParameters, encodeFunctionData, type Hash, type Hex } from 'viem';
+import {
+  type Address,
+  encodeAbiParameters,
+  encodeFunctionData,
+  getAbiItem,
+  type Hash,
+  type Hex,
+  keccak256,
+} from 'viem';
 
-import { erc20VaultAbi, erc721VaultAbi, erc1155VaultAbi } from '$abi';
-import { MessageStatus } from '$libs/bridge';
+import { bridgeAbi, erc20VaultAbi, erc721VaultAbi, erc1155VaultAbi } from '$abi';
+import { type Message, MessageStatus } from '$libs/bridge';
 import { TokenType } from '$libs/token';
 
 import { parseApiBigInt, parseRelayerApiResponse, RelayerAPIService } from './RelayerAPIService';
@@ -15,6 +23,7 @@ const GOOD_MSG_HASH = '0x144e93c8e2bb7d5cef8baea0c11a88cd8d1771d63905b4c9574e54a
 const BAD_MSG_HASH = '0x8165263c4ab44098b8e0a4a44204163ac766a14adb97a9087df98489ba53d110';
 const OTHER_MSG_HASH = '0x2b7a9133f2e79adbd61f1f4e7a100cc2fb91d77db708da22e95b5cbb9f6a3111';
 const TAIKO_BRIDGE_ADDRESS = '0x1670000000000000000000000000000000000001';
+const ETHEREUM_BRIDGE_ADDRESS = '0xd60247c6848b7ca29eddf63aa924e53db6ddd8ec';
 const DEST_CHAIN_TWO_BRIDGE_ADDRESS = '0x2000000000000000000000000000000000000002';
 const DEST_ERC20_VAULT_ADDRESS = '0x1000000000000000000000000000000000000020';
 const DEST_ERC721_VAULT_ADDRESS = '0x1000000000000000000000000000000000000721';
@@ -179,7 +188,8 @@ describe('RelayerAPIService', () => {
     expect(mockedReadContract).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        args: [GOOD_MSG_HASH],
+        functionName: 'getMessageStatus',
+        args: [result.txs[0].message],
       }),
     );
   });
@@ -253,6 +263,89 @@ describe('RelayerAPIService', () => {
     expect(result.txs[0].status).toEqual(MessageStatus.NEW);
   });
 
+  test('getAllBridgeTransactionByAddress reports a message the bridge delivered through its processed-ID bitmap as DONE', async () => {
+    // Given
+    const baseUrl = 'http://example.com';
+    const relayerAPIService = new RelayerAPIService(baseUrl);
+    const paginationParams = { page: 1, size: 10 };
+    const relayerItem = createRelayerItem({
+      id: 1553882,
+      messageId: '6268',
+      msgHash: GOOD_MSG_HASH,
+      blockNumber: '0x7baa21',
+      status: MessageStatus.DONE,
+    });
+
+    mockedAxios.get.mockResolvedValue(createApiResponse([relayerItem]));
+    mockedGetTransactionReceipt.mockResolvedValue(createReceiptWithMessageSentLog());
+    // Delivered that way, the message has no messageStatus entry: by hash it reads NEW forever,
+    // and only the bridge's answer for the message itself says DONE
+    mockedReadContract.mockImplementation((async (_config: unknown, { functionName }: { functionName: string }) =>
+      functionName === 'getMessageStatus' ? MessageStatus.DONE : MessageStatus.NEW) as never);
+
+    // When
+    const result = await relayerAPIService.getAllBridgeTransactionByAddress(USER_ADDRESS, paginationParams, 167000);
+
+    // Then
+    expect(result.txs).toHaveLength(1);
+    expect(result.txs[0].msgStatus).toEqual(MessageStatus.DONE);
+    expect(result.txs[0].status).toEqual(MessageStatus.DONE);
+    expect(mockedReadContract).toHaveBeenCalledOnce();
+    expect(mockedReadContract).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        address: ETHEREUM_BRIDGE_ADDRESS,
+        chainId: 1,
+        functionName: 'getMessageStatus',
+        args: [result.txs[0].message],
+      }),
+    );
+  });
+
+  test.each([
+    ['the receipt log', () => mockedGetTransactionReceipt.mockResolvedValue(createReceiptWithMessageSentLog())],
+    [
+      'the relayer row, while the transaction is not mined',
+      () => {
+        const notMined = new Error('Transaction receipt with hash "0x..." could not be found.');
+        notMined.name = 'TransactionReceiptNotFoundError';
+        mockedGetTransactionReceipt.mockRejectedValue(notMined);
+      },
+    ],
+  ])(
+    'getAllBridgeTransactionByAddress asks for the status of a message that hashes to its msgHash, taken from %s',
+    async (_source, givenReceipt) => {
+      // Given: getMessageStatus hashes the struct it is handed. A body that does not hash to the
+      // row's msgHash is answered as some other message, which reads NEW whatever became of this one
+      const relayerAPIService = new RelayerAPIService('http://example.com');
+      const relayerItem = createRelayerItem({
+        id: 1553882,
+        messageId: '6268',
+        msgHash: GOOD_MSG_HASH,
+        blockNumber: '0x7baa21',
+      });
+
+      mockedAxios.get.mockResolvedValue(createApiResponse([relayerItem]));
+      givenReceipt();
+      mockedReadContract.mockResolvedValue(MessageStatus.NEW);
+
+      // When
+      await relayerAPIService.getAllBridgeTransactionByAddress(USER_ADDRESS, { page: 1, size: 10 }, 167000);
+
+      // Then
+      const [, { functionName, args }] = mockedReadContract.mock.calls[0] as unknown as [
+        unknown,
+        { functionName: string; args: [Message] },
+      ];
+      expect(functionName).toEqual('getMessageStatus');
+      // Hashed as Bridge.hashMessage does
+      const messageStruct = getAbiItem({ abi: bridgeAbi, name: 'hashMessage' }).inputs[0];
+      expect(keccak256(encodeAbiParameters([{ type: 'string' }, messageStruct], ['TAIKO_MESSAGE', args[0]]))).toEqual(
+        GOOD_MSG_HASH,
+      );
+    },
+  );
+
   test('getAllBridgeTransactionByAddress routes status lookup using receipt message chain IDs', async () => {
     // Given
     const baseUrl = 'http://example.com';
@@ -288,7 +381,8 @@ describe('RelayerAPIService', () => {
       expect.objectContaining({
         address: DEST_CHAIN_TWO_BRIDGE_ADDRESS,
         chainId: 2,
-        args: [GOOD_MSG_HASH],
+        functionName: 'getMessageStatus',
+        args: [result.txs[0].message],
       }),
     );
   });
@@ -329,7 +423,8 @@ describe('RelayerAPIService', () => {
     expect(mockedReadContract).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        args: [GOOD_MSG_HASH],
+        functionName: 'getMessageStatus',
+        args: [result.txs[0].message],
       }),
     );
   });
@@ -360,7 +455,8 @@ describe('RelayerAPIService', () => {
     expect(mockedReadContract).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        args: [GOOD_MSG_HASH],
+        functionName: 'getMessageStatus',
+        args: [result.txs[0].message],
       }),
     );
   });

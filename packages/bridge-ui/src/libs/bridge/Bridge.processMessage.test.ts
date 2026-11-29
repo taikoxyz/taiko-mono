@@ -5,6 +5,7 @@
  * (destination for claim and retry, source for release) each call is built against.
  */
 import {
+  ContractFunctionExecutionError,
   ContractFunctionRevertedError,
   ContractFunctionZeroDataError,
   encodeAbiParameters,
@@ -327,6 +328,73 @@ describe('Bridge.processMessage preconditions', () => {
     expect(writeContract).not.toHaveBeenCalled();
   });
 
+  it('refuses a message the bridge delivered through its processed-ID bitmap', async () => {
+    // Delivered that way, the message has no `messageStatus` entry: by hash it reads NEW forever,
+    // and only the bridge's answer for the message itself says DONE
+    readContract.mockImplementation(async (_config: unknown, { functionName }: { functionName: string }) =>
+      functionName === 'getMessageStatus' ? MessageStatus.DONE : MessageStatus.NEW,
+    );
+
+    await expect(
+      new ERC20Bridge(prover as never).processMessage({ bridgeTx: bridgeTx(), wallet: walletOn(destChainId) }),
+    ).rejects.toBeInstanceOf(MessageStatusError);
+    expect(readContract).toHaveBeenCalledOnce();
+    expect(readContract).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        address: destBridge,
+        chainId: destChainId,
+        functionName: 'getMessageStatus',
+        args: [MESSAGE],
+      }),
+    );
+    expect(prover.getEncodedSignalProof).not.toHaveBeenCalled();
+    expect(writeContract).not.toHaveBeenCalled();
+  });
+
+  it('claims a NEW message on a bridge that predates getMessageStatus', async () => {
+    // The implementation deployed today reverts `getMessageStatus`; its `messageStatus` is the answer
+    readContract.mockImplementation(async (_config: unknown, { functionName }: { functionName: string }) => {
+      if (functionName !== 'getMessageStatus') return MessageStatus.NEW;
+      throw new ContractFunctionExecutionError(
+        new ContractFunctionRevertedError({ abi: [], functionName, message: 'execution reverted' }),
+        { abi: [], functionName },
+      );
+    });
+
+    await expect(
+      new ERC20Bridge(prover as never).processMessage({ bridgeTx: bridgeTx(), wallet: walletOn(destChainId) }),
+    ).resolves.toBe(TX_HASH);
+    expect(readContract).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        address: destBridge,
+        chainId: destChainId,
+        functionName: 'messageStatus',
+        args: [MOCK_BRIDGE_TX_1.msgHash],
+      }),
+    );
+    expect(simulateContract).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ address: destBridge, functionName: 'processMessage' }),
+    );
+  });
+
+  it('does not claim, or fall back to messageStatus, while the status cannot be read', async () => {
+    // By hash a delivered message reads NEW, so falling back here would send a second claim
+    readContract.mockImplementation(async (_config: unknown, { functionName }: { functionName: string }) => {
+      if (functionName !== 'getMessageStatus') return MessageStatus.NEW;
+      throw new Error('RPC timeout');
+    });
+
+    await expect(
+      new ERC20Bridge(prover as never).processMessage({ bridgeTx: bridgeTx(), wallet: walletOn(destChainId) }),
+    ).rejects.toThrow('RPC timeout');
+    expect(readContract).toHaveBeenCalledOnce();
+    expect(prover.getEncodedSignalProof).not.toHaveBeenCalled();
+    expect(writeContract).not.toHaveBeenCalled();
+  });
+
   it('refuses to claim from a wallet on the wrong chain', async () => {
     readContract.mockResolvedValue(MessageStatus.NEW);
 
@@ -378,6 +446,8 @@ describe('Bridge.processMessage routes each status to its contract call', () => 
     });
 
     expect(prover.getEncodedSignalProof).not.toHaveBeenCalled();
+    // The bridge's answer for the message is the whole answer; `messageStatus` is not read as well
+    expect(readContract).toHaveBeenCalledOnce();
     expect(simulateContract).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ address: destBridge, functionName: 'retryMessage', args: [expect.anything(), true] }),

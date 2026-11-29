@@ -63,6 +63,7 @@
     // Keeping model and UI in sync
     bridgeTx.msgStatus = await getMessageStatusForMsgHash({
       msgHash: bridgeTx.msgHash,
+      message: bridgeTx.message,
       srcChainId: Number(bridgeTx.srcChainId),
       destChainId: Number(bridgeTx.destChainId),
     });
