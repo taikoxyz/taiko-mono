@@ -5,6 +5,7 @@ import { TestBridge2Base } from "./TestBridge2Base.sol";
 import { Vm } from "forge-std/src/Vm.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge } from "src/shared/bridge/IBridge.sol";
+import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { ISignalService } from "src/shared/signal/ISignalService.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
 import {
@@ -47,6 +48,9 @@ contract TestBridge2_signalCache is TestBridge2Base {
 
     /// @dev No proof at all, which a signal service accepts only for a cached signal.
     bytes private constant EMPTY_PROOF = "";
+
+    /// @dev The slot of `Bridge.messageStatus`, see `Bridge_Layout.sol`.
+    uint256 private constant MESSAGE_STATUS_SLOT = 252;
 
     SignalService private tSignalService;
     Bridge private taikoBridge;
@@ -120,6 +124,28 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertFalse(taikoBridge.isMessageReceived(sent, EMPTY_PROOF));
     }
 
+    /// @dev The storage footprint of a plain claim, Ether to an account without code and no quota
+    /// manager: the bridge creates its status entry for the message and writes nothing else, and
+    /// the signal service is not written at all. One new slot per claim, not two.
+    function test_processMessage_WritesOnlyTheMessageStatusSlot() public {
+        (IBridge.Message memory sent, bytes32 hash) = _send(Zachary, 0);
+        bytes32 statusSlot = keccak256(abi.encode(hash, MESSAGE_STATUS_SLOT));
+        vm.chainId(taikoChainId);
+        assertEq(vm.load(address(taikoBridge), statusSlot), bytes32(0));
+
+        vm.record();
+        vm.prank(Carol);
+        taikoBridge.processMessage(sent, PROOF);
+        (, bytes32[] memory bridgeWrites) = vm.accesses(address(taikoBridge));
+        _assertReadButNotWritten(tSignalService);
+
+        assertEq(bridgeWrites.length, 1, "bridge storage writes");
+        assertEq(bridgeWrites[0], statusSlot, "bridge wrote a slot other than the message status");
+        assertEq(
+            vm.load(address(taikoBridge), statusSlot), bytes32(uint256(IBridge.Status.DONE))
+        );
+    }
+
     function test_processMessage_EmptyProofSucceedsWhenSignalCachedBeforehand() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary, 0);
         _cacheMessageSignal(hash);
@@ -187,6 +213,30 @@ contract TestBridge2_signalCache is TestBridge2Base {
         sent.value = VALUE;
 
         assertTrue(_process(sent, Carol, EMPTY_PROOF) == IBridge.Status.DONE);
+        assertEq(Zachary.balance, VALUE);
+    }
+
+    /// @dev `verifySignalReceived` is unavailable while the signal service is paused. The bridge
+    /// reports that as a signal it did not receive, whether a proof or a cache entry would
+    /// otherwise vouch for it, and the message stays NEW for when the signal service is back.
+    function test_processMessage_RevertWhen_SignalServicePaused() public {
+        (IBridge.Message memory sent, bytes32 hash) = _send(Zachary, 0);
+        _cacheMessageSignal(hash);
+
+        vm.prank(deployer);
+        tSignalService.pause();
+        vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
+        tSignalService.verifySignalReceived(ethereumChainId, address(eBridge), hash, PROOF);
+
+        _expectProcessRevert(sent, Carol, PROOF, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
+        _expectProcessRevert(sent, Carol, EMPTY_PROOF, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
+        assertTrue(taikoBridge.messageStatus(hash) == IBridge.Status.NEW);
+        assertEq(Zachary.balance, 0);
+
+        vm.prank(deployer);
+        tSignalService.unpause();
+
+        assertTrue(_process(sent, Carol, PROOF) == IBridge.Status.DONE);
         assertEq(Zachary.balance, VALUE);
     }
 
@@ -374,6 +424,33 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertEq(Bob.balance, 0);
 
         // The failed attempt costs the message nothing: it is recalled once a proof is supplied.
+        _recall(sent, PROOF);
+        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.RECALLED);
+        assertEq(Bob.balance, VALUE);
+    }
+
+    /// @dev Same as for `processMessage`: a paused signal service reads as a failure signal that
+    /// was not received, and the message stays NEW, recallable once the signal service is back.
+    function test_recallMessage_RevertWhen_SignalServicePaused() public {
+        (IBridge.Message memory sent, bytes32 hash) = _sendAndFailOnTaiko();
+        bytes32 failureSignal = eBridge.signalForFailedMessage(hash);
+        _cacheFailureSignal(hash);
+
+        vm.prank(deployer);
+        eSignalService.pause();
+        vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
+        eSignalService.verifySignalReceived(
+            taikoChainId, address(taikoBridge), failureSignal, PROOF
+        );
+
+        _expectRecallRevert(sent, PROOF, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
+        _expectRecallRevert(sent, EMPTY_PROOF, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
+        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.NEW);
+        assertEq(Bob.balance, 0);
+
+        vm.prank(deployer);
+        eSignalService.unpause();
+
         _recall(sent, PROOF);
         assertTrue(eBridge.messageStatus(hash) == IBridge.Status.RECALLED);
         assertEq(Bob.balance, VALUE);

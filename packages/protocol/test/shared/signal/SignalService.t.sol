@@ -211,6 +211,28 @@ contract TestSignalService is CommonTest {
         vm.chainId(originalChainId);
     }
 
+    /// @dev The read-only path the Bridge relies on: a valid proof is accepted on its own merits,
+    /// and verifying it does not cache the signal, so an empty proof is still rejected afterwards.
+    function test_verifySignalReceived_AcceptsValidProofWithoutCaching() public {
+        _saveCheckpoint(VALID_PROOF_BLOCK_ID, VALID_PROOF_STATE_ROOT);
+
+        uint64 originalChainId = uint64(block.chainid);
+        vm.chainId(167_001);
+
+        vm.record();
+        signalService.verifySignalReceived(
+            SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, VALID_SIGNAL_PROOF
+        );
+        (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(signalService));
+        assertGt(reads.length, 0, "signal service storage was not read");
+        assertEq(writes.length, 0, "signal service storage was written");
+
+        vm.expectRevert(SignalService.SS_SIGNAL_NOT_RECEIVED.selector);
+        signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
+
+        vm.chainId(originalChainId);
+    }
+
     function test_proveSignalReceived_RevertWhen_BlockIdTruncates() public {
         _saveCheckpoint(VALID_PROOF_BLOCK_ID, VALID_PROOF_STATE_ROOT);
 
