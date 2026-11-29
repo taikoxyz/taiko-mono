@@ -5,29 +5,27 @@ import { Bridge, IBridge, LibAddress, TestBridge2Base } from "./TestBridge2Base.
 import { Vm } from "forge-std/src/Vm.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 
-/// @dev Reports, while it is being paid, what the bridge has recorded for the watched message: the
-/// `messageStatus` entry of its hash and whether its ID is marked as processed. A delivered
-/// message is recorded by its ID alone, so the status entry on its own would not show whether a
-/// payout comes before or after the record.
+/// @dev Reports, while it is being paid, what the bridge says about the watched message: the
+/// `messageStatus` entry of its hash and the status `getMessageStatus` returns. A delivered
+/// message is recorded by its ID alone and has no entry, so the entry on its own would not show
+/// whether a payout comes before or after the record.
 contract BridgePayoutReceiver {
     Bridge private immutable _bridge;
+    IBridge.Message private _watched;
     bytes32 private _messageHash;
-    uint64 private _srcChainId;
-    uint64 private _messageId;
     bool private _rejectEther;
     bytes private _retryCall;
 
-    event PaymentReceived(IBridge.Status status, bool processed);
+    event PaymentReceived(IBridge.Status entry, IBridge.Status status);
     event RetryAttempted(bool succeeded, bytes result);
 
     constructor(Bridge _bridgeAddress) {
         _bridge = _bridgeAddress;
     }
 
-    function watch(IBridge.Message calldata _message, bool _reject) external {
+    function watch(IBridge.Message memory _message, bool _reject) external {
+        _watched = _message;
         _messageHash = _bridge.hashMessage(_message);
-        _srcChainId = _message.srcChainId;
-        _messageId = _message.id;
         _rejectEther = _reject;
     }
 
@@ -38,7 +36,7 @@ contract BridgePayoutReceiver {
     receive() external payable {
         if (_rejectEther) revert ETH_REJECTED();
         emit PaymentReceived(
-            _bridge.messageStatus(_messageHash), _bridge.isMessageProcessed(_srcChainId, _messageId)
+            _bridge.messageStatus(_messageHash), _bridge.getMessageStatus(_watched)
         );
         if (_retryCall.length != 0) {
             (bool succeeded, bytes memory result) = address(_bridge).call(_retryCall);
@@ -158,7 +156,11 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
             uint256(bridge.messageStatus(bridge.hashMessage(message))),
             uint256(_retriable ? IBridge.Status.RETRIABLE : IBridge.Status.NEW)
         );
-        assertTrue(bridge.isMessageProcessed(message.srcChainId, message.id));
+        assertEq(
+            uint256(bridge.getMessageStatus(message)),
+            uint256(_retriable ? IBridge.Status.RETRIABLE : IBridge.Status.DONE)
+        );
+        assertTrue(_isIdMarked(address(bridge), message), "message ID not marked");
 
         // Remove the fixed allowances to get the gas measured since processMessage started.
         uint256 calldataCost = bridge.getMessageMinGasLimit(0) - bridge.GAS_RESERVE();
@@ -182,14 +184,13 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
         revert("MessageProcessed not found");
     }
 
-    /// @dev A delivered message is recorded by its ID alone, so both payouts see that mark and
-    /// no status entry.
+    /// @dev A delivered message is recorded by its ID alone, so both payouts see it reported as
+    /// DONE with no status entry behind it.
     function test_processMessage_payoutsObserveProcessedIdOfDeliveredMessage() public {
         _assertPayoutSequence(true);
     }
 
-    /// @dev A message left RETRIABLE has its ID marked and a status entry, and both payouts see
-    /// both.
+    /// @dev A message left RETRIABLE has a status entry, and both payouts see it.
     function test_processMessage_payoutsObserveRetriableStatus() public {
         _assertPayoutSequence(false);
     }
@@ -233,9 +234,9 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
         assertEq(address(relayer).balance + address(owner).balance, message.fee);
     }
 
-    /// @dev Processes a message whose recipient, relayer and owner all report what the bridge has
-    /// recorded when they are paid, and asserts the order: the recipient is invoked before the
-    /// record exists, the relayer and the owner are paid after it.
+    /// @dev Processes a message whose recipient, relayer and owner all report what the bridge says
+    /// about it when they are paid, and asserts the order: the recipient is invoked before the
+    /// message is recorded, the relayer and the owner are paid after it.
     /// @param _invocationSucceeds Whether the recipient accepts the message's value, which
     /// delivers the message, or rejects it, which leaves the message RETRIABLE.
     function _assertPayoutSequence(bool _invocationSucceeds) private {
@@ -262,14 +263,14 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
 
         if (_invocationSucceeds) {
             vm.expectEmit(address(recipient));
-            emit BridgePayoutReceiver.PaymentReceived(IBridge.Status.NEW, false);
+            emit BridgePayoutReceiver.PaymentReceived(IBridge.Status.NEW, IBridge.Status.NEW);
         }
         vm.expectEmit(address(eBridge));
         emit IBridge.MessageStatusChanged(hash, expectedStatus);
         vm.expectEmit(address(relayer));
-        emit BridgePayoutReceiver.PaymentReceived(expectedEntry, true);
+        emit BridgePayoutReceiver.PaymentReceived(expectedEntry, expectedStatus);
         vm.expectEmit(address(owner));
-        emit BridgePayoutReceiver.PaymentReceived(expectedEntry, true);
+        emit BridgePayoutReceiver.PaymentReceived(expectedEntry, expectedStatus);
         if (!_invocationSucceeds) {
             vm.expectEmit(address(owner));
             emit BridgePayoutReceiver.RetryAttempted(
@@ -282,8 +283,26 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
 
         assertEq(uint256(status), uint256(expectedStatus));
         assertEq(uint256(eBridge.messageStatus(hash)), uint256(expectedEntry));
-        assertTrue(eBridge.isMessageProcessed(message.srcChainId, message.id));
+        assertEq(uint256(eBridge.getMessageStatus(message)), uint256(expectedStatus));
+        assertTrue(_isIdMarked(address(eBridge), message), "message ID not marked");
         assertEq(address(recipient).balance, _invocationSucceeds ? message.value : 0);
         assertEq(address(relayer).balance + address(owner).balance, message.fee);
+    }
+
+    /// @dev Whether a bridge has the ID of a message marked in its processed-ID bitmap, the
+    /// mapping at slot 257: one bit per ID in the word `id / 256` of the message's source chain.
+    /// Read from storage, because `getMessageStatus` shows the mark only for a message without a
+    /// status entry.
+    function _isIdMarked(
+        address _bridge,
+        IBridge.Message memory _message
+    )
+        private
+        view
+        returns (bool marked_)
+    {
+        bytes32 wordsSlot = keccak256(abi.encode(uint256(_message.srcChainId), uint256(257)));
+        bytes32 wordSlot = keccak256(abi.encode(uint256(_message.id) >> 8, wordsSlot));
+        marked_ = (uint256(vm.load(_bridge, wordSlot)) >> (_message.id & 255)) & 1 == 1;
     }
 }

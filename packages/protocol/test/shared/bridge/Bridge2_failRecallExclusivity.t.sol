@@ -175,7 +175,7 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
         _expectRecallRevert(sent, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
 
         _assertStatuses(hash, IBridge.Status.NEW, IBridge.Status.NEW);
-        assertTrue(taikoBridge.isMessageProcessed(sent.srcChainId, sent.id), "ID not processed");
+        _assertMessageDelivered(taikoBridge, sent);
         assertFalse(_isFailureSignalSent(hash));
         assertEq(Bob.balance, 0);
     }
@@ -224,7 +224,7 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
             uint256 rand = uint256(keccak256(abi.encode(_seed, i)));
             _step(sent, rand % 2 == 0 ? Bob : Carol, (rand >> 1) % 6);
 
-            IBridge.Status taikoStatus = _statusOnTaiko(sent, hash);
+            IBridge.Status taikoStatus = _statusOnTaiko(sent);
 
             assertLe(
                 taikoBalance - address(taikoBridge).balance,
@@ -373,24 +373,15 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
         );
     }
 
-    /// @dev The status of the message on Taiko, read the way a client reads it: the
-    /// `messageStatus` entry of its hash, or DONE when there is none and its ID is marked as
-    /// processed, which is how a first-attempt delivery is recorded.
-    function _statusOnTaiko(
-        IBridge.Message memory _sent,
-        bytes32 _hash
-    )
+    /// @dev The status of the message on Taiko as the Taiko bridge reports it. A first-attempt
+    /// delivery leaves no `messageStatus` entry, so the raw getter would read NEW for it;
+    /// `getMessageStatus` reports it as DONE.
+    function _statusOnTaiko(IBridge.Message memory _sent)
         private
-        view
+        onTaiko
         returns (IBridge.Status status_)
     {
-        status_ = taikoBridge.messageStatus(_hash);
-        if (
-            status_ == IBridge.Status.NEW
-                && taikoBridge.isMessageProcessed(_sent.srcChainId, _sent.id)
-        ) {
-            status_ = IBridge.Status.DONE;
-        }
+        status_ = taikoBridge.getMessageStatus(_sent);
     }
 
     /// @dev Asserts the raw `messageStatus` entries of the message hash on both bridges.

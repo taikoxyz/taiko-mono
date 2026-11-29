@@ -86,7 +86,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
 
             // On its source chain the message has no record of either kind.
             _assertRecord(sent[i], IBridge.Status.NEW, false);
-            assertFalse(eBridge.isMessageProcessed(taikoChainId, sent[i].id));
+            assertFalse(_isMarked(taikoChainId, sent[i].id));
         }
         assertEq(Zachary.balance, 4 * VALUE);
         assertEq(_word(ethereumChainId, 0), 0, "source bridge's word under its own chain ID");
@@ -203,7 +203,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         assertEq(_word(ethereumChainId, sent.id), 0, "bitmap word under this chain's ID");
         assertEq(_word(taikoChainId, sent.id), 0, "bitmap word under Taiko's ID");
         _assertRecord(sent, IBridge.Status.RECALLED, false);
-        assertFalse(eBridge.isMessageProcessed(taikoChainId, sent.id));
+        assertFalse(_isMarked(taikoChainId, sent.id));
         assertEq(Bob.balance, VALUE);
 
         _expectRecallRevert(sent, SOME_PROOF, Bridge.B_INVALID_STATUS.selector);

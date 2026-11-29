@@ -264,49 +264,63 @@ abstract contract CommonTest is Test, Script {
         );
     }
 
-    /// @dev Asserts that `_bridge` holds the record `processMessage` leaves for a message it
-    /// delivered: the message ID is marked in the processed-ID bitmap, and the message hash has no
-    /// `messageStatus` entry, so it reads NEW. Not for a message that was left RETRIABLE first:
-    /// that one has a `messageStatus` entry as well, which `retryMessage` then moves to DONE.
+    /// @dev Asserts that `_bridge` reports a received message as delivered by `processMessage`:
+    /// `getMessageStatus` returns DONE while the message hash has no `messageStatus` entry, so the
+    /// raw getter reads NEW. The DONE answer therefore rests on the message ID being marked in the
+    /// processed-ID bitmap, and no slot was written for the hash. Not for a message that was left
+    /// RETRIABLE first: `retryMessage` records its delivery as DONE in `messageStatus`.
     /// @param _bridge The bridge on the message's destination chain.
     /// @param _message The message.
-    function _assertMessageDelivered(
-        Bridge _bridge,
-        IBridge.Message memory _message
-    )
-        internal
-        view
-    {
+    function _assertMessageDelivered(Bridge _bridge, IBridge.Message memory _message) internal {
+        assertEq(
+            uint8(_getMessageStatusOnDestChain(_bridge, _message)),
+            uint8(IBridge.Status.DONE),
+            "getMessageStatus of a delivered message"
+        );
         assertEq(
             uint8(_bridge.messageStatus(_bridge.hashMessage(_message))),
             uint8(IBridge.Status.NEW),
             "messageStatus of a delivered message"
         );
-        assertTrue(
-            _bridge.isMessageProcessed(_message.srcChainId, _message.id), "message ID not processed"
-        );
     }
 
-    /// @dev Asserts that `_bridge` has no record of a received message at all: no `messageStatus`
-    /// entry for its hash and its ID unmarked in the processed-ID bitmap. `messageStatus` alone
-    /// cannot tell this from a delivered message, which reads NEW as well.
+    /// @dev Asserts that `_bridge` has no record of a received message at all: `getMessageStatus`
+    /// returns NEW, which on the message's destination chain means that its hash has no
+    /// `messageStatus` entry and its ID is unmarked in the processed-ID bitmap. The raw
+    /// `messageStatus` getter alone cannot tell this from a delivered message, which reads NEW as
+    /// well.
     /// @param _bridge The bridge on the message's destination chain.
     /// @param _message The message.
-    function _assertMessageUnprocessed(
-        Bridge _bridge,
-        IBridge.Message memory _message
-    )
-        internal
-        view
-    {
+    function _assertMessageUnprocessed(Bridge _bridge, IBridge.Message memory _message) internal {
+        assertEq(
+            uint8(_getMessageStatusOnDestChain(_bridge, _message)),
+            uint8(IBridge.Status.NEW),
+            "getMessageStatus of an unprocessed message"
+        );
         assertEq(
             uint8(_bridge.messageStatus(_bridge.hashMessage(_message))),
             uint8(IBridge.Status.NEW),
             "messageStatus of an unprocessed message"
         );
-        assertFalse(
-            _bridge.isMessageProcessed(_message.srcChainId, _message.id), "message ID processed"
-        );
+    }
+
+    /// @dev Reads `getMessageStatus` on the message's destination chain. The bridge answers for
+    /// the chain it runs on, and reports a delivery only for a message destined for that chain, so
+    /// the read happens there whichever chain the test is on, and the test's chain is restored.
+    /// @param _bridge The bridge on the message's destination chain.
+    /// @param _message The message.
+    /// @return status_ The status the bridge reports.
+    function _getMessageStatusOnDestChain(
+        Bridge _bridge,
+        IBridge.Message memory _message
+    )
+        internal
+        returns (IBridge.Status status_)
+    {
+        uint256 chainId = block.chainid;
+        vm.chainId(_message.destChainId);
+        status_ = _bridge.getMessageStatus(_message);
+        vm.chainId(chainId);
     }
 
     function deployQuotaManager(

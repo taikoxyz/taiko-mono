@@ -346,7 +346,11 @@ contract TestBridge2_signalCache is TestBridge2Base {
         assertFalse(_isMessageReceived(sent, EMPTY_PROOF));
         _assertNotProcessableAgain(sent);
         assertTrue(taikoBridge.messageStatus(hash) == IBridge.Status.RETRIABLE);
-        assertTrue(taikoBridge.isMessageProcessed(sent.srcChainId, sent.id));
+        assertEq(
+            vm.load(address(taikoBridge), _processedIdsWordSlot(sent)),
+            bytes32(uint256(1) << (sent.id & 255)),
+            "message ID not marked"
+        );
 
         recipient.setRejecting(false);
         vm.chainId(taikoChainId);

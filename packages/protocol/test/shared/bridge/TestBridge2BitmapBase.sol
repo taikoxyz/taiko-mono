@@ -241,26 +241,32 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
         assertEq(address(eBridge).balance, balance, "bridge balance");
     }
 
-    /// @dev Asserts both records the bridge keeps of a received message: the `messageStatus` entry
-    /// of its hash and whether its ID is marked in the bitmap.
+    /// @dev Asserts both records the Ethereum bridge keeps of a message, the `messageStatus` entry
+    /// of its hash and the bit of its ID in the bitmap, and that `getMessageStatus` reports what
+    /// follows from the two: the entry if there is one, otherwise DONE if the ID is marked and the
+    /// message is destined for this chain, otherwise NEW.
     /// @param _message The message.
     /// @param _status The expected `messageStatus` entry.
-    /// @param _processed The expected `isMessageProcessed` answer for its source chain and ID.
+    /// @param _marked Whether the message's ID is expected to be marked in the bitmap.
     function _assertRecord(
         IBridge.Message memory _message,
         IBridge.Status _status,
-        bool _processed
+        bool _marked
     )
         internal
         view
     {
         bytes32 hash = eBridge.hashMessage(_message);
         assertEq(uint8(eBridge.messageStatus(hash)), uint8(_status), "messageStatus");
-        assertEq(
-            eBridge.isMessageProcessed(_message.srcChainId, _message.id),
-            _processed,
-            "isMessageProcessed"
-        );
+        assertEq(_isMarked(_message.srcChainId, _message.id), _marked, "bit of the message ID");
+
+        IBridge.Status reported = _status;
+        if (_status == IBridge.Status.NEW && _marked && _message.destChainId == ethereumChainId) {
+            reported = IBridge.Status.DONE;
+        }
+        // The bridge answers for the chain it runs on.
+        assertEq(block.chainid, ethereumChainId, "not on Ethereum");
+        assertEq(uint8(eBridge.getMessageStatus(_message)), uint8(reported), "getMessageStatus");
     }
 
     // ---------------------------------------------------------------
@@ -290,12 +296,41 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
         bit_ = uint256(1) << (uint256(_id) & 255);
     }
 
-    /// @dev Reads the bitmap word that holds the bit of a message ID from the bridge's storage.
+    /// @dev Reads the bitmap word that holds the bit of a message ID from the Ethereum bridge's
+    /// storage.
     /// @param _srcChainId The source chain ID of the message.
     /// @param _id The message ID.
     /// @return word_ The word.
     function _word(uint64 _srcChainId, uint64 _id) internal view returns (uint256 word_) {
         word_ = uint256(vm.load(address(eBridge), _wordSlot(_srcChainId, _id)));
+    }
+
+    /// @dev Reads from the Ethereum bridge's storage whether the bitmap has a message ID marked.
+    /// The bridge has no view for the bit alone: `getMessageStatus` shows it only for a message
+    /// that has no `messageStatus` entry and is destined for the bridge's chain.
+    /// @param _srcChainId The source chain ID of the message.
+    /// @param _id The message ID.
+    /// @return marked_ True if the bit of the ID is set.
+    function _isMarked(uint64 _srcChainId, uint64 _id) internal view returns (bool marked_) {
+        marked_ = _isMarked(eBridge, _srcChainId, _id);
+    }
+
+    /// @dev Reads from a bridge's storage whether its bitmap has a message ID marked.
+    /// @param _bridge The bridge.
+    /// @param _srcChainId The source chain ID of the message.
+    /// @param _id The message ID.
+    /// @return marked_ True if the bit of the ID is set.
+    function _isMarked(
+        Bridge _bridge,
+        uint64 _srcChainId,
+        uint64 _id
+    )
+        internal
+        view
+        returns (bool marked_)
+    {
+        uint256 word = uint256(vm.load(address(_bridge), _wordSlot(_srcChainId, _id)));
+        marked_ = word & _bit(_id) != 0;
     }
 
     /// @dev Returns whether a list of slots contains a slot.

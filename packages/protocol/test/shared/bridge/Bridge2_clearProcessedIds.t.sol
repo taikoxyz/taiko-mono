@@ -425,7 +425,7 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
         eBridge.pause();
 
         _clear(forged);
-        assertFalse(eBridge.isMessageProcessed(taikoChainId, ID));
+        assertFalse(_isMarked(taikoChainId, ID));
         assertEq(
             uint8(eBridge.messageStatus(eBridge.hashMessage(forged))), uint8(IBridge.Status.DONE)
         );
