@@ -57,10 +57,11 @@ contract Bridge is EssentialResolverContract, IBridge {
     uint32 public constant GAS_OVERHEAD = 120_000;
 
     /// @notice The version of the processed-ID record this implementation keeps.
-    /// @dev The upgrade floor. This implementation can only be replaced by one that reports this
-    /// version or a higher one, see `_authorizeUpgrade`. An implementation that does not read
-    /// the processed-ID bitmap has no such function, so the proxy cannot be upgraded or rolled
-    /// back to it. A later implementation must keep this function and never report less.
+    /// @dev The upgrade floor. This implementation can only be replaced by one that answers this
+    /// call with this version or a higher one, see `_authorizeUpgrade`. The pre-bitmap Bridge has
+    /// no such function, so the proxy cannot be rolled back to it by accident. The check is a
+    /// marker and not a proof: any contract that answers with a high enough number passes. A
+    /// later implementation must keep this function and never report less.
     uint256 public constant PROCESSED_IDS_VERSION = 1;
 
     ///@dev The max proof size for a message to be processable by a relayer.
@@ -280,10 +281,12 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @dev A message can be passed only once. Without that rule, passing a forged message again
     /// after the genuine message with its ID has been processed would clear the genuine
     /// message's bit and let it be processed a second time.
-    /// @dev Only callable while the bridge is paused, so that no message is processed between
-    /// the release and its verification. An owner that can only act through this bridge, as the
-    /// DelegateController on L2, must pause, release and unpause within one message: a bridge
-    /// it pauses in a message of its own can never deliver the message that unpauses it.
+    /// @dev Only callable while the bridge is paused, or from inside a message this bridge is
+    /// executing. Either way no message can be processed during the release: a paused bridge
+    /// processes none, and while a message is executed the reentrancy lock refuses every other
+    /// one. An owner that can only act through this bridge, as the DelegateController on L2,
+    /// therefore calls this from its message without pausing. It must never pause the bridge in
+    /// a message of its own: a paused bridge cannot deliver the message that would unpause it.
     /// @dev A release has to carry an expiry. A release that reverts inside a bridge message,
     /// for example because it lists an ID that nothing has taken, leaves that message RETRIABLE,
     /// and anyone can retry it later. Once a genuine message has taken the listed ID, the retry
@@ -297,8 +300,8 @@ contract Bridge is EssentialResolverContract, IBridge {
     )
         external
         onlyOwner
-        whenPaused
     {
+        if (!paused() && !inNonReentrant()) revert INVALID_PAUSE_STATUS();
         if (block.timestamp > _expiry) revert B_RELEASE_EXPIRED();
         if (_messages.length == 0) revert B_INVALID_VALUE();
         for (uint256 i; i < _messages.length; ++i) {
@@ -684,10 +687,10 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @dev Authorizes the owner or the designated immutable pauser to pause/unpause.
     function _authorizePause(address, bool) internal view override onlyFromOwnerOr(pauser) { }
 
-    /// @dev Authorizes the owner to upgrade, and only to an implementation that keeps the
-    /// processed-ID record: it must report a `PROCESSED_IDS_VERSION` at least as high as this
-    /// one's. An implementation without the bitmap has no such function and is refused, because
-    /// it would process every bitmap-delivered message a second time.
+    /// @dev Authorizes the owner to upgrade, and only to an implementation that declares that
+    /// it keeps the processed-ID record: it must answer `PROCESSED_IDS_VERSION` with a number at
+    /// least as high as this one's. The pre-bitmap Bridge has no such function and is refused,
+    /// because it would process every bitmap-delivered message a second time.
     /// @param _newImpl The implementation to upgrade to.
     function _authorizeUpgrade(address _newImpl) internal view override onlyOwner {
         try Bridge(payable(_newImpl)).PROCESSED_IDS_VERSION() returns (uint256 version) {
@@ -888,14 +891,15 @@ contract Bridge is EssentialResolverContract, IBridge {
         if (_isMessageProcessed(_message.srcChainId, _message.id)) revert B_INVALID_STATUS();
 
         // Legacy status check. A message processed before the bitmap existed is recorded in
-        // `messageStatus` only, and so is a hash that `init3` or `clearProcessedIds` marked DONE.
+        // `messageStatus` only, and so is a hash that `init3`, `invalidateMessages` or
+        // `clearProcessedIds` marked DONE.
         // Their signals stay provable forever, so this check cannot expire with time.
         //
         // NOTE: a later code update can expire this check, and save its cold storage read on
         // every claim, by skipping it from a fixed message ID on. That ID must be at least the
         // source chain's `nextMessageId` at the moment this implementation became active on this
         // chain, or the highest such value if the bridge accepts more than one source chain. It
-        // must also be above the ID of every message that `init3` or `clearProcessedIds` marked
+        // must also be above the ID of every message that one of those three functions marked
         // and whose forged proof could still verify. The bound is only known after activation,
         // which is why this implementation takes no such value.
         _checkStatus(_msgHash, Status.NEW);
