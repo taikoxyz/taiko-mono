@@ -441,6 +441,32 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         _assertStatus(other, IBridge.Status.NEW, IBridge.Status.NEW);
     }
 
+    /// @notice A message that reuses the source chain and ID of a processed message but names
+    /// another destination chain reads NEW, while the same message with this chain as its
+    /// destination reads DONE.
+    /// @dev A message destined for another chain is never processed here, so the bit of its ID
+    /// says nothing about it.
+    function test_getMessageStatus_IsNewForMessageReusingAProcessedIdForAnotherChain() public {
+        IBridge.Message memory delivered = _taikoMessage(CUTOFF, Zachary);
+        _process(delivered, Carol);
+
+        // Destined for this chain, the reused ID reads DONE.
+        IBridge.Message memory other = _copy(delivered);
+        other.to = David;
+        _assertStatus(other, IBridge.Status.NEW, IBridge.Status.DONE);
+
+        // Destined for a third chain, for its own source chain or for no chain, it reads NEW.
+        uint64[3] memory elsewhere = [taikoChainId + 1, taikoChainId, 0];
+        for (uint256 i; i < elsewhere.length; ++i) {
+            other.destChainId = elsewhere[i];
+            _assertStatus(other, IBridge.Status.NEW, IBridge.Status.NEW);
+        }
+
+        // Nothing but the destination chain made the difference.
+        other.destChainId = ethereumChainId;
+        _assertStatus(other, IBridge.Status.NEW, IBridge.Status.DONE);
+    }
+
     /// @notice `getMessageStatus` never answers from the bitmap for a message of this chain: on its
     /// source chain a message's status is its `messageStatus` entry.
     /// @dev `processMessage` cannot set a bit under this chain's own ID, so the test plants one
