@@ -95,6 +95,12 @@ jobs:
         working-directory: ./packages/protocol
         run: pnpm snapshot:l1 && pnpm layout:l1
 
+      # Compile-time size warnings (3860/5574) are ignored in foundry.toml because large test and
+      # script contracts are never deployed. Deployable contracts must still fit EIP-170/EIP-3860.
+      - name: Check deployable contract sizes
+        working-directory: ./packages/protocol
+        run: pnpm size:check
+
       # - name: Generate coverage report
       #   if: ${{ secrets.CODECOV_TOKEN != '' }}
       #   working-directory: ./packages/protocol
