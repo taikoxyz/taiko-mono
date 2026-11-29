@@ -209,43 +209,49 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
 
     /// @dev Returns the storage slot of the `messageStatus` entry of a message hash.
     /// @param _hash The message hash.
-    /// @return The slot.
-    function _statusSlot(bytes32 _hash) internal pure returns (bytes32) {
-        return keccak256(abi.encode(_hash, MESSAGE_STATUS_SLOT));
+    /// @return slot_ The slot.
+    function _statusSlot(bytes32 _hash) internal pure returns (bytes32 slot_) {
+        slot_ = keccak256(abi.encode(_hash, MESSAGE_STATUS_SLOT));
     }
 
     /// @dev Returns the storage slot of the bitmap word that holds the bit of a message ID.
     /// @param _srcChainId The source chain ID of the message.
     /// @param _id The message ID.
-    /// @return The slot.
-    function _wordSlot(uint64 _srcChainId, uint64 _id) internal pure returns (bytes32) {
+    /// @return slot_ The slot.
+    function _wordSlot(uint64 _srcChainId, uint64 _id) internal pure returns (bytes32 slot_) {
         bytes32 wordsSlot = keccak256(abi.encode(uint256(_srcChainId), PROCESSED_IDS_SLOT));
-        return keccak256(abi.encode(uint256(_id) >> 8, wordsSlot));
+        slot_ = keccak256(abi.encode(uint256(_id) >> 8, wordsSlot));
     }
 
     /// @dev Returns the bit of a message ID within its bitmap word.
     /// @param _id The message ID.
-    /// @return The word with only that bit set.
-    function _bit(uint64 _id) internal pure returns (uint256) {
-        return uint256(1) << (uint256(_id) & 255);
+    /// @return bit_ The word with only that bit set.
+    function _bit(uint64 _id) internal pure returns (uint256 bit_) {
+        bit_ = uint256(1) << (uint256(_id) & 255);
     }
 
     /// @dev Reads the bitmap word that holds the bit of a message ID from the bridge's storage.
     /// @param _srcChainId The source chain ID of the message.
     /// @param _id The message ID.
-    /// @return The word.
-    function _word(uint64 _srcChainId, uint64 _id) internal view returns (uint256) {
-        return uint256(vm.load(address(eBridge), _wordSlot(_srcChainId, _id)));
+    /// @return word_ The word.
+    function _word(uint64 _srcChainId, uint64 _id) internal view returns (uint256 word_) {
+        word_ = uint256(vm.load(address(eBridge), _wordSlot(_srcChainId, _id)));
     }
 
     /// @dev Returns whether a list of slots contains a slot.
     /// @param _slots The list.
     /// @param _slot The slot to look for.
-    /// @return True if the list contains the slot.
-    function _contains(bytes32[] memory _slots, bytes32 _slot) internal pure returns (bool) {
+    /// @return found_ True if the list contains the slot.
+    function _contains(
+        bytes32[] memory _slots,
+        bytes32 _slot
+    )
+        internal
+        pure
+        returns (bool found_)
+    {
         for (uint256 i; i < _slots.length; ++i) {
             if (_slots[i] == _slot) return true;
         }
-        return false;
     }
 }

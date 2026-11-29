@@ -667,35 +667,37 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     /// @dev Reference model: whether a correct bridge refuses to process the message.
     /// @param _message The message.
     /// @param _hash The hash of the message.
-    /// @return True if the message's hash was processed, or, at or above the cutoff, its ID.
+    /// @return refuses_ True if the message's hash was processed, or, at or above the cutoff, its
+    /// ID.
     function _modelRefuses(
         IBridge.Message memory _message,
         bytes32 _hash
     )
         private
         view
-        returns (bool)
+        returns (bool refuses_)
     {
         if (modelStatus[_hash] != IBridge.Status.NEW) return true;
         if (_message.id < CUTOFF) return false;
-        return modelWords[_message.srcChainId][_message.id >> 8] & _bit(_message.id) != 0;
+        refuses_ = modelWords[_message.srcChainId][_message.id >> 8] & _bit(_message.id) != 0;
     }
 
     /// @dev Reference model: the status a correct bridge reports for the message.
     /// @param _message The message.
     /// @param _hash The hash of the message.
-    /// @return The status its hash was processed to, or DONE if only its ID was, or NEW.
+    /// @return status_ The status its hash was processed to, or DONE if only its ID was, or NEW.
     function _modelReports(
         IBridge.Message memory _message,
         bytes32 _hash
     )
         private
         view
-        returns (IBridge.Status)
+        returns (IBridge.Status status_)
     {
-        IBridge.Status status = modelStatus[_hash];
-        if (status != IBridge.Status.NEW) return status;
-        return _modelRefuses(_message, _hash) ? IBridge.Status.DONE : IBridge.Status.NEW;
+        status_ = modelStatus[_hash];
+        if (status_ == IBridge.Status.NEW && _modelRefuses(_message, _hash)) {
+            status_ = IBridge.Status.DONE;
+        }
     }
 
     /// @dev Asserts that the three bitmap words in play hold exactly the model's bits for both

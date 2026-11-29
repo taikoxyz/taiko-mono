@@ -239,9 +239,9 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
 
     /// @dev Deploys an implementation of the caching signal service double.
     /// @param _remote The signal service on the other chain, whose storage it reads.
-    /// @return The implementation.
-    function _newCachingSignalService(address _remote) private returns (address) {
-        return address(
+    /// @return impl_ The implementation.
+    function _newCachingSignalService(address _remote) private returns (address impl_) {
+        impl_ = address(
             new SignalService_ReadingRemoteStorageWithCache(address(this), _remote, address(0))
         );
     }

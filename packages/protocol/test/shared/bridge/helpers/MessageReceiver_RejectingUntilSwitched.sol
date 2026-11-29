@@ -15,6 +15,7 @@ contract MessageReceiver_RejectingUntilSwitched {
         rejecting = _rejecting;
     }
 
+    /// @notice Accepts Ether unless the contract is rejecting it.
     receive() external payable {
         require(!rejecting, "rejected");
     }
