@@ -26,8 +26,9 @@ var ErrStaleBridgeRead = errors.New("getMessageStatus is missing on a bridge tha
 // whether that bridge has answered getMessageStatus, so there has to be one per destination
 // bridge. The zero value is ready to use, and a reader is safe for concurrent use.
 type MessageStatusReader struct {
-	// hasGetMessageStatus is set once getMessageStatus has answered. It is not persisted: after a
-	// restart it is unset until the first status is read.
+	// hasGetMessageStatus is set once getMessageStatus has answered, and nothing unsets it. It
+	// is not persisted either: a restart is the only reset, and after one it is unset until the
+	// first status is read.
 	hasGetMessageStatus atomic.Bool
 }
 
@@ -59,7 +60,10 @@ func (r *MessageStatusReader) Read(
 ) (EventStatus, error) {
 	status, err := destBridge.GetMessageStatus(opts, event.Message)
 	if err == nil {
-		r.hasGetMessageStatus.Store(true)
+		// Only the read that sets the flag logs it, so a reader says this once.
+		if r.hasGetMessageStatus.CompareAndSwap(false, true) {
+			slog.Info("destBridge has answered getMessageStatus, messageStatus is not read from now on")
+		}
 
 		return EventStatus(status), nil
 	}
@@ -69,6 +73,8 @@ func (r *MessageStatusReader) Read(
 	}
 
 	if r.hasGetMessageStatus.Load() {
+		StaleBridgeReads.Inc()
+
 		return 0, fmt.Errorf("destBridge.GetMessageStatus: %w: %v", ErrStaleBridgeRead, err)
 	}
 

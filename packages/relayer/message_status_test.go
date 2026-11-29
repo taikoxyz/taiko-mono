@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,6 +21,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/bindings/bridge"
@@ -396,6 +400,7 @@ func TestMessageStatusReaderDoesNotFallBackOnceTheBridgeHasAnswered(t *testing.T
 			require.Equal(t, EventStatusDone, got)
 
 			b.statusErr = tt.err
+			staleBefore := testutil.ToFloat64(StaleBridgeReads)
 
 			got, err = reader.Read(&bind.CallOpts{}, b, destMessageStatusEvent())
 
@@ -405,6 +410,8 @@ func TestMessageStatusReaderDoesNotFallBackOnceTheBridgeHasAnswered(t *testing.T
 			assert.ErrorContains(t, err, tt.err.Error())
 			assert.Equal(t, EventStatus(0), got)
 			assert.Zero(t, b.hashStatusCalls)
+			// Only the stale read is counted as one.
+			assert.Equal(t, tt.wantStale, testutil.ToFloat64(StaleBridgeReads)-staleBefore == 1)
 
 			// The next answer from a node that has the upgrade is taken as before.
 			b.statusErr = nil
@@ -433,67 +440,189 @@ func TestMessageStatusReaderDoesNotShareWhatItHasLearned(t *testing.T) {
 	assert.Equal(t, EventStatusRetriable, got)
 }
 
-// flappingBridge answers getMessageStatus on every other call and reverts without data in
-// between, as nodes on either side of the bridge upgrade behind one endpoint do. Its
-// messageStatus reads NEW. It is safe for concurrent use.
-type flappingBridge struct {
-	Bridge
-	calls atomic.Uint64
+// logRecorder is a slog handler that keeps what is logged.
+type logRecorder struct {
+	mu      sync.Mutex
+	records []slog.Record
 }
 
-func (b *flappingBridge) GetMessageStatus(*bind.CallOpts, bridge.IBridgeMessage) (uint8, error) {
-	if b.calls.Add(1)%2 == 1 {
-		return uint8(EventStatusDone), nil
+func (r *logRecorder) Enabled(context.Context, slog.Level) bool { return true }
+func (r *logRecorder) WithAttrs([]slog.Attr) slog.Handler       { return r }
+func (r *logRecorder) WithGroup(string) slog.Handler            { return r }
+
+func (r *logRecorder) Handle(_ context.Context, record slog.Record) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.records = append(r.records, record)
+
+	return nil
+}
+
+// levels returns the levels of the lines logged so far, in order.
+func (r *logRecorder) levels() []slog.Level {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	levels := make([]slog.Level, 0, len(r.records))
+	for _, record := range r.records {
+		levels = append(levels, record.Level)
 	}
 
-	return 0, errReverted
+	return levels
 }
 
-func (b *flappingBridge) MessageStatus(*bind.CallOpts, [32]byte) (uint8, error) {
+// recordLogs sends the default logger's output to a recorder until the test ends.
+func recordLogs(t *testing.T) *logRecorder {
+	t.Helper()
+
+	recorder := &logRecorder{}
+	logger, output, flags := slog.Default(), log.Writer(), log.Flags()
+
+	slog.SetDefault(slog.New(recorder))
+	t.Cleanup(func() {
+		// SetDefault pointed the log package at the recorder as well, and setting the previous
+		// logger does not point it back.
+		slog.SetDefault(logger)
+		log.SetOutput(output)
+		log.SetFlags(flags)
+	})
+
+	return recorder
+}
+
+// The fallback is the normal path until the bridge is upgraded, so it must not be louder than
+// debug. The bridge's first answer closes it for the life of the process, which is said once.
+func TestMessageStatusReaderLogsWhatItLearns(t *testing.T) {
+	logs := recordLogs(t)
+	reader := new(MessageStatusReader)
+	b := &statusBridge{statusErr: errReverted}
+
+	for range 2 {
+		_, err := reader.Read(&bind.CallOpts{}, b, destMessageStatusEvent())
+		require.NoError(t, err)
+	}
+
+	require.Equal(t, []slog.Level{slog.LevelDebug, slog.LevelDebug}, logs.levels())
+
+	b.statusErr = nil
+
+	for range 2 {
+		_, err := reader.Read(&bind.CallOpts{}, b, destMessageStatusEvent())
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, []slog.Level{slog.LevelDebug, slog.LevelDebug, slog.LevelInfo}, logs.levels())
+}
+
+// concurrentBridge answers getMessageStatus until it is told to revert, as a node that falls
+// behind the bridge upgrade does, and counts the messageStatus reads it gets. It is safe for
+// concurrent use.
+type concurrentBridge struct {
+	Bridge
+	reverting       atomic.Bool
+	hashStatusReads atomic.Int64
+}
+
+func (b *concurrentBridge) GetMessageStatus(*bind.CallOpts, bridge.IBridgeMessage) (uint8, error) {
+	if b.reverting.Load() {
+		return 0, errReverted
+	}
+
+	return uint8(EventStatusDone), nil
+}
+
+func (b *concurrentBridge) MessageStatus(*bind.CallOpts, [32]byte) (uint8, error) {
+	b.hashStatusReads.Add(1)
+
 	return uint8(EventStatusNew), nil
 }
 
-func TestMessageStatusReaderIsSafeForConcurrentUse(t *testing.T) {
-	const (
-		goroutines = 8
-		reads      = 200
+// readAtOnce runs read on every goroutine at as near the same instant as can be arranged: the
+// goroutines spin on a flag instead of sleeping on a channel, so the ones on a CPU when it flips
+// start within nanoseconds of each other. It returns what the reads returned.
+func readAtOnce(goroutines int, read func() error) []error {
+	var (
+		ready, done sync.WaitGroup
+		start       atomic.Bool
 	)
 
-	reader := new(MessageStatusReader)
-	b := &flappingBridge{}
-	event := destMessageStatusEvent()
+	results := make([]error, goroutines)
 
-	var wg sync.WaitGroup
-
-	for range goroutines {
-		wg.Add(1)
+	for n := range goroutines {
+		ready.Add(1)
+		done.Add(1)
 
 		go func() {
-			defer wg.Done()
+			defer done.Done()
 
-			for range reads {
-				status, err := reader.Read(&bind.CallOpts{}, b, event)
-				if err != nil {
-					assert.ErrorIs(t, err, ErrStaleBridgeRead)
+			ready.Done()
 
-					continue
-				}
-
-				// DONE is the bridge's answer. NEW can only come from a fallback that was taken
-				// before the first answer was recorded.
-				assert.Contains(t, []EventStatus{EventStatusDone, EventStatusNew}, status)
+			for !start.Load() {
+				runtime.Gosched()
 			}
+
+			results[n] = read()
 		}()
 	}
 
-	wg.Wait()
+	ready.Wait()
+	start.Store(true)
+	done.Wait()
 
-	// The very first call was answered, so by now the fallback is closed: the next call reverts.
-	b.calls.Store(1)
+	return results
+}
 
-	_, err := reader.Read(&bind.CallOpts{}, b, event)
+// The processor reads statuses from several workers at once. The assertions hold with or without
+// the race detector, which the suite is not always run under: however many reads get the bridge's
+// first answer together, it is recorded once, and after it not one read falls back.
+func TestMessageStatusReaderIsSafeForConcurrentUse(t *testing.T) {
+	// A latch that is not atomic shows as a second line in a few rounds per thousand, so the
+	// rounds are what makes this a check when the race detector is off.
+	const (
+		goroutines = 16
+		rounds     = 2000
+	)
 
-	require.ErrorIs(t, err, ErrStaleBridgeRead)
+	logs := recordLogs(t)
+	b := &concurrentBridge{}
+	event := destMessageStatusEvent()
+
+	var reader *MessageStatusReader
+
+	read := func() error {
+		status, err := reader.Read(&bind.CallOpts{}, b, event)
+		if err == nil && status != EventStatusDone {
+			return fmt.Errorf("read returned %s, which only messageStatus says", status)
+		}
+
+		return err
+	}
+
+	// A fresh reader each round, so that every round has a first answer to race for.
+	for round := 1; round <= rounds; round++ {
+		reader = new(MessageStatusReader)
+
+		for _, err := range readAtOnce(goroutines, read) {
+			require.NoError(t, err)
+		}
+
+		require.Len(t, logs.levels(), round, "each reader records the first answer once")
+	}
+
+	// The node falls behind the upgrade, for the reader of the last round.
+	b.reverting.Store(true)
+
+	staleBefore := testutil.ToFloat64(StaleBridgeReads)
+
+	for range rounds {
+		for _, err := range readAtOnce(goroutines, read) {
+			require.ErrorIs(t, err, ErrStaleBridgeRead)
+		}
+	}
+
+	assert.Zero(t, b.hashStatusReads.Load())
+	assert.Equal(t, float64(goroutines*rounds), testutil.ToFloat64(StaleBridgeReads)-staleBefore)
 }
 
 // bridgeNode answers eth_call for a bridge. It is served by go-ethereum's RPC server and read

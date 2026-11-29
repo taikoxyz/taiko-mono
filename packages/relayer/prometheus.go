@@ -205,6 +205,11 @@ var (
 		Name: "message_processed_events_after_retry_error_count",
 		Help: "The total number of errors logged for MessageProcessed events after retries",
 	})
+	StaleBridgeReads = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "stale_bridge_reads_ops_total",
+		Help: "The total number of message status reads answered by a node whose state is older " +
+			"than the destination bridge's upgrade, after the bridge had answered getMessageStatus",
+	})
 	RelayerKeyBalanceGauge = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "relayer_key_balance",
 		Help: "Current balance of the relayer key",
