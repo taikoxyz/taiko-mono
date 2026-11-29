@@ -117,6 +117,54 @@ func TestNewConfigFromCliContext(t *testing.T) {
 	}))
 }
 
+// The retry interval is a number of seconds, and the processor reads the same flag that way. Read
+// as a duration, a bare number has no unit and does not parse, so the indexer's interval was
+// zero whatever was configured, and it retried a failed batch back to back.
+func TestNewConfigFromCliContextReadsTheRetryIntervalInSeconds(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want time.Duration
+	}{
+		{name: "default", want: 12 * time.Second},
+		{name: "configured", args: []string{"--" + flags.BackOffRetryInterval.Name, "3"}, want: 3 * time.Second},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got *Config
+
+			app := setupApp()
+			app.Action = func(ctx *cli.Context) error {
+				c, err := NewConfigFromCliContext(ctx)
+				got = c
+
+				return err
+			}
+
+			assert.Nil(t, app.Run(append([]string{
+				"TestNewConfigFromCliContextReadsTheRetryIntervalInSeconds",
+				"--" + flags.DatabaseUsername.Name, "dbuser",
+				"--" + flags.DatabasePassword.Name, "dbpass",
+				"--" + flags.DatabaseHost.Name, "dbhost",
+				"--" + flags.DatabaseName.Name, "dbname",
+				"--" + flags.QueueUsername.Name, "queuename",
+				"--" + flags.QueuePassword.Name, "queuepassword",
+				"--" + flags.QueueHost.Name, "queuehost",
+				"--" + flags.QueuePort.Name, "5555",
+				"--" + flags.SrcRPCUrl.Name, "srcRpcUrl",
+				"--" + flags.DestRPCUrl.Name, "destRpcUrl",
+				"--" + flags.DestBridgeAddress.Name, destBridgeAddr,
+				"--" + flags.SrcBridgeAddress.Name, srcBridgeAddr,
+			}, tt.args...)))
+
+			if assert.NotNil(t, got) {
+				assert.Equal(t, tt.want, got.BackOffRetryInterval)
+			}
+		})
+	}
+}
+
 func Test_parseIgnoredMsgHashes(t *testing.T) {
 	hashA := "0x0000000000000000000000000000000000000000000000000000000000000001"
 	hashB := "0x0000000000000000000000000000000000000000000000000000000000000002"
