@@ -117,7 +117,15 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
 
         taikoBridge = deployBridge(
             address(
-                new Bridge(address(resolver), address(tSignalService), address(0), address(0), true)
+                new Bridge(
+                    address(resolver),
+                    address(tSignalService),
+                    address(0),
+                    address(0),
+                    true,
+                    type(uint64).max,
+                    type(uint64).max
+                )
             )
         );
         vm.deal(address(taikoBridge), 10_000 ether);
@@ -525,8 +533,17 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
     /// without code.
     function _deployBridgeOnSignalServiceWithoutCode() private returns (Bridge bridge_) {
         assertEq(noCode.code.length, 0);
-        address implementation =
-            address(new Bridge(address(resolver), noCode, address(0), address(0), true));
+        address implementation = address(
+            new Bridge(
+                address(resolver),
+                noCode,
+                address(0),
+                address(0),
+                true,
+                type(uint64).max,
+                type(uint64).max
+            )
+        );
         bridge_ = Bridge(
             payable(new ERC1967Proxy(implementation, abi.encodeCall(Bridge.init, (address(0)))))
         );
