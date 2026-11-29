@@ -228,9 +228,13 @@ Codediff of each change, `addr` being the implementation it replaces. Each diff 
 #22431: the status write moved ahead of the fee measurement, `_checkInvocationGas` in place of
 `_checkForwardedGas`, the new error, and the documentation around them.
 
-`newimpl` is zero until the implementations are deployed, so the links show no diff yet. Codediff
-reads verified source from Etherscan and Taikoscan, so they load once the new implementations are
-verified there, which `--verify` in the commands above does.
+> **TODO (David C):** once the implementations are deployed, replace the zero `newimpl` in both
+> URLs below with the deployed addresses, and do the same for the two URLs above the constants in
+> `Proposal0027.s.sol`. Then remove this note.
+
+`newimpl` is zero until then, so the links show no diff yet. Codediff reads verified source from
+Etherscan and Taikoscan, so they load once the new implementations are verified there, which
+`--verify` in the commands above does.
 
 | Contract  | codediff                                                                                                                                      |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------- |

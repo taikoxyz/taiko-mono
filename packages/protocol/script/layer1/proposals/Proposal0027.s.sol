@@ -37,10 +37,14 @@ contract Proposal0027 is BuildProposal {
     // as the constant is; `test_codediffLinks_NameTheNewImplementations` fails when a constant is
     // filled in and its link, here or in `Proposal0027.md`, is not.
 
+    // TODO(David C): once the L1 implementation is deployed, replace the zero `newimpl` in the
+    // URL below with its address, and do the same for the L1 URL in `Proposal0027.md`.
     /// @dev To be deployed by `DeployProposal0027L1` on Ethereum mainnet.
     /// https://codediff.taiko.xyz/?addr=0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6&newimpl=0x0000000000000000000000000000000000000000&chainid=1
     address public constant BRIDGE_NEW_IMPL_L1 = address(0);
 
+    // TODO(David C): once the L2 implementation is deployed, replace the zero `newimpl` in the
+    // URL below with its address, and do the same for the L2 URL in `Proposal0027.md`.
     /// @dev To be deployed by `DeployProposal0027L2` on Taiko mainnet.
     /// https://codediff.taiko.xyz/?addr=0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3&newimpl=0x0000000000000000000000000000000000000000&chainid=167000
     address public constant BRIDGE_NEW_IMPL_L2 = address(0);
