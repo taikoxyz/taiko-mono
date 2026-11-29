@@ -8,6 +8,7 @@ import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
 import { DefaultResolver } from "src/shared/common/DefaultResolver.sol";
+import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 import { LibNames } from "src/shared/libs/LibNames.sol";
 import { ISignalService } from "src/shared/signal/ISignalService.sol";
@@ -110,7 +111,7 @@ contract Proposal0027ForkTest is Test {
 
     function test_l1_upgradesAgainstLiveState() external {
         if (!_forkOrSkip("L1_FORK_URL", L1.BRIDGE, _P25_BRIDGE_IMPL_L1)) return;
-        _mockSignalProofs(L1.SIGNAL_SERVICE);
+        _mockSignalProofs(L1.SIGNAL_SERVICE, 167_000, L2.BRIDGE);
         // Start from a full Ether quota, whatever the fork's recent traffic left.
         vm.warp(block.timestamp + 24 hours);
 
@@ -156,7 +157,7 @@ contract Proposal0027ForkTest is Test {
     /// @dev Runs the L2 rehearsal with `_caller` processing the governance message.
     /// @param _caller The address that calls `processMessage`.
     function _rehearseL2Upgrade(address _caller) private {
-        _mockSignalProofs(L2.SIGNAL_SERVICE);
+        _mockSignalProofs(L2.SIGNAL_SERVICE, 1, L1.BRIDGE);
 
         Side memory side = _l2Side();
         Proposal0027Harness harness = new Proposal0027Harness();
@@ -239,7 +240,7 @@ contract Proposal0027ForkTest is Test {
         message.destChainId = 167_000;
         message.destOwner = L2.PERMISSIONLESS_EXECUTOR;
         message.to = L2.DELEGATE_CONTROLLER;
-        message.gasLimit = 1_000_000;
+        message.gasLimit = 5_000_000;
         message.data = abi.encodeCall(
             IMessageInvocable.onMessageInvocation,
             (abi.encodePacked(uint64(0), abi.encode(actions)))
@@ -249,9 +250,11 @@ contract Proposal0027ForkTest is Test {
         // controller on chain 1, so this event proves the new implementation served the context.
         vm.expectEmit(true, false, false, true, L2.DELEGATE_CONTROLLER);
         emit Controller.ActionExecuted(actions[0].target, actions[0].value, actions[0].data);
+        // Give the Bridge a finite call budget, including room for proof verification and the
+        // full invocation budget on the relayer path.
         vm.prank(_caller);
         (IBridge.Status status, IBridge.StatusReason reason) =
-            Bridge(payable(L2.BRIDGE)).processMessage(message, "");
+            Bridge(payable(L2.BRIDGE)).processMessage{ gas: 6_000_000 }(message, "");
         assertEq(uint8(status), uint8(IBridge.Status.DONE), "governance message was not invoked");
         assertEq(
             uint8(reason), uint8(IBridge.StatusReason.INVOCATION_OK), "governance action failed"
@@ -548,15 +551,33 @@ contract Proposal0027ForkTest is Test {
     // Fork plumbing
     // ---------------------------------------------------------------
 
-    /// @dev A valid signal proof cannot be synthesised on a fork, and the signal service is not
-    /// what this rehearsal exercises.
+    /// @dev Stand in for message proofs while keeping the upgraded Bridge's zero-app control live.
     /// @param _signalService The chain's signal service.
-    function _mockSignalProofs(address _signalService) private {
+    /// @param _peerChainId The source chain of the messages under rehearsal.
+    /// @param _peerBridge The source Bridge that emitted their signals.
+    function _mockSignalProofs(
+        address _signalService,
+        uint64 _peerChainId,
+        address _peerBridge
+    )
+        private
+    {
         vm.mockCall(
             _signalService,
             abi.encodeWithSelector(ISignalService.proveSignalReceived.selector),
             abi.encode(uint256(0))
         );
+        vm.mockCall(
+            _signalService,
+            abi.encodeWithSelector(
+                ISignalService.verifySignalReceived.selector, _peerChainId, _peerBridge
+            ),
+            ""
+        );
+
+        vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
+        ISignalService(_signalService)
+            .verifySignalReceived(_peerChainId, address(0), bytes32(uint256(1)), "");
     }
 
     /// @dev Executes `_actions` one by one from `_controller`, the way `Controller._executeActions`

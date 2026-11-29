@@ -10,11 +10,9 @@ import { Controller } from "src/shared/governance/Controller.sol";
 // To dryrun the proposal on L1: `P=0027 pnpm proposal:dryrun:l1`
 // To dryrun the proposal on L2: `P=0027 pnpm proposal:dryrun:l2`
 /// @title Proposal0027
-/// @notice Upgrades the bridge on L1 and L2 to implementations built after #22431, which prepares
-/// the bridge's gas accounting for Amsterdam: the message status is written before the relayer fee
-/// is measured, and a relayer must supply enough gas to forward a message's whole invocation budget
-/// to a recipient that has code. Executes after Proposal0025, which installs the implementations
-/// these replace.
+/// @notice Upgrades both bridges from their Proposal0025 implementations. The release includes
+/// #22431 (gas accounting), #22436 (read-only signal verification) and #22439 (zero-app verification
+/// control).
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0027 is BuildProposal {
     // TODO(David C): deploy the two `Bridge` implementations and fill in the constants below.
@@ -58,7 +56,7 @@ contract Proposal0027 is BuildProposal {
 
         // 0: Upgrade the mainnet bridge. The new implementation is built with the resolver,
         // signal service, quota manager, pauser and `recallEnabled = false` the live one carries,
-        // and #22431 adds, removes or moves no storage variable, so no initializer runs. The
+        // and the upgrade preserves the storage layout, so no initializer runs. The
         // `sendMessage` that `BuildProposal` appends after this action then leaves through the
         // new implementation in the same transaction it goes live, as in Proposal0024 and 0025.
         actions[0] = buildUpgradeAction(L1.BRIDGE, BRIDGE_NEW_IMPL_L1);

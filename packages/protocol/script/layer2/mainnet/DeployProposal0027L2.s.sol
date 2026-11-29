@@ -14,8 +14,8 @@ import { Bridge } from "src/shared/bridge/Bridge.sol";
 /// The five constructor arguments reproduce the immutables the live implementation
 /// (`0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3`, installed by Proposal0025) carries: the shared
 /// resolver, the signal service, no quota manager, no pauser and `recallEnabled = false`. The
-/// only behavioural change over it is #22431: the message status is written before the relayer
-/// fee is measured, and the forwarded-gas check runs before the invocation instead of after it.
+/// release includes #22431 (gas accounting), #22436 (read-only signal verification) and
+/// #22439 (zero-app verification control).
 /// @custom:security-contact security@taiko.xyz
 contract DeployProposal0027L2 is Script {
     error ImmutableMismatch();
