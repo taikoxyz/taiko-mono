@@ -281,12 +281,13 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @dev A message can be passed only once. Without that rule, passing a forged message again
     /// after the genuine message with its ID has been processed would clear the genuine
     /// message's bit and let it be processed a second time.
-    /// @dev Only callable while the bridge is paused, or from inside a message this bridge is
-    /// executing. Either way no message can be processed during the release: a paused bridge
-    /// processes none, and while a message is executed the reentrancy lock refuses every other
-    /// one. An owner that can only act through this bridge, as the DelegateController on L2,
-    /// therefore calls this from its message without pausing. It must never pause the bridge in
-    /// a message of its own: a paused bridge cannot deliver the message that would unpause it.
+    /// @dev Only callable while the bridge is paused, or while the bridge holds its reentrancy
+    /// lock, which is how a call made from inside a message it is executing arrives. Either way
+    /// no message can be processed during the release: a paused bridge processes none, and
+    /// while the lock is held every other message is refused. An owner that can only act
+    /// through this bridge, as the DelegateController on L2, therefore calls this from its
+    /// message without pausing. It must never pause the bridge in a message of its own: a
+    /// paused bridge cannot deliver the message that would unpause it.
     /// @dev A release has to carry an expiry. A release that reverts inside a bridge message,
     /// for example because it lists an ID that nothing has taken, leaves that message RETRIABLE,
     /// and anyone can retry it later. Once a genuine message has taken the listed ID, the retry

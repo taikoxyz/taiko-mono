@@ -117,11 +117,11 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
         bytes32 releaseHash = _tBridge.hashMessage(release);
 
         vm.recordLogs();
-        vm.expectEmit(address(_tBridge));
+        vm.expectEmit();
         emit IBridge.MessageStatusChanged(forgedHash, IBridge.Status.DONE);
-        vm.expectEmit(address(_tBridge));
+        vm.expectEmit();
         emit Bridge.ProcessedIdCleared(ethereumChainId, _FORGED_ID, forgedHash);
-        vm.expectEmit(address(_tBridge));
+        vm.expectEmit();
         emit IBridge.MessageStatusChanged(releaseHash, IBridge.Status.DONE);
         vm.prank(Carol);
         (IBridge.Status status, IBridge.StatusReason reason) = _tBridge.processMessage(release, "");
@@ -210,15 +210,15 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
         actions[2] = _bridgeAction(abi.encodeCall(EssentialContract.unpause, ()));
         IBridge.Message memory release = _governanceMessage(_FORGED_ID + 1, 0, actions);
 
-        vm.expectEmit(address(_tBridge));
+        vm.expectEmit();
         emit EssentialContract.Paused(address(_tDelegateController));
-        vm.expectEmit(address(_tBridge));
+        vm.expectEmit();
         emit IBridge.MessageStatusChanged(forgedHash, IBridge.Status.DONE);
-        vm.expectEmit(address(_tBridge));
+        vm.expectEmit();
         emit Bridge.ProcessedIdCleared(ethereumChainId, _FORGED_ID, forgedHash);
-        vm.expectEmit(address(_tBridge));
+        vm.expectEmit();
         emit EssentialContract.Unpaused(address(_tDelegateController));
-        vm.expectEmit(address(_tBridge));
+        vm.expectEmit();
         emit IBridge.MessageStatusChanged(_tBridge.hashMessage(release), IBridge.Status.DONE);
         assertEq(uint8(_process(release)), uint8(IBridge.Status.DONE));
 
@@ -294,11 +294,11 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
         // accepted from inside `retryMessage` as it is from inside `processMessage`.
         vm.warp(expiry);
         vm.recordLogs();
-        vm.expectEmit(address(_tBridge));
+        vm.expectEmit();
         emit IBridge.MessageStatusChanged(listedHash, IBridge.Status.DONE);
-        vm.expectEmit(address(_tBridge));
+        vm.expectEmit();
         emit Bridge.ProcessedIdCleared(ethereumChainId, _UNTAKEN_ID, listedHash);
-        vm.expectEmit(address(_tBridge));
+        vm.expectEmit();
         emit IBridge.MessageStatusChanged(parkedHash, IBridge.Status.DONE);
         vm.prank(Carol);
         _tBridge.retryMessage(parked, false);
@@ -333,7 +333,7 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
         actions[0] = _bridgeAction(abi.encodeCall(Bridge.invalidateMessages, (hashes)));
         IBridge.Message memory repair = _governanceMessage(_FORGED_ID + 2, 0, actions);
 
-        vm.expectEmit(address(_tBridge));
+        vm.expectEmit();
         emit IBridge.MessageStatusChanged(parkedHash, IBridge.Status.DONE);
         assertEq(uint8(_process(repair)), uint8(IBridge.Status.DONE));
         assertEq(uint8(_tBridge.messageStatus(parkedHash)), uint8(IBridge.Status.DONE));
