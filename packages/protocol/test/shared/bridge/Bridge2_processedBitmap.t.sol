@@ -41,8 +41,9 @@ contract ClaimGasMeter {
 /// reuse a processed ID, `Bridge2_processedBitmapUpgrade.t.sol` covers records the bitmap did not
 /// write, `Bridge2_processedBitmapLegacy.t.sol` upgrades a proxy from the implementation deployed
 /// before the bitmap, `Bridge2_upgradeFloor.t.sol` covers the refused way back,
-/// `Bridge2_processedBitmapLifecycle.t.sol` runs the bitmap between two real bridges, and
-/// `Bridge2_clearProcessedIds.t.sol` covers the owner's recovery function.
+/// `Bridge2_processedBitmapLifecycle.t.sol` runs the bitmap between two real bridges,
+/// `Bridge2_clearProcessedIds.t.sol` covers the owner's recovery function, and
+/// `Bridge2_invalidateMessages.t.sol` the marking of message hashes.
 /// @custom:security-contact security@taiko.xyz
 contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     /// @dev A message ID in the second bitmap word, away from both of its ends.
@@ -815,34 +816,39 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     // Reference model
     // ---------------------------------------------------------------
 
-    /// @notice Drives the bridge through a seed-chosen sequence of claims, retries and owner
-    /// releases and checks it against a reference model after every step: which calls are
-    /// accepted, the exact contents of every bitmap word, both records of every message presented
-    /// so far and the status `getMessageStatus` derives from them, and that the untouched
-    /// neighbours of an ID stay unprocessed.
+    /// @notice Drives the bridge through a seed-chosen sequence of claims, retries, owner releases
+    /// and owner markings and checks it against a reference model after every step: which calls
+    /// are accepted, the exact contents of every bitmap word, both records of every message
+    /// presented so far and the status `getMessageStatus` derives from them, and that the
+    /// untouched neighbours of an ID stay unprocessed.
     /// @dev The IDs span 200 to 599, so they fall in three bitmap words, and come from two source
     /// chains. Deliveries succeed or fail depending on a recipient that the sequence switches. One
     /// claim in three reuses an ID presented earlier, as the same message or as a different one,
     /// which is what a replay or an attempt to ride on a processed ID looks like. The model is the
     /// rule the bridge is meant to follow: a claim is refused if the message's ID is marked or its
-    /// hash has a status entry; a retry needs the hash to be RETRIABLE; a release needs the ID to
-    /// be marked and the message not to have been released before, unmarks the ID and records the
-    /// hash as DONE.
+    /// hash has a status entry; a retry needs the hash to be RETRIABLE; a release is refused if
+    /// its expiry has passed, and otherwise needs the ID to be marked and the message not to have
+    /// been released before, unmarks the ID and records the hash as DONE; a marking through
+    /// `invalidateMessages` records the hash as DONE and changes nothing else.
     /// @param _seed The seed the sequence is derived from.
     function testFuzz_processMessage_MatchesReferenceModel(uint256 _seed) public {
         uint64 otherChainId = _registerOtherSourceChain();
         uint256 bridgeBalance = address(eBridge).balance;
         IBridge.Message[] memory presented = new IBridge.Message[](_FUZZ_STEPS);
         uint256 count;
+        // Some time after the first second, so that an expiry can lie in the past.
+        vm.warp(1 + uint256(uint32(_seed)));
 
         for (uint256 i; i < _FUZZ_STEPS; ++i) {
             uint256 rand = uint256(keccak256(abi.encode(_seed, i)));
-            uint256 action = rand % 8;
+            uint256 action = rand % 9;
 
-            if (action == 7) {
+            if (action == 8 && count != 0) {
+                _invalidateOnBridgeAndModel(presented[(rand >> 8) % count]);
+            } else if (action == 7) {
                 rejectingRecipient.setRejecting(!rejectingRecipient.rejecting());
             } else if (action == 6 && count != 0) {
-                _releaseOnBridgeAndModel(presented[(rand >> 8) % count]);
+                _releaseOnBridgeAndModel(presented[(rand >> 8) % count], rand >> 128);
             } else if (action == 5 && count != 0) {
                 _retryOnBridgeAndModel(presented[(rand >> 8) % count]);
             } else {
@@ -975,19 +981,45 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
 
     /// @dev Has the owner pause the bridge, release the ID of a message through
     /// `clearProcessedIds` and unpause it, expecting the outcome the reference model predicts, and
-    /// records an accepted release in the model.
+    /// records an accepted release in the model. One release in four carries an expiry that has
+    /// just passed, one in four an expiry of the current second, the others one that never passes.
     /// @param _message The message.
-    function _releaseOnBridgeAndModel(IBridge.Message memory _message) private {
+    /// @param _rand The random word the expiry is chosen by.
+    function _releaseOnBridgeAndModel(
+        IBridge.Message memory _message,
+        uint256 _rand
+    )
+        private
+    {
         bytes32 hash = eBridge.hashMessage(_message);
+        uint64 expiry = NO_EXPIRY;
+        if (_rand % 4 == 0) expiry = uint64(block.timestamp) - 1;
+        else if (_rand % 4 == 1) expiry = uint64(block.timestamp);
+
+        if (expiry < block.timestamp) {
+            _expectClearRevert(_one(_message), expiry, Bridge.B_RELEASE_EXPIRED.selector);
+            return;
+        }
         if (_modelCleared[hash] || !_modelMarked(_message)) {
-            _expectClearRevert(_message, Bridge.B_INVALID_STATUS.selector);
+            _expectClearRevert(_one(_message), expiry, Bridge.B_INVALID_STATUS.selector);
             return;
         }
 
-        _clear(_message);
+        _pause();
+        _clearWhilePaused(_one(_message), expiry);
+        _unpause();
 
         _modelCleared[hash] = true;
         _modelWords[_message.srcChainId][_message.id >> 8] &= ~_bit(_message.id);
+        _modelStatus[hash] = IBridge.Status.DONE;
+    }
+
+    /// @dev Has the owner mark the hash of a message through `invalidateMessages`, which the
+    /// bridge accepts whatever the message's records are, and records the marking in the model.
+    /// @param _message The message.
+    function _invalidateOnBridgeAndModel(IBridge.Message memory _message) private {
+        bytes32 hash = eBridge.hashMessage(_message);
+        _invalidate(hash);
         _modelStatus[hash] = IBridge.Status.DONE;
     }
 

@@ -11,11 +11,14 @@ import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 /// taken a message ID in the processed-ID bitmap, which blocks the genuine message that the source
 /// chain sends under that ID. The function releases the ID and marks the forged message's hash
 /// DONE, so that the genuine message can be processed and the forged one cannot. It runs only
-/// while the bridge is paused, and accepts each message once.
+/// while the bridge is paused, accepts each message once, and is refused after the expiry the
+/// caller gives it.
 /// @dev The fixture's signal service accepts every proof, which is the situation the function is
 /// for: every forged message here verifies, and only the bridge's own records hold it back. David
 /// receives the forged payouts, Zachary the genuine ones. The owner acts on the bridge directly
-/// here; `DelegateController_clearProcessedIds.t.sol` covers an owner that acts through the bridge.
+/// here; `DelegateController_clearProcessedIds.t.sol` covers an owner that acts through the bridge,
+/// which is where the expiry matters. `Bridge2_invalidateMessages.t.sol` covers the repair of a
+/// release that was sent with the wrong message.
 /// @dev The tests whose name contains `Hazard` pin what a wrong call does. The bitmap does not
 /// record which message took an ID, so the function cannot check its input against it. They
 /// document behaviour to avoid, not behaviour to rely on.
@@ -23,6 +26,9 @@ import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
     /// @dev A message ID in the second bitmap word, away from both of its ends.
     uint64 private constant _ID = 300;
+
+    /// @dev The expiry of the releases in the tests of the expiry.
+    uint64 private constant _EXPIRY = 1_800_000_000;
 
     /// @dev The bridge gets a pauser, who may pause it and must not be able to release IDs.
     /// @return The pauser, Emma.
@@ -46,7 +52,7 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
         for (uint256 i; i < callers.length; ++i) {
             vm.expectRevert("Ownable: caller is not the owner");
             vm.prank(callers[i]);
-            eBridge.clearProcessedIds(messages);
+            eBridge.clearProcessedIds(messages, NO_EXPIRY);
         }
 
         // The pauser can pause the bridge, which does not make the release its own to make.
@@ -55,7 +61,7 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
         for (uint256 i; i < callers.length; ++i) {
             vm.expectRevert("Ownable: caller is not the owner");
             vm.prank(callers[i]);
-            eBridge.clearProcessedIds(messages);
+            eBridge.clearProcessedIds(messages, NO_EXPIRY);
         }
 
         _assertRecord(forged, IBridge.Status.NEW, true);
@@ -72,7 +78,7 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
 
         vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
         vm.prank(deployer);
-        eBridge.clearProcessedIds(messages);
+        eBridge.clearProcessedIds(messages, NO_EXPIRY);
 
         _assertRecord(forged, IBridge.Status.NEW, true);
         assertFalse(_isCleared(forged));
@@ -82,13 +88,13 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
         _unpause();
         vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
         vm.prank(deployer);
-        eBridge.clearProcessedIds(messages);
+        eBridge.clearProcessedIds(messages, NO_EXPIRY);
         _assertRecord(forged, IBridge.Status.NEW, true);
 
         // Nothing but the pause made the difference.
         _pause();
         vm.prank(deployer);
-        eBridge.clearProcessedIds(messages);
+        eBridge.clearProcessedIds(messages, NO_EXPIRY);
         assertTrue(eBridge.paused());
         assertFalse(_isMarked(taikoChainId, _ID));
         assertTrue(_isCleared(forged));
@@ -219,6 +225,149 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
     }
 
     // ---------------------------------------------------------------
+    // Expiry
+    // ---------------------------------------------------------------
+
+    /// @notice A release is accepted in the very second its expiry names: the expiry is the last
+    /// timestamp at which the call goes through.
+    function test_clearProcessedIds_AcceptedAtExactlyTheExpiry() public {
+        IBridge.Message memory forged = _deliverForged(_ID);
+        bytes32 hash = eBridge.hashMessage(forged);
+
+        vm.warp(_EXPIRY);
+        _pause();
+        vm.expectEmit();
+        emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
+        vm.expectEmit();
+        emit Bridge.ProcessedIdCleared(taikoChainId, _ID, hash);
+        _clearWhilePaused(_one(forged), _EXPIRY);
+        _unpause();
+
+        _assertRecord(forged, IBridge.Status.DONE, false);
+        assertTrue(_isCleared(forged));
+    }
+
+    /// @notice One second after its expiry a release is refused with `B_RELEASE_EXPIRED`, and it
+    /// stays refused at any later time. Nothing changes: the forged message keeps its ID and is
+    /// not recorded as handled. The same release with an expiry that has not passed goes through.
+    function test_clearProcessedIds_RevertWhen_ExpiryHasPassed() public {
+        IBridge.Message memory forged = _deliverForged(_ID);
+        IBridge.Message[] memory messages = _one(forged);
+
+        uint256[3] memory later =
+            [uint256(_EXPIRY) + 1, uint256(_EXPIRY) + 365 days, uint256(type(uint64).max)];
+        for (uint256 i; i < later.length; ++i) {
+            vm.warp(later[i]);
+            _expectClearRevert(messages, _EXPIRY, Bridge.B_RELEASE_EXPIRED.selector);
+
+            _assertRecord(forged, IBridge.Status.NEW, true);
+            assertFalse(_isCleared(forged));
+            assertEq(_word(taikoChainId, _ID), _bit(_ID), "bitmap word");
+        }
+
+        // Nothing but the expiry made the difference.
+        vm.warp(uint256(_EXPIRY) + 1);
+        _pause();
+        _clearWhilePaused(messages, _EXPIRY + 1);
+        _unpause();
+        _assertRecord(forged, IBridge.Status.DONE, false);
+        assertTrue(_isCleared(forged));
+    }
+
+    /// @notice A release without an expiry, which is what a zero in that argument amounts to, is
+    /// refused at every timestamp a block can have: zero has always passed.
+    function test_clearProcessedIds_RevertWhen_ExpiryIsZero() public {
+        IBridge.Message memory forged = _deliverForged(_ID);
+        IBridge.Message[] memory messages = _one(forged);
+
+        uint256[4] memory timestamps = [uint256(1), 2, _EXPIRY, type(uint64).max];
+        for (uint256 i; i < timestamps.length; ++i) {
+            vm.warp(timestamps[i]);
+            _expectClearRevert(messages, 0, Bridge.B_RELEASE_EXPIRED.selector);
+        }
+
+        _assertRecord(forged, IBridge.Status.NEW, true);
+        assertFalse(_isCleared(forged));
+    }
+
+    /// @notice The expiry is checked after the caller and the pause state and before anything
+    /// about the messages. An expired release is refused as expired whatever it lists: nothing, a
+    /// message for another chain, an ID nobody processed, a message released before. Someone who
+    /// is not the owner, and the owner on a running bridge, are turned away before the expiry is
+    /// looked at.
+    function test_clearProcessedIds_RevertWhen_ExpiredWhateverTheMessages() public {
+        IBridge.Message memory forged = _deliverForged(_ID);
+        IBridge.Message memory released = _deliverForged(_ID + 1);
+        _clear(released);
+        IBridge.Message memory elsewhere = _copy(forged);
+        elsewhere.destChainId = taikoChainId;
+        IBridge.Message[] memory messages = _one(forged);
+
+        vm.warp(uint256(_EXPIRY) + 1);
+
+        // Each of these lists is refused for a reason of its own while the expiry has not passed.
+        uint64 notExpired = _EXPIRY + 1;
+        _expectClearRevert(new IBridge.Message[](0), notExpired, Bridge.B_INVALID_VALUE.selector);
+        _expectClearRevert(_one(elsewhere), notExpired, Bridge.B_INVALID_CHAINID.selector);
+        _expectClearRevert(
+            _one(_taikoMessage(_ID + 2, David)), notExpired, Bridge.B_INVALID_STATUS.selector
+        );
+        _expectClearRevert(_one(released), notExpired, Bridge.B_INVALID_STATUS.selector);
+
+        // Expired, all of them are refused as expired.
+        _expectClearRevert(new IBridge.Message[](0), _EXPIRY, Bridge.B_RELEASE_EXPIRED.selector);
+        _expectClearRevert(_one(elsewhere), _EXPIRY, Bridge.B_RELEASE_EXPIRED.selector);
+        _expectClearRevert(
+            _one(_taikoMessage(_ID + 2, David)), _EXPIRY, Bridge.B_RELEASE_EXPIRED.selector
+        );
+        _expectClearRevert(_one(released), _EXPIRY, Bridge.B_RELEASE_EXPIRED.selector);
+
+        // The caller and the pause state come first.
+        vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
+        vm.prank(deployer);
+        eBridge.clearProcessedIds(messages, _EXPIRY);
+        vm.expectRevert("Ownable: caller is not the owner");
+        vm.prank(Emma);
+        eBridge.clearProcessedIds(messages, _EXPIRY);
+        _pause();
+        vm.expectRevert("Ownable: caller is not the owner");
+        vm.prank(Emma);
+        eBridge.clearProcessedIds(messages, _EXPIRY);
+        _unpause();
+
+        _assertRecord(forged, IBridge.Status.NEW, true);
+        assertFalse(_isCleared(forged));
+    }
+
+    /// @notice Around any expiry: a release is accepted at every timestamp up to and including the
+    /// expiry and refused at every later one, and a refused release changes nothing.
+    /// @param _expiry The expiry of the release.
+    /// @param _distance How far the block timestamp is from the expiry, in seconds.
+    /// @param _after Whether the block timestamp lies after the expiry rather than before it.
+    function testFuzz_clearProcessedIds_AcceptedUntilTheExpiryAndRefusedAfter(
+        uint64 _expiry,
+        uint8 _distance,
+        bool _after
+    )
+        public
+    {
+        IBridge.Message memory forged = _deliverForged(_ID);
+        uint256 distance = _after ? uint256(_distance) : bound(uint256(_distance), 0, _expiry);
+        uint256 timestamp = _after ? uint256(_expiry) + distance : uint256(_expiry) - distance;
+        bool expired = timestamp > _expiry;
+        assertEq(expired, _after && _distance != 0);
+
+        vm.warp(timestamp);
+        _pause();
+        if (expired) vm.expectRevert(Bridge.B_RELEASE_EXPIRED.selector);
+        _clearWhilePaused(_one(forged), _expiry);
+        _unpause();
+
+        _assertRecord(forged, expired ? IBridge.Status.NEW : IBridge.Status.DONE, expired);
+        assertEq(_isCleared(forged), !expired);
+    }
+
+    // ---------------------------------------------------------------
     // Each message once
     // ---------------------------------------------------------------
 
@@ -310,10 +459,10 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
         // Refused releases leave the entry empty.
         vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
         vm.prank(deployer);
-        eBridge.clearProcessedIds(_one(forged));
+        eBridge.clearProcessedIds(_one(forged), NO_EXPIRY);
         vm.expectRevert("Ownable: caller is not the owner");
         vm.prank(Emma);
-        eBridge.clearProcessedIds(_one(forged));
+        eBridge.clearProcessedIds(_one(forged), NO_EXPIRY);
         IBridge.Message[] memory batch = new IBridge.Message[](2);
         batch[0] = forged;
         batch[1] = _taikoMessage(_ID + 1, David);
@@ -728,16 +877,47 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
         assertEq(Zachary.balance, 0);
     }
 
-    // ---------------------------------------------------------------
-    // Private Functions
-    // ---------------------------------------------------------------
+    /// @notice HAZARD, pinned so that it is not mistaken for safe: a release that was sent with
+    /// one field of the forged message wrong must not be corrected by sending it again with the
+    /// right message. If the genuine message has been delivered in between, the corrected release
+    /// clears the genuine message's bit, and the genuine message is paid a second time.
+    /// @dev The first release is accepted because the ID is marked, and it records the hash of the
+    /// message it was given, not the forged one's. The once-only rule therefore does not cover the
+    /// forged message, and the bitmap cannot tell that the ID has changed hands. The repair is
+    /// `invalidateMessages`, see `Bridge2_invalidateMessages.t.sol`.
+    function test_clearProcessedIds_Hazard_CorrectedReleaseAfterGenuineDeliveryPaysItTwice()
+        public
+    {
+        // (a) The forged message takes the ID.
+        IBridge.Message memory forged = _deliverForged(_ID);
+        IBridge.Message memory genuine = _taikoMessage(_ID, Zachary);
 
-    /// @dev Has a forged message with the given ID delivered: 1 ether of the bridge's Ether goes
-    /// to David, and the ID is taken.
-    /// @param _id The message ID the forged message carries.
-    /// @return forged_ The forged message.
-    function _deliverForged(uint64 _id) private returns (IBridge.Message memory forged_) {
-        forged_ = _taikoMessage(_id, David);
-        assertEq(uint8(_process(forged_, Carol)), uint8(IBridge.Status.DONE));
+        // (b) The release names the forged message with one field wrong. It is accepted, and
+        // marks the hash it was given.
+        IBridge.Message memory wrong = _copy(forged);
+        wrong.gasLimit += 1;
+        _clear(wrong);
+        _assertRecord(wrong, IBridge.Status.DONE, false);
+        _assertRecord(forged, IBridge.Status.NEW, false);
+        assertTrue(_isCleared(wrong));
+        assertFalse(_isCleared(forged));
+
+        // (c) The genuine message is delivered and takes the ID.
+        assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, VALUE);
+        _assertRecord(genuine, IBridge.Status.NEW, true);
+        _assertNotProcessable(genuine);
+        uint256 bridgeBalance = address(eBridge).balance;
+
+        // (d) The owner sends the release again, with the right message this time. It is
+        // accepted: this message was never passed, and its ID is marked, by the genuine message.
+        _clear(forged);
+        _assertRecord(forged, IBridge.Status.DONE, false);
+        _assertRecord(genuine, IBridge.Status.NEW, false);
+
+        // The delivered message is accepted again and paid out again.
+        assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, 2 * VALUE, "second delivery");
+        assertEq(address(eBridge).balance, bridgeBalance - VALUE, "bridge paid twice");
     }
 }

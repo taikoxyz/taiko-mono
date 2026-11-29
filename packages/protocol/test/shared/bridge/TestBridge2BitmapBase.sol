@@ -27,6 +27,10 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
     /// @dev The slot of `Bridge._clearedMessages`, see `Bridge_Layout.sol`.
     uint256 internal constant CLEARED_MESSAGES_SLOT = 258;
 
+    /// @dev An expiry for `clearProcessedIds` that never passes, for the tests that are not about
+    /// the expiry.
+    uint64 internal constant NO_EXPIRY = type(uint64).max;
+
     /// @dev The Ether value of the messages built by `_taikoMessage`.
     uint256 internal constant VALUE = 1 ether;
 
@@ -124,6 +128,15 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
         (status_,) = eBridge.processMessage(_message, FAKE_PROOF);
     }
 
+    /// @dev Has a forged message with the given ID delivered: 1 ether of the bridge's Ether goes
+    /// to David, and the ID is taken. The fixture's signal service accepts the missing proof.
+    /// @param _id The message ID the forged message carries.
+    /// @return forged_ The forged message.
+    function _deliverForged(uint64 _id) internal returns (IBridge.Message memory forged_) {
+        forged_ = _taikoMessage(_id, David);
+        assertEq(uint8(_process(forged_, Carol)), uint8(IBridge.Status.DONE));
+    }
+
     /// @dev Processes a message as the relayer Carol while recording the bridge's storage accesses.
     /// @param _message The message.
     /// @return status_ The status `processMessage` returned.
@@ -178,12 +191,25 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
         _unpause();
     }
 
+    /// @dev Calls `clearProcessedIds` as the bridge owner with an expiry that never passes, without
+    /// touching the pause state. The bridge has to be paused already for the call to go through.
+    /// @param _messages The messages whose IDs are released.
+    function _clearWhilePaused(IBridge.Message[] memory _messages) internal {
+        _clearWhilePaused(_messages, NO_EXPIRY);
+    }
+
     /// @dev Calls `clearProcessedIds` as the bridge owner, without touching the pause state. The
     /// bridge has to be paused already for the call to go through.
     /// @param _messages The messages whose IDs are released.
-    function _clearWhilePaused(IBridge.Message[] memory _messages) internal {
+    /// @param _expiry The last timestamp at which the bridge accepts the call.
+    function _clearWhilePaused(
+        IBridge.Message[] memory _messages,
+        uint64 _expiry
+    )
+        internal
+    {
         vm.prank(deployer);
-        eBridge.clearProcessedIds(_messages);
+        eBridge.clearProcessedIds(_messages, _expiry);
     }
 
     /// @dev Expects the owner's release of a single message's ID to revert on the paused bridge,
@@ -195,7 +221,7 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
     }
 
     /// @dev Expects the owner's release of several messages' IDs to revert on the paused bridge,
-    /// and unpauses the bridge again.
+    /// and unpauses the bridge again. The release carries an expiry that never passes.
     /// @param _messages The messages.
     /// @param _error The selector of the expected error.
     function _expectClearRevert(
@@ -204,10 +230,40 @@ abstract contract TestBridge2BitmapBase is TestBridge2Base {
     )
         internal
     {
+        _expectClearRevert(_messages, NO_EXPIRY, _error);
+    }
+
+    /// @dev Expects the owner's release of several messages' IDs to revert on the paused bridge,
+    /// and unpauses the bridge again.
+    /// @param _messages The messages.
+    /// @param _expiry The last timestamp at which the bridge accepts the call.
+    /// @param _error The selector of the expected error.
+    function _expectClearRevert(
+        IBridge.Message[] memory _messages,
+        uint64 _expiry,
+        bytes4 _error
+    )
+        internal
+    {
         _pause();
         vm.expectRevert(_error);
-        _clearWhilePaused(_messages);
+        _clearWhilePaused(_messages, _expiry);
         _unpause();
+    }
+
+    /// @dev Marks a single message hash DONE through `invalidateMessages`, as the bridge owner.
+    /// @param _hash The message hash.
+    function _invalidate(bytes32 _hash) internal {
+        vm.prank(deployer);
+        eBridge.invalidateMessages(_oneHash(_hash));
+    }
+
+    /// @dev Wraps a message hash in an array of one.
+    /// @param _hash The message hash.
+    /// @return hashes_ The array.
+    function _oneHash(bytes32 _hash) internal pure returns (bytes32[] memory hashes_) {
+        hashes_ = new bytes32[](1);
+        hashes_[0] = _hash;
     }
 
     /// @dev Wraps a message in an array of one.
