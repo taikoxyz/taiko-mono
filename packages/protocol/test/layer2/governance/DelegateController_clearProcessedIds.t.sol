@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import { Vm } from "forge-std/src/Vm.sol";
 import { DelegateController } from "src/layer2/governance/DelegateController.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge } from "src/shared/bridge/IBridge.sol";
@@ -12,11 +13,12 @@ import { Layer2Test } from "test/layer2/Layer2Test.sol";
 /// @title TestDelegateController_clearProcessedIds
 /// @notice `Bridge.clearProcessedIds` on a chain where the bridge's owner acts through the bridge
 /// itself, as on Taiko: the owner is the real `DelegateController`, which executes what the DAO
-/// controller on Ethereum sends it in a bridge message. The release only runs on a paused bridge,
-/// and a paused bridge delivers no message, so the owner's message has to pause the bridge,
-/// release the IDs and unpause it in one execution. If that execution reverts, the bridge keeps
-/// the owner's message as RETRIABLE, and with recall disabled, as on Taiko, anyone can retry it
-/// for as long as the expiry of the release allows.
+/// controller on Ethereum sends it in a bridge message. The bridge accepts the release while it
+/// is paused or while it is executing a message, so the owner's message carries the release alone
+/// and the bridge is never paused: it has no pauser, and a pause set in one message could not be
+/// lifted by another. If the execution reverts, the bridge keeps the owner's message as RETRIABLE,
+/// and with recall disabled, as on Taiko, anyone can retry it for as long as the expiry of the
+/// release allows.
 /// @dev The Taiko bridge has no pauser and no quota manager, like the live one. Its signal service
 /// accepts every proof, so a forged message verifies and only the bridge's own records hold a
 /// message back.
@@ -81,12 +83,12 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
     // clearProcessedIds
     // ---------------------------------------------------------------
 
-    /// @notice One message from the DAO controller makes the DelegateController pause the bridge,
-    /// release a forged message's ID and unpause the bridge, all inside the bridge's own
-    /// `processMessage`. Afterwards the bridge is running, the ID is free for the genuine message,
-    /// the forged message is marked DONE, and the owner's message itself is recorded as processed.
-    /// A second message that repeats the release fails as a whole and leaves the bridge running.
-    function test_clearProcessedIds_OwnerActingThroughTheBridgePausesReleasesAndUnpauses()
+    /// @notice One message from the DAO controller that carries nothing but the release frees a
+    /// forged message's ID on a bridge that has no pauser. The release is accepted because it is
+    /// made from inside the bridge's own `processMessage`, and the bridge is never paused.
+    /// Afterwards the ID is free for the genuine message, the forged message is marked DONE, and
+    /// the owner's message itself is recorded as processed.
+    function test_clearProcessedIds_OwnerActingThroughTheBridgeReleasesWithoutPausing()
         public
         onTaiko
     {
@@ -103,18 +105,22 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
 
         // The release carries an expiry shortly after its planned execution.
         uint64 expiry = uint64(block.timestamp) + _RELEASE_WINDOW;
-        IBridge.Message memory release =
-            _governanceMessage(_FORGED_ID + 1, 1, _releaseActions(_one(forged), expiry));
+        Controller.Action[] memory actions = _releaseActions(_one(forged), expiry);
+        assertEq(actions.length, 1, "actions of the recovery message");
+
+        // Outside a message, the same call by the owner is refused: the bridge is not paused.
+        vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
+        vm.prank(address(_tDelegateController));
+        _tBridge.clearProcessedIds(_one(forged), expiry);
+
+        IBridge.Message memory release = _governanceMessage(_FORGED_ID + 1, 1, actions);
         bytes32 releaseHash = _tBridge.hashMessage(release);
 
-        vm.expectEmit(address(_tBridge));
-        emit EssentialContract.Paused(address(_tDelegateController));
+        vm.recordLogs();
         vm.expectEmit(address(_tBridge));
         emit IBridge.MessageStatusChanged(forgedHash, IBridge.Status.DONE);
         vm.expectEmit(address(_tBridge));
         emit Bridge.ProcessedIdCleared(ethereumChainId, _FORGED_ID, forgedHash);
-        vm.expectEmit(address(_tBridge));
-        emit EssentialContract.Unpaused(address(_tDelegateController));
         vm.expectEmit(address(_tBridge));
         emit IBridge.MessageStatusChanged(releaseHash, IBridge.Status.DONE);
         vm.prank(Carol);
@@ -122,7 +128,7 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
 
         assertEq(uint8(status), uint8(IBridge.Status.DONE));
         assertEq(uint8(reason), uint8(IBridge.StatusReason.INVOCATION_OK));
-        assertFalse(_tBridge.paused(), "bridge left paused");
+        _assertNeverPaused();
         assertEq(_tDelegateController.lastExecutionId(), 1);
 
         // The forged message is marked and its ID released.
@@ -144,23 +150,87 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
         vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
         _process(forged);
 
-        // A later message that repeats the release fails inside its invocation: the repeat is
-        // refused, which undoes the pause before it, and the message is left RETRIABLE.
+        assertEq(Zachary.balance, _VALUE);
+        assertEq(David.balance, 5 ether);
+    }
+
+    /// @notice After a release made from inside a message, the bridge keeps delivering the
+    /// owner's messages, because nothing paused it: a second release, of another forged message's
+    /// ID, goes through the same way. A message that repeats the first release fails as a whole
+    /// and is left RETRIABLE, and the genuine message that took the released ID keeps it.
+    function test_clearProcessedIds_OwnerMessagesAfterAReleaseAreStillDelivered() public onTaiko {
+        IBridge.Message memory forged = _ethereumMessage(_FORGED_ID, David, 5 ether);
+        IBridge.Message memory otherForged = _ethereumMessage(_FORGED_ID + 2, David, 5 ether);
+        IBridge.Message memory genuine = _ethereumMessage(_FORGED_ID, Zachary, _VALUE);
+        uint64 expiry = uint64(block.timestamp) + _RELEASE_WINDOW;
+        _process(forged);
+        _process(otherForged);
+
+        _deliverRelease(_FORGED_ID + 1, 1, forged, expiry);
+        assertFalse(_isIdMarked(_FORGED_ID));
+        assertEq(uint8(_process(genuine)), uint8(IBridge.Status.DONE));
+
+        _deliverRelease(_FORGED_ID + 3, 2, otherForged, expiry);
+        assertEq(_tDelegateController.lastExecutionId(), 2);
+        assertFalse(_isIdMarked(_FORGED_ID + 2));
+
+        // The repeat is refused inside the invocation, so the whole message fails.
         IBridge.Message memory repeat =
-            _governanceMessage(_FORGED_ID + 2, 2, _releaseActions(_one(forged), expiry));
+            _governanceMessage(_FORGED_ID + 4, 3, _releaseActions(_one(forged), expiry));
+        vm.recordLogs();
         vm.prank(Carol);
-        (status, reason) = _tBridge.processMessage(repeat, "");
+        (IBridge.Status status, IBridge.StatusReason reason) = _tBridge.processMessage(repeat, "");
 
         assertEq(uint8(status), uint8(IBridge.Status.RETRIABLE));
         assertEq(uint8(reason), uint8(IBridge.StatusReason.INVOCATION_FAILED));
-        assertFalse(_tBridge.paused(), "bridge left paused");
-        assertEq(_tDelegateController.lastExecutionId(), 1);
+        _assertNeverPaused();
+        assertEq(_tDelegateController.lastExecutionId(), 2);
         assertTrue(_isIdMarked(_FORGED_ID));
         _assertMessageDelivered(_tBridge, genuine);
         vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
         _process(genuine);
         assertEq(Zachary.balance, _VALUE);
-        assertEq(David.balance, 5 ether);
+        assertEq(David.balance, 10 ether);
+    }
+
+    /// @notice The batch that was needed while the release only ran on a paused bridge still
+    /// works: one message that pauses the bridge, releases the ID and unpauses it. The pause is
+    /// lifted inside the same execution, so the bridge is running afterwards and the genuine
+    /// message is processed.
+    function test_clearProcessedIds_PauseReleaseUnpauseInOneMessageStillWorks() public onTaiko {
+        IBridge.Message memory forged = _ethereumMessage(_FORGED_ID, David, 5 ether);
+        IBridge.Message memory genuine = _ethereumMessage(_FORGED_ID, Zachary, _VALUE);
+        bytes32 forgedHash = _tBridge.hashMessage(forged);
+        _process(forged);
+
+        uint64 expiry = uint64(block.timestamp) + _RELEASE_WINDOW;
+        Controller.Action[] memory actions = new Controller.Action[](3);
+        actions[0] = _bridgeAction(abi.encodeCall(EssentialContract.pause, ()));
+        actions[1] = _releaseActions(_one(forged), expiry)[0];
+        actions[2] = _bridgeAction(abi.encodeCall(EssentialContract.unpause, ()));
+        IBridge.Message memory release = _governanceMessage(_FORGED_ID + 1, 0, actions);
+
+        vm.expectEmit(address(_tBridge));
+        emit EssentialContract.Paused(address(_tDelegateController));
+        vm.expectEmit(address(_tBridge));
+        emit IBridge.MessageStatusChanged(forgedHash, IBridge.Status.DONE);
+        vm.expectEmit(address(_tBridge));
+        emit Bridge.ProcessedIdCleared(ethereumChainId, _FORGED_ID, forgedHash);
+        vm.expectEmit(address(_tBridge));
+        emit EssentialContract.Unpaused(address(_tDelegateController));
+        vm.expectEmit(address(_tBridge));
+        emit IBridge.MessageStatusChanged(_tBridge.hashMessage(release), IBridge.Status.DONE);
+        assertEq(uint8(_process(release)), uint8(IBridge.Status.DONE));
+
+        assertFalse(_tBridge.paused(), "bridge left paused");
+        assertEq(uint8(_tBridge.messageStatus(forgedHash)), uint8(IBridge.Status.DONE));
+        assertFalse(_isIdMarked(_FORGED_ID));
+        _assertMessageDelivered(_tBridge, release);
+
+        assertEq(uint8(_process(genuine)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, _VALUE);
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        _process(forged);
     }
 
     // ---------------------------------------------------------------
@@ -220,22 +290,20 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
         bytes32 listedHash = _tBridge.hashMessage(listed);
         uint256 bridgeBalance = address(_tBridge).balance;
 
-        // (d) In the last second of the window, a relayer retries the batch.
+        // (d) In the last second of the window, a relayer retries the batch. The release is
+        // accepted from inside `retryMessage` as it is from inside `processMessage`.
         vm.warp(expiry);
-        vm.expectEmit(address(_tBridge));
-        emit EssentialContract.Paused(address(_tDelegateController));
+        vm.recordLogs();
         vm.expectEmit(address(_tBridge));
         emit IBridge.MessageStatusChanged(listedHash, IBridge.Status.DONE);
         vm.expectEmit(address(_tBridge));
         emit Bridge.ProcessedIdCleared(ethereumChainId, _UNTAKEN_ID, listedHash);
         vm.expectEmit(address(_tBridge));
-        emit EssentialContract.Unpaused(address(_tDelegateController));
-        vm.expectEmit(address(_tBridge));
         emit IBridge.MessageStatusChanged(parkedHash, IBridge.Status.DONE);
         vm.prank(Carol);
         _tBridge.retryMessage(parked, false);
 
-        assertFalse(_tBridge.paused(), "bridge left paused");
+        _assertNeverPaused();
         assertFalse(_isIdMarked(_UNTAKEN_ID));
         assertEq(uint8(_tBridge.getMessageStatus(genuine)), uint8(IBridge.Status.NEW));
 
@@ -330,10 +398,11 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
     // Hazards on this path
     // ---------------------------------------------------------------
 
-    /// @notice HAZARD, pinned so that it is not mistaken for safe: on this path the pause must not
-    /// be a message of its own. Once a message has paused the bridge, the bridge delivers no
-    /// further message, the one that would release the IDs and unpause included, and nobody but
-    /// the owner, who can only act through the bridge, may unpause it.
+    /// @notice HAZARD, pinned so that it is not mistaken for safe: on this path the bridge must
+    /// not be paused by a message of its own, which the release no longer needs. Once a message
+    /// has paused the bridge, the bridge delivers no further message, neither the release nor one
+    /// that would unpause it, and nobody but the owner, who can only act through the bridge, may
+    /// unpause it.
     function test_clearProcessedIds_Hazard_PausingInASeparateMessageLocksTheOwnerOut()
         public
         onTaiko
@@ -350,18 +419,26 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
         );
         assertTrue(_tBridge.paused());
 
-        // ...then the release cannot be delivered, by a relayer or by the message's owner.
-        Controller.Action[] memory actions = new Controller.Action[](2);
-        actions[0] =
-            _bridgeAction(abi.encodeCall(Bridge.clearProcessedIds, (_one(forged), _NO_EXPIRY)));
-        actions[1] = _bridgeAction(abi.encodeCall(EssentialContract.unpause, ()));
-        IBridge.Message memory release = _governanceMessage(_FORGED_ID + 2, 0, actions);
+        // ...then the release cannot be delivered, by a relayer or by the message's owner,
+        // with or without an unpause after it, and neither can a message that only unpauses.
+        Controller.Action[] memory unpause = new Controller.Action[](1);
+        unpause[0] = _bridgeAction(abi.encodeCall(EssentialContract.unpause, ()));
+        Controller.Action[] memory releaseAndUnpause = new Controller.Action[](2);
+        releaseAndUnpause[0] = _releaseActions(_one(forged), _NO_EXPIRY)[0];
+        releaseAndUnpause[1] = unpause[0];
 
-        vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
-        _process(release);
-        vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
-        vm.prank(release.destOwner);
-        _tBridge.processMessage(release, "");
+        IBridge.Message[3] memory undeliverable = [
+            _governanceMessage(_FORGED_ID + 2, 0, _releaseActions(_one(forged), _NO_EXPIRY)),
+            _governanceMessage(_FORGED_ID + 3, 0, releaseAndUnpause),
+            _governanceMessage(_FORGED_ID + 4, 0, unpause)
+        ];
+        for (uint256 i; i < undeliverable.length; ++i) {
+            vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
+            _process(undeliverable[i]);
+            vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
+            vm.prank(undeliverable[i].destOwner);
+            _tBridge.processMessage(undeliverable[i], "");
+        }
 
         // Nobody else can unpause the bridge.
         address[3] memory others = [deployer, Carol, _daoController];
@@ -476,11 +553,11 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
         );
     }
 
-    /// @dev The batch that releases message IDs on a bridge whose owner acts through it: pause,
-    /// `clearProcessedIds`, unpause.
+    /// @dev The recovery message of a bridge whose owner acts through it: the single call to
+    /// `clearProcessedIds`, with no pause around it.
     /// @param _forged The forged messages whose IDs are released.
     /// @param _expiry The last timestamp at which the bridge accepts the release.
-    /// @return actions_ The three actions.
+    /// @return actions_ The one action.
     function _releaseActions(
         IBridge.Message[] memory _forged,
         uint64 _expiry
@@ -489,16 +566,50 @@ contract TestDelegateController_clearProcessedIds is Layer2Test {
         view
         returns (Controller.Action[] memory actions_)
     {
-        actions_ = new Controller.Action[](3);
-        actions_[0] = _bridgeAction(abi.encodeCall(EssentialContract.pause, ()));
-        actions_[1] = _bridgeAction(abi.encodeCall(Bridge.clearProcessedIds, (_forged, _expiry)));
-        actions_[2] = _bridgeAction(abi.encodeCall(EssentialContract.unpause, ()));
+        actions_ = new Controller.Action[](1);
+        actions_[0] = _bridgeAction(abi.encodeCall(Bridge.clearProcessedIds, (_forged, _expiry)));
+    }
+
+    /// @dev Has a relayer deliver the owner's recovery message for one forged message, and asserts
+    /// that it was executed and recorded and that the bridge was not paused on the way.
+    /// @param _id The ID of the owner's message.
+    /// @param _executionId The execution ID of the owner's batch.
+    /// @param _forged The forged message whose ID is released.
+    /// @param _expiry The expiry of the release.
+    function _deliverRelease(
+        uint64 _id,
+        uint64 _executionId,
+        IBridge.Message memory _forged,
+        uint64 _expiry
+    )
+        private
+    {
+        IBridge.Message memory release =
+            _governanceMessage(_id, _executionId, _releaseActions(_one(_forged), _expiry));
+        vm.recordLogs();
+        assertEq(uint8(_process(release)), uint8(IBridge.Status.DONE));
+        _assertNeverPaused();
+        _assertMessageDelivered(_tBridge, release);
+    }
+
+    /// @dev Asserts that the bridge is not paused and has emitted neither `Paused` nor `Unpaused`
+    /// in the logs recorded since `vm.recordLogs()`, which it would have if a message had paused
+    /// and unpaused it in between.
+    function _assertNeverPaused() private {
+        assertFalse(_tBridge.paused(), "bridge paused");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(_tBridge)) continue;
+            assertTrue(logs[i].topics[0] != EssentialContract.Paused.selector, "bridge was paused");
+            assertTrue(
+                logs[i].topics[0] != EssentialContract.Unpaused.selector, "bridge was unpaused"
+            );
+        }
     }
 
     /// @dev Steps (a) to (c) of a release that is left RETRIABLE. (a) A forged message has taken
     /// `_FORGED_ID`, and the owner's batch names it under `_UNTAKEN_ID`, which nothing has taken:
-    /// the release reverts, the pause before it is undone, and the bridge keeps the owner's
-    /// message as RETRIABLE. (b) Recall is disabled, so the message cannot be failed and stays
+    /// the release reverts, and the bridge keeps the owner's message as RETRIABLE. (b) Recall is disabled, so the message cannot be failed and stays
     /// retriable by anyone. (c) The genuine message with `_UNTAKEN_ID` is delivered.
     /// @param _executionId The execution ID of the owner's batch.
     /// @param _expiry The expiry of the release.

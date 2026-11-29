@@ -2,22 +2,29 @@
 pragma solidity ^0.8.24;
 
 import { TestBridge2BitmapBase } from "./TestBridge2BitmapBase.sol";
+import { Vm } from "forge-std/src/Vm.sol";
+import { DelegateController } from "src/layer2/governance/DelegateController.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
-import { IBridge } from "src/shared/bridge/IBridge.sol";
+import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
+import { Controller } from "src/shared/governance/Controller.sol";
+import {
+    MessageReceiver_CallingBridge
+} from "test/shared/bridge/helpers/MessageReceiver_CallingBridge.sol";
 
 /// @title TestBridge2_clearProcessedIds
 /// @notice `clearProcessedIds`, the owner's recovery after a forged proof: a forged message has
 /// taken a message ID in the processed-ID bitmap, which blocks the genuine message that the source
 /// chain sends under that ID. The function releases the ID and marks the forged message's hash
-/// DONE, so that the genuine message can be processed and the forged one cannot. It runs only
-/// while the bridge is paused, accepts each message once, and is refused after the expiry the
-/// caller gives it.
+/// DONE, so that the genuine message can be processed and the forged one cannot. It runs while
+/// the bridge is paused, or from inside a message the bridge is executing, accepts each message
+/// once, and is refused after the expiry the caller gives it.
 /// @dev The fixture's signal service accepts every proof, which is the situation the function is
 /// for: every forged message here verifies, and only the bridge's own records hold it back. David
 /// receives the forged payouts, Zachary the genuine ones. The owner acts on the bridge directly
-/// here; `DelegateController_clearProcessedIds.t.sol` covers an owner that acts through the bridge,
-/// which is where the expiry matters. `Bridge2_invalidateMessages.t.sol` covers the repair of a
+/// here, except in the tests of a release made from inside a message, where the bridge is handed
+/// to the real `DelegateController`. `DelegateController_clearProcessedIds.t.sol` covers that
+/// owner on a bridge without a pauser, as on Taiko, which is where the expiry matters. `Bridge2_invalidateMessages.t.sol` covers the repair of a
 /// release that was sent with the wrong message.
 /// @dev The tests whose name contains `Hazard` pin what a wrong call does. The bitmap does not
 /// record which message took an ID, so the function cannot check its input against it. They
@@ -29,6 +36,10 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
 
     /// @dev The expiry of the releases in the tests of the expiry.
     uint64 private constant _EXPIRY = 1_800_000_000;
+
+    /// @dev The account on Taiko whose messages the DelegateController executes, in the tests of a
+    /// release made from inside a message.
+    address private _daoController = randAddress();
 
     /// @dev The bridge gets a pauser, who may pause it and must not be able to release IDs.
     /// @return The pauser, Emma.
@@ -69,8 +80,8 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
         assertEq(_word(taikoChainId, _ID), _bit(_ID), "bitmap word");
     }
 
-    /// @notice The owner cannot release an ID while the bridge is running: the call reverts and
-    /// changes nothing. Once the bridge is paused the same call goes through.
+    /// @notice The owner cannot release an ID by calling a running bridge directly: the call
+    /// reverts and changes nothing. Once the bridge is paused the same call goes through.
     function test_clearProcessedIds_RevertWhen_NotPaused() public {
         IBridge.Message memory forged = _deliverForged(_ID);
         IBridge.Message[] memory messages = _one(forged);
@@ -222,6 +233,180 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
         assertFalse(_isCleared(messages[0]));
         assertFalse(_isCleared(messages[1]));
         assertEq(_word(taikoChainId, _ID), _bit(_ID) | _bit(_ID + 1), "bitmap word");
+    }
+
+    // ---------------------------------------------------------------
+    // From inside a message the bridge is executing
+    // ---------------------------------------------------------------
+
+    /// @notice An owner that is a contract releases an ID from inside a message the bridge is
+    /// executing, on a bridge that is running and has a pauser: neither the pauser nor the owner
+    /// pauses it. The same call by that owner outside a message is refused. The release has its
+    /// usual effects, the owner's message is recorded as processed, and the genuine message is
+    /// delivered afterwards.
+    function test_clearProcessedIds_AcceptedFromInsideAMessageOnRunningBridge() public {
+        DelegateController controller = _handBridgeToController();
+        IBridge.Message memory forged = _deliverForged(_ID);
+        IBridge.Message memory genuine = _taikoMessage(_ID, Zachary);
+        bytes32 hash = eBridge.hashMessage(forged);
+        assertEq(eBridge.pauser(), Emma);
+        assertFalse(eBridge.paused());
+        assertFalse(eBridge.inNonReentrant());
+
+        // Outside a message, the owner is turned away by the running bridge.
+        vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
+        vm.prank(address(controller));
+        eBridge.clearProcessedIds(_one(forged), NO_EXPIRY);
+
+        IBridge.Message memory release = _ownerMessage(_ID + 1, controller, _releaseActions(forged));
+        vm.recordLogs();
+        vm.expectEmit();
+        emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
+        vm.expectEmit();
+        emit Bridge.ProcessedIdCleared(taikoChainId, _ID, hash);
+        assertEq(uint8(_process(release, Carol)), uint8(IBridge.Status.DONE));
+
+        _assertNeverPaused();
+        assertFalse(eBridge.inNonReentrant());
+        _assertRecord(forged, IBridge.Status.DONE, false);
+        assertTrue(_isCleared(forged));
+        _assertRecord(genuine, IBridge.Status.NEW, false);
+        _assertRecord(release, IBridge.Status.NEW, true);
+        assertEq(_word(taikoChainId, _ID), _bit(_ID + 1), "bitmap word");
+
+        assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, VALUE);
+        _assertNotProcessable(genuine);
+        _assertNotProcessable(forged);
+        _assertNotProcessable(release);
+    }
+
+    /// @notice What makes a release from inside a message safe without a pause: while the
+    /// owner's message is executed, the bridge refuses every other message. A contract that the
+    /// owner's batch calls right after the release, when the ID is already free, tries to process
+    /// the genuine message under that ID and to retry and to fail a RETRIABLE message. Every
+    /// attempt ends in `REENTRANT_CALL`. Once the execution is over, the genuine message is
+    /// processed, once.
+    function test_clearProcessedIds_NoMessageIsProcessedWhileTheReleaseIsExecuting() public {
+        DelegateController controller = _handBridgeToController();
+        MessageReceiver_CallingBridge intruder = new MessageReceiver_CallingBridge(address(eBridge));
+        IBridge.Message memory forged = _deliverForged(_ID);
+        IBridge.Message memory genuine = _taikoMessage(_ID, Zachary);
+        IBridge.Message memory parked = _taikoMessage(_ID + 2, address(rejectingRecipient));
+        assertEq(uint8(_process(parked, Carol)), uint8(IBridge.Status.RETRIABLE));
+        // A retry of the parked message would deliver it from now on.
+        rejectingRecipient.setRejecting(false);
+
+        bytes[] memory calls = new bytes[](3);
+        calls[0] = abi.encodeCall(IBridge.processMessage, (genuine, FAKE_PROOF));
+        calls[1] = abi.encodeCall(IBridge.retryMessage, (parked, false));
+        calls[2] = abi.encodeCall(IBridge.failMessage, (parked));
+        intruder.arm(calls);
+
+        Controller.Action[] memory actions = new Controller.Action[](2);
+        actions[0] = _releaseActions(forged)[0];
+        actions[1] = Controller.Action({
+            target: address(intruder),
+            value: 0,
+            data: abi.encodeCall(MessageReceiver_CallingBridge.callBridge, ())
+        });
+        uint256 bridgeBalance = address(eBridge).balance;
+
+        assertEq(
+            uint8(_process(_ownerMessage(_ID + 1, controller, actions), Carol)),
+            uint8(IBridge.Status.DONE)
+        );
+
+        // The release went through, and nothing else did.
+        _assertRecord(forged, IBridge.Status.DONE, false);
+        _assertRefusedAsReentrant(intruder, calls.length);
+        _assertRecord(genuine, IBridge.Status.NEW, false);
+        _assertRecord(parked, IBridge.Status.RETRIABLE, true);
+        assertEq(Zachary.balance, 0);
+        assertEq(address(rejectingRecipient).balance, 0);
+        assertEq(address(eBridge).balance, bridgeBalance);
+
+        // The same calls are accepted once the execution is over.
+        assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
+        vm.prank(Carol);
+        eBridge.retryMessage(parked, false);
+        assertEq(Zachary.balance, VALUE);
+        assertEq(address(rejectingRecipient).balance, VALUE);
+        _assertNotProcessable(genuine);
+    }
+
+    /// @notice The lock that the rule above rests on, from the side of an ordinary recipient: a
+    /// recipient that calls `processMessage` or `retryMessage` while its own message is being
+    /// executed, for its own message, for another message or for a RETRIABLE one, is refused
+    /// with `REENTRANT_CALL`, and its own message is still delivered.
+    function test_processMessage_RevertWhen_RecipientCallsBackWhileItsMessageIsExecuted() public {
+        MessageReceiver_CallingBridge recipient =
+            new MessageReceiver_CallingBridge(address(eBridge));
+        IBridge.Message memory own = _recipientMessage(_ID, recipient);
+        IBridge.Message memory other = _taikoMessage(_ID + 1, Zachary);
+        IBridge.Message memory parked = _taikoMessage(_ID + 2, address(rejectingRecipient));
+        assertEq(uint8(_process(parked, Carol)), uint8(IBridge.Status.RETRIABLE));
+        rejectingRecipient.setRejecting(false);
+
+        bytes[] memory calls = new bytes[](4);
+        calls[0] = abi.encodeCall(IBridge.processMessage, (own, FAKE_PROOF));
+        calls[1] = abi.encodeCall(IBridge.processMessage, (other, FAKE_PROOF));
+        calls[2] = abi.encodeCall(IBridge.retryMessage, (own, false));
+        calls[3] = abi.encodeCall(IBridge.retryMessage, (parked, false));
+        recipient.arm(calls);
+
+        assertEq(uint8(_process(own, Carol)), uint8(IBridge.Status.DONE));
+
+        _assertRefusedAsReentrant(recipient, calls.length);
+        _assertRecord(own, IBridge.Status.NEW, true);
+        _assertRecord(other, IBridge.Status.NEW, false);
+        _assertRecord(parked, IBridge.Status.RETRIABLE, true);
+        assertEq(address(recipient).balance, VALUE);
+        assertEq(Zachary.balance, 0);
+        assertEq(address(rejectingRecipient).balance, 0);
+    }
+
+    /// @notice Being inside a message execution opens the release to the owner only. A recipient
+    /// that calls `clearProcessedIds` while its message is executed is refused as a non-owner,
+    /// and so is a contract that the owner itself calls during its own batch.
+    function test_clearProcessedIds_RevertWhen_NonOwnerCallsFromInsideAMessage() public {
+        MessageReceiver_CallingBridge nonOwner = new MessageReceiver_CallingBridge(address(eBridge));
+        IBridge.Message memory forged = _deliverForged(_ID);
+        bytes[] memory calls = new bytes[](1);
+        calls[0] = abi.encodeCall(Bridge.clearProcessedIds, (_one(forged), NO_EXPIRY));
+        nonOwner.arm(calls);
+        bytes memory notOwner =
+            abi.encodeWithSignature("Error(string)", "Ownable: caller is not the owner");
+
+        // As the recipient of a message.
+        assertEq(
+            uint8(_process(_recipientMessage(_ID + 1, nonOwner), Carol)), uint8(IBridge.Status.DONE)
+        );
+        assertEq(nonOwner.callCount(), 1);
+        (bool succeeded, bytes memory returndata) = nonOwner.outcome(0);
+        assertFalse(succeeded);
+        assertEq(returndata, notOwner);
+        _assertRecord(forged, IBridge.Status.NEW, true);
+        assertFalse(_isCleared(forged));
+
+        // As a contract the owner calls while it executes a message of its own.
+        DelegateController controller = _handBridgeToController();
+        Controller.Action[] memory actions = new Controller.Action[](1);
+        actions[0] = Controller.Action({
+            target: address(nonOwner),
+            value: 0,
+            data: abi.encodeCall(MessageReceiver_CallingBridge.callBridge, ())
+        });
+        assertEq(
+            uint8(_process(_ownerMessage(_ID + 2, controller, actions), Carol)),
+            uint8(IBridge.Status.DONE)
+        );
+        assertEq(nonOwner.callCount(), 2);
+        (succeeded, returndata) = nonOwner.outcome(1);
+        assertFalse(succeeded);
+        assertEq(returndata, notOwner);
+        _assertRecord(forged, IBridge.Status.NEW, true);
+        assertFalse(_isCleared(forged));
     }
 
     // ---------------------------------------------------------------
@@ -919,5 +1104,129 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
         assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
         assertEq(Zachary.balance, 2 * VALUE, "second delivery");
         assertEq(address(eBridge).balance, bridgeBalance - VALUE, "bridge paid twice");
+    }
+
+    // ---------------------------------------------------------------
+    // Private Functions
+    // ---------------------------------------------------------------
+
+    /// @dev Hands the bridge to a real `DelegateController`, which executes the batches that
+    /// `_daoController` sends it from Taiko in a bridge message. From then on the bridge's owner
+    /// is a contract that acts from inside the bridge's own message execution.
+    /// @return controller_ The controller, now the owner of the bridge.
+    function _handBridgeToController() private returns (DelegateController controller_) {
+        controller_ = DelegateController(
+            payable(deploy({
+                    name: "",
+                    impl: address(
+                        new DelegateController(taikoChainId, address(eBridge), _daoController)
+                    ),
+                    data: abi.encodeCall(DelegateController.init, ())
+                }))
+        );
+        vm.prank(deployer);
+        eBridge.transferOwnership(address(controller_));
+        controller_.acceptOwnershipOf(address(eBridge));
+        assertEq(eBridge.owner(), address(controller_));
+    }
+
+    /// @dev Builds the message that makes the controller execute a batch of actions.
+    /// @param _id The message ID.
+    /// @param _controller The controller that owns the bridge.
+    /// @param _actions The actions.
+    /// @return message_ The message.
+    function _ownerMessage(
+        uint64 _id,
+        DelegateController _controller,
+        Controller.Action[] memory _actions
+    )
+        private
+        view
+        returns (IBridge.Message memory message_)
+    {
+        message_ = _taikoMessage(_id, address(_controller));
+        message_.value = 0;
+        message_.gasLimit = 5_000_000;
+        message_.from = _daoController;
+        message_.srcOwner = _daoController;
+        // Execution ID zero: the batch may run in any order.
+        message_.data = abi.encodeCall(
+            DelegateController.onMessageInvocation,
+            (abi.encodePacked(uint64(0), abi.encode(_actions)))
+        );
+    }
+
+    /// @dev The owner's recovery batch: the single call to `clearProcessedIds`, with no pause
+    /// around it.
+    /// @param _forged The forged message whose ID is released.
+    /// @return actions_ The one action.
+    function _releaseActions(IBridge.Message memory _forged)
+        private
+        view
+        returns (Controller.Action[] memory actions_)
+    {
+        actions_ = new Controller.Action[](1);
+        actions_[0] = Controller.Action({
+            target: address(eBridge),
+            value: 0,
+            data: abi.encodeCall(Bridge.clearProcessedIds, (_one(_forged), NO_EXPIRY))
+        });
+    }
+
+    /// @dev Builds a message from Taiko that carries 1 ether to a recipient which calls back into
+    /// the bridge while it is invoked.
+    /// @param _id The message ID.
+    /// @param _recipient The recipient.
+    /// @return message_ The message.
+    function _recipientMessage(
+        uint64 _id,
+        MessageReceiver_CallingBridge _recipient
+    )
+        private
+        view
+        returns (IBridge.Message memory message_)
+    {
+        message_ = _taikoMessage(_id, address(_recipient));
+        // Room for the recipient's bookkeeping, which creates storage slots, under the current gas
+        // schedule and under Amsterdam's state gas.
+        message_.gasLimit = 5_000_000;
+        message_.data = abi.encodeCall(IMessageInvocable.onMessageInvocation, (""));
+    }
+
+    /// @dev Asserts that a contract sent the expected number of calls to the bridge and that the
+    /// bridge refused every one of them as reentrant.
+    /// @param _caller The contract that called the bridge.
+    /// @param _count The number of calls it is expected to have sent.
+    function _assertRefusedAsReentrant(
+        MessageReceiver_CallingBridge _caller,
+        uint256 _count
+    )
+        private
+        view
+    {
+        assertEq(_caller.callCount(), _count, "calls sent to the bridge");
+        for (uint256 i; i < _count; ++i) {
+            (bool succeeded, bytes memory returndata) = _caller.outcome(i);
+            assertFalse(succeeded, "call accepted");
+            assertEq(
+                returndata,
+                abi.encodeWithSelector(EssentialContract.REENTRANT_CALL.selector),
+                "returndata"
+            );
+        }
+    }
+
+    /// @dev Asserts that the bridge is not paused and has emitted neither `Paused` nor `Unpaused`
+    /// in the logs recorded since `vm.recordLogs()`.
+    function _assertNeverPaused() private {
+        assertFalse(eBridge.paused(), "bridge paused");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(eBridge)) continue;
+            assertTrue(logs[i].topics[0] != EssentialContract.Paused.selector, "bridge was paused");
+            assertTrue(
+                logs[i].topics[0] != EssentialContract.Unpaused.selector, "bridge was unpaused"
+            );
+        }
     }
 }
