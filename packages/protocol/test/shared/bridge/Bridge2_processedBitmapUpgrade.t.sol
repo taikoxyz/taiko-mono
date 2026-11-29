@@ -206,7 +206,8 @@ contract TestBridge2_processedBitmapUpgrade is TestBridge2BitmapBase {
 
     /// @notice Upgrading a proxy that holds legacy records to this implementation leaves its
     /// storage as it was: the message counter, the owner, every `messageStatus` entry, and an
-    /// empty bitmap, whose slot is untouched. `isMessageProcessed` is false for every legacy message.
+    /// empty bitmap, whose slot is untouched. `getMessageStatus` reports every legacy message by
+    /// its `messageStatus` entry.
     function test_upgradeTo_KeepsLegacyRecordsAndLeavesTheBitmapEmpty() public {
         LegacyMessages memory legacy = _plantLegacyRecords();
         bytes32 counterSlot = vm.load(address(eBridge), bytes32(NEXT_MESSAGE_ID_SLOT));

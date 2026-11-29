@@ -36,8 +36,7 @@ contract ClaimGasMeter {
 /// @notice How `processMessage` records a received message: one bit in a bitmap word that 256
 /// message IDs of a source chain share, plus a `messageStatus` entry only when the message is left
 /// RETRIABLE. Covers the record itself, replays, the independence of IDs, the `getMessageStatus`
-/// view
-/// and the relayer fee.
+/// view, the gas a claim saves and the relayer fee.
 /// @dev `Bridge2_processedBitmapBinding.t.sol` attacks the ID-keyed record with messages that
 /// reuse a processed ID, `Bridge2_processedBitmapUpgrade.t.sol` covers messages recorded before
 /// the bitmap existed, `Bridge2_processedBitmapLifecycle.t.sol` runs the bitmap between two real
@@ -154,9 +153,7 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         // Exactly the five IDs are processed, none of the IDs around them.
         uint64[6] memory unprocessed = [uint64(255), 257, 299, 302, 510, 513];
         for (uint256 i; i < unprocessed.length; ++i) {
-            assertFalse(
-                _isMarked(taikoChainId, unprocessed[i]), "neighbour processed"
-            );
+            assertFalse(_isMarked(taikoChainId, unprocessed[i]), "neighbour processed");
         }
         assertEq(Zachary.balance, 5 * VALUE);
     }
@@ -198,9 +195,7 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         }
         uint64[5] memory unprocessed = [uint64(0), 254, 257, 510, 513];
         for (uint256 i; i < unprocessed.length; ++i) {
-            assertFalse(
-                _isMarked(taikoChainId, unprocessed[i]), "neighbour processed"
-            );
+            assertFalse(_isMarked(taikoChainId, unprocessed[i]), "neighbour processed");
         }
         assertEq(Zachary.balance, 4 * VALUE);
     }
@@ -817,7 +812,8 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     /// @notice Drives the bridge through a seed-chosen sequence of claims, retries and owner
     /// releases and checks it against a reference model after every step: which calls are
     /// accepted, the exact contents of every bitmap word, both records of every message presented
-    /// so far, and that the untouched neighbours of an ID stay unprocessed.
+    /// so far and the status `getMessageStatus` derives from them, and that the untouched
+    /// neighbours of an ID stay unprocessed.
     /// @dev The IDs span 200 to 599, so they fall in three bitmap words, and come from two source
     /// chains. Deliveries succeed or fail depending on a recipient that the sequence switches. One
     /// claim in three reuses an ID presented earlier, as the same message or as a different one,
@@ -1011,18 +1007,14 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
             assertEq(
                 vm.load(address(eBridge), _statusSlot(hash)),
                 bytes32(uint256(modelStatus[hash])),
-                "messageStatus"
+                "messageStatus slot"
             );
-            assertEq(
-                _isMarked(_presented[i].srcChainId, _presented[i].id),
-                _modelMarked(_presented[i]),
-                "isMessageProcessed"
-            );
+            _assertRecord(_presented[i], modelStatus[hash], _modelMarked(_presented[i]));
         }
     }
 
-    /// @dev Asserts that an ID next to the one just presented reads what the model says, which is
-    /// unprocessed unless the sequence processed that ID itself.
+    /// @dev Asserts that the message just presented, moved to an ID next to its own, reads what
+    /// the model says, which is unprocessed unless the sequence processed that ID itself.
     /// @param _message The message just presented.
     /// @param _neighbourId The neighbouring ID.
     function _assertNeighbourMatchesModel(
@@ -1034,10 +1026,8 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     {
         IBridge.Message memory neighbour = _copy(_message);
         neighbour.id = _neighbourId;
-        assertEq(
-            _isMarked(neighbour.srcChainId, _neighbourId),
-            _modelMarked(neighbour),
-            "neighbour"
+        _assertRecord(
+            neighbour, modelStatus[eBridge.hashMessage(neighbour)], _modelMarked(neighbour)
         );
     }
 }

@@ -354,6 +354,39 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
         assertEq(address(eBridge).balance, bridgeBalance - 5 ether - VALUE);
     }
 
+    /// @notice What `getMessageStatus` reports through the recovery. While the forged message
+    /// holds the ID, the genuine message under that ID reads DONE although it was never processed.
+    /// After the release the forged message reads DONE, by the entry of its hash, and the genuine
+    /// one reads NEW, and then DONE once it is processed.
+    function test_getMessageStatus_ForgedReadsDoneAndGenuineReadsNewAfterClearProcessedIds()
+        public
+    {
+        IBridge.Message memory forged = _deliverForged(ID);
+        IBridge.Message memory genuine = _taikoMessage(ID, Zachary);
+        bytes32 forgedHash = eBridge.hashMessage(forged);
+        bytes32 genuineHash = eBridge.hashMessage(genuine);
+
+        // Both read DONE off the same bit, and neither has a status entry.
+        assertEq(uint8(eBridge.getMessageStatus(forged)), uint8(IBridge.Status.DONE));
+        assertEq(uint8(eBridge.getMessageStatus(genuine)), uint8(IBridge.Status.DONE));
+        assertEq(uint8(eBridge.messageStatus(forgedHash)), uint8(IBridge.Status.NEW));
+        assertEq(uint8(eBridge.messageStatus(genuineHash)), uint8(IBridge.Status.NEW));
+
+        _clear(forged);
+
+        assertEq(uint8(eBridge.getMessageStatus(forged)), uint8(IBridge.Status.DONE));
+        assertEq(uint8(eBridge.messageStatus(forgedHash)), uint8(IBridge.Status.DONE));
+        assertEq(uint8(eBridge.getMessageStatus(genuine)), uint8(IBridge.Status.NEW));
+        assertFalse(_isMarked(taikoChainId, ID));
+
+        assertEq(uint8(_process(genuine, Carol)), uint8(IBridge.Status.DONE));
+
+        assertEq(uint8(eBridge.getMessageStatus(genuine)), uint8(IBridge.Status.DONE));
+        assertEq(uint8(eBridge.messageStatus(genuineHash)), uint8(IBridge.Status.NEW));
+        assertEq(uint8(eBridge.getMessageStatus(forged)), uint8(IBridge.Status.DONE));
+        assertTrue(_isMarked(taikoChainId, ID));
+    }
+
     /// @notice A forged message that was left RETRIABLE holds its value in the bridge and could
     /// still be retried. Releasing its ID moves its status entry from RETRIABLE to DONE, so it can
     /// be neither retried nor failed nor processed afterwards, and its value stays in the bridge.
@@ -415,20 +448,23 @@ contract TestBridge2_clearProcessedIds is TestBridge2BitmapBase {
     }
 
     /// @notice The recovery runs while the bridge is paused, as the runbook has it: the pauser
-    /// stops the bridge, the owner releases the forged IDs and checks the records, and only after
-    /// the bridge is unpaused is the genuine message processed.
+    /// stops the bridge, the owner releases the forged IDs and verifies the outcome, a
+    /// `ProcessedIdCleared` event, the forged hash marked DONE and the genuine message reading
+    /// NEW, and only after the bridge is unpaused is the genuine message processed.
     function test_clearProcessedIds_WorksWhilePaused() public {
         IBridge.Message memory forged = _deliverForged(ID);
         IBridge.Message memory genuine = _taikoMessage(ID, Zachary);
+        bytes32 forgedHash = eBridge.hashMessage(forged);
 
         vm.prank(Emma);
         eBridge.pause();
 
+        vm.expectEmit();
+        emit Bridge.ProcessedIdCleared(taikoChainId, ID, forgedHash);
         _clear(forged);
+        assertEq(uint8(eBridge.messageStatus(forgedHash)), uint8(IBridge.Status.DONE));
+        assertEq(uint8(eBridge.getMessageStatus(genuine)), uint8(IBridge.Status.NEW));
         assertFalse(_isMarked(taikoChainId, ID));
-        assertEq(
-            uint8(eBridge.messageStatus(eBridge.hashMessage(forged))), uint8(IBridge.Status.DONE)
-        );
 
         _expectProcessRevert(
             genuine, Carol, FAKE_PROOF, EssentialContract.INVALID_PAUSE_STATUS.selector

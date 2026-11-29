@@ -170,7 +170,8 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
 
     /// @notice On its source chain a message is tracked in `messageStatus` only: recalling a
     /// message that failed on Taiko writes the status entry on Ethereum and no bitmap word, and
-    /// `isMessageProcessed` stays false there, while on Taiko the message has both records.
+    /// its ID stays unmarked there, while on Taiko the message has both records. Each bridge
+    /// reports its own half of the message's life: RECALLED on Ethereum, FAILED on Taiko.
     function test_recallMessage_SourceSideWritesOnlyTheMessageStatus() public {
         IBridge.Message memory sent = _send(Bob, address(rejectingRecipient));
         bytes32 hash = eBridge.hashMessage(sent);
@@ -204,6 +205,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         assertEq(_word(taikoChainId, sent.id), 0, "bitmap word under Taiko's ID");
         _assertRecord(sent, IBridge.Status.RECALLED, false);
         assertFalse(_isMarked(taikoChainId, sent.id));
+        assertEq(uint8(eBridge.getMessageStatus(sent)), uint8(IBridge.Status.RECALLED));
         assertEq(Bob.balance, VALUE);
 
         _expectRecallRevert(sent, SOME_PROOF, Bridge.B_INVALID_STATUS.selector);
@@ -332,24 +334,32 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         );
     }
 
-    /// @dev Asserts both records the Taiko bridge keeps of a received message.
-    /// @param _sent The message.
+    /// @dev Asserts both records the Taiko bridge keeps of a message it received, and that its
+    /// `getMessageStatus`, asked on Taiko, reports what follows from them: the `messageStatus`
+    /// entry if there is one, otherwise DONE if the ID is marked, otherwise NEW.
+    /// @param _sent The message, destined for Taiko.
     /// @param _status The expected `messageStatus` entry.
-    /// @param _processed The expected `isMessageProcessed` answer for its source chain and ID.
+    /// @param _marked Whether the message's ID is expected to be marked in the bitmap.
     function _assertTaikoRecord(
         IBridge.Message memory _sent,
         IBridge.Status _status,
-        bool _processed
+        bool _marked
     )
         private
-        view
+        onTaiko
     {
         bytes32 hash = taikoBridge.hashMessage(_sent);
         assertEq(uint8(taikoBridge.messageStatus(hash)), uint8(_status), "messageStatus on Taiko");
         assertEq(
-            taikoBridge.isMessageProcessed(_sent.srcChainId, _sent.id),
-            _processed,
-            "isMessageProcessed on Taiko"
+            _isMarked(taikoBridge, _sent.srcChainId, _sent.id),
+            _marked,
+            "bit of the message ID on Taiko"
+        );
+
+        IBridge.Status reported =
+            _status == IBridge.Status.NEW && _marked ? IBridge.Status.DONE : _status;
+        assertEq(
+            uint8(taikoBridge.getMessageStatus(_sent)), uint8(reported), "getMessageStatus on Taiko"
         );
     }
 }

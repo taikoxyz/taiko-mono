@@ -271,7 +271,12 @@ abstract contract CommonTest is Test, Script {
     /// RETRIABLE first: `retryMessage` records its delivery as DONE in `messageStatus`.
     /// @param _bridge The bridge on the message's destination chain.
     /// @param _message The message.
-    function _assertMessageDelivered(Bridge _bridge, IBridge.Message memory _message) internal {
+    function _assertMessageDelivered(
+        Bridge _bridge,
+        IBridge.Message memory _message
+    )
+        internal
+    {
         assertEq(
             uint8(_getMessageStatusOnDestChain(_bridge, _message)),
             uint8(IBridge.Status.DONE),
@@ -291,7 +296,12 @@ abstract contract CommonTest is Test, Script {
     /// well.
     /// @param _bridge The bridge on the message's destination chain.
     /// @param _message The message.
-    function _assertMessageUnprocessed(Bridge _bridge, IBridge.Message memory _message) internal {
+    function _assertMessageUnprocessed(
+        Bridge _bridge,
+        IBridge.Message memory _message
+    )
+        internal
+    {
         assertEq(
             uint8(_getMessageStatusOnDestChain(_bridge, _message)),
             uint8(IBridge.Status.NEW),

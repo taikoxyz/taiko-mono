@@ -186,7 +186,7 @@ contract TestBridge2_processMessagePayouts is TestBridge2Base {
 
     /// @dev A delivered message is recorded by its ID alone, so both payouts see it reported as
     /// DONE with no status entry behind it.
-    function test_processMessage_payoutsObserveProcessedIdOfDeliveredMessage() public {
+    function test_processMessage_payoutsObserveDoneStatus() public {
         _assertPayoutSequence(true);
     }
 
