@@ -146,7 +146,7 @@ interface IBridge {
     /// @param _id The message ID assigned by the source chain's bridge.
     /// @return processed_ True if `processMessage` has handled a message with this ID from this
     /// source chain.
-    function isIdProcessed(
+    function isMessageProcessed(
         uint64 _srcChainId,
         uint64 _id
     )

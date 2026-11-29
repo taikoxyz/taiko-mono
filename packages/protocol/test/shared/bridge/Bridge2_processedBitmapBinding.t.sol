@@ -41,29 +41,15 @@ contract BitmapReenteringRecipient is IMessageInvocable {
 /// one thing that must not follow from that: a message that merely shares the ID of a processed
 /// message being retried, failed or processed in its place.
 /// @dev The forged messages here would all pass signal verification, because the fixture's signal
-/// service accepts every proof. Nothing but the bridge's own records stops them. In production a
-/// forged message additionally cannot be proven, since the source bridge assigns each ID once.
-/// @dev Every scenario runs with the legacy `messageStatus` check still on and with it ended, in
-/// which case the bitmap alone decides whether a message at or above the cutoff is processed.
+/// service accepts every proof. Nothing but the bridge's own records stops them: the bit of the
+/// ID turns `processMessage` away, which fails closed, and the `messageStatus` entry, keyed by
+/// message hash, is what `retryMessage` and `failMessage` need and a forgery does not have. In
+/// production a forged message additionally cannot be proven, since the source bridge assigns
+/// each ID once.
 /// @custom:security-contact security@taiko.xyz
 contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
-    uint64 private constant CUTOFF = 300;
-
     /// @dev The ID of the genuine message that the forgeries reuse.
     uint64 private constant ID = 1000;
-
-    /// @dev The implementation of a first bitmap deployment: the legacy check never ends.
-    address private implLegacyCheckOn;
-
-    /// @dev The implementation of a later deployment: the legacy check ends at the cutoff.
-    address private implLegacyCheckEnded;
-
-    /// @notice Deploys the fixture and both implementations.
-    function setUp() public override {
-        super.setUp();
-        implLegacyCheckOn = _newBridgeImpl(CUTOFF, NEVER);
-        implLegacyCheckEnded = _newBridgeImpl(CUTOFF, CUTOFF);
-    }
 
     // ---------------------------------------------------------------
     // A message left RETRIABLE
@@ -73,14 +59,7 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
     /// recipient, value, owner, data or anything else, cannot be retried, failed or processed, and
     /// the genuine message is still retried exactly once.
     function test_retryMessage_RevertWhen_MessageOnlySharesIdOfRetriableMessage() public {
-        _assertForgeriesGetNothing(implLegacyCheckOn, true);
-    }
-
-    /// @notice Same as above when the bitmap alone decides whether a message is processed.
-    function test_retryMessage_RevertWhen_MessageOnlySharesIdOfRetriableMessageAndLegacyCheckEnded()
-        public
-    {
-        _assertForgeriesGetNothing(implLegacyCheckEnded, true);
+        _assertForgeriesGetNothing(true);
     }
 
     // ---------------------------------------------------------------
@@ -90,14 +69,7 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
     /// @notice A message that shares the source chain and ID of a delivered message, but differs
     /// in recipient, value, owner, data or anything else, cannot be processed, retried or failed.
     function test_processMessage_RevertWhen_MessageOnlySharesIdOfDeliveredMessage() public {
-        _assertForgeriesGetNothing(implLegacyCheckOn, false);
-    }
-
-    /// @notice Same as above when the bitmap alone decides whether a message is processed.
-    function test_processMessage_RevertWhen_MessageOnlySharesIdOfDeliveredMessageAndLegacyCheckEnded()
-        public
-    {
-        _assertForgeriesGetNothing(implLegacyCheckEnded, false);
+        _assertForgeriesGetNothing(false);
     }
 
     // ---------------------------------------------------------------
@@ -109,15 +81,12 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
     /// @param _forged The forged message. Its ID and chain IDs are overwritten with the genuine
     /// message's, everything else is the fuzzer's.
     /// @param _retriable Whether the genuine message was left RETRIABLE rather than delivered.
-    /// @param _legacyCheckEnded Whether the bitmap alone decides, without the legacy check.
     function testFuzz_retryMessage_RevertWhen_AnyMessageOnlySharesIdOfProcessedMessage(
         IBridge.Message memory _forged,
-        bool _retriable,
-        bool _legacyCheckEnded
+        bool _retriable
     )
         public
     {
-        _upgradeBridgeTo(_legacyCheckEnded ? implLegacyCheckEnded : implLegacyCheckOn);
         IBridge.Message memory genuine = _processGenuine(_retriable);
 
         _forged.id = genuine.id;
@@ -135,7 +104,7 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
         assertEq(_forged.destOwner.balance, ownerBalance, "forged owner balance");
         assertEq(_forged.to.balance, recipientBalance, "forged recipient balance");
         assertEq(_word(taikoChainId, ID), _bit(ID), "bitmap word");
-        _assertGenuineStatus(genuine, _retriable);
+        _assertGenuineRecord(genuine, _retriable);
     }
 
     // ---------------------------------------------------------------
@@ -146,7 +115,6 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
     /// uses that window to process a second message with the same ID is stopped by the reentrancy
     /// lock, and by the bit once the first claim has completed.
     function test_processMessage_RevertWhen_RecipientProcessesSameIdDuringItsInvocation() public {
-        _upgradeBridgeTo(implLegacyCheckEnded);
         BitmapReenteringRecipient recipient = new BitmapReenteringRecipient();
 
         IBridge.Message memory genuine = _taikoMessage(ID, address(recipient));
@@ -183,10 +151,8 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
 
     /// @dev Runs the forgery scenario: a genuine message with `ID` is processed, a series of
     /// forgeries that reuse its ID is thrown at every entry point, and nothing may come of it.
-    /// @param _impl The bridge implementation to run on.
     /// @param _retriable Whether the genuine message is left RETRIABLE rather than delivered.
-    function _assertForgeriesGetNothing(address _impl, bool _retriable) private {
-        _upgradeBridgeTo(_impl);
+    function _assertForgeriesGetNothing(bool _retriable) private {
         IBridge.Message memory genuine = _processGenuine(_retriable);
         IBridge.Message[] memory forgeries = _forgeries(genuine);
         uint256 bridgeBalance = address(eBridge).balance;
@@ -198,14 +164,14 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
         assertEq(address(eBridge).balance, bridgeBalance, "bridge balance");
         assertEq(David.balance, 0, "attacker balance");
         assertEq(_word(taikoChainId, ID), _bit(ID), "bitmap word");
-        _assertGenuineStatus(genuine, _retriable);
+        _assertGenuineRecord(genuine, _retriable);
         if (!_retriable) return;
 
         // The genuine message is still the one message with this ID that can be retried, and it
         // pays its own value to its own recipient.
         vm.prank(Carol);
         eBridge.retryMessage(genuine, false);
-        _assertStatus(genuine, IBridge.Status.DONE, IBridge.Status.DONE);
+        _assertRecord(genuine, IBridge.Status.DONE, true);
         assertEq(address(rejectingRecipient).balance, VALUE);
         assertEq(address(eBridge).balance, bridgeBalance - VALUE, "bridge balance");
 
@@ -228,21 +194,19 @@ contract TestBridge2_processedBitmapBinding is TestBridge2BitmapBase {
         rejectingRecipient.setRejecting(false);
     }
 
-    /// @dev Asserts that the genuine message still has the status its processing gave it.
+    /// @dev Asserts that the genuine message still has the records its processing gave it.
     /// @param _genuine The genuine message.
     /// @param _retriable Whether it was left RETRIABLE rather than delivered.
-    function _assertGenuineStatus(
+    function _assertGenuineRecord(
         IBridge.Message memory _genuine,
         bool _retriable
     )
         private
         view
     {
-        if (_retriable) {
-            _assertStatus(_genuine, IBridge.Status.RETRIABLE, IBridge.Status.RETRIABLE);
-        } else {
-            _assertStatus(_genuine, IBridge.Status.NEW, IBridge.Status.DONE);
-        }
+        _assertRecord(
+            _genuine, _retriable ? IBridge.Status.RETRIABLE : IBridge.Status.NEW, true
+        );
     }
 
     /// @dev Builds the forgeries: copies of the genuine message that keep its source chain and ID

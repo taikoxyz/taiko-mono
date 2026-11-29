@@ -107,7 +107,7 @@ Finally, any unused funds are sent back to the user as a refund.
 
 `processMessage` records every received message as one bit, keyed by source chain and message ID. 256 consecutive IDs share a storage word, so 255 of every 256 claims rewrite an existing slot instead of creating one. This matters after Glamsterdam, where creating a slot costs about 110,000 gas and rewriting one about 12,100.
 
-**Reading a message's status on its destination chain.** Read `messageStatus(msgHash)` first. If it is anything other than "NEW", that is the status. If it is "NEW", call `isIdProcessed(srcChainId, id)`: true means the message has been delivered ("DONE"), false means it has not been processed. A bridge that has not been upgraded yet has no `isIdProcessed` and the call reverts; treat that as false. `isIdProcessed` is keyed by source chain and ID alone and does not authenticate a message, so ask it about a message taken from the source chain's `MessageSent` event.
+**Reading a message's status on its destination chain.** Read `messageStatus(msgHash)` first. If it is anything other than "NEW", that is the status. If it is "NEW", call `isMessageProcessed(srcChainId, id)`: true means the message has been delivered ("DONE"), false means it has not been processed. A bridge that has not been upgraded yet has no `isMessageProcessed` and the call reverts; treat that as false. `isMessageProcessed` is keyed by source chain and ID alone and does not authenticate a message, so ask it about a message taken from the source chain's `MessageSent` event.
 
 **Rules that come with the bitmap.**
 
@@ -121,7 +121,7 @@ Finally, any unused funds are sent back to the user as a refund.
 1. Pause the bridge and close the hole that let the proof verify.
 2. Collect every forged message from the `MessageProcessed` events of the forged `processMessage` transactions on this chain. Check each one against the source chain: no `MessageSent` event carries its hash.
 3. Call `clearProcessedIds(forgedMessages)`. For each message this clears the ID's bit and marks the message's hash "DONE", so the forged message cannot be processed or retried again while the legacy status check is in place.
-4. Verify that `isIdProcessed(srcChainId, id)` is false and `messageStatus(forgedHash)` is "DONE" for each one, then unpause.
+4. Verify that `isMessageProcessed(srcChainId, id)` is false and `messageStatus(forgedHash)` is "DONE" for each one, then unpause.
 
 Two cautions. The bitmap does not record which message took an ID, so `clearProcessedIds` cannot check that the message passed to it is the one that did: releasing an ID that a genuine message took would let that message be processed a second time. And a message passed to `clearProcessedIds` can never be processed afterwards, so never pass a genuine message. The relayer and the UI derive a delivered status from the bit, so a genuine message whose ID was taken shows as delivered until the ID is released.
 

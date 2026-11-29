@@ -126,7 +126,7 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @notice Mapping to store the status of a message from its hash.
     /// @dev Slot 2.
     /// @dev A received message that its `processMessage` call delivers gets no entry here and
-    /// reads as `NEW`: it is recorded in the processed-ID bitmap instead, see `isIdProcessed`.
+    /// reads as `NEW`: it is recorded in the processed-ID bitmap instead, see `isMessageProcessed`.
     /// Only a received message left `RETRIABLE` gets an entry, which `retryMessage` and
     /// `failMessage` then update.
     mapping(bytes32 msgHash => Status status) public messageStatus;
@@ -574,7 +574,7 @@ contract Bridge is EssentialResolverContract, IBridge {
     }
 
     /// @inheritdoc IBridge
-    function isIdProcessed(
+    function isMessageProcessed(
         uint64 _srcChainId,
         uint64 _id
     )
@@ -582,7 +582,7 @@ contract Bridge is EssentialResolverContract, IBridge {
         view
         returns (bool processed_)
     {
-        return _isIdProcessed(_srcChainId, _id);
+        return _isMessageProcessed(_srcChainId, _id);
     }
 
     /// @inheritdoc IBridge
@@ -814,7 +814,7 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @param _message The message.
     /// @param _msgHash The hash of the message.
     function _checkUnprocessed(Message calldata _message, bytes32 _msgHash) private view {
-        if (_isIdProcessed(_message.srcChainId, _message.id)) revert B_INVALID_STATUS();
+        if (_isMessageProcessed(_message.srcChainId, _message.id)) revert B_INVALID_STATUS();
 
         // Legacy status check. A message processed before the bitmap existed is recorded in
         // `messageStatus` only, and so is a hash that `init3` or `clearProcessedIds` marked DONE.
@@ -834,7 +834,7 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// @param _srcChainId The source chain ID of the message.
     /// @param _id The message ID.
     /// @return True if `processMessage` has handled a message with this ID from this chain.
-    function _isIdProcessed(uint64 _srcChainId, uint64 _id) private view returns (bool) {
+    function _isMessageProcessed(uint64 _srcChainId, uint64 _id) private view returns (bool) {
         uint256 bits = _processedIds[_srcChainId][uint256(_id) >> 8];
         return (bits >> (uint256(_id) & 255)) & 1 == 1;
     }

@@ -11,31 +11,20 @@ import {
 
 /// @title TestBridge2_processedBitmapLifecycle
 /// @notice The bitmap between two real bridges: messages get their IDs from the Ethereum bridge's
-/// counter, are claimed on a Taiko bridge whose cutoff they cross, and are recalled on Ethereum.
+/// counter, are claimed on a Taiko bridge, and are recalled on Ethereum.
 /// @dev Unlike the other bitmap tests, signal verification is real here. Both chains run
 /// `SignalService_ReadingRemoteStorageWithCache`, so a claim on Taiko needs the Ethereum bridge to
 /// really have sent the message, and a recall on Ethereum needs the Taiko bridge to really have
 /// sent the failure signal. The merkle proof itself is replaced by a read of the other signal
 /// service's storage.
-/// @dev The Taiko bridge counts Ethereum's message IDs against a cutoff of 2. The Ethereum bridge
-/// runs with a cutoff of 0, which counts Taiko's IDs and must not affect the messages it sends.
 /// @custom:security-contact security@taiko.xyz
 contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
-    /// @dev The Taiko bridge's cutoff for Ethereum's message IDs.
-    uint64 private constant CUTOFF = 2;
-
     /// @dev The slot that holds `Bridge.nextMessageId` in its second 8 bytes, see
     /// `Bridge_Layout.sol`.
     uint256 private constant NEXT_MESSAGE_ID_SLOT = 251;
 
     SignalService private tSignalService;
     Bridge private taikoBridge;
-
-    /// @notice Deploys the fixture and puts the Ethereum bridge on a bitmap implementation too.
-    function setUp() public override {
-        super.setUp();
-        _upgradeBridge(0, NEVER);
-    }
 
     /// @dev Links the two signal services in both directions and deploys the Taiko bridge.
     function setUpOnTaiko() internal override {
@@ -52,15 +41,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
 
         taikoBridge = deployBridge(
             address(
-                new Bridge(
-                    address(resolver),
-                    address(tSignalService),
-                    address(0),
-                    address(0),
-                    true,
-                    CUTOFF,
-                    NEVER
-                )
+                new Bridge(address(resolver), address(tSignalService), address(0), address(0), true)
             )
         );
         vm.deal(address(taikoBridge), 10_000 ether);
@@ -70,43 +51,46 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
     // processMessage
     // ---------------------------------------------------------------
 
-    /// @notice Messages numbered by the Ethereum bridge cross the Taiko bridge's cutoff: the IDs 0
-    /// and 1 are recorded in `messageStatus`, the IDs 2 and 3 share one bitmap word, and every one
-    /// of them is claimed once and only once.
-    function test_processMessage_SequentialIdsFromTheSourceBridgeCrossTheCutoff() public {
+    /// @notice Messages numbered by the Ethereum bridge's counter share one bitmap word on the
+    /// Taiko bridge: each claim writes that one slot and nothing else, and every message is
+    /// claimed once and only once. The Ethereum bridge, which sent them, records nothing.
+    function test_processMessage_SequentialIdsFromTheSourceBridgeShareOneWord() public {
         IBridge.Message[4] memory sent;
         for (uint256 i; i < sent.length; ++i) {
             sent[i] = _send(Bob, Zachary);
             assertEq(sent[i].id, i);
         }
-        bytes32 wordSlot = _wordSlot(ethereumChainId, CUTOFF);
+        bytes32 wordSlot = _wordSlot(ethereumChainId, 0);
 
-        // Unproven, a message is not claimed on either side of the cutoff.
+        // Unproven, a message is not claimed and leaves no record.
         _expectProcessRevert(sent[0], FAKE_PROOF, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
-        _expectProcessRevert(sent[2], FAKE_PROOF, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
+        _assertTaikoRecord(sent[0], IBridge.Status.NEW, false);
 
+        uint256 expected;
         for (uint256 i; i < sent.length; ++i) {
-            bytes32 hash = taikoBridge.hashMessage(sent[i]);
             bytes32[] memory writes = _processOnTaiko(sent[i], IBridge.Status.DONE);
             assertEq(writes.length, 1, "bridge storage writes");
+            assertEq(writes[0], wordSlot, "written slot");
 
-            if (sent[i].id < CUTOFF) {
-                assertEq(writes[0], _statusSlot(hash), "written slot below the cutoff");
-                _assertTaikoStatus(sent[i], IBridge.Status.DONE, IBridge.Status.DONE);
-            } else {
-                assertEq(writes[0], wordSlot, "written slot at or above the cutoff");
-                _assertTaikoStatus(sent[i], IBridge.Status.NEW, IBridge.Status.DONE);
-            }
+            expected |= _bit(sent[i].id);
+            assertEq(vm.load(address(taikoBridge), wordSlot), bytes32(expected), "bitmap word");
+            _assertTaikoRecord(sent[i], IBridge.Status.NEW, true);
         }
 
-        assertEq(vm.load(address(taikoBridge), wordSlot), bytes32(_bit(2) | _bit(3)));
+        assertEq(expected, 15);
         assertEq(Zachary.balance, 4 * VALUE);
 
         for (uint256 i; i < sent.length; ++i) {
             _expectProcessRevert(sent[i], SOME_PROOF, Bridge.B_INVALID_STATUS.selector);
             _expectProcessRevert(sent[i], FAKE_PROOF, Bridge.B_INVALID_STATUS.selector);
+
+            // On its source chain the message has no record of either kind.
+            _assertRecord(sent[i], IBridge.Status.NEW, false);
+            assertFalse(eBridge.isIdProcessed(taikoChainId, sent[i].id));
         }
         assertEq(Zachary.balance, 4 * VALUE);
+        assertEq(_word(ethereumChainId, 0), 0, "source bridge's word under its own chain ID");
+        assertEq(_word(taikoChainId, 0), 0, "source bridge's word under Taiko's ID");
     }
 
     /// @notice SIMULATED SOURCE FAULT: if the source bridge ever assigned a processed ID to a
@@ -121,12 +105,12 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         _send(Bob, Zachary);
         _send(Bob, Zachary);
         IBridge.Message memory first = _send(Bob, Zachary);
-        assertEq(first.id, CUTOFF);
+        assertEq(first.id, 2);
         _processOnTaiko(first, IBridge.Status.DONE);
 
         // Rewind the Ethereum bridge's counter and send another message under the same ID.
-        vm.store(address(eBridge), bytes32(NEXT_MESSAGE_ID_SLOT), bytes32(uint256(CUTOFF) << 64));
-        assertEq(eBridge.nextMessageId(), CUTOFF);
+        vm.store(address(eBridge), bytes32(NEXT_MESSAGE_ID_SLOT), bytes32(uint256(first.id) << 64));
+        assertEq(eBridge.nextMessageId(), first.id);
         IBridge.Message memory second = _send(David, David);
         assertEq(second.id, first.id);
         assertTrue(taikoBridge.hashMessage(second) != taikoBridge.hashMessage(first));
@@ -137,7 +121,7 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         assertTrue(taikoBridge.isMessageReceived(second, SOME_PROOF));
         vm.chainId(ethereumChainId);
         _expectProcessRevert(second, SOME_PROOF, Bridge.B_INVALID_STATUS.selector);
-        _assertTaikoStatus(second, IBridge.Status.NEW, IBridge.Status.DONE);
+        _assertTaikoRecord(second, IBridge.Status.NEW, true);
         _assertNotFailableOrRetriableOnTaiko(second, David);
 
         // Never failed on Taiko, it cannot be recalled on Ethereum either.
@@ -150,20 +134,18 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
     // recallMessage
     // ---------------------------------------------------------------
 
-    /// @notice A message that was delivered on the bitmap cannot be recalled on its source chain:
-    /// the destination bridge refuses to fail it, so the failure signal a recall has to verify
-    /// never exists, and the sender gets no refund on top of the delivery.
+    /// @notice A message that was delivered cannot be recalled on its source chain: it has no
+    /// status entry on the destination, but the destination bridge still refuses to fail it, so
+    /// the failure signal a recall has to verify never exists, and the sender gets no refund on
+    /// top of the delivery.
     function test_recallMessage_RevertWhen_MessageWasDeliveredOnTheBitmap() public {
-        _send(Bob, Zachary);
-        _send(Bob, Zachary);
         IBridge.Message memory sent = _send(Bob, Zachary);
         bytes32 hash = eBridge.hashMessage(sent);
         bytes32 failureSignal = eBridge.signalForFailedMessage(hash);
-        assertEq(sent.id, CUTOFF);
         uint256 ethereumBalance = address(eBridge).balance;
 
         _processOnTaiko(sent, IBridge.Status.DONE);
-        _assertTaikoStatus(sent, IBridge.Status.NEW, IBridge.Status.DONE);
+        _assertTaikoRecord(sent, IBridge.Status.NEW, true);
         assertEq(Zachary.balance, VALUE);
 
         // Delivered on Taiko, the message cannot be failed there, and no failure signal exists.
@@ -180,37 +162,32 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         _expectRecallRevert(sent, SOME_PROOF, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
         _expectRecallRevert(sent, FAKE_PROOF, Bridge.B_SIGNAL_NOT_RECEIVED.selector);
 
-        _assertStatus(sent, IBridge.Status.NEW, IBridge.Status.NEW);
+        _assertRecord(sent, IBridge.Status.NEW, false);
         assertEq(Bob.balance, 0, "sender was refunded");
         assertEq(address(eBridge).balance, ethereumBalance, "source bridge balance");
         assertEq(Zachary.balance, VALUE);
     }
 
-    /// @notice On its source chain a message is tracked in `messageStatus` whatever its ID: the
-    /// Ethereum bridge's cutoff counts Taiko's IDs, so recalling one of its own messages with an ID
-    /// at or above that cutoff writes the status entry and no bitmap word, and `getMessageStatus`
-    /// reports NEW and then RECALLED there, and FAILED on Taiko.
-    function test_recallMessage_SourceSideUsesMessageStatusAtOrAboveCutoff() public {
-        _send(Bob, Zachary);
-        _send(Bob, Zachary);
+    /// @notice On its source chain a message is tracked in `messageStatus` only: recalling a
+    /// message that failed on Taiko writes the status entry on Ethereum and no bitmap word, and
+    /// `isIdProcessed` stays false there, while on Taiko the message has both records.
+    function test_recallMessage_SourceSideWritesOnlyTheMessageStatus() public {
         IBridge.Message memory sent = _send(Bob, address(rejectingRecipient));
         bytes32 hash = eBridge.hashMessage(sent);
-        assertEq(sent.id, CUTOFF);
-        assertGe(sent.id, eBridge.cutoffMessageId());
-        _assertStatus(sent, IBridge.Status.NEW, IBridge.Status.NEW);
+        _assertRecord(sent, IBridge.Status.NEW, false);
 
         // Taiko: the delivery fails, which sets the bit and the RETRIABLE entry, and Bob gives up.
         bytes32[] memory writes = _processOnTaiko(sent, IBridge.Status.RETRIABLE);
         assertEq(writes.length, 2, "bridge storage writes");
-        assertEq(writes[0], _wordSlot(ethereumChainId, CUTOFF));
+        assertEq(writes[0], _wordSlot(ethereumChainId, sent.id));
         assertEq(writes[1], _statusSlot(hash));
-        _assertTaikoStatus(sent, IBridge.Status.RETRIABLE, IBridge.Status.RETRIABLE);
+        _assertTaikoRecord(sent, IBridge.Status.RETRIABLE, true);
 
         vm.chainId(taikoChainId);
         vm.prank(Bob);
         taikoBridge.failMessage(sent);
         vm.chainId(ethereumChainId);
-        _assertTaikoStatus(sent, IBridge.Status.FAILED, IBridge.Status.FAILED);
+        _assertTaikoRecord(sent, IBridge.Status.FAILED, true);
         _expectProcessRevert(sent, SOME_PROOF, Bridge.B_INVALID_STATUS.selector);
 
         // Ethereum: the recall verifies the failure signal and records RECALLED by hash.
@@ -225,12 +202,13 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         assertEq(writes[0], _statusSlot(hash), "written slot");
         assertEq(_word(ethereumChainId, sent.id), 0, "bitmap word under this chain's ID");
         assertEq(_word(taikoChainId, sent.id), 0, "bitmap word under Taiko's ID");
-        _assertStatus(sent, IBridge.Status.RECALLED, IBridge.Status.RECALLED);
+        _assertRecord(sent, IBridge.Status.RECALLED, false);
+        assertFalse(eBridge.isIdProcessed(taikoChainId, sent.id));
         assertEq(Bob.balance, VALUE);
 
         _expectRecallRevert(sent, SOME_PROOF, Bridge.B_INVALID_STATUS.selector);
         assertEq(Bob.balance, VALUE);
-        _assertTaikoStatus(sent, IBridge.Status.FAILED, IBridge.Status.FAILED);
+        _assertTaikoRecord(sent, IBridge.Status.FAILED, true);
     }
 
     // ---------------------------------------------------------------
@@ -354,24 +332,24 @@ contract TestBridge2_processedBitmapLifecycle is TestBridge2BitmapBase {
         );
     }
 
-    /// @dev Asserts both views of a message's status on the Taiko bridge.
+    /// @dev Asserts both records the Taiko bridge keeps of a received message.
     /// @param _sent The message.
-    /// @param _raw The expected `messageStatus` entry.
-    /// @param _reported The expected `getMessageStatus` answer.
-    function _assertTaikoStatus(
+    /// @param _status The expected `messageStatus` entry.
+    /// @param _idProcessed The expected `isIdProcessed` answer for its source chain and ID.
+    function _assertTaikoRecord(
         IBridge.Message memory _sent,
-        IBridge.Status _raw,
-        IBridge.Status _reported
+        IBridge.Status _status,
+        bool _idProcessed
     )
         private
-        onTaiko
+        view
     {
         bytes32 hash = taikoBridge.hashMessage(_sent);
-        assertEq(uint8(taikoBridge.messageStatus(hash)), uint8(_raw), "messageStatus on Taiko");
+        assertEq(uint8(taikoBridge.messageStatus(hash)), uint8(_status), "messageStatus on Taiko");
         assertEq(
-            uint8(taikoBridge.getMessageStatus(_sent)),
-            uint8(_reported),
-            "getMessageStatus on Taiko"
+            taikoBridge.isIdProcessed(_sent.srcChainId, _sent.id),
+            _idProcessed,
+            "isIdProcessed on Taiko"
         );
     }
 }

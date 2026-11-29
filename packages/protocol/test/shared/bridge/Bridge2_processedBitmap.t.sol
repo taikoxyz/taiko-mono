@@ -8,80 +8,53 @@ import { IBridge } from "src/shared/bridge/IBridge.sol";
 import { LibAddress } from "src/shared/libs/LibAddress.sol";
 
 /// @title TestBridge2_processedBitmap
-/// @notice How `processMessage` records a received message once its ID is at or above
-/// `cutoffMessageId`: one bit in a bitmap word shared by 256 IDs, plus a `messageStatus` entry only
-/// when the message is left RETRIABLE.
-/// @dev The bridge runs with a cutoff of 300 and a legacy check that never ends, the configuration
-/// of a first bitmap deployment. 300 is not a multiple of 256, so the IDs 256 to 299 lie in the
-/// first bitmap word that is used while they are still recorded in `messageStatus`.
+/// @notice How `processMessage` records a received message: one bit in a bitmap word that 256
+/// message IDs of a source chain share, plus a `messageStatus` entry only when the message is left
+/// RETRIABLE. Covers the record itself, replays, the independence of IDs, the `isIdProcessed` view
+/// and the relayer fee.
+/// @dev `Bridge2_processedBitmapBinding.t.sol` attacks the ID-keyed record with messages that
+/// reuse a processed ID, `Bridge2_processedBitmapUpgrade.t.sol` covers messages recorded before
+/// the bitmap existed, `Bridge2_processedBitmapLifecycle.t.sol` runs the bitmap between two real
+/// bridges, and `Bridge2_clearProcessedIds.t.sol` covers the owner's recovery function.
 /// @custom:security-contact security@taiko.xyz
 contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
-    uint64 private constant CUTOFF = 300;
+    /// @dev A message ID in the second bitmap word, away from both of its ends.
+    uint64 private constant ID = 300;
+
+    /// @dev The slot that holds `Bridge.nextMessageId`, see `Bridge_Layout.sol`.
+    uint256 private constant NEXT_MESSAGE_ID_SLOT = 251;
 
     /// @dev The number of steps of the reference-model fuzz test.
-    uint256 private constant FUZZ_STEPS = 24;
+    uint256 private constant FUZZ_STEPS = 32;
 
     /// @dev Reference model: the bitmap words a correct bridge holds, by source chain and word.
     mapping(uint64 srcChainId => mapping(uint256 wordIndex => uint256 bits)) private modelWords;
 
-    /// @dev Reference model: the status of every message the fuzz test has had processed.
+    /// @dev Reference model: the `messageStatus` entry a correct bridge holds for a message hash.
     mapping(bytes32 msgHash => IBridge.Status status) private modelStatus;
 
-    /// @notice Deploys the fixture and installs the bitmap implementation.
-    function setUp() public override {
-        super.setUp();
-        _upgradeBridge(CUTOFF, NEVER);
-    }
+    /// @dev Reference model: the Ether a correct bridge has paid out to message recipients.
+    uint256 private modelPaid;
 
     // ---------------------------------------------------------------
-    // Below the cutoff
+    // Delivered on the first try
     // ---------------------------------------------------------------
 
-    /// @notice Below the cutoff a claim is recorded as before: in the `messageStatus` entry of its
-    /// hash and nowhere else, whether it is delivered or left retriable.
-    function test_processMessage_BelowCutoffWritesOnlyTheMessageStatusSlot() public {
-        IBridge.Message memory delivered = _taikoMessage(CUTOFF - 1, Zachary);
-        bytes32 hash = eBridge.hashMessage(delivered);
-
-        vm.expectEmit();
-        emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
-        (IBridge.Status status,, bytes32[] memory writes) = _processRecordingAccesses(delivered);
-
-        assertEq(uint8(status), uint8(IBridge.Status.DONE));
-        assertEq(writes.length, 1, "bridge storage writes");
-        assertEq(writes[0], _statusSlot(hash), "written slot");
-        _assertStatus(delivered, IBridge.Status.DONE, IBridge.Status.DONE);
-        assertEq(Zachary.balance, VALUE);
-        _assertNotProcessable(delivered);
-
-        IBridge.Message memory parked = _taikoMessage(CUTOFF - 2, address(rejectingRecipient));
-        hash = eBridge.hashMessage(parked);
-        (status,, writes) = _processRecordingAccesses(parked);
-
-        assertEq(uint8(status), uint8(IBridge.Status.RETRIABLE));
-        assertEq(writes.length, 1, "bridge storage writes");
-        assertEq(writes[0], _statusSlot(hash), "written slot");
-        _assertStatus(parked, IBridge.Status.RETRIABLE, IBridge.Status.RETRIABLE);
-        _assertNotProcessable(parked);
-
-        // Both IDs lie in the word the cutoff ID uses, and neither left a bit in it.
-        assertEq(_wordSlot(taikoChainId, CUTOFF - 1), _wordSlot(taikoChainId, CUTOFF));
-        assertEq(_word(taikoChainId, CUTOFF), 0, "bitmap word");
-    }
-
-    // ---------------------------------------------------------------
-    // At or above the cutoff, delivered on the first try
-    // ---------------------------------------------------------------
-
-    /// @notice A message at the cutoff that is delivered by its first `processMessage` call sets
-    /// its bit and writes nothing else: no `messageStatus` entry is created, and both events are
-    /// emitted as before.
-    function test_processMessage_AtCutoffWritesOnlyTheBitmapWord() public {
-        IBridge.Message memory message = _taikoMessage(CUTOFF, Zachary);
+    /// @notice A message delivered by its `processMessage` call sets exactly its bit and writes
+    /// nothing else: no `messageStatus` entry is created, and both events are emitted as before.
+    function test_processMessage_DeliveredMessageSetsOnlyItsBit() public {
+        IBridge.Message memory message = _taikoMessage(ID, Zachary);
         bytes32 hash = eBridge.hashMessage(message);
+        // The location of the bit, spelled out: word 1 of Taiko's words, in the mapping at slot
+        // 257, bit 300 - 256 = 44.
+        bytes32 wordSlot =
+            keccak256(abi.encode(uint256(1), keccak256(abi.encode(uint256(taikoChainId), 257))));
+        assertEq(_wordSlot(taikoChainId, ID), wordSlot);
+        assertEq(_bit(ID), uint256(1) << 44);
         // The message carries no fee, so no gas is measured.
         Bridge.ProcessingStats memory stats;
         stats.processedByRelayer = true;
+        _assertRecord(message, IBridge.Status.NEW, false);
 
         vm.expectEmit();
         emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
@@ -91,201 +64,186 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
 
         assertEq(uint8(status), uint8(IBridge.Status.DONE));
         assertEq(writes.length, 1, "bridge storage writes");
-        assertEq(writes[0], _wordSlot(taikoChainId, CUTOFF), "written slot");
-        assertEq(_word(taikoChainId, CUTOFF), _bit(CUTOFF), "bitmap word");
+        assertEq(writes[0], wordSlot, "written slot");
+        assertEq(vm.load(address(eBridge), wordSlot), bytes32(uint256(1) << 44), "bitmap word");
         assertEq(vm.load(address(eBridge), _statusSlot(hash)), bytes32(0), "messageStatus slot");
-        _assertStatus(message, IBridge.Status.NEW, IBridge.Status.DONE);
+        _assertRecord(message, IBridge.Status.NEW, true);
         assertEq(Zachary.balance, VALUE);
+
+        // The IDs next to it are untouched.
+        assertFalse(eBridge.isIdProcessed(taikoChainId, ID - 1));
+        assertFalse(eBridge.isIdProcessed(taikoChainId, ID + 1));
+    }
+
+    /// @notice A claim reads both records before it accepts a message, the bit of its ID and the
+    /// `messageStatus` entry of its hash, and writes only the former.
+    /// @dev The read of `messageStatus` is the legacy status check. It is on for every message ID.
+    function test_processMessage_ReadsBothRecordsAndWritesOnlyTheBitmapWord() public {
+        uint64[3] memory ids = [uint64(0), ID, type(uint64).max];
+        for (uint256 i; i < ids.length; ++i) {
+            IBridge.Message memory message = _taikoMessage(ids[i], Zachary);
+            bytes32 statusSlot = _statusSlot(eBridge.hashMessage(message));
+            bytes32 wordSlot = _wordSlot(taikoChainId, ids[i]);
+
+            (, bytes32[] memory reads, bytes32[] memory writes) = _processRecordingAccesses(message);
+
+            assertTrue(_contains(reads, wordSlot), "bitmap word not read");
+            assertTrue(_contains(reads, statusSlot), "messageStatus not read");
+            assertEq(writes.length, 1, "bridge storage writes");
+            assertEq(writes[0], wordSlot, "written slot");
+        }
     }
 
     /// @notice IDs in the same bitmap word rewrite one slot, which is created by the first of them
     /// and already non-zero for the others, and the first ID of the next word creates another slot.
     function test_processMessage_IdsInOneWordShareItsSlot() public {
-        bytes32 slot = _wordSlot(taikoChainId, CUTOFF);
+        bytes32 slot = _wordSlot(taikoChainId, ID);
         bytes32 nextSlot = _wordSlot(taikoChainId, 512);
         assertTrue(slot != nextSlot);
 
         // 300 creates the word.
-        assertEq(_word(taikoChainId, CUTOFF), 0);
-        _assertWritesOnly(_taikoMessage(CUTOFF, Zachary), slot);
-        uint256 expected = _bit(CUTOFF);
-        assertEq(_word(taikoChainId, CUTOFF), expected);
+        assertEq(_word(taikoChainId, ID), 0);
+        _deliverWritingOnly(_taikoMessage(ID, Zachary), slot);
+        uint256 expected = _bit(ID);
+        assertEq(_word(taikoChainId, ID), expected);
 
-        // 301 and 511, the last ID of the word, rewrite it.
-        _assertWritesOnly(_taikoMessage(CUTOFF + 1, Zachary), slot);
-        expected |= _bit(CUTOFF + 1);
-        assertEq(_word(taikoChainId, CUTOFF), expected);
+        // Its neighbour 301, and 256 and 511, the first and the last ID of the word, rewrite it.
+        _deliverWritingOnly(_taikoMessage(ID + 1, Zachary), slot);
+        expected |= _bit(ID + 1);
+        assertEq(_word(taikoChainId, ID), expected);
 
-        _assertWritesOnly(_taikoMessage(511, Zachary), slot);
-        expected |= _bit(511);
-        assertEq(_word(taikoChainId, CUTOFF), expected);
-        assertEq(_bit(511), uint256(1) << 255);
+        _deliverWritingOnly(_taikoMessage(256, Zachary), slot);
+        expected |= 1;
+        assertEq(_word(taikoChainId, ID), expected);
+
+        _deliverWritingOnly(_taikoMessage(511, Zachary), slot);
+        expected |= uint256(1) << 255;
+        assertEq(_word(taikoChainId, ID), expected);
 
         // 512 is the first ID of the next word.
-        _assertWritesOnly(_taikoMessage(512, Zachary), nextSlot);
+        _deliverWritingOnly(_taikoMessage(512, Zachary), nextSlot);
         assertEq(_word(taikoChainId, 512), 1);
-        assertEq(_word(taikoChainId, CUTOFF), expected);
+        assertEq(_word(taikoChainId, ID), expected);
 
-        // 256 lies in the first word but below the cutoff: it stays on `messageStatus`.
-        IBridge.Message memory below = _taikoMessage(256, Zachary);
-        assertEq(_wordSlot(taikoChainId, 256), slot);
-        _assertWritesOnly(below, _statusSlot(eBridge.hashMessage(below)));
-        assertEq(_word(taikoChainId, CUTOFF), expected);
-
+        // Exactly the five IDs are processed, none of the IDs around them.
+        uint64[6] memory unprocessed = [uint64(255), 257, 299, 302, 510, 513];
+        for (uint256 i; i < unprocessed.length; ++i) {
+            assertFalse(eBridge.isIdProcessed(taikoChainId, unprocessed[i]), "neighbour processed");
+        }
         assertEq(Zachary.balance, 5 * VALUE);
     }
 
-    /// @notice The word boundary lies between the IDs 255 and 256: 255 is the top bit of word 0,
-    /// 256 the bottom bit of word 1, and 0 shares word 0 with 255.
-    function test_processMessage_WordBoundaryBetween255And256() public {
-        _upgradeBridge(0, NEVER);
+    /// @notice The word boundaries lie between the IDs 255 and 256 and between 511 and 512: 255
+    /// and 511 are the top bits of the words 0 and 1, 256 and 512 the bottom bits of the words 1
+    /// and 2. Processing one side of a boundary leaves the other side unprocessed.
+    function test_processMessage_WordBoundariesAt256And512() public {
         bytes32 word0 = _wordSlot(taikoChainId, 0);
         bytes32 word1 = _wordSlot(taikoChainId, 256);
-        assertTrue(word0 != word1);
+        bytes32 word2 = _wordSlot(taikoChainId, 512);
+        assertTrue(word0 != word1 && word1 != word2 && word0 != word2);
         assertEq(_wordSlot(taikoChainId, 255), word0);
+        assertEq(_wordSlot(taikoChainId, 511), word1);
 
-        _assertWritesOnly(_taikoMessage(255, Zachary), word0);
+        _deliverWritingOnly(_taikoMessage(255, Zachary), word0);
         assertEq(_word(taikoChainId, 255), uint256(1) << 255);
+        assertFalse(eBridge.isIdProcessed(taikoChainId, 256));
+        assertEq(_word(taikoChainId, 256), 0);
 
-        _assertWritesOnly(_taikoMessage(256, Zachary), word1);
+        _deliverWritingOnly(_taikoMessage(256, Zachary), word1);
         assertEq(_word(taikoChainId, 256), 1);
         assertEq(_word(taikoChainId, 255), uint256(1) << 255);
 
-        _assertWritesOnly(_taikoMessage(0, Zachary), word0);
-        assertEq(_word(taikoChainId, 0), (uint256(1) << 255) | 1);
+        _deliverWritingOnly(_taikoMessage(512, Zachary), word2);
+        assertEq(_word(taikoChainId, 512), 1);
+        assertFalse(eBridge.isIdProcessed(taikoChainId, 511));
+        assertEq(_word(taikoChainId, 511), 1);
 
-        // Their neighbours are untouched.
-        _assertStatus(_taikoMessage(1, Zachary), IBridge.Status.NEW, IBridge.Status.NEW);
-        _assertStatus(_taikoMessage(254, Zachary), IBridge.Status.NEW, IBridge.Status.NEW);
-        _assertStatus(_taikoMessage(257, Zachary), IBridge.Status.NEW, IBridge.Status.NEW);
-    }
+        _deliverWritingOnly(_taikoMessage(511, Zachary), word1);
+        assertEq(_word(taikoChainId, 511), (uint256(1) << 255) | 1);
+        assertEq(_word(taikoChainId, 512), 1);
 
-    /// @notice A cutoff of zero puts every received message on the bitmap, the first ID included.
-    function test_processMessage_CutoffZeroPutsEveryMessageOnTheBitmap() public {
-        _upgradeBridge(0, 0);
-        IBridge.Message memory message = _taikoMessage(0, Zachary);
-
-        _assertWritesOnly(message, _wordSlot(taikoChainId, 0));
-        assertEq(_word(taikoChainId, 0), 1);
-        _assertStatus(message, IBridge.Status.NEW, IBridge.Status.DONE);
-        _assertNotProcessable(message);
-    }
-
-    /// @notice `type(uint64).max` is the value that switches the bitmap off, yet the one message ID
-    /// equal to it is still recorded on the bitmap, because the cutoff is inclusive.
-    /// @dev Pinned as a corner of the comparison, not as something a deployment can meet: a source
-    /// bridge assigns IDs from a counter and cannot reach this one.
-    function test_processMessage_MaxIdIsOnTheBitmapEvenWhenTheCutoffIsMax() public {
-        _upgradeBridge(NEVER, NEVER);
-        IBridge.Message memory message = _taikoMessage(NEVER, Zachary);
-
-        _assertWritesOnly(message, _wordSlot(taikoChainId, NEVER));
-        assertEq(_word(taikoChainId, NEVER), uint256(1) << 255);
-        _assertStatus(message, IBridge.Status.NEW, IBridge.Status.DONE);
-        _assertNotProcessable(message);
-
-        // One ID lower the bitmap is out of play, as it is for every real message.
-        IBridge.Message memory below = _taikoMessage(NEVER - 1, Zachary);
-        _assertWritesOnly(below, _statusSlot(eBridge.hashMessage(below)));
-        _assertStatus(below, IBridge.Status.DONE, IBridge.Status.DONE);
-    }
-
-    // ---------------------------------------------------------------
-    // Replay
-    // ---------------------------------------------------------------
-
-    /// @notice A message recorded on the bitmap cannot be processed again, by its owner or by a
-    /// relayer, with or without proof bytes, and the bridge pays nothing out.
-    function test_processMessage_RevertWhen_IdAlreadyProcessed() public {
-        IBridge.Message memory message = _taikoMessage(CUTOFF + 7, Zachary);
-        assertEq(uint8(_process(message, Carol)), uint8(IBridge.Status.DONE));
-        uint256 word = _word(taikoChainId, CUTOFF + 7);
-
-        _assertNotProcessable(message);
-
-        assertEq(_word(taikoChainId, CUTOFF + 7), word, "bitmap word");
-        _assertStatus(message, IBridge.Status.NEW, IBridge.Status.DONE);
-        assertEq(Zachary.balance, VALUE);
-    }
-
-    /// @notice A claim that reverts in its payouts leaves no bit behind, so the message can still
-    /// be processed once the payout goes through.
-    function test_processMessage_RevertedClaimLeavesTheIdUnprocessed() public {
-        // The bridge itself is the target, so the value is refunded to the owner, who rejects it.
-        IBridge.Message memory message = _taikoMessage(CUTOFF, address(eBridge));
-        message.destOwner = address(rejectingRecipient);
-
-        _expectProcessRevert(message, Carol, FAKE_PROOF, LibAddress.ETH_TRANSFER_FAILED.selector);
-        assertEq(_word(taikoChainId, CUTOFF), 0, "bitmap word");
-        _assertStatus(message, IBridge.Status.NEW, IBridge.Status.NEW);
-
-        rejectingRecipient.setRejecting(false);
-        assertEq(uint8(_process(message, Carol)), uint8(IBridge.Status.DONE));
-        assertEq(address(rejectingRecipient).balance, VALUE);
-        _assertNotProcessable(message);
-    }
-
-    /// @notice A message delivered on the bitmap has no `messageStatus` entry, which must not make
-    /// it look unfinished: it can be neither failed nor retried, no failure signal is sent for
-    /// it, and no Ether moves.
-    /// @dev A failure signal for a delivered message would let its sender recall on the source
-    /// chain what was already paid out here.
-    function test_failMessage_RevertWhen_MessageWasDeliveredOnTheBitmap() public {
-        IBridge.Message memory message = _taikoMessage(CUTOFF, Zachary);
-        bytes32 failureSignal = eBridge.signalForFailedMessage(eBridge.hashMessage(message));
-        assertEq(uint8(_process(message, Carol)), uint8(IBridge.Status.DONE));
-        _assertStatus(message, IBridge.Status.NEW, IBridge.Status.DONE);
-        uint256 bridgeBalance = address(eBridge).balance;
-
-        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
-        vm.prank(Bob);
-        eBridge.failMessage(message);
-
-        address[2] memory callers = [Bob, Carol];
-        for (uint256 i; i < callers.length; ++i) {
-            vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
-            vm.prank(callers[i]);
-            eBridge.retryMessage(message, false);
-
-            vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
-            vm.prank(callers[i]);
-            eBridge.retryMessage(message, true);
+        // The four IDs are processed and the IDs next to them are not.
+        uint64[4] memory processed = [uint64(255), 256, 511, 512];
+        for (uint256 i; i < processed.length; ++i) {
+            assertTrue(eBridge.isIdProcessed(taikoChainId, processed[i]));
+            _assertNotProcessable(_taikoMessage(processed[i], Zachary));
         }
-
-        assertFalse(eSignalService.isSignalSent(address(eBridge), failureSignal));
-        _assertStatus(message, IBridge.Status.NEW, IBridge.Status.DONE);
-        assertEq(address(eBridge).balance, bridgeBalance, "bridge balance");
-        assertEq(Zachary.balance, VALUE);
-        assertEq(Bob.balance, 0);
+        uint64[5] memory unprocessed = [uint64(0), 254, 257, 510, 513];
+        for (uint256 i; i < unprocessed.length; ++i) {
+            assertFalse(eBridge.isIdProcessed(taikoChainId, unprocessed[i]), "neighbour processed");
+        }
+        assertEq(Zachary.balance, 4 * VALUE);
     }
 
-    /// @notice `processMessage` rejects a message that names this chain, or no chain, as its
-    /// source, so the bitmap is never written under this chain's own ID.
-    function test_processMessage_RevertWhen_SourceChainIsThisChain() public {
-        IBridge.Message memory message = _taikoMessage(CUTOFF, Zachary);
+    /// @notice The extreme message IDs are recorded like any other: 0 is the bottom bit of word 0,
+    /// `type(uint64).max` the top bit of the last word, 2**56 - 1.
+    function test_processMessage_ExtremeIdsAreRecorded() public {
+        uint64 maxId = type(uint64).max;
+        bytes32 lastWord = keccak256(
+            abi.encode((uint256(1) << 56) - 1, keccak256(abi.encode(uint256(taikoChainId), 257)))
+        );
+        assertEq(_wordSlot(taikoChainId, maxId), lastWord);
 
-        message.srcChainId = ethereumChainId;
-        _expectProcessRevert(message, Carol, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
-        _expectProcessRevert(message, Bob, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
-        assertEq(_word(ethereumChainId, CUTOFF), 0, "bitmap word of this chain");
+        IBridge.Message memory first = _taikoMessage(0, Zachary);
+        _deliverWritingOnly(first, _wordSlot(taikoChainId, 0));
+        assertEq(_word(taikoChainId, 0), 1);
+        _assertRecord(first, IBridge.Status.NEW, true);
+        _assertNotProcessable(first);
 
-        message.srcChainId = 0;
-        _expectProcessRevert(message, Carol, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
-        _expectProcessRevert(message, Bob, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
-        assertEq(_word(0, CUTOFF), 0, "bitmap word of chain zero");
+        IBridge.Message memory last = _taikoMessage(maxId, Zachary);
+        _assertRecord(last, IBridge.Status.NEW, false);
+        _deliverWritingOnly(last, lastWord);
+        assertEq(vm.load(address(eBridge), lastWord), bytes32(uint256(1) << 255));
+        _assertRecord(last, IBridge.Status.NEW, true);
+        _assertNotProcessable(last);
 
-        assertEq(Zachary.balance, 0);
+        // The ID below the last one shares its word and is still unprocessed, and the two ends of
+        // the ID range did not touch each other's word.
+        assertFalse(eBridge.isIdProcessed(taikoChainId, maxId - 1));
+        assertFalse(eBridge.isIdProcessed(taikoChainId, 1));
+        assertEq(_word(taikoChainId, 0), 1);
+        _deliverWritingOnly(_taikoMessage(maxId - 255, Zachary), lastWord);
+        assertEq(vm.load(address(eBridge), lastWord), bytes32((uint256(1) << 255) | 1));
+
+        assertEq(Zachary.balance, 3 * VALUE);
+    }
+
+    /// @notice Two message IDs that differ in a single bit, whichever of the 64 it is, are
+    /// recorded independently: processing one leaves the other unprocessed and processable.
+    /// @param _id The first message ID.
+    /// @param _bitIndex The index of the bit in which the second ID differs.
+    function testFuzz_processMessage_IdsDifferingInOneBitAreIndependent(
+        uint64 _id,
+        uint8 _bitIndex
+    )
+        public
+    {
+        uint64 otherId = _id ^ (uint64(1) << (_bitIndex % 64));
+        IBridge.Message memory message = _taikoMessage(_id, Zachary);
+        IBridge.Message memory other = _taikoMessage(otherId, Zachary);
+
+        assertEq(uint8(_process(message, Carol)), uint8(IBridge.Status.DONE));
+        _assertRecord(message, IBridge.Status.NEW, true);
+        _assertRecord(other, IBridge.Status.NEW, false);
+        assertEq(_word(taikoChainId, _id), _bit(_id), "bitmap word");
+
+        assertEq(uint8(_process(other, Carol)), uint8(IBridge.Status.DONE));
+        _assertRecord(other, IBridge.Status.NEW, true);
+        _assertNotProcessable(message);
+        _assertNotProcessable(other);
+        assertEq(Zachary.balance, 2 * VALUE);
     }
 
     // ---------------------------------------------------------------
-    // Left RETRIABLE at or above the cutoff
+    // Left RETRIABLE
     // ---------------------------------------------------------------
 
-    /// @notice A message at or above the cutoff whose delivery fails sets its bit and also gets a
-    /// `messageStatus` entry for its hash, and cannot be processed again.
+    /// @notice A message whose delivery fails sets its bit and also gets a `messageStatus` entry
+    /// for its hash, and cannot be processed again.
     function test_processMessage_RetriableSetsTheBitAndTheMessageStatus() public {
-        IBridge.Message memory message = _taikoMessage(CUTOFF, address(rejectingRecipient));
+        IBridge.Message memory message = _taikoMessage(ID, address(rejectingRecipient));
         bytes32 hash = eBridge.hashMessage(message);
+        uint256 bridgeBalance = address(eBridge).balance;
 
         vm.expectEmit();
         emit IBridge.MessageStatusChanged(hash, IBridge.Status.RETRIABLE);
@@ -293,19 +251,30 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
 
         assertEq(uint8(status), uint8(IBridge.Status.RETRIABLE));
         assertEq(writes.length, 2, "bridge storage writes");
-        assertEq(writes[0], _wordSlot(taikoChainId, CUTOFF), "first written slot");
+        assertEq(writes[0], _wordSlot(taikoChainId, ID), "first written slot");
         assertEq(writes[1], _statusSlot(hash), "second written slot");
-        assertEq(_word(taikoChainId, CUTOFF), _bit(CUTOFF), "bitmap word");
-        _assertStatus(message, IBridge.Status.RETRIABLE, IBridge.Status.RETRIABLE);
+        assertEq(_word(taikoChainId, ID), _bit(ID), "bitmap word");
+        assertEq(
+            vm.load(address(eBridge), _statusSlot(hash)),
+            bytes32(uint256(IBridge.Status.RETRIABLE)),
+            "messageStatus slot"
+        );
+        _assertRecord(message, IBridge.Status.RETRIABLE, true);
+        // The value stays in the bridge.
         assertEq(address(rejectingRecipient).balance, 0);
+        assertEq(address(eBridge).balance, bridgeBalance);
 
         _assertNotProcessable(message);
+        // Not even once its recipient would accept the Ether: that is what a retry is for.
+        rejectingRecipient.setRejecting(false);
+        _assertNotProcessable(message);
+        assertEq(address(rejectingRecipient).balance, 0);
     }
 
-    /// @notice `retryMessage` delivers a message that was left RETRIABLE at or above the cutoff,
-    /// exactly once.
-    function test_retryMessage_DeliversRetriableMessageAboveCutoff() public {
-        IBridge.Message memory message = _taikoMessage(CUTOFF, address(rejectingRecipient));
+    /// @notice `retryMessage` delivers a message that was left RETRIABLE, exactly once, and
+    /// records it as DONE under its hash. The bitmap is not written again.
+    function test_retryMessage_DeliversRetriableMessage() public {
+        IBridge.Message memory message = _taikoMessage(ID, address(rejectingRecipient));
         bytes32 hash = eBridge.hashMessage(message);
         assertEq(uint8(_process(message, Carol)), uint8(IBridge.Status.RETRIABLE));
         uint256 bridgeBalance = address(eBridge).balance;
@@ -314,15 +283,20 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         vm.expectRevert(Bridge.B_RETRY_FAILED.selector);
         vm.prank(Carol);
         eBridge.retryMessage(message, false);
-        _assertStatus(message, IBridge.Status.RETRIABLE, IBridge.Status.RETRIABLE);
+        _assertRecord(message, IBridge.Status.RETRIABLE, true);
 
         rejectingRecipient.setRejecting(false);
         vm.expectEmit();
         emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
+        vm.record();
         vm.prank(Carol);
         eBridge.retryMessage(message, false);
+        (, bytes32[] memory writes) = vm.accesses(address(eBridge));
 
-        _assertStatus(message, IBridge.Status.DONE, IBridge.Status.DONE);
+        assertEq(writes.length, 1, "bridge storage writes");
+        assertEq(writes[0], _statusSlot(hash), "written slot");
+        _assertRecord(message, IBridge.Status.DONE, true);
+        assertEq(_word(taikoChainId, ID), _bit(ID), "bitmap word");
         assertEq(address(rejectingRecipient).balance, VALUE);
         assertEq(address(eBridge).balance, bridgeBalance - VALUE);
 
@@ -334,10 +308,11 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         assertEq(address(rejectingRecipient).balance, VALUE);
     }
 
-    /// @notice `failMessage` marks a message that was left RETRIABLE at or above the cutoff as
+    /// @notice With recalls enabled, `failMessage` marks a message that was left RETRIABLE as
     /// FAILED and sends its failure signal, after which it can be neither processed nor retried.
-    function test_failMessage_FailsRetriableMessageAboveCutoff() public {
-        IBridge.Message memory message = _taikoMessage(CUTOFF, address(rejectingRecipient));
+    function test_failMessage_FailsRetriableMessage() public {
+        assertTrue(eBridge.recallEnabled());
+        IBridge.Message memory message = _taikoMessage(ID, address(rejectingRecipient));
         bytes32 hash = eBridge.hashMessage(message);
         assertEq(uint8(_process(message, Carol)), uint8(IBridge.Status.RETRIABLE));
         uint256 bridgeBalance = address(eBridge).balance;
@@ -354,7 +329,7 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         vm.prank(Bob);
         eBridge.failMessage(message);
 
-        _assertStatus(message, IBridge.Status.FAILED, IBridge.Status.FAILED);
+        _assertRecord(message, IBridge.Status.FAILED, true);
         assertTrue(eSignalService.isSignalSent(address(eBridge), failureSignal));
 
         // Failed for good, even once the recipient would accept the Ether.
@@ -367,6 +342,100 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         assertEq(address(eBridge).balance, bridgeBalance);
     }
 
+    /// @notice A last-attempt retry that fails marks the message FAILED the same way, and leaves
+    /// its ID processed.
+    function test_retryMessage_LastAttemptFailsRetriableMessage() public {
+        IBridge.Message memory message = _taikoMessage(ID, address(rejectingRecipient));
+        bytes32 hash = eBridge.hashMessage(message);
+        assertEq(uint8(_process(message, Carol)), uint8(IBridge.Status.RETRIABLE));
+
+        vm.expectEmit();
+        emit IBridge.MessageStatusChanged(hash, IBridge.Status.FAILED);
+        vm.prank(Bob);
+        eBridge.retryMessage(message, true);
+
+        _assertRecord(message, IBridge.Status.FAILED, true);
+        assertTrue(
+            eSignalService.isSignalSent(address(eBridge), eBridge.signalForFailedMessage(hash))
+        );
+        rejectingRecipient.setRejecting(false);
+        _assertNotProcessable(message);
+        assertEq(address(rejectingRecipient).balance, 0);
+    }
+
+    // ---------------------------------------------------------------
+    // Replay
+    // ---------------------------------------------------------------
+
+    /// @notice A delivered message cannot be processed again, by its owner or by a relayer, with
+    /// or without proof bytes, and the bridge pays nothing out.
+    function test_processMessage_RevertWhen_IdAlreadyProcessed() public {
+        IBridge.Message memory message = _taikoMessage(ID, Zachary);
+        assertEq(uint8(_process(message, Carol)), uint8(IBridge.Status.DONE));
+        uint256 word = _word(taikoChainId, ID);
+
+        _assertNotProcessable(message);
+
+        assertEq(_word(taikoChainId, ID), word, "bitmap word");
+        _assertRecord(message, IBridge.Status.NEW, true);
+        assertEq(Zachary.balance, VALUE);
+    }
+
+    /// @notice A claim that reverts in its payouts leaves no bit behind, so the message can still
+    /// be processed once the payout goes through.
+    function test_processMessage_RevertedClaimLeavesTheIdUnprocessed() public {
+        // The bridge itself is the target, so the value is refunded to the owner, who rejects it.
+        IBridge.Message memory message = _taikoMessage(ID, address(eBridge));
+        message.destOwner = address(rejectingRecipient);
+
+        _expectProcessRevert(message, Carol, FAKE_PROOF, LibAddress.ETH_TRANSFER_FAILED.selector);
+        assertEq(_word(taikoChainId, ID), 0, "bitmap word");
+        _assertRecord(message, IBridge.Status.NEW, false);
+
+        rejectingRecipient.setRejecting(false);
+        assertEq(uint8(_process(message, Carol)), uint8(IBridge.Status.DONE));
+        assertEq(address(rejectingRecipient).balance, VALUE);
+        _assertRecord(message, IBridge.Status.NEW, true);
+        _assertNotProcessable(message);
+    }
+
+    /// @notice A delivered message has no `messageStatus` entry, which must not make it look
+    /// unfinished: it can be neither failed nor retried, no failure signal is sent for it, and no
+    /// Ether moves.
+    /// @dev A failure signal for a delivered message would let its sender recall on the source
+    /// chain what was already paid out here.
+    function test_failMessage_RevertWhen_MessageWasDelivered() public {
+        IBridge.Message memory message = _taikoMessage(ID, Zachary);
+        assertEq(uint8(_process(message, Carol)), uint8(IBridge.Status.DONE));
+        _assertRecord(message, IBridge.Status.NEW, true);
+
+        _assertNotRetriableOrFailable(message);
+
+        _assertRecord(message, IBridge.Status.NEW, true);
+        assertEq(Zachary.balance, VALUE);
+        assertEq(Bob.balance, 0);
+    }
+
+    /// @notice `processMessage` rejects a message that names this chain, or no chain, as its
+    /// source, so the bitmap is never written under this chain's own ID.
+    function test_processMessage_RevertWhen_SourceChainIsThisChain() public {
+        IBridge.Message memory message = _taikoMessage(ID, Zachary);
+
+        message.srcChainId = ethereumChainId;
+        _expectProcessRevert(message, Carol, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
+        _expectProcessRevert(message, Bob, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
+        assertFalse(eBridge.isIdProcessed(ethereumChainId, ID));
+        assertEq(_word(ethereumChainId, ID), 0, "bitmap word of this chain");
+
+        message.srcChainId = 0;
+        _expectProcessRevert(message, Carol, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
+        _expectProcessRevert(message, Bob, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
+        assertFalse(eBridge.isIdProcessed(0, ID));
+        assertEq(_word(0, ID), 0, "bitmap word of chain zero");
+
+        assertEq(Zachary.balance, 0);
+    }
+
     // ---------------------------------------------------------------
     // Source chains
     // ---------------------------------------------------------------
@@ -375,119 +444,157 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
     /// different slots.
     function test_processMessage_SameIdFromTwoSourceChainsIsIndependent() public {
         uint64 otherChainId = _registerOtherSourceChain();
-        IBridge.Message memory fromTaiko = _taikoMessage(CUTOFF, Zachary);
-        IBridge.Message memory fromOther = _taikoMessage(CUTOFF, Zachary);
+        IBridge.Message memory fromTaiko = _taikoMessage(ID, Zachary);
+        IBridge.Message memory fromOther = _taikoMessage(ID, Zachary);
         fromOther.srcChainId = otherChainId;
-        assertTrue(_wordSlot(taikoChainId, CUTOFF) != _wordSlot(otherChainId, CUTOFF));
+        assertTrue(_wordSlot(taikoChainId, ID) != _wordSlot(otherChainId, ID));
 
-        _assertWritesOnly(fromOther, _wordSlot(otherChainId, CUTOFF));
-        assertEq(_word(otherChainId, CUTOFF), _bit(CUTOFF));
-        assertEq(_word(taikoChainId, CUTOFF), 0);
-        _assertStatus(fromOther, IBridge.Status.NEW, IBridge.Status.DONE);
-        _assertStatus(fromTaiko, IBridge.Status.NEW, IBridge.Status.NEW);
+        _deliverWritingOnly(fromOther, _wordSlot(otherChainId, ID));
+        assertEq(_word(otherChainId, ID), _bit(ID));
+        assertEq(_word(taikoChainId, ID), 0);
+        _assertRecord(fromOther, IBridge.Status.NEW, true);
+        _assertRecord(fromTaiko, IBridge.Status.NEW, false);
         _assertNotProcessable(fromOther);
 
-        _assertWritesOnly(fromTaiko, _wordSlot(taikoChainId, CUTOFF));
-        assertEq(_word(taikoChainId, CUTOFF), _bit(CUTOFF));
-        _assertStatus(fromTaiko, IBridge.Status.NEW, IBridge.Status.DONE);
+        _deliverWritingOnly(fromTaiko, _wordSlot(taikoChainId, ID));
+        assertEq(_word(taikoChainId, ID), _bit(ID));
+        assertEq(_word(otherChainId, ID), _bit(ID));
+        _assertRecord(fromTaiko, IBridge.Status.NEW, true);
         _assertNotProcessable(fromTaiko);
 
         assertEq(Zachary.balance, 2 * VALUE);
     }
 
     // ---------------------------------------------------------------
-    // getMessageStatus
+    // isIdProcessed
     // ---------------------------------------------------------------
 
-    /// @notice `getMessageStatus` is NEW for a message the bridge has never seen, on either side of
-    /// the cutoff.
-    function test_getMessageStatus_IsNewForMessageNeverSeen() public view {
-        _assertStatus(_taikoMessage(CUTOFF - 1, Zachary), IBridge.Status.NEW, IBridge.Status.NEW);
-        _assertStatus(_taikoMessage(CUTOFF, Zachary), IBridge.Status.NEW, IBridge.Status.NEW);
-        _assertStatus(_taikoMessage(NEVER, Zachary), IBridge.Status.NEW, IBridge.Status.NEW);
+    /// @notice `isIdProcessed` is false for every ID the bridge has not processed, whatever the
+    /// source chain, including this chain and no chain.
+    function test_isIdProcessed_IsFalseForUnknownIds() public {
+        uint64[4] memory chains = [taikoChainId, taikoChainId + 1, ethereumChainId, 0];
+        uint64[5] memory ids = [uint64(0), 1, ID, 1 << 32, type(uint64).max];
+        for (uint256 c; c < chains.length; ++c) {
+            for (uint256 i; i < ids.length; ++i) {
+                assertFalse(eBridge.isIdProcessed(chains[c], ids[i]));
+            }
+        }
+
+        // Processing one ID changes the answer for that ID of that chain and for no other.
+        _process(_taikoMessage(ID, Zachary), Carol);
+        for (uint256 c; c < chains.length; ++c) {
+            for (uint256 i; i < ids.length; ++i) {
+                assertEq(
+                    eBridge.isIdProcessed(chains[c], ids[i]),
+                    chains[c] == taikoChainId && ids[i] == ID
+                );
+            }
+        }
     }
 
-    /// @notice Documented limitation: at or above the cutoff `getMessageStatus` answers DONE for
-    /// any message that carries the source chain and ID of a processed one, whatever the rest of
-    /// it says, including when the real message with that ID is only RETRIABLE.
-    /// @dev The answer does not authenticate the message. Below the cutoff the status is keyed by
-    /// hash, so a message that merely reuses an ID reads NEW.
-    function test_getMessageStatus_IsDoneForAnyMessageReusingAProcessedId() public {
-        IBridge.Message memory delivered = _taikoMessage(CUTOFF, Zachary);
-        IBridge.Message memory parked = _taikoMessage(CUTOFF + 1, address(rejectingRecipient));
-        IBridge.Message memory legacy = _taikoMessage(CUTOFF - 1, Zachary);
+    /// @notice `isIdProcessed` is true once `processMessage` has handled the ID, whether the
+    /// message was delivered or left RETRIABLE, and stays true when a RETRIABLE message is later
+    /// delivered by a retry or failed.
+    function test_isIdProcessed_IsTrueAfterProcessing() public {
+        IBridge.Message memory delivered = _taikoMessage(ID, Zachary);
+        IBridge.Message memory retried = _taikoMessage(ID + 1, address(rejectingRecipient));
+        IBridge.Message memory failed = _taikoMessage(ID + 2, address(rejectingRecipient));
+
+        _process(delivered, Carol);
+        _process(retried, Carol);
+        _process(failed, Carol);
+        _assertRecord(delivered, IBridge.Status.NEW, true);
+        _assertRecord(retried, IBridge.Status.RETRIABLE, true);
+        _assertRecord(failed, IBridge.Status.RETRIABLE, true);
+
+        vm.prank(Bob);
+        eBridge.failMessage(failed);
+        rejectingRecipient.setRejecting(false);
+        vm.prank(Carol);
+        eBridge.retryMessage(retried, false);
+
+        _assertRecord(delivered, IBridge.Status.NEW, true);
+        _assertRecord(retried, IBridge.Status.DONE, true);
+        _assertRecord(failed, IBridge.Status.FAILED, true);
+        assertEq(_word(taikoChainId, ID), _bit(ID) | _bit(ID + 1) | _bit(ID + 2), "bitmap word");
+    }
+
+    /// @notice Documented limitation: `isIdProcessed` is keyed by source chain and ID alone, so it
+    /// is true for any message that carries the source chain and ID of a processed one, whatever
+    /// the rest of the message says, including when the processed message is only RETRIABLE.
+    /// @dev The answer does not authenticate a message. The `messageStatus` entry, keyed by hash,
+    /// is what tells the processed message from one that merely reuses its ID.
+    function test_isIdProcessed_DoesNotAuthenticateTheMessage() public {
+        IBridge.Message memory delivered = _taikoMessage(ID, Zachary);
+        IBridge.Message memory parked = _taikoMessage(ID + 1, address(rejectingRecipient));
         _process(delivered, Carol);
         _process(parked, Carol);
-        _process(legacy, Carol);
 
+        // Another message under the delivered ID reads exactly like the delivered one.
         IBridge.Message memory other = _copy(delivered);
         other.to = David;
         other.value = 1000 ether;
-        _assertStatus(other, IBridge.Status.NEW, IBridge.Status.DONE);
+        assertTrue(eBridge.hashMessage(other) != eBridge.hashMessage(delivered));
+        _assertRecord(delivered, IBridge.Status.NEW, true);
+        _assertRecord(other, IBridge.Status.NEW, true);
 
+        // Another message under the RETRIABLE ID has the ID's bit and no status entry.
         other = _copy(parked);
         other.to = David;
-        _assertStatus(parked, IBridge.Status.RETRIABLE, IBridge.Status.RETRIABLE);
-        _assertStatus(other, IBridge.Status.NEW, IBridge.Status.DONE);
+        _assertRecord(parked, IBridge.Status.RETRIABLE, true);
+        _assertRecord(other, IBridge.Status.NEW, true);
 
-        other = _copy(legacy);
-        other.to = David;
-        _assertStatus(other, IBridge.Status.NEW, IBridge.Status.NEW);
-
-        // The bit belongs to Taiko's ID: a message of this chain with the same ID is unaffected.
+        // The bit belongs to Taiko's ID: the same ID of another source chain is unaffected, and
+        // so is a message this chain sends under that ID.
         other = _copy(delivered);
+        other.srcChainId = taikoChainId + 1;
+        _assertRecord(other, IBridge.Status.NEW, false);
         other.srcChainId = ethereumChainId;
         other.destChainId = taikoChainId;
-        _assertStatus(other, IBridge.Status.NEW, IBridge.Status.NEW);
+        _assertRecord(other, IBridge.Status.NEW, false);
     }
 
-    /// @notice A message that reuses the source chain and ID of a processed message but names
-    /// another destination chain reads NEW, while the same message with this chain as its
-    /// destination reads DONE.
-    /// @dev A message destined for another chain is never processed here, so the bit of its ID
-    /// says nothing about it.
-    function test_getMessageStatus_IsNewForMessageReusingAProcessedIdForAnotherChain() public {
-        IBridge.Message memory delivered = _taikoMessage(CUTOFF, Zachary);
-        _process(delivered, Carol);
+    /// @notice Sending a message does not touch the bitmap: `sendMessage` writes the message
+    /// counter and nothing else, and `isIdProcessed` stays false for the sent ID, under this
+    /// chain's ID and under the destination's.
+    /// @dev The bitmap records received messages only. On its source chain a message is tracked
+    /// in `messageStatus`, and only once it is recalled.
+    function test_isIdProcessed_IsNotAffectedBySendMessage() public {
+        vm.deal(Carol, 3 * VALUE);
+        IBridge.Message memory outgoing = _l1ToL2Message(Carol, VALUE);
 
-        // Destined for this chain, the reused ID reads DONE.
-        IBridge.Message memory other = _copy(delivered);
-        other.to = David;
-        _assertStatus(other, IBridge.Status.NEW, IBridge.Status.DONE);
+        for (uint64 id; id < 3; ++id) {
+            vm.record();
+            vm.prank(Carol);
+            (, IBridge.Message memory sent) = eBridge.sendMessage{ value: VALUE }(outgoing);
+            (, bytes32[] memory writes) = vm.accesses(address(eBridge));
 
-        // Destined for a third chain, for its own source chain or for no chain, it reads NEW.
-        uint64[3] memory elsewhere = [taikoChainId + 1, taikoChainId, 0];
-        for (uint256 i; i < elsewhere.length; ++i) {
-            other.destChainId = elsewhere[i];
-            _assertStatus(other, IBridge.Status.NEW, IBridge.Status.NEW);
+            assertEq(sent.id, id);
+            assertEq(writes.length, 1, "bridge storage writes");
+            assertEq(writes[0], bytes32(NEXT_MESSAGE_ID_SLOT), "written slot");
+            assertTrue(eBridge.isMessageSent(sent));
+            assertFalse(eBridge.isIdProcessed(ethereumChainId, id));
+            assertFalse(eBridge.isIdProcessed(taikoChainId, id));
         }
+        assertEq(_word(ethereumChainId, 0), 0, "bitmap word under this chain's ID");
+        assertEq(_word(taikoChainId, 0), 0, "bitmap word under Taiko's ID");
 
-        // Nothing but the destination chain made the difference.
-        other.destChainId = ethereumChainId;
-        _assertStatus(other, IBridge.Status.NEW, IBridge.Status.DONE);
-    }
-
-    /// @notice `getMessageStatus` never answers from the bitmap for a message of this chain: on its
-    /// source chain a message's status is its `messageStatus` entry.
-    /// @dev `processMessage` cannot set a bit under this chain's own ID, so the test plants one
-    /// in storage. It pins the guard in `getMessageStatus`, which no reachable state exercises.
-    function test_getMessageStatus_IgnoresTheBitmapForMessageOfThisChain() public {
-        vm.store(address(eBridge), _wordSlot(ethereumChainId, CUTOFF), bytes32(type(uint256).max));
-        IBridge.Message memory outgoing = _taikoMessage(CUTOFF, Zachary);
-        outgoing.srcChainId = ethereumChainId;
-        outgoing.destChainId = taikoChainId;
-
-        _assertStatus(outgoing, IBridge.Status.NEW, IBridge.Status.NEW);
+        // A message received from Taiko under one of those IDs is processed as usual.
+        IBridge.Message memory incoming = _taikoMessage(1, Zachary);
+        assertEq(uint8(_process(incoming, Carol)), uint8(IBridge.Status.DONE));
+        assertTrue(eBridge.isIdProcessed(taikoChainId, 1));
+        assertFalse(eBridge.isIdProcessed(ethereumChainId, 1));
     }
 
     // ---------------------------------------------------------------
     // Relayer fee
     // ---------------------------------------------------------------
 
-    /// @notice A relayed, fee-bearing claim at or above the cutoff reports the same stats as
-    /// before and pays the relayer by the same formula, on all of the gas the bridge measured.
-    function test_processMessage_RelayedClaimAboveCutoffFollowsTheFeeFormula() public {
-        IBridge.Message memory message = _taikoMessage(CUTOFF, Zachary);
+    /// @notice A relayed, fee-bearing claim reports the same stats as before and pays the relayer
+    /// by the same formula, on all of the gas the bridge measured, and refunds the rest of the fee
+    /// to the owner.
+    function test_processMessage_RelayedClaimFollowsTheFeeFormula() public {
+        IBridge.Message memory message = _taikoMessage(ID, Zachary);
         message.fee = 0.01 ether;
         bytes32 hash = eBridge.hashMessage(message);
 
@@ -522,107 +629,83 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         assertEq(Zachary.balance, VALUE);
         assertEq(address(eBridge).balance, bridgeBalance - VALUE - message.fee);
 
-        assertEq(_word(taikoChainId, CUTOFF), _bit(CUTOFF), "bitmap word");
-        _assertStatus(message, IBridge.Status.NEW, IBridge.Status.DONE);
+        assertEq(_word(taikoChainId, ID), _bit(ID), "bitmap word");
+        _assertRecord(message, IBridge.Status.NEW, true);
         _assertNotProcessable(message);
     }
 
-    // ---------------------------------------------------------------
-    // Constructor
-    // ---------------------------------------------------------------
+    /// @notice The owner claiming their own fee-bearing message pays no relayer: the whole fee
+    /// comes back with the refund, no gas is measured, and the message is recorded the same way.
+    function test_processMessage_OwnerClaimRefundsTheWholeFee() public {
+        IBridge.Message memory message = _taikoMessage(ID, Zachary);
+        message.fee = 0.01 ether;
+        bytes32 hash = eBridge.hashMessage(message);
+        uint256 bridgeBalance = address(eBridge).balance;
 
-    /// @notice The constructor rejects a legacy check that would end below the cutoff.
-    function test_constructor_RevertWhen_LegacyEndBelowCutoff() public {
-        vm.expectRevert(Bridge.B_INVALID_VALUE.selector);
-        new Bridge(address(resolver), address(eSignalService), address(0), address(0), true, 10, 9);
+        vm.recordLogs();
+        assertEq(uint8(_process(message, Bob)), uint8(IBridge.Status.DONE));
+        Bridge.ProcessingStats memory stats = _processingStats(hash);
 
-        vm.expectRevert(Bridge.B_INVALID_VALUE.selector);
-        new Bridge(
-            address(resolver), address(eSignalService), address(0), address(0), true, NEVER, 0
-        );
-    }
-
-    /// @notice The constructor accepts a legacy check that ends at the cutoff or later and exposes
-    /// both values.
-    function test_constructor_AcceptsLegacyEndAtOrAboveCutoff() public {
-        uint64[2][4] memory params =
-            [[uint64(10), 10], [uint64(0), 0], [uint64(0), NEVER], [NEVER, NEVER]];
-        for (uint256 i; i < params.length; ++i) {
-            Bridge impl = new Bridge(
-                address(resolver),
-                address(eSignalService),
-                address(0),
-                address(0),
-                true,
-                params[i][0],
-                params[i][1]
-            );
-            assertEq(impl.cutoffMessageId(), params[i][0]);
-            assertEq(impl.legacyStatusCheckEndId(), params[i][1]);
-        }
+        assertFalse(stats.processedByRelayer);
+        assertEq(stats.gasUsedInFeeCalc, 0);
+        assertEq(Bob.balance, message.fee, "fee refund");
+        assertEq(Zachary.balance, VALUE);
+        assertEq(address(eBridge).balance, bridgeBalance - VALUE - message.fee);
+        _assertRecord(message, IBridge.Status.NEW, true);
+        _assertNotProcessable(message);
     }
 
     // ---------------------------------------------------------------
     // Reference model
     // ---------------------------------------------------------------
 
-    /// @notice Presents a seed-chosen sequence of messages to `processMessage` and checks the
-    /// bridge against a reference model after every step: which claims are accepted, the exact
-    /// contents of every bitmap word, the status of every message presented so far, and that the
-    /// untouched neighbours of an ID stay unprocessed.
-    /// @dev The IDs span 200 to 599, so they fall on both sides of the cutoff and in three bitmap
-    /// words, and come from two source chains. Deliveries succeed or fail at random. One step in
-    /// three reuses an ID presented earlier, as the same message or as a different one, which is
-    /// what a replay or an attempt to ride on a processed ID looks like. The model is the rule the
-    /// bridge is meant to follow: below the cutoff a message is refused if its hash was processed,
-    /// at or above it if its ID was.
+    /// @notice Drives the bridge through a seed-chosen sequence of claims, retries and owner
+    /// releases and checks it against a reference model after every step: which calls are
+    /// accepted, the exact contents of every bitmap word, both records of every message presented
+    /// so far, and that the untouched neighbours of an ID stay unprocessed.
+    /// @dev The IDs span 200 to 599, so they fall in three bitmap words, and come from two source
+    /// chains. Deliveries succeed or fail depending on a recipient that the sequence switches. One
+    /// claim in three reuses an ID presented earlier, as the same message or as a different one,
+    /// which is what a replay or an attempt to ride on a processed ID looks like. The model is the
+    /// rule the bridge is meant to follow: a claim is refused if the message's ID is marked or its
+    /// hash has a status entry; a retry needs the hash to be RETRIABLE; a release needs the ID to
+    /// be marked, unmarks it and records the hash as DONE.
     /// @param _seed The seed the sequence is derived from.
     function testFuzz_processMessage_MatchesReferenceModel(uint256 _seed) public {
         uint64 otherChainId = _registerOtherSourceChain();
         uint256 bridgeBalance = address(eBridge).balance;
         IBridge.Message[] memory presented = new IBridge.Message[](FUZZ_STEPS);
-        bytes32[] memory hashes = new bytes32[](FUZZ_STEPS);
-        uint256 delivered;
+        uint256 count;
 
         for (uint256 i; i < FUZZ_STEPS; ++i) {
-            presented[i] = _fuzzMessage(_seed, i, otherChainId, presented);
-            hashes[i] = eBridge.hashMessage(presented[i]);
+            uint256 rand = uint256(keccak256(abi.encode(_seed, i)));
+            uint256 action = rand % 8;
 
-            if (_presentToBridgeAndModel(presented[i], hashes[i])) ++delivered;
+            if (action == 7) {
+                rejectingRecipient.setRejecting(!rejectingRecipient.rejecting());
+            } else if (action == 6 && count != 0) {
+                _releaseOnBridgeAndModel(presented[(rand >> 8) % count]);
+            } else if (action == 5 && count != 0) {
+                _retryOnBridgeAndModel(presented[(rand >> 8) % count]);
+            } else {
+                presented[count] = _fuzzMessage(rand, otherChainId, presented, count);
+                _claimOnBridgeAndModel(presented[count]);
+                _assertNeighbourMatchesModel(presented[count], presented[count].id - 1);
+                _assertNeighbourMatchesModel(presented[count], presented[count].id + 1);
+                ++count;
+            }
 
-            _assertMatchesModel(otherChainId, presented, hashes, i + 1);
-            _assertNeighbourMatchesModel(presented[i], presented[i].id - 1);
-            _assertNeighbourMatchesModel(presented[i], presented[i].id + 1);
+            _assertMatchesModel(otherChainId, presented, count);
         }
 
         // Every accepted delivery paid exactly once, and nothing else left the bridge.
-        assertEq(Zachary.balance, delivered * VALUE);
-        assertEq(address(eBridge).balance, bridgeBalance - delivered * VALUE);
-        assertEq(address(rejectingRecipient).balance, 0);
+        assertEq(Zachary.balance + address(rejectingRecipient).balance, modelPaid, "paid out");
+        assertEq(address(eBridge).balance, bridgeBalance - modelPaid, "bridge balance");
     }
 
     // ---------------------------------------------------------------
     // Private Functions
     // ---------------------------------------------------------------
-
-    /// @dev Processes a message and asserts that the bridge wrote exactly one storage slot.
-    /// @param _message The message.
-    /// @param _slot The slot the bridge is expected to write.
-    function _assertWritesOnly(IBridge.Message memory _message, bytes32 _slot) private {
-        (IBridge.Status status,, bytes32[] memory writes) = _processRecordingAccesses(_message);
-        assertEq(uint8(status), uint8(IBridge.Status.DONE));
-        assertEq(writes.length, 1, "bridge storage writes");
-        assertEq(writes[0], _slot, "written slot");
-    }
-
-    /// @dev Registers a bridge for a second source chain, so that this bridge accepts its messages.
-    /// @return otherChainId_ The ID of that chain.
-    function _registerOtherSourceChain() private returns (uint64 otherChainId_) {
-        otherChainId_ = taikoChainId + 1;
-        address otherBridge = randAddress();
-        vm.prank(deployer);
-        resolver.registerAddress(otherChainId_, "bridge", otherBridge);
-    }
 
     /// @dev Returns the stats the bridge reported for a message in the logs recorded since
     /// `vm.recordLogs()`.
@@ -646,110 +729,116 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         revert("MessageProcessed not found");
     }
 
-    /// @dev Derives the message of one step of the reference-model fuzz test.
-    /// @param _seed The seed of the sequence.
-    /// @param _step The index of the step.
+    /// @dev Derives the message of one claim of the reference-model fuzz test.
+    /// @param _rand The random word of the step.
     /// @param _otherChainId The second source chain.
-    /// @param _presented The messages of the earlier steps, in its first `_step` elements.
+    /// @param _presented The messages of the earlier claims, in its first `_count` elements.
+    /// @param _count The number of earlier claims.
     /// @return message_ The message to present.
     function _fuzzMessage(
-        uint256 _seed,
-        uint256 _step,
+        uint256 _rand,
         uint64 _otherChainId,
-        IBridge.Message[] memory _presented
+        IBridge.Message[] memory _presented,
+        uint256 _count
     )
         private
         view
         returns (IBridge.Message memory message_)
     {
-        uint256 rand = uint256(keccak256(abi.encode(_seed, _step)));
-        bool failing = (rand >> 16) % 4 == 0;
-
         message_ = _taikoMessage(
-            200 + uint64(rand % 400), failing ? address(rejectingRecipient) : Zachary
+            200 + uint64((_rand >> 8) % 400),
+            (_rand >> 24) % 3 == 0 ? address(rejectingRecipient) : Zachary
         );
-        if ((rand >> 32) % 3 == 0) message_.srcChainId = _otherChainId;
-        if (_step != 0 && (rand >> 48) % 3 == 0) {
-            IBridge.Message memory earlier = _presented[(rand >> 64) % _step];
+        // Three gas limits, so that two messages with the same ID and recipient can still differ.
+        message_.gasLimit += uint32((_rand >> 32) % 3);
+        if ((_rand >> 40) % 3 == 0) message_.srcChainId = _otherChainId;
+        if (_count != 0 && (_rand >> 48) % 3 == 0) {
+            IBridge.Message memory earlier = _presented[(_rand >> 64) % _count];
             message_.id = earlier.id;
             message_.srcChainId = earlier.srcChainId;
         }
     }
 
-    /// @dev Presents a message to the bridge, expecting the outcome the reference model predicts,
-    /// and records an accepted claim in the model.
+    /// @dev Whether a delivery to the message's recipient succeeds right now.
     /// @param _message The message.
-    /// @param _hash The hash of the message.
-    /// @return delivered_ True if the claim was accepted and delivered the message's value.
-    function _presentToBridgeAndModel(
-        IBridge.Message memory _message,
-        bytes32 _hash
-    )
+    /// @return accepts_ False if the recipient is the rejecting one and it is rejecting.
+    function _recipientAccepts(IBridge.Message memory _message)
         private
-        returns (bool delivered_)
+        view
+        returns (bool accepts_)
     {
-        if (_modelRefuses(_message, _hash)) {
+        accepts_ = _message.to != address(rejectingRecipient) || !rejectingRecipient.rejecting();
+    }
+
+    /// @dev Reference model: whether the message's ID is marked as processed.
+    /// @param _message The message.
+    /// @return marked_ True if the model's bitmap has the ID's bit set.
+    function _modelMarked(IBridge.Message memory _message) private view returns (bool marked_) {
+        marked_ = modelWords[_message.srcChainId][_message.id >> 8] & _bit(_message.id) != 0;
+    }
+
+    /// @dev Presents a message to `processMessage`, expecting the outcome the reference model
+    /// predicts, and records an accepted claim in the model.
+    /// @param _message The message.
+    function _claimOnBridgeAndModel(IBridge.Message memory _message) private {
+        bytes32 hash = eBridge.hashMessage(_message);
+        if (_modelMarked(_message) || modelStatus[hash] != IBridge.Status.NEW) {
             _expectProcessRevert(_message, Carol, FAKE_PROOF, Bridge.B_INVALID_STATUS.selector);
-            return false;
+            return;
         }
 
-        delivered_ = _message.to != address(rejectingRecipient);
+        bool delivered = _recipientAccepts(_message);
         IBridge.Status status = _process(_message, Carol);
-        assertEq(uint8(status), uint8(delivered_ ? IBridge.Status.DONE : IBridge.Status.RETRIABLE));
+        assertEq(uint8(status), uint8(delivered ? IBridge.Status.DONE : IBridge.Status.RETRIABLE));
 
-        modelStatus[_hash] = status;
-        if (_message.id >= CUTOFF) {
-            modelWords[_message.srcChainId][_message.id >> 8] |= _bit(_message.id);
+        modelWords[_message.srcChainId][_message.id >> 8] |= _bit(_message.id);
+        if (delivered) modelPaid += VALUE;
+        else modelStatus[hash] = IBridge.Status.RETRIABLE;
+    }
+
+    /// @dev Retries a message as a relayer, expecting the outcome the reference model predicts,
+    /// and records a successful retry in the model.
+    /// @param _message The message.
+    function _retryOnBridgeAndModel(IBridge.Message memory _message) private {
+        bytes32 hash = eBridge.hashMessage(_message);
+        bool retriable = modelStatus[hash] == IBridge.Status.RETRIABLE;
+        bool delivered = retriable && _recipientAccepts(_message);
+
+        if (!retriable) vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        else if (!delivered) vm.expectRevert(Bridge.B_RETRY_FAILED.selector);
+        vm.prank(Carol);
+        eBridge.retryMessage(_message, false);
+
+        if (delivered) {
+            modelStatus[hash] = IBridge.Status.DONE;
+            modelPaid += VALUE;
         }
     }
 
-    /// @dev Reference model: whether a correct bridge refuses to process the message.
+    /// @dev Has the owner release the ID of a message through `clearProcessedIds`, expecting the
+    /// outcome the reference model predicts, and records an accepted release in the model.
     /// @param _message The message.
-    /// @param _hash The hash of the message.
-    /// @return refuses_ True if the message's hash was processed, or, at or above the cutoff, its
-    /// ID.
-    function _modelRefuses(
-        IBridge.Message memory _message,
-        bytes32 _hash
-    )
-        private
-        view
-        returns (bool refuses_)
-    {
-        if (modelStatus[_hash] != IBridge.Status.NEW) return true;
-        if (_message.id < CUTOFF) return false;
-        refuses_ = modelWords[_message.srcChainId][_message.id >> 8] & _bit(_message.id) != 0;
-    }
+    function _releaseOnBridgeAndModel(IBridge.Message memory _message) private {
+        bool marked = _modelMarked(_message);
 
-    /// @dev Reference model: the status a correct bridge reports for the message.
-    /// @param _message The message.
-    /// @param _hash The hash of the message.
-    /// @return status_ The status its hash was processed to, or DONE if only its ID was, or NEW.
-    function _modelReports(
-        IBridge.Message memory _message,
-        bytes32 _hash
-    )
-        private
-        view
-        returns (IBridge.Status status_)
-    {
-        status_ = modelStatus[_hash];
-        if (status_ == IBridge.Status.NEW && _modelRefuses(_message, _hash)) {
-            status_ = IBridge.Status.DONE;
+        if (!marked) vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        _clear(_message);
+
+        if (marked) {
+            modelWords[_message.srcChainId][_message.id >> 8] &= ~_bit(_message.id);
+            modelStatus[eBridge.hashMessage(_message)] = IBridge.Status.DONE;
         }
     }
 
     /// @dev Asserts that the three bitmap words in play hold exactly the model's bits for both
     /// source chains, and that every message presented so far has the model's `messageStatus`
-    /// entry and reports the model's status.
+    /// entry and the model's answer from `isIdProcessed`.
     /// @param _otherChainId The second source chain.
     /// @param _presented The messages presented so far, in its first `_count` elements.
-    /// @param _hashes The hashes of those messages.
     /// @param _count The number of messages presented so far.
     function _assertMatchesModel(
         uint64 _otherChainId,
         IBridge.Message[] memory _presented,
-        bytes32[] memory _hashes,
         uint256 _count
     )
         private
@@ -763,24 +852,22 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         }
 
         for (uint256 i; i < _count; ++i) {
+            bytes32 hash = eBridge.hashMessage(_presented[i]);
             assertEq(
-                uint8(eBridge.getMessageStatus(_presented[i])),
-                uint8(_modelReports(_presented[i], _hashes[i])),
-                "getMessageStatus"
-            );
-            // At or above the cutoff only a message left RETRIABLE has a `messageStatus` entry.
-            IBridge.Status raw = modelStatus[_hashes[i]];
-            if (_presented[i].id >= CUTOFF && raw == IBridge.Status.DONE) raw = IBridge.Status.NEW;
-            assertEq(
-                vm.load(address(eBridge), _statusSlot(_hashes[i])),
-                bytes32(uint256(raw)),
+                vm.load(address(eBridge), _statusSlot(hash)),
+                bytes32(uint256(modelStatus[hash])),
                 "messageStatus"
+            );
+            assertEq(
+                eBridge.isIdProcessed(_presented[i].srcChainId, _presented[i].id),
+                _modelMarked(_presented[i]),
+                "isIdProcessed"
             );
         }
     }
 
-    /// @dev Asserts that an ID next to the one just presented reports what the model says, which
-    /// is NEW unless the sequence processed that ID itself.
+    /// @dev Asserts that an ID next to the one just presented reads what the model says, which is
+    /// unprocessed unless the sequence processed that ID itself.
     /// @param _message The message just presented.
     /// @param _neighbourId The neighbouring ID.
     function _assertNeighbourMatchesModel(
@@ -793,9 +880,9 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         IBridge.Message memory neighbour = _copy(_message);
         neighbour.id = _neighbourId;
         assertEq(
-            uint8(eBridge.getMessageStatus(neighbour)),
-            uint8(_modelReports(neighbour, eBridge.hashMessage(neighbour))),
-            "neighbour status"
+            eBridge.isIdProcessed(neighbour.srcChainId, _neighbourId),
+            _modelMarked(neighbour),
+            "neighbour"
         );
     }
 }
