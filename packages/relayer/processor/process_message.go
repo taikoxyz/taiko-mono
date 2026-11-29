@@ -219,9 +219,10 @@ func (p *Processor) processMessage(
 		"occurredTxHash", msgBody.Event.Raw.TxHash.Hex(),
 	)
 
-	if messageStatus == relayer.EventStatusRetriable {
+	switch messageStatus {
+	case relayer.EventStatusRetriable:
 		relayer.RetriableEvents.Inc()
-	} else if messageStatus == relayer.EventStatusDone {
+	case relayer.EventStatusDone:
 		relayer.DoneEvents.Inc()
 	}
 
