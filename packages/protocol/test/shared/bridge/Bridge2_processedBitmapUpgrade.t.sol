@@ -259,6 +259,33 @@ contract TestBridge2_processedBitmapUpgrade is TestBridge2BitmapBase {
         _assertDeliveredTwiceAfterUpgradeTo(NEVER);
     }
 
+    /// @notice HAZARD, pinned so that it is not mistaken for safe: a later implementation with a
+    /// LOWER cutoff must keep the legacy check on for every ID the earlier implementation processed
+    /// below its own cutoff. Ending the check at the new cutoff delivers such a message again.
+    /// @dev The first implementation sets its cutoff ahead of the source counter, so the message
+    /// with ID 600 is recorded in `messageStatus`. Lowering the cutoff to 500 puts that ID on the
+    /// bitmap, which has no bit for it. With the legacy check on, the old record still holds. Once
+    /// the check ends at or below 600 it does not: the safe lower bound for
+    /// `legacyStatusCheckEndId` is the source chain's counter when the implementation with the
+    /// lower cutoff is installed, not when the first bitmap implementation was.
+    function test_processMessage_HazardLoweringTheCutoffNeedsTheLegacyCheckForOlderIds() public {
+        _upgradeBridge(1000, NEVER);
+        IBridge.Message memory message = _taikoMessage(600, Zachary);
+        _process(message, Carol);
+        _assertStatus(message, IBridge.Status.DONE, IBridge.Status.DONE);
+        uint256 bridgeBalance = address(eBridge).balance;
+
+        // Safe: the lower cutoff with the legacy check still on.
+        _upgradeBridge(500, NEVER);
+        _assertNotProcessable(message);
+
+        // Unsafe: the legacy check ends below an ID that was processed before this upgrade.
+        _upgradeBridge(500, 600);
+        assertEq(uint8(_process(message, Carol)), uint8(IBridge.Status.DONE));
+        assertEq(Zachary.balance, 2 * VALUE, "second delivery");
+        assertEq(address(eBridge).balance, bridgeBalance - VALUE, "bridge paid twice");
+    }
+
     // ---------------------------------------------------------------
     // What an upgrade keeps
     // ---------------------------------------------------------------
@@ -311,6 +338,29 @@ contract TestBridge2_processedBitmapUpgrade is TestBridge2BitmapBase {
         (, IBridge.Message memory next) = eBridge.sendMessage{ value: VALUE }(outgoing);
         assertEq(next.id, 3);
         assertEq(eBridge.nextMessageId(), 4);
+    }
+
+    /// @notice `init2` leaves the message counter alone, although it clears a reserved field in
+    /// the same storage slot. The bitmap on the other chain relies on this bridge never assigning
+    /// an ID twice.
+    function test_init2_KeepsNextMessageId() public {
+        vm.deal(Carol, 3 * VALUE);
+        IBridge.Message memory outgoing = _l1ToL2Message(Carol, VALUE);
+        for (uint256 i; i < 2; ++i) {
+            vm.prank(Carol);
+            eBridge.sendMessage{ value: VALUE }(outgoing);
+        }
+        assertEq(eBridge.nextMessageId(), 2);
+        bytes32 counterSlot = vm.load(address(eBridge), bytes32(NEXT_MESSAGE_ID_SLOT));
+
+        vm.prank(deployer);
+        eBridge.init2();
+
+        assertEq(eBridge.nextMessageId(), 2);
+        assertEq(vm.load(address(eBridge), bytes32(NEXT_MESSAGE_ID_SLOT)), counterSlot);
+        vm.prank(Carol);
+        (, IBridge.Message memory next) = eBridge.sendMessage{ value: VALUE }(outgoing);
+        assertEq(next.id, 2);
     }
 
     // ---------------------------------------------------------------
