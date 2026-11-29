@@ -137,8 +137,9 @@ interface IBridge {
     /// `DONE` or `FAILED`.
     /// @dev The answer does not authenticate the message. A message the bridge has never seen is
     /// `NEW`, and a `DONE` answer may rest on the source chain ID, the destination chain ID and
-    /// the message ID alone, without regard to the rest of the message. Pass a message taken from the source chain's
-    /// `MessageSent` event, or check it with `isMessageSent` or `isMessageReceived`.
+    /// the message ID alone, without regard to the rest of the message. Pass a message taken
+    /// from the source chain's `MessageSent` event, or check it with `isMessageSent` or
+    /// `isMessageReceived`.
     /// @param _message The message.
     /// @return status_ The message status.
     function getMessageStatus(Message calldata _message) external view returns (Status status_);

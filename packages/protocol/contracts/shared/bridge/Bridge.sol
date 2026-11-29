@@ -436,8 +436,10 @@ contract Bridge is EssentialResolverContract, IBridge {
         // message stays RETRIABLE, its value remains in the bridge and is debited by retryMessage.
         _consumeEtherQuota(status_ == Status.DONE ? _message.value + _message.fee : _message.fee);
 
-        // Measure the portion of the status write charged to gasleft(). State gas paid
-        // from the reservoir is invisible to this estimate. Payout failure rolls back the write.
+        // Record the outcome before the fee is computed, so the fee measures the portion of
+        // this write charged to gasleft(): a `messageStatus` entry, a bitmap bit, or both. State
+        // gas paid from the reservoir is invisible to this estimate. Payout failure rolls back
+        // the write.
         _recordProcessed(_message, msgHash, status_);
 
         if (_message.fee != 0) {
