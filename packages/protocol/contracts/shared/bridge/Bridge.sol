@@ -247,8 +247,9 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// which keeps the forged message itself from being processed or retried again for as long
     /// as `processMessage` checks `messageStatus`.
     /// @dev Pass the forged messages exactly as they were given to `processMessage` on this
-    /// chain, never the genuine messages from the source chain's `MessageSent` events: a message
-    /// passed here can never be processed afterwards.
+    /// chain, never the genuine messages from the source chain's `MessageSent` events. A message
+    /// passed here can never be processed afterwards, and passing the genuine one would leave
+    /// the forged one unmarked with its ID released, so it could be processed again.
     /// @dev The bitmap does not record which message took an ID, so this cannot check that the
     /// message passed is the one that did. Confirm it from the `MessageProcessed` event of the
     /// transaction that took the ID. Releasing an ID that a genuine message took would let that

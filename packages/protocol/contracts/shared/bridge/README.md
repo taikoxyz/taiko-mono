@@ -123,7 +123,7 @@ Finally, any unused funds are sent back to the user as a refund.
 3. Call `clearProcessedIds(forgedMessages)`. For each message this clears the ID's bit and marks the message's hash "DONE", so the forged message cannot be processed or retried again while the legacy status check is in place.
 4. Verify that a `ProcessedIdCleared` event was emitted and `messageStatus(forgedHash)` is "DONE" for each one, and that `getMessageStatus` returns "NEW" for any genuine message that already carries one of the IDs, then unpause.
 
-Two cautions. The bitmap does not record which message took an ID, so `clearProcessedIds` cannot check that the message passed to it is the one that did: releasing an ID that a genuine message took would let that message be processed a second time. And a message passed to `clearProcessedIds` can never be processed afterwards, so never pass a genuine message. The relayer and the UI derive a delivered status from the bit, so a genuine message whose ID was taken shows as delivered until the ID is released.
+Two cautions. The bitmap does not record which message took an ID, so `clearProcessedIds` cannot check that the message passed to it is the one that did: releasing an ID that a genuine message took would let that message be processed a second time. And a message passed to `clearProcessedIds` can never be processed afterwards, so never pass a genuine message: that would block the genuine message for good and leave the forged one unmarked with its ID released, free to be processed again. The relayer and the UI derive a delivered status from the bit, so a genuine message whose ID was taken shows as delivered until the ID is released.
 
 ### Failed bridging
 
