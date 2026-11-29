@@ -94,8 +94,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
                 gasUsedInFeeCalc: 0,
                 proofSize: uint32(proof.length),
                 numCacheOps: 0,
-                processedByRelayer: true
-            })
+                processedByRelayer: true })
         );
 
         vm.record();
@@ -233,9 +232,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
         eBridge.recallMessage(sent, EMPTY_PROOF);
 
         vm.prank(David);
-        eSignalService.proveSignalReceived(
-            taikoChainId, address(taikoBridge), failureSignal, proof
-        );
+        eSignalService.proveSignalReceived(taikoChainId, address(taikoBridge), failureSignal, proof);
 
         vm.expectCall(
             address(eSignalService),
@@ -257,10 +254,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
 
     /// @dev Bob sends 1 ether from Ethereum to `_to` on Taiko, leaving him with no Ether. The
     /// message carries a gas limit, so a relayer may process it as well, but no fee.
-    function _send(address _to)
-        private
-        returns (IBridge.Message memory sent_, bytes32 hash_)
-    {
+    function _send(address _to) private returns (IBridge.Message memory sent_, bytes32 hash_) {
         IBridge.Message memory message = _l1ToL2Message(Bob, VALUE);
         message.to = _to;
         message.gasLimit = 1_000_000;
@@ -324,7 +318,8 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
 
         // Storage trie: keccak256(slot) => rlp(value).
         (bytes32 storageRoot, bytes memory storageLeaf) = _singleLeafTrie(
-            keccak256(abi.encodePacked(_slot)), RLPWriter.writeUint(uint256(vm.load(account, _slot)))
+            keccak256(abi.encodePacked(_slot)),
+            RLPWriter.writeUint(uint256(vm.load(account, _slot)))
         );
 
         // State trie: keccak256(address) => rlp([nonce, balance, storageRoot, codeHash]).
@@ -342,8 +337,8 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
             stateRoot: stateRoot
         });
 
+        // `chainId` and `cacheOption` are not read by the signal service and stay zero.
         ISignalService.HopProof[] memory hops = new ISignalService.HopProof[](1);
-        hops[0].chainId = uint64(block.chainid);
         hops[0].blockId = checkpoint_.blockNumber;
         hops[0].rootHash = stateRoot;
         hops[0].accountProof = new bytes[](1);
