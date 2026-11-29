@@ -123,8 +123,8 @@ contract Proposal0027Test is Test {
         ];
         for (uint256 i; i < paths.length; ++i) {
             string memory file = vm.toLowercase(vm.readFile(paths[i]));
-            assertTrue(vm.contains(file, l1Link), string.concat(paths[i], ": L1 codediff link"));
-            assertTrue(vm.contains(file, l2Link), string.concat(paths[i], ": L2 codediff link"));
+            assertTrue(_hasLink(file, l1Link), string.concat(paths[i], ": L1 codediff link"));
+            assertTrue(_hasLink(file, l2Link), string.concat(paths[i], ": L2 codediff link"));
         }
     }
 
@@ -229,6 +229,14 @@ contract Proposal0027Test is Test {
         assertEq(_action.target, _proxy);
         assertEq(_action.value, 0);
         assertEq(_action.data, abi.encodeCall(UUPSUpgradeable.upgradeTo, (_newImpl)));
+    }
+
+    /// @dev Whether `_file` holds `_link` as a whole link: ending its line in the script, or
+    /// followed by the padding of its table cell in the runbook. A bare substring match would let
+    /// the L1 link, which ends in `chainid=1`, be satisfied by one that ends in `chainid=167000`.
+    function _hasLink(string memory _file, string memory _link) internal returns (bool) {
+        return vm.contains(_file, string.concat(_link, "\n"))
+            || vm.contains(_file, string.concat(_link, " "));
     }
 
     /// @dev The codediff link for one upgrade, lower-cased so the comparison ignores how the
