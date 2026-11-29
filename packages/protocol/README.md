@@ -41,6 +41,21 @@ pnpm compile
 pnpm layout
 ```
 
+## Contract Size Checks
+
+Compile-time contract size warnings are disabled in `foundry.toml`, because large test and script
+contracts are never deployed. Deployable contracts must still fit the EIP-170 (24,576-byte runtime)
+and EIP-3860 (49,152-byte initcode) limits. Check them with:
+
+```bash
+pnpm size:check     # shared, L1 and L2 contracts; also runs in CI
+pnpm size:check:l1o # Automata DCAP attestation contracts (via_ir build, slow)
+```
+
+Each command prints a size table for the deployable contracts only and fails if any of them exceeds
+a limit. Run it before every testnet or mainnet deployment. Run `pnpm size:check:l1o` before
+deploying with `DeployAutomataDcapAttestation`.
+
 ## Testing
 
 ```bash
