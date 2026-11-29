@@ -73,7 +73,7 @@ contract DeployHackRecoveryContracts is Script {
                 LibL1Addrs.SIGNAL_SERVICE,
                 deployment_.quotaManager,
                 LibL1Addrs.MULTISIG_ADMIN_TAIKO_ETH,
-                true // as deployed
+                true // as deployed, type(uint64).max, type(uint64).max
             )
         );
 

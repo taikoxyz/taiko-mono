@@ -38,7 +38,13 @@ contract TestBridge2_quotaRecall is TestBridge2Base {
         eBridge.upgradeTo(
             address(
                 new Bridge(
-                    address(resolver), address(eSignalService), address(qm), address(0), true
+                    address(resolver),
+                    address(eSignalService),
+                    address(qm),
+                    address(0),
+                    true,
+                    type(uint64).max,
+                    type(uint64).max
                 )
             )
         );
@@ -53,7 +59,15 @@ contract TestBridge2_quotaRecall is TestBridge2Base {
         // No quota manager and no pauser, like the live L2 bridge.
         taikoBridge = deployBridge(
             address(
-                new Bridge(address(resolver), address(tSignalService), address(0), address(0), true)
+                new Bridge(
+                    address(resolver),
+                    address(tSignalService),
+                    address(0),
+                    address(0),
+                    true,
+                    type(uint64).max,
+                    type(uint64).max
+                )
             )
         );
         vm.deal(address(taikoBridge), 10_000 ether);

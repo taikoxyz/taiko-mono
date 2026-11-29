@@ -42,7 +42,13 @@ contract TestBridge2_recallDisabled is TestBridge2Base {
         taikoBridge = deployBridge(
             address(
                 new Bridge(
-                    address(resolver), address(tSignalService), address(0), address(0), false
+                    address(resolver),
+                    address(tSignalService),
+                    address(0),
+                    address(0),
+                    false,
+                    type(uint64).max,
+                    type(uint64).max
                 )
             )
         );

@@ -348,7 +348,9 @@ contract Proposal0025ForkTest is Test {
                     L1.SIGNAL_SERVICE,
                     L1.QUOTA_MANAGER,
                     L1.MULTISIG_ADMIN_TAIKO_ETH,
-                    false
+                    false,
+                    type(uint64).max,
+                    type(uint64).max
                 )
             );
             d_.erc20VaultImpl = address(new ERC20Vault(L1.SHARED_RESOLVER, L1.QUOTA_MANAGER));
@@ -689,7 +691,15 @@ contract Proposal0025ForkTest is Test {
             )) {
             console2.log("Proposal0025 L2 constants are placeholders; building the contracts");
             d_.bridgeImpl = address(
-                new Bridge(L2.SHARED_RESOLVER, L2.SIGNAL_SERVICE, address(0), address(0), false)
+                new Bridge(
+                    L2.SHARED_RESOLVER,
+                    L2.SIGNAL_SERVICE,
+                    address(0),
+                    address(0),
+                    false,
+                    type(uint64).max,
+                    type(uint64).max
+                )
             );
             d_.erc20VaultImpl = address(new ERC20Vault(L2.SHARED_RESOLVER, address(0)));
             d_.erc721VaultImpl = address(new ERC721Vault(L2.SHARED_RESOLVER));

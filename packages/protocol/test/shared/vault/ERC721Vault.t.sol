@@ -19,7 +19,17 @@ contract TestERC721Vault is CommonTest {
     function setUpOnEthereum() internal override {
         SignalService ss = _deployMockSignalService("ETH");
         eBridge = deployBridge(
-            address(new Bridge(address(resolver), address(ss), address(0), address(0), true))
+            address(
+                new Bridge(
+                    address(resolver),
+                    address(ss),
+                    address(0),
+                    address(0),
+                    true,
+                    type(uint64).max,
+                    type(uint64).max
+                )
+            )
         );
         eVault = deployERC721Vault();
 

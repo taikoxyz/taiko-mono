@@ -48,7 +48,15 @@ contract TestERC20Vault_quotaRecall is CommonTest {
         // quota and no pauser: only the vault's token quota is under test here.
         eBridge = deployBridge(
             address(
-                new Bridge(address(resolver), address(eSignalService), address(0), address(0), true)
+                new Bridge(
+                    address(resolver),
+                    address(eSignalService),
+                    address(0),
+                    address(0),
+                    true,
+                    type(uint64).max,
+                    type(uint64).max
+                )
             )
         );
 

@@ -131,6 +131,18 @@ interface IBridge {
     /// @return ctx_ The context of the current bridge operation.
     function context() external view returns (Context memory ctx_);
 
+    /// @notice Returns the status of a message on this chain.
+    /// @dev Works for every message, wherever the bridge keeps its status. On the message's source
+    /// chain the status is `NEW` or `RECALLED`; on its destination chain it is `NEW`, `RETRIABLE`,
+    /// `DONE` or `FAILED`.
+    /// @dev The answer does not authenticate the message. A message the bridge has never seen is
+    /// `NEW`, and a `DONE` answer may rest on the source chain ID and message ID alone, without
+    /// regard to the rest of the message. Pass a message taken from the source chain's
+    /// `MessageSent` event, or check it with `isMessageSent` or `isMessageReceived`.
+    /// @param _message The message.
+    /// @return status_ The message status.
+    function getMessageStatus(Message calldata _message) external view returns (Status status_);
+
     /// @notice Checks if the message was sent.
     /// @param _message The message.
     /// @return true if the message was sent.

@@ -365,7 +365,13 @@ contract DeployProtocolOnL1 is DeployCapability {
             name: "bridge",
             impl: address(
                 new Bridge(
-                    address(sharedResolver), signalService, quotaManager, config.bridgePauser, false
+                    address(sharedResolver),
+                    signalService,
+                    quotaManager,
+                    config.bridgePauser,
+                    false,
+                    type(uint64).max,
+                    type(uint64).max
                 )
             ),
             data: abi.encodeCall(Bridge.init, (address(0))),

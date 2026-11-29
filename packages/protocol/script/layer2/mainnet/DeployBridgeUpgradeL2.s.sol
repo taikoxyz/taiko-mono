@@ -64,7 +64,13 @@ contract DeployBridgeUpgradeL2 is Script {
         // `receive()` at all, so the pauser-only `receive()` is not a regression either.
         deployment_.bridgeImpl = address(
             new Bridge(
-                deployment_.resolverProxy, LibL2Addrs.SIGNAL_SERVICE, address(0), address(0), false
+                deployment_.resolverProxy,
+                LibL2Addrs.SIGNAL_SERVICE,
+                address(0),
+                address(0),
+                false,
+                type(uint64).max,
+                type(uint64).max
             )
         );
     }

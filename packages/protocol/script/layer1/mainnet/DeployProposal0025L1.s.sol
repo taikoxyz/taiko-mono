@@ -96,7 +96,9 @@ contract DeployProposal0025L1 is Script {
                 LibL1Addrs.SIGNAL_SERVICE,
                 LibL1Addrs.QUOTA_MANAGER,
                 LibL1Addrs.MULTISIG_ADMIN_TAIKO_ETH,
-                false
+                false,
+                type(uint64).max,
+                type(uint64).max
             )
         );
         deployment_.erc20VaultImpl =
