@@ -116,6 +116,9 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// a higher one in the processed-ID bitmap instead of creating a `messageStatus` entry for it.
     /// @dev Counts in the source chain's message IDs. Messages below the cutoff are handled
     /// exactly as before. `type(uint64).max` disables the bitmap.
+    /// @dev The one value applies to every source chain, while each chain numbers its messages
+    /// independently. A bridge has a single source chain today, so the value is chosen from that
+    /// chain's counter. For any other source chain it is merely early or late, which is safe.
     /// @dev Mainnet estimates for a cutoff around 2027-01-29, two months after these counters were
     /// read on 2026-11-29. The low end extrapolates the last 30 to 90 days, the high end the last
     /// 365 days:
@@ -137,6 +140,10 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// first bitmap implementation became active on this chain. That is known only afterwards, so
     /// the first such deployment passes `type(uint64).max` (always check) and a later
     /// implementation may lower it.
+    /// @dev Like the cutoff, the one value applies to every source chain, and here that matters:
+    /// if the bridge accepts messages from more than one source chain, the value must be at least
+    /// the highest of their counters at that moment. A value taken from one chain's counter would
+    /// skip the check for another chain's earlier messages and let them be processed again.
     uint64 public immutable legacyStatusCheckEndId;
 
     /// @notice The next message ID.
