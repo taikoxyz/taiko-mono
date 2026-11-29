@@ -67,7 +67,22 @@ func (i *Indexer) handleMessageSentEvent(
 	// get event status from msgHash on chain
 	eventStatus, err := i.eventStatusFromMsgHash(ctx, event)
 	if err != nil {
-		return errors.Wrap(err, "svc.eventStatusFromMsgHash")
+		// A crawl reads its blocks again on the next pass, so there a status that could not be
+		// trusted fails the event, and nothing is stored or queued on it.
+		if i.watchMode == CrawlPastBlocks || !errors.Is(err, relayer.ErrStaleBridgeRead) {
+			return errors.Wrap(err, "svc.eventStatusFromMsgHash")
+		}
+
+		// Nothing else comes back to this event: the cursor moves past a batch whose retries are
+		// used up, and a restart resumes from the last event that was stored. So a node behind
+		// the bridge upgrade must not hold the event back. It is indexed as new, which a message
+		// just sent nearly always is, and the processor reads the status itself before it claims.
+		slog.Warn("destination status read is stale, indexing the message as new",
+			"msgHash", common.Hash(event.MsgHash).Hex(),
+			"err", err.Error(),
+		)
+
+		eventStatus = relayer.EventStatusNew
 	}
 
 	marshaled, err := json.Marshal(event)

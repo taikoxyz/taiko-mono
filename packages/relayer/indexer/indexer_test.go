@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log"
 	"math/big"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -132,7 +134,7 @@ func TestFilterCrawlPastBlocksClampsCrawlWindowsToAvailableHistory(t *testing.T)
 	}
 }
 
-// sentLogs is a source chain's MessageSent logs, served to the bridge binding's filter.
+// sentLogs is a source chain's MessageSent logs, served to the bridge binding's filters.
 type sentLogs struct {
 	logs []types.Log
 }
@@ -141,9 +143,16 @@ func (s *sentLogs) FilterLogs(_ context.Context, query ethereum.FilterQuery) ([]
 	var matched []types.Log
 
 	for _, sent := range s.logs {
-		if sent.BlockNumber >= query.FromBlock.Uint64() && sent.BlockNumber <= query.ToBlock.Uint64() {
-			matched = append(matched, sent)
+		if sent.BlockNumber < query.FromBlock.Uint64() || sent.BlockNumber > query.ToBlock.Uint64() {
+			continue
 		}
+
+		// A filter names the event it is after in the first topic.
+		if len(query.Topics) > 0 && !slices.Contains(query.Topics[0], sent.Topics[0]) {
+			continue
+		}
+
+		matched = append(matched, sent)
 	}
 
 	return matched, nil
@@ -157,8 +166,8 @@ func (s *sentLogs) SubscribeFilterLogs(
 	return nil, errors.New("sentLogs serves past logs only")
 }
 
-// sourceBridge is the mock bridge with the binding's own MessageSent filter over sentLogs, so
-// that the indexer reads an event from a block range the way it does from a chain.
+// sourceBridge is the mock bridge with the binding's own event filters over sentLogs, so that
+// the indexer reads an event from a block range the way it does from a chain.
 type sourceBridge struct {
 	mock.Bridge
 	filterer *bridge.BridgeFilterer
@@ -169,6 +178,201 @@ func (b *sourceBridge) FilterMessageSent(
 	msgHash [][32]byte,
 ) (*bridge.BridgeMessageSentIterator, error) {
 	return b.filterer.FilterMessageSent(opts, msgHash)
+}
+
+func (b *sourceBridge) FilterMessageStatusChanged(
+	opts *bind.FilterOpts,
+	msgHash [][32]byte,
+) (*bridge.BridgeMessageStatusChangedIterator, error) {
+	return b.filterer.FilterMessageStatusChanged(opts, msgHash)
+}
+
+// newSourceIndexer builds an indexer in the default watch mode that reads the given logs through
+// the bridge binding, with a repository and a queue the test can inspect.
+func newSourceIndexer(
+	t *testing.T,
+	destBridge relayer.Bridge,
+	logs ...types.Log,
+) (*Indexer, *mock.EventRepository, *publishRecordingQueue, *bridge.BridgeFilterer) {
+	t.Helper()
+
+	filterer, err := bridge.NewBridgeFilterer(common.Address{}, &sentLogs{logs: logs})
+	require.NoError(t, err)
+
+	repo := mock.NewEventRepository()
+	q := &publishRecordingQueue{}
+
+	svc, _ := newTestService(Sync, FilterAndSubscribe)
+	svc.bridge = &sourceBridge{filterer: filterer}
+	svc.destBridge = destBridge
+	svc.eventRepo = repo
+	svc.queue = q
+	svc.cfg = &Config{
+		ConfirmationTimeout:  time.Second,
+		BackOffRetryInterval: time.Millisecond,
+		BackOffMaxRetries:    5,
+	}
+	svc.confirmations = 1
+
+	return svc, repo, q, filterer
+}
+
+// sentTestMessage is a message a relayer would claim, and a hash for it that the mock bridge's
+// messageStatus reports as NEW.
+func sentTestMessage() ([32]byte, bridge.IBridgeMessage) {
+	owner := common.HexToAddress("0xC4279588B8dA563D264e286E2ee7CE8c244444d6")
+
+	return mock.SuccessMsgHash, bridge.IBridgeMessage{
+		Id:          42,
+		Fee:         1,
+		GasLimit:    100_000,
+		From:        owner,
+		SrcChainId:  mock.MockChainID.Uint64(),
+		SrcOwner:    owner,
+		DestChainId: mock.MockChainID.Uint64(),
+		DestOwner:   owner,
+		To:          owner,
+		Value:       big.NewInt(1),
+		Data:        []byte{},
+	}
+}
+
+// countingBridge is the mock bridge that counts the getMessageStatus calls it is given.
+type countingBridge struct {
+	mock.Bridge
+	statusReads atomic.Int64
+}
+
+func (b *countingBridge) GetMessageStatus(opts *bind.CallOpts, message bridge.IBridgeMessage) (uint8, error) {
+	b.statusReads.Add(1)
+
+	return b.Bridge.GetMessageStatus(opts, message)
+}
+
+// Once the indexer has had an answer from getMessageStatus, a destination node that is still
+// behind the bridge upgrade fails every status read it serves. Outside the crawl nothing comes
+// back to a MessageSent event: the cursor moves past a batch whose retries are used up, and a
+// restart resumes from the last event that was stored. So such a read must not hold the event
+// back. It is indexed as new, and the processor, which reads the status itself, decides.
+func TestIndexingKeepsAnEventWhoseStatusReadIsStale(t *testing.T) {
+	const sentInBlock = uint64(7)
+
+	msgHash, message := sentTestMessage()
+	destBridge := &countingBridge{Bridge: mock.Bridge{HasGetMessageStatus: true}}
+	svc, repo, q, _ := newSourceIndexer(t, destBridge, messageSentLog(t, msgHash, message, sentInBlock))
+
+	// The indexer's reader has its answer from getMessageStatus.
+	_, err := svc.eventStatusFromMsgHash(
+		context.Background(),
+		&bridge.BridgeMessageSent{MsgHash: msgHash, Message: message},
+	)
+	require.NoError(t, err)
+
+	// From here on the node behind the destination endpoint is below the upgrade block.
+	destBridge.HasGetMessageStatus = false
+	destBridge.statusReads.Store(0)
+
+	svc.latestIndexedBlockNumber = sentInBlock - 1
+
+	require.NoError(t, svc.filter(context.Background()))
+
+	saved := repo.SavedEvents()
+	require.Len(t, saved, 1, "the event must not be skipped")
+	assert.Equal(t, relayer.EventStatusNew, saved[0].Status)
+	assert.Equal(t, common.Hash(msgHash).Hex(), saved[0].MsgHash)
+	require.Len(t, q.published, 1)
+
+	var body queue.QueueMessageSentBody
+
+	require.NoError(t, json.Unmarshal(q.published[0], &body))
+	assert.Equal(t, saved[0].ID, body.ID)
+	assert.Equal(t, msgHash, body.Event.MsgHash)
+
+	assert.Equal(t, int64(1), destBridge.statusReads.Load(), "the batch must not need a retry")
+	assert.Equal(t, mock.LatestBlockNumber.Uint64(), svc.latestIndexedBlockNumber)
+
+	// The cursor has moved on: no later pass comes back to the event, whatever the node says.
+	destBridge.HasGetMessageStatus = true
+
+	require.NoError(t, svc.filter(context.Background()))
+	assert.Len(t, repo.SavedEvents(), 1)
+	assert.Len(t, q.published, 1)
+}
+
+// A crawl comes back to its blocks on the next pass, so there the same read fails the event and
+// nothing is stored, reset or queued on it. That is what the reader's memory is for: the stale
+// node's messageStatus reads new for a delivered message, and taking it would set a row that
+// says done back to new and queue the message again.
+func TestCrawlLeavesAnEventWhoseStatusReadIsStaleToTheNextPass(t *testing.T) {
+	const sentInBlock = uint64(7)
+
+	tests := []struct {
+		name string
+		// onBridge is what the bridge reports for the message when a node past the upgrade answers.
+		onBridge      relayer.EventStatus
+		stored        bool
+		wantPublished int
+	}{
+		{name: "delivered message stored as done", onBridge: relayer.EventStatusDone, stored: true},
+		{name: "new message not stored yet", onBridge: relayer.EventStatusNew, wantPublished: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// The mock bridge's messageStatus reports this hash as NEW, as a bridge with the bitmap
+			// does for a message it has delivered.
+			msgHash, message := sentTestMessage()
+			sent := messageSentLog(t, msgHash, message, sentInBlock)
+			destBridge := &countingBridge{
+				Bridge: mock.Bridge{HasGetMessageStatus: true, GetMessageStatusResult: tt.onBridge},
+			}
+			svc, repo, q, filterer := newSourceIndexer(t, destBridge, sent)
+
+			event, err := filterer.ParseMessageSent(sent)
+			require.NoError(t, err)
+
+			if tt.stored {
+				require.NoError(t, svc.handleMessageSentEvent(context.Background(), mock.MockChainID, event, false))
+				require.Len(t, repo.SavedEvents(), 1)
+			} else {
+				// The indexer's reader has its answer from getMessageStatus all the same.
+				_, err := svc.eventStatusFromMsgHash(context.Background(), event)
+				require.NoError(t, err)
+			}
+
+			svc.watchMode = CrawlPastBlocks
+			svc.syncMode = Resync
+			target := sentInBlock
+			svc.targetBlockNumber = &target
+
+			// The node behind the destination endpoint is below the upgrade block.
+			destBridge.HasGetMessageStatus = false
+			destBridge.statusReads.Store(0)
+
+			require.NoError(t, svc.filter(context.Background()))
+
+			saved := repo.SavedEvents()
+			if tt.stored {
+				require.Len(t, saved, 1)
+				assert.Equal(t, relayer.EventStatusDone, saved[0].Status)
+			} else {
+				assert.Empty(t, saved)
+			}
+
+			assert.Empty(t, q.published)
+			assert.Equal(t, int64(1+svc.cfg.BackOffMaxRetries), destBridge.statusReads.Load())
+
+			// The next pass reaches a node that has the upgrade.
+			destBridge.HasGetMessageStatus = true
+
+			require.NoError(t, svc.filter(context.Background()))
+
+			saved = repo.SavedEvents()
+			require.Len(t, saved, 1)
+			assert.Equal(t, tt.onBridge, saved[0].Status)
+			assert.Len(t, q.published, tt.wantPublished)
+		})
+	}
 }
 
 func messageSentLog(t *testing.T, msgHash [32]byte, message bridge.IBridgeMessage, blockNumber uint64) types.Log {
@@ -197,38 +401,12 @@ func messageSentLog(t *testing.T, msgHash [32]byte, message bridge.IBridgeMessag
 func TestCrawlRequeuesAStoredMessageWhoseProcessedIDWasCleared(t *testing.T) {
 	const sentInBlock = uint64(7)
 
-	msgHash := [32]byte{0xab}
-	owner := common.HexToAddress("0xC4279588B8dA563D264e286E2ee7CE8c244444d6")
-	genuine := bridge.IBridgeMessage{
-		Id:          42,
-		Fee:         1,
-		GasLimit:    100_000,
-		From:        owner,
-		SrcChainId:  mock.MockChainID.Uint64(),
-		SrcOwner:    owner,
-		DestChainId: mock.MockChainID.Uint64(),
-		DestOwner:   owner,
-		To:          owner,
-		Value:       big.NewInt(1),
-		Data:        []byte{},
-	}
+	msgHash, genuine := sentTestMessage()
 	sent := messageSentLog(t, msgHash, genuine, sentInBlock)
-
-	filterer, err := bridge.NewBridgeFilterer(common.Address{}, &sentLogs{logs: []types.Log{sent}})
-	require.NoError(t, err)
 
 	// The forged message holds the ID, so the bridge reports the genuine one as delivered.
 	destBridge := &mock.Bridge{HasGetMessageStatus: true, GetMessageStatusResult: relayer.EventStatusDone}
-	repo := mock.NewEventRepository()
-	q := &publishRecordingQueue{}
-
-	svc, _ := newTestService(Sync, FilterAndSubscribe)
-	svc.bridge = &sourceBridge{filterer: filterer}
-	svc.destBridge = destBridge
-	svc.eventRepo = repo
-	svc.queue = q
-	svc.cfg = &Config{ConfirmationTimeout: time.Second, BackOffRetryInterval: time.Millisecond}
-	svc.confirmations = 1
+	svc, repo, q, filterer := newSourceIndexer(t, destBridge, sent)
 
 	storedStatus := func() relayer.EventStatus {
 		saved := repo.SavedEvents()
