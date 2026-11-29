@@ -32,6 +32,8 @@ contract Bridge is EssentialResolverContract, IBridge {
     struct ProcessingStats {
         uint32 gasUsedInFeeCalc;
         uint32 proofSize;
+        // Always zero: the bridge no longer caches received signals. Kept so the
+        // MessageProcessed event signature does not change.
         uint32 numCacheOps;
         bool processedByRelayer;
     }
@@ -50,9 +52,6 @@ contract Bridge is EssentialResolverContract, IBridge {
 
     ///@dev The max proof size for a message to be processable by a relayer.
     uint256 public constant RELAYER_MAX_PROOF_BYTES = 200_000;
-
-    /// @dev The amount of gas not to charge fee per cache operation.
-    uint256 private constant _GAS_REFUND_PER_CACHE_OPERATION = 20_000;
 
     /// @dev Gas limit for sending Ether, used as the CALL gas operand — a callee-only budget (a
     /// value-bearing CALL additionally grants the callee the unchanged 2,300 stipend). The
@@ -275,7 +274,7 @@ contract Bridge is EssentialResolverContract, IBridge {
             revert B_MESSAGE_NOT_SENT();
         }
 
-        _proveSignalReceived(
+        _checkSignalReceived(
             signalService, signalForFailedMessage(msgHash), _message.destChainId, _proof
         );
 
@@ -339,8 +338,7 @@ contract Bridge is EssentialResolverContract, IBridge {
         _checkStatus(msgHash, Status.NEW);
 
         stats.proofSize = uint32(_proof.length);
-        stats.numCacheOps =
-            _proveSignalReceived(signalService, msgHash, _message.srcChainId, _proof);
+        _checkSignalReceived(signalService, msgHash, _message.srcChainId, _proof);
 
         uint256 refundAmount;
         if (_unableToInvokeMessageCall(_message, signalService)) {
@@ -383,7 +381,6 @@ contract Bridge is EssentialResolverContract, IBridge {
                     // exactly know if the txn is profitable or not.
                     // - need to have a buffer/small revenue to the realyer since it consumes
                     // maintenance and infra costs to operate
-                    uint256 refund = stats.numCacheOps * _GAS_REFUND_PER_CACHE_OPERATION;
                     // Taking into account the encoded message calldata cost, and can count with 16
                     // gas per bytes (vs. checking each and every byte if zero or non-zero)
                     stats.gasUsedInFeeCalc = uint32(
@@ -391,7 +388,10 @@ contract Bridge is EssentialResolverContract, IBridge {
                             - gasleft()
                     );
 
-                    uint256 gasCharged = refund.max(stats.gasUsedInFeeCalc) - refund;
+                    // Keep this a uint256 local. Multiplying the uint32 stats field by the uint64
+                    // `_message.fee` directly would be computed in uint64 and, in this unchecked
+                    // block, wrap silently.
+                    uint256 gasCharged = stats.gasUsedInFeeCalc;
                     uint256 maxFee = gasCharged * _message.fee / _message.gasLimit;
                     uint256 baseFee = gasCharged * block.basefee;
                     uint256 fee =
@@ -621,28 +621,26 @@ contract Bridge is EssentialResolverContract, IBridge {
         }
     }
 
-    /// @notice Checks if the signal was received and caches cross-chain data if requested.
+    /// @dev Reverts unless the signal was received. The check is read-only: it does not write the
+    /// signal service's received-signal cache. Both callers move the message out of NEW in the
+    /// same call and the signal is never verified again after that, so a cache entry would only
+    /// create a storage slot that is never read. Whether an empty proof can pass is up to the
+    /// signal service: one that keeps a received-signal cache accepts it for a signal cached
+    /// beforehand through its own `proveSignalReceived`.
     /// @param _signalService The signal service address.
     /// @param _signal The signal.
     /// @param _chainId The ID of the chain the signal is stored on.
     /// @param _proof The merkle inclusion proof.
-    /// @return numCacheOps_ Num of cached items
-    function _proveSignalReceived(
+    function _checkSignalReceived(
         ISignalService _signalService,
         bytes32 _signal,
         uint64 _chainId,
         bytes calldata _proof
     )
         private
-        returns (uint32 numCacheOps_)
+        view
     {
-        try _signalService.proveSignalReceived(
-            _chainId, resolve(_chainId, LibNames.B_BRIDGE, false), _signal, _proof
-        ) returns (
-            uint256 numCacheOps
-        ) {
-            numCacheOps_ = uint32(numCacheOps);
-        } catch {
+        if (!_isSignalReceived(_signalService, _signal, _chainId, _proof)) {
             revert B_SIGNAL_NOT_RECEIVED();
         }
     }
@@ -670,8 +668,13 @@ contract Bridge is EssentialResolverContract, IBridge {
         return Context(msgHash, from, srcChainId);
     }
 
-    /// @notice Checks if the signal was received.
-    /// This is the 'readonly' version of _proveSignalReceived.
+    /// @notice Checks if the signal was received, without writing any state.
+    /// @dev `verifySignalReceived` returns nothing, so a call that executes no code looks the same
+    /// as a successful verification. That is what a proxy or fork router pointed at an address
+    /// without code does: every call succeeds with empty return data. The second call below is a
+    /// control for that case. No signal can come from the zero address and every real signal
+    /// service rejects one, so if the control succeeds the signal service is not verifying
+    /// anything and the first answer is not trusted.
     /// @param _signalService The signal service address.
     /// @param _signal The signal.
     /// @param _chainId The ID of the chain the signal is stored on.
@@ -689,10 +692,15 @@ contract Bridge is EssentialResolverContract, IBridge {
     {
         try _signalService.verifySignalReceived(
             _chainId, resolve(_chainId, LibNames.B_BRIDGE, false), _signal, _proof
-        ) {
-            return true;
-        } catch {
+        ) { }
+        catch {
             return false;
+        }
+
+        try _signalService.verifySignalReceived(_chainId, address(0), _signal, "") {
+            return false;
+        } catch {
+            return true;
         }
     }
 
