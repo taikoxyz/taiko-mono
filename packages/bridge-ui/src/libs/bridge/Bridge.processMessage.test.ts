@@ -9,11 +9,14 @@ import {
   ContractFunctionRevertedError,
   ContractFunctionZeroDataError,
   encodeAbiParameters,
+  getAbiItem,
   type Hash,
+  keccak256,
   type WalletClient,
 } from 'viem';
 import { vi } from 'vitest';
 
+import { bridgeAbi } from '$abi';
 import { ALICE, BOB, L1_CHAIN_ID, L2_CHAIN_ID, MOCK_BRIDGE_TX_1, MOCK_MESSAGE_L1_L2 } from '$mocks';
 
 const readContract = vi.fn();
@@ -91,6 +94,14 @@ const prover = {
 const srcChainId = L1_CHAIN_ID;
 const destChainId = L2_CHAIN_ID;
 const MESSAGE = { ...MOCK_MESSAGE_L1_L2, srcChainId: BigInt(srcChainId), destChainId: BigInt(destChainId) };
+// The hash a bridge computes for MESSAGE, as a real row carries it: the bridge is only asked about
+// a message that hashes to the row's msgHash
+const MSG_HASH = keccak256(
+  encodeAbiParameters(
+    [{ type: 'string' }, getAbiItem({ abi: bridgeAbi, name: 'hashMessage' }).inputs[0]],
+    ['TAIKO_MESSAGE', MESSAGE],
+  ),
+);
 const destBridge = routingContractsMap[destChainId][srcChainId].bridgeAddress;
 const srcBridge = routingContractsMap[srcChainId][destChainId].bridgeAddress;
 
@@ -106,6 +117,7 @@ const bridgeTx = (overrides: Partial<BridgeTransaction> = {}): BridgeTransaction
     ...MOCK_BRIDGE_TX_1,
     srcChainId: BigInt(srcChainId),
     destChainId: BigInt(destChainId),
+    msgHash: MSG_HASH,
     message: { ...MESSAGE },
     ...overrides,
   }) as BridgeTransaction;
@@ -371,13 +383,36 @@ describe('Bridge.processMessage preconditions', () => {
         address: destBridge,
         chainId: destChainId,
         functionName: 'messageStatus',
-        args: [MOCK_BRIDGE_TX_1.msgHash],
+        args: [MSG_HASH],
       }),
     );
     expect(simulateContract).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ address: destBridge, functionName: 'processMessage' }),
     );
+  });
+
+  it('judges a row whose message does not hash to its msgHash by the hash alone', async () => {
+    // The bridge would answer for whatever message it is handed, and this one is not the row's
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    readContract.mockImplementation(async (_config: unknown, { functionName }: { functionName: string }) =>
+      functionName === 'getMessageStatus' ? MessageStatus.NEW : MessageStatus.DONE,
+    );
+
+    await expect(
+      new ERC20Bridge(prover as never).processMessage({
+        bridgeTx: bridgeTx({ msgHash: MOCK_BRIDGE_TX_1.msgHash }),
+        wallet: walletOn(destChainId),
+      }),
+    ).rejects.toBeInstanceOf(MessageStatusError);
+    expect(readContract).toHaveBeenCalledOnce();
+    expect(readContract).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ functionName: 'messageStatus', args: [MOCK_BRIDGE_TX_1.msgHash] }),
+    );
+    expect(warn).toHaveBeenCalledOnce();
+    expect(writeContract).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('does not claim, or fall back to messageStatus, while the status cannot be read', async () => {

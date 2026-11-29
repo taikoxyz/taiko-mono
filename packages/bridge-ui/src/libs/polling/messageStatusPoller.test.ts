@@ -4,9 +4,17 @@
  * a missing `msgHash` is refused before either map is touched. This pins that ordering so
  * the guard cannot be removed without the maps' key becoming a real question again.
  */
-import { ContractFunctionExecutionError, ContractFunctionRevertedError } from 'viem';
+import {
+  ContractFunctionExecutionError,
+  ContractFunctionRevertedError,
+  encodeAbiParameters,
+  getAbiItem,
+  keccak256,
+} from 'viem';
 
+import { bridgeAbi } from '$abi';
 import { BridgeTxPollingError } from '$libs/error';
+import { MOCK_MESSAGE_L1_L2 } from '$mocks';
 
 const messageStatusRead = vi.hoisted(() => vi.fn());
 // What the destination bridge answers for the message itself, where the row carries one
@@ -41,6 +49,21 @@ const tx = (overrides: Partial<BridgeTransaction> = {}) =>
     msgHash: '0xmsg',
     ...overrides,
   }) as unknown as BridgeTransaction;
+
+/**
+ * A message and the hash a bridge computes for it, as an enhanced row carries them: the bridge is
+ * only asked about a message that hashes to the row's msgHash
+ */
+const sent = (id: bigint) => {
+  const message = { ...MOCK_MESSAGE_L1_L2, destChainId: BigInt(2), id };
+  const msgHash = keccak256(
+    encodeAbiParameters(
+      [{ type: 'string' }, getAbiItem({ abi: bridgeAbi, name: 'hashMessage' }).inputs[0]],
+      ['TAIKO_MESSAGE', message],
+    ),
+  );
+  return { message, msgHash };
+};
 
 describe('startPolling', () => {
   it('refuses a transaction with no message hash', () => {
@@ -108,6 +131,39 @@ describe('startPolling', () => {
     );
   });
 
+  it('refuses a transaction whose source has no route to its destination', () => {
+    // The mirror image: 3 -> 2 is configured, so a message from 2 has a destination bridge on 3,
+    // and no source bridge to ask whether it was recalled
+    expect(() => startPolling(tx({ srcChainId: BigInt(2), destChainId: BigInt(3), msgHash: '0xnosource' }))).toThrow(
+      'missing source bridge route',
+    );
+  });
+
+  it('polls by hash alone a row whose message is not the one its hash belongs to', async () => {
+    // The bridge answers for whatever message it is handed. Here that would be DONE, for a message
+    // other than the one this row is about
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    messageStatusRead.mockReset().mockResolvedValue(MessageStatus.RETRIABLE);
+    getMessageStatusRead.mockReset().mockResolvedValue(MessageStatus.DONE);
+
+    const { message } = sent(BigInt(6));
+    const { msgHash } = sent(BigInt(60));
+    const polling = startPolling(tx({ msgHash, message, blockNumber: '0x1' }));
+    const onStatus = vi.fn();
+    polling?.emitter.on(PollingEvent.STATUS, onStatus);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getMessageStatusRead).not.toHaveBeenCalled();
+    expect(messageStatusRead).toHaveBeenCalledWith([msgHash]);
+    expect(onStatus).toHaveBeenCalledExactlyOnceWith(MessageStatus.RETRIABLE);
+    expect(warn).toHaveBeenCalledOnce();
+
+    polling?.destroy({});
+    warn.mockRestore();
+    vi.useRealTimers();
+  });
+
   it('reports a message the bridge delivered through its processed-ID bitmap as DONE, and stops', async () => {
     // Such a message has no `messageStatus` entry and reads NEW forever. Polled by hash alone it
     // was offered for claiming on every tick, for as long as the row stayed mounted.
@@ -115,8 +171,8 @@ describe('startPolling', () => {
     messageStatusRead.mockReset().mockResolvedValue(MessageStatus.NEW);
     getMessageStatusRead.mockReset().mockResolvedValue(MessageStatus.DONE);
 
-    const message = { srcChainId: BigInt(1), destChainId: BigInt(2), id: BigInt(7) } as BridgeTransaction['message'];
-    const polling = startPolling(tx({ msgHash: '0xbitmap', message, blockNumber: '0x1' }));
+    const { message, msgHash } = sent(BigInt(7));
+    const polling = startPolling(tx({ msgHash, message, blockNumber: '0x1' }));
     const onStatus = vi.fn();
     polling?.emitter.on(PollingEvent.STATUS, onStatus);
 
@@ -146,13 +202,14 @@ describe('startPolling', () => {
       ),
     );
 
-    const message = { srcChainId: BigInt(1), destChainId: BigInt(2), id: BigInt(8) } as BridgeTransaction['message'];
-    const polling = startPolling(tx({ msgHash: '0xlegacy', message, blockNumber: '0x1' }));
+    const { message, msgHash } = sent(BigInt(8));
+    const polling = startPolling(tx({ msgHash, message, blockNumber: '0x1' }));
     const onStatus = vi.fn();
     polling?.emitter.on(PollingEvent.STATUS, onStatus);
 
     await vi.advanceTimersByTimeAsync(1);
-    expect(messageStatusRead).toHaveBeenCalledWith(['0xlegacy']);
+    expect(getMessageStatusRead).toHaveBeenCalledWith([message]);
+    expect(messageStatusRead).toHaveBeenCalledWith([msgHash]);
     expect(onStatus).toHaveBeenCalledExactlyOnceWith(MessageStatus.RETRIABLE);
 
     polling?.destroy({});
@@ -169,8 +226,8 @@ describe('startPolling', () => {
       .mockRejectedValueOnce(new Error('destination rpc down'))
       .mockResolvedValue(MessageStatus.DONE);
 
-    const message = { srcChainId: BigInt(1), destChainId: BigInt(2), id: BigInt(9) } as BridgeTransaction['message'];
-    const polling = startPolling(tx({ msgHash: '0xunread', message, blockNumber: '0x1' }));
+    const { message, msgHash } = sent(BigInt(9));
+    const polling = startPolling(tx({ msgHash, message, blockNumber: '0x1' }));
     const onStatus = vi.fn();
     polling?.emitter.on(PollingEvent.STATUS, onStatus);
 

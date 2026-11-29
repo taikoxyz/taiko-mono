@@ -188,8 +188,7 @@ describe('RelayerAPIService', () => {
     expect(mockedReadContract).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        functionName: 'getMessageStatus',
-        args: [result.txs[0].message],
+        args: [GOOD_MSG_HASH],
       }),
     );
   });
@@ -381,8 +380,7 @@ describe('RelayerAPIService', () => {
       expect.objectContaining({
         address: DEST_CHAIN_TWO_BRIDGE_ADDRESS,
         chainId: 2,
-        functionName: 'getMessageStatus',
-        args: [result.txs[0].message],
+        args: [GOOD_MSG_HASH],
       }),
     );
   });

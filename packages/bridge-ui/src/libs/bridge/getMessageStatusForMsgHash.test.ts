@@ -54,6 +54,9 @@ vi.mock('@wagmi/core', () => ({
   readContract: (config: unknown, params: Record<string, unknown>) => readContract(config, params),
 }));
 vi.mock('$libs/wagmi', () => ({ config: {} }));
+/** The app's debug logger: silent unless a developer switches its namespace on */
+const trace = vi.hoisted(() => vi.fn());
+vi.mock('$libs/util/logger', () => ({ getLogger: () => trace }));
 vi.mock('$bridgeConfig', () => ({
   routingContractsMap: {
     1: { 167000: { bridgeAddress: '0xd60247c6848b7ca29eddf63aa924e53db6ddd8ec' } },
@@ -132,12 +135,36 @@ const transportFailures: Record<string, Answer> = {
   'a request that never reached the RPC': { failure: new TypeError('fetch failed') },
 };
 
+/** Rows whose message is not the one their hash was computed from */
+const mismatches: Record<string, { message: Message; msgHash: Hash }> = {
+  'a hash that belongs to another message': {
+    message,
+    msgHash: '0x8165263c4ab44098b8e0a4a44204163ac766a14adb97a9087df98489ba53d110',
+  },
+  'a body with another ID': { message: { ...message, id: message.id + 1n }, msgHash },
+  'a body with another fee': { message: { ...message, fee: 0n }, msgHash },
+  'a body with other calldata': { message: { ...message, data: '0x00' }, msgHash },
+  'a body with a field missing': { message: { ...message, to: undefined } as unknown as Message, msgHash },
+  'a body whose integers were left as text': {
+    message: { ...message, value: 'not a number' } as unknown as Message,
+    msgHash,
+  },
+};
+
 const read = () => getMessageStatusForMsgHash({ msgHash, message, srcChainId, destChainId });
+
+let warn: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   answers = {};
   calls = [];
   readContract.mockClear();
+  trace.mockClear();
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  warn.mockRestore();
 });
 
 describe('getMessageStatusForMsgHash', () => {
@@ -160,7 +187,44 @@ describe('getMessageStatusForMsgHash', () => {
         args: [message],
       }),
     );
+    expect(warn).not.toHaveBeenCalled();
+    expect(trace).not.toHaveBeenCalled();
   });
+
+  it('asks getMessageStatus whatever case the hash is written in', async () => {
+    answers = { [GET_MESSAGE_STATUS]: statusAnswer(MessageStatus.DONE) };
+
+    const upperCased = `0x${msgHash.slice(2).toUpperCase()}` as Hash;
+    expect(await getMessageStatusForMsgHash({ msgHash: upperCased, message, srcChainId, destChainId })).toBe(
+      MessageStatus.DONE,
+    );
+    expect(calls.map(({ data }) => data.slice(0, 10))).toEqual([GET_MESSAGE_STATUS]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  for (const [how, row] of Object.entries(mismatches)) {
+    it(`reads messageStatus alone, and says so, for ${how}`, async () => {
+      // The bridge would answer DONE for the message it was handed, which is not this row's
+      answers = {
+        [GET_MESSAGE_STATUS]: statusAnswer(MessageStatus.DONE),
+        [MESSAGE_STATUS]: statusAnswer(MessageStatus.RETRIABLE),
+      };
+
+      expect(await getMessageStatusForMsgHash({ ...row, srcChainId, destChainId })).toBe(MessageStatus.RETRIABLE);
+
+      expect(calls.map(({ data }) => data.slice(0, 10))).toEqual([MESSAGE_STATUS]);
+      expect(readContract).toHaveBeenCalledOnce();
+      expect(readContract).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ functionName: 'messageStatus', args: [row.msgHash] }),
+      );
+      expect(warn).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('does not hash to its msgHash'), {
+        msgHash: row.msgHash,
+        message: row.message,
+      });
+    });
+  }
 
   it('asks the destination bridge about the very message the hash was computed from', async () => {
     answers = { [GET_MESSAGE_STATUS]: statusAnswer(MessageStatus.DONE) };
@@ -205,6 +269,20 @@ describe('getMessageStatusForMsgHash', () => {
     });
   }
 
+  it('traces the fallback through the debug logger, and keeps it off the console', async () => {
+    // Until the bridge is upgraded the fallback is every read of every row, on every poll tick
+    answers = { [MESSAGE_STATUS]: statusAnswer(MessageStatus.NEW) };
+
+    await read();
+
+    expect(trace).toHaveBeenCalledOnce();
+    expect(trace).toHaveBeenCalledWith(
+      expect.stringContaining('getMessageStatus reverted'),
+      expect.objectContaining({ msgHash, destChainId, error: expect.any(ContractFunctionExecutionError) }),
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   for (const [how, answer] of Object.entries(transportFailures)) {
     it(`rejects without falling back when getMessageStatus meets ${how}`, async () => {
       // Falling back here could report a delivered message as NEW and offer it for claiming
@@ -212,6 +290,7 @@ describe('getMessageStatusForMsgHash', () => {
 
       await expect(read()).rejects.toBeInstanceOf(ContractFunctionExecutionError);
       expect(calls).toHaveLength(1);
+      expect(trace).not.toHaveBeenCalled();
     });
 
     it(`rejects when the fallback messageStatus read meets ${how}`, async () => {
@@ -239,5 +318,6 @@ describe('getMessageStatusForMsgHash', () => {
       MessageStatus.RETRIABLE,
     );
     expect(calls.map(({ data }) => data.slice(0, 10))).toEqual([MESSAGE_STATUS]);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

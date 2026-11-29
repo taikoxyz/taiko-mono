@@ -87,7 +87,11 @@ export function startPolling(bridgeTx: BridgeTransaction, runImmediately = true)
     throw new BridgeTxPollingError('missing destination bridge route');
   }
 
-  // In case for recalled messages we need to check the source bridge contract
+  // In case for recalled messages we need to check the source bridge contract. Its route was
+  // always required here too; refused by name, like the destination's, rather than by a TypeError
+  if (!routingContractsMap[Number(srcChainId)]?.[Number(destChainId)]) {
+    throw new BridgeTxPollingError('missing source bridge route');
+  }
   const srcBridgeAddress = routingContractsMap[Number(srcChainId)][Number(destChainId)].bridgeAddress;
   const srcBridgeContract = getContract({
     address: srcBridgeAddress,
