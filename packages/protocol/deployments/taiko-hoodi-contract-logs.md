@@ -40,7 +40,7 @@
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
   - upgraded on Sep 3, 2026 at commit `dd6aad6`
-  - upgraded on Nov 29, 2026 at commit [`2ee89cf`](https://github.com/taikoxyz/taiko-mono/commit/2ee89cf616e9ffedef53d043888770c0a23d4c91) ([upgrade tx](https://hoodi.etherscan.io/tx/0x953c8a5806f092d79d8cfcfa6219885feba8d17ecfc6d75e03a8d2607241725b))
+  - upgraded on Nov 29, 2026 at commit `2ee89cf` (tx `0x953c8a5806f092d79d8cfcfa6219885feba8d17ecfc6d75e03a8d2607241725b`)
 
 ### erc20_vault
 
@@ -133,7 +133,7 @@
   - transferred ownership to `0xF7176c3aC622be8bab1B839b113230396E6877ab` on Nov 26, 2025
   - upgraded on Feb 27, 2026 at commit `a8a3a06`
   - upgraded on Sep 3, 2026 at commit `dd6aad6`
-  - upgraded on Nov 29, 2026 at commit [`2ee89cf`](https://github.com/taikoxyz/taiko-mono/commit/2ee89cf616e9ffedef53d043888770c0a23d4c91) ([L1 message tx](https://hoodi.etherscan.io/tx/0xfa0056f5c99988cee893c1fe25f6a276c54b267dfee9b780b32a6d111a3217ea), [L2 upgrade tx](https://hoodi.taikoscan.io/tx/0x33d2377ee16dd411a28969634ef80f754b2640b53f32e2145240ae1a810b46fa))
+  - upgraded on Nov 29, 2026 at commit `2ee89cf` (L1 message tx `0xfa0056f5c99988cee893c1fe25f6a276c54b267dfee9b780b32a6d111a3217ea`, L2 upgrade tx `0x33d2377ee16dd411a28969634ef80f754b2640b53f32e2145240ae1a810b46fa`)
 
 ### erc20_vault
 
