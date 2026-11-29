@@ -64,11 +64,12 @@
 
 ## STOR-B-7
 
-| Vector     | Claimed layout or data                                                       | Expected                        |
-| ---------- | ---------------------------------------------------------------------------- | ------------------------------- |
-| 7.a accept | 282 holds `forcedInclusionDelay` and `maxAnchorAge`; 1152 means 1152 seconds | matches                         |
-| 7.b reject | `maxAnchorAge` stored in milliseconds (1,152,000 for 1152 s)                 | violates STOR-B-7 ("(seconds)") |
-| 7.c reject | `forcedInclusionDelay` at 282 and `maxAnchorAge` at 283                      | violates STOR-B-7               |
+| Vector     | Claimed layout or data                                                                                                                      | Expected                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| 7.a accept | 282 holds `forcedInclusionDelay` and `maxAnchorAge`; 1152 means 1152 seconds                                                                | matches                                    |
+| 7.b reject | `maxAnchorAge` stored in milliseconds (1,152,000 for 1152 s)                                                                                | violates STOR-B-7 ("(seconds)")            |
+| 7.c reject | `forcedInclusionDelay` at 282 and `maxAnchorAge` at 283                                                                                     | violates STOR-B-7                          |
+| 7.d reject | a node or a guest takes a generation's `maxAnchorAge` from slot 282 where it differs from the fifth word of that generation's origin record | violates STOR-B-7 ("never from this slot") |
 
 ## STOR-B-8
 
@@ -119,18 +120,20 @@
 
 ## STOR-B-13
 
-| Vector      | Claimed layout or data                                                                                                  | Expected                                                     |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| 13.a accept | per generation, four consecutive words from the mapping base: startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash | matches                                                      |
-| 13.b accept | generation 0 has a record, written under 8.4                                                                            | matches ("Includes generation 0")                            |
-| 13.c reject | a gap between the words (l1Timestamp not at base+2, or fallbackKeysHash not at base+3)                                  | violates STOR-B-13                                           |
-| 13.d reject | a record written without the height, block and timestamp range checks                                                   | violates STOR-B-13                                           |
-| 13.e reject | a cached latest origin read instead of the per-generation record                                                        | violates STOR-B-13                                           |
-| 13.f reject | the current generation's origin record added to the ordinary anchor witness                                             | violates STOR-B-13                                           |
-| 13.g reject | an existing generation's record overwritten by a later recovery                                                         | violates STOR-B-13 (fixed per generation; 8.4: written once) |
-| 13.h accept | `setFallbackKeys` stores the hash F2 in 278, then a recovery writes generation 1's record                               | the record's fourth word is F2                               |
-| 13.i reject | a later `setFallbackKeys` changes the fourth word of generation 1's record                                              | violates STOR-B-13 (fixed per generation)                    |
-| 13.j reject | the record has three words, without fallbackKeysHash                                                                    | violates STOR-B-13 ("four consecutive words")                |
+| Vector      | Claimed layout or data                                                                                                                     | Expected                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| 13.a accept | per generation, five consecutive words from the mapping base: startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash, the slot 282 word | matches                                                      |
+| 13.b accept | generation 0 has a record, written under 8.4                                                                                               | matches ("Includes generation 0")                            |
+| 13.c reject | a gap between the words (l1Timestamp not at base+2, fallbackKeysHash not at base+3, or the slot 282 word not at base+4)                    | violates STOR-B-13                                           |
+| 13.d reject | a record written without the height, block and timestamp range checks                                                                      | violates STOR-B-13                                           |
+| 13.e reject | a cached latest origin read instead of the per-generation record                                                                           | violates STOR-B-13                                           |
+| 13.f reject | the current generation's origin record added to the ordinary anchor witness                                                                | violates STOR-B-13                                           |
+| 13.g reject | an existing generation's record overwritten by a later recovery                                                                            | violates STOR-B-13 (fixed per generation; 8.4: written once) |
+| 13.h accept | `setFallbackKeys` stores the hash F2 in 278, then a recovery writes generation 1's record                                                  | the record's fourth word is F2                               |
+| 13.i reject | a later `setFallbackKeys` changes the fourth word of generation 1's record                                                                 | violates STOR-B-13 (fixed per generation)                    |
+| 13.j reject | the record has four words, without the slot 282 word                                                                                       | violates STOR-B-13 ("five consecutive words")                |
+| 13.k accept | an Inbox upgrade stores the word W2 in 282, then a recovery writes generation 1's record                                                   | the record's fifth word is W2                                |
+| 13.l reject | a later write to slot 282 changes the fifth word of generation 1's record                                                                  | violates STOR-B-13 (fixed per generation)                    |
 
 ## STOR-B-14
 
@@ -254,17 +257,18 @@ T is the base slot of 20.a.
 
 ## STOR-B-23
 
-| Vector      | Claimed layout or data                                                                              | Expected                                                                    |
-| ----------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| 23.a accept | slot 272: `genesisHeight` in the least-significant 48 bits, `L1_0` next                             | matches                                                                     |
-| 23.b accept | slot 285 word 1: parentHeight c in the least-significant field, then generation, then head          | matches                                                                     |
-| 23.c reject | slot 272 with `L1_0` in the least-significant 48 bits                                               | violates STOR-B-23                                                          |
-| 23.d reject | slot 285 word 1 with `head` in the least-significant field                                          | violates STOR-B-23                                                          |
-| 23.e accept | slot 293: `activeRules` in the least-significant 48 bits, then `nextRules`, `rulesTime`, `stopTime` | matches                                                                     |
-| 23.f reject | slot 293 with `stopTime` in the least-significant 48 bits                                           | violates STOR-B-23                                                          |
-| 23.g accept | a key whose bond holds seat 5                                                                       | its key-to-seat value is `0x0501`: holdsSeat in bits 0–7, seat in bits 8–15 |
-| 23.h accept | record word 2 for ckPrefix 3 and power 250,000                                                      | `0x3d09003`: ckPrefix in bits 0–7, power in bits 8–71                       |
-| 23.i reject | record word 2 with `power` in the least-significant bits and `ckPrefix` above it                    | violates STOR-B-23                                                          |
+| Vector      | Claimed layout or data                                                                                                       | Expected                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| 23.a accept | slot 272: `genesisHeight` in the least-significant 48 bits, `L1_0` next                                                      | matches                                                                     |
+| 23.b accept | slot 285 word 1: parentHeight c in the least-significant field, then generation, then head                                   | matches                                                                     |
+| 23.c reject | slot 272 with `L1_0` in the least-significant 48 bits                                                                        | violates STOR-B-23                                                          |
+| 23.d reject | slot 285 word 1 with `head` in the least-significant field                                                                   | violates STOR-B-23                                                          |
+| 23.e accept | slot 293: `activeRules` in the least-significant 48 bits, then `nextRules`, `rulesTime`, `stopTime`                          | matches                                                                     |
+| 23.f reject | slot 293 with `stopTime` in the least-significant 48 bits                                                                    | violates STOR-B-23                                                          |
+| 23.g accept | a key whose bond holds seat 5                                                                                                | its key-to-seat value is `0x0501`: holdsSeat in bits 0–7, seat in bits 8–15 |
+| 23.h accept | record word 2 for ckPrefix 3 and power 250,000                                                                               | `0x3d09003`: ckPrefix in bits 0–7, power in bits 8–71                       |
+| 23.i reject | record word 2 with `power` in the least-significant bits and `ckPrefix` above it                                             | violates STOR-B-23                                                          |
+| 23.j accept | the fifth word of a 290 record: `forcedInclusionDelay` in the least-significant 48 bits, `maxAnchorAge` next, as in slot 282 | matches                                                                     |
 
 ## STOR-B-24
 
@@ -292,7 +296,7 @@ Everything below is a question, not a vector. Each has an entry in [review/B.md]
 
 | Rule                   | Gap                                                                                                                                                                                   | Question                      |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| STOR-B-9, STOR-B-13    | the storage-key derivation for the 285 landing record and the 290 origin record (mapping element base, and whether its three (285) or four (290) words are consecutive) is not stated | [Q-B-1](../review/B.md#q-b-1) |
+| STOR-B-9, STOR-B-13    | the storage-key derivation for the 285 landing record and the 290 origin record (mapping element base, and whether its three (285) or five (290) words are consecutive) is not stated | [Q-B-1](../review/B.md#q-b-1) |
 | all sections           | slots that the table does not list (259–267, 275–277, 294 and above) have no stated disposition                                                                                       | [Q-B-2](../review/B.md#q-b-2) |
 | STOR-B-24, STOR-B-25   | read-side handling of an Inbox packed word whose fields exceed their width or whose unused bits are nonzero                                                                           | [Q-B-3](../review/B.md#q-b-3) |
 | STOR-B-16 to STOR-B-22 | consequence of a layout violation that states no consequence                                                                                                                          | [Q-B-4](../review/B.md#q-b-4) |

@@ -14,15 +14,16 @@ Under the convention in [../README.md](../README.md), a statement with an ID is 
 
 **Where exactly do the 285 and 290 records live?**
 
-**Text.** "285 | landing mapping, lastHeight → three words: word 1 packs actual parentHeight=c, generation and head; words 2/3 are EL/Comet hashes." "290 | Fixed per-generation origin mapping: (startHeight,l1BlockNumber,l1Timestamp,fallbackKeysHash), the first three each a uint256 word with height/block/timestamp range checks and the fourth the value of slot 278 when the record is written; store four consecutive words from the mapping base keyed by generation." For the staking contract, STOR-B-21 states the derivation: "the key-to-seat mapping at T + 2, whose element for a `ckAddr` is at `keccak256(abi.encode(ckAddr, T + 2))`".
+**Text.** "285 | landing mapping, lastHeight → three words: word 1 packs actual parentHeight=c, generation and head; words 2/3 are EL/Comet hashes." "290 | Fixed per-generation origin mapping: (startHeight,l1BlockNumber,l1Timestamp,fallbackKeysHash,the slot 282 word), the first three each a uint256 word with height/block/timestamp range checks, the fourth the value of slot 278 and the fifth the word of slot 282, both as they are when the record is written; store five consecutive words from the mapping base keyed by generation." For the staking contract, STOR-B-21 states the derivation: "the key-to-seat mapping at T + 2, whose element for a `ckAddr` is at `keccak256(abi.encode(ckAddr, T + 2))`".
 
 **Why it matters.** Nodes must read both records — 285 for a checkpoint's EL/Comet hashes and FI head (section 9), 290 for startup, recovery and proving (8.4) — but Appendix B never states their element-slot derivation or key encoding. A Solidity mapping element is `keccak256(abi.encode(key, slot))`; an array element is `keccak256(slot) + i·size`; the two are different slots. The appendix states the mapping form for the staking contract's key-to-seat mapping but leaves 285 and 290, which it also calls mappings, without one, and it does not say how the key (a height, a generation) is encoded. Two implementations can read different slots and both claim to implement this appendix, and no layout check would catch it.
 
-**Would close it.** State the derivation for 285 and 290 as it is stated for the key-to-seat mapping — the element base is `keccak256(abi.encode(key, slot))` with the key as a uint256, and the value is three (285) or four (290) consecutive words from that base — and say which of the structures at 285 and 290 are mappings and which are arrays.
+**Would close it.** State the derivation for 285 and 290 as it is stated for the key-to-seat mapping — the element base is `keccak256(abi.encode(key, slot))` with the key as a uint256, and the value is three (285) or five (290) consecutive words from that base — and say which of the structures at 285 and 290 are mappings and which are arrays.
 
 Raised by: DeepSeek-V4.1-Flash (dantaik)
 Raised by: Claude Fable 5.2 (davidtaikocha) (amended: slot 285 has three words)
 Raised by: Claude Opus 5.5 (davidtaikocha) (amended: slot 290 has four words, the fourth `fallbackKeysHash`; STOR-B-21's key-to-seat derivation is the model)
+Raised by: Claude Fable 5.2 (davidtaikocha) (amended: slot 290 has five words, the fifth the slot 282 word)
 
 ## Q-B-2
 

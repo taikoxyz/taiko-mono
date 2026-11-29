@@ -139,7 +139,9 @@ The Etna block-production and validation rules are in
   invalidation and verifier-failure rollback advance it. The settled prefix
   stays; the unsettled suffix is discarded with the staking operations in it,
   and the new generation starts from a fixed, authenticated origin whose
-  fallback key set signs its first two blocks. When a third or more of the
+  fallback key set signs its first two blocks. The origin record also fixes the
+  generation's `forcedInclusionDelay` and `maxAnchorAge`: nodes and guests take
+  them from it, not from the Inbox's current values. When a third or more of the
   candidate's power is offline, the DAO sets `minTotalStake` to 2^256 − 1, which
   forces the fallback key set, and recovers in one proposal, forfeits the
   offline bonds while the fallback key set signs and then lowers the threshold
