@@ -225,6 +225,58 @@ contract TestBridge2_processedBitmap is TestBridge2BitmapBase {
         _assertNotProcessable(message);
     }
 
+    /// @notice A message delivered on the bitmap has no `messageStatus` entry, which must not make
+    /// it look unfinished: it can be neither failed nor retried, no failure signal is sent for
+    /// it, and no Ether moves.
+    /// @dev A failure signal for a delivered message would let its sender recall on the source
+    /// chain what was already paid out here.
+    function test_failMessage_RevertWhen_MessageWasDeliveredOnTheBitmap() public {
+        IBridge.Message memory message = _taikoMessage(CUTOFF, Zachary);
+        bytes32 failureSignal = eBridge.signalForFailedMessage(eBridge.hashMessage(message));
+        assertEq(uint8(_process(message, Carol)), uint8(IBridge.Status.DONE));
+        _assertStatus(message, IBridge.Status.NEW, IBridge.Status.DONE);
+        uint256 bridgeBalance = address(eBridge).balance;
+
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(Bob);
+        eBridge.failMessage(message);
+
+        address[2] memory callers = [Bob, Carol];
+        for (uint256 i; i < callers.length; ++i) {
+            vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+            vm.prank(callers[i]);
+            eBridge.retryMessage(message, false);
+
+            vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+            vm.prank(callers[i]);
+            eBridge.retryMessage(message, true);
+        }
+
+        assertFalse(eSignalService.isSignalSent(address(eBridge), failureSignal));
+        _assertStatus(message, IBridge.Status.NEW, IBridge.Status.DONE);
+        assertEq(address(eBridge).balance, bridgeBalance, "bridge balance");
+        assertEq(Zachary.balance, VALUE);
+        assertEq(Bob.balance, 0);
+    }
+
+    /// @notice `processMessage` rejects a message that names this chain, or no chain, as its
+    /// source, so the bitmap is never written under this chain's own ID.
+    function test_processMessage_RevertWhen_SourceChainIsThisChain() public {
+        IBridge.Message memory message = _taikoMessage(CUTOFF, Zachary);
+
+        message.srcChainId = ethereumChainId;
+        _expectProcessRevert(message, Carol, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
+        _expectProcessRevert(message, Bob, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
+        assertEq(_word(ethereumChainId, CUTOFF), 0, "bitmap word of this chain");
+
+        message.srcChainId = 0;
+        _expectProcessRevert(message, Carol, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
+        _expectProcessRevert(message, Bob, FAKE_PROOF, Bridge.B_INVALID_CHAINID.selector);
+        assertEq(_word(0, CUTOFF), 0, "bitmap word of chain zero");
+
+        assertEq(Zachary.balance, 0);
+    }
+
     // ---------------------------------------------------------------
     // Left RETRIABLE at or above the cutoff
     // ---------------------------------------------------------------
