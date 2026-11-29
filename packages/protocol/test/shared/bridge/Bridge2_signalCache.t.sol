@@ -141,9 +141,7 @@ contract TestBridge2_signalCache is TestBridge2Base {
 
         assertEq(bridgeWrites.length, 1, "bridge storage writes");
         assertEq(bridgeWrites[0], statusSlot, "bridge wrote a slot other than the message status");
-        assertEq(
-            vm.load(address(taikoBridge), statusSlot), bytes32(uint256(IBridge.Status.DONE))
-        );
+        assertEq(vm.load(address(taikoBridge), statusSlot), bytes32(uint256(IBridge.Status.DONE)));
     }
 
     function test_processMessage_EmptyProofSucceedsWhenSignalCachedBeforehand() public {
