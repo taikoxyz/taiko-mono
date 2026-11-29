@@ -126,8 +126,17 @@ contract Bridge is EssentialResolverContract, IBridge {
     ///   and grew by 8 to 17 per day, giving about 11,400 to 11,900.
     /// - L2 Bridge implementation, which counts Ethereum message IDs: the L1 counter was 40,655
     ///   and grew by 1.5 to 7 per day, giving about 40,750 to 41,100.
-    /// A cutoff that turns out too low is safe because of `legacyStatusCheckEndId`; one that is
-    /// too high only delays the saving.
+    /// For the first bitmap deployment, a cutoff that turns out too low is safe because of
+    /// `legacyStatusCheckEndId`, and one that is too high only delays the saving. Later
+    /// deployments are bound by the upgrade invariant below.
+    /// @dev Upgrade invariant. A message delivered through the bitmap has no `messageStatus`
+    /// entry, so an implementation that looks only at `messageStatus` for that message would
+    /// process it a second time. Once a bitmap implementation is live:
+    /// - no later implementation may raise this value, and
+    /// - the proxy must not be rolled back to an implementation without the bitmap,
+    /// unless the same upgrade first writes a `messageStatus` entry for every message the bitmap
+    /// has delivered. A later implementation may lower this value, subject to the condition on
+    /// `legacyStatusCheckEndId`.
     uint64 public immutable cutoffMessageId;
 
     /// @notice The first message ID for which `processMessage` no longer consults `messageStatus`
@@ -140,6 +149,12 @@ contract Bridge is EssentialResolverContract, IBridge {
     /// first bitmap implementation became active on this chain. That is known only afterwards, so
     /// the first such deployment passes `type(uint64).max` (always check) and a later
     /// implementation may lower it.
+    /// @dev If a later implementation lowers `cutoffMessageId`, messages between the new and the
+    /// old cutoff may have been processed through `messageStatus` in the meantime, so this value
+    /// must then be at least the source chain's `nextMessageId` at the moment that
+    /// implementation becomes active.
+    /// @dev A message that `init3` marked DONE before the first bitmap implementation went live
+    /// has an ID below this value and stays guarded.
     /// @dev Like the cutoff, the one value applies to every source chain, and here that matters:
     /// if the bridge accepts messages from more than one source chain, the value must be at least
     /// the highest of their counters at that moment. A value taken from one chain's counter would
@@ -571,7 +586,7 @@ contract Bridge is EssentialResolverContract, IBridge {
         status_ = messageStatus[hashMessage(_message)];
         if (
             status_ == Status.NEW && _message.srcChainId != block.chainid
-                && _message.id >= cutoffMessageId
+                && _message.destChainId == block.chainid && _message.id >= cutoffMessageId
                 && _isIdProcessed(_message.srcChainId, _message.id)
         ) {
             status_ = Status.DONE;
