@@ -182,12 +182,21 @@ func createExecutionPayloads(
 		"signature", common.Bytes2Hex(attributes.L1Origin.Signature[:]),
 	)
 
-	// Preparing a payload can move the head to its parent, so keep the head to restore it if the
-	// built block does not have the expected hash.
-	var prevHead *types.Header
+	// Preparing a payload can move the head to its parent and overwrites the L1 origin stored at
+	// its height, so keep both to restore them if the built block does not have the expected hash.
+	var (
+		prevHead     *types.Header
+		prevL1Origin *rawdb.L1Origin
+	)
 	if meta.ExpectedBlockHash != nil {
 		if prevHead, err = cli.L2.HeaderByNumber(ctx, nil); err != nil {
 			return nil, fmt.Errorf("failed to fetch L2 head: %w", err)
+		}
+		if prevL1Origin, err = cli.L2.L1OriginByID(ctx, meta.BlockID); err != nil {
+			if err.Error() != ethereum.NotFound.Error() {
+				return nil, fmt.Errorf("failed to get L1Origin by ID %d: %w", meta.BlockID, err)
+			}
+			prevL1Origin = nil
 		}
 	}
 
@@ -229,6 +238,11 @@ func createExecutionPayloads(
 	if meta.ExpectedBlockHash != nil && payload.BlockHash != *meta.ExpectedBlockHash {
 		if err := restoreHead(ctx, cli, prevHead); err != nil {
 			return nil, err
+		}
+		if prevL1Origin != nil {
+			if _, err := cli.L2Engine.UpdateL1Origin(ctx, prevL1Origin); err != nil {
+				return nil, fmt.Errorf("failed to restore L1Origin %d: %w", meta.BlockID, err)
+			}
 		}
 		return nil, &preconf.BlockHashMismatchError{
 			BlockID:  meta.BlockID.Uint64(),

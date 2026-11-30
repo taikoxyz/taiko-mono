@@ -651,12 +651,19 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedBlockHash() {
 	s.Nil(err)
 	s.Equal(l2Head1.Number.Uint64()+1, l2Head2.Number.Uint64())
 
+	l1Origin2, err := s.d.rpc.L2.L1OriginByID(context.Background(), l2Head2.Number)
+	s.Nil(err)
+	s.Equal(l2Head2.Hash(), l1Origin2.L2BlockHash)
+
 	// A payload at the same height whose block hash differs from the block it builds is not
-	// imported, and the head stays as it was.
+	// imported, and the head and the L1 origin at that height stay as they were.
+	mismatchEnvelope := newEnvelope(testutils.RandomHash())
+	signature := [65]byte(testutils.RandomBytes(65))
+	mismatchEnvelope.Signature = &signature
 	err = s.d.preconfBlockServer.OnUnsafeL2Payload(
 		context.Background(),
 		peer.ID(testutils.RandomBytes(32)),
-		newEnvelope(testutils.RandomHash()),
+		mismatchEnvelope,
 	)
 	var mismatch *preconf.BlockHashMismatchError
 	s.ErrorAs(err, &mismatch)
@@ -666,6 +673,13 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedBlockHash() {
 	s.Equal(l2Head2.Hash(), l2Head3.Hash())
 	_, err = s.d.rpc.L2.HeaderByHash(context.Background(), mismatch.Actual)
 	s.ErrorContains(err, "not found")
+
+	l1Origin3, err := s.d.rpc.L2.L1OriginByID(context.Background(), l2Head2.Number)
+	s.Nil(err)
+	s.Equal(l1Origin2.L2BlockHash, l1Origin3.L2BlockHash)
+	s.Equal(l1Origin2.Signature, l1Origin3.Signature)
+	s.Equal(l1Origin2.IsForcedInclusion, l1Origin3.IsForcedInclusion)
+	s.Equal(l1Origin2.BuildPayloadArgsID, l1Origin3.BuildPayloadArgsID)
 }
 
 func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithInvalidPayload() {
