@@ -104,9 +104,14 @@ impl WhitelistApi for WhitelistApiService {
         // obtain the canonical block hash before gossiping.
         let driver_payload =
             self.driver_payload_from_request(&data, is_forced_inclusion, prev_randao, [0u8; 65])?;
+        // The block is built here, so its hash is not known yet.
         let submission_outcome = self
             .event_syncer
-            .submit_preconfirmation_payload(PreconfPayload::new(driver_payload, data.parent_hash))
+            .submit_preconfirmation_payload(PreconfPayload::new(
+                driver_payload,
+                data.parent_hash,
+                None,
+            ))
             .await?;
         let bound_block_hash = match submission_outcome {
             PreconfSubmissionOutcome::Inserted { block_hash } |

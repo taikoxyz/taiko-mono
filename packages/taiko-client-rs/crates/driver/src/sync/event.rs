@@ -2918,7 +2918,7 @@ mod tests {
     #[tokio::test]
     async fn preconf_submit_rejected_before_first_event_sync_gate() {
         let syncer = build_syncer().await;
-        let payload = PreconfPayload::new(sample_payload(1), B256::ZERO);
+        let payload = PreconfPayload::new(sample_payload(1), B256::ZERO, None);
         let err = syncer
             .submit_preconfirmation_payload_with_timeout(payload, Duration::from_millis(10))
             .await
@@ -2944,8 +2944,11 @@ mod tests {
         l2_asserter.push_success(&Option::<RpcL1Origin>::None);
         l2_asserter.push_success(&Option::<RpcL1Origin>::None);
 
-        let submission = syncer
-            .submit_preconfirmation_payload(PreconfPayload::new(sample_payload(1), B256::ZERO));
+        let submission = syncer.submit_preconfirmation_payload(PreconfPayload::new(
+            sample_payload(1),
+            B256::ZERO,
+            None,
+        ));
         tokio::pin!(submission);
 
         assert!(
@@ -2998,7 +3001,11 @@ mod tests {
     ) -> Result<PreconfSubmissionOutcome, DriverError> {
         let (respond_to, response) = oneshot::channel();
         tx.send(PreconfJob {
-            payload: StdArc::new(PreconfPayload::new(sample_payload(block_number), B256::ZERO)),
+            payload: StdArc::new(PreconfPayload::new(
+                sample_payload(block_number),
+                B256::ZERO,
+                None,
+            )),
             respond_to,
         })
         .await
@@ -3065,7 +3072,7 @@ mod tests {
         attributes.l1_origin.build_payload_args_id = [0x11; 8];
         let origin = attributes.l1_origin.clone();
         let expected_parent_hash = B256::from([0x22; 32]);
-        let payload = PreconfPayload::new(attributes.clone(), expected_parent_hash);
+        let payload = PreconfPayload::new(attributes.clone(), expected_parent_hash, None);
 
         let mut block = RpcBlock::<TxEnvelope>::default();
         block.header.parent_hash = B256::from([0x33; 32]);
@@ -3101,7 +3108,7 @@ mod tests {
         attributes.l1_origin.build_payload_args_id = [0x11; 8];
         let origin = attributes.l1_origin.clone();
         let expected_parent_hash = B256::from([0x22; 32]);
-        let payload = PreconfPayload::new(attributes.clone(), expected_parent_hash);
+        let payload = PreconfPayload::new(attributes.clone(), expected_parent_hash, None);
 
         let observed_block_hash = B256::from([0x66; 32]);
         let mut block = RpcBlock::<TxEnvelope>::default();
@@ -3142,7 +3149,7 @@ mod tests {
         attributes.l1_origin.build_payload_args_id = [0x44; 8];
         let origin = attributes.l1_origin.clone();
         let expected_parent_hash = B256::from([0x55; 32]);
-        let payload = PreconfPayload::new(attributes.clone(), expected_parent_hash);
+        let payload = PreconfPayload::new(attributes.clone(), expected_parent_hash, None);
 
         let mut block = RpcBlock::<TxEnvelope>::default();
         block.header.parent_hash = expected_parent_hash;
@@ -3212,7 +3219,11 @@ mod tests {
         l2_asserter.push_success(&Some(advanced_head));
 
         let outcome = syncer
-            .submit_preconfirmation_payload(PreconfPayload::new(sample_payload(1), B256::ZERO))
+            .submit_preconfirmation_payload(PreconfPayload::new(
+                sample_payload(1),
+                B256::ZERO,
+                None,
+            ))
             .await
             .expect("stale payload should return a terminal outcome");
 
@@ -3254,7 +3265,11 @@ mod tests {
         l2_asserter.push_success(&Option::<RpcL1Origin>::None);
 
         let outcome = syncer
-            .submit_preconfirmation_payload(PreconfPayload::new(sample_payload(1), B256::ZERO))
+            .submit_preconfirmation_payload(PreconfPayload::new(
+                sample_payload(1),
+                B256::ZERO,
+                None,
+            ))
             .await
             .expect("inserted payload should return a terminal outcome");
 

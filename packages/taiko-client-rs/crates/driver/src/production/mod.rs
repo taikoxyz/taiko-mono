@@ -56,12 +56,20 @@ pub struct PreconfPayload {
     payload: TaikoPayloadAttributes,
     /// Parent block hash authenticated by the preconfirmation sender.
     expected_parent_hash: B256,
+    /// Block hash the built block must have; `None` only for blocks built through this node's
+    /// preconfirmation API, whose hash is not known before the block is built.
+    expected_block_hash: Option<B256>,
 }
 
 impl PreconfPayload {
-    /// Create a new preconfirmation payload bound to its authenticated parent hash.
-    pub fn new(payload: TaikoPayloadAttributes, expected_parent_hash: B256) -> Self {
-        Self { payload, expected_parent_hash }
+    /// Create a new preconfirmation payload bound to its authenticated parent hash and, unless it
+    /// is built locally, to the block hash it carries.
+    pub fn new(
+        payload: TaikoPayloadAttributes,
+        expected_parent_hash: B256,
+        expected_block_hash: Option<B256>,
+    ) -> Self {
+        Self { payload, expected_parent_hash, expected_block_hash }
     }
 
     /// Access the underlying Taiko payload attributes.
@@ -72,6 +80,11 @@ impl PreconfPayload {
     /// Return the parent block hash authenticated by the sender.
     pub fn expected_parent_hash(&self) -> B256 {
         self.expected_parent_hash
+    }
+
+    /// Return the block hash the built block must have, if any.
+    pub fn expected_block_hash(&self) -> Option<B256> {
+        self.expected_block_hash
     }
 
     /// Return the target block number for the preconfirmation payload.

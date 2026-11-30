@@ -20,7 +20,10 @@ use super::{
     cache_import::{CachedImportDisposition, classify_cached_import_error},
     ingress::is_stale_at_confirmed_tip,
     should_enable_preconf_imports,
-    validation::{normalize_unsafe_payload_envelope, validate_execution_payload_for_preconf},
+    validation::{
+        normalize_unsafe_payload_envelope, validate_execution_payload_for_preconf,
+        validate_network_payload_block_hash,
+    },
 };
 
 const TEST_CHAIN_ID: u64 = 167;
@@ -190,6 +193,34 @@ fn drops_cached_import_errors_for_invalid_block_driver_error() {
     assert_eq!(classify_cached_import_error(&err), CachedImportDisposition::Drop);
 }
 
+fn block_hash_mismatch_error(restore_error: Option<&str>) -> WhitelistPreconfirmationDriverError {
+    WhitelistPreconfirmationDriverError::Driver(driver::DriverError::PreconfInjectionFailed {
+        block_number: 42,
+        source: driver::sync::error::EngineSubmissionError::PayloadBlockHashMismatch {
+            block_number: 42,
+            expected: B256::from([0x11; 32]),
+            actual: B256::from([0x22; 32]),
+            restore_error: restore_error.map(str::to_string),
+        },
+    })
+}
+
+#[test]
+fn drops_cached_import_errors_for_block_hash_mismatch() {
+    assert_eq!(
+        classify_cached_import_error(&block_hash_mismatch_error(None)),
+        CachedImportDisposition::Drop
+    );
+}
+
+#[test]
+fn drops_and_propagates_cached_import_errors_when_restore_fails() {
+    assert_eq!(
+        classify_cached_import_error(&block_hash_mismatch_error(Some("engine unavailable"))),
+        CachedImportDisposition::DropAndPropagate
+    );
+}
+
 #[test]
 fn defers_cached_import_errors_for_missing_payload_id_driver_error() {
     let err =
@@ -291,6 +322,23 @@ fn validate_payload_accepts_single_transactions_list_within_size_limit() {
         anchor_address,
     )
     .expect("single tx list in range should be accepted");
+}
+
+#[test]
+fn network_payload_requires_block_hash() {
+    let mut envelope = sample_execution_payload_with_transactions(vec![valid_anchor_tx_list(
+        sample_anchor_address(),
+    )]);
+    validate_network_payload_block_hash(&envelope.execution_payload)
+        .expect("a payload carrying a block hash is accepted");
+
+    envelope.execution_payload.block_hash = B256::ZERO;
+    let err = validate_network_payload_block_hash(&envelope.execution_payload)
+        .expect_err("a network payload without a block hash must be rejected");
+    assert!(matches!(
+        err,
+        WhitelistPreconfirmationDriverError::InvalidPayload(msg) if msg.contains("block hash")
+    ));
 }
 
 #[test]

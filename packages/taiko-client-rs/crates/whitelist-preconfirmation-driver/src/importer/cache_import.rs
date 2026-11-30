@@ -97,6 +97,14 @@ impl WhitelistPreconfirmationImporter {
                             self.cache.remove(&hash);
                             progressed = true;
                         }
+                        CachedImportDisposition::DropAndPropagate => {
+                            WhitelistPreconfirmationDriverMetrics::inc_cache_import_result(
+                                "dropped_fatal_error",
+                            );
+                            self.cache.remove(&hash);
+                            self.update_pending_cache_gauge();
+                            return Err(err);
+                        }
                         CachedImportDisposition::Propagate => {
                             WhitelistPreconfirmationDriverMetrics::inc_cache_import_result(
                                 "fatal_error",
@@ -177,34 +185,34 @@ impl WhitelistPreconfirmationImporter {
             .submit_preconfirmation_payload(PreconfPayload::new(
                 driver_payload,
                 expected_parent_hash,
+                Some(block_hash),
             ))
             .await;
         WhitelistPreconfirmationDriverMetrics::observe_driver_submit(
             if submit_result.is_ok() { "success" } else { "failure" },
             submit_start.elapsed().as_secs_f64(),
         );
+        if is_block_hash_mismatch(&submit_result) {
+            // The envelope does not build the block it carries the hash of, so the block was not
+            // inserted; stop re-serving the envelope to peers.
+            warn!(
+                block_number,
+                envelope_block_hash = %block_hash,
+                "envelope does not build its block hash; purging envelope"
+            );
+            self.state.remove_recent(&block_hash).await;
+        }
         match submit_result? {
             PreconfSubmissionOutcome::Inserted { block_hash: inserted_block_hash } => {
-                if inserted_block_hash == block_hash {
-                    info!(
-                        block_number,
-                        block_hash = %block_hash,
-                        parent_hash = %parent_hash,
-                        end_of_sequencing,
-                        "inserted whitelist preconfirmation block"
-                    );
-                } else {
-                    // The operator-signed hash does not match the block its own payload
-                    // produces; stop re-serving the inconsistent envelope to peers. The
-                    // produced block still advanced the local unsafe head, so it is recorded.
-                    warn!(
-                        block_number,
-                        envelope_block_hash = %block_hash,
-                        inserted_block_hash = %inserted_block_hash,
-                        "operator-signed envelope hash mismatches inserted block; purging envelope"
-                    );
-                    self.state.remove_recent(&block_hash).await;
-                }
+                // The driver only inserts the block whose hash the envelope carries.
+                debug_assert_eq!(inserted_block_hash, block_hash);
+                info!(
+                    block_number,
+                    block_hash = %block_hash,
+                    parent_hash = %parent_hash,
+                    end_of_sequencing,
+                    "inserted whitelist preconfirmation block"
+                );
                 self.state.record_inserted_block(block_number);
             }
             PreconfSubmissionOutcome::AlreadyMaterialized {
@@ -247,8 +255,22 @@ pub(super) enum CachedImportDisposition {
     Defer,
     /// Envelope-scoped rejection; log and discard the envelope.
     Drop,
+    /// Envelope-scoped rejection after which local state may not be as before; discard the
+    /// envelope, then abort the drain loop and surface the error.
+    DropAndPropagate,
     /// Unexpected failure; abort the drain loop and surface the error.
     Propagate,
+}
+
+/// Whether a submission failed because the envelope does not build the block hash it carries.
+fn is_block_hash_mismatch<T>(result: &std::result::Result<T, driver::DriverError>) -> bool {
+    matches!(
+        result,
+        Err(driver::DriverError::PreconfInjectionFailed {
+            source: driver::sync::error::EngineSubmissionError::PayloadBlockHashMismatch { .. },
+            ..
+        })
+    )
 }
 
 /// Classify a cached-envelope import error into exactly one disposition.
@@ -280,7 +302,13 @@ fn classify_cached_driver_error(err: &driver::DriverError) -> CachedImportDispos
         driver::DriverError::PreconfEnqueueTimeout { .. } |
         driver::DriverError::PreconfResponseTimeout { .. } => CachedImportDisposition::Defer,
         driver::DriverError::PreconfInjectionFailed { source, .. } => match source {
-            EngineSubmissionError::InvalidBlock(_, _) => CachedImportDisposition::Drop,
+            EngineSubmissionError::InvalidBlock(_, _) |
+            EngineSubmissionError::PayloadBlockHashMismatch { restore_error: None, .. } => {
+                CachedImportDisposition::Drop
+            }
+            EngineSubmissionError::PayloadBlockHashMismatch { restore_error: Some(_), .. } => {
+                CachedImportDisposition::DropAndPropagate
+            }
             EngineSubmissionError::EngineSyncing(_) |
             EngineSubmissionError::MissingPayloadId |
             EngineSubmissionError::MissingInsertedBlock(_) => CachedImportDisposition::Defer,
