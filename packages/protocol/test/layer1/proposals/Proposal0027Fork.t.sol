@@ -53,17 +53,19 @@ contract Proposal0027ToggleReceiver {
 
 /// @notice Rehearses the Proposal0027 bridge upgrades against live mainnet state.
 /// @dev Skipped unless `L1_FORK_URL` / `L2_FORK_URL` are set, because CI configures no RPC
-/// endpoints. Run with:
+/// endpoints. Each chain is forked at a pinned block where the new implementation is deployed
+/// and the proxy still runs the one Proposal0025 installed, so the rehearsal replays the same
+/// state after execution too. The RPCs must serve state at those blocks; for L1 that takes an
+/// archive node. Run with:
 ///
-///   L1_FORK_URL=<l1 rpc> L2_FORK_URL=https://rpc.mainnet.taiko.xyz \
+///   L1_FORK_URL=https://mainnet.gateway.tenderly.co L2_FORK_URL=https://rpc.mainnet.taiko.xyz \
 ///     FOUNDRY_PROFILE=layer1 forge test --match-contract Proposal0027ForkTest -vv
 ///
-/// While the constants in `Proposal0027.s.sol` are still placeholders, the implementations are
-/// built from this tree inside the fork, with the immutables the deploy scripts bake in, and the
-/// batch is the harness's stand-in for the proposal's; once the constants name deployed
-/// contracts, those and the proposal's own batch are used and nothing is deployed. A fork whose
-/// bridge no longer runs the implementation Proposal0025 installed is past this proposal, and
-/// the rehearsal skips.
+/// A fork of the wrong chain, or whose bridge does not run the Proposal0025 implementation at the
+/// pinned block, fails rather than skips. The L1 batch, and the L2 message it sends, are taken
+/// from the committed `Proposal0027.action.md`, which `Proposal0027.t.sol` compares with what
+/// `BuildProposal` builds. While the constants in `Proposal0027.s.sol` were placeholders, the
+/// implementations were built inside the fork and the batch was the harness's stand-in.
 ///
 /// On each chain the rehearsal first pins what the outgoing implementation does: a relayer can
 /// settle a message while handing its recipient about half its invocation budget, and a relayer
@@ -100,6 +102,11 @@ contract Proposal0027ForkTest is Test {
     address private constant _P25_BRIDGE_IMPL_L1 = 0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6;
     address private constant _P25_BRIDGE_IMPL_L2 = 0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3;
 
+    /// @dev The forked blocks: after the new implementations were deployed (L1 block 26,525,913,
+    /// L2 block 14,685,733) and before the proxies were upgraded.
+    uint256 private constant _L1_FORK_BLOCK = 26_526_000;
+    uint256 private constant _L2_FORK_BLOCK = 14_687_000;
+
     /// @dev The invocation budget of the messages relayed to a recording recipient, the gas a
     /// starved relay supplies, and the gas a sufficient one supplies.
     uint32 private constant _INVOCATION_GAS = 1_000_000;
@@ -110,7 +117,7 @@ contract Proposal0027ForkTest is Test {
     uint64 private _nextMessageId = 9_270_000;
 
     function test_l1_upgradesAgainstLiveState() external {
-        if (!_forkOrSkip("L1_FORK_URL", L1.BRIDGE, _P25_BRIDGE_IMPL_L1)) return;
+        if (!_fork("L1_FORK_URL", _L1_FORK_BLOCK, 1, L1.BRIDGE, _P25_BRIDGE_IMPL_L1)) return;
         _mockSignalProofs(L1.SIGNAL_SERVICE, 167_000, L2.BRIDGE);
         // Start from a full Ether quota, whatever the fork's recent traffic left.
         vm.warp(block.timestamp + 24 hours);
@@ -139,14 +146,14 @@ contract Proposal0027ForkTest is Test {
     }
 
     function test_l2_selfUpgradeThroughProcessMessage() external {
-        if (!_forkOrSkip("L2_FORK_URL", L2.BRIDGE, _P25_BRIDGE_IMPL_L2)) return;
+        if (!_fork("L2_FORK_URL", _L2_FORK_BLOCK, 167_000, L2.BRIDGE, _P25_BRIDGE_IMPL_L2)) return;
         _rehearseL2Upgrade(L2.PERMISSIONLESS_EXECUTOR);
     }
 
     /// @dev The same rehearsal driven by a relayer rather than the destination owner: a relayer
     /// receives `_invocationGasLimit` rather than `gasleft()`, which is what this case covers.
     function test_l2_selfUpgradeThroughProcessMessage_byRelayer() external {
-        if (!_forkOrSkip("L2_FORK_URL", L2.BRIDGE, _P25_BRIDGE_IMPL_L2)) return;
+        if (!_fork("L2_FORK_URL", _L2_FORK_BLOCK, 167_000, L2.BRIDGE, _P25_BRIDGE_IMPL_L2)) return;
         _rehearseL2Upgrade(makeAddr("relayer"));
     }
 
@@ -178,7 +185,8 @@ contract Proposal0027ForkTest is Test {
     }
 
     /// @dev Delivers the L2 action the way governance will: as a processMessage call on the bridge
-    /// itself, which is what exercises the mid-call self-upgrade.
+    /// itself, which is what exercises the mid-call self-upgrade. The message is the one the
+    /// committed L1 batch sends, with the fields the L1 bridge fills in when it sends it.
     /// @param _harness The proposal.
     /// @param _bridgeImpl The implementation the L2 bridge proxy upgrades to.
     /// @param _caller The address that calls `processMessage`.
@@ -192,7 +200,7 @@ contract Proposal0027ForkTest is Test {
         Bridge bridge = Bridge(payable(L2.BRIDGE));
         IBridge.Message memory message = _harness.placeholdersPending()
             ? _harness.standInL2Message(_bridgeImpl)
-            : _harness.exposedBuildL2Message();
+            : _harness.decodeSendMessage(_harness.committedAllActions()[1].data);
         message.id = _nextMessageId++;
         message.from = L1.DAO_CONTROLLER;
         message.srcChainId = 1;
@@ -514,9 +522,10 @@ contract Proposal0027ForkTest is Test {
         _assertL2Immutables(Bridge(payable(impl_)));
     }
 
-    /// @dev The batch the DAO controller executes on L1: the proposal's own once its constants
-    /// are filled in, otherwise the harness's stand-in for it. The L2 leg is rehearsed on the L2
-    /// fork, so the stand-in only needs a non-zero L2 address to give the batch its final shape.
+    /// @dev The batch the DAO controller executes on L1: the one committed in
+    /// `Proposal0027.action.md` once the constants are filled in, otherwise the harness's stand-in
+    /// for it. The L2 leg is rehearsed on the L2 fork, so the stand-in only needs a non-zero L2
+    /// address to give the batch its final shape.
     /// @param _harness The proposal.
     /// @param _bridgeImplL1 The implementation the L1 bridge proxy upgrades to.
     /// @return The batch.
@@ -527,7 +536,7 @@ contract Proposal0027ForkTest is Test {
         private
         returns (Controller.Action[] memory)
     {
-        if (!_harness.placeholdersPending()) return _harness.exposedBuildAllActions();
+        if (!_harness.placeholdersPending()) return _harness.committedAllActions();
         return _harness.standInAllActions(_bridgeImplL1, makeAddr("L2 bridge implementation"));
     }
 
@@ -592,14 +601,18 @@ contract Proposal0027ForkTest is Test {
         }
     }
 
-    /// @dev Selects a fork from `_envVar`, or marks the test skipped when it is unset or the fork
-    /// is already past this proposal.
+    /// @dev Selects a fork of `_envVar` at `_block`, or marks the test skipped when `_envVar` is
+    /// unset. Fails unless the fork is chain `_chainId` and its bridge runs `_outgoingImpl`.
     /// @param _envVar Name of the environment variable holding the RPC URL.
+    /// @param _block The block to fork at.
+    /// @param _chainId The chain the fork must be.
     /// @param _bridge The chain's bridge proxy.
     /// @param _outgoingImpl The implementation this proposal replaces on that chain.
     /// @return forked_ True when a fork was selected and the test should continue.
-    function _forkOrSkip(
+    function _fork(
         string memory _envVar,
+        uint256 _block,
+        uint256 _chainId,
         address _bridge,
         address _outgoingImpl
     )
@@ -611,11 +624,13 @@ contract Proposal0027ForkTest is Test {
             vm.skip(true, string.concat(_envVar, " is not set"));
             return false;
         }
-        vm.createSelectFork(url);
-        if (_implementationOf(_bridge) != _outgoingImpl) {
-            vm.skip(true, "the bridge no longer runs the implementation Proposal0027 replaces");
-            return false;
-        }
+        vm.createSelectFork(url, _block);
+        assertEq(block.chainid, _chainId, string.concat(_envVar, " is not the expected chain"));
+        assertEq(
+            _implementationOf(_bridge),
+            _outgoingImpl,
+            "the bridge does not run the implementation Proposal0027 replaces"
+        );
         return true;
     }
 

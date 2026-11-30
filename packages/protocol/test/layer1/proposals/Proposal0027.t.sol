@@ -10,6 +10,15 @@ import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 
+/// @dev Stands in for the DAO controller and records the batch handed to its `dryrun`.
+contract Proposal0027DryrunRecorder {
+    bytes public batch;
+
+    function dryrun(bytes calldata _batch) external {
+        batch = _batch;
+    }
+}
+
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0027Test is Test {
     address internal constant STAND_IN_BRIDGE_IMPL_L1 = 0x1010101010101010101010101010101010101010;
@@ -65,24 +74,26 @@ contract Proposal0027Test is Test {
     }
 
     /// @dev The DAO executes the L1 action plus one `sendMessage` that `BuildProposal` appends.
-    /// Pins the batch's shape and the message it carries, decoded from the `sendMessage` calldata
-    /// rather than rebuilt here.
+    /// Pins the batch `BuildProposal` itself builds and the message it carries, decoded from the
+    /// `sendMessage` calldata rather than rebuilt here.
     function test_buildAllActions_AppendsTheL2MessageAfterTheL1Action() external {
         if (proposal.placeholdersPending()) {
             vm.expectRevert(Proposal0027.ImplementationNotDeployed.selector);
-            proposal.exposedBuildAllActions();
+            proposal.exposedBuildL1Actions();
             return;
         }
 
         _assertBatch(
-            proposal.exposedBuildAllActions(), DEPLOYED_BRIDGE_IMPL_L1, DEPLOYED_BRIDGE_IMPL_L2
+            abi.decode(_productionCalldata(), (Controller.Action[])),
+            DEPLOYED_BRIDGE_IMPL_L1,
+            DEPLOYED_BRIDGE_IMPL_L2
         );
     }
 
     /// @dev The fork rehearsal executes the stand-in batch while the constants are placeholders.
     /// It has the proposal's shape now, and once the constants are filled in it must equal what
-    /// the proposal builds byte for byte.
-    function test_standInBatch_MatchesTheProposal() external view {
+    /// `BuildProposal` builds byte for byte.
+    function test_standInBatch_MatchesTheProposal() external {
         Controller.Action[] memory standIn =
             proposal.standInAllActions(STAND_IN_BRIDGE_IMPL_L1, STAND_IN_BRIDGE_IMPL_L2);
         _assertBatch(standIn, STAND_IN_BRIDGE_IMPL_L1, STAND_IN_BRIDGE_IMPL_L2);
@@ -97,14 +108,16 @@ contract Proposal0027Test is Test {
         // the builders only; the tests above are what check the constants themselves.
         address implL1 = proposal.BRIDGE_NEW_IMPL_L1();
         address implL2 = proposal.BRIDGE_NEW_IMPL_L2();
+        bytes memory production = _productionCalldata();
         assertEq(
             abi.encode(proposal.standInAllActions(implL1, implL2)),
-            abi.encode(proposal.exposedBuildAllActions()),
+            production,
             "the stand-in batch drifted from the proposal"
         );
+        Controller.Action[] memory actions = abi.decode(production, (Controller.Action[]));
         assertEq(
             abi.encode(proposal.standInL2Message(implL2)),
-            abi.encode(proposal.exposedBuildL2Message())
+            abi.encode(proposal.decodeSendMessage(actions[1].data))
         );
     }
 
@@ -140,36 +153,43 @@ contract Proposal0027Test is Test {
 
     /// @dev `Proposal0027.action.md` is the payload the DAO actually executes, and it is generated
     /// out-of-band by `P=0027 pnpm proposal`. Nothing else in the repository checks that it was
-    /// regenerated after the proposal changed, so a stale file would present one set of actions
-    /// for review while the code describes another. This compares the committed calldata against
-    /// what the proposal builds right now, including the bridge message that wraps the L2 batch.
-    /// Skipped, not failed, while the constants are placeholders: the file cannot exist before the
-    /// implementations do, and the placeholder guard above is what pins that phase.
+    /// regenerated after the proposal or `BuildProposal` changed, so a stale file would present
+    /// one set of actions for review while the code describes another. This compares the
+    /// committed calldata against what `BuildProposal` builds right now, including the bridge
+    /// message that wraps the L2 batch. Skipped, not failed, while the constants are placeholders:
+    /// the file cannot exist before the implementations do, and the placeholder guard above is
+    /// what pins that phase.
     function test_actionFileMatchesTheBuiltCalldata() external {
         if (proposal.placeholdersPending()) {
             vm.skip(true, "Proposal0027 implementations are not deployed yet");
             return;
         }
 
-        string memory file = vm.readFile("script/layer1/proposals/Proposal0027.action.md");
-
-        // Split on the label rather than on backtick position: the file is prettier-formatted by
-        // the pre-commit hook, so line breaks are not stable but the label is.
-        string[] memory afterLabel = vm.split(file, "- Calldata: `");
-        assertEq(afterLabel.length, 2, "action file has no single Calldata line");
-        string memory committedHex = vm.split(afterLabel[1], "`")[0];
-
         assertEq(
-            vm.parseBytes(committedHex),
-            abi.encode(proposal.exposedBuildAllActions()),
+            proposal.committedCalldata(),
+            _productionCalldata(),
             "Proposal0027.action.md is stale -- regenerate with `P=0027 pnpm proposal`"
         );
 
         // The generated header names the contract the calldata must be submitted to.
         assertTrue(
-            vm.contains(file, vm.toString(L1.DAO_CONTROLLER)),
+            vm.contains(
+                vm.readFile("script/layer1/proposals/Proposal0027.action.md"),
+                vm.toString(L1.DAO_CONTROLLER)
+            ),
             "action file targets the wrong contract"
         );
+    }
+
+    /// @dev The calldata `BuildProposal` builds for the DAO controller, read from its production
+    /// `l1dryrun` path, which calls `dryrun(abi.encode(_buildAllActions()))` on the DAO controller:
+    /// the same bytes `P=0027 pnpm proposal` writes to the action file. A recorder stands in for
+    /// the controller, so no copy of the private builder is involved.
+    /// @return The ABI-encoded batch.
+    function _productionCalldata() internal returns (bytes memory) {
+        vm.etch(L1.DAO_CONTROLLER, address(new Proposal0027DryrunRecorder()).code);
+        proposal.exposedDryrunL1Actions();
+        return Proposal0027DryrunRecorder(L1.DAO_CONTROLLER).batch();
     }
 
     /// @dev The whole batch: the L1 bridge upgrade, then the `sendMessage` that carries the L2
