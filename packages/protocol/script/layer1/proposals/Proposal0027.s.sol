@@ -15,37 +15,18 @@ import { Controller } from "src/shared/governance/Controller.sol";
 /// control).
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0027 is BuildProposal {
-    // TODO(David C): deploy the two `Bridge` implementations and fill in the constants below.
-    //
-    // 1. L1: run `DeployProposal0027L1` (script/layer1/mainnet) on Ethereum mainnet and set
-    //    `BRIDGE_NEW_IMPL_L1` to the address it logs.
-    // 2. L2: run `DeployProposal0027L2` (script/layer2/mainnet) on Taiko mainnet and set
-    //    `BRIDGE_NEW_IMPL_L2` to the address it logs.
-    // 3. Put the same two addresses into the `newimpl` of the codediff links below and of the ones
-    //    in `Proposal0027.md`, and into the `DEPLOYED_*` literals in
-    //    `test/layer1/proposals/Proposal0027.t.sol`. Fill in the deployed addresses in
-    //    `Proposal0027.md`, then generate `Proposal0027.action.md` with `P=0027 pnpm proposal`.
-    //
-    // While either constant is zero the builders revert with `ImplementationNotDeployed`, so no
-    // action data can be printed or dry-run against a placeholder. Until then the fork rehearsal
-    // runs against stand-in batches that `Proposal0027Harness` builds for it.
-
     // The codediff links compare each new implementation against the one it replaces (`addr`),
-    // which Proposal0025 installed and the proxy runs today. Their `newimpl` is zero for as long
-    // as the constant is; `test_codediffLinks_NameTheNewImplementations` fails when a constant is
-    // filled in and its link, here or in `Proposal0027.md`, is not.
+    // which Proposal0025 installed and the proxy runs today.
+    // `test_codediffLinks_NameTheNewImplementations` fails when a constant changes and its link,
+    // here or in `Proposal0027.md`, does not.
 
-    // TODO(David C): once the L1 implementation is deployed, replace the zero `newimpl` in the
-    // URL below with its address, and do the same for the L1 URL in `Proposal0027.md`.
-    /// @dev To be deployed by `DeployProposal0027L1` on Ethereum mainnet.
-    /// https://codediff.taiko.xyz/?addr=0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6&newimpl=0x0000000000000000000000000000000000000000&chainid=1
-    address public constant BRIDGE_NEW_IMPL_L1 = address(0);
+    /// @dev Deployed by `DeployProposal0027L1` on Ethereum mainnet.
+    /// https://codediff.taiko.xyz/?addr=0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6&newimpl=0x56438dC221456De95fBFAe0161AADF0384690882&chainid=1
+    address public constant BRIDGE_NEW_IMPL_L1 = 0x56438dC221456De95fBFAe0161AADF0384690882;
 
-    // TODO(David C): once the L2 implementation is deployed, replace the zero `newimpl` in the
-    // URL below with its address, and do the same for the L2 URL in `Proposal0027.md`.
-    /// @dev To be deployed by `DeployProposal0027L2` on Taiko mainnet.
-    /// https://codediff.taiko.xyz/?addr=0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3&newimpl=0x0000000000000000000000000000000000000000&chainid=167000
-    address public constant BRIDGE_NEW_IMPL_L2 = address(0);
+    /// @dev Deployed by `DeployProposal0027L2` on Taiko mainnet.
+    /// https://codediff.taiko.xyz/?addr=0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3&newimpl=0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64&chainid=167000
+    address public constant BRIDGE_NEW_IMPL_L2 = 0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64;
 
     error ImplementationNotDeployed();
 

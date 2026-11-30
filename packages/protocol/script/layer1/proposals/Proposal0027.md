@@ -1,10 +1,5 @@
 # PROPOSAL-0027: Upgrade the Bridges for Amsterdam Gas Accounting
 
-> **Not ready to submit.** The two `Bridge` implementations are not deployed yet, so
-> `BRIDGE_NEW_IMPL_L1` and `BRIDGE_NEW_IMPL_L2` in `Proposal0027.s.sol` are still `address(0)` and
-> `Proposal0027.action.md` does not exist. See [Deployment](#deployment) for what David C has to
-> do before the action data can be generated.
-
 ## Executive Summary
 
 Proposal0027 upgrades both Bridge proxies. The release uses the Bridge sources at
@@ -34,10 +29,10 @@ The proposal executes **2 top-level L1 actions** and **1 L2 action**.
 
 ## Scope
 
-| Chain | Contract                                                  | Change                          |
-| ----- | --------------------------------------------------------- | ------------------------------- |
-| L1    | Bridge proxy `0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC` | implementation → to be deployed |
-| L2    | Bridge proxy `0x1670000000000000000000000000000000000001` | implementation → to be deployed |
+| Chain | Contract                                                  | Change                                                        |
+| ----- | --------------------------------------------------------- | ------------------------------------------------------------- |
+| L1    | Bridge proxy `0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC` | implementation → `0x56438dC221456De95fBFAe0161AADF0384690882` |
+| L2    | Bridge proxy `0x1670000000000000000000000000000000000001` | implementation → `0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64` |
 
 Not touched: the vaults; the `QuotaManager` `0xBaCb003f0B13CeAF09Eb9Baf5915A640BD4Bc6cC` and its
 quotas; the signal services; every resolver entry; ownership (no `transferOwnership`,
@@ -48,14 +43,15 @@ quotas; the signal services; every resolver entry; ownership (no `transferOwners
 ### Proposal0025 has executed
 
 The implementations this proposal replaces are the ones Proposal0025 installed. Read on
-2026-11-28, the L1 proxy runs `0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6` and the L2 proxy
+2026-11-30, the L1 proxy runs `0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6` and the L2 proxy
 `0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3`, both built from `3ef2366f6`.
 
 ### Relayers run #22432 first
 
 [PR #22432](https://github.com/taikoxyz/taiko-mono/pull/22432) makes the relayer estimate
 `processMessage` on the destination chain and raise its gas limit to the estimate plus 10% when
-its padded limit is too low. It works against both the live and the new bridge, so deploy it
+its padded limit is too low. It merged on 2026-11-28 and ships in relayer `v0.14.0`. It works
+against both the live and the new bridge, so the mainnet relayers must run `v0.14.0` or later
 before this proposal executes.
 
 It matters because a relayer must now supply a message's whole invocation gas up front when the
@@ -114,8 +110,8 @@ any changes they need before scheduling execution.
 
 ### Storage layout
 
-`Bridge_Layout.sol` is untouched by #22431, and `script/gen-layouts.sh shared` regenerates it
-without a diff: the change adds, removes or moves no storage variable and no immutable. No
+`Bridge_Layout.sol` is untouched by #22431, #22436 and #22439: none of them adds, removes or moves
+a storage variable or an immutable. #22436 deletes one private constant, which takes no storage. No
 initializer runs in this proposal and none is needed. The fork rehearsal parks a message in
 `RETRIABLE` before the upgrade and retries it to `DONE` afterwards, which reads and writes
 `messageStatus` through both implementations.
@@ -130,7 +126,7 @@ executes inside the bridge's own `processMessage` frame:
 2. `DelegateController.onMessageInvocation` reads `IBridge(msg.sender).context()` before
    `_executeActions`, from the transient `_CTX_SLOT` the outgoing implementation populated.
 3. Both implementations keep the call context in `_CTX_SLOT` and the reentrancy lock in the same
-   transient slot: #22431 touches neither constant.
+   transient slot: none of #22431, #22436 and #22439 touches either constant.
 4. The outgoing implementation finishes the frame. Its remaining writes after the swap, the
    context reset, `messageStatus`, the `MessageProcessed` event and the `nonReentrant` epilogue,
    land on slots the new implementation agrees with, and the frame makes no call back into the
@@ -184,8 +180,8 @@ runs in the same transaction it goes live. The L1 dry run and the fork rehearsal
 Parameter choices: `l2ExecutionId = 0` is the unordered mode Proposal0024 and Proposal0025 used;
 nothing else is pending for the DelegateController to order against. `l2GasLimit = 5_000_000`
 matches both; after the bridge deducts `GAS_RESERVE` (800,000) and the calldata charge (13,312 for
-this 388-byte message), a relayer-driven invocation gets 4,186,688 gas, against the roughly
-13,000 gas the `upgradeTo` uses in the fork rehearsal. `Proposal0027.t.sol` pins the 388 and the
+this 388-byte message), a relayer-driven invocation gets 4,186,688 gas. In the fork rehearsal the
+whole invocation uses 27,480 gas, of which the `upgradeTo` is 8,784. `Proposal0027.t.sol` pins the 388 and the
 fork test's relayer case pins the 4,186,688; re-derive both together if the action list changes.
 
 The two legs are independent: the L1 upgrade takes effect when the DAO transaction executes, the
@@ -194,25 +190,17 @@ which is safe; the two chains do not need the same bridge version.
 
 ## Deployment
 
-**To do (David C).** Both scripts deploy an implementation only, with no proxy upgrade and no
-initializer call. They pass the same five constructor arguments the live implementations were
-created with: checked on 2026-11-29 against the calldata of the two creation transactions (L1
+Run on 2026-11-30 with `--verify`, by deployer `0x56706f118e42ae069f20c5636141b844d1324ae1`. Both
+scripts deploy an implementation only, with no proxy upgrade and no initializer call. They pass
+the same five constructor arguments the live implementations were created with: checked on
+2026-11-29 against the calldata of the two creation transactions (L1
 `0x8eb9d98094d3da7d02ae808d6989d3263fa2ca4d093c9022353a57714396f64a`, L2
 `0x3d2a982ffd70bf3f57651f9ca1df11cf93db9beba0c7ed8789d3bcee28842656`), the encoded arguments are
 byte for byte the same. Each reads the live bridge proxy before broadcasting and aborts unless it
 answers the resolver, signal service, quota manager, pauser and `recallEnabled = false` the script
 is about to bake in; after broadcasting, each aborts unless the new implementation carries the
-same five immutables. Run each deployment once from a clean checkout with the Proposal0027
-scripts and the pinned Bridge sources. Record the full checkout SHA and verify both deployed
-implementations against that checkout.
-
-From the repository root, check the pinned build inputs and capture the deployment revision:
-
-```bash
-git diff --exit-code bd48a19f2910c7ea1ba78feab857ed1c6abdcd61 HEAD -- \
-  packages/protocol/contracts packages/protocol/foundry.toml pnpm-lock.yaml
-git rev-parse HEAD
-```
+same five immutables. Neither is to be re-run: a second run deploys a contract the constants do
+not point at.
 
 ```bash
 cd packages/protocol
@@ -228,61 +216,65 @@ PRIVATE_KEY=<deployer> FOUNDRY_PROFILE=layer2 forge script \
   --rpc-url https://rpc.mainnet.taiko.xyz --broadcast --verify
 ```
 
-Then, in one follow-up change:
-
-1. Set `BRIDGE_NEW_IMPL_L1` and `BRIDGE_NEW_IMPL_L2` in `Proposal0027.s.sol` to the logged
-   addresses, and put the same addresses into the `newimpl` of the codediff links above those
-   constants and in the table under [Deployed Addresses](#deployed-addresses).
-   `test_codediffLinks_NameTheNewImplementations` fails until both files follow the constants.
-2. Set `DEPLOYED_BRIDGE_IMPL_L1` and `DEPLOYED_BRIDGE_IMPL_L2` in `Proposal0027.t.sol` to the same
-   two addresses, typed in rather than copied from the script.
-3. Fill in [Deployed Addresses](#deployed-addresses), including the deployment checkout SHA,
-   and the expected values under [Verification](#verification). Remove the banner at the top.
-4. Generate `Proposal0027.action.md` with `P=0027 pnpm proposal`.
-   `test_actionFileMatchesTheBuiltCalldata` compares it against the builders; a second reviewer
-   should re-run the command and diff the file.
-5. Re-run the unit tests, both dry runs and the fork rehearsal against the deployed contracts.
-
-Until step 1 the builders revert with `ImplementationNotDeployed`, so no action data can be
-printed or dry-run against a placeholder.
+The logged addresses are wired into the two constants of `Proposal0027.s.sol` and their codediff
+links, and into the `DEPLOYED_*` literals of `Proposal0027.t.sol`. `Proposal0027.action.md` is
+generated by `P=0027 pnpm proposal`, and `test_actionFileMatchesTheBuiltCalldata` compares it
+against the builders; a second reviewer should re-run the command and diff the file. On
+2026-11-30, against the live chains, both dry runs reverted with `DryrunSucceeded()` (the L1 batch
+used 104,040 gas, the L2 batch 25,531), and `Proposal0027ForkTest` passed all three cases against
+the deployed implementations.
 
 ## Deployed Addresses
 
-| What                       | Address        |               |
-| -------------------------- | -------------- | ------------- |
-| L1 `Bridge` implementation | to be deployed | proxy upgrade |
-| L2 `Bridge` implementation | to be deployed | proxy upgrade |
+| What                       | Address                                      |               |
+| -------------------------- | -------------------------------------------- | ------------- |
+| L1 `Bridge` implementation | `0x56438dC221456De95fBFAe0161AADF0384690882` | proxy upgrade |
+| L2 `Bridge` implementation | `0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64` | proxy upgrade |
 
-Deployment checkout SHA: to be recorded.
+Creation transactions, both from deployer `0x56706f118e42ae069f20c5636141b844d1324ae1` on
+2026-11-30, each at the deployer's CREATE address for the nonce (L1 722, L2 356):
+
+| Contract                   | Chain  | Block      | Transaction                                                          |
+| -------------------------- | ------ | ---------- | -------------------------------------------------------------------- |
+| L1 `Bridge` implementation | 1      | 26,525,913 | `0xb4217e503853d6d7ff68d231367ca135f28c7e57b376c148674821cb0baedb74` |
+| L2 `Bridge` implementation | 167000 | 14,685,733 | `0xf37271f852c7653ab47904d24d8feeb14d9eebdf42a3bd8792f5afb69d4245f0` |
+
+Both are verified with an exact match on Etherscan and Taikoscan, as `Bridge` under
+`solc v0.8.30`, optimizer at 200 runs, `evm_version` `osaka`.
+
+Both match the pinned build. `packages/protocol/contracts` is identical at
+`bd48a19f2910c7ea1ba78feab857ed1c6abdcd61` and at this proposal's commit; `foundry.toml` differs
+only by a comment (#22445) and `ignored_warnings_from` (#22444), neither of which reaches the
+compiler. Built with Foundry v1.4.2 (`FOUNDRY_PROFILE=shared`), `Bridge`'s creation code equals
+the creation code in both transactions byte for byte, metadata included, followed by the five
+constructor arguments listed under [Verification](#verification). With the immutables masked,
+both runtime codes also equal the Hoodi implementations the release was tested on,
+`0x73494eb5231873a52c864f59a3fdd3bb7fce26df` on Hoodi and
+`0x342d0d96dcd01e275e9f07e601f97c87e5cdf018` on Taiko Hoodi.
+
+> **Read the L2 address on L2 only.** On Ethereum, `0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64` is
+> an unrelated contract the same deployer created at the same nonce. The L1 address has no code on
+> L2.
 
 Codediff compares against the Proposal0025 implementations. Check for the earlier status write,
 the pre-call forwarding check and its new error (#22431), read-only proof verification and
 removal of cache accounting (#22436), and the zero-app control (#22439).
 
-> **TODO (David C):** once the implementations are deployed, replace the zero `newimpl` in both
-> URLs below with the deployed addresses, and do the same for the two URLs above the constants in
-> `Proposal0027.s.sol`. Then remove this note.
-
-`newimpl` is zero until then, so the links show no diff yet. Codediff reads verified source from
-Etherscan and Taikoscan, so they load once the new implementations are verified there, which
-`--verify` in the commands above does.
-
 | Contract  | codediff                                                                                                                                      |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| L1 Bridge | https://codediff.taiko.xyz/?addr=0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6&newimpl=0x0000000000000000000000000000000000000000&chainid=1      |
-| L2 Bridge | https://codediff.taiko.xyz/?addr=0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3&newimpl=0x0000000000000000000000000000000000000000&chainid=167000 |
+| L1 Bridge | https://codediff.taiko.xyz/?addr=0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6&newimpl=0x56438dC221456De95fBFAe0161AADF0384690882&chainid=1      |
+| L2 Bridge | https://codediff.taiko.xyz/?addr=0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3&newimpl=0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64&chainid=167000 |
 
 ## Verification
 
-Every commented value is the expected result. `$NEW_L1` and `$NEW_L2` are the deployed
-implementations.
+Every commented value is the expected result.
 
 ```bash
 export L1_RPC=<l1 rpc>
 export L2_RPC=https://rpc.mainnet.taiko.xyz
 export IMPL_SLOT=0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc
-export NEW_L1=<BRIDGE_NEW_IMPL_L1>
-export NEW_L2=<BRIDGE_NEW_IMPL_L2>
+export NEW_L1=0x56438dC221456De95fBFAe0161AADF0384690882
+export NEW_L2=0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64
 
 # Proposal0025 has executed: the proxies run the implementations this proposal replaces.
 cast storage 0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC $IMPL_SLOT --rpc-url $L1_RPC  # 0x…e6BF63dCc936063caD2300f32DaA67d9eE5c57b6
@@ -313,6 +305,7 @@ cast call 0x1670000000000000000000000000000000000005 "$VERIFY_SIGNAL" 1 "$ZERO_A
 # Authenticate the code, not just the getters. Pass signal: "Creation code matched with status full".
 # --ignore runtime: the runtime phase replays the creation tx on a fork and stalls on public RPCs.
 cd packages/protocol
+export ETHERSCAN_API_KEY=<key>
 FOUNDRY_PROFILE=layer1 forge verify-bytecode $NEW_L1 \
   contracts/shared/bridge/Bridge.sol:Bridge --rpc-url $L1_RPC --ignore runtime \
   --encoded-constructor-args $(cast abi-encode "c(address,address,address,address,bool)" \
@@ -328,11 +321,8 @@ FOUNDRY_PROFILE=layer2 forge verify-bytecode $NEW_L2 \
 MODE=l1dryrun FOUNDRY_PROFILE=layer1 forge script script/layer1/proposals/Proposal0027.s.sol:Proposal0027 --rpc-url $L1_RPC
 MODE=l2dryrun FOUNDRY_PROFILE=layer1 forge script script/layer1/proposals/Proposal0027.s.sol:Proposal0027 --rpc-url $L2_RPC
 
-# Rehearse the exact batch against live state; all three tests must pass. While the constants are
-# placeholders the rehearsal builds the implementations from the tree and executes the harness's
-# stand-in for the batch, which a unit test compares with the proposal's own once the constants
-# are filled in. On each chain it first pins
-# the outgoing behaviour (a relay with 600,000 gas settles a message whose recipient was promised
+# Rehearse the exact batch and the deployed implementations against live state; all three tests
+# must pass. On each chain it first pins the outgoing behaviour (a relay with 600,000 gas settles a message whose recipient was promised
 # 1,000,000, and a relayer being paid still reads the status as NEW) and parks one message in
 # RETRIABLE. It then upgrades: on L1 by executing both actions as the DAO controller, on L2 by
 # delivering the batch through processMessage, as the destination owner and as a relayer.

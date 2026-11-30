@@ -15,11 +15,11 @@ contract Proposal0027Test is Test {
     address internal constant STAND_IN_BRIDGE_IMPL_L1 = 0x1010101010101010101010101010101010101010;
     address internal constant STAND_IN_BRIDGE_IMPL_L2 = 0x2020202020202020202020202020202020202020;
 
-    // TODO(David C): once the implementations are deployed, set these to the same two addresses
-    // as the constants in `Proposal0027.s.sol`. They are written out as literals rather than read
-    // back from `Proposal0027`, so an edit to a constant there cannot be mirrored here.
-    address internal constant DEPLOYED_BRIDGE_IMPL_L1 = address(0);
-    address internal constant DEPLOYED_BRIDGE_IMPL_L2 = address(0);
+    // The same two addresses as the constants in `Proposal0027.s.sol`, written out as literals
+    // rather than read back from `Proposal0027`, so an edit to a constant there cannot be mirrored
+    // here.
+    address internal constant DEPLOYED_BRIDGE_IMPL_L1 = 0x56438dC221456De95fBFAe0161AADF0384690882;
+    address internal constant DEPLOYED_BRIDGE_IMPL_L2 = 0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64;
 
     // The implementations Proposal0025 installed, which this proposal replaces: the `addr` of the
     // codediff links.
