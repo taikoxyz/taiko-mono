@@ -52,7 +52,7 @@ async fn discarded_preconf_payload_keeps_head_safe_block_and_l1_origin(
     let block_number = head.header.number;
     ensure!(block_number >= 1, "expected a non-genesis L2 head, got block {block_number}");
 
-    // Point the safe block at the head, so a payload prepared on the head's parent moves it.
+    // Point the safe block at the head, away from the head's parent the payload is prepared on.
     let set_safe = client
         .engine_forkchoice_updated_v2(
             ForkchoiceState {
