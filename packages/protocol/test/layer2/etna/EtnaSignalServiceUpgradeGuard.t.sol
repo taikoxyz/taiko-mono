@@ -542,7 +542,7 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
             token: stakingToken,
             l1ChainId: ethereumChainId,
             inbox: etnaInbox,
-            minStake: 7_812_500 ether,
+            minStake: 1_000_000 ether,
             vpUnit: 1e9,
             nMax: 128,
             missLimit: 3600,
