@@ -190,7 +190,7 @@ contract TestSignalServiceBeaconRoots is Test, SignalServiceProofFixture {
         );
     }
 
-    /// @dev Vector 5.y: an uncached proof whose `blockId` is the timestamp of an Etna block, for
+    /// @dev Vector 5.y: a proof whose `blockId` is the timestamp of an Etna block, for
     /// which no checkpoint is held, resolves its root through EIP-4788, in that block and later.
     function test_verifySignalReceived_ResolvesAnEtnaBlockRootThroughEip4788() external {
         _etnaBlock(ETNA_TIME, VALID_PROOF_STATE_ROOT);
@@ -308,23 +308,25 @@ contract TestSignalServiceBeaconRoots is Test, SignalServiceProofFixture {
         );
     }
 
-    function test_proveSignalReceived_CacheSurvivesEip4788Expiry() external {
+    /// @dev A proof checked through EIP-4788 writes nothing, so once the ring buffer overwrites its
+    /// entry the signal needs a proof against another root: an empty proof is rejected.
+    function test_proveSignalReceived_WritesNothingSoEip4788ExpiryNeedsANewProof() external {
         _etnaBlock(ETNA_TIME, VALID_PROOF_STATE_ROOT);
+        vm.record();
         assertEq(
             _signalService.proveSignalReceived(
                 SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, _timestampProof(ETNA_TIME)
             ),
             0
         );
-        assertEq(vm.load(address(_signalService), _cacheSlot(false)), bytes32(uint256(1)));
-        assertEq(vm.load(address(_signalService), _cacheSlot(true)), bytes32(0));
+        (, bytes32[] memory writes) = vm.accesses(address(_signalService));
+        assertEq(writes.length, 0, "proveSignalReceived wrote storage");
 
         _etnaBlock(ETNA_TIME + 8191, bytes32(uint256(123)));
         _expectCheckpointNotFound(_timestampProof(ETNA_TIME));
-
-        // An empty proof reads only the cache, even once EIP-4788 itself fails.
-        vm.etch(BEACON_ROOTS, hex"5f5ffd");
+        vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
         _signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, "");
+        vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
         _signalService.proveSignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, "");
     }
 
@@ -363,8 +365,9 @@ contract TestSignalServiceBeaconRoots is Test, SignalServiceProofFixture {
     // ---------------------------------------------------------------
 
     /// @dev The Unzen `SignalService`, whose `VERSION` 1 records keep a block hash, upgraded in
-    /// place: the owner, the pause, the received-signal cache, the sent signals and the record's
-    /// state root carry over; the record's hash no longer reads back.
+    /// place: the owner, the pause, the sent signals and the record's state root carry over; the
+    /// record's hash no longer reads back, and a signal the old implementation cached stays in
+    /// storage but needs a proof again, since an empty proof is rejected.
     function test_proxyUpgrade_PreservesVersionOneRecordsOwnerPausedStateAndSentSignal() external {
         SignalService versionOne = SignalService(
             address(
@@ -401,7 +404,10 @@ contract TestSignalServiceBeaconRoots is Test, SignalServiceProofFixture {
             versionOne.getCheckpoint(uint48(VALID_PROOF_BLOCK_ID));
         assertEq(stored.blockHash, bytes32(0));
         assertEq(stored.stateRoot, VALID_PROOF_STATE_ROOT);
+        assertEq(vm.load(address(versionOne), _cacheSlot(false)), bytes32(uint256(1)));
+        vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
         versionOne.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, "");
+        vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
         versionOne.proveSignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, "");
         assertTrue(versionOne.isSignalSent(address(this), localSignal));
         versionOne.verifySignalReceived(
@@ -412,9 +418,9 @@ contract TestSignalServiceBeaconRoots is Test, SignalServiceProofFixture {
         versionOne.saveCheckpoint(_checkpoint(1000, VALID_PROOF_STATE_ROOT));
     }
 
-    /// @dev The upgrade from the flat pre-Etna layout empties the checkpoint store and the cache;
-    /// an uncached proof waits for the next anchor transaction that advances the anchor, or for an
-    /// Etna block's EIP-4788 root.
+    /// @dev The upgrade from the flat pre-Etna layout leaves its checkpoints and cached signals
+    /// unread, so a proof waits for the next anchor transaction that advances the anchor, or for
+    /// an Etna block's EIP-4788 root, and an empty proof is rejected.
     function test_proxyUpgrade_IgnoresDeprecatedRecordsAndReprovesOldSignal() external {
         LegacySignalService legacy = LegacySignalService(
             address(
@@ -446,7 +452,7 @@ contract TestSignalServiceBeaconRoots is Test, SignalServiceProofFixture {
         upgraded.unpause();
         vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
         upgraded.getCheckpoint(uint48(VALID_PROOF_BLOCK_ID));
-        vm.expectRevert(SignalService.SS_SIGNAL_NOT_RECEIVED.selector);
+        vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
         upgraded.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, "");
         vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
         upgraded.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, VALID_SIGNAL_PROOF);
@@ -467,8 +473,8 @@ contract TestSignalServiceBeaconRoots is Test, SignalServiceProofFixture {
             SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, _timestampProof(ETNA_TIME)
         );
         (, bytes32[] memory writes) = vm.accesses(address(upgraded));
-        assertEq(writes.length, 1);
-        assertEq(writes[0], _cacheSlot(false));
+        assertEq(writes.length, 0, "proveSignalReceived wrote storage");
+        vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
         upgraded.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, "");
     }
 

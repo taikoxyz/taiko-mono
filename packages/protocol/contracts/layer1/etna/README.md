@@ -477,10 +477,13 @@ These implement [ANCHORLESS.md][anchorless] sections 4 and 8.
   timestamp). The choice does not depend on the verifying block, so checkpoints saved before the
   fork stay provable after it. An id with neither, or with a zero, missing or overwritten EIP-4788
   root, reverts `SS_CHECKPOINT_NOT_FOUND`. It reads no Inbox state and adds no storage.
-  Checkpoints and cached signals stay under `VERSION`. Bumping `VERSION` hides every checkpoint and
-  cached signal at once, including the checkpoints a verifier-failure rollback must keep usable,
-  so RECOV-8-27 rules out a rollback that only moves the whole checkpoint mapping to a new
-  version.
+  It keeps no received-signal cache: an empty proof reverts `SS_EMPTY_PROOF`, also for a signal an
+  earlier implementation cached, and `proveSignalReceived` verifies exactly like
+  `verifySignalReceived` and writes nothing, so a Bridge that still calls it keeps working; the
+  Bridge's message status keeps a message from being processed twice. Checkpoints stay under
+  `VERSION`. Bumping `VERSION` hides every checkpoint at once, including the checkpoints a
+  verifier-failure rollback must keep usable, so RECOV-8-27 rules out a rollback that only moves
+  the whole checkpoint mapping to a new version.
 - `layer2/core/Anchor.sol` needs no Etna change (ANCHORLESS.md section 8).
 - `layer2/etna/EtnaSignalServiceUpgradeGuard.sol`: the read-only helper the readiness L2 message
   calls (SWITCH.md section 3). `checkBeforeUpgrade(proxy, preEtnaImpl)` requires the pre-Etna
@@ -555,9 +558,10 @@ real six-word Unzen CoreState ABI, and the scheduling batch's final guard check 
 - The verifier-failure rollback (spec 8); it comes with the Inbox upgrade replacing the verifier,
   in one DAO upgrade that also upgrades the L1 SignalService and the L1 Bridge. After it no voided
   checkpoint can be read through the SignalService or proven against, while every other checkpoint
-  stays usable, and every signal the SignalService cached, and every Bridge message left
-  `RETRIABLE`, at or after the L1 block of the first bad landing is unusable until it is proven
-  again against a checkpoint the SignalService holds after the rollback.
+  stays usable, and every Bridge message left `RETRIABLE` at or after the L1 block of the first bad
+  landing is unusable until its signal is proven again against a checkpoint the SignalService holds
+  after the rollback (RECOV-8-27a). The SignalService needs no such step: it keeps no cache, so
+  every proof is checked against a root it holds.
 - DAO proposal submission: the scripts emit the actions and the guards revert on chain, but
   assembling, authorizing and executing the proposals is governance tooling.
 - Snapshot verification and checkpoint import are client work. Missing-data retry rules, R₀
