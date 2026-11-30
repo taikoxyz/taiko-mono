@@ -3,6 +3,12 @@ import EtnaModel.PerBlockGuest
 namespace Etna.Design.PerBlockGuest
 open PerBlockCommittee
 
+theorem accepted_ordinary_header_at_or_after_origin (origin : GenerationOrigin)
+    (referenceBlock : Nat) (ancestors : List Nat) (number : Nat)
+    (accepted : ordinaryHeadersFitOrigin origin referenceBlock ancestors = true)
+    (member : number ∈ referenceBlock :: ancestors) : origin.l1Block ≤ number := by
+  exact of_decide_eq_true (List.all_eq_true.mp accepted number member)
+
 /-- No previous validator set is needed at origin. Both initial sets use its fixed list. -/
 theorem boundary_origin (rules : BoundaryRules) (origin : GenerationOrigin) (originKeys : List Hash)
     (p : ProofCheckpoint) (openings : ValidatorOpenings) (atOrigin : p.height = origin.height) :

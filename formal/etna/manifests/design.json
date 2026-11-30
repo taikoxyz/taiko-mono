@@ -8190,10 +8190,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-b59a863c1347f710",
-        "CURRENT_EN-940f282c2842edb5"
-      ],
+      "sources": ["CURRENT_EN-b59a863c1347f710", "CURRENT_EN-940f282c2842edb5"],
       "scope": "The integer penalty is the ceiling of stake times basis points divided by 10,000."
     },
     {
@@ -8205,25 +8202,17 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-b59a863c1347f710",
-        "CURRENT_EN-940f282c2842edb5"
-      ],
+      "sources": ["CURRENT_EN-b59a863c1347f710", "CURRENT_EN-940f282c2842edb5"],
       "scope": "A basis-point rate of at most 10,000 never deducts more than the bond balance."
     },
     {
       "module": "EtnaProofs.L2Staking",
       "declaration": "Etna.Design.L2Staking.valid_miss_parameters",
       "type": "∀ (config : Etna.Design.L2Staking.Config) (unsettled evidenceWindow : Nat),\n  config.valid unsettled evidenceWindow = true → 1 ≤ config.missLimit ∧ config.missLimit ≤ config.missReleaseLimit ∧ config.missReleaseLimit ≤ 65535 ∧ 0 < config.missSlashBps ∧ config.missSlashBps ≤ 10000",
-      "assumptions": [
-        "Decoded deployment parameters accepted by Config.valid"
-      ],
+      "assumptions": ["Decoded deployment parameters accepted by Config.valid"],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-940f282c2842edb5",
-        "CURRENT_EN-0d5fcae716d02da1"
-      ],
+      "sources": ["CURRENT_EN-940f282c2842edb5", "CURRENT_EN-1dc70c64bb0cd711"],
       "scope": "The accepted penalty interval and release threshold are ordered positive uint16 values, and the penalty rate is in 1 through 10000 basis points."
     },
     {
@@ -8235,9 +8224,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-a4ee8117500e74a3"
-      ],
+      "sources": ["CURRENT_EN-97808b3fd7e76acb"],
       "scope": "A failed decoded system call preserves all staking state."
     },
     {
@@ -8249,9 +8236,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-69655c5419a25333"
-      ],
+      "sources": ["CURRENT_EN-69655c5419a25333"],
       "scope": "A successful call writes the current height and exactly 128 snapshot records."
     },
     {
@@ -8295,9 +8280,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-ab045497c4fcde0d"
-      ],
+      "sources": ["CURRENT_EN-45bb80e864aafc05"],
       "scope": "Acceptance requires this block’s whole height word, an enabled threshold, adequate stake and valid seats."
     },
     {
@@ -8309,10 +8292,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-1bccbea1a61b1c32",
-        "CURRENT_EN-ab045497c4fcde0d"
-      ],
+      "sources": ["CURRENT_EN-1bccbea1a61b1c32", "CURRENT_EN-45bb80e864aafc05"],
       "scope": "The maximum uint256 threshold yields the anchored fallback independently of the L2 snapshot."
     },
     {
@@ -8324,9 +8304,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-8004c4e6a5fc6a31"
-      ],
+      "sources": ["CURRENT_EN-8004c4e6a5fc6a31"],
       "scope": "The decoded fallback opens the committed hash and gives each supplied key power one."
     },
     {
@@ -8342,7 +8320,7 @@
         "CURRENT_EN-d1e53f04c801f945",
         "CURRENT_EN-b2c4056fb9a90a77",
         "CURRENT_EN-5a9ec60d4802ed5e",
-        "CURRENT_EN-3be5e5decd47ae73"
+        "CURRENT_EN-d8115e739dafa920"
       ],
       "scope": "The first two sets use the generation origin’s commitment, independent of later state."
     },
@@ -8358,7 +8336,7 @@
       "sources": [
         "CURRENT_EN-d1e53f04c801f945",
         "CURRENT_EN-b2c4056fb9a90a77",
-        "CURRENT_EN-3be5e5decd47ae73"
+        "CURRENT_EN-d8115e739dafa920"
       ],
       "scope": "A decision at H supplies the set at H plus two."
     },
@@ -8371,10 +8349,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-55689b4d3597ab32",
-        "CURRENT_EN-28b86ed44a0bac77"
-      ],
+      "sources": ["CURRENT_EN-55689b4d3597ab32", "CURRENT_EN-28b86ed44a0bac77"],
       "scope": "An empty first-block LastCommit produces a zero bitmap."
     },
     {
@@ -8386,10 +8361,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": [
-        "CURRENT_EN-55689b4d3597ab32",
-        "CURRENT_EN-28b86ed44a0bac77"
-      ],
+      "sources": ["CURRENT_EN-55689b4d3597ab32", "CURRENT_EN-28b86ed44a0bac77"],
       "scope": "Each bit records a non-commit flag attributed to an address mapped to that seat."
     },
     {
@@ -8401,10 +8373,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": [
-        "CURRENT_EN-55689b4d3597ab32",
-        "CURRENT_EN-28b86ed44a0bac77"
-      ],
+      "sources": ["CURRENT_EN-55689b4d3597ab32", "CURRENT_EN-28b86ed44a0bac77"],
       "scope": "Every miss bit at or above seat 128 is clear."
     },
     {
@@ -8416,9 +8385,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-476075ce4ddce439"
-      ],
+      "sources": ["CURRENT_EN-476075ce4ddce439"],
       "scope": "Height beyond an anchor-proven checkpoint is bounded by the decoded U."
     },
     {
@@ -8430,9 +8397,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "constant",
-      "sources": [
-        "CURRENT_EN-476075ce4ddce439"
-      ],
+      "sources": ["CURRENT_EN-476075ce4ddce439"],
       "scope": "The target 151,200 lies within the allowed deployment range."
     },
     {
@@ -8444,10 +8409,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-b3b6acd273d49472",
-        "CURRENT_EN-0d5fcae716d02da1"
-      ],
+      "sources": ["CURRENT_EN-b3b6acd273d49472", "CURRENT_EN-1dc70c64bb0cd711"],
       "scope": "The delay covers U, two signing heights and the evidence window."
     },
     {
@@ -8459,9 +8421,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-8da31506138f2a44"
-      ],
+      "sources": ["CURRENT_EN-7887c7e5d61a34f4"],
       "scope": "Anchors accepted by the origin check cannot predate the generation L1 block."
     },
     {
@@ -8473,9 +8433,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-eb67157fb297257f"
-      ],
+      "sources": ["CURRENT_EN-eb67157fb297257f"],
       "scope": "An accepted threshold update comes from the Inbox owner."
     },
     {
@@ -8487,9 +8445,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-848530f013165686"
-      ],
+      "sources": ["CURRENT_EN-1e4aa7779269e5a1"],
       "scope": "The new origin stores the Inbox fallback hash present at the write."
     },
     {
@@ -8501,10 +8457,18 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-848530f013165686"
-      ],
+      "sources": ["CURRENT_EN-1e4aa7779269e5a1"],
       "scope": "Writing one generation origin keeps each other generation origin."
+    },
+    {
+      "module": "EtnaProofs.L2StakingProtocol",
+      "declaration": "Etna.Design.L2StakingProtocol.recorded_origin_uses_timing",
+      "type": "∀ (inbox next : Etna.Design.L2StakingProtocol.Inbox) (generation height l1Block timestamp : Nat),\n  Etna.Design.L2StakingProtocol.recordOrigin inbox generation height l1Block timestamp = Option.some next →\n    Option.map Etna.Design.PerBlockCommittee.GenerationOrigin.timing (next.originAt generation) =\n      Option.some inbox.timing",
+      "assumptions": ["Decoded Inbox storage and origin write inputs"],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-1e4aa7779269e5a1"],
+      "scope": "The origin latches the decoded forced-inclusion delay and maximum anchor age present at the write."
     },
     {
       "module": "EtnaProofs.L2StakingProtocol",
@@ -8515,9 +8479,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-2ccbaebc6cd5620b"
-      ],
+      "sources": ["CURRENT_EN-2ccbaebc6cd5620b"],
       "scope": "FinalizeBlock leaves the already scheduled next-height set in place."
     },
     {
@@ -8529,10 +8491,20 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": [
-        "CURRENT_EN-0ba9f1db9d9ab96f"
-      ],
+      "sources": ["CURRENT_EN-0ba9f1db9d9ab96f"],
       "scope": "Any two strict quorums under the same selected weighted set intersect in over one third of the power."
+    },
+    {
+      "module": "EtnaProofs.PerBlockGuest",
+      "declaration": "Etna.Design.PerBlockGuest.accepted_ordinary_header_at_or_after_origin",
+      "type": "∀ (origin : Etna.Design.PerBlockCommittee.GenerationOrigin)\n  (referenceBlock : Nat) (ancestors : List Nat) (number : Nat),\n    Etna.Design.PerBlockGuest.ordinaryHeadersFitOrigin origin referenceBlock ancestors = Bool.true →\n      number ∈ referenceBlock :: ancestors → origin.l1Block ≤ number",
+      "assumptions": [
+        "Decoded reference and ancestor header numbers from the authenticated ordinary L1 chain"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-856ca8c049fd8c4a"],
+      "scope": "Every ordinary reference or ancestor header accepted by the decoded floor check is at or above the L1 origin."
     },
     {
       "module": "EtnaProofs.PerBlockGuest",
@@ -8543,10 +8515,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-3be5e5decd47ae73",
-        "CURRENT_EN-5a9ec60d4802ed5e"
-      ],
+      "sources": ["CURRENT_EN-d8115e739dafa920", "CURRENT_EN-5a9ec60d4802ed5e"],
       "scope": "A generation-origin checkpoint has no parent validator set and uses the fixed fallback set for the next two heights."
     },
     {
@@ -8558,10 +8527,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-3be5e5decd47ae73",
-        "CURRENT_EN-a56fe82d49212b95"
-      ],
+      "sources": ["CURRENT_EN-d8115e739dafa920", "CURRENT_EN-bdb26df368637106"],
       "scope": "At a non-origin checkpoint the parent and next signing sets open the authenticated header, or use the fixed origin set where it applies. The second successor uses the authenticated EL state and its anchor."
     },
     {
@@ -8573,9 +8539,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-3be5e5decd47ae73"
-      ],
+      "sources": ["CURRENT_EN-d8115e739dafa920"],
       "scope": "Accepted supplied validator sets are valid and match the authenticated set commitment."
     },
     {
@@ -8587,9 +8551,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-0ba9f1db9d9ab96f"
-      ],
+      "sources": ["CURRENT_EN-0ba9f1db9d9ab96f"],
       "scope": "Every counted key is a member with a valid precommit for the exact commit identity."
     },
     {
@@ -8601,9 +8563,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-0ba9f1db9d9ab96f"
-      ],
+      "sources": ["CURRENT_EN-0ba9f1db9d9ab96f"],
       "scope": "Accepted commits exceed the strict two-thirds power threshold under the selected set."
     },
     {
@@ -8615,10 +8575,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-0ba9f1db9d9ab96f",
-        "CURRENT_EN-3be5e5decd47ae73"
-      ],
+      "sources": ["CURRENT_EN-0ba9f1db9d9ab96f", "CURRENT_EN-d8115e739dafa920"],
       "scope": "The signing set comparison uses the keys and their powers, independent of order."
     },
     {
@@ -8630,10 +8587,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-0ba9f1db9d9ab96f",
-        "CURRENT_EN-3be5e5decd47ae73"
-      ],
+      "sources": ["CURRENT_EN-0ba9f1db9d9ab96f", "CURRENT_EN-d8115e739dafa920"],
       "scope": "A successful boundary check of a required commit supplies an accepted decoded certificate."
     }
   ]

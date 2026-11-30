@@ -46,9 +46,10 @@ SWITCH_PATH = SPEC_DIR+'/SWITCH.md'
 INDEX_PATH = SPEC_DIR+'/rules/INDEX.md'
 HISTORICAL_CONFIG = 'spec-coverage.json'
 CURRENT_CONFIG = 'current-coverage.json'
-CURRENT_COMMIT = '8d1f1af718ca3bc32f7ba821585988a44734c00b'
+CURRENT_COMMIT = 'e740a4f64ca7d30d7119142cc520184440537470'
 CURRENT_NAMESPACES = ('Etna.Design.L2Staking.', 'Etna.Design.L2StakingProtocol.',
-                      'Etna.Design.PerBlockCommittee.', 'Etna.Design.PerBlockGuest.')
+                      'Etna.Design.PerBlockCommittee.', 'Etna.Design.PerBlockGuest.',
+                      'Etna.Design.SignalService.')
 SOURCE_INPUTS = (('source', 'spec', SPEC_PATH, 'live_en'),
                  ('acceptance_source', 'acceptance', ACCEPTANCE_PATH, 'live_acceptance'),
                  ('anchorless_source', 'anchorless', ANCHORLESS_PATH, 'live_anchorless'),
@@ -208,8 +209,8 @@ def pinned_text(repo, pin, path, label, *, profile, strip_for_pin=False, fixture
     if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', pin.get('revision', '')):
         raise ValueError(f'the {label} source requires an ISO revision date')
     if profile == 'current':
-        if commit != CURRENT_COMMIT or pin['revision'] != '2026-11-27':
-            raise ValueError(f'{label} source pin must identify reviewed PR #22425 ({CURRENT_COMMIT})')
+        if commit != CURRENT_COMMIT or pin['revision'] != '2026-11-30':
+            raise ValueError(f'{label} source pin must identify the #22425 main merge ({CURRENT_COMMIT})')
         data = (repo/path).read_bytes()
     else:
         data = (fixture/path).read_bytes() if fixture else archive_bytes(repo, path, commit)

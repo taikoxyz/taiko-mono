@@ -26,7 +26,7 @@ structure Config where
 /-- Deployment constraints on the modeled parameters. The evidence window is a deployment
 input expressed in L2 blocks. Token identity and its supply bound are external. -/
 def Config.valid (c : Config) (unsettled evidenceWindow : Nat) : Bool :=
-  decide (1 ≤ c.nMax ∧ c.nMax ≤ seatLimit ∧ 10^27 ≤ c.minStake * c.nMax ∧
+  decide (1 ≤ c.nMax ∧ c.nMax ≤ seatLimit ∧
     867361738 ≤ c.vpUnit ∧ c.vpUnit ≤ c.minStake ∧
     1 ≤ c.missLimit ∧ c.missLimit ≤ c.missReleaseLimit ∧ c.missReleaseLimit < 2^16 ∧
     0 < c.missSlashBps ∧ c.missSlashBps ≤ 10000 ∧

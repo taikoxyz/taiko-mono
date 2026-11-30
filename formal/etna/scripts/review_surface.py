@@ -58,8 +58,12 @@ CURRENT_MODEL_ROOTS = (
     'Etna.Design.L2StakingProtocol.genesisValidators',
     'Etna.Design.L2StakingProtocol.recoverWithFallback',
     'Etna.Design.L2StakingProtocol.setFallbackKeys',
+    'Etna.Design.L2StakingProtocol.Inbox.scheduleMaxAnchorAge',
+    'Etna.Design.L2StakingProtocol.anchorFresh',
+    'Etna.Design.L2StakingProtocol.forcedInclusionDue',
     'Etna.Design.PerBlockGuest.boundarySets',
     'Etna.Design.PerBlockGuest.checkRequiredCommit',
+    'Etna.Design.SignalService.proveSignalReceived',
 )
 SCOPE = ('Kernel terms and Etna dependencies of the historical headlines, witnesses and '
          'validator-state arithmetic, and of the current decoded model and audited statements. '

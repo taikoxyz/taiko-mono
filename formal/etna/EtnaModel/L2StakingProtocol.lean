@@ -6,7 +6,7 @@ import EtnaModel.CurrentValidatorState
 L2 staking. Canonical L1 state and ordinary Inbox/EL execution are inputs. -/
 namespace Etna.Design.L2StakingProtocol
 
-open PerBlockCommittee (Anchor GenerationOrigin Rules)
+open PerBlockCommittee (Anchor GenerationOrigin GenerationTiming Rules)
 open Etna.Design.Current
 
 def maxUnsettled : Nat := 262144
@@ -44,6 +44,7 @@ def setMinTotalStake (owner caller : Nat) (settings : FallbackSettings) (value :
 structure Inbox where
   owner : Nat
   settings : FallbackSettings
+  timing : GenerationTiming
   generation : Option Nat := none
   recoveryNonce : Nat := 0
   origins : List (Nat × GenerationOrigin) := []
@@ -52,10 +53,19 @@ structure Inbox where
 def Inbox.originAt (inbox : Inbox) (generation : Nat) : Option GenerationOrigin :=
   (inbox.origins.find? (fun entry => entry.1 == generation)).map Prod.snd
 
+/-- The schedule calls use slot 282 until the start is written. Thereafter they use the
+current generation's fixed origin. -/
+def Inbox.scheduleMaxAnchorAge (inbox : Inbox) : Option Nat :=
+  match inbox.generation with
+  | none => some inbox.timing.maxAnchorAge
+  | some generation => (inbox.originAt generation).map (·.timing.maxAnchorAge)
+
 def recordOrigin (inbox : Inbox) (generation height l1Block timestamp : Nat) : Option Inbox :=
-  if (inbox.originAt generation).isNone then
+  if (inbox.originAt generation).isNone && inbox.timing.fitsStorage &&
+      decide (height < limit48 ∧ l1Block < limit48 ∧ timestamp < limit48) then
     let origin : GenerationOrigin :=
-      { height, l1Block, timestamp, fallbackKeysHash := inbox.settings.keysHash }
+      { height, l1Block, timestamp, fallbackKeysHash := inbox.settings.keysHash,
+        timing := inbox.timing }
     some { inbox with generation := some generation, origins := (generation, origin) :: inbox.origins }
   else none
 
@@ -95,6 +105,12 @@ def anchorFitsOrigin (origin : GenerationOrigin) (height anchorNumber : Nat)
   decide (origin.height < height ∧ origin.l1Block ≤ anchorNumber) &&
     (height != origin.height + 1 || carriesWitness)
 
+def anchorFresh (origin : GenerationOrigin) (blockTime anchorTime : Nat) : Bool :=
+  decide (anchorTime ≤ blockTime ∧ blockTime - anchorTime ≤ origin.timing.maxAnchorAge)
+
+def forcedInclusionDue (origin : GenerationOrigin) (anchorTime submittedAt : Nat) : Bool :=
+  decide (submittedAt + origin.timing.forcedInclusionDelay ≤ anchorTime)
+
 /-- Storage words written by the decoded staking implementation. The committee decoder also
 accepts arbitrary authenticated words when checking externally supplied state. -/
 def snapshotWords (snapshot : L2Staking.Snapshot) : PerBlockCommittee.Snapshot where
@@ -121,12 +137,13 @@ def genesisValidators (rules : Rules) (identity : ValidatorIdentity)
     (members.map fun m ↦ ⟨identity.keyId m.key, identity.address m.key, m.power, 0⟩)
 
 /-- Outcomes supplied by the EL adapter for the block-start staking message call.
-`reverted` includes exceptional halts such as out of gas. `noCode` is a successful no-op.
-A local `executionFault` yields no validated block-start result. -/
+`reverted` includes exceptional halts such as out of gas. A no-code call can delete a
+touched empty genesis account under EIP-161. A local `executionFault` yields no result. -/
 inductive StakingCallOutcome where
   | applied
   | reverted
   | noCode
+  | noCodeDeletedEmptyAccount
   | executionFault
   deriving DecidableEq
 
@@ -155,6 +172,7 @@ def blockStart (rules : Rules) (staking : L2Staking.State) (origin : GenerationO
       | .applied => some (L2Staking.onBlockStart staking height L2Staking.systemCaller
           input.generation bitmap true)
       | .reverted | .noCode => some staking
+      | .noCodeDeletedEmptyAccount => some (L2Staking.State.empty staking.config)
       | .executionFault => none
     let target ← PerBlockCommittee.decision rules height (snapshotWords next.snapshot)
       input.anchor input.fallbackKeys

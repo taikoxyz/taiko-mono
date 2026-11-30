@@ -174,15 +174,31 @@ impl WhitelistPreconfirmationImporter {
         let submit_start = Instant::now();
         let submit_result = self
             .event_syncer
-            .submit_preconfirmation_payload(PreconfPayload::new(
-                driver_payload,
-                expected_parent_hash,
-            ))
+            .submit_preconfirmation_payload(
+                PreconfPayload::new(driver_payload, expected_parent_hash)
+                    .with_expected_block_hash(block_hash),
+            )
             .await;
         WhitelistPreconfirmationDriverMetrics::observe_driver_submit(
             if submit_result.is_ok() { "success" } else { "failure" },
             submit_start.elapsed().as_secs_f64(),
         );
+        if let Err(driver::DriverError::PreconfInjectionFailed {
+            source:
+                driver::sync::error::EngineSubmissionError::PayloadBlockHashMismatch { actual, .. },
+            ..
+        }) = &submit_result
+        {
+            // The envelope does not build the block whose hash it carries, so the block was not
+            // inserted; stop re-serving the envelope to peers.
+            warn!(
+                block_number,
+                envelope_block_hash = %block_hash,
+                built_block_hash = %actual,
+                "envelope hash mismatches built block; purging envelope"
+            );
+            self.state.remove_recent(&block_hash).await;
+        }
         match submit_result? {
             PreconfSubmissionOutcome::Inserted { block_hash: inserted_block_hash } => {
                 if inserted_block_hash == block_hash {
@@ -280,7 +296,8 @@ fn classify_cached_driver_error(err: &driver::DriverError) -> CachedImportDispos
         driver::DriverError::PreconfEnqueueTimeout { .. } |
         driver::DriverError::PreconfResponseTimeout { .. } => CachedImportDisposition::Defer,
         driver::DriverError::PreconfInjectionFailed { source, .. } => match source {
-            EngineSubmissionError::InvalidBlock(_, _) => CachedImportDisposition::Drop,
+            EngineSubmissionError::InvalidBlock(_, _) |
+            EngineSubmissionError::PayloadBlockHashMismatch { .. } => CachedImportDisposition::Drop,
             EngineSubmissionError::EngineSyncing(_) |
             EngineSubmissionError::MissingPayloadId |
             EngineSubmissionError::MissingInsertedBlock(_) => CachedImportDisposition::Defer,

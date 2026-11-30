@@ -58,68 +58,65 @@ type ClientConfig struct {
 }
 
 // NewClient initializes all RPC clients used by Taiko client software.
-func NewClient(ctx context.Context, cfg *ClientConfig) (*Client, error) {
-	var (
-		l1Client       *EthClient
-		l2Client       *EthClient
-		l1BeaconClient *BeaconClient
-		l2CheckPoint   *EthClient
-		err            error
-	)
+func NewClient(ctx context.Context, cfg *ClientConfig) (_ *Client, err error) {
+	var c *Client
 
 	// Keep retrying to connect to the RPC endpoints until success or context is cancelled.
-	if err := backoff.Retry(func() error {
+	if err := backoff.Retry(func() (err error) {
 		ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
 		defer cancel()
 
-		if l1Client, err = NewEthClient(ctxWithTimeout, cfg.L1Endpoint, cfg.Timeout); err != nil {
+		attempt := new(Client)
+		defer func() {
+			if err != nil {
+				attempt.closeRPCClients()
+			}
+		}()
+
+		if attempt.L1, err = NewEthClient(ctxWithTimeout, cfg.L1Endpoint, cfg.Timeout); err != nil {
 			log.Error("Failed to connect to L1 endpoint, retrying", "endpoint", cfg.L1Endpoint, "err", err)
 			return err
 		}
 
-		if l2Client, err = NewEthClient(ctxWithTimeout, cfg.L2Endpoint, cfg.Timeout); err != nil {
+		if attempt.L2, err = NewEthClient(ctxWithTimeout, cfg.L2Endpoint, cfg.Timeout); err != nil {
 			log.Error("Failed to connect to L2 endpoint, retrying", "endpoint", cfg.L2Endpoint, "err", err)
 			return err
 		}
 
 		// NOTE: when running tests, we do not have a L1 beacon endpoint.
 		if cfg.L1BeaconEndpoint != "" && os.Getenv("RUN_TESTS") == "" {
-			if l1BeaconClient, err = NewBeaconClient(cfg.L1BeaconEndpoint, DefaultRpcTimeout); err != nil {
+			if attempt.L1Beacon, err = NewBeaconClient(cfg.L1BeaconEndpoint, DefaultRpcTimeout); err != nil {
 				log.Error("Failed to connect to L1 beacon endpoint, retrying", "endpoint", cfg.L1BeaconEndpoint, "err", err)
 				return err
 			}
 		}
 
 		if cfg.L2CheckPoint != "" {
-			l2CheckPoint, err = NewEthClient(ctxWithTimeout, cfg.L2CheckPoint, cfg.Timeout)
-			if err != nil {
+			if attempt.L2CheckPoint, err = NewEthClient(ctxWithTimeout, cfg.L2CheckPoint, cfg.Timeout); err != nil {
 				log.Error("Failed to connect to L2 checkpoint endpoint, retrying", "endpoint", cfg.L2CheckPoint, "err", err)
 				return err
 			}
 		}
 
+		c = attempt
 		return nil
 	}, backoff.WithContext(backoff.NewExponentialBackOff(), ctx)); err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			c.closeRPCClients()
+		}
+	}()
 
 	// If not providing L2EngineEndpoint or JwtSecret, then the L2Engine client
 	// won't be initialized.
-	var l2AuthClient *EngineClient
 	if len(cfg.L2EngineEndpoint) != 0 && len(cfg.JwtSecret) != 0 {
-		l2AuthClient, err = NewJWTEngineClient(cfg.L2EngineEndpoint, cfg.JwtSecret)
+		c.L2Engine, err = NewJWTEngineClient(cfg.L2EngineEndpoint, cfg.JwtSecret)
 		if err != nil {
 			return nil, err
 		}
-		l2AuthClient.chainID = new(big.Int).Set(l2Client.ChainID)
-	}
-
-	c := &Client{
-		L1:           l1Client,
-		L1Beacon:     l1BeaconClient,
-		L2:           l2Client,
-		L2CheckPoint: l2CheckPoint,
-		L2Engine:     l2AuthClient,
+		c.L2Engine.chainID = new(big.Int).Set(c.L2.ChainID)
 	}
 
 	ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
@@ -129,6 +126,21 @@ func NewClient(ctx context.Context, cfg *ClientConfig) (*Client, error) {
 	}
 
 	return c, nil
+}
+
+func (c *Client) closeRPCClients() {
+	if c.L1 != nil {
+		c.L1.Close()
+	}
+	if c.L2 != nil {
+		c.L2.Close()
+	}
+	if c.L2CheckPoint != nil {
+		c.L2CheckPoint.Close()
+	}
+	if c.L2Engine != nil {
+		c.L2Engine.Close()
+	}
 }
 
 // initShastaClients initializes all smart contract clients.

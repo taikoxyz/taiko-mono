@@ -23,7 +23,7 @@ class AuthorityRevisionTests(unittest.TestCase):
         self.assertEqual({row['profile'] for row in current}, {'current'})
         self.assertTrue({row['id'] for row in historical}.isdisjoint(row['id'] for row in current))
         self.assertEqual({row['source_commit'] for row in current},
-                         {'8d1f1af718ca3bc32f7ba821585988a44734c00b'})
+                         {'e740a4f64ca7d30d7119142cc520184440537470'})
 
     def test_old_coverage_does_not_transfer_through_reused_rule_ids(self):
         historical = {row['rule']: row for row in rules.rule_rows()}

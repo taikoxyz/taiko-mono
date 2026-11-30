@@ -54,6 +54,17 @@ theorem recorded_origin_keeps_earlier (inbox next : Inbox)
     simp [Inbox.originAt, Ne.symm distinct]
   · contradiction
 
+theorem recorded_origin_uses_timing (inbox next : Inbox)
+    (generation height l1Block timestamp : Nat)
+    (accepted : recordOrigin inbox generation height l1Block timestamp = some next) :
+    (next.originAt generation).map PerBlockCommittee.GenerationOrigin.timing =
+      some inbox.timing := by
+  unfold recordOrigin at accepted
+  split at accepted
+  · cases Option.some.inj accepted
+    simp [Inbox.originAt]
+  · contradiction
+
 theorem advance_preserves_next_height (identity : ValidatorIdentity)
     (validators next : Current.ValidatorState.CommitState)
     (target : List PerBlockCommittee.Member)

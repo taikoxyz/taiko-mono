@@ -8,11 +8,11 @@ namespace L2StakingTests
 -- Small balances keep the seat and rounding cases readable. Validate deployment units separately.
 def config : Config := ⟨2, 10, 3, 2, 5, 2000, 5, 2000, 99, 9, 2500⟩
 def deployment : Config :=
-  { config with minStake := 10^27 / 2, vpUnit := 867361738, withdrawalDelay := 12 }
+  { config with minStake := 10^24, vpUnit := 867361738, withdrawalDelay := 12 }
 
 example : deployment.valid 5 5 = true := by decide +kernel
 example : deployment.valid 5 6 = false := by decide +kernel
-example : ({ deployment with minStake := deployment.minStake - 1 }).valid 5 5 = false :=
+example : ({ deployment with minStake := deployment.vpUnit - 1 }).valid 5 5 = false :=
   by decide +kernel
 example : ({ deployment with missLimit := 0 }).valid 5 5 = false := by decide +kernel
 example : ({ deployment with missReleaseLimit := 1 }).valid 5 5 = false := by decide +kernel

@@ -6,6 +6,12 @@ commitments and verify canonical secp256k1eth vote signatures. -/
 namespace Etna.Design.PerBlockGuest
 open PerBlockCommittee
 
+/-- The ordinary authenticated L1 chain includes the reference block in the origin bound.
+The proof-origin anchor used only for p+2 is authenticated separately. -/
+def ordinaryHeadersFitOrigin (origin : GenerationOrigin) (referenceBlock : Nat)
+    (ancestors : List Nat) : Bool :=
+  (referenceBlock :: ancestors).all fun number ↦ decide (origin.l1Block ≤ number)
+
 structure ProofCheckpoint where
   height : Nat
   elHash : Hash

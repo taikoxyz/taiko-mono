@@ -18,7 +18,7 @@ private def identity : ValidatorIdentity where
   address := (· % limit256)
 
 private def initialInbox : Inbox :=
-  { owner := 20, settings := ⟨[initialKey], 1, 1⟩ }
+  { owner := 20, settings := ⟨[initialKey], 1, 1⟩, timing := ⟨60, 1152⟩ }
 
 private def switchKey (inbox : Inbox) : Option Inbox := do
   let settings ← setFallbackKeys rules inbox.owner inbox.owner inbox.settings [laterKey]
@@ -27,7 +27,7 @@ private def switchKey (inbox : Inbox) : Option Inbox := do
 private def restarted : Option Inbox := do
   let started ← start initialInbox 100 20 200
   let changed ← switchKey started
-  recoverWithFallback changed 20 111 27 270 ⟨0, 111, 0, 280⟩
+  recoverWithFallback { changed with timing := ⟨120, 1800⟩ } 20 111 27 270 ⟨0, 111, 0, 280⟩
 
 -- Recovery latches the fallback hash in the new origin and keeps the old origin.
 example : (do
@@ -37,6 +37,24 @@ example : (do
     return (startOrigin.fallbackKeysHash, recoveryOrigin.fallbackKeysHash,
       recoveryOrigin.height, recoveryOrigin.l1Block, inbox.settings.minTotalStake,
       inbox.recoveryNonce)) = some (1, 2, 111, 27, forceFallback, 1) := by decide
+
+-- Rewriting slot 282 changes the next origin and leaves the running generation fixed.
+example : (do
+    let started ← start initialInbox 100 20 200
+    let updated := { started with timing := ⟨120, 1800⟩ }
+    let inbox ← restarted
+    let old ← inbox.originAt 0
+    let new ← inbox.originAt 1
+    return ((initialInbox.scheduleMaxAnchorAge, updated.scheduleMaxAnchorAge,
+      inbox.scheduleMaxAnchorAge),
+      (anchorFresh old 1252 100, anchorFresh old 1253 100, anchorFresh new 1253 100),
+      (forcedInclusionDue old 160 100, forcedInclusionDue new 160 100,
+        forcedInclusionDue new 220 100))) =
+    some ((some 1152, some 1152, some 1800), (true, false, true), (true, false, true)) :=
+  by decide
+
+example : start { initialInbox with timing := ⟨limit48, 1152⟩ } 100 20 200 = none :=
+  by decide
 
 example : (do
     let inbox ← restarted
@@ -83,6 +101,24 @@ example : (finalizeFirst .noCode 0).map setKeys = some ([1], [2]) := by decide +
 example : (finalizeFirst .executionFault 0).isNone = true := by decide +kernel
 example : (finalizeFirst .applied 1).isNone = true := by decide +kernel
 
+-- A failed call can leave a candidate written outside onBlockStart by upgraded code.
+-- A no-code call that deletes touched genesis storage removes that opening instead.
+private def blockStartWithPrewrittenSnapshot (outcome : StakingCallOutcome) :
+    Option (Nat × List Hash) := do
+  let inbox ← start initialInbox 100 20 200
+  let origin ← inbox.originAt 0
+  let validators ← genesisValidators rules identity origin [initialKey]
+  let staking ← register
+  let staking := L2Staking.onBlockStart staking 101 L2Staking.systemCaller 0 0 true
+  let result ← blockStart rules staking origin validators
+    ⟨0, inbox.settings.anchor, inbox.settings.keys, [], 0, outcome⟩
+  return (result.staking.snapshot.height, result.target.map (·.key))
+
+example : blockStartWithPrewrittenSnapshot .reverted = some (101, [candidateKey]) ∧
+    blockStartWithPrewrittenSnapshot .noCode = some (101, [candidateKey]) ∧
+    blockStartWithPrewrittenSnapshot .noCodeDeletedEmptyAccount = some (0, [initialKey]) :=
+  by decide +kernel
+
 private def fallbackKeys : List Hash := [initialKey, laterKey, candidateKey, compressedKey 2 4]
 
 private def checkpointWithMiss : Option L2Staking.State := do
@@ -95,7 +131,8 @@ private def seatZeroMisses (state : L2Staking.State) : Option Nat :=
 private def recoveryMissCounts (firstCall : StakingCallOutcome) (miss : Bool) :
     Option (Option Nat × Option Nat × Bool) := do
   let keys := fallbackKeys
-  let origin : PerBlockCommittee.GenerationOrigin := ⟨100, 20, 200, rules.hashFallbackKeys keys⟩
+  let origin : PerBlockCommittee.GenerationOrigin :=
+    ⟨100, 20, 200, rules.hashFallbackKeys keys, ⟨60, 1152⟩⟩
   let settings : FallbackSettings := ⟨keys, rules.hashFallbackKeys keys, stakeFloor⟩
   let validators ← genesisValidators rules identity origin keys
   let checkpoint ← checkpointWithMiss
@@ -131,7 +168,8 @@ example : reseatBeforeRetry = some (some 1, some 1, some 0) := by decide +kernel
 private def finalizeSecond (miss : Bool) (fallbackKey : Hash := laterKey) :
     Option ((List Nat × List Nat) × Option Nat) := do
   let keys := fallbackKeys
-  let origin : PerBlockCommittee.GenerationOrigin := ⟨100, 20, 200, rules.hashFallbackKeys keys⟩
+  let origin : PerBlockCommittee.GenerationOrigin :=
+    ⟨100, 20, 200, rules.hashFallbackKeys keys, ⟨60, 1152⟩⟩
   let settings : FallbackSettings :=
     ⟨[fallbackKey], rules.hashFallbackKeys [fallbackKey], stakeFloor⟩
   let validators ← genesisValidators rules identity origin keys
@@ -183,7 +221,8 @@ example : penaltyUpdates (5 * stakeFloor / 4) false =
 private def fallbackMissCounts (childCall : StakingCallOutcome) :
     Option (List (List Nat) × List (Option Nat)) := do
   let keys := fallbackKeys
-  let origin : PerBlockCommittee.GenerationOrigin := ⟨100, 20, 200, rules.hashFallbackKeys keys⟩
+  let origin : PerBlockCommittee.GenerationOrigin :=
+    ⟨100, 20, 200, rules.hashFallbackKeys keys, ⟨60, 1152⟩⟩
   let floor := 10^27 / 4
   let config := { stakeConfig with nMax := 4, minStake := floor, vpUnit := floor }
   let settings : FallbackSettings := ⟨[laterKey], 2, floor⟩

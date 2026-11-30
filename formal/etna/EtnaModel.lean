@@ -1,4 +1,5 @@
 import EtnaModel.PerBlockGuest
+import EtnaModel.SignalService
 import EtnaModel.PerBlockCommittee
 import EtnaModel.L2Staking
 import EtnaModel.L2StakingProtocol

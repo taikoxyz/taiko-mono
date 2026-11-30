@@ -10,7 +10,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 | Type       | Count | partial | partial-via | supporting | deferred | design-pending | retired |
 | ---------- | ----: | ------: | ----------: | ---------: | -------: | -------------: | ------: |
-| rule       |   594 |       4 |           0 |         24 |      566 |              0 |       0 |
+| rule       |   595 |       4 |           0 |         25 |      566 |              0 |       0 |
 | limitation |    36 |       0 |           0 |          0 |       36 |              0 |       0 |
 | assumption |    11 |       0 |           0 |          0 |       11 |              0 |       0 |
 | retired    |   101 |       0 |           0 |          0 |        0 |              0 |     101 |
@@ -22,7 +22,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | RECOV  |   105 |       0 |           0 |          3 |      102 |              0 |       0 |
 | ENC    |    60 |       0 |           0 |          0 |       60 |              0 |       0 |
 | CONS   |    54 |       1 |           0 |          1 |       52 |              0 |       0 |
-| PROOF  |    50 |       1 |           0 |          5 |       44 |              0 |       0 |
+| PROOF  |    51 |       1 |           0 |          6 |       44 |              0 |       0 |
 | START  |    50 |       0 |           0 |          1 |       49 |              0 |       0 |
 | STAKE  |    42 |       0 |           0 |          3 |       39 |              0 |       0 |
 | FI     |    31 |       0 |           0 |          0 |       31 |              0 |       0 |
@@ -85,7 +85,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | CONS-3.2-10    | rule       | deferred   | CURRENT_EN-2f69f5f6278bd0df |      1 |                                                                               |
 | CONS-3.2-11    | rule       | deferred   | CURRENT_EN-7b25749829e10269 |      2 |                                                                               |
 | CONS-3.2-12    | rule       | deferred   | CURRENT_EN-7b25749829e10269 |      2 |                                                                               |
-| CONS-3.2-13    | rule       | supporting | CURRENT_EN-a4ee8117500e74a3 |      1 | `failed_block_start_preserves_state`                                          |
+| CONS-3.2-13    | rule       | supporting | CURRENT_EN-97808b3fd7e76acb |      1 | `failed_block_start_preserves_state`                                          |
 | CONS-3.3-1     | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                               |
 | CONS-3.3-2     | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                               |
 | CONS-3.3-3a    | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                               |
@@ -100,7 +100,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | CONS-3.4-5     | rule       | deferred   | CURRENT_EN-50be5a3336c584b6 |      1 |                                                                               |
 | CONS-3.4-6     | rule       | deferred   | CURRENT_EN-8d1801078c3862d8 |      1 |                                                                               |
 | CONS-3.4-7a    | rule       | partial    | CURRENT_EN-55689b4d3597ab32 |      1 | `missBitmap_bit_iff`, `missBitmap_first`, `missBitmap_high_bits_clear`        |
-| CONS-3.4-8     | rule       | deferred   | CURRENT_EN-ced8c7aa78799681 |      1 |                                                                               |
+| CONS-3.4-8     | rule       | deferred   | CURRENT_EN-4af3b6672df1825f |      1 |                                                                               |
 | CONS-3.4-9     | rule       | deferred   | CURRENT_EN-f33ce83257cb2c96 |      1 |                                                                               |
 | CONS-3.4-10    | rule       | deferred   | CURRENT_EN-c11a64536e05aa27 |      2 |                                                                               |
 | CONS-3.4-11    | rule       | deferred   | CURRENT_EN-c11a64536e05aa27 |      2 |                                                                               |
@@ -124,12 +124,12 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STAKE-4.1-12   | rule       | deferred   | CURRENT_EN-b2d13e22e7bff45f |      3 |                                                                               |
 | STAKE-4.1-13a  | rule       | deferred   | CURRENT_EN-88a94547f15c5ecc |      1 |                                                                               |
 | STAKE-4.1-13b  | rule       | deferred   | CURRENT_EN-22aae4729f06b4f0 |      1 |                                                                               |
-| STAKE-4.1-14a  | rule       | deferred   | CURRENT_EN-e1235798a2984e0a |      1 |                                                                               |
-| STAKE-4.1-14c  | rule       | deferred   | CURRENT_EN-17dc321db288430e |      1 |                                                                               |
+| STAKE-4.1-14a  | rule       | deferred   | CURRENT_EN-aeefcffa93b33171 |      1 |                                                                               |
+| STAKE-4.1-14c  | rule       | deferred   | CURRENT_EN-9e17114620865829 |      1 |                                                                               |
 | STAKE-4.1-14d  | rule       | deferred   | CURRENT_EN-2b1be00e41f255ca |      1 |                                                                               |
 | STAKE-4.1-14e  | rule       | deferred   | CURRENT_EN-55c77105b653743e |      1 |                                                                               |
-| STAKE-4.1-15   | rule       | deferred   | CURRENT_EN-bfc763c24c295089 |      2 |                                                                               |
-| STAKE-4.1-16   | rule       | deferred   | CURRENT_EN-bfc763c24c295089 |      2 |                                                                               |
+| STAKE-4.1-15   | rule       | deferred   | CURRENT_EN-c0aaee57a0c3d0b2 |      2 |                                                                               |
+| STAKE-4.1-16   | rule       | deferred   | CURRENT_EN-c0aaee57a0c3d0b2 |      2 |                                                                               |
 | STAKE-4.1-20   | rule       | deferred   | CURRENT_EN-84a5a30537eb361d |      2 |                                                                               |
 | STAKE-4.1-21   | rule       | deferred   | CURRENT_EN-84a5a30537eb361d |      2 |                                                                               |
 | STAKE-4.1-23   | rule       | deferred   | CURRENT_EN-7fe350894cb0f7f3 |      2 |                                                                               |
@@ -154,7 +154,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STAKE-4.2-8    | rule       | deferred   | CURRENT_EN-89be9e92db49fe10 |      1 |                                                                               |
 | COMM-4.3-1     | rule       | supporting | CURRENT_EN-d1e53f04c801f945 |      1 | `signingSet_at_hplus2`, `signingSet_first_two`                                |
 | COMM-4.3-3     | rule       | supporting | CURRENT_EN-100d1945e5ceede0 |      1 | `transaction_preserves_snapshot`                                              |
-| COMM-4.3-3a    | rule       | supporting | CURRENT_EN-ab045497c4fcde0d |      1 | `decision_forceFallback`, `usableCandidate_requirements`                      |
+| COMM-4.3-3a    | rule       | supporting | CURRENT_EN-45bb80e864aafc05 |      1 | `decision_forceFallback`, `usableCandidate_requirements`                      |
 | COMM-4.3-4     | rule       | deferred   | CURRENT_EN-4b229ee51c820093 |      1 |                                                                               |
 | COMM-4.3-7     | rule       | deferred   | CURRENT_EN-cb313595f75c4dbb |      1 |                                                                               |
 | COMM-4.3-8     | rule       | supporting | CURRENT_EN-3ae51e6da7b0077e |      1 | `candidateMembers_valid`                                                      |
@@ -242,14 +242,14 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | PROOF-6.2-8    | rule       | deferred   | CURRENT_EN-9e082fe4b4d911e8 |      3 |                                                                               |
 | PROOF-6.2-9    | rule       | deferred   | CURRENT_EN-9e082fe4b4d911e8 |      3 |                                                                               |
 | PROOF-6.2-10   | rule       | deferred   | CURRENT_EN-9e082fe4b4d911e8 |      3 |                                                                               |
-| PROOF-6.2-11   | rule       | deferred   | CURRENT_EN-48dfd1a24078ed74 |      1 |                                                                               |
-| PROOF-6.2-12   | rule       | deferred   | CURRENT_EN-3be5e5decd47ae73 |      7 |                                                                               |
-| PROOF-6.2-12a  | rule       | supporting | CURRENT_EN-3be5e5decd47ae73 |      7 | `boundary_after_origin`, `boundary_origin`, `openValidators_checked`          |
-| PROOF-6.2-12b  | rule       | supporting | CURRENT_EN-3be5e5decd47ae73 |      7 | `boundary_after_origin`, `boundary_origin`                                    |
-| PROOF-6.2-12c  | rule       | supporting | CURRENT_EN-3be5e5decd47ae73 |      7 | `boundary_after_origin`, `boundary_origin`, `openValidators_checked`          |
-| PROOF-6.2-14   | rule       | deferred   | CURRENT_EN-3be5e5decd47ae73 |      7 |                                                                               |
-| PROOF-6.2-15   | rule       | deferred   | CURRENT_EN-3be5e5decd47ae73 |      7 |                                                                               |
-| PROOF-6.2-16   | rule       | supporting | CURRENT_EN-3be5e5decd47ae73 |      7 | `requiredCommit_qualifies`, `sameSigningSet_iff`                              |
+| PROOF-6.2-11   | rule       | deferred   | CURRENT_EN-7003aeada608f603 |      1 |                                                                               |
+| PROOF-6.2-12   | rule       | deferred   | CURRENT_EN-d8115e739dafa920 |      7 |                                                                               |
+| PROOF-6.2-12a  | rule       | supporting | CURRENT_EN-d8115e739dafa920 |      7 | `boundary_after_origin`, `boundary_origin`, `openValidators_checked`          |
+| PROOF-6.2-12b  | rule       | supporting | CURRENT_EN-d8115e739dafa920 |      7 | `boundary_after_origin`, `boundary_origin`                                    |
+| PROOF-6.2-12c  | rule       | supporting | CURRENT_EN-d8115e739dafa920 |      7 | `boundary_after_origin`, `boundary_origin`, `openValidators_checked`          |
+| PROOF-6.2-14   | rule       | deferred   | CURRENT_EN-d8115e739dafa920 |      7 |                                                                               |
+| PROOF-6.2-15   | rule       | deferred   | CURRENT_EN-d8115e739dafa920 |      7 |                                                                               |
+| PROOF-6.2-16   | rule       | supporting | CURRENT_EN-d8115e739dafa920 |      7 | `requiredCommit_qualifies`, `sameSigningSet_iff`                              |
 | PROOF-6.2-17   | rule       | partial    | CURRENT_EN-0ba9f1db9d9ab96f |      3 | `strict_quorums_overlap`, `requiredCommit_qualifies`, `sameSigningSet_iff` +2 |
 | PROOF-6.2-18   | rule       | deferred   | CURRENT_EN-0ba9f1db9d9ab96f |      3 |                                                                               |
 | PROOF-6.2-19   | rule       | deferred   | CURRENT_EN-0ba9f1db9d9ab96f |      3 |                                                                               |
@@ -264,24 +264,25 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | PROOF-6.2-28   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                               |
 | PROOF-6.2-29   | rule       | deferred   | CURRENT_EN-ec88c406997bc27f |      1 |                                                                               |
 | PROOF-6.2-29a  | rule       | deferred   | CURRENT_EN-28b86ed44a0bac77 |      1 |                                                                               |
-| PROOF-6.2-33   | rule       | deferred   | CURRENT_EN-b8eba7f050eae0f8 |      3 |                                                                               |
-| PROOF-6.2-34   | rule       | deferred   | CURRENT_EN-b8eba7f050eae0f8 |      3 |                                                                               |
-| PROOF-6.2-34a  | rule       | deferred   | CURRENT_EN-b8eba7f050eae0f8 |      3 |                                                                               |
+| PROOF-6.2-33   | rule       | deferred   | CURRENT_EN-856ca8c049fd8c4a |      4 |                                                                               |
+| PROOF-6.2-33a  | rule       | supporting | CURRENT_EN-856ca8c049fd8c4a |      4 | `accepted_ordinary_header_at_or_after_origin`                                 |
+| PROOF-6.2-34   | rule       | deferred   | CURRENT_EN-856ca8c049fd8c4a |      4 |                                                                               |
+| PROOF-6.2-34a  | rule       | deferred   | CURRENT_EN-856ca8c049fd8c4a |      4 |                                                                               |
 | PROOF-6.2-35   | rule       | deferred   | CURRENT_EN-c7be000835ab6d0c |      2 |                                                                               |
 | PROOF-6.2-36   | rule       | deferred   | CURRENT_EN-c7be000835ab6d0c |      2 |                                                                               |
 | PROOF-6.2-37   | rule       | deferred   | CURRENT_EN-faaad7571196382a |      1 |                                                                               |
 | PROOF-6.2-38   | rule       | deferred   | CURRENT_EN-befb3dec4185b927 |      1 |                                                                               |
-| PROOF-6.2-39   | rule       | deferred   | CURRENT_EN-a56fe82d49212b95 |     11 |                                                                               |
-| PROOF-6.2-40   | rule       | deferred   | CURRENT_EN-a56fe82d49212b95 |     11 |                                                                               |
-| PROOF-6.2-41   | rule       | deferred   | CURRENT_EN-a56fe82d49212b95 |     11 |                                                                               |
-| PROOF-6.2-42   | rule       | deferred   | CURRENT_EN-a56fe82d49212b95 |     11 |                                                                               |
-| PROOF-6.2-43   | rule       | deferred   | CURRENT_EN-a56fe82d49212b95 |     11 |                                                                               |
-| PROOF-6.2-44   | rule       | deferred   | CURRENT_EN-a56fe82d49212b95 |     11 |                                                                               |
-| PROOF-6.2-45   | rule       | deferred   | CURRENT_EN-a56fe82d49212b95 |     11 |                                                                               |
-| PROOF-6.2-45a  | rule       | deferred   | CURRENT_EN-a56fe82d49212b95 |     11 |                                                                               |
-| PROOF-6.2-46   | rule       | deferred   | CURRENT_EN-a56fe82d49212b95 |     11 |                                                                               |
-| PROOF-6.2-46a  | rule       | deferred   | CURRENT_EN-a56fe82d49212b95 |     11 |                                                                               |
-| PROOF-6.2-47   | rule       | supporting | CURRENT_EN-a56fe82d49212b95 |     11 | `boundary_after_origin`                                                       |
+| PROOF-6.2-39   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                               |
+| PROOF-6.2-40   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                               |
+| PROOF-6.2-41   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                               |
+| PROOF-6.2-42   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                               |
+| PROOF-6.2-43   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                               |
+| PROOF-6.2-44   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                               |
+| PROOF-6.2-45   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                               |
+| PROOF-6.2-45a  | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                               |
+| PROOF-6.2-46   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                               |
+| PROOF-6.2-46a  | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                               |
+| PROOF-6.2-47   | rule       | supporting | CURRENT_EN-bdb26df368637106 |     11 | `boundary_after_origin`                                                       |
 | BATCH-6.3-1    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                               |
 | BATCH-6.3-2    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                               |
 | BATCH-6.3-3    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                               |
@@ -325,7 +326,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | FI-7.1-13      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                               |
 | FI-7.2-1       | rule       | deferred   | CURRENT_EN-2e7fa6e510a4d3cb |      1 |                                                                               |
 | FI-7.2-2       | rule       | deferred   | CURRENT_EN-136c3f345da4a399 |      1 |                                                                               |
-| FI-7.2-3       | rule       | deferred   | CURRENT_EN-6f5b8a710969bc1c |      1 |                                                                               |
+| FI-7.2-3       | rule       | deferred   | CURRENT_EN-9adaec7c6321dfed |      1 |                                                                               |
 | FI-7.2-4       | rule       | deferred   | CURRENT_EN-7b9c76b4ef6a5f1a |      1 |                                                                               |
 | FI-7.2-5       | rule       | deferred   | CURRENT_EN-a0d7e057533c65e9 |      1 |                                                                               |
 | FI-7.2-6       | rule       | deferred   | CURRENT_EN-7412e58b89f2e1dd |      1 |                                                                               |
@@ -357,24 +358,24 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | RECOV-8-14     | rule       | deferred   | CURRENT_EN-b2ebe5074ec6cc07 |      3 |                                                                               |
 | RECOV-8-15     | rule       | deferred   | CURRENT_EN-b2ebe5074ec6cc07 |      3 |                                                                               |
 | RECOV-8-16     | rule       | deferred   | CURRENT_EN-b2ebe5074ec6cc07 |      3 |                                                                               |
-| RECOV-8-20     | rule       | deferred   | CURRENT_EN-fcb01a1c25f42856 |      1 |                                                                               |
+| RECOV-8-20     | rule       | deferred   | CURRENT_EN-a7c799ddad49fcfd |      1 |                                                                               |
 | RECOV-8-20a    | rule       | deferred   | CURRENT_EN-6387d8343ff6494e |      1 |                                                                               |
 | RECOV-8-21     | rule       | deferred   | CURRENT_EN-6bba3311027e1b3b |      1 |                                                                               |
 | RECOV-8-22     | rule       | deferred   | CURRENT_EN-52d518c836e2f6a0 |      1 |                                                                               |
 | RECOV-8-23     | rule       | deferred   | CURRENT_EN-73955e550a82715b |      1 |                                                                               |
 | RECOV-8-23a    | rule       | deferred   | CURRENT_EN-6c0f8b206341edd0 |      1 |                                                                               |
-| RECOV-8-24     | rule       | deferred   | CURRENT_EN-e1158fba05d86762 |     12 |                                                                               |
-| RECOV-8-25     | rule       | deferred   | CURRENT_EN-e1158fba05d86762 |     12 |                                                                               |
-| RECOV-8-26     | rule       | deferred   | CURRENT_EN-e1158fba05d86762 |     12 |                                                                               |
-| RECOV-8-27     | rule       | deferred   | CURRENT_EN-e1158fba05d86762 |     12 |                                                                               |
-| RECOV-8-27a    | rule       | deferred   | CURRENT_EN-e1158fba05d86762 |     12 |                                                                               |
-| RECOV-8-28     | rule       | deferred   | CURRENT_EN-e1158fba05d86762 |     12 |                                                                               |
-| RECOV-8-31     | rule       | deferred   | CURRENT_EN-e1158fba05d86762 |     12 |                                                                               |
-| RECOV-8-32     | rule       | deferred   | CURRENT_EN-e1158fba05d86762 |     12 |                                                                               |
-| RECOV-8-33     | rule       | deferred   | CURRENT_EN-e1158fba05d86762 |     12 |                                                                               |
-| RECOV-8-34     | rule       | deferred   | CURRENT_EN-e1158fba05d86762 |     12 |                                                                               |
-| RECOV-8-35     | rule       | deferred   | CURRENT_EN-e1158fba05d86762 |     12 |                                                                               |
-| RECOV-8-36     | rule       | deferred   | CURRENT_EN-e1158fba05d86762 |     12 |                                                                               |
+| RECOV-8-24     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                               |
+| RECOV-8-25     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                               |
+| RECOV-8-26     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                               |
+| RECOV-8-27     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                               |
+| RECOV-8-27a    | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                               |
+| RECOV-8-28     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                               |
+| RECOV-8-31     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                               |
+| RECOV-8-32     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                               |
+| RECOV-8-33     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                               |
+| RECOV-8-34     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                               |
+| RECOV-8-35     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                               |
+| RECOV-8-36     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                               |
 | RECOV-8-37a    | rule       | deferred   | CURRENT_EN-e422ba08e82667e7 |      2 |                                                                               |
 | RECOV-8-38     | rule       | deferred   | CURRENT_EN-e422ba08e82667e7 |      2 |                                                                               |
 | RECOV-8-39     | rule       | deferred   | CURRENT_EN-f82044f63d738f98 |      1 |                                                                               |
@@ -383,17 +384,17 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | RECOV-8-44     | rule       | deferred   | CURRENT_EN-e83bfb4c2586fe1b |      4 |                                                                               |
 | RECOV-8-45     | rule       | deferred   | CURRENT_EN-e83bfb4c2586fe1b |      4 |                                                                               |
 | RECOV-8-46     | rule       | deferred   | CURRENT_EN-e83bfb4c2586fe1b |      4 |                                                                               |
-| RECOV-8-47     | rule       | deferred   | CURRENT_EN-9af4a70dfabc19df |      3 |                                                                               |
-| RECOV-8-47a    | rule       | deferred   | CURRENT_EN-9af4a70dfabc19df |      3 |                                                                               |
-| RECOV-8-48     | rule       | deferred   | CURRENT_EN-9af4a70dfabc19df |      3 |                                                                               |
+| RECOV-8-47     | rule       | deferred   | CURRENT_EN-e042e2bf7dc371b3 |      3 |                                                                               |
+| RECOV-8-47a    | rule       | deferred   | CURRENT_EN-e042e2bf7dc371b3 |      3 |                                                                               |
+| RECOV-8-48     | rule       | deferred   | CURRENT_EN-e042e2bf7dc371b3 |      3 |                                                                               |
 | RECOV-8-51     | rule       | deferred   | CURRENT_EN-13e399a96c58ab8c |      4 |                                                                               |
 | RECOV-8-53     | rule       | deferred   | CURRENT_EN-13e399a96c58ab8c |      4 |                                                                               |
 | RECOV-8-54     | rule       | deferred   | CURRENT_EN-13e399a96c58ab8c |      4 |                                                                               |
 | RECOV-8-55     | rule       | deferred   | CURRENT_EN-13e399a96c58ab8c |      4 |                                                                               |
-| RECOV-8-56     | rule       | deferred   | CURRENT_EN-38009ecce6b1201e |      4 |                                                                               |
-| RECOV-8-57     | rule       | deferred   | CURRENT_EN-38009ecce6b1201e |      4 |                                                                               |
-| RECOV-8-58     | rule       | deferred   | CURRENT_EN-38009ecce6b1201e |      4 |                                                                               |
-| RECOV-8-59     | rule       | deferred   | CURRENT_EN-38009ecce6b1201e |      4 |                                                                               |
+| RECOV-8-56     | rule       | deferred   | CURRENT_EN-ac784aa0083f99ca |      4 |                                                                               |
+| RECOV-8-57     | rule       | deferred   | CURRENT_EN-ac784aa0083f99ca |      4 |                                                                               |
+| RECOV-8-58     | rule       | deferred   | CURRENT_EN-ac784aa0083f99ca |      4 |                                                                               |
+| RECOV-8-59     | rule       | deferred   | CURRENT_EN-ac784aa0083f99ca |      4 |                                                                               |
 | RECOV-8.1-1    | rule       | deferred   | CURRENT_EN-925256f3719827c1 |      2 |                                                                               |
 | RECOV-8.1-2    | rule       | deferred   | CURRENT_EN-925256f3719827c1 |      2 |                                                                               |
 | RECOV-8.1-3    | rule       | deferred   | CURRENT_EN-e76599337cc74910 |      3 |                                                                               |
@@ -433,17 +434,17 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | RECOV-8.3-19   | rule       | deferred   | CURRENT_EN-49bd931409672eb2 |      4 |                                                                               |
 | RECOV-8.4-1    | rule       | deferred   | CURRENT_EN-814719191f797a7f |      2 |                                                                               |
 | RECOV-8.4-2    | rule       | deferred   | CURRENT_EN-814719191f797a7f |      2 |                                                                               |
-| RECOV-8.4-3    | rule       | supporting | CURRENT_EN-848530f013165686 |      4 | `recorded_origin_uses_fallback_hash`                                          |
-| RECOV-8.4-4    | rule       | supporting | CURRENT_EN-848530f013165686 |      4 | `recorded_origin_keeps_earlier`                                               |
-| RECOV-8.4-5    | rule       | deferred   | CURRENT_EN-848530f013165686 |      4 |                                                                               |
-| RECOV-8.4-6    | rule       | deferred   | CURRENT_EN-848530f013165686 |      4 |                                                                               |
+| RECOV-8.4-3    | rule       | supporting | CURRENT_EN-1e4aa7779269e5a1 |      4 | `recorded_origin_uses_fallback_hash`, `recorded_origin_uses_timing`           |
+| RECOV-8.4-4    | rule       | supporting | CURRENT_EN-1e4aa7779269e5a1 |      4 | `recorded_origin_keeps_earlier`                                               |
+| RECOV-8.4-5    | rule       | deferred   | CURRENT_EN-1e4aa7779269e5a1 |      4 |                                                                               |
+| RECOV-8.4-6    | rule       | deferred   | CURRENT_EN-1e4aa7779269e5a1 |      4 |                                                                               |
 | RECOV-8.4-7    | rule       | deferred   | CURRENT_EN-7f2fb0362cc5d6fa |      3 |                                                                               |
 | RECOV-8.4-8    | rule       | deferred   | CURRENT_EN-7f2fb0362cc5d6fa |      3 |                                                                               |
 | RECOV-8.4-9    | rule       | deferred   | CURRENT_EN-7f2fb0362cc5d6fa |      3 |                                                                               |
-| RECOV-8.4-10   | rule       | deferred   | CURRENT_EN-8da31506138f2a44 |      4 |                                                                               |
-| RECOV-8.4-11   | rule       | deferred   | CURRENT_EN-8da31506138f2a44 |      4 |                                                                               |
-| RECOV-8.4-12   | rule       | deferred   | CURRENT_EN-8da31506138f2a44 |      4 |                                                                               |
-| RECOV-8.4-13   | rule       | supporting | CURRENT_EN-8da31506138f2a44 |      4 | `accepted_anchor_at_or_after_origin`                                          |
+| RECOV-8.4-10   | rule       | deferred   | CURRENT_EN-7887c7e5d61a34f4 |      4 |                                                                               |
+| RECOV-8.4-11   | rule       | deferred   | CURRENT_EN-7887c7e5d61a34f4 |      4 |                                                                               |
+| RECOV-8.4-12   | rule       | deferred   | CURRENT_EN-7887c7e5d61a34f4 |      4 |                                                                               |
+| RECOV-8.4-13   | rule       | supporting | CURRENT_EN-7887c7e5d61a34f4 |      4 | `accepted_anchor_at_or_after_origin`                                          |
 | RECOV-8.4-14a  | rule       | deferred   | CURRENT_EN-654ba5063664c0a0 |      2 |                                                                               |
 | RECOV-8.4-15   | rule       | deferred   | CURRENT_EN-654ba5063664c0a0 |      2 |                                                                               |
 | SYNC-9-1       | rule       | deferred   | CURRENT_EN-9a03b957332fc15a |      2 |                                                                               |
@@ -481,19 +482,19 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | START-10-5     | rule       | deferred   | CURRENT_EN-30fb6c583960aaed |      1 |                                                                               |
 | START-10-5a    | rule       | deferred   | CURRENT_EN-8a87d0f2c2b91f1f |      1 |                                                                               |
 | LAND-6.1-8a    | rule       | deferred   | CURRENT_EN-e3bf94f6daecaed8 |      1 |                                                                               |
-| START-10-5b    | rule       | deferred   | CURRENT_EN-3a680f2defaa784c |      1 |                                                                               |
+| START-10-5b    | rule       | deferred   | CURRENT_EN-fc6a5f5283a5129b |      1 |                                                                               |
 | START-10-5c    | rule       | deferred   | CURRENT_EN-5bb4b7770ad2139a |      1 |                                                                               |
 | START-10-5d    | rule       | deferred   | CURRENT_EN-9da18656d2e2892b |      1 |                                                                               |
 | START-10-6     | rule       | deferred   | CURRENT_EN-120618015f0ed66e |      1 |                                                                               |
-| START-10-9     | rule       | deferred   | CURRENT_EN-0d5fcae716d02da1 |      9 |                                                                               |
-| START-10-10    | rule       | deferred   | CURRENT_EN-0d5fcae716d02da1 |      9 |                                                                               |
-| START-10-11    | rule       | deferred   | CURRENT_EN-0d5fcae716d02da1 |      9 |                                                                               |
-| START-10-12    | rule       | deferred   | CURRENT_EN-0d5fcae716d02da1 |      9 |                                                                               |
-| START-10-13    | rule       | supporting | CURRENT_EN-0d5fcae716d02da1 |      9 | `valid_miss_parameters`, `delay_covers_unsettled_and_evidence`                |
-| START-10-14    | rule       | deferred   | CURRENT_EN-0d5fcae716d02da1 |      9 |                                                                               |
-| START-10-15    | rule       | deferred   | CURRENT_EN-0d5fcae716d02da1 |      9 |                                                                               |
-| START-10-16a   | rule       | deferred   | CURRENT_EN-0d5fcae716d02da1 |      9 |                                                                               |
-| START-10-17    | rule       | deferred   | CURRENT_EN-0d5fcae716d02da1 |      9 |                                                                               |
+| START-10-9     | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                               |
+| START-10-10    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                               |
+| START-10-11    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                               |
+| START-10-12    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                               |
+| START-10-13    | rule       | supporting | CURRENT_EN-1dc70c64bb0cd711 |      9 | `valid_miss_parameters`, `delay_covers_unsettled_and_evidence`                |
+| START-10-14    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                               |
+| START-10-15    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                               |
+| START-10-16a   | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                               |
+| START-10-17    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                               |
 | START-10-18    | rule       | deferred   | CURRENT_EN-81251cdf430ebb0f |      2 |                                                                               |
 | START-10-19    | rule       | deferred   | CURRENT_EN-81251cdf430ebb0f |      2 |                                                                               |
 | START-10-20    | rule       | deferred   | CURRENT_EN-2da8b0fcd4c85893 |      5 |                                                                               |
@@ -510,10 +511,10 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | START-10.1-3d  | rule       | deferred   | CURRENT_EN-9919a1cd0c1998e9 |      4 |                                                                               |
 | START-10.1-3e  | rule       | deferred   | CURRENT_EN-26cb6376b7f9a9e2 |      2 |                                                                               |
 | START-10.1-3f  | rule       | deferred   | CURRENT_EN-26cb6376b7f9a9e2 |      2 |                                                                               |
-| START-10.1-3g  | rule       | deferred   | CURRENT_EN-d5755198d1e792f1 |      4 |                                                                               |
-| START-10.1-5a  | rule       | deferred   | CURRENT_EN-d5755198d1e792f1 |      4 |                                                                               |
-| START-10.1-5b  | rule       | deferred   | CURRENT_EN-d5755198d1e792f1 |      4 |                                                                               |
-| START-10.1-5c  | rule       | deferred   | CURRENT_EN-d5755198d1e792f1 |      4 |                                                                               |
+| START-10.1-3g  | rule       | deferred   | CURRENT_EN-5c81a7b105b50423 |      4 |                                                                               |
+| START-10.1-5a  | rule       | deferred   | CURRENT_EN-5c81a7b105b50423 |      4 |                                                                               |
+| START-10.1-5b  | rule       | deferred   | CURRENT_EN-5c81a7b105b50423 |      4 |                                                                               |
+| START-10.1-5c  | rule       | deferred   | CURRENT_EN-5c81a7b105b50423 |      4 |                                                                               |
 | START-10.1-6   | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                               |
 | START-10.1-6a  | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                               |
 | START-10.1-6b  | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                               |
@@ -529,11 +530,11 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | PARAM-11-1     | rule       | deferred   | CURRENT_EN-b3c4d194076fa843 |      1 |                                                                               |
 | PARAM-11-2     | rule       | deferred   | CURRENT_EN-4698ca5396c12f0d |      2 |                                                                               |
 | PARAM-11-3     | rule       | deferred   | CURRENT_EN-4698ca5396c12f0d |      2 |                                                                               |
-| PARAM-11-5     | rule       | deferred   | CURRENT_EN-2ee6069fd0237677 |      1 |                                                                               |
+| PARAM-11-5     | rule       | deferred   | CURRENT_EN-43fe17e13af93691 |      1 |                                                                               |
 | PARAM-11-6     | rule       | deferred   | CURRENT_EN-842e18453b765b7a |      1 |                                                                               |
 | PARAM-11-6a    | rule       | deferred   | CURRENT_EN-bdfb438edfd1e87b |      1 |                                                                               |
 | PARAM-11-6b    | rule       | deferred   | CURRENT_EN-949c1ee91efeab3e |      1 |                                                                               |
-| PARAM-11-7     | rule       | deferred   | CURRENT_EN-867a959d3b1bfce9 |      1 |                                                                               |
+| PARAM-11-7     | rule       | deferred   | CURRENT_EN-6e03c3159928bbe0 |      1 |                                                                               |
 | PARAM-11-7a    | rule       | deferred   | CURRENT_EN-85bc9607af9f05d0 |      1 |                                                                               |
 | PARAM-11-7b    | rule       | deferred   | CURRENT_EN-bf685c6f295908b7 |      1 |                                                                               |
 | PARAM-11-7c    | rule       | deferred   | CURRENT_EN-f6733f7faa8cee10 |      1 |                                                                               |
@@ -541,7 +542,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | PARAM-11-10a   | rule       | deferred   | CURRENT_EN-b65946896862274f |      1 |                                                                               |
 | PARAM-11-10b   | rule       | deferred   | CURRENT_EN-290a71be75e5ffb6 |      1 |                                                                               |
 | PARAM-11-11    | rule       | deferred   | CURRENT_EN-639f887c2e87dc0c |      1 |                                                                               |
-| PARAM-11-11a   | rule       | deferred   | CURRENT_EN-3b0623cc782bf32a |      1 |                                                                               |
+| PARAM-11-11a   | rule       | deferred   | CURRENT_EN-49ff1aaabe52d594 |      1 |                                                                               |
 | PARAM-11-12    | rule       | deferred   | CURRENT_EN-44bd0955c60c283c |      1 |                                                                               |
 | PARAM-11-12a   | rule       | deferred   | CURRENT_EN-2c496310090d4617 |      1 |                                                                               |
 | PARAM-11-12b   | rule       | deferred   | CURRENT_EN-86f43cc067faba9e |      1 |                                                                               |
@@ -559,10 +560,10 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | LIMIT-12-8     | limitation | deferred   | CURRENT_EN-d82f688659911db8 |      1 |                                                                               |
 | LIMIT-12-9     | limitation | deferred   | CURRENT_EN-ec99b4536f966f00 |      1 |                                                                               |
 | LIMIT-12-10a   | rule       | deferred   | CURRENT_EN-24dbae8f9a3c1934 |      1 |                                                                               |
-| LIMIT-12-11    | limitation | deferred   | CURRENT_EN-9eab2242daa644cd |      1 |                                                                               |
+| LIMIT-12-11    | limitation | deferred   | CURRENT_EN-febe4664072d12ad |      1 |                                                                               |
 | LIMIT-12-11a   | limitation | deferred   | CURRENT_EN-94783a331e8a38bd |      1 |                                                                               |
 | LIMIT-12-13    | limitation | deferred   | CURRENT_EN-e54a420de127a913 |      1 |                                                                               |
-| LIMIT-12-14    | limitation | deferred   | CURRENT_EN-0ddc2548c82e43ea |      1 |                                                                               |
+| LIMIT-12-14    | limitation | deferred   | CURRENT_EN-1353ef67768dc14b |      1 |                                                                               |
 | LIMIT-12-15    | limitation | deferred   | CURRENT_EN-49acabffcdb5f6ae |      1 |                                                                               |
 | LIMIT-12-16    | limitation | deferred   | CURRENT_EN-ed66d7f443fff95a |      1 |                                                                               |
 | LIMIT-12-17    | limitation | deferred   | CURRENT_EN-11dc61ffbcc8add3 |      1 |                                                                               |
@@ -572,12 +573,12 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | LIMIT-12-21    | limitation | deferred   | CURRENT_EN-063ec5a24df24095 |      1 |                                                                               |
 | LIMIT-12-22    | limitation | deferred   | CURRENT_EN-03444c06e63ddc19 |      1 |                                                                               |
 | LIMIT-12-23    | limitation | deferred   | CURRENT_EN-9f10d4133140f442 |      1 |                                                                               |
-| LIMIT-12-24    | limitation | deferred   | CURRENT_EN-1385814b01433165 |      1 |                                                                               |
+| LIMIT-12-24    | limitation | deferred   | CURRENT_EN-bb6e6c903a6ebee0 |      1 |                                                                               |
 | LIMIT-12-25    | limitation | deferred   | CURRENT_EN-b9e62a0e3f32ea22 |      1 |                                                                               |
 | LIMIT-12-26    | limitation | deferred   | CURRENT_EN-bf0771c2b351ec34 |      1 |                                                                               |
-| LIMIT-12-27    | limitation | deferred   | CURRENT_EN-eb39781aa903a1b2 |      1 |                                                                               |
+| LIMIT-12-27    | limitation | deferred   | CURRENT_EN-6c99f6d642db9c2e |      1 |                                                                               |
 | LIMIT-12-28    | limitation | deferred   | CURRENT_EN-b5345e15b6865c19 |      1 |                                                                               |
-| LIMIT-12-29    | limitation | deferred   | CURRENT_EN-6130df8e8c917503 |      1 |                                                                               |
+| LIMIT-12-29    | limitation | deferred   | CURRENT_EN-3ce54f6d180f3cf8 |      1 |                                                                               |
 | LIMIT-12-30    | limitation | deferred   | CURRENT_EN-d7de0c918f37da37 |      1 |                                                                               |
 | LIMIT-12-31    | limitation | deferred   | CURRENT_EN-dfa8c95570b9bfd7 |      1 |                                                                               |
 | LIMIT-12-32    | limitation | deferred   | CURRENT_EN-d7dad6c43c3880f3 |      1 |                                                                               |
@@ -651,13 +652,13 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STOR-B-4       | rule       | deferred   | CURRENT_EN-62d98908867478cf |      1 |                                                                               |
 | STOR-B-5       | rule       | deferred   | CURRENT_EN-8836322021353f28 |      1 |                                                                               |
 | STOR-B-6       | rule       | deferred   | CURRENT_EN-d1d8ec26a57f41da |      1 |                                                                               |
-| STOR-B-7       | rule       | deferred   | CURRENT_EN-d7fc51d8c68696e8 |      1 |                                                                               |
+| STOR-B-7       | rule       | deferred   | CURRENT_EN-2ec0960d261d3aad |      1 |                                                                               |
 | STOR-B-8       | rule       | deferred   | CURRENT_EN-a06691219e0a665a |      1 |                                                                               |
 | STOR-B-9       | rule       | deferred   | CURRENT_EN-42f81ce93153c339 |      1 |                                                                               |
 | STOR-B-10      | rule       | deferred   | CURRENT_EN-2064925ebfbfc264 |      1 |                                                                               |
 | STOR-B-11      | rule       | deferred   | CURRENT_EN-f1bf7a7d193593b7 |      1 |                                                                               |
 | STOR-B-12      | rule       | deferred   | CURRENT_EN-b798bcf3bd3e6a70 |      1 |                                                                               |
-| STOR-B-13      | rule       | deferred   | CURRENT_EN-5f746b0a9bd43e74 |      1 |                                                                               |
+| STOR-B-13      | rule       | deferred   | CURRENT_EN-5cc89c5417f6a8a9 |      1 |                                                                               |
 | STOR-B-14      | rule       | deferred   | CURRENT_EN-15a5d607655bdc6e |      1 |                                                                               |
 | STOR-B-15      | rule       | deferred   | CURRENT_EN-44857e25ba7be0e8 |      1 |                                                                               |
 | STOR-B-15a     | rule       | deferred   | CURRENT_EN-314298538ba89072 |      1 |                                                                               |
@@ -670,9 +671,9 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STOR-B-21a     | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                               |
 | STOR-B-21b     | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                               |
 | STOR-B-22      | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                               |
-| STOR-B-23      | rule       | deferred   | CURRENT_EN-cc0155ad72fa87e8 |      3 |                                                                               |
-| STOR-B-24      | rule       | deferred   | CURRENT_EN-cc0155ad72fa87e8 |      3 |                                                                               |
-| STOR-B-25      | rule       | deferred   | CURRENT_EN-cc0155ad72fa87e8 |      3 |                                                                               |
+| STOR-B-23      | rule       | deferred   | CURRENT_EN-1e892ac45fd3c3a7 |      3 |                                                                               |
+| STOR-B-24      | rule       | deferred   | CURRENT_EN-1e892ac45fd3c3a7 |      3 |                                                                               |
+| STOR-B-25      | rule       | deferred   | CURRENT_EN-1e892ac45fd3c3a7 |      3 |                                                                               |
 | COST-C-1       | assumption | deferred   | CURRENT_EN-9664b00f38951b2a |      2 |                                                                               |
 | COST-C-2       | assumption | deferred   | CURRENT_EN-9664b00f38951b2a |      2 |                                                                               |
 | COST-C-3       | assumption | deferred   | CURRENT_EN-868bf1c7c8ee8568 |      3 |                                                                               |
@@ -789,7 +790,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 ## Narrow evidence scopes
 
-- **CONS-3.2-13**: A decoded staking transition that does not apply changes preserves its input state. The protocol regressions distinguish reverted calls and no-code calls from local execution faults. EL call ordering, execution and gas remain external.
+- **CONS-3.2-13**: A failed decoded staking transition preserves its input. Regressions distinguish reverts, no-code calls with and without empty-account deletion, and local execution faults. Selection still reads the stored snapshot. EL execution and gas remain external.
 - **CONS-3.4-7a**: Decoded first-block flags are empty and the bitmap is zero. Later bits mark precisely the mapped misses, with every bit at or above seat 128 clear.
 - **STAKE-4.1-28a**: The accepted delay is at least U + 2 + the evidence window. Checkpoint progress and transaction inclusion remain external.
 - **STAKE-4.2-6**: Decoded miss penalties round up and stay within principal. Accepted deployment parameters order the positive penalty interval and release limit and bound the penalty rate. Regressions exercise when the penalty is applied.
@@ -809,11 +810,12 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **PROOF-6.2-12c**: The decoded boundary has no parent set at the origin. At a later checkpoint it checks the supplied parent members against the validator hash of the opened header.
 - **PROOF-6.2-16**: The decoded gate compares key-power membership independently of order and requires a qualifying commit at the terminal height or a set change. Proof execution remains external.
 - **PROOF-6.2-17**: A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two strict quorums on the same set share more than one third of that power. Signature verification and committee authentication are supplied interfaces.
+- **PROOF-6.2-33a**: The decoded floor applies to the reference block and every supplied ordinary ancestor. Header authentication and the proof-origin anchor exception remain adapter inputs.
 - **PROOF-6.2-47**: The decoded boundary opens the parent snapshot and the two fallback settings of its anchor at the checkpoint EL hash, for p + 2 only. L1 root authentication and inherited-anchor ancestry checks remain external.
 - **BACKP-6.4-1**: A decoded height accepted by the bound check has at most U blocks above the supplied checkpoint. Anchor and checkpoint authentication remain external.
 - **BACKP-6.4-2**: The target constant satisfies the decoded range for U. Encoding and config-hash binding remain external.
 - **BACKP-6.4-4**: The modeled target U = 151200 passes the range check. Deployment selection and time estimates remain external.
-- **RECOV-8.4-3**: A successful decoded origin write records the Inbox fallback hash at that write.
+- **RECOV-8.4-3**: A successful decoded origin write copies the Inbox fallback hash and the two timing fields present at that write. Regressions check that freshness, forced-inclusion due time and post-start scheduling use the latched values.
 - **RECOV-8.4-4**: A successful decoded origin write preserves the lookup for every other generation.
 - **RECOV-8.4-13**: The decoded anchor guard requires the anchor block number to be at or above the fixed origin. L1 finality and root authentication remain external.
 - **START-10-13**: The decoded deployment validates the miss limits, rate and withdrawal delay.

@@ -3,33 +3,33 @@
   "scope": "conditional decoded specification property only",
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
-    "revision": "2026-11-27",
-    "commit": "8d1f1af718ca3bc32f7ba821585988a44734c00b",
-    "sha256": "2b67385023c81b7d5a4bc8077d44fff89dce66f7ff7300d72386c952257d2024"
+    "revision": "2026-11-30",
+    "commit": "e740a4f64ca7d30d7119142cc520184440537470",
+    "sha256": "9e9c6b0ac263b34ece41eb2bb04bde46b3f696cc814216eb72055ee60a1d8b91"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
-    "revision": "2026-11-27",
-    "commit": "8d1f1af718ca3bc32f7ba821585988a44734c00b",
-    "sha256": "f84c503b1100d47302a7dca0b8f8467faf579b48c130137007629db20b2400b6"
+    "revision": "2026-11-30",
+    "commit": "e740a4f64ca7d30d7119142cc520184440537470",
+    "sha256": "1d4a352cec2c946cd4fa5895ae8fc602570a0258863b39d03ed29ef73aa0a902"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
-    "revision": "2026-11-27",
-    "commit": "8d1f1af718ca3bc32f7ba821585988a44734c00b",
-    "sha256": "c42f599218ec061eaced7eeaf897819eccf92aab5535bec19dda73ba25bebc90"
+    "revision": "2026-11-30",
+    "commit": "e740a4f64ca7d30d7119142cc520184440537470",
+    "sha256": "eb6f3738ebf51f724bbc5aae5c628eddd0229ce918ef222e2552b1582a5bc212"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
-    "revision": "2026-11-27",
-    "commit": "8d1f1af718ca3bc32f7ba821585988a44734c00b",
-    "sha256": "6535bc026682818f16d32e8688712664ff7d2f9614aaa8396a7c6317803240e2"
+    "revision": "2026-11-30",
+    "commit": "e740a4f64ca7d30d7119142cc520184440537470",
+    "sha256": "8a74a2ff1f2e2d0f530b6193d13729771c60100a4a9cd44d4e6ebc70821afb12"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
-    "revision": "2026-11-27",
-    "commit": "8d1f1af718ca3bc32f7ba821585988a44734c00b",
-    "sha256": "6396d3d48ed2ef7a99c07bb379258ca58dfb6f6d03d7eca08275b658912f8170"
+    "revision": "2026-11-30",
+    "commit": "e740a4f64ca7d30d7119142cc520184440537470",
+    "sha256": "4a2c01aaeb214e0c054d0a33b6b1692010bbef1436d3081e0593352bd91a4d2c"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
@@ -42,9 +42,7 @@
       "status": "proved",
       "scope": "conditional decoded specification property only",
       "description": "A successful decoded non-initial bitmap sets a bit exactly when a parent validator with a non-COMMIT flag maps to that live seat. Every bit at seat 128 or higher is clear.",
-      "assumptions": [
-        "decoded_bitmap"
-      ],
+      "assumptions": ["decoded_bitmap"],
       "evidence": {
         "CURRENT_EN-55689b4d3597ab32": [
           "Etna.Design.PerBlockCommittee.missBitmap_bit_iff",
@@ -57,9 +55,7 @@
       "status": "proved",
       "scope": "conditional decoded specification property only",
       "description": "Two strict two-thirds quorums over one supplied weighted member list share more than one third of its total voting power.",
-      "assumptions": [
-        "weighted_quorum"
-      ],
+      "assumptions": ["weighted_quorum"],
       "evidence": {
         "CURRENT_EN-0ba9f1db9d9ab96f": [
           "Etna.Design.L2StakingProtocol.strict_quorums_overlap"
@@ -70,21 +66,15 @@
   "evidence": {
     "BACKP-6.4-1": {
       "reason": "A decoded height accepted by the bound check has at most U blocks above the supplied checkpoint. Anchor and checkpoint authentication remain external.",
-      "theorems": [
-        "Etna.Design.L2StakingProtocol.bound_caps_unsettled"
-      ]
+      "theorems": ["Etna.Design.L2StakingProtocol.bound_caps_unsettled"]
     },
     "BACKP-6.4-2": {
       "reason": "The target constant satisfies the decoded range for U. Encoding and config-hash binding remain external.",
-      "theorems": [
-        "Etna.Design.L2StakingProtocol.target_unsettled_valid"
-      ]
+      "theorems": ["Etna.Design.L2StakingProtocol.target_unsettled_valid"]
     },
     "BACKP-6.4-4": {
       "reason": "The modeled target U = 151200 passes the range check. Deployment selection and time estimates remain external.",
-      "theorems": [
-        "Etna.Design.L2StakingProtocol.target_unsettled_valid"
-      ]
+      "theorems": ["Etna.Design.L2StakingProtocol.target_unsettled_valid"]
     },
     "COMM-4.3-1": {
       "reason": "Both initial heights use the origin commitment. Each later signing set comes from the decoded decision input two heights before.",
@@ -101,15 +91,11 @@
     },
     "COMM-4.3-18": {
       "reason": "An accepted decoded threshold update requires the configured owner as caller.",
-      "theorems": [
-        "Etna.Design.L2StakingProtocol.threshold_requires_owner"
-      ]
+      "theorems": ["Etna.Design.L2StakingProtocol.threshold_requires_owner"]
     },
     "COMM-4.3-3": {
       "reason": "Successful decoded staking transactions preserve the already-written candidate snapshot and generation.",
-      "theorems": [
-        "Etna.Design.L2Staking.transaction_preserves_snapshot"
-      ]
+      "theorems": ["Etna.Design.L2Staking.transaction_preserves_snapshot"]
     },
     "COMM-4.3-3a": {
       "reason": "An accepted candidate matches the full height word, meets the stake threshold and has a valid snapshot. The sentinel selects fallback independently of snapshot fields.",
@@ -120,15 +106,11 @@
     },
     "COMM-4.3-8": {
       "reason": "Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records.",
-      "theorems": [
-        "Etna.Design.PerBlockCommittee.candidateMembers_valid"
-      ]
+      "theorems": ["Etna.Design.PerBlockCommittee.candidateMembers_valid"]
     },
     "COMM-4.3-8b": {
       "reason": "An accepted decoded fallback opening authenticates the ordered keys against the supplied hash and assigns every key unit power.",
-      "theorems": [
-        "Etna.Design.PerBlockCommittee.fallback_unitPower"
-      ]
+      "theorems": ["Etna.Design.PerBlockCommittee.fallback_unitPower"]
     },
     "COMM-4.3-9": {
       "reason": "The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment.",
@@ -138,10 +120,8 @@
       ]
     },
     "CONS-3.2-13": {
-      "reason": "A decoded staking transition that does not apply changes preserves its input state. The protocol regressions distinguish reverted calls and no-code calls from local execution faults. EL call ordering, execution and gas remain external.",
-      "theorems": [
-        "Etna.Design.L2Staking.failed_block_start_preserves_state"
-      ]
+      "reason": "A failed decoded staking transition preserves its input. Regressions distinguish reverts, no-code calls with and without empty-account deletion, and local execution faults. Selection still reads the stored snapshot. EL execution and gas remain external.",
+      "theorems": ["Etna.Design.L2Staking.failed_block_start_preserves_state"]
     },
     "CONS-3.4-7a": {
       "reason": "Decoded first-block flags are empty and the bitmap is zero. Later bits mark precisely the mapped misses, with every bit at or above seat 128 clear.",
@@ -153,9 +133,7 @@
     },
     "FORF-4.4-13": {
       "reason": "A successful decoded transaction, including forfeiture, preserves the already-written staking snapshot.",
-      "theorems": [
-        "Etna.Design.L2Staking.transaction_preserves_snapshot"
-      ]
+      "theorems": ["Etna.Design.L2Staking.transaction_preserves_snapshot"]
     },
     "FORF-4.4-7": {
       "reason": "Decoded forfeiture arithmetic rounds the product up and stays within principal for a rate at most 10000 basis points.",
@@ -204,11 +182,15 @@
         "Etna.Design.PerBlockGuest.validCommit_quorum"
       ]
     },
+    "PROOF-6.2-33a": {
+      "reason": "The decoded floor applies to the reference block and every supplied ordinary ancestor. Header authentication and the proof-origin anchor exception remain adapter inputs.",
+      "theorems": [
+        "Etna.Design.PerBlockGuest.accepted_ordinary_header_at_or_after_origin"
+      ]
+    },
     "PROOF-6.2-47": {
       "reason": "The decoded boundary opens the parent snapshot and the two fallback settings of its anchor at the checkpoint EL hash, for p + 2 only. L1 root authentication and inherited-anchor ancestry checks remain external.",
-      "theorems": [
-        "Etna.Design.PerBlockGuest.boundary_after_origin"
-      ]
+      "theorems": ["Etna.Design.PerBlockGuest.boundary_after_origin"]
     },
     "RECOV-8.4-13": {
       "reason": "The decoded anchor guard requires the anchor block number to be at or above the fixed origin. L1 finality and root authentication remain external.",
@@ -217,9 +199,10 @@
       ]
     },
     "RECOV-8.4-3": {
-      "reason": "A successful decoded origin write records the Inbox fallback hash at that write.",
+      "reason": "A successful decoded origin write copies the Inbox fallback hash and the two timing fields present at that write. Regressions check that freshness, forced-inclusion due time and post-start scheduling use the latched values.",
       "theorems": [
-        "Etna.Design.L2StakingProtocol.recorded_origin_uses_fallback_hash"
+        "Etna.Design.L2StakingProtocol.recorded_origin_uses_fallback_hash",
+        "Etna.Design.L2StakingProtocol.recorded_origin_uses_timing"
       ]
     },
     "RECOV-8.4-4": {

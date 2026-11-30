@@ -1,7 +1,7 @@
 # Etna design verification
 
 The current authorities are `SPEC.md`, `ACCEPTANCE.md`, `ANCHORLESS.md` and `SWITCH.md`
-under `packages/protocol/docs/etna` at [PR #22425, `8d1f1af71`](https://github.com/taikoxyz/taiko-mono/commit/8d1f1af718ca3bc32f7ba821585988a44734c00b).
+under `packages/protocol/docs/etna` at [the #22425 main merge, `e740a4f64`](https://github.com/taikoxyz/taiko-mono/commit/e740a4f64ca7d30d7119142cc520184440537470).
 The exact authority hashes and current rule evidence are recorded in
 [`current-coverage.json`](current-coverage.json) and [the rule coverage report](reports/current-rule-coverage.md).
 
@@ -11,7 +11,9 @@ The exact authority hashes and current rule evidence are recorded in
   withdrawal, double-sign slashing and DAO forfeiture. Block start counts consecutive misses,
   deducts a penalty at each positive multiple of `missLimit`, releases seats at
   `missReleaseLimit` and snapshots the remaining seats. Regression cases cover release with
-  and without a penalty and a top-up that restores a seat. Decoded vote identities distinguish
+  and without a penalty, as well as a top-up that restores a seat while one is vacant and
+  reverts while all seats are held. The deployment check accepts the reference minimum of
+  1,000,000 TAIKO without a total-supply admission floor. Decoded vote identities distinguish
   empty hashes from present zero hashes.
   Token calls and canonical vote encoding and verification are execution adapters.
 - [`PerBlockCommittee`](EtnaModel/PerBlockCommittee.lean) decodes the 29-byte header field
@@ -22,13 +24,19 @@ The exact authority hashes and current rule evidence are recorded in
 - [`PerBlockGuest`](EtnaModel/PerBlockGuest.lean) models the decoded validator openings at a
   landing's proof origin and checks the required commits at the terminal height and at
   signing-set changes. Its proof-origin anchor supplies only the two fallback settings for
-  p+2. L1 ancestry authentication, including EIP-2935 history links and the reference-header
-  budget, is an adapter boundary, as is EL and Comet header authentication. The proposal
+  p+2. The ordinary L1 reference header and each header in its authenticated ancestry must
+  be at or above the generation's L1 origin. Ancestry authentication, including EIP-2935
+  history links and the reference-header budget, is an adapter boundary, as is EL and Comet
+  header authentication. The proposal
   policy for moving the anchor at multiples of 1,024 is outside the model's validity checks.
 - [`L2StakingProtocol`](EtnaModel/L2StakingProtocol.lean) connects the parent staking state and
-  block-start transition to validator updates. Reverted and no-code calls preserve staking
-  state, while an EL execution fault prevents the transition. The model also covers origin
-  recording in plain recovery, the U range (1 to 262,144, target 151,200), the withdrawal-delay
+  block-start transition to validator updates. Reverted calls preserve staking state, and a
+  no-code call can clear the storage of a touched empty genesis account. The committee
+  decision reads the stored post-state snapshot even after a revert. A local EL execution
+  fault prevents the transition. The start and plain recovery write the fixed fallback hash,
+  forced-inclusion delay and maximum anchor age into the generation origin. Decoded
+  freshness, due-time and post-start schedule lookups use those fixed values. The model
+  also covers the U range (1 to 262,144, target 151,200), the withdrawal-delay
   bound and strict quorum overlap. A regression checks that a release can select fallback
   for H+2 by taking the released bond's entire stake out of H's snapshot, even if the key
   still signs through fallback. With unchanged candidate voting power, the regressions check
@@ -40,11 +48,15 @@ The exact authority hashes and current rule evidence are recorded in
   fallback-signed parent. Processing the zero bit resets the count only when the call applies.
   The quorum lemma concerns voting power. Fallback signing power carries no guarantee
   of slashable collateral.
+- [`SignalService`](EtnaModel/SignalService.lean) models the shared read path with a decoded
+  root resolver and Merkle verifier. Both entry points require a proof, bind it to the
+  resolved root and write no received-signal cache. Regressions exercise checkpoint
+  precedence and the L2 beacon-root fallback.
 
 Cryptographic authentication, block-start gas and receipts, and refinement to the contracts,
 client or proof guests remain external. The current Lean modules cover decoded transitions and
-their local properties. The root-only SignalService and the switching multisig's origin latch
-and subsequent node and guest checks are outside this projection. An end-to-end landing,
+their local properties. Bridge retry and rollback, the switching multisig's origin latch
+and its subsequent node and guest checks are outside this projection. An end-to-end landing,
 forced-inclusion, checkpoint or recoverability theorem over the complete L2 staking design
 remains open. The current specification treats
 unbacked L2 TAIKO and false landings separately. An accepted landing can still permit an
