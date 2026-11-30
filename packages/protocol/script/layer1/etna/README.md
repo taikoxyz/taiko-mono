@@ -280,5 +280,5 @@ of another identity. The third relays the L2 message through the real Bridge, ch
 builder's identity checks, including those of an `EtnaStaking` deployment, and runs
 `DeployEtnaStaking` through the CREATE2 factory.
 
-[spec]: https://github.com/taikoxyz/taiko-mono/blob/e740a4f64ca7d30d7119142cc520184440537470/packages/protocol/docs/etna/SPEC.md
-[switch]: https://github.com/taikoxyz/taiko-mono/blob/e740a4f64ca7d30d7119142cc520184440537470/packages/protocol/docs/etna/SWITCH.md
+[spec]: ../../../docs/etna/SPEC.md
+[switch]: ../../../docs/etna/SWITCH.md
