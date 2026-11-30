@@ -219,13 +219,16 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     function test_schedule_ReadsSlot282OnlyWhileTheStartIsUnwritten() external {
         uint256 m = MAX_ANCHOR_AGE;
         _assertStopLead(block.timestamp + m);
+        _assertRulesLead(block.timestamp + m);
         _rewriteSlot282(FORCED_INCLUSION_DELAY, 3 * m);
         _assertStopLead(block.timestamp + 3 * m);
+        _assertRulesLead(block.timestamp + 3 * m);
 
         _writeStart();
         assertEq(_inbox().origins(0).forcedInclusionConfig.maxAnchorAge, 3 * m, "copied");
         _rewriteSlot282(FORCED_INCLUSION_DELAY, m);
         _assertStopLead(FORK_TIME + 3 * m);
+        _assertRulesLead(FORK_TIME + 3 * m);
     }
 
     /// @dev 5a.b: one second before the fork the call reverts, even with the tip proven.
@@ -532,6 +535,20 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertEq(height, _height, "etnaStart height");
         assertEq(blockHash, _blockHash, "etnaStart hash");
         assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), _blockHash, "273");
+    }
+
+    /// @dev Checks that `scheduleRules` for generation 0 refuses ruleset 1 at `_earliest - 1`
+    /// and schedules it at `_earliest`, then undoes the schedule, which could no longer be
+    /// changed.
+    function _assertRulesLead(uint256 _earliest) private {
+        vm.expectRevert(IEtnaInbox.InvalidScheduleTime.selector);
+        _inbox().scheduleRules(0, 1, uint48(_earliest - 1));
+        uint256 snapshot = vm.snapshotState();
+        _inbox().scheduleRules(0, 1, uint48(_earliest));
+        IEtnaInbox.RulesSchedule memory schedule = _inbox().rulesSchedule();
+        assertEq(schedule.nextRules, 1, "ruleset 1 scheduled");
+        assertEq(schedule.rulesTime, _earliest, "at the earliest time");
+        assertTrue(vm.revertToState(snapshot), "schedule undone");
     }
 
     /// @dev Checks that `scheduleStop` for generation 0 refuses `_earliest - 1` and accepts
