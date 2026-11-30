@@ -868,3 +868,51 @@ async fn prepare_selects_the_ruleset_before_any_el_read() {
         }
     }
 }
+
+/// PrepareProposal selects the block's ruleset before it asks the EL for the committed parent:
+/// under a ruleset this node lacks it proposes nothing and asks the EL nothing, even when the EL
+/// would answer that parent malformed or with a block that contradicts it. Under ruleset 0 both
+/// answers halt.
+#[tokio::test]
+async fn prepare_selects_the_ruleset_before_the_parent_read() {
+    let fx = fixture();
+    let seat_3 = words(&[0, 0x0301, 0, 0]);
+    for unsupported in [true, false] {
+        let schedule = if unsupported { U256::from(1) << 48 } else { U256::ZERO };
+        for contradicting in [false, true] {
+            let case = format!("unsupported {unsupported}, contradicting {contradicting}");
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = node(&fx, dir.path(), &seat_3).await;
+            let flags = last_commit(&app, &[C, A, C, C]);
+            install_schedule_at_66(&fx, &app, &fx.inbox, schedule);
+            let last = app.state().unwrap().last_height;
+            {
+                let mut engine = app.engine().state();
+                let answer = if contradicting {
+                    let mut other = engine.chain[&last].clone();
+                    other.gas_used += 1;
+                    Ok(Some(other))
+                } else {
+                    Err(EngineError::BadReply("null".into()))
+                };
+                engine.header_script.push_back(answer);
+                engine.calls.clear();
+            }
+            let mut req = prepare_req(&app, next_height(&app), bft_time(&app));
+            req.local_last_commit = Some(extended_commit_info(&flags));
+            let result = app.handle(Request::PrepareProposal(req)).await;
+            if unsupported {
+                assert!(
+                    matches!(&result, Ok(Response::PrepareProposal(r)) if r.txs.is_empty()),
+                    "{case}: {result:?}"
+                );
+                assert_eq!(app.halt.as_deref(), Some("unsupported_ruleset"), "{case}");
+                assert_eq!(app.engine().calls(), vec![], "{case}: the EL is asked nothing");
+                assert!(!dir.path().join("fatal-evidence.txt").exists(), "{case}");
+            } else {
+                assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{case}: {result:?}");
+                assert_eq!(app.engine().calls(), vec![EngineCall::HeaderByNumber(last)], "{case}");
+            }
+        }
+    }
+}
