@@ -191,6 +191,20 @@ fn drops_cached_import_errors_for_invalid_block_driver_error() {
 }
 
 #[test]
+fn drops_cached_import_errors_for_block_hash_mismatch() {
+    let err =
+        WhitelistPreconfirmationDriverError::Driver(driver::DriverError::PreconfInjectionFailed {
+            block_number: 42,
+            source: driver::sync::error::EngineSubmissionError::PayloadBlockHashMismatch {
+                block_number: 42,
+                expected: B256::from([0x11; 32]),
+                actual: B256::from([0x22; 32]),
+            },
+        });
+    assert_eq!(classify_cached_import_error(&err), CachedImportDisposition::Drop);
+}
+
+#[test]
 fn defers_cached_import_errors_for_missing_payload_id_driver_error() {
     let err =
         WhitelistPreconfirmationDriverError::Driver(driver::DriverError::PreconfInjectionFailed {
