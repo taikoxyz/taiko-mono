@@ -91,9 +91,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     bytes32 private constant _STORAGE_SLOT =
         0x5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19e00;
 
-    /// @dev TAIKO's fixed total supply in base units; `minStake * nMax` must reach it.
-    uint256 private constant _TAIKO_SUPPLY = 10 ** 27;
-
     /// @dev The least `vpUnit`: ceil(10^27 / floor((2^63 - 1) / 8)), so that the power of all
     /// seated bonds together stays within CometBFT's total voting power limit.
     uint256 private constant _MIN_VP_UNIT = 867_361_738;
@@ -169,7 +166,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @notice Sets the staking contract's immutable parameters.
     /// @param _config The configuration: nonzero token, inbox, slash sink and L1 chain id;
     /// a slash sink other than the token; 1 <= nMax <= 128; vpUnit >= 867,361,738;
-    /// minStake >= vpUnit and minStake * nMax >= 10^27; 1 <= missLimit <= missReleaseLimit <=
+    /// minStake >= vpUnit; 1 <= missLimit <= missReleaseLimit <=
     /// 65,535; 0 < missSlashBps <= 10,000; slashBountyBps < 10,000; 0 < forfeitBps <= 10,000;
     /// and 0 < withdrawalDelay < 2^48.
     constructor(Config memory _config) {
@@ -182,10 +179,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         require(_config.nMax != 0 && _config.nMax <= MAX_SEATS, InvalidConfig());
         require(_config.vpUnit >= _MIN_VP_UNIT, InvalidConfig());
         require(_config.minStake >= _config.vpUnit, InvalidConfig());
-        // minStake * nMax >= 10^27, written as minStake >= ceil(10^27 / nMax) to avoid overflow.
-        require(
-            _config.minStake >= (_TAIKO_SUPPLY + _config.nMax - 1) / _config.nMax, InvalidConfig()
-        );
         require(
             _config.missLimit != 0 && _config.missLimit <= _config.missReleaseLimit
                 && _config.missReleaseLimit <= type(uint16).max,
@@ -559,7 +552,9 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @dev Gives a seatless bond the lowest empty seat and resets the seat's miss count; reverts
-    /// with `NoEmptySeat` if every seat is held. Moves no other bond.
+    /// with `NoEmptySeat` if every seat is held, which `minStake` does not prevent: every seat can
+    /// be held at once. Seats go in the order calls execute, whatever the stake; moves no other
+    /// bond.
     /// @param $ The staking storage.
     /// @param _bondId The bond id.
     /// @param _bond The bond, which holds no seat.

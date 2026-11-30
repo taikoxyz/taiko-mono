@@ -539,7 +539,7 @@ contract TestGenerateEtnaGenesis is GenerateGenesisTestBase {
             total += amount;
         }
         (address seed,) = premintAt(0);
-        assertEq(btoken.balanceOf(seed), 7_812_500 ether);
+        assertEq(btoken.balanceOf(seed), 1_000_000 ether);
         assertEq(btoken.totalSupply(), total);
 
         // The clock is the timestamp, so a block-number timepoint would find no checkpoint and

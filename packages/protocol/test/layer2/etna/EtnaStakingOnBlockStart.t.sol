@@ -8,7 +8,7 @@ import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 /// @dev The block-start call: miss counting, missed-signature penalties, seat releases and the
 /// candidate snapshot. The penalty cases scale the spec's small examples by m = minStake =
-/// 7,812,500 TAIKO, the least minStake the constructor allows with 128 seats.
+/// 7,812,500 TAIKO, the base's minStake.
 contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
     /// @dev Consensus private keys: K_i is the key of private key i. K9's prefix is 0x03.
     uint256 private constant _K1 = 1;
@@ -19,7 +19,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
     /// @dev minStake.
     uint256 private constant _M = MIN_STAKE;
 
-    /// @dev The least minStake with 64 seats, ceil(10^27 / 64), which is 2m.
+    /// @dev The minStake of the 64-seat deployment, 2m.
     uint256 private constant _M64 = 2 * MIN_STAKE;
 
     /// @dev The stakes `_seatZeroTwoFive` seats in seats 0, 2 and 5.

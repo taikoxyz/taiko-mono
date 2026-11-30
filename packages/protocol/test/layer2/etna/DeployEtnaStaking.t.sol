@@ -139,8 +139,10 @@ contract DeployEtnaStakingTest is EtnaStakingTestBase {
         vm.setEnv("EVIDENCE_WINDOW_BLOCKS", vm.toString(_EVIDENCE_WINDOW));
 
         // The empty variables read as their defaults, an empty DEPLOYMENT_SALT as zero. The defaults
-        // are the base's values except missLimit, missSlashBps and missReleaseLimit, whose
-        // defaults are the specification's references, 21,600 L2 blocks, 100 and 64,800 L2 blocks.
+        // are the base's values except minStake, missLimit, missSlashBps and missReleaseLimit,
+        // whose defaults are the specification's references, 1,000,000 TAIKO, 21,600 L2 blocks,
+        // 100 and 64,800 L2 blocks.
+        cfg.minStake = 1_000_000 ether;
         cfg.missLimit = 21_600;
         cfg.missSlashBps = 100;
         cfg.missReleaseLimit = 64_800;

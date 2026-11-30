@@ -11,9 +11,10 @@ import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 /// snapshot records, exit heights, forfeiture flags and key registrations under random sequences
 /// of registrations, top-ups, exits, withdrawals, double-sign slashes, forfeitures, block-start
 /// calls and L2 blocks.
-/// @dev The deployment has 8 seats, missLimit 2, missReleaseLimit 4 and minStake 1.25 * 10^26, so
-/// 8 * minStake is TAIKO's 10^27 supply; the stand-in token mints freely, so more bonds than seats
-/// can reach m. A run of misses is penalized at counts 2 and 4 and released at 4.
+/// @dev The deployment has 8 seats, missLimit 2, missReleaseLimit 4 and minStake 1.25 * 10^26.
+/// minStake does not limit how many bonds can meet the seat conditions, and the stand-in token
+/// mints freely, so more bonds than seats reach m and every seat can be held at once; the handler
+/// then expects `NoEmptySeat`. A run of misses is penalized at counts 2 and 4 and released at 4.
 /// Foundry runs a separate campaign per invariant function and asserts only that function in it,
 /// so every invariant also asserts that the handler saw no violation of any kind.
 /// forge-config: default.invariant.depth = 50

@@ -36,7 +36,14 @@ that a penalty that leaves a bond its seat changes the candidate only if it lowe
 floor(effStake / vpUnit) or takes the total below `minTotalStake`, which follows from the records
 and total the snapshot already writes. And they state that the block-start call to a staking
 address that holds no code removes an empty account there (EIP-161, CONS-3.2-13), which is the EL's
-behaviour.
+behaviour. Of the spec's later changes this package already follows one, the admission rule and
+deployment constraints of spec commit `1338bbee0b0b5dd8f7f8c49ee9075dcbbcf8f4ec`: `minStake` has no
+bound tied to TAIKO's supply, only `minStake` ≥ `vpUnit`, its reference is 1,000,000 TAIKO, and
+every seat can be held at once, so a call that would then give a bond a seat reverts
+(STAKE-4.1-14a, START-10-12, PARAM-11-7). It does not yet follow two others:
+`e721ca822bf86f47179e2b3f422ebefa63e6d622`, in which `EtnaSignalService` keeps no received-signal
+cache, and `48baa3d5ee8206bb4246b1934b2cb7e32f39ce1f`, in which the origin record's fifth word holds
+`forcedInclusionDelay` and `maxAnchorAge`, which the schedule calls read.
 
 ## Contracts
 
@@ -174,20 +181,22 @@ required rulesets throughout.
 `EtnaStaking` is an upgradeable L2 proxy whose owner is the DAO's execution address on L2. Its stake
 is bridged TAIKO, the immutable `token`. Every parameter is an immutable that the constructor
 checks: the L1 chain id and `inbox`, the Etna Inbox proxy, which the double-sign chain domain binds;
-`vpUnit` at least 867,361,738 and `minStake` at least `vpUnit` with `minStake × nMax` ≥ 10^27,
-TAIKO's fixed supply; `nMax` in [1, 128]; 1 ≤ `missLimit` ≤ `missReleaseLimit` ≤ 65,535;
-`missSlashBps` and `forfeitBps` in [1, 10,000]; `slashBountyBps` below 10,000; `withdrawalDelay` in
-[1, 2^48) L2 blocks; and a non-zero `slashSink` other than `token` (`SlashSinkIsToken`), since a
-bridged token may refuse transfers to its own address, which would make every slash, forfeiture and
-penalty revert.
+`vpUnit` at least 867,361,738 and `minStake` at least `vpUnit`; `nMax` in [1, 128];
+1 ≤ `missLimit` ≤ `missReleaseLimit` ≤ 65,535; `missSlashBps` and `forfeitBps` in [1, 10,000];
+`slashBountyBps` below 10,000; `withdrawalDelay` in [1, 2^48) L2 blocks; and a non-zero `slashSink`
+other than `token` (`SlashSinkIsToken`), since a bridged token may refuse transfers to its own
+address, which would make every slash, forfeiture and penalty revert.
 
 - Seats: a bond can hold one of the `nMax` seats only while it is issued, unwithdrawn, has no exit
   and has effStake ≥ `minStake`. It takes the lowest empty seat at registration and in a top-up that
   leaves a seatless bond meeting these conditions, reverting `NoEmptySeat` if every seat is held,
-  and no other call gives it one. It releases the seat in the call that ends one of the conditions,
-  and in the block-start call in which its seat's miss count reaches `missReleaseLimit`; such a bond
-  still meets every condition but holds no seat until its owner's next top-up. It never moves
-  another bond, and taking or releasing a seat resets the seat's miss count. The key-to-seat
+  and no other call gives it one. Seats go to bonds in the order their calls execute, whatever their
+  stake, and `minStake` does not limit how many bonds can meet the conditions, so every seat can be
+  held at once (STAKE-4.1-14a); a rejected registration registers no bond and a rejected top-up adds
+  no stake. It releases the seat in the call that ends one of the conditions, and in the block-start
+  call in which its seat's miss count reaches `missReleaseLimit`; such a bond still meets every
+  condition but holds no seat until its owner's next top-up. It never moves another bond, and
+  taking or releasing a seat resets the seat's miss count. The key-to-seat
   mapping, the seat table and the lookups `seatOfBond` and `bondInSeat` are live: every call that
   takes or releases a seat updates them in that call.
 - `register(publicKey, amount, popSig)`: a 33-byte compressed consensus key with a proof of
@@ -349,12 +358,11 @@ store open and never read EIP-4788),
 `remoteSignalService` to SIGNAL_SERVICE, and the `etna` block. It holds INBOX_PROXY as `inbox`, the
 L1 TAIKO token as `l1TaikoToken`, the staking owner (the DAO's execution address on L2), the slash
 sink, every staking parameter as a decimal string, `unsettledLimit` (U) and `evidenceWindowBlocks`.
-The example uses the reference values `minStake` 7,812,500 TAIKO (7,812,500 × 10^18 base units, the
-least value with which 128 seats cover TAIKO's 10^27 supply), `vpUnit` 10^9 and `nMax` 128,
-`slashBountyBps` and `forfeitBps` 1,000, U 151,200, a 151,200-block evidence window and
-`withdrawalDelay` 302,402 L2 blocks, U + 2 + the window. Its `missLimit` 3,600, `missSlashBps` 1,000
-and `missReleaseLimit` 10,800, which the shared vectors also use, are not the specification's
-references, 21,600 (about one day at 4 s blocks), 100 and 64,800 (about three days);
+The example uses the reference values `minStake` 1,000,000 TAIKO (10^24 base units), `vpUnit` 10^9
+and `nMax` 128, `slashBountyBps` and `forfeitBps` 1,000, U 151,200, a 151,200-block evidence
+window and `withdrawalDelay` 302,402 L2 blocks, U + 2 + the window. Its `missLimit` 3,600,
+`missSlashBps` 1,000 and `missReleaseLimit` 10,800, which the shared vectors also use, are not the
+specification's references, 21,600 (about one day at 4 s blocks), 100 and 64,800 (about three days);
 `DeployEtnaStaking` defaults to those. The generator refuses a `withdrawalDelay` below
 `unsettledLimit + 2 + evidenceWindowBlocks` and everything the `EtnaStaking` constructor would
 refuse. Then run `GENESIS_CONFIG=<config> pnpm genesis:gen` and build the genesis from the base
@@ -441,7 +449,7 @@ the proxy with CONTRACT_OWNER, the DAO's execution address on L2, so no one else
 `predict` gives the three addresses in advance. The EL, the nodes and both guests build in the proxy
 and implementation addresses, so take them from the build that is released: any byte change to
 `EtnaStakingDeployer`, `EtnaStaking` or `ERC1967Proxy`, metadata included, moves both. The script
-reads the configuration through `LibEtnaStakingEnv`, defaults `minStake` to 7,812,500 TAIKO and
+reads the configuration through `LibEtnaStakingEnv`, defaults `minStake` to 1,000,000 TAIKO and
 refuses a `withdrawalDelay` below U + 2 + EVIDENCE_WINDOW_BLOCKS.
 [The switch scripts](#switching-from-unzen) list its inputs and the readiness builder's checks of
 the deployment.

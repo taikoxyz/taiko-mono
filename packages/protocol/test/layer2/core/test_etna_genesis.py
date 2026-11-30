@@ -586,6 +586,16 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             staking={"withdrawalDelay": self.fixture.word(302401)})
         self._build()
 
+    def test_accepts_min_stake_of_any_size_from_vp_unit(self):
+        # The reference minStake, 10^24 base units with 128 seats, is the configuration's own, and
+        # nothing ties minStake to TAIKO's supply: minStake equal to vpUnit is accepted too.
+        self.assertEqual(self.config["etna"]["minStake"], str(10**24))
+        self.assertEqual(self.config["etna"]["nMax"], "128")
+        self._build()
+        self._etna(minStake=str(10**9))
+        self.predeploys = self.fixture.predeploys(staking={"minStake": self.fixture.word(10**9)})
+        self._build()
+
     def test_refuses_each_constructor_bound(self):
         # Each bound EtnaStaking's constructor enforces, refused in the configuration and,
         # with the configuration intact, in the immutables of the generated alloc.
@@ -594,8 +604,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             ("nMax", 129, r"nMax 129 is not in \[1, 128\]"),
             ("vpUnit", 867_361_737, "vpUnit 867361737 is below 867361738"),
             ("minStake", 999_999_999, "minStake 999999999 is below vpUnit 1000000000"),
-            ("minStake", 10**27 // 128 - 1, "minStake 7812499999999999999999999 times nMax 128 "
-             r"is below 10\^27, TAIKO's supply"),
             ("missLimit", 0, r"missLimit 0 is not in \[1, 65535\]"),
             ("missLimit", 65_536, r"missLimit 65536 is not in \[1, 65535\]"),
             # The configuration's missReleaseLimit is 10,800.
@@ -649,8 +657,8 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         other = address_word("0x" + "cc" * 20)
         for staking, token, label, value in (
                 ({"l1ChainId": word(1)}, None, "EtnaStakingImpl l1ChainId", word(1)),
-                ({"minStake": word(7_812_500 * 10**18 + 1)}, None, "EtnaStakingImpl minStake",
-                 word(7_812_500 * 10**18 + 1)),
+                ({"minStake": word(10**24 + 1)}, None, "EtnaStakingImpl minStake",
+                 word(10**24 + 1)),
                 ({"vpUnit": word(10**9 + 1)}, None, "EtnaStakingImpl vpUnit", word(10**9 + 1)),
                 ({"missLimit": word(3601)}, None, "EtnaStakingImpl missLimit", word(3601)),
                 ({"missSlashBps": word(999)}, None, "EtnaStakingImpl missSlashBps", word(999)),
@@ -719,7 +727,7 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         cases = (
             # Numbers are decimal strings, so no amount passes through a lossy JSON number.
             ({"nMax": 128}, "etna.nMax must be a decimal string"),
-            ({"minStake": "0x67637d2d4c5b2400000000"}, "etna.minStake must be a decimal string"),
+            ({"minStake": "0xd3c21bcecceda1000000"}, "etna.minStake must be a decimal string"),
             ({"vpUnit": "01000000000"}, "etna.vpUnit must be a decimal string"),
             ({"missLimit": "-1"}, "etna.missLimit must be a decimal string"),
             ({"missReleaseLimit": None}, "etna.missReleaseLimit must be a decimal string"),

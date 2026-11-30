@@ -116,14 +116,13 @@ DEPLOYMENT = {
 assert DEPLOYMENT["staking"] == "0x1670010000000000000000000000000000010003"
 assert DEPLOYMENT["token"] == "0x1670010000000000000000000000000000000007"
 # The staking contract's bounds (spec 11): vp_unit is at least ceil(10^27 / MaxTotalVotingPower);
-# minStake is at least vp_unit, and n_max seats at minStake hold at least 10^27 base units;
+# minStake is at least vp_unit, with no bound tied to TAIKO's supply;
 # 1 <= n_max <= 128 and 1 <= missLimit <= missReleaseLimit <= 65,535; missSlashBps and forfeitBps
 # are in (0, 10,000]
 # and slashBountyBps is below 10,000; 1 <= U <= 262,144; withdrawalDelay is at least U + 2 + the
 # evidence window and below 2^48.
 assert DEPLOYMENT["vp_unit"] >= -(-TAIKO_SUPPLY // MAX_TOTAL_VOTING_POWER) == 867_361_738
 assert DEPLOYMENT["min_stake"] >= DEPLOYMENT["vp_unit"]
-assert DEPLOYMENT["n_max"] * DEPLOYMENT["min_stake"] >= TAIKO_SUPPLY
 assert 1 <= DEPLOYMENT["n_max"] <= 128
 assert 1 <= DEPLOYMENT["miss_limit"] <= DEPLOYMENT["miss_release_limit"] <= 65_535
 assert 0 < DEPLOYMENT["miss_slash_bps"] <= 10_000 and 0 < DEPLOYMENT["forfeit_bps"] <= 10_000
@@ -2971,7 +2970,6 @@ def check_staking_params(params):
     """The staking contract's deployment bounds (spec 11) on the fields a block-start case sets."""
     assert params["vp_unit"] >= -(-TAIKO_SUPPLY // MAX_TOTAL_VOTING_POWER)
     assert params["min_stake"] >= params["vp_unit"]
-    assert params["n_max"] * params["min_stake"] >= TAIKO_SUPPLY
     assert 1 <= params["n_max"] <= 128
     assert 1 <= params["miss_limit"] <= params["miss_release_limit"] <= 65_535
     assert 0 < params["miss_slash_bps"] <= 10_000
@@ -3026,7 +3024,7 @@ def on_block_start():
     minStake."""
     m = DEPLOYMENT["min_stake"]
     base = {field: DEPLOYMENT[field] for field in BLOCK_START_FIELDS}
-    n_max_64 = {"n_max": 64, "min_stake": 2 * m}  # ceil(10^27 / 64) = 2m
+    n_max_64 = {"n_max": 64, "min_stake": 2 * m}
     limits_30 = {"miss_limit": 10, "miss_release_limit": 30}
     cases = (
         # name, overrides, registration amounts, prior calls' missBitmaps, the call's missBitmap

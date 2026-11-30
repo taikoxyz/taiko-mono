@@ -255,9 +255,9 @@ expectGeneratorRejects "etna.nMax 129 is not in [1, 128]" 'config.etna.nMax = "1
 # missLimit <= missReleaseLimit <= 65,535; the example's missLimit is 3,600.
 expectGeneratorRejects "etna.missReleaseLimit 3599 is not in [3600, 65535]" \
   'config.etna.missReleaseLimit = "3599";'
-# ceil(10^27 / 3) = 333...334, so one wei below it is refused where a floor would accept it.
-expectGeneratorRejects "etna.minStake * etna.nMax is below 10^27" \
-  'config.etna.nMax = "3"; config.etna.minStake = "333333333333333333333333333";'
+# minStake may not be below vpUnit, 10^9 in the example; nothing else bounds it.
+expectGeneratorRejects "etna.minStake 999999999 is below etna.vpUnit 1000000000" \
+  'config.etna.minStake = "999999999";'
 expectGeneratorRejects "etna.stakingOwner must be a non-zero address" \
   'delete config.etna.stakingOwner;'
 

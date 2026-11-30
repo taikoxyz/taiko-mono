@@ -11,15 +11,14 @@ import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 /// @dev Required: TAIKO_TOKEN (the bridged TAIKO token on L2), L1_CHAIN_ID, INBOX_PROXY (the Etna
 /// Inbox proxy on L1), ETNA_WITHDRAWAL_DELAY (L2 blocks), ETNA_SLASH_BOUNTY_BPS, ETNA_SLASH_SINK
 /// and ETNA_FORFEIT_BPS. Optional, with the reference value when unset or empty: ETNA_MIN_STAKE
-/// in token base units (7,812,500 TAIKO), ETNA_VP_UNIT (10^9), ETNA_N_MAX (128), ETNA_MISS_LIMIT
+/// in token base units (1,000,000 TAIKO), ETNA_VP_UNIT (10^9), ETNA_N_MAX (128), ETNA_MISS_LIMIT
 /// (21,600), ETNA_MISS_SLASH_BPS (100) and ETNA_MISS_RELEASE_LIMIT (64,800). An optional variable
 /// that is set but malformed reverts instead of falling back to its default. `readConfig` checks
 /// no bounds: `EtnaStaking`'s constructor does. `checkWithdrawalDelay` checks the one bound the constructor cannot see.
 /// @custom:security-contact security@taiko.xyz
 library LibEtnaStakingEnv {
-    /// @dev `minStake` when ETNA_MIN_STAKE is unset or empty: 10^27 / 128, so 128 seats cover
-    /// TAIKO's fixed supply.
-    uint256 internal constant DEFAULT_MIN_STAKE = 7_812_500 ether;
+    /// @dev `minStake` when ETNA_MIN_STAKE is unset or empty: 1,000,000 TAIKO, the reference value.
+    uint256 internal constant DEFAULT_MIN_STAKE = 1_000_000 ether;
 
     /// @dev `vpUnit` when ETNA_VP_UNIT is unset or empty.
     uint256 internal constant DEFAULT_VP_UNIT = 1e9;

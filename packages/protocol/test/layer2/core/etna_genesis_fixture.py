@@ -42,7 +42,7 @@ ADDRESSES = {
 }
 # The example devnet's EtnaStaking parameters, as the configuration writes them: decimal strings.
 STAKING = {
-    "minStake": "7812500000000000000000000",
+    "minStake": "1000000000000000000000000",
     "vpUnit": "1000000000",
     "nMax": "128",
     "missLimit": "3600",
@@ -55,9 +55,9 @@ STAKING = {
 # The devnet premint: one minStake to each of two accounts, with the account's `_balances` slot,
 # `cast index address <account> 301`.
 PREMINT = (
-    ("0x00000000000000000000000000000000000b0b01", 7_812_500 * 10**18,
+    ("0x00000000000000000000000000000000000b0b01", 10**24,
      "0xb43779fb31257a5e2eabd4e39d4171a06a27f87597d295849362041ab97313a9"),
-    ("0x00000000000000000000000000000000000b0b02", 7_812_500 * 10**18,
+    ("0x00000000000000000000000000000000000b0b02", 10**24,
      "0xa383dce1425d05d1db447f980875e8c15a802f482b633fa02175ff234984440f"),
 )
 # An account outside the premint, and its `_balances` slot.

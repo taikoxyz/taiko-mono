@@ -22,7 +22,8 @@ abstract contract EtnaStakingTestBase is CommonTest {
     /// @dev The L2 chain id the base runs on.
     uint256 internal constant L2_CHAIN_ID = 167_001;
 
-    /// @dev The reference parameters.
+    /// @dev The base's parameters. MIN_STAKE is a valid minStake above the reference 1,000,000
+    /// TAIKO, kept so that the tests' fixtures and stakes stay as they were.
     uint256 internal constant L1_CHAIN_ID = 1;
     address internal constant INBOX = 0x1111111111111111111111111111111111111111;
     uint256 internal constant MIN_STAKE = 7_812_500 ether;

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Etna (BREAKING, spec #22425 at 1338bbee0): `EtnaStaking` no longer requires
+  `minStake × nMax ≥ 10^27`; of `minStake` its constructor requires only `minStake ≥ vpUnit`. Every
+  seat can then be held at once: a registration, or a top-up that would give a seatless bond a seat,
+  reverts `NoEmptySeat` and no bond takes a seat until one is released. The reference and default
+  `minStake` is 1,000,000 TAIKO, in `LibEtnaStakingEnv` and the example devnet configuration
+  `genesis_config_etna.js`. `build_etna_genesis.py` and the genesis generator no longer refuse a
+  smaller `minStake`.
 - Etna (BREAKING, spec #22425 at 178d7a7a6): the Etna contracts are added. On L1, `EtnaInbox`
   (`IEtnaInbox`), its first implementation `EtnaInboxBootstrap` and `LibEtnaForcedInclusion`; on L2,
   `EtnaStaking` (`IEtnaStaking`), `EtnaStakingDeployer` and `LibCometVote`

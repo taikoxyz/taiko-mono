@@ -47,16 +47,23 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         assertEq(new EtnaStaking(cfg).nMax(), 128, "128 seats");
     }
 
-    /// @dev minStake * nMax must reach 10^27, TAIKO's fixed supply: 10^27 / 128 base units exactly
-    /// deploys and one less reverts.
-    function test_constructor_RevertWhen_MinStakeTimesNMaxBelowSupply() external {
+    /// @dev minStake has no bound tied to TAIKO's 10^27 supply (STAKE-4.1-14a, START-10-12,
+    /// PARAM-11-7): the reference 1,000,000 TAIKO with 128 seats deploys, as does minStake equal
+    /// to vpUnit, while one base unit below vpUnit still reverts.
+    function test_constructor_AcceptsMinStakeOfAnySizeFromVpUnit() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.nMax = 128;
-        cfg.minStake = 7_812_499_999_999_999_999_999_999;
-        _assertInvalidConfig(cfg, "one below the supply bound");
+        cfg.minStake = 1_000_000 ether;
+        EtnaStaking deployed = new EtnaStaking(cfg);
+        assertEq(deployed.minStake(), 1_000_000 ether, "the reference minStake");
+        assertEq(deployed.nMax(), 128, "with 128 seats");
+        assertLt(cfg.minStake * cfg.nMax, 1e27, "below the old supply bound");
 
-        cfg.minStake = 7_812_500_000_000_000_000_000_000;
-        assertEq(new EtnaStaking(cfg).minStake(), cfg.minStake, "at the supply bound");
+        cfg.minStake = cfg.vpUnit;
+        assertEq(new EtnaStaking(cfg).minStake(), cfg.vpUnit, "minStake equal to vpUnit");
+
+        cfg.minStake = cfg.vpUnit - 1;
+        _assertInvalidConfig(cfg, "minStake one below vpUnit");
     }
 
     function test_constructor_RevertWhen_VpUnitBelowBound() external {

@@ -10,9 +10,10 @@ const { BigNumber } = ethers;
 const IMPLEMENTATION_SLOT =
     "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 
+// TAIKO's fixed total supply in base units, which the premint may not exceed.
+const TAIKO_SUPPLY = BigNumber.from(10).pow(27);
 // The bounds EtnaStaking's constructor enforces; a predeploy runs no constructor, so the generator
 // enforces them instead.
-const TAIKO_SUPPLY = BigNumber.from(10).pow(27);
 const MAX_SEATS = 128;
 const MIN_VP_UNIT = 867_361_738;
 const BPS = 10_000;
@@ -148,12 +149,6 @@ export function checkEtnaConfig(config: Config): EtnaParams {
     if (minStake.lt(vpUnit)) {
         throw new Error(
             `genesis config: etna.minStake ${minStake} is below etna.vpUnit ${vpUnit}`,
-        );
-    }
-    // minStake * nMax >= 10^27, checked as the constructor does: minStake >= ceil(10^27 / nMax).
-    if (minStake.lt(TAIKO_SUPPLY.add(nMax).sub(1).div(nMax))) {
-        throw new Error(
-            "genesis config: etna.minStake * etna.nMax is below 10^27, TAIKO's supply",
         );
     }
     inRange(params.missLimit, "etna.missLimit", 1, MAX_MISS_LIMIT);

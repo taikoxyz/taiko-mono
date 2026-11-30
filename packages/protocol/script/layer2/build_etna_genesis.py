@@ -128,8 +128,9 @@ TOKEN_DECIMALS = 18
 # The ERC20Vault's `bridgedToCanonical` and `canonicalToBridged` mappings.
 BRIDGED_TO_CANONICAL_SLOT = 301
 CANONICAL_TO_BRIDGED_SLOT = 302
-# The bounds EtnaStaking's constructor enforces.
+# TAIKO's fixed total supply in base units, which the premint may not exceed.
 TAIKO_SUPPLY = 10**27
+# The bounds EtnaStaking's constructor enforces.
 MAX_SEATS = 128
 MIN_VP_UNIT = 867_361_738
 BPS = 10_000
@@ -374,9 +375,6 @@ def check_staking_numbers(values, label, least_delay):
     if values["minStake"] < values["vpUnit"]:
         raise ValueError(label + "minStake " + str(values["minStake"]) + " is below vpUnit "
                          + str(values["vpUnit"]))
-    if values["minStake"] * values["nMax"] < TAIKO_SUPPLY:
-        raise ValueError(label + "minStake " + str(values["minStake"]) + " times nMax "
-                         + str(values["nMax"]) + " is below 10^27, TAIKO's supply")
     in_range("missLimit", 1, MAX_MISS_LIMIT)
     if not values["missLimit"] <= values["missReleaseLimit"] <= MAX_MISS_LIMIT:
         raise ValueError(label + "missReleaseLimit " + str(values["missReleaseLimit"])

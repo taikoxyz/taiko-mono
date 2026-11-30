@@ -6,8 +6,8 @@ const base = require("./genesis_config.js");
 
 const CHAIN_ID = 167001;
 
-// 7,812,500 TAIKO in base units, one minStake.
-const PREMINT_PER_SEED_ACCOUNT = "7812500000000000000000000";
+// 1,000,000 TAIKO in base units, one minStake.
+const PREMINT_PER_SEED_ACCOUNT = "1000000000000000000000000";
 
 module.exports = Object.assign({}, base, {
   chainId: CHAIN_ID,
@@ -29,7 +29,8 @@ module.exports = Object.assign({}, base, {
     l1TaikoToken: "0x00000000000000000000000000000000000100cc",
     // The staking owner, the DAO's execution address on L2: on this devnet, the contract owner.
     stakingOwner: base.contractOwner,
-    minStake: "7812500000000000000000000",
+    // The reference minStake, 1,000,000 TAIKO in base units.
+    minStake: "1000000000000000000000000",
     vpUnit: "1000000000",
     nMax: "128",
     missLimit: "3600",

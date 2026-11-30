@@ -1343,7 +1343,7 @@ class VectorsTest(unittest.TestCase):
         for name, suffix in (("staking", "10003"), ("token", "7")):
             self.assertEqual(V["deployment"][name], "0x167001" + suffix.rjust(34, "0"), name)
         # The staking contract's bounds: vp_unit at least ceil(10^27 / MaxTotalVotingPower),
-        # minStake at least vp_unit and n_max seats at minStake at least 10^27 base units,
+        # minStake at least vp_unit, with no bound tied to TAIKO's supply,
         # 1 <= n_max <= 128, 1 <= missLimit <= missReleaseLimit <= 65,535, both penalty rates in
         # (0, 10,000], the
         # bounty below 10,000, 1 <= U <= 262,144, and withdrawalDelay at least U + 2 + the
@@ -1351,7 +1351,6 @@ class VectorsTest(unittest.TestCase):
         self.assertEqual(-(-(10**27) // ((2**63 - 1) // 8)), 867_361_738)
         self.assertGreaterEqual(d["vp_unit"], 867_361_738)
         self.assertGreaterEqual(d["min_stake"], d["vp_unit"])
-        self.assertGreaterEqual(d["min_stake"] * d["n_max"], 10**27)
         self.assertTrue(1 <= d["n_max"] <= 128)
         self.assertTrue(1 <= d["miss_limit"] <= d["miss_release_limit"] <= 65_535)
         self.assertTrue(0 < d["miss_slash_bps"] <= 10_000)
@@ -2894,7 +2893,6 @@ class VectorsTest(unittest.TestCase):
             self.assertTrue(1 <= params["n_max"] <= 128, name)
             self.assertGreaterEqual(params["vp_unit"], 867_361_738, name)
             self.assertGreaterEqual(params["min_stake"], params["vp_unit"], name)
-            self.assertGreaterEqual(params["min_stake"] * params["n_max"], 10**27, name)
             self.assertTrue(
                 1 <= params["miss_limit"] <= params["miss_release_limit"] <= 65_535, name
             )
@@ -2965,7 +2963,7 @@ class VectorsTest(unittest.TestCase):
             [int(r["word2"], 16) >> 8 for r in c["power_floor"]["expect"]["records"]], [2, 1, 1]
         )
         self.assertEqual(eff_stakes("power_floor")[0], 5 * m // 2)
-        # n_max 64 needs minStake of at least ceil(10^27 / 64) = 2m.
+        # The n_max 64 cases deploy with minStake 2m.
         for name in ("n_max_64_bit_100", "n_max_64_records"):
             self.assertEqual(c[name]["overrides"], {"n_max": "64", "min_stake": str(2 * m)}, name)
         self.assertEqual(int(c["n_max_64_bit_100"]["call"]["miss_bitmap"]) >> 100 & 1, 1)

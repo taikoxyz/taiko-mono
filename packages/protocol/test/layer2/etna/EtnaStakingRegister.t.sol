@@ -20,6 +20,14 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
     uint256 private constant _CK_A = 0xC0A;
     uint256 private constant _CK_B = 0xC0B;
 
+    /// @dev The reference minStake (1,000,000 TAIKO) and seat count.
+    uint256 private constant _REF_MIN_STAKE = 1_000_000 ether;
+    uint256 private constant _REF_N_MAX = 128;
+
+    /// @dev The private key of the first bond `_fillReference` registers; bond i has key
+    /// `_FILL_PK + i`, and keys above the last are free.
+    uint256 private constant _FILL_PK = 1000;
+
     // ---------------------------------------------------------------
     // register
     // ---------------------------------------------------------------
@@ -223,6 +231,132 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         vm.prank(Bob);
         staking.withdraw(bondId, Bob);
         assertEq(token.balanceOf(Bob), MIN_STAKE + 1, "withdrawn");
+    }
+
+    // ---------------------------------------------------------------
+    // Every seat held at the reference configuration
+    // ---------------------------------------------------------------
+
+    /// @dev Vector 14a.j: with nMax 128 and the reference minStake of 10^24 base units, 128 bonds
+    /// of minStake take seats 0 to 127 in the order they register, 128 * minStake being far below
+    /// TAIKO's 10^27 supply.
+    function test_register_ReferenceMinStakeFillsEverySeat() external {
+        _deployReference(MISS_LIMIT, MISS_RELEASE_LIMIT);
+        assertLt(_REF_MIN_STAKE * _REF_N_MAX, 1e27, "below the supply");
+        for (uint256 i; i < _REF_N_MAX; ++i) {
+            assertEq(
+                _registerExpectingSeat(_FILL_PK + i, Bob, _REF_MIN_STAKE, uint8(i)), i, "bond id"
+            );
+        }
+        _assertSeatsInOrder(_REF_N_MAX, "seats 0 to 127");
+        assertEq(staking.bondCount(), _REF_N_MAX, "bond count");
+        assertEq(token.balanceOf(address(staking)), _REF_N_MAX * _REF_MIN_STAKE, "stake held");
+    }
+
+    /// @dev Vector 14a.h: with every seat held by a bond of minStake, a registration with ten
+    /// times minStake reverts `NoEmptySeat`: it registers no bond, pulls no stake, leaves its key
+    /// unused and moves no seated bond.
+    function test_register_RevertWhen_EverySeatHeldAtReferenceMinStake() external {
+        _fillReference(MISS_LIMIT, MISS_RELEASE_LIMIT);
+        uint256 amount = 10 * _REF_MIN_STAKE;
+        _fund(Carol, amount);
+        uint256 pk = _FILL_PK + _REF_N_MAX;
+
+        _assertRegisterReverts(
+            Carol,
+            EtnaTestKeys.publicKey(pk),
+            amount,
+            EtnaVoteKeys.popSig(pk, staking, Carol),
+            IEtnaStaking.NoEmptySeat.selector,
+            "ten times minStake"
+        );
+
+        assertEq(staking.bondCount(), _REF_N_MAX, "no bond issued");
+        _assertBondForKey(EtnaTestKeys.ckAddr(pk), false, 0, "key unused");
+        assertEq(token.balanceOf(Carol), amount, "nothing pulled");
+        _assertSeatsInOrder(_REF_N_MAX, "no seated bond moved");
+    }
+
+    /// @dev Vector 14a.i: the bond in seat 7 exits, then a registration with exactly minStake that
+    /// executes first takes seat 7, and a later one with ten times minStake reverts `NoEmptySeat`:
+    /// seats go in call order, whatever the stake.
+    function test_register_FreedSeatGoesToTheFirstCallWhateverItsStake() external {
+        _fillReference(MISS_LIMIT, MISS_RELEASE_LIMIT);
+        _requestExit(7);
+        _assertBondInSeat(7, false, 0, "seat 7 freed");
+
+        uint256 first = _FILL_PK + _REF_N_MAX;
+        assertEq(
+            _registerExpectingSeat(first, Carol, _REF_MIN_STAKE, 7),
+            _REF_N_MAX,
+            "the first call's bond"
+        );
+        _assertSeatOfBond(_REF_N_MAX, true, 7, "the first call takes seat 7");
+
+        uint256 later = first + 1;
+        uint256 amount = 10 * _REF_MIN_STAKE;
+        _fund(David, amount);
+        _assertRegisterReverts(
+            David,
+            EtnaTestKeys.publicKey(later),
+            amount,
+            EtnaVoteKeys.popSig(later, staking, David),
+            IEtnaStaking.NoEmptySeat.selector,
+            "the later, larger call"
+        );
+
+        assertEq(staking.bondCount(), _REF_N_MAX + 1, "only the first call's bond");
+        assertEq(token.balanceOf(David), amount, "nothing pulled");
+        _assertSeatOfBond(7, false, 0, "the exited bond");
+        for (uint256 seat; seat < _REF_N_MAX; ++seat) {
+            _assertBondInSeat(
+                uint8(seat), true, seat == 7 ? _REF_N_MAX : seat, "every other seat kept"
+            );
+        }
+    }
+
+    /// @dev Vectors 14c.i and 16.g: with every seat held, a top-up that would give a seatless bond
+    /// a seat reverts `NoEmptySeat` and leaves its effStake unchanged, both for bond A, released
+    /// at missReleaseLimit while still above minStake, and for bond B, released by a penalty that
+    /// took it below minStake and topped up back to exactly minStake. Once a seat is released, the
+    /// same top-up takes it.
+    /// missLimit 1 and missReleaseLimit 2: the first missed signature costs B a tenth of minStake
+    /// and its seat; the second costs A its seat at the limit.
+    function test_topUp_RevertWhen_EverySeatHeldAndTheBondWouldTakeOne() external {
+        _deployReference(1, 2);
+        uint256 a = _register(_FILL_PK, Bob, 2 * _REF_MIN_STAKE);
+        uint256 b = _register(_FILL_PK + 1, Carol, _REF_MIN_STAKE);
+        for (uint256 i = 2; i < _REF_N_MAX; ++i) {
+            _register(_FILL_PK + i, Bob, _REF_MIN_STAKE);
+        }
+        _blockStart(1, 3);
+        _assertSeatOfBond(b, false, 0, "B released below minStake");
+        _blockStart(1, 1);
+        _assertSeatOfBond(a, false, 0, "A released at the limit");
+        assertGe(staking.bondAt(a).effStake, _REF_MIN_STAKE, "A still at or above minStake");
+        assertLt(staking.bondAt(b).effStake, _REF_MIN_STAKE, "B below minStake");
+
+        // Two new bonds take the freed seats 0 and 1, so every seat is held again.
+        _register(_FILL_PK + _REF_N_MAX, David, _REF_MIN_STAKE);
+        _register(_FILL_PK + _REF_N_MAX + 1, David, _REF_MIN_STAKE);
+        _assertBondInSeat(0, true, _REF_N_MAX, "seat 0 retaken");
+        _assertBondInSeat(1, true, _REF_N_MAX + 1, "seat 1 retaken");
+
+        _assertTopUpFindsNoSeat(a, 1, "A, one base unit");
+        uint256 shortfall = _REF_MIN_STAKE - staking.bondAt(b).effStake;
+        _assertTopUpFindsNoSeat(b, shortfall, "B, back to minStake");
+
+        // A seat released by an exit goes to the next top-up that needs one.
+        _requestExit(_REF_N_MAX);
+        _fund(Carol, shortfall);
+        vm.expectEmit(address(staking));
+        emit IEtnaStaking.TopUpDeposited(b, shortfall);
+        vm.expectEmit(address(staking));
+        emit IEtnaStaking.SeatTaken(b, 0);
+        vm.prank(Carol);
+        staking.topUp(b, shortfall);
+        assertEq(staking.bondAt(b).effStake, _REF_MIN_STAKE, "B at exactly minStake");
+        _assertTopUpFindsNoSeat(a, 1, "A, again with every seat held");
     }
 
     // ---------------------------------------------------------------
@@ -442,6 +576,83 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
     // ---------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------
+
+    /// @dev Deploys a staking contract with the reference minStake and nMax and the given miss
+    /// limits, the rest as the base's.
+    function _deployReference(uint256 _missLimit, uint256 _missReleaseLimit) private {
+        IEtnaStaking.Config memory cfg = _config();
+        cfg.minStake = _REF_MIN_STAKE;
+        cfg.nMax = _REF_N_MAX;
+        cfg.missLimit = _missLimit;
+        cfg.missReleaseLimit = _missReleaseLimit;
+        staking = _deploy(cfg);
+    }
+
+    /// @dev Deploys as `_deployReference` and has Bob register 128 bonds of minStake, bond i with
+    /// key `_FILL_PK + i` in seat i.
+    function _fillReference(uint256 _missLimit, uint256 _missReleaseLimit) private {
+        _deployReference(_missLimit, _missReleaseLimit);
+        for (uint256 i; i < _REF_N_MAX; ++i) {
+            _register(_FILL_PK + i, Bob, _REF_MIN_STAKE);
+        }
+    }
+
+    /// @dev Asserts that each of the first `_n` seats holds the bond of its own number, and that
+    /// bond the seat.
+    function _assertSeatsInOrder(uint256 _n, string memory _label) private view {
+        for (uint256 seat; seat < _n; ++seat) {
+            _assertBondInSeat(uint8(seat), true, seat, _label);
+            _assertSeatOfBond(seat, true, uint8(seat), _label);
+        }
+    }
+
+    /// @dev Funds bond `_bondId`'s owner with `_amount` and asserts that its top-up reverts
+    /// `NoEmptySeat`, leaving the bond's effStake, seat and the contract's balance unchanged.
+    function _assertTopUpFindsNoSeat(
+        uint256 _bondId,
+        uint256 _amount,
+        string memory _label
+    )
+        private
+    {
+        address owner = staking.bondAt(_bondId).owner;
+        _fund(owner, _amount);
+        uint256 effStake = staking.bondAt(_bondId).effStake;
+        assertGe(effStake + _amount, staking.minStake(), string.concat(_label, ": would seat"));
+        uint256 held = token.balanceOf(address(staking));
+
+        vm.expectRevert(IEtnaStaking.NoEmptySeat.selector);
+        vm.prank(owner);
+        staking.topUp(_bondId, _amount);
+
+        assertEq(staking.bondAt(_bondId).effStake, effStake, string.concat(_label, ": effStake"));
+        assertEq(token.balanceOf(address(staking)), held, string.concat(_label, ": no stake"));
+        _assertSeatOfBond(_bondId, false, 0, _label);
+    }
+
+    /// @dev Funds `_owner` with `_amount` and has it register the key of `_pk`, expecting
+    /// `Registered` with seat `_seat`.
+    function _registerExpectingSeat(
+        uint256 _pk,
+        address _owner,
+        uint256 _amount,
+        uint8 _seat
+    )
+        private
+        returns (uint256 bondId_)
+    {
+        _fund(_owner, _amount);
+        (uint8 prefix, bytes32 x) = EtnaTestKeys.fallbackKey(_pk);
+        bytes memory publicKey = EtnaTestKeys.publicKey(_pk);
+        bytes memory pop = EtnaVoteKeys.popSig(_pk, staking, _owner);
+        uint256 next = staking.bondCount();
+        vm.expectEmit(address(staking));
+        emit IEtnaStaking.Registered(
+            next, _owner, EtnaTestKeys.ckAddr(_pk), prefix, x, _amount, _seat
+        );
+        vm.prank(_owner);
+        bondId_ = staking.register(publicKey, _amount, pop);
+    }
 
     /// @dev `topUp` and `requestExit` from the zero address, which default storage names as the
     /// owner, and `withdraw` from Alice, each revert `UnknownBond` without a storage write.

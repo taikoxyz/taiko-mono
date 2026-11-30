@@ -31,9 +31,9 @@ interface IEtnaStaking {
         /// @notice The Etna Inbox proxy on L1, which the double-sign chain domain binds; nonzero.
         address inbox;
         /// @notice The least stake of a registration and the least effStake of a seated bond, in
-        /// token base units; at least `vpUnit`, and `minStake * nMax` is at least 10^27, TAIKO's
-        /// fixed total supply, so a bond that comes to meet the seat conditions finds an empty
-        /// seat.
+        /// token base units; at least `vpUnit`. It does not limit how many bonds can meet the seat
+        /// conditions, so every seat can be held at once, and a call that would then give a bond a
+        /// seat reverts `NoEmptySeat`.
         uint256 minStake;
         /// @notice The token base units per unit of voting power; at least 867,361,738, so the
         /// power of all seated bonds together stays within CometBFT's limit.
