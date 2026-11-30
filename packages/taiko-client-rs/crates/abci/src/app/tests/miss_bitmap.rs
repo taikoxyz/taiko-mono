@@ -740,3 +740,131 @@ proptest! {
         prop_assert_eq!(accepted, response::ProcessProposal::Accept);
     }
 }
+
+/// Installs, at the next finalized L1 block 66, the Inbox `inbox` whose rules schedule is
+/// `schedule`, with real proofs; returns that block's anchor witness.
+fn install_schedule_at_66(
+    fx: &Fixture,
+    app: &App<MockL1, MockEngine>,
+    inbox: &crate::test_utils::InboxStorage,
+    schedule: U256,
+) -> crate::AnchorWitness {
+    use crate::test_utils::{
+        TestState, anchor_witness_in, filler_accounts, inbox_account, l1_header,
+    };
+    let mut accounts = filler_accounts();
+    let mut account = inbox_account(fx.params.inbox, inbox);
+    account.4.push((crate::l1::layout::inbox::slot(293), schedule));
+    accounts.push(account);
+    let state = TestState::new(accounts);
+    let header = l1_header(66, Fixture::l1_timestamp(66));
+    app.l1().insert_block(header.clone(), state.clone());
+    app.l1().set_finalized(66);
+    anchor_witness_in(&state, fx.params.inbox, header)
+}
+
+/// The key-to-seat reads `app`'s EL was asked for: those of the parent's missing validators.
+fn seat_reads(app: &App<MockL1, MockEngine>) -> usize {
+    let snapshot = snapshot_slots();
+    app.engine()
+        .calls()
+        .into_iter()
+        .filter(|call| {
+            matches!(call, EngineCall::StorageAt { slots, .. }
+                if !slots.iter().all(|slot| snapshot.contains(slot)))
+        })
+        .count()
+}
+
+/// A block under a ruleset this node lacks is refused by ProcessProposal at once, and makes a cold
+/// FinalizeBlock wait for an upgrade, before either reads the parent's key-to-seat words, which
+/// only ruleset 0's `missBitmap` needs: an EL that keeps failing that read retryably holds no
+/// verdict up, and one that answers it malformed halts nothing. Under ruleset 0 the same EL
+/// failures keep their effect: ProcessProposal waits on the retryable one and FinalizeBlock halts
+/// on the malformed one.
+#[tokio::test]
+async fn the_ruleset_is_selected_before_the_seat_word_read() {
+    let fx = fixture();
+    let seat_3 = words(&[0, 0x0301, 0, 0]);
+    let down = || EngineError::Transport("eth_getStorageAt answered JSON-RPC error -32000".into());
+    for unsupported in [true, false] {
+        let schedule = if unsupported { U256::from(1) << 48 } else { U256::ZERO };
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = node(&fx, dir.path(), &seat_3).await;
+        let flags = last_commit(&app, &[C, A, C, C]);
+        let witness = install_schedule_at_66(&fx, &app, &fx.inbox, schedule);
+        let env = super::proposal::hand_built(&app, Some(witness), None, 8);
+        app.engine().state().storage_script.extend((0..64).map(|_| Err(down())));
+        let req = process_with(&app, &env, &flags);
+        let verdict =
+            tokio::time::timeout(Duration::from_millis(300), process(&mut app, req.clone())).await;
+        if unsupported {
+            assert_eq!(verdict.ok(), Some(response::ProcessProposal::Reject));
+            assert_eq!(app.halt.as_deref(), Some("unsupported_ruleset"));
+            assert_eq!(seat_reads(&app), 0, "no seat word is read");
+        } else {
+            assert!(verdict.is_err(), "ruleset 0 waits on the EL: {verdict:?}");
+            assert!(seat_reads(&app) > 0);
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut cold = node(&fx, dir.path(), &seat_3).await;
+        install_schedule_at_66(&fx, &cold, &fx.inbox, schedule);
+        cold.engine().state().storage_script.push_back(Err(EngineError::BadReply("null".into())));
+        let decided = tokio::time::timeout(
+            Duration::from_millis(50),
+            finalize(&mut cold, finalize_req(&req)),
+        )
+        .await;
+        if unsupported {
+            assert!(decided.is_err(), "FinalizeBlock waits for ruleset support: {decided:?}");
+            assert_eq!(seat_reads(&cold), 0, "no seat word is read");
+            assert!(cold.pending.is_none());
+            assert!(!dir.path().join("fatal-evidence.txt").exists());
+        } else {
+            assert!(
+                matches!(&decided, Ok(Err(AbciError::SafetyHalt(m))) if m.contains("key-to-seat")),
+                "ruleset 0 halts on a malformed seat word reply: {decided:?}"
+            );
+        }
+    }
+}
+
+/// PrepareProposal checks the block's ruleset and stop under the anchor it chose before any EL
+/// read: under a ruleset this node lacks it proposes nothing, even when the EL answers the
+/// checkpoint ancestry read of a moved anchor malformed, and it reads no key-to-seat word. Under
+/// ruleset 0 the same malformed answer halts.
+#[tokio::test]
+async fn prepare_selects_the_ruleset_before_any_el_read() {
+    let fx = fixture();
+    let seat_3 = words(&[0, 0x0301, 0, 0]);
+    for unsupported in [true, false] {
+        let schedule = if unsupported { U256::from(1) << 48 } else { U256::ZERO };
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = node(&fx, dir.path(), &seat_3).await;
+        let flags = last_commit(&app, &[C, A, C, C]);
+        // The moved anchor proves a checkpoint at 3, which the node checks against the block its
+        // EL holds there; the EL answers with a header of another number.
+        install_schedule_at_66(&fx, &app, &fx.inbox_with(3), schedule);
+        let wrong = committed_block(4);
+        app.engine().state().chain.insert(3, wrong);
+        let mut req = prepare_req(&app, next_height(&app), bft_time(&app));
+        req.local_last_commit = Some(extended_commit_info(&flags));
+        let result = app.handle(Request::PrepareProposal(req)).await;
+        if unsupported {
+            assert!(
+                matches!(&result, Ok(Response::PrepareProposal(r)) if r.txs.is_empty()),
+                "{result:?}"
+            );
+            assert_eq!(app.halt.as_deref(), Some("unsupported_ruleset"));
+            assert!(
+                !app.engine().calls().contains(&EngineCall::HeaderByNumber(3)),
+                "no checkpoint ancestry read"
+            );
+            assert_eq!(seat_reads(&app), 0, "no seat word is read");
+        } else {
+            assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
+        }
+    }
+}

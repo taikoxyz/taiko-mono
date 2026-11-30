@@ -1066,36 +1066,39 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         };
         verify_commit(&pair.commit, &pair.block.header, &state.signers, &chain_id)
             .map_err(|e| LanderError::Safety(e.to_string()))?;
-        let (miss_bitmap, next_signers, reads) =
-            self.decide_at_parent(snapshot, state, &missing).await?;
         let bft_secs = u64::try_from(pair.block.header.time.unix_timestamp())
             .map_err(|_| LanderError::Safety("negative BFT block timestamp".into()))?;
         let signers = state.signers.entries();
         let parent_signers = state.parent_signers.as_ref().map(Validators::entries);
-        let facts = verify_envelope(
-            envelope,
-            EnvelopeContext {
-                bft_time_secs: bft_secs,
-                proposer: pair.block.header.proposer_address,
-                signers: &signers,
-                parent_signers: parent_signers.as_deref().unwrap_or_default(),
-                miss_bitmap,
-                parent: &state.parent,
-                parent_anchor: &state.anchor,
-                generation: snapshot.generation,
-                recovery: snapshot.recovery.as_ref(),
-                genesis: &snapshot.genesis,
-                timing: state.timing,
-                params: &self.params,
-                forced_cursor: state.forced_cursor,
-            },
-        )
-        .map_err(|e| match e {
+        let context = EnvelopeContext {
+            bft_time_secs: bft_secs,
+            proposer: pair.block.header.proposer_address,
+            signers: &signers,
+            parent_signers: parent_signers.as_deref().unwrap_or_default(),
+            miss_bitmap: 0,
+            parent: &state.parent,
+            parent_anchor: &state.anchor,
+            generation: snapshot.generation,
+            recovery: snapshot.recovery.as_ref(),
+            genesis: &snapshot.genesis,
+            timing: state.timing,
+            params: &self.params,
+            forced_cursor: state.forced_cursor,
+        };
+        let lander_error = |e| match e {
             crate::validate::ValidationError::UnsupportedRuleset { rules } => {
                 LanderError::UnsupportedRuleset { rules }
             }
             other => LanderError::Safety(other.to_string()),
-        })?;
+        };
+        // The block's ruleset and stop are selected before the parent's staking words are read:
+        // a block under a ruleset this software lacks pauses preparation, never failing on a
+        // read only ruleset 0's `missBitmap` and signing-set decision need.
+        crate::validate::select_envelope_rules(&envelope, context).map_err(lander_error)?;
+        let (miss_bitmap, next_signers, reads) =
+            self.decide_at_parent(snapshot, state, &missing).await?;
+        let facts = verify_envelope(envelope, EnvelopeContext { miss_bitmap, ..context })
+            .map_err(lander_error)?;
         let probe_context = || {
             format!(
                 "L2 {}, entry {}, parent {} ({}), anchor {} ({})",
@@ -3292,11 +3295,14 @@ mod tests {
         }
     }
 
-    /// Software lacking a selected ruleset pauses without treating certified history as invalid.
+    /// Software lacking a selected ruleset pauses without treating certified history as invalid,
+    /// and before it reads the parent's staking words, which only ruleset 0's `missBitmap` and
+    /// signing-set decision need.
     #[tokio::test]
     async fn unsupported_inherited_ruleset_pauses_batch_authentication() {
-        let fixture = Arc::new(Fixture::new(0, 6));
-        let b = builder(fixture.clone(), limits(6));
+        let source = TrackingSource::new(Fixture::new(0, 6));
+        let fixture = source.fixture();
+        let b = source.builder(6);
         let snapshot = &fixture.snapshot;
         b.check_snapshot(snapshot).unwrap();
         let start = b.checkpoint(snapshot).await.unwrap();
@@ -3305,8 +3311,14 @@ mod tests {
         // This method receives an already-authenticated inherited anchor. A future ruleset
         // changes no framing, and software support is checked before ruleset-zero predicates.
         state.anchor.inbox.rules_schedule = U256::from(1) << 48;
+        let reads = source.staking_reads.lock().unwrap().len();
         let error =
             b.authenticate_block(snapshot, &mut state, &fixture.blocks[&2]).await.unwrap_err();
+        assert_eq!(
+            source.staking_reads.lock().unwrap().len(),
+            reads,
+            "no staking word of the parent is read before the ruleset is refused"
+        );
         assert!(matches!(error, LanderError::UnsupportedRuleset { rules: 1 }), "{error}");
         assert!(
             error.to_string().contains("ruleset 1") && error.to_string().contains("upgrade"),

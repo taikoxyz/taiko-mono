@@ -341,6 +341,51 @@ pub struct EnvelopeContext<'a> {
     pub forced_cursor: u64,
 }
 
+/// The checks of [`verify_envelope`] that select the block's ruleset and stop
+/// ([`abci::app::select_block_rules`]), none of which reads staking state. A caller that reads
+/// the parent's staking words for the block's `missBitmap` runs this first, so a block under a
+/// ruleset this software lacks reports [`ValidationError::UnsupportedRuleset`] before that read.
+/// `context.miss_bitmap` and `context.proposer` are not read.
+pub fn select_envelope_rules(
+    envelope: &EtnaEnvelope,
+    context: EnvelopeContext<'_>,
+) -> Result<(), ValidationError> {
+    abci::app::select_block_rules(
+        &chain_context(&context),
+        context.params,
+        envelope,
+        envelope.block.header.number,
+        context.bft_time_secs,
+    )
+    .map(drop)
+    .map_err(validation_error)
+}
+
+/// The committed chain `context` describes, as the ABCI app's block rules take it.
+fn chain_context<'a>(context: &EnvelopeContext<'a>) -> ChainContext<'a> {
+    ChainContext {
+        recovery: context.recovery,
+        genesis: context.genesis,
+        timing: context.timing,
+        generation: context.generation,
+        parent: context.parent,
+        anchor: context.parent_anchor,
+        forced_cursor: context.forced_cursor,
+        signers: context.signers,
+        parent_signers: context.parent_signers,
+    }
+}
+
+/// An ABCI rejection as a [`ValidationError`]: an unsupported ruleset keeps its own variant.
+fn validation_error(rejection: abci::app::Rejection) -> ValidationError {
+    match rejection {
+        abci::app::Rejection::Rule(rules::RuleViolation::UnsupportedRuleset { rules }) => {
+            ValidationError::UnsupportedRuleset { rules }
+        }
+        other => ValidationError::Etna(other.to_string()),
+    }
+}
+
 /// The validators of `parent_signers`, the set that signs the parent, that `last_commit`, the
 /// block's LastCommit, lists without a commit for the parent block (an absent or nil entry), in
 /// CometBFT order ([`abci::miss::missing_addresses`]): as in stock CometBFT, its i-th entry is the
@@ -380,19 +425,8 @@ pub fn verify_envelope(
     envelope: EtnaEnvelope,
     context: EnvelopeContext<'_>,
 ) -> Result<BlockFacts, ValidationError> {
-    let chain = ChainContext {
-        recovery: context.recovery,
-        genesis: context.genesis,
-        timing: context.timing,
-        generation: context.generation,
-        parent: context.parent,
-        anchor: context.parent_anchor,
-        forced_cursor: context.forced_cursor,
-        signers: context.signers,
-        parent_signers: context.parent_signers,
-    };
     let validated = abci::app::validate_block(
-        &chain,
+        &chain_context(&context),
         context.params,
         &envelope,
         envelope.block.header.number,
@@ -400,12 +434,7 @@ pub fn verify_envelope(
         context.proposer,
         context.miss_bitmap,
     )
-    .map_err(|e| match e {
-        abci::app::Rejection::Rule(rules::RuleViolation::UnsupportedRuleset { rules }) => {
-            ValidationError::UnsupportedRuleset { rules }
-        }
-        other => ValidationError::Etna(other.to_string()),
-    })?;
+    .map_err(validation_error)?;
     let header = &envelope.block.header;
     let next_parent = ParentInfo {
         number: header.number,

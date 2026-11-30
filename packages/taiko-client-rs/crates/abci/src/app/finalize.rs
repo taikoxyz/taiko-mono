@@ -43,7 +43,7 @@ use super::{
     deadline,
     last_commit::committed_flags,
     unix_secs,
-    validate::{Rejection, Validated, validate_block},
+    validate::{Rejection, Validated, select_block_rules, validate_selected_block},
 };
 use crate::{
     committee::{self, SignerSet, SignerSource},
@@ -162,9 +162,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Validates the decided block of `req` at `height` on the committed `state` without a
     /// `ProcessProposal` verdict, as SYNC-9-1 requires of a block this node did not judge live:
     /// its `decided_last_commit` must list the replica's set that signs the parent
-    /// ([`committed_flags`]), its `missBitmap` comes from the key-to-seat words of the missing
-    /// validators in the committed parent's post-state ([`App::decided_miss_bitmap`]), then
-    /// [`validate_block`] (waiting while this node lacks the block's ruleset), a moved anchor's
+    /// ([`committed_flags`]); [`select_block_rules`] selects its ruleset, waiting while this
+    /// node lacks it, before its `missBitmap` comes from the key-to-seat words of the missing
+    /// validators in the committed parent's post-state ([`App::decided_miss_bitmap`]); then the
+    /// rest of [`validate_block`](super::validate::validate_block)
+    /// ([`validate_selected_block`]), a moved anchor's
     /// own-L1 finality ([`App::confirm_anchor`]) and checkpoint ancestry
     /// ([`App::confirm_checkpoint`]), then the forced decision ([`App::confirm_forced`]).
     /// Transactions that are not exactly one envelope wait while their anchor header is not yet
@@ -197,18 +199,13 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 return Err(invalid_block(height, &Rejection::from(error)));
             }
         };
-        let miss_bitmap = self.decided_miss_bitmap(state, height, &committed).await?;
-        let mut validated = loop {
-            match validate_block(
-                &state.chain_context(),
-                &self.params,
-                &env,
-                height,
-                bft_secs,
-                req.proposer_address,
-                miss_bitmap,
-            ) {
-                Ok(validated) => break validated,
+        let chain = state.chain_context();
+        // The block's ruleset and stop are selected before the parent's key-to-seat words are
+        // read, so a block under a ruleset this software lacks waits for an upgrade, never fails
+        // on a read only ruleset 0's `missBitmap` needs.
+        let anchor = loop {
+            match select_block_rules(&chain, &self.params, &env, height, bft_secs) {
+                Ok(anchor) => break anchor,
                 Err(Rejection::Rule(crate::rules::RuleViolation::UnsupportedRuleset { rules })) => {
                     self.confirm_unsupported_rules(state, height, bft_secs, &env).await?;
                     tracing::warn!(height, rules, "waiting for ruleset support; upgrade the node");
@@ -217,6 +214,18 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 Err(error) => return Err(invalid_block(height, &error)),
             }
         };
+        let miss_bitmap = self.decided_miss_bitmap(state, height, &committed).await?;
+        let mut validated = validate_selected_block(
+            &chain,
+            &self.params,
+            &env,
+            height,
+            bft_secs,
+            req.proposer_address,
+            miss_bitmap,
+            anchor,
+        )
+        .map_err(|error| invalid_block(height, &error))?;
         if let Some(witness) = &env.anchor {
             self.confirm_anchor(height, &witness.l1_header).await?;
             self.confirm_checkpoint(state, height, &validated.anchor).await?;

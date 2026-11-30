@@ -130,7 +130,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let finalized = self.l1_read("L1 finalized read", self.l1.finalized_number()).await?;
         set_u64(AbciMetrics::l1_finality_lag(), finalized.saturating_sub(state.anchor.number));
         let n = self.anchor_to_propose(state, height, finalized, unix_secs(req.time)).await?;
-        let (mut anchor, mut anchor_state) = self.choose_anchor(state, height, n).await?;
+        let bft_secs = unix_secs(req.time);
+        let (mut anchor, mut anchor_state) = self.choose_anchor(state, height, n, bft_secs).await?;
         let index = state.forced_cursor;
         let entry = if index < anchor_state.inbox.forced_inclusion_tail {
             match self.forced_entry(&anchor_state, index).await {
@@ -151,7 +152,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
                         %error,
                         "no forced witness under the parent's anchor; moving the anchor"
                     );
-                    (anchor, anchor_state) = self.choose_anchor(state, height, finalized).await?;
+                    (anchor, anchor_state) =
+                        self.choose_anchor(state, height, finalized, bft_secs).await?;
                     Some(self.forced_entry(&anchor_state, index).await?)
                 }
                 Err(error) => return Err(error),
@@ -159,15 +161,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         } else {
             None
         };
-        rules::check_rules_schedule(
-            anchor_state.inbox.rules_schedule,
-            &state.parent,
-            rules::block_timestamp(
-                state.parent.timestamp,
-                unix_secs(req.time),
-                anchor_state.timestamp,
-            ),
-        )?;
         self.prefetch_fallback_keys(state, &anchor_state).await?;
         let miss_bitmap = self.miss_bitmap(state, &committed).await?;
         let expected = expected_header(
@@ -431,6 +424,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// The anchor of the block at `height` on top of `state`: L1 block `n` (never below the
     /// parent's), with its witness when the anchor moves or at `H0` ([`App::anchor_candidate`]).
     ///
+    /// The block's ruleset and stop under that anchor at BFT time `bft_secs` are checked next
+    /// ([`rules::check_rules_schedule`]), before any EL read: a ruleset this software lacks or a
+    /// planned stop proposes nothing, and nothing after it reads the EL, the queue entry or the
+    /// parent's key-to-seat words.
+    ///
     /// A moved anchor whose proven `lastCheckpoint` does not name a block of the local chain
     /// ([`App::check_anchor_checkpoint`]) proposes nothing, and the refusal is an alert: a
     /// checkpoint above the parent leaves signing closed until the chain reaches it, a hash that
@@ -441,8 +439,14 @@ impl<L: L1Source, E: Engine> App<L, E> {
         state: &AppState,
         height: u64,
         n: u64,
+        bft_secs: u64,
     ) -> Result<(Option<AnchorWitness>, AnchorState), Rejection> {
         let (witness, anchor) = self.anchor_candidate(state, height, n).await?;
+        rules::check_rules_schedule(
+            anchor.inbox.rules_schedule,
+            &state.parent,
+            rules::block_timestamp(state.parent.timestamp, bft_secs, anchor.timestamp),
+        )?;
         if witness.is_some() &&
             let Err(rejection) = self.check_anchor_checkpoint(state, &anchor).await
         {

@@ -315,7 +315,7 @@ pub(super) fn hand_forced_envelope(
 
 /// The envelope of [`hand_envelope`] without a forced witness, its block built by
 /// [`simple_block`] from `tx_list` when given and its header carrying `miss_bitmap`.
-fn hand_built(
+pub(super) fn hand_built(
     app: &App<MockL1, MockEngine>,
     anchor: Option<AnchorWitness>,
     tx_list: Option<Bytes>,
