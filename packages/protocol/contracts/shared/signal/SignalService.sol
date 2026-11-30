@@ -63,6 +63,7 @@ contract SignalService is EssentialContract, ISignalService {
     /// @dev Cache for received signals, namespaced by VERSION so a version bump invalidates cache
     /// entries together with the checkpoints they were derived from.
     /// @dev Once written, subsequent verifications can skip the merkle proof validation.
+    /// @dev Written only by `proveSignalReceived`. The Bridge does not populate it.
     /// Does NOT reuse the pacaya slot.
     mapping(uint256 version => mapping(bytes32 signalSlot => bool received)) internal
         _receivedSignals;
@@ -110,6 +111,9 @@ contract SignalService is EssentialContract, ISignalService {
 
     /// @inheritdoc ISignalService
     /// @dev This function may revert.
+    /// @dev The Bridge does not call this function. It checks signals with `verifySignalReceived`
+    /// and relies on its own message status, so it never writes the cache. The cache is written
+    /// only for callers that prove a signal here, to verify it later with an empty proof.
     function proveSignalReceived(
         uint64 _chainId,
         address _app,
@@ -265,14 +269,20 @@ contract SignalService is EssentialContract, ISignalService {
         }
     }
 
+    /// @dev Reverts unless the signal is proven, or for an empty proof, cached as received.
+    /// @param _chainId The chain the signal was sent on.
+    /// @param _app The address that sent the signal.
+    /// @param _signal The signal.
+    /// @param _proof The encoded hop proof, or empty to check the cache.
     function _verifySignalReceived(
         uint64 _chainId,
         address _app,
         bytes32 _signal,
         bytes calldata _proof
     )
-        private
+        internal
         view
+        virtual
     {
         require(_app != address(0), ZERO_ADDRESS());
         require(_signal != bytes32(0), ZERO_VALUE());

@@ -51,6 +51,23 @@ func (q *envelopeQueue) put(id uint64, envelope *preconf.Envelope) {
 	metrics.DriverPreconfEnvelopeCachedCounter.Inc()
 }
 
+// remove deletes the envelope with the given id and hash from the queue, if it is tracked.
+func (q *envelopeQueue) remove(id uint64, hash common.Hash) {
+	q.lock.Lock()
+	defer q.lock.Unlock()
+
+	for i, item := range q.envelopes {
+		if item == nil {
+			return // no more items
+		}
+		if item.id == id && item.envelope.Payload.BlockHash == hash {
+			copy(q.envelopes[i:], q.envelopes[i+1:])
+			q.envelopes[len(q.envelopes)-1] = nil
+			return
+		}
+	}
+}
+
 // get retrieves a previously stored envelope item or nil if it does not exist.
 func (q *envelopeQueue) get(id uint64, hash common.Hash) *preconf.Envelope {
 	q.lock.RLock()

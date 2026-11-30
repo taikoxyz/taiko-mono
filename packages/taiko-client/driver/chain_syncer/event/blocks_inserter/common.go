@@ -182,6 +182,24 @@ func createExecutionPayloads(
 		"signature", common.Bytes2Hex(attributes.L1Origin.Signature[:]),
 	)
 
+	// Preparing a payload can move the head to its parent and overwrites the L1 origin stored at
+	// its height, so keep both to restore them if the built block does not have the expected hash.
+	var (
+		prevHead     *types.Header
+		prevL1Origin *rawdb.L1Origin
+	)
+	if meta.ExpectedBlockHash != nil {
+		if prevHead, err = cli.L2.HeaderByNumber(ctx, nil); err != nil {
+			return nil, fmt.Errorf("failed to fetch L2 head: %w", err)
+		}
+		if prevL1Origin, err = cli.L2.L1OriginByID(ctx, meta.BlockID); err != nil {
+			if err.Error() != ethereum.NotFound.Error() {
+				return nil, fmt.Errorf("failed to get L1Origin by ID %d: %w", meta.BlockID, err)
+			}
+			prevL1Origin = nil
+		}
+	}
+
 	// Step 1, prepare a payload
 	fcRes, err := cli.L2Engine.ForkchoiceUpdate(
 		ctx,
@@ -217,6 +235,22 @@ func createExecutionPayloads(
 		"withdrawalsHash", payload.WithdrawalsHash,
 	)
 
+	if meta.ExpectedBlockHash != nil && payload.BlockHash != *meta.ExpectedBlockHash {
+		if err := restoreHead(ctx, cli, prevHead); err != nil {
+			return nil, err
+		}
+		if prevL1Origin != nil {
+			if _, err := cli.L2Engine.UpdateL1Origin(ctx, prevL1Origin); err != nil {
+				return nil, fmt.Errorf("failed to restore L1Origin %d: %w", meta.BlockID, err)
+			}
+		}
+		return nil, &preconf.BlockHashMismatchError{
+			BlockID:  meta.BlockID.Uint64(),
+			Expected: *meta.ExpectedBlockHash,
+			Actual:   payload.BlockHash,
+		}
+	}
+
 	// Step 3, execute the payload
 	execStatus, err := cli.L2Engine.NewPayload(ctx, payload)
 	if err != nil {
@@ -227,6 +261,19 @@ func createExecutionPayloads(
 	}
 
 	return payload, nil
+}
+
+// restoreHead sets the head back to the given block after a prepared payload is discarded.
+func restoreHead(ctx context.Context, cli *rpc.Client, head *types.Header) error {
+	fcRes, err := cli.L2Engine.ForkchoiceUpdate(ctx, &engine.ForkchoiceStateV1{HeadBlockHash: head.Hash()}, nil)
+	if err != nil {
+		return fmt.Errorf("failed to restore head %s: %w", head.Hash(), err)
+	}
+	if fcRes.PayloadStatus.Status != engine.VALID {
+		return fmt.Errorf("unexpected ForkchoiceUpdate response status when restoring head: %s", fcRes.PayloadStatus.Status)
+	}
+
+	return nil
 }
 
 // isKnownCanonicalProposal checks if all blocks in the given proposal are in the canonical chain already,
@@ -780,9 +827,16 @@ func InsertPreconfBlockFromEnvelope(
 	payloadID := args.Id()
 
 	var (
-		u256BaseFee    = uint256.Int(envelope.Payload.BaseFeePerGas)
-		safeCheckpoint *verifiedCheckpoint
+		u256BaseFee       = uint256.Int(envelope.Payload.BaseFeePerGas)
+		safeCheckpoint    *verifiedCheckpoint
+		expectedBlockHash *common.Hash
 	)
+
+	// Envelopes built locally through the preconfirmation API carry no block hash yet. When an
+	// envelope carries one, the block built from it must have that hash.
+	if envelope.Payload.BlockHash != (common.Hash{}) {
+		expectedBlockHash = &envelope.Payload.BlockHash
+	}
 
 	// The checkpoint lookup must use the rpc.Client for this L1 environment.
 	// Passing a client from another L1 network would make the cached checkpoint invalid.
@@ -822,8 +876,9 @@ func InsertPreconfBlockFromEnvelope(
 				IsForcedInclusion:  envelope.IsForcedInclusion,
 				BuildPayloadArgsID: payloadID,
 			},
-			BaseFee:     u256BaseFee.ToBig(),
-			Withdrawals: make([]*types.Withdrawal, 0),
+			BaseFee:           u256BaseFee.ToBig(),
+			Withdrawals:       make([]*types.Withdrawal, 0),
+			ExpectedBlockHash: expectedBlockHash,
 		},
 		decompressedTxs,
 		safeCheckpoint,

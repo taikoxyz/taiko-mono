@@ -853,7 +853,7 @@ abstract contract SgxVerifierTestBase is Test {
         address instance
     )
         internal
-        view
+        pure
         returns (bytes memory)
     {
         bytes32 h = LibPublicInput.hashPublicInputs(aggHash, verifierAddr, instance, CHAIN_ID);

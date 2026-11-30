@@ -1,10 +1,30 @@
 package preconf
 
 import (
+	"fmt"
 	"math/big"
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
+	"github.com/ethereum/go-ethereum/common"
 )
+
+// BlockHashMismatchError is returned when the block built from a preconfirmation payload has a
+// different hash than the one the payload carries.
+type BlockHashMismatchError struct {
+	BlockID  uint64
+	Expected common.Hash
+	Actual   common.Hash
+}
+
+// Error implements the error interface.
+func (e *BlockHashMismatchError) Error() string {
+	return fmt.Sprintf(
+		"block %d built with hash %s, payload carries %s",
+		e.BlockID,
+		e.Actual.Hex(),
+		e.Expected.Hex(),
+	)
+}
 
 // Envelope is the decoded, validated form of a preconfirmation gossip message
 // used inside the driver. It is decoupled from `eth.ExecutionPayloadEnvelope`

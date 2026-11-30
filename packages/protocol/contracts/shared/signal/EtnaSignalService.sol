@@ -5,6 +5,9 @@ import { SignalService } from "./SignalService.sol";
 
 /// @title EtnaSignalService
 /// @notice Verifies signals against counterpart chain state roots on either side of the bridge.
+/// It keeps no received-signal cache: every proof is checked against a root it resolves, and an
+/// empty proof is rejected, including for a signal an earlier implementation cached. The Bridge's
+/// message status, not this contract, keeps a message from being processed twice.
 /// @custom:security-contact security@taiko.xyz
 contract EtnaSignalService is SignalService {
     address private constant _BEACON_ROOTS = 0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02;
@@ -33,6 +36,24 @@ contract EtnaSignalService is SignalService {
     /// @return stateRoot_ The authenticated root. Reverts if the id has no usable root.
     function getStateRoot(uint64 _id) external view returns (bytes32 stateRoot_) {
         return _getStateRoot(_id);
+    }
+
+    /// @inheritdoc SignalService
+    /// @dev Verifies exactly like `verifySignalReceived` and writes nothing, so a Bridge that still
+    /// calls this function keeps working.
+    function proveSignalReceived(
+        uint64 _chainId,
+        address _app,
+        bytes32 _signal,
+        bytes calldata _proof
+    )
+        external
+        override
+        whenNotPaused
+        returns (uint256)
+    {
+        _verifySignalReceived(_chainId, _app, _signal, _proof);
+        return 0;
     }
 
     /// @inheritdoc SignalService
@@ -66,6 +87,22 @@ contract EtnaSignalService is SignalService {
             (, stateRoot_) = _beaconRoot(_blockId);
         }
         if (stateRoot_ == bytes32(0)) revert SS_CHECKPOINT_NOT_FOUND();
+    }
+
+    /// @inheritdoc SignalService
+    /// @dev Rejects an empty proof before the base contract can answer it from its cache.
+    function _verifySignalReceived(
+        uint64 _chainId,
+        address _app,
+        bytes32 _signal,
+        bytes calldata _proof
+    )
+        internal
+        view
+        override
+    {
+        if (_proof.length == 0) revert SS_EMPTY_PROOF();
+        super._verifySignalReceived(_chainId, _app, _signal, _proof);
     }
 
     /// @dev EIP-4788 accepts a single ABI word without a function selector.
