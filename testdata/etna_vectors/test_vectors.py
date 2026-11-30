@@ -1321,7 +1321,7 @@ class VectorsTest(unittest.TestCase):
                 "staking": "0x1670010000000000000000000000000000010003",
                 "token": "0x1670010000000000000000000000000000000007",
                 "l2_block_gas_limit": "45000000",
-                "min_stake": str(7_812_500 * 10**18),
+                "min_stake": str(1_000_000 * 10**18),
                 "vp_unit": str(10**9),
                 "n_max": "128",
                 "miss_limit": "3600",
@@ -2854,15 +2854,15 @@ class VectorsTest(unittest.TestCase):
         self.assertFalse(wide["usable"])
         self.assertIn("100", [r["seat"] for r in c["record_at_seat_100"]["records"]])
         # The largest usable set: a member in every seat at the reference minStake's power, so
-        # the snapshot total is TAIKO's supply and the powers sum to 10^18, below MAX. A reader
-        # that bounds the set below 128 members fails it.
+        # the snapshot total is 128 minStakes and the powers sum to 128 * 10^15, below MAX. A
+        # reader that bounds the set below 128 members fails it.
         full = c["full_128"]
         full_power = int(V["deployment"]["min_stake"]) // int(V["deployment"]["vp_unit"])
         self.assertEqual([r["seat"] for r in full["records"]], [str(s) for s in range(128)])
         self.assertEqual(powers("full_128"), [full_power] * 128)
-        self.assertEqual(sum(powers("full_128")), 10**18)
+        self.assertEqual(sum(powers("full_128")), 128 * 10**15)
         self.assertLess(sum(powers("full_128")), MAX_POWER_SUM)
-        self.assertEqual(int(full["snapshot_total_stake"]), 10**27)
+        self.assertEqual(int(full["snapshot_total_stake"]), 128 * 10**24)
         self.assertEqual(len({key for key, _, _ in map(record_member, full["records"])}), 128)
         self.assertTrue(full["usable"])
         self.assertEqual(len(full["signers"]), 128)

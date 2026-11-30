@@ -56,8 +56,8 @@ abstract contract EtnaStakingTestBase is CommonTest {
         staking = _deploy(_config());
     }
 
-    /// @dev The reference configuration, staking `token`.
-    function _config() internal view returns (IEtnaStaking.Config memory) {
+    /// @dev The base's configuration, staking `token`.
+    function _config() internal view virtual returns (IEtnaStaking.Config memory) {
         return IEtnaStaking.Config({
             token: address(token),
             l1ChainId: L1_CHAIN_ID,

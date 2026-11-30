@@ -95,7 +95,7 @@ DEPLOYMENT = {
     # the number of seats at their reference values; the miss limit, the miss release limit and
     # the three penalty rates, at the values of the client's test devnet (the miss limit's and the
     # release limit's references are 21,600 and 64,800, the miss penalty's 100).
-    "min_stake": 7_812_500 * TAIKO,
+    "min_stake": 1_000_000 * TAIKO,
     "vp_unit": 10**9,
     "n_max": 128,
     "miss_limit": 3_600,
@@ -2904,8 +2904,8 @@ def candidate(key_list):
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(scalar_key, wide_scalars))
     wide = {s: record(scalar_key(k), wrap_power) for s, k in enumerate(wide_scalars)}
-    # 128 members at the reference minStake's power: the whole supply staked, the most members a
-    # set has, with the powers summing to 10^18, below MAX.
+    # 128 members at the reference minStake's power: every seat held at minStake, the most
+    # members a set has, with the powers summing to 128 * 10^15, below MAX.
     full_power = DEPLOYMENT["min_stake"] // vp_unit
     full = {s: record(scalar_key(k), full_power) for s, k in enumerate(wide_scalars)}
 
@@ -2947,8 +2947,8 @@ def candidate(key_list):
     assert 2 * half == MAX_TOTAL_VOTING_POWER + 1 == 2**60
     total_wide = SNAPSHOT_RECORDS * wrap_power
     assert total_wide == 2**64 and total_wide % 2**64 == 0 < MAX_TOTAL_VOTING_POWER < total_wide
-    assert SNAPSHOT_RECORDS * full_power == 10**18 < MAX_TOTAL_VOTING_POWER
-    assert SNAPSHOT_RECORDS * full_power * vp_unit == TAIKO_SUPPLY
+    assert SNAPSHOT_RECORDS * full_power == 128 * 10**15 < MAX_TOTAL_VOTING_POWER
+    assert SNAPSHOT_RECORDS * full_power * vp_unit == SNAPSHOT_RECORDS * DEPLOYMENT["min_stake"]
     fallback_scalars = (1, 2)
     fallback = [fallback_key(k) for k in fallback_scalars]
     out = []
