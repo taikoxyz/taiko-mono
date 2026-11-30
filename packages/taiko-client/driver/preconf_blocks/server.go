@@ -1053,14 +1053,11 @@ func (s *PreconfBlockAPIServer) ValidateExecutionPayload(payload *eth.ExecutionP
 // if there is no payload in the cache, it will skip the operation.
 func (s *PreconfBlockAPIServer) ImportPendingBlocksFromCache(ctx context.Context) error {
 	var (
-		err         error
-		sawMismatch bool
-		tried       = make(map[*preconf.Envelope]bool)
+		err   error
+		tried = make(map[*preconf.Envelope]bool)
 	)
 	// An attempt that fails on a block hash mismatch, of the envelope or of a cached ancient, is
-	// followed by one with the latest envelope not tried yet. Once a mismatch has been seen, so is
-	// an attempt that leaves the head where it was, since that envelope may depend on an ancient
-	// that has been removed from the cache.
+	// followed by one with the latest envelope not tried yet.
 	for range maxTrackedPayloads {
 		latestPayload := s.envelopesCache.getLatestEnvelopeExcept(func(envelope *preconf.Envelope) bool {
 			return tried[envelope]
@@ -1072,15 +1069,6 @@ func (s *PreconfBlockAPIServer) ImportPendingBlocksFromCache(ctx context.Context
 			return err
 		}
 		tried[latestPayload] = true
-
-		var headBefore common.Hash
-		if sawMismatch {
-			head, err := s.rpc.L2.HeaderByNumber(ctx, nil)
-			if err != nil {
-				return fmt.Errorf("failed to fetch L2 head: %w", err)
-			}
-			headBefore = head.Hash()
-		}
 
 		log.Info(
 			"Found pending envelopes in the cache, try importing",
@@ -1099,23 +1087,8 @@ func (s *PreconfBlockAPIServer) ImportPendingBlocksFromCache(ctx context.Context
 		// An envelope that does not build its block hash has been removed from the cache, so go on
 		// with the latest envelope not tried yet, unless putting back the head failed.
 		var mismatch *preconf.BlockHashMismatchError
-		if errors.As(err, &mismatch) {
-			if mismatch.RestoreErr != nil {
-				return err
-			}
-			sawMismatch = true
-			continue
-		}
-		if err != nil || !sawMismatch {
+		if !errors.As(err, &mismatch) || mismatch.RestoreErr != nil {
 			return err
-		}
-
-		head, err := s.rpc.L2.HeaderByNumber(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("failed to fetch L2 head: %w", err)
-		}
-		if head.Hash() != headBefore {
-			return nil
 		}
 	}
 
