@@ -106,9 +106,10 @@ The Etna block-production and validation rules are in
   n_max ≤ 128 seats while it has no exit set and at least minStake, unless
   missed signatures released its seat (4.2); owner
   top-ups and exits take effect at once, and no bond is moved or removed to
-  admit another. Deployment sets minStake × n_max at or above TAIKO's fixed
-  supply, so a bond that meets the seat conditions finds an empty seat while L2
-  holds no more than that supply (section 12, item 11). Withdrawal waits
+  admit another. Seats go to bonds in the order their calls execute, and minStake
+  (reference 1,000,000 TAIKO) does not limit how many bonds qualify, so every
+  seat can be held at once; a registration or a top-up that would take a seat
+  then reverts until a seat is released (section 12, item 11). Withdrawal waits
   `withdrawalDelay` L2 blocks, at least U + 2 plus an evidence window, so that,
   except after a verifier-failure rollback, a landed checkpoint covers the last
   block a bond's seat let its key sign before the stake leaves (4.1). While
