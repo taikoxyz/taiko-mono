@@ -323,7 +323,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 	metrics.DriverPreconfEnvelopeCounter.Inc()
 
 	// Check if the payload is valid.
-	if err := s.validateP2PExecutionPayload(msg.ExecutionPayload); err != nil {
+	if err := s.validateP2PExecutionPayload(from, msg.ExecutionPayload); err != nil {
 		log.Warn(
 			"Invalid preconfirmation block payload",
 			"peer", from,
@@ -427,7 +427,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 	}
 
 	// Check if the payload is valid.
-	if err := s.validateP2PExecutionPayload(msg.ExecutionPayload); err != nil {
+	if err := s.validateP2PExecutionPayload(from, msg.ExecutionPayload); err != nil {
 		log.Warn(
 			"Invalid preconfirmation block payload response",
 			"peer", from,
@@ -961,9 +961,19 @@ func (s *PreconfBlockAPIServer) ValidateExecutionPayload(payload *eth.ExecutionP
 	return s.validateExecutionPayload(payload, utils.Decompress)
 }
 
-// validateP2PExecutionPayload validates an execution payload received from the P2P network, whose
-// decompressed transactions list must not exceed maxP2PDecompressedTxListBytes.
-func (s *PreconfBlockAPIServer) validateP2PExecutionPayload(payload *eth.ExecutionPayload) error {
+// validateP2PExecutionPayload validates an execution payload passed to a P2P gossip handler. When
+// it comes from a peer, its decompressed transactions list must not exceed
+// maxP2PDecompressedTxListBytes. An empty from marks a replay from the local cache, which also holds
+// payloads built through the preconfirmation API, so those are validated as by
+// ValidateExecutionPayload; payloads from peers enter that cache only after passing this check.
+func (s *PreconfBlockAPIServer) validateP2PExecutionPayload(
+	from peer.ID,
+	payload *eth.ExecutionPayload,
+) error {
+	if from == "" {
+		return s.ValidateExecutionPayload(payload)
+	}
+
 	return s.validateExecutionPayload(payload, func(b []byte) ([]byte, error) {
 		return utils.DecompressWithLimit(b, maxP2PDecompressedTxListBytes)
 	})

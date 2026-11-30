@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/rlp"
@@ -79,13 +80,23 @@ func Decompress(compressedTxList []byte) ([]byte, error) {
 // DecompressWithLimit decompresses the given txList bytes using zlib, and returns an error if the
 // decompressed bytes are longer than maxBytes.
 func DecompressWithLimit(compressedTxList []byte, maxBytes int) ([]byte, error) {
+	if maxBytes < 0 {
+		return nil, fmt.Errorf("invalid max decompressed size: %d", maxBytes)
+	}
+
 	r, err := zlib.NewReader(bytes.NewBuffer(compressedTxList))
 	if err != nil {
 		return nil, err
 	}
 	defer r.Close()
 
-	b, err := io.ReadAll(io.LimitReader(r, int64(maxBytes)+1))
+	// Read one byte past the limit to detect longer outputs, unless that would overflow.
+	readLimit := int64(maxBytes)
+	if readLimit < math.MaxInt64 {
+		readLimit++
+	}
+
+	b, err := io.ReadAll(io.LimitReader(r, readLimit))
 	if err != nil {
 		if !errors.Is(err, io.EOF) {
 			return nil, err

@@ -68,14 +68,19 @@ func TestValidateP2PExecutionPayloadTxListSize(t *testing.T) {
 		}
 	}
 
-	oversized := newPayload(make([]byte, maxP2PDecompressedTxListBytes+1))
-	require.ErrorContains(t, server.validateP2PExecutionPayload(oversized), "exceeds")
-	// Payloads built through the preconfirmation API keep the full transactions list.
+	var (
+		remotePeer = peer.ID("remote")
+		oversized  = newPayload(make([]byte, maxP2PDecompressedTxListBytes+1))
+	)
+	require.ErrorContains(t, server.validateP2PExecutionPayload(remotePeer, oversized), "exceeds")
+	// Payloads built through the preconfirmation API keep the full transactions list, and so do
+	// replays from the local cache, which can hold such payloads.
 	require.ErrorContains(t, server.ValidateExecutionPayload(oversized), "invalid RLP bytes")
+	require.ErrorContains(t, server.validateP2PExecutionPayload("", oversized), "invalid RLP bytes")
 
 	require.ErrorContains(
 		t,
-		server.validateP2PExecutionPayload(newPayload([]byte{0xc0})),
+		server.validateP2PExecutionPayload(remotePeer, newPayload([]byte{0xc0})),
 		"empty transactions list",
 	)
 }
