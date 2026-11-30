@@ -297,6 +297,9 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 		metrics.DriverPreconfInvalidEnvelopeCounter.Inc()
 		return nil
 	}
+	if !hasBlockHash(msg.ExecutionPayload, from) {
+		return nil
+	}
 
 	var signature [65]byte
 	if msg.Signature != nil {
@@ -383,6 +386,24 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 	return nil
 }
 
+// hasBlockHash reports whether a payload received from the P2P network carries a block hash, which
+// the block built from it must match. Payloads without one are counted as invalid.
+func hasBlockHash(payload *eth.ExecutionPayload, from peer.ID) bool {
+	if payload.BlockHash != (common.Hash{}) {
+		return true
+	}
+
+	log.Warn(
+		"Preconfirmation block payload without block hash",
+		"peer", from,
+		"blockID", uint64(payload.BlockNumber),
+		"parentHash", payload.ParentHash.Hex(),
+	)
+	metrics.DriverPreconfInvalidEnvelopeCounter.Inc()
+
+	return false
+}
+
 // OnUnsafeL2Response implements the p2p.GossipIn interface.
 func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 	ctx context.Context,
@@ -411,6 +432,10 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 	}
 
 	metrics.DriverPreconfOnL2UnsafeResponseCounter.Inc()
+
+	if !hasBlockHash(msg.ExecutionPayload, from) {
+		return nil
+	}
 
 	// Ignore the message if it is in the cache already.
 	if s.envelopesCache.hasExact(uint64(msg.ExecutionPayload.BlockNumber), msg.ExecutionPayload.BlockHash) {
@@ -952,9 +977,9 @@ func (s *PreconfBlockAPIServer) ImportChildBlocksFromCache(
 		}
 
 		// An envelope that does not build its block hash has been removed from the cache, so search
-		// again from the last block imported before it.
+		// again from the last block imported before it, unless putting back the head failed.
 		var mismatch *preconf.BlockHashMismatchError
-		if !errors.As(err, &mismatch) {
+		if !errors.As(err, &mismatch) || mismatch.RestoreErr != nil {
 			return fmt.Errorf("failed to insert child preconfirmation blocks from cache: %w", err)
 		}
 		idx := slices.IndexFunc(childPayloads, func(envelope *preconf.Envelope) bool {

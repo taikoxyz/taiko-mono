@@ -113,6 +113,7 @@ func TestInsertPreconfBlocksFromEnvelopesEvictsMismatchedEnvelope(t *testing.T) 
 // first envelope whose hash is in mismatched.
 type recordingChainSyncer struct {
 	mismatched map[common.Hash]bool
+	restoreErr error
 	inserted   []*preconf.Envelope
 }
 
@@ -127,15 +128,21 @@ func (r *recordingChainSyncer) InsertPreconfBlocksFromEnvelopes(
 				"failed to insert preconfirmation block %d: %w",
 				envelope.Payload.BlockNumber,
 				&preconf.BlockHashMismatchError{
-					BlockID:  uint64(envelope.Payload.BlockNumber),
-					Expected: envelope.Payload.BlockHash,
-					Actual:   common.Hash{0xff},
+					BlockID:    uint64(envelope.Payload.BlockNumber),
+					Expected:   envelope.Payload.BlockHash,
+					Actual:     common.Hash{0xff},
+					RestoreErr: r.restoreErr,
 				},
 			)
 		}
 		r.inserted = append(r.inserted, envelope)
 	}
 	return make([]*types.Header, len(envelopes)), nil
+}
+
+func TestHasBlockHash(t *testing.T) {
+	require.True(t, hasBlockHash(&eth.ExecutionPayload{BlockHash: common.Hash{1}}, ""))
+	require.False(t, hasBlockHash(&eth.ExecutionPayload{}, ""))
 }
 
 func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
@@ -165,6 +172,24 @@ func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
 	require.Equal(t, []*preconf.Envelope{a2, a3}, syncer.inserted)
 	require.False(t, server.envelopesCache.hasExact(3, d3.Payload.BlockHash))
 	require.Equal(t, uint64(3), server.highestUnsafeL2PayloadBlockID)
+
+	// When putting back the head or the L1 origin fails, the envelope is still dropped, but the
+	// import stops instead of continuing from a head that may have moved.
+	syncer = &recordingChainSyncer{
+		mismatched: map[common.Hash]bool{d3.Payload.BlockHash: true},
+		restoreErr: errors.New("engine unavailable"),
+	}
+	server = &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), chainSyncer: syncer}
+	for _, envelope := range []*preconf.Envelope{a2, a3, d3} {
+		server.envelopesCache.put(uint64(envelope.Payload.BlockNumber), envelope)
+	}
+
+	err := server.ImportChildBlocksFromCache(context.Background(), parent)
+	var mismatch *preconf.BlockHashMismatchError
+	require.ErrorAs(t, err, &mismatch)
+	require.ErrorContains(t, err, "engine unavailable")
+	require.Equal(t, []*preconf.Envelope{a2}, syncer.inserted)
+	require.False(t, server.envelopesCache.hasExact(3, d3.Payload.BlockHash))
 }
 
 type PreconfBlockAPIServerTestSuite struct {

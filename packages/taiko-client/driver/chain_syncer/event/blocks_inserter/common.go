@@ -233,14 +233,14 @@ func createExecutionPayloads(
 		"withdrawalsHash", payload.WithdrawalsHash,
 	)
 
+	// When the height had no L1 origin before, the one stored while preparing the payload stays,
+	// since the engine API cannot delete it. It is replaced once a block at that height is built.
 	if meta.ExpectedBlockHash != nil && payload.BlockHash != *meta.ExpectedBlockHash {
-		if err := restoreHeadAndL1Origin(ctx, cli, prevHead, prevL1Origin); err != nil {
-			return nil, err
-		}
 		return nil, &preconf.BlockHashMismatchError{
-			BlockID:  meta.BlockID.Uint64(),
-			Expected: *meta.ExpectedBlockHash,
-			Actual:   payload.BlockHash,
+			BlockID:    meta.BlockID.Uint64(),
+			Expected:   *meta.ExpectedBlockHash,
+			Actual:     payload.BlockHash,
+			RestoreErr: restoreHeadAndL1Origin(ctx, cli, prevHead, prevL1Origin),
 		}
 	}
 
@@ -257,28 +257,32 @@ func createExecutionPayloads(
 }
 
 // restoreHeadAndL1Origin writes back the given L1 origin, if any, and sets the head back to the
-// given block after a prepared payload is discarded.
+// given block after a prepared payload is discarded. Both are attempted, and their errors joined.
 func restoreHeadAndL1Origin(
 	ctx context.Context,
 	cli *rpc.Client,
 	head *types.Header,
 	l1Origin *rawdb.L1Origin,
 ) error {
+	var errs []error
 	if l1Origin != nil {
 		if _, err := cli.L2Engine.UpdateL1Origin(ctx, l1Origin); err != nil {
-			return fmt.Errorf("failed to restore L1Origin %d: %w", l1Origin.BlockID, err)
+			errs = append(errs, fmt.Errorf("failed to restore L1Origin %d: %w", l1Origin.BlockID, err))
 		}
 	}
 
 	fcRes, err := cli.L2Engine.ForkchoiceUpdate(ctx, &engine.ForkchoiceStateV1{HeadBlockHash: head.Hash()}, nil)
-	if err != nil {
-		return fmt.Errorf("failed to restore head %s: %w", head.Hash(), err)
-	}
-	if fcRes.PayloadStatus.Status != engine.VALID {
-		return fmt.Errorf("unexpected ForkchoiceUpdate response status when restoring head: %s", fcRes.PayloadStatus.Status)
+	switch {
+	case err != nil:
+		errs = append(errs, fmt.Errorf("failed to restore head %s: %w", head.Hash(), err))
+	case fcRes.PayloadStatus.Status != engine.VALID:
+		errs = append(errs, fmt.Errorf(
+			"unexpected ForkchoiceUpdate response status when restoring head: %s",
+			fcRes.PayloadStatus.Status,
+		))
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 // isKnownCanonicalProposal checks if all blocks in the given proposal are in the canonical chain already,
@@ -837,9 +841,9 @@ func InsertPreconfBlockFromEnvelope(
 		expectedBlockHash *common.Hash
 	)
 
-	// Envelopes built locally through the preconfirmation API carry no block hash yet. When an
-	// envelope carries one, the block built from it must have that hash.
-	if envelope.Payload.BlockHash != (common.Hash{}) {
+	// Blocks built through the preconfirmation API have no block hash yet. Any other envelope must
+	// build into the block hash its payload carries.
+	if !envelope.BuiltLocally {
 		expectedBlockHash = &envelope.Payload.BlockHash
 	}
 
