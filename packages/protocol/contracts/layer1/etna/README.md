@@ -8,13 +8,14 @@ contract `EtnaStaking` and the other L2 changes listed under
 [Etna PoS + ZK design specification][spec]; appendix A is its encodings and appendix B its storage
 layout.
 
-The current specification baseline is the Etna spec of
-[#22425](https://github.com/taikoxyz/taiko-mono/pull/22425) at
-`797a708e57badb02dc4e974dcaf9167232aa2969`. Every spec link here points at that commit, not at this
-package's `docs/etna`, which still holds the earlier baseline (main at
-`3602629758beb653423a23608fd1960810efcfac`). Against that baseline it moves staking to L2: the L1
-staking registry, committees and epochs, committee 0 and its genesis cutoff, the stored committee
-snapshot (slot 284), recovery exclusions and the recovery capacity F are gone. The L2 `EtnaStaking`
+The specification baseline is the Etna spec merged on main as
+`e740a4f64ca7d30d7119142cc520184440537470`, the squash of
+[#22425](https://github.com/taikoxyz/taiko-mono/pull/22425); its `docs/etna` equals that PR's last
+head `b596a010e`. This package's `docs/etna` holds it, and every spec link here points at that
+commit. Against the earlier baseline (main at `3602629758beb653423a23608fd1960810efcfac`) it moves
+staking to L2: the L1 staking registry, committees and epochs, committee 0 and its genesis cutoff,
+the stored committee snapshot (slot 284), recovery exclusions and the recovery capacity F are gone.
+The L2 `EtnaStaking`
 contract seats at most 128 bonds of bridged TAIKO and, in a call the EL makes at the start of every
 Etna block, counts missed signatures, applies their penalties, releases the seat of a bond whose key
 has missed `missReleaseLimit` blocks in a row and writes the candidate snapshot. The Inbox holds a
@@ -36,14 +37,16 @@ that a penalty that leaves a bond its seat changes the candidate only if it lowe
 floor(effStake / vpUnit) or takes the total below `minTotalStake`, which follows from the records
 and total the snapshot already writes. And they state that the block-start call to a staking
 address that holds no code removes an empty account there (EIP-161, CONS-3.2-13), which is the EL's
-behaviour. Of the spec's later changes this package already follows one, the admission rule and
-deployment constraints of spec commit `1338bbee0b0b5dd8f7f8c49ee9075dcbbcf8f4ec`: `minStake` has no
-bound tied to TAIKO's supply, only `minStake` ≥ `vpUnit`, its reference is 1,000,000 TAIKO, and
+behaviour. The package follows the merged spec in full, including its last changes: `minStake` has
+no bound tied to TAIKO's supply, only `minStake` ≥ `vpUnit`, its reference is 1,000,000 TAIKO, and
 every seat can be held at once, so a call that would then give a bond a seat reverts
-(STAKE-4.1-14a, START-10-12, PARAM-11-7). It does not yet follow two others:
-`e721ca822bf86f47179e2b3f422ebefa63e6d622`, in which `EtnaSignalService` keeps no received-signal
-cache, and `48baa3d5ee8206bb4246b1934b2cb7e32f39ce1f`, in which the origin record's fifth word holds
-`forcedInclusionDelay` and `maxAnchorAge`, which the schedule calls read.
+(STAKE-4.1-14a, START-10-12, PARAM-11-7); `EtnaSignalService`, main's implementation, keeps no
+received-signal cache, rejects an empty proof and verifies without writing in
+`proveSignalReceived` (ANCHORLESS.md section 4); and each origin record has a fifth word, the slot
+282 word when the start write or `recover` writes the record, which fixes the generation's
+`forcedInclusionDelay` and `maxAnchorAge` for nodes, guests and the schedule calls (RECOV-8.4-3,
+START-10.1-5c). The spec's last wording change, on the miss bitmap and a failed block-start call,
+needs no contract change.
 
 ## Contracts
 
@@ -582,6 +585,6 @@ The Inbox, the L1 SignalService, the L1 Bridge and the L2 `EtnaStaking` are upgr
 whose owner should be the DAO (on L2, its execution address) behind a timelock; an upgrade can
 bypass any rule here (spec 1).
 
-[spec]: https://github.com/taikoxyz/taiko-mono/blob/797a708e57badb02dc4e974dcaf9167232aa2969/packages/protocol/docs/etna/SPEC.md
-[switch]: https://github.com/taikoxyz/taiko-mono/blob/797a708e57badb02dc4e974dcaf9167232aa2969/packages/protocol/docs/etna/SWITCH.md
-[anchorless]: https://github.com/taikoxyz/taiko-mono/blob/797a708e57badb02dc4e974dcaf9167232aa2969/packages/protocol/docs/etna/ANCHORLESS.md
+[spec]: https://github.com/taikoxyz/taiko-mono/blob/e740a4f64ca7d30d7119142cc520184440537470/packages/protocol/docs/etna/SPEC.md
+[switch]: https://github.com/taikoxyz/taiko-mono/blob/e740a4f64ca7d30d7119142cc520184440537470/packages/protocol/docs/etna/SWITCH.md
+[anchorless]: https://github.com/taikoxyz/taiko-mono/blob/e740a4f64ca7d30d7119142cc520184440537470/packages/protocol/docs/etna/ANCHORLESS.md

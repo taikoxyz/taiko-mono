@@ -2,7 +2,24 @@
 
 ## Unreleased
 
-- Etna (BREAKING, spec #22425 at 1338bbee0): `EtnaStaking` no longer requires
+- Etna (BREAKING, spec e740a4f64 on main): each slot-290 origin record has a fifth word,
+  the slot 282 word (`forcedInclusionDelay` in bits 0–47, `maxAnchorAge` in bits 48–95) as it is
+  when the start write or `recover` writes the record. `IEtnaInbox.Origin` gains
+  `ForcedInclusionConfig forcedInclusionConfig`, so `origins(uint256)` returns
+  `(uint256,uint256,uint256,bytes32,(uint48,uint48))`; slot 282's `ForcedInclusionConfig` moves to
+  `IEtnaInbox` with the fields `forcedInclusionDelay` and `maxAnchorAge`. `init` also rejects a
+  dirty fifth word in origins(0) or origins(1). `StartWritten` and `Recovered` are unchanged.
+- Etna (BREAKING, spec e740a4f64 on main): `scheduleRules` and `scheduleStop` compute
+  their leads with the `maxAnchorAge` in the current generation's origin record once the start is
+  written, and with slot 282's only before, so an Inbox upgrade that rewrites slot 282 reaches the
+  schedule calls, like blocks, only through the next origin record. `forcedInclusionDelay()` and
+  `maxAnchorAge()` still read slot 282.
+- Etna (BREAKING): the shared vectors' schema is 12. Each `origin_words` item has a
+  `forced_inclusion_config` object, each `layout.inbox.origin_slots` item five slots, and
+  `packed_words.inbox_290_word5` and `layout.inbox.packing.origin_word5` are added. The vectors'
+  `min_stake` is the reference 1,000,000 TAIKO, so the block-start cases, `full_128` and the
+  staking calldata change with it.
+- Etna (BREAKING, spec e740a4f64 on main, #22425 at 1338bbee0): `EtnaStaking` no longer requires
   `minStake × nMax ≥ 10^27`; of `minStake` its constructor requires only `minStake ≥ vpUnit`. Every
   seat can then be held at once: a registration, or a top-up that would give a seatless bond a seat,
   reverts `NoEmptySeat` and no bond takes a seat until one is released. The reference and default
@@ -81,7 +98,8 @@
   `DeployEtnaDevnet` and `DeployEtnaSwitch` read `ETNA_STAKING`, and `init` reads
   `ETNA_FALLBACK_KEYS` and `ETNA_MIN_TOTAL_STAKE`.
 - Etna (BREAKING, spec #22425 at 178d7a7a6): the reference and default `minStake` is 7,812,500
-  TAIKO, so that 128 seats cover TAIKO's 10^27 supply.
+  TAIKO, so that 128 seats cover TAIKO's 10^27 supply (superseded by the 1,000,000 TAIKO entry
+  above, at 1338bbee0).
 - Etna (BREAKING, spec #22425 at 556c7f1ca): `DeployEtnaStaking` defaults `missLimit` to 21,600 L2
   blocks, about one day at 4 s blocks, and `missSlashBps` to 100, the specification's references.
   The example devnet configuration and the shared vectors keep 3,600 and 1,000.
