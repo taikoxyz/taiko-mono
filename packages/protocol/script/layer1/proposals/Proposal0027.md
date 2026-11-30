@@ -94,15 +94,19 @@ any changes they need before scheduling execution.
   final delta on representative claims before using it as an acceptance threshold.
 - **Signal verification is read-only.** The Bridge verifies each proof through
   `verifySignalReceived`. It requires its second call, with a zero app, to revert before
-  accepting the first result. The SignalService proxies stay in place.
+  accepting the first result. The SignalService proxies stay in place. From this upgrade on, every
+  SignalService implementation must keep rejecting the zero app: one that accepts it makes every
+  `processMessage` revert with `B_SIGNAL_NOT_RECEIVED`.
 - **`_checkInvocationGas` replaces `_checkForwardedGas`** on the relayer path. For a recipient
   with code it requires the gas on hand to cover the invocation gas `g`, the `(g - 1) / 63` that
-  EIP-150 withholds, and a fixed reserve for the call itself. The destination owner's own
+  EIP-150 withholds, and a reserve for the call itself: 4,100 gas without value, 15,400 with
+  value, plus 183,600 for an unfunded precompile. The destination owner's own
   `processMessage` and every `retryMessage` are not checked, as before.
 - **A message whose invocation gas cannot fit in one transaction can only be processed by its
-  owner.** The transaction gas cap is 16,777,216, so a relayer cannot process a message to a
-  contract whose gas limit is above roughly 16,000,000. The live bridge let a relayer process it
-  when the recipient happened to need less.
+  owner.** The transaction gas cap is 16,777,216, so a relayer can forward an invocation gas of
+  about 16,200,000 to 16,450,000 at most, depending on the proof. With the 806,656 gas the bridge
+  subtracts first, that is a message gas limit of roughly 17,000,000 for a recipient with code. The
+  live bridge let a relayer process such a message when the recipient happened to need less.
 - **ABI.** One new error, `B_INSUFFICIENT_INVOCATION_GAS`. No function, event or constructor
   change.
 
@@ -250,7 +254,8 @@ the creation code in both transactions byte for byte, metadata included, followe
 constructor arguments listed under [Verification](#verification). With the immutables masked,
 both runtime codes also equal the Hoodi implementations the release was tested on,
 `0x73494eb5231873a52c864f59a3fdd3bb7fce26df` on Hoodi and
-`0x342d0d96dcd01e275e9f07e601f97c87e5cdf018` on Taiko Hoodi.
+`0x342d0d96dcd01e275e9f07e601f97c87e5cdf018` on Taiko Hoodi. Those were built with
+`recallEnabled = true`, so Hoodi also ran the recall paths that stay disabled on mainnet.
 
 > **Read the L2 address on L2 only.** On Ethereum, `0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64` is
 > an unrelated contract the same deployer created at the same nonce. The L1 address has no code on
@@ -277,8 +282,8 @@ export NEW_L1=0x56438dC221456De95fBFAe0161AADF0384690882
 export NEW_L2=0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64
 
 # Proposal0025 has executed: the proxies run the implementations this proposal replaces.
-cast storage 0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC $IMPL_SLOT --rpc-url $L1_RPC  # 0x…e6BF63dCc936063caD2300f32DaA67d9eE5c57b6
-cast storage 0x1670000000000000000000000000000000000001 $IMPL_SLOT --rpc-url $L2_RPC  # 0x…F372Db3F06AcaB3347697866d2047a54D1BA8eB3
+cast storage 0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC $IMPL_SLOT --rpc-url $L1_RPC  # 0x000000000000000000000000e6bf63dcc936063cad2300f32daa67d9ee5c57b6
+cast storage 0x1670000000000000000000000000000000000001 $IMPL_SLOT --rpc-url $L2_RPC  # 0x000000000000000000000000f372db3f06acab3347697866d2047a54d1ba8eb3
 
 # New implementations' immutables; they must equal the live proxies'.
 cast call $NEW_L1 "resolver()(address)"      --rpc-url $L1_RPC  # 0x8Efa01564425692d0a0838DC10E300BD310Cb43e
