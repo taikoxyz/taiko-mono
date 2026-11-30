@@ -2,6 +2,7 @@ package preconfblocks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/labstack/echo/v4"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -62,6 +64,49 @@ func TestTryPutEnvelopeIntoCacheRejectsInvalidExtraData(t *testing.T) {
 		},
 	}, "")
 	require.False(t, server.envelopesCache.hasExact(1, hash))
+}
+
+type stubPreconfBlockChainSyncer struct {
+	err error
+}
+
+func (s *stubPreconfBlockChainSyncer) InsertPreconfBlocksFromEnvelopes(
+	context.Context,
+	[]*preconf.Envelope,
+	bool,
+) ([]*types.Header, error) {
+	return nil, s.err
+}
+
+func TestInsertPreconfBlocksFromEnvelopesEvictsMismatchedEnvelope(t *testing.T) {
+	mismatched := &preconf.Envelope{
+		Payload: &eth.ExecutionPayload{BlockNumber: 2, BlockHash: common.Hash{2}},
+	}
+	other := &preconf.Envelope{
+		Payload: &eth.ExecutionPayload{BlockNumber: 3, BlockHash: common.Hash{3}},
+	}
+
+	server := &PreconfBlockAPIServer{
+		envelopesCache: newEnvelopeQueue(),
+		chainSyncer: &stubPreconfBlockChainSyncer{err: fmt.Errorf(
+			"failed to insert preconfirmation block 2: %w",
+			&preconf.BlockHashMismatchError{BlockID: 2, Expected: common.Hash{2}, Actual: common.Hash{4}},
+		)},
+	}
+	server.envelopesCache.put(2, mismatched)
+	server.envelopesCache.put(3, other)
+
+	_, err := server.insertPreconfBlocksFromEnvelopes(context.Background(), []*preconf.Envelope{mismatched, other}, true)
+	var mismatch *preconf.BlockHashMismatchError
+	require.ErrorAs(t, err, &mismatch)
+	require.False(t, server.envelopesCache.hasExact(2, common.Hash{2}))
+	require.True(t, server.envelopesCache.hasExact(3, common.Hash{3}))
+
+	// Other insertion errors leave the cache unchanged.
+	server.chainSyncer = &stubPreconfBlockChainSyncer{err: errors.New("engine unavailable")}
+	_, err = server.insertPreconfBlocksFromEnvelopes(context.Background(), []*preconf.Envelope{other}, true)
+	require.ErrorContains(t, err, "engine unavailable")
+	require.True(t, server.envelopesCache.hasExact(3, common.Hash{3}))
 }
 
 type PreconfBlockAPIServerTestSuite struct {

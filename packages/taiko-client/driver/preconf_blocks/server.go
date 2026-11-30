@@ -1559,7 +1559,22 @@ func (s *PreconfBlockAPIServer) insertPreconfBlocksFromEnvelopes(
 		return []*types.Header{}, nil
 	}
 
-	return s.chainSyncer.InsertPreconfBlocksFromEnvelopes(ctx, envelopes, fromCache)
+	headers, err := s.chainSyncer.InsertPreconfBlocksFromEnvelopes(ctx, envelopes, fromCache)
+
+	// Drop a cached envelope whose payload does not build its block hash, so later imports from
+	// the cache do not pick it again.
+	var mismatch *preconf.BlockHashMismatchError
+	if errors.As(err, &mismatch) {
+		log.Warn(
+			"Removing preconfirmation envelope from cache",
+			"blockID", mismatch.BlockID,
+			"hash", mismatch.Expected.Hex(),
+			"builtHash", mismatch.Actual.Hex(),
+		)
+		s.envelopesCache.remove(mismatch.BlockID, mismatch.Expected)
+	}
+
+	return headers, err
 }
 
 // webSocketSever is a WebSocket server that handles incoming connections,

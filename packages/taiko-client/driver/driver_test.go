@@ -588,6 +588,95 @@ func (s *DriverTestSuite) TestOnUnsafeL2Payload() {
 	s.Equal(anchorTx.Hash(), l2Head2.Transactions()[0].Hash())
 }
 
+func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedBlockHash() {
+	// Propose some valid L2 blocks
+	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
+
+	l2Head1, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+
+	l1Head, err := s.d.rpc.L1.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+
+	anchorConstructor, err := anchortxconstructor.New(s.d.rpc)
+	s.Nil(err)
+
+	baseFee, err := s.RPCClient.CalculateBaseFee(context.Background(), l2Head1)
+	s.Nil(err)
+
+	anchorTx, err := anchorConstructor.AssembleAnchorV4Tx(
+		context.Background(),
+		l2Head1,
+		l1Head.Number,
+		l1Head.Hash(),
+		l1Head.Root,
+		common.Big0,
+		new(big.Int).Add(l2Head1.Number, common.Big1),
+		baseFee,
+	)
+	s.Nil(err)
+
+	baseFeeValue, overflow := uint256.FromBig(anchorTx.GasFeeCap())
+	s.False(overflow)
+
+	b, err := utils.EncodeAndCompressTxList(types.Transactions{anchorTx})
+	s.Nil(err)
+
+	newEnvelope := func(blockHash common.Hash) *eth.ExecutionPayloadEnvelope {
+		return &eth.ExecutionPayloadEnvelope{
+			ExecutionPayload: &eth.ExecutionPayload{
+				BlockHash:     blockHash,
+				ParentHash:    l2Head1.Hash(),
+				FeeRecipient:  s.TestAddr,
+				PrevRandao:    eth.Bytes32(testutils.RandomHash()),
+				BlockNumber:   eth.Uint64Quantity(l2Head1.Number.Uint64() + 1),
+				GasLimit:      eth.Uint64Quantity(l2Head1.GasLimit),
+				Timestamp:     eth.Uint64Quantity(l1Head.Time + 1),
+				ExtraData:     l2Head1.Extra,
+				BaseFeePerGas: eth.Uint256Quantity(*baseFeeValue),
+				Transactions:  []eth.Data{b},
+				Withdrawals:   &types.Withdrawals{},
+			},
+			HeaderDifficulty: l2Head1.Difficulty,
+		}
+	}
+
+	s.Nil(s.d.preconfBlockServer.OnUnsafeL2Payload(
+		context.Background(),
+		peer.ID(testutils.RandomBytes(32)),
+		newEnvelope(common.Hash{}),
+	))
+
+	l2Head2, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+	s.Equal(l2Head1.Number.Uint64()+1, l2Head2.Number.Uint64())
+
+	l1Origin2, err := s.d.rpc.L2.L1OriginByID(context.Background(), l2Head2.Number)
+	s.Nil(err)
+	s.Equal(l2Head2.Hash(), l1Origin2.L2BlockHash)
+
+	// A payload at the same height whose block hash differs from the block it builds is not
+	// imported, and the head and its L1 origin stay as they were.
+	err = s.d.preconfBlockServer.OnUnsafeL2Payload(
+		context.Background(),
+		peer.ID(testutils.RandomBytes(32)),
+		newEnvelope(testutils.RandomHash()),
+	)
+	var mismatch *preconf.BlockHashMismatchError
+	s.ErrorAs(err, &mismatch)
+
+	l2Head3, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+	s.Equal(l2Head2.Hash(), l2Head3.Hash())
+
+	l1Origin3, err := s.d.rpc.L2.L1OriginByID(context.Background(), l2Head2.Number)
+	s.Nil(err)
+	s.Equal(l1Origin2.L2BlockHash, l1Origin3.L2BlockHash)
+	s.Equal(l1Origin2.BuildPayloadArgsID, l1Origin3.BuildPayloadArgsID)
+	s.Equal(l1Origin2.Signature, l1Origin3.Signature)
+	s.Equal(l1Origin2.IsForcedInclusion, l1Origin3.IsForcedInclusion)
+}
+
 func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithInvalidPayload() {
 	// Propose some valid L2 blocks
 	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
