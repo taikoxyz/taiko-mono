@@ -6,7 +6,7 @@ use super::GenesisError;
 use crate::{
     config::ChainParams,
     l1::{RawL1Header, verify_genesis_inbox, witness::anchor_state},
-    types::{AccountWitness, AnchorState, GenesisRecord},
+    types::{AccountWitness, AnchorState, GenerationTiming, GenesisRecord},
 };
 
 /// Authenticated bootstrap facts of the deployment.
@@ -18,6 +18,9 @@ pub(crate) struct GenesisContext {
     /// The fourth word of generation 0's origin record: the hash of the fallback key list whose
     /// keys sign S + 1 and S + 2, each at power 1.
     pub(crate) fallback_keys_hash: B256,
+    /// The fifth word of generation 0's origin record: the forced inclusion delay and maximum
+    /// anchor age generation 0's blocks are checked with.
+    pub(crate) timing: GenerationTiming,
 }
 
 /// Verifies the Inbox proofs, the initialization header's number and generation zero.
@@ -66,5 +69,6 @@ pub(crate) fn verify_deployment_context(
         genesis,
         anchor: anchor_state(header, facts),
         fallback_keys_hash: origin.fallback_keys_hash,
+        timing: origin.timing,
     })
 }

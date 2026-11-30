@@ -382,7 +382,7 @@ impl Run {
 
     /// Whether `entry` is due at an anchor on the anchor block `anchor`.
     fn is_due(&self, entry: &Entry, anchor: u64) -> bool {
-        Fixture::l1_timestamp(anchor) >= entry.timestamp + self.fx.genesis.forced_inclusion_delay
+        Fixture::l1_timestamp(anchor) >= entry.timestamp + self.fx.timing.forced_inclusion_delay
     }
 }
 
@@ -418,7 +418,7 @@ fn realize(fx: &Fixture, specs: &[EntrySpec]) -> Vec<Entry> {
                 bytes,
                 canonical,
                 visible_at: ANCHORS[spec.visible],
-                timestamp: Fixture::l1_timestamp(due_at) - fx.genesis.forced_inclusion_delay,
+                timestamp: Fixture::l1_timestamp(due_at) - fx.timing.forced_inclusion_delay,
             }
         })
         .collect()

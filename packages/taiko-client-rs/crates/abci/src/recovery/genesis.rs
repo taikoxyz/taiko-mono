@@ -10,8 +10,9 @@ use crate::{
     rules::chain_id_for,
 };
 
-/// The one [`RecoveryBootstrap`] sidecar schema; any other is refused.
-pub const RECOVERY_BOOTSTRAP_VERSION: u32 = 2;
+/// The one [`RecoveryBootstrap`] sidecar schema; any other is refused. Version 3 retains a
+/// recovery witness of version 3, whose origin records have five words.
+pub const RECOVERY_BOOTSTRAP_VERSION: u32 = 3;
 
 /// Builds the fixed generation genesis after authenticating its origin against own finalized L1.
 /// The embedded observation is always R; later checkpoints only affect runtime admission.
@@ -115,9 +116,12 @@ impl RecoveryBootstrap {
                 }
                 let anchor =
                     crate::l1::verify_anchor_witness(&evidence, params.inbox).map_err(invalid)?;
-                let crate::rules::ExtraData { generation: old_generation, anchor: number, .. } =
-                    crate::rules::decode_extra_data(&witness.el_header.extra_data)
-                        .map_err(invalid)?;
+                let crate::rules::ExtraDataPrefix {
+                    generation: old_generation,
+                    anchor: number,
+                    ..
+                } = crate::rules::decode_extra_data_prefix(&witness.el_header.extra_data)
+                    .map_err(invalid)?;
                 if old_generation != landing_generation ||
                     anchor.inbox.recovery_generation != old_generation ||
                     anchor.number != number ||
@@ -207,8 +211,9 @@ pub(crate) async fn historical_anchor<L: L1Source + ?Sized>(
     let anchor = if witness.el_header.number == start {
         None
     } else {
-        let number =
-            crate::rules::decode_extra_data(&witness.el_header.extra_data).map_err(invalid)?.anchor;
+        let number = crate::rules::decode_extra_data_prefix(&witness.el_header.extra_data)
+            .map_err(invalid)?
+            .anchor;
         let header = crate::l1::header_at(l1, number).await?;
         match own_finality(l1, number, header.hash()).await? {
             OwnFinality::Canonical => {}

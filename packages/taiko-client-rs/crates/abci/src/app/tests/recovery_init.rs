@@ -970,6 +970,7 @@ fn recovered_state() -> (Fixture, crate::store::AppState) {
     state.forced_cursor = origin.forced_cursor;
     state.val_state = ValState::genesis(origin.height, &keys.validator_set()).unwrap();
     state.fallback_keys = [(keys.hash(), keys)].into();
+    state.timing = origin.timing;
     state.recovery = Some(origin);
     (fx, state)
 }
@@ -1021,6 +1022,21 @@ fn stored_state_has_one_schema_and_a_consistent_recovery_origin() {
     let mut misfiled = recovered.clone();
     misfiled.fallback_keys.insert(B256::repeat_byte(0x99), fallback_list(&[3]));
     assert!(check(&misfiled).is_err());
+    // A recovery generation is checked with its own origin record's forced inclusion delay and
+    // maximum anchor age, never generation 0's, and every generation's pair keeps the bounds.
+    assert_eq!(recovered.timing, crate::test_utils::recovery_timing());
+    assert_ne!(recovered.timing, genesis.timing);
+    let mut generation_zeros = recovered.clone();
+    generation_zeros.timing = genesis.timing;
+    assert!(check(&generation_zeros).is_err());
+    for timing in [
+        crate::types::GenerationTiming { forced_inclusion_delay: 0, max_anchor_age: 7_200 },
+        crate::types::GenerationTiming { forced_inclusion_delay: 1, max_anchor_age: 1_151 },
+    ] {
+        let mut out_of_bounds = genesis.clone();
+        out_of_bounds.timing = timing;
+        assert!(check(&out_of_bounds).is_err(), "{timing:?}");
+    }
 }
 
 /// The recovered generation's first block carries an anchor witness, at or after R.

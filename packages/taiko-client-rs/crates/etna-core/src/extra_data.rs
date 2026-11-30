@@ -7,11 +7,20 @@
 //! last byte and seat 127 the high bit of byte 13.
 //! [`ExtraData::decode`](crate::extra_data::ExtraData::decode) returns every field as it finds it,
 //! so callers compare the decoded value with the one the block must carry.
+//!
+//! The first 13 bytes, the sharing percentage, the generation and the anchor number, are
+//! deployment core: every ruleset keeps them, so [`ExtraDataPrefix`] decodes them before a
+//! block's ruleset is selected. The bytes after them, ruleset 0's `missBitmap` and its 29-byte
+//! length, belong to the block's ruleset, so [`ExtraData::decode`] applies only once the block is
+//! known to run ruleset 0.
 
 use crate::params::UINT48_MAX;
 
-/// The length of an Etna `extraData` in bytes: `1 + 6 + 6 + 16`.
+/// The length of an Etna `extraData` in bytes under ruleset 0: `1 + 6 + 6 + 16`.
 pub const EXTRA_DATA_LEN: usize = 29;
+
+/// The length of the deployment-core prefix of every Etna `extraData`: `1 + 6 + 6`.
+pub const EXTRA_DATA_PREFIX_LEN: usize = 13;
 
 /// The base-fee sharing percentage every Etna block carries in `extraData[0]`: all base fees go
 /// to the beneficiary.
@@ -30,12 +39,49 @@ pub struct ExtraData {
     pub miss_bitmap: u128,
 }
 
+/// The deployment-core fields of an Etna `extraData`, its first [`EXTRA_DATA_PREFIX_LEN`] bytes,
+/// which every ruleset keeps: they select the block's anchor, and through it its ruleset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExtraDataPrefix {
+    /// `extraData[0]`, the base-fee sharing percentage.
+    pub basefee_sharing_pctg: u8,
+    /// The recovery generation, a `uint48`.
+    pub generation: u64,
+    /// The anchor L1 block number, a `uint48`.
+    pub anchor: u64,
+}
+
+impl ExtraDataPrefix {
+    /// The prefix fields of `bytes`, refused when it is shorter than
+    /// [`EXTRA_DATA_PREFIX_LEN`]. The bytes after the prefix are not read, so a later ruleset may
+    /// change them. The first byte is returned verbatim.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ExtraDataError> {
+        let prefix: &[u8; EXTRA_DATA_PREFIX_LEN] = bytes
+            .get(..EXTRA_DATA_PREFIX_LEN)
+            .and_then(|prefix| prefix.try_into().ok())
+            .ok_or(ExtraDataError::PrefixLength(bytes.len()))?;
+        let mut generation = [0u8; 8];
+        generation[2..].copy_from_slice(&prefix[1..7]);
+        let mut anchor = [0u8; 8];
+        anchor[2..].copy_from_slice(&prefix[7..13]);
+        Ok(Self {
+            basefee_sharing_pctg: prefix[0],
+            generation: u64::from_be_bytes(generation),
+            anchor: u64::from_be_bytes(anchor),
+        })
+    }
+}
+
 /// Why an `extraData` could not be encoded or decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ExtraDataError {
     /// The bytes are not [`EXTRA_DATA_LEN`] long; their length.
     #[error("extraData is {0} bytes, not {EXTRA_DATA_LEN}")]
     Length(usize),
+    /// The bytes are shorter than the [`EXTRA_DATA_PREFIX_LEN`]-byte prefix every ruleset keeps;
+    /// their length.
+    #[error("extraData is {0} bytes, shorter than its {EXTRA_DATA_PREFIX_LEN}-byte prefix")]
+    PrefixLength(usize),
     /// A `uint48` field holds a larger value.
     #[error("extraData {field} {value} exceeds uint48")]
     Overflow {
@@ -57,21 +103,20 @@ impl ExtraData {
         Ok(bytes)
     }
 
-    /// The fields of `bytes`, refused unless it is exactly [`EXTRA_DATA_LEN`] bytes long. The
-    /// first byte is returned verbatim; the caller compares it with [`BASEFEE_SHARING_PCTG`].
+    /// The fields of `bytes` under ruleset 0, refused unless it is exactly [`EXTRA_DATA_LEN`]
+    /// bytes long. The first byte is returned verbatim; the caller compares it with
+    /// [`BASEFEE_SHARING_PCTG`].
     pub fn decode(bytes: &[u8]) -> Result<Self, ExtraDataError> {
         let bytes: &[u8; EXTRA_DATA_LEN] =
             bytes.try_into().map_err(|_| ExtraDataError::Length(bytes.len()))?;
-        let mut generation = [0u8; 8];
-        generation[2..].copy_from_slice(&bytes[1..7]);
-        let mut anchor = [0u8; 8];
-        anchor[2..].copy_from_slice(&bytes[7..13]);
+        let ExtraDataPrefix { basefee_sharing_pctg, generation, anchor } =
+            ExtraDataPrefix::decode(bytes)?;
         let mut miss_bitmap = [0u8; 16];
-        miss_bitmap.copy_from_slice(&bytes[13..]);
+        miss_bitmap.copy_from_slice(&bytes[EXTRA_DATA_PREFIX_LEN..]);
         Ok(Self {
-            basefee_sharing_pctg: bytes[0],
-            generation: u64::from_be_bytes(generation),
-            anchor: u64::from_be_bytes(anchor),
+            basefee_sharing_pctg,
+            generation,
+            anchor,
             miss_bitmap: u128::from_be_bytes(miss_bitmap),
         })
     }
@@ -137,6 +182,31 @@ mod tests {
             let bytes = hex::decode(str_at(&path("extra_data"))).unwrap();
             assert_eq!(data.encode().unwrap().as_slice(), bytes, "extraData {index}");
             assert_eq!(ExtraData::decode(&bytes), Ok(data), "extraData {index}");
+        }
+    }
+
+    /// The prefix decoder reads the first 13 bytes of any longer `extraData`, whatever follows
+    /// them, and refuses fewer than 13; the ruleset-0 decoder agrees on the prefix and alone
+    /// requires 29 bytes.
+    #[test]
+    fn prefix_decodes_the_first_13_bytes_of_any_longer_extra_data() {
+        let data = extra(7, 258, u128::MAX);
+        let bytes = data.encode().unwrap();
+        let prefix = ExtraDataPrefix { basefee_sharing_pctg: 0x64, generation: 7, anchor: 258 };
+        assert_eq!(ExtraDataPrefix::decode(&bytes), Ok(prefix));
+        for len in [13, 14, 28, 30, 64] {
+            let mut other = bytes.to_vec();
+            other.resize(len, 0xee);
+            assert_eq!(ExtraDataPrefix::decode(&other), Ok(prefix), "{len} bytes");
+            if len != EXTRA_DATA_LEN {
+                assert_eq!(ExtraData::decode(&other), Err(ExtraDataError::Length(len)));
+            }
+        }
+        for len in [0, 1, 12] {
+            assert_eq!(
+                ExtraDataPrefix::decode(&bytes[..len]),
+                Err(ExtraDataError::PrefixLength(len))
+            );
         }
     }
 

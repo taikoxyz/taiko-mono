@@ -100,7 +100,8 @@ pub struct ForcedContext<'a> {
     pub cursor: u64,
     /// Anchor proving the queue tail and the state root used for the entry proof.
     pub anchor: &'a AnchorState,
-    /// Positive forced inclusion delay in seconds, validated by genesis configuration.
+    /// The forced inclusion delay `D` of the origin record of the block's generation, in seconds,
+    /// positive by the bounds every origin record is checked against.
     pub delay: u64,
     /// Inbox contract address whose entry must be proven.
     pub inbox: Address,

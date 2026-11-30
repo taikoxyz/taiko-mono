@@ -67,8 +67,8 @@ use std::{collections::BTreeMap, ops::RangeInclusive, sync::OnceLock};
 
 use abci::{
     AccountWitness, AnchorState, AnchorWitness, ChainParams, ChainParamsExt, Engine, EngineError,
-    EtnaEnvelope, ExecutionBlock, ForcedWitness, GenesisRecord, InboxFacts, L1Error, L1Source,
-    ParentInfo, RawL1Header, StorageProof,
+    EtnaEnvelope, ExecutionBlock, ForcedWitness, GenerationTiming, GenesisRecord, InboxFacts,
+    L1Error, L1Source, ParentInfo, RawL1Header, StorageProof,
     app::{ChainContext, Rejection, Validated, validate_block},
     committee,
     engine::{
@@ -894,8 +894,6 @@ impl BlockCase {
             l1_0: self.l1_0,
             genesis_hash: B256::repeat_byte(0x0e),
             genesis_state_root: B256::repeat_byte(0x0f),
-            forced_inclusion_delay: self.delay,
-            max_anchor_age: self.max_anchor_age,
         };
         let (parent, parent_anchor) = (self.parent(), self.parent_anchor.anchor_state());
         let signers = comet_order(&self.signers).expect("a valid signing set");
@@ -903,6 +901,10 @@ impl BlockCase {
         let chain = ChainContext {
             recovery: None,
             genesis: &genesis,
+            timing: GenerationTiming {
+                forced_inclusion_delay: self.delay,
+                max_anchor_age: self.max_anchor_age,
+            },
             generation: self.generation,
             parent: &parent,
             anchor: &parent_anchor,

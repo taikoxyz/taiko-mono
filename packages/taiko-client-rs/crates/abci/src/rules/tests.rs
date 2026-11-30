@@ -174,6 +174,34 @@ fn extra_data_length_other_than_29_is_refused() {
     assert_eq!(decode_extra_data(&[]), Err(RuleViolation::ExtraDataLength { len: 0 }));
 }
 
+/// The prefix decoder, which serves before a block's ruleset is selected, reads the sharing byte,
+/// the generation and the anchor of any `extraData` of at least 13 bytes, whatever follows them,
+/// and refuses a shorter one or a sharing byte other than 100.
+#[test]
+fn extra_data_prefix_reads_13_bytes_and_leaves_the_rest_to_the_ruleset() {
+    let bytes = encode_extra_data(&extra(GENERATION, 500, 1)).unwrap();
+    let prefix = ExtraDataPrefix { basefee_sharing_pctg: 100, generation: GENERATION, anchor: 500 };
+    for len in [EXTRA_DATA_PREFIX_LEN, 28, 29, 30, 64] {
+        let mut other = bytes.to_vec();
+        other.resize(len, 0xab);
+        assert_eq!(decode_extra_data_prefix(&other), Ok(prefix), "length {len}");
+    }
+    for len in [0, 12] {
+        assert_eq!(
+            decode_extra_data_prefix(&bytes[..len]),
+            Err(RuleViolation::ExtraDataLength { len }),
+            "length {len}"
+        );
+    }
+    let mut other = bytes.to_vec();
+    other[0] = 99;
+    other.truncate(EXTRA_DATA_PREFIX_LEN);
+    assert!(matches!(
+        decode_extra_data_prefix(&other),
+        Err(RuleViolation::HeaderField { field: "extra_data", .. })
+    ));
+}
+
 /// The base-fee sharing byte is a header field every Etna block carries as 100: a header with
 /// 99 there differs from the derived header, and no decoder accepts it either.
 #[test]

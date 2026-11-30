@@ -50,8 +50,8 @@ describe the case in words.
   records of the parent's post-state (and, where the row needs it, the block's own post-state)
   and the header's `missBitmap` or whole `extraData`; it expects the bitmap the client derives
   and whether the block is valid. The rejected rows are exactly those the table marks reject.
-- `candidate.json` (25 vectors): the candidate usability, valid key, valid set and fallback rows
-  of `rules/vectors/4.3.md` (rows 3a.a to 3a.h, 4.b, 4.c, 8.a to 8.k, 8b.b, 8b.e and 16.c). A
+- `candidate.json` (26 vectors): the candidate usability, valid key, valid set and fallback rows
+  of `rules/vectors/4.3.md` (rows 3a.a to 3a.i, 4.b, 4.c, 8.a to 8.k, 8b.b, 8b.e and 16.c). A
   vector gives H, the minimum total stake and fallback key list that H's anchor (and its
   parent's) proves, and the candidate snapshot of each block from H on; it expects the set that
   signs two blocks later, as `candidate` or `fallback` and its members. Keys are named: `C<s>` is
@@ -65,6 +65,8 @@ Rows that do not map to exactly one vector:
 - 8.k's vector uses powers whose 64-bit wrapping sum is 1, not 8.j's powers, whose sum wraps to
   0, so the two rows do not share one input.
 - 7a.r and 8b.e state a seat limit `n_max`, which the client never reads.
+- 3a.i's words are those of 3a.a with a larger total: a vector gives only the words H's
+  post-state holds, so it cannot say which call stored them, and neither can the client.
 
 Edit these two files by hand, keeping every cited row covered, and update `specCommit` with the
 specification revision they then follow.

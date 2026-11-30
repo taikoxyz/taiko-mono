@@ -195,14 +195,15 @@ async fn import_accepts_preimage_for_s_minus_1() {
     assert_eq!(imported.state().parent_signers, fx.val_states[&5].current.entries);
 }
 
-/// A package of schema 2, whose generation-zero genesis carried a registry committee, is
-/// refused as a candidate before anything is authenticated, as is schema 1; schema 3 imports.
+/// A package of schema 2, whose generation-zero genesis carried a registry committee, or of
+/// schema 3, whose genesis witness proved slot 282 and four-word origin records, is refused as a
+/// candidate before anything is authenticated, as is schema 1; schema 4 imports.
 #[tokio::test]
-async fn package_schema_2_is_refused() {
+async fn package_schemas_before_4_are_refused() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
     let honest = import_package(&fx, 6).await;
-    assert_eq!(IMPORT_SCHEMA, 3);
-    for schema in [1, 2, 4] {
+    assert_eq!(IMPORT_SCHEMA, 4);
+    for schema in [1, 2, 3, 5] {
         let old = ImportPackage { schema, ..honest.clone() };
         let result =
             authenticate_import(&old, frames(&fx, 6).into_iter(), &fx.params, &OwnL1(fx.clone()))
@@ -1049,6 +1050,7 @@ async fn restores_landed_fi_cursor_without_historical_fi_acquisition_or_trials()
             delay: 1,
             entries: vec![(10, 10)],
             consume_at: vec![3],
+            ..Default::default()
         },
     ));
     let package = import_package(&fx, 6).await;

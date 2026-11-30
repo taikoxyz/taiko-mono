@@ -115,7 +115,7 @@ absent, and the app refuses to append to that segment, which stops the node. Rep
 importing a checkpoint into a fresh app directory ([checkpoint import](docs/checkpoint-import.md));
 do not delete, truncate or edit these files by hand: without them trust stays closed and the node
 cannot serve the state at a height to `abci-import export`, whose package at s carries the state
-after s − 1. `abci-state.json` (schema 22) also holds the fallback key lists the node keeps by
+after s − 1. `abci-state.json` (schema 23) also holds the fallback key lists the node keeps by
 hash (the committed anchor's and a recovery origin's), the set that signed the head
 (`parent_signers`) and where the sets of the next two heights come from (`signers`). `fatal-evidence.txt`
 survives restarts and records the first safety failure, such as an unknown-execution-state Engine
@@ -199,8 +199,8 @@ implementation proofs at S for the proof backend. The supplied backend still emi
 real proving and switch deployment remain separate work.
 [Checkpoint import](docs/checkpoint-import.md) supports nonzero starts using a separately obtained
 offline EL dataset and the operator's original EL chainspec. Public EL snapshot tooling remains
-separate work. App state uses schema 22; lander journals use schema 21; checkpoint import
-packages use schema 3.
+separate work. App state uses schema 23; lander journals use schema 22; checkpoint import
+packages use schema 4.
 Older stores and witnesses are refused without rewriting signed jobs or FilePV state.
 
 ## Forced inclusion
@@ -497,9 +497,11 @@ each at voting power 1, in ascending order: `abci-genesis` obtains that list at 
 block by its hash (`getFallbackKeys()` there, or else the list's `FallbackKeysUpdated` log at or
 below it), and `InitChain` accepts the validators only when their list hashes to the origin
 record's `fallbackKeysHash`. Genesis verification also checks the configuration hash in Inbox slot
-269 against the built-in L2 chain id, `EtnaStaking` proxy and U. The genesis record carries the
-forced inclusion delay and `maxAnchorAge` proven from Inbox slot 282; a zero delay or
-`maxAnchorAge < 1152` is refused.
+269 against the built-in L2 chain id, `EtnaStaking` proxy and U. Generation 0's forced inclusion
+delay and `maxAnchorAge` are the fifth word of its origin record, the word Inbox slot 282 held at
+the start write; a zero delay or `maxAnchorAge < 1152` is refused. Every block of a generation is
+checked with its own origin record's two values, never with slot 282, which an Inbox upgrade may
+rewrite: a rewritten value applies only from the next origin record, written by `recover`.
 
 | Flag             | Description                                                                    |
 | ---------------- | ------------------------------------------------------------------------------ |

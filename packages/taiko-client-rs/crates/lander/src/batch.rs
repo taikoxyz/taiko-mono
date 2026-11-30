@@ -197,7 +197,7 @@ struct CheckpointIdentity {
     hash: B256,
     /// Certified BFT checkpoint hash binding the private parent certificate.
     comet_hash: B256,
-    /// Complete genesis configuration, including forced inclusion and anchor age rules.
+    /// The deployment's genesis record: the configuration hash and the start write.
     genesis: abci::GenesisRecord,
     /// The deployment's authenticated configuration hash.
     config_hash: B256,
@@ -264,13 +264,18 @@ struct ForwardState {
     previous: Option<CertifiedBlock>,
     /// Forced inclusion cursor after `parent`: the queue entries the chain has consumed.
     forced_cursor: u64,
+    /// The forced inclusion delay and maximum anchor age of the snapshot generation's origin
+    /// record, which every block of the generation is checked with, whatever Inbox slot 282
+    /// holds at the snapshot or at any block's anchor.
+    timing: abci::GenerationTiming,
 }
 
 impl ForwardState {
     /// Initialize from a contract-bound checkpoint after its history and certificate verify.
     ///
     /// The cursor starts at the snapshot's Inbox head: every landing leaves the head at the
-    /// cursor of the checkpoint it lands.
+    /// cursor of the checkpoint it lands. The forced inclusion delay and maximum anchor age come
+    /// from the generation's origin record ([`crate::l1::snapshot_origin`]).
     fn new(start: &BatchStart, snapshot: &LandingSnapshot) -> Result<Self> {
         Ok(Self {
             parent: parent_info(&start.parent)?,
@@ -281,6 +286,7 @@ impl ForwardState {
             anchor: start.anchor.clone(),
             previous: start.previous.clone(),
             forced_cursor: snapshot.forced_inclusion_head,
+            timing: crate::l1::snapshot_origin(snapshot)?.timing,
         })
     }
 }
@@ -1079,6 +1085,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 generation: snapshot.generation,
                 recovery: snapshot.recovery.as_ref(),
                 genesis: &snapshot.genesis,
+                timing: state.timing,
                 params: &self.params,
                 forced_cursor: state.forced_cursor,
             },
@@ -2317,7 +2324,7 @@ mod tests {
             let mut changed = snapshot.clone();
             match mutation {
                 0 => changed.generation += 1,
-                1 => changed.genesis.max_anchor_age += 1,
+                1 => changed.genesis.genesis_state_root = alloy_primitives::B256::repeat_byte(0xee),
                 2 => changed.config_hash = alloy_primitives::B256::ZERO,
                 _ => unreachable!(),
             }
@@ -2848,9 +2855,9 @@ mod tests {
         assert!(recovered.inbox.last_checkpoint_height > start.inbox.last_checkpoint_height);
     }
 
-    /// The builder holds every block to the snapshot genesis's `maxAnchorAge`: block 1 of the
-    /// fixture (101 s) uses anchor 10 (10 s), an anchor age of 91 s. Observation verifies no
-    /// block, so preparation reports it.
+    /// The builder holds every block to its generation's origin record's `maxAnchorAge`: block 1 of
+    /// the fixture (101 s) uses anchor 10 (10 s), an anchor age of 91 s. Observation verifies
+    /// no block, so preparation reports it.
     #[tokio::test]
     async fn a_block_with_an_anchor_older_than_the_genesis_maximum_age_is_rejected() {
         let fixture = Arc::new(Fixture::with_max_anchor_age(0, 6, 2000));
@@ -2866,6 +2873,57 @@ mod tests {
         assert_eq!(b.observe(&fixture.snapshot).await.unwrap().observation.publishable_blocks, 6);
         let error = b.prepare(fixture.snapshot.clone()).await.unwrap_err();
         assert!(matches!(error, LanderError::Safety(_)), "{error}");
+        assert!(error.to_string().contains(&violation.to_string()), "{error}");
+    }
+
+    /// No header of a batch's reference chain is below the generation's L1 origin, `L1_0` at
+    /// generation 0: the chain ends at the oldest anchor a block of the batch uses, and every
+    /// anchor the block rules admit is at or above that origin, so no root the proof
+    /// authenticates predates the generation.
+    #[tokio::test]
+    async fn no_reference_header_is_below_the_generations_l1_origin() {
+        for (checkpoint, tip) in [(0, 6), (22, 30)] {
+            let fixture = Arc::new(Fixture::new(checkpoint, tip));
+            let request = builder(fixture.clone(), limits(6))
+                .prepare(fixture.snapshot.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            let numbers = request
+                .batch
+                .reference_headers
+                .iter()
+                .map(|raw| abci::RawL1Header::from_raw(raw.clone()).unwrap().number())
+                .collect::<Vec<_>>();
+            let oldest_anchor = request.batch.anchors.iter().map(|a| a.number).min().unwrap();
+            assert_eq!(numbers.last(), Some(&oldest_anchor), "p {checkpoint}");
+            assert!(numbers.iter().all(|n| *n >= fixture.snapshot.genesis.l1_0), "p {checkpoint}");
+        }
+    }
+
+    /// The builder takes `maxAnchorAge` from the generation's origin record, never from slot
+    /// 282, which an Inbox upgrade may have rewritten since the record was written: a block
+    /// 1252 s younger than its anchor passes under a record of 2000 s while slot 282 says 1251 s,
+    /// and fails under a record of 1251 s while slot 282 says 2000 s.
+    #[tokio::test]
+    async fn the_maximum_anchor_age_is_the_origin_records_whatever_slot_282_holds() {
+        let slot_282 = |max_anchor_age| abci::GenerationTiming {
+            forced_inclusion_delay: 3_600,
+            max_anchor_age,
+        };
+        let fixture = Arc::new(Fixture::with_rewritten_slot_282(0, 6, 2000, slot_282(1251)));
+        builder(fixture.clone(), limits(6))
+            .prepare(fixture.snapshot.clone())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let fixture = Arc::new(Fixture::with_rewritten_slot_282(0, 6, 1251, slot_282(2000)));
+        let violation = abci::rules::RuleViolation::AnchorTooOld { age: 1252, max: 1251 };
+        let error = builder(fixture.clone(), limits(6))
+            .prepare(fixture.snapshot.clone())
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains(&violation.to_string()), "{error}");
     }
 
@@ -3062,10 +3120,12 @@ mod tests {
         }
     }
 
-    /// The configuration hash, the start record, slot 282 and the origin record are proven under
-    /// the reference header, not under p's anchor: the proof carries the reference header and the
-    /// starting slots, which hold no anchor slot, and a reference whose Inbox holds another value
-    /// of any of them stops the batch.
+    /// The configuration hash, the start record and the origin record, whose fifth word fixes
+    /// the generation's forced inclusion delay and maximum anchor age, are proven under the
+    /// reference header, not under p's anchor: the proof carries the reference header and the
+    /// starting slots, which hold no anchor slot and no slot 282, and a reference whose Inbox
+    /// holds another value of any of them stops the batch. Slot 282 rewritten at the reference,
+    /// as an Inbox upgrade does mid-generation, stops nothing.
     #[tokio::test]
     async fn origin_and_config_are_read_under_the_reference_root() {
         use abci::l1::layout::inbox;
@@ -3088,8 +3148,9 @@ mod tests {
             inbox::MIN_TOTAL_STAKE,
             inbox::FORCED_INCLUSION_HEAD_TAIL,
             inbox::RULES_SCHEDULE,
+            inbox::FORCED_INCLUSION_CONFIG,
         ] {
-            assert!(!slots.contains(&inbox::slot(slot)), "anchor slot {slot}");
+            assert!(!slots.contains(&inbox::slot(slot)), "anchor or unread slot {slot}");
         }
         let (genesis, origin) =
             crate::l1::verify_starting_inbox(witness, &reference, 0, fixture.params.inbox).unwrap();
@@ -3107,16 +3168,12 @@ mod tests {
                 .is_err()
         );
 
-        let origin_hash = inbox::origin_slots(0)[3];
+        let [_, _, _, origin_hash, origin_timing] = inbox::origin_slots(0);
         let contradicts = "contradicts the snapshot";
         for (slot, value, why) in [
             (inbox::slot(inbox::CONFIG_HASH), U256::from(7), contradicts),
             (inbox::slot(inbox::START_BLOCK_HASH), U256::from(7), contradicts),
-            (
-                inbox::slot(inbox::FORCED_INCLUSION_CONFIG),
-                U256::from(3_601) | U256::from(7_200) << 48,
-                contradicts,
-            ),
+            (origin_timing, U256::from(3_601) | U256::from(7_200) << 48, contradicts),
             (origin_hash, U256::from(7), contradicts),
             (inbox::slot(inbox::RECOVERY_GENERATION), U256::from(1), "in generation 1, not 0"),
         ] {
@@ -3132,6 +3189,21 @@ mod tests {
                 "slot {slot}: {error}"
             );
         }
+        let mut rewritten = Fixture::new(22, 30);
+        rewritten.rewrite_inbox_at(
+            reference.number(),
+            [(
+                inbox::slot(inbox::FORCED_INCLUSION_CONFIG),
+                U256::from(1) | U256::from(1_152) << 48,
+            )],
+        );
+        let rewritten = Arc::new(rewritten);
+        let landed = builder(rewritten.clone(), limits(6))
+            .prepare(rewritten.snapshot.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(landed.batch.input.lastHeight, request.batch.input.lastHeight);
     }
 
     #[tokio::test]
@@ -3853,7 +3925,12 @@ mod tests {
         async fn canonical_skip_requires_completed_empty_matching_singleton() {
             use test_harness::unavailable_engine::ProbeEngine;
             for mode in 0..18 {
-                let plan = ForcedPlan { delay: 5, entries: vec![(10, 5)], consume_at: vec![1] };
+                let plan = ForcedPlan {
+                    delay: 5,
+                    entries: vec![(10, 5)],
+                    consume_at: vec![1],
+                    ..Default::default()
+                };
                 let mut fixture = Fixture::with_forced(0, 6, plan);
                 alter_envelope(&mut fixture, 1, |env| {
                     env.block.transactions.clear();
@@ -3993,11 +4070,58 @@ mod tests {
             }
         }
 
+        /// Due-ness uses the forced inclusion delay of the generation's origin record, never the
+        /// one slot 282 holds after an Inbox upgrade rewrote it. Under a record of 1 h and a slot
+        /// 282 of 5 s, entry 0 (submitted at 5 s) is not due at anchor 10 (10 s): the blocks
+        /// carry its raw bytes without including it and the cursor stays. Under a record of 5 s
+        /// and a slot 282 of 1 h, it is due and block 1 includes it.
+        #[tokio::test]
+        async fn due_ness_uses_the_origin_records_delay_whatever_slot_282_holds() {
+            let timing = |forced_inclusion_delay| abci::GenerationTiming {
+                forced_inclusion_delay,
+                max_anchor_age: 7_200,
+            };
+            let not_due = Arc::new(Fixture::with_forced(
+                0,
+                6,
+                ForcedPlan {
+                    delay: 3_600,
+                    slot_282: Some(timing(5)),
+                    entries: vec![(10, 5)],
+                    consume_at: vec![],
+                },
+            ));
+            let request = prepare(&not_due, 6).await;
+            assert_eq!(heads(&request), (0, 0));
+            for position in 0..6 {
+                let peek = envelope(&request, position);
+                let witness = peek.forced.expect("every block carries the queue head");
+                assert_eq!((witness.index, witness.tx.is_empty()), (0, false));
+                assert_ne!(peek.block.transactions.first(), Some(&witness.tx));
+            }
+
+            let due = Arc::new(Fixture::with_forced(
+                0,
+                6,
+                ForcedPlan {
+                    delay: 5,
+                    slot_282: Some(timing(3_600)),
+                    entries: vec![(10, 5)],
+                    consume_at: vec![1],
+                },
+            ));
+            assert_eq!(heads(&prepare(&due, 6).await), (0, 1));
+        }
+
         #[tokio::test]
         async fn batch_skipping_a_due_entry_is_a_safety_error() {
             // Delay 5 s: entry 0, submitted at 5 s, is due at the genesis anchor (L1 10, at 10 s).
-            let due =
-                |consume_at: Vec<u64>| ForcedPlan { delay: 5, entries: vec![(10, 5)], consume_at };
+            let due = |consume_at: Vec<u64>| ForcedPlan {
+                delay: 5,
+                entries: vec![(10, 5)],
+                consume_at,
+                ..Default::default()
+            };
             let fixture = Arc::new(Fixture::with_forced(0, 6, due(vec![1])));
             assert_eq!(heads(&prepare(&fixture, 6).await), (0, 1));
 

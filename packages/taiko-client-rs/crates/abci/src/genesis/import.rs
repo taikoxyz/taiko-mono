@@ -8,7 +8,7 @@ use super::{
     GenesisValidator, decode_bootstrap_state, genesis_time, verify_context,
 };
 use crate::{
-    AnchorState, ChainParams, GenesisRecord, RawL1Header,
+    AnchorState, ChainParams, GenerationTiming, GenesisRecord, RawL1Header,
     fallback::FallbackKeys,
     key::ConsensusKey,
     recovery::{RecoveryError, RecoveryOrigin, VerifiedRecovery, recovery_anchor, verify_recovery},
@@ -31,6 +31,9 @@ pub struct VerifiedGenesis {
     pub fallback_keys: FallbackKeys,
     /// Fixed recovery origin; never a moving latest checkpoint.
     pub recovery: Option<RecoveryOrigin>,
+    /// The forced inclusion delay and maximum anchor age of the generation's origin record:
+    /// generation 0's, or the recovery origin's ([`RecoveryOrigin::timing`]).
+    pub timing: GenerationTiming,
     /// The Inbox proxy the witness proves (`params.inbox`).
     pub inbox: Address,
     /// Headers whose own-L1 canonicality/finality must be checked before installing state.
@@ -80,6 +83,7 @@ pub fn verify_bootstrap(
                 anchor: context.anchor,
                 fallback_keys,
                 recovery: None,
+                timing: context.timing,
                 inbox: params.inbox,
                 l1_headers: vec![w.l1_header.clone()],
             };
@@ -101,6 +105,7 @@ pub fn verify_bootstrap(
                 genesis: context.genesis,
                 anchor,
                 fallback_keys,
+                timing: origin.timing,
                 recovery: Some(origin),
                 inbox: params.inbox,
                 l1_headers: vec![w.genesis.l1_header.clone(), w.recovery_header.clone()],
@@ -170,6 +175,7 @@ impl VerifiedGenesis {
             recovery: self.recovery.clone(),
             inbox: self.inbox,
             genesis: self.genesis.clone(),
+            timing: self.timing,
             last_height: height,
             last_comet_hash: B256::ZERO,
             parent,
@@ -262,7 +268,8 @@ mod tests {
     /// The import's origin `AppState` (`VerifiedGenesis::origin_state` over its verified
     /// original genesis) is exactly the state `InitChain` persists for the same genesis: at
     /// generation zero, and at a recovery origin c (c = 0 and c > 0), whose anchor is the
-    /// historical one of its verified bootstrap sidecar, not R (DATA-5.4-1, RECOV-8.4-7).
+    /// historical one of its verified bootstrap sidecar, not R (DATA-5.4-1, RECOV-8.4-7), and
+    /// whose forced inclusion delay and maximum anchor age are its own origin record's.
     #[tokio::test]
     async fn init_chain_and_import_build_the_same_origin_state() {
         use crate::{
@@ -301,6 +308,8 @@ mod tests {
         let state = fixed.origin_state(doc.chain_id.clone(), parent, fixed.anchor.clone()).unwrap();
         assert_eq!(app.state(), Some(&state));
         assert_eq!(state, fx.expected_state());
+        // Generation 0's blocks are checked with its origin record's fifth word.
+        assert_eq!(state.chain_context().timing, fx.timing);
 
         for c in [0, 6] {
             let (fx, l1, engine, _) = recovery_fixture(1, c, 1);
@@ -324,6 +333,10 @@ mod tests {
                 .unwrap();
             assert_eq!(app.state(), Some(&state), "c = {c}");
             assert_eq!(state.last_height, c);
+            // The recovery generation's blocks are checked with its own origin record's fifth
+            // word, which slot 282 held when `recover` wrote it, not generation 0's.
+            assert_eq!(state.chain_context().timing, crate::test_utils::recovery_timing());
+            assert_ne!(state.timing, fx.timing);
         }
     }
 }

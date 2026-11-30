@@ -182,12 +182,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         rules::check_anchor_freshness(
             expected.timestamp,
             anchor_state.timestamp,
-            state.genesis.max_anchor_age,
+            state.timing.max_anchor_age,
         )?;
         let due = entry.as_ref().is_some_and(|entry| {
             forced::is_due(
                 entry.proven.timestamp,
-                state.genesis.forced_inclusion_delay,
+                state.timing.forced_inclusion_delay,
                 anchor_state.timestamp,
             )
         });
@@ -201,7 +201,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let context = ForcedContext {
             cursor: state.forced_cursor,
             anchor: &anchor_state,
-            delay: state.genesis.forced_inclusion_delay,
+            delay: state.timing.forced_inclusion_delay,
             inbox: params.inbox,
             l2_chain_id: params.l2_chain_id,
             block_gas_limit: params.block_gas_limit,
@@ -365,7 +365,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if finalized <= parent.number {
             return Ok(parent.number);
         }
-        let max_age = state.genesis.max_anchor_age;
+        let max_age = state.timing.max_anchor_age;
         let timestamp = rules::block_timestamp(state.parent.timestamp, bft_secs, parent.timestamp);
         let serves = rules::check_anchor_freshness(timestamp, parent.timestamp, max_age).is_ok() &&
             rules::check_back_pressure(

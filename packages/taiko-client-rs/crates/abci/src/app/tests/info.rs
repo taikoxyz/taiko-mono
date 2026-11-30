@@ -555,7 +555,7 @@ fn schema_21_state_is_refused() {
             crate::test_utils::test_options(),
         )
     };
-    assert_eq!(crate::store::STATE_SCHEMA_VERSION, 22);
+    assert_eq!(crate::store::STATE_SCHEMA_VERSION, 23);
 
     let mut old = fx.expected_state();
     old.schema_version = 21;
@@ -563,7 +563,7 @@ fn schema_21_state_is_refused() {
     let err = open(&store).expect_err("schema 21 is refused");
     assert!(
         matches!(&err, AbciError::StoredState(msg)
-            if msg == "unsupported app state schema 21 (expected 22)"),
+            if msg == "unsupported app state schema 21 (expected 23)"),
         "{err:?}"
     );
 
@@ -572,6 +572,45 @@ fn schema_21_state_is_refused() {
     std::fs::write(dir.path().join(crate::store::STATE_FILE), serde_json::to_vec(&json).unwrap())
         .unwrap();
     let err = open(&store).expect_err("the schema-21 shape does not decode");
+    assert!(matches!(err, AbciError::Store(StoreError::Corrupt { .. })), "{err:?}");
+}
+
+/// A schema-22 state, whose genesis record carried the forced inclusion delay and maximum
+/// anchor age that slot 282 held at `L1_0` and which has no generation timing of its own, does
+/// not decode, and one in the current shape claiming schema 22 fails the schema check.
+#[test]
+fn schema_22_state_is_refused() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::volatile(dir.path().into());
+    let open = |store: &Store| {
+        App::new(
+            fx.l1(),
+            fx.engine(),
+            fx.params.clone(),
+            store.clone(),
+            crate::test_utils::test_options(),
+        )
+    };
+    let mut old = fx.expected_state();
+    old.schema_version = 22;
+    store.save(&old).unwrap();
+    let err = open(&store).expect_err("schema 22 is refused");
+    assert!(
+        matches!(&err, AbciError::StoredState(msg)
+            if msg == "unsupported app state schema 22 (expected 23)"),
+        "{err:?}"
+    );
+
+    let mut json = serde_json::to_value(&old).unwrap();
+    let object = json.as_object_mut().unwrap();
+    let timing = object.remove("timing").unwrap();
+    let genesis = object["genesis"].as_object_mut().unwrap();
+    genesis.insert("forced_inclusion_delay".into(), timing["forced_inclusion_delay"].clone());
+    genesis.insert("max_anchor_age".into(), timing["max_anchor_age"].clone());
+    std::fs::write(dir.path().join(crate::store::STATE_FILE), serde_json::to_vec(&json).unwrap())
+        .unwrap();
+    let err = open(&store).expect_err("the schema-22 shape does not decode");
     assert!(matches!(err, AbciError::Store(StoreError::Corrupt { .. })), "{err:?}");
 }
 

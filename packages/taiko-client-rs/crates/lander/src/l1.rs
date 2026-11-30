@@ -635,7 +635,8 @@ pub(crate) async fn verify_start_checkpoint<L: AnchorSource + ?Sized>(
 }
 
 /// Complete fixed Inbox slots authenticating the start, configuration, generation 0's origin
-/// record, checkpoint and the forced inclusion queue's head/tail and configuration.
+/// record, checkpoint and the forced inclusion queue's head/tail. Slot 282 is not among them:
+/// a generation's forced inclusion delay and maximum anchor age come from its origin record.
 pub fn snapshot_slots() -> Vec<B256> {
     let mut slots = inbox::genesis_slots();
     slots.extend(inbox::anchor_slots());
@@ -645,9 +646,11 @@ pub fn snapshot_slots() -> Vec<B256> {
 }
 
 /// The fixed starting Inbox slots a batch proves under its reference header: the genesis slots
-/// (the start record, configuration hash and slot 282, with generation 0's origin record) and
-/// `generation`'s four-word origin record (slot 290), which every proof authenticates. They hold
-/// no anchor slot: each block's anchor witness proves those under the block's own anchor.
+/// (the start record and configuration hash, with generation 0's origin record) and
+/// `generation`'s five-word origin record (slot 290), which every proof authenticates and whose
+/// fifth word fixes the generation's forced inclusion delay and maximum anchor age. They hold no
+/// anchor slot, and no slot 282: each block's anchor witness proves the anchor slots under the
+/// block's own anchor.
 pub fn starting_slots(generation: u64) -> Vec<B256> {
     let mut slots = inbox::genesis_slots();
     slots.extend(inbox::origin_slots(generation));
@@ -774,8 +777,9 @@ pub(crate) fn decode_snapshot(
 /// The witness must carry `reference` as its header and prove the configured Inbox's exact
 /// [`starting_slots`] under that header's state root, whose genesis slots must pass
 /// [`verify_genesis_inbox`], and the reference must be in `generation`. These words never change
-/// once written, so the reference proves the values every later block reads, under a root the
-/// reference chain authenticates. A proof that does not verify is `Safety`.
+/// once written (slot 282, which an Inbox upgrade may rewrite, is not among them), so the
+/// reference proves the values every later block reads, under a root the reference chain
+/// authenticates. A proof that does not verify is `Safety`.
 pub fn verify_starting_inbox(
     witness: &AnchorWitness,
     reference: &RawL1Header,
@@ -825,9 +829,9 @@ pub(crate) fn verify_checkpoint_anchor(
     generation: u64,
     inbox_address: Address,
 ) -> Result<AnchorState> {
-    // The decoder refuses a fee-sharing byte other than 100; the generation and anchor fields
-    // are checked here.
-    let extra = abci::rules::decode_extra_data(&header.extra_data)
+    // Only the deployment-core prefix is read, whatever ruleset p ran: the decoder refuses a
+    // fee-sharing byte other than 100, and the generation and anchor fields are checked here.
+    let extra = abci::rules::decode_extra_data_prefix(&header.extra_data)
         .map_err(|_| LanderError::Safety("EL checkpoint has invalid Etna extraData".into()))?;
     if extra.generation != generation {
         return Err(LanderError::Safety(
@@ -864,6 +868,7 @@ pub(crate) fn snapshot_origin(snapshot: &LandingSnapshot) -> Result<OriginRecord
             l1_number: origin.l1_number,
             l1_timestamp: origin.l1_timestamp,
             fallback_keys_hash: origin.fallback_keys_hash,
+            timing: origin.timing,
         }),
         None if snapshot.generation == 0 => {
             let root = snapshot.l1_header.state_root();

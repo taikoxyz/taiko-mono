@@ -31,7 +31,7 @@ use crate::{
     envelope::AnchorWitness,
     forced::ForcedEntry,
     l1::{header::RawL1Header, layout::inbox},
-    types::{AccountWitness, GenesisRecord, StorageProof},
+    types::{AccountWitness, GenerationTiming, GenesisRecord, StorageProof},
 };
 
 /// A complete, consistent genesis (L1 state, witness, EL chain, `InitChain` request).
@@ -46,7 +46,7 @@ pub(crate) mod vectors;
 pub(crate) use fixture::{
     Fixture, GenesisSpec, abci_consensus_params, commit_info, committed_block,
     extended_commit_info, init_chain_request, recovery_fallback_keys, recovery_fixture,
-    recovery_fixture_at, test_options, validator_updates,
+    recovery_fixture_at, recovery_timing, test_options, validator_updates,
 };
 pub(crate) use mocks::{EngineCall, L1Call, MockEngine, MockL1, simple_block};
 
@@ -236,14 +236,20 @@ pub(crate) struct InboxStorage {
     /// Entries of the forced inclusion `queue` mapping (slot 280), each written at its own
     /// `index` with its transaction hash and packed metadata; independent of the tail.
     pub(crate) forced_inclusion_queue: Vec<ForcedEntry>,
-    /// The configuration hash (slot 269), slots 272–274 and the forced inclusion delay and
-    /// maximum anchor age in slot 282 (`uint48`s at bits 0–47 and 48–95), with generation 0's
-    /// origin record (slot 290), whose fourth word is `origin_fallback_keys_hash`; `None` leaves
-    /// them empty (not yet initialized).
+    /// The configuration hash (slot 269) and slots 272–274, with generation 0's origin record
+    /// (slot 290), whose fourth word is `origin_fallback_keys_hash` and whose fifth is
+    /// `origin_timing`; `None` leaves them empty (not yet initialized).
     pub(crate) genesis: Option<GenesisRecord>,
     /// The fourth word of generation 0's origin record, written with `genesis`: the
     /// `fallbackKeysHash` slot 278 held at the start write.
     pub(crate) origin_fallback_keys_hash: B256,
+    /// The fifth word of generation 0's origin record, written with `genesis`: the forced
+    /// inclusion delay and maximum anchor age slot 282 held at the start write (`uint48`s at
+    /// bits 0–47 and 48–95).
+    pub(crate) origin_timing: GenerationTiming,
+    /// Slot 282, the Inbox's current forced inclusion delay and maximum anchor age, packed as
+    /// the origin record's fifth word; no node reads it. Written with `genesis`.
+    pub(crate) forced_inclusion_config: GenerationTiming,
     /// Slot 278, `fallbackKeysHash`, a whole `bytes32`.
     pub(crate) fallback_keys_hash: B256,
     /// Slot 279, `minTotalStake`, a whole `uint256`.
@@ -253,8 +259,9 @@ pub(crate) struct InboxStorage {
 impl InboxStorage {
     /// An Inbox right after genesis: `ETNA_ACTIVE`, generation 0, last checkpoint = the
     /// Etna start block (S, the start hash), an empty forced inclusion queue, slot 278 and the
-    /// origin record's fourth word both `fallback_keys_hash`, and a minimum total stake of
-    /// 2^256 − 1, which makes no candidate usable.
+    /// origin record's fourth word both `fallback_keys_hash`, slot 282 and the origin record's
+    /// fifth word both [`sample_timing`], and a minimum total stake of 2^256 − 1, which makes no
+    /// candidate usable.
     pub(crate) fn genesis(genesis: GenesisRecord, fallback_keys_hash: B256) -> Self {
         Self {
             status: inbox::ETNA_ACTIVE,
@@ -267,6 +274,8 @@ impl InboxStorage {
             forced_inclusion_queue: vec![],
             genesis: Some(genesis),
             origin_fallback_keys_hash: fallback_keys_hash,
+            origin_timing: sample_timing(),
+            forced_inclusion_config: sample_timing(),
             fallback_keys_hash,
             min_total_stake: U256::MAX,
         }
@@ -306,6 +315,7 @@ impl InboxStorage {
                 (origins[1], U256::from(a.l1_0)),
                 (origins[2], U256::from(1_760_000_000u64 + 12 * a.l1_0)),
                 (origins[3], self.origin_fallback_keys_hash.into()),
+                (origins[4], timing_word(self.origin_timing)),
             ]);
 
             let packed = U256::from(a.genesis_height) | (U256::from(a.l1_0) << 48);
@@ -316,7 +326,7 @@ impl InboxStorage {
                 (inbox::slot(inbox::CONFIG_HASH), a.config_hash.into()),
                 (
                     inbox::slot(inbox::FORCED_INCLUSION_CONFIG),
-                    U256::from(a.forced_inclusion_delay) | (U256::from(a.max_anchor_age) << 48),
+                    timing_word(self.forced_inclusion_config),
                 ),
             ]);
         }
@@ -330,6 +340,12 @@ impl InboxStorage {
         }
         slots
     }
+}
+
+/// `timing` packed as slot 282 and an origin record's fifth word pack it: the forced inclusion
+/// delay in bits 0–47 and the maximum anchor age in bits 48–95.
+pub(crate) fn timing_word(timing: GenerationTiming) -> U256 {
+    U256::from(timing.forced_inclusion_delay) | (U256::from(timing.max_anchor_age) << 48)
 }
 
 /// The 29-byte `extraData` of an Etna block of `generation` anchored at L1 block `anchor`, with
@@ -381,8 +397,14 @@ pub(crate) fn tx_signer() -> alloy::signers::local::PrivateKeySigner {
         .expect("signing key")
 }
 
+/// The forced inclusion delay (1 h) and maximum anchor age (2 h) the sample Inboxes' origin
+/// records hold.
+pub(crate) fn sample_timing() -> GenerationTiming {
+    GenerationTiming { forced_inclusion_delay: 3_600, max_anchor_age: 7_200 }
+}
+
 /// A sample genesis record with the devnet configuration hash and every other field distinct
-/// and non-zero but the start height (forced inclusion delay 1 h, maximum anchor age 2 h).
+/// and non-zero but the start height.
 pub(crate) fn sample_genesis_record() -> GenesisRecord {
     GenesisRecord {
         config_hash: crate::config::ChainParams::builtin(
@@ -394,8 +416,6 @@ pub(crate) fn sample_genesis_record() -> GenesisRecord {
         l1_0: 64,
         genesis_hash: B256::repeat_byte(0x48),
         genesis_state_root: B256::repeat_byte(0x53),
-        forced_inclusion_delay: 3_600,
-        max_anchor_age: 7_200,
     }
 }
 
@@ -670,9 +690,13 @@ mod tests {
             l1_0: 0x0304_0506_0708,
             genesis_hash: B256::repeat_byte(0xa1),
             genesis_state_root: B256::repeat_byte(0xa2),
+        };
+        let origin_timing = GenerationTiming {
             forced_inclusion_delay: ((1u64 << 48) - 1) - 3,
             max_anchor_age: ((1u64 << 48) - 1) - 4,
         };
+        let forced_inclusion_config =
+            GenerationTiming { forced_inclusion_delay: 5, max_anchor_age: 6 };
         let storage = InboxStorage {
             status: u8::MAX,
             recovery_generation: ((1u64 << 48) - 1),
@@ -684,6 +708,8 @@ mod tests {
             forced_inclusion_queue: vec![],
             genesis: Some(genesis.clone()),
             origin_fallback_keys_hash: B256::repeat_byte(0xa4),
+            origin_timing,
+            forced_inclusion_config,
             fallback_keys_hash: B256::repeat_byte(0xa6),
             min_total_stake: U256::MAX - U256::from(1),
         };
@@ -710,16 +736,15 @@ mod tests {
         assert_eq!(B256::from(at(inbox::START_STATE_ROOT)), genesis.genesis_state_root);
         assert_eq!(B256::from(at(inbox::CONFIG_HASH)), genesis.config_hash);
         let forced_config = at(inbox::FORCED_INCLUSION_CONFIG);
-        assert_eq!(word_u48(forced_config, 0), genesis.forced_inclusion_delay);
-        assert_eq!(word_u48(forced_config, 48), genesis.max_anchor_age);
+        assert_eq!(word_u48(forced_config, 0), 5);
+        assert_eq!(word_u48(forced_config, 48), 6);
         assert_eq!(forced_config >> 96, U256::ZERO);
 
         let origin = inbox::origin_slots(0).map(|slot| word(&slots, slot));
-        assert_eq!(
-            inbox::decode_origin_record(origin).map(|record| record.fallback_keys_hash),
-            Some(B256::repeat_byte(0xa4))
-        );
-        assert_eq!(slots.len(), 7 + 3 + 4 + 5);
+        let decoded = inbox::decode_origin_record(origin).unwrap();
+        assert_eq!(decoded.fallback_keys_hash, B256::repeat_byte(0xa4));
+        assert_eq!(decoded.timing, origin_timing);
+        assert_eq!(slots.len(), 7 + 3 + 5 + 5);
     }
 
     /// Hand-written storage words (as a Solidity contract would write them) equal the packing.
@@ -731,8 +756,6 @@ mod tests {
             l1_0: 0x2222,
             genesis_hash: B256::repeat_byte(0x55),
             genesis_state_root: B256::repeat_byte(0x66),
-            forced_inclusion_delay: 0x0e10,
-            max_anchor_age: 0x1c20,
         };
         let storage = InboxStorage {
             status: 3,
@@ -743,6 +766,14 @@ mod tests {
             forced_inclusion_head: 0x03,
             forced_inclusion_tail: 0x09,
             forced_inclusion_queue: vec![],
+            origin_timing: GenerationTiming {
+                forced_inclusion_delay: 0x0e10,
+                max_anchor_age: 0x1c20,
+            },
+            forced_inclusion_config: GenerationTiming {
+                forced_inclusion_delay: 0x0e11,
+                max_anchor_age: 0x1c21,
+            },
             ..InboxStorage::genesis(genesis, B256::repeat_byte(0x99))
         };
         let slots = storage.slots();
@@ -769,12 +800,16 @@ mod tests {
             b256!("0000000000000000000000000000000000000000000000000009000000000003")
         );
         assert_eq!(
-            at(inbox::FORCED_INCLUSION_CONFIG),
+            B256::from(word(&slots, inbox::origin_slots(0)[4])),
             b256!("0000000000000000000000000000000000000000000000001c20000000000e10")
+        );
+        assert_eq!(
+            at(inbox::FORCED_INCLUSION_CONFIG),
+            b256!("0000000000000000000000000000000000000000000000001c21000000000e11")
         );
         assert_eq!(at(inbox::FALLBACK_KEYS_HASH), B256::repeat_byte(0x99));
         assert_eq!(at(inbox::MIN_TOTAL_STAKE), B256::repeat_byte(0xff));
-        assert_eq!(slots.len(), 7 + 3 + 4 + 5);
+        assert_eq!(slots.len(), 7 + 3 + 5 + 5);
     }
 
     /// A queue entry packs into its two slots like Solidity writes `queue[i]`.

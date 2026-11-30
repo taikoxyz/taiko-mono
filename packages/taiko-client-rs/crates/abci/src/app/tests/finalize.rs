@@ -698,7 +698,7 @@ async fn a_safety_halt_survives_a_failure_to_persist_its_evidence() {
 #[tokio::test]
 async fn cold_finalize_of_stale_anchor_block_halts() {
     let fx = Fixture::genesis(1);
-    let max = fx.genesis.max_anchor_age;
+    let max = fx.timing.max_anchor_age;
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
     set_anchor_age(&mut app, max + 1);

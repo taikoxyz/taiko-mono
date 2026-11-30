@@ -73,12 +73,15 @@ pub struct InboxFacts {
     pub min_total_stake: U256,
 }
 
-/// The Etna genesis record read from the Inbox: the configuration hash (slot 269), the start
-/// write (slots 272–274) and the forced inclusion configuration (slot 282).
+/// A generation's forced inclusion delay and maximum anchor age, the fifth word of its origin
+/// record: every block of the generation is checked with them.
+pub use etna_core::types::GenerationTiming;
+/// The Etna genesis record read from the Inbox: the configuration hash (slot 269) and the
+/// start write (slots 272–274).
 pub use etna_core::types::GenesisRecord;
-/// A generation's four-word origin record (slot 290): its start height, the L1 block that
-/// wrote the record and that block's timestamp, and the `fallbackKeysHash` of the list whose
-/// keys sign the generation's first two blocks.
+/// A generation's five-word origin record (slot 290): its start height, the L1 block that
+/// wrote the record and that block's timestamp, the `fallbackKeysHash` of the list whose keys
+/// sign the generation's first two blocks, and the generation's [`GenerationTiming`].
 pub use etna_core::types::OriginRecord;
 
 /// The L1 anchor a block uses: the L1 header facts plus the Inbox facts proven at it.
@@ -199,8 +202,9 @@ mod tests {
         json_round_trip(&inbox_facts());
     }
 
-    /// The genesis record is etna-core's: the configuration hash, the start write and the
-    /// forced inclusion configuration, and a record saved with a removed field is refused.
+    /// The genesis record is etna-core's: the configuration hash and the start write, and a
+    /// record saved with a removed field, such as the forced inclusion delay that is now the
+    /// origin record's, is refused.
     #[test]
     fn genesis_record_json_round_trips() {
         let record = GenesisRecord {
@@ -213,13 +217,13 @@ mod tests {
             l1_0: 100,
             genesis_hash: B256::repeat_byte(0x66),
             genesis_state_root: B256::repeat_byte(0x77),
-            forced_inclusion_delay: 3_600,
-            max_anchor_age: 7_200,
         };
         json_round_trip(&record);
-        let mut json = serde_json::to_value(&record).unwrap();
-        json["epoch_len"] = 20.into();
-        assert!(serde_json::from_value::<GenesisRecord>(json).is_err());
+        for removed in ["epoch_len", "forced_inclusion_delay", "max_anchor_age"] {
+            let mut json = serde_json::to_value(&record).unwrap();
+            json[removed] = 20.into();
+            assert!(serde_json::from_value::<GenesisRecord>(json).is_err(), "{removed}");
+        }
     }
 
     #[test]

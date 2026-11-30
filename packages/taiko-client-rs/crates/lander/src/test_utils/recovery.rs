@@ -42,6 +42,12 @@ pub(crate) async fn fixture(length: u64, checkpoint: u64, tip: u64) -> Fixture {
     fixture_with_minimum(length, checkpoint, tip, U256::MAX).await
 }
 
+/// The forced inclusion delay and maximum anchor age of generation two's origin record, which
+/// differ from generation 0's: slot 282 held them when `recover` wrote the record.
+pub(crate) fn recovery_timing() -> abci::GenerationTiming {
+    abci::GenerationTiming { forced_inclusion_delay: 1_800, max_anchor_age: 5_400 }
+}
+
 /// As [`fixture`], with every Inbox state of generation two proving the minimum total stake
 /// `minimum` beside the origin list's hash. The origin keys sign c + 1 and c + 2; from c + 1 on,
 /// each height decides the set that signs two above it from its [`staking_words`] candidate,
@@ -83,7 +89,9 @@ pub(crate) async fn fixture_with_minimum(
             &f.origin_keys,
             fallback,
             (height, hash, comet),
-            &genesis,
+            // The structural upgrade rewrote slot 282 before `recover` copied it into
+            // generation two's origin record; generation 0's record keeps the earlier word.
+            (&genesis, PlantedTiming { slot_282: recovery_timing(), ..f.timing }),
             &Queue { head: 0, tail: 0, entries: vec![] },
         );
         let mut accounts = base
@@ -98,6 +106,7 @@ pub(crate) async fn fixture_with_minimum(
             U256::from(20),
             U256::from(20),
             keys.hash().into(),
+            timing_word(recovery_timing()),
         ]));
         slots.extend(inbox::landing_record_slots(6).into_iter().zip([
             U256::ZERO,
@@ -352,7 +361,9 @@ async fn recovery_later_checkpoint_keeps_authenticated_origin_and_the_origin_key
 /// batch from the origin c reaches it, a later one does not, and every batch proves the fixed
 /// origin record under its reference header. Requiring R in every batch would make the
 /// generation unlandable once R falls more than the reference bound (131,072 headers) behind the
-/// finalized tip.
+/// finalized tip. No header of the chain is below R, the generation's L1 origin: the chain ends
+/// at the oldest anchor a block of the batch uses, and the block rules hold every anchor of the
+/// generation at or above R.
 #[tokio::test]
 async fn recovery_root_is_consumed_only_from_the_origin() {
     // c = 6, R = 20, c + 1 anchors at R, 8 moves to 21 and blocks from 9 on inherit it.
@@ -370,6 +381,10 @@ async fn recovery_root_is_consumed_only_from_the_origin() {
         let oldest = prepared.batch.reference_headers.last().unwrap().clone();
         let oldest = RawL1Header::from_raw(oldest).unwrap().number();
         assert_eq!(oldest, if uses_r { 20 } else { 21 }, "length {length}, p {checkpoint}");
+        let r = f.snapshot.recovery.as_ref().unwrap().l1_number;
+        for raw in &prepared.batch.reference_headers {
+            assert!(RawL1Header::from_raw(raw.clone()).unwrap().number() >= r);
+        }
         prepared.batch.verify_restored().unwrap();
     }
 }
@@ -396,8 +411,10 @@ async fn starting_witness_authenticates_the_generation_origin_record() {
             U256::from(origin.l1_number),
             U256::from(origin.l1_timestamp),
             origin.fallback_keys_hash.into(),
+            timing_word(recovery_timing()),
         ]
     );
+    assert_eq!(origin.timing, recovery_timing());
     let (_, record) =
         crate::l1::verify_starting_inbox(witness, &reference, 2, f.params.inbox).unwrap();
     assert_eq!(record, crate::l1::snapshot_origin(&f.snapshot).unwrap());

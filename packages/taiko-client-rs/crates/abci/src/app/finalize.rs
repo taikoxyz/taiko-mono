@@ -410,7 +410,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         crate::rules::check_anchor_freshness(
             timestamp,
             anchor.timestamp,
-            state.genesis.max_anchor_age,
+            state.timing.max_anchor_age,
         )
         .map_err(|e| invalid_block(height, &Rejection::Rule(e)))
     }

@@ -8,8 +8,8 @@ use std::{
 };
 
 use abci::{
-    ChainParams, ChainParamsExt, GenesisRecord, RpcL1Source, build_genesis, fallback::FallbackKeys,
-    l1::layout::inbox::ETNA_ACTIVE,
+    ChainParams, ChainParamsExt, GenerationTiming, GenesisRecord, RpcL1Source, build_genesis,
+    fallback::FallbackKeys, l1::layout::inbox::ETNA_ACTIVE,
 };
 use alloy_eips::BlockNumberOrTag;
 use alloy_primitives::{B256, U256};
@@ -317,8 +317,8 @@ async fn genesis_block(l2: &RootProvider) -> Result<(B256, B256)> {
 /// `fallback_keys` in generation 0's origin record and planted through the setter (slot 278,
 /// `getFallbackKeys()` and its `FallbackKeysUpdated` log, whence the genesis takes it), a minimum
 /// total stake of 2^256 − 1 (no candidate is usable, so the fallback keys sign), and the spec's
-/// forced inclusion delay and maximum anchor age; the forced inclusion queue stays empty. Returns
-/// the genesis record.
+/// forced inclusion delay and maximum anchor age at slot 282 and as generation 0's origin record's
+/// fifth word; the forced inclusion queue stays empty. Returns the genesis record.
 async fn plant_genesis(
     planter: &Planter,
     params: &ChainParams,
@@ -334,14 +334,16 @@ async fn plant_genesis(
         l1_0,
         genesis_hash,
         genesis_state_root,
-        forced_inclusion_delay: spec.forced_inclusion_delay,
-        max_anchor_age: spec.max_anchor_age,
     };
     next.plant_inbox(&InboxValues {
         status: Some(ETNA_ACTIVE),
         recovery_generation: Some(0),
         last_checkpoint: Some((0, genesis_hash)),
         genesis: Some(genesis.clone()),
+        timing: Some(GenerationTiming {
+            forced_inclusion_delay: spec.forced_inclusion_delay,
+            max_anchor_age: spec.max_anchor_age,
+        }),
         fallback_keys: Some(fallback_keys.clone()),
         min_total_stake: Some(U256::MAX),
         ..Default::default()

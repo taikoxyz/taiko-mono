@@ -121,8 +121,13 @@ fn read_package(dir: &Path) -> ImportPackage {
 // Build one real MPT observation and connect its header to the preceding observation.
 fn observe(fx: &mut Fixture, n: u64, time: u64, endpoint: (u64, B256, B256)) -> AnchorState {
     let queue = Queue { head: 0, tail: 0, entries: vec![] };
-    let state =
-        state_with_queue(&fx.params, &fx.origin_keys, endpoint, &fx.snapshot.genesis, &queue);
+    let state = state_with_queue(
+        &fx.params,
+        &fx.origin_keys,
+        endpoint,
+        (&fx.snapshot.genesis, fx.timing),
+        &queue,
+    );
     // Include a prior landing in the slot-285 record. Its history is represented
     // by the own-finalized MPT observation, outside this bounded consensus fixture.
     let mut accounts =
@@ -167,7 +172,8 @@ async fn generate(dir: &Path, s: u64, period: u64, u: u64) {
     fx.snapshot.genesis.genesis_hash = original.hash;
     fx.snapshot.genesis.genesis_state_root = original.state_root;
     fx.snapshot.genesis.config_hash = fx.params.config_hash();
-    fx.snapshot.genesis.max_anchor_age = 3_000_000;
+    fx.timing.origin.max_anchor_age = 3_000_000;
+    fx.timing.slot_282 = fx.timing.origin;
     fx.l1_headers.clear();
     fx.states.clear();
     let genesis = fx.headers[&0].hash_slow();

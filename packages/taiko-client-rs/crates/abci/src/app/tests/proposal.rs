@@ -377,7 +377,7 @@ pub(super) fn plant_due_entry(
     number: u64,
     inbox: InboxStorage,
 ) -> Bytes {
-    let due = Fixture::l1_timestamp(number) - fx.genesis.forced_inclusion_delay;
+    let due = Fixture::l1_timestamp(number) - fx.timing.forced_inclusion_delay;
     plant_entries(fx, l1, number, inbox, vec![(due, sample_transactions())]).remove(0)
 }
 

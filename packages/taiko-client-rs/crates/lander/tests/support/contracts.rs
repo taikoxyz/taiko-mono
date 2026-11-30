@@ -1,7 +1,7 @@
 //! Deploy the pinned real Inbox and the root-only `EtnaSignalService` L1 runs, without planting
 //! their storage.
 
-use abci::{ChainParams, ChainParamsExt, GenesisRecord, fallback::FallbackKeys};
+use abci::{ChainParams, ChainParamsExt, GenerationTiming, GenesisRecord, fallback::FallbackKeys};
 use alloy::{
     rpc::types::{TransactionReceipt, TransactionRequest},
     signers::{SignerSync, local::PrivateKeySigner},
@@ -56,6 +56,9 @@ pub struct ContractFixture {
     pub admin: Address,
     pub params: ChainParams,
     pub genesis: GenesisRecord,
+    /// The forced inclusion delay and maximum anchor age `init` writes to slot 282, which the
+    /// start write copies into generation 0's origin record.
+    pub timing: GenerationTiming,
     pub parent_header: Header,
     /// Generation 0's origin fallback key list, the signer-generated keys: `init` stores it and
     /// its hash (slot 278). While `minTotalStake` stays at its maximum, as `init` sets it, these
@@ -291,6 +294,8 @@ impl ContractFixture {
             l1_0: initialized.block_number.context("owner init block")?,
             genesis_hash: start_hash,
             genesis_state_root: start_root,
+        };
+        let timing = GenerationTiming {
             forced_inclusion_delay: FORCED_INCLUSION_DELAY,
             max_anchor_age: MAX_ANCHOR_AGE,
         };
@@ -305,6 +310,7 @@ impl ContractFixture {
             admin,
             params,
             genesis,
+            timing,
             parent_header,
             fallback_keys,
             keys,

@@ -340,7 +340,13 @@ async fn prepare_authenticates_fixed_origin_and_genesis() {
     let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert_eq!(keys, ["deployment", "genesis", "origin", "schema_version", "witness"]);
-    assert_eq!(value["schema_version"], 2);
+    assert_eq!(value["schema_version"], 3);
+    // The origin carries the forced inclusion delay and maximum anchor age of its record's
+    // fifth word, which every block of the generation is checked with.
+    assert_eq!(
+        value["origin"]["timing"],
+        serde_json::json!({ "forced_inclusion_delay": 1_800, "max_anchor_age": 5_400 })
+    );
     // A torn or edited file never loads.
     let torn = dir.path().join("torn.json");
     let bytes = std::fs::read(&out).unwrap();
@@ -470,15 +476,16 @@ async fn prepare_reports_a_timed_out_list_read_as_missing() {
     assert!(source.log_ranges.lock().unwrap().is_empty(), "the first query timed out");
 }
 
-/// The plan format is schema 2: a plan with another `schema_version`, or without one as the
-/// earlier format was written, is refused, never migrated.
+/// The plan format is schema 3: a plan with another `schema_version`, among them schema 2,
+/// whose origin had no forced inclusion delay and maximum anchor age, or without one as the
+/// earliest format was written, is refused, never migrated.
 #[tokio::test]
-async fn plan_without_schema_2_is_refused() {
+async fn plan_without_schema_3_is_refused() {
     let source = Source::new();
     let plan = fixture_plan(&source).await;
-    assert_eq!(plan.schema_version, 2);
+    assert_eq!(plan.schema_version, 3);
     plan.validate().unwrap();
-    for version in [0, 1, 3] {
+    for version in [0, 1, 2, 4] {
         assert!(matches!(
             RecoveryPlan { schema_version: version, ..plan.clone() }.validate(),
             Err(RecoveryCommandError::Parse("plan schema"))
@@ -490,9 +497,15 @@ async fn plan_without_schema_2_is_refused() {
     unversioned.as_object_mut().unwrap().remove("schema_version");
     let mut version_1 = value.clone();
     version_1["schema_version"] = 1.into();
-    for (name, value) in
-        [("unversioned", unversioned), ("version-1", version_1), ("current", value)]
-    {
+    let mut version_2 = value.clone();
+    version_2["schema_version"] = 2.into();
+    version_2["origin"].as_object_mut().unwrap().remove("timing");
+    for (name, value) in [
+        ("unversioned", unversioned),
+        ("version-1", version_1),
+        ("version-2", version_2),
+        ("current", value),
+    ] {
         let path = dir.path().join(format!("{name}.json"));
         std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
         assert_eq!(RecoveryPlan::load(&path).is_ok(), name == "current", "{name}");
@@ -753,6 +766,12 @@ async fn status_lists_origin_keys_and_marks_the_local_key() {
     // The fixture's Inbox holds 2^256 - 1 there, which the text report names as such.
     assert_eq!(at_r.value, U256::MAX);
     assert!(s.to_string().contains("minTotalStake at R: 2^256-1"), "{s}");
+    // The generation's forced inclusion delay and maximum anchor age, from its origin record.
+    assert_eq!((s.forced_inclusion_delay, s.max_anchor_age), (1_800, 5_400));
+    assert!(
+        s.to_string().contains("Origin record: forcedInclusionDelay 1800 s, maxAnchorAge 5400 s"),
+        "{s}"
+    );
     assert_eq!(s.local_key_is_origin_key, None);
     for key in &keys {
         assert_eq!(status(&plan, None, Some(*key)).unwrap().local_key_is_origin_key, Some(true));
