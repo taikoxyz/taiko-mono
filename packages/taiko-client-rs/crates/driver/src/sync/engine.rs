@@ -125,6 +125,9 @@ trait EnginePayloadRpc: Sync {
     /// Return the hash of the execution client's current head block.
     async fn latest_block_hash(&self) -> Result<B256, EngineSubmissionError>;
 
+    /// Return the hash of the execution client's current safe block, or zero when it has none.
+    async fn safe_block_hash(&self) -> Result<B256, EngineSubmissionError>;
+
     /// Fetch the L1 origin stored for the given block number, if any.
     async fn fetch_l1_origin(
         &self,
@@ -196,6 +199,16 @@ impl EnginePayloadRpc for Client {
             .ok_or_else(|| EngineSubmissionError::Provider("latest L2 block not found".to_string()))
     }
 
+    /// Return the hash of the safe block from the public L2 provider, or zero when it has none.
+    async fn safe_block_hash(&self) -> Result<B256, EngineSubmissionError> {
+        Ok(self
+            .l2_provider
+            .get_block_by_number(BlockNumberOrTag::Safe)
+            .await
+            .map_err(|err| EngineSubmissionError::Provider(err.to_string()))?
+            .map_or(B256::ZERO, |block| block.header.hash))
+    }
+
     /// Fetch the L1 origin for the given block number from the public engine API.
     async fn fetch_l1_origin(
         &self,
@@ -223,10 +236,15 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
 ) -> Result<EngineBlockOutcome, EngineSubmissionError> {
     let block_number = payload.l1_origin.block_id.to::<u64>();
 
-    // Preparing a payload moves the head to its parent and stores the L1 origin of its height, so
-    // keep both to put them back if the built block does not have the expected hash.
+    // Preparing a payload moves the head and the safe block to its parent and stores the L1 origin
+    // of its height, so keep all three to put them back if the built block does not have the
+    // expected hash.
     let snapshot = match expected_block_hash {
-        Some(_) => Some((rpc.latest_block_hash().await?, rpc.fetch_l1_origin(block_number).await?)),
+        Some(_) => Some(ForkchoiceSnapshot {
+            head_block_hash: rpc.latest_block_hash().await?,
+            safe_block_hash: rpc.safe_block_hash().await?,
+            l1_origin: rpc.fetch_l1_origin(block_number).await?,
+        }),
         None => None,
     };
 
@@ -268,12 +286,10 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
 
     // When the height had no L1 origin before, the one stored while preparing the payload stays,
     // since the engine API cannot delete it. It is replaced once a block at that height is built.
-    if let (Some(expected), Some((latest_block_hash, l1_origin))) = (expected_block_hash, snapshot) &&
+    if let (Some(expected), Some(snapshot)) = (expected_block_hash, snapshot) &&
         block_hash != expected
     {
-        let restore_error =
-            restore_head_and_l1_origin(rpc, block_number, latest_block_hash, l1_origin.as_ref())
-                .await;
+        let restore_error = restore_forkchoice_snapshot(rpc, block_number, &snapshot).await;
         return Err(EngineSubmissionError::PayloadBlockHashMismatch {
             block_number,
             expected,
@@ -303,24 +319,35 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
     Ok(outcome)
 }
 
-/// Put back the given L1 origin, if any, and set the head back to the given block after a
-/// prepared payload is discarded. Both are attempted; failures are returned as one message.
-async fn restore_head_and_l1_origin<R: EnginePayloadRpc>(
+/// Head, safe block and L1 origin observed before preparing a payload that carries a block hash.
+struct ForkchoiceSnapshot {
+    /// Head block hash.
+    head_block_hash: B256,
+    /// Safe block hash, zero when the execution client has none.
+    safe_block_hash: B256,
+    /// L1 origin stored for the payload's height, if any.
+    l1_origin: Option<RpcL1Origin>,
+}
+
+/// Put back the L1 origin, if any, and the head and the safe block from the snapshot after a
+/// prepared payload is discarded. Both writes are attempted; failures are returned as one
+/// message.
+async fn restore_forkchoice_snapshot<R: EnginePayloadRpc>(
     rpc: &R,
     block_number: u64,
-    head_block_hash: B256,
-    l1_origin: Option<&RpcL1Origin>,
+    snapshot: &ForkchoiceSnapshot,
 ) -> Option<String> {
     let mut errors = Vec::new();
-    if let Some(origin) = l1_origin &&
+    if let Some(origin) = &snapshot.l1_origin &&
         let Err(err) = rpc.store_l1_origin(origin).await
     {
         errors.push(format!("failed to restore L1 origin of block {block_number}: {err}"));
     }
 
+    let head_block_hash = snapshot.head_block_hash;
     let state = ForkchoiceState {
         head_block_hash,
-        safe_block_hash: B256::ZERO,
+        safe_block_hash: snapshot.safe_block_hash,
         finalized_block_hash: B256::ZERO,
     };
     let restored = match rpc.forkchoice_updated_v2(state, None).await {
@@ -717,6 +744,7 @@ mod tests {
             number: u64,
         },
         LatestBlockHash,
+        SafeBlockHash,
         FetchL1Origin {
             block_id: u64,
         },
@@ -738,6 +766,7 @@ mod tests {
         promotion_forkchoice: Option<ForkchoiceUpdated>,
         readback_block: Option<RpcBlock<TxEnvelope>>,
         latest_block_hash: Option<B256>,
+        safe_block_hash: B256,
         l1_origin: Option<RpcL1Origin>,
         store_l1_origin_error: Option<String>,
     }
@@ -825,6 +854,11 @@ mod tests {
         async fn latest_block_hash(&self) -> Result<B256, EngineSubmissionError> {
             self.record(EngineCall::LatestBlockHash);
             self.latest_block_hash.ok_or_else(|| Self::unscripted("latest block"))
+        }
+
+        async fn safe_block_hash(&self) -> Result<B256, EngineSubmissionError> {
+            self.record(EngineCall::SafeBlockHash);
+            Ok(self.safe_block_hash)
         }
 
         async fn fetch_l1_origin(
@@ -1128,16 +1162,26 @@ mod tests {
         }
     }
 
-    /// Calls made before preparing a payload that carries a block hash.
-    fn snapshot_calls() -> Vec<EngineCall> {
-        vec![EngineCall::LatestBlockHash, EngineCall::FetchL1Origin { block_id: 7 }]
+    /// Safe block before a payload carrying a block hash is prepared.
+    fn sample_safe_block_hash() -> B256 {
+        B256::from(U256::from(29u64))
     }
 
-    /// Forkchoice update that puts the head back after a payload is discarded.
+    /// Calls made before preparing a payload that carries a block hash.
+    fn snapshot_calls() -> Vec<EngineCall> {
+        vec![
+            EngineCall::LatestBlockHash,
+            EngineCall::SafeBlockHash,
+            EngineCall::FetchL1Origin { block_id: 7 },
+        ]
+    }
+
+    /// Forkchoice update that puts the head and the safe block back after a payload is
+    /// discarded; preparing the payload set the safe block to the parent.
     fn restore_head_call() -> EngineCall {
         EngineCall::PromotionForkchoice {
             head: sample_latest_block_hash(),
-            safe: B256::ZERO,
+            safe: sample_safe_block_hash(),
             finalized: B256::ZERO,
         }
     }
@@ -1148,6 +1192,7 @@ mod tests {
             new_payload: None,
             readback_block: None,
             latest_block_hash: Some(sample_latest_block_hash()),
+            safe_block_hash: sample_safe_block_hash(),
             l1_origin: Some(sample_l1_origin()),
             ..scripted_happy_engine()
         }
