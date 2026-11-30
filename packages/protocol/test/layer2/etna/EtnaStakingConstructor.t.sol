@@ -75,6 +75,20 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         assertEq(new EtnaStaking(cfg).vpUnit(), 867_361_738, "at the bound");
     }
 
+    /// @dev 12.g: vpUnit and minStake both at the vpUnit bound, 867,361,738 base units, deploy;
+    /// both bounds are inclusive. One base unit less of minStake reverts.
+    function test_constructor_AcceptsVpUnitAndMinStakeBothAtTheBound() external {
+        IEtnaStaking.Config memory cfg = _config();
+        cfg.vpUnit = 867_361_738;
+        cfg.minStake = 867_361_738;
+        EtnaStaking deployed = new EtnaStaking(cfg);
+        assertEq(deployed.vpUnit(), 867_361_738, "vpUnit at the bound");
+        assertEq(deployed.minStake(), 867_361_738, "minStake equal to vpUnit");
+
+        cfg.minStake = 867_361_737;
+        _assertInvalidConfig(cfg, "minStake one below vpUnit at the bound");
+    }
+
     function test_constructor_RevertWhen_MinStakeBelowVpUnit() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.vpUnit = cfg.minStake + 1;
