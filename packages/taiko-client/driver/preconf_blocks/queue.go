@@ -154,6 +154,22 @@ func (q *envelopeQueue) getLatestEnvelope() *preconf.Envelope {
 	return q.envelopes[0].envelope
 }
 
+// getLatestEnvelopeExcept retrieves the latest envelope stored in the queue for which skip returns false.
+func (q *envelopeQueue) getLatestEnvelopeExcept(skip func(*preconf.Envelope) bool) *preconf.Envelope {
+	q.lock.RLock()
+	defer q.lock.RUnlock()
+
+	for _, item := range q.envelopes {
+		if item == nil {
+			return nil // no more items
+		}
+		if !skip(item.envelope) {
+			return item.envelope
+		}
+	}
+	return nil
+}
+
 // getTotalCached retrieves the total number of cached envelopes after the initialization of the queue.
 func (q *envelopeQueue) getTotalCached() uint64 {
 	q.lock.RLock()

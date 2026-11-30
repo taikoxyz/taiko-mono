@@ -15,13 +15,10 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
-	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/miner"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/gorilla/websocket"
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -1055,14 +1052,23 @@ func (s *PreconfBlockAPIServer) ValidateExecutionPayload(payload *eth.ExecutionP
 // ImportPendingBlocksFromCache tries to insert pending blocks from the cache,
 // if there is no payload in the cache, it will skip the operation.
 func (s *PreconfBlockAPIServer) ImportPendingBlocksFromCache(ctx context.Context) error {
-	var err error
-	// Each attempt that fails on a block hash mismatch removes one envelope from the cache.
+	var (
+		err   error
+		tried = make(map[*preconf.Envelope]bool)
+	)
+	// An attempt that fails on a block hash mismatch, of the envelope or of a cached ancient, is
+	// followed by one with the latest envelope not tried yet.
 	for range maxTrackedPayloads {
-		latestPayload := s.envelopesCache.getLatestEnvelope()
+		latestPayload := s.envelopesCache.getLatestEnvelopeExcept(func(envelope *preconf.Envelope) bool {
+			return tried[envelope]
+		})
 		if latestPayload == nil {
-			log.Info("No envelopes in cache, skip importing from cache")
-			return nil
+			if len(tried) == 0 {
+				log.Info("No envelopes in cache, skip importing from cache")
+			}
+			return err
 		}
+		tried[latestPayload] = true
 
 		log.Info(
 			"Found pending envelopes in the cache, try importing",
@@ -1078,8 +1084,8 @@ func (s *PreconfBlockAPIServer) ImportPendingBlocksFromCache(ctx context.Context
 			HeaderDifficulty:  latestPayload.HeaderDifficulty,
 		})
 
-		// An envelope that does not build its block hash has been removed from the cache, so try the
-		// latest remaining one, unless putting back the head failed.
+		// An envelope that does not build its block hash has been removed from the cache, so go on
+		// with the latest envelope not tried yet, unless putting back the head failed.
 		var mismatch *preconf.BlockHashMismatchError
 		if !errors.As(err, &mismatch) || mismatch.RestoreErr != nil {
 			return err
@@ -1384,18 +1390,7 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 	if err != nil && err.Error() != ethereum.NotFound.Error() {
 		return false, fmt.Errorf("failed to fetch parent header by number: %w", err)
 	}
-	cachedParent := s.envelopesCache.get(
-		uint64(msg.ExecutionPayload.BlockNumber-1),
-		msg.ExecutionPayload.ParentHash,
-	)
-
-	isOrphan := parentInCanonical != nil &&
-		parentInCanonical.Hash() != msg.ExecutionPayload.ParentHash
-
-	// L1 origin of the parent being reorged out, written once the parent has been imported.
-	var orphanParentL1Origin *rawdb.L1Origin
-
-	if isOrphan {
+	if parentInCanonical != nil && parentInCanonical.Hash() != msg.ExecutionPayload.ParentHash {
 		log.Info(
 			"Block is building on an orphaned block",
 			"peer", from,
@@ -1404,57 +1399,10 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 			"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 			"parentInCanonicalHash", parentInCanonical.Hash().Hex(),
 		)
-
-		// Prepare the L1 Origin for the parent being reorged out from cached data.
-		var (
-			payloadID engine.PayloadID
-			parentID  *big.Int
-		)
-
-		if cachedParent != nil {
-			if len(cachedParent.Payload.Transactions) == 0 {
-				return false, fmt.Errorf("cached parent envelope has empty transactions: %s", msg.ExecutionPayload.ParentHash.Hex())
-			}
-			decompressedTxs, err := utils.Decompress(cachedParent.Payload.Transactions[0])
-			if err != nil {
-				return false, fmt.Errorf("failed to decompress cached parent tx list: %w", err)
-			}
-			txListHash := crypto.Keccak256Hash(decompressedTxs)
-			args := &miner.BuildPayloadArgs{
-				Parent:       cachedParent.Payload.ParentHash,
-				Timestamp:    uint64(cachedParent.Payload.Timestamp),
-				FeeRecipient: cachedParent.Payload.FeeRecipient,
-				Random:       common.Hash(cachedParent.Payload.PrevRandao),
-				Withdrawals:  make([]*types.Withdrawal, 0),
-				Version:      engine.PayloadV2,
-				TxListHash:   &txListHash,
-				Extra:        cachedParent.Payload.ExtraData,
-			}
-			payloadID = args.Id()
-			parentID = new(big.Int).SetUint64(uint64(cachedParent.Payload.BlockNumber))
-
-			var sig [65]byte
-			if cachedParent.Signature != nil {
-				sig = *cachedParent.Signature
-			}
-
-			orphanParentL1Origin = &rawdb.L1Origin{
-				BuildPayloadArgsID: payloadID,
-				BlockID:            parentID,
-				L2BlockHash:        msg.ExecutionPayload.ParentHash,
-				IsForcedInclusion:  cachedParent.IsForcedInclusion,
-				Signature:          sig,
-			}
-		} else {
-			log.Warn("Orphan parent detected but not found in cache; skipping L1Origin update",
-				"peer", from,
-				"blockID", uint64(msg.ExecutionPayload.BlockNumber),
-				"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
-			)
-		}
 	}
 
-	// If the parent is not in the canonical chain at N-1, try to import ancients from cache
+	// If the parent is not in the canonical chain at N-1, try to import ancients from cache. Importing
+	// a cached parent also stores its L1 origin.
 	if parentInCanonical == nil || parentInCanonical.Hash() != msg.ExecutionPayload.ParentHash {
 		log.Info(
 			"Parent block not in L2 canonical / fork chain",
@@ -1477,22 +1425,14 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 
 			s.tryPutEnvelopeIntoCache(msg, from)
 
-			return true, nil
-		}
-
-		// Update L1 Origin for the parent block via cached data, now that the parent has been
-		// imported and so builds the block hash it carries.
-		if orphanParentL1Origin != nil {
-			if _, err := s.rpc.L2Engine.UpdateL1Origin(ctx, orphanParentL1Origin); err != nil {
-				return false, fmt.Errorf("failed to update L1 origin: %w", err)
+			// Report a cached ancient that does not build its block hash, so that an import retrying
+			// from the cache can go on with other envelopes.
+			var mismatch *preconf.BlockHashMismatchError
+			if errors.As(err, &mismatch) {
+				return true, err
 			}
 
-			log.Info("Updated L1 Origin for orphan parent via cache",
-				"peer", from,
-				"parentID", orphanParentL1Origin.BlockID,
-				"parentHash", orphanParentL1Origin.L2BlockHash.Hex(),
-				"signature", common.Bytes2Hex(orphanParentL1Origin.Signature[:]),
-			)
+			return true, nil
 		}
 	}
 

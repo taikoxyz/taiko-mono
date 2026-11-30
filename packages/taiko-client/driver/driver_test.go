@@ -705,11 +705,14 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedCachedParent() {
 	child, _ := s.newPreconfPayload(l2Head2, testutils.RandomHash())
 	child.ParentHash = parent.BlockHash
 
-	s.Nil(s.d.preconfBlockServer.OnUnsafeL2Payload(
+	var mismatch *preconf.BlockHashMismatchError
+	s.ErrorAs(s.d.preconfBlockServer.OnUnsafeL2Payload(
 		context.Background(),
 		peer.ID(testutils.RandomBytes(32)),
 		&eth.ExecutionPayloadEnvelope{ExecutionPayload: child, HeaderDifficulty: l2Head1.Difficulty},
-	))
+	), &mismatch)
+	s.Equal(parent.BlockHash, mismatch.Expected)
+	s.Nil(mismatch.RestoreErr)
 
 	// The head and the L1 origin of the sibling's height stay as they were.
 	head, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
@@ -745,6 +748,46 @@ func (s *DriverTestSuite) TestImportPendingBlocksFromCacheSkipsMismatchedEnvelop
 	mismatched, _ := s.newPreconfPayload(l2Head1, testutils.RandomHash())
 	s.d.preconfBlockServer.PutPayloadsCache(uint64(mismatched.BlockNumber), &preconf.Envelope{
 		Payload:          mismatched,
+		HeaderDifficulty: l2Head1.Difficulty,
+	})
+
+	s.d.preconfBlockServer.SetSyncReady(true)
+	s.Nil(s.d.preconfBlockServer.ImportPendingBlocksFromCache(context.Background()))
+
+	head, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+	s.Equal(payload.BlockHash, head.Hash())
+}
+
+func (s *DriverTestSuite) TestImportPendingBlocksFromCacheSkipsMismatchedAncient() {
+	// Propose some valid L2 blocks
+	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
+
+	l2Head1, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+
+	// Build a block once to learn its hash and assemble a payload on top of it, then move the head
+	// back.
+	payload, _ := s.newPreconfPayload(l2Head1, common.Hash{})
+	l2Head2 := s.insertLocalPreconfBlock(payload)
+	payload.BlockHash = l2Head2.Hash()
+	child, _ := s.newPreconfPayload(l2Head2, testutils.RandomHash())
+	s.SetHead(l2Head1.Number)
+
+	// Cache it, followed by an envelope at the same height whose block hash differs from the block
+	// it builds, and a newer envelope on top of that one.
+	s.d.preconfBlockServer.PutPayloadsCache(uint64(payload.BlockNumber), &preconf.Envelope{
+		Payload:          payload,
+		HeaderDifficulty: l2Head1.Difficulty,
+	})
+	mismatched, _ := s.newPreconfPayload(l2Head1, testutils.RandomHash())
+	s.d.preconfBlockServer.PutPayloadsCache(uint64(mismatched.BlockNumber), &preconf.Envelope{
+		Payload:          mismatched,
+		HeaderDifficulty: l2Head1.Difficulty,
+	})
+	child.ParentHash = mismatched.BlockHash
+	s.d.preconfBlockServer.PutPayloadsCache(uint64(child.BlockNumber), &preconf.Envelope{
+		Payload:          child,
 		HeaderDifficulty: l2Head1.Difficulty,
 	})
 

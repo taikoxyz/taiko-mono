@@ -108,3 +108,30 @@ func (s *PreconfBlockAPIServerTestSuite) TestCacheRemove() {
 	s.True(cache.hasExact(uint64(envelopes[0].Payload.BlockNumber), envelopes[0].Payload.BlockHash))
 	s.True(cache.hasExact(uint64(envelopes[2].Payload.BlockNumber), envelopes[2].Payload.BlockHash))
 }
+
+func (s *PreconfBlockAPIServerTestSuite) TestCacheGetLatestEnvelopeExcept() {
+	cache := newEnvelopeQueue()
+	s.Nil(cache.getLatestEnvelopeExcept(func(*preconf.Envelope) bool { return false }))
+
+	envelopes := make([]*preconf.Envelope, 3)
+	for i := range envelopes {
+		envelopes[i] = &preconf.Envelope{
+			Payload: &eth.ExecutionPayload{
+				BlockNumber: eth.Uint64Quantity(uint64(i + 1)),
+				BlockHash:   testutils.RandomHash(),
+			},
+		}
+		cache.put(uint64(envelopes[i].Payload.BlockNumber), envelopes[i])
+	}
+
+	skipped := map[*preconf.Envelope]bool{}
+	skip := func(envelope *preconf.Envelope) bool { return skipped[envelope] }
+	s.Equal(envelopes[2], cache.getLatestEnvelopeExcept(skip))
+
+	skipped[envelopes[2]] = true
+	s.Equal(envelopes[1], cache.getLatestEnvelopeExcept(skip))
+
+	skipped[envelopes[1]] = true
+	skipped[envelopes[0]] = true
+	s.Nil(cache.getLatestEnvelopeExcept(skip))
+}
