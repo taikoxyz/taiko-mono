@@ -1,7 +1,8 @@
 //! Helpers for materialising payload attributes into execution engine blocks.
 
 use alethia_reth_primitives::{
-    engine::types::TaikoExecutionDataSidecar, payload::attributes::TaikoPayloadAttributes,
+    engine::types::TaikoExecutionDataSidecar,
+    payload::attributes::{RpcL1Origin, TaikoPayloadAttributes},
 };
 use alloy::{eips::BlockNumberOrTag, primitives::B256, providers::Provider};
 use alloy_consensus::{
@@ -51,7 +52,7 @@ pub trait PayloadApplier {
     /// state, returning the inserted-block outcome.
     ///
     /// When `expected_block_hash` is set and the built block has a different hash, the block is
-    /// not inserted, the head is put back, and
+    /// not inserted, the head and the L1 origin of its height are put back, and
     /// [`EngineSubmissionError::PayloadBlockHashMismatch`] is returned.
     async fn apply_payload(
         &self,
@@ -123,6 +124,15 @@ trait EnginePayloadRpc: Sync {
 
     /// Return the hash of the execution client's current head block.
     async fn latest_block_hash(&self) -> Result<B256, EngineSubmissionError>;
+
+    /// Fetch the L1 origin stored for the given block number, if any.
+    async fn fetch_l1_origin(
+        &self,
+        block_id: u64,
+    ) -> Result<Option<RpcL1Origin>, EngineSubmissionError>;
+
+    /// Store the given L1 origin.
+    async fn store_l1_origin(&self, origin: &RpcL1Origin) -> Result<(), EngineSubmissionError>;
 }
 
 #[async_trait]
@@ -186,6 +196,20 @@ impl EnginePayloadRpc for Client {
             .map(|block| block.header.hash)
             .ok_or_else(|| EngineSubmissionError::Provider("latest L2 block not found".to_string()))
     }
+
+    /// Fetch the L1 origin for the given block number from the public engine API.
+    async fn fetch_l1_origin(
+        &self,
+        block_id: u64,
+    ) -> Result<Option<RpcL1Origin>, EngineSubmissionError> {
+        Ok(Client::l1_origin_by_id(self, U256::from(block_id)).await?)
+    }
+
+    /// Store the given L1 origin through the authenticated engine API.
+    async fn store_l1_origin(&self, origin: &RpcL1Origin) -> Result<(), EngineSubmissionError> {
+        Client::update_l1_origin(self, origin).await?;
+        Ok(())
+    }
 }
 
 /// Submit the provided payload attributes to the execution engine, building canonical L2
@@ -198,10 +222,15 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
     finalized_block_hash: Option<B256>,
     expected_block_hash: Option<B256>,
 ) -> Result<EngineBlockOutcome, EngineSubmissionError> {
-    // For a payload carrying the hash of the block it must build, keep the current head to put
-    // back if the built block has another hash, and leave the safe block as it is until then.
+    // For a payload carrying the hash of the block it must build, keep the current head and the
+    // L1 origin stored at its height, which preparing the payload overwrites, to put back if the
+    // built block has another hash, and leave the safe block as it is until then.
     let hash_check = match expected_block_hash {
-        Some(expected) => Some((expected, rpc.latest_block_hash().await?)),
+        Some(expected) => Some((
+            expected,
+            rpc.latest_block_hash().await?,
+            rpc.fetch_l1_origin(payload.l1_origin.block_id.to::<u64>()).await?,
+        )),
         None => None,
     };
 
@@ -242,9 +271,10 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
     );
 
     let mut promoted_state = promotion_forkchoice_state(block_hash, finalized_block_hash);
-    if let Some((expected, previous_head)) = hash_check {
+    if let Some((expected, previous_head, previous_l1_origin)) = hash_check {
         if block_hash != expected {
-            // Do not insert the block; put the head back where it was before preparing it.
+            // Do not insert the block; put the head and the L1 origin of its height back where
+            // they were before preparing it.
             let state = ForkchoiceState {
                 head_block_hash: previous_head,
                 safe_block_hash: B256::ZERO,
@@ -252,6 +282,9 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
             };
             let response = rpc.forkchoice_updated_v2(state, None).await?;
             ensure_valid_forkchoice_status(block_number, response.payload_status.status)?;
+            if let Some(origin) = &previous_l1_origin {
+                rpc.store_l1_origin(origin).await?;
+            }
             return Err(EngineSubmissionError::PayloadBlockHashMismatch {
                 block_number,
                 expected,
@@ -663,6 +696,12 @@ mod tests {
             number: u64,
         },
         LatestBlockHash,
+        FetchL1Origin {
+            block_id: u64,
+        },
+        StoreL1Origin {
+            block_id: u64,
+        },
     }
 
     /// Scripted [`EnginePayloadRpc`] double that records the call sequence and replays the
@@ -677,6 +716,8 @@ mod tests {
         promotion_forkchoice: Option<ForkchoiceUpdated>,
         readback_block: Option<RpcBlock<TxEnvelope>>,
         latest_block_hash: Option<B256>,
+        l1_origin: Option<RpcL1Origin>,
+        stored_l1_origins: std::sync::Mutex<Vec<RpcL1Origin>>,
     }
 
     impl ScriptedEngine {
@@ -762,6 +803,20 @@ mod tests {
         async fn latest_block_hash(&self) -> Result<B256, EngineSubmissionError> {
             self.record(EngineCall::LatestBlockHash);
             self.latest_block_hash.ok_or_else(|| Self::unscripted("latest block"))
+        }
+
+        async fn fetch_l1_origin(
+            &self,
+            block_id: u64,
+        ) -> Result<Option<RpcL1Origin>, EngineSubmissionError> {
+            self.record(EngineCall::FetchL1Origin { block_id });
+            Ok(self.l1_origin.clone())
+        }
+
+        async fn store_l1_origin(&self, origin: &RpcL1Origin) -> Result<(), EngineSubmissionError> {
+            self.record(EngineCall::StoreL1Origin { block_id: origin.block_id.to::<u64>() });
+            self.stored_l1_origins.lock().expect("stored origin lock").push(origin.clone());
+            Ok(())
         }
     }
 
@@ -1066,6 +1121,7 @@ mod tests {
             engine.calls(),
             vec![
                 EngineCall::LatestBlockHash,
+                EngineCall::FetchL1Origin { block_id: 7 },
                 attrs_call_keeping_safe(),
                 get_payload_call(),
                 new_payload_call(),
@@ -1082,8 +1138,19 @@ mod tests {
 
     #[tokio::test]
     async fn apply_payload_does_not_insert_block_with_unexpected_hash() {
+        // L1 origin of the block already at height 7, which preparing the payload overwrites.
+        let previous_origin = RpcL1Origin {
+            block_id: U256::from(7u64),
+            l2_block_hash: B256::from(U256::from(44u64)),
+            l1_block_height: None,
+            l1_block_hash: None,
+            build_payload_args_id: [0x33; 8],
+            is_forced_inclusion: true,
+            signature: [0x55; 65],
+        };
         let engine = ScriptedEngine {
             latest_block_hash: Some(sample_previous_head()),
+            l1_origin: Some(previous_origin.clone()),
             new_payload: None,
             readback_block: None,
             ..scripted_happy_engine()
@@ -1112,6 +1179,7 @@ mod tests {
             engine.calls(),
             vec![
                 EngineCall::LatestBlockHash,
+                EngineCall::FetchL1Origin { block_id: 7 },
                 attrs_call_keeping_safe(),
                 get_payload_call(),
                 EngineCall::PromotionForkchoice {
@@ -1119,8 +1187,14 @@ mod tests {
                     safe: B256::ZERO,
                     finalized: B256::ZERO,
                 },
+                EngineCall::StoreL1Origin { block_id: 7 },
             ],
-            "the block must not be submitted and the head must be put back"
+            "the block must not be submitted and the head and L1 origin must be put back"
+        );
+        assert_eq!(
+            *engine.stored_l1_origins.lock().expect("stored origin lock"),
+            vec![previous_origin],
+            "the L1 origin stored before preparing the payload must be written back unchanged"
         );
     }
 
