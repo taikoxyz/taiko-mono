@@ -109,6 +109,64 @@ func TestInsertPreconfBlocksFromEnvelopesEvictsMismatchedEnvelope(t *testing.T) 
 	require.True(t, server.envelopesCache.hasExact(3, common.Hash{3}))
 }
 
+// recordingChainSyncer inserts envelopes in order, and fails with a block hash mismatch on the
+// first envelope whose hash is in mismatched.
+type recordingChainSyncer struct {
+	mismatched map[common.Hash]bool
+	inserted   []*preconf.Envelope
+}
+
+func (r *recordingChainSyncer) InsertPreconfBlocksFromEnvelopes(
+	_ context.Context,
+	envelopes []*preconf.Envelope,
+	_ bool,
+) ([]*types.Header, error) {
+	for _, envelope := range envelopes {
+		if r.mismatched[envelope.Payload.BlockHash] {
+			return nil, fmt.Errorf(
+				"failed to insert preconfirmation block %d: %w",
+				envelope.Payload.BlockNumber,
+				&preconf.BlockHashMismatchError{
+					BlockID:  uint64(envelope.Payload.BlockNumber),
+					Expected: envelope.Payload.BlockHash,
+					Actual:   common.Hash{0xff},
+				},
+			)
+		}
+		r.inserted = append(r.inserted, envelope)
+	}
+	return make([]*types.Header, len(envelopes)), nil
+}
+
+func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
+	newEnvelope := func(id uint64, hash, parentHash common.Hash) *preconf.Envelope {
+		return &preconf.Envelope{Payload: &eth.ExecutionPayload{
+			BlockNumber: eth.Uint64Quantity(id),
+			BlockHash:   hash,
+			ParentHash:  parentHash,
+		}}
+	}
+	var (
+		parent = newEnvelope(1, common.Hash{1}, common.Hash{})
+		a2     = newEnvelope(2, common.Hash{2}, parent.Payload.BlockHash)
+		a3     = newEnvelope(3, common.Hash{3}, a2.Payload.BlockHash)
+		// Same chain length as a3, and cached last so it is the first longest chain found.
+		d3 = newEnvelope(3, common.Hash{0xd3}, a2.Payload.BlockHash)
+	)
+
+	syncer := &recordingChainSyncer{mismatched: map[common.Hash]bool{d3.Payload.BlockHash: true}}
+	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), chainSyncer: syncer}
+	for _, envelope := range []*preconf.Envelope{a2, a3, d3} {
+		server.envelopesCache.put(uint64(envelope.Payload.BlockNumber), envelope)
+	}
+	require.Equal(t, []*preconf.Envelope{a2, d3}, server.envelopesCache.getChildren(1, parent.Payload.BlockHash))
+
+	require.NoError(t, server.ImportChildBlocksFromCache(context.Background(), parent))
+	require.Equal(t, []*preconf.Envelope{a2, a3}, syncer.inserted)
+	require.False(t, server.envelopesCache.hasExact(3, d3.Payload.BlockHash))
+	require.Equal(t, uint64(3), server.highestUnsafeL2PayloadBlockID)
+}
+
 type PreconfBlockAPIServerTestSuite struct {
 	testutils.ClientTestSuite
 	s *PreconfBlockAPIServer

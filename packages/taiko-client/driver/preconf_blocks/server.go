@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -921,35 +922,54 @@ func (s *PreconfBlockAPIServer) ImportChildBlocksFromCache(
 	ctx context.Context,
 	currentPayload *preconf.Envelope,
 ) error {
-	// Try searching if there is any available child block in the cache.
-	childPayloads := s.envelopesCache.getChildren(
-		uint64(currentPayload.Payload.BlockNumber),
-		currentPayload.Payload.BlockHash,
-	)
-	if len(childPayloads) == 0 {
-		return nil
+	parent := currentPayload
+	for {
+		// Try searching if there is any available child block in the cache.
+		childPayloads := s.envelopesCache.getChildren(
+			uint64(parent.Payload.BlockNumber),
+			parent.Payload.BlockHash,
+		)
+		if len(childPayloads) == 0 {
+			return nil
+		}
+
+		endBlockID := uint64(childPayloads[len(childPayloads)-1].Payload.BlockNumber)
+		log.Info(
+			"Found available child envelopes in the cache, start importing",
+			"count", len(childPayloads),
+			"startBlockID", uint64(childPayloads[0].Payload.BlockNumber),
+			"startBlockHash", childPayloads[0].Payload.BlockHash.Hex(),
+			"endBlockID", endBlockID,
+			"endBlockHash", childPayloads[len(childPayloads)-1].Payload.BlockHash.Hex(),
+		)
+
+		// Try to import all available child envelopes.
+		_, err := s.insertPreconfBlocksFromEnvelopes(ctx, childPayloads, true)
+		if err == nil {
+			s.updateHighestUnsafeL2Payload(endBlockID)
+			metrics.DriverImportedPreconBlocksFromCacheCounter.Add(float64(len(childPayloads)))
+			return nil
+		}
+
+		// An envelope that does not build its block hash has been removed from the cache, so search
+		// again from the last block imported before it.
+		var mismatch *preconf.BlockHashMismatchError
+		if !errors.As(err, &mismatch) {
+			return fmt.Errorf("failed to insert child preconfirmation blocks from cache: %w", err)
+		}
+		idx := slices.IndexFunc(childPayloads, func(envelope *preconf.Envelope) bool {
+			return uint64(envelope.Payload.BlockNumber) == mismatch.BlockID &&
+				envelope.Payload.BlockHash == mismatch.Expected
+		})
+		if idx < 0 {
+			return fmt.Errorf("failed to insert child preconfirmation blocks from cache: %w", err)
+		}
+		if idx > 0 {
+			parent = childPayloads[idx-1]
+			s.updateHighestUnsafeL2Payload(uint64(parent.Payload.BlockNumber))
+			metrics.DriverImportedPreconBlocksFromCacheCounter.Add(float64(idx))
+		}
 	}
-
-	endBlockID := uint64(childPayloads[len(childPayloads)-1].Payload.BlockNumber)
-	log.Info(
-		"Found available child envelopes in the cache, start importing",
-		"count", len(childPayloads),
-		"startBlockID", uint64(childPayloads[0].Payload.BlockNumber),
-		"startBlockHash", childPayloads[0].Payload.BlockHash.Hex(),
-		"endBlockID", endBlockID,
-		"endBlockHash", childPayloads[len(childPayloads)-1].Payload.BlockHash.Hex(),
-	)
-
-	// Try to import all available child envelopes.
-	if _, err := s.insertPreconfBlocksFromEnvelopes(ctx, childPayloads, true); err != nil {
-		return fmt.Errorf("failed to insert child preconfirmation blocks from cache: %w", err)
-	}
-
-	s.updateHighestUnsafeL2Payload(endBlockID)
-
-	metrics.DriverImportedPreconBlocksFromCacheCounter.Add(float64(len(childPayloads)))
-
-	return nil
 }
 
 // ValidateExecutionPayload validates the execution payload.
