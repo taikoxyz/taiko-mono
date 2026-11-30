@@ -766,16 +766,19 @@ func (s *DriverTestSuite) TestImportPendingBlocksFromCacheSkipsMismatchedAncient
 	l2Head1, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
 	s.Nil(err)
 
-	// Build a block once to learn its hash and assemble a payload on top of it, then move the head
-	// back.
+	// Build a block once to learn its hash and assemble two payloads on top of it, then move the
+	// head back.
 	payload, _ := s.newPreconfPayload(l2Head1, common.Hash{})
 	l2Head2 := s.insertLocalPreconfBlock(payload)
 	payload.BlockHash = l2Head2.Hash()
-	child, _ := s.newPreconfPayload(l2Head2, testutils.RandomHash())
+	children := make([]*eth.ExecutionPayload, 2)
+	for i := range children {
+		children[i], _ = s.newPreconfPayload(l2Head2, testutils.RandomHash())
+	}
 	s.SetHead(l2Head1.Number)
 
 	// Cache it, followed by an envelope at the same height whose block hash differs from the block
-	// it builds, and a newer envelope on top of that one.
+	// it builds, and two newer envelopes on top of that one.
 	s.d.preconfBlockServer.PutPayloadsCache(uint64(payload.BlockNumber), &preconf.Envelope{
 		Payload:          payload,
 		HeaderDifficulty: l2Head1.Difficulty,
@@ -785,11 +788,13 @@ func (s *DriverTestSuite) TestImportPendingBlocksFromCacheSkipsMismatchedAncient
 		Payload:          mismatched,
 		HeaderDifficulty: l2Head1.Difficulty,
 	})
-	child.ParentHash = mismatched.BlockHash
-	s.d.preconfBlockServer.PutPayloadsCache(uint64(child.BlockNumber), &preconf.Envelope{
-		Payload:          child,
-		HeaderDifficulty: l2Head1.Difficulty,
-	})
+	for _, child := range children {
+		child.ParentHash = mismatched.BlockHash
+		s.d.preconfBlockServer.PutPayloadsCache(uint64(child.BlockNumber), &preconf.Envelope{
+			Payload:          child,
+			HeaderDifficulty: l2Head1.Difficulty,
+		})
+	}
 
 	s.d.preconfBlockServer.SetSyncReady(true)
 	s.Nil(s.d.preconfBlockServer.ImportPendingBlocksFromCache(context.Background()))
