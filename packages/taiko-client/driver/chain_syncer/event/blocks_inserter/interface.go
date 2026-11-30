@@ -38,6 +38,8 @@ type createExecutionPayloadsMetaData struct {
 	Txs                   types.Transactions
 	BaseFee               *big.Int
 	Withdrawals           []*types.Withdrawal
+	// ExpectedBlockHash, when set, is the hash the built block must have before it is inserted.
+	ExpectedBlockHash *common.Hash
 }
 
 // verifiedCheckpoint holds the latest verified checkpoint info used for setting Safe/Finalized hash.
