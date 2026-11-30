@@ -243,19 +243,26 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         );
     }
 
-    /// @dev The proxy uses an implementation built with another Inbox, another withdrawal delay or
-    /// another miss release limit. The builder compares the implementation's code with one rebuilt
-    /// from the expected configuration, so each wrong immutable is refused.
-    function test_buildChecked_RevertWhen_EtnaStakingImmutablesDiffer() external {
+    /// @dev The proxy uses an implementation built with another Inbox. The builder compares the
+    /// implementation's code with one rebuilt from the expected configuration, so each wrong
+    /// immutable is refused. One immutable per test: each check rebuilds two implementations
+    /// from their artifacts, and three in one test exceed the block gas limit.
+    function test_buildChecked_RevertWhen_EtnaStakingInboxDiffers() external {
         IEtnaStaking.Config memory config = _etnaStakingConfig();
         config.inbox = Bob;
         _expectEtnaStakingImplementationRefused(config);
+    }
 
-        config = _etnaStakingConfig();
+    /// @dev The proxy uses an implementation built with another withdrawal delay.
+    function test_buildChecked_RevertWhen_EtnaStakingWithdrawalDelayDiffers() external {
+        IEtnaStaking.Config memory config = _etnaStakingConfig();
         config.withdrawalDelay += 1;
         _expectEtnaStakingImplementationRefused(config);
+    }
 
-        config = _etnaStakingConfig();
+    /// @dev The proxy uses an implementation built with another miss release limit.
+    function test_buildChecked_RevertWhen_EtnaStakingMissReleaseLimitDiffers() external {
+        IEtnaStaking.Config memory config = _etnaStakingConfig();
         config.missReleaseLimit += 1;
         _expectEtnaStakingImplementationRefused(config);
     }
