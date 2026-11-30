@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -946,7 +947,25 @@ func (s *PreconfBlockAPIServer) ImportChildBlocksFromCache(
 
 	// Try to import all available child envelopes.
 	if _, err := s.insertPreconfBlocksFromEnvelopes(ctx, childPayloads, true); err != nil {
-		return fmt.Errorf("failed to insert child preconfirmation blocks from cache: %w", err)
+		// An envelope that does not build its block hash has been removed from the cache, so search
+		// again from the last block imported before it.
+		var mismatch *preconf.BlockHashMismatchError
+		if !errors.As(err, &mismatch) {
+			return fmt.Errorf("failed to insert child preconfirmation blocks from cache: %w", err)
+		}
+		idx := slices.IndexFunc(childPayloads, func(envelope *preconf.Envelope) bool {
+			return uint64(envelope.Payload.BlockNumber) == mismatch.BlockID &&
+				envelope.Payload.BlockHash == mismatch.Expected
+		})
+		if idx < 0 {
+			return fmt.Errorf("failed to insert child preconfirmation blocks from cache: %w", err)
+		}
+		if idx > 0 {
+			currentPayload = childPayloads[idx-1]
+			s.updateHighestUnsafeL2Payload(uint64(currentPayload.Payload.BlockNumber))
+			metrics.DriverImportedPreconBlocksFromCacheCounter.Add(float64(idx))
+		}
+		return s.ImportChildBlocksFromCache(ctx, currentPayload)
 	}
 
 	s.updateHighestUnsafeL2Payload(endBlockID)
@@ -1590,7 +1609,22 @@ func (s *PreconfBlockAPIServer) insertPreconfBlocksFromEnvelopes(
 		return []*types.Header{}, nil
 	}
 
-	return s.chainSyncer.InsertPreconfBlocksFromEnvelopes(ctx, envelopes, fromCache)
+	headers, err := s.chainSyncer.InsertPreconfBlocksFromEnvelopes(ctx, envelopes, fromCache)
+
+	// Drop a cached envelope whose payload does not build its block hash, so later imports from
+	// the cache do not pick it again.
+	var mismatch *preconf.BlockHashMismatchError
+	if errors.As(err, &mismatch) {
+		log.Warn(
+			"Removing preconfirmation envelope from cache",
+			"blockID", mismatch.BlockID,
+			"hash", mismatch.Expected.Hex(),
+			"builtHash", mismatch.Actual.Hex(),
+		)
+		s.envelopesCache.remove(mismatch.BlockID, mismatch.Expected)
+	}
+
+	return headers, err
 }
 
 // webSocketSever is a WebSocket server that handles incoming connections,

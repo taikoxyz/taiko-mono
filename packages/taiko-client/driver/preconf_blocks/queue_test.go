@@ -82,3 +82,29 @@ func (s *PreconfBlockAPIServerTestSuite) TestCacheGetLongestChildren() {
 		s.Equal(longestFork[i].Payload.BlockHash, fork3[i].Payload.BlockHash)
 	}
 }
+
+func (s *PreconfBlockAPIServerTestSuite) TestCacheRemove() {
+	cache := newEnvelopeQueue()
+
+	envelopes := make([]*preconf.Envelope, 3)
+	for i := range envelopes {
+		envelopes[i] = &preconf.Envelope{
+			Payload: &eth.ExecutionPayload{
+				BlockNumber: eth.Uint64Quantity(uint64(i + 1)),
+				BlockHash:   testutils.RandomHash(),
+			},
+		}
+		cache.put(uint64(envelopes[i].Payload.BlockNumber), envelopes[i])
+	}
+
+	cache.remove(uint64(envelopes[1].Payload.BlockNumber), envelopes[1].Payload.BlockHash)
+	s.False(cache.hasExact(uint64(envelopes[1].Payload.BlockNumber), envelopes[1].Payload.BlockHash))
+	s.True(cache.hasExact(uint64(envelopes[0].Payload.BlockNumber), envelopes[0].Payload.BlockHash))
+	s.True(cache.hasExact(uint64(envelopes[2].Payload.BlockNumber), envelopes[2].Payload.BlockHash))
+	s.Equal(envelopes[2], cache.getLatestEnvelope())
+
+	// Removing an envelope that is not cached leaves the queue unchanged.
+	cache.remove(uint64(envelopes[1].Payload.BlockNumber), envelopes[1].Payload.BlockHash)
+	s.True(cache.hasExact(uint64(envelopes[0].Payload.BlockNumber), envelopes[0].Payload.BlockHash))
+	s.True(cache.hasExact(uint64(envelopes[2].Payload.BlockNumber), envelopes[2].Payload.BlockHash))
+}
