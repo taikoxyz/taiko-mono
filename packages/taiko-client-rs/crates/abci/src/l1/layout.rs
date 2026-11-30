@@ -401,8 +401,8 @@ mod tests {
         }
     }
 
-    /// The origin record's first three words are `uint48`s and its fourth a whole `bytes32`; the
-    /// shared origin word vectors decode to their fields.
+    /// The origin record's first three words are `uint48`s, its fourth a whole `bytes32` and its
+    /// fifth the slot 282 word; the shared origin word vectors decode to their fields.
     #[test]
     fn origin_record_decodes_three_uint48_words_and_a_whole_hash() {
         let no_timing =
@@ -411,20 +411,28 @@ mod tests {
             let field = |name: &str| vectors::u64_at(&format!("/origin_words/{index}/{name}"));
             let hash = vectors::b256_at(&format!("/origin_words/{index}/fallback_keys_hash"));
             let words = ["start_height", "l1_block_number", "l1_timestamp"].map(field);
+            let timing = |name: &str| {
+                vectors::u64_at(&format!("/origin_words/{index}/forced_inclusion_config/{name}"))
+            };
+            let fifth =
+                vectors::b256_at(&format!("/origin_words/{index}/forced_inclusion_config/word"));
             assert_eq!(
                 inbox::decode_origin_record([
                     U256::from(words[0]),
                     U256::from(words[1]),
                     U256::from(words[2]),
                     U256::from_be_bytes(hash.0),
-                    U256::ZERO,
+                    U256::from_be_bytes(fifth.0),
                 ]),
                 Some(etna_core::types::OriginRecord {
                     start_height: words[0],
                     l1_number: words[1],
                     l1_timestamp: words[2],
                     fallback_keys_hash: hash,
-                    timing: no_timing,
+                    timing: etna_core::types::GenerationTiming {
+                        forced_inclusion_delay: timing("forced_inclusion_delay"),
+                        max_anchor_age: timing("max_anchor_age"),
+                    },
                 }),
                 "origin words {index}"
             );
@@ -474,6 +482,31 @@ mod tests {
             assert_eq!(decode(word | (U256::from(1) << bit)), None, "bit {bit}");
         }
         assert_eq!(inbox::ORIGIN_TIMING_RESERVED_BIT, 96);
+        // The shared packing table and packed words, which the contracts check against their
+        // own storage: the fifth word is packed as slot 282 is.
+        for name in ["forced_inclusion_delay", "max_anchor_age"] {
+            for key in ["offset", "bits"] {
+                assert_eq!(
+                    vectors::at(&format!("/layout/inbox/packing/origin_word5/{name}/{key}")),
+                    vectors::at(&format!(
+                        "/layout/inbox/packing/forced_inclusion_config/{name}/{key}"
+                    )),
+                    "{name} {key}"
+                );
+            }
+        }
+        for index in 0..vectors::len_at("/packed_words/inbox_290_word5") {
+            let path = |field: &str| format!("/packed_words/inbox_290_word5/{index}/{field}");
+            let word = U256::from_be_bytes(vectors::b256_at(&path("word")).0);
+            assert_eq!(
+                decode(word).map(|record| record.timing),
+                Some(timing(
+                    vectors::u64_at(&path("forced_inclusion_delay")),
+                    vectors::u64_at(&path("max_anchor_age"))
+                )),
+                "packed word {index}"
+            );
+        }
     }
 
     /// The genesis witness proves status, generation, the start write, the configuration hash

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerates testdata/etna_vectors/vectors.json (schema "10").
+"""Regenerates testdata/etna_vectors/vectors.json (schema "12").
 
 Run from the repository root with Foundry's `cast` and Go on PATH and the workspace's
 dependencies installed (the output is formatted with the repository root's
@@ -95,7 +95,7 @@ DEPLOYMENT = {
     # the number of seats at their reference values; the miss limit, the miss release limit and
     # the three penalty rates, at the values of the client's test devnet (the miss limit's and the
     # release limit's references are 21,600 and 64,800, the miss penalty's 100).
-    "min_stake": 7_812_500 * TAIKO,
+    "min_stake": 1_000_000 * TAIKO,
     "vp_unit": 10**9,
     "n_max": 128,
     "miss_limit": 3_600,
@@ -116,14 +116,13 @@ DEPLOYMENT = {
 assert DEPLOYMENT["staking"] == "0x1670010000000000000000000000000000010003"
 assert DEPLOYMENT["token"] == "0x1670010000000000000000000000000000000007"
 # The staking contract's bounds (spec 11): vp_unit is at least ceil(10^27 / MaxTotalVotingPower);
-# minStake is at least vp_unit, and n_max seats at minStake hold at least 10^27 base units;
+# minStake is at least vp_unit, with no bound tied to TAIKO's supply;
 # 1 <= n_max <= 128 and 1 <= missLimit <= missReleaseLimit <= 65,535; missSlashBps and forfeitBps
 # are in (0, 10,000]
 # and slashBountyBps is below 10,000; 1 <= U <= 262,144; withdrawalDelay is at least U + 2 + the
 # evidence window and below 2^48.
 assert DEPLOYMENT["vp_unit"] >= -(-TAIKO_SUPPLY // MAX_TOTAL_VOTING_POWER) == 867_361_738
 assert DEPLOYMENT["min_stake"] >= DEPLOYMENT["vp_unit"]
-assert DEPLOYMENT["n_max"] * DEPLOYMENT["min_stake"] >= TAIKO_SUPPLY
 assert 1 <= DEPLOYMENT["n_max"] <= 128
 assert 1 <= DEPLOYMENT["miss_limit"] <= DEPLOYMENT["miss_release_limit"] <= 65_535
 assert 0 < DEPLOYMENT["miss_slash_bps"] <= 10_000 and 0 < DEPLOYMENT["forfeit_bps"] <= 10_000
@@ -2415,6 +2414,14 @@ PACKED = {
         ("parent_height", "generation", "head"),
         (12, 1, 3),
     ),
+    # The fifth word of a slot 290 origin record: the slot 282 word when the record is written,
+    # packed as slot 282 is.
+    "inbox_290_word5": (
+        "inbox",
+        "origin_word5",
+        ("forced_inclusion_delay", "max_anchor_age"),
+        (384, 1_152),
+    ),
     "inbox_293": (
         "inbox",
         "rules_schedule",
@@ -2469,25 +2476,49 @@ def packed_words():
             {**dict(zip(fields, values)), "word": pack(fields, values)}
             for values in (ordinary, maximum)
         ]
-    # Slot 293 packs four 48-bit fields, so bits 192 and up stay zero; the key-to-seat value takes
-    # 16 bits and a record's second word 72.
-    for key, width in (("inbox_293", 192), ("staking_key_seat", 16), ("staking_record_word2", 72)):
+    # Slot 282 and an origin's fifth word pack two 48-bit fields, so bits 96 and up stay zero;
+    # slot 293 packs four, so bits 192 and up do; the key-to-seat value takes 16 bits and a
+    # record's second word 72.
+    for key, width in (
+        ("inbox_282", 96),
+        ("inbox_290_word5", 96),
+        ("inbox_293", 192),
+        ("staking_key_seat", 16),
+        ("staking_record_word2", 72),
+    ):
         assert all(int(item["word"], 16) >> width == 0 for item in out[key]), key
+    # An origin's fifth word is packed exactly as slot 282 is.
+    assert PACKED["inbox_290_word5"][2:] == PACKED["inbox_282"][2:]
+    assert out["inbox_290_word5"] == out["inbox_282"]
     assert out["staking_key_seat"][0]["word"] == word(0x0501)
     assert out["staking_record_word2"][0]["word"] == word(0x3D09002)
     return decimals(out)
 
 
 def origin_words():
-    """Slot 290 origins: (startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash), one full word
-    each; the fourth is the value slot 278 holds when the record is written."""
+    """Slot 290 origins: (startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash, the slot 282
+    word), five words each; the first four are full words, the fourth is the value slot 278 holds
+    when the record is written and the fifth the word slot 282 holds then, packed as slot 282 is
+    (forcedInclusionDelay, then maxAnchorAge). Generation 1's fifth word differs from generation
+    0's, as after an Inbox upgrade that rewrote slot 282 before the recovery."""
     fields = ("start_height", "l1_block_number", "l1_timestamp", "fallback_keys_hash")
+    config_fields = PACKED["inbox_282"][2]
     cases = (
-        (0, (0, 19_000_000, 1_700_000_000, fallback_keys_hash([K1]))),
-        (1, (U48_MAX, U48_MAX, U48_MAX, fallback_keys_hash([K1, K2]))),
+        (0, (0, 19_000_000, 1_700_000_000, fallback_keys_hash([K1])), PACKED["inbox_282"][3]),
+        (1, (U48_MAX, U48_MAX, U48_MAX, fallback_keys_hash([K1, K2])), (U48_MAX, U48_MAX)),
     )
     return decimals(
-        [{"generation": generation, **dict(zip(fields, values))} for generation, values in cases]
+        [
+            {
+                "generation": generation,
+                **dict(zip(fields, values)),
+                "forced_inclusion_config": {
+                    **dict(zip(config_fields, config)),
+                    "word": pack(config_fields, config),
+                },
+            }
+            for generation, values, config in cases
+        ]
     )
 
 
@@ -2541,7 +2572,7 @@ def layout():
             for h in (0, 6, 18)
         ],
         "origin_slots": [
-            {"generation": g, "slots": mapping_slots(g, INBOX_SLOTS["origins"], 4)}
+            {"generation": g, "slots": mapping_slots(g, INBOX_SLOTS["origins"], 5)}
             for g in (0, 1)
         ],
     }
@@ -2873,8 +2904,8 @@ def candidate(key_list):
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(scalar_key, wide_scalars))
     wide = {s: record(scalar_key(k), wrap_power) for s, k in enumerate(wide_scalars)}
-    # 128 members at the reference minStake's power: the whole supply staked, the most members a
-    # set has, with the powers summing to 10^18, below MAX.
+    # 128 members at the reference minStake's power: every seat held at minStake, the most
+    # members a set has, with the powers summing to 128 * 10^15, below MAX.
     full_power = DEPLOYMENT["min_stake"] // vp_unit
     full = {s: record(scalar_key(k), full_power) for s, k in enumerate(wide_scalars)}
 
@@ -2916,8 +2947,8 @@ def candidate(key_list):
     assert 2 * half == MAX_TOTAL_VOTING_POWER + 1 == 2**60
     total_wide = SNAPSHOT_RECORDS * wrap_power
     assert total_wide == 2**64 and total_wide % 2**64 == 0 < MAX_TOTAL_VOTING_POWER < total_wide
-    assert SNAPSHOT_RECORDS * full_power == 10**18 < MAX_TOTAL_VOTING_POWER
-    assert SNAPSHOT_RECORDS * full_power * vp_unit == TAIKO_SUPPLY
+    assert SNAPSHOT_RECORDS * full_power == 128 * 10**15 < MAX_TOTAL_VOTING_POWER
+    assert SNAPSHOT_RECORDS * full_power * vp_unit == SNAPSHOT_RECORDS * DEPLOYMENT["min_stake"]
     fallback_scalars = (1, 2)
     fallback = [fallback_key(k) for k in fallback_scalars]
     out = []
@@ -2971,7 +3002,6 @@ def check_staking_params(params):
     """The staking contract's deployment bounds (spec 11) on the fields a block-start case sets."""
     assert params["vp_unit"] >= -(-TAIKO_SUPPLY // MAX_TOTAL_VOTING_POWER)
     assert params["min_stake"] >= params["vp_unit"]
-    assert params["n_max"] * params["min_stake"] >= TAIKO_SUPPLY
     assert 1 <= params["n_max"] <= 128
     assert 1 <= params["miss_limit"] <= params["miss_release_limit"] <= 65_535
     assert 0 < params["miss_slash_bps"] <= 10_000
@@ -3026,7 +3056,7 @@ def on_block_start():
     minStake."""
     m = DEPLOYMENT["min_stake"]
     base = {field: DEPLOYMENT[field] for field in BLOCK_START_FIELDS}
-    n_max_64 = {"n_max": 64, "min_stake": 2 * m}  # ceil(10^27 / 64) = 2m
+    n_max_64 = {"n_max": 64, "min_stake": 2 * m}
     limits_30 = {"miss_limit": 10, "miss_release_limit": 30}
     cases = (
         # name, overrides, registration amounts, prior calls' missBitmaps, the call's missBitmap
@@ -3967,7 +3997,7 @@ def main():
     vote_vectors = votes(key_list, domains)
     extra_rows = extra_data()
     vectors = {
-        "schema_version": "11",
+        "schema_version": "12",
         "deployment": deployment(),
         "keys": key_list,
         "key_decompression": key_decompression(key_list),

@@ -321,7 +321,7 @@
           ":urc/=node_modules/urc/"
         ]
       },
-      "sha256": "1bc7a1b6898c6c83b273364a021bd7cbb68289276b83e2e58bc29e3bee846c40",
+      "sha256": "a18216a1fed41970dd3a70321d4ced0e43b1255b2d7cea9726f4db269ecafc5e",
       "sourceArtifact": "packages/protocol/out/layer1/EtnaInbox.sol/EtnaInbox.json",
       "sources": {
         "contracts/layer1/core/iface/IInbox.sol": {
@@ -333,20 +333,20 @@
           "sha256": "f824d7bb2e221920ae308757382f5451266ac48239fd20e3f7b92f5b289bcad9"
         },
         "contracts/layer1/etna/iface/IEtnaInbox.sol": {
-          "keccak256": "0x23bfa86062b8268d1385eb180e68dfb955e6971ebd8ceb43e5629a6822aded30",
-          "sha256": "95b0469796455eb0242e33544b73576078f61daf3a0bca9c9f091e9cffbe464c"
+          "keccak256": "0xd1ea566d28a6873b43b24ddad07d84f879532804998ecd369b6efdff2a05f314",
+          "sha256": "1d3a736eea0eac0c565d6bc50939d82c33a0807babf4929aba17a7f991c4eb1f"
         },
         "contracts/layer1/etna/iface/IUnzenProposeCutoff.sol": {
           "keccak256": "0xa83538fb43af7656c0f8c6eb116b573cdea5fa42eb83434c1aec51b3d53e89e1",
           "sha256": "f028089c9bb1bf712add3ab113b8aa135da4c5d36f817ecdc8c6a95e0d7510c7"
         },
         "contracts/layer1/etna/impl/EtnaInbox.sol": {
-          "keccak256": "0xaadb14e2a3bc154bf1cc7fc4fb55d47a14f862d822af5a6c1284b190c60d7cb1",
-          "sha256": "4a6e90115463c5e1668307a7d6ecff163ec1ddd2715a1f9716c41fd932a6519e"
+          "keccak256": "0xe9f22fbbcd59317b2b342e66ef2cdd7054816d66568c1c491610c0c47845ac18",
+          "sha256": "4d0cbe7a25c6c1eb60717449e101ef18bee2b61b8d0db13d37e7023114f0044f"
         },
         "contracts/layer1/etna/impl/EtnaInbox_Layout.sol": {
-          "keccak256": "0x14e9ee758511a0a2055e63912cdc2f48bfa67d00df68cf1172b2b34452239a9e",
-          "sha256": "c44b5d31c7605f03f348870fc2532fbdfb774eb14a5cfb065f38cca5d8f5cdce"
+          "keccak256": "0xafcb4945984bb3676fcf6223edbe48564d1a7b112dca12458e31c15658c83a1a",
+          "sha256": "ead101208b7d2c837ac8054d801f335db1b322d912ce7cd35d8ff225c356342b"
         },
         "contracts/layer1/etna/libs/LibEtnaForcedInclusion.sol": {
           "keccak256": "0x8e349241a10fea8d5c24f06cfec567953e24f98b0e328164a83ad4a612108b30",
@@ -593,7 +593,7 @@
           ":urc/=node_modules/urc/"
         ]
       },
-      "sha256": "1201d2b3b15fe03a5a7c3f2faef0255bf5f7129647b5f5fe3f6d30ac56a6cc38",
+      "sha256": "99e608525e019bad8aa8631295a25447d8d2e64f8297f8064ec4cd09c176d7ab",
       "sourceArtifact": "packages/protocol/out/layer1/EtnaSignalService.sol/EtnaSignalService.json",
       "sources": {
         "contracts/shared/common/EssentialContract.sol": {
@@ -609,8 +609,8 @@
           "sha256": "45b4e8ee0d0bec7ef33ee6f59a568a3a5f44bc9c780e66ea0e6f767ccf7a250e"
         },
         "contracts/shared/signal/EtnaSignalService.sol": {
-          "keccak256": "0x64e54666fd479c740c87327f5c1a36d4d1e6accdec0706b01e0828b813365292",
-          "sha256": "b6d4a63c40aac5248761bf7759dfccef2ede158106976af9dcb49f0105e078f8"
+          "keccak256": "0x163358e39c1b18202aebcd8f12ac7857a8c4f6746293f2ec374f930d0b1b611d",
+          "sha256": "0db83833f1184564cf7b03f253b6fabeca09fe63addd6965069090076f45b6c0"
         },
         "contracts/shared/signal/ICheckpointStore.sol": {
           "keccak256": "0xbeeb2ebd4fda26e4bc27109ef3fcf53adf67eb5d77395d79ba0f892fa52fea4b",
@@ -621,8 +621,8 @@
           "sha256": "8085d6cdad0b3475bb613bd76454bfa78e2976dd8c960417e3450846b6a29778"
         },
         "contracts/shared/signal/SignalService.sol": {
-          "keccak256": "0x3c23be043ae9e724e3901d98377aedfc386391d66dfb0536ff70de9d614d3892",
-          "sha256": "69a233cdde1925b1c8d830aa864919f2df21e98145714c7ba3adf65ac07bc68c"
+          "keccak256": "0x628d11560dbfa5a0e9cb931c666e5391bd4ebe4a5177d9a682514a6776cb5bd5",
+          "sha256": "e836d4791a607c8286176711d569714035ce3f398e57cf6b1e6aff6d481eb80c"
         },
         "contracts/shared/signal/SignalService_Layout.sol": {
           "keccak256": "0x8a5d0d5adbf8721026495f953484f3bee66d58fe47c49ec92381742dca7d9ac5",
@@ -747,20 +747,20 @@
           ":urc/=node_modules/urc/"
         ]
       },
-      "sha256": "e9fc11b92c0fa088759bf91b7259b059d65d0dbd846fbad17e84acde544f77f2",
+      "sha256": "f468c30f571e007789d8bf208ec63ca43ff85d66fe7032448cf86c7c61104701",
       "sourceArtifact": "packages/protocol/out/layer2/EtnaStaking.sol/EtnaStaking.json",
       "sources": {
         "contracts/layer2/etna/EtnaStaking.sol": {
-          "keccak256": "0xb8c68a7377f965a16675708dc77d2cb56f51324e233e0e4f28d4b8f982bf4a6d",
-          "sha256": "58ded29e610237561126d3fb02ed13ae8dbde3e4b86ef353912fcd82c3464570"
+          "keccak256": "0xba97bfd2888a4b356b7190948fabc3dcb7d3bf4d78bc7ada85d894224dc26e18",
+          "sha256": "f93932cb1145fa99a352c9a4b6bff1d854eaf37cf0069b7ee626690bbf6ef174"
         },
         "contracts/layer2/etna/EtnaStaking_Layout.sol": {
           "keccak256": "0x845d499dfd2fa74437744388de9705f80f10aba0227f1653f26ddc807dce7ad6",
           "sha256": "88fb8a8579c96c2fcfb16c1d9c9b2046cbb89f8cbb9f54856cdd08a56443897c"
         },
         "contracts/layer2/etna/iface/IEtnaStaking.sol": {
-          "keccak256": "0xaa92fcfa758032b5c610cbc523a2612b3c7ca652efae16039298ed1b6630fdba",
-          "sha256": "a184fad1be715d690455d2c78915973851a0c6e39a630cac3430e16098de3077"
+          "keccak256": "0xabd2f3993c3414042b533c5741a5d19d4a07e66f8fcad4b10312fcd537127439",
+          "sha256": "d6242a0643aefca141b4894ce5c8f6915fb25a371951d2660e6137750ed8f8b7"
         },
         "contracts/layer2/etna/libs/LibCometVote.sol": {
           "keccak256": "0x2485312d0fecf08097a6d9887ea77b5b7ce6ab31535266e7071645339f74d252",
@@ -1166,7 +1166,7 @@
           ":urc/=node_modules/urc/"
         ]
       },
-      "sha256": "0986deea84db8a66d439df47e63167f83f51c4ec6219886823874b8cf1aa7b6b",
+      "sha256": "86aa9bd71dd04b34ab3f98a54d8d2d4e15b90b20e1c5a0a7e4c24b0ef5f621d8",
       "sourceArtifact": "packages/protocol/out/layer1/EtnaInboxTestBase.sol/MockLandProofVerifier.json",
       "sources": {
         "contracts/layer1/core/iface/IInbox.sol": {
@@ -1178,24 +1178,24 @@
           "sha256": "f824d7bb2e221920ae308757382f5451266ac48239fd20e3f7b92f5b289bcad9"
         },
         "contracts/layer1/etna/iface/IEtnaInbox.sol": {
-          "keccak256": "0x23bfa86062b8268d1385eb180e68dfb955e6971ebd8ceb43e5629a6822aded30",
-          "sha256": "95b0469796455eb0242e33544b73576078f61daf3a0bca9c9f091e9cffbe464c"
+          "keccak256": "0xd1ea566d28a6873b43b24ddad07d84f879532804998ecd369b6efdff2a05f314",
+          "sha256": "1d3a736eea0eac0c565d6bc50939d82c33a0807babf4929aba17a7f991c4eb1f"
         },
         "contracts/layer1/etna/iface/IUnzenProposeCutoff.sol": {
           "keccak256": "0xa83538fb43af7656c0f8c6eb116b573cdea5fa42eb83434c1aec51b3d53e89e1",
           "sha256": "f028089c9bb1bf712add3ab113b8aa135da4c5d36f817ecdc8c6a95e0d7510c7"
         },
         "contracts/layer1/etna/impl/EtnaInbox.sol": {
-          "keccak256": "0xaadb14e2a3bc154bf1cc7fc4fb55d47a14f862d822af5a6c1284b190c60d7cb1",
-          "sha256": "4a6e90115463c5e1668307a7d6ecff163ec1ddd2715a1f9716c41fd932a6519e"
+          "keccak256": "0xe9f22fbbcd59317b2b342e66ef2cdd7054816d66568c1c491610c0c47845ac18",
+          "sha256": "4d0cbe7a25c6c1eb60717449e101ef18bee2b61b8d0db13d37e7023114f0044f"
         },
         "contracts/layer1/etna/impl/EtnaInboxBootstrap.sol": {
           "keccak256": "0xbaa789c95fbeb6e42eb6334b4e3d46b9f4409a799390e11c686646d6b56cce7c",
           "sha256": "64e5c86deaa0c310272e8e49fba6e6e267af8c2aea545b6f1fb304e3b677ecec"
         },
         "contracts/layer1/etna/impl/EtnaInbox_Layout.sol": {
-          "keccak256": "0x14e9ee758511a0a2055e63912cdc2f48bfa67d00df68cf1172b2b34452239a9e",
-          "sha256": "c44b5d31c7605f03f348870fc2532fbdfb774eb14a5cfb065f38cca5d8f5cdce"
+          "keccak256": "0xafcb4945984bb3676fcf6223edbe48564d1a7b112dca12458e31c15658c83a1a",
+          "sha256": "ead101208b7d2c837ac8054d801f335db1b322d912ce7cd35d8ff225c356342b"
         },
         "contracts/layer1/etna/libs/LibEtnaForcedInclusion.sol": {
           "keccak256": "0x8e349241a10fea8d5c24f06cfec567953e24f98b0e328164a83ad4a612108b30",
@@ -1214,16 +1214,16 @@
           "sha256": "57e6c47171f9148e34b576418540232db48343d562d1878a120c3e5d7d53620b"
         },
         "contracts/shared/bridge/Bridge.sol": {
-          "keccak256": "0x1ba407791756d4bd5bd7946e3b46d472f8a15d27e6b53e3c5b3188ed61e84e4c",
-          "sha256": "16169c25067fa5bd097bd485d4bc341e5457c9162817787a19cdbec5c94b6a3f"
+          "keccak256": "0x340a07f33249b7aefcd714c419b4fc45719f9990a5de64d5d8c4b5369b207eee",
+          "sha256": "1141fb054b3056f57eea8fcc071b5460cdb14a6caa5747e97b92ce0798913103"
         },
         "contracts/shared/bridge/Bridge_Layout.sol": {
           "keccak256": "0x5591e74cb42118113d3aef69fb0bb891fb6e4daa559ff52be53b56243a373c98",
           "sha256": "fdb6f75fa15889c79d77d3d4a5f5b8fa0d13442f7e23e8bf197538bb1619bca9"
         },
         "contracts/shared/bridge/IBridge.sol": {
-          "keccak256": "0x6b200a3471c7d1e2150c7a2f07f9fc4e619b93c72e61a937ecaf2f659f17a6e1",
-          "sha256": "4d21b4c3bc6659c8432546e6ccde3ff6fcc79f35b57fbf90da5340b0ba2b5b60"
+          "keccak256": "0x5bb32cfb841a9f632d6f0f71c77077d5f1389b0c13f5474ee5345d60af8a4684",
+          "sha256": "2f464afb8008394c82f067a81c62a9b7d12b07a65f9c25d15458606b856f9d71"
         },
         "contracts/shared/bridge/IQuotaManager.sol": {
           "keccak256": "0xf4365a257a58bc639dca2e04f7f434c56922839422d722cf957ddf549af6ed9a",
@@ -1290,8 +1290,8 @@
           "sha256": "45b4e8ee0d0bec7ef33ee6f59a568a3a5f44bc9c780e66ea0e6f767ccf7a250e"
         },
         "contracts/shared/signal/EtnaSignalService.sol": {
-          "keccak256": "0x64e54666fd479c740c87327f5c1a36d4d1e6accdec0706b01e0828b813365292",
-          "sha256": "b6d4a63c40aac5248761bf7759dfccef2ede158106976af9dcb49f0105e078f8"
+          "keccak256": "0x163358e39c1b18202aebcd8f12ac7857a8c4f6746293f2ec374f930d0b1b611d",
+          "sha256": "0db83833f1184564cf7b03f253b6fabeca09fe63addd6965069090076f45b6c0"
         },
         "contracts/shared/signal/ICheckpointStore.sol": {
           "keccak256": "0xbeeb2ebd4fda26e4bc27109ef3fcf53adf67eb5d77395d79ba0f892fa52fea4b",
@@ -1302,8 +1302,8 @@
           "sha256": "8085d6cdad0b3475bb613bd76454bfa78e2976dd8c960417e3450846b6a29778"
         },
         "contracts/shared/signal/SignalService.sol": {
-          "keccak256": "0x3c23be043ae9e724e3901d98377aedfc386391d66dfb0536ff70de9d614d3892",
-          "sha256": "69a233cdde1925b1c8d830aa864919f2df21e98145714c7ba3adf65ac07bc68c"
+          "keccak256": "0x628d11560dbfa5a0e9cb931c666e5391bd4ebe4a5177d9a682514a6776cb5bd5",
+          "sha256": "e836d4791a607c8286176711d569714035ce3f398e57cf6b1e6aff6d481eb80c"
         },
         "contracts/shared/signal/SignalService_Layout.sol": {
           "keccak256": "0x8a5d0d5adbf8721026495f953484f3bee66d58fe47c49ec92381742dca7d9ac5",
@@ -1750,8 +1750,8 @@
           "sha256": "d12c9cf8d20681bd38d6ca8d6baf37344fbb489a042e14544b10f78451dcecec"
         },
         "test/layer1/etna/EtnaInboxTestBase.sol": {
-          "keccak256": "0xf3d39192716857b7bfbf87af8fbfee1c0144e4e02a5c1898d2acb1fe4c0e3920",
-          "sha256": "f54bb455c478dc2156f7a5613d4e79e5d8aa91963bbc1476492fc3b3b09a0936"
+          "keccak256": "0x22c9dfe2371de3e352c7e93fe7135d52afaee2ba804efc3a33b1f5f92cdeb5da",
+          "sha256": "49d728b5a748163f78a55100c145a0d16db76619429fb72c0419aa7a3a5cb195"
         },
         "test/layer1/etna/EtnaTestConstants.sol": {
           "keccak256": "0x13a29aac269f3fee9340993cbef5731a829115a0486e6f07c95736bbc5a715ac",
@@ -1770,8 +1770,8 @@
           "sha256": "0f54d22e6e46c598cd975f70d9c96ac94540741bf88ebf982d0584c24e58911c"
         },
         "test/shared/helpers/SignalService_WithoutProofVerification.sol": {
-          "keccak256": "0xbdd0ad021f2e9c1db134625515a0a09a2b6050d08c32c367c2204b94f25b18e1",
-          "sha256": "eb13351c5340d8668450e44c6c9ab16b7d27cab43247be66e96bfb9b67de30ff"
+          "keccak256": "0x361dc1e1c99f3e5c4d71134df1b779d1672fc82f3bbf7103d295cab0aa91e4e6",
+          "sha256": "7ad1587189189335b3b20e829799ca3b95c57a2f074b0925ad67bc25f8e5a6ed"
         }
       }
     },
@@ -1910,20 +1910,20 @@
   },
   "foundryVersion": ["Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8"],
   "generator": "script/gen_lander_artifacts.sh",
-  "protocolRevision": "9b8d5b4c2ff4c4dcf23f3c217626070cd261d4a5",
+  "protocolRevision": "8b0fe734d41fa2d9b1fcf6bdbe258eba1819e5d0",
   "vectors": {
     "files": {
-      "README.md": "89dcd9b3ecd72176d0dc06dcee72f9705839b9d4d25061083e2d75db199066c3",
+      "README.md": "1658c6f414556a9a077022b3f0a69f6da969742ecffc7ad9810a0790f50d0ce3",
       "ficheck/go.mod": "9013042ad967f4e75fd6be92d8c89408a213aa8d38867717b2d40274904f3011",
       "ficheck/go.sum": "3e4f9fca9fd3b4fb497881f627d07f46c5f9867b105df9733908a6eb1a7ac7b5",
       "ficheck/main.go": "a5ea2f9f064223840b5adb33294cd3a00344bafbf111310f1122e1b9e664bebe",
-      "generate.py": "efe493f7ba898547c0056de89ec7181bbecce825637b5c59b6e37d1dc8ad5e37",
-      "test_vectors.py": "344e447a99c53f766927640a13e9f3ced19626a55a6a537c04a3eb07a3ea5ad4",
+      "generate.py": "ad07748989a18ca4abdfb29c14954b4d370ae009b1dff1b27e22763809c536ad",
+      "test_vectors.py": "cea948d556207afa1bcb1f79fdfecf652cc55874be65d0ef19f9dd8ea12a1b8f",
       "valgen/go.mod": "17e5083662a0e7540daf7131d68a4c1babfcea4b89521e3f32e54b6f4d3ba012",
       "valgen/go.sum": "1163be0bf9e190c03cd0d71f064b23ba0c31418192923c1ef73f0863d2c99fc8",
       "valgen/main.go": "2494196753ad898520f5c2b64ff8d22281b586a00d1d6e4cc6fdce72e67a28c7",
       "valset_model.py": "994b5e871c24c244ed095f378f9e4d49cb97aa80145e8544871cc3d1c764f43b",
-      "vectors.json": "c4f8f5ba51abbee615d1598f6cf60553d0299ece50c1b0c6f5cef396e475e610",
+      "vectors.json": "1740a5636ff1876c13a84299321ff4620a7cfd40e290d3ca9129f637a6bb3a64",
       "votegen/go.mod": "f74e7040e93a7fd3cce9fe51ca074f4e12c3bf0c3c18f6ab30d5eedecbf557f8",
       "votegen/go.sum": "5b585c03f5545f45751d018c4c538be40c8e3f9921cdf102c78664c1d28368f7",
       "votegen/main.go": "afdc1c5635c042c82d04d3c7fc0c2b217a607899b1071dc1f023b38506876287"

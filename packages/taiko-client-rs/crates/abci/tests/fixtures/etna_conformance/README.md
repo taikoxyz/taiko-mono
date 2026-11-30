@@ -1,7 +1,7 @@
 # Etna client conformance fixtures
 
 Five vector families follow the Etna specification at
-[`797a708e5`](https://github.com/taikoxyz/taiko-mono/tree/797a708e57badb02dc4e974dcaf9167232aa2969/packages/protocol/docs/etna),
+[`e740a4f64`](https://github.com/taikoxyz/taiko-mono/tree/e740a4f64ca7d30d7119142cc520184440537470/packages/protocol/docs/etna),
 each file's `provenance.specCommit`. `../../etna_conformance.rs` runs every vector through the
 client's validation, its `missBitmap` derivation and its signing-set decision, as that harness
 describes.

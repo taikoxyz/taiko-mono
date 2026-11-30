@@ -1,15 +1,16 @@
 # Etna client conformance record
 
-This record maps the client work to the Etna specification at `797a708e5` (#22425 with #22428's
-root-only SignalService and origin multisig; the L2 staking alignment on top of #22422, #22419
-and #22412). Paths below are relative to
+This record maps the client work to the Etna specification merged on main as `e740a4f64` (#22425,
+with #22428's root-only SignalService and origin multisig; the L2 staking alignment on top of
+#22422, #22419 and #22412; the per-generation forced inclusion delay and anchor age in the origin
+record). Paths below are relative to
 `packages/taiko-client-rs`. It covers generation-zero networks, including nonzero Unzen starts,
 and governance recovery. The pinned execution node is Alethia
 `aa89a01aad2f127e342e39fd069352b2e4ebcf86`, which makes the block-start staking call, and the
-pinned contracts are #22286 at `9b8d5b4c2ff4c4dcf23f3c217626070cd261d4a5` (`PINNED_REVISION` in
+pinned contracts are #22286 at `8b0fe734d41fa2d9b1fcf6bdbe258eba1819e5d0` (`PINNED_REVISION` in
 `script/gen_lander_artifacts.sh`); consensus remains unmodified CometBFT v0.40.0. The lander's
 dummy proof restricts this implementation to development chains. The tests below read the
-specification's values from the shared vectors of that pin (`testdata/etna_vectors`, schema 11)
+specification's values from the shared vectors of that pin (`testdata/etna_vectors`, schema 12)
 wherever a family exists, the lander binds the Inbox ABI generated from its artifact, and the
 client-owned `miss_bitmap` and `candidate` conformance families transcribe the specification's
 tables. The end-to-end scenarios on the pinned EL, contracts and stock CometBFT are Docker tests
