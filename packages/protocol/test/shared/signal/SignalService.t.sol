@@ -114,6 +114,33 @@ contract TestSignalService is CommonTest {
         signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
     }
 
+    /// @notice The Bridge relies on this to tell a signal service that verifies from one that
+    /// executes no code: a signal from the zero address is rejected, whatever the chain, the
+    /// signal and the proof.
+    function testFuzz_verifySignalReceived_RevertWhen_AppIsZeroAddress(
+        uint64 _chainId,
+        bytes32 _signal,
+        bytes calldata _proof
+    )
+        public
+    {
+        vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
+        signalService.verifySignalReceived(_chainId, address(0), _signal, _proof);
+    }
+
+    /// @notice Nor can a signal from the zero address be proven, so the received-signal cache
+    /// never holds an entry that would let one verify with an empty proof.
+    function testFuzz_proveSignalReceived_RevertWhen_AppIsZeroAddress(
+        uint64 _chainId,
+        bytes32 _signal,
+        bytes calldata _proof
+    )
+        public
+    {
+        vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
+        signalService.proveSignalReceived(_chainId, address(0), _signal, _proof);
+    }
+
     function test_verifySignalReceived_RevertWhen_OnlyDeprecatedCacheExists() public {
         bytes32 slot = signalService.getSignalSlot(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL);
         bytes32 deprecatedCacheSlot = keccak256(abi.encode(slot, uint256(253)));
@@ -208,6 +235,29 @@ contract TestSignalService is CommonTest {
         );
         assertEq(cacheOps, 0);
 
+        signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
+
+        vm.chainId(originalChainId);
+    }
+
+    /// @notice The read-only path the Bridge relies on: a valid proof is accepted on its own
+    /// merits, and verifying it does not cache the signal, so an empty proof is still rejected
+    /// afterwards.
+    function test_verifySignalReceived_AcceptsValidProofWithoutCaching() public {
+        _saveCheckpoint(VALID_PROOF_BLOCK_ID, VALID_PROOF_STATE_ROOT);
+
+        uint64 originalChainId = uint64(block.chainid);
+        vm.chainId(167_001);
+
+        vm.record();
+        signalService.verifySignalReceived(
+            SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, VALID_SIGNAL_PROOF
+        );
+        (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(signalService));
+        assertGt(reads.length, 0, "signal service storage was not read");
+        assertEq(writes.length, 0, "signal service storage was written");
+
+        vm.expectRevert(SignalService.SS_SIGNAL_NOT_RECEIVED.selector);
         signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
 
         vm.chainId(originalChainId);

@@ -129,7 +129,7 @@ contract TestBridge2_recallThenRetry is TestBridge2Base {
         vm.expectCall(
             address(eSignalService),
             abi.encodeCall(
-                ISignalService.proveSignalReceived,
+                ISignalService.verifySignalReceived,
                 (
                     taikoChainId,
                     address(taikoBridge),

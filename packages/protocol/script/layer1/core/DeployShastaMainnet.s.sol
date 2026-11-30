@@ -13,7 +13,7 @@ import { LibNetwork } from "src/shared/libs/LibNetwork.sol";
 /// Required environment variables:
 /// - PRIVATE_KEY: Deployer private key
 contract DeployShastaMainnet is DeployShastaContracts {
-    function _loadConfig() internal view override returns (DeploymentConfig memory config) {
+    function _loadConfig() internal pure override returns (DeploymentConfig memory config) {
         // Use known mainnet constants
         config.l2ChainId = LibNetwork.TAIKO_MAINNET;
         config.l1SignalService = LibL1Addrs.SIGNAL_SERVICE;

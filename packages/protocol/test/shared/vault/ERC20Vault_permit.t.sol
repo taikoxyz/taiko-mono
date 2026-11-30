@@ -434,7 +434,7 @@ contract TestERC20VaultPermit is CommonTest {
     /// selector and make the vault call a function that does not exist on the real contract.
     /// 0x30f28b7a is the selector found in Permit2's dispatcher at
     /// 0x000000000022D473030F116dDEE9F6B43aC78BA3 on Ethereum mainnet and Taiko Alethia.
-    function test_20Vault_permit2_interface_matches_canonical_permit2_selector() public {
+    function test_20Vault_permit2_interface_matches_canonical_permit2_selector() public pure {
         assertEq(uint32(IPermit2.permitTransferFrom.selector), uint32(0x30f28b7a));
     }
 
@@ -443,7 +443,7 @@ contract TestERC20VaultPermit is CommonTest {
     /// the mistake. This pins the canonical wire order Permit2 decodes -- permitted.token,
     /// permitted.amount, nonce, deadline -- by inspecting the calldata our interface produces.
     /// `Permit2Fork.t.sol` proves the same property end-to-end against the deployed contract.
-    function test_20Vault_permit2_encodes_nonce_before_deadline() public {
+    function test_20Vault_permit2_encodes_nonce_before_deadline() public pure {
         uint256 nonce = 0x1111;
         uint256 deadline = 0x2222;
         uint256 amount = 7;
