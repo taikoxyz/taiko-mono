@@ -348,7 +348,7 @@ docs-only changes still pass, and target-branch-only changes are not attributed 
 ## Visual audit reader
 
 `python3 scripts/generate_statements.py` writes `STATEMENTS.html`, a self-contained offline
-reader inspired by [FlashProve's statements page](https://github.com/anthropics/FlashProve/blob/main/lean/STATEMENTS.html).
+reader inspired by [FlashProve's statements page](https://raw.githubusercontent.com/anthropics/FlashProve/main/lean/STATEMENTS.html).
 It is not tracked; CI uploads it as the `etna-statements` workflow artifact. It puts H1–H4
 and their scope beside exact Lean source, lists the fields of all three premise records and
 of `LiveAt`, and searches named declarations, reviewed theorem types and exact rule-evidence
