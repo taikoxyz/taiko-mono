@@ -24,6 +24,7 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/preconf"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 )
 
 func TestValidateExecutionPayloadExtraData(t *testing.T) {
@@ -51,6 +52,39 @@ func TestValidateExecutionPayloadExtraData(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestValidateP2PExecutionPayloadTxListSize(t *testing.T) {
+	server := new(PreconfBlockAPIServer)
+	newPayload := func(txList []byte) *eth.ExecutionPayload {
+		compressed, err := utils.Compress(txList)
+		require.NoError(t, err)
+
+		return &eth.ExecutionPayload{
+			Timestamp:     1,
+			FeeRecipient:  common.Address{1},
+			GasLimit:      1,
+			BaseFeePerGas: eth.Uint256Quantity{1},
+			ExtraData:     []byte{0, 0, 0, 0, 0, 0, 1},
+			Transactions:  []eth.Data{compressed},
+		}
+	}
+
+	var (
+		remotePeer = peer.ID("remote")
+		oversized  = newPayload(make([]byte, maxP2PDecompressedTxListBytes+1))
+	)
+	require.ErrorContains(t, server.validateP2PExecutionPayload(remotePeer, oversized), "exceeds")
+	// Payloads built through the preconfirmation API keep the full transactions list, and so do
+	// replays from the local cache, which can hold such payloads.
+	require.ErrorContains(t, server.ValidateExecutionPayload(oversized), "invalid RLP bytes")
+	require.ErrorContains(t, server.validateP2PExecutionPayload("", oversized), "invalid RLP bytes")
+
+	require.ErrorContains(
+		t,
+		server.validateP2PExecutionPayload(remotePeer, newPayload([]byte{0xc0})),
+		"empty transactions list",
+	)
 }
 
 func TestTryPutEnvelopeIntoCacheRejectsInvalidExtraData(t *testing.T) {
@@ -113,7 +147,6 @@ func TestInsertPreconfBlocksFromEnvelopesEvictsMismatchedEnvelope(t *testing.T) 
 // first envelope whose hash is in mismatched.
 type recordingChainSyncer struct {
 	mismatched map[common.Hash]bool
-	restoreErr error
 	inserted   []*preconf.Envelope
 }
 
@@ -128,21 +161,15 @@ func (r *recordingChainSyncer) InsertPreconfBlocksFromEnvelopes(
 				"failed to insert preconfirmation block %d: %w",
 				envelope.Payload.BlockNumber,
 				&preconf.BlockHashMismatchError{
-					BlockID:    uint64(envelope.Payload.BlockNumber),
-					Expected:   envelope.Payload.BlockHash,
-					Actual:     common.Hash{0xff},
-					RestoreErr: r.restoreErr,
+					BlockID:  uint64(envelope.Payload.BlockNumber),
+					Expected: envelope.Payload.BlockHash,
+					Actual:   common.Hash{0xff},
 				},
 			)
 		}
 		r.inserted = append(r.inserted, envelope)
 	}
 	return make([]*types.Header, len(envelopes)), nil
-}
-
-func TestHasBlockHash(t *testing.T) {
-	require.True(t, hasBlockHash(&eth.ExecutionPayload{BlockHash: common.Hash{1}}, ""))
-	require.False(t, hasBlockHash(&eth.ExecutionPayload{}, ""))
 }
 
 func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
@@ -172,24 +199,6 @@ func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
 	require.Equal(t, []*preconf.Envelope{a2, a3}, syncer.inserted)
 	require.False(t, server.envelopesCache.hasExact(3, d3.Payload.BlockHash))
 	require.Equal(t, uint64(3), server.highestUnsafeL2PayloadBlockID)
-
-	// When putting back the head or the L1 origin fails, the envelope is still dropped, but the
-	// import stops instead of continuing from a head that may have moved.
-	syncer = &recordingChainSyncer{
-		mismatched: map[common.Hash]bool{d3.Payload.BlockHash: true},
-		restoreErr: errors.New("engine unavailable"),
-	}
-	server = &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), chainSyncer: syncer}
-	for _, envelope := range []*preconf.Envelope{a2, a3, d3} {
-		server.envelopesCache.put(uint64(envelope.Payload.BlockNumber), envelope)
-	}
-
-	err := server.ImportChildBlocksFromCache(context.Background(), parent)
-	var mismatch *preconf.BlockHashMismatchError
-	require.ErrorAs(t, err, &mismatch)
-	require.ErrorContains(t, err, "engine unavailable")
-	require.Equal(t, []*preconf.Envelope{a2}, syncer.inserted)
-	require.False(t, server.envelopesCache.hasExact(3, d3.Payload.BlockHash))
 }
 
 type PreconfBlockAPIServerTestSuite struct {

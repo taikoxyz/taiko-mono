@@ -14,27 +14,16 @@ type BlockHashMismatchError struct {
 	BlockID  uint64
 	Expected common.Hash
 	Actual   common.Hash
-	// RestoreErr is set when putting back the head or the L1 origin after preparing the payload failed.
-	RestoreErr error
 }
 
 // Error implements the error interface.
 func (e *BlockHashMismatchError) Error() string {
-	msg := fmt.Sprintf(
+	return fmt.Sprintf(
 		"block %d built with hash %s, payload carries %s",
 		e.BlockID,
 		e.Actual.Hex(),
 		e.Expected.Hex(),
 	)
-	if e.RestoreErr != nil {
-		msg += ": " + e.RestoreErr.Error()
-	}
-	return msg
-}
-
-// Unwrap returns the error from putting back the head or the L1 origin, if any.
-func (e *BlockHashMismatchError) Unwrap() error {
-	return e.RestoreErr
 }
 
 // Envelope is the decoded, validated form of a preconfirmation gossip message
@@ -46,10 +35,6 @@ type Envelope struct {
 	// IsForcedInclusion signals that the block was sequenced via the
 	// forced-inclusion path rather than the regular preconfirmation flow.
 	IsForcedInclusion bool
-	// BuiltLocally is set for blocks built through this node's preconfirmation API, whose block
-	// hash is not known before the block is built. Any other envelope must build into the block
-	// hash its payload carries.
-	BuiltLocally bool
 	// Signature is the 65-byte secp256k1 signature covering the gossip
 	// envelope bytes; nil when the envelope is synthesized locally (not
 	// gossiped) or when the message is loaded from cache without signature

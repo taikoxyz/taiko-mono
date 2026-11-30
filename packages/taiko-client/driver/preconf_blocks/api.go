@@ -197,12 +197,7 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 	// Insert the preconfirmation block.
 	var (
 		headers   []*types.Header
-		envelopes = []*preconf.Envelope{{
-			Payload:           executablePayload,
-			Signature:         nil,
-			IsForcedInclusion: isForcedInclusion,
-			BuiltLocally:      true,
-		}}
+		envelopes = []*preconf.Envelope{{Payload: executablePayload, Signature: nil, IsForcedInclusion: isForcedInclusion}}
 	)
 
 	if headers, err = s.insertPreconfBlocksFromEnvelopes(ctx, envelopes, false); err != nil {

@@ -15,10 +15,13 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
+	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/miner"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/gorilla/websocket"
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -56,6 +59,10 @@ const monitorLatestProposalOnChainInterval = 10 * time.Second
 // before a hand-over cannot leave the operator unable to sequence when its
 // window opens. Eight 12s slots ≈ 96s.
 const shutdownImminenceMarginSlots = uint64(8)
+
+// maxP2PDecompressedTxListBytes is the maximum decompressed size of the transactions list in a
+// preconfirmation payload received from the P2P network, the same limit taiko-client-rs uses.
+const maxP2PDecompressedTxListBytes = 8 * 1024 * 1024
 
 // preconfBlockChainSyncer is an interface for preconfirmation block chain syncer.
 type preconfBlockChainSyncer interface {
@@ -294,9 +301,6 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 		metrics.DriverPreconfInvalidEnvelopeCounter.Inc()
 		return nil
 	}
-	if !hasBlockHash(msg.ExecutionPayload, from) {
-		return nil
-	}
 
 	var signature [65]byte
 	if msg.Signature != nil {
@@ -320,7 +324,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 	metrics.DriverPreconfEnvelopeCounter.Inc()
 
 	// Check if the payload is valid.
-	if err := s.ValidateExecutionPayload(msg.ExecutionPayload); err != nil {
+	if err := s.validateP2PExecutionPayload(from, msg.ExecutionPayload); err != nil {
 		log.Warn(
 			"Invalid preconfirmation block payload",
 			"peer", from,
@@ -383,24 +387,6 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 	return nil
 }
 
-// hasBlockHash reports whether a payload received from the P2P network carries a block hash, which
-// the block built from it must match. Payloads without one are counted as invalid.
-func hasBlockHash(payload *eth.ExecutionPayload, from peer.ID) bool {
-	if payload.BlockHash != (common.Hash{}) {
-		return true
-	}
-
-	log.Warn(
-		"Preconfirmation block payload without block hash",
-		"peer", from,
-		"blockID", uint64(payload.BlockNumber),
-		"parentHash", payload.ParentHash.Hex(),
-	)
-	metrics.DriverPreconfInvalidEnvelopeCounter.Inc()
-
-	return false
-}
-
 // OnUnsafeL2Response implements the p2p.GossipIn interface.
 func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 	ctx context.Context,
@@ -430,10 +416,6 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 
 	metrics.DriverPreconfOnL2UnsafeResponseCounter.Inc()
 
-	if !hasBlockHash(msg.ExecutionPayload, from) {
-		return nil
-	}
-
 	// Ignore the message if it is in the cache already.
 	if s.envelopesCache.hasExact(uint64(msg.ExecutionPayload.BlockNumber), msg.ExecutionPayload.BlockHash) {
 		log.Debug(
@@ -446,7 +428,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 	}
 
 	// Check if the payload is valid.
-	if err := s.ValidateExecutionPayload(msg.ExecutionPayload); err != nil {
+	if err := s.validateP2PExecutionPayload(from, msg.ExecutionPayload); err != nil {
 		log.Warn(
 			"Invalid preconfirmation block payload response",
 			"peer", from,
@@ -944,39 +926,31 @@ func (s *PreconfBlockAPIServer) ImportChildBlocksFromCache(
 	ctx context.Context,
 	currentPayload *preconf.Envelope,
 ) error {
-	parent := currentPayload
-	for {
-		// Try searching if there is any available child block in the cache.
-		childPayloads := s.envelopesCache.getChildren(
-			uint64(parent.Payload.BlockNumber),
-			parent.Payload.BlockHash,
-		)
-		if len(childPayloads) == 0 {
-			return nil
-		}
+	// Try searching if there is any available child block in the cache.
+	childPayloads := s.envelopesCache.getChildren(
+		uint64(currentPayload.Payload.BlockNumber),
+		currentPayload.Payload.BlockHash,
+	)
+	if len(childPayloads) == 0 {
+		return nil
+	}
 
-		endBlockID := uint64(childPayloads[len(childPayloads)-1].Payload.BlockNumber)
-		log.Info(
-			"Found available child envelopes in the cache, start importing",
-			"count", len(childPayloads),
-			"startBlockID", uint64(childPayloads[0].Payload.BlockNumber),
-			"startBlockHash", childPayloads[0].Payload.BlockHash.Hex(),
-			"endBlockID", endBlockID,
-			"endBlockHash", childPayloads[len(childPayloads)-1].Payload.BlockHash.Hex(),
-		)
+	endBlockID := uint64(childPayloads[len(childPayloads)-1].Payload.BlockNumber)
+	log.Info(
+		"Found available child envelopes in the cache, start importing",
+		"count", len(childPayloads),
+		"startBlockID", uint64(childPayloads[0].Payload.BlockNumber),
+		"startBlockHash", childPayloads[0].Payload.BlockHash.Hex(),
+		"endBlockID", endBlockID,
+		"endBlockHash", childPayloads[len(childPayloads)-1].Payload.BlockHash.Hex(),
+	)
 
-		// Try to import all available child envelopes.
-		_, err := s.insertPreconfBlocksFromEnvelopes(ctx, childPayloads, true)
-		if err == nil {
-			s.updateHighestUnsafeL2Payload(endBlockID)
-			metrics.DriverImportedPreconBlocksFromCacheCounter.Add(float64(len(childPayloads)))
-			return nil
-		}
-
+	// Try to import all available child envelopes.
+	if _, err := s.insertPreconfBlocksFromEnvelopes(ctx, childPayloads, true); err != nil {
 		// An envelope that does not build its block hash has been removed from the cache, so search
-		// again from the last block imported before it, unless putting back the head failed.
+		// again from the last block imported before it.
 		var mismatch *preconf.BlockHashMismatchError
-		if !errors.As(err, &mismatch) || mismatch.RestoreErr != nil {
+		if !errors.As(err, &mismatch) {
 			return fmt.Errorf("failed to insert child preconfirmation blocks from cache: %w", err)
 		}
 		idx := slices.IndexFunc(childPayloads, func(envelope *preconf.Envelope) bool {
@@ -987,15 +961,49 @@ func (s *PreconfBlockAPIServer) ImportChildBlocksFromCache(
 			return fmt.Errorf("failed to insert child preconfirmation blocks from cache: %w", err)
 		}
 		if idx > 0 {
-			parent = childPayloads[idx-1]
-			s.updateHighestUnsafeL2Payload(uint64(parent.Payload.BlockNumber))
+			currentPayload = childPayloads[idx-1]
+			s.updateHighestUnsafeL2Payload(uint64(currentPayload.Payload.BlockNumber))
 			metrics.DriverImportedPreconBlocksFromCacheCounter.Add(float64(idx))
 		}
+		return s.ImportChildBlocksFromCache(ctx, currentPayload)
 	}
+
+	s.updateHighestUnsafeL2Payload(endBlockID)
+
+	metrics.DriverImportedPreconBlocksFromCacheCounter.Add(float64(len(childPayloads)))
+
+	return nil
 }
 
 // ValidateExecutionPayload validates the execution payload.
 func (s *PreconfBlockAPIServer) ValidateExecutionPayload(payload *eth.ExecutionPayload) error {
+	return s.validateExecutionPayload(payload, utils.Decompress)
+}
+
+// validateP2PExecutionPayload validates an execution payload passed to a P2P gossip handler. When
+// it comes from a peer, its decompressed transactions list must not exceed
+// maxP2PDecompressedTxListBytes. An empty from marks a replay from the local cache, which also holds
+// payloads built through the preconfirmation API, so those are validated as by
+// ValidateExecutionPayload; payloads from peers enter that cache only after passing this check.
+func (s *PreconfBlockAPIServer) validateP2PExecutionPayload(
+	from peer.ID,
+	payload *eth.ExecutionPayload,
+) error {
+	if from == "" {
+		return s.ValidateExecutionPayload(payload)
+	}
+
+	return s.validateExecutionPayload(payload, func(b []byte) ([]byte, error) {
+		return utils.DecompressWithLimit(b, maxP2PDecompressedTxListBytes)
+	})
+}
+
+// validateExecutionPayload validates the execution payload, using the given function to
+// decompress its transactions list.
+func (s *PreconfBlockAPIServer) validateExecutionPayload(
+	payload *eth.ExecutionPayload,
+	decompress func([]byte) ([]byte, error),
+) error {
 	if payload.Timestamp == 0 {
 		return errors.New("non-zero timestamp is required")
 	}
@@ -1020,7 +1028,7 @@ func (s *PreconfBlockAPIServer) ValidateExecutionPayload(payload *eth.ExecutionP
 	}
 
 	var txs types.Transactions
-	b, err := utils.Decompress(payload.Transactions[0])
+	b, err := decompress(payload.Transactions[0])
 	if err != nil {
 		return fmt.Errorf("invalid zlib bytes for transactions: %w", err)
 	}
@@ -1052,47 +1060,25 @@ func (s *PreconfBlockAPIServer) ValidateExecutionPayload(payload *eth.ExecutionP
 // ImportPendingBlocksFromCache tries to insert pending blocks from the cache,
 // if there is no payload in the cache, it will skip the operation.
 func (s *PreconfBlockAPIServer) ImportPendingBlocksFromCache(ctx context.Context) error {
-	var (
-		err   error
-		tried = make(map[*preconf.Envelope]bool)
-	)
-	// An attempt that fails on a block hash mismatch, of the envelope or of a cached ancient, is
-	// followed by one with the latest envelope not tried yet.
-	for range maxTrackedPayloads {
-		latestPayload := s.envelopesCache.getLatestEnvelopeExcept(func(envelope *preconf.Envelope) bool {
-			return tried[envelope]
-		})
-		if latestPayload == nil {
-			if len(tried) == 0 {
-				log.Info("No envelopes in cache, skip importing from cache")
-			}
-			return err
-		}
-		tried[latestPayload] = true
-
-		log.Info(
-			"Found pending envelopes in the cache, try importing",
-			"latestPayloadNumber", uint64(latestPayload.Payload.BlockNumber),
-			"latestPayloadBlockHash", latestPayload.Payload.BlockHash.Hex(),
-			"latestPayloadParentHash", latestPayload.Payload.ParentHash.Hex(),
-		)
-
-		err = s.OnUnsafeL2Payload(ctx, "", &eth.ExecutionPayloadEnvelope{
-			ExecutionPayload:  latestPayload.Payload,
-			Signature:         latestPayload.Signature,
-			IsForcedInclusion: &latestPayload.IsForcedInclusion,
-			HeaderDifficulty:  latestPayload.HeaderDifficulty,
-		})
-
-		// An envelope that does not build its block hash has been removed from the cache, so go on
-		// with the latest envelope not tried yet, unless putting back the head failed.
-		var mismatch *preconf.BlockHashMismatchError
-		if !errors.As(err, &mismatch) || mismatch.RestoreErr != nil {
-			return err
-		}
+	latestPayload := s.envelopesCache.getLatestEnvelope()
+	if latestPayload == nil {
+		log.Info("No envelopes in cache, skip importing from cache")
+		return nil
 	}
 
-	return err
+	log.Info(
+		"Found pending envelopes in the cache, try importing",
+		"latestPayloadNumber", uint64(latestPayload.Payload.BlockNumber),
+		"latestPayloadBlockHash", latestPayload.Payload.BlockHash.Hex(),
+		"latestPayloadParentHash", latestPayload.Payload.ParentHash.Hex(),
+	)
+
+	return s.OnUnsafeL2Payload(ctx, "", &eth.ExecutionPayloadEnvelope{
+		ExecutionPayload:  latestPayload.Payload,
+		Signature:         latestPayload.Signature,
+		IsForcedInclusion: &latestPayload.IsForcedInclusion,
+		HeaderDifficulty:  latestPayload.HeaderDifficulty,
+	})
 }
 
 // P2PSequencerAddress implements the p2p.GossipRuntimeConfig interface.
@@ -1390,7 +1376,15 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 	if err != nil && err.Error() != ethereum.NotFound.Error() {
 		return false, fmt.Errorf("failed to fetch parent header by number: %w", err)
 	}
-	if parentInCanonical != nil && parentInCanonical.Hash() != msg.ExecutionPayload.ParentHash {
+	cachedParent := s.envelopesCache.get(
+		uint64(msg.ExecutionPayload.BlockNumber-1),
+		msg.ExecutionPayload.ParentHash,
+	)
+
+	isOrphan := parentInCanonical != nil &&
+		parentInCanonical.Hash() != msg.ExecutionPayload.ParentHash
+
+	if isOrphan {
 		log.Info(
 			"Block is building on an orphaned block",
 			"peer", from,
@@ -1399,10 +1393,67 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 			"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 			"parentInCanonicalHash", parentInCanonical.Hash().Hex(),
 		)
+
+		// Update L1 Origin for the parent being reorged out using cached data.
+		var (
+			payloadID engine.PayloadID
+			parentID  *big.Int
+		)
+
+		if cachedParent != nil {
+			if len(cachedParent.Payload.Transactions) == 0 {
+				return false, fmt.Errorf("cached parent envelope has empty transactions: %s", msg.ExecutionPayload.ParentHash.Hex())
+			}
+			decompressedTxs, err := utils.Decompress(cachedParent.Payload.Transactions[0])
+			if err != nil {
+				return false, fmt.Errorf("failed to decompress cached parent tx list: %w", err)
+			}
+			txListHash := crypto.Keccak256Hash(decompressedTxs)
+			args := &miner.BuildPayloadArgs{
+				Parent:       cachedParent.Payload.ParentHash,
+				Timestamp:    uint64(cachedParent.Payload.Timestamp),
+				FeeRecipient: cachedParent.Payload.FeeRecipient,
+				Random:       common.Hash(cachedParent.Payload.PrevRandao),
+				Withdrawals:  make([]*types.Withdrawal, 0),
+				Version:      engine.PayloadV2,
+				TxListHash:   &txListHash,
+				Extra:        cachedParent.Payload.ExtraData,
+			}
+			payloadID = args.Id()
+			parentID = new(big.Int).SetUint64(uint64(cachedParent.Payload.BlockNumber))
+
+			var sig [65]byte
+			if cachedParent.Signature != nil {
+				sig = *cachedParent.Signature
+			}
+
+			// Update L1 Origin for the parent block via cached data.
+			if _, err := s.rpc.L2Engine.UpdateL1Origin(ctx, &rawdb.L1Origin{
+				BuildPayloadArgsID: payloadID,
+				BlockID:            parentID,
+				L2BlockHash:        msg.ExecutionPayload.ParentHash,
+				IsForcedInclusion:  cachedParent.IsForcedInclusion,
+				Signature:          sig,
+			}); err != nil {
+				return false, fmt.Errorf("failed to update L1 origin: %w", err)
+			}
+
+			log.Info("Updated L1 Origin for orphan parent via cache",
+				"peer", from,
+				"parentID", parentID,
+				"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
+				"signature", common.Bytes2Hex(sig[:]),
+			)
+		} else {
+			log.Warn("Orphan parent detected but not found in cache; skipping L1Origin update",
+				"peer", from,
+				"blockID", uint64(msg.ExecutionPayload.BlockNumber),
+				"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
+			)
+		}
 	}
 
-	// If the parent is not in the canonical chain at N-1, try to import ancients from cache. Importing
-	// a cached parent also stores its L1 origin.
+	// If the parent is not in the canonical chain at N-1, try to import ancients from cache
 	if parentInCanonical == nil || parentInCanonical.Hash() != msg.ExecutionPayload.ParentHash {
 		log.Info(
 			"Parent block not in L2 canonical / fork chain",
@@ -1424,13 +1475,6 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 			)
 
 			s.tryPutEnvelopeIntoCache(msg, from)
-
-			// Report a cached ancient that does not build its block hash, so that an import retrying
-			// from the cache can go on with other envelopes.
-			var mismatch *preconf.BlockHashMismatchError
-			if errors.As(err, &mismatch) {
-				return true, err
-			}
 
 			return true, nil
 		}
