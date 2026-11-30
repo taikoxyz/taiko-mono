@@ -1114,3 +1114,38 @@ async fn trust_reads_only_the_extra_data_prefix_of_headers_above_the_recovery_or
         }
     }
 }
+
+/// A recovery generation's blocks are held to its own origin record's maximum anchor age
+/// (5400 s), not generation 0's (7200 s): after the generation's first block, an anchor 5400 s
+/// older than the block passes and one 5401 s older, which generation 0's value would admit, is
+/// refused.
+#[tokio::test]
+async fn recovery_generation_blocks_use_its_own_maximum_anchor_age() {
+    use super::proposal::{decide, hand_envelope, judge, propose, set_anchor_age, validate};
+    use crate::{app::validate::Rejection, rules::RuleViolation, test_utils::recovery_timing};
+    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app =
+        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
+    let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
+    inbox.recovery_generation = 1;
+    inbox.forced_inclusion_head = 3;
+    inbox.forced_inclusion_tail = 3;
+    fx.advance_l1(app.l1(), 111, &inbox);
+    let env = propose(&mut app).await;
+    let (accepted, req) = judge(&mut app, &env).await;
+    assert_eq!(accepted, response::ProcessProposal::Accept);
+    decide(&mut app, &req).await;
+
+    let max = recovery_timing().max_anchor_age;
+    assert!(max < fx.timing.max_anchor_age);
+    assert_eq!(app.state().unwrap().chain_context().timing.max_anchor_age, max);
+    set_anchor_age(&mut app, max);
+    validate(&app, &hand_envelope(&app, None)).unwrap();
+    set_anchor_age(&mut app, max + 1);
+    assert_eq!(
+        validate(&app, &hand_envelope(&app, None)).map(|_| ()),
+        Err(Rejection::Rule(RuleViolation::AnchorTooOld { age: max + 1, max }))
+    );
+}

@@ -430,13 +430,15 @@ mod tests {
         ));
     }
 
-    /// A sidecar is only the current schema, and its list must hash to the origin record's
-    /// `fallbackKeysHash`.
+    /// A sidecar is only the current schema, 3, and its list must hash to the origin record's
+    /// `fallbackKeysHash`: version 2, which retained a four-word origin witness, is refused like
+    /// version 1 and any later one.
     #[tokio::test]
     async fn bootstrap_refuses_another_version_or_list() {
         let (fx, l1, _, w) = recovery_fixture(1, 6, 1);
         let (sidecar, _) = recovery_bootstrap(&l1, &fx.params, &at_r(w)).await.unwrap();
-        for version in [1, RECOVERY_BOOTSTRAP_VERSION + 1] {
+        assert_eq!(RECOVERY_BOOTSTRAP_VERSION, 3);
+        for version in [1, 2, RECOVERY_BOOTSTRAP_VERSION + 1] {
             let old = RecoveryBootstrap { version, ..sidecar.clone() };
             assert!(matches!(old.verify(&fx.params), Err(RecoveryError::Invalid(_))), "{version}");
         }

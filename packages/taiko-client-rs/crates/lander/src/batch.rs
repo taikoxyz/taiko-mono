@@ -2877,11 +2877,32 @@ mod tests {
     }
 
     /// No header of a batch's reference chain is below the generation's L1 origin, `L1_0` at
-    /// generation 0: the chain ends at the oldest anchor a block of the batch uses, and every
-    /// anchor the block rules admit is at or above that origin, so no root the proof
-    /// authenticates predates the generation.
+    /// generation 0 and R after a recovery: the chain ends at the oldest anchor a block of the
+    /// batch uses, and every anchor the block rules admit is at or above that origin, so no root
+    /// the proof authenticates predates the generation.
     #[tokio::test]
     async fn no_reference_header_is_below_the_generations_l1_origin() {
+        // Generation two, recovered at R = 20 from c = 6, from its origin and from above it.
+        for checkpoint in [6, 12] {
+            let fixture = Arc::new(
+                crate::test_utils::consensus_mpt::recovery::fixture(8, checkpoint, 18).await,
+            );
+            let r = fixture.snapshot.recovery.as_ref().unwrap().l1_number;
+            let request = builder(fixture.clone(), limits(6))
+                .prepare(fixture.snapshot.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            let numbers = request
+                .batch
+                .reference_headers
+                .iter()
+                .map(|raw| abci::RawL1Header::from_raw(raw.clone()).unwrap().number())
+                .collect::<Vec<_>>();
+            assert_eq!(r, 20);
+            assert!(numbers.iter().all(|n| *n >= r), "p {checkpoint}: {numbers:?}");
+            assert_eq!(numbers.last() == Some(&r), checkpoint == 6, "p {checkpoint}");
+        }
         for (checkpoint, tip) in [(0, 6), (22, 30)] {
             let fixture = Arc::new(Fixture::new(checkpoint, tip));
             let request = builder(fixture.clone(), limits(6))
