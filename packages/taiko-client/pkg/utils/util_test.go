@@ -24,6 +24,26 @@ func TestEncodeDecodeBytes(t *testing.T) {
 	require.Equal(t, b, decompressed)
 }
 
+func TestDecompressWithLimit(t *testing.T) {
+	b := testutils.RandomBytes(1024)
+
+	compressed, err := utils.Compress(b)
+	require.Nil(t, err)
+
+	decompressed, err := utils.DecompressWithLimit(compressed, len(b))
+	require.Nil(t, err)
+	require.Equal(t, b, decompressed)
+
+	_, err = utils.DecompressWithLimit(compressed, len(b)-1)
+	require.ErrorContains(t, err, "exceeds")
+
+	compressed, err = utils.Compress(make([]byte, 64*1024*1024))
+	require.Nil(t, err)
+
+	_, err = utils.DecompressWithLimit(compressed, 8*1024*1024)
+	require.ErrorContains(t, err, "exceeds")
+}
+
 func TestGWeiToWei(t *testing.T) {
 	wei, err := utils.GWeiToWei(1.0)
 	require.Nil(t, err)

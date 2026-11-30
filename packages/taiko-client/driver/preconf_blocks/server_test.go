@@ -22,6 +22,7 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/preconf"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 )
 
 func TestValidateExecutionPayloadExtraData(t *testing.T) {
@@ -49,6 +50,34 @@ func TestValidateExecutionPayloadExtraData(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestValidateP2PExecutionPayloadTxListSize(t *testing.T) {
+	server := new(PreconfBlockAPIServer)
+	newPayload := func(txList []byte) *eth.ExecutionPayload {
+		compressed, err := utils.Compress(txList)
+		require.NoError(t, err)
+
+		return &eth.ExecutionPayload{
+			Timestamp:     1,
+			FeeRecipient:  common.Address{1},
+			GasLimit:      1,
+			BaseFeePerGas: eth.Uint256Quantity{1},
+			ExtraData:     []byte{0, 0, 0, 0, 0, 0, 1},
+			Transactions:  []eth.Data{compressed},
+		}
+	}
+
+	oversized := newPayload(make([]byte, maxP2PDecompressedTxListBytes+1))
+	require.ErrorContains(t, server.validateP2PExecutionPayload(oversized), "exceeds")
+	// Payloads built through the preconfirmation API keep the full transactions list.
+	require.ErrorContains(t, server.ValidateExecutionPayload(oversized), "invalid RLP bytes")
+
+	require.ErrorContains(
+		t,
+		server.validateP2PExecutionPayload(newPayload([]byte{0xc0})),
+		"empty transactions list",
+	)
 }
 
 func TestTryPutEnvelopeIntoCacheRejectsInvalidExtraData(t *testing.T) {

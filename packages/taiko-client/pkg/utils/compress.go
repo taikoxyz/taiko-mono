@@ -75,3 +75,25 @@ func Decompress(compressedTxList []byte) ([]byte, error) {
 
 	return b, nil
 }
+
+// DecompressWithLimit decompresses the given txList bytes using zlib, and returns an error if the
+// decompressed bytes are longer than maxBytes.
+func DecompressWithLimit(compressedTxList []byte, maxBytes int) ([]byte, error) {
+	r, err := zlib.NewReader(bytes.NewBuffer(compressedTxList))
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+
+	b, err := io.ReadAll(io.LimitReader(r, int64(maxBytes)+1))
+	if err != nil {
+		if !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+	}
+	if len(b) > maxBytes {
+		return nil, fmt.Errorf("decompressed size exceeds %d bytes", maxBytes)
+	}
+
+	return b, nil
+}

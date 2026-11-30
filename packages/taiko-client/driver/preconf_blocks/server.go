@@ -59,6 +59,10 @@ const monitorLatestProposalOnChainInterval = 10 * time.Second
 // window opens. Eight 12s slots ≈ 96s.
 const shutdownImminenceMarginSlots = uint64(8)
 
+// maxP2PDecompressedTxListBytes is the maximum decompressed size of the transactions list in a
+// preconfirmation payload received from the P2P network, the same limit taiko-client-rs uses.
+const maxP2PDecompressedTxListBytes = 8 * 1024 * 1024
+
 // preconfBlockChainSyncer is an interface for preconfirmation block chain syncer.
 type preconfBlockChainSyncer interface {
 	InsertPreconfBlocksFromEnvelopes(context.Context, []*preconf.Envelope, bool) ([]*types.Header, error)
@@ -319,7 +323,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 	metrics.DriverPreconfEnvelopeCounter.Inc()
 
 	// Check if the payload is valid.
-	if err := s.ValidateExecutionPayload(msg.ExecutionPayload); err != nil {
+	if err := s.validateP2PExecutionPayload(msg.ExecutionPayload); err != nil {
 		log.Warn(
 			"Invalid preconfirmation block payload",
 			"peer", from,
@@ -423,7 +427,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 	}
 
 	// Check if the payload is valid.
-	if err := s.ValidateExecutionPayload(msg.ExecutionPayload); err != nil {
+	if err := s.validateP2PExecutionPayload(msg.ExecutionPayload); err != nil {
 		log.Warn(
 			"Invalid preconfirmation block payload response",
 			"peer", from,
@@ -954,6 +958,23 @@ func (s *PreconfBlockAPIServer) ImportChildBlocksFromCache(
 
 // ValidateExecutionPayload validates the execution payload.
 func (s *PreconfBlockAPIServer) ValidateExecutionPayload(payload *eth.ExecutionPayload) error {
+	return s.validateExecutionPayload(payload, utils.Decompress)
+}
+
+// validateP2PExecutionPayload validates an execution payload received from the P2P network, whose
+// decompressed transactions list must not exceed maxP2PDecompressedTxListBytes.
+func (s *PreconfBlockAPIServer) validateP2PExecutionPayload(payload *eth.ExecutionPayload) error {
+	return s.validateExecutionPayload(payload, func(b []byte) ([]byte, error) {
+		return utils.DecompressWithLimit(b, maxP2PDecompressedTxListBytes)
+	})
+}
+
+// validateExecutionPayload validates the execution payload, using the given function to
+// decompress its transactions list.
+func (s *PreconfBlockAPIServer) validateExecutionPayload(
+	payload *eth.ExecutionPayload,
+	decompress func([]byte) ([]byte, error),
+) error {
 	if payload.Timestamp == 0 {
 		return errors.New("non-zero timestamp is required")
 	}
@@ -978,7 +999,7 @@ func (s *PreconfBlockAPIServer) ValidateExecutionPayload(payload *eth.ExecutionP
 	}
 
 	var txs types.Transactions
-	b, err := utils.Decompress(payload.Transactions[0])
+	b, err := decompress(payload.Transactions[0])
 	if err != nil {
 		return fmt.Errorf("invalid zlib bytes for transactions: %w", err)
 	}
