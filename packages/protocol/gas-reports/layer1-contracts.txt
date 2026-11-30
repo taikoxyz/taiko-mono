@@ -210,7 +210,7 @@ EtnaInboxSwitchTest:test_saveCheckpoint_ClosedAtEveryHeightOnceTheStartIsWritten
 EtnaInboxSwitchTest:test_saveCheckpoint_ForwardsAnyHeightBeforeTheStart() (gas: 91814)
 EtnaInboxSwitchTest:test_saveCheckpoint_IgnoresPauseAndInitialization() (gas: 8747931)
 EtnaInboxSwitchTest:test_saveCheckpoint_RevertWhen_CallerIsNotTheUnzenInbox() (gas: 9115931)
-EtnaInboxSwitchTest:test_schedule_ReadsSlot282OnlyWhileTheStartIsUnwritten() (gas: 578676)
+EtnaInboxSwitchTest:test_schedule_ReadsSlot282OnlyWhileTheStartIsUnwritten() (gas: 754464)
 EtnaInboxSwitchTest:test_setOrigin_CutoffReachedExactly() (gas: 409400)
 EtnaInboxSwitchTest:test_setOrigin_HeightBoundaries() (gas: 450091)
 EtnaInboxSwitchTest:test_setOrigin_LatchesAnEarlierCheckpointedHeightOnce() (gas: 465975)
