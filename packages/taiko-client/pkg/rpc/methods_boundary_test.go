@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
@@ -63,4 +64,22 @@ func TestEvaluateProposalSeal(t *testing.T) {
 	// Malformed next-block extraData: propagate error.
 	_, err = evaluateProposalSeal(proposalID, eventSynced, &types.Header{Extra: []byte{0x00}})
 	require.Error(t, err)
+}
+
+func TestL1OriginOfBlock(t *testing.T) {
+	blockHash := common.Hash{1}
+
+	// No L1Origin row.
+	require.Nil(t, l1OriginOfBlock(nil, blockHash))
+
+	// A row for the block itself is kept.
+	own := &rawdb.L1Origin{BlockID: common.Big1, L2BlockHash: blockHash}
+	require.Equal(t, own, l1OriginOfBlock(own, blockHash))
+
+	// A row that names another block at the same height is not the block's own.
+	require.Nil(t, l1OriginOfBlock(&rawdb.L1Origin{BlockID: common.Big1, L2BlockHash: common.Hash{2}}, blockHash))
+
+	// A row without a block hash cannot be checked, and is kept.
+	unchecked := &rawdb.L1Origin{BlockID: common.Big1}
+	require.Equal(t, unchecked, l1OriginOfBlock(unchecked, blockHash))
 }

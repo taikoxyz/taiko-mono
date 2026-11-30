@@ -1055,25 +1055,38 @@ func (s *PreconfBlockAPIServer) ValidateExecutionPayload(payload *eth.ExecutionP
 // ImportPendingBlocksFromCache tries to insert pending blocks from the cache,
 // if there is no payload in the cache, it will skip the operation.
 func (s *PreconfBlockAPIServer) ImportPendingBlocksFromCache(ctx context.Context) error {
-	latestPayload := s.envelopesCache.getLatestEnvelope()
-	if latestPayload == nil {
-		log.Info("No envelopes in cache, skip importing from cache")
-		return nil
+	var err error
+	// Each attempt that fails on a block hash mismatch removes one envelope from the cache.
+	for range maxTrackedPayloads {
+		latestPayload := s.envelopesCache.getLatestEnvelope()
+		if latestPayload == nil {
+			log.Info("No envelopes in cache, skip importing from cache")
+			return nil
+		}
+
+		log.Info(
+			"Found pending envelopes in the cache, try importing",
+			"latestPayloadNumber", uint64(latestPayload.Payload.BlockNumber),
+			"latestPayloadBlockHash", latestPayload.Payload.BlockHash.Hex(),
+			"latestPayloadParentHash", latestPayload.Payload.ParentHash.Hex(),
+		)
+
+		err = s.OnUnsafeL2Payload(ctx, "", &eth.ExecutionPayloadEnvelope{
+			ExecutionPayload:  latestPayload.Payload,
+			Signature:         latestPayload.Signature,
+			IsForcedInclusion: &latestPayload.IsForcedInclusion,
+			HeaderDifficulty:  latestPayload.HeaderDifficulty,
+		})
+
+		// An envelope that does not build its block hash has been removed from the cache, so try the
+		// latest remaining one, unless putting back the head failed.
+		var mismatch *preconf.BlockHashMismatchError
+		if !errors.As(err, &mismatch) || mismatch.RestoreErr != nil {
+			return err
+		}
 	}
 
-	log.Info(
-		"Found pending envelopes in the cache, try importing",
-		"latestPayloadNumber", uint64(latestPayload.Payload.BlockNumber),
-		"latestPayloadBlockHash", latestPayload.Payload.BlockHash.Hex(),
-		"latestPayloadParentHash", latestPayload.Payload.ParentHash.Hex(),
-	)
-
-	return s.OnUnsafeL2Payload(ctx, "", &eth.ExecutionPayloadEnvelope{
-		ExecutionPayload:  latestPayload.Payload,
-		Signature:         latestPayload.Signature,
-		IsForcedInclusion: &latestPayload.IsForcedInclusion,
-		HeaderDifficulty:  latestPayload.HeaderDifficulty,
-	})
+	return err
 }
 
 // P2PSequencerAddress implements the p2p.GossipRuntimeConfig interface.
@@ -1379,6 +1392,9 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 	isOrphan := parentInCanonical != nil &&
 		parentInCanonical.Hash() != msg.ExecutionPayload.ParentHash
 
+	// L1 origin of the parent being reorged out, written once the parent has been imported.
+	var orphanParentL1Origin *rawdb.L1Origin
+
 	if isOrphan {
 		log.Info(
 			"Block is building on an orphaned block",
@@ -1389,7 +1405,7 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 			"parentInCanonicalHash", parentInCanonical.Hash().Hex(),
 		)
 
-		// Update L1 Origin for the parent being reorged out using cached data.
+		// Prepare the L1 Origin for the parent being reorged out from cached data.
 		var (
 			payloadID engine.PayloadID
 			parentID  *big.Int
@@ -1422,23 +1438,13 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 				sig = *cachedParent.Signature
 			}
 
-			// Update L1 Origin for the parent block via cached data.
-			if _, err := s.rpc.L2Engine.UpdateL1Origin(ctx, &rawdb.L1Origin{
+			orphanParentL1Origin = &rawdb.L1Origin{
 				BuildPayloadArgsID: payloadID,
 				BlockID:            parentID,
 				L2BlockHash:        msg.ExecutionPayload.ParentHash,
 				IsForcedInclusion:  cachedParent.IsForcedInclusion,
 				Signature:          sig,
-			}); err != nil {
-				return false, fmt.Errorf("failed to update L1 origin: %w", err)
 			}
-
-			log.Info("Updated L1 Origin for orphan parent via cache",
-				"peer", from,
-				"parentID", parentID,
-				"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
-				"signature", common.Bytes2Hex(sig[:]),
-			)
 		} else {
 			log.Warn("Orphan parent detected but not found in cache; skipping L1Origin update",
 				"peer", from,
@@ -1472,6 +1478,21 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 			s.tryPutEnvelopeIntoCache(msg, from)
 
 			return true, nil
+		}
+
+		// Update L1 Origin for the parent block via cached data, now that the parent has been
+		// imported and so builds the block hash it carries.
+		if orphanParentL1Origin != nil {
+			if _, err := s.rpc.L2Engine.UpdateL1Origin(ctx, orphanParentL1Origin); err != nil {
+				return false, fmt.Errorf("failed to update L1 origin: %w", err)
+			}
+
+			log.Info("Updated L1 Origin for orphan parent via cache",
+				"peer", from,
+				"parentID", orphanParentL1Origin.BlockID,
+				"parentHash", orphanParentL1Origin.L2BlockHash.Hex(),
+				"signature", common.Bytes2Hex(orphanParentL1Origin.Signature[:]),
+			)
 		}
 	}
 

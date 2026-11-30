@@ -336,6 +336,17 @@ func (c *Client) WaitProposalHeader(ctx context.Context, proposalID *big.Int) (*
 			continue
 		}
 
+		candidateHeader, err := c.L2.HeaderByNumber(ctxWithTimeout, candidateID)
+		if err != nil {
+			log.Debug(
+				"Fetch candidate header failed, keep retrying",
+				"proposalID", proposalID,
+				"blockID", candidateID,
+				"error", err,
+			)
+			continue
+		}
+
 		// Fetch the candidate's L1Origin: absent (NotFound) for beacon-synced blocks, present
 		// with zero L1 height for preconfirmation blocks.
 		candidateL1Origin, err := c.L2.L1OriginByID(ctxWithTimeout, candidateID)
@@ -348,6 +359,7 @@ func (c *Client) WaitProposalHeader(ctx context.Context, proposalID *big.Int) (*
 			)
 			continue
 		}
+		candidateL1Origin = l1OriginOfBlock(candidateL1Origin, candidateHeader.Hash())
 
 		// Fetch the header right after the candidate to confirm the proposal boundary.
 		nextHeader, err := c.L2.HeaderByNumber(ctxWithTimeout, new(big.Int).Add(candidateID, common.Big1))
@@ -369,10 +381,21 @@ func (c *Client) WaitProposalHeader(ctx context.Context, proposalID *big.Int) (*
 			continue
 		}
 
-		return c.L2.HeaderByNumber(ctxWithTimeout, candidateID)
+		return candidateHeader, nil
 	}
 
 	return nil, fmt.Errorf("failed to fetch block header from L2 execution engine, proposalID: %d", proposalID)
+}
+
+// l1OriginOfBlock returns the given L1Origin row if it belongs to the block with the given hash. A row
+// that names another block at the same height was left by a block that is no longer canonical, so
+// the block has no L1Origin row of its own, as after a beacon sync. A row without a block hash is
+// kept, since it cannot be checked.
+func l1OriginOfBlock(l1Origin *rawdb.L1Origin, blockHash common.Hash) *rawdb.L1Origin {
+	if l1Origin == nil || l1Origin.L2BlockHash == (common.Hash{}) || l1Origin.L2BlockHash == blockHash {
+		return l1Origin
+	}
+	return nil
 }
 
 // GetPoolContent fetches the transactions list from L2 execution engine's transactions pool with given

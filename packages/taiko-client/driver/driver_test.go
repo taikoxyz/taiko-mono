@@ -679,6 +679,83 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedBlockHash() {
 	s.ErrorContains(err, "not found")
 }
 
+func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedCachedParent() {
+	// Propose some valid L2 blocks
+	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
+
+	l2Head1, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+
+	// A preconfirmation block built through the preconfirmation API.
+	payload, _ := s.newPreconfPayload(l2Head1, common.Hash{})
+	l2Head2 := s.insertLocalPreconfBlock(payload)
+
+	l1Origin2, err := s.d.rpc.L2.L1OriginByID(context.Background(), l2Head2.Number)
+	s.Nil(err)
+	s.Equal(l2Head2.Hash(), l1Origin2.L2BlockHash)
+
+	// A cached sibling of that block whose block hash differs from the block it builds, and a
+	// payload on top of the sibling.
+	parent, _ := s.newPreconfPayload(l2Head1, testutils.RandomHash())
+	s.d.preconfBlockServer.PutPayloadsCache(uint64(parent.BlockNumber), &preconf.Envelope{
+		Payload:          parent,
+		Signature:        &[65]byte{1},
+		HeaderDifficulty: l2Head1.Difficulty,
+	})
+	child, _ := s.newPreconfPayload(l2Head2, testutils.RandomHash())
+	child.ParentHash = parent.BlockHash
+
+	s.Nil(s.d.preconfBlockServer.OnUnsafeL2Payload(
+		context.Background(),
+		peer.ID(testutils.RandomBytes(32)),
+		&eth.ExecutionPayloadEnvelope{ExecutionPayload: child, HeaderDifficulty: l2Head1.Difficulty},
+	))
+
+	// The head and the L1 origin of the sibling's height stay as they were.
+	head, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+	s.Equal(l2Head2.Hash(), head.Hash())
+
+	l1Origin3, err := s.d.rpc.L2.L1OriginByID(context.Background(), l2Head2.Number)
+	s.Nil(err)
+	s.Equal(l1Origin2.L2BlockHash, l1Origin3.L2BlockHash)
+	s.Equal(l1Origin2.BuildPayloadArgsID, l1Origin3.BuildPayloadArgsID)
+	s.Equal(l1Origin2.Signature, l1Origin3.Signature)
+	s.Equal(l1Origin2.IsForcedInclusion, l1Origin3.IsForcedInclusion)
+}
+
+func (s *DriverTestSuite) TestImportPendingBlocksFromCacheSkipsMismatchedEnvelope() {
+	// Propose some valid L2 blocks
+	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
+
+	l2Head1, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+
+	// Build a block once to learn its hash, then move the head back.
+	payload, _ := s.newPreconfPayload(l2Head1, common.Hash{})
+	payload.BlockHash = s.insertLocalPreconfBlock(payload).Hash()
+	s.SetHead(l2Head1.Number)
+
+	// Cache it, followed by a newer envelope at the same height whose block hash differs from the
+	// block it builds.
+	s.d.preconfBlockServer.PutPayloadsCache(uint64(payload.BlockNumber), &preconf.Envelope{
+		Payload:          payload,
+		HeaderDifficulty: l2Head1.Difficulty,
+	})
+	mismatched, _ := s.newPreconfPayload(l2Head1, testutils.RandomHash())
+	s.d.preconfBlockServer.PutPayloadsCache(uint64(mismatched.BlockNumber), &preconf.Envelope{
+		Payload:          mismatched,
+		HeaderDifficulty: l2Head1.Difficulty,
+	})
+
+	s.d.preconfBlockServer.SetSyncReady(true)
+	s.Nil(s.d.preconfBlockServer.ImportPendingBlocksFromCache(context.Background()))
+
+	head, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+	s.Equal(payload.BlockHash, head.Hash())
+}
+
 func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithInvalidPayload() {
 	// Propose some valid L2 blocks
 	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
