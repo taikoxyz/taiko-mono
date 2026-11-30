@@ -23,7 +23,9 @@ pub(crate) struct GenesisContext {
     pub(crate) timing: GenerationTiming,
 }
 
-/// Verifies the Inbox proofs, the initialization header's number and generation zero.
+/// Verifies the Inbox proofs, the initialization header's number and generation zero, which this
+/// starts: its origin record's forced inclusion delay must be positive and its maximum anchor age
+/// at least 1152 seconds ([`GenerationTiming::is_valid`]).
 ///
 /// The caller authenticates the header's canonicality and finality independently. No L1 or EL
 /// operations occur here. The origin record must bind the same L2 start height S.
@@ -36,10 +38,21 @@ pub(crate) fn verify_context(
     if context.anchor.inbox.recovery_generation != 0 {
         return Err(GenesisError::UnsupportedRecovery("generation must be zero".into()));
     }
+    if !context.timing.is_valid() {
+        return Err(GenesisError::Witness(Box::new(
+            crate::l1::WitnessError::InvalidForcedInclusionConfig {
+                delay: context.timing.forced_inclusion_delay,
+                max_anchor_age: context.timing.max_anchor_age,
+            },
+        )));
+    }
     Ok(context)
 }
 
 /// Verifies immutable deployment facts, allowing recovery in the initialization L1 block.
+///
+/// Generation 0's forced inclusion delay and maximum anchor age are returned unchecked: a later
+/// generation runs with its own origin record's, so generation 0's never block it.
 ///
 /// End-of-block L1_0 state may already include governance recovery. Generation-zero startup
 /// must use `verify_context`; recovery separately authenticates its requested generation and R.

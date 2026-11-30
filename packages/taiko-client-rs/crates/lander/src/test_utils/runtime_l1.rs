@@ -687,41 +687,39 @@ fn nonzero_etna_start_requires_switch_configuration() {
 }
 
 /// Generation 0's origin record's fifth word must hold a positive delay and a maximum anchor
-/// age of at least 1152 s; a zero word, as a start write that left it unwritten holds, fails
-/// too. Slot 282 is not read: valid values there do not save a snapshot whose record breaks the
-/// bounds, and invalid values there do not stop one whose record keeps them.
+/// age of at least 1152 s to run generation 0; a zero word, as a start write that left it
+/// unwritten holds, fails too. The snapshot still decodes, since a recovered generation runs its
+/// own record's values, and generation 0's origin is then a `Configuration` error. Slot 282 is not
+/// read: valid values there do not save a record that breaks the bounds, and invalid values there
+/// do not stop one that keeps them.
 #[test]
 fn snapshot_with_an_invalid_forced_inclusion_config_is_a_configuration_error() {
     use abci::{GenerationTiming, l1::layout::inbox};
     let fixture = crate::test_utils::consensus_mpt::Fixture::new(6, 6);
     let word = |delay: u64, age: u64| U256::from(delay) | (U256::from(age) << 48);
     let valid = word(3_600, 7_200);
-    for (forced_inclusion_delay, max_anchor_age) in [(0, 7_200), (1, 1151), (3_600, 0), (0, 0)] {
-        let planted = fixture.snapshot_with_inbox_words([
-            (inbox::origin_slots(0)[4], word(forced_inclusion_delay, max_anchor_age)),
-            (inbox::slot(inbox::FORCED_INCLUSION_CONFIG), valid),
-        ]);
-        let error = super::decode_snapshot(
+    let decode = |planted: LandingSnapshot| {
+        super::decode_snapshot(
             planted.l1_header,
             planted.inbox_witness,
             planted.l1_chain_id,
             planted.l2_chain_id,
             &fixture.params,
         )
-        .unwrap_err();
+    };
+    for (forced_inclusion_delay, max_anchor_age) in [(0, 7_200), (1, 1151), (3_600, 0), (0, 0)] {
+        let decoded = decode(fixture.snapshot_with_inbox_words([
+            (inbox::origin_slots(0)[4], word(forced_inclusion_delay, max_anchor_age)),
+            (inbox::slot(inbox::FORCED_INCLUSION_CONFIG), valid),
+        ]))
+        .unwrap();
+        let error = super::snapshot_origin(&decoded).unwrap_err();
         assert!(matches!(error, LanderError::Configuration(_)), "{error}");
     }
-    let planted = fixture.snapshot_with_inbox_words([
+    let decoded = decode(fixture.snapshot_with_inbox_words([
         (inbox::origin_slots(0)[4], valid),
         (inbox::slot(inbox::FORCED_INCLUSION_CONFIG), word(0, 0)),
-    ]);
-    let decoded = super::decode_snapshot(
-        planted.l1_header,
-        planted.inbox_witness,
-        planted.l1_chain_id,
-        planted.l2_chain_id,
-        &fixture.params,
-    )
+    ]))
     .unwrap();
     assert_eq!(
         super::snapshot_origin(&decoded).unwrap().timing,

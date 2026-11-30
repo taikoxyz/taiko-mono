@@ -860,7 +860,10 @@ pub(crate) fn verify_checkpoint_anchor(
 
 /// The current generation's origin record as the snapshot authenticates it: a recovery
 /// generation's authenticated origin, or generation 0's record from the snapshot's own genesis
-/// proof under its header.
+/// proof under its header. Generation 0's record must keep the deployment bounds, a positive
+/// forced inclusion delay and a maximum anchor age of at least 1152 s, or it is `Configuration`;
+/// a recovery origin was held to them when its evidence was verified, and generation 0's record
+/// does not gate a later generation.
 pub(crate) fn snapshot_origin(snapshot: &LandingSnapshot) -> Result<OriginRecord> {
     match &snapshot.recovery {
         Some(origin) => Ok(OriginRecord {
@@ -878,6 +881,13 @@ pub(crate) fn snapshot_origin(snapshot: &LandingSnapshot) -> Result<OriginRecord
             let genesis_proof = project_witness(&snapshot.inbox_witness, &inbox::genesis_slots());
             let (_, _, origin) = verify_genesis_inbox(root, &genesis_proof, snapshot.inbox)
                 .map_err(|e| LanderError::Safety(format!("snapshot genesis proof: {e}")))?;
+            if !origin.timing.is_valid() {
+                return Err(LanderError::Configuration(format!(
+                    "generation 0's origin record holds forced inclusion delay {} s and maximum \
+                     anchor age {} s; the delay must be positive and the age at least 1152 s",
+                    origin.timing.forced_inclusion_delay, origin.timing.max_anchor_age
+                )));
+            }
             Ok(origin)
         }
         None => Err(LanderError::Safety(

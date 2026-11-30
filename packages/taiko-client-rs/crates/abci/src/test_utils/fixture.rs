@@ -566,8 +566,20 @@ pub(crate) fn recovery_fixture_at(
     r_generation: u64,
     r: u64,
 ) -> (Fixture, MockL1, MockEngine, crate::recovery::RecoveryWitness) {
+    recovery_fixture_over(GenesisSpec::new(2), generation, c, r_generation, r)
+}
+
+/// [`recovery_fixture_at`] over the deployment `spec` describes, such as one whose generation 0
+/// origin record holds out-of-bounds timing.
+pub(crate) fn recovery_fixture_over(
+    spec: GenesisSpec,
+    generation: u64,
+    c: u64,
+    r_generation: u64,
+    r: u64,
+) -> (Fixture, MockL1, MockEngine, crate::recovery::RecoveryWitness) {
     use crate::recovery::{RECOVERY_WITNESS_VERSION, RecoveryWitness};
-    let fx = Fixture::build(GenesisSpec::new(2));
+    let fx = Fixture::build(spec);
     let l1 = fx.l1();
     let keys = recovery_fallback_keys();
     super::serve_fallback_keys(&l1, fx.params.inbox, &keys);

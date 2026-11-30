@@ -59,7 +59,29 @@ pub(crate) async fn fixture_with_minimum(
     tip: u64,
     minimum: U256,
 ) -> Fixture {
-    let mut f = Fixture::with_epoch(6, 6, 0, length);
+    recovered(Fixture::with_epoch(6, 6, 0, length), length, checkpoint, tip, minimum)
+}
+
+/// As [`fixture`], over a deployment whose generation 0 origin record holds a forced inclusion
+/// delay of 0, as a bad pre-start correction of slot 282 would leave it: generation 0 cannot run,
+/// but generation two runs its own record's values.
+fn fixture_over_a_zero_generation_zero_delay(length: u64, checkpoint: u64, tip: u64) -> Fixture {
+    let base = Fixture::build(
+        6,
+        6,
+        0,
+        false,
+        EpochFixture { length, advances: false, checkpoint_hash: None },
+        7_200,
+        &ForcedPlan { delay: 0, ..ForcedPlan::default() },
+        SigningPlan::default(),
+    );
+    recovered(base, length, checkpoint, tip, U256::MAX)
+}
+
+/// Generation two's recovery from c = 6 over the generation-zero fixture `f` (see
+/// [`fixture_with_minimum`]).
+fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U256) -> Fixture {
     let genesis = f.snapshot.genesis.clone();
     let genesis_witness = abci::GenesisWitness {
         l1_header: f.l1_headers[&10].clone(),
@@ -245,6 +267,32 @@ pub(crate) async fn fixture_with_minimum(
         ..f.snapshot
     };
     f
+}
+
+/// The deployment bounds gate only the generation being run. Generation 0's record holds a zero
+/// delay, so generation 0's origin is a `Configuration` error; generation two's snapshot still
+/// decodes and its origin and batch use its own record, whose values keep the bounds.
+#[tokio::test]
+async fn an_out_of_bounds_generation_zero_record_does_not_block_a_recovered_generation() {
+    let f = Arc::new(fixture_over_a_zero_generation_zero_delay(6, 6, 12));
+    let snapshot = &f.snapshot;
+    let decoded = crate::l1::decode_snapshot(
+        snapshot.l1_header.clone(),
+        snapshot.inbox_witness.clone(),
+        snapshot.l1_chain_id,
+        snapshot.l2_chain_id,
+        &f.params,
+    )
+    .unwrap();
+    assert_eq!(decoded.generation, 2);
+    assert_eq!(crate::l1::snapshot_origin(snapshot).unwrap().timing, recovery_timing());
+    let generation_zero = LandingSnapshot { recovery: None, generation: 0, ..decoded };
+    assert!(matches!(
+        crate::l1::snapshot_origin(&generation_zero),
+        Err(crate::LanderError::Configuration(_))
+    ));
+    let prepared = builder(f.clone()).prepare(f.snapshot.clone()).await.unwrap().unwrap();
+    assert_eq!(prepared.batch.input.lastHeight, U256::from(12));
 }
 
 /// From the recovery origin c = 6 the batch to 12 takes its anchors at or after R (20), and the
