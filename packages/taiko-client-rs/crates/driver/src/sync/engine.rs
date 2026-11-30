@@ -251,16 +251,18 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
     }
 
     // Fetch the constructed payload and normalise it into the `engine_newPayloadV4` input shape.
+    // Its other inputs are checked only after a payload carrying a block hash has had its head
+    // and L1 origin put back on a mismatch, so no failure can skip that restore.
     let envelope = rpc.get_payload_v5(payload_id).await?;
     let header_difficulty = u64::try_from(envelope.block_value)
-        .map_err(|_| EngineSubmissionError::Provider("engine blockValue exceeds u64".into()))?;
+        .map_err(|_| EngineSubmissionError::Provider("engine blockValue exceeds u64".into()));
     let payload_input = envelope.execution_payload;
     let block_hash = payload_input.payload_inner.payload_inner.block_hash;
     let block_number = payload_input.payload_inner.payload_inner.block_number;
     let parent_beacon_block_root =
         payload.payload_attributes.parent_beacon_block_root.ok_or_else(|| {
             EngineSubmissionError::Provider("payload build omitted parent beacon block root".into())
-        })?;
+        });
 
     debug!(
         block_number,
@@ -293,6 +295,8 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
         // The built block has the expected hash, so the safe block moves to its parent now.
         promoted_state.safe_block_hash = parent_hash;
     }
+    let (header_difficulty, parent_beacon_block_root) =
+        (header_difficulty?, parent_beacon_block_root?);
 
     let status =
         rpc.new_payload_v4(&payload_input, header_difficulty, parent_beacon_block_root).await?;
@@ -990,9 +994,10 @@ mod tests {
         );
     }
 
-    /// Head of the local chain before a payload carrying a block hash is prepared.
+    /// Head of the local chain before a payload carrying a block hash is prepared; distinct from
+    /// [`sample_parent_beacon_block_root`].
     fn sample_previous_head() -> B256 {
-        B256::from(U256::from(30u64))
+        B256::from(U256::from(31u64))
     }
 
     /// Attribute forkchoice for a payload carrying a block hash: the safe block stays as it is.
@@ -1103,6 +1108,79 @@ mod tests {
             vec![previous_origin],
             "the L1 origin stored before preparing the payload must be written back unchanged"
         );
+    }
+
+    /// A built block with an unexpected hash has the head and the L1 origin of its height put
+    /// back even when another input of the payload is also unusable: an engine `blockValue`
+    /// above `u64` or payload attributes without a parent beacon block root. With the expected
+    /// hash, those inputs still fail the submission before `newPayload`.
+    #[tokio::test]
+    async fn an_unexpected_hash_restores_before_any_other_input_error() {
+        let previous_origin = RpcL1Origin {
+            block_id: U256::from(7u64),
+            l2_block_hash: B256::from(U256::from(44u64)),
+            l1_block_height: None,
+            l1_block_hash: None,
+            build_payload_args_id: [0x33; 8],
+            is_forced_inclusion: false,
+            signature: [0x55; 65],
+        };
+        let restored = vec![
+            EngineCall::LatestBlockHash,
+            EngineCall::FetchL1Origin { block_id: 7 },
+            attrs_call_keeping_safe(),
+            get_payload_call(),
+            EngineCall::PromotionForkchoice {
+                head: sample_previous_head(),
+                safe: B256::ZERO,
+                finalized: B256::ZERO,
+            },
+            EngineCall::StoreL1Origin { block_id: 7 },
+        ];
+        for overflow in [true, false] {
+            let mut attributes = sample_attributes();
+            let envelope = if overflow {
+                sample_envelope(U256::from(u64::MAX) + U256::from(1))
+            } else {
+                attributes.payload_attributes.parent_beacon_block_root = None;
+                sample_envelope(U256::ZERO)
+            };
+            for (expected, mismatch) in
+                [(B256::from(U256::from(43u64)), true), (sample_block_hash(), false)]
+            {
+                let engine = ScriptedEngine {
+                    latest_block_hash: Some(sample_previous_head()),
+                    l1_origin: Some(previous_origin.clone()),
+                    envelope: Some(envelope.clone()),
+                    new_payload: None,
+                    readback_block: None,
+                    ..scripted_happy_engine()
+                };
+                let err = apply_payload_internal(
+                    &engine,
+                    &attributes,
+                    sample_parent_hash(),
+                    None,
+                    Some(expected),
+                )
+                .await
+                .unwrap_err();
+                if mismatch {
+                    assert!(
+                        matches!(err, EngineSubmissionError::PayloadBlockHashMismatch { .. }),
+                        "{err}"
+                    );
+                    assert_eq!(engine.calls(), restored, "overflow {overflow}");
+                    assert_eq!(
+                        *engine.stored_l1_origins.lock().expect("stored origin lock"),
+                        vec![previous_origin.clone()]
+                    );
+                } else {
+                    assert!(matches!(err, EngineSubmissionError::Provider(_)), "{err}");
+                    assert_eq!(engine.calls(), restored[..4].to_vec(), "overflow {overflow}");
+                }
+            }
+        }
     }
 
     #[test]
