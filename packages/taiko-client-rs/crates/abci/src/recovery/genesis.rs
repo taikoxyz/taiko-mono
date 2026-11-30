@@ -337,6 +337,35 @@ mod tests {
         }
     }
 
+    /// The retained header at c may have run a later ruleset, whose `extraData` differs from
+    /// ruleset 0's after its 13-byte prefix: fetching the historical anchor and verifying the
+    /// sidecar read only the prefix's generation and anchor, so the recovery still builds its
+    /// sidecar and genesis. A header shorter than the prefix is invalid evidence.
+    #[tokio::test]
+    async fn bootstrap_reads_only_the_prefix_of_the_retained_header_extra_data() {
+        use crate::test_utils::{GenesisSpec, recovery_fixture_editing};
+        for len in [13, 30] {
+            let (fx, l1, engine, w) =
+                recovery_fixture_editing(GenesisSpec::new(2), 1, 6, 1, 100, |el| {
+                    let mut extra = el.extra_data.to_vec();
+                    extra.resize(len, 0xab);
+                    el.extra_data = extra.into();
+                });
+            assert_eq!(w.el_header.extra_data.len(), len);
+            let (sidecar, fetched) = recovery_bootstrap(&l1, &fx.params, &at_r(w)).await.unwrap();
+            assert_eq!(sidecar.verify(&fx.params).unwrap(), fetched, "{len} bytes");
+            assert_eq!(fetched.anchor, fx.anchor_state(&l1, fx.genesis.l1_0), "{len} bytes");
+            crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
+        }
+        let (fx, l1, _, w) = recovery_fixture_editing(GenesisSpec::new(2), 1, 6, 1, 100, |el| {
+            el.extra_data = el.extra_data.slice(..12);
+        });
+        assert!(matches!(
+            recovery_bootstrap(&l1, &fx.params, &at_r(w)).await,
+            Err(RecoveryError::Invalid(_))
+        ));
+    }
+
     /// The sidecar keeps the list whose hash the origin record holds, obtained by that hash
     /// with `getFallbackKeys()` pinned to R's block hash; the recovery genesis lists its keys,
     /// in list order, each at power 1.

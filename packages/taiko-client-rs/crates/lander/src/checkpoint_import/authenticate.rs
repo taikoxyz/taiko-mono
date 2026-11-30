@@ -1303,6 +1303,12 @@ mod tests {
             check_anchor_selection(&env, &fx.headers[&5], &state).unwrap(),
             fx.anchors[&6].number
         );
+        // The parent's anchor number comes from its prefix too, whatever its ruleset wrote after.
+        let mut parent = fx.headers[&5].clone();
+        let mut parent_extra = parent.extra_data.to_vec();
+        parent_extra.push(0xab);
+        parent.extra_data = parent_extra.into();
+        assert_eq!(check_anchor_selection(&env, &parent, &state).unwrap(), fx.anchors[&6].number);
         anchor.inbox.rules_schedule = unsupported;
         assert!(
             matches!(check(&env, &anchor), Err(ContentFault::Unsupported(ref message)) if message.contains("ruleset"))

@@ -1383,7 +1383,9 @@ async fn miss_bitmap_client(input: &Value) -> Decision {
     let valid = match case.validate(derived) {
         Ok(_) => true,
         Err(Rejection::Rule(RuleViolation::MissBitmap { .. })) => false,
-        Err(Rejection::Rule(RuleViolation::ExtraDataLength { .. })) if raw => false,
+        Err(Rejection::Rule(
+            RuleViolation::ExtraDataLength { .. } | RuleViolation::ExtraDataTooShort { .. },
+        )) if raw => false,
         Err(Rejection::Rule(RuleViolation::HeaderField { field, .. }))
             if raw && field == "extra_data" =>
         {

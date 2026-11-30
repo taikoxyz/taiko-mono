@@ -849,19 +849,22 @@ async fn references_older_than_blockhash_window_require_actual_history_contract_
     }
 }
 
-/// p's anchor witness is checked against p's `extraData` before anything it proves is used: the
-/// 13-byte layout, one byte short or long, the wrong generation and every fee-sharing byte other
-/// than 100 are refused as `Safety`, as the sharing byte is deployment core like the generation
-/// and anchor; the well-formed header accepts the witness.
+/// p's anchor witness is checked against p's `extraData` before anything it proves is used. Only
+/// the 13-byte deployment-core prefix is read: fewer bytes, the wrong generation and every
+/// fee-sharing byte other than 100 are refused as `Safety`, as the sharing byte is deployment core
+/// like the generation and anchor, while the bytes after the prefix belong to p's ruleset, so a
+/// p whose `extraData` is not ruleset 0's 29 bytes (13, 28 or 30 bytes after a valid prefix) is
+/// read by its prefix like the well-formed header.
 #[test]
-fn checkpoint_anchor_rejects_malformed_extra_data_generation_and_sharing() {
+fn checkpoint_anchor_reads_only_the_extra_data_prefix() {
     let fixture = crate::test_utils::consensus_mpt::Fixture::new(24, 30);
     let witness =
         abci::EtnaEnvelope::decode(&fixture.blocks[&23].block.data[0]).unwrap().anchor.unwrap();
     let well_formed = fixture.headers[&24].extra_data.to_vec();
     let mut wrong_generation = well_formed.clone();
     wrong_generation[1..7].copy_from_slice(&1u64.to_be_bytes()[2..]);
-    let mut malformed = vec![vec![0; 13], vec![0; 28], vec![0; 30], wrong_generation];
+    let mut malformed =
+        vec![vec![0; 13], vec![0; 28], vec![0; 30], well_formed[..12].to_vec(), wrong_generation];
     for sharing in [0, 1, 99, 101, 255] {
         let mut extra_data = well_formed.clone();
         extra_data[0] = sharing;
@@ -884,8 +887,24 @@ fn checkpoint_anchor_rejects_malformed_extra_data_generation_and_sharing() {
             "malformed checkpoint {extra_data:?} must be refused: {error}"
         );
     }
-    crate::l1::verify_checkpoint_anchor(&witness, &header(&well_formed), 0, fixture.params.inbox)
-        .unwrap();
+    let mut other_rulesets = vec![well_formed[..13].to_vec(), well_formed[..28].to_vec()];
+    let mut longer = well_formed.clone();
+    longer.push(0xab);
+    other_rulesets.extend([longer, well_formed.clone()]);
+    for extra_data in other_rulesets {
+        assert_eq!(
+            crate::l1::verify_checkpoint_anchor(
+                &witness,
+                &header(&extra_data),
+                0,
+                fixture.params.inbox
+            )
+            .unwrap(),
+            fixture.anchors[&24],
+            "{} bytes",
+            extra_data.len()
+        );
+    }
 }
 
 /// The deployment reads are the checked getters and `maxBatchBlocks` only, each pinned to the

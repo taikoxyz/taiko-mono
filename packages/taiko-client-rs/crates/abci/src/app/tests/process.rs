@@ -1095,12 +1095,17 @@ async fn canonical_unsupported_anchor_rejects_process_but_finalize_waits() {
         out.extend(payload);
         out
     }
-    for canonical in [true, false] {
+    // A 30-byte extraData, as a later ruleset may write after the 13-byte prefix, still names
+    // the anchor whose header the classification checks: only the prefix is read.
+    for (canonical, extra_len) in [(true, 29), (true, 30), (false, 29)] {
         let fx = Fixture::genesis(1);
         let dir = tempfile::tempdir().unwrap();
         let mut app = initialized(&fx, dir.path()).await;
         let witness = fx.anchor_witness(app.l1(), fx.genesis.l1_0);
-        let env = hand_envelope(&app, Some(witness.clone()));
+        let mut env = hand_envelope(&app, Some(witness.clone()));
+        let mut extra = env.block.header.extra_data.to_vec();
+        extra.resize(extra_len, 0xab);
+        env.block.header.extra_data = extra.into();
         let raw = list(&vec![vec![0x80]; 11]);
         let anchor =
             list(&[alloy_rlp::encode(Bytes::from(raw.clone())), alloy_rlp::encode(&witness.inbox)]);

@@ -46,7 +46,8 @@ pub(crate) mod vectors;
 pub(crate) use fixture::{
     Fixture, GenesisSpec, abci_consensus_params, commit_info, committed_block,
     extended_commit_info, init_chain_request, recovery_fallback_keys, recovery_fixture,
-    recovery_fixture_at, recovery_fixture_over, recovery_timing, test_options, validator_updates,
+    recovery_fixture_at, recovery_fixture_editing, recovery_fixture_over, recovery_timing,
+    test_options, validator_updates,
 };
 pub(crate) use mocks::{EngineCall, L1Call, MockEngine, MockL1, simple_block};
 

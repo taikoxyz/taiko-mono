@@ -1065,3 +1065,52 @@ fn recovery_first_block_requires_a_witness_at_or_after_r() {
         })
     );
 }
+
+/// The checkpoint trust worker follows the committed EL ancestry down to the target and halts on
+/// a header above the recovery origin that names another generation. It reads only the 13-byte
+/// prefix of each header's `extraData`, so a header of a later ruleset, whose bytes after the
+/// prefix differ from ruleset 0's, passes when its generation is the chain's.
+#[tokio::test]
+async fn trust_reads_only_the_extra_data_prefix_of_headers_above_the_recovery_origin() {
+    use crate::rules::{ExtraData, encode_extra_data};
+    for (generation, extra_len, halts) in
+        [(1, 29, false), (1, 30, false), (1, 13, false), (0, 30, true)]
+    {
+        let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+        checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app =
+            app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+        init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
+        let mut extra = encode_extra_data(&ExtraData {
+            basefee_sharing_pctg: crate::rules::BASEFEE_SHARING_PCTG,
+            generation,
+            anchor: 100,
+            miss_bitmap: 0,
+        })
+        .unwrap()
+        .to_vec();
+        extra.resize(extra_len, 0xab);
+        let header = alloy_consensus::Header {
+            number: 7,
+            parent_hash: w.el_header.hash_slow(),
+            extra_data: extra.into(),
+            ..alloy_consensus::Header::default()
+        };
+        app.engine().state().chain.insert(7, header.clone());
+        let state = app.state.as_mut().unwrap();
+        state.last_height = 7;
+        state.parent.number = 7;
+        state.parent.hash = header.hash_slow();
+        let result = app.refresh_trust().await;
+        if halts {
+            assert!(
+                matches!(&result, Err(AbciError::SafetyHalt(m)) if m.contains("old-generation header")),
+                "generation {generation}: {result:?}"
+            );
+        } else {
+            result.unwrap();
+            assert!(app.trust.snapshot().is_ready(), "{extra_len} bytes");
+        }
+    }
+}

@@ -578,6 +578,20 @@ pub(crate) fn recovery_fixture_over(
     r_generation: u64,
     r: u64,
 ) -> (Fixture, MockL1, MockEngine, crate::recovery::RecoveryWitness) {
+    recovery_fixture_editing(spec, generation, c, r_generation, r, |_| {})
+}
+
+/// [`recovery_fixture_over`] whose EL header at c is changed by `edit` before anything binds its
+/// hash, such as a header of a later ruleset whose `extraData` differs from ruleset 0's after its
+/// 13-byte prefix.
+pub(crate) fn recovery_fixture_editing(
+    spec: GenesisSpec,
+    generation: u64,
+    c: u64,
+    r_generation: u64,
+    r: u64,
+    edit: impl FnOnce(&mut Header),
+) -> (Fixture, MockL1, MockEngine, crate::recovery::RecoveryWitness) {
     use crate::recovery::{RECOVERY_WITNESS_VERSION, RecoveryWitness};
     let fx = Fixture::build(spec);
     let l1 = fx.l1();
@@ -585,7 +599,7 @@ pub(crate) fn recovery_fixture_over(
     super::serve_fallback_keys(&l1, fx.params.inbox, &keys);
     let parent =
         Header { number: c.saturating_sub(1), timestamp: 1_760_000_060, ..Header::default() };
-    let el = if c == 0 {
+    let mut el = if c == 0 {
         fx.el_chain[0].clone()
     } else {
         Header {
@@ -603,6 +617,7 @@ pub(crate) fn recovery_fixture_over(
             ..Header::default()
         }
     };
+    edit(&mut el);
     let engine = MockEngine::with_chain(if c == 0 {
         vec![el.clone()]
     } else {

@@ -168,9 +168,16 @@ pub enum RuleViolation {
         /// The rejected value.
         value: u64,
     },
-    /// The `extraData` is not exactly [`EXTRA_DATA_LEN`] bytes.
+    /// The `extraData` of a ruleset 0 block is not exactly [`EXTRA_DATA_LEN`] bytes.
     #[error("extraData is {len} bytes, expected {EXTRA_DATA_LEN}")]
     ExtraDataLength {
+        /// The rejected length, in bytes.
+        len: usize,
+    },
+    /// The `extraData` is shorter than the [`EXTRA_DATA_PREFIX_LEN`]-byte prefix every ruleset
+    /// keeps, so no ruleset can be selected for it.
+    #[error("extraData is {len} bytes, shorter than its {EXTRA_DATA_PREFIX_LEN}-byte prefix")]
+    ExtraDataTooShort {
         /// The rejected length, in bytes.
         len: usize,
     },
@@ -272,12 +279,12 @@ pub enum RuleViolation {
 }
 
 impl From<ExtraDataError> for RuleViolation {
-    /// [`RuleViolation::ExtraDataLength`] or [`RuleViolation::ExtraDataOverflow`].
+    /// [`RuleViolation::ExtraDataLength`], [`RuleViolation::ExtraDataTooShort`] or
+    /// [`RuleViolation::ExtraDataOverflow`].
     fn from(error: ExtraDataError) -> Self {
         match error {
-            ExtraDataError::Length(len) | ExtraDataError::PrefixLength(len) => {
-                Self::ExtraDataLength { len }
-            }
+            ExtraDataError::Length(len) => Self::ExtraDataLength { len },
+            ExtraDataError::PrefixLength(len) => Self::ExtraDataTooShort { len },
             ExtraDataError::Overflow { field, value } => Self::ExtraDataOverflow { field, value },
         }
     }
@@ -301,6 +308,7 @@ impl RuleViolation {
             Self::HeaderField { .. } => "header_field",
             Self::ExtraDataOverflow { .. } => "extra_data_overflow",
             Self::ExtraDataLength { .. } => "extra_data_length",
+            Self::ExtraDataTooShort { .. } => "extra_data_too_short",
             Self::BaseFeeUnavailable { .. } => "base_fee_unavailable",
             Self::AnchorRegressed { .. } => "anchor_regressed",
             Self::AnchorBeforeActivation { .. } => "anchor_before_activation",
@@ -348,7 +356,7 @@ pub fn encode_extra_data(extra: &ExtraData) -> Result<Bytes, RuleViolation> {
 /// which every ruleset keeps. Every path that needs only the generation or the anchor, or that
 /// has yet to select the block's ruleset, decodes this and nothing after it.
 ///
-/// Fails with [`RuleViolation::ExtraDataLength`] when the bytes are shorter than the prefix, and
+/// Fails with [`RuleViolation::ExtraDataTooShort`] when the bytes are shorter than the prefix, and
 /// with a [`RuleViolation::HeaderField`] of `extra_data` (expected and found sharing byte) when
 /// the first byte is not [`BASEFEE_SHARING_PCTG`]: every Etna block carries 100 there, so no
 /// other value is an Etna `extraData`.
