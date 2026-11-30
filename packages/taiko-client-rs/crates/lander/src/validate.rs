@@ -342,14 +342,15 @@ pub struct EnvelopeContext<'a> {
 }
 
 /// The checks of [`verify_envelope`] that select the block's ruleset and stop
-/// ([`abci::app::select_block_rules`]), none of which reads staking state. A caller that reads
-/// the parent's staking words for the block's `missBitmap` runs this first, so a block under a
-/// ruleset this software lacks reports [`ValidationError::UnsupportedRuleset`] before that read.
+/// ([`abci::app::select_block_rules`]), none of which reads staking state; returns the anchor
+/// the block carries, for [`verify_selected_envelope`]. A caller that reads the parent's staking
+/// words for the block's `missBitmap` runs this first, so a block under a ruleset this software
+/// lacks reports [`ValidationError::UnsupportedRuleset`] before that read.
 /// `context.miss_bitmap` and `context.proposer` are not read.
 pub fn select_envelope_rules(
     envelope: &EtnaEnvelope,
     context: EnvelopeContext<'_>,
-) -> Result<(), ValidationError> {
+) -> Result<AnchorState, ValidationError> {
     abci::app::select_block_rules(
         &chain_context(&context),
         context.params,
@@ -357,7 +358,6 @@ pub fn select_envelope_rules(
         envelope.block.header.number,
         context.bft_time_secs,
     )
-    .map(drop)
     .map_err(validation_error)
 }
 
@@ -425,7 +425,19 @@ pub fn verify_envelope(
     envelope: EtnaEnvelope,
     context: EnvelopeContext<'_>,
 ) -> Result<BlockFacts, ValidationError> {
-    let validated = abci::app::validate_block(
+    let anchor = select_envelope_rules(&envelope, context)?;
+    verify_selected_envelope(envelope, context, anchor)
+}
+
+/// The rest of [`verify_envelope`] once [`select_envelope_rules`] selected the block's ruleset
+/// and stop under the same `context` and returned `anchor`
+/// ([`abci::app::validate_selected_block`]): the anchor witness is not verified again.
+pub fn verify_selected_envelope(
+    envelope: EtnaEnvelope,
+    context: EnvelopeContext<'_>,
+    anchor: AnchorState,
+) -> Result<BlockFacts, ValidationError> {
+    let validated = abci::app::validate_selected_block(
         &chain_context(&context),
         context.params,
         &envelope,
@@ -433,6 +445,7 @@ pub fn verify_envelope(
         context.bft_time_secs,
         context.proposer,
         context.miss_bitmap,
+        anchor,
     )
     .map_err(validation_error)?;
     let header = &envelope.block.header;

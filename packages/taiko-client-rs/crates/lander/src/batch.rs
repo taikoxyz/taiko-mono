@@ -30,7 +30,7 @@ use crate::{
     statement,
     store::MAX_JOURNAL_BYTES,
     types::{CertifiedBlock, HeightReads, LandingSnapshot, Limits, PreparedBatch, SidecarMode},
-    validate::{EnvelopeContext, verify_commit, verify_envelope},
+    validate::{EnvelopeContext, select_envelope_rules, verify_commit, verify_selected_envelope},
 };
 
 /// Uncompressed published execution DA bytes prefix selection admits into one batch.
@@ -1093,12 +1093,14 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         };
         // The block's ruleset and stop are selected before the parent's staking words are read:
         // a block under a ruleset this software lacks pauses preparation, never failing on a
-        // read only ruleset 0's `missBitmap` and signing-set decision need.
-        crate::validate::select_envelope_rules(&envelope, context).map_err(lander_error)?;
+        // read only ruleset 0's `missBitmap` and signing-set decision need. The remaining checks
+        // reuse the anchor this selection proved instead of verifying its witness again.
+        let anchor = select_envelope_rules(&envelope, context).map_err(lander_error)?;
         let (miss_bitmap, next_signers, reads) =
             self.decide_at_parent(snapshot, state, &missing).await?;
-        let facts = verify_envelope(envelope, EnvelopeContext { miss_bitmap, ..context })
-            .map_err(lander_error)?;
+        let facts =
+            verify_selected_envelope(envelope, EnvelopeContext { miss_bitmap, ..context }, anchor)
+                .map_err(lander_error)?;
         let probe_context = || {
             format!(
                 "L2 {}, entry {}, parent {} ({}), anchor {} ({})",
