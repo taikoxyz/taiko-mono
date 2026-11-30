@@ -27,6 +27,16 @@ It executes **2 top-level L1 actions** and **1 L2 action**.
 Nothing else changes: no vault, quota, signal service, resolver entry or owner, and no initializer
 runs.
 
+## Audit Reports
+
+| Auditor                          | Result                                                       | Report                                                                                                |
+| -------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Claude Fable 5.2 (Anthropic), AI | No Critical, High or Medium findings; 2 Low, 4 Informational | https://github.com/taikoxyz/taiko-mono/blob/main/packages/protocol/audit/proposal0027-claude-audit.md |
+
+The two Low findings correct figures in this runbook. More relayed vault claims need a higher gas
+limit than the replay under [Before Execution](#before-execution) reports, and the relayer
+ceiling under [What Changes](#what-changes) is about 15.6 to 15.7 million gas with a real proof.
+
 ## Before Execution
 
 - **Relayers.** Mainnet relayers must run relayer `v0.14.0` or later
