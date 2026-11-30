@@ -29,7 +29,7 @@ use super::{
     WhitelistPreconfirmationImporter,
     validation::{
         normalize_unsafe_payload_envelope, validate_envelope_header_difficulty,
-        validate_execution_payload_for_preconf, validate_network_payload_block_hash,
+        validate_execution_payload_for_preconf,
     },
 };
 
@@ -137,7 +137,6 @@ impl WhitelistPreconfirmationImporter {
         envelope: WhitelistExecutionPayloadEnvelope,
         ingress_source: &'static str,
     ) -> Result<()> {
-        validate_network_payload_block_hash(&envelope.execution_payload)?;
         validate_execution_payload_for_preconf(
             &envelope.execution_payload,
             self.chain_id,

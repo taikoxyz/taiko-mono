@@ -200,12 +200,7 @@ mod tests {
 
     impl MockApplier {
         fn new(expected_parent: u64, parent_hash: B256) -> Self {
-            Self {
-                calls: Arc::new(Mutex::new(0)),
-                expected_parent,
-                parent_hash,
-                expected_block_hashes: Arc::default(),
-            }
+            Self { expected_parent, parent_hash, ..Default::default() }
         }
         fn calls(&self) -> u64 {
             *self.calls.lock().unwrap()
@@ -263,7 +258,7 @@ mod tests {
         let canonical = Arc::new(MockProductionPath::default());
         let preconf = Arc::new(MockProductionPath::default());
         let router = ProductionRouter::new(canonical.clone(), Some(preconf.clone()));
-        let payload = Arc::new(PreconfPayload::new(sample_payload(0), B256::ZERO, None));
+        let payload = Arc::new(PreconfPayload::new(sample_payload(0), B256::ZERO));
 
         let rt = Runtime::new().unwrap();
         let outcomes = rt
@@ -279,7 +274,7 @@ mod tests {
     fn router_rejects_preconf_without_path() {
         let canonical = Arc::new(MockProductionPath::default());
         let router = ProductionRouter::new(canonical.clone(), None);
-        let payload = Arc::new(PreconfPayload::new(sample_payload(0), B256::ZERO, None));
+        let payload = Arc::new(PreconfPayload::new(sample_payload(0), B256::ZERO));
 
         let rt = Runtime::new().unwrap();
         let err = rt
@@ -295,7 +290,11 @@ mod tests {
         let parent_hash = B256::from([1u8; 32]);
         let applier = MockApplier::new(0, parent_hash);
         let path = PreconfirmationPath::new(applier.clone());
-        let payload = Arc::new(PreconfPayload::new(sample_payload(1), parent_hash, None));
+        let block_hash = B256::from([3u8; 32]);
+        let payload = Arc::new(
+            PreconfPayload::new(sample_payload(1), parent_hash)
+                .with_expected_block_hash(block_hash),
+        );
 
         let rt = Runtime::new().unwrap();
         let outcomes = rt
@@ -304,22 +303,6 @@ mod tests {
 
         assert_eq!(applier.calls(), 1);
         assert_eq!(outcomes.len(), 1);
-    }
-
-    #[test]
-    fn preconfirmation_path_passes_expected_block_hash() {
-        let parent_hash = B256::from([1u8; 32]);
-        let block_hash = B256::from([3u8; 32]);
-        let applier = MockApplier::new(1, parent_hash);
-        let path = PreconfirmationPath::new(applier.clone());
-        let payload =
-            Arc::new(PreconfPayload::new(sample_payload(2), parent_hash, Some(block_hash)));
-
-        Runtime::new()
-            .unwrap()
-            .block_on(path.produce(ProductionInput::Preconfirmation(payload)))
-            .expect("preconfirmation path should succeed");
-
         assert_eq!(*applier.expected_block_hashes.lock().unwrap(), vec![Some(block_hash)]);
     }
 
@@ -328,7 +311,7 @@ mod tests {
         let parent_hash = B256::from([1u8; 32]);
         let applier = MockApplier::new(1, parent_hash);
         let path = PreconfirmationPath::new(applier.clone());
-        let payload = Arc::new(PreconfPayload::new(sample_payload(2), parent_hash, None));
+        let payload = Arc::new(PreconfPayload::new(sample_payload(2), parent_hash));
 
         let rt = Runtime::new().unwrap();
         let outcomes = rt
@@ -345,7 +328,7 @@ mod tests {
         let signed_parent = B256::from([2u8; 32]);
         let applier = MockApplier::new(1, canonical_parent);
         let path = PreconfirmationPath::new(applier.clone());
-        let payload = Arc::new(PreconfPayload::new(sample_payload(2), signed_parent, None));
+        let payload = Arc::new(PreconfPayload::new(sample_payload(2), signed_parent));
 
         let err = Runtime::new()
             .unwrap()

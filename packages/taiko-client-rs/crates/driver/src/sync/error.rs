@@ -128,10 +128,7 @@ pub enum EngineSubmissionError {
     },
     /// The block built from a preconfirmation payload has a different hash than the one the
     /// payload carries, so it was not inserted.
-    #[error(
-        "block {block_number} built with hash {actual}, payload carries {expected}{}",
-        restore_error.as_deref().map(|err| format!(": {err}")).unwrap_or_default()
-    )]
+    #[error("block {block_number} built with hash {actual}, payload carries {expected}")]
     PayloadBlockHashMismatch {
         /// Number of the block built from the payload.
         block_number: u64,
@@ -139,7 +136,5 @@ pub enum EngineSubmissionError {
         expected: B256,
         /// Block hash of the block the execution engine built.
         actual: B256,
-        /// Set when putting back the head or the L1 origin after preparing the payload failed.
-        restore_error: Option<String>,
     },
 }

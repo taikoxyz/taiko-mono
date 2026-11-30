@@ -17,19 +17,6 @@ use crate::{
     error::{Result, WhitelistPreconfirmationDriverError},
 };
 
-/// Require a payload received from the P2P network to carry the block hash the block built from
-/// it must have.
-pub(crate) fn validate_network_payload_block_hash(
-    payload: &alloy_rpc_types_engine::ExecutionPayloadV1,
-) -> Result<()> {
-    if payload.block_hash.is_zero() {
-        return Err(WhitelistPreconfirmationDriverError::invalid_payload(
-            "payload from the network carries no block hash",
-        ));
-    }
-    Ok(())
-}
-
 /// Validate execution payload shape for preconfirmation import compatibility.
 pub(crate) fn validate_execution_payload_for_preconf(
     payload: &alloy_rpc_types_engine::ExecutionPayloadV1,

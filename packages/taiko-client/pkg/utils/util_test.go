@@ -1,6 +1,7 @@
 package utils_test
 
 import (
+	"math"
 	"math/big"
 	"testing"
 
@@ -22,6 +23,33 @@ func TestEncodeDecodeBytes(t *testing.T) {
 	require.Nil(t, err)
 
 	require.Equal(t, b, decompressed)
+}
+
+func TestDecompressWithLimit(t *testing.T) {
+	b := testutils.RandomBytes(1024)
+
+	compressed, err := utils.Compress(b)
+	require.Nil(t, err)
+
+	decompressed, err := utils.DecompressWithLimit(compressed, len(b))
+	require.Nil(t, err)
+	require.Equal(t, b, decompressed)
+
+	_, err = utils.DecompressWithLimit(compressed, len(b)-1)
+	require.ErrorContains(t, err, "exceeds")
+
+	decompressed, err = utils.DecompressWithLimit(compressed, math.MaxInt)
+	require.Nil(t, err)
+	require.Equal(t, b, decompressed)
+
+	_, err = utils.DecompressWithLimit(compressed, -1)
+	require.ErrorContains(t, err, "invalid max decompressed size")
+
+	compressed, err = utils.Compress(make([]byte, 64*1024*1024))
+	require.Nil(t, err)
+
+	_, err = utils.DecompressWithLimit(compressed, 8*1024*1024)
+	require.ErrorContains(t, err, "exceeds")
 }
 
 func TestGWeiToWei(t *testing.T) {
