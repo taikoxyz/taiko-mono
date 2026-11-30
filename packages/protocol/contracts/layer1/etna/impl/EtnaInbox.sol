@@ -34,13 +34,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     // Structs
     // ---------------------------------------------------------------
 
-    /// @dev Slot 282: the forced inclusion parameters in seconds, packed from the
-    /// least-significant bit.
-    struct ForcedInclusionConfig {
-        uint48 delay;
-        uint48 maxAnchorAge;
-    }
-
     /// @dev The 19 static words of the landing statement in appendix A order; its ABI encoding is
     /// the 608-byte statement preimage.
     struct LandStatement {
@@ -208,7 +201,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @dev Slots 280-281: the forced inclusion queue and its packed head and tail.
     LibEtnaForcedInclusion.Storage private _forcedInclusions;
 
-    /// @dev Slot 282: the forced inclusion delay and the maximum anchor age.
+    /// @dev Slot 282: the forced inclusion delay and the maximum anchor age that the next origin
+    /// record copies; a generation's blocks use the copy in its own record.
     ForcedInclusionConfig private _forcedInclusionConfig;
 
     /// @dev Slots 283-284: reserved; never read or written.
@@ -303,7 +297,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         _initStatus = INITIALIZED_STATUS;
         _configHash = hash;
         _forcedInclusionConfig = ForcedInclusionConfig({
-            delay: uint48(_params.forcedInclusionDelay), maxAnchorAge: uint48(_params.maxAnchorAge)
+            forcedInclusionDelay: uint48(_params.forcedInclusionDelay),
+            maxAnchorAge: uint48(_params.maxAnchorAge)
         });
         _storeFallbackKeys(_params.fallbackKeys);
         _minTotalStake = _params.minTotalStake;
@@ -485,7 +480,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             startHeight: c,
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,
-            fallbackKeysHash: keysHash
+            fallbackKeysHash: keysHash,
+            forcedInclusionConfig: _forcedInclusionConfig
         });
 
         emit Recovered(newGeneration, c, block.number, block.timestamp, keysHash, _fiToClear);
@@ -506,7 +502,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     {
         _checkScheduleCall(_expectedGeneration);
         RulesSchedule memory schedule = _rulesSchedule;
-        uint256 earliest = block.timestamp + _forcedInclusionConfig.maxAnchorAge;
+        uint256 earliest = block.timestamp + _scheduleMaxAnchorAge();
 
         if (block.timestamp >= schedule.rulesTime) {
             schedule.activeRules = schedule.nextRules;
@@ -536,7 +532,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     {
         _checkScheduleCall(_expectedGeneration);
         RulesSchedule memory schedule = _rulesSchedule;
-        uint256 earliest = block.timestamp + _forcedInclusionConfig.maxAnchorAge;
+        uint256 earliest = block.timestamp + _scheduleMaxAnchorAge();
 
         if (schedule.stopTime != 0) require(earliest < schedule.stopTime, StopLocked());
         if (_time != 0) require(_time >= earliest, InvalidStop());
@@ -629,7 +625,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @inheritdoc IEtnaInbox
     function forcedInclusionDelay() external view returns (uint48) {
-        return _forcedInclusionConfig.delay;
+        return _forcedInclusionConfig.forcedInclusionDelay;
     }
 
     /// @inheritdoc IEtnaInbox
@@ -790,9 +786,9 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @dev The start write. Writes slot 272 as (S, L1_0 = block.number), slots 273/274,
-    /// generation 0's origin (S, L1_0, block.timestamp, slot 278), the checkpoint (S, hash) and
-    /// landings[S] = (S, 0, 0, hash, 0), and emits `StartWritten`. Callers check that S,
-    /// block.number and block.timestamp fit 48 bits.
+    /// generation 0's origin (S, L1_0, block.timestamp, slot 278, slot 282), the checkpoint
+    /// (S, hash) and landings[S] = (S, 0, 0, hash, 0), and emits `StartWritten`. Callers check
+    /// that S, block.number and block.timestamp fit 48 bits.
     /// @param _height The Etna start S.
     /// @param _blockHash The EL block hash of S.
     /// @param _stateRoot The state root of S.
@@ -808,7 +804,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             startHeight: _height,
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,
-            fallbackKeysHash: _fallbackKeysHash
+            fallbackKeysHash: _fallbackKeysHash,
+            forcedInclusionConfig: _forcedInclusionConfig
         });
         _lastCheckpoint = LandedCheckpoint({ height: s, blockHash: _blockHash });
         _landings[_height] =
@@ -1060,17 +1057,21 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(
             _fallbackKeys.length == 0 && _fallbackKeysHash == 0 && _minTotalStake == 0
                 && _forcedInclusions.head == 0 && _forcedInclusions.tail == 0
-                && _forcedInclusionConfig.delay == 0 && _forcedInclusionConfig.maxAnchorAge == 0
-                && _recoveryNonce == 0 && _rulesSchedule.activeRules == 0
-                && _rulesSchedule.nextRules == 0 && _rulesSchedule.rulesTime == 0
-                && _rulesSchedule.stopTime == 0,
+                && _forcedInclusionConfig.forcedInclusionDelay == 0
+                && _forcedInclusionConfig.maxAnchorAge == 0 && _recoveryNonce == 0
+                && _rulesSchedule.activeRules == 0 && _rulesSchedule.nextRules == 0
+                && _rulesSchedule.rulesTime == 0 && _rulesSchedule.stopTime == 0,
             DirtyInitialState()
         );
         for (uint256 generation; generation < 2; ++generation) {
             Origin storage origin = _origins[generation];
+            uint256 fifthWord;
+            assembly ("memory-safe") {
+                fifthWord := sload(add(origin.slot, 4))
+            }
             require(
                 origin.startHeight == 0 && origin.l1BlockNumber == 0 && origin.l1Timestamp == 0
-                    && origin.fallbackKeysHash == 0,
+                    && origin.fallbackKeysHash == 0 && fifthWord == 0,
                 DirtyInitialState()
             );
         }
@@ -1124,6 +1125,16 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     function _checkScheduleCall(uint48 _expectedGeneration) private view {
         require(_initStatus == INITIALIZED_STATUS, NotInitialized());
         require(_expectedGeneration == _recoveryGeneration, GenerationMismatch());
+    }
+
+    /// @dev The `maxAnchorAge` the schedule calls compute their leads with: once the start is
+    /// written, the one in the current generation's origin record, which its blocks are checked
+    /// with, whatever slot 282 holds since; before the start write, when no origin record
+    /// exists, slot 282's.
+    /// @return The maximum anchor age in seconds.
+    function _scheduleMaxAnchorAge() private view returns (uint256) {
+        if (_genesis.startBlockHash == 0) return _forcedInclusionConfig.maxAnchorAge;
+        return _origins[_recoveryGeneration].forcedInclusionConfig.maxAnchorAge;
     }
 
     // ---------------------------------------------------------------

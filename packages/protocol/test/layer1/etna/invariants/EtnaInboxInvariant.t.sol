@@ -69,11 +69,15 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
                 genesisStateRoot: GENESIS_STATE_ROOT,
                 fallbackKeys: _defaultFallbackKeys(),
                 minTotalStake: MIN_TOTAL_STAKE,
+                forcedInclusionConfig: IEtnaInbox.ForcedInclusionConfig({
+                    forcedInclusionDelay: uint48(FORCED_INCLUSION_DELAY),
+                    maxAnchorAge: uint48(MAX_ANCHOR_AGE)
+                }),
                 keyPool: _sortedKeys(8)
             })
         );
 
-        bytes4[] memory selectors = new bytes4[](9);
+        bytes4[] memory selectors = new bytes4[](10);
         selectors[0] = EtnaInboxHandler.saveForcedInclusion.selector;
         selectors[1] = EtnaInboxHandler.land.selector;
         selectors[2] = EtnaInboxHandler.recover.selector;
@@ -83,6 +87,7 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         selectors[6] = EtnaInboxHandler.invalidateRecoveryNonce.selector;
         selectors[7] = EtnaInboxHandler.setFallbackKeys.selector;
         selectors[8] = EtnaInboxHandler.setMinTotalStake.selector;
+        selectors[9] = EtnaInboxHandler.rewriteForcedInclusionConfig.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector({ addr: address(handler), selectors: selectors }));
         // Foundry refunds a call's unused gas to its sender, so a fuzzed sender that happened to
@@ -249,17 +254,34 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(inbox.minTotalStake(), handler.ghostMinTotalStake(), "minTotalStake()");
     }
 
-    /// @notice 8. Every written origin record keeps, in its fourth word, the fallback key hash of
-    /// the moment it was written, whatever lists the owner set since.
-    function invariant_originsKeepTheirFallbackKeysHash() external view {
+    /// @notice 8. Every written origin record keeps, in its fourth and fifth words, the fallback
+    /// key hash and the slot 282 word of the moment it was written, whatever lists the owner set
+    /// and whatever Inbox upgrades wrote to slot 282 since; slot 282 holds the latest such write.
+    function invariant_originsKeepTheirFallbackKeysHashAndSlot282Word() external view {
         _assertModelHeld();
+        IEtnaInbox.ForcedInclusionConfig memory current = handler.ghostForcedInclusionConfig();
+        assertEq(inbox.forcedInclusionDelay(), current.forcedInclusionDelay, "slot 282 delay");
+        assertEq(inbox.maxAnchorAge(), current.maxAnchorAge, "slot 282 maxAnchorAge");
         uint48 generation = inbox.recoveryGeneration();
         for (uint256 g; g <= generation; ++g) {
-            bytes32 recorded = handler.originAt(g).fallbackKeysHash;
-            assertTrue(recorded != 0, "a written record holds a hash");
+            IEtnaInbox.Origin memory recorded = handler.originAt(g);
+            assertTrue(recorded.fallbackKeysHash != 0, "a written record holds a hash");
+            assertTrue(
+                recorded.forcedInclusionConfig.forcedInclusionDelay != 0,
+                "a written record holds a delay"
+            );
             uint256 slot = uint256(keccak256(abi.encode(g, ORIGINS_SLOT)));
-            assertEq(_word(slot + 3), recorded, "slot 290 word 4");
-            assertEq(inbox.origins(g).fallbackKeysHash, recorded, "origins(g).fallbackKeysHash");
+            assertEq(_word(slot + 3), recorded.fallbackKeysHash, "slot 290 word 4");
+            assertEq(
+                uint256(_word(slot + 4)), _configWord(recorded.forcedInclusionConfig), "word 5"
+            );
+            IEtnaInbox.Origin memory origin = inbox.origins(g);
+            assertEq(origin.fallbackKeysHash, recorded.fallbackKeysHash, "fallbackKeysHash");
+            assertEq(
+                _configWord(origin.forcedInclusionConfig),
+                _configWord(recorded.forcedInclusionConfig),
+                "forcedInclusionConfig"
+            );
         }
     }
 
@@ -306,7 +328,7 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(_word(slot + 3), 0, "no slot 285 word 4");
     }
 
-    /// @dev Checks a generation's origin through the getter and its four slot 290 words.
+    /// @dev Checks a generation's origin through the getter and its five slot 290 words.
     function _assertOrigin(
         uint256 _generation,
         IEtnaInbox.Origin memory _expected
@@ -319,11 +341,30 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(origin.l1BlockNumber, _expected.l1BlockNumber, "origin l1BlockNumber");
         assertEq(origin.l1Timestamp, _expected.l1Timestamp, "origin l1Timestamp");
         assertEq(origin.fallbackKeysHash, _expected.fallbackKeysHash, "origin fallbackKeysHash");
+        assertEq(
+            _configWord(origin.forcedInclusionConfig),
+            _configWord(_expected.forcedInclusionConfig),
+            "origin forcedInclusionConfig"
+        );
         uint256 slot = uint256(keccak256(abi.encode(_generation, ORIGINS_SLOT)));
         assertEq(uint256(_word(slot)), _expected.startHeight, "slot 290 word 1");
         assertEq(uint256(_word(slot + 1)), _expected.l1BlockNumber, "slot 290 word 2");
         assertEq(uint256(_word(slot + 2)), _expected.l1Timestamp, "slot 290 word 3");
         assertEq(_word(slot + 3), _expected.fallbackKeysHash, "slot 290 word 4");
+        assertEq(
+            uint256(_word(slot + 4)),
+            _configWord(_expected.forcedInclusionConfig),
+            "slot 290 word 5"
+        );
+    }
+
+    /// @dev The slot 282 word of `_config`: the delay in bits 0-47, the maximum anchor age next.
+    function _configWord(IEtnaInbox.ForcedInclusionConfig memory _config)
+        internal
+        pure
+        returns (uint256)
+    {
+        return uint256(_config.forcedInclusionDelay) | (uint256(_config.maxAnchorAge) << 48);
     }
 
     /// @dev Asserts that Inbox slots `_first` through `_last` hold zero.

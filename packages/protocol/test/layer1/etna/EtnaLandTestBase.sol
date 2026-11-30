@@ -345,7 +345,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         return uint256(keccak256(abi.encode(_height, LANDINGS_SLOT)));
     }
 
-    /// @dev The first of the three slot 290 words of `origins[_generation]`.
+    /// @dev The first of the five slot 290 words of `origins[_generation]`.
     function _originSlot(uint256 _generation) internal pure returns (uint256) {
         return uint256(keccak256(abi.encode(_generation, ORIGINS_SLOT)));
     }
@@ -375,13 +375,21 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     }
 
     /// @dev Writes `_generation` as the recovery generation with origin `(_startHeight, block.number,
-    /// block.timestamp)`, as a recovery at `_startHeight` would.
+    /// block.timestamp, 0, the slot 282 word)`, as a recovery at `_startHeight` would apart from
+    /// the fallback key hash, which no landing reads.
     function _plantGeneration(uint256 _generation, uint256 _startHeight) internal {
         _storeInboxWord(RECOVERY_GENERATION_SLOT, bytes32(_generation));
         uint256 slot = _originSlot(_generation);
         _storeInboxWord(slot, bytes32(_startHeight));
         _storeInboxWord(slot + 1, bytes32(block.number));
         _storeInboxWord(slot + 2, bytes32(block.timestamp));
+        _storeInboxWord(slot + 4, _inboxWord(FORCED_INCLUSION_CONFIG_SLOT));
+    }
+
+    /// @dev Rewrites slot 282 with `_delay` in bits 0-47 and `_maxAnchorAge` in bits 48-95, as an
+    /// Inbox implementation upgrade would: no Inbox function writes the slot after `init`.
+    function _rewriteSlot282(uint256 _delay, uint256 _maxAnchorAge) internal {
+        _storeInboxWord(FORCED_INCLUSION_CONFIG_SLOT, bytes32(_delay | (_maxAnchorAge << 48)));
     }
 
     /// @dev Writes the forced inclusion queue pointers (slot 281).

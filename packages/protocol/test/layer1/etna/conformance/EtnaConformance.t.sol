@@ -686,7 +686,9 @@ contract EtnaConformanceTest is Test, EtnaTestConstants {
         }
     }
 
-    /// @dev Compares the model's origins with the contract's; the next generation has none.
+    /// @dev Compares the model's origins with the contract's; the next generation has none. The
+    /// model's origins have no fifth word: every written record must hold the deployment's
+    /// forced inclusion delay and maximum anchor age, which slot 282 keeps throughout.
     function _checkOrigins(
         string memory _j,
         string memory _path
@@ -708,6 +710,20 @@ contract EtnaConformanceTest is Test, EtnaTestConstants {
                 _cmp(string.concat(at, "startHeight"), want.height, o.startHeight),
                 _cmp(string.concat(at, "l1BlockNumber"), want.l1Block, o.l1BlockNumber),
                 _cmp(string.concat(at, "l1Timestamp"), want.timestamp, o.l1Timestamp)
+            );
+            bool written = i < origins.length;
+            p_ = string.concat(
+                p_,
+                _cmp(
+                    string.concat(at, "forcedInclusionDelay"),
+                    written ? _FORCED_INCLUSION_DELAY : 0,
+                    o.forcedInclusionConfig.forcedInclusionDelay
+                ),
+                _cmp(
+                    string.concat(at, "maxAnchorAge"),
+                    written ? _MAX_ANCHOR_AGE : 0,
+                    o.forcedInclusionConfig.maxAnchorAge
+                )
             );
         }
     }

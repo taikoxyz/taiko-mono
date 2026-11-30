@@ -1308,8 +1308,8 @@ class VectorsTest(unittest.TestCase):
         self.assertLess(int(installed["values"][0]), 2**48)
         self.assertEqual(not_installed["data"], uint(0))
 
-    def test_schema_is_eleven(self):
-        self.assertEqual(V["schema_version"], "11")
+    def test_schema_is_twelve(self):
+        self.assertEqual(V["schema_version"], "12")
 
     def test_deployment(self):
         self.assertEqual(
@@ -2309,6 +2309,7 @@ class VectorsTest(unittest.TestCase):
             "inbox_281": packing["forced_inclusion_head_tail"],
             "inbox_282": packing["forced_inclusion_config"],
             "inbox_285_word1": packing["landing_word1"],
+            "inbox_290_word5": packing["origin_word5"],
             "inbox_293": packing["rules_schedule"],
         }
         # Every packed Inbox field takes 48 bits, in the listed order from bit 0.
@@ -2355,28 +2356,54 @@ class VectorsTest(unittest.TestCase):
         )
         for item in V["packed_words"]["inbox_293"]:
             self.assertEqual(int(item["word"], 16) >> 192, 0)
+        # An origin's fifth word is the slot 282 word: forcedInclusionDelay in bits 0-47 and
+        # maxAnchorAge in bits 48-95, every bit from 96 up zero, the same items as slot 282's.
+        self.assertEqual(
+            list(tables["inbox_290_word5"]), ["forced_inclusion_delay", "max_anchor_age"]
+        )
+        self.assertEqual(tables["inbox_290_word5"], tables["inbox_282"])
+        self.assertEqual(V["packed_words"]["inbox_290_word5"], V["packed_words"]["inbox_282"])
+        for item in V["packed_words"]["inbox_290_word5"]:
+            self.assertEqual(int(item["word"], 16) >> 96, 0)
         # Seat 5 held, and the record word of prefix 0x02 at power 250,000.
         self.assertEqual(V["packed_words"]["staking_key_seat"][0]["word"], uint(0x0501))
         self.assertEqual(V["packed_words"]["staking_record_word2"][0]["word"], uint(0x3D09002))
 
-    def test_origin_words_have_four_fields(self):
+    def test_origin_words_have_five_fields(self):
         origins = V["origin_words"]
         self.assertEqual([int(o["generation"]) for o in origins], [0, 1])
         fields = ("start_height", "l1_block_number", "l1_timestamp")
+        config_fields = ["forced_inclusion_delay", "max_anchor_age"]
         for origin in origins:
-            self.assertEqual(list(origin), ["generation", *fields, "fallback_keys_hash"])
+            self.assertEqual(
+                list(origin),
+                ["generation", *fields, "fallback_keys_hash", "forced_inclusion_config"],
+            )
             for name in fields:
                 self.assertLessEqual(int(origin[name]), U48_MAX)
             self.assertEqual(len(hexbytes(origin["fallback_keys_hash"])), 32)
+            # The fifth word packs the two 48-bit values as slot 282 does, from bit 0.
+            config = origin["forced_inclusion_config"]
+            self.assertEqual(list(config), [*config_fields, "word"])
+            delay, age = int(config["forced_inclusion_delay"]), int(config["max_anchor_age"])
+            self.assertLessEqual(max(delay, age), U48_MAX)
+            self.assertEqual(config["word"], uint(delay | age << 48))
         self.assertTrue(any(all(int(o[n]) == U48_MAX for n in fields) for o in origins))
         # The fourth word is the fallback key hash slot 278 held when the record was written.
         self.assertEqual(
             [o["fallback_keys_hash"] for o in origins],
             [h256(fallback_keys_preimage([K1])), h256(fallback_keys_preimage([K1, K2]))],
         )
-        # Each record is four consecutive words from its generation's mapping element.
+        # The fifth word is the slot 282 word when the record was written: generation 0 holds the
+        # ordinary slot 282 item, generation 1 another word, as after an Inbox upgrade that
+        # rewrote slot 282 before the recovery.
+        configs = [o["forced_inclusion_config"] for o in origins]
+        self.assertEqual(configs[0], V["packed_words"]["inbox_282"][0])
+        self.assertEqual(configs[1], V["packed_words"]["inbox_282"][1])
+        self.assertNotEqual(configs[0]["word"], configs[1]["word"])
+        # Each record is five consecutive words from its generation's mapping element.
         for item in V["layout"]["inbox"]["origin_slots"]:
-            self.assertEqual(len(item["slots"]), 4)
+            self.assertEqual(len(item["slots"]), 5)
 
     def test_inbox_layout_slots_and_anchor_order(self):
         inbox = V["layout"]["inbox"]
@@ -2437,7 +2464,7 @@ class VectorsTest(unittest.TestCase):
         for key, field, count, ids in (
             ("forced_inclusion_entry_slots", "index", 2, ["0", "7"]),
             ("landing_slots", "height", 3, ["0", "6", "18"]),
-            ("origin_slots", "generation", 4, ["0", "1"]),
+            ("origin_slots", "generation", 5, ["0", "1"]),
         ):
             self.assertEqual([item[field] for item in inbox[key]], ids, key)
             for item in inbox[key]:

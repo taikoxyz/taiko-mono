@@ -313,6 +313,23 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(origin.l1BlockNumber, l1Block, "origins(0).l1BlockNumber");
         assertEq(origin.l1Timestamp, block.timestamp, "origins(0).l1Timestamp");
         assertEq(origin.fallbackKeysHash, keysHash, "origins(0).fallbackKeysHash");
+        assertEq(
+            origin.forcedInclusionConfig.forcedInclusionDelay,
+            3600,
+            "origins(0).forcedInclusionConfig.forcedInclusionDelay"
+        );
+        assertEq(
+            origin.forcedInclusionConfig.maxAnchorAge,
+            7200,
+            "origins(0).forcedInclusionConfig.maxAnchorAge"
+        );
+        assertEq(
+            vm.load(
+                inboxProxy, bytes32(uint256(keccak256(abi.encode(uint256(0), ORIGINS_SLOT))) + 4)
+            ),
+            bytes32(_load(FORCED_INCLUSION_CONFIG_SLOT)),
+            "origins(0) word 5 is the slot 282 word"
+        );
         assertEq(inbox.generationStartHeight(), 0, "generationStartHeight");
         assertTrue(inbox.isInitialized(), "isInitialized");
         (uint48 startHeight, bytes32 startHash) = inbox.etnaStart();
@@ -384,15 +401,21 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         }
     }
 
+    /// @dev Any nonzero bit in any of the five words of origins(0) or origins(1) rejects the
+    /// initialization, including a bit of the fifth word above its two 48-bit fields.
     function test_init_RevertWhen_InitialOriginIsDirty() external {
         for (uint256 generation; generation < 2; ++generation) {
             uint256 originSlot = uint256(keccak256(abi.encode(generation, ORIGINS_SLOT)));
-            for (uint256 i; i < 4; ++i) {
+            for (uint256 i; i < 5; ++i) {
                 vm.store(inboxProxy, bytes32(originSlot + i), bytes32(uint256(1)));
                 vm.expectRevert(bytes4(keccak256("DirtyInitialState()")));
                 _upgradeAndInit(inboxImpl, _defaultInitParams());
                 vm.store(inboxProxy, bytes32(originSlot + i), 0);
             }
+            vm.store(inboxProxy, bytes32(originSlot + 4), bytes32(uint256(1) << 96));
+            vm.expectRevert(bytes4(keccak256("DirtyInitialState()")));
+            _upgradeAndInit(inboxImpl, _defaultInitParams());
+            vm.store(inboxProxy, bytes32(originSlot + 4), 0);
         }
     }
 

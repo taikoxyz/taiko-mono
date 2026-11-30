@@ -10,8 +10,9 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 
 /// @title EtnaInboxHandler
 /// @notice Drives the Etna Inbox through forced inclusion saves, landings, governance
-/// recoveries, fallback key and `minTotalStake` changes, fee sweeps, force-sent ETH and L1 time,
-/// and keeps an independent model of the state each action must leave behind.
+/// recoveries, fallback key and `minTotalStake` changes, Inbox upgrades that rewrite slot 282, fee
+/// sweeps, force-sent ETH and L1 time, and keeps an independent model of the state each action
+/// must leave behind.
 /// @dev Every landing and recovery is valid or broken in exactly one named way. The handler
 /// predicts the outcome, success or the exact revert data, and records a violation when the Inbox
 /// disagrees. It checks only what an action changes outside the model (the saver's refund, the
@@ -50,6 +51,8 @@ contract EtnaInboxHandler is CommonBase {
         /// @dev The list and threshold `init` stored.
         IEtnaInbox.FallbackKey[] fallbackKeys;
         uint256 minTotalStake;
+        /// @dev The slot 282 word `init` stored.
+        IEtnaInbox.ForcedInclusionConfig forcedInclusionConfig;
         /// @dev The keys `setFallbackKeys` draws from, sorted as the Inbox requires.
         IEtnaInbox.FallbackKey[] keyPool;
     }
@@ -179,8 +182,11 @@ contract EtnaInboxHandler is CommonBase {
 
     uint48 public ghostGeneration;
     uint256 public ghostRecoveryNonce;
-    /// @dev Every written origin record, its fourth word the fallback key hash when it was written.
+    /// @dev Every written origin record, its fourth word the fallback key hash and its fifth the
+    /// slot 282 word when it was written.
     mapping(uint256 generation => IEtnaInbox.Origin) internal _origins;
+    /// @dev Slot 282, which only an Inbox upgrade rewrites.
+    IEtnaInbox.ForcedInclusionConfig internal _forcedInclusionConfig;
 
     IEtnaInbox.FallbackKey[] internal _fallbackKeys;
     bytes32 public ghostFallbackKeysHash;
@@ -219,6 +225,7 @@ contract EtnaInboxHandler is CommonBase {
     uint256 public forcedTransfers;
     uint256 public fallbackKeyUpdates;
     uint256 public minTotalStakeUpdates;
+    uint256 public forcedInclusionConfigRewrites;
 
     // ---------------------------------------------------------------
     // Constructor
@@ -249,6 +256,7 @@ contract EtnaInboxHandler is CommonBase {
         }
         _storeGhostFallbackKeys(_deployment.fallbackKeys);
         ghostMinTotalStake = _deployment.minTotalStake;
+        _forcedInclusionConfig = _deployment.forcedInclusionConfig;
 
         _checkpoints.push(0);
         _records[0].elHash = _deployment.genesisBlockHash;
@@ -262,7 +270,8 @@ contract EtnaInboxHandler is CommonBase {
             startHeight: 0,
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,
-            fallbackKeysHash: ghostFallbackKeysHash
+            fallbackKeysHash: ghostFallbackKeysHash,
+            forcedInclusionConfig: _forcedInclusionConfig
         });
     }
 
@@ -405,6 +414,22 @@ contract EtnaInboxHandler is CommonBase {
         }
     }
 
+    /// @notice An Inbox upgrade rewrites slot 282 with a forced inclusion delay and a maximum
+    /// anchor age that `init` would accept; no Inbox function writes the slot.
+    function rewriteForcedInclusionConfig(uint256 _seed) external {
+        IEtnaInbox.ForcedInclusionConfig memory config = IEtnaInbox.ForcedInclusionConfig({
+            forcedInclusionDelay: uint48(1 + _seed % type(uint48).max),
+            maxAnchorAge: uint48(1152 + (_seed >> 48) % (uint256(type(uint48).max) - 1151))
+        });
+        vm.store(
+            address(inbox),
+            bytes32(uint256(282)),
+            bytes32(uint256(config.forcedInclusionDelay) | (uint256(config.maxAnchorAge) << 48))
+        );
+        _forcedInclusionConfig = config;
+        ++forcedInclusionConfigRewrites;
+    }
+
     /// @notice Anyone sweeps the Inbox's whole balance to the treasury.
     function sweep() external {
         uint256 amount = address(inbox).balance;
@@ -459,6 +484,14 @@ contract EtnaInboxHandler is CommonBase {
 
     function originAt(uint256 _generation) external view returns (IEtnaInbox.Origin memory) {
         return _origins[_generation];
+    }
+
+    function ghostForcedInclusionConfig()
+        external
+        view
+        returns (IEtnaInbox.ForcedInclusionConfig memory)
+    {
+        return _forcedInclusionConfig;
     }
 
     function savedAt(uint256 _index) external view returns (SavedInclusion memory) {
@@ -1073,14 +1106,15 @@ contract EtnaInboxHandler is CommonBase {
     }
 
     /// @dev Starts the next generation at c with origin (c, R, R's timestamp, the current fallback
-    /// key hash) and blanks the listed entries.
+    /// key hash, the current slot 282 word) and blanks the listed entries.
     function _recordRecovery(RecoveryAttempt memory _attempt) internal {
         uint48 generation = ghostGeneration + 1;
         _origins[generation] = IEtnaInbox.Origin({
             startHeight: _attempt.expectedC,
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,
-            fallbackKeysHash: ghostFallbackKeysHash
+            fallbackKeysHash: ghostFallbackKeysHash,
+            forcedInclusionConfig: _forcedInclusionConfig
         });
         ghostGeneration = generation;
         ++ghostRecoveryNonce;

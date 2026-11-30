@@ -1,5 +1,5 @@
 {
-  "schema_version": "11",
+  "schema_version": "12",
   "deployment": {
     "l1_chain_id": "1",
     "l2_chain_id": "167001",
@@ -4606,6 +4606,18 @@
         "word": "0x0000000000000000000000000000ffffffffffffffffffffffffffffffffffff"
       }
     ],
+    "inbox_290_word5": [
+      {
+        "forced_inclusion_delay": "384",
+        "max_anchor_age": "1152",
+        "word": "0x0000000000000000000000000000000000000000000000000480000000000180"
+      },
+      {
+        "forced_inclusion_delay": "281474976710655",
+        "max_anchor_age": "281474976710655",
+        "word": "0x0000000000000000000000000000000000000000ffffffffffffffffffffffff"
+      }
+    ],
     "inbox_293": [
       {
         "active_rules": "1",
@@ -4653,14 +4665,24 @@
       "start_height": "0",
       "l1_block_number": "19000000",
       "l1_timestamp": "1700000000",
-      "fallback_keys_hash": "0x9dd1f7298a08cbe8d9579af09f0c713fc35137e6c534a74f8c439b63252f046f"
+      "fallback_keys_hash": "0x9dd1f7298a08cbe8d9579af09f0c713fc35137e6c534a74f8c439b63252f046f",
+      "forced_inclusion_config": {
+        "forced_inclusion_delay": "384",
+        "max_anchor_age": "1152",
+        "word": "0x0000000000000000000000000000000000000000000000000480000000000180"
+      }
     },
     {
       "generation": "1",
       "start_height": "281474976710655",
       "l1_block_number": "281474976710655",
       "l1_timestamp": "281474976710655",
-      "fallback_keys_hash": "0x2bc20cdc8e87ed785fc8f8012165afba944fd223ecf8973e165e41f4cddf0cea"
+      "fallback_keys_hash": "0x2bc20cdc8e87ed785fc8f8012165afba944fd223ecf8973e165e41f4cddf0cea",
+      "forced_inclusion_config": {
+        "forced_inclusion_delay": "281474976710655",
+        "max_anchor_age": "281474976710655",
+        "word": "0x0000000000000000000000000000000000000000ffffffffffffffffffffffff"
+      }
     }
   ],
   "layout": {
@@ -4740,6 +4762,16 @@
             "bits": "48"
           }
         },
+        "origin_word5": {
+          "forced_inclusion_delay": {
+            "offset": "0",
+            "bits": "48"
+          },
+          "max_anchor_age": {
+            "offset": "48",
+            "bits": "48"
+          }
+        },
         "rules_schedule": {
           "active_rules": {
             "offset": "0",
@@ -4810,7 +4842,8 @@
             "0x67c2238b85f1221355128cce4fe559243be9c53682cf7b4c8b4cb08961267650",
             "0x67c2238b85f1221355128cce4fe559243be9c53682cf7b4c8b4cb08961267651",
             "0x67c2238b85f1221355128cce4fe559243be9c53682cf7b4c8b4cb08961267652",
-            "0x67c2238b85f1221355128cce4fe559243be9c53682cf7b4c8b4cb08961267653"
+            "0x67c2238b85f1221355128cce4fe559243be9c53682cf7b4c8b4cb08961267653",
+            "0x67c2238b85f1221355128cce4fe559243be9c53682cf7b4c8b4cb08961267654"
           ]
         },
         {
@@ -4819,7 +4852,8 @@
             "0x861f99c61ede1958e2da3e2c0f9306340c58e162066b67475ed47ffedf76c3ae",
             "0x861f99c61ede1958e2da3e2c0f9306340c58e162066b67475ed47ffedf76c3af",
             "0x861f99c61ede1958e2da3e2c0f9306340c58e162066b67475ed47ffedf76c3b0",
-            "0x861f99c61ede1958e2da3e2c0f9306340c58e162066b67475ed47ffedf76c3b1"
+            "0x861f99c61ede1958e2da3e2c0f9306340c58e162066b67475ed47ffedf76c3b1",
+            "0x861f99c61ede1958e2da3e2c0f9306340c58e162066b67475ed47ffedf76c3b2"
           ]
         }
       ]

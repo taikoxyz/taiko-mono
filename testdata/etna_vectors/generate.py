@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerates testdata/etna_vectors/vectors.json (schema "10").
+"""Regenerates testdata/etna_vectors/vectors.json (schema "12").
 
 Run from the repository root with Foundry's `cast` and Go on PATH and the workspace's
 dependencies installed (the output is formatted with the repository root's
@@ -2414,6 +2414,14 @@ PACKED = {
         ("parent_height", "generation", "head"),
         (12, 1, 3),
     ),
+    # The fifth word of a slot 290 origin record: the slot 282 word when the record is written,
+    # packed as slot 282 is.
+    "inbox_290_word5": (
+        "inbox",
+        "origin_word5",
+        ("forced_inclusion_delay", "max_anchor_age"),
+        (384, 1_152),
+    ),
     "inbox_293": (
         "inbox",
         "rules_schedule",
@@ -2468,25 +2476,49 @@ def packed_words():
             {**dict(zip(fields, values)), "word": pack(fields, values)}
             for values in (ordinary, maximum)
         ]
-    # Slot 293 packs four 48-bit fields, so bits 192 and up stay zero; the key-to-seat value takes
-    # 16 bits and a record's second word 72.
-    for key, width in (("inbox_293", 192), ("staking_key_seat", 16), ("staking_record_word2", 72)):
+    # Slot 282 and an origin's fifth word pack two 48-bit fields, so bits 96 and up stay zero;
+    # slot 293 packs four, so bits 192 and up do; the key-to-seat value takes 16 bits and a
+    # record's second word 72.
+    for key, width in (
+        ("inbox_282", 96),
+        ("inbox_290_word5", 96),
+        ("inbox_293", 192),
+        ("staking_key_seat", 16),
+        ("staking_record_word2", 72),
+    ):
         assert all(int(item["word"], 16) >> width == 0 for item in out[key]), key
+    # An origin's fifth word is packed exactly as slot 282 is.
+    assert PACKED["inbox_290_word5"][2:] == PACKED["inbox_282"][2:]
+    assert out["inbox_290_word5"] == out["inbox_282"]
     assert out["staking_key_seat"][0]["word"] == word(0x0501)
     assert out["staking_record_word2"][0]["word"] == word(0x3D09002)
     return decimals(out)
 
 
 def origin_words():
-    """Slot 290 origins: (startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash), one full word
-    each; the fourth is the value slot 278 holds when the record is written."""
+    """Slot 290 origins: (startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash, the slot 282
+    word), five words each; the first four are full words, the fourth is the value slot 278 holds
+    when the record is written and the fifth the word slot 282 holds then, packed as slot 282 is
+    (forcedInclusionDelay, then maxAnchorAge). Generation 1's fifth word differs from generation
+    0's, as after an Inbox upgrade that rewrote slot 282 before the recovery."""
     fields = ("start_height", "l1_block_number", "l1_timestamp", "fallback_keys_hash")
+    config_fields = PACKED["inbox_282"][2]
     cases = (
-        (0, (0, 19_000_000, 1_700_000_000, fallback_keys_hash([K1]))),
-        (1, (U48_MAX, U48_MAX, U48_MAX, fallback_keys_hash([K1, K2]))),
+        (0, (0, 19_000_000, 1_700_000_000, fallback_keys_hash([K1])), PACKED["inbox_282"][3]),
+        (1, (U48_MAX, U48_MAX, U48_MAX, fallback_keys_hash([K1, K2])), (U48_MAX, U48_MAX)),
     )
     return decimals(
-        [{"generation": generation, **dict(zip(fields, values))} for generation, values in cases]
+        [
+            {
+                "generation": generation,
+                **dict(zip(fields, values)),
+                "forced_inclusion_config": {
+                    **dict(zip(config_fields, config)),
+                    "word": pack(config_fields, config),
+                },
+            }
+            for generation, values, config in cases
+        ]
     )
 
 
@@ -2540,7 +2572,7 @@ def layout():
             for h in (0, 6, 18)
         ],
         "origin_slots": [
-            {"generation": g, "slots": mapping_slots(g, INBOX_SLOTS["origins"], 4)}
+            {"generation": g, "slots": mapping_slots(g, INBOX_SLOTS["origins"], 5)}
             for g in (0, 1)
         ],
     }
@@ -3965,7 +3997,7 @@ def main():
     vote_vectors = votes(key_list, domains)
     extra_rows = extra_data()
     vectors = {
-        "schema_version": "11",
+        "schema_version": "12",
         "deployment": deployment(),
         "keys": key_list,
         "key_decompression": key_decompression(key_list),

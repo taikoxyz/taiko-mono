@@ -159,13 +159,26 @@ interface IEtnaInbox {
         bytes32 cometHash;
     }
 
-    /// @notice The fixed per-generation origin record (slot 290 mapping, four words: startHeight,
-    /// l1BlockNumber, l1Timestamp, fallbackKeysHash; spec 8.4).
+    /// @notice The forced inclusion delay and the maximum anchor age in seconds: slot 282, and the
+    /// fifth word of each slot 290 origin record, which copies slot 282 when it is written.
+    /// @dev One word, packed from the least-significant bit; bits 96 and up are zero.
+    struct ForcedInclusionConfig {
+        /// @notice The forced inclusion delay (bits 0-47).
+        uint48 forcedInclusionDelay;
+        /// @notice The maximum anchor age (bits 48-95).
+        uint48 maxAnchorAge;
+    }
+
+    /// @notice The fixed per-generation origin record (slot 290 mapping, five words: startHeight,
+    /// l1BlockNumber, l1Timestamp, fallbackKeysHash and the slot 282 word; spec 8.4).
     /// @dev "Origin" has two other uses in this interface: the proof origin `p` of `land`
     /// (`LandInput.parentHeight`) and `setOrigin`, which performs the start write.
-    /// Generation 0 is (S, L1_0, L1_0's timestamp, slot 278 at the start write), written by the
-    /// start write; a recovery generation is (c, R.number, R.timestamp, slot 278 at R). Written
-    /// once; the first three fields are below 2^48.
+    /// Generation 0 is (S, L1_0, L1_0's timestamp, slot 278 and slot 282 at the start write),
+    /// written by the start write; a recovery generation is (c, R.number, R.timestamp, slot 278
+    /// and slot 282 at R). Written once; the first three fields are below 2^48. The fifth word
+    /// fixes the generation's `forcedInclusionDelay` and `maxAnchorAge`: nodes and guests take
+    /// both from it, never from slot 282, and so do `scheduleRules` and `scheduleStop`, so a later
+    /// write to slot 282 applies only from the next record written.
     struct Origin {
         /// @notice The checkpoint height `c` the generation starts from.
         uint256 startHeight;
@@ -176,6 +189,9 @@ interface IEtnaInbox {
         /// @notice The fallback key hash (slot 278) when the record was written: the keys that
         /// sign the generation's first two blocks, whatever the list is later.
         bytes32 fallbackKeysHash;
+        /// @notice The slot 282 word when the record was written: the generation's forced
+        /// inclusion delay and maximum anchor age, whatever slot 282 holds later.
+        ForcedInclusionConfig forcedInclusionConfig;
     }
 
     /// @notice A forced inclusion queue entry (slot 280 mapping, two words; spec 7.1); the second
@@ -307,10 +323,10 @@ interface IEtnaInbox {
     /// the two to one height: if the multisig supplies another checkpointed height, the one-time
     /// write succeeds, and nodes and guests reject the mismatch later. It sets slot 272 to
     /// (S, L1_0 = block.number), slots 273/274 to them, origins[0] = (S, L1_0, block.timestamp,
-    /// fallbackKeysHash()), the checkpoint to (S, hash) and landings[S] = (S, 0, 0, hash, 0),
-    /// closes the checkpoint forwarder, opens the forced inclusion queue and emits
-    /// `StartWritten`. It leaves the SignalService checkpoint at S untouched. A new-network Inbox
-    /// reverts every call, since its origin multisig is zero.
+    /// fallbackKeysHash(), the slot 282 word), the checkpoint to (S, hash) and landings[S] =
+    /// (S, 0, 0, hash, 0), closes the checkpoint forwarder, opens the forced inclusion queue and
+    /// emits `StartWritten`. It leaves the SignalService checkpoint at S untouched. A new-network
+    /// Inbox reverts every call, since its origin multisig is zero.
     /// @param _s The Etna start S, the last Unzen block.
     function setOrigin(uint48 _s) external;
 
@@ -376,9 +392,9 @@ interface IEtnaInbox {
     /// [head, tail). All of these are checked before any write, and the call makes no external
     /// call. Each listed queue entry's txHash becomes keccak256(""). With R = block.number, it
     /// increments the generation, writes origins[generation] = (c, R, block.timestamp,
-    /// fallbackKeysHash()) once (`OriginAlreadyWritten` if that record already exists) and emits
-    /// `Recovered`. It then clears the planned stop and, for a non-zero _rules, sets activeRules =
-    /// nextRules = _rules and rulesTime = 0, and emits `RulesScheduleUpdated`.
+    /// fallbackKeysHash(), the slot 282 word) once (`OriginAlreadyWritten` if that record already
+    /// exists) and emits `Recovered`. It then clears the planned stop and, for a non-zero _rules,
+    /// sets activeRules = nextRules = _rules and rulesTime = 0, and emits `RulesScheduleUpdated`.
     /// The checkpoint, its landing record and the queue head are kept.
     /// @param _expectedGeneration The recovery generation the call was authorized for.
     /// @param _expectedC The checkpoint height the call was authorized for.
@@ -399,13 +415,13 @@ interface IEtnaInbox {
     /// @notice Schedules the next ruleset (spec 10.1, START-10.1-5a).
     /// @dev Owner only after initialization, under the Inbox lock. First requires
     /// _expectedGeneration == recoveryGeneration() (`GenerationMismatch`, START-10.1-5c), so an
-    /// authorization for an earlier generation cannot change or cancel a schedule. With M =
-    /// maxAnchorAge(): if block.timestamp >= rulesTime it first sets activeRules = nextRules,
-    /// otherwise it requires block.timestamp + M < rulesTime (`RulesLocked`). It then requires
-    /// _rules to be nextRules or nextRules + 1 (`InvalidRules`) and _time >= block.timestamp + M
-    /// (`InvalidScheduleTime`), sets nextRules = _rules and rulesTime = _time and emits
-    /// `RulesScheduleUpdated`. An equal _rules reschedules the pending ruleset and
-    /// _time = 2^48 - 1 cancels it.
+    /// authorization for an earlier generation cannot change or cancel a schedule. With M the
+    /// current generation's `maxAnchorAge` (see `scheduleStop`): if block.timestamp >= rulesTime
+    /// it first sets activeRules = nextRules, otherwise it requires block.timestamp + M <
+    /// rulesTime (`RulesLocked`). It then requires _rules to be nextRules or nextRules + 1
+    /// (`InvalidRules`) and _time >= block.timestamp + M (`InvalidScheduleTime`), sets nextRules
+    /// = _rules and rulesTime = _time and emits `RulesScheduleUpdated`. An equal _rules
+    /// reschedules the pending ruleset and _time = 2^48 - 1 cancels it.
     /// @param _expectedGeneration The recovery generation the call was authorized for.
     /// @param _rules The ruleset number.
     /// @param _time The L2 timestamp from which it applies.
@@ -418,11 +434,13 @@ interface IEtnaInbox {
 
     /// @notice Schedules, moves or cancels the planned stop (spec 10.1, START-10.1-5b).
     /// @dev Owner only after initialization, under the Inbox lock. First requires
-    /// _expectedGeneration == recoveryGeneration() (`GenerationMismatch`, START-10.1-5c). With
-    /// M = maxAnchorAge(): if a stop is set it requires block.timestamp + M < stopTime
-    /// (`StopLocked`). It then requires _time to be 0, which cancels the stop, or at least
-    /// block.timestamp + M (`InvalidStop`), sets stopTime = _time and emits
-    /// `RulesScheduleUpdated`.
+    /// _expectedGeneration == recoveryGeneration() (`GenerationMismatch`, START-10.1-5c). M is
+    /// the `maxAnchorAge` the current generation's blocks are checked with: the one in
+    /// origins(recoveryGeneration()) once the start is written, and maxAnchorAge(), slot 282,
+    /// only while it is unwritten and no origin record exists. If a stop is set it requires
+    /// block.timestamp + M < stopTime (`StopLocked`). It then requires _time to be 0, which
+    /// cancels the stop, or at least block.timestamp + M (`InvalidStop`), sets stopTime = _time
+    /// and emits `RulesScheduleUpdated`.
     /// @param _expectedGeneration The recovery generation the call was authorized for.
     /// @param _time The stop time, or 0 for no stop.
     function scheduleStop(uint48 _expectedGeneration, uint48 _time) external;
@@ -505,10 +523,15 @@ interface IEtnaInbox {
     function minTotalStake() external view returns (uint256);
 
     /// @notice Returns the forced inclusion delay in seconds (slot 282, bits 0-47).
+    /// @dev Slot 282 is the value the next origin record copies. A generation's blocks use the
+    /// value in its own record, `origins(generation).forcedInclusionConfig`, which a later write
+    /// to slot 282 does not change.
     /// @return The forced inclusion delay; zero before initialization.
     function forcedInclusionDelay() external view returns (uint48);
 
     /// @notice Returns the maximum anchor age in seconds (slot 282, bits 48-95).
+    /// @dev Slot 282 is the value the next origin record copies. A generation's blocks and the
+    /// schedule calls use the value in its own record once the start is written.
     /// @return The maximum anchor age; zero before initialization.
     function maxAnchorAge() external view returns (uint48);
 
@@ -518,7 +541,8 @@ interface IEtnaInbox {
     function landings(uint256 _height) external view returns (Landing memory);
 
     /// @notice Returns the fixed per-generation origin record (slot 290): startHeight,
-    /// l1BlockNumber, l1Timestamp and fallbackKeysHash.
+    /// l1BlockNumber, l1Timestamp, fallbackKeysHash and the forced inclusion delay and maximum
+    /// anchor age copied from slot 282.
     /// @param _generation The recovery generation.
     /// @return The origin; all zero if the generation has not started.
     function origins(uint256 _generation) external view returns (Origin memory);

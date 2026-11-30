@@ -102,6 +102,10 @@ abstract contract EtnaInboxTestBase is CommonTest, EtnaTestConstants {
     bytes32 internal constant GENESIS_STATE_ROOT = keccak256("Etna L2 genesis state");
     uint256 internal constant FORCED_INCLUSION_DELAY = 1 hours;
     uint256 internal constant MAX_ANCHOR_AGE = 2 hours;
+    /// @dev The slot 282 word `init` writes from the two values above, which every origin record
+    /// copies as its fifth word unless a test rewrites slot 282 first.
+    uint256 internal constant FORCED_INCLUSION_CONFIG_WORD =
+        FORCED_INCLUSION_DELAY | (MAX_ANCHOR_AGE << 48);
     /// @dev The only default fallback key, K1: the compressed key of private key 1.
     uint8 internal constant K1_PREFIX = 0x02;
     bytes32 internal constant K1_X =

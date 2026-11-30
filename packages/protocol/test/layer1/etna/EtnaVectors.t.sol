@@ -51,11 +51,12 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         return false;
     }
 
-    /// @dev Schema 11 adds the staking contract's `miss_release_limit` to the deployment and to
-    /// the block-start cases; schema 10 moved staking to the L2 `EtnaStaking` contract and gave the
-    /// Inbox the DAO fallback key set and `minTotalStake`.
-    function test_schema_IsVersionEleven() external view {
-        assertEq(LibEtnaVectors.stringAt(LibEtnaVectors.load(), ".schema_version"), "11");
+    /// @dev Schema 12 gives each origin record a fifth word, the slot 282 word when the record is
+    /// written; schema 11 added the staking contract's `miss_release_limit` to the deployment and
+    /// to the block-start cases; schema 10 moved staking to the L2 `EtnaStaking` contract and gave
+    /// the Inbox the DAO fallback key set and `minTotalStake`.
+    function test_schema_IsVersionTwelve() external view {
+        assertEq(LibEtnaVectors.stringAt(LibEtnaVectors.load(), ".schema_version"), "12");
     }
 
     // ---------------------------------------------------------------
@@ -263,10 +264,11 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev An origin record is four full words at keccak256(abi.encode(generation, 290)): the
-    /// start height, the L1 block number and timestamp, and the fallback key hash that slot 278
-    /// held when the record was written.
-    function test_layout_OriginMappingHasFourWords() external {
+    /// @dev An origin record is five words at keccak256(abi.encode(generation, 290)): the start
+    /// height, the L1 block number and timestamp and the fallback key hash that slot 278 held when
+    /// the record was written, each a full word, and the slot 282 word as it was then, packed as
+    /// slot 282 is: forcedInclusionDelay in bits 0-47 and maxAnchorAge in bits 48-95.
+    function test_layout_OriginMappingHasFiveWords() external {
         string memory j = LibEtnaVectors.load();
         assertEq(_inboxSlot(j, "origins"), ORIGINS_SLOT);
         string memory origins = ".layout.inbox.origin_slots";
@@ -280,17 +282,34 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             string memory o = _at(".origin_words", k);
             uint256 generation = _uint(j, p, "generation");
             assertEq(_uint(j, o, "generation"), generation, "origin word generation");
-            bytes32 first = _mappingSlots(j, p, generation, ORIGINS_SLOT, 4);
+            bytes32 first = _mappingSlots(j, p, generation, ORIGINS_SLOT, 5);
+            string memory w = string.concat(o, "forced_inclusion_config.");
+            assertEq(
+                uint256(_bytes32(j, w, "word")),
+                _uint(j, w, "forced_inclusion_delay") | (_uint(j, w, "max_anchor_age") << 48),
+                "word 5 packing"
+            );
             vm.store(inboxProxy, first, bytes32(_uint(j, o, "start_height")));
             vm.store(inboxProxy, _next(first, 1), bytes32(_uint(j, o, "l1_block_number")));
             vm.store(inboxProxy, _next(first, 2), bytes32(_uint(j, o, "l1_timestamp")));
             vm.store(inboxProxy, _next(first, 3), _bytes32(j, o, "fallback_keys_hash"));
+            vm.store(inboxProxy, _next(first, 4), _bytes32(j, w, "word"));
 
             IEtnaInbox.Origin memory origin = inbox.origins(generation);
             assertEq(origin.startHeight, _uint(j, o, "start_height"), "startHeight");
             assertEq(origin.l1BlockNumber, _uint(j, o, "l1_block_number"), "l1BlockNumber");
             assertEq(origin.l1Timestamp, _uint(j, o, "l1_timestamp"), "l1Timestamp");
             assertEq(origin.fallbackKeysHash, _bytes32(j, o, "fallback_keys_hash"), "keys hash");
+            assertEq(
+                origin.forcedInclusionConfig.forcedInclusionDelay,
+                _uint(j, w, "forced_inclusion_delay"),
+                "forcedInclusionDelay"
+            );
+            assertEq(
+                origin.forcedInclusionConfig.maxAnchorAge,
+                _uint(j, w, "max_anchor_age"),
+                "maxAnchorAge"
+            );
 
             _storeInbox(j, "recovery_generation", bytes32(generation));
             assertEq(inbox.generationStartHeight(), origin.startHeight, "generationStartHeight");
@@ -1343,8 +1362,8 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         vm.store(_target, slots[2], _comet);
     }
 
-    /// @dev Writes origin (`_startHeight`, 18,990,000, 1,700,000,000, the hash of [K1]) for
-    /// `_generation` at the vector's four origin slots.
+    /// @dev Writes origin (`_startHeight`, 18,990,000, 1,700,000,000, the hash of [K1], the
+    /// ordinary slot 282 word) for `_generation` at the vector's five origin slots.
     function _plantVectorOrigin(
         string memory _j,
         address _target,
@@ -1356,11 +1375,12 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         string memory p = _at(".layout.inbox.origin_slots", _generation);
         assertEq(_uint(_j, p, "generation"), _generation, "origin generation");
         bytes32[] memory slots = _bytes32Array(_j, p, "slots");
-        assertEq(slots.length, 4, "four origin words");
+        assertEq(slots.length, 5, "five origin words");
         vm.store(_target, slots[0], bytes32(_startHeight));
         vm.store(_target, slots[1], bytes32(uint256(18_990_000)));
         vm.store(_target, slots[2], bytes32(uint256(1_700_000_000)));
         vm.store(_target, slots[3], DEFAULT_FALLBACK_KEYS_HASH);
+        vm.store(_target, slots[4], _bytes32(_j, _at(".packed_words.inbox_282", 0), "word"));
     }
 
     /// @dev Checks the writes of a vector landing ending at 18 that settled on `_c`: the record

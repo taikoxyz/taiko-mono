@@ -108,8 +108,8 @@ L2 and shared, under `contracts/`:
   from the checkpoint at S, whose hash field the root-only SignalService returns as zero. Nothing
   on L1 ties the two to one height, so a wrong checkpointed S passes the one-time write; nodes and
   guests then reject the mismatch and Etna halts. The write sets slots 272–274 (L1_0 = its own
-  block), generation 0's origin (S, L1_0, its timestamp and the fallback key hash of slot 278), the
-  checkpoint (S, hash) and S's landing record, emits `StartWritten`, closes the forwarder and opens
+  block), generation 0's origin (S, L1_0, its timestamp, the fallback key hash of slot 278 and the
+  slot 282 word), the checkpoint (S, hash) and S's landing record, emits `StartWritten`, closes the forwarder and opens
   the forced inclusion queue. It leaves the checkpoint at S untouched, and nothing rewrites the
   start afterwards.
 - `saveCheckpoint(checkpoint)`: on a switching network, forwards the Unzen Inbox's checkpoints to the
@@ -140,8 +140,8 @@ L2 and shared, under `contracts/`:
   `block.timestamp <= validUntil` and a zero `rules` or one equal to `nextRules + 1`. Recovery
   increments the uint256 authorization nonce. With R = `block.number`, each listed queue entry's
   hash becomes `keccak256("")`, the generation increments and its origin (c, R's number, R's
-  timestamp and the current slot 278) is written once to slot 290 (`OriginAlreadyWritten` if that
-  record exists), and `Recovered` reports the new generation, c, R's number and timestamp, that
+  timestamp, the current slot 278 and the current slot 282 word) is written once to slot 290
+  (`OriginAlreadyWritten` if that record exists), and `Recovered` reports the new generation, c, R's number and timestamp, that
   fallback key hash and the blanked indices. It then clears the planned stop and, for a non-zero
   `rules`, sets `activeRules = nextRules = rules` and `rulesTime = 0`. The checkpoint, its record and
   the queue head are kept. The new generation's first two blocks are signed by the fallback keys its
@@ -160,8 +160,11 @@ L2 and shared, under `contracts/`:
   owner only after initialization; they first require `expectedGeneration == recoveryGeneration`
   (`GenerationMismatch`), so a queued authorization cannot change or cancel the schedule once a
   recovery started another generation, then write the rules schedule in slot 293 exactly as spec
-  10.1 describes, with `maxAnchorAge` as the deadline. A due `nextRules` is promoted first; a failed
-  call keeps nothing. `recover` and both calls emit `RulesScheduleUpdated` with the new slot 293
+  10.1 describes, with `maxAnchorAge` as the deadline. Once the start is written they take
+  `maxAnchorAge` from the current generation's origin record, the value its blocks are checked
+  with, so an Inbox upgrade that rewrites slot 282 does not change their leads within a
+  generation; only while the start is unwritten do they read slot 282. A due `nextRules` is
+  promoted first; a failed call keeps nothing. `recover` and both calls emit `RulesScheduleUpdated` with the new slot 293
   word.
 - `invalidateRecoveryNonce(expectedRecoveryNonce)`: owner only after initialization; checks and
   increments the nonce without wrapping, invalidating all unexecuted authorizations carrying it.
@@ -307,8 +310,12 @@ checked against c's slot 285 record. L1 never decodes the statement's preimage.
   key list, and slots 251–257, 259–267, 276 and 277 are unused padding. Each slot-285 mapping value
   has three words: the packed parent/generation/head, the EL hash and the Comet hash. The record's
   `head` is the forced-inclusion cursor at that height (the spec's "FI cursor"); the Inbox queue
-  head (slot 281) equals it once that height is the checkpoint. Each slot-290 origin has four words:
-  the start height, the L1 block, its timestamp and the fallback key hash.
+  head (slot 281) equals it once that height is the checkpoint. Each slot-290 origin has five words:
+  the start height, the L1 block, its timestamp, the fallback key hash and the slot 282 word as it
+  was when the record was written, packed the same way: `forcedInclusionDelay` in bits 0–47 and
+  `maxAnchorAge` in bits 48–95. Nodes and guests take a generation's two values from that word,
+  never from slot 282, which only an Inbox upgrade rewrites and which reaches blocks only through
+  the next origin record written.
 - EtnaStaking: the ERC-7201 namespace `taiko.etna.staking` with base T =
   `0x5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19e00`. Nodes and guests read only
   `snapshotHeight`, the whole word at T; `snapshotTotalStake` at T + 1; the key-to-seat mapping at

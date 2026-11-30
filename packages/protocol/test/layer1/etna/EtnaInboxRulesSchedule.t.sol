@@ -172,6 +172,75 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
+    // maxAnchorAge from the origin record (START-10.1-5c, RECOV-8.4-3)
+    // ---------------------------------------------------------------
+
+    /// @dev 5c.j, 5c.l, 8.4 3.f, 11 5.k: an Inbox upgrade that rewrites slot 282 after the start
+    /// write changes neither generation 0's record nor the leads both calls compute: they keep the
+    /// record's M, whether slot 282 now holds a longer or a shorter maxAnchorAge.
+    function test_schedule_KeepsTheOriginRecordMaxAnchorAgeAfterSlot282IsRewritten() external {
+        // Longer: the record's M admits what 3M would refuse.
+        _rewriteSlot282(FORCED_INCLUSION_DELAY, 3 * _M);
+        _scheduleRules(1, _NOW + _M, [uint256(0), 1, _NOW + _M, 0]);
+        _expectScheduleStopRevert(_NOW + _M - 1, IEtnaInbox.InvalidStop.selector);
+        _scheduleStop(_NOW + _M, [uint256(0), 1, _NOW + _M, _NOW + _M]);
+
+        // Shorter: the record's M refuses what 1152 s would admit, and still locks.
+        _rewriteSlot282(FORCED_INCLUSION_DELAY, 1152);
+        _plant([uint256(0), 0, 0, 0]);
+        _expectScheduleStopRevert(_NOW + 1152, IEtnaInbox.InvalidStop.selector);
+        _expectScheduleRulesRevert(1, _NOW + 1152, IEtnaInbox.InvalidScheduleTime.selector);
+        _plant([uint256(0), 1, _NOW + _M, 0]);
+        _expectScheduleRulesRevert(1, _NOW + _M + 3600, IEtnaInbox.RulesLocked.selector);
+        _plant([uint256(0), 0, 0, _NOW + _M]);
+        _expectScheduleStopRevert(0, IEtnaInbox.StopLocked.selector);
+
+        IEtnaInbox.ForcedInclusionConfig memory kept = _inbox().origins(0).forcedInclusionConfig;
+        assertEq(kept.forcedInclusionDelay, FORCED_INCLUSION_DELAY, "record keeps its delay");
+        assertEq(kept.maxAnchorAge, _M, "record keeps its maxAnchorAge");
+        assertEq(_inbox().maxAnchorAge(), 1152, "slot 282 holds the rewrite");
+    }
+
+    /// @dev 8 47.f, 47.g, 10 16a.g, B 13.k, 13.l: once slot 282 is rewritten, generation 0's calls
+    /// keep its record's M, `recover` copies the rewritten word into generation 1's record and
+    /// generation 1's calls use it. A later rewrite changes neither record nor generation 1's
+    /// leads.
+    function test_recover_CopiesTheRewrittenSlot282ForTheNextGeneration() external {
+        uint256 delay = 2 * FORCED_INCLUSION_DELAY;
+        uint256 m1 = 3 * _M;
+        _rewriteSlot282(delay, m1);
+        _scheduleStop(_NOW + _M, [uint256(0), 0, 0, _NOW + _M]);
+
+        _recover(0, [uint256(0), 0, 0, 0]);
+        _g = 1;
+        IEtnaInbox.ForcedInclusionConfig memory one = _inbox().origins(1).forcedInclusionConfig;
+        assertEq(one.forcedInclusionDelay, delay, "origins(1) delay");
+        assertEq(one.maxAnchorAge, m1, "origins(1) maxAnchorAge");
+        assertEq(
+            _inboxWord(_originSlot(1) + 4),
+            _inboxWord(FORCED_INCLUSION_CONFIG_SLOT),
+            "origins(1) word 5 is slot 282 at the recovery"
+        );
+        assertEq(
+            uint256(_inboxWord(_originSlot(0) + 4)),
+            FORCED_INCLUSION_CONFIG_WORD,
+            "origins(0) keeps the word of the start write"
+        );
+        _expectScheduleStopRevert(_NOW + m1 - 1, IEtnaInbox.InvalidStop.selector);
+        _scheduleStop(_NOW + m1, [uint256(0), 0, 0, _NOW + m1]);
+
+        _rewriteSlot282(FORCED_INCLUSION_DELAY, _M);
+        assertEq(
+            uint256(_inboxWord(_originSlot(1) + 4)),
+            delay | (m1 << 48),
+            "origins(1) keeps the word of the recovery"
+        );
+        _plant([uint256(0), 0, 0, 0]);
+        _expectScheduleStopRevert(_NOW + _M, IEtnaInbox.InvalidStop.selector);
+        _scheduleRules(1, _NOW + m1, [uint256(0), 1, _NOW + m1, 0]);
+    }
+
+    // ---------------------------------------------------------------
     // recover (RECOV-8-47a)
     // ---------------------------------------------------------------
 

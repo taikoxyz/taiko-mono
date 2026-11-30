@@ -36,7 +36,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         for (uint256 w; w < 4; ++w) {
             assertEq(_inboxWord(_landingSlot(0) + w), 0, "landings(0)");
         }
-        for (uint256 w; w < 4; ++w) {
+        for (uint256 w; w < 5; ++w) {
             assertEq(_inboxWord(_originSlot(0) + w), 0, "origins(0)");
         }
         _assertStart(0, 0);
@@ -194,6 +194,38 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
 
         assertEq(_inbox().origins(0).fallbackKeysHash, keysHash, "origins(0).fallbackKeysHash");
         assertEq(_inboxWord(_originSlot(0) + 3), keysHash, "origin word 4");
+    }
+
+    /// @dev 5b.i, 5b.j, 16a.f, 8.4 3.b, 3.d: an Inbox upgrade that rewrites slot 282 between
+    /// `init` and the start write reaches generation 0 through its record: the start write copies
+    /// the word slot 282 holds then, not the one `init` stored, and no block is checked with the
+    /// earlier value.
+    function test_setOrigin_RecordsTheSlot282WordAtTheStartWrite() external {
+        _rewriteSlot282(2 * FORCED_INCLUSION_DELAY, 3 * MAX_ANCHOR_AGE);
+        bytes32 word = _inboxWord(FORCED_INCLUSION_CONFIG_SLOT);
+        assertTrue(uint256(word) != FORCED_INCLUSION_CONFIG_WORD, "a rewritten word");
+
+        _writeStart();
+
+        IEtnaInbox.ForcedInclusionConfig memory config = _inbox().origins(0).forcedInclusionConfig;
+        assertEq(config.forcedInclusionDelay, 2 * FORCED_INCLUSION_DELAY, "origins(0) delay");
+        assertEq(config.maxAnchorAge, 3 * MAX_ANCHOR_AGE, "origins(0) maxAnchorAge");
+        assertEq(_inboxWord(_originSlot(0) + 4), word, "origin word 5");
+    }
+
+    /// @dev 10.1 5c.k, 5c.l: on a switching network before the start write no origin record
+    /// exists, so both calls read maxAnchorAge from slot 282, a rewrite included; once the start
+    /// is written they read generation 0's record, whatever slot 282 holds since.
+    function test_schedule_ReadsSlot282OnlyWhileTheStartIsUnwritten() external {
+        uint256 m = MAX_ANCHOR_AGE;
+        _assertStopLead(block.timestamp + m);
+        _rewriteSlot282(FORCED_INCLUSION_DELAY, 3 * m);
+        _assertStopLead(block.timestamp + 3 * m);
+
+        _writeStart();
+        assertEq(_inbox().origins(0).forcedInclusionConfig.maxAnchorAge, 3 * m, "copied");
+        _rewriteSlot282(FORCED_INCLUSION_DELAY, m);
+        _assertStopLead(FORK_TIME + 3 * m);
     }
 
     /// @dev 5a.b: one second before the fork the call reverts, even with the tip proven.
@@ -500,5 +532,16 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertEq(height, _height, "etnaStart height");
         assertEq(blockHash, _blockHash, "etnaStart hash");
         assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), _blockHash, "273");
+    }
+
+    /// @dev Checks that `scheduleStop` for generation 0 refuses `_earliest - 1` and accepts
+    /// `_earliest`, then undoes the accepted stop, which could no longer be cancelled.
+    function _assertStopLead(uint256 _earliest) private {
+        vm.expectRevert(IEtnaInbox.InvalidStop.selector);
+        _inbox().scheduleStop(0, uint48(_earliest - 1));
+        uint256 snapshot = vm.snapshotState();
+        _inbox().scheduleStop(0, uint48(_earliest));
+        assertEq(_inbox().rulesSchedule().stopTime, _earliest, "stop at the earliest time");
+        assertTrue(vm.revertToState(snapshot), "stop undone");
     }
 }
