@@ -177,8 +177,8 @@ interface IEtnaInbox {
     /// written by the start write; a recovery generation is (c, R.number, R.timestamp, slot 278
     /// and slot 282 at R). Written once; the first three fields are below 2^48. The fifth word
     /// fixes the generation's `forcedInclusionDelay` and `maxAnchorAge`: nodes and guests take
-    /// both from it, never from slot 282, and so do `scheduleRules` and `scheduleStop`, so a later
-    /// write to slot 282 applies only from the next record written.
+    /// both from it, never from slot 282, and so do `scheduleRules` and `scheduleStop` once the
+    /// start is written, so a later write to slot 282 applies only from the next record written.
     struct Origin {
         /// @notice The checkpoint height `c` the generation starts from.
         uint256 startHeight;
@@ -266,6 +266,9 @@ interface IEtnaInbox {
     event RecoveryNonceInvalidated(uint256 oldNonce, uint256 newNonce);
 
     /// @notice Emitted when governance recovery starts a new generation (spec 8).
+    /// @dev The event carries the first four words of the new origin record; its fifth, the slot
+    /// 282 word that fixes the generation's forced inclusion delay and maximum anchor age, is read
+    /// from `origins(newGeneration)`.
     /// @param newGeneration The new recovery generation.
     /// @param checkpointHeight `c`, the checkpoint the generation starts from.
     /// @param l1BlockNumber The number of the execution block `R`.

@@ -14,6 +14,9 @@
   written, and with slot 282's only before, so an Inbox upgrade that rewrites slot 282 reaches the
   schedule calls, like blocks, only through the next origin record. `forcedInclusionDelay()` and
   `maxAnchorAge()` still read slot 282.
+- Etna (BREAKING, spec e740a4f64 on main): `EtnaSignalService` is main's code and keeps no
+  received-signal cache: an empty proof reverts with `SS_EMPTY_PROOF`, and `proveSignalReceived`
+  only verifies and writes nothing.
 - Etna (BREAKING): the shared vectors' schema is 12. Each `origin_words` item has a
   `forced_inclusion_config` object, each `layout.inbox.origin_slots` item five slots, and
   `packed_words.inbox_290_word5` and `layout.inbox.packing.origin_word5` are added. The vectors'
@@ -71,7 +74,8 @@
   fiToClear)` a recovery, with the new origin's fallback key hash.
 - Etna (BREAKING, spec #22425 at 178d7a7a6): the owner's `recover(expectedGeneration, expectedC,
   expectedRecoveryNonce, validUntil, fiToClear, rules)` starts a new generation, and a slot 290
-  origin (`IEtnaInbox.Origin`) has four words, the fourth the slot 278 value when the record is
+  origin (`IEtnaInbox.Origin`) has four words (superseded by the five-word entry above, at
+  e740a4f64), the fourth the slot 278 value when the record is
   written: the fallback keys that sign the generation's first two blocks. `scheduleRules` and `scheduleStop`
   take `expectedGeneration` first and revert `GenerationMismatch` for any other generation.
 - Etna (BREAKING, spec #22425 at 178d7a7a6): the shared vectors in `testdata/etna_vectors` are

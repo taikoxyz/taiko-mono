@@ -15,8 +15,8 @@ head `b596a010e`. This package's `docs/etna` holds it, and every spec link here 
 commit. Against the earlier baseline (main at `3602629758beb653423a23608fd1960810efcfac`) it moves
 staking to L2: the L1 staking registry, committees and epochs, committee 0 and its genesis cutoff,
 the stored committee snapshot (slot 284), recovery exclusions and the recovery capacity F are gone.
-The L2 `EtnaStaking`
-contract seats at most 128 bonds of bridged TAIKO and, in a call the EL makes at the start of every
+The L2 `EtnaStaking` contract seats at most 128 bonds of bridged TAIKO and, in a call the EL makes
+at the start of every
 Etna block, counts missed signatures, applies their penalties, releases the seat of a bond whose key
 has missed `missReleaseLimit` blocks in a row and writes the candidate snapshot. The Inbox holds a
 DAO fallback key set and a `minTotalStake` threshold. The candidate that a block's call writes signs
@@ -112,9 +112,9 @@ L2 and shared, under `contracts/`:
   on L1 ties the two to one height, so a wrong checkpointed S passes the one-time write; nodes and
   guests then reject the mismatch and Etna halts. The write sets slots 272–274 (L1_0 = its own
   block), generation 0's origin (S, L1_0, its timestamp, the fallback key hash of slot 278 and the
-  slot 282 word), the checkpoint (S, hash) and S's landing record, emits `StartWritten`, closes the forwarder and opens
-  the forced inclusion queue. It leaves the checkpoint at S untouched, and nothing rewrites the
-  start afterwards.
+  slot 282 word), the checkpoint (S, hash) and S's landing record, emits `StartWritten`, closes
+  the forwarder and opens the forced inclusion queue. It leaves the checkpoint at S untouched, and
+  nothing rewrites the start afterwards.
 - `saveCheckpoint(checkpoint)`: on a switching network, forwards the Unzen Inbox's checkpoints to the
   L1 SignalService, which accepts checkpoints only from this Inbox. Only `unzenInbox` may call it;
   it accepts any height while slot 273 is zero and reverts at every height once it is nonzero
@@ -144,8 +144,9 @@ L2 and shared, under `contracts/`:
   increments the uint256 authorization nonce. With R = `block.number`, each listed queue entry's
   hash becomes `keccak256("")`, the generation increments and its origin (c, R's number, R's
   timestamp, the current slot 278 and the current slot 282 word) is written once to slot 290
-  (`OriginAlreadyWritten` if that record exists), and `Recovered` reports the new generation, c, R's number and timestamp, that
-  fallback key hash and the blanked indices. It then clears the planned stop and, for a non-zero
+  (`OriginAlreadyWritten` if that record exists), and `Recovered` reports the new generation, c,
+  R's number and timestamp, that fallback key hash and the blanked indices; the record's slot 282
+  word is read from `origins(generation)`, not from the event. It then clears the planned stop and, for a non-zero
   `rules`, sets `activeRules = nextRules = rules` and `rulesTime = 0`. The checkpoint, its record and
   the queue head are kept. The new generation's first two blocks are signed by the fallback keys its
   origin holds, so a recovery that must start on another key set sends `setFallbackKeys` first, in
@@ -167,8 +168,8 @@ L2 and shared, under `contracts/`:
   `maxAnchorAge` from the current generation's origin record, the value its blocks are checked
   with, so an Inbox upgrade that rewrites slot 282 does not change their leads within a
   generation; only while the start is unwritten do they read slot 282. A due `nextRules` is
-  promoted first; a failed call keeps nothing. `recover` and both calls emit `RulesScheduleUpdated` with the new slot 293
-  word.
+  promoted first; a failed call keeps nothing. `recover` and both calls emit
+  `RulesScheduleUpdated` with the new slot 293 word.
 - `invalidateRecoveryNonce(expectedRecoveryNonce)`: owner only after initialization; checks and
   increments the nonce without wrapping, invalidating all unexecuted authorizations carrying it.
   Landing does not consume the nonce. A future verifier-failure rollback upgrade must preserve and
