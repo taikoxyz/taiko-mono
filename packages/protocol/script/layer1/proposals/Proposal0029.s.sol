@@ -16,13 +16,13 @@ import { LibNames } from "src/shared/libs/LibNames.sol";
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0029 is BuildProposal {
     /// @dev Set to the TaikoToken implementation deployed by DeployProposal0029L1.
-    address public constant TAIKO_TOKEN_NEW_IMPL_L1 = address(0);
+    address public constant TAIKO_TOKEN_NEW_IMPL_L1 = 0x9A871574295b07d00afDbC3c4cFe26D230fa7810;
 
     /// @dev Set to the template deployed by DeployProposal0029L1.
-    address public constant BRIDGED_ERC20_NEW_IMPL_L1 = address(0);
+    address public constant BRIDGED_ERC20_NEW_IMPL_L1 = 0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB;
 
     /// @dev Set to the template deployed by DeployProposal0029L2.
-    address public constant BRIDGED_ERC20_NEW_IMPL_L2 = address(0);
+    address public constant BRIDGED_ERC20_NEW_IMPL_L2 = 0xd39600c0055AE6F6acbFcc6a70230837273031C0;
 
     /// @dev Builds the Ethereum mainnet actions using the configured implementations.
     /// @return actions_ The TaikoToken upgrade and bridged ERC20 registration.

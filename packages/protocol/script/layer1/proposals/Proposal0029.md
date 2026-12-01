@@ -68,10 +68,18 @@ FOUNDRY_PROFILE=layer2 forge script \
   --rpc-url "$L2_RPC" --sender "$DEPLOYER" --account mainnet-deployer --broadcast --verify
 ```
 
-Copy the three logged addresses into `Proposal0029.s.sol`. Check that each implementation has
-verified code on the intended chain, and each template's `erc20Vault()` points to that chain's
-vault proxy. A template with the wrong vault immutable can prevent the local vault from minting
-on the first delivery of a token. Every zero placeholder blocks action generation for its leg.
+The three deployed addresses are set in `Proposal0029.s.sol` and encoded in
+`Proposal0029.action.md`.
+
+| Chain    | Implementation   | Address                                      |
+| -------- | ---------------- | -------------------------------------------- |
+| Ethereum | `TaikoToken`     | `0x9A871574295b07d00afDbC3c4cFe26D230fa7810` |
+| Ethereum | `BridgedERC20V2` | `0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB` |
+| Taiko    | `BridgedERC20V2` | `0xd39600c0055AE6F6acbFcc6a70230837273031C0` |
+
+The on-chain runtime matched the local build, including compiler metadata, after masking the
+compiler's immutable offsets. The TaikoToken implementation returned the ERC-1967 implementation
+slot from `proxiableUUID()`, and both templates reported their chain's vault from `erc20Vault()`.
 
 ## Generate and rehearse the proposal
 
