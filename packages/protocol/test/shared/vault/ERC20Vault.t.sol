@@ -36,8 +36,6 @@ contract TestERC20Vault is CommonTest {
         eERC20Token2 = new FreeMintERC20Token("", "123456abcdefgh");
         eERC20Token2.mint(Alice);
 
-        register("bridged_erc20", address(new BridgedERC20(address(eVault))));
-
         vm.deal(Alice, 1 ether);
         vm.deal(Bob, 1 ether);
     }
@@ -49,7 +47,6 @@ contract TestERC20Vault is CommonTest {
         taikoInbox = new PrankTaikoInbox();
 
         register("bridge", address(tBridge));
-        register("bridged_erc20", address(new BridgedERC20(address(tVault))));
         register("taiko", address(taikoInbox));
 
         // TODO(fix): shall we use "tVault" below?
@@ -337,8 +334,18 @@ contract TestERC20Vault is CommonTest {
         BridgedERC20V2_WithHelloWorld newBridgedContract =
             new BridgedERC20V2_WithHelloWorld(address(tVault));
         vm.stopPrank();
+
+        // A bridged token deployed by the vault reads its implementation from the vault, so it can
+        // no longer be upgraded on its own, not even by its owner...
         vm.prank(deployer);
+        vm.expectRevert("Function must be called through active proxy");
         BridgedERC20(payable(bridgedAddressAfter)).upgradeTo(address(newBridgedContract));
+
+        // ...it is upgraded by upgrading the vault to an implementation that names the new one.
+        ERC20Vault newVaultImpl =
+            new ERC20Vault(address(resolver), address(0), address(newBridgedContract));
+        vm.prank(deployer);
+        tVault.upgradeTo(address(newVaultImpl));
 
         vm.prank(Alice);
         try CanSayHelloWorld(bridgedAddressAfter).helloWorld() {

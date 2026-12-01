@@ -55,22 +55,17 @@ contract TestERC20Vault_quotaRecall is CommonTest {
         // The vault and the quota manager reference each other through immutables, so wire them
         // up the way mainnet did: bind the quota manager to the vault proxy, then upgrade the
         // proxy to an implementation that carries the quota manager.
-        eVault = ERC20Vault(
-            deploy({
-                name: "erc20_vault",
-                impl: address(new ERC20Vault(address(resolver), address(0))),
-                data: abi.encodeCall(ERC20Vault.init, (address(0)))
-            })
-        );
+        eVault = deployERC20Vault();
         qm = deployQuotaManager(address(0), address(eVault));
-        eVault.upgradeTo(address(new ERC20Vault(address(resolver), address(qm))));
+        // The upgrade keeps the bridged token implementation the vault was deployed with.
+        address bridgedTokenImpl = eVault.bridgedTokenImpl();
+        eVault.upgradeTo(address(new ERC20Vault(address(resolver), address(qm), bridgedTokenImpl)));
         assertEq(address(eVault.quotaManager()), address(qm));
+        assertEq(eVault.bridgedTokenImpl(), bridgedTokenImpl);
 
         eERC20Token1 = new FreeMintERC20Token("ERC20", "ERC20");
         eERC20Token1.mint(address(eVault));
         qm.updateQuota(address(eERC20Token1), uint104(TOKEN_QUOTA));
-
-        register("bridged_erc20", address(new BridgedERC20(address(eVault))));
     }
 
     function setUpOnTaiko() internal override {
@@ -79,7 +74,6 @@ contract TestERC20Vault_quotaRecall is CommonTest {
         );
         tBridge = new PrankDestBridge(eVault);
         register("bridge", address(tBridge));
-        register("bridged_erc20", address(new BridgedERC20(address(eVault))));
         // The vault a `sendToken` from Ethereum addresses on Taiko.
         register("erc20_vault", tVault);
     }

@@ -276,33 +276,108 @@ abstract contract CommonTest is Test, Script {
         );
     }
 
+    /// @dev Deploys an ERC20Vault without quota manager whose bridged tokens run `BridgedERC20V2`.
     function deployERC20Vault() internal returns (ERC20Vault) {
-        return ERC20Vault(
+        return deployERC20Vault(address(0), type(BridgedERC20V2).creationCode);
+    }
+
+    /// @dev Deploys an ERC20Vault with a specific quota manager and bridged token implementation.
+    /// @param _quotaManager The quota manager, or zero for none.
+    /// @param _bridgedImplCreationCode The creation code of the bridged token implementation, e.g.
+    /// `type(BridgedERC20).creationCode`. Its only constructor argument must be the vault.
+    function deployERC20Vault(
+        address _quotaManager,
+        bytes memory _bridgedImplCreationCode
+    )
+        internal
+        returns (ERC20Vault vault_)
+    {
+        address proxy = predictVaultProxy();
+        address bridgedImpl = _deployBridgedTokenImpl(_bridgedImplCreationCode, proxy);
+        vault_ = ERC20Vault(
             deploy({
                 name: "erc20_vault",
-                impl: address(new ERC20Vault(address(resolver), address(0))),
+                impl: address(new ERC20Vault(address(resolver), _quotaManager, bridgedImpl)),
                 data: abi.encodeCall(ERC20Vault.init, (address(0)))
             })
         );
+        _checkVaultProxy(proxy, address(vault_));
     }
 
-    function deployERC721Vault() internal returns (ERC721Vault) {
-        return ERC721Vault(
+    /// @dev Deploys an ERC721Vault whose bridged tokens run `BridgedERC721`.
+    function deployERC721Vault() internal returns (ERC721Vault vault_) {
+        address proxy = predictVaultProxy();
+        address bridgedImpl = _deployBridgedTokenImpl(type(BridgedERC721).creationCode, proxy);
+        vault_ = ERC721Vault(
             deploy({
                 name: "erc721_vault",
-                impl: address(new ERC721Vault(address(resolver))),
+                impl: address(new ERC721Vault(address(resolver), bridgedImpl)),
                 data: abi.encodeCall(ERC721Vault.init, (address(0)))
             })
         );
+        _checkVaultProxy(proxy, address(vault_));
     }
 
-    function deployERC1155Vault() internal returns (ERC1155Vault) {
-        return ERC1155Vault(
+    /// @dev Deploys an ERC1155Vault whose bridged tokens run `BridgedERC1155`.
+    function deployERC1155Vault() internal returns (ERC1155Vault vault_) {
+        address proxy = predictVaultProxy();
+        address bridgedImpl = _deployBridgedTokenImpl(type(BridgedERC1155).creationCode, proxy);
+        vault_ = ERC1155Vault(
             deploy({
                 name: "erc1155_vault",
-                impl: address(new ERC1155Vault(address(resolver))),
+                impl: address(new ERC1155Vault(address(resolver), bridgedImpl)),
                 data: abi.encodeCall(ERC1155Vault.init, (address(0)))
             })
         );
+        _checkVaultProxy(proxy, address(vault_));
+    }
+
+    /// @dev Returns the address a vault proxy will be deployed at, provided the next three
+    /// contracts this test creates are, in this order, the bridged token implementation, the vault
+    /// implementation and the vault proxy. A bridged token implementation names its vault proxy in
+    /// an immutable and the vault implementation names the bridged token implementation in an
+    /// immutable, so the proxy address must be known before any of the three exists.
+    /// @dev A prank or broadcast also applies to CREATE: while `vm.startPrank`/`vm.startBroadcast`
+    /// is active all three contracts are created by the pranked account. A one time `vm.prank`/
+    /// `vm.broadcast` is consumed by the first of them, so the other two are created by this test.
+    function predictVaultProxy() internal returns (address) {
+        (VmSafe.CallerMode mode, address sender,) = vm.readCallers();
+        if (
+            mode == VmSafe.CallerMode.RecurrentPrank
+                || mode == VmSafe.CallerMode.RecurrentBroadcast
+        ) {
+            return vm.computeCreateAddress(sender, vm.getNonce(sender) + 2);
+        }
+
+        uint256 nonce = vm.getNonce(address(this));
+        return vm.computeCreateAddress(
+            address(this), mode == VmSafe.CallerMode.None ? nonce + 2 : nonce + 1
+        );
+    }
+
+    /// @dev Deploys a bridged token implementation bound to `_vault`.
+    /// @param _creationCode The creation code of the implementation.
+    /// @param _vault The vault (proxy) address, the implementation's only constructor argument.
+    /// @return impl_ The address of the deployed implementation.
+    function _deployBridgedTokenImpl(
+        bytes memory _creationCode,
+        address _vault
+    )
+        private
+        returns (address impl_)
+    {
+        bytes memory initCode = abi.encodePacked(_creationCode, abi.encode(_vault));
+        assembly {
+            impl_ := create(0, add(initCode, 0x20), mload(initCode))
+        }
+        require(impl_ != address(0), "bridged token impl deployment failed");
+    }
+
+    /// @dev Reverts if a vault proxy did not land on the address its bridged token implementation
+    /// was bound to.
+    /// @param _expected The address computed before the deployment.
+    /// @param _actual The address of the deployed vault proxy.
+    function _checkVaultProxy(address _expected, address _actual) private pure {
+        require(_expected == _actual, "vault proxy address mismatch");
     }
 }
