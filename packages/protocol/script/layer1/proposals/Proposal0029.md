@@ -68,7 +68,24 @@ Its `packages/protocol/contracts` tree matches its main base, `e598875fe`.
 The on-chain runtimes matched the local builds, including compiler metadata, after masking the
 compiler's immutable offsets. The TaikoToken implementation returned the ERC-1967 implementation
 slot from `proxiableUUID()`, and both templates reported their chain's vault from `erc20Vault()`.
-The fork tests pin each template's full deployed runtime hash.
+The fork tests pin the full deployed runtime hash of all three implementations.
+
+The metadata hash matches only after a full `pnpm install`. Foundry then auto-detects the
+`optimism/`, `p256-verifier/`, `risc0-ethereum/`, `sp1-contracts/`, and `urc/` remappings
+from `node_modules`, and remappings are part of the metadata. With a partial install the
+executable code still matches, but the metadata hash does not.
+
+Etherscan shows the TaikoToken implementation only as a Similar Match to
+`0xcc9AEbb03b8fe319cf92ba572407272e1f443f5a`. That contract is an identical build deployed
+earlier, at Ethereum block 26,535,094, by `0x1d2d1bb9d180541e88a6a682acf3f61c1605b190`. The
+same sender also deployed an L1 template at `0x76f5c29d114835de94155d4b6ff5a269bc24ba81`.
+Neither contract is used by this proposal. The two TaikoToken runtimes differ only in the
+contract's own address, which UUPS embeds as an immutable. The source Etherscan shows is
+therefore the deployed source, but the page names the other contract, and the TaikoToken
+codediff link loads that contract's verified source. Etherscan re-verifies a Similar Match as
+an exact match only after it whitelists the deployer. Until then, the `forge verify-bytecode`
+commands below check the creation bytecode independently. Both templates show an exact match
+on Etherscan and Taikoscan.
 
 To verify the creation bytecode, run these commands from `packages/protocol` at the deployed
 source commit with `ETHERSCAN_API_KEY`, `L1_RPC`, and `L2_RPC` set.

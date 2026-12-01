@@ -51,6 +51,17 @@ contract Proposal0029StandInHarness is Proposal0029Harness {
 
 contract Proposal0029Test is Test {
     string private constant _ACTION_FILE = "script/layer1/proposals/Proposal0029.action.md";
+    string private constant _SCRIPT_FILE = "script/layer1/proposals/Proposal0029.s.sol";
+    string private constant _RUNBOOK_FILE = "script/layer1/proposals/Proposal0029.md";
+
+    // What the proxy runs and the resolvers register before execution, for the codediff links.
+    address private constant _OUTGOING_TAIKO_TOKEN_IMPL =
+        0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106;
+    address private constant _OUTGOING_BRIDGED_ERC20_L1 =
+        0x9ccB9eBa4335096c5B64f050C3c734632D497c3b;
+    address private constant _OUTGOING_BRIDGED_ERC20_L2 =
+        0xD6601cdea5857338EbdEE4CF38298aff43f01431;
+
     address private constant _TAIKO_TOKEN_IMPL = address(0x1001);
     address private constant _BRIDGED_ERC20_IMPL_L1 = address(0x1002);
     address private constant _BRIDGED_ERC20_IMPL_L2 = address(0x2001);
@@ -153,6 +164,31 @@ contract Proposal0029Test is Test {
         );
     }
 
+    function test_codediffLinks_NameTheNewImplementations() external {
+        string[3] memory links = [
+            _codediffLink(_OUTGOING_TAIKO_TOKEN_IMPL, _proposal.TAIKO_TOKEN_NEW_IMPL_L1(), "1"),
+            _codediffLink(_OUTGOING_BRIDGED_ERC20_L1, _proposal.BRIDGED_ERC20_NEW_IMPL_L1(), "1"),
+            _codediffLink(
+                _OUTGOING_BRIDGED_ERC20_L2, _proposal.BRIDGED_ERC20_NEW_IMPL_L2(), "167000"
+            )
+        ];
+        string[3] memory names = ["TaikoToken", "L1 template", "L2 template"];
+
+        string memory script = vm.toLowercase(vm.readFile(_SCRIPT_FILE));
+        string memory runbook = vm.toLowercase(vm.readFile(_RUNBOOK_FILE));
+        for (uint256 i; i < links.length; ++i) {
+            // The script ends each link at a line break; the runbook wraps it in a Markdown link.
+            assertTrue(
+                vm.contains(script, string.concat(links[i], "\n")),
+                string.concat(_SCRIPT_FILE, ": ", names[i], " codediff link")
+            );
+            assertTrue(
+                vm.contains(runbook, string.concat(links[i], ")")),
+                string.concat(_RUNBOOK_FILE, ": ", names[i], " codediff link")
+            );
+        }
+    }
+
     function test_execute_L1ActionsUpgradeTokenPreserveOwnerAndBalanceAndRegisterTemplate()
         external
     {
@@ -200,6 +236,34 @@ contract Proposal0029Test is Test {
         assertEq(
             DefaultResolver(L1.SHARED_RESOLVER).resolve(1, LibNames.B_BRIDGED_ERC20, false),
             bridgedErc20Impl
+        );
+    }
+
+    /// @dev Builds a codediff link, lower-cased so the comparison ignores address checksums.
+    /// The terminator the caller appends keeps the L1 link, which ends in `chainid=1`, from
+    /// matching one that ends in `chainid=167000`.
+    /// @param _oldImpl The implementation or template in use before execution.
+    /// @param _newImpl The implementation or template the proposal installs.
+    /// @param _chainId The chain ID query value.
+    /// @return link_ The lower-cased codediff link.
+    function _codediffLink(
+        address _oldImpl,
+        address _newImpl,
+        string memory _chainId
+    )
+        private
+        pure
+        returns (string memory link_)
+    {
+        link_ = vm.toLowercase(
+            string.concat(
+                "https://codediff.taiko.xyz/?addr=",
+                vm.toString(_oldImpl),
+                "&newimpl=",
+                vm.toString(_newImpl),
+                "&chainid=",
+                _chainId
+            )
         );
     }
 

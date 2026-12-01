@@ -15,13 +15,21 @@ import { LibNames } from "src/shared/libs/LibNames.sol";
 /// from PR #22449 for new bridged tokens on L1 and L2.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0029 is BuildProposal {
+    // The codediff links compare each new implementation against the one the TaikoToken proxy
+    // runs or the resolver registers today (`addr`).
+    // `test_codediffLinks_NameTheNewImplementations` fails when a constant changes and its link,
+    // here or in `Proposal0029.md`, does not.
+
     /// @dev Set to the TaikoToken implementation deployed by DeployProposal0029L1.
+    /// https://codediff.taiko.xyz/?addr=0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106&newimpl=0x9A871574295b07d00afDbC3c4cFe26D230fa7810&chainid=1
     address public constant TAIKO_TOKEN_NEW_IMPL_L1 = 0x9A871574295b07d00afDbC3c4cFe26D230fa7810;
 
     /// @dev Set to the template deployed by DeployProposal0029L1.
+    /// https://codediff.taiko.xyz/?addr=0x9ccB9eBa4335096c5B64f050C3c734632D497c3b&newimpl=0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB&chainid=1
     address public constant BRIDGED_ERC20_NEW_IMPL_L1 = 0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB;
 
     /// @dev Set to the template deployed by DeployProposal0029L2.
+    /// https://codediff.taiko.xyz/?addr=0xD6601cdea5857338EbdEE4CF38298aff43f01431&newimpl=0xd39600c0055AE6F6acbFcc6a70230837273031C0&chainid=167000
     address public constant BRIDGED_ERC20_NEW_IMPL_L2 = 0xd39600c0055AE6F6acbFcc6a70230837273031C0;
 
     /// @dev Builds the Ethereum mainnet actions using the configured implementations.

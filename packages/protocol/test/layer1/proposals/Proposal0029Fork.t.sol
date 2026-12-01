@@ -25,6 +25,9 @@ contract Proposal0029ForkTest is Test {
         0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
     address private constant _TREASURY = 0x363e846B91AF677Fb82f709b6c35BD1AaFc6B3Da;
 
+    bytes32 private constant _L1_TAIKO_TOKEN_CODEHASH =
+        0x8772ce5a3d7656ef6b56f417bbc0a262ccb0aea7f8702c4979d1311e83d352ff;
+
     bytes32 private constant _L1_TEMPLATE_CODEHASH =
         0xa5d19458af34406d1c98c5508fdc5118ae0405225e0ee9d3bde9153245242bcd;
 
@@ -49,7 +52,11 @@ contract Proposal0029ForkTest is Test {
 
         Proposal0029Harness proposal = new Proposal0029Harness();
         address tokenImpl = proposal.TAIKO_TOKEN_NEW_IMPL_L1();
-        assertGt(tokenImpl.code.length, 0, "TaikoToken implementation has no code on L1");
+        assertEq(
+            tokenImpl.codehash,
+            _L1_TAIKO_TOKEN_CODEHASH,
+            "unexpected release TaikoToken implementation bytecode"
+        );
 
         address template = _checkTemplate(
             proposal.BRIDGED_ERC20_NEW_IMPL_L1(), L1.ERC20_VAULT, _L1_TEMPLATE_CODEHASH
@@ -59,6 +66,9 @@ contract Proposal0029ForkTest is Test {
         TokenState memory beforeUpgrade = _snapshot(token, timestamp);
         assertEq(beforeUpgrade.owner, L1.DAO_CONTROLLER);
         assertEq(uint8(uint256(beforeUpgrade.initializerSlot)), 2);
+        // The release implementation still reports current votes for non-voting accounts.
+        assertGt(token.getVotes(_TREASURY), 0, "treasury has no current votes before upgrade");
+        assertGt(token.getVotes(L1.ERC20_VAULT), 0, "vault has no current votes before upgrade");
 
         Controller.Action[] memory actions = proposal.l1Actions(tokenImpl, template);
         MainnetDAOController controller = MainnetDAOController(payable(L1.DAO_CONTROLLER));
