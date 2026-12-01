@@ -20,6 +20,8 @@ import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
 contract Proposal0029DryrunRecorder {
     bytes public batch;
 
+    /// @notice Records the encoded batch supplied by the proposal dry run.
+    /// @param _batch The encoded DAO actions.
     function dryrun(bytes calldata _batch) external {
         batch = _batch;
     }
@@ -27,10 +29,16 @@ contract Proposal0029DryrunRecorder {
 
 /// @dev Runs BuildProposal's production envelope builder before implementations are deployed.
 contract Proposal0029StandInHarness is Proposal0029Harness {
+    /// @dev Builds L1 actions with test implementation addresses.
+    /// @return actions_ The L1 actions.
     function buildL1Actions() internal pure override returns (Controller.Action[] memory actions_) {
         return buildL1Actions(address(0x1001), address(0x1002));
     }
 
+    /// @dev Builds L2 actions with a test implementation address.
+    /// @return executionId_ The governance execution ID.
+    /// @return gasLimit_ The message gas limit.
+    /// @return actions_ The L2 actions.
     function buildL2Actions()
         internal
         pure
@@ -67,17 +75,17 @@ contract Proposal0029Test is Test {
         _assertL2Actions(executionId, gasLimit, actions, _BRIDGED_ERC20_IMPL_L2);
     }
 
-    function test_buildL1Actions_RevertWhenTaikoTokenImplementationIsMissing() external {
+    function test_buildL1Actions_RevertWhen_TaikoTokenImplementationIsMissing() external {
         vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
         _proposal.l1Actions(address(0), _BRIDGED_ERC20_IMPL_L1);
     }
 
-    function test_buildL1Actions_RevertWhenBridgedERC20ImplementationIsMissing() external {
+    function test_buildL1Actions_RevertWhen_BridgedERC20ImplementationIsMissing() external {
         vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
         _proposal.l1Actions(_TAIKO_TOKEN_IMPL, address(0));
     }
 
-    function test_buildL2Actions_RevertWhenBridgedERC20ImplementationIsMissing() external {
+    function test_buildL2Actions_RevertWhen_BridgedERC20ImplementationIsMissing() external {
         vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
         _proposal.l2Actions(address(0));
     }
@@ -118,11 +126,6 @@ contract Proposal0029Test is Test {
     }
 
     function test_dryrunL1Actions_MatchesCommittedCalldataAndWrapsL2Registration() external {
-        if (_proposal.placeholdersPending()) {
-            vm.skip(true, "Proposal0029 implementations are not deployed yet");
-            return;
-        }
-
         bytes memory batch = _productionCalldata(_proposal);
 
         // Compare the committed payload to BuildProposal's production dryrun path.
@@ -150,7 +153,9 @@ contract Proposal0029Test is Test {
         );
     }
 
-    function test_execute_L1ActionsPreserveInitializedTokenStateAndRegisterTemplate() external {
+    function test_execute_L1ActionsUpgradeTokenPreserveOwnerAndBalanceAndRegisterTemplate()
+        external
+    {
         // Place real proxies at the addresses used by the proposal's actions.
         vm.cloneAccount(
             address(

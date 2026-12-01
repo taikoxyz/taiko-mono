@@ -16,7 +16,7 @@ import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
 import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
 
 /// @notice Runs the local upgrade and registration actions against mainnet state on each fork.
-/// @dev Before deployment, zero addresses are replaced with fork-local implementations. Provide
+/// @dev Use pre-execution forks with the deployed implementations. Provide
 /// pre-execution blocks with `L1_FORK_BLOCK` and `L2_FORK_BLOCK` to pin the rehearsal.
 /// L2 governance delivery and ERC20 delivery start at the receiver with `Bridge.context()`
 /// mocked on the local bridge. The bridge proof and relay paths are outside this rehearsal.
@@ -24,6 +24,12 @@ contract Proposal0029ForkTest is Test {
     bytes32 private constant _IMPL_SLOT =
         0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
     address private constant _TREASURY = 0x363e846B91AF677Fb82f709b6c35BD1AaFc6B3Da;
+
+    bytes32 private constant _L1_TEMPLATE_CODEHASH =
+        0xa5d19458af34406d1c98c5508fdc5118ae0405225e0ee9d3bde9153245242bcd;
+
+    bytes32 private constant _L2_TEMPLATE_CODEHASH =
+        0xab3f90daa8be5f6b5695ded585b0f68cfd80e04639433f0f5ad9765969f85d68;
 
     struct TokenState {
         address owner;
@@ -43,10 +49,11 @@ contract Proposal0029ForkTest is Test {
 
         Proposal0029Harness proposal = new Proposal0029Harness();
         address tokenImpl = proposal.TAIKO_TOKEN_NEW_IMPL_L1();
-        if (tokenImpl == address(0)) tokenImpl = address(new TaikoToken());
         assertGt(tokenImpl.code.length, 0, "TaikoToken implementation has no code on L1");
 
-        address template = _checkTemplate(proposal.BRIDGED_ERC20_NEW_IMPL_L1(), L1.ERC20_VAULT);
+        address template = _checkTemplate(
+            proposal.BRIDGED_ERC20_NEW_IMPL_L1(), L1.ERC20_VAULT, _L1_TEMPLATE_CODEHASH
+        );
         TaikoToken token = TaikoToken(L1.TAIKO_TOKEN);
         uint256 timestamp = block.timestamp - 1;
         TokenState memory beforeUpgrade = _snapshot(token, timestamp);
@@ -78,7 +85,9 @@ contract Proposal0029ForkTest is Test {
         if (!_selectFork("L2_FORK_URL", "L2_FORK_BLOCK", 167_000)) return;
 
         Proposal0029Harness proposal = new Proposal0029Harness();
-        address template = _checkTemplate(proposal.BRIDGED_ERC20_NEW_IMPL_L2(), L2.ERC20_VAULT);
+        address template = _checkTemplate(
+            proposal.BRIDGED_ERC20_NEW_IMPL_L2(), L2.ERC20_VAULT, _L2_TEMPLATE_CODEHASH
+        );
         (uint64 executionId,, Controller.Action[] memory actions) = proposal.l2Actions(template);
 
         _mockContext(L2.BRIDGE, L1.DAO_CONTROLLER, 1);
@@ -94,19 +103,22 @@ contract Proposal0029ForkTest is Test {
         _deliverNewToken(ERC20Vault(L2.ERC20_VAULT), L2.BRIDGE, 1, L1.ERC20_VAULT, template);
     }
 
-    /// @dev Uses the configured address when present, including during a partial address update.
+    /// @dev Checks the runtime of the release template and its local vault immutable.
     /// @param _configured The Proposal0029 constant for the fork's chain.
     /// @param _vault The vault the template must authorize to mint on this chain.
-    /// @return template_ The configured template or a fork-local stand-in for a placeholder.
+    /// @param _codehash The runtime hash from the deployment on this chain.
+    /// @return template_ The checked release template.
     function _checkTemplate(
         address _configured,
-        address _vault
+        address _vault,
+        bytes32 _codehash
     )
         private
+        view
         returns (address template_)
     {
-        template_ = _configured == address(0) ? address(new BridgedERC20V2(_vault)) : _configured;
-        assertGt(template_.code.length, 0, "template has no code on its chain");
+        template_ = _configured;
+        assertEq(template_.codehash, _codehash, "unexpected release template bytecode");
         assertEq(BridgedERC20V2(template_).erc20Vault(), _vault, "template has the wrong vault");
     }
 

@@ -10,11 +10,6 @@ import { Controller } from "src/shared/governance/Controller.sol";
 contract Proposal0029Harness is Proposal0029 {
     error NotSendMessage();
 
-    function placeholdersPending() external pure returns (bool) {
-        return TAIKO_TOKEN_NEW_IMPL_L1 == address(0) || BRIDGED_ERC20_NEW_IMPL_L1 == address(0)
-            || BRIDGED_ERC20_NEW_IMPL_L2 == address(0);
-    }
-
     /// @notice Runs the production builder and sends the DAO batch to the dryrun target.
     function exposedDryrunL1Actions() external {
         dryrunL1Actions();
@@ -32,10 +27,16 @@ contract Proposal0029Harness is Proposal0029 {
         return abi.decode(_data[4:], (IBridge.Message));
     }
 
+    /// @notice Returns the L1 actions configured for the release.
+    /// @return actions_ The L1 actions.
     function l1Actions() external pure returns (Controller.Action[] memory actions_) {
         return buildL1Actions();
     }
 
+    /// @notice Builds L1 actions using supplied implementation addresses.
+    /// @param _taikoTokenImpl The TaikoToken implementation.
+    /// @param _bridgedErc20Impl The Ethereum template.
+    /// @return actions_ The L1 actions.
     function l1Actions(
         address _taikoTokenImpl,
         address _bridgedErc20Impl
@@ -47,6 +48,10 @@ contract Proposal0029Harness is Proposal0029 {
         return buildL1Actions(_taikoTokenImpl, _bridgedErc20Impl);
     }
 
+    /// @notice Returns the L2 actions configured for the release.
+    /// @return executionId_ The governance execution ID.
+    /// @return gasLimit_ The message gas limit.
+    /// @return actions_ The L2 actions.
     function l2Actions()
         external
         pure
@@ -55,6 +60,11 @@ contract Proposal0029Harness is Proposal0029 {
         return buildL2Actions();
     }
 
+    /// @notice Builds L2 actions using the supplied template address.
+    /// @param _bridgedErc20Impl The Taiko template.
+    /// @return executionId_ The governance execution ID.
+    /// @return gasLimit_ The message gas limit.
+    /// @return actions_ The L2 actions.
     function l2Actions(address _bridgedErc20Impl)
         external
         pure
