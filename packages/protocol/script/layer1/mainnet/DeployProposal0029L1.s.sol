@@ -17,10 +17,7 @@ contract DeployProposal0029L1 is Script {
     function run() external {
         require(block.chainid == 1, WrongChain());
 
-        uint256 privateKey = vm.envUint("PRIVATE_KEY");
-        require(privateKey != 0, "PRIVATE_KEY not set");
-
-        vm.startBroadcast(privateKey);
+        vm.startBroadcast();
         TaikoToken tokenImpl = new TaikoToken();
         BridgedERC20V2 template = new BridgedERC20V2(LibL1Addrs.ERC20_VAULT);
         vm.stopBroadcast();

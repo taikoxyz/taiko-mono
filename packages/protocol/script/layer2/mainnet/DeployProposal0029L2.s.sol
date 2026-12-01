@@ -13,10 +13,7 @@ contract DeployProposal0029L2 is Script {
     function run() external {
         require(block.chainid == 167_000, WrongChain());
 
-        uint256 privateKey = vm.envUint("PRIVATE_KEY");
-        require(privateKey != 0, "PRIVATE_KEY not set");
-
-        vm.startBroadcast(privateKey);
+        vm.startBroadcast();
         BridgedERC20V2 template = new BridgedERC20V2(LibL2Addrs.ERC20_VAULT);
         vm.stopBroadcast();
 

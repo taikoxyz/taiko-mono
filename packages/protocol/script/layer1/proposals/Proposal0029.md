@@ -54,15 +54,18 @@ implementation slots, including the L2 TAIKO proxy that uses `BridgedTaikoToken`
 
 Run from `packages/protocol` with the implementation source pinned to a commit on `main`
 that includes #22449, using the same commit and build profiles for verification. Set
-`L1_RPC`, `L2_RPC`, `PRIVATE_KEY`, and `ETHERSCAN_API_KEY` in the deployment environment.
+`L1_RPC`, `L2_RPC`, `ETHERSCAN_API_KEY`, and `DEPLOYER` (the public address of the deployer).
+Use an existing Foundry keystore named `mainnet-deployer`, or import one with
+`cast wallet import mainnet-deployer --interactive`. Enter its password at the Forge prompt.
+Simulate each command first by omitting `--account mainnet-deployer --broadcast --verify`.
 
 ```bash
 FOUNDRY_PROFILE=layer1 forge script \
   script/layer1/mainnet/DeployProposal0029L1.s.sol:DeployProposal0029L1 \
-  --rpc-url "$L1_RPC" --broadcast --verify
+  --rpc-url "$L1_RPC" --sender "$DEPLOYER" --account mainnet-deployer --broadcast --verify
 FOUNDRY_PROFILE=layer2 forge script \
   script/layer2/mainnet/DeployProposal0029L2.s.sol:DeployProposal0029L2 \
-  --rpc-url "$L2_RPC" --broadcast --verify
+  --rpc-url "$L2_RPC" --sender "$DEPLOYER" --account mainnet-deployer --broadcast --verify
 ```
 
 Copy the three logged addresses into `Proposal0029.s.sol`. Check that each implementation has
