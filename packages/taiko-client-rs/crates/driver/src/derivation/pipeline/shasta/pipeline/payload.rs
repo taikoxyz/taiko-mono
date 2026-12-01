@@ -417,7 +417,8 @@ impl ShastaDerivationPipeline {
         let derived_block = self.prepare_block(block, state, ctx).await?;
         let BlockDerivationContext { payload, parent_hash, is_final_block, .. } = derived_block;
 
-        let outcome = applier.apply_payload(&payload, parent_hash, finalized_block_hash).await?;
+        let outcome =
+            applier.apply_payload(&payload, parent_hash, finalized_block_hash, None).await?;
         let header = outcome.block.header.clone().into_consensus();
         *state = state.advance(header, block.anchor_block_number)?;
 
@@ -1065,3 +1066,6 @@ mod tests {
 
 #[cfg(test)]
 mod finality_tests;
+
+#[cfg(test)]
+mod boundary_vectors;

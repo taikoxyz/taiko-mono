@@ -121,10 +121,14 @@ where
                     });
                 }
 
-                let outcome =
-                    self.applier.apply_payload(payload, parent_hash, None).await.map_err(
-                        |err| DriverError::PreconfInjectionFailed { block_number, source: err },
-                    )?;
+                let outcome = self
+                    .applier
+                    .apply_payload(payload, parent_hash, None, preconf.expected_block_hash())
+                    .await
+                    .map_err(|err| DriverError::PreconfInjectionFailed {
+                        block_number,
+                        source: err,
+                    })?;
                 Ok(vec![outcome])
             }
             ProductionInput::L1ProposalLog(_) => Err(UnsupportedInputError.into()),
@@ -191,11 +195,12 @@ mod tests {
         calls: Arc<Mutex<u64>>,
         expected_parent: u64,
         parent_hash: B256,
+        expected_block_hashes: Arc<Mutex<Vec<Option<B256>>>>,
     }
 
     impl MockApplier {
         fn new(expected_parent: u64, parent_hash: B256) -> Self {
-            Self { calls: Arc::new(Mutex::new(0)), expected_parent, parent_hash }
+            Self { expected_parent, parent_hash, ..Default::default() }
         }
         fn calls(&self) -> u64 {
             *self.calls.lock().unwrap()
@@ -209,9 +214,11 @@ mod tests {
             _payload: &TaikoPayloadAttributes,
             _parent_hash: B256,
             _finalized_block_hash: Option<B256>,
+            expected_block_hash: Option<B256>,
         ) -> Result<EngineBlockOutcome, EngineSubmissionError> {
             let mut guard = self.calls.lock().unwrap();
             *guard += 1;
+            self.expected_block_hashes.lock().unwrap().push(expected_block_hash);
             let block: RpcBlock<TxEnvelope> = RpcBlock::<TxEnvelope>::default();
             let payload_id = PayloadId::new([0u8; 8]);
             Ok(EngineBlockOutcome { block, payload_id })
@@ -283,7 +290,11 @@ mod tests {
         let parent_hash = B256::from([1u8; 32]);
         let applier = MockApplier::new(0, parent_hash);
         let path = PreconfirmationPath::new(applier.clone());
-        let payload = Arc::new(PreconfPayload::new(sample_payload(1), parent_hash));
+        let block_hash = B256::from([3u8; 32]);
+        let payload = Arc::new(
+            PreconfPayload::new(sample_payload(1), parent_hash)
+                .with_expected_block_hash(block_hash),
+        );
 
         let rt = Runtime::new().unwrap();
         let outcomes = rt
@@ -292,6 +303,7 @@ mod tests {
 
         assert_eq!(applier.calls(), 1);
         assert_eq!(outcomes.len(), 1);
+        assert_eq!(*applier.expected_block_hashes.lock().unwrap(), vec![Some(block_hash)]);
     }
 
     #[test]

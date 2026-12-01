@@ -102,6 +102,7 @@ func NewEthClient(ctx context.Context, url string, timeout time.Duration) (*EthC
 	// Get chainID.
 	chainID, err := ethClient.ChainID(ctx)
 	if err != nil {
+		client.Close()
 		return nil, err
 	}
 

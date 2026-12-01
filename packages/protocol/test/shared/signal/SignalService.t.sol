@@ -3,10 +3,12 @@ pragma solidity ^0.8.24;
 
 import "../CommonTest.sol";
 import "src/shared/common/EssentialContract.sol";
+import { EtnaSignalService } from "src/shared/signal/EtnaSignalService.sol";
 import "src/shared/signal/ICheckpointStore.sol";
 import "src/shared/signal/SignalService.sol";
 
 contract TestSignalService is CommonTest {
+    address private constant BEACON_ROOTS = 0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02;
     address private constant AUTHORIZED_SYNCER =
         address(uint160(uint256(keccak256("authorized_syncer"))));
     address private constant REMOTE_SIGNAL_SERVICE = 0x604C61d6618AaCdF7a7A2Fe4c42E35Ecba32AE75;
@@ -112,6 +114,33 @@ contract TestSignalService is CommonTest {
         signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
     }
 
+    /// @notice The Bridge relies on this to tell a signal service that verifies from one that
+    /// executes no code: a signal from the zero address is rejected, whatever the chain, the
+    /// signal and the proof.
+    function testFuzz_verifySignalReceived_RevertWhen_AppIsZeroAddress(
+        uint64 _chainId,
+        bytes32 _signal,
+        bytes calldata _proof
+    )
+        public
+    {
+        vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
+        signalService.verifySignalReceived(_chainId, address(0), _signal, _proof);
+    }
+
+    /// @notice Nor can a signal from the zero address be proven, so the received-signal cache
+    /// never holds an entry that would let one verify with an empty proof.
+    function testFuzz_proveSignalReceived_RevertWhen_AppIsZeroAddress(
+        uint64 _chainId,
+        bytes32 _signal,
+        bytes calldata _proof
+    )
+        public
+    {
+        vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
+        signalService.proveSignalReceived(_chainId, address(0), _signal, _proof);
+    }
+
     function test_verifySignalReceived_RevertWhen_OnlyDeprecatedCacheExists() public {
         bytes32 slot = signalService.getSignalSlot(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL);
         bytes32 deprecatedCacheSlot = keccak256(abi.encode(slot, uint256(253)));
@@ -211,6 +240,29 @@ contract TestSignalService is CommonTest {
         vm.chainId(originalChainId);
     }
 
+    /// @notice The read-only path the Bridge relies on: a valid proof is accepted on its own
+    /// merits, and verifying it does not cache the signal, so an empty proof is still rejected
+    /// afterwards.
+    function test_verifySignalReceived_AcceptsValidProofWithoutCaching() public {
+        _saveCheckpoint(VALID_PROOF_BLOCK_ID, VALID_PROOF_STATE_ROOT);
+
+        uint64 originalChainId = uint64(block.chainid);
+        vm.chainId(167_001);
+
+        vm.record();
+        signalService.verifySignalReceived(
+            SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, VALID_SIGNAL_PROOF
+        );
+        (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(signalService));
+        assertGt(reads.length, 0, "signal service storage was not read");
+        assertEq(writes.length, 0, "signal service storage was written");
+
+        vm.expectRevert(SignalService.SS_SIGNAL_NOT_RECEIVED.selector);
+        signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
+
+        vm.chainId(originalChainId);
+    }
+
     function test_proveSignalReceived_RevertWhen_BlockIdTruncates() public {
         _saveCheckpoint(VALID_PROOF_BLOCK_ID, VALID_PROOF_STATE_ROOT);
 
@@ -229,6 +281,127 @@ contract TestSignalService is CommonTest {
         signalService.proveSignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, proof);
 
         vm.chainId(originalChainId);
+    }
+
+    function test_getCheckpoint_EtnaUpgradePreservesLegacyRecordSlots() public {
+        uint48 height = uint48(VALID_PROOF_BLOCK_ID);
+        _saveCheckpoint(height, VALID_PROOF_STATE_ROOT);
+        EtnaSignalService etna = _upgradeSignalService(false);
+        assertEq(etna.VERSION(), 1);
+        assertEq(etna.getStateRoot(height), VALID_PROOF_STATE_ROOT);
+        assertEq(etna.getCheckpoint(height).stateRoot, VALID_PROOF_STATE_ROOT);
+        etna.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, VALID_SIGNAL_PROOF);
+
+        // The retired hash word precedes the state root in each version-1 record at slot 254.
+        bytes32 hashSlot = _checkpointHashSlot(height);
+        bytes32 rootSlot = bytes32(uint256(hashSlot) + 1);
+        bytes32 nextRoot = keccak256("updated state");
+        vm.prank(AUTHORIZED_SYNCER);
+        etna.saveCheckpoint(ICheckpointStore.Checkpoint(height, bytes32(0), nextRoot));
+        assertEq(vm.load(address(etna), hashSlot), VALID_BLOCK_HASH);
+        assertEq(vm.load(address(etna), rootSlot), nextRoot);
+        assertEq(etna.getCheckpoint(height).blockHash, bytes32(0));
+        assertEq(etna.getStateRoot(height), nextRoot);
+    }
+
+    function test_saveCheckpoint_EtnaStoresOnlyRootAndEmitsSuppliedHash() public {
+        EtnaSignalService etna = _upgradeSignalService(false);
+        vm.expectEmit(address(etna));
+        emit ICheckpointStore.CheckpointSaved(20, VALID_BLOCK_HASH, VALID_PROOF_STATE_ROOT);
+        _saveCheckpoint(20, VALID_PROOF_STATE_ROOT);
+        ICheckpointStore.Checkpoint memory cp = etna.getCheckpoint(20);
+        assertEq(cp.blockNumber, 20);
+        assertEq(cp.blockHash, bytes32(0));
+        assertEq(cp.stateRoot, VALID_PROOF_STATE_ROOT);
+        assertEq(vm.load(address(etna), _checkpointHashSlot(20)), bytes32(0));
+
+        vm.expectRevert(SignalService.SS_UNAUTHORIZED.selector);
+        etna.saveCheckpoint(cp);
+        vm.prank(AUTHORIZED_SYNCER);
+        vm.expectRevert(SignalService.SS_INVALID_CHECKPOINT.selector);
+        etna.saveCheckpoint(ICheckpointStore.Checkpoint(21, VALID_BLOCK_HASH, bytes32(0)));
+    }
+
+    function test_getStateRoot_EtnaL1OnlyUsesStoredCheckpoints() public {
+        EtnaSignalService etna = _upgradeSignalService(false);
+        _saveCheckpoint(1, VALID_PROOF_STATE_ROOT);
+        uint64 timestamp = (uint64(1) << 48) + 1;
+        vm.mockCall(BEACON_ROOTS, abi.encode(timestamp), abi.encode(VALID_PROOF_STATE_ROOT));
+        vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
+        etna.getStateRoot(timestamp);
+    }
+
+    function test_saveCheckpoint_EtnaL2OnlyWritesOnSuccessfulZeroBeaconRead() public {
+        EtnaSignalService etna = _upgradeSignalService(true);
+        bytes memory query = abi.encode(block.timestamp);
+        ICheckpointStore.Checkpoint memory cp =
+            ICheckpointStore.Checkpoint(7, bytes32(0), VALID_PROOF_STATE_ROOT);
+
+        vm.etch(BEACON_ROOTS, hex"");
+        vm.startPrank(AUTHORIZED_SYNCER);
+        vm.expectRevert(EtnaSignalService.SS_CHECKPOINTS_CLOSED.selector);
+        etna.saveCheckpoint(cp);
+        vm.mockCall(BEACON_ROOTS, query, hex"00");
+        vm.expectRevert(EtnaSignalService.SS_CHECKPOINTS_CLOSED.selector);
+        etna.saveCheckpoint(cp);
+        vm.mockCall(BEACON_ROOTS, query, abi.encode(VALID_PROOF_STATE_ROOT));
+        vm.expectRevert(EtnaSignalService.SS_CHECKPOINTS_CLOSED.selector);
+        etna.saveCheckpoint(cp);
+        vm.mockCall(BEACON_ROOTS, query, abi.encode(bytes32(0)));
+        etna.saveCheckpoint(cp);
+        vm.stopPrank();
+
+        vm.mockCall(BEACON_ROOTS, abi.encode(uint256(7)), abi.encode(keccak256("another root")));
+        assertEq(etna.getStateRoot(7), cp.stateRoot);
+    }
+
+    function test_proveSignalReceived_EtnaL2UsesFullTimestampWithoutCaching() public {
+        EtnaSignalService etna = _upgradeSignalService(true);
+        ISignalService.HopProof[] memory proofs =
+            abi.decode(VALID_SIGNAL_PROOF, (ISignalService.HopProof[]));
+        uint64 timestamp = uint64(VALID_PROOF_BLOCK_ID) + (uint64(1) << 48);
+        proofs[0].blockId = timestamp;
+        bytes memory proof = abi.encode(proofs);
+        bytes memory query = abi.encode(timestamp);
+
+        vm.mockCall(BEACON_ROOTS, query, abi.encode(bytes32(0)));
+        vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
+        etna.getStateRoot(timestamp);
+
+        vm.mockCall(BEACON_ROOTS, query, abi.encode(VALID_PROOF_STATE_ROOT));
+        assertEq(etna.getStateRoot(timestamp), VALID_PROOF_STATE_ROOT);
+        etna.proveSignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, proof);
+        vm.mockCall(BEACON_ROOTS, query, abi.encode(keccak256("different root")));
+        vm.expectRevert(SignalService.SS_INVALID_CHECKPOINT.selector);
+        etna.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, proof);
+        vm.mockCallRevert(BEACON_ROOTS, query, hex"");
+        vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
+        etna.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, proof);
+        // Once its EIP-4788 entry is gone the signal needs a fresh proof: nothing was cached.
+        vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
+        etna.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
+    }
+
+    function test_proveSignalReceived_EtnaWritesNoCacheAndIgnoresEarlierCache() public {
+        _saveCheckpoint(VALID_PROOF_BLOCK_ID, VALID_PROOF_STATE_ROOT);
+        // The Unzen implementation caches the signal, as a Bridge claim does today.
+        signalService.proveSignalReceived(
+            SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, VALID_SIGNAL_PROOF
+        );
+        signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
+
+        EtnaSignalService etna = _upgradeSignalService(false);
+        vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
+        etna.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
+        vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
+        etna.proveSignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
+
+        vm.record();
+        uint256 cacheOps =
+            etna.proveSignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, VALID_SIGNAL_PROOF);
+        (, bytes32[] memory writes) = vm.accesses(address(etna));
+        assertEq(cacheOps, 0);
+        assertEq(writes.length, 0, "Etna proveSignalReceived wrote storage");
     }
 
     // ---------------------------------------------------------------
@@ -292,6 +465,19 @@ contract TestSignalService is CommonTest {
 
         vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
         signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
+    }
+
+    function _upgradeSignalService(bool usesBeaconRoots) private returns (EtnaSignalService) {
+        EtnaSignalService impl = new EtnaSignalService(
+            AUTHORIZED_SYNCER, REMOTE_SIGNAL_SERVICE, address(0), usesBeaconRoots
+        );
+        vm.prank(deployer);
+        signalService.upgradeTo(address(impl));
+        return EtnaSignalService(address(signalService));
+    }
+
+    function _checkpointHashSlot(uint48 height) private pure returns (bytes32) {
+        return keccak256(abi.encode(height, keccak256(abi.encode(uint256(1), uint256(254)))));
     }
 
     function _deployWithPauser(address pauser) private returns (SignalService) {

@@ -47,16 +47,10 @@ func createPayloadAndSetHead(
 		"parentHash", meta.Parent.Hash(),
 		"l1Origin", meta.L1Origin,
 	)
-	// Insert a Anchor.anchorV4 transaction at transactions list head,
-	// then encode the transactions list.
-	txListBytes, err := rlp.EncodeToBytes(append([]*types.Transaction{anchorTx}, meta.Txs...))
+	txListBytes, err := preparePayloadTransactions(meta.createExecutionPayloadsMetaData, anchorTx)
 	if err != nil {
-		log.Error("Encode txList error", "blockID", meta.BlockID, "error", err)
-		return nil, fmt.Errorf("failed to encode transaction list for block %d: %w", meta.BlockID, err)
+		return nil, err
 	}
-
-	// Increase the gas limit for the anchor block.
-	meta.GasLimit += consensus.AnchorV3V4GasLimit
 
 	// Update execution payload id for the L1 origin.
 	var (
@@ -82,6 +76,30 @@ func createPayloadAndSetHead(
 		txListBytes,
 		meta.VerifiedCheckpoint,
 	)
+}
+
+// preparePayloadTransactions prepends the anchor transaction and reserves its header gas.
+func preparePayloadTransactions(
+	meta *createExecutionPayloadsMetaData,
+	anchorTx *types.Transaction,
+) ([]byte, error) {
+	// Insert a Anchor.anchorV4 transaction at transactions list head,
+	// then encode the transactions list.
+	txListBytes, err := encodeAnchoredTransactions(anchorTx, meta.Txs)
+	if err != nil {
+		log.Error("Encode txList error", "blockID", meta.BlockID, "error", err)
+		return nil, fmt.Errorf("failed to encode transaction list for block %d: %w", meta.BlockID, err)
+	}
+
+	// Increase the gas limit for the anchor block.
+	meta.GasLimit += consensus.AnchorV3V4GasLimit
+
+	return txListBytes, nil
+}
+
+// encodeAnchoredTransactions encodes the anchor-first list without changing gas or candidates.
+func encodeAnchoredTransactions(anchorTx *types.Transaction, candidates types.Transactions) ([]byte, error) {
+	return rlp.EncodeToBytes(append(types.Transactions{anchorTx}, candidates...))
 }
 
 // createExecutionPayloadsAndSetHead creates a new execution payloads through Engine APIs,
@@ -164,6 +182,24 @@ func createExecutionPayloads(
 		"signature", common.Bytes2Hex(attributes.L1Origin.Signature[:]),
 	)
 
+	// Preparing a payload can move the head to its parent and overwrites the L1 origin stored at
+	// its height, so keep both to restore them if the built block does not have the expected hash.
+	var (
+		prevHead     *types.Header
+		prevL1Origin *rawdb.L1Origin
+	)
+	if meta.ExpectedBlockHash != nil {
+		if prevHead, err = cli.L2.HeaderByNumber(ctx, nil); err != nil {
+			return nil, fmt.Errorf("failed to fetch L2 head: %w", err)
+		}
+		if prevL1Origin, err = cli.L2.L1OriginByID(ctx, meta.BlockID); err != nil {
+			if err.Error() != ethereum.NotFound.Error() {
+				return nil, fmt.Errorf("failed to get L1Origin by ID %d: %w", meta.BlockID, err)
+			}
+			prevL1Origin = nil
+		}
+	}
+
 	// Step 1, prepare a payload
 	fcRes, err := cli.L2Engine.ForkchoiceUpdate(
 		ctx,
@@ -199,6 +235,22 @@ func createExecutionPayloads(
 		"withdrawalsHash", payload.WithdrawalsHash,
 	)
 
+	if meta.ExpectedBlockHash != nil && payload.BlockHash != *meta.ExpectedBlockHash {
+		if err := restoreHead(ctx, cli, prevHead); err != nil {
+			return nil, err
+		}
+		if prevL1Origin != nil {
+			if _, err := cli.L2Engine.UpdateL1Origin(ctx, prevL1Origin); err != nil {
+				return nil, fmt.Errorf("failed to restore L1Origin %d: %w", meta.BlockID, err)
+			}
+		}
+		return nil, &preconf.BlockHashMismatchError{
+			BlockID:  meta.BlockID.Uint64(),
+			Expected: *meta.ExpectedBlockHash,
+			Actual:   payload.BlockHash,
+		}
+	}
+
 	// Step 3, execute the payload
 	execStatus, err := cli.L2Engine.NewPayload(ctx, payload)
 	if err != nil {
@@ -209,6 +261,19 @@ func createExecutionPayloads(
 	}
 
 	return payload, nil
+}
+
+// restoreHead sets the head back to the given block after a prepared payload is discarded.
+func restoreHead(ctx context.Context, cli *rpc.Client, head *types.Header) error {
+	fcRes, err := cli.L2Engine.ForkchoiceUpdate(ctx, &engine.ForkchoiceStateV1{HeadBlockHash: head.Hash()}, nil)
+	if err != nil {
+		return fmt.Errorf("failed to restore head %s: %w", head.Hash(), err)
+	}
+	if fcRes.PayloadStatus.Status != engine.VALID {
+		return fmt.Errorf("unexpected ForkchoiceUpdate response status when restoring head: %s", fcRes.PayloadStatus.Status)
+	}
+
+	return nil
 }
 
 // isKnownCanonicalProposal checks if all blocks in the given proposal are in the canonical chain already,
@@ -253,7 +318,7 @@ func isKnownCanonicalProposal(
 				return fmt.Errorf("failed to assemble execution payload creation metadata: %w", err)
 			}
 
-			b, err := rlp.EncodeToBytes(append([]*types.Transaction{anchorTx}, createExecutionPayloadsMetaData.Txs...))
+			b, err := encodeAnchoredTransactions(anchorTx, createExecutionPayloadsMetaData.Txs)
 			if err != nil {
 				return fmt.Errorf("failed to RLP encode tx list: %w", err)
 			}
@@ -464,23 +529,15 @@ func assembleCreateExecutionPayloadMeta(
 	parent *types.Header,
 	blockIndex int,
 ) (*createExecutionPayloadsMetaData, *types.Transaction, error) {
-	if !metadata.IsShasta() {
-		return nil, nil, fmt.Errorf("metadata is not for post-Shasta fork blocks")
+	plan, err := assembleShastaBlockPlan(metadata, sourcePayload, parent, blockIndex)
+	if err != nil {
+		return nil, nil, err
 	}
-	if blockIndex >= len(sourcePayload.BlockPayloads) {
-		return nil, nil, fmt.Errorf("block index %d out of bounds (%d)", blockIndex, len(sourcePayload.BlockPayloads))
-	}
-
 	var (
 		meta          = metadata.Shasta()
-		blockID       = new(big.Int).Add(parent.Number, common.Big1)
-		blockInfo     = sourcePayload.BlockPayloads[blockIndex]
-		anchorBlockID = new(big.Int).SetUint64(blockInfo.AnchorBlockNumber)
+		blockID       = plan.payload.BlockID
+		anchorBlockID = plan.anchorBlockID
 	)
-	mixHash, err := encoding.CalculateShastaMixHash(parent.Difficulty, blockID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to calculate mix hash: %w", err)
-	}
 
 	baseFee, err := cli.CalculateBaseFee(ctx, parent)
 	if err != nil {
@@ -519,10 +576,44 @@ func assembleCreateExecutionPayloadMeta(
 		return nil, nil, fmt.Errorf("failed to create ShastaAnchor.anchorV4 transaction: %w", err)
 	}
 
+	plan.payload.BaseFee = baseFee
+	return plan.payload, anchorTx, nil
+}
+
+// shastaBlockPlan contains the pure metadata and L1 anchor target used by payload assembly.
+type shastaBlockPlan struct {
+	payload       *createExecutionPayloadsMetaData
+	anchorBlockID *big.Int
+}
+
+// assembleShastaBlockPlan selects block fields before the RPC and anchor-signing boundary.
+func assembleShastaBlockPlan(
+	metadata metadata.TaikoProposalMetaData,
+	sourcePayload *derivation.DerivationSourcePayload,
+	parent *types.Header,
+	blockIndex int,
+) (*shastaBlockPlan, error) {
+	if !metadata.IsShasta() {
+		return nil, fmt.Errorf("metadata is not for post-Shasta fork blocks")
+	}
+	if blockIndex >= len(sourcePayload.BlockPayloads) {
+		return nil, fmt.Errorf("block index %d out of bounds (%d)", blockIndex, len(sourcePayload.BlockPayloads))
+	}
+	var (
+		meta          = metadata.Shasta()
+		blockID       = new(big.Int).Add(parent.Number, common.Big1)
+		blockInfo     = sourcePayload.BlockPayloads[blockIndex]
+		anchorBlockID = new(big.Int).SetUint64(blockInfo.AnchorBlockNumber)
+	)
+	mixHash, err := encoding.CalculateShastaMixHash(parent.Difficulty, blockID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to calculate mix hash: %w", err)
+	}
+
 	// Encode extraData with basefeeSharingPctg and proposal ID.
 	extraData, err := encoding.EncodeShastaExtraData(meta.GetEventData().BasefeeSharingPctg, meta.GetEventData().Id)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to encode extraData: %w", err)
+		return nil, fmt.Errorf("failed to encode extraData: %w", err)
 	}
 
 	// Set proposalID only for the last block in the proposal.
@@ -531,7 +622,7 @@ func assembleCreateExecutionPayloadMeta(
 		proposalID = meta.GetEventData().Id
 	}
 
-	return &createExecutionPayloadsMetaData{
+	payload := &createExecutionPayloadsMetaData{
 		BlockID:               blockID,
 		ProposalID:            proposalID,
 		ExtraData:             extraData,
@@ -548,8 +639,8 @@ func assembleCreateExecutionPayloadMeta(
 		},
 		Txs:         blockInfo.Transactions,
 		Withdrawals: make([]*types.Withdrawal, 0),
-		BaseFee:     baseFee,
-	}, anchorTx, nil
+	}
+	return &shastaBlockPlan{payload: payload, anchorBlockID: anchorBlockID}, nil
 }
 
 // updateL1OriginForBlocks updates L1 origin for a proposal's blocks with the given parameters.
@@ -736,9 +827,16 @@ func InsertPreconfBlockFromEnvelope(
 	payloadID := args.Id()
 
 	var (
-		u256BaseFee    = uint256.Int(envelope.Payload.BaseFeePerGas)
-		safeCheckpoint *verifiedCheckpoint
+		u256BaseFee       = uint256.Int(envelope.Payload.BaseFeePerGas)
+		safeCheckpoint    *verifiedCheckpoint
+		expectedBlockHash *common.Hash
 	)
+
+	// Envelopes built locally through the preconfirmation API carry no block hash yet. When an
+	// envelope carries one, the block built from it must have that hash.
+	if envelope.Payload.BlockHash != (common.Hash{}) {
+		expectedBlockHash = &envelope.Payload.BlockHash
+	}
 
 	// The checkpoint lookup must use the rpc.Client for this L1 environment.
 	// Passing a client from another L1 network would make the cached checkpoint invalid.
@@ -778,8 +876,9 @@ func InsertPreconfBlockFromEnvelope(
 				IsForcedInclusion:  envelope.IsForcedInclusion,
 				BuildPayloadArgsID: payloadID,
 			},
-			BaseFee:     u256BaseFee.ToBig(),
-			Withdrawals: make([]*types.Withdrawal, 0),
+			BaseFee:           u256BaseFee.ToBig(),
+			Withdrawals:       make([]*types.Withdrawal, 0),
+			ExpectedBlockHash: expectedBlockHash,
 		},
 		decompressedTxs,
 		safeCheckpoint,

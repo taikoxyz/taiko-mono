@@ -32,6 +32,8 @@ contract Bridge is EssentialResolverContract, IBridge {
     struct ProcessingStats {
         uint32 gasUsedInFeeCalc;
         uint32 proofSize;
+        // Always zero: the bridge no longer caches received signals. Kept so the
+        // MessageProcessed event signature does not change.
         uint32 numCacheOps;
         bool processedByRelayer;
     }
@@ -50,9 +52,6 @@ contract Bridge is EssentialResolverContract, IBridge {
 
     ///@dev The max proof size for a message to be processable by a relayer.
     uint256 public constant RELAYER_MAX_PROOF_BYTES = 200_000;
-
-    /// @dev The amount of gas not to charge fee per cache operation.
-    uint256 private constant _GAS_REFUND_PER_CACHE_OPERATION = 20_000;
 
     /// @dev Gas limit for sending Ether, used as the CALL gas operand — a callee-only budget (a
     /// value-bearing CALL additionally grants the callee the unchanged 2,300 stipend). The
@@ -275,7 +274,7 @@ contract Bridge is EssentialResolverContract, IBridge {
             revert B_MESSAGE_NOT_SENT();
         }
 
-        _proveSignalReceived(
+        _checkSignalReceived(
             signalService, signalForFailedMessage(msgHash), _message.destChainId, _proof
         );
 
@@ -300,10 +299,12 @@ contract Bridge is EssentialResolverContract, IBridge {
     }
 
     /// @inheritdoc IBridge
-    /// @dev To ensure successful execution, we recommend this transaction's gas limit not to be
-    /// smaller than:
-    /// `(message.gasLimit - GAS_RESERVE) * 64 / 63 + GAS_RESERVE`,
-    /// Or we can use a simplified rule: `tx.gaslimit = message.gaslimit * 102%`.
+    /// @dev For a relayed invocation of a recipient that has code, let g be the message gas
+    /// limit minus getMessageMinGasLimit(data.length), floored at zero. When g is nonzero, the
+    /// gas reading in _checkInvocationGas must cover g + (g - 1) / 63 plus the CALL overhead
+    /// budget.
+    /// Estimate the full transaction on the destination fork to include proof verification,
+    /// memory expansion, status writes and payouts.
     function processMessage(
         Message calldata _message,
         bytes calldata _proof
@@ -337,8 +338,7 @@ contract Bridge is EssentialResolverContract, IBridge {
         _checkStatus(msgHash, Status.NEW);
 
         stats.proofSize = uint32(_proof.length);
-        stats.numCacheOps =
-            _proveSignalReceived(signalService, msgHash, _message.srcChainId, _proof);
+        _checkSignalReceived(signalService, msgHash, _message.srcChainId, _proof);
 
         uint256 refundAmount;
         if (_unableToInvokeMessageCall(_message, signalService)) {
@@ -364,6 +364,10 @@ contract Bridge is EssentialResolverContract, IBridge {
         // message stays RETRIABLE, its value remains in the bridge and is debited by retryMessage.
         _consumeEtherQuota(status_ == Status.DONE ? _message.value + _message.fee : _message.fee);
 
+        // Measure the portion of the status write charged to gasleft(). State gas paid
+        // from the reservoir is invisible to this estimate. Payout failure rolls back the write.
+        _updateMessageStatus(msgHash, status_);
+
         if (_message.fee != 0) {
             refundAmount += _message.fee;
 
@@ -377,7 +381,6 @@ contract Bridge is EssentialResolverContract, IBridge {
                     // exactly know if the txn is profitable or not.
                     // - need to have a buffer/small revenue to the realyer since it consumes
                     // maintenance and infra costs to operate
-                    uint256 refund = stats.numCacheOps * _GAS_REFUND_PER_CACHE_OPERATION;
                     // Taking into account the encoded message calldata cost, and can count with 16
                     // gas per bytes (vs. checking each and every byte if zero or non-zero)
                     stats.gasUsedInFeeCalc = uint32(
@@ -385,7 +388,10 @@ contract Bridge is EssentialResolverContract, IBridge {
                             - gasleft()
                     );
 
-                    uint256 gasCharged = refund.max(stats.gasUsedInFeeCalc) - refund;
+                    // Keep this a uint256 local. Multiplying the uint32 stats field by the uint64
+                    // `_message.fee` directly would be computed in uint64 and, in this unchecked
+                    // block, wrap silently.
+                    uint256 gasCharged = stats.gasUsedInFeeCalc;
                     uint256 maxFee = gasCharged * _message.fee / _message.gasLimit;
                     uint256 baseFee = gasCharged * block.basefee;
                     uint256 fee =
@@ -399,7 +405,6 @@ contract Bridge is EssentialResolverContract, IBridge {
 
         _message.destOwner.sendEtherAndVerify(refundAmount, _SEND_ETHER_GAS_LIMIT);
 
-        _updateMessageStatus(msgHash, status_);
         emit MessageProcessed(msgHash, _message, stats);
     }
 
@@ -583,15 +588,12 @@ contract Bridge is EssentialResolverContract, IBridge {
         address to = _message.to;
         uint256 value = _message.value;
         bytes memory data = _message.data;
-        uint256 gasLeft;
+        if (_shouldCheckForwardedGas) {
+            _checkInvocationGas(to, value, _gasLimit);
+        }
 
         assembly {
             success_ := call(_gasLimit, to, value, add(data, 0x20), mload(data), 0, 0)
-            gasLeft := gas()
-        }
-
-        if (_shouldCheckForwardedGas) {
-            _checkForwardedGas(gasLeft, _gasLimit);
         }
         _storeContext(bytes32(_PLACEHOLDER), address(uint160(_PLACEHOLDER)), uint64(_PLACEHOLDER));
     }
@@ -619,28 +621,26 @@ contract Bridge is EssentialResolverContract, IBridge {
         }
     }
 
-    /// @notice Checks if the signal was received and caches cross-chain data if requested.
+    /// @dev Reverts unless the signal was received. The check is read-only: it does not write the
+    /// signal service's received-signal cache. Both callers move the message out of NEW in the
+    /// same call and the signal is never verified again after that, so a cache entry would only
+    /// create a storage slot that is never read. Whether an empty proof can pass is up to the
+    /// signal service: one that keeps a received-signal cache accepts it for a signal cached
+    /// beforehand through its own `proveSignalReceived`.
     /// @param _signalService The signal service address.
     /// @param _signal The signal.
     /// @param _chainId The ID of the chain the signal is stored on.
     /// @param _proof The merkle inclusion proof.
-    /// @return numCacheOps_ Num of cached items
-    function _proveSignalReceived(
+    function _checkSignalReceived(
         ISignalService _signalService,
         bytes32 _signal,
         uint64 _chainId,
         bytes calldata _proof
     )
         private
-        returns (uint32 numCacheOps_)
+        view
     {
-        try _signalService.proveSignalReceived(
-            _chainId, resolve(_chainId, LibNames.B_BRIDGE, false), _signal, _proof
-        ) returns (
-            uint256 numCacheOps
-        ) {
-            numCacheOps_ = uint32(numCacheOps);
-        } catch {
+        if (!_isSignalReceived(_signalService, _signal, _chainId, _proof)) {
             revert B_SIGNAL_NOT_RECEIVED();
         }
     }
@@ -668,8 +668,13 @@ contract Bridge is EssentialResolverContract, IBridge {
         return Context(msgHash, from, srcChainId);
     }
 
-    /// @notice Checks if the signal was received.
-    /// This is the 'readonly' version of _proveSignalReceived.
+    /// @notice Checks if the signal was received, without writing any state.
+    /// @dev `verifySignalReceived` returns nothing, so a call that executes no code looks the same
+    /// as a successful verification. That is what a proxy or fork router pointed at an address
+    /// without code does: every call succeeds with empty return data. The second call below is a
+    /// control for that case. No signal can come from the zero address and every real signal
+    /// service rejects one, so if the control succeeds the signal service is not verifying
+    /// anything and the first answer is not trusted.
     /// @param _signalService The signal service address.
     /// @param _signal The signal.
     /// @param _chainId The ID of the chain the signal is stored on.
@@ -687,10 +692,15 @@ contract Bridge is EssentialResolverContract, IBridge {
     {
         try _signalService.verifySignalReceived(
             _chainId, resolve(_chainId, LibNames.B_BRIDGE, false), _signal, _proof
-        ) {
-            return true;
-        } catch {
+        ) { }
+        catch {
             return false;
+        }
+
+        try _signalService.verifySignalReceived(_chainId, address(0), _signal, "") {
+            return false;
+        } catch {
+            return true;
         }
     }
 
@@ -742,61 +752,40 @@ contract Bridge is EssentialResolverContract, IBridge {
     // Private Functions
     // ---------------------------------------------------------------
 
-    /// @dev Suggested by OpenZeppelin and copied from
-    /// https://github.com/OpenZeppelin/openzeppelin-contracts/
-    /// blob/83c7e45092dac350b070c421cd2bf7105616cf1a/contracts/
-    /// metatx/ERC2771Forwarder.sol#L327C1-L370C6
-    ///
-    /// @dev Checks if the requested gas was correctly forwarded to the callee.
-    /// As a consequence of https://eips.ethereum.org/EIPS/eip-150[EIP-150]:
-    /// - At most `gasleft() - floor(gasleft() / 64)` is forwarded to the callee.
-    /// - At least `floor(gasleft() / 64)` is kept in the caller.
-    ///
-    /// It reverts consuming all the available gas if the forwarded gas is not the requested gas.
-    ///
-    /// IMPORTANT: The `gasLeft` parameter should be measured exactly at the end of the forwarded
-    /// call.
-    /// Any gas consumed in between will make room for bypassing this check.
-    function _checkForwardedGas(uint256 _gasLeft, uint256 _gasRequested) private pure {
-        // To avoid insufficient gas griefing attacks, as referenced in
-        // https://ronan.eth.limo/blog/ethereum-gas-dangers/
-        //
-        // A malicious relayer can attempt to shrink the gas forwarded so that the underlying call
-        // reverts out-of-gas
-        // but the forwarding itself still succeeds. In order to make sure that the subcall received
-        // sufficient gas,
-        // we will inspect gasleft() after the forwarding.
-        //
-        // Let X be the gas available before the subcall, such that the subcall gets at most X * 63
-        // / 64.
-        // We can't know X after CALL dynamic costs, but we want it to be such that X * 63 / 64 >=
-        // req.gas.
-        // Let Y be the gas used in the subcall. gasleft() measured immediately after the subcall
-        // will be gasleft() = X - Y.
-        // If the subcall ran out of gas, then Y = X * 63 / 64 and gasleft() = X - Y = X / 64.
-        // Under this assumption req.gas / 63 > gasleft() is true is true if and only if
-        // req.gas / 63 > X / 64, or equivalently req.gas > X * 63 / 64.
-        // This means that if the subcall runs out of gas we are able to detect that insufficient
-        // gas was passed.
-        //
-        // We will now also see that req.gas / 63 > gasleft() implies that req.gas >= X * 63 / 64.
-        // The contract guarantees Y <= req.gas, thus gasleft() = X - Y >= X - req.gas.
-        // -    req.gas / 63 > gasleft()
-        // -    req.gas / 63 >= X - req.gas
-        // -    req.gas >= X * 63 / 64
-        // In other words if req.gas < X * 63 / 64 then req.gas / 63 <= gasleft(), thus if the
-        // relayer behaves honestly
-        // the forwarding does not revert.
-        if (_gasLeft < _gasRequested / 63) {
-            // We explicitly trigger invalid opcode to consume all gas and bubble-up the effects,
-            // since
-            // neither revert or assert consume all gas since Solidity 0.8.20
-            // https://docs.soliditylang.org/en/v0.8.20/control-structures.html#panic-via-assert-and-error-via-require
-            // / @solidity memory-safe-assembly
-            assembly {
-                invalid()
+    /// @dev Checks the EIP-150 forwarding cap before CALL. The input is already in memory
+    /// and CALL has no output buffer, so the instruction only needs account and value costs.
+    /// @param _to The CALL target.
+    /// @param _value The Ether value sent with the CALL.
+    /// @param _gas The gas the CALL must be able to forward.
+    function _checkInvocationGas(address _to, uint256 _value, uint256 _gas) private view {
+        // A target without code executes nothing, so the gas forwarded to it cannot matter.
+        // Precompiles have no code but do execute, so they stay under the check.
+        if (_to.code.length == 0 && uint160(_to) > 0xffff) return;
+
+        // Reserve 1,000 gas for instructions between GAS and CALL. Recheck the allowance
+        // after compiler changes. Reserve 3,000 for a cold EIP-7702 delegate under EIP-8038.
+        uint256 callOverhead = 1000 + 3000;
+        if (_value == 0) {
+            callOverhead += 100; // The code size read above warmed the target.
+        } else {
+            // CALL charges the 100 warm access plus EIP-8038's CALL_VALUE (9,000 account
+            // write + 2,300 stipend) before applying EIP-150. The callee receives the
+            // stipend on top of the gas operand.
+            callOverhead += 100 + 9000 + 2300;
+            if (_to.codehash == bytes32(0)) {
+                // Only an unfunded precompile gets here. EIP-1052 returns zero for a dead
+                // account. Budget the full EIP-8037 creation cost (120 bytes at 1,530
+                // gas/byte) in case the reservoir is empty. This includes 158,600 gas of
+                // extra headroom over Osaka's charge.
+                callOverhead += 183_600;
             }
         }
+
+        uint256 available = gasleft();
+        if (available < callOverhead) revert B_INSUFFICIENT_INVOCATION_GAS();
+        available -= callOverhead;
+        // EIP-150 keeps floor(available / 64) in the caller before any value stipend.
+        if (available - available / 64 < _gas) revert B_INSUFFICIENT_INVOCATION_GAS();
     }
 
     function _checkSameChain(uint64 _chainId) internal view {
@@ -812,6 +801,7 @@ contract Bridge is EssentialResolverContract, IBridge {
     // ---------------------------------------------------------------
 
     error B_RECALL_DISABLED();
+    error B_INSUFFICIENT_INVOCATION_GAS();
     error B_INVALID_CHAINID();
     error B_INVALID_CONTEXT();
     error B_INVALID_FEE();

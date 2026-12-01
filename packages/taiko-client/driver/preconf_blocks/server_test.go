@@ -2,6 +2,7 @@ package preconfblocks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -13,15 +14,192 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/labstack/echo/v4"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/preconf"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 )
+
+func TestValidateExecutionPayloadExtraData(t *testing.T) {
+	server := new(PreconfBlockAPIServer)
+	for _, tt := range []struct {
+		name      string
+		extraData eth.BytesMax32
+		wantErr   string
+	}{
+		{"empty", nil, "invalid Shasta extra data length"},
+		{"short", []byte{0, 0, 0, 0, 0, 1}, "invalid Shasta extra data length"},
+		{"long", []byte{0, 0, 0, 0, 0, 0, 0, 1}, "invalid Shasta extra data length"},
+		{"out of range", []byte{101, 0, 0, 0, 0, 0, 1}, "base fee sharing percentage"},
+		{"minimum", []byte{0, 0, 0, 0, 0, 0, 1}, "only one transaction list is allowed"},
+		{"maximum", []byte{100, 0, 0, 0, 0, 0, 1}, "only one transaction list is allowed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := server.ValidateExecutionPayload(&eth.ExecutionPayload{
+				Timestamp:     1,
+				FeeRecipient:  common.Address{1},
+				GasLimit:      1,
+				BaseFeePerGas: eth.Uint256Quantity{1},
+				ExtraData:     tt.extraData,
+			})
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestValidateP2PExecutionPayloadTxListSize(t *testing.T) {
+	server := new(PreconfBlockAPIServer)
+	newPayload := func(txList []byte) *eth.ExecutionPayload {
+		compressed, err := utils.Compress(txList)
+		require.NoError(t, err)
+
+		return &eth.ExecutionPayload{
+			Timestamp:     1,
+			FeeRecipient:  common.Address{1},
+			GasLimit:      1,
+			BaseFeePerGas: eth.Uint256Quantity{1},
+			ExtraData:     []byte{0, 0, 0, 0, 0, 0, 1},
+			Transactions:  []eth.Data{compressed},
+		}
+	}
+
+	var (
+		remotePeer = peer.ID("remote")
+		oversized  = newPayload(make([]byte, maxP2PDecompressedTxListBytes+1))
+	)
+	require.ErrorContains(t, server.validateP2PExecutionPayload(remotePeer, oversized), "exceeds")
+	// Payloads built through the preconfirmation API keep the full transactions list, and so do
+	// replays from the local cache, which can hold such payloads.
+	require.ErrorContains(t, server.ValidateExecutionPayload(oversized), "invalid RLP bytes")
+	require.ErrorContains(t, server.validateP2PExecutionPayload("", oversized), "invalid RLP bytes")
+
+	require.ErrorContains(
+		t,
+		server.validateP2PExecutionPayload(remotePeer, newPayload([]byte{0xc0})),
+		"empty transactions list",
+	)
+}
+
+func TestTryPutEnvelopeIntoCacheRejectsInvalidExtraData(t *testing.T) {
+	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue()}
+	hash := common.Hash{1}
+	server.tryPutEnvelopeIntoCache(&eth.ExecutionPayloadEnvelope{
+		ExecutionPayload: &eth.ExecutionPayload{
+			BlockNumber: 1,
+			BlockHash:   hash,
+			ExtraData:   []byte{101, 0, 0, 0, 0, 0, 1},
+		},
+	}, "")
+	require.False(t, server.envelopesCache.hasExact(1, hash))
+}
+
+type stubPreconfBlockChainSyncer struct {
+	err error
+}
+
+func (s *stubPreconfBlockChainSyncer) InsertPreconfBlocksFromEnvelopes(
+	context.Context,
+	[]*preconf.Envelope,
+	bool,
+) ([]*types.Header, error) {
+	return nil, s.err
+}
+
+func TestInsertPreconfBlocksFromEnvelopesEvictsMismatchedEnvelope(t *testing.T) {
+	mismatched := &preconf.Envelope{
+		Payload: &eth.ExecutionPayload{BlockNumber: 2, BlockHash: common.Hash{2}},
+	}
+	other := &preconf.Envelope{
+		Payload: &eth.ExecutionPayload{BlockNumber: 3, BlockHash: common.Hash{3}},
+	}
+
+	server := &PreconfBlockAPIServer{
+		envelopesCache: newEnvelopeQueue(),
+		chainSyncer: &stubPreconfBlockChainSyncer{err: fmt.Errorf(
+			"failed to insert preconfirmation block 2: %w",
+			&preconf.BlockHashMismatchError{BlockID: 2, Expected: common.Hash{2}, Actual: common.Hash{4}},
+		)},
+	}
+	server.envelopesCache.put(2, mismatched)
+	server.envelopesCache.put(3, other)
+
+	_, err := server.insertPreconfBlocksFromEnvelopes(context.Background(), []*preconf.Envelope{mismatched, other}, true)
+	var mismatch *preconf.BlockHashMismatchError
+	require.ErrorAs(t, err, &mismatch)
+	require.False(t, server.envelopesCache.hasExact(2, common.Hash{2}))
+	require.True(t, server.envelopesCache.hasExact(3, common.Hash{3}))
+
+	// Other insertion errors leave the cache unchanged.
+	server.chainSyncer = &stubPreconfBlockChainSyncer{err: errors.New("engine unavailable")}
+	_, err = server.insertPreconfBlocksFromEnvelopes(context.Background(), []*preconf.Envelope{other}, true)
+	require.ErrorContains(t, err, "engine unavailable")
+	require.True(t, server.envelopesCache.hasExact(3, common.Hash{3}))
+}
+
+// recordingChainSyncer inserts envelopes in order, and fails with a block hash mismatch on the
+// first envelope whose hash is in mismatched.
+type recordingChainSyncer struct {
+	mismatched map[common.Hash]bool
+	inserted   []*preconf.Envelope
+}
+
+func (r *recordingChainSyncer) InsertPreconfBlocksFromEnvelopes(
+	_ context.Context,
+	envelopes []*preconf.Envelope,
+	_ bool,
+) ([]*types.Header, error) {
+	for _, envelope := range envelopes {
+		if r.mismatched[envelope.Payload.BlockHash] {
+			return nil, fmt.Errorf(
+				"failed to insert preconfirmation block %d: %w",
+				envelope.Payload.BlockNumber,
+				&preconf.BlockHashMismatchError{
+					BlockID:  uint64(envelope.Payload.BlockNumber),
+					Expected: envelope.Payload.BlockHash,
+					Actual:   common.Hash{0xff},
+				},
+			)
+		}
+		r.inserted = append(r.inserted, envelope)
+	}
+	return make([]*types.Header, len(envelopes)), nil
+}
+
+func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
+	newEnvelope := func(id uint64, hash, parentHash common.Hash) *preconf.Envelope {
+		return &preconf.Envelope{Payload: &eth.ExecutionPayload{
+			BlockNumber: eth.Uint64Quantity(id),
+			BlockHash:   hash,
+			ParentHash:  parentHash,
+		}}
+	}
+	var (
+		parent = newEnvelope(1, common.Hash{1}, common.Hash{})
+		a2     = newEnvelope(2, common.Hash{2}, parent.Payload.BlockHash)
+		a3     = newEnvelope(3, common.Hash{3}, a2.Payload.BlockHash)
+		// Same chain length as a3, and cached last so it is the first longest chain found.
+		d3 = newEnvelope(3, common.Hash{0xd3}, a2.Payload.BlockHash)
+	)
+
+	syncer := &recordingChainSyncer{mismatched: map[common.Hash]bool{d3.Payload.BlockHash: true}}
+	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), chainSyncer: syncer}
+	for _, envelope := range []*preconf.Envelope{a2, a3, d3} {
+		server.envelopesCache.put(uint64(envelope.Payload.BlockNumber), envelope)
+	}
+	require.Equal(t, []*preconf.Envelope{a2, d3}, server.envelopesCache.getChildren(1, parent.Payload.BlockHash))
+
+	require.NoError(t, server.ImportChildBlocksFromCache(context.Background(), parent))
+	require.Equal(t, []*preconf.Envelope{a2, a3}, syncer.inserted)
+	require.False(t, server.envelopesCache.hasExact(3, d3.Payload.BlockHash))
+	require.Equal(t, uint64(3), server.highestUnsafeL2PayloadBlockID)
+}
 
 type PreconfBlockAPIServerTestSuite struct {
 	testutils.ClientTestSuite
@@ -230,6 +408,7 @@ func (s *PreconfBlockAPIServerTestSuite) TestTryPutEnvelopeIntoCache() {
 		ExecutionPayload: &eth.ExecutionPayload{
 			BlockNumber: eth.Uint64Quantity(new(big.Int).SetBytes(testutils.RandomBytes(32)).Uint64()),
 			BlockHash:   common.BytesToHash(testutils.RandomBytes(32)),
+			ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
 		},
 		Signature:         &[65]byte{},
 		IsForcedInclusion: &isForcedInculsion,

@@ -7,6 +7,11 @@
 /packages/protocol/contracts/**/*Verifier*.sol @dantaik @davidtaikocha @smtmfft
 /packages/protocol/contracts/layer1/preconf/** @dantaik @davidtaikocha @smtmfft
 
+# Formal specification
+/packages/formal/derivation/**           @dantaik @davidtaikocha @smtmfft
+/packages/formal/zk-gas/**               @dantaik @davidtaikocha @smtmfft
+/testdata/zk_gas_vectors/**     @dantaik @davidtaikocha @smtmfft
+
 # Client services
 /packages/taiko-client/**       @davidtaikocha @smtmfft
 /packages/taiko-client-rs/**    @davidtaikocha @smtmfft
