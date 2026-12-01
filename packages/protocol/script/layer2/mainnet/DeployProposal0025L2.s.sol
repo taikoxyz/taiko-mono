@@ -87,11 +87,15 @@ contract DeployProposal0025L2 is Script {
                 LibL2Addrs.SHARED_RESOLVER, LibL2Addrs.SIGNAL_SERVICE, address(0), address(0), false
             )
         );
-        deployment_.erc20VaultImpl = address(new ERC20Vault(LibL2Addrs.SHARED_RESOLVER, address(0)));
-        deployment_.erc721VaultImpl = address(new ERC721Vault(LibL2Addrs.SHARED_RESOLVER));
-        deployment_.erc1155VaultImpl = address(new ERC1155Vault(LibL2Addrs.SHARED_RESOLVER));
         deployment_.bridgedErc721Impl = address(new BridgedERC721(LibL2Addrs.ERC721_VAULT));
         deployment_.bridgedErc1155Impl = address(new BridgedERC1155(LibL2Addrs.ERC1155_VAULT));
+        deployment_.erc20VaultImpl = address(
+            new ERC20Vault(LibL2Addrs.SHARED_RESOLVER, address(0), LibL2Addrs.BRIDGED_ERC20)
+        );
+        deployment_.erc721VaultImpl =
+            address(new ERC721Vault(LibL2Addrs.SHARED_RESOLVER, deployment_.bridgedErc721Impl));
+        deployment_.erc1155VaultImpl =
+            address(new ERC1155Vault(LibL2Addrs.SHARED_RESOLVER, deployment_.bridgedErc1155Impl));
     }
 
     /// @dev Aborts if an immutable did not take the intended value.

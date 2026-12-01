@@ -99,12 +99,17 @@ contract DeployProposal0025L1 is Script {
                 false
             )
         );
-        deployment_.erc20VaultImpl =
-            address(new ERC20Vault(LibL1Addrs.SHARED_RESOLVER, LibL1Addrs.QUOTA_MANAGER));
-        deployment_.erc721VaultImpl = address(new ERC721Vault(LibL1Addrs.SHARED_RESOLVER));
-        deployment_.erc1155VaultImpl = address(new ERC1155Vault(LibL1Addrs.SHARED_RESOLVER));
         deployment_.bridgedErc721Impl = address(new BridgedERC721(LibL1Addrs.ERC721_VAULT));
         deployment_.bridgedErc1155Impl = address(new BridgedERC1155(LibL1Addrs.ERC1155_VAULT));
+        deployment_.erc20VaultImpl = address(
+            new ERC20Vault(
+                LibL1Addrs.SHARED_RESOLVER, LibL1Addrs.QUOTA_MANAGER, LibL1Addrs.BRIDGED_ERC20
+            )
+        );
+        deployment_.erc721VaultImpl =
+            address(new ERC721Vault(LibL1Addrs.SHARED_RESOLVER, deployment_.bridgedErc721Impl));
+        deployment_.erc1155VaultImpl =
+            address(new ERC1155Vault(LibL1Addrs.SHARED_RESOLVER, deployment_.bridgedErc1155Impl));
     }
 
     /// @dev Aborts if a constructor argument landed in the wrong position or the bridge allows

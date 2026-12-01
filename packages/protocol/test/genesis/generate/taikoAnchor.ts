@@ -200,6 +200,9 @@ async function generateContractConfigs(
         "UUPSUpgradeable",
         ["__self"],
     );
+    const baseVaultReferencesMap: any = getImmutableReference("BaseVault", [
+        "bridgedTokenImpl",
+    ]);
     const taikoAnchorReferencesMap: any = Object.assign(
         {},
         getImmutableReference("Anchor", ["checkpointStore", "l1ChainId"]),
@@ -378,6 +381,13 @@ async function generateContractConfigs(
                             32,
                         ),
                     },
+                    {
+                        id: baseVaultReferencesMap.bridgedTokenImpl.id,
+                        value: ethers.utils.hexZeroPad(
+                            addressMap.BridgedERC20Impl,
+                            32,
+                        ),
+                    },
                 ]),
                 addressMap,
             ),
@@ -422,6 +432,13 @@ async function generateContractConfigs(
                             32,
                         ),
                     },
+                    {
+                        id: baseVaultReferencesMap.bridgedTokenImpl.id,
+                        value: ethers.utils.hexZeroPad(
+                            addressMap.BridgedERC721Impl,
+                            32,
+                        ),
+                    },
                 ]),
                 addressMap,
             ),
@@ -463,6 +480,13 @@ async function generateContractConfigs(
                         id: essentialContractReferencesMap.__resolver.id,
                         value: ethers.utils.hexZeroPad(
                             addressMap.SharedResolver,
+                            32,
+                        ),
+                    },
+                    {
+                        id: baseVaultReferencesMap.bridgedTokenImpl.id,
+                        value: ethers.utils.hexZeroPad(
+                            addressMap.BridgedERC1155Impl,
                             32,
                         ),
                     },

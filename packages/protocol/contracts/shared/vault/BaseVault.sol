@@ -5,8 +5,8 @@ import "../bridge/IBridge.sol";
 import "../common/EssentialResolverContract.sol";
 import { LibBytes as LibBytesInternal } from "../libs/LibBytes.sol";
 import "../libs/LibNames.sol";
+import { BridgedTokenProxy, IBridgedTokenImplProvider } from "./BridgedTokenProxy.sol";
 import "@openzeppelin/contracts-upgradeable/utils/introspection/IERC165Upgradeable.sol";
-import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 /// @title INameSymbol
 /// @notice Interface for contracts that provide name() and symbol()
@@ -25,17 +25,36 @@ abstract contract BaseVault is
     EssentialResolverContract,
     IRecallableSender,
     IMessageInvocable,
-    IERC165Upgradeable
+    IERC165Upgradeable,
+    IBridgedTokenImplProvider
 {
     using LibBytesInternal for bytes;
+
+    /// @inheritdoc IBridgedTokenImplProvider
+    /// @dev Being an immutable, it only changes by upgrading the vault, which switches every
+    /// bridged token behind a `BridgedTokenProxy` to the new implementation at once. Bridged tokens
+    /// deployed earlier as ERC-1967 proxies are not affected.
+    address public immutable override bridgedTokenImpl;
 
     uint256[50] private __gap;
 
     error VAULT_INSUFFICIENT_FEE();
+    error VAULT_INVALID_BTOKEN_IMPL();
     error VAULT_INVALID_TO_ADDR();
     error VAULT_PERMISSION_DENIED();
 
-    constructor(address _resolver) EssentialResolverContract(_resolver) { }
+    /// @param _resolver The address resolver.
+    /// @param _bridgedTokenImpl The implementation of the bridged tokens deployed by this vault.
+    constructor(
+        address _resolver,
+        address _bridgedTokenImpl
+    )
+        EssentialResolverContract(_resolver)
+    {
+        // A proxy delegating to an address without code would succeed without doing anything.
+        if (_bridgedTokenImpl.code.length == 0) revert VAULT_INVALID_BTOKEN_IMPL();
+        bridgedTokenImpl = _bridgedTokenImpl;
+    }
 
     /// @notice Checks if the contract supports the given interface.
     /// @param _interfaceId The interface identifier.
@@ -69,6 +88,13 @@ abstract contract BaseVault is
         if (_to == address(0) || _to == resolve(_destChainId, name(), true)) {
             revert VAULT_INVALID_TO_ADDR();
         }
+    }
+
+    /// @dev Deploys and initializes a bridged token that runs `bridgedTokenImpl`.
+    /// @param _data The call that initializes the bridged token.
+    /// @return The address of the deployed bridged token.
+    function _deployBridgedTokenProxy(bytes memory _data) internal returns (address) {
+        return address(new BridgedTokenProxy(address(this), _data));
     }
 
     function safeSymbol(address _token) internal view returns (string memory symbol_) {

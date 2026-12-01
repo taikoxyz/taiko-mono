@@ -384,36 +384,62 @@ contract DeployProtocolOnL1 is DeployCapability {
         // bootstrapped with address(0), which disables the token quota check.
         address quotaManager = address(0);
 
+        // A bridged token implementation names its vault proxy in an immutable and the vault
+        // implementation names the bridged token implementation in an immutable. Each vault proxy
+        // address is therefore computed before the three contracts are deployed.
+        address deployer = vm.addr(vm.envUint("PRIVATE_KEY"));
+
         // Deploy ERC20 Vault
-        address erc20Vault = deployProxy({
-            name: "erc20_vault",
-            impl: address(new ERC20Vault(address(sharedResolver), quotaManager)),
-            data: abi.encodeCall(ERC20Vault.init, (owner)),
-            registerTo: sharedResolver
-        });
+        address erc20Vault = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 2);
+        address bridgedErc20 = address(new BridgedERC20(erc20Vault));
+        _checkVaultAddress(
+            erc20Vault,
+            deployProxy({
+                name: "erc20_vault",
+                impl: address(new ERC20Vault(sharedResolver, quotaManager, bridgedErc20)),
+                data: abi.encodeCall(ERC20Vault.init, (owner)),
+                registerTo: sharedResolver
+            })
+        );
 
         // Deploy ERC721 Vault
-        address erc721Vault = deployProxy({
-            name: "erc721_vault",
-            impl: address(new ERC721Vault(address(sharedResolver))),
-            data: abi.encodeCall(ERC721Vault.init, (owner)),
-            registerTo: sharedResolver
-        });
+        address erc721Vault = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 2);
+        address bridgedErc721 = address(new BridgedERC721(erc721Vault));
+        _checkVaultAddress(
+            erc721Vault,
+            deployProxy({
+                name: "erc721_vault",
+                impl: address(new ERC721Vault(sharedResolver, bridgedErc721)),
+                data: abi.encodeCall(ERC721Vault.init, (owner)),
+                registerTo: sharedResolver
+            })
+        );
 
         // Deploy ERC1155 Vault
-        address erc1155Vault = deployProxy({
-            name: "erc1155_vault",
-            impl: address(new ERC1155Vault(address(sharedResolver))),
-            data: abi.encodeCall(ERC1155Vault.init, (owner)),
-            registerTo: sharedResolver
-        });
-
-        // Deploy bridged token implementations
-        register(sharedResolver, "bridged_erc20", address(new BridgedERC20(erc20Vault)));
-        register(sharedResolver, "bridged_erc721", address(new BridgedERC721(address(erc721Vault))));
-        register(
-            sharedResolver, "bridged_erc1155", address(new BridgedERC1155(address(erc1155Vault)))
+        address erc1155Vault = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 2);
+        address bridgedErc1155 = address(new BridgedERC1155(erc1155Vault));
+        _checkVaultAddress(
+            erc1155Vault,
+            deployProxy({
+                name: "erc1155_vault",
+                impl: address(new ERC1155Vault(sharedResolver, bridgedErc1155)),
+                data: abi.encodeCall(ERC1155Vault.init, (owner)),
+                registerTo: sharedResolver
+            })
         );
+
+        // The vaults no longer read these entries; they are kept for off-chain tooling.
+        register(sharedResolver, "bridged_erc20", bridgedErc20);
+        register(sharedResolver, "bridged_erc721", bridgedErc721);
+        register(sharedResolver, "bridged_erc1155", bridgedErc1155);
+    }
+
+    /// @dev Aborts if a vault proxy did not land on the address its bridged token implementation
+    /// was bound to.
+    /// @param _expected The address computed before the deployment.
+    /// @param _actual The address of the deployed vault proxy.
+    function _checkVaultAddress(address _expected, address _actual) private pure {
+        require(_expected == _actual, "vault proxy address mismatch");
     }
 
     function _deployZKVerifiers(
