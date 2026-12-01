@@ -2,30 +2,13 @@ package processor
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
 )
-
-// etnaForkGuardSeconds is how long before the Etna fork the processor stops building legacy
-// proofs. L2 picks the proof format by the claim block's timestamp, so a legacy proof whose claim
-// lands after the fork reverts, and a reverted claim is dead-lettered. A send can keep
-// resubmitting for five to ten minutes (see DefaultPrivateRPCSendTimeout) and the node can lag the
-// chain, so the guard is ten minutes, judged by the later of the L2 head's time and the wall clock.
-const etnaForkGuardSeconds = 600
-
-// errLegacyProofAfterEtna marks a claim that failed with a legacy proof after the destination
-// reached the Etna fork. No legacy proof verifies there, so the message is retried, and proven
-// again with an Etna proof, rather than dead-lettered.
-var errLegacyProofAfterEtna = errors.New("legacy signal proof used after the Etna fork")
-
-// errEtnaForkUnknown marks a claim that failed with a legacy proof when whether the destination
-// had reached the Etna fork could not be read. The failure may be the fork's doing, so the message
-// is retried rather than dead-lettered.
-var errEtnaForkUnknown = errors.New("legacy signal proof failed and the Etna fork state is unknown")
 
 // proofTarget is what a signal proof is built against. Exactly one field is set.
 type proofTarget struct {
@@ -38,14 +21,14 @@ type proofTarget struct {
 // waitProofTarget waits until a proof for a message sent in source block blockNum can be built
 // and verified on the destination chain.
 //
-// Before the Etna fork, and always on a destination without an Etna timestamp, it waits for an
-// indexed CheckpointSaved event at or above blockNum. From the fork on, it waits for an Etna L2
-// block whose L1 anchor covers blockNum (see etnaAnchorFor). Within etnaForkGuardSeconds before
-// the fork, by the L2 head or the wall clock, it builds neither. Each round decides afresh, so a
-// wait that spans the fork switches paths.
+// On a destination SignalService that uses EIP-4788, once the L2 head is an Etna block, it waits
+// for an Etna L2 block whose L1 anchor covers blockNum (see etnaAnchorFor). Otherwise it waits for
+// an indexed CheckpointSaved event at or above blockNum that the destination SignalService can
+// read. A checkpoint proof stays valid across the fork, and each round decides afresh, so a wait
+// that spans the fork switches paths.
 //
 // It returns an error only when the context ends, the chain ID or the database fails. Errors from
-// the Etna reads are logged and retried at the next round.
+// the destination reads are logged and retried at the next round.
 func (p *Processor) waitProofTarget(
 	ctx context.Context,
 	ethClient ethClient,
@@ -87,14 +70,14 @@ func (p *Processor) proofTargetRound(
 	chainId uint64,
 	blockNum uint64,
 ) (*proofTarget, error) {
-	etnaTimestamp, supported, err := p.etnaTimestamp(ctx)
+	signalService, err := p.destSignalService(ctx)
 	if err != nil {
-		warnUnlessDone(ctx, "Failed to read the Etna timestamp", "error", err)
+		warnUnlessDone(ctx, "Failed to read the destination SignalService", "error", err)
 
 		return nil, nil
 	}
 
-	if supported {
+	if signalService.usesBeaconRoots {
 		head, err := p.destEthClient.HeaderByNumber(ctx, nil)
 		if err != nil {
 			warnUnlessDone(ctx, "Failed to read the destination head", "error", err)
@@ -102,16 +85,9 @@ func (p *Processor) proofTargetRound(
 			return nil, nil
 		}
 
-		now := uint64(p.currentTime().Unix())
-
-		switch {
-		case max(head.Time, now)+etnaForkGuardSeconds < etnaTimestamp:
-			// Before the fork, with time to land a claim: the legacy path below.
-		case head.Time < etnaTimestamp:
-			// Too close to the fork for a legacy proof, too early for an Etna one.
-			return nil, nil
-		default:
-			anchor, err := p.etnaAnchorFor(ctx, ethClient, head, etnaTimestamp, blockNum)
+		// From the fork on, no checkpoint is saved, so only an Etna proof can cover a new message.
+		if isEtnaBlock(head) {
+			anchor, err := p.etnaAnchorFor(ctx, ethClient, head, blockNum)
 			if err != nil {
 				warnUnlessDone(ctx, "Cannot build an Etna signal proof yet",
 					"blockIDWaitingFor", blockNum,
@@ -144,6 +120,25 @@ func (p *Processor) proofTargetRound(
 		return nil, nil
 	}
 
+	if signalService.address != (common.Address{}) {
+		found, err := p.hasCheckpoint(ctx, signalService.address, event.BlockID)
+		if err != nil {
+			warnUnlessDone(ctx, "Failed to read the destination checkpoint", "error", err)
+
+			return nil, nil
+		}
+
+		// Indexed before the destination SignalService's upgrade: wait for a newer checkpoint.
+		if !found {
+			slog.Info("checkpoint not readable on the destination",
+				"syncedBlockID", event.BlockID,
+				"blockIDWaitingFor", blockNum,
+			)
+
+			return nil, nil
+		}
+	}
+
 	slog.Info("checkpointSynced done",
 		"syncedBlockID", event.BlockID,
 		"blockIDWaitingFor", blockNum,
@@ -158,56 +153,4 @@ func warnUnlessDone(ctx context.Context, msg string, args ...any) {
 	if ctx.Err() == nil {
 		slog.Warn(msg, args...)
 	}
-}
-
-// claimError returns err, the failure of a claim, marked with errLegacyProofAfterEtna when the claim
-// carried a legacy proof and the destination has since reached the Etna fork, or with
-// errEtnaForkUnknown when that cannot be read. The guard keeps legacy proofs away from the fork,
-// but a claim can still outlive it: a send with no timeout can keep resubmitting past the fork,
-// and a cached read can miss the destination SignalService upgrade for up to a minute.
-// Both marks are transient, so the message is proven again rather than dead-lettered.
-func (p *Processor) claimError(ctx context.Context, etnaProof bool, err error) error {
-	if etnaProof {
-		return err
-	}
-
-	passed, forkErr := p.passedEtnaFork(ctx)
-
-	switch {
-	case forkErr != nil:
-		return fmt.Errorf("%w: %w (reading the fork state: %v)", errEtnaForkUnknown, err, forkErr)
-	case passed:
-		return fmt.Errorf("%w: %w", errLegacyProofAfterEtna, err)
-	default:
-		return err
-	}
-}
-
-// passedEtnaFork reports whether the destination has reached its Etna fork: the wall clock or the
-// destination's head is at or past the fork time. The wall clock counts because the head may come
-// from a node that lags the one that mined the claim. It reads the fork time afresh rather than
-// from the cache, which also refreshes the cache for every waiting message. It returns an error
-// when a read fails, since the fork state is then unknown.
-func (p *Processor) passedEtnaFork(ctx context.Context) (bool, error) {
-	p.etnaTimestamps.expire()
-
-	etnaTimestamp, supported, err := p.etnaTimestamp(ctx)
-	if err != nil {
-		return false, err
-	}
-
-	if !supported {
-		return false, nil
-	}
-
-	if uint64(p.currentTime().Unix()) >= etnaTimestamp {
-		return true, nil
-	}
-
-	head, err := p.destEthClient.HeaderByNumber(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-
-	return head.Time >= etnaTimestamp, nil
 }

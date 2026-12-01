@@ -719,28 +719,31 @@ func TestGenerateEncodedSignalProofUsesDestChainCheckpoint(t *testing.T) {
 	)
 
 	repo := mock.NewEventRepository()
-	repo.LatestCheckpointSyncedEventFunc = func(
+	repo.CheckpointSyncedEventByBlockNumberOrGreaterFunc = func(
 		ctx context.Context,
 		chainID uint64,
 		syncedChainID uint64,
-	) (uint64, error) {
+		blockNumber uint64,
+	) (*relayer.Event, error) {
 		if chainID != destChainID || syncedChainID != srcChainID {
-			return 0, errors.New("unexpected chain IDs")
+			return nil, errors.New("unexpected chain IDs")
 		}
 
-		return 10, nil
+		return &relayer.Event{BlockID: 10}, nil
 	}
 
-	ethClient := &mock.EthClient{}
+	ethClient := &chainIDClient{chainID: srcChainID}
 	prover, err := proof.New(ethClient)
 	assert.Nil(t, err)
+
+	caller := &recordingCaller{}
 
 	p := &Processor{
 		eventRepo:               repo,
 		srcChainId:              big.NewInt(int64(srcChainID)),
 		destChainId:             big.NewInt(int64(destChainID)),
 		srcEthClient:            ethClient,
-		srcCaller:               &mock.Caller{},
+		srcCaller:               caller,
 		prover:                  prover,
 		srcSignalService:        &mock.SignalService{},
 		srcSignalServiceAddress: common.HexToAddress("0x0000000000000000000000000000000000000001"),
@@ -764,9 +767,20 @@ func TestGenerateEncodedSignalProofUsesDestChainCheckpoint(t *testing.T) {
 		},
 	}
 
-	_, etnaProof, err := p.generateEncodedSignalProof(context.Background(), event)
+	_, err = p.generateEncodedSignalProof(context.Background(), event)
 	assert.Nil(t, err)
-	assert.False(t, etnaProof)
+	// The proof is built at the checkpoint the wait found.
+	assert.Equal(t, []string{"0xa"}, caller.blocks)
+}
+
+// chainIDClient is a source client on chain chainID.
+type chainIDClient struct {
+	mock.EthClient
+	chainID uint64
+}
+
+func (c *chainIDClient) ChainID(_ context.Context) (*big.Int, error) {
+	return new(big.Int).SetUint64(c.chainID), nil
 }
 
 type blockByNumberEthClient struct {
@@ -1117,7 +1131,7 @@ func (c *recordingCaller) CallContext(
 }
 
 func TestGenerateEncodedSignalProofUsesTheEtnaAnchor(t *testing.T) {
-	p, _, l1, _ := etnaFixture(testEtnaTimestamp)
+	p, _, l1, _ := etnaFixture()
 	caller := &recordingCaller{}
 	p.srcEthClient = l1
 	p.srcCaller = caller
@@ -1125,9 +1139,8 @@ func TestGenerateEncodedSignalProofUsesTheEtnaAnchor(t *testing.T) {
 	event := newProcessMessageEvent(0)
 	event.Raw.BlockNumber = testAnchorBase + 2
 
-	encoded, etnaProof, err := p.generateEncodedSignalProof(testContext(t), event)
+	encoded, err := p.generateEncodedSignalProof(testContext(t), event)
 	require.NoError(t, err)
-	assert.True(t, etnaProof)
 
 	// The proof carries the timestamp of the L2 block that recorded the root, and the storage
 	// proof comes from that block's L1 anchor.
@@ -1145,7 +1158,7 @@ func TestGenerateEncodedSignalProofUsesTheEtnaAnchor(t *testing.T) {
 }
 
 func TestGenerateEncodedSignalProofRejectsAnL1ReorgAfterTheWait(t *testing.T) {
-	p, _, l1, _ := etnaFixture(testEtnaTimestamp)
+	p, _, l1, _ := etnaFixture()
 	p.srcEthClient = l1
 
 	// The anchor block checks out during the wait, then is reorged before the proof reads it.
@@ -1154,37 +1167,10 @@ func TestGenerateEncodedSignalProofRejectsAnL1ReorgAfterTheWait(t *testing.T) {
 	event := newProcessMessageEvent(0)
 	event.Raw.BlockNumber = testAnchorBase + 2
 
-	encoded, _, err := p.generateEncodedSignalProof(testContext(t), event)
+	encoded, err := p.generateEncodedSignalProof(testContext(t), event)
 
 	// A transient error: the message is retried later rather than dead-lettered.
 	require.ErrorIs(t, err, proof.ErrStateRootMismatch)
 	assert.True(t, isTransientProcessMessageError(err))
 	assert.Nil(t, encoded)
-}
-
-func Test_ProcessMessage_retriesALegacyProofThatOutlivedTheFork(t *testing.T) {
-	p, _, _, destEtna := etnaFixture(testEtnaTimestamp)
-	p.destBridge = &mock.Bridge{MessageNotReceived: true}
-
-	// The SignalService was upgraded moments before the fork, but the cache still holds the read from
-	// before the upgrade. The wait therefore takes the legacy path, and the destination, now past
-	// the fork, cannot verify the legacy proof.
-	destEtna.etnaErr = errors.New("execution reverted")
-
-	_, supported, err := p.etnaTimestamp(context.Background())
-	require.NoError(t, err)
-	require.False(t, supported)
-
-	destEtna.etnaErr = nil
-
-	body, err := json.Marshal(queue.QueueMessageSentBody{Event: newProcessMessageEvent(1)})
-	require.NoError(t, err)
-
-	shouldRequeue, _, err := p.processMessage(testContext(t), queue.Message{Body: body})
-
-	// The failure is transient, so the message is retried with an Etna proof, not dead-lettered.
-	require.ErrorIs(t, err, errLegacyProofAfterEtna)
-	require.ErrorContains(t, err, "message not received")
-	assert.True(t, isTransientProcessMessageError(err))
-	assert.False(t, shouldRequeue)
 }

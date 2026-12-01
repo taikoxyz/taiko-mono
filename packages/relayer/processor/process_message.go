@@ -198,14 +198,14 @@ func (p *Processor) processMessage(
 		}
 	}
 
-	encodedSignalProof, etnaProof, err := p.generateEncodedSignalProof(ctx, msgBody.Event)
+	encodedSignalProof, err := p.generateEncodedSignalProof(ctx, msgBody.Event)
 	if err != nil {
 		return false, msgBody.TimesRetried, err
 	}
 
 	_, err = p.sendProcessMessageCall(ctx, msgBody.ID, msgBody.Event, encodedSignalProof)
 	if err != nil {
-		return false, msgBody.TimesRetried, p.claimError(ctx, etnaProof, err)
+		return false, msgBody.TimesRetried, err
 	}
 
 	messageStatus, err := p.destBridge.MessageStatus(&bind.CallOpts{
@@ -240,13 +240,12 @@ func (p *Processor) processMessage(
 }
 
 // generateEncodedSignalProof takes a MessageSent event and calls a
-// proof generation service to generate the source-chain proof. etnaProof reports whether the
-// proof is an Etna proof rather than a legacy checkpoint proof.
+// proof generation service to generate the source-chain proof.
 func (p *Processor) generateEncodedSignalProof(ctx context.Context,
-	event *bridge.BridgeMessageSent) (encodedSignalProof []byte, etnaProof bool, err error) {
+	event *bridge.BridgeMessageSent) ([]byte, error) {
 	target, err := p.waitProofTarget(ctx, p.srcEthClient, p.destChainId.Uint64(), event.Raw.BlockNumber)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 
 	key, err := p.srcSignalService.GetSignalSlot(&bind.CallOpts{
@@ -258,7 +257,7 @@ func (p *Processor) generateEncodedSignalProof(ctx context.Context,
 	)
 
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 
 	params := proof.SignalProofParams{
@@ -274,24 +273,11 @@ func (p *Processor) generateEncodedSignalProof(ctx context.Context,
 		params.BlockID = target.etna.l2Timestamp
 		params.StateRoot = target.etna.stateRoot
 	} else {
-		latestBlockID, err := p.eventRepo.LatestCheckpointSyncedEvent(ctx, p.destChainId.Uint64(), p.srcChainId.Uint64())
-		if err != nil {
-			return nil, false, err
-		}
-
-		if latestBlockID == 0 {
-			latestBlockID = event.Raw.BlockNumber
-			slog.Warn("no synced header found; using message block number",
-				"fallbackBlockNum", latestBlockID,
-				"srcChainId", p.srcChainId.Uint64(),
-				"destChainId", p.destChainId.Uint64(),
-			)
-		}
-
-		params.BlockNumber = latestBlockID
+		// The checkpoint the wait found the destination can read.
+		params.BlockNumber = target.checkpoint.BlockID
 	}
 
-	encodedSignalProof, err = p.prover.EncodedSignalProof(ctx, params)
+	encodedSignalProof, err := p.prover.EncodedSignalProof(ctx, params)
 
 	if err != nil {
 		slog.Error("error encoding signal proof",
@@ -307,10 +293,10 @@ func (p *Processor) generateEncodedSignalProof(ctx context.Context,
 			"blockID", params.BlockID,
 		)
 
-		return nil, false, err
+		return nil, err
 	}
 
-	return encodedSignalProof, target.etna != nil, nil
+	return encodedSignalProof, nil
 }
 
 // sendProcessMessageCall calls `bridge.processMessage` with latest nonce

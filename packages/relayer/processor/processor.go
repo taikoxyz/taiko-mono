@@ -113,8 +113,8 @@ type Processor struct {
 
 	taikoL2 *taikol2.TaikoL2
 
-	destBridgeAddress common.Address
-	etnaTimestamps    etnaTimestampCache
+	destBridgeAddress  common.Address
+	destSignalServices destSignalServiceCache
 
 	// now is the processor's clock, replaced in tests. Nil means time.Now.
 	now func() time.Time
@@ -810,10 +810,6 @@ func isTransientProcessMessageError(err error) bool {
 		// The L1 block the proof was built at changed root after the wait checked it: an L1 reorg,
 		// or RPC backends that disagree. The next attempt waits for an anchor again.
 		errors.Is(err, proof.ErrStateRootMismatch) ||
-		// A legacy proof used after the Etna fork cannot verify; the next attempt waits for an
-		// Etna anchor and proves the message again.
-		errors.Is(err, errLegacyProofAfterEtna) ||
-		errors.Is(err, errEtnaForkUnknown) ||
 		isTransientRPCError(err) ||
 		strings.Contains(err.Error(), "timeout") ||
 		strings.Contains(err.Error(), "i/o") ||

@@ -30,8 +30,8 @@ const (
 	maxSettledBlockLookback = 64
 
 	// etnaExtraDataLength is the length of an Etna L2 header's extraData:
-	// basefeeSharingPctg (1) | proposalId (6) | anchorBlockNumber (6).
-	etnaExtraDataLength = 13
+	// basefeeSharingPctg (1) | generation (6) | anchorBlockNumber (6) | missBitmap (16).
+	etnaExtraDataLength = 29
 )
 
 var (
@@ -52,15 +52,22 @@ type etnaAnchor struct {
 	stateRoot common.Hash
 }
 
-// etnaAnchorFor returns the anchor of the newest L2 block that EIP-4788 records for good, when
-// that anchor can prove a message sent in L1 block blockNum. It returns nil and no error while the
-// message just has to wait, and an error for a condition that points to an operational problem.
-// The caller logs that error and keeps waiting; both mean the proof cannot be built yet.
+// isEtnaBlock reports whether an L2 header is from the Etna fork on. Only Etna blocks carry a
+// nonzero parentBeaconBlockRoot, the L1 anchor block's state root; the L2 SignalService draws the
+// same boundary.
+func isEtnaBlock(header *types.Header) bool {
+	return header.ParentBeaconRoot != nil && *header.ParentBeaconRoot != (common.Hash{})
+}
+
+// etnaAnchorFor returns the anchor of the newest L2 block below the Etna head that EIP-4788
+// records for good, when that anchor can prove a message sent in L1 block blockNum. It returns nil
+// and no error while the message just has to wait, and an error for a condition that points to an
+// operational problem. The caller logs that error and keeps waiting; both mean the proof cannot
+// be built yet.
 func (p *Processor) etnaAnchorFor(
 	ctx context.Context,
 	srcEthClient ethClient,
 	head *types.Header,
-	etnaTimestamp uint64,
 	blockNum uint64,
 ) (*etnaAnchor, error) {
 	block, err := p.settledL2Block(ctx, head)
@@ -69,13 +76,11 @@ func (p *Processor) etnaAnchorFor(
 	}
 
 	// The first blocks after the fork: wait until a settled block is an Etna block.
-	if block.Time < etnaTimestamp {
+	if !isEtnaBlock(block) {
 		return nil, nil
 	}
 
-	if len(block.Extra) != etnaExtraDataLength ||
-		block.ParentBeaconRoot == nil ||
-		*block.ParentBeaconRoot == (common.Hash{}) {
+	if len(block.Extra) != etnaExtraDataLength {
 		return nil, fmt.Errorf("%w: block %v", errMalformedEtnaHeader, block.Number)
 	}
 
@@ -98,6 +103,7 @@ func (p *Processor) etnaAnchorFor(
 	// SignalService queries EIP-4788 with the timestamp as a 32-byte word.
 	// Reading it at the current head also detects missing or overwritten entries.
 	var timestamp [32]byte
+
 	binary.BigEndian.PutUint64(timestamp[24:], block.Time)
 
 	oracleRoot, err := p.readDestinationWord(ctx, params.BeaconRootsAddress, timestamp[:])
@@ -150,7 +156,7 @@ func (p *Processor) settledL2Block(ctx context.Context, head *types.Header) (*ty
 // L2 header's extraData. The caller checks the length.
 func anchorBlockNumber(extra []byte) uint64 {
 	var number uint64
-	for _, b := range extra[7:etnaExtraDataLength] {
+	for _, b := range extra[7:13] {
 		number = number<<8 | uint64(b)
 	}
 
