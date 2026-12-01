@@ -10,8 +10,9 @@ use crate::{
     rules::chain_id_for,
 };
 
-/// The one [`RecoveryBootstrap`] sidecar schema; any other is refused.
-pub const RECOVERY_BOOTSTRAP_VERSION: u32 = 2;
+/// The one [`RecoveryBootstrap`] sidecar schema; any other is refused. Version 3 retains a
+/// recovery witness of version 3, whose origin records have five words.
+pub const RECOVERY_BOOTSTRAP_VERSION: u32 = 3;
 
 /// Builds the fixed generation genesis after authenticating its origin against own finalized L1.
 /// The embedded observation is always R; later checkpoints only affect runtime admission.
@@ -115,9 +116,12 @@ impl RecoveryBootstrap {
                 }
                 let anchor =
                     crate::l1::verify_anchor_witness(&evidence, params.inbox).map_err(invalid)?;
-                let crate::rules::ExtraData { generation: old_generation, anchor: number, .. } =
-                    crate::rules::decode_extra_data(&witness.el_header.extra_data)
-                        .map_err(invalid)?;
+                let crate::rules::ExtraDataPrefix {
+                    generation: old_generation,
+                    anchor: number,
+                    ..
+                } = crate::rules::decode_extra_data_prefix(&witness.el_header.extra_data)
+                    .map_err(invalid)?;
                 if old_generation != landing_generation ||
                     anchor.inbox.recovery_generation != old_generation ||
                     anchor.number != number ||
@@ -207,8 +211,9 @@ pub(crate) async fn historical_anchor<L: L1Source + ?Sized>(
     let anchor = if witness.el_header.number == start {
         None
     } else {
-        let number =
-            crate::rules::decode_extra_data(&witness.el_header.extra_data).map_err(invalid)?.anchor;
+        let number = crate::rules::decode_extra_data_prefix(&witness.el_header.extra_data)
+            .map_err(invalid)?
+            .anchor;
         let header = crate::l1::header_at(l1, number).await?;
         match own_finality(l1, number, header.hash()).await? {
             OwnFinality::Canonical => {}
@@ -332,6 +337,35 @@ mod tests {
         }
     }
 
+    /// The retained header at c may have run a later ruleset, whose `extraData` differs from
+    /// ruleset 0's after its 13-byte prefix: fetching the historical anchor and verifying the
+    /// sidecar read only the prefix's generation and anchor, so the recovery still builds its
+    /// sidecar and genesis. A header shorter than the prefix is invalid evidence.
+    #[tokio::test]
+    async fn bootstrap_reads_only_the_prefix_of_the_retained_header_extra_data() {
+        use crate::test_utils::{GenesisSpec, recovery_fixture_editing};
+        for len in [13, 30] {
+            let (fx, l1, engine, w) =
+                recovery_fixture_editing(GenesisSpec::new(2), 1, 6, 1, 100, |el| {
+                    let mut extra = el.extra_data.to_vec();
+                    extra.resize(len, 0xab);
+                    el.extra_data = extra.into();
+                });
+            assert_eq!(w.el_header.extra_data.len(), len);
+            let (sidecar, fetched) = recovery_bootstrap(&l1, &fx.params, &at_r(w)).await.unwrap();
+            assert_eq!(sidecar.verify(&fx.params).unwrap(), fetched, "{len} bytes");
+            assert_eq!(fetched.anchor, fx.anchor_state(&l1, fx.genesis.l1_0), "{len} bytes");
+            crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
+        }
+        let (fx, l1, _, w) = recovery_fixture_editing(GenesisSpec::new(2), 1, 6, 1, 100, |el| {
+            el.extra_data = el.extra_data.slice(..12);
+        });
+        assert!(matches!(
+            recovery_bootstrap(&l1, &fx.params, &at_r(w)).await,
+            Err(RecoveryError::Invalid(_))
+        ));
+    }
+
     /// The sidecar keeps the list whose hash the origin record holds, obtained by that hash
     /// with `getFallbackKeys()` pinned to R's block hash; the recovery genesis lists its keys,
     /// in list order, each at power 1.
@@ -396,13 +430,15 @@ mod tests {
         ));
     }
 
-    /// A sidecar is only the current schema, and its list must hash to the origin record's
-    /// `fallbackKeysHash`.
+    /// A sidecar is only the current schema, 3, and its list must hash to the origin record's
+    /// `fallbackKeysHash`: version 2, which retained a four-word origin witness, is refused like
+    /// version 1 and any later one.
     #[tokio::test]
     async fn bootstrap_refuses_another_version_or_list() {
         let (fx, l1, _, w) = recovery_fixture(1, 6, 1);
         let (sidecar, _) = recovery_bootstrap(&l1, &fx.params, &at_r(w)).await.unwrap();
-        for version in [1, RECOVERY_BOOTSTRAP_VERSION + 1] {
+        assert_eq!(RECOVERY_BOOTSTRAP_VERSION, 3);
+        for version in [1, 2, RECOVERY_BOOTSTRAP_VERSION + 1] {
             let old = RecoveryBootstrap { version, ..sidecar.clone() };
             assert!(matches!(old.verify(&fx.params), Err(RecoveryError::Invalid(_))), "{version}");
         }

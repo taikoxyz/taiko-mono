@@ -27,7 +27,6 @@ use proptest::prelude::*;
 use tempfile::TempDir;
 
 use super::{
-    finalize::staking_read,
     proposal::{bft_time, commit, finalize, finalize_req, process, process_req},
     *,
 };
@@ -290,10 +289,7 @@ impl Run {
         let calls = self.hot.engine().calls();
         prop_assert_eq!(
             &calls[before..],
-            &[
-                EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized },
-                staking_read(&self.hot, hash),
-            ][..],
+            &[EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized },][..],
             "height {}: hot FinalizeBlock neither probes nor executes",
             height
         );
@@ -386,7 +382,7 @@ impl Run {
 
     /// Whether `entry` is due at an anchor on the anchor block `anchor`.
     fn is_due(&self, entry: &Entry, anchor: u64) -> bool {
-        Fixture::l1_timestamp(anchor) >= entry.timestamp + self.fx.genesis.forced_inclusion_delay
+        Fixture::l1_timestamp(anchor) >= entry.timestamp + self.fx.timing.forced_inclusion_delay
     }
 }
 
@@ -422,7 +418,7 @@ fn realize(fx: &Fixture, specs: &[EntrySpec]) -> Vec<Entry> {
                 bytes,
                 canonical,
                 visible_at: ANCHORS[spec.visible],
-                timestamp: Fixture::l1_timestamp(due_at) - fx.genesis.forced_inclusion_delay,
+                timestamp: Fixture::l1_timestamp(due_at) - fx.timing.forced_inclusion_delay,
             }
         })
         .collect()

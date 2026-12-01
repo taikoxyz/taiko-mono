@@ -19,7 +19,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use abci::{GenesisRecord, fallback::FallbackKeys, l1::layout::inbox};
+use abci::{GenerationTiming, GenesisRecord, fallback::FallbackKeys, l1::layout::inbox};
 use alloy::sol_types::SolCall;
 use alloy_eips::{BlockId, BlockNumberOrTag};
 alloy::sol!(InboxSetter, "contracts/InboxSetter.json");
@@ -84,9 +84,13 @@ pub struct InboxValues {
     /// Native Comet hash in the checkpoint landing record.
     pub checkpoint_comet_hash: Option<B256>,
     /// The genesis record: the start write (slots 272–274, `S | L1_0 << 48` in 272), the
-    /// configuration hash (slot 269), the forced inclusion configuration (slot 282) and
-    /// generation 0's origin start height and L1 block (slot 290).
+    /// configuration hash (slot 269) and generation 0's origin start height and L1 block
+    /// (slot 290).
     pub genesis: Option<GenesisRecord>,
+    /// The forced inclusion delay and maximum anchor age, packed into slot 282 and, with
+    /// `genesis`, into generation 0's origin record's fifth word, which the start write copies
+    /// from slot 282.
+    pub timing: Option<GenerationTiming>,
     /// The fallback key list, planted through the setter's `plantFallbackKeys` (see
     /// [`Planter::plant_fallback_keys`]), which writes its hash whole at slot 278, as anchor
     /// witnesses prove it; with `genesis`, its hash is also generation 0's origin record's fourth
@@ -126,19 +130,27 @@ impl InboxValues {
             if let Some(keys) = &self.fallback_keys {
                 w.push((origin[3], keys.hash().into()));
             }
+            if let Some(timing) = self.timing {
+                w.push((origin[4], timing_word(timing)));
+            }
             w.push((slot(inbox::START_BLOCK_HASH), a.genesis_hash.into()));
             w.push((slot(inbox::START_STATE_ROOT), a.genesis_state_root.into()));
             w.push((slot(inbox::CONFIG_HASH), a.config_hash.into()));
-            w.push((
-                slot(inbox::FORCED_INCLUSION_CONFIG),
-                U256::from(a.forced_inclusion_delay) | (U256::from(a.max_anchor_age) << 48),
-            ));
+        }
+        if let Some(timing) = self.timing {
+            w.push((slot(inbox::FORCED_INCLUSION_CONFIG), timing_word(timing)));
         }
         if let Some(value) = self.min_total_stake {
             w.push((slot(inbox::MIN_TOTAL_STAKE), value));
         }
         w
     }
+}
+
+/// `timing` packed as slot 282 and an origin record's fifth word hold it: the forced inclusion
+/// delay in bits 0–47 and the maximum anchor age in bits 48–95.
+fn timing_word(timing: GenerationTiming) -> U256 {
+    U256::from(timing.forced_inclusion_delay) | (U256::from(timing.max_anchor_age) << 48)
 }
 
 /// Writes Inbox storage into anvil (see the module docs).
@@ -540,8 +552,9 @@ mod tests {
 
     /// The genesis record writes the start write (`S | L1_0 << 48` at slot 272), generation 0's
     /// origin start height, L1 block and, with a fallback key list, its hash as the fourth origin
-    /// word, the start hash and state root, the configuration hash and the forced inclusion
-    /// configuration; slot 278 is left to the setter, which plants the list.
+    /// word and, with the forced inclusion delay and maximum anchor age, their word as the fifth,
+    /// the start hash and state root, the configuration hash and slot 282, which holds the same
+    /// word; slot 278 is left to the setter, which plants the list.
     #[test]
     fn inbox_values_write_the_genesis_with_its_origin_and_forced_inclusion_config() {
         let genesis = GenesisRecord {
@@ -550,13 +563,12 @@ mod tests {
             l1_0: 2,
             genesis_hash: B256::repeat_byte(5),
             genesis_state_root: B256::repeat_byte(6),
-            forced_inclusion_delay: 10,
-            max_anchor_age: 11,
         };
         let keys = k1_list();
         let v = InboxValues {
             genesis: Some(genesis),
             fallback_keys: Some(keys.clone()),
+            timing: Some(GenerationTiming { forced_inclusion_delay: 10, max_anchor_age: 11 }),
             ..Default::default()
         };
         let packed = U256::from(1u64) | U256::from(2u64) << 48;
@@ -568,11 +580,22 @@ mod tests {
                 (origin[0], U256::from(1u64)),
                 (origin[1], U256::from(2u64)),
                 (origin[3], keys.hash().into()),
+                (origin[4], U256::from(10u64) | U256::from(11u64) << 48),
                 (inbox::slot(273), U256::from_be_bytes([5; 32])),
                 (inbox::slot(274), U256::from_be_bytes([6; 32])),
                 (inbox::slot(269), U256::from_be_bytes([9; 32])),
                 (inbox::slot(282), U256::from(10u64) | U256::from(11u64) << 48),
             ]
+        );
+        // Without the genesis record, the delay and age are written to slot 282 alone, as an
+        // Inbox upgrade rewrites it: no origin record changes.
+        let rewrite = InboxValues {
+            timing: Some(GenerationTiming { forced_inclusion_delay: 12, max_anchor_age: 13 }),
+            ..Default::default()
+        };
+        assert_eq!(
+            rewrite.writes(),
+            vec![(inbox::slot(282), U256::from(12u64) | U256::from(13u64) << 48)]
         );
     }
 }

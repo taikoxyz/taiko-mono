@@ -14,7 +14,9 @@ can decode its grammar. Signer recovery and execution validity are separate:
 a decodable transaction may still be skipped by the execution engine.
 
 All integers in hex fields are encoded in canonical RLP; hex strings omit 0x.
-Framing cases build malformed RLP directly and use Go source decoding as the reference.
+The Go and Rust clients' unit tests consume this same file. Framing cases build malformed RLP
+directly and use Go source decoding as the reference; the reth engine oracle applies only to F9
+transaction-field cases, not malformed network framing.
 Only F9 cases record `engine_decodable`; other families make no engine-decoding claim.
 Tests exercise forced-source cardinality separately because it is proposal metadata, not
 part of the manifest payload.
@@ -40,7 +42,8 @@ refuses to overwrite existing files. The new CLI regression tests compare its ou
 The formal workflow uploads the generated corpus once. The Go conformance job downloads that
 artifact and runs the production adapter against it. Its 136 independent decoding cases, 151
 boundary cases, 12 fork-selection cases and negative controls still run separately. Neither independent JSON fixtures nor their generator are
-rewritten by Lean generation.
+rewritten by Lean generation. The Rust driver's adapter reads a generated corpus too when given
+one, but no CI job feeds it; its unit tests run the independent corpora.
 
 To generate a fresh corpus locally, from `packages/formal/derivation`:
 
@@ -60,6 +63,13 @@ TAIKO_DERIVATION_BOUNDARY_VECTORS="$PWD/packages/formal/derivation/.lake/model_v
   go test ./packages/taiko-client/driver/chain_syncer/event/blocks_inserter -run '^TestDerivationBoundary' -count=1
 ```
 
+Run the Rust adapter from `packages/taiko-client-rs`:
+
+```bash
+TAIKO_BOUNDARY_CORPUS="$PWD/../formal/derivation/.lake/model_vectors/expected.json" \
+  cargo test --locked -p driver --lib unzen_boundary_vectors
+```
+
 This adds model-based differential testing over the shared normalized outputs. Expected-output
 generation trusts Lean's compiler/runtime and the JSON adapters; it is not a kernel proof of
 client/model equivalence. The model's input domain and pre-execution comparison boundary below
@@ -68,8 +78,8 @@ replaced with its own answers.
 
 ## Shared Unzen boundary conformance
 
-[`boundary_cases.json`](boundary_cases.json) adds 151 independently authored cases that Lean
-and Go consume. The original 136 decoding cases remain unchanged. The named matrix
+[`boundary_cases.json`](boundary_cases.json) adds 151 independently authored cases that Lean,
+Go and Rust all consume. The original 136 decoding cases remain unchanged. The named matrix
 in [`boundary_coverage.json`](boundary_coverage.json) is checked against the corpus, so dropping
 a named boundary or adding an unlisted case fails the fixture checks.
 
@@ -110,7 +120,9 @@ abstract model inputs (such as multiple proposer sources or no final proposer) t
 model's general append/isolation claims; they do not assert that the Inbox emits those shapes.
 
 The Go adapter calls the actual blob fetch/decode and metadata functions plus header helpers
-also used in production. Its anchor input is substituted at the RPC/signing boundary. Lean calls
+also used in production. Its anchor input is substituted at the RPC/signing boundary. The
+Rust adapter uses production sidecar decoding, source validation, manifest preparation,
+payload/anchor construction and parent advancement, with in-process RPC responses. Lean calls
 the executable model. Signed-anchor equality, engine execution, authenticated parent reads,
 and the Anchor contract's execution are not compared. Header candidates preserve order; the
 signed first anchor is represented by its target and position. Rebuilt Anchor state retains
@@ -118,8 +130,9 @@ the model's trusted running-maximum assumption.
 
 The Go forced tag records the event's source classification; it is not an independently
 produced runtime field or a claim about persisted `L1Origin`. Forced behavior is tested through
-the actual prepared metadata and retained/defaulted candidates. The Go adapter tests
-pre-execution source/plan order; it projects parent headers instead of executing the production
+the actual prepared metadata and retained/defaulted candidates. Rust additionally checks the
+constructed payload's forced flag, timestamp, number and beneficiary. The adapters test
+pre-execution source/plan order; they project parent headers instead of executing the production
 engine-application loop.
 Runtime insertion scheduling, L1 origin writes and authenticated parent fetching require
 separate integration evidence.
@@ -149,14 +162,22 @@ go test ./packages/taiko-client/driver/chain_syncer/event/blocks_inserter -count
 go test ./packages/taiko-client/driver/chain_syncer/event -run '^TestProcessProposalSkipsActivationProposal$' -count=1
 ```
 
+Run Rust from `packages/taiko-client-rs`:
+
+```bash
+cargo test --locked -p protocol --lib manifest_vectors
+cargo test --locked -p driver --lib boundary_vectors
+```
+
 Run Lean and fixture checks from `packages/formal/derivation` with `bash scripts/gate.sh`.
 The formal workflow runs the Lean and Go adapters on draft PRs and watches Go client code and
-dependency changes as well as the model, specification and corpora. These native conformance
-jobs need no Docker or live chains.
+dependency changes as well as the model, specification and corpora. The Rust adapters run in
+`packages/taiko-client-rs`'s unit tests (`just unit`), not in the formal workflow. These native
+conformance jobs need no Docker or live chains.
 
 ### Both sides of the fork selector
 
-[`fork_selection_cases.json`](fork_selection_cases.json) supplies 12 additional **Go-only**
+[`fork_selection_cases.json`](fork_selection_cases.json) supplies 12 additional **client-only**
 extraction cases. Mainnet and Hoodi each have paired proposals at Unzen−1, Unzen and Unzen+1:
 192 blocks are accepted before activation, 193 are rejected before but accepted at/after it,
 and 768/769 exercise the new cap at activation. All candidate timestamps remain pre-Unzen,
@@ -184,9 +205,11 @@ Docker nor a running node. The Go suite is
 From `packages/taiko-client`, run
 `go test ./driver/chain_syncer/event/derivation -run TestManifestVectors`.
 
-The Rust client no longer reads any of these corpora. Its Shasta manifest decoder was removed
-together with `f9_engine_encoding_oracle`, the only check of the F9 `engine_decodable` claims
-against alethia-reth's transaction-list decoder, and its boundary and fork-selection adapter
-went with the Unzen driver. No end-to-end driver/engine parity run remains either: the script
-that compared the Go and Rust drivers over the Docker harness was removed together with the
-Rust client's Shasta paths.
+The Rust client's unit tests read them too:
+`packages/taiko-client-rs/crates/protocol/src/shasta/manifest_vectors.rs` decodes
+`manifest_cases.json` and checks the F9 `engine_decodable` claims against alethia-reth's
+transaction-list decoder (`f9_engine_encoding_oracle`), and the Unzen driver's adapter
+(`crates/driver/src/derivation/pipeline/shasta/pipeline/payload/boundary_vectors.rs`) runs
+`boundary_cases.json` and `fork_selection_cases.json` through the production derivation
+pipeline. No end-to-end driver/engine parity run remains: the script that compared the Go and
+Rust drivers over the Docker harness was removed.

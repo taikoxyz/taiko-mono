@@ -16,8 +16,6 @@ pub(crate) fn request() -> ProofRequest {
         l1_0: 10,
         genesis_hash: B256::repeat_byte(1),
         genesis_state_root: B256::repeat_byte(2),
-        forced_inclusion_delay: 3_600,
-        max_anchor_age: 7_200,
     };
     let anchor = AnchorState {
         number: 10,

@@ -385,6 +385,66 @@ async fn recovery_generation_first_block_has_an_empty_commit_and_bitmap_zero() {
     assert_eq!(parent_members(&proposer), members(&origin_set));
 }
 
+/// RECOV-8-20a (8.md 20a.b): the candidate signs B − 1 and the fallback key set signs B and
+/// B + 1, its members' bonds staying seated. B's LastCommit lists the candidate, the set that
+/// signs B − 1: the member whose precommit for B − 1 it lacks sets its seat's bit, the members
+/// that committed set none, and a key outside that set, whose bond took a seat in B − 1, sets
+/// none. B + 1's LastCommit lists the fallback key set, which signed B: no bond whose key is not
+/// a fallback key can set a bit, and a missing fallback key without a bond sets none, so B + 1's
+/// bitmap is 0.
+#[tokio::test]
+async fn first_fallback_block_counts_its_candidate_signed_parent() {
+    use super::signers::{self, MIN_STAKE, snapshot};
+    let fx = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = signers::node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
+    let bonds = [(test_key(11), 2), (test_key(12), 3), (test_key(13), 4)];
+    let seat_word = |seat: u64| U256::from((seat << 8) | 1);
+    let sorted = |mut set: Vec<(crate::key::ConsensusKey, i64)>| {
+        set.sort();
+        set
+    };
+    let fallback = sorted(fx.fallback_keys.keys().iter().map(|&key| (key, 1)).collect());
+    let h = next_height(&app);
+    // h decides the candidate for h + 2 = B − 1; h + 1's total below the minimum hands h + 3 = B
+    // to the fallback keys.
+    signers::step(&mut app, Some(snapshot(h, MIN_STAKE, &bonds))).await;
+    signers::step(&mut app, Some(snapshot(h + 1, MIN_STAKE - 1, &bonds))).await;
+    signers::step(&mut app, None).await;
+    assert_eq!(next_height(&app), h + 3, "B");
+    let candidate = sorted(bonds.iter().map(|&(key, power)| (key, power as i64)).collect());
+    assert_eq!(sorted(parent_members(&app)), candidate, "the candidate signed B − 1");
+    let signing_b = members(&app.state().unwrap().val_state.current.entries);
+    assert_eq!(sorted(signing_b), fallback, "the fallback keys sign B");
+
+    for (seat, (key, _)) in (0..).zip(&bonds) {
+        set_seat_word(&app, key.address(), seat_word(seat));
+    }
+    set_seat_word(&app, test_key(9).address(), seat_word(5));
+    let flags: Vec<_> =
+        parent_signers(&app).iter().map(|e| if e.key == test_key(12) { A } else { C }).collect();
+    let lacking = last_commit(&app, &flags);
+    let env = propose_with(&mut app, &lacking).await;
+    assert_eq!(bitmap_of(&env), 1 << 1, "the bond in seat 1 missed B − 1");
+    let req = process_with(&app, &env, &lacking);
+    assert_eq!(process(&mut app, req.clone()).await, response::ProcessProposal::Accept);
+    finalize(&mut app, finalize_req(&req)).await.expect("finalizes B");
+    commit(&mut app).await.expect("commits B");
+
+    // B + 1: the bonds hold their seats in B's post-state, and a fallback key misses B.
+    for (seat, (key, _)) in (0..).zip(&bonds) {
+        set_seat_word(&app, key.address(), seat_word(seat));
+    }
+    assert_eq!(sorted(parent_members(&app)), fallback, "the fallback keys signed B");
+    let mut flags = vec![C; fallback.len()];
+    flags[fallback.len() - 1] = A;
+    let lacking = last_commit(&app, &flags);
+    let env = propose_with(&mut app, &lacking).await;
+    assert_eq!(bitmap_of(&env), 0);
+    let req = process_with(&app, &env, &lacking);
+    assert_eq!(process(&mut app, req).await, response::ProcessProposal::Accept);
+}
+
 /// A LastCommit that names another address, gives another power, orders the set otherwise or
 /// lists another number of validators contradicts the replica: a safety halt in every handler,
 /// before any entry is paired with a validator.
@@ -678,5 +738,181 @@ proptest! {
         });
         prop_assert_eq!(built, reference_bitmap(&flags, &words));
         prop_assert_eq!(accepted, response::ProcessProposal::Accept);
+    }
+}
+
+/// Installs, at the next finalized L1 block 66, the Inbox `inbox` whose rules schedule is
+/// `schedule`, with real proofs; returns that block's anchor witness.
+fn install_schedule_at_66(
+    fx: &Fixture,
+    app: &App<MockL1, MockEngine>,
+    inbox: &crate::test_utils::InboxStorage,
+    schedule: U256,
+) -> crate::AnchorWitness {
+    use crate::test_utils::{
+        TestState, anchor_witness_in, filler_accounts, inbox_account, l1_header,
+    };
+    let mut accounts = filler_accounts();
+    let mut account = inbox_account(fx.params.inbox, inbox);
+    account.4.push((crate::l1::layout::inbox::slot(293), schedule));
+    accounts.push(account);
+    let state = TestState::new(accounts);
+    let header = l1_header(66, Fixture::l1_timestamp(66));
+    app.l1().insert_block(header.clone(), state.clone());
+    app.l1().set_finalized(66);
+    anchor_witness_in(&state, fx.params.inbox, header)
+}
+
+/// The key-to-seat reads `app`'s EL was asked for: those of the parent's missing validators.
+fn seat_reads(app: &App<MockL1, MockEngine>) -> usize {
+    let snapshot = snapshot_slots();
+    app.engine()
+        .calls()
+        .into_iter()
+        .filter(|call| {
+            matches!(call, EngineCall::StorageAt { slots, .. }
+                if !slots.iter().all(|slot| snapshot.contains(slot)))
+        })
+        .count()
+}
+
+/// A block under a ruleset this node lacks is refused by ProcessProposal at once, and makes a cold
+/// FinalizeBlock wait for an upgrade, before either reads the parent's key-to-seat words, which
+/// only ruleset 0's `missBitmap` needs: an EL that keeps failing that read retryably holds no
+/// verdict up, and one that answers it malformed halts nothing. Under ruleset 0 the same EL
+/// failures keep their effect: ProcessProposal waits on the retryable one and FinalizeBlock halts
+/// on the malformed one.
+#[tokio::test]
+async fn the_ruleset_is_selected_before_the_seat_word_read() {
+    let fx = fixture();
+    let seat_3 = words(&[0, 0x0301, 0, 0]);
+    let down = || EngineError::Transport("eth_getStorageAt answered JSON-RPC error -32000".into());
+    for unsupported in [true, false] {
+        let schedule = if unsupported { U256::from(1) << 48 } else { U256::ZERO };
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = node(&fx, dir.path(), &seat_3).await;
+        let flags = last_commit(&app, &[C, A, C, C]);
+        let witness = install_schedule_at_66(&fx, &app, &fx.inbox, schedule);
+        let env = super::proposal::hand_built(&app, Some(witness), None, 8);
+        app.engine().state().storage_script.extend((0..64).map(|_| Err(down())));
+        let req = process_with(&app, &env, &flags);
+        let verdict =
+            tokio::time::timeout(Duration::from_millis(300), process(&mut app, req.clone())).await;
+        if unsupported {
+            assert_eq!(verdict.ok(), Some(response::ProcessProposal::Reject));
+            assert_eq!(app.halt.as_deref(), Some("unsupported_ruleset"));
+            assert_eq!(seat_reads(&app), 0, "no seat word is read");
+        } else {
+            assert!(verdict.is_err(), "ruleset 0 waits on the EL: {verdict:?}");
+            assert!(seat_reads(&app) > 0);
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut cold = node(&fx, dir.path(), &seat_3).await;
+        install_schedule_at_66(&fx, &cold, &fx.inbox, schedule);
+        cold.engine().state().storage_script.push_back(Err(EngineError::BadReply("null".into())));
+        let decided = tokio::time::timeout(
+            Duration::from_millis(50),
+            finalize(&mut cold, finalize_req(&req)),
+        )
+        .await;
+        if unsupported {
+            assert!(decided.is_err(), "FinalizeBlock waits for ruleset support: {decided:?}");
+            assert_eq!(seat_reads(&cold), 0, "no seat word is read");
+            assert!(cold.pending.is_none());
+            assert!(!dir.path().join("fatal-evidence.txt").exists());
+        } else {
+            assert!(
+                matches!(&decided, Ok(Err(AbciError::SafetyHalt(m))) if m.contains("key-to-seat")),
+                "ruleset 0 halts on a malformed seat word reply: {decided:?}"
+            );
+        }
+    }
+}
+
+/// PrepareProposal checks the block's ruleset and stop under the anchor it chose before any EL
+/// read: under a ruleset this node lacks it proposes nothing, even when the EL answers the
+/// checkpoint ancestry read of a moved anchor malformed, and it reads no key-to-seat word. Under
+/// ruleset 0 the same malformed answer halts.
+#[tokio::test]
+async fn prepare_selects_the_ruleset_before_any_el_read() {
+    let fx = fixture();
+    let seat_3 = words(&[0, 0x0301, 0, 0]);
+    for unsupported in [true, false] {
+        let schedule = if unsupported { U256::from(1) << 48 } else { U256::ZERO };
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = node(&fx, dir.path(), &seat_3).await;
+        let flags = last_commit(&app, &[C, A, C, C]);
+        // The moved anchor proves a checkpoint at 3, which the node checks against the block its
+        // EL holds there; the EL answers with a header of another number.
+        install_schedule_at_66(&fx, &app, &fx.inbox_with(3), schedule);
+        let wrong = committed_block(4);
+        app.engine().state().chain.insert(3, wrong);
+        let mut req = prepare_req(&app, next_height(&app), bft_time(&app));
+        req.local_last_commit = Some(extended_commit_info(&flags));
+        let result = app.handle(Request::PrepareProposal(req)).await;
+        if unsupported {
+            assert!(
+                matches!(&result, Ok(Response::PrepareProposal(r)) if r.txs.is_empty()),
+                "{result:?}"
+            );
+            assert_eq!(app.halt.as_deref(), Some("unsupported_ruleset"));
+            assert!(
+                !app.engine().calls().contains(&EngineCall::HeaderByNumber(3)),
+                "no checkpoint ancestry read"
+            );
+            assert_eq!(seat_reads(&app), 0, "no seat word is read");
+        } else {
+            assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
+        }
+    }
+}
+
+/// PrepareProposal selects the block's ruleset before it asks the EL for the committed parent:
+/// under a ruleset this node lacks it proposes nothing and asks the EL nothing, even when the EL
+/// would answer that parent malformed or with a block that contradicts it. Under ruleset 0 both
+/// answers halt.
+#[tokio::test]
+async fn prepare_selects_the_ruleset_before_the_parent_read() {
+    let fx = fixture();
+    let seat_3 = words(&[0, 0x0301, 0, 0]);
+    for unsupported in [true, false] {
+        let schedule = if unsupported { U256::from(1) << 48 } else { U256::ZERO };
+        for contradicting in [false, true] {
+            let case = format!("unsupported {unsupported}, contradicting {contradicting}");
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = node(&fx, dir.path(), &seat_3).await;
+            let flags = last_commit(&app, &[C, A, C, C]);
+            install_schedule_at_66(&fx, &app, &fx.inbox, schedule);
+            let last = app.state().unwrap().last_height;
+            {
+                let mut engine = app.engine().state();
+                let answer = if contradicting {
+                    let mut other = engine.chain[&last].clone();
+                    other.gas_used += 1;
+                    Ok(Some(other))
+                } else {
+                    Err(EngineError::BadReply("null".into()))
+                };
+                engine.header_script.push_back(answer);
+                engine.calls.clear();
+            }
+            let mut req = prepare_req(&app, next_height(&app), bft_time(&app));
+            req.local_last_commit = Some(extended_commit_info(&flags));
+            let result = app.handle(Request::PrepareProposal(req)).await;
+            if unsupported {
+                assert!(
+                    matches!(&result, Ok(Response::PrepareProposal(r)) if r.txs.is_empty()),
+                    "{case}: {result:?}"
+                );
+                assert_eq!(app.halt.as_deref(), Some("unsupported_ruleset"), "{case}");
+                assert_eq!(app.engine().calls(), vec![], "{case}: the EL is asked nothing");
+                assert!(!dir.path().join("fatal-evidence.txt").exists(), "{case}");
+            } else {
+                assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{case}: {result:?}");
+                assert_eq!(app.engine().calls(), vec![EngineCall::HeaderByNumber(last)], "{case}");
+            }
+        }
     }
 }

@@ -23,7 +23,13 @@ builds the same genesis (RECOV-8.4-7..9):
 - the validators are the keys of the fallback key list whose hash the new origin record holds,
   each at power 1, obtained by that hash from the node's own L1. The record holds the hash in
   the Inbox's slot 278 when `recover` executes, so these origin keys sign c+1 and c+2 whatever
-  list the DAO sets later.
+  list the DAO sets later;
+- every block of the new generation is checked with the `forcedInclusionDelay` and
+  `maxAnchorAge` of the new origin record's fifth word, the word the Inbox's slot 282 holds when
+  `recover` executes (RECOV-8.4-3). Neither generation 0's values nor a later write to slot 282
+  apply. A structural upgrade that corrects either value writes slot 282 in its transaction
+  before it calls `recover` (START-10-16a); a record whose delay is 0 or whose `maxAnchorAge` is
+  below 1152 s is refused.
 
 From c+3 on, each block's signers are decided as in any generation: the L2 staking contract's
 candidate when it is usable under the `minTotalStake` its deciding block's anchor proves,
@@ -39,23 +45,36 @@ makes, against its own L1 and EL.
 
 The Etna start is written once and never corrected (START-10-5c): a recovery at c = S starts
 from the start record itself, and every generation's witness must show the same start, hash and
-state root as the deployment proof at `L1_0`.
+state root as the deployment proof at `L1_0`, and the same generation 0 origin record. Slot 282
+is not part of that comparison: an Inbox upgrade may have rewritten it since `L1_0`.
 
 ## The governance proposal
 
 The DAO's recovery proposal decides who signs the new generation. It follows one of two
 sequences:
 
-- **At least 1/3 of the committee's voting power is offline.** In one proposal, the DAO calls
+- **At least 1/3 of the committee's voting power is offline, or one party holds 1/3 or more of
+  it.** The committee is healthy only if the bonds seated in c's L2 state have more than 2/3 of
+  their power online and no party at or above 1/3 (RECOV-8.1-7). In one proposal, the DAO calls
   `setMinTotalStake` with `2^256 - 1` and then `recover`. Every anchor of the new generation is
   at or after R, so no candidate is usable and the fallback key set signs from c+1 on. While it
   signs, the DAO forfeits the offline bonds through L1 → L2 governance messages, which releases
   their seats, and then lowers `minTotalStake` again: once a usable candidate's total stake
   reaches it, the candidate signs again, the whole set changing at once. With any lower value,
   the candidate that c's L2 state gives, offline members included, signs c+3 whenever it is
-  usable. The new generation starts every seat's miss count at zero, so an offline member keeps
-  its seat and its voting power until it has missed `missReleaseLimit` further blocks in a row,
-  unless a penalty leaves it below `minStake` or the DAO forfeits it first.
+  usable. The new generation's first block, c+1, has no LastCommit, so its `missBitmap` is 0.
+  When that block's block-start call runs the staking contract's code and succeeds, every
+  occupied seat's miss count is zero after it (RECOV-8-59): an offline member then keeps its
+  seat until it has missed `missReleaseLimit` further blocks in a row,
+  unless a penalty leaves it below `minStake` or the DAO forfeits it first. If that call fails,
+  or the staking contract's address holds no code, it counts no miss and resets no count, and
+  neither does any later block-start call until one runs that code and succeeds: a seat that
+  keeps its bond keeps the count that c's L2 state holds, while a seat that a bond takes in a
+  transaction before then starts from zero. The first call that does run that code and succeed
+  resets an occupied seat's count only if the seat's bit is 0. The fallback key set signs every
+  block up to that call's block, so the bit can be set only for the seat of a bond whose key is
+  also a fallback key; if that bond has held the seat since c, its count continues from the one
+  c's state holds, so it can be penalized or released after fewer further misses.
 - **At least 1/3 of the fallback key set is offline while it signs.** The DAO first replaces
   the keys with `setFallbackKeys` and then calls `recover`. The new origin record holds the new
   keys' hash, so the new keys sign c+1 and c+2 and every later block that the fallback key set
@@ -67,7 +86,8 @@ their own, in sync with the chain and with its signer running, and no party hold
 them.
 
 `status` shows what the plan fixes ([step 3](#3-install-the-new-stores)): the
-`fallback_keys_hash` and `origin_keys` that sign c+1 and c+2, the `min_total_stake` that the
+`fallback_keys_hash` and `origin_keys` that sign c+1 and c+2, the origin record's
+`forced_inclusion_delay` and `max_anchor_age`, the `min_total_stake` that the
 proof at R holds (`2^256 - 1` after the first sequence), and, with `--public-key`, whether this
 node's key is an origin key. The holder of an origin key runs its validator on the new
 generation, which needs more than 2/3 of the origin keys to sign c+1 and c+2. A validator whose
@@ -112,8 +132,9 @@ the app uses. The plan file must not exist yet.
 taiko-client abci-recover prepare --l1.http http://127.0.0.1:8545 --l2.http http://127.0.0.1:8546 --l2.auth http://127.0.0.1:8551 --jwt.secret /var/lib/taiko/private/jwt.hex --chain-config /etc/taiko/chain.toml --generation 1 --out /var/lib/taiko/recovery/plan-g1.json --json
 ```
 
-`prepare` checks the L1 and L2 chain IDs, authenticates generation N, c, R and the
-`fallbackKeysHash` of the new origin record on own finalized L1 (RECOV-8.2-4), obtains the list
+`prepare` checks the L1 and L2 chain IDs, authenticates generation N, c, R, the
+`fallbackKeysHash` and the `forcedInclusionDelay` and `maxAnchorAge` of the new origin record on
+own finalized L1 (RECOV-8.2-4), obtains the list
 with that hash, checks the EL state at c, rechecks own finality and the current generation, and
 only then writes the plan with mode 0600. A newer generation on own L1 fails with `superseded`.
 The plan holds the deployment parameters, the canonical witness, the origin and the exact
@@ -134,8 +155,9 @@ is no invalid evidence: take the settled EL state at c first
 `prepare` prints the same summary as `status` without a home or key. Compare `genesis_hash`
 with the other operators (ACC §2.2): every honest node of the generation has the same genesis.
 Check that `fallback_keys_hash` and `origin_keys` are the list the DAO's proposal left in slot
-278, and `min_total_stake` the value it left in slot 279. A later checkpoint never changes the
-genesis or the origin, only `observed_checkpoint_height`.
+278, `forced_inclusion_delay` and `max_anchor_age` the values slot 282 held when `recover`
+executed, and `min_total_stake` the value it left in slot 279. A later checkpoint never changes
+the genesis or the origin, only `observed_checkpoint_height`.
 
 ## 3. Install the new stores
 
@@ -184,6 +206,8 @@ at 12.
     "0x02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
     "0x02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
   ],
+  "forced_inclusion_delay": 1800,
+  "max_anchor_age": 5400,
   "min_total_stake": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
   "observed_checkpoint_height": 12,
   "installed": true,

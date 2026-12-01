@@ -42,7 +42,8 @@ pub enum WitnessError {
         slot: u64,
     },
     /// The authenticated generation-zero origin differs from the genesis record, exceeds its
-    /// widths or names no fallback key list (a zero fourth word).
+    /// widths (a reserved bit in its fifth word included) or names no fallback key list (a zero
+    /// fourth word).
     #[error("invalid generation-zero origin")]
     InvalidOrigin,
     /// Genesis only: the Solidity start record's `startBlockHash` (the start hash) is zero.
@@ -51,14 +52,18 @@ pub enum WitnessError {
     /// The Inbox names an existing L2 block rather than genesis block 0.
     #[error("genesis height {0} is unsupported; Etna must start at L2 block 0")]
     NonzeroGenesisHeight(u64),
-    /// Genesis requires a positive delay and maximum anchor age of at least 1152 seconds.
+    /// The origin record of the generation being started holds a forced inclusion delay of 0 or
+    /// a maximum anchor age below 1152 seconds in its fifth word; a zero fifth word fails both.
+    /// [`verify_genesis_inbox`] does not raise it: only starting generation 0 does
+    /// ([`GenerationTiming::is_valid`](crate::types::GenerationTiming::is_valid)), so an
+    /// out-of-bounds generation 0 record never blocks a later generation.
     #[error(
         "forced inclusion delay {delay} s must be positive and maximum anchor age {max_anchor_age} s at least 1152"
     )]
     InvalidForcedInclusionConfig {
-        /// The proven `forcedInclusionDelay` (slot 282, `uint48`, bits 0–47).
+        /// The proven `forcedInclusionDelay` (the origin record's fifth word, bits 0–47).
         delay: u64,
-        /// The proven `maxAnchorAge` (slot 282, `uint48`, bits 48–95).
+        /// The proven `maxAnchorAge` (the origin record's fifth word, bits 48–95).
         max_anchor_age: u64,
     },
 }
@@ -121,11 +126,16 @@ pub(crate) fn anchor_state(header: &RawL1Header, inbox: InboxFacts) -> AnchorSta
 /// generation's first block carries its own anchor witness, which proves both slots at its
 /// anchor, `L1_0` or later, and the first set decided from an anchor is the third block's.
 ///
+/// The genesis witness does not prove slot 282 either: generation 0's forced inclusion delay and
+/// maximum anchor age are the origin record's fifth word, the word slot 282 held at the start
+/// write, which a later write to slot 282 does not change. They are returned as the record holds
+/// them: this proof also serves every later generation's recovery and every lander snapshot,
+/// so the deployment bounds on them gate only starting generation 0, which its callers check.
+///
 /// Rejects, in this order: `status != ETNA_ACTIVE`, a set reserved bit above the fields of the
-/// status, generation, activation record (bits from 96 up) or forced inclusion configuration
-/// slot, a generation-zero origin other than `(S, L1_0)` with three `uint48` words and a nonzero
-/// `fallbackKeysHash`, a zero genesis hash, and a forced inclusion configuration without a
-/// positive delay and a maximum anchor age of at least 1152 seconds.
+/// status, generation or activation record (bits from 96 up), a generation-zero origin other
+/// than `(S, L1_0)` with three `uint48` words, a nonzero `fallbackKeysHash` and a fifth word with
+/// no bit from 96 up, and a zero genesis hash.
 pub fn verify_genesis_inbox(
     state_root: B256,
     w: &AccountWitness,
@@ -138,29 +148,23 @@ pub fn verify_genesis_inbox(
     if status != inbox::ETNA_ACTIVE {
         return Err(WitnessError::NotInitialized(status));
     }
-    for (slot, bits) in [
-        (inbox::STATUS, 8),
-        (inbox::RECOVERY_GENERATION, 48),
-        (inbox::GENESIS_PACKED, 96),
-        (inbox::FORCED_INCLUSION_CONFIG, 96),
-    ] {
+    for (slot, bits) in
+        [(inbox::STATUS, 8), (inbox::RECOVERY_GENERATION, 48), (inbox::GENESIS_PACKED, 96)]
+    {
         if inbox_word(&storage, slot) >> bits != U256::ZERO {
             return Err(WitnessError::ReservedBits { slot });
         }
     }
     let packed = inbox_word(&storage, inbox::GENESIS_PACKED);
-    let forced_config = inbox_word(&storage, inbox::FORCED_INCLUSION_CONFIG);
     let genesis = GenesisRecord {
         config_hash: inbox_word(&storage, inbox::CONFIG_HASH).into(),
         genesis_height: word_u48(packed, 0),
         l1_0: word_u48(packed, 48),
         genesis_hash: inbox_word(&storage, inbox::START_BLOCK_HASH).into(),
         genesis_state_root: inbox_word(&storage, inbox::START_STATE_ROOT).into(),
-        forced_inclusion_delay: word_u48(forced_config, 0),
-        max_anchor_age: word_u48(forced_config, 48),
     };
     // Generation zero's origin is the start the one start write recorded, with the fallback
-    // key list hash slot 278 held then.
+    // key list hash slot 278 held then and the word slot 282 held then.
     let origin =
         inbox::decode_origin_record(inbox::origin_slots(0).map(|slot| word(&storage, slot)))
             .filter(|origin| {
@@ -171,10 +175,6 @@ pub fn verify_genesis_inbox(
             .ok_or(WitnessError::InvalidOrigin)?;
     if genesis.genesis_hash.is_zero() {
         return Err(WitnessError::ZeroGenesisHash);
-    }
-    let (delay, max_anchor_age) = (genesis.forced_inclusion_delay, genesis.max_anchor_age);
-    if delay == 0 || max_anchor_age < 1152 {
-        return Err(WitnessError::InvalidForcedInclusionConfig { delay, max_anchor_age });
     }
 
     let facts = InboxFacts {
@@ -216,9 +216,13 @@ fn inbox_word(storage: &VerifiedStorage, n: u64) -> U256 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{
-        AccountSpec, InboxStorage, TestState, anchor_witness, anchor_witness_in, edit_l1_header,
-        filler_accounts, genesis_inbox_witness, l1_header, sample_genesis_record, vectors,
+    use crate::{
+        test_utils::{
+            AccountSpec, InboxStorage, TestState, anchor_witness, anchor_witness_in,
+            edit_l1_header, filler_accounts, genesis_inbox_witness, l1_header,
+            sample_genesis_record, sample_timing, vectors,
+        },
+        types::GenerationTiming,
     };
     use alloy_primitives::{address, keccak256};
 
@@ -238,6 +242,8 @@ mod tests {
             forced_inclusion_queue: vec![],
             genesis: Some(sample_genesis_record()),
             origin_fallback_keys_hash: B256::repeat_byte(0xe0),
+            origin_timing: sample_timing(),
+            forced_inclusion_config: sample_timing(),
             fallback_keys_hash: B256::repeat_byte(0xe1),
             min_total_stake: U256::from(0xe2),
         }
@@ -352,19 +358,27 @@ mod tests {
             word("config_hash", 0xa3),
             (slot("min_total_stake"), U256::from((1u64 << 48) - 5)),
             word("fallback_keys_hash", 0xa4),
+            // Slot 282 holds other values than the origin record copied: neither witness reads
+            // it.
             packed(
                 "forced_inclusion_config",
-                &[
-                    ("forced_inclusion_delay", ((1u64 << 48) - 1) - 5),
-                    ("max_anchor_age", ((1u64 << 48) - 1)),
-                ],
+                &[("forced_inclusion_delay", 1), ("max_anchor_age", 1_152)],
             ),
         ];
+        // The origin record's fifth word is packed as slot 282 is.
+        let (_, timing) = packed(
+            "forced_inclusion_config",
+            &[
+                ("forced_inclusion_delay", ((1u64 << 48) - 1) - 5),
+                ("max_anchor_age", ((1u64 << 48) - 1)),
+            ],
+        );
         words.extend(inbox::origin_slots(0).into_iter().zip([
             U256::ZERO,
             U256::from(max48 - 2),
             U256::from(1),
             U256::from_be_bytes([0xa5; 32]),
+            timing,
         ]));
         let mut accounts = filler_accounts();
         accounts.push((INBOX, 1, U256::ZERO, keccak256(b"etna inbox code"), words));
@@ -381,11 +395,16 @@ mod tests {
                 l1_0: ((1u64 << 48) - 1) - 2,
                 genesis_hash: B256::repeat_byte(0xa1),
                 genesis_state_root: B256::repeat_byte(0xa2),
+            }
+        );
+        assert_eq!(origin.fallback_keys_hash, B256::repeat_byte(0xa5));
+        assert_eq!(
+            origin.timing,
+            GenerationTiming {
                 forced_inclusion_delay: ((1u64 << 48) - 1) - 5,
                 max_anchor_age: ((1u64 << 48) - 1),
             }
         );
-        assert_eq!(origin.fallback_keys_hash, B256::repeat_byte(0xa5));
 
         let anchor = anchor_witness_in(&state, INBOX, l1_header(4_242, 1_760_000_123));
         assert_eq!(
@@ -550,8 +569,9 @@ mod tests {
     }
 
     /// The genesis witness decodes the record, the genesis anchor's facts and generation 0's
-    /// origin record. It proves neither slot 278 nor 279: the facts name the origin's list, and
-    /// their minimum total stake makes no candidate usable, whatever the two slots hold.
+    /// origin record. It proves none of slots 278, 279 and 282: the facts name the origin's
+    /// list, their minimum total stake makes no candidate usable, and the forced inclusion delay
+    /// and maximum anchor age are the origin record's fifth word, whatever the three slots hold.
     #[test]
     fn genesis_decodes_the_record_and_facts() {
         let genesis = GenesisRecord {
@@ -560,8 +580,10 @@ mod tests {
             l1_0: 0x0304_0506_0708,
             genesis_hash: B256::repeat_byte(0xa1),
             genesis_state_root: B256::repeat_byte(0xa2),
+        };
+        let timing = GenerationTiming {
             forced_inclusion_delay: 1_209_599,
-            max_anchor_age: ((1u64 << 48) - 1),
+            max_anchor_age: (1u64 << 48) - 1,
         };
         let storage = InboxStorage {
             recovery_generation: 6,
@@ -573,16 +595,19 @@ mod tests {
             // Nor slots 278 and 279, which have changed since the start write.
             fallback_keys_hash: B256::repeat_byte(0x77),
             min_total_stake: U256::from(5),
+            origin_timing: timing,
+            // Nor slot 282, rewritten by an Inbox upgrade since the start write, even to values
+            // that break the deployment bounds.
+            forced_inclusion_config: GenerationTiming {
+                forced_inclusion_delay: 0,
+                max_anchor_age: 1,
+            },
             ..InboxStorage::genesis(genesis.clone(), origin_hash())
         };
         let (w, state) = genesis_inbox_witness(INBOX, &storage);
         let (decoded, facts, origin) = verify_genesis_inbox(state.state_root(), &w, INBOX).unwrap();
 
         assert_eq!(decoded, genesis);
-        assert_eq!(
-            (decoded.forced_inclusion_delay, decoded.max_anchor_age),
-            (1_209_599, ((1u64 << 48) - 1))
-        );
         assert_eq!(
             facts,
             InboxFacts {
@@ -603,6 +628,7 @@ mod tests {
                 l1_number: genesis.l1_0,
                 l1_timestamp: 1_760_000_000 + 12 * genesis.l1_0,
                 fallback_keys_hash: origin_hash(),
+                timing,
             }
         );
     }
@@ -754,55 +780,55 @@ mod tests {
         );
     }
 
-    /// The delay must be positive and the maximum anchor age at least 1152 seconds.
+    /// The genesis witness returns generation 0's forced inclusion delay and maximum anchor age
+    /// as its record holds them, out of bounds or zero included, and never consults slot 282:
+    /// the same proof serves later generations' recoveries and the lander's snapshots, so only
+    /// starting generation 0 checks the bounds.
     #[test]
-    fn genesis_rejects_invalid_forced_inclusion_config() {
-        for (delay, max_anchor_age) in [(0, 7_200), (1, 1151), (3_600, 0)] {
-            let genesis = GenesisRecord {
-                forced_inclusion_delay: delay,
-                max_anchor_age,
-                ..sample_genesis_record()
+    fn genesis_returns_the_origin_timing_without_checking_its_bounds() {
+        for (delay, max_anchor_age) in [
+            (0, 7_200),
+            (1, 1151),
+            (3_600, 0),
+            (0, 0),
+            (1, 1152),
+            (((1u64 << 48) - 1), ((1u64 << 48) - 1)),
+        ] {
+            let timing = GenerationTiming { forced_inclusion_delay: delay, max_anchor_age };
+            let storage = InboxStorage {
+                origin_timing: timing,
+                forced_inclusion_config: sample_timing(),
+                ..InboxStorage::genesis(sample_genesis_record(), origin_hash())
             };
-            let storage = InboxStorage::genesis(genesis.clone(), origin_hash());
             let (w, state) = genesis_inbox_witness(INBOX, &storage);
-            let err = verify_genesis_inbox(state.state_root(), &w, INBOX).unwrap_err();
-            assert_eq!(err, WitnessError::InvalidForcedInclusionConfig { delay, max_anchor_age });
-        }
-
-        // The extremes of the accepted ranges.
-        for (delay, max_anchor_age) in [(1, 1152), (((1u64 << 48) - 1), ((1u64 << 48) - 1))] {
-            let genesis = GenesisRecord {
-                forced_inclusion_delay: delay,
-                max_anchor_age,
-                ..sample_genesis_record()
-            };
-            let storage = InboxStorage::genesis(genesis.clone(), origin_hash());
-            let (w, state) = genesis_inbox_witness(INBOX, &storage);
-            let (decoded, _, _) = verify_genesis_inbox(state.state_root(), &w, INBOX).unwrap();
-            assert_eq!(decoded, genesis);
+            let (decoded, _, origin) = verify_genesis_inbox(state.state_root(), &w, INBOX).unwrap();
+            assert_eq!(decoded, sample_genesis_record());
+            assert_eq!(origin.timing, timing);
         }
     }
 
-    /// Bits above `maxAnchorAge` in slot 282 are reserved and must be zero.
+    /// Bits above `maxAnchorAge` in the origin record's fifth word are reserved and must be zero;
+    /// the same bits in slot 282, which the genesis witness does not prove, change nothing.
     #[test]
     fn genesis_rejects_bits_above_the_max_anchor_age() {
         let storage = InboxStorage::genesis(sample_genesis_record(), origin_hash());
-        let config_slot = inbox::slot(inbox::FORCED_INCLUSION_CONFIG);
-        let slots = storage
-            .slots()
-            .into_iter()
-            .map(|(slot, word)| {
-                (slot, if slot == config_slot { word | ((U256::MAX >> 128) << 128) } else { word })
-            })
-            .collect();
-        let mut accounts: Vec<AccountSpec> = filler_accounts();
-        accounts.push((INBOX, 1, U256::ZERO, keccak256(b"code"), slots));
-        let state = TestState::new(accounts);
-        let w = state.witness(INBOX, &inbox::genesis_slots());
-        assert_eq!(
-            verify_genesis_inbox(state.state_root(), &w, INBOX),
-            Err(WitnessError::ReservedBits { slot: inbox::FORCED_INCLUSION_CONFIG })
-        );
+        let with_high_bits = |target: B256| {
+            let slots = storage
+                .slots()
+                .into_iter()
+                .map(|(slot, word)| {
+                    (slot, if slot == target { word | ((U256::MAX >> 128) << 128) } else { word })
+                })
+                .collect();
+            let mut accounts: Vec<AccountSpec> = filler_accounts();
+            accounts.push((INBOX, 1, U256::ZERO, keccak256(b"code"), slots));
+            let state = TestState::new(accounts);
+            let w = state.witness(INBOX, &inbox::genesis_slots());
+            verify_genesis_inbox(state.state_root(), &w, INBOX)
+        };
+        assert_eq!(with_high_bits(inbox::origin_slots(0)[4]), Err(WitnessError::InvalidOrigin));
+        let (_, _, origin) = with_high_bits(inbox::slot(inbox::FORCED_INCLUSION_CONFIG)).unwrap();
+        assert_eq!(origin.timing, sample_timing());
     }
 
     #[test]

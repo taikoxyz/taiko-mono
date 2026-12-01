@@ -8,7 +8,7 @@ use super::{
     GenesisValidator, decode_bootstrap_state, genesis_time, verify_context,
 };
 use crate::{
-    AnchorState, ChainParams, GenesisRecord, RawL1Header,
+    AnchorState, ChainParams, GenerationTiming, GenesisRecord, RawL1Header,
     fallback::FallbackKeys,
     key::ConsensusKey,
     recovery::{RecoveryError, RecoveryOrigin, VerifiedRecovery, recovery_anchor, verify_recovery},
@@ -31,6 +31,9 @@ pub struct VerifiedGenesis {
     pub fallback_keys: FallbackKeys,
     /// Fixed recovery origin; never a moving latest checkpoint.
     pub recovery: Option<RecoveryOrigin>,
+    /// The forced inclusion delay and maximum anchor age of the generation's origin record:
+    /// generation 0's, or the recovery origin's ([`RecoveryOrigin::timing`]).
+    pub timing: GenerationTiming,
     /// The Inbox proxy the witness proves (`params.inbox`).
     pub inbox: Address,
     /// Headers whose own-L1 canonicality/finality must be checked before installing state.
@@ -80,6 +83,7 @@ pub fn verify_bootstrap(
                 anchor: context.anchor,
                 fallback_keys,
                 recovery: None,
+                timing: context.timing,
                 inbox: params.inbox,
                 l1_headers: vec![w.l1_header.clone()],
             };
@@ -101,6 +105,7 @@ pub fn verify_bootstrap(
                 genesis: context.genesis,
                 anchor,
                 fallback_keys,
+                timing: origin.timing,
                 recovery: Some(origin),
                 inbox: params.inbox,
                 l1_headers: vec![w.genesis.l1_header.clone(), w.recovery_header.clone()],
@@ -170,6 +175,7 @@ impl VerifiedGenesis {
             recovery: self.recovery.clone(),
             inbox: self.inbox,
             genesis: self.genesis.clone(),
+            timing: self.timing,
             last_height: height,
             last_comet_hash: B256::ZERO,
             parent,
@@ -262,7 +268,8 @@ mod tests {
     /// The import's origin `AppState` (`VerifiedGenesis::origin_state` over its verified
     /// original genesis) is exactly the state `InitChain` persists for the same genesis: at
     /// generation zero, and at a recovery origin c (c = 0 and c > 0), whose anchor is the
-    /// historical one of its verified bootstrap sidecar, not R (DATA-5.4-1, RECOV-8.4-7).
+    /// historical one of its verified bootstrap sidecar, not R (DATA-5.4-1, RECOV-8.4-7), and
+    /// whose forced inclusion delay and maximum anchor age are its own origin record's.
     #[tokio::test]
     async fn init_chain_and_import_build_the_same_origin_state() {
         use crate::{
@@ -301,6 +308,8 @@ mod tests {
         let state = fixed.origin_state(doc.chain_id.clone(), parent, fixed.anchor.clone()).unwrap();
         assert_eq!(app.state(), Some(&state));
         assert_eq!(state, fx.expected_state());
+        // Generation 0's blocks are checked with its origin record's fifth word.
+        assert_eq!(state.chain_context().timing, fx.timing);
 
         for c in [0, 6] {
             let (fx, l1, engine, _) = recovery_fixture(1, c, 1);
@@ -324,6 +333,73 @@ mod tests {
                 .unwrap();
             assert_eq!(app.state(), Some(&state), "c = {c}");
             assert_eq!(state.last_height, c);
+            // The recovery generation's blocks are checked with its own origin record's fifth
+            // word, which slot 282 held when `recover` wrote it, not generation 0's.
+            assert_eq!(state.chain_context().timing, crate::test_utils::recovery_timing());
+            assert_ne!(state.timing, fx.timing);
+        }
+    }
+
+    /// The deployment bounds gate only the generation being started. A generation 0 record
+    /// whose delay is 0 or whose maximum anchor age is below 1152 s, as a bad pre-start
+    /// correction of slot 282 leaves it, refuses generation 0's genesis, InitChain and import;
+    /// a recovery to generation 1, whose record holds the corrected word, still verifies, builds
+    /// its genesis, runs InitChain and imports, because it never runs generation 0's values.
+    #[tokio::test]
+    async fn an_out_of_bounds_generation_zero_record_refuses_only_generation_zero() {
+        use crate::{
+            app::{App, AppOptions},
+            genesis::GenesisError,
+            l1::WitnessError,
+            store::Store,
+            test_utils::{GenesisSpec, init_chain_request, recovery_fixture_over, recovery_timing},
+            wire::Request,
+        };
+        for (forced_inclusion_delay, max_anchor_age) in [(0, 7_200), (3_600, 1_000)] {
+            let spec =
+                GenesisSpec { forced_inclusion_delay, max_anchor_age, ..GenesisSpec::new(2) };
+            let base = crate::test_utils::Fixture::build(spec.clone());
+            let refused = |result: Result<_, GenesisError>| {
+                matches!(
+                    result,
+                    Err(GenesisError::Witness(error)) if *error == WitnessError::InvalidForcedInclusionConfig {
+                        delay: forced_inclusion_delay,
+                        max_anchor_age,
+                    }
+                )
+            };
+            assert!(refused(
+                verify_bootstrap(
+                    &BootstrapWitness::Initial(base.witness.clone()),
+                    &base.params,
+                    base.fallback_keys.clone(),
+                )
+                .map(|_| ())
+            ));
+            let doc = GenesisDoc::assemble(
+                &base.witness,
+                base.request.chain_id.clone(),
+                &base.fallback_keys.validator_set(),
+            )
+            .unwrap();
+            assert!(refused(verify_original_genesis(&doc, &base.params).map(|_| ())));
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = base.app(dir.path());
+            assert!(app.handle(Request::InitChain(base.request.clone())).await.is_err());
+            assert!(app.state().is_none());
+
+            let (fx, l1, engine, witness) = recovery_fixture_over(spec, 1, 6, 1, 100);
+            let origin = crate::recovery::verify_recovery_witness(&witness, &fx.params).unwrap();
+            assert_eq!(origin.timing, recovery_timing());
+            let doc = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
+            let fixed = verify_original_genesis(&doc, &fx.params).unwrap();
+            assert_eq!(fixed.timing, recovery_timing());
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::volatile(dir.path().to_path_buf());
+            let mut app =
+                App::new(l1, engine, fx.params.clone(), store, AppOptions::default()).unwrap();
+            app.handle(Request::InitChain(init_chain_request(&doc))).await.unwrap();
+            assert_eq!(app.state().unwrap().timing, recovery_timing());
         }
     }
 }

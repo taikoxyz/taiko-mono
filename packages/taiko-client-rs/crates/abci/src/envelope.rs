@@ -245,7 +245,7 @@ pub(crate) fn undecodable_anchor(txs: &[Bytes]) -> Option<(u64, Bytes)> {
     }
     let mut fields = alloy_rlp::Header::decode_bytes(&mut encoded, true).ok()?;
     let block = ExecutionBlock::decode(&mut fields).ok()?;
-    let number = crate::rules::decode_extra_data(&block.header.extra_data).ok()?.anchor;
+    let number = crate::rules::decode_extra_data_prefix(&block.header.extra_data).ok()?.anchor;
     let mut optional = alloy_rlp::Header::decode_bytes(&mut fields, true).ok()?;
     let mut anchor = alloy_rlp::Header::decode_bytes(&mut optional, true).ok()?;
     if !optional.is_empty() {

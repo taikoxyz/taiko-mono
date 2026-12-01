@@ -1,13 +1,14 @@
 //! Versioned recovery evidence and its authenticated fixed origin.
 
-use crate::{AccountWitness, EngineError, GenesisWitness, L1Error, RawL1Header};
+use crate::{AccountWitness, EngineError, GenerationTiming, GenesisWitness, L1Error, RawL1Header};
 use alloy_consensus::Header;
 use alloy_primitives::B256;
 use alloy_rlp::{RlpDecodable, RlpEncodable};
 use serde::{Deserialize, Serialize};
 
-/// The one [`RecoveryWitness`] encoding version; any other is refused.
-pub const RECOVERY_WITNESS_VERSION: u64 = 2;
+/// The one [`RecoveryWitness`] encoding version; any other is refused. Version 3 proves
+/// five-word origin records and no slot 282.
+pub const RECOVERY_WITNESS_VERSION: u64 = 3;
 
 /// Complete recovery evidence; headers require independent own-L1 canonicality/finality.
 ///
@@ -59,6 +60,10 @@ pub struct RecoveryOrigin {
     /// `recover` wrote the record: the keys of the list with this hash sign c + 1 and c + 2,
     /// each at power 1, whatever the Inbox's list is later. Never zero.
     pub fallback_keys_hash: B256,
+    /// The forced inclusion delay and maximum anchor age of the generation's origin record (its
+    /// fifth word), slot 282 as `recover` wrote the record: every block of the generation is
+    /// checked with them, whatever slot 282 holds later.
+    pub timing: GenerationTiming,
 }
 
 /// Recovery failures retain the distinction between unavailable evidence and contradictions.

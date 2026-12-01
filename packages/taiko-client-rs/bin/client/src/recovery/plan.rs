@@ -17,7 +17,9 @@ use std::{
 const MAX_PLAN_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The one [`RecoveryPlan`] schema; a plan of any other schema is refused, never migrated.
-pub const RECOVERY_PLAN_SCHEMA: u32 = 2;
+/// Schema 3 carries the origin's forced inclusion delay and maximum anchor age and a version 3
+/// recovery witness.
+pub const RECOVERY_PLAN_SCHEMA: u32 = 3;
 
 /// Exhaustive serializable ChainParams, validated through the consensus implementation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,8 +83,8 @@ pub struct RecoveryPlan {
     pub deployment: Deployment,
     /// Canonical RecoveryWitness RLP, including the latest authenticated observation.
     pub witness: Bytes,
-    /// Independently verified fixed generation boundary (c, R and the `fallbackKeysHash` of its
-    /// origin record).
+    /// Independently verified fixed generation boundary (c, R, and the `fallbackKeysHash` and the
+    /// forced inclusion delay and maximum anchor age of its origin record).
     pub origin: RecoveryOrigin,
     /// Exact deterministic Comet genesis JSON bytes.
     pub genesis: Bytes,

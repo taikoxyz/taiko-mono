@@ -20,7 +20,7 @@ use crate::{
     forced::ForcedError,
     l1::L1Error,
     rules::RuleViolation,
-    test_utils::{edit_l1_header, sample_transactions, test_key},
+    test_utils::{GenesisSpec, edit_l1_header, sample_transactions, test_key},
 };
 
 /// One in-place header mutation.
@@ -524,7 +524,7 @@ async fn back_pressure_boundary() {
 #[tokio::test]
 async fn stale_anchor_proposal_is_rejected() {
     let fx = Fixture::genesis(1);
-    let max = fx.genesis.max_anchor_age;
+    let max = fx.timing.max_anchor_age;
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
 
@@ -549,6 +549,75 @@ async fn stale_anchor_proposal_is_rejected() {
     assert_eq!(app.halt.as_deref(), Some("anchor_too_old"));
 }
 
+/// The freshness bound is the `maxAnchorAge` of the origin record of the block's generation,
+/// never slot 282's, which an Inbox upgrade rewrote after the start write: under a record of
+/// 7200 s and a slot 282 of 1152 s, an anchor 7200 s old serves and one 7201 s old does not.
+#[tokio::test]
+async fn anchor_freshness_uses_the_origin_records_max_anchor_age_not_slot_282() {
+    let slot_282 =
+        crate::types::GenerationTiming { forced_inclusion_delay: 3_600, max_anchor_age: 1_152 };
+    let fx = Fixture::build(GenesisSpec { slot_282: Some(slot_282), ..GenesisSpec::new(1) });
+    assert_eq!(fx.timing.max_anchor_age, 7_200);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    assert_eq!(app.state().unwrap().timing, fx.timing);
+    set_anchor_age(&mut app, 7_200);
+    let env = hand_envelope(&app, None);
+    let (resp, _) = judge(&mut app, &env).await;
+    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
+    set_anchor_age(&mut app, 7_201);
+    let env = hand_envelope(&app, None);
+    assert_eq!(
+        validate(&app, &env).map(|_| ()),
+        Err(Rejection::Rule(RuleViolation::AnchorTooOld { age: 7_201, max: 7_200 }))
+    );
+}
+
+/// Due-ness uses the forced inclusion delay of the origin record of the block's generation,
+/// never slot 282's: under a record of 1 h and a slot 282 of 5 s, an entry submitted 5 s before
+/// the anchor is not due, so a block that carries its raw bytes without including it is an
+/// ordinary block and the cursor stays, while the same entry submitted 1 h before is due.
+#[tokio::test]
+async fn due_ness_uses_the_origin_records_delay_not_slot_282() {
+    let slot_282 =
+        crate::types::GenerationTiming { forced_inclusion_delay: 5, max_anchor_age: 7_200 };
+    let fx = Fixture::build(GenesisSpec { slot_282: Some(slot_282), ..GenesisSpec::new(1) });
+    assert_eq!(fx.timing.forced_inclusion_delay, 3_600);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    let at = Fixture::l1_timestamp(66);
+    let raw = super::proposal::plant_entries(
+        &fx,
+        app.l1(),
+        66,
+        fx.inbox.clone(),
+        vec![(at - 5, sample_transactions())],
+    )
+    .remove(0);
+    let mut peek = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
+    peek.forced = Some(fx.forced_witness(app.l1(), 66, 0, raw));
+    assert_eq!(validate(&app, &peek).unwrap().decision, crate::forced::ForcedDecision::Ordinary);
+    let (resp, _) = judge(&mut app, &peek).await;
+    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
+
+    let other_dir = tempfile::tempdir().unwrap();
+    let app = mid_epoch(&fx, other_dir.path(), 5).await;
+    let raw = super::proposal::plant_entries(
+        &fx,
+        app.l1(),
+        66,
+        fx.inbox.clone(),
+        vec![(at - 3_600, sample_transactions())],
+    )
+    .remove(0);
+    let mut skip = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
+    skip.forced = Some(fx.forced_witness(app.l1(), 66, 0, raw));
+    assert!(matches!(
+        validate(&app, &skip).unwrap().decision,
+        crate::forced::ForcedDecision::NeedsSkip { index: 0, .. }
+    ));
+}
+
 /// A dynamic finalized-head freshness guard would make a retained proposal expire. Both an
 /// inherited anchor and a newly witnessed anchor stay valid for the same parent and BFT time,
 /// including on a validator that first receives the proposal after finality advances.
@@ -568,7 +637,7 @@ async fn finalized_head_advance_does_not_expire_proposal_or_require_cached_accep
         assert_eq!(process(&mut hot, req.clone()).await, response::ProcessProposal::Accept);
 
         // Keep the entire request, parent and anchor fixed while finalized L1 advances by
-        // 10,000 blocks (120,000 seconds), far beyond the genesis maxAnchorAge of 7,200 s.
+        // 10,000 blocks (120,000 seconds), far beyond the origin record's maxAnchorAge of 7,200 s.
         fx.advance_l1(hot.l1(), 10_066, &fx.inbox);
         assert_eq!(process(&mut hot, req.clone()).await, response::ProcessProposal::Accept);
         assert_eq!(hot.state(), Some(&parent), "processing never commits a new parent");
@@ -631,7 +700,7 @@ async fn due_low_fee_cap_skip_requires_a_completed_singleton() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let due = Fixture::l1_timestamp(66) - fx.genesis.forced_inclusion_delay;
+    let due = Fixture::l1_timestamp(66) - fx.timing.forced_inclusion_delay;
     let raw =
         super::proposal::plant_entries(&fx, app.l1(), 66, fx.inbox.clone(), vec![(due, vec![tx])])
             .remove(0);
@@ -722,7 +791,7 @@ async fn pending_entry_is_peeked_by_ordinary_blocks() {
         tx_hash: alloy_primitives::keccak256([]),
         l1_block: 66,
         // One second short of due at block 66.
-        timestamp: Fixture::l1_timestamp(66) - fx.genesis.forced_inclusion_delay + 1,
+        timestamp: Fixture::l1_timestamp(66) - fx.timing.forced_inclusion_delay + 1,
     }];
     fx.advance_l1(app.l1(), 66, &inbox);
     let mut env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
@@ -917,7 +986,7 @@ async fn same_sender_nonce_replacement_and_later_position_cannot_skip_retained_f
         let fx = Fixture::genesis(1);
         let dir = tempfile::tempdir().unwrap();
         let mut app = mid_epoch(&fx, dir.path(), 5).await;
-        let due = Fixture::l1_timestamp(66) - fx.genesis.forced_inclusion_delay;
+        let due = Fixture::l1_timestamp(66) - fx.timing.forced_inclusion_delay;
         let tx = super::proposal::plant_entries(
             &fx,
             app.l1(),
@@ -1026,12 +1095,17 @@ async fn canonical_unsupported_anchor_rejects_process_but_finalize_waits() {
         out.extend(payload);
         out
     }
-    for canonical in [true, false] {
+    // A 30-byte extraData, as a later ruleset may write after the 13-byte prefix, still names
+    // the anchor whose header the classification checks: only the prefix is read.
+    for (canonical, extra_len) in [(true, 29), (true, 30), (false, 29)] {
         let fx = Fixture::genesis(1);
         let dir = tempfile::tempdir().unwrap();
         let mut app = initialized(&fx, dir.path()).await;
         let witness = fx.anchor_witness(app.l1(), fx.genesis.l1_0);
-        let env = hand_envelope(&app, Some(witness.clone()));
+        let mut env = hand_envelope(&app, Some(witness.clone()));
+        let mut extra = env.block.header.extra_data.to_vec();
+        extra.resize(extra_len, 0xab);
+        env.block.header.extra_data = extra.into();
         let raw = list(&vec![vec![0x80]; 11]);
         let anchor =
             list(&[alloy_rlp::encode(Bytes::from(raw.clone())), alloy_rlp::encode(&witness.inbox)]);

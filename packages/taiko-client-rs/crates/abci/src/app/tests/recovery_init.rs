@@ -970,6 +970,7 @@ fn recovered_state() -> (Fixture, crate::store::AppState) {
     state.forced_cursor = origin.forced_cursor;
     state.val_state = ValState::genesis(origin.height, &keys.validator_set()).unwrap();
     state.fallback_keys = [(keys.hash(), keys)].into();
+    state.timing = origin.timing;
     state.recovery = Some(origin);
     (fx, state)
 }
@@ -1021,6 +1022,21 @@ fn stored_state_has_one_schema_and_a_consistent_recovery_origin() {
     let mut misfiled = recovered.clone();
     misfiled.fallback_keys.insert(B256::repeat_byte(0x99), fallback_list(&[3]));
     assert!(check(&misfiled).is_err());
+    // A recovery generation is checked with its own origin record's forced inclusion delay and
+    // maximum anchor age, never generation 0's, and every generation's pair keeps the bounds.
+    assert_eq!(recovered.timing, crate::test_utils::recovery_timing());
+    assert_ne!(recovered.timing, genesis.timing);
+    let mut generation_zeros = recovered.clone();
+    generation_zeros.timing = genesis.timing;
+    assert!(check(&generation_zeros).is_err());
+    for timing in [
+        crate::types::GenerationTiming { forced_inclusion_delay: 0, max_anchor_age: 7_200 },
+        crate::types::GenerationTiming { forced_inclusion_delay: 1, max_anchor_age: 1_151 },
+    ] {
+        let mut out_of_bounds = genesis.clone();
+        out_of_bounds.timing = timing;
+        assert!(check(&out_of_bounds).is_err(), "{timing:?}");
+    }
 }
 
 /// The recovered generation's first block carries an anchor witness, at or after R.
@@ -1047,5 +1063,89 @@ fn recovery_first_block_requires_a_witness_at_or_after_r() {
             anchor: 64,
             origin: 100
         })
+    );
+}
+
+/// The checkpoint trust worker follows the committed EL ancestry down to the target and halts on
+/// a header above the recovery origin that names another generation. It reads only the 13-byte
+/// prefix of each header's `extraData`, so a header of a later ruleset, whose bytes after the
+/// prefix differ from ruleset 0's, passes when its generation is the chain's.
+#[tokio::test]
+async fn trust_reads_only_the_extra_data_prefix_of_headers_above_the_recovery_origin() {
+    use crate::rules::{ExtraData, encode_extra_data};
+    for (generation, extra_len, halts) in
+        [(1, 29, false), (1, 30, false), (1, 13, false), (0, 30, true)]
+    {
+        let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+        checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app =
+            app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+        init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
+        let mut extra = encode_extra_data(&ExtraData {
+            basefee_sharing_pctg: crate::rules::BASEFEE_SHARING_PCTG,
+            generation,
+            anchor: 100,
+            miss_bitmap: 0,
+        })
+        .unwrap()
+        .to_vec();
+        extra.resize(extra_len, 0xab);
+        let header = alloy_consensus::Header {
+            number: 7,
+            parent_hash: w.el_header.hash_slow(),
+            extra_data: extra.into(),
+            ..alloy_consensus::Header::default()
+        };
+        app.engine().state().chain.insert(7, header.clone());
+        let state = app.state.as_mut().unwrap();
+        state.last_height = 7;
+        state.parent.number = 7;
+        state.parent.hash = header.hash_slow();
+        let result = app.refresh_trust().await;
+        if halts {
+            assert!(
+                matches!(&result, Err(AbciError::SafetyHalt(m)) if m.contains("old-generation header")),
+                "generation {generation}: {result:?}"
+            );
+        } else {
+            result.unwrap();
+            assert!(app.trust.snapshot().is_ready(), "{extra_len} bytes");
+        }
+    }
+}
+
+/// A recovery generation's blocks are held to its own origin record's maximum anchor age
+/// (5400 s), not generation 0's (7200 s): after the generation's first block, an anchor 5400 s
+/// older than the block passes and one 5401 s older, which generation 0's value would admit, is
+/// refused.
+#[tokio::test]
+async fn recovery_generation_blocks_use_its_own_maximum_anchor_age() {
+    use super::proposal::{decide, hand_envelope, judge, propose, set_anchor_age, validate};
+    use crate::{app::validate::Rejection, rules::RuleViolation, test_utils::recovery_timing};
+    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app =
+        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
+    let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
+    inbox.recovery_generation = 1;
+    inbox.forced_inclusion_head = 3;
+    inbox.forced_inclusion_tail = 3;
+    fx.advance_l1(app.l1(), 111, &inbox);
+    let env = propose(&mut app).await;
+    let (accepted, req) = judge(&mut app, &env).await;
+    assert_eq!(accepted, response::ProcessProposal::Accept);
+    decide(&mut app, &req).await;
+
+    let max = recovery_timing().max_anchor_age;
+    assert!(max < fx.timing.max_anchor_age);
+    assert_eq!(app.state().unwrap().chain_context().timing.max_anchor_age, max);
+    set_anchor_age(&mut app, max);
+    validate(&app, &hand_envelope(&app, None)).unwrap();
+    set_anchor_age(&mut app, max + 1);
+    assert_eq!(
+        validate(&app, &hand_envelope(&app, None)).map(|_| ()),
+        Err(Rejection::Rule(RuleViolation::AnchorTooOld { age: max + 1, max }))
     );
 }

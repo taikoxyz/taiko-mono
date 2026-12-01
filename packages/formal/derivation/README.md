@@ -1,11 +1,11 @@
 # Unzen derivation verification
 
 This package proves safety properties of an executable Lean model of Taiko's Unzen block
-derivation. It pins the specification at revision `31d283af894cd4ed618079aaa79230d143b63b2f`
+derivation. It pins the specification at revision `2a1ccdb7721aab063379cbba04f3de5e39e39d4f`
 in [`spec-coverage.json`](spec-coverage.json). The model follows the Go driver
 (`packages/taiko-client`) and the Rust driver as it was at main `5a987fe921743af9fdfe33de7aba6671b18c8a69`;
-`packages/taiko-client-rs` no longer contains that Rust driver.
-The four-second Etna base-fee target in that revision falls under the existing Etna and base-fee exclusions.
+the formal workflow no longer compares the Rust driver that remains in `packages/taiko-client-rs/crates/driver`.
+The four-second Etna base-fee target, the 29-byte Etna `extraData` with its `missBitmap` and the zk gas paragraph, reworded without changing the Unzen rule, in that revision fall under the existing Etna, base-fee and zk gas exclusions.
 The theorems concern this model; they do not establish equivalence of production clients.
 
 ## Scope
@@ -156,13 +156,13 @@ mutations, including candidate reordering. Coverage is not exhaustive over arbit
 
 Go calls production fetch/decode, metadata and shared header helpers. Its tests substitute
 external RPC/signing or execution boundaries; Anchor state is still trusted as the running
-maximum. No Rust implementation is compared: the Rust adapter was removed together with the Rust
-driver it tested. See the [corpus README](../../../testdata/derivation_vectors/README.md) for the
+maximum. The formal workflow compares no Rust implementation. The Rust driver's own unit tests
+still run its boundary-vector adapter against the independent fixtures. See the [corpus README](../../../testdata/derivation_vectors/README.md) for the
 exact comparison boundary and native test commands. The local formal gate runs Lean and fixture
 checks; CI additionally runs the Go adapter on drafts. Neither establishes whole-client
 equivalence or transaction execution.
 
-Twelve additional Go-only fork-selection vectors pair Mainnet/Hoodi proposals immediately
+Twelve additional client-only fork-selection vectors pair Mainnet/Hoodi proposals immediately
 before, at and after Unzen. They reject 193 blocks before activation and accept them at/after
 activation, preventing an always-768 selector from passing. These extraction-cap checks do not
 extend the Lean model to pre-Unzen derivation.

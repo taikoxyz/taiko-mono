@@ -29,7 +29,7 @@ use crate::{
     fallback::FallbackKeys,
     key::ConsensusKey,
     recovery::RecoveryOrigin,
-    types::{AnchorState, GenesisRecord, ParentInfo},
+    types::{AnchorState, GenerationTiming, GenesisRecord, ParentInfo},
     valstate::{ValEntry, ValState},
 };
 
@@ -48,7 +48,7 @@ pub const STATE_FILE: &str = "abci-state.json";
 pub const TMP_FILE: &str = "abci-state.json.tmp";
 
 /// The one [`AppState`] schema; a state file of any other schema is refused, never migrated.
-pub const STATE_SCHEMA_VERSION: u32 = 22;
+pub const STATE_SCHEMA_VERSION: u32 = 23;
 
 /// The app's committed state, persisted at every `Commit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +81,11 @@ pub struct AppState {
     pub inbox: Address,
     /// The Etna genesis record verified at `InitChain`.
     pub genesis: GenesisRecord,
+    /// The forced inclusion delay and maximum anchor age every block of the generation is checked
+    /// with: the fifth word of the generation's origin record, generation 0's or the recovery
+    /// origin's ([`RecoveryOrigin::timing`]), never Inbox slot 282. A required field: a state
+    /// file without it is refused (no migration).
+    pub timing: GenerationTiming,
     /// Logical EL boundary (== `parent.number`); the Etna start S or c before the first generation
     /// commit.
     pub last_height: u64,
@@ -159,7 +164,8 @@ pub struct SignerStatus {
     pub snapshot_height: Option<u64>,
     /// The stored `snapshotTotalStake` of the candidate snapshot in the deciding block's
     /// post-state, read whether or not the candidate signs; `None` at a generation's origin,
-    /// whose two sets no snapshot decides, and for the set that signs s + 1 after a checkpoint
+    /// whose two sets no snapshot decides, when the minimum total stake is `2^256 − 1`, which
+    /// decides without reading the snapshot, and for the set that signs s + 1 after a checkpoint
     /// import at s, which holds no post-state of s − 1.
     #[serde(deserialize_with = "Option::deserialize")]
     pub total_stake: Option<U256>,
@@ -204,6 +210,17 @@ impl SignerStatus {
             min_total_stake: Some(min_total_stake),
             fallback_keys_hash: None,
             size,
+        }
+    }
+
+    /// The fallback key list `keys`, signing because the minimum total stake is `2^256 − 1`,
+    /// which leaves no candidate usable whatever L2 state holds: the snapshot is not read, so no
+    /// total stake is recorded.
+    pub fn min_total_stake_max(keys: &FallbackKeys) -> Self {
+        Self {
+            fallback_reason: Some(FallbackReason::MinTotalStakeMax),
+            min_total_stake: Some(U256::MAX),
+            ..Self::origin(keys)
         }
     }
 
@@ -844,8 +861,6 @@ mod tests {
             l1_0: 1_000,
             genesis_hash: B256::repeat_byte(0x66),
             genesis_state_root: B256::repeat_byte(0x77),
-            forced_inclusion_delay: 3_600,
-            max_anchor_age: 7_200,
         };
         AppState {
             schema_version: STATE_SCHEMA_VERSION,
@@ -855,6 +870,7 @@ mod tests {
             generation: 0,
             inbox: alloy_primitives::address!("00000000000000000000000000000000E7A10001"),
             genesis,
+            timing: GenerationTiming { forced_inclusion_delay: 3_600, max_anchor_age: 7_200 },
             last_height: 105,
             last_comet_hash: B256::repeat_byte(5),
             parent: ParentInfo {
@@ -1187,8 +1203,9 @@ mod tests {
             ("", "parent_signers"),
             ("", "signers"),
             ("", "fallback_keys"),
-            ("/genesis", "forced_inclusion_delay"),
-            ("/genesis", "max_anchor_age"),
+            ("", "timing"),
+            ("/timing", "forced_inclusion_delay"),
+            ("/timing", "max_anchor_age"),
             ("/anchor/inbox", "forced_inclusion_head"),
             ("/anchor/inbox", "forced_inclusion_tail"),
             ("/anchor/inbox", "rules_schedule"),

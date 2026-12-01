@@ -20,9 +20,12 @@ use alloy_consensus::{EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH, Header};
 use alloy_eips::eip7685::EMPTY_REQUESTS_HASH;
 use alloy_primitives::{Address, B64, B256, Bytes, U256};
 use etna_core::extra_data::ExtraDataError;
-/// The 29-byte block `extraData` codec of the portable Etna rules: [`encode_extra_data`] and
-/// [`decode_extra_data`] wrap it with this module's violations.
-pub use etna_core::extra_data::{BASEFEE_SHARING_PCTG, EXTRA_DATA_LEN, ExtraData};
+/// The 29-byte block `extraData` codec of the portable Etna rules: [`encode_extra_data`],
+/// [`decode_extra_data_prefix`] and [`decode_extra_data`] wrap it with this module's
+/// violations.
+pub use etna_core::extra_data::{
+    BASEFEE_SHARING_PCTG, EXTRA_DATA_LEN, EXTRA_DATA_PREFIX_LEN, ExtraData, ExtraDataPrefix,
+};
 use protocol::shasta::{
     PayloadAttributesInput, build_payload_attributes, calculate_shasta_mix_hash,
     constants::calculate_next_etna_block_eip4396_base_fee_for_parent,
@@ -165,9 +168,16 @@ pub enum RuleViolation {
         /// The rejected value.
         value: u64,
     },
-    /// The `extraData` is not exactly [`EXTRA_DATA_LEN`] bytes.
+    /// The `extraData` of a ruleset 0 block is not exactly [`EXTRA_DATA_LEN`] bytes.
     #[error("extraData is {len} bytes, expected {EXTRA_DATA_LEN}")]
     ExtraDataLength {
+        /// The rejected length, in bytes.
+        len: usize,
+    },
+    /// The `extraData` is shorter than the [`EXTRA_DATA_PREFIX_LEN`]-byte prefix every ruleset
+    /// keeps, so no ruleset can be selected for it.
+    #[error("extraData is {len} bytes, shorter than its {EXTRA_DATA_PREFIX_LEN}-byte prefix")]
+    ExtraDataTooShort {
         /// The rejected length, in bytes.
         len: usize,
     },
@@ -194,12 +204,12 @@ pub enum RuleViolation {
         /// The current generation's L1 origin block number.
         origin: u64,
     },
-    /// The block is more than the genesis `maxAnchorAge` younger than its anchor L1 block.
+    /// The block is more than its generation's `maxAnchorAge` younger than its anchor L1 block.
     #[error("anchor is {age} s older than the block, above the maximum anchor age of {max} s")]
     AnchorTooOld {
         /// `block.timestamp - anchor.timestamp` (0 when the anchor is not older), in seconds.
         age: u64,
-        /// The genesis `maxAnchorAge`, in seconds.
+        /// The generation's `maxAnchorAge`, in seconds.
         max: u64,
     },
     /// The unsettled depth `H - lastCheckpoint.height` exceeds the unsettled-block limit `U`.
@@ -269,10 +279,12 @@ pub enum RuleViolation {
 }
 
 impl From<ExtraDataError> for RuleViolation {
-    /// [`RuleViolation::ExtraDataLength`] or [`RuleViolation::ExtraDataOverflow`].
+    /// [`RuleViolation::ExtraDataLength`], [`RuleViolation::ExtraDataTooShort`] or
+    /// [`RuleViolation::ExtraDataOverflow`].
     fn from(error: ExtraDataError) -> Self {
         match error {
             ExtraDataError::Length(len) => Self::ExtraDataLength { len },
+            ExtraDataError::PrefixLength(len) => Self::ExtraDataTooShort { len },
             ExtraDataError::Overflow { field, value } => Self::ExtraDataOverflow { field, value },
         }
     }
@@ -296,6 +308,7 @@ impl RuleViolation {
             Self::HeaderField { .. } => "header_field",
             Self::ExtraDataOverflow { .. } => "extra_data_overflow",
             Self::ExtraDataLength { .. } => "extra_data_length",
+            Self::ExtraDataTooShort { .. } => "extra_data_too_short",
             Self::BaseFeeUnavailable { .. } => "base_fee_unavailable",
             Self::AnchorRegressed { .. } => "anchor_regressed",
             Self::AnchorBeforeActivation { .. } => "anchor_before_activation",
@@ -338,21 +351,38 @@ pub fn encode_extra_data(extra: &ExtraData) -> Result<Bytes, RuleViolation> {
     Ok(Bytes::copy_from_slice(&extra.encode()?))
 }
 
-/// Decodes an Etna `extraData`, the one decoder of every client path.
+/// Decodes the deployment-core prefix of an Etna `extraData`, its first
+/// [`EXTRA_DATA_PREFIX_LEN`] bytes: the sharing byte, the generation and the anchor number,
+/// which every ruleset keeps. Every path that needs only the generation or the anchor, or that
+/// has yet to select the block's ruleset, decodes this and nothing after it.
 ///
-/// Fails with [`RuleViolation::ExtraDataLength`] unless the bytes are exactly
-/// [`EXTRA_DATA_LEN`] long, and with a [`RuleViolation::HeaderField`] of `extra_data` (expected
-/// and found sharing byte) when the first byte is not [`BASEFEE_SHARING_PCTG`]: every Etna block
-/// carries 100 there, so no other value is an Etna `extraData`.
-pub fn decode_extra_data(bytes: &[u8]) -> Result<ExtraData, RuleViolation> {
-    let extra = ExtraData::decode(bytes)?;
-    if extra.basefee_sharing_pctg != BASEFEE_SHARING_PCTG {
+/// Fails with [`RuleViolation::ExtraDataTooShort`] when the bytes are shorter than the prefix, and
+/// with a [`RuleViolation::HeaderField`] of `extra_data` (expected and found sharing byte) when
+/// the first byte is not [`BASEFEE_SHARING_PCTG`]: every Etna block carries 100 there, so no
+/// other value is an Etna `extraData`.
+pub fn decode_extra_data_prefix(bytes: &[u8]) -> Result<ExtraDataPrefix, RuleViolation> {
+    let prefix = ExtraDataPrefix::decode(bytes)?;
+    if prefix.basefee_sharing_pctg != BASEFEE_SHARING_PCTG {
         return Err(RuleViolation::header_field(
             "extra_data",
             &BASEFEE_SHARING_PCTG,
-            &extra.basefee_sharing_pctg,
+            &prefix.basefee_sharing_pctg,
         ));
     }
+    Ok(prefix)
+}
+
+/// Decodes an Etna `extraData` under ruleset 0, whose layout fixes the bytes after the
+/// deployment-core prefix: the 16-byte `missBitmap` and a total of [`EXTRA_DATA_LEN`] bytes.
+/// Callers apply it only to a block they know runs ruleset 0, after its ruleset is selected
+/// ([`decode_extra_data_prefix`] serves before).
+///
+/// Fails with [`RuleViolation::ExtraDataLength`] unless the bytes are exactly
+/// [`EXTRA_DATA_LEN`] long, and as [`decode_extra_data_prefix`] on a sharing byte other than
+/// [`BASEFEE_SHARING_PCTG`].
+pub fn decode_extra_data(bytes: &[u8]) -> Result<ExtraData, RuleViolation> {
+    let extra = ExtraData::decode(bytes)?;
+    decode_extra_data_prefix(bytes)?;
     Ok(extra)
 }
 
@@ -569,11 +599,11 @@ pub fn check_anchor_progress(
 /// with the age saturating at 0 when the anchor is not older than the block.
 ///
 /// `block_timestamp` is the derived [`block_timestamp`] of the block and `max_anchor_age` the
-/// genesis `maxAnchorAge`. Anchor progress alone does not bound how old an anchor gets; this
-/// rule does, so the L1 state a block reads (such as the forced inclusion queue) lags its
-/// timestamp by at most `maxAnchorAge`. The inputs are fixed by the proposal and its committed
-/// parent; advancing a validator's local finalized head cannot change this age. This bounds
-/// block time, not elapsed wall-clock inclusion time.
+/// `maxAnchorAge` of the origin record of the block's generation. Anchor progress alone does not
+/// bound how old an anchor gets; this rule does, so the L1 state a block reads (such as the
+/// forced inclusion queue) lags its timestamp by at most `maxAnchorAge`. The inputs are fixed by
+/// the proposal and its committed parent; advancing a validator's local finalized head cannot
+/// change this age. This bounds block time, not elapsed wall-clock inclusion time.
 pub fn check_anchor_freshness(
     block_timestamp: u64,
     anchor_timestamp: u64,

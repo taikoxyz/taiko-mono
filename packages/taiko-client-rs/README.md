@@ -75,8 +75,8 @@ asks the app's private control socket before every signature (see
 Fresh deployment starts at generation zero; it migrates no earlier state format. Explicit
 [governance recovery](docs/governance-recovery.md) authenticates a later generation and
 creates fresh app/Comet stores while preserving registered signing authority and old history. It implements the Etna
-specification at `fbc7a5162` (#22425 with #22428) and is aligned with the protocol revision
-`9b8d5b4c2ff4c4dcf23f3c217626070cd261d4a5` (#22286; `PINNED_REVISION` in
+specification merged on main as `e740a4f64` (#22425) and is aligned with the protocol revision
+`8b0fe734d41fa2d9b1fcf6bdbe258eba1819e5d0` (#22286; `PINNED_REVISION` in
 `script/gen_lander_artifacts.sh`, the Inbox and the other pinned contract artifacts)
 and alethia-reth commit `aa89a01aad2f127e342e39fd069352b2e4ebcf86` (#248). Start the EL and verify its block 0 before the Inbox
 is initialized (spec section 10, Startup and deployment). The proof provider is a dummy `0x00`,
@@ -115,7 +115,7 @@ absent, and the app refuses to append to that segment, which stops the node. Rep
 importing a checkpoint into a fresh app directory ([checkpoint import](docs/checkpoint-import.md));
 do not delete, truncate or edit these files by hand: without them trust stays closed and the node
 cannot serve the state at a height to `abci-import export`, whose package at s carries the state
-after s − 1. `abci-state.json` (schema 22) also holds the fallback key lists the node keeps by
+after s − 1. `abci-state.json` (schema 23) also holds the fallback key lists the node keeps by
 hash (the committed anchor's and a recovery origin's), the set that signed the head
 (`parent_signers`) and where the sets of the next two heights come from (`signers`). `fatal-evidence.txt`
 survives restarts and records the first safety failure, such as an unknown-execution-state Engine
@@ -199,8 +199,8 @@ implementation proofs at S for the proof backend. The supplied backend still emi
 real proving and switch deployment remain separate work.
 [Checkpoint import](docs/checkpoint-import.md) supports nonzero starts using a separately obtained
 offline EL dataset and the operator's original EL chainspec. Public EL snapshot tooling remains
-separate work. App state uses schema 22; lander journals use schema 21; checkpoint import
-packages use schema 3.
+separate work. App state uses schema 23; lander journals use schema 22; checkpoint import
+packages use schema 4.
 Older stores and witnesses are refused without rewriting signed jobs or FilePV state.
 
 ## Forced inclusion
@@ -320,13 +320,15 @@ next two heights come from, as `next` and `after`: the source (`candidate` or `f
 reason the fallback keys sign (`generation_origin` for a generation's first two blocks,
 `min_total_stake_max`, `stale_snapshot`, `below_min_total_stake`, `invalid_set`, or `imported`
 for an s + 1 set whose cause a checkpoint import cannot know), the candidate's stored total stake
-and the `minTotalStake` the deciding anchor proves, the candidate's snapshot height or the
-fallback list's hash, and the set size. The Prometheus gauges `abci_signing_source{set}` (0
-candidate, 1 fallback) and `abci_fallback_reason{set,reason}` (1 for the current reason, all 0
-while the candidate signs) cover both sets; `abci_candidate_total_stake` and
-`abci_min_total_stake` (base units, 0 at a generation's origin) follow the `after` set. Alert on
-the fallback keys signing and on the candidate's total stake nearing `minTotalStake`: an exit in
-block X can hand X + 3 to the fallback keys.
+(none while `minTotalStake` is 2^256 − 1, which decides without reading it) and the
+`minTotalStake` the deciding anchor proves, the candidate's snapshot height or the fallback list's
+hash, and the set size. The Prometheus gauges `abci_signing_source{set}` (0 candidate, 1
+fallback) and `abci_fallback_reason{set,reason}` (1 for the current reason, all 0 while the
+candidate signs) cover both sets; `abci_candidate_total_stake` (base units, 0 at a generation's
+origin and while `minTotalStake` is 2^256 − 1) and `abci_min_total_stake` (base units, 0 at a
+generation's origin) follow the `after` set. Alert on the fallback keys signing and on the
+candidate's total stake nearing `minTotalStake`: an exit in block X can hand X + 3 to the
+fallback keys.
 
 ### `lander`
 
@@ -495,9 +497,11 @@ each at voting power 1, in ascending order: `abci-genesis` obtains that list at 
 block by its hash (`getFallbackKeys()` there, or else the list's `FallbackKeysUpdated` log at or
 below it), and `InitChain` accepts the validators only when their list hashes to the origin
 record's `fallbackKeysHash`. Genesis verification also checks the configuration hash in Inbox slot
-269 against the built-in L2 chain id, `EtnaStaking` proxy and U. The genesis record carries the
-forced inclusion delay and `maxAnchorAge` proven from Inbox slot 282; a zero delay or
-`maxAnchorAge < 1152` is refused.
+269 against the built-in L2 chain id, `EtnaStaking` proxy and U. Generation 0's forced inclusion
+delay and `maxAnchorAge` are the fifth word of its origin record, the word Inbox slot 282 held at
+the start write; a zero delay or `maxAnchorAge < 1152` is refused. Every block of a generation is
+checked with its own origin record's two values, never with slot 282, which an Inbox upgrade may
+rewrite: a rewritten value applies only from the next origin record, written by `recover`.
 
 | Flag             | Description                                                                    |
 | ---------------- | ------------------------------------------------------------------------------ |
@@ -1146,13 +1150,14 @@ committing those values to the Inbox.
 
 - **Staking reads.** `FinalizeBlock(H)` reads the `EtnaStaking` candidate snapshot
   (`snapshotHeight` and `snapshotTotalStake`, then the 128 seat records when they can matter) from
-  H's post-state, after the forkchoice update that makes H the head, and the key-to-seat word of
-  each validator missing from a block's LastCommit from the parent's post-state. Each read is one
-  `eth_getStorageAt` batch on alethia-reth's `--l2.http` pinned to the exact block hash
-  (`{blockHash, requireCanonical: true}`), never a tag, so the EL must serve the state of its head
-  and the block below it. An EL error or an unknown block is a liveness pause
-  (`el_state_unavailable`); a malformed reply is a safety halt. A staking address that holds no
-  account reads as zero words, so the fallback keys sign.
+  H's post-state, after the forkchoice update that makes H the head, unless the `minTotalStake`
+  H's anchor proves is 2^256 − 1, which hands H + 2 to the fallback keys whatever that state
+  holds. It reads the key-to-seat word of each validator missing from a block's LastCommit from
+  the parent's post-state. Each read is one `eth_getStorageAt` batch on alethia-reth's
+  `--l2.http` pinned to the exact block hash (`{blockHash, requireCanonical: true}`), never a
+  tag, so the EL must serve the state of its head and the block below it. An EL error or an
+  unknown block is a liveness pause (`el_state_unavailable`); a malformed reply is a safety halt.
+  A staking address that holds no account reads as zero words, so the fallback keys sign.
 - Cold replay judges each decided block from its authenticated parent. Inclusion and ineligible-byte
   skips need no singleton build. A due eligible entry absent from position zero requires a
   historical singleton and therefore the parent's execution state. Landers need the same history
@@ -1218,7 +1223,7 @@ The [client conformance vectors](crates/abci/tests/fixtures/etna_conformance/REA
 the 29-byte `extraData` (`forced_step`, `block_rules`, `block_size`), which retain one
 documented height-bound divergence and establish no conformance to the latest Etna
 specification, and two client-owned families transcribed from the specification at
-`fbc7a5162`: `miss_bitmap` (30 vectors) and `candidate` (25), which run the client's
+`e740a4f64`: `miss_bitmap` (30 vectors) and `candidate` (26), which run the client's
 `missBitmap` derivation and signing-set decision. Staking contract vectors belong to the
 contract harness.
 
@@ -1300,7 +1305,7 @@ contract harness.
 
 Regenerate lander ABI/deployment fixtures only when their inputs change, with
 `script/gen_lander_artifacts.sh /path/to/taiko-mono-at-pinned-protocol-revision`.
-The script requires the pinned protocol revision (`9b8d5b4c2`, see Fresh deployment;
+The script requires the pinned protocol revision (`8b0fe734d`, see Fresh deployment;
 `PINNED_REVISION` in the script) as HEAD, installs pnpm
 dependencies before Foundry, builds `EtnaInboxBootstrap`, the Inbox and the root-only
 `EtnaSignalService` with
@@ -1312,7 +1317,7 @@ tests read) from that revision and records their hashes. Run it twice and requir
 generated output.
 The export includes the `EtnaSignalService` that L1 runs and an ABI-only Unzen cutoff artifact,
 whose external library references are recorded in the manifest rather than exposing unlinked
-deployment bytecode. Shared vectors follow the pinned contracts' schema 11. Test adapter updates
+deployment bytecode. Shared vectors follow the pinned contracts' schema 12. Test adapter updates
 and execution are separate from this artifact refresh.
 
 Regenerate the legacy Inbox, Anchor and PreconfWhitelist Rust bindings with

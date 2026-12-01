@@ -41,7 +41,7 @@ use crate::{
     l1::{header::RawL1Header, layout::inbox, verify_anchor_witness},
     rules::chain_id_for,
     store::{AppState, Store},
-    types::{AnchorState, GenesisRecord, InboxFacts, ParentInfo},
+    types::{AnchorState, GenerationTiming, GenesisRecord, InboxFacts, ParentInfo},
     valstate::{ValEntry, ValState},
 };
 
@@ -55,10 +55,13 @@ pub(crate) struct GenesisSpec {
     pub(crate) genesis_height: u64,
     /// `L1_0`, the genesis's L1 block number.
     pub(crate) l1_0: u64,
-    /// `forcedInclusionDelay`, in seconds.
+    /// `forcedInclusionDelay` of generation 0's origin record, in seconds.
     pub(crate) forced_inclusion_delay: u64,
-    /// `maxAnchorAge`, in seconds.
+    /// `maxAnchorAge` of generation 0's origin record, in seconds.
     pub(crate) max_anchor_age: u64,
+    /// Slot 282 when an Inbox upgrade rewrote it after the start write (default: the origin
+    /// record's word, which the start write copied).
+    pub(crate) slot_282: Option<GenerationTiming>,
     /// The Inbox's `recoveryGeneration`; the `chain_id` uses the same generation.
     pub(crate) recovery_generation: u64,
     /// Overrides the fourth word of generation 0's origin record on L1 (default: the origin
@@ -81,6 +84,7 @@ impl GenesisSpec {
             l1_0: 64,
             forced_inclusion_delay: 3_600,
             max_anchor_age: 7_200,
+            slot_282: None,
             recovery_generation: 0,
             origin_hash: None,
             origin_keys: None,
@@ -99,6 +103,9 @@ pub(crate) struct Fixture {
     pub(crate) params: ChainParams,
     /// The genesis record planted in the Inbox.
     pub(crate) genesis: GenesisRecord,
+    /// The forced inclusion delay and maximum anchor age of generation 0's origin record (and,
+    /// at `L1_0`, of slot 282).
+    pub(crate) timing: GenerationTiming,
     /// The Inbox storage at `L1_0`.
     pub(crate) inbox: InboxStorage,
     /// The L1 state at `L1_0` (filler accounts, Inbox).
@@ -131,6 +138,8 @@ impl Fixture {
             l1_0: spec.l1_0,
             genesis_hash: b_star.hash_slow(),
             genesis_state_root: b_star.state_root,
+        };
+        let timing = GenerationTiming {
             forced_inclusion_delay: spec.forced_inclusion_delay,
             max_anchor_age: spec.max_anchor_age,
         };
@@ -140,6 +149,8 @@ impl Fixture {
         let inbox = InboxStorage {
             recovery_generation: spec.recovery_generation,
             origin_fallback_keys_hash: spec.origin_hash.unwrap_or(fallback_keys.hash()),
+            origin_timing: timing,
+            forced_inclusion_config: spec.slot_282.unwrap_or(timing),
             ..InboxStorage::genesis(genesis.clone(), fallback_keys.hash())
         };
         let l1_state = l1_state_with(&params, &inbox);
@@ -164,7 +175,7 @@ impl Fixture {
             initial_height: Height::from(1u32),
         };
 
-        Self { params, genesis, inbox, l1_state, witness, fallback_keys, el_chain, request }
+        Self { params, genesis, timing, inbox, l1_state, witness, fallback_keys, el_chain, request }
     }
 
     /// An L1 whose canonical, finalized block `L1_0` is the witness header over `l1_state`, and
@@ -309,6 +320,7 @@ impl Fixture {
             generation: self.inbox.recovery_generation,
             inbox: self.params.inbox,
             genesis: self.genesis.clone(),
+            timing: self.timing,
             last_height: self.genesis.genesis_height,
             last_comet_hash: B256::ZERO,
             parent: ParentInfo {
@@ -528,9 +540,17 @@ pub(crate) fn recovery_fallback_keys() -> crate::fallback::FallbackKeys {
     super::fallback_list(&[1, 2])
 }
 
+/// The forced inclusion delay and maximum anchor age of a recovery fixture's origin record,
+/// distinct from generation 0's ([`GenesisSpec::new`]): slot 282 held them when `recover` wrote
+/// the record.
+pub(crate) fn recovery_timing() -> GenerationTiming {
+    GenerationTiming { forced_inclusion_delay: 1_800, max_anchor_age: 5_400 }
+}
+
 /// A proof-backed recovery with retained old-generation landing and a later checkpoint. The
 /// origin record holds the hash of [`recovery_fallback_keys`], which the L1's
-/// `getFallbackKeys()` returns. R is L1 block 100 and the finalized block 110.
+/// `getFallbackKeys()` returns, and [`recovery_timing`], which slot 282 also holds, rewritten
+/// since `L1_0`. R is L1 block 100 and the finalized block 110.
 pub(crate) fn recovery_fixture(
     generation: u64,
     c: u64,
@@ -546,14 +566,40 @@ pub(crate) fn recovery_fixture_at(
     r_generation: u64,
     r: u64,
 ) -> (Fixture, MockL1, MockEngine, crate::recovery::RecoveryWitness) {
+    recovery_fixture_over(GenesisSpec::new(2), generation, c, r_generation, r)
+}
+
+/// [`recovery_fixture_at`] over the deployment `spec` describes, such as one whose generation 0
+/// origin record holds out-of-bounds timing.
+pub(crate) fn recovery_fixture_over(
+    spec: GenesisSpec,
+    generation: u64,
+    c: u64,
+    r_generation: u64,
+    r: u64,
+) -> (Fixture, MockL1, MockEngine, crate::recovery::RecoveryWitness) {
+    recovery_fixture_editing(spec, generation, c, r_generation, r, |_| {})
+}
+
+/// [`recovery_fixture_over`] whose EL header at c is changed by `edit` before anything binds its
+/// hash, such as a header of a later ruleset whose `extraData` differs from ruleset 0's after its
+/// 13-byte prefix.
+pub(crate) fn recovery_fixture_editing(
+    spec: GenesisSpec,
+    generation: u64,
+    c: u64,
+    r_generation: u64,
+    r: u64,
+    edit: impl FnOnce(&mut Header),
+) -> (Fixture, MockL1, MockEngine, crate::recovery::RecoveryWitness) {
     use crate::recovery::{RECOVERY_WITNESS_VERSION, RecoveryWitness};
-    let fx = Fixture::build(GenesisSpec::new(2));
+    let fx = Fixture::build(spec);
     let l1 = fx.l1();
     let keys = recovery_fallback_keys();
     super::serve_fallback_keys(&l1, fx.params.inbox, &keys);
     let parent =
         Header { number: c.saturating_sub(1), timestamp: 1_760_000_060, ..Header::default() };
-    let el = if c == 0 {
+    let mut el = if c == 0 {
         fx.el_chain[0].clone()
     } else {
         Header {
@@ -571,6 +617,7 @@ pub(crate) fn recovery_fixture_at(
             ..Header::default()
         }
     };
+    edit(&mut el);
     let engine = MockEngine::with_chain(if c == 0 {
         vec![el.clone()]
     } else {
@@ -582,12 +629,16 @@ pub(crate) fn recovery_fixture_at(
     storage.recovery_generation = generation;
     storage.forced_inclusion_head = 8;
     storage.forced_inclusion_tail = 10;
+    // The structural upgrade's transaction rewrote slot 282 before `recover` copied it into the
+    // new origin record; generation 0's record keeps the earlier word.
+    storage.forced_inclusion_config = recovery_timing();
     let mut words = storage.slots();
     words.extend(inbox::origin_slots(generation).into_iter().zip([
         U256::from(c),
         U256::from(r),
         U256::from(Fixture::l1_timestamp(r)),
         keys.hash().into(),
+        super::timing_word(recovery_timing()),
     ]));
     words.extend(inbox::landing_record_slots(c).into_iter().zip([
         U256::from(if c == 0 { 0 } else { 3 }) << 96,

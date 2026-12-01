@@ -1,6 +1,7 @@
-//! `ProcessProposal`: the deterministic checks of [`validate_block`], then the
-//! node-local ¹ checks (anchor finality in the own L1 view, checkpoint ancestry against the local
-//! chain, EL execution), with the EL rebuild of canonical forced skips before normal execution.
+//! `ProcessProposal`: the deterministic checks of
+//! [`validate_block`](super::validate::validate_block), then the node-local ¹ checks (anchor
+//! finality in the own L1 view, checkpoint ancestry against the local chain, EL execution), with
+//! the EL rebuild of canonical forced skips before normal execution.
 
 use crate::wire::{request, response};
 use alloy_primitives::Bytes;
@@ -9,7 +10,7 @@ use super::{
     AbciError, App, deadline,
     last_commit::committed_flags,
     unix_secs,
-    validate::{Rejection, Validated, validate_block},
+    validate::{Rejection, Validated, select_block_rules, validate_selected_block},
 };
 use crate::{
     engine::{Engine, PayloadVerdict},
@@ -97,27 +98,30 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// In order: the proposed block's LastCommit must list the replica's set that signs the
     /// parent ([`committed_flags`]; otherwise [`Rejection::LastCommit`], a safety halt); a
     /// superseded chain rejects everything; no transaction at all is an
-    /// [`Rejection::PlaceholderProposal`]; the transactions must be exactly one envelope; the
-    /// LastCommit's `missBitmap`, from the key-to-seat words of its missing validators in the
-    /// committed parent's post-state ([`App::miss_bitmap`]); [`validate_block`] with the
-    /// request's BFT time and that bitmap, whose first check is the block size bound
-    /// ([`check_execution_size`](super::validate::check_execution_size)); a present
-    /// anchor witness must be final and canonical in the own L1 view (L1 is not called when it is
-    /// absent), and its proven `lastCheckpoint` must name a block of the local chain
-    /// ([`App::check_anchor_checkpoint`]); the shared checker must complete the authenticated
-    /// forced decision within the engine deadline; the EL must execute the ordinary candidate
-    /// payload as `VALID`; finally this node must hold the fallback key list the block's anchor
-    /// proves, or obtain it from the own L1 ([`App::prefetch_fallback_keys`]), so that
-    /// `FinalizeBlock` finds it at hand. Only a block valid in every other respect waits for
-    /// its list, and a list the own L1 cannot give yet is
-    /// [`Rejection::FallbackKeysUnavailable`], on which `ProcessProposal` waits.
+    /// [`Rejection::PlaceholderProposal`]; the transactions must be exactly one envelope;
+    /// [`select_block_rules`] with the request's BFT time, whose first check is the block size
+    /// bound ([`check_execution_size`](super::validate::check_execution_size)) and which refuses
+    /// a ruleset this software lacks before any staking or EL read; the LastCommit's
+    /// `missBitmap`, from the key-to-seat words of its missing validators in the committed
+    /// parent's post-state ([`App::miss_bitmap`]); the rest of
+    /// [`validate_block`](super::validate::validate_block) ([`validate_selected_block`]) with
+    /// that bitmap; a present anchor witness must be final and canonical in the own L1 view (L1
+    /// is not called when it is absent), and its proven `lastCheckpoint` must name a block of
+    /// the local chain ([`App::check_anchor_checkpoint`]); the shared checker must complete the
+    /// authenticated forced decision within the engine deadline; the EL must execute the
+    /// ordinary candidate payload as `VALID`; finally this node must hold the fallback key list
+    /// the block's anchor proves, or obtain it from the own L1
+    /// ([`App::prefetch_fallback_keys`]), so that `FinalizeBlock` finds it at hand. Only a
+    /// block valid in every other respect waits for its list, and a list the own L1 cannot give
+    /// yet is [`Rejection::FallbackKeysUnavailable`], on which `ProcessProposal` waits.
     ///
     /// Supersession is reported only after the supplied anchor is independently confirmed final
     /// and canonical, since a forged header could claim a later generation.
     ///
-    /// Anchor age is measured against the fixed derived block timestamp in [`validate_block`],
-    /// never against a moving local finalized head. Once final and canonical, an anchor does not
-    /// expire merely because more L1 blocks finalize, including on a node without a cached verdict.
+    /// Anchor age is measured against the fixed derived block timestamp in
+    /// [`validate_block`](super::validate::validate_block), never against a moving local
+    /// finalized head. Once final and canonical, an anchor does not expire merely because more
+    /// L1 blocks finalize, including on a node without a cached verdict.
     async fn judge(
         &self,
         state: &AppState,
@@ -144,16 +148,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
         };
         let (height, bft_secs) = (req.height.value(), unix_secs(req.time));
-        let miss_bitmap = self.miss_bitmap(state, &committed).await?;
-        let mut validated = match validate_block(
-            &state.chain_context(),
-            &self.params,
-            &env,
-            height,
-            bft_secs,
-            req.proposer_address,
-            miss_bitmap,
-        ) {
+        let chain = state.chain_context();
+        // The block's ruleset and stop are selected before the parent's key-to-seat words are
+        // read: a block under a ruleset this software lacks is refused at once, never held up by
+        // a read only ruleset 0's `missBitmap` needs.
+        let anchor = match select_block_rules(&chain, &self.params, &env, height, bft_secs) {
             Err(l1_fact @ Rejection::Superseded { .. }) => {
                 // Without a witness the facts are the committed parent's, already trusted.
                 if let Some(w) = &env.anchor {
@@ -163,6 +162,17 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
             other => other?,
         };
+        let miss_bitmap = self.miss_bitmap(state, &committed).await?;
+        let mut validated = validate_selected_block(
+            &chain,
+            &self.params,
+            &env,
+            height,
+            bft_secs,
+            req.proposer_address,
+            miss_bitmap,
+            anchor,
+        )?;
         if let Some(w) = &env.anchor {
             self.check_anchor_final(w).await?;
             if let Err(rejection) = self.check_anchor_checkpoint(state, &validated.anchor).await {

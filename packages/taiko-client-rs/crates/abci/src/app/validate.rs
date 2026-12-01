@@ -27,7 +27,7 @@ use crate::{
     l1::{L1Error, WitnessError, verify_anchor_witness},
     rules::{self, ExpectedHeader, GenerationCheck, HeaderInputs, RuleViolation},
     store::AppState,
-    types::{AnchorState, GenesisRecord, ParentInfo},
+    types::{AnchorState, GenerationTiming, GenesisRecord, ParentInfo},
     valstate::ValEntry,
 };
 
@@ -35,8 +35,12 @@ use crate::{
 /// [`AppState`]) and the lander (from L1 and certified CometBFT blocks) authenticate.
 #[derive(Clone, Copy)]
 pub struct ChainContext<'a> {
-    /// The genesis record: `L1_0`, `maxAnchorAge` and the forced inclusion delay `D`.
+    /// The genesis record: the Etna start and `L1_0`, generation 0's origin height and anchor
+    /// floor.
     pub genesis: &'a GenesisRecord,
+    /// The forced inclusion delay `D` and `maxAnchorAge` of the generation's origin record,
+    /// which every block of the generation is checked with.
+    pub timing: GenerationTiming,
     /// The chain's recovery generation.
     pub generation: u64,
     /// Fixed authenticated generation origin; absent for generation zero.
@@ -73,6 +77,7 @@ impl AppState {
     pub fn chain_context(&self) -> ChainContext<'_> {
         ChainContext {
             genesis: &self.genesis,
+            timing: self.timing,
             generation: self.generation,
             recovery: self.recovery.as_ref(),
             parent: &self.parent,
@@ -353,19 +358,9 @@ pub(crate) struct Candidate<'a> {
 /// Validates `env` as the block at `height` on top of `chain` (every check but the ¹ ones);
 /// `bft_secs` is the block's BFT time in whole seconds and `miss_bitmap` the `missBitmap` its
 /// LastCommit gives, which the caller computes from that LastCommit and the key-to-seat words of
-/// the parent's post-state.
-///
-/// In order: the raw block size ([`check_execution_size`]); (a) `height == chain.parent.number +
-/// 1`, the header's number and parent hash;
-/// (b)–(h) [`check_candidate`] with the generation and anchor number decoded from the header's
-/// `extraData`; the `extraData` `missBitmap` equals `miss_bitmap`
-/// ([`RuleViolation::MissBitmap`]); (i) the certified proposer is in the set that signs the block
-/// ([`ChainContext::signers`]) and the derived header ([`rules::expected_header`]), whose
-/// timestamp must keep
-/// the anchor within the genesis `maxAnchorAge` ([`rules::check_anchor_freshness`]) and whose
-/// every field the header must carry ([`rules::check_header`]); (j) the forced inclusion rule
-/// ([`forced::check`]) on the committed cursor, the block's anchor (its own witness's or the
-/// parent's), the genesis delay and the envelope's forced witness. Reports the first failure.
+/// the parent's post-state: [`select_block_rules`], then [`validate_selected_block`]. A caller
+/// that reads those words runs the first before the read, so a block under a ruleset this
+/// software lacks is refused, or waits, before any staking or EL read.
 pub fn validate_block(
     chain: &ChainContext<'_>,
     params: &ChainParams,
@@ -375,6 +370,24 @@ pub fn validate_block(
     proposer: tendermint::account::Id,
     miss_bitmap: u128,
 ) -> Result<Validated, Rejection> {
+    let anchor = select_block_rules(chain, params, env, height, bft_secs)?;
+    validate_selected_block(chain, params, env, height, bft_secs, proposer, miss_bitmap, anchor)
+}
+
+/// The checks of [`validate_block`] that select the block's ruleset and stop, none of which
+/// reads staking or EL state: the raw block size ([`check_execution_size`]); (a) `height ==
+/// chain.parent.number + 1`, the header's number and parent hash; (b)–(h) [`check_candidate`]
+/// with the generation and anchor number decoded from the deployment-core prefix of the header's
+/// `extraData` ([`rules::decode_extra_data_prefix`]), which selects the block's ruleset and stop
+/// and refuses a ruleset this software lacks ([`RuleViolation::UnsupportedRuleset`]). Returns the
+/// block's anchor (proven, or inherited from the parent). Reports the first failure.
+pub fn select_block_rules(
+    chain: &ChainContext<'_>,
+    params: &ChainParams,
+    env: &EtnaEnvelope,
+    height: u64,
+    bft_secs: u64,
+) -> Result<AnchorState, Rejection> {
     check_execution_size(&env.block)?;
     let header = &env.block.header;
     if chain.parent.number.checked_add(1) != Some(height) {
@@ -382,18 +395,46 @@ pub fn validate_block(
     }
     check_link(header, height, chain.parent.hash)?;
 
-    let extra = rules::decode_extra_data(&header.extra_data)?;
-    let anchor = check_candidate(
+    // Only extraData's deployment-core prefix may be read before the block's ruleset is
+    // selected: a later ruleset may change the bytes after it, and a block under a ruleset this
+    // software lacks waits for an upgrade instead of failing ruleset 0's layout.
+    let prefix = rules::decode_extra_data_prefix(&header.extra_data)?;
+    check_candidate(
         chain,
         params,
         height,
         bft_secs,
         &Candidate {
             anchor: env.anchor.as_ref(),
-            extra_generation: extra.generation,
-            extra_anchor: extra.anchor,
+            extra_generation: prefix.generation,
+            extra_anchor: prefix.anchor,
         },
-    )?;
+    )
+}
+
+/// The checks of [`validate_block`] under ruleset 0 for a block that [`select_block_rules`]
+/// passed with `anchor`: the whole 29-byte `extraData` ([`rules::decode_extra_data`]), whose
+/// `missBitmap` must equal `miss_bitmap` ([`RuleViolation::MissBitmap`]); (i) the certified
+/// proposer is in the set that signs the block ([`ChainContext::signers`]) and the derived header
+/// ([`rules::expected_header`]), whose timestamp must keep the anchor within the generation's
+/// `maxAnchorAge` ([`ChainContext::timing`], [`rules::check_anchor_freshness`]) and whose every
+/// field the header must carry ([`rules::check_header`]); (j) the forced inclusion rule
+/// ([`forced::check`]) on the committed cursor, the block's anchor (its own witness's or the
+/// parent's), the generation's delay and the envelope's forced witness. Reports the first
+/// failure.
+#[allow(clippy::too_many_arguments)]
+pub fn validate_selected_block(
+    chain: &ChainContext<'_>,
+    params: &ChainParams,
+    env: &EtnaEnvelope,
+    height: u64,
+    bft_secs: u64,
+    proposer: tendermint::account::Id,
+    miss_bitmap: u128,
+    anchor: AnchorState,
+) -> Result<Validated, Rejection> {
+    let header = &env.block.header;
+    let extra = rules::decode_extra_data(&header.extra_data)?;
     if extra.miss_bitmap != miss_bitmap {
         return Err(
             RuleViolation::MissBitmap { expected: miss_bitmap, got: extra.miss_bitmap }.into()
@@ -406,14 +447,14 @@ pub fn validate_block(
     rules::check_anchor_freshness(
         expected.timestamp,
         anchor.timestamp,
-        chain.genesis.max_anchor_age,
+        chain.timing.max_anchor_age,
     )?;
     rules::check_header(header, &expected)?;
     let decision = forced::check(
         ForcedContext {
             cursor: chain.forced_cursor,
             anchor: &anchor,
-            delay: chain.genesis.forced_inclusion_delay,
+            delay: chain.timing.forced_inclusion_delay,
             inbox: params.inbox,
             l2_chain_id: params.l2_chain_id,
             block_gas_limit: params.block_gas_limit,

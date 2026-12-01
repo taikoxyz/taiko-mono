@@ -72,7 +72,8 @@ pub use info::{CHECK_TX_LOG, CODE_REJECTED};
 pub use last_commit::LastCommitError;
 pub use own_l1::OwnL1;
 pub use validate::{
-    ChainContext, Rejection, Validated, WitnessKind, check_execution_size, validate_block,
+    ChainContext, Rejection, Validated, WitnessKind, check_execution_size, select_block_rules,
+    validate_block, validate_selected_block,
 };
 
 /// The application name reported in `Info.data`.
@@ -529,7 +530,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// configuration hash must be the built-in one ([`ChainParams::config_hash`]), its Inbox
     /// must match the account authenticated at genesis, its `chain_id` must name
     /// `params.l2_chain_id` and its
-    /// generation, its last height must equal its parent's number and its validator
+    /// generation, its forced inclusion delay and maximum anchor age must be a recovery
+    /// origin's, when it has one, and within the deployment bounds, its last height must equal
+    /// its parent's number and its validator
     /// state's height and fit a CometBFT height, and an execution floor must lie above the
     /// generation's origin and at or below the last height. These local consistency checks do not
     /// authenticate a coherently rewritten state file. The saved validator state is not
@@ -916,11 +919,19 @@ fn check_stored_state(state: &AppState, params: &ChainParams) -> Result<(), Abci
                 origin.generation != state.generation ||
                 origin.height > state.last_height ||
                 origin.l1_number < state.genesis.l1_0 ||
+                origin.timing != state.timing ||
                 !state.fallback_keys.contains_key(&origin.fallback_keys_hash) =>
         {
             return Err(AbciError::StoredState("inconsistent recovery origin".into()));
         }
         _ => {}
+    }
+    if !state.timing.is_valid() {
+        return Err(AbciError::StoredState(format!(
+            "forced inclusion delay {} s must be positive and maximum anchor age {} s at least \
+             1152",
+            state.timing.forced_inclusion_delay, state.timing.max_anchor_age
+        )));
     }
     if let Some(hash) = state.fallback_keys.iter().find(|(hash, keys)| keys.hash() != **hash) {
         return Err(AbciError::StoredState(format!(

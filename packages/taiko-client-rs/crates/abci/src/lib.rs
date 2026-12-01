@@ -101,5 +101,6 @@ pub use store::{
 };
 pub use switch::{SwitchOrigin, l2_signal_service_address};
 pub use types::{
-    AccountWitness, AnchorState, GenesisRecord, InboxFacts, OriginRecord, ParentInfo, StorageProof,
+    AccountWitness, AnchorState, GenerationTiming, GenesisRecord, InboxFacts, OriginRecord,
+    ParentInfo, StorageProof,
 };

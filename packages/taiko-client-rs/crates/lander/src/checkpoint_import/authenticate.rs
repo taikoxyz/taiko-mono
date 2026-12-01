@@ -734,17 +734,18 @@ fn check_anchor_selection(
     parent: &Header,
     state: &AppState,
 ) -> Result<u64, ImportError> {
-    // extraData's fee-sharing byte, generation and anchor are deployment core, so they are
-    // checked before the ruleset refusal: the decoder refuses a sharing byte other than 100.
-    let rules::ExtraData { generation, anchor: number, .. } =
-        rules::decode_extra_data(&env.block.header.extra_data).map_err(candidate)?;
+    // extraData's fee-sharing byte, generation and anchor are deployment core, so only they are
+    // decoded before the ruleset refusal: the decoder refuses a sharing byte other than 100 and
+    // reads nothing after the prefix, which a later ruleset may change.
+    let rules::ExtraDataPrefix { generation, anchor: number, .. } =
+        rules::decode_extra_data_prefix(&env.block.header.extra_data).map_err(candidate)?;
     if generation != state.generation {
         return Err(candidate("execution generation differs from the current generation"));
     }
     let parent_number = if parent.number == state.origin_height() {
         state.anchor.number
     } else {
-        rules::decode_extra_data(&parent.extra_data).map_err(candidate)?.anchor
+        rules::decode_extra_data_prefix(&parent.extra_data).map_err(candidate)?.anchor
     };
     let first = parent.number == state.origin_height();
     if env.anchor.is_some() != (first || number != parent_number) {
@@ -844,15 +845,16 @@ fn check_metadata(
         rules::RuleViolation::UnsupportedRuleset { .. } => ContentFault::Unsupported(e.to_string()),
         _ => ContentFault::Rule(e.to_string()),
     })?;
-    // The checks above are deployment core, as is extraData's fee-sharing byte, which anchor
-    // selection decoded. The fixed EL header fields are ruleset 0's and a later ruleset may
-    // change them, so check them after its refusal, as the live path's expected-header check
-    // does.
+    // The checks above are deployment core, as is extraData's prefix, which anchor selection
+    // decoded. The fixed EL header fields and the rest of extraData are ruleset 0's and a later
+    // ruleset may change them, so check them after its refusal, as the live path's
+    // expected-header check does.
     rules::check_fixed_fields(&env.block.header).map_err(candidate)?;
+    rules::decode_extra_data(&env.block.header.extra_data).map_err(candidate)?;
     rules::check_anchor_freshness(
         env.block.header.timestamp,
         anchor.timestamp,
-        state.genesis.max_anchor_age,
+        state.timing.max_anchor_age,
     )
     .map_err(candidate)?;
     abci::app::check_execution_size(&env.block).map_err(candidate)?;
@@ -938,9 +940,10 @@ fn next_signers(
 /// under `state_root`, the stateRoot of s's authenticated EL header
 /// ([`crate::l1::verify_staking_witness`]; a proven-absent staking account holds zero words). It
 /// signs when it is usable under the minimum total stake `anchor` proves; otherwise the
-/// package's fallback key list signs, each key at power 1. The list must hash to the anchor's
-/// `fallbackKeysHash` whichever source wins. A missing proof or list is missing material; a
-/// proof that does not verify under the root or a list with another hash is the publisher's
+/// package's fallback key list signs, each key at power 1, recorded without the snapshot's total
+/// stake under a minimum of `2^256 − 1`, as FinalizeBlock(s) records it. The list must hash to the
+/// anchor's `fallbackKeysHash` whichever source wins. A missing proof or list is missing material;
+/// a proof that does not verify under the root or a list with another hash is the publisher's
 /// fault: an invalid candidate.
 fn decide_after(
     package: &ImportPackage,
@@ -977,7 +980,12 @@ fn decide_after(
             (SignerSet { source: SignerSource::Candidate, members }, status, keys)
         }
         Err(cause) => {
-            let status = SignerStatus::fallback(&keys, cause, words.total_stake, min_total_stake);
+            // FinalizeBlock(s) reads no snapshot under this minimum, so it records no total.
+            let status = if min_total_stake == U256::MAX {
+                SignerStatus::min_total_stake_max(&keys)
+            } else {
+                SignerStatus::fallback(&keys, cause, words.total_stake, min_total_stake)
+            };
             let members = keys.validator_set();
             (SignerSet { source: SignerSource::Fallback, members }, status, keys)
         }
@@ -1241,6 +1249,7 @@ mod tests {
             recovery: None,
             inbox: fx.params.inbox,
             genesis: fx.snapshot.genesis.clone(),
+            timing: fx.timing.origin,
             last_height: 5,
             last_comet_hash: B256::ZERO,
             parent: parent_info(&fx.headers[&5], fx.headers[&4].timestamp).unwrap(),
@@ -1283,9 +1292,36 @@ mod tests {
         assert!(
             matches!(check(&env, &anchor), Err(ContentFault::Rule(ref message)) if message.contains("nonce"))
         );
+        env.block.header.nonce = alloy_primitives::B64::ZERO;
+        // So may the bytes of extraData after its 13-byte prefix: anchor selection reads only
+        // the prefix, and ruleset 0's 29-byte layout is checked after the ruleset refusal.
+        let original = env.block.header.extra_data.clone();
+        let mut longer = original.to_vec();
+        longer.push(0xab);
+        env.block.header.extra_data = longer.into();
+        assert_eq!(
+            check_anchor_selection(&env, &fx.headers[&5], &state).unwrap(),
+            fx.anchors[&6].number
+        );
+        // The parent's anchor number comes from its prefix too, whatever its ruleset wrote after.
+        let mut parent = fx.headers[&5].clone();
+        let mut parent_extra = parent.extra_data.to_vec();
+        parent_extra.push(0xab);
+        parent.extra_data = parent_extra.into();
+        assert_eq!(check_anchor_selection(&env, &parent, &state).unwrap(), fx.anchors[&6].number);
+        anchor.inbox.rules_schedule = unsupported;
+        assert!(
+            matches!(check(&env, &anchor), Err(ContentFault::Unsupported(ref message)) if message.contains("ruleset"))
+        );
+        anchor.inbox.rules_schedule = U256::ZERO;
+        assert!(
+            matches!(check(&env, &anchor), Err(ContentFault::Rule(ref message)) if message.contains("30 bytes")),
+            "{:?}",
+            check(&env, &anchor)
+        );
+        env.block.header.extra_data = original;
         // Unlike the nonce, extraData's fee-sharing byte is deployment core: anchor selection,
         // which runs before the ruleset is known, refuses a value other than 100.
-        env.block.header.nonce = alloy_primitives::B64::ZERO;
         assert_eq!(
             check_anchor_selection(&env, &fx.headers[&5], &state).unwrap(),
             fx.anchors[&6].number

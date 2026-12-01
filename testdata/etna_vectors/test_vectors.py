@@ -1308,8 +1308,8 @@ class VectorsTest(unittest.TestCase):
         self.assertLess(int(installed["values"][0]), 2**48)
         self.assertEqual(not_installed["data"], uint(0))
 
-    def test_schema_is_eleven(self):
-        self.assertEqual(V["schema_version"], "11")
+    def test_schema_is_twelve(self):
+        self.assertEqual(V["schema_version"], "12")
 
     def test_deployment(self):
         self.assertEqual(
@@ -1321,7 +1321,7 @@ class VectorsTest(unittest.TestCase):
                 "staking": "0x1670010000000000000000000000000000010003",
                 "token": "0x1670010000000000000000000000000000000007",
                 "l2_block_gas_limit": "45000000",
-                "min_stake": str(7_812_500 * 10**18),
+                "min_stake": str(1_000_000 * 10**18),
                 "vp_unit": str(10**9),
                 "n_max": "128",
                 "miss_limit": "3600",
@@ -1343,7 +1343,7 @@ class VectorsTest(unittest.TestCase):
         for name, suffix in (("staking", "10003"), ("token", "7")):
             self.assertEqual(V["deployment"][name], "0x167001" + suffix.rjust(34, "0"), name)
         # The staking contract's bounds: vp_unit at least ceil(10^27 / MaxTotalVotingPower),
-        # minStake at least vp_unit and n_max seats at minStake at least 10^27 base units,
+        # minStake at least vp_unit, with no bound tied to TAIKO's supply,
         # 1 <= n_max <= 128, 1 <= missLimit <= missReleaseLimit <= 65,535, both penalty rates in
         # (0, 10,000], the
         # bounty below 10,000, 1 <= U <= 262,144, and withdrawalDelay at least U + 2 + the
@@ -1351,7 +1351,6 @@ class VectorsTest(unittest.TestCase):
         self.assertEqual(-(-(10**27) // ((2**63 - 1) // 8)), 867_361_738)
         self.assertGreaterEqual(d["vp_unit"], 867_361_738)
         self.assertGreaterEqual(d["min_stake"], d["vp_unit"])
-        self.assertGreaterEqual(d["min_stake"] * d["n_max"], 10**27)
         self.assertTrue(1 <= d["n_max"] <= 128)
         self.assertTrue(1 <= d["miss_limit"] <= d["miss_release_limit"] <= 65_535)
         self.assertTrue(0 < d["miss_slash_bps"] <= 10_000)
@@ -2310,6 +2309,7 @@ class VectorsTest(unittest.TestCase):
             "inbox_281": packing["forced_inclusion_head_tail"],
             "inbox_282": packing["forced_inclusion_config"],
             "inbox_285_word1": packing["landing_word1"],
+            "inbox_290_word5": packing["origin_word5"],
             "inbox_293": packing["rules_schedule"],
         }
         # Every packed Inbox field takes 48 bits, in the listed order from bit 0.
@@ -2356,28 +2356,54 @@ class VectorsTest(unittest.TestCase):
         )
         for item in V["packed_words"]["inbox_293"]:
             self.assertEqual(int(item["word"], 16) >> 192, 0)
+        # An origin's fifth word is the slot 282 word: forcedInclusionDelay in bits 0-47 and
+        # maxAnchorAge in bits 48-95, every bit from 96 up zero, the same items as slot 282's.
+        self.assertEqual(
+            list(tables["inbox_290_word5"]), ["forced_inclusion_delay", "max_anchor_age"]
+        )
+        self.assertEqual(tables["inbox_290_word5"], tables["inbox_282"])
+        self.assertEqual(V["packed_words"]["inbox_290_word5"], V["packed_words"]["inbox_282"])
+        for item in V["packed_words"]["inbox_290_word5"]:
+            self.assertEqual(int(item["word"], 16) >> 96, 0)
         # Seat 5 held, and the record word of prefix 0x02 at power 250,000.
         self.assertEqual(V["packed_words"]["staking_key_seat"][0]["word"], uint(0x0501))
         self.assertEqual(V["packed_words"]["staking_record_word2"][0]["word"], uint(0x3D09002))
 
-    def test_origin_words_have_four_fields(self):
+    def test_origin_words_have_five_fields(self):
         origins = V["origin_words"]
         self.assertEqual([int(o["generation"]) for o in origins], [0, 1])
         fields = ("start_height", "l1_block_number", "l1_timestamp")
+        config_fields = ["forced_inclusion_delay", "max_anchor_age"]
         for origin in origins:
-            self.assertEqual(list(origin), ["generation", *fields, "fallback_keys_hash"])
+            self.assertEqual(
+                list(origin),
+                ["generation", *fields, "fallback_keys_hash", "forced_inclusion_config"],
+            )
             for name in fields:
                 self.assertLessEqual(int(origin[name]), U48_MAX)
             self.assertEqual(len(hexbytes(origin["fallback_keys_hash"])), 32)
+            # The fifth word packs the two 48-bit values as slot 282 does, from bit 0.
+            config = origin["forced_inclusion_config"]
+            self.assertEqual(list(config), [*config_fields, "word"])
+            delay, age = int(config["forced_inclusion_delay"]), int(config["max_anchor_age"])
+            self.assertLessEqual(max(delay, age), U48_MAX)
+            self.assertEqual(config["word"], uint(delay | age << 48))
         self.assertTrue(any(all(int(o[n]) == U48_MAX for n in fields) for o in origins))
         # The fourth word is the fallback key hash slot 278 held when the record was written.
         self.assertEqual(
             [o["fallback_keys_hash"] for o in origins],
             [h256(fallback_keys_preimage([K1])), h256(fallback_keys_preimage([K1, K2]))],
         )
-        # Each record is four consecutive words from its generation's mapping element.
+        # The fifth word is the slot 282 word when the record was written: generation 0 holds the
+        # ordinary slot 282 item, generation 1 another word, as after an Inbox upgrade that
+        # rewrote slot 282 before the recovery.
+        configs = [o["forced_inclusion_config"] for o in origins]
+        self.assertEqual(configs[0], V["packed_words"]["inbox_282"][0])
+        self.assertEqual(configs[1], V["packed_words"]["inbox_282"][1])
+        self.assertNotEqual(configs[0]["word"], configs[1]["word"])
+        # Each record is five consecutive words from its generation's mapping element.
         for item in V["layout"]["inbox"]["origin_slots"]:
-            self.assertEqual(len(item["slots"]), 4)
+            self.assertEqual(len(item["slots"]), 5)
 
     def test_inbox_layout_slots_and_anchor_order(self):
         inbox = V["layout"]["inbox"]
@@ -2438,7 +2464,7 @@ class VectorsTest(unittest.TestCase):
         for key, field, count, ids in (
             ("forced_inclusion_entry_slots", "index", 2, ["0", "7"]),
             ("landing_slots", "height", 3, ["0", "6", "18"]),
-            ("origin_slots", "generation", 4, ["0", "1"]),
+            ("origin_slots", "generation", 5, ["0", "1"]),
         ):
             self.assertEqual([item[field] for item in inbox[key]], ids, key)
             for item in inbox[key]:
@@ -2828,15 +2854,15 @@ class VectorsTest(unittest.TestCase):
         self.assertFalse(wide["usable"])
         self.assertIn("100", [r["seat"] for r in c["record_at_seat_100"]["records"]])
         # The largest usable set: a member in every seat at the reference minStake's power, so
-        # the snapshot total is TAIKO's supply and the powers sum to 10^18, below MAX. A reader
-        # that bounds the set below 128 members fails it.
+        # the snapshot total is 128 minStakes and the powers sum to 128 * 10^15, below MAX. A
+        # reader that bounds the set below 128 members fails it.
         full = c["full_128"]
         full_power = int(V["deployment"]["min_stake"]) // int(V["deployment"]["vp_unit"])
         self.assertEqual([r["seat"] for r in full["records"]], [str(s) for s in range(128)])
         self.assertEqual(powers("full_128"), [full_power] * 128)
-        self.assertEqual(sum(powers("full_128")), 10**18)
+        self.assertEqual(sum(powers("full_128")), 128 * 10**15)
         self.assertLess(sum(powers("full_128")), MAX_POWER_SUM)
-        self.assertEqual(int(full["snapshot_total_stake"]), 10**27)
+        self.assertEqual(int(full["snapshot_total_stake"]), 128 * 10**24)
         self.assertEqual(len({key for key, _, _ in map(record_member, full["records"])}), 128)
         self.assertTrue(full["usable"])
         self.assertEqual(len(full["signers"]), 128)
@@ -2894,7 +2920,6 @@ class VectorsTest(unittest.TestCase):
             self.assertTrue(1 <= params["n_max"] <= 128, name)
             self.assertGreaterEqual(params["vp_unit"], 867_361_738, name)
             self.assertGreaterEqual(params["min_stake"], params["vp_unit"], name)
-            self.assertGreaterEqual(params["min_stake"] * params["n_max"], 10**27, name)
             self.assertTrue(
                 1 <= params["miss_limit"] <= params["miss_release_limit"] <= 65_535, name
             )
@@ -2965,7 +2990,7 @@ class VectorsTest(unittest.TestCase):
             [int(r["word2"], 16) >> 8 for r in c["power_floor"]["expect"]["records"]], [2, 1, 1]
         )
         self.assertEqual(eff_stakes("power_floor")[0], 5 * m // 2)
-        # n_max 64 needs minStake of at least ceil(10^27 / 64) = 2m.
+        # The n_max 64 cases deploy with minStake 2m.
         for name in ("n_max_64_bit_100", "n_max_64_records"):
             self.assertEqual(c[name]["overrides"], {"n_max": "64", "min_stake": str(2 * m)}, name)
         self.assertEqual(int(c["n_max_64_bit_100"]["call"]["miss_bitmap"]) >> 100 & 1, 1)

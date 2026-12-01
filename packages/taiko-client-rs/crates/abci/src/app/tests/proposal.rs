@@ -315,7 +315,7 @@ pub(super) fn hand_forced_envelope(
 
 /// The envelope of [`hand_envelope`] without a forced witness, its block built by
 /// [`simple_block`] from `tx_list` when given and its header carrying `miss_bitmap`.
-fn hand_built(
+pub(super) fn hand_built(
     app: &App<MockL1, MockEngine>,
     anchor: Option<AnchorWitness>,
     tx_list: Option<Bytes>,
@@ -377,7 +377,7 @@ pub(super) fn plant_due_entry(
     number: u64,
     inbox: InboxStorage,
 ) -> Bytes {
-    let due = Fixture::l1_timestamp(number) - fx.genesis.forced_inclusion_delay;
+    let due = Fixture::l1_timestamp(number) - fx.timing.forced_inclusion_delay;
     plant_entries(fx, l1, number, inbox, vec![(due, sample_transactions())]).remove(0)
 }
 

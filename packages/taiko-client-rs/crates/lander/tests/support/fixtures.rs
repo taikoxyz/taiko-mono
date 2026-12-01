@@ -278,6 +278,7 @@ impl FixtureChain {
                     parent_anchor,
                     generation: 0,
                     genesis: &fixture.genesis,
+                    timing: fixture.timing,
                     params: &fixture.params,
                     forced_cursor: index,
                 },

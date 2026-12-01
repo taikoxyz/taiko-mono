@@ -367,7 +367,7 @@ async fn authenticated_planned_stop_ends_real_consensus_after_the_first_late_blo
         .context("L1 head")?
         .header
         .timestamp;
-    let stop_time = now + f.genesis.max_anchor_age + 10;
+    let stop_time = now + f.timing.max_anchor_age + 10;
     transact(
         p,
         owner,

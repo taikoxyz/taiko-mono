@@ -45,23 +45,26 @@ mod tests {
         assert_eq!(origin.comet_hash, B256::repeat_byte(0xcc));
     }
 
-    /// Only the current witness version verifies or decodes from a genesis `app_state`; a
-    /// version-1 witness, which carried R's registry committee, is refused.
+    /// Only the current witness version verifies or decodes from a genesis `app_state`: a
+    /// version-1 witness, which carried R's registry committee, and a version-2 one, which
+    /// proved four-word origin records and slot 282, are refused.
     #[test]
-    fn recovery_witness_version_1_is_refused() {
-        let (fx, _, _, mut w) = fixture(1, 6, 1);
+    fn recovery_witness_versions_1_and_2_are_refused() {
+        let (fx, _, _, w) = fixture(1, 6, 1);
         assert_eq!(w.version, RECOVERY_WITNESS_VERSION);
-        assert_eq!(RECOVERY_WITNESS_VERSION, 2);
-        w.version = 1;
-        assert!(matches!(
-            verify_recovery_witness(&w, &fx.params),
-            Err(RecoveryError::Invalid(message)) if message.contains("version")
-        ));
-        let app_state = serde_json::to_vec(&crate::AppStateJson::from(&w)).unwrap();
-        assert!(matches!(
-            crate::decode_bootstrap_state(&app_state),
-            Err(crate::GenesisError::UnsupportedRecovery(_))
-        ));
+        assert_eq!(RECOVERY_WITNESS_VERSION, 3);
+        for version in [1, 2] {
+            let old = RecoveryWitness { version, ..w.clone() };
+            assert!(matches!(
+                verify_recovery_witness(&old, &fx.params),
+                Err(RecoveryError::Invalid(message)) if message.contains("version")
+            ));
+            let app_state = serde_json::to_vec(&crate::AppStateJson::from(&old)).unwrap();
+            assert!(matches!(
+                crate::decode_bootstrap_state(&app_state),
+                Err(crate::GenesisError::UnsupportedRecovery(_))
+            ));
+        }
     }
 
     /// RECOV-8.1-6: expectedC is the c that landers settled, and a landing may end at any
@@ -326,6 +329,79 @@ mod tests {
         assert!(matches!(
             verify_recovery_witness(&bad, &fx.params),
             Err(RecoveryError::Invalid(message)) if message.contains("missing or inconsistent")
+        ));
+    }
+
+    /// The origin record's fifth word gives the generation's forced inclusion delay and
+    /// maximum anchor age. Slot 282 is not a deployment fact: the structural upgrade's
+    /// transaction rewrote it before `recover` copied it into the record, so the observations
+    /// show another word there than the proof at `L1_0` and the recovery still verifies, its
+    /// origin taking the record's word. A later rewrite of slot 282, after R, changes nothing.
+    #[test]
+    fn recovery_takes_the_generation_timing_from_its_origin_record_never_from_slot_282() {
+        use crate::test_utils::{recovery_timing, timing_word};
+        let (fx, _, _, mut w) = fixture(1, 6, 1);
+        let at_l1_0 =
+            |slot| w.genesis.inbox.storage.iter().find(|p| p.slot == slot).map(|p| p.value);
+        assert_eq!(at_l1_0(inbox::slot(inbox::FORCED_INCLUSION_CONFIG)), None);
+        assert_eq!(at_l1_0(inbox::origin_slots(0)[4]), Some(timing_word(fx.timing)));
+        let origin = verify_recovery_witness(&w, &fx.params).unwrap();
+        assert_eq!(origin.timing, recovery_timing());
+        assert_ne!(origin.timing, fx.timing);
+
+        let rewritten =
+            crate::types::GenerationTiming { forced_inclusion_delay: 60, max_anchor_age: 1_152 };
+        let state = changed_state(
+            &fx,
+            &w,
+            &[(inbox::slot(inbox::FORCED_INCLUSION_CONFIG), timing_word(rewritten))],
+        );
+        observe_both(&fx, &mut w, &state);
+        assert_eq!(verify_recovery_witness(&w, &fx.params).unwrap(), origin);
+    }
+
+    /// The origin record's fifth word keeps the deployment bounds, a positive delay and a
+    /// maximum anchor age of at least 1152 s, and sets no bit from 96 up; a record that breaks
+    /// either is refused, as is a fifth word that differs between R and the finalized
+    /// observation.
+    #[test]
+    fn recovery_refuses_an_origin_timing_out_of_bounds_reserved_or_unbound() {
+        use crate::test_utils::{edit_l1_header, timing_word};
+        let (fx, _, _, w) = fixture(1, 6, 1);
+        let fifth = inbox::origin_slots(1)[4];
+        let timing = |forced_inclusion_delay, max_anchor_age| {
+            timing_word(crate::types::GenerationTiming { forced_inclusion_delay, max_anchor_age })
+        };
+        for (word, reason) in [
+            (timing(0, 7_200), "maximum anchor age"),
+            (timing(1, 1_151), "maximum anchor age"),
+            (timing(1, 1_152) | (U256::from(1) << 96), "exceeds uint48"),
+        ] {
+            let mut bad = w.clone();
+            observe_both(&fx, &mut bad, &changed_state(&fx, &w, &[(fifth, word)]));
+            assert!(
+                matches!(
+                    verify_recovery_witness(&bad, &fx.params),
+                    Err(RecoveryError::Invalid(message)) if message.contains(reason)
+                ),
+                "{word:#x}"
+            );
+        }
+        let mut accepted = w.clone();
+        observe_both(&fx, &mut accepted, &changed_state(&fx, &w, &[(fifth, timing(1, 1_152))]));
+        assert_eq!(
+            verify_recovery_witness(&accepted, &fx.params).unwrap().timing,
+            crate::types::GenerationTiming { forced_inclusion_delay: 1, max_anchor_age: 1_152 }
+        );
+
+        let other = changed_state(&fx, &w, &[(fifth, timing(2, 1_152))]);
+        let mut unbound = w.clone();
+        unbound.finalized_header =
+            edit_l1_header(&w.finalized_header, |h| h.state_root = other.state_root());
+        unbound.finalized_inbox = other.witness(fx.params.inbox, &inbox::recovery_slots(1, 6));
+        assert!(matches!(
+            verify_recovery_witness(&unbound, &fx.params),
+            Err(RecoveryError::Invalid(message)) if message.contains("does not bind")
         ));
     }
 

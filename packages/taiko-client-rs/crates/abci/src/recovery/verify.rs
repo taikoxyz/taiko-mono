@@ -19,8 +19,9 @@ pub(super) const LIMIT: u64 = 1 << 48;
 /// Authenticated origin/landing words at one L1 root.
 #[derive(PartialEq, Eq)]
 pub(super) struct Observation {
-    /// The generation's fixed origin record: c, R's number and timestamp and the
-    /// `fallbackKeysHash` that signs c + 1 and c + 2.
+    /// The generation's fixed origin record: c, R's number and timestamp, the
+    /// `fallbackKeysHash` that signs c + 1 and c + 2, and the generation's forced inclusion delay
+    /// and maximum anchor age.
     pub(super) record: OriginRecord,
     /// Original landing EL hash.
     pub(super) el_hash: B256,
@@ -68,8 +69,9 @@ pub(super) fn check_current_generation(
 /// Authenticates exact recovery slots and immutable deployment facts at one L1 header.
 ///
 /// The caller has verified `w.genesis.inbox` against `L1_0` first. The generation and slots
-/// 278 and 279 are not deployment facts: recovery advances the one, and `setFallbackKeys` and
-/// `setMinTotalStake` replace the others at any time.
+/// 278, 279 and 282 are not deployment facts: recovery advances the one, `setFallbackKeys` and
+/// `setMinTotalStake` replace slots 278 and 279 at any time, and an Inbox upgrade may rewrite
+/// slot 282, which the generation's origin record copies when `recover` writes it.
 pub(super) fn observation(
     header: &RawL1Header,
     proof: &AccountWitness,
@@ -106,7 +108,8 @@ pub(super) fn observation(
             .map_err(|e| RecoveryError::Unavailable(e.to_string()))?;
     }
     // A missing record reads as zero words; `recover` always writes a nonzero
-    // `fallbackKeysHash`, the hash of a list of at least one key.
+    // `fallbackKeysHash`, the hash of a list of at least one key, and a fifth word within the
+    // deployment bounds.
     if record.l1_number == 0 ||
         record.l1_number < w.genesis.l1_header.number() ||
         record.l1_timestamp == 0 ||
@@ -115,6 +118,13 @@ pub(super) fn observation(
         record.start_height < start
     {
         return Err(invalid("missing or inconsistent fixed origin"));
+    }
+    if !record.timing.is_valid() {
+        return Err(invalid(format!(
+            "origin forced inclusion delay {} s must be positive and maximum anchor age {} s at \
+             least 1152",
+            record.timing.forced_inclusion_delay, record.timing.max_anchor_age
+        )));
     }
     let inbox::LandingRecord {
         parent_height: parent,
@@ -252,6 +262,7 @@ pub(crate) fn verify_recovery(
             comet_hash: origin.comet_hash,
             forced_cursor: origin.cursor,
             fallback_keys_hash: origin.record.fallback_keys_hash,
+            timing: origin.record.timing,
         },
         context,
         landing_generation: origin.landing_generation,

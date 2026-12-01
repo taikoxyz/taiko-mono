@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -58,6 +59,10 @@ const monitorLatestProposalOnChainInterval = 10 * time.Second
 // before a hand-over cannot leave the operator unable to sequence when its
 // window opens. Eight 12s slots ≈ 96s.
 const shutdownImminenceMarginSlots = uint64(8)
+
+// maxP2PDecompressedTxListBytes is the maximum decompressed size of the transactions list in a
+// preconfirmation payload received from the P2P network, the same limit taiko-client-rs uses.
+const maxP2PDecompressedTxListBytes = 8 * 1024 * 1024
 
 // preconfBlockChainSyncer is an interface for preconfirmation block chain syncer.
 type preconfBlockChainSyncer interface {
@@ -319,7 +324,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 	metrics.DriverPreconfEnvelopeCounter.Inc()
 
 	// Check if the payload is valid.
-	if err := s.ValidateExecutionPayload(msg.ExecutionPayload); err != nil {
+	if err := s.validateP2PExecutionPayload(from, msg.ExecutionPayload); err != nil {
 		log.Warn(
 			"Invalid preconfirmation block payload",
 			"peer", from,
@@ -423,7 +428,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 	}
 
 	// Check if the payload is valid.
-	if err := s.ValidateExecutionPayload(msg.ExecutionPayload); err != nil {
+	if err := s.validateP2PExecutionPayload(from, msg.ExecutionPayload); err != nil {
 		log.Warn(
 			"Invalid preconfirmation block payload response",
 			"peer", from,
@@ -942,7 +947,25 @@ func (s *PreconfBlockAPIServer) ImportChildBlocksFromCache(
 
 	// Try to import all available child envelopes.
 	if _, err := s.insertPreconfBlocksFromEnvelopes(ctx, childPayloads, true); err != nil {
-		return fmt.Errorf("failed to insert child preconfirmation blocks from cache: %w", err)
+		// An envelope that does not build its block hash has been removed from the cache, so search
+		// again from the last block imported before it.
+		var mismatch *preconf.BlockHashMismatchError
+		if !errors.As(err, &mismatch) {
+			return fmt.Errorf("failed to insert child preconfirmation blocks from cache: %w", err)
+		}
+		idx := slices.IndexFunc(childPayloads, func(envelope *preconf.Envelope) bool {
+			return uint64(envelope.Payload.BlockNumber) == mismatch.BlockID &&
+				envelope.Payload.BlockHash == mismatch.Expected
+		})
+		if idx < 0 {
+			return fmt.Errorf("failed to insert child preconfirmation blocks from cache: %w", err)
+		}
+		if idx > 0 {
+			currentPayload = childPayloads[idx-1]
+			s.updateHighestUnsafeL2Payload(uint64(currentPayload.Payload.BlockNumber))
+			metrics.DriverImportedPreconBlocksFromCacheCounter.Add(float64(idx))
+		}
+		return s.ImportChildBlocksFromCache(ctx, currentPayload)
 	}
 
 	s.updateHighestUnsafeL2Payload(endBlockID)
@@ -954,6 +977,33 @@ func (s *PreconfBlockAPIServer) ImportChildBlocksFromCache(
 
 // ValidateExecutionPayload validates the execution payload.
 func (s *PreconfBlockAPIServer) ValidateExecutionPayload(payload *eth.ExecutionPayload) error {
+	return s.validateExecutionPayload(payload, utils.Decompress)
+}
+
+// validateP2PExecutionPayload validates an execution payload passed to a P2P gossip handler. When
+// it comes from a peer, its decompressed transactions list must not exceed
+// maxP2PDecompressedTxListBytes. An empty from marks a replay from the local cache, which also holds
+// payloads built through the preconfirmation API, so those are validated as by
+// ValidateExecutionPayload; payloads from peers enter that cache only after passing this check.
+func (s *PreconfBlockAPIServer) validateP2PExecutionPayload(
+	from peer.ID,
+	payload *eth.ExecutionPayload,
+) error {
+	if from == "" {
+		return s.ValidateExecutionPayload(payload)
+	}
+
+	return s.validateExecutionPayload(payload, func(b []byte) ([]byte, error) {
+		return utils.DecompressWithLimit(b, maxP2PDecompressedTxListBytes)
+	})
+}
+
+// validateExecutionPayload validates the execution payload, using the given function to
+// decompress its transactions list.
+func (s *PreconfBlockAPIServer) validateExecutionPayload(
+	payload *eth.ExecutionPayload,
+	decompress func([]byte) ([]byte, error),
+) error {
 	if payload.Timestamp == 0 {
 		return errors.New("non-zero timestamp is required")
 	}
@@ -978,7 +1028,7 @@ func (s *PreconfBlockAPIServer) ValidateExecutionPayload(payload *eth.ExecutionP
 	}
 
 	var txs types.Transactions
-	b, err := utils.Decompress(payload.Transactions[0])
+	b, err := decompress(payload.Transactions[0])
 	if err != nil {
 		return fmt.Errorf("invalid zlib bytes for transactions: %w", err)
 	}
@@ -1559,7 +1609,22 @@ func (s *PreconfBlockAPIServer) insertPreconfBlocksFromEnvelopes(
 		return []*types.Header{}, nil
 	}
 
-	return s.chainSyncer.InsertPreconfBlocksFromEnvelopes(ctx, envelopes, fromCache)
+	headers, err := s.chainSyncer.InsertPreconfBlocksFromEnvelopes(ctx, envelopes, fromCache)
+
+	// Drop a cached envelope whose payload does not build its block hash, so later imports from
+	// the cache do not pick it again.
+	var mismatch *preconf.BlockHashMismatchError
+	if errors.As(err, &mismatch) {
+		log.Warn(
+			"Removing preconfirmation envelope from cache",
+			"blockID", mismatch.BlockID,
+			"hash", mismatch.Expected.Hex(),
+			"builtHash", mismatch.Actual.Hex(),
+		)
+		s.envelopesCache.remove(mismatch.BlockID, mismatch.Expected)
+	}
+
+	return headers, err
 }
 
 // webSocketSever is a WebSocket server that handles incoming connections,

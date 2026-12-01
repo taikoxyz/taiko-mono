@@ -174,6 +174,35 @@ fn extra_data_length_other_than_29_is_refused() {
     assert_eq!(decode_extra_data(&[]), Err(RuleViolation::ExtraDataLength { len: 0 }));
 }
 
+/// The prefix decoder, which serves before a block's ruleset is selected, reads the sharing byte,
+/// the generation and the anchor of any `extraData` of at least 13 bytes, whatever follows them,
+/// and refuses a shorter one or a sharing byte other than 100.
+#[test]
+fn extra_data_prefix_reads_13_bytes_and_leaves_the_rest_to_the_ruleset() {
+    let bytes = encode_extra_data(&extra(GENERATION, 500, 1)).unwrap();
+    let prefix = ExtraDataPrefix { basefee_sharing_pctg: 100, generation: GENERATION, anchor: 500 };
+    for len in [EXTRA_DATA_PREFIX_LEN, 28, 29, 30, 64] {
+        let mut other = bytes.to_vec();
+        other.resize(len, 0xab);
+        assert_eq!(decode_extra_data_prefix(&other), Ok(prefix), "length {len}");
+    }
+    for len in [0, 12] {
+        let error = decode_extra_data_prefix(&bytes[..len]).unwrap_err();
+        assert_eq!(error, RuleViolation::ExtraDataTooShort { len }, "length {len}");
+        assert_eq!(
+            error.to_string(),
+            format!("extraData is {len} bytes, shorter than its 13-byte prefix")
+        );
+    }
+    let mut other = bytes.to_vec();
+    other[0] = 99;
+    other.truncate(EXTRA_DATA_PREFIX_LEN);
+    assert!(matches!(
+        decode_extra_data_prefix(&other),
+        Err(RuleViolation::HeaderField { field: "extra_data", .. })
+    ));
+}
+
 /// The base-fee sharing byte is a header field every Etna block carries as 100: a header with
 /// 99 there differs from the derived header, and no decoder accepts it either.
 #[test]
@@ -776,6 +805,7 @@ fn every_violation() -> Vec<RuleViolation> {
         RuleViolation::HeaderField { field: "number", expected: "1".into(), got: "2".into() },
         RuleViolation::ExtraDataOverflow { field: "generation", value: u64::MAX },
         RuleViolation::ExtraDataLength { len: 7 },
+        RuleViolation::ExtraDataTooShort { len: 12 },
         RuleViolation::BaseFeeUnavailable { parent: 1 },
         RuleViolation::AnchorRegressed { parent: 2, anchor: 1 },
         RuleViolation::AnchorBeforeActivation { anchor: 1, origin: 2 },
@@ -800,6 +830,7 @@ fn every_violation() -> Vec<RuleViolation> {
             RuleViolation::HeaderField { .. } |
             RuleViolation::ExtraDataOverflow { .. } |
             RuleViolation::ExtraDataLength { .. } |
+            RuleViolation::ExtraDataTooShort { .. } |
             RuleViolation::BaseFeeUnavailable { .. } |
             RuleViolation::AnchorRegressed { .. } |
             RuleViolation::AnchorBeforeActivation { .. } |

@@ -20,7 +20,8 @@ use test_harness::{
     mine_l1_blocks, sign_transfer, wait_until,
 };
 
-/// The genesis forced inclusion delay of the forced inclusion scenarios, in seconds.
+/// The forced inclusion delay of generation 0's origin record in the forced inclusion scenarios,
+/// in seconds.
 const DELAY: u64 = 10;
 
 /// The recipient of the forced transfers (a fresh account).

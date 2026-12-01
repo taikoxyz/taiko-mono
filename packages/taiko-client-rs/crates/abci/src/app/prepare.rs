@@ -34,9 +34,29 @@ const MIXED_TX_SELECTION_BYTES: u64 = 128 * 1024;
 /// Leave time to return the encoded fallback before the enclosing preparation deadline.
 const PROPOSAL_RETURN_MARGIN: std::time::Duration = std::time::Duration::from_millis(10);
 
+/// What [`App::select_proposal`] settles from the request and the own L1 before anything reads
+/// the EL.
+struct Selection {
+    /// Which of the parent's signers the request's `local_last_commit` counts as committed.
+    committed: Vec<bool>,
+    /// The own L1's finalized block number.
+    finalized: u64,
+    /// The anchor witness, when the anchor moves or at `H0`.
+    anchor: Option<AnchorWitness>,
+    /// The anchor the block carries; the block's ruleset and stop are checked under it.
+    anchor_state: AnchorState,
+}
+
 impl<L: L1Source, E: Engine> App<L, E> {
     /// Handles `PrepareProposal`: one envelope, or a placeholder proposal with no transactions
     /// when the node cannot or must not propose (liveness only, RECOV-8-10).
+    ///
+    /// The block's anchor, ruleset and stop are selected from the own L1 first
+    /// ([`App::select_proposal`]), so a ruleset this software lacks or a planned stop answers the
+    /// placeholder without reading the EL. Only then does the node check that its EL serves the
+    /// committed parent, repairing a missing one from its own execution bodies in a task that
+    /// outlives this request; a parent still missing proposes nothing, and one the EL contradicts
+    /// or answers malformed halts. The build follows ([`App::propose`]).
     ///
     /// The whole build runs within [`AppOptions::prepare_timeout`](super::AppOptions) (each
     /// external call also keeps its own deadline), so the proposer answers before CometBFT's
@@ -60,10 +80,14 @@ impl<L: L1Source, E: Engine> App<L, E> {
             None => return Err(AbciError::Uninitialized("PrepareProposal")),
             Some(state) => {
                 let preparation = async {
+                    let selection = match self.select_proposal(state, &req).await {
+                        Ok(selection) => selection,
+                        Err(rejection) => return Ok::<_, AbciError>(Err(rejection)),
+                    };
                     if self.preparation_execution_parent_ready(state).await? {
-                        Ok(self.propose(state, &req, prepare_deadline).await)
+                        Ok(self.propose(state, &req, selection, prepare_deadline).await)
                     } else {
-                        Ok::<_, AbciError>(Err(Rejection::LocalBlockMissing(state.last_height)))
+                        Ok(Err(Rejection::LocalBlockMissing(state.last_height)))
                     }
                 };
                 match tokio::time::timeout_at(prepare_deadline, preparation).await {
@@ -91,46 +115,67 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(response::PrepareProposal { txs })
     }
 
-    /// Builds the encoded envelope of the block at `req.height` on top of `state`.
+    /// Selects the block at `req.height` on top of `state` from the request and the own L1
+    /// alone, before anything reads the EL, the committed parent included.
     ///
     /// The request's `local_last_commit`, the LastCommit CometBFT puts in the block, must list
     /// the replica's set that signs the parent ([`extended_committed_flags`]; otherwise
-    /// [`Rejection::LastCommit`], a safety halt); its `missBitmap` comes from the key-to-seat
-    /// words of its missing validators in the committed parent's post-state
-    /// ([`App::miss_bitmap`]), and an unavailable EL proposes nothing. Precommits that reach
-    /// this node after CometBFT built that LastCommit change nothing.
+    /// [`Rejection::LastCommit`], a safety halt), and a superseded chain proposes nothing.
     /// Keeps the parent's anchor or moves it to the own finalized block by the proposer's rule
     /// ([`App::anchor_to_propose`]), authenticates a changed anchor or the forced H0 anchor,
-    /// checks progress, generation, back-pressure and checkpoint ancestry (proposing nothing
-    /// when a moved anchor's checkpoint conflicts, see [`App::choose_anchor`]), and reads the
-    /// queue entry proof under the anchor; a kept anchor under which the own L1 cannot serve
-    /// that proof, such as one whose state it has pruned, moves to the own finalized block
-    /// (CONS-3.3-4, FI-7.2-2). It makes sure the node holds the fallback key list the anchor
-    /// proves, which every validator needs before the block is decided
-    /// ([`App::prefetch_fallback_keys`]; proposing nothing while the own L1 cannot give it),
-    /// derives the header and checks that its timestamp keeps the anchor fresh (an anchor older
-    /// than `maxAnchorAge` proposes nothing until L1 finalizes a newer block). Then collects any
-    /// due admission bytes, and encodes a mandatory-only block with any singleton skip evidence.
-    /// It then tries to include optional transactions within the remaining budget. Both
-    /// envelopes must fit the execution block bound and CometBFT's transaction limit.
-    async fn propose(
+    /// checks progress, generation and back-pressure, then the block's ruleset and stop under
+    /// that anchor ([`App::select_anchor`]): a ruleset this software lacks or a planned stop
+    /// proposes nothing, whatever the EL would answer.
+    async fn select_proposal(
         &self,
         state: &AppState,
         req: &request::PrepareProposal,
-        prepare_deadline: tokio::time::Instant,
-    ) -> Result<Bytes, Rejection> {
+    ) -> Result<Selection, Rejection> {
         let votes = req.local_last_commit.as_ref().map_or(&[][..], |commit| &commit.votes);
         let committed = extended_committed_flags(&state.parent_signers, votes)?;
         if self.superseded {
             return Err(Rejection::ChainSuperseded);
         }
-        let params = &self.params;
         let height = req.height.value();
-
+        let bft_secs = unix_secs(req.time);
         let finalized = self.l1_read("L1 finalized read", self.l1.finalized_number()).await?;
         set_u64(AbciMetrics::l1_finality_lag(), finalized.saturating_sub(state.anchor.number));
-        let n = self.anchor_to_propose(state, height, finalized, unix_secs(req.time)).await?;
-        let (mut anchor, mut anchor_state) = self.choose_anchor(state, height, n).await?;
+        let n = self.anchor_to_propose(state, height, finalized, bft_secs).await?;
+        let (anchor, anchor_state) = self.select_anchor(state, height, n, bft_secs).await?;
+        Ok(Selection { committed, finalized, anchor, anchor_state })
+    }
+
+    /// Builds the encoded envelope of the block at `req.height` on top of `state`, the
+    /// [`Selection`] [`App::select_proposal`] made, once the committed parent is on the EL.
+    ///
+    /// The block's `missBitmap` comes from the key-to-seat words of the LastCommit's missing
+    /// validators in the committed parent's post-state ([`App::miss_bitmap`]), and an
+    /// unavailable EL proposes nothing. Precommits that reach this node after CometBFT built
+    /// that LastCommit change nothing.
+    /// A moved anchor's checkpoint ancestry is checked first (proposing nothing when it
+    /// conflicts, see [`App::check_selected_checkpoint`]), then the queue entry proof under the
+    /// anchor is read; a kept anchor under which the own L1 cannot serve that proof, such as one
+    /// whose state it has pruned, moves to the own finalized block (CONS-3.3-4, FI-7.2-2). It
+    /// makes sure the node holds the fallback key list the anchor proves, which every validator
+    /// needs before the block is decided ([`App::prefetch_fallback_keys`]; proposing nothing
+    /// while the own L1 cannot give it), derives the header and checks that its timestamp keeps
+    /// the anchor fresh (an anchor older than `maxAnchorAge` proposes nothing until L1 finalizes
+    /// a newer block). Then collects any due admission bytes, and encodes a mandatory-only block
+    /// with any singleton skip evidence. It then tries to include optional transactions within
+    /// the remaining budget. Both envelopes must fit the execution block bound and CometBFT's
+    /// transaction limit.
+    async fn propose(
+        &self,
+        state: &AppState,
+        req: &request::PrepareProposal,
+        selection: Selection,
+        prepare_deadline: tokio::time::Instant,
+    ) -> Result<Bytes, Rejection> {
+        let Selection { committed, finalized, mut anchor, mut anchor_state } = selection;
+        self.check_selected_checkpoint(state, anchor.as_ref(), &anchor_state).await?;
+        let params = &self.params;
+        let height = req.height.value();
+        let bft_secs = unix_secs(req.time);
         let index = state.forced_cursor;
         let entry = if index < anchor_state.inbox.forced_inclusion_tail {
             match self.forced_entry(&anchor_state, index).await {
@@ -151,7 +196,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
                         %error,
                         "no forced witness under the parent's anchor; moving the anchor"
                     );
-                    (anchor, anchor_state) = self.choose_anchor(state, height, finalized).await?;
+                    (anchor, anchor_state) =
+                        self.choose_anchor(state, height, finalized, bft_secs).await?;
                     Some(self.forced_entry(&anchor_state, index).await?)
                 }
                 Err(error) => return Err(error),
@@ -159,15 +205,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         } else {
             None
         };
-        rules::check_rules_schedule(
-            anchor_state.inbox.rules_schedule,
-            &state.parent,
-            rules::block_timestamp(
-                state.parent.timestamp,
-                unix_secs(req.time),
-                anchor_state.timestamp,
-            ),
-        )?;
         self.prefetch_fallback_keys(state, &anchor_state).await?;
         let miss_bitmap = self.miss_bitmap(state, &committed).await?;
         let expected = expected_header(
@@ -182,12 +219,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         rules::check_anchor_freshness(
             expected.timestamp,
             anchor_state.timestamp,
-            state.genesis.max_anchor_age,
+            state.timing.max_anchor_age,
         )?;
         let due = entry.as_ref().is_some_and(|entry| {
             forced::is_due(
                 entry.proven.timestamp,
-                state.genesis.forced_inclusion_delay,
+                state.timing.forced_inclusion_delay,
                 anchor_state.timestamp,
             )
         });
@@ -201,7 +238,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let context = ForcedContext {
             cursor: state.forced_cursor,
             anchor: &anchor_state,
-            delay: state.genesis.forced_inclusion_delay,
+            delay: state.timing.forced_inclusion_delay,
             inbox: params.inbox,
             l2_chain_id: params.l2_chain_id,
             block_gas_limit: params.block_gas_limit,
@@ -365,7 +402,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if finalized <= parent.number {
             return Ok(parent.number);
         }
-        let max_age = state.genesis.max_anchor_age;
+        let max_age = state.timing.max_anchor_age;
         let timestamp = rules::block_timestamp(state.parent.timestamp, bft_secs, parent.timestamp);
         let serves = rules::check_anchor_freshness(timestamp, parent.timestamp, max_age).is_ok() &&
             rules::check_back_pressure(
@@ -428,28 +465,64 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(time)
     }
 
+    /// The anchor of the block at `height` on top of `state` at L1 block `n`, selected
+    /// ([`App::select_anchor`]) and with its checkpoint ancestry checked
+    /// ([`App::check_selected_checkpoint`]).
+    async fn choose_anchor(
+        &self,
+        state: &AppState,
+        height: u64,
+        n: u64,
+        bft_secs: u64,
+    ) -> Result<(Option<AnchorWitness>, AnchorState), Rejection> {
+        let (witness, anchor) = self.select_anchor(state, height, n, bft_secs).await?;
+        self.check_selected_checkpoint(state, witness.as_ref(), &anchor).await?;
+        Ok((witness, anchor))
+    }
+
     /// The anchor of the block at `height` on top of `state`: L1 block `n` (never below the
     /// parent's), with its witness when the anchor moves or at `H0` ([`App::anchor_candidate`]).
+    ///
+    /// The block's ruleset and stop under that anchor at BFT time `bft_secs` are checked next
+    /// ([`rules::check_rules_schedule`]). This reads only the own L1: a ruleset this software
+    /// lacks or a planned stop proposes nothing before anything reads the EL, the queue entry or
+    /// the parent's key-to-seat words.
+    async fn select_anchor(
+        &self,
+        state: &AppState,
+        height: u64,
+        n: u64,
+        bft_secs: u64,
+    ) -> Result<(Option<AnchorWitness>, AnchorState), Rejection> {
+        let (witness, anchor) = self.anchor_candidate(state, height, n).await?;
+        rules::check_rules_schedule(
+            anchor.inbox.rules_schedule,
+            &state.parent,
+            rules::block_timestamp(state.parent.timestamp, bft_secs, anchor.timestamp),
+        )?;
+        Ok((witness, anchor))
+    }
+
+    /// Checks the checkpoint ancestry of a selected anchor that carries a `witness`.
     ///
     /// A moved anchor whose proven `lastCheckpoint` does not name a block of the local chain
     /// ([`App::check_anchor_checkpoint`]) proposes nothing, and the refusal is an alert: a
     /// checkpoint above the parent leaves signing closed until the chain reaches it, a hash that
     /// conflicts at a held height revokes trust, and the node never keeps producing on an older
     /// anchor instead (CONS-3.4-16, [`App::checkpoint_refused`]).
-    async fn choose_anchor(
+    async fn check_selected_checkpoint(
         &self,
         state: &AppState,
-        height: u64,
-        n: u64,
-    ) -> Result<(Option<AnchorWitness>, AnchorState), Rejection> {
-        let (witness, anchor) = self.anchor_candidate(state, height, n).await?;
+        witness: Option<&AnchorWitness>,
+        anchor: &AnchorState,
+    ) -> Result<(), Rejection> {
         if witness.is_some() &&
-            let Err(rejection) = self.check_anchor_checkpoint(state, &anchor).await
+            let Err(rejection) = self.check_anchor_checkpoint(state, anchor).await
         {
-            self.checkpoint_refused(&anchor, &rejection);
+            self.checkpoint_refused(anchor, &rejection);
             return Err(rejection);
         }
-        Ok((witness, anchor))
+        Ok(())
     }
 
     /// A candidate anchored at L1 block `n`: its witness, fetched when the anchor moves to `n` or

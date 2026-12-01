@@ -28,6 +28,7 @@ use super::{
 use crate::{
     app::trust::TrustPhase,
     committee::SignerSource,
+    engine::EngineError,
     envelope::EtnaEnvelope,
     fallback::FallbackKeys,
     key::ConsensusKey,
@@ -281,7 +282,7 @@ async fn failed_block_start_call_falls_back_without_a_halt() {
 
 /// With a minimum total stake of 2^256 − 1 no candidate signs, even one written by H's own call
 /// whose total stake is 2^256 − 1 and whose records are valid: the fallback keys sign H + 2, and
-/// the records are not read.
+/// no word of the snapshot is read.
 #[tokio::test]
 async fn m_max_with_a_usable_looking_candidate_falls_back() {
     let fx = Fixture::genesis(2);
@@ -294,7 +295,31 @@ async fn m_max_with_a_usable_looking_candidate_falls_back() {
     assert!(resp.validator_updates.is_empty(), "the origin keys sign H + 2 again");
     let state = app.state().unwrap();
     assert_eq!(sources(state), [SignerSource::Fallback; 2]);
-    assert_eq!(storage_reads(&app), [(state.parent.hash, header_slots())]);
+    assert_eq!(state.signers.after, SignerStatus::min_total_stake_max(&fx.fallback_keys));
+    assert!(storage_reads(&app).is_empty(), "{:?}", storage_reads(&app));
+}
+
+/// With a minimum total stake of 2^256 − 1 the decision depends on nothing in L2 state
+/// (COMM-4.3-3a), so an EL whose every storage read fails does not hold up `FinalizeBlock(H)`:
+/// it reads no staking word, and the fallback keys sign H + 2.
+#[tokio::test(start_paused = true)]
+async fn m_max_decides_while_the_el_cannot_serve_the_snapshot() {
+    const FAILURES: usize = 10_000;
+    let fx = Fixture::genesis(2);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = node(&fx, dir.path(), U256::MAX).await;
+    let down = || EngineError::Transport("eth_getStorageAt answered JSON-RPC error -32000".into());
+    app.engine().state().storage_script.extend((0..FAILURES).map(|_| Err(down())));
+    let resp = tokio::time::timeout(Duration::from_secs(600), step(&mut app, None))
+        .await
+        .expect("FinalizeBlock does not wait for the snapshot");
+    assert!(resp.validator_updates.is_empty(), "the origin keys sign H + 2 again");
+    assert!(storage_reads(&app).is_empty(), "{:?}", storage_reads(&app));
+    assert_eq!(app.engine().state().storage_script.len(), FAILURES, "no read was answered");
+    let state = app.state().unwrap();
+    assert_eq!(sources(state), [SignerSource::Fallback; 2]);
+    assert_eq!(state.signers.after, SignerStatus::min_total_stake_max(&fx.fallback_keys));
+    assert_eq!(app.halt, None);
 }
 
 /// A candidate whose records are no valid set (a member at power 0, or a stray bit in a second
@@ -487,6 +512,88 @@ async fn same_set_returns_an_empty_list() {
     assert_eq!(sources(state), [SignerSource::Candidate; 2]);
 }
 
+/// RECOV-8-20 (8.md 20.h): the candidate signs H + 1 and the candidate of H is usable; the penalty
+/// in H's call takes one member's stake, and the total with it, down to exactly the minimum
+/// without changing its floor(effStake / vp_unit), and nothing else differs from the snapshot of
+/// H − 1. The set that signs H + 2 is the one that signs H + 1, and `FinalizeBlock(H)` returns an
+/// empty update list. Unlike [`same_set_returns_an_empty_list`], every member keeps its seat.
+#[tokio::test]
+async fn penalty_that_keeps_every_power_returns_an_empty_list() {
+    let fx = Fixture::genesis(2);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
+    let members = vec![(test_key(11), 2), (test_key(12), 3), (test_key(13), 4)];
+    let h = next_height(&app);
+    step(&mut app, Some(snapshot(h, MIN_STAKE + 50, &members))).await;
+
+    let resp = step(&mut app, Some(snapshot(h + 1, MIN_STAKE, &members))).await;
+    assert!(resp.validator_updates.is_empty(), "{:?}", updates_of(&resp));
+    let state = app.state().unwrap();
+    assert_eq!(sorted(&state.val_state.current), by_key(members.clone()), "the set of H + 1");
+    assert_eq!(sorted(&state.val_state.next), by_key(members), "the set of H + 2");
+    assert_eq!(sources(state), [SignerSource::Candidate; 2]);
+    let min = U256::from(MIN_STAKE);
+    assert_eq!(state.signers.after, SignerStatus::candidate(h + 1, min, min, 3));
+}
+
+/// RECOV-8-20 (8.md 20.i): the candidate signs H + 1 with a member at power p, and the candidate
+/// of H is usable; the penalty in H's call leaves the member its seat at floor(effStake /
+/// vp_unit) = q, below p. `FinalizeBlock(H)` returns that key alone, at power q, and the member
+/// signs H + 2 with it.
+#[tokio::test]
+async fn penalty_that_lowers_a_power_returns_the_key_at_its_new_power() {
+    let fx = Fixture::genesis(2);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
+    let (p, q) = (5, 4);
+    let signing = vec![(test_key(11), 2), (test_key(12), p), (test_key(13), 7)];
+    let penalized = vec![(test_key(11), 2), (test_key(12), q), (test_key(13), 7)];
+    let h = next_height(&app);
+    step(&mut app, Some(snapshot(h, 2 * MIN_STAKE, &signing))).await;
+
+    let resp = step(&mut app, Some(snapshot(h + 1, 2 * MIN_STAKE - 100, &penalized))).await;
+    assert_eq!(updates_of(&resp), [(test_key(12), q)]);
+    let state = app.state().unwrap();
+    assert_eq!(sorted(&state.val_state.current), by_key(signing), "the set of H + 1");
+    assert_eq!(sorted(&state.val_state.next), by_key(penalized), "the set of H + 2");
+    assert_eq!(sources(state), [SignerSource::Candidate; 2]);
+}
+
+/// RECOV-8-20 (8.md 20.k): the penalty of 20.h, but the block-start call of H − 1 failed, so its
+/// post-state still holds the snapshot of H − 2 and the fallback key set signs H + 1; the
+/// candidate of H is usable. `FinalizeBlock(H)` returns the difference between the candidate and
+/// the fallback key set: each fallback key the candidate lacks at power 0 and each member at its
+/// power, unless it is a fallback key at power 1. It is empty when the candidate holds exactly
+/// the fallback keys, each at power 1.
+#[tokio::test]
+async fn usable_candidate_after_a_failed_call_returns_its_difference_to_the_fallback_keys() {
+    let fx = Fixture::genesis(2);
+    let origin = fx.fallback_keys.validator_set();
+    let others = vec![(test_key(11), 2), (test_key(12), 3), (test_key(13), 4)];
+    let mut replaced: Vec<_> = origin.iter().map(|&(key, _)| (key, 0)).collect();
+    replaced.extend(others.iter().copied());
+    for (members, expected) in [(others, by_key(replaced)), (origin.clone(), vec![])] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
+        let h = next_height(&app);
+        let signed = snapshot(h, MIN_STAKE + 50, &members);
+        step(&mut app, Some(signed.clone())).await;
+        // H − 1 = h + 1: its block-start call failed, leaving the snapshot of h.
+        step(&mut app, Some(signed)).await;
+        assert_eq!(
+            sources(app.state().unwrap()),
+            [SignerSource::Candidate, SignerSource::Fallback]
+        );
+
+        let resp = step(&mut app, Some(snapshot(h + 2, MIN_STAKE, &members))).await;
+        assert_eq!(updates_of(&resp), expected, "{members:?}");
+        let state = app.state().unwrap();
+        assert_eq!(sorted(&state.val_state.current), origin, "the fallback keys sign H + 1");
+        assert_eq!(sorted(&state.val_state.next), by_key(members), "the candidate signs H + 2");
+        assert_eq!(sources(state), [SignerSource::Fallback, SignerSource::Candidate]);
+    }
+}
+
 /// `FinalizeBlock(o + 1)` diffs the set it decides against the origin keys, which sign o + 2:
 /// in generation 0 against the fallback list another anchor than the origin's proves, so a key in
 /// both lists is not returned, and after a recovery against its origin keys, replaced by a
@@ -620,14 +727,17 @@ async fn missing_list_waits_on_the_cold_path_with_trust_pending() {
             "it waits"
         );
 
+        // The anchor's minimum of 2^256 − 1 decides without a staking read: only the list waits.
         let calls = engine.calls();
-        let fcu = calls.iter().position(|call| {
-            matches!(call, EngineCall::Forkchoice { head, safe, .. } if *head == hash && safe.is_zero())
-        });
-        let read = calls
-            .iter()
-            .position(|call| matches!(call, EngineCall::StorageAt { hash: at, .. } if *at == hash));
-        assert!(fcu.is_some() && fcu < read, "read after H is the head: {calls:?}");
+        assert!(
+            calls.iter().any(|call| matches!(call,
+                EngineCall::Forkchoice { head, safe, .. } if *head == hash && safe.is_zero())),
+            "H is the head: {calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|call| matches!(call, EngineCall::StorageAt { .. })),
+            "no staking word is read: {calls:?}"
+        );
         let anchor_hash = env.anchor.as_ref().unwrap().l1_header.hash();
         let l1_calls = l1.calls();
         assert!(

@@ -28,6 +28,12 @@ pub struct RecoveryStatus {
     /// The keys of the list with that hash, in ascending order: the genesis validators, each at
     /// power 1, which sign c + 1 and c + 2.
     pub origin_keys: Vec<ConsensusKey>,
+    /// The `forcedInclusionDelay` of the generation's origin record (its fifth word, slot 282
+    /// when `recover` executed), in seconds: every block of the generation uses it.
+    pub forced_inclusion_delay: u64,
+    /// The `maxAnchorAge` of the generation's origin record, in seconds: every block of the
+    /// generation uses it.
+    pub max_anchor_age: u64,
     /// `minTotalStake` (slot 279) in the proof at R, for display only. With 2^256 − 1 no
     /// candidate is usable while the anchors still prove that value, so the fallback key set
     /// keeps signing after c + 2.
@@ -90,6 +96,8 @@ pub fn status(
         fallback_keys_hash: plan.origin.fallback_keys_hash,
         local_key_is_origin_key: local_key.map(|key| origin_keys.contains(&key)),
         origin_keys,
+        forced_inclusion_delay: plan.origin.timing.forced_inclusion_delay,
+        max_anchor_age: plan.origin.timing.max_anchor_age,
         min_total_stake,
         observed_checkpoint_height,
         installed,
@@ -97,8 +105,8 @@ pub fn status(
 }
 
 impl std::fmt::Display for RecoveryStatus {
-    /// The text report: the plan's identity on one line, R's `minTotalStake`, then the origin
-    /// keys, one per line.
+    /// The text report: the plan's identity on one line, the origin record's forced inclusion
+    /// delay and maximum anchor age, R's `minTotalStake`, then the origin keys, one per line.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let installed = self.installed.map_or("unchecked", |yes| if yes { "yes" } else { "no" });
         writeln!(
@@ -110,6 +118,11 @@ impl std::fmt::Display for RecoveryStatus {
             self.recovery_l1_block,
             self.genesis_hash,
             self.observed_checkpoint_height,
+        )?;
+        writeln!(
+            f,
+            "Origin record: forcedInclusionDelay {} s, maxAnchorAge {} s",
+            self.forced_inclusion_delay, self.max_anchor_age
         )?;
         if self.min_total_stake == U256::MAX {
             writeln!(f, "minTotalStake at R: 2^256-1 (no candidate is usable)")?;

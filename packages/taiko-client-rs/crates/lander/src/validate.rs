@@ -329,13 +329,61 @@ pub struct EnvelopeContext<'a> {
     pub generation: u64,
     /// Fixed independently authenticated generation origin.
     pub recovery: Option<&'a abci::recovery::RecoveryOrigin>,
-    /// Authenticated genesis record of the Inbox: schedule, `maxAnchorAge` and forced inclusion
-    /// delay.
+    /// Authenticated genesis record of the Inbox: the start write, generation 0's origin height
+    /// and anchor floor.
     pub genesis: &'a GenesisRecord,
+    /// The forced inclusion delay and `maxAnchorAge` of the generation's origin record, never
+    /// Inbox slot 282's.
+    pub timing: abci::GenerationTiming,
     /// Shared chain constants.
     pub params: &'a ChainParams,
     /// The forced inclusion cursor after the parent: the queue entries the chain has consumed.
     pub forced_cursor: u64,
+}
+
+/// The checks of [`verify_envelope`] that select the block's ruleset and stop
+/// ([`abci::app::select_block_rules`]), none of which reads staking state; returns the anchor
+/// the block carries, for [`verify_selected_envelope`]. A caller that reads the parent's staking
+/// words for the block's `missBitmap` runs this first, so a block under a ruleset this software
+/// lacks reports [`ValidationError::UnsupportedRuleset`] before that read.
+/// `context.miss_bitmap` and `context.proposer` are not read.
+pub fn select_envelope_rules(
+    envelope: &EtnaEnvelope,
+    context: EnvelopeContext<'_>,
+) -> Result<AnchorState, ValidationError> {
+    abci::app::select_block_rules(
+        &chain_context(&context),
+        context.params,
+        envelope,
+        envelope.block.header.number,
+        context.bft_time_secs,
+    )
+    .map_err(validation_error)
+}
+
+/// The committed chain `context` describes, as the ABCI app's block rules take it.
+fn chain_context<'a>(context: &EnvelopeContext<'a>) -> ChainContext<'a> {
+    ChainContext {
+        recovery: context.recovery,
+        genesis: context.genesis,
+        timing: context.timing,
+        generation: context.generation,
+        parent: context.parent,
+        anchor: context.parent_anchor,
+        forced_cursor: context.forced_cursor,
+        signers: context.signers,
+        parent_signers: context.parent_signers,
+    }
+}
+
+/// An ABCI rejection as a [`ValidationError`]: an unsupported ruleset keeps its own variant.
+fn validation_error(rejection: abci::app::Rejection) -> ValidationError {
+    match rejection {
+        abci::app::Rejection::Rule(rules::RuleViolation::UnsupportedRuleset { rules }) => {
+            ValidationError::UnsupportedRuleset { rules }
+        }
+        other => ValidationError::Etna(other.to_string()),
+    }
 }
 
 /// The validators of `parent_signers`, the set that signs the parent, that `last_commit`, the
@@ -377,31 +425,29 @@ pub fn verify_envelope(
     envelope: EtnaEnvelope,
     context: EnvelopeContext<'_>,
 ) -> Result<BlockFacts, ValidationError> {
-    let chain = ChainContext {
-        recovery: context.recovery,
-        genesis: context.genesis,
-        generation: context.generation,
-        parent: context.parent,
-        anchor: context.parent_anchor,
-        forced_cursor: context.forced_cursor,
-        signers: context.signers,
-        parent_signers: context.parent_signers,
-    };
-    let validated = abci::app::validate_block(
-        &chain,
+    let anchor = select_envelope_rules(&envelope, context)?;
+    verify_selected_envelope(envelope, context, anchor)
+}
+
+/// The rest of [`verify_envelope`] once [`select_envelope_rules`] selected the block's ruleset
+/// and stop under the same `context` and returned `anchor`
+/// ([`abci::app::validate_selected_block`]): the anchor witness is not verified again.
+pub fn verify_selected_envelope(
+    envelope: EtnaEnvelope,
+    context: EnvelopeContext<'_>,
+    anchor: AnchorState,
+) -> Result<BlockFacts, ValidationError> {
+    let validated = abci::app::validate_selected_block(
+        &chain_context(&context),
         context.params,
         &envelope,
         envelope.block.header.number,
         context.bft_time_secs,
         context.proposer,
         context.miss_bitmap,
+        anchor,
     )
-    .map_err(|e| match e {
-        abci::app::Rejection::Rule(rules::RuleViolation::UnsupportedRuleset { rules }) => {
-            ValidationError::UnsupportedRuleset { rules }
-        }
-        other => ValidationError::Etna(other.to_string()),
-    })?;
+    .map_err(validation_error)?;
     let header = &envelope.block.header;
     let next_parent = ParentInfo {
         number: header.number,
@@ -777,11 +823,11 @@ mod tests {
             grandparent_timestamp: 0,
         };
         let envelope = EtnaEnvelope::decode(&fixture.blocks[&1].block.data[0]).unwrap();
-        let genesis =
-            |max_anchor_age| GenesisRecord { max_anchor_age, ..fixture.snapshot.genesis.clone() };
-        let (fresh, stale) = (genesis(91), genesis(90));
+        let timing =
+            |max_anchor_age| abci::GenerationTiming { max_anchor_age, ..fixture.timing.origin };
+        let (fresh, stale) = (timing(91), timing(90));
         let signers = fixture.committees[&0].validators.entries();
-        let context = |genesis| EnvelopeContext {
+        let context = |timing| EnvelopeContext {
             recovery: None,
             bft_time_secs: 101,
             proposer: fixture.blocks[&1].block.header.proposer_address,
@@ -792,14 +838,15 @@ mod tests {
             parent: &parent,
             parent_anchor: &fixture.anchors[&0],
             generation: 0,
-            genesis,
+            genesis: &fixture.snapshot.genesis,
+            timing,
             params: &fixture.params,
             forced_cursor: 0,
         };
 
-        let facts = verify_envelope(envelope.clone(), context(&fresh)).unwrap();
+        let facts = verify_envelope(envelope.clone(), context(fresh)).unwrap();
         assert_eq!(facts.envelope.block.header.timestamp - facts.anchor.timestamp, 91);
-        let error = verify_envelope(envelope, context(&stale)).unwrap_err();
+        let error = verify_envelope(envelope, context(stale)).unwrap_err();
         let violation = rules::RuleViolation::AnchorTooOld { age: 91, max: 90 };
         assert!(
             matches!(&error, ValidationError::Etna(m) if *m == violation.to_string()),
@@ -824,7 +871,7 @@ mod tests {
         };
         let envelope = EtnaEnvelope::decode(&fixture.blocks[&1].block.data[0]).unwrap();
         let original = fixture.blocks[&1].block.header.proposer_address;
-        let genesis = GenesisRecord { max_anchor_age: 7200, ..fixture.snapshot.genesis.clone() };
+        let timing = abci::GenerationTiming { max_anchor_age: 7200, ..fixture.timing.origin };
         let signers = fixture.committees[&0].validators.entries();
         let context = |proposer| EnvelopeContext {
             recovery: None,
@@ -837,7 +884,8 @@ mod tests {
             parent: &parent,
             parent_anchor: &fixture.anchors[&0],
             generation: 0,
-            genesis: &genesis,
+            genesis: &fixture.snapshot.genesis,
+            timing,
             params: &fixture.params,
             forced_cursor: 0,
         };

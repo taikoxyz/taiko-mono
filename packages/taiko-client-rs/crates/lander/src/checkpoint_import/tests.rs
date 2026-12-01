@@ -195,14 +195,15 @@ async fn import_accepts_preimage_for_s_minus_1() {
     assert_eq!(imported.state().parent_signers, fx.val_states[&5].current.entries);
 }
 
-/// A package of schema 2, whose generation-zero genesis carried a registry committee, is
-/// refused as a candidate before anything is authenticated, as is schema 1; schema 3 imports.
+/// A package of schema 2, whose generation-zero genesis carried a registry committee, or of
+/// schema 3, whose genesis witness proved slot 282 and four-word origin records, is refused as a
+/// candidate before anything is authenticated, as is schema 1; schema 4 imports.
 #[tokio::test]
-async fn package_schema_2_is_refused() {
+async fn package_schemas_before_4_are_refused() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
     let honest = import_package(&fx, 6).await;
-    assert_eq!(IMPORT_SCHEMA, 3);
-    for schema in [1, 2, 4] {
+    assert_eq!(IMPORT_SCHEMA, 4);
+    for schema in [1, 2, 3, 5] {
         let old = ImportPackage { schema, ..honest.clone() };
         let result =
             authenticate_import(&old, frames(&fx, 6).into_iter(), &fx.params, &OwnL1(fx.clone()))
@@ -1049,6 +1050,7 @@ async fn restores_landed_fi_cursor_without_historical_fi_acquisition_or_trials()
             delay: 1,
             entries: vec![(10, 10)],
             consume_at: vec![3],
+            ..Default::default()
         },
     ));
     let package = import_package(&fx, 6).await;
@@ -2100,7 +2102,7 @@ async fn total_below_m_falls_back() {
 
 /// L1 11, which anchors 7 to 22, proves a minimum of 1000 and L1 12, which anchors 23, one of
 /// 2^256 − 1: the candidate decided at 22 signs 24 and the fallback keys sign 25 whatever s's
-/// snapshot holds.
+/// snapshot holds, recorded without its total stake, as FinalizeBlock(s) records them.
 #[tokio::test]
 async fn m_max_falls_back() {
     let s = 23;
@@ -2118,15 +2120,7 @@ async fn m_max_falls_back() {
     assert_eq!(state.val_state, fx.val_states[&s]);
     assert_eq!(powers(&state.val_state.next), fx.origin_keys.validator_set().into_iter().collect());
     assert_eq!(state.signers.next, imported_candidate(s, 1000, 2));
-    assert_eq!(
-        state.signers.after,
-        SignerStatus::fallback(
-            &fx.origin_keys,
-            abci::committee::Unusable::MinTotalStakeMax,
-            U256::from(1000 + s),
-            U256::MAX
-        )
-    );
+    assert_eq!(state.signers.after, SignerStatus::min_total_stake_max(&fx.origin_keys));
 }
 
 /// A snapshot whose records repeat a key forms no valid set: the fallback keys sign s + 2.
@@ -2387,15 +2381,7 @@ async fn import_at_the_first_block_after_the_origin_reports_the_origin_keys_for_
     let keys = crate::test_utils::consensus_mpt::recovery::origin_keys();
     assert_eq!(state.val_state, fx.val_states[&7]);
     assert_eq!(state.signers.next, SignerStatus::origin(&keys));
-    assert_eq!(
-        state.signers.after,
-        SignerStatus::fallback(
-            &keys,
-            abci::committee::Unusable::MinTotalStakeMax,
-            U256::from(1007),
-            U256::MAX
-        )
-    );
+    assert_eq!(state.signers.after, SignerStatus::min_total_stake_max(&keys));
     assert_eq!(state.fallback_keys, BTreeMap::from([(keys.hash(), keys)]));
 }
 

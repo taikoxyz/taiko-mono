@@ -265,7 +265,7 @@ async fn proposer_holds_the_parent_anchor_briefly_after_finality_advances() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
     app.opts.anchor_hold = Duration::from_secs(12);
-    set_anchor_age(&mut app, fx.genesis.max_anchor_age + 1);
+    set_anchor_age(&mut app, fx.timing.max_anchor_age + 1);
     let header = fx.advance_l1(app.l1(), 66, &fx.inbox);
     let env = propose(&mut app).await;
     assert_eq!(env.anchor.map(|w| w.l1_header), Some(header));
@@ -410,7 +410,7 @@ async fn proposer_moves_an_anchor_that_no_longer_serves_the_block() {
     let fx = wide_fixture();
     let dir = tempfile::tempdir().unwrap();
     let mut app = interval_app(&fx, dir.path(), 2048, fx.genesis.l1_0, &fx.inbox).await;
-    set_anchor_age(&mut app, fx.genesis.max_anchor_age + 1);
+    set_anchor_age(&mut app, fx.timing.max_anchor_age + 1);
     let header = fx.advance_l1(app.l1(), 70, &fx.inbox);
     let env = propose(&mut app).await;
     assert_eq!(env.anchor.as_ref().map(|w| &w.l1_header), Some(&header), "freshness");
@@ -437,10 +437,10 @@ async fn proposer_moves_an_anchor_its_own_finality_left_behind() {
     let l1_0 = fx.genesis.l1_0;
     let dir = tempfile::tempdir().unwrap();
     let mut app = interval_app(&fx, dir.path(), 2048, l1_0, &fx.inbox).await;
-    let at_limit = l1_0 + fx.genesis.max_anchor_age / 12;
+    let at_limit = l1_0 + fx.timing.max_anchor_age / 12;
     assert_eq!(
         Fixture::l1_timestamp(at_limit) - Fixture::l1_timestamp(l1_0),
-        fx.genesis.max_anchor_age
+        fx.timing.max_anchor_age
     );
     fx.advance_l1(app.l1(), at_limit, &fx.inbox);
     let env = propose(&mut app).await;
@@ -541,7 +541,7 @@ async fn prepare_halts_when_finalized_anchor_is_too_old() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    set_anchor_age(&mut app, fx.genesis.max_anchor_age + 1);
+    set_anchor_age(&mut app, fx.timing.max_anchor_age + 1);
     assert_eq!(refused(&mut app).await, "anchor_too_old");
     assert!(app.engine().calls().iter().all(|c| !matches!(c, EngineCall::BuildBlock { .. })));
 
@@ -625,7 +625,7 @@ async fn prepare_fetches_anchor_header_and_proof_concurrently() {
 /// Plants exact input bytes and genuine two-slot proofs under the next chosen anchor.
 fn plant_input(fx: &Fixture, app: &App<MockL1, MockEngine>, tx: Bytes, due: bool) {
     let timestamp =
-        Fixture::l1_timestamp(66) - if due { fx.genesis.forced_inclusion_delay } else { 0 };
+        Fixture::l1_timestamp(66) - if due { fx.timing.forced_inclusion_delay } else { 0 };
     let mut inbox = fx.inbox.clone();
     inbox.forced_inclusion_tail = 1;
     inbox.forced_inclusion_queue = vec![crate::forced::ForcedEntry {
