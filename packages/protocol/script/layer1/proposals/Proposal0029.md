@@ -3,55 +3,107 @@
 Proposal0029 brings [#22449](https://github.com/taikoxyz/taiko-mono/pull/22449) to Ethereum
 mainnet and Taiko mainnet. The change landed on `main` at `326d51f0b`. It applies the
 non-voting account rule through `TaikoToken._delegate` for both `delegate` and `delegateBySig`,
-and makes `getVotes` return zero for non-voting accounts. `BridgedERC20V2.init` now requires
-a fresh proxy and still initializes it to version 2. The PR preserves both storage layouts.
+and makes `getVotes` return zero for those accounts. `BridgedERC20V2.init` now requires a fresh
+proxy and still initializes it to version 2.
 
-The L1 deployment from `main` also includes permanent voting-power renunciation from
+The L1 implementation built from `main` also includes permanent voting-power renunciation from
 [#21672](https://github.com/taikoxyz/taiko-mono/pull/21672) and the transient reentrancy
 guard from [#22058](https://github.com/taikoxyz/taiko-mono/pull/22058). Compared with the
 current TaikoToken release source (`a144a1107`), the existing storage fields retain their
 slots, offsets, and types. The renunciation mapping is appended at slot 554.
 
+## What voters will see
+
+- On activation, `getVotes` will return zero for the Foundation Treasury and L1 ERC20 vault.
+  At review time their mainnet `getVotes` values were about 276.9M and 137.9M TAIKO respectively.
+  Tally and indexers that display `getVotes` can show a drop. The accounts keep their token
+  balances, and their `getPastVotes` was already zero. The Optimistic Token Voting plugin uses
+  `getPastVotes` at the proposal snapshot for veto weight, and both accounts still qualify under
+  `isMember` because they hold tokens. The membership check accepts a positive token balance or
+  positive current votes. [Plugin source](https://github.com/taikoxyz/dao-contracts/blob/76aae6e38f168f094800644778411244a424653c/src/OptimisticTokenVotingPlugin.sol).
+- Renunciation is voluntary and irreversible. The flag has no checkpoint, so once an account
+  renounces, subsequent `getPastVotes` reads for that account return zero even for snapshots of
+  proposals already in progress. This also suppresses voting power delegated to that account.
+  The plugin reads that value when assessing or recording new vetoes. Previously recorded vetoes
+  remain in the tally, and the eligible supply calculation stays the same. At activation the new
+  mapping is empty.
+
 ## Governance actions
 
-| Chain          | Executor           | Target               | Action                                                              | Current implementation                       |
-| -------------- | ------------------ | -------------------- | ------------------------------------------------------------------- | -------------------------------------------- |
-| Ethereum (1)   | DAO Controller     | `L1.TAIKO_TOKEN`     | `upgradeTo(TAIKO_TOKEN_NEW_IMPL_L1)`                                | `0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106` |
-| Ethereum (1)   | DAO Controller     | `L1.SHARED_RESOLVER` | `registerAddress(1, bridged_erc20, BRIDGED_ERC20_NEW_IMPL_L1)`      | `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b` |
-| Taiko (167000) | DelegateController | `L2.SHARED_RESOLVER` | `registerAddress(167000, bridged_erc20, BRIDGED_ERC20_NEW_IMPL_L2)` | `0xD6601cdea5857338EbdEE4CF38298aff43f01431` |
+| Chain          | Executor           | Target               | Action                                                              | Current proxy implementation or resolver template |
+| -------------- | ------------------ | -------------------- | ------------------------------------------------------------------- | ------------------------------------------------- |
+| Ethereum (1)   | DAO Controller     | `L1.TAIKO_TOKEN`     | `upgradeTo(TAIKO_TOKEN_NEW_IMPL_L1)`                                | `0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106`      |
+| Ethereum (1)   | DAO Controller     | `L1.SHARED_RESOLVER` | `registerAddress(1, bridged_erc20, BRIDGED_ERC20_NEW_IMPL_L1)`      | `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b`      |
+| Taiko (167000) | DelegateController | `L2.SHARED_RESOLVER` | `registerAddress(167000, bridged_erc20, BRIDGED_ERC20_NEW_IMPL_L2)` | `0xD6601cdea5857338EbdEE4CF38298aff43f01431`      |
 
-The owner and implementation reads above were checked at Ethereum block `26534765` and
-Taiko block `14738942`. At that Ethereum block the token proxy was initialized to version 2.
-The upgrade preserves its state and needs no initializer. The DAO Controller executes the
-two Ethereum actions and sends the Taiko action through the L1 Bridge. The message uses the unordered execution ID
-`0` and the `5_000_000` gas limit from recent proposals. The Taiko DelegateController applies
-the registration when the message is relayed.
+Owners, the token implementation, and the two resolver entries were verified at Ethereum block
+`26534765` and Taiko block `14738942`. The Ethereum token proxy was already initialized to
+version 2. The upgrade uses `upgradeTo` without initializer calldata. The DAO Controller runs
+the two Ethereum actions and sends the Taiko batch through the L1 Bridge. When relayed, the
+DelegateController runs the local registration with unordered execution ID `0`.
 
-Both resolver entries are used when `ERC20Vault` constructs a new `ERC1967Proxy` for a
-canonical token without a bridged representation. Existing proxies keep their own ERC-1967
-implementation slots. An in-place migration would require a separate action by each proxy's
-owner after confirming its implementation, storage layout, and initializer version. A
-supported V1 `BridgedERC20` migration calls `upgradeToAndCall` with the new implementation
-and encoded `BridgedERC20V2.init2()` in one transaction. The L2 TAIKO proxy uses the separate
-`BridgedTaikoToken` contract.
+Both registrations affect the template used for newly created ERC-1967 proxies. A fresh token
+still initializes to V2 and uses the same local vault, metadata, and permit interface. The new
+template adds the `init` guard from #22449. The compiled runtime differs from the registered
+templates even after discarding the compiler metadata. For a supported V1-to-V2 migration the
+proxy owner would call `upgradeToAndCall` with the new implementation and encoded
+`BridgedERC20V2.init2()` in the same transaction. Existing proxies retain their own
+implementation slots, including the L2 TAIKO proxy that uses `BridgedTaikoToken`.
 
-## Prepare the calldata
+## Deploy and verify
 
-1. Pin a release commit on `main` that includes #22449. From `packages/protocol`, use
-   `script/layer1/mainnet/DeployTaikoTokenUpgradeL1.s.sol` and
-   `script/layer1/mainnet/DeployBridgedERC20V2L1.s.sol` under `FOUNDRY_PROFILE=layer1` on Ethereum,
-   and `script/layer2/mainnet/DeployBridgedERC20V2L2.s.sol` under `FOUNDRY_PROFILE=layer2` on Taiko.
-   Each script deploys an implementation. The two bridged ERC20 scripts print the addresses
-   under the historical `LibL1Addrs.BRIDGED_ERC20` and `LibL2Addrs.BRIDGED_ERC20` labels. Use those
-   outputs for the corresponding Proposal0029 constants. Verify each implementation against the
-   pinned source and check that each bridged ERC20 implementation's `erc20Vault()` points to the
-   vault proxy on its chain.
-2. Fill the three implementation constants in `Proposal0029.s.sol`. Address zero is the draft
-   placeholder and causes action generation for the affected leg to revert.
-3. Recheck the live owners and implementation addresses in the table. Rehearse execution against
-   the final release addresses on both mainnet forks. Verify the upgraded TaikoToken proxy retains
-   its owner, balances and supply, and each resolver returns the new template. Relay the L2
-   message through the normal governance delivery path and measure its gas use.
-4. Run `P=0029 pnpm proposal` from `packages/protocol` to generate `Proposal0029.action.md`.
-   Review the generated calldata before submitting the proposal. Record the executed upgrade and
-   registrations in the mainnet deployment logs after execution.
+Run from `packages/protocol` with the implementation source pinned to a commit on `main`
+that includes #22449, using the same commit and build profiles for verification. Set
+`L1_RPC`, `L2_RPC`, `PRIVATE_KEY`, and `ETHERSCAN_API_KEY` in the deployment environment.
+
+```bash
+FOUNDRY_PROFILE=layer1 forge script \
+  script/layer1/mainnet/DeployProposal0029L1.s.sol:DeployProposal0029L1 \
+  --rpc-url "$L1_RPC" --broadcast --verify
+FOUNDRY_PROFILE=layer2 forge script \
+  script/layer2/mainnet/DeployProposal0029L2.s.sol:DeployProposal0029L2 \
+  --rpc-url "$L2_RPC" --broadcast --verify
+```
+
+Copy the three logged addresses into `Proposal0029.s.sol`. Check that each implementation has
+verified code on the intended chain, and each template's `erc20Vault()` points to that chain's
+vault proxy. A template with the wrong vault immutable can prevent the local vault from minting
+on the first delivery of a token. Every zero placeholder blocks action generation for its leg.
+
+## Generate and rehearse the proposal
+
+```bash
+P=0029 pnpm proposal
+
+MODE=l1dryrun FOUNDRY_PROFILE=layer1 forge script \
+  script/layer1/proposals/Proposal0029.s.sol:Proposal0029 --rpc-url "$L1_RPC"
+MODE=l2dryrun FOUNDRY_PROFILE=layer1 forge script \
+  script/layer1/proposals/Proposal0029.s.sol:Proposal0029 --rpc-url "$L2_RPC"
+
+L1_FORK_URL="$L1_RPC" L2_FORK_URL="$L2_RPC" FOUNDRY_PROFILE=layer1 \
+  forge test --match-contract '^Proposal0029(Fork)?Test$' -vv
+```
+
+Both dry runs are simulations and report success through `DryrunSucceeded()`. Review the
+generated `Proposal0029.action.md`. The unit test compares it to the production batch and
+checks the nested L2 action after the addresses are set. The draft also exercises this message
+wrapping with stand-in addresses. The fork tests check exact configured
+implementations once deployed, and use locally deployed implementations while the proposal is
+a draft. Set `L1_FORK_BLOCK` and `L2_FORK_BLOCK` to pre-execution blocks where the release
+implementations existed to reproduce the final rehearsal. The fork tests simulate the Bridge
+context for delivery. Rehearse the full relay with the final payload and proof before execution.
+
+## Relay and reconcile
+
+- The L2 message carries a 5,000,000 gas limit. If Proposal0027's L2 upgrade executes first,
+  the relayer path must fund the full invocation budget plus Bridge overhead. Estimate using
+  the actual message, proof, and sender. The `L2.PERMISSIONLESS_EXECUTOR` named as the message
+  owner can use the owner path. See [Proposal0027 relay notes](Proposal0027.md#upgrade-safety).
+- After execution and relay, check the L1 token implementation and both resolver entries
+  against the proposal addresses. Record the upgrade and both registrations in the mainnet
+  deployment logs.
+- In the post-execution update, first pin Proposal0024's two historical template addresses
+  in its builder and verify its committed action file. Then update
+  `LibL1Addrs.BRIDGED_ERC20` and `LibL2Addrs.BRIDGED_ERC20` to the newly registered addresses.
+  Proposal0024 currently reads those constants directly, so changing them first would change
+  the historical calldata.

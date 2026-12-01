@@ -8,23 +8,31 @@ import { DefaultResolver } from "src/shared/common/DefaultResolver.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 import { LibNames } from "src/shared/libs/LibNames.sol";
 
+// To generate the proposal calldata: `P=0029 pnpm proposal`
+// See Proposal0029.md for deployment, simulation, and relay commands.
 /// @title Proposal0029
 /// @notice Upgrades the L1 TaikoToken and registers the BridgedERC20V2 implementations
 /// from PR #22449 for new bridged tokens on L1 and L2.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0029 is BuildProposal {
-    /// @dev Set to the implementation deployed by DeployTaikoTokenUpgradeL1.
+    /// @dev Set to the TaikoToken implementation deployed by DeployProposal0029L1.
     address public constant TAIKO_TOKEN_NEW_IMPL_L1 = address(0);
 
-    /// @dev Set to the implementation deployed by DeployBridgedERC20V2L1.
+    /// @dev Set to the template deployed by DeployProposal0029L1.
     address public constant BRIDGED_ERC20_NEW_IMPL_L1 = address(0);
 
-    /// @dev Set to the implementation deployed by DeployBridgedERC20V2L2.
+    /// @dev Set to the template deployed by DeployProposal0029L2.
     address public constant BRIDGED_ERC20_NEW_IMPL_L2 = address(0);
 
     /// @dev Builds the Ethereum mainnet actions using the configured implementations.
     /// @return actions_ The TaikoToken upgrade and bridged ERC20 registration.
-    function buildL1Actions() internal pure override returns (Controller.Action[] memory actions_) {
+    function buildL1Actions()
+        internal
+        pure
+        virtual
+        override
+        returns (Controller.Action[] memory actions_)
+    {
         return buildL1Actions(TAIKO_TOKEN_NEW_IMPL_L1, BRIDGED_ERC20_NEW_IMPL_L1);
     }
 
@@ -57,6 +65,7 @@ contract Proposal0029 is BuildProposal {
     function buildL2Actions()
         internal
         pure
+        virtual
         override
         returns (uint64 l2ExecutionId_, uint32 l2GasLimit_, Controller.Action[] memory actions_)
     {
