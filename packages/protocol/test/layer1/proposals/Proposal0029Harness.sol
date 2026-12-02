@@ -27,16 +27,25 @@ contract Proposal0029Harness is Proposal0029 {
         return abi.decode(_data[4:], (IBridge.Message));
     }
 
+    /// @notice Reads the reviewed DAO action batch from the committed proposal file.
+    /// @return batch_ The exact ABI-encoded controller actions.
+    function committedCalldata() external view returns (bytes memory batch_) {
+        string memory actionFile = vm.readFile("script/layer1/proposals/Proposal0029.action.md");
+        string[] memory parts = vm.split(actionFile, "- Calldata: `");
+        require(parts.length == 2, "expected one Calldata entry");
+        return vm.parseBytes(vm.split(parts[1], "`")[0]);
+    }
+
     /// @notice Returns the configured Ethereum vault and bridged-token implementations.
     /// @return impls_ The three vault implementations and their corresponding token implementations.
     function configuredL1() external pure returns (VaultImplementations memory impls_) {
-        return configuredVaultsL1();
+        return _configuredVaultsL1();
     }
 
     /// @notice Returns the configured Taiko vault and bridged-token implementations.
     /// @return impls_ The three vault implementations and their corresponding token implementations.
     function configuredL2() external pure returns (VaultImplementations memory impls_) {
-        return configuredVaultsL2();
+        return _configuredVaultsL2();
     }
 
     /// @notice Returns the L1 actions configured for the release.
@@ -57,7 +66,7 @@ contract Proposal0029Harness is Proposal0029 {
         pure
         returns (Controller.Action[] memory actions_)
     {
-        return buildL1Actions(_taikoTokenImpl, _impls);
+        return _buildL1Actions(_taikoTokenImpl, _impls);
     }
 
     /// @notice Returns the L2 actions configured for the release.
@@ -82,6 +91,6 @@ contract Proposal0029Harness is Proposal0029 {
         pure
         returns (uint64 executionId_, uint32 gasLimit_, Controller.Action[] memory actions_)
     {
-        return buildL2Actions(_impls);
+        return _buildL2Actions(_impls);
     }
 }

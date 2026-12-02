@@ -10,7 +10,7 @@ import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 /// @custom:security-contact security@taiko.xyz
 contract DeployProposal0029L1 is DeployProposal0029Vaults {
     /// @notice Deploys and logs the release addresses with the selected Foundry signer.
-    /// @return impls_ Deployments to record in configuredVaultsL1().
+    /// @return impls_ Deployments to record in _configuredVaultsL1().
     function run() external returns (Proposal0029.VaultImplementations memory impls_) {
         require(block.chainid == 1, WrongChain());
         impls_ = _deployCheckedVaults(

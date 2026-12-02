@@ -34,6 +34,15 @@ contract Proposal0029DryrunRecorder {
     }
 }
 
+/// @dev Replaces the treasury exclusion with the EOA for test key 1 so it can sign a delegation.
+contract Proposal0029TokenWithExcludedSigner is TaikoToken {
+    /// @inheritdoc TaikoToken
+    function getNonVotingAccounts() public pure override returns (address[] memory accounts_) {
+        accounts_ = super.getNonVotingAccounts();
+        accounts_[1] = 0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf;
+    }
+}
+
 contract Proposal0029Test is Test, DeployProposal0029Vaults {
     string private constant _ACTION_FILE = "script/layer1/proposals/Proposal0029.action.md";
     string private constant _SCRIPT_FILE = "script/layer1/proposals/Proposal0029.s.sol";
@@ -82,7 +91,7 @@ contract Proposal0029Test is Test, DeployProposal0029Vaults {
         );
     }
 
-    function test_buildActions_RevertForEachMissingImplementation() external {
+    function test_buildActions_RevertWhen_ImplementationMissing() external {
         address token = _proposal.TAIKO_TOKEN_NEW_IMPL_L1();
         Proposal0029.VaultImplementations memory complete = _proposal.configuredL1();
         vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
@@ -105,10 +114,8 @@ contract Proposal0029Test is Test, DeployProposal0029Vaults {
 
     function test_configuredActions_MatchReleaseAndCommittedCalldata() external {
         string memory actionFile = vm.readFile(_ACTION_FILE);
-        string[] memory parts = vm.split(actionFile, "- Calldata: `");
-        assertEq(parts.length, 2, "expected one Calldata entry");
         assertEq(
-            vm.parseBytes(vm.split(parts[1], "`")[0]),
+            _proposal.committedCalldata(),
             _productionCalldata(),
             "regenerate Proposal0029.action.md with P=0029 pnpm proposal"
         );
@@ -204,7 +211,41 @@ contract Proposal0029Test is Test, DeployProposal0029Vaults {
         assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC1155, true), address(0));
     }
 
-    function test_deployL1_RevertsWhenLiveConfigurationDiffers() external {
+    function test_delegateBySig_RevertWhen_SignerIsNonVotingAccount() external {
+        uint256 key = 1;
+        address signer = vm.addr(key);
+        TaikoToken token = TaikoToken(
+            address(
+                new ERC1967Proxy(
+                    address(new Proposal0029TokenWithExcludedSigner()),
+                    abi.encodeCall(TaikoToken.init, (address(this), signer))
+                )
+            )
+        );
+        token.init2();
+
+        address delegatee = address(this);
+        uint256 nonce = token.nonces(signer);
+        uint256 expiry = block.timestamp + 1 hours;
+        bytes32 delegation = keccak256(
+            abi.encode(
+                keccak256("Delegation(address delegatee,uint256 nonce,uint256 expiry)"),
+                delegatee,
+                nonce,
+                expiry
+            )
+        );
+        bytes32 digest =
+            keccak256(abi.encodePacked("\x19\x01", token.DOMAIN_SEPARATOR(), delegation));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
+
+        vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
+        token.delegateBySig(delegatee, nonce, expiry, v, r, s);
+        assertEq(token.nonces(signer), nonce);
+        assertEq(token.delegates(signer), signer);
+    }
+
+    function test_deployL1_RevertWhen_LiveConfigurationDiffers() external {
         _installLocalL1Vaults();
         DeployProposal0029L1 script = new DeployProposal0029L1();
         bytes memory wrong = abi.encode(address(0xBAD));

@@ -10,13 +10,14 @@ import { Proposal0029 } from "script/layer1/proposals/Proposal0029.s.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { MainnetDAOController } from "src/layer1/mainnet/MainnetDAOController.sol";
 import { TaikoToken } from "src/layer1/mainnet/TaikoToken.sol";
-import { DelegateController } from "src/layer2/governance/DelegateController.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
+import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
 import { DefaultResolver } from "src/shared/common/DefaultResolver.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 import { LibNames } from "src/shared/libs/LibNames.sol";
+import { ISignalService } from "src/shared/signal/ISignalService.sol";
 import { BaseNFTVault } from "src/shared/vault/BaseNFTVault.sol";
 import { BaseVault } from "src/shared/vault/BaseVault.sol";
 import { BridgedERC1155 } from "src/shared/vault/BridgedERC1155.sol";
@@ -27,14 +28,19 @@ import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
 import { ERC721Vault } from "src/shared/vault/ERC721Vault.sol";
 
 /// @notice Rehearses each chain's governance batch, then bridges legacy and new tokens in and out.
-/// @dev Inbound calls start at the receiver with an accepted Bridge context. Outbound calls use
-/// the real vault, bridge and signal service. Each fork starts after the reviewed implementations
-/// were deployed and before Proposal0029 execution.
+/// @dev Governance executes the committed L1 batch and relays its message through the L2 Bridge
+/// with signal verification mocked for that message. Inbound token deliveries start at the vault
+/// with an accepted Bridge context. Outbound token transfers use the real vault and Bridge.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0029ForkTest is Test {
     bytes32 private constant _IMPL_SLOT =
         0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
     address private constant _TREASURY = 0x363e846B91AF677Fb82f709b6c35BD1AaFc6B3Da;
+
+    address private constant _LEGACY_DAO_CONTROLLER = 0xfC3C4ca95a8C4e5a587373f1718CD91301d6b2D3;
+    uint256 private constant _L1_RELEASE_BLOCK = 26_540_199;
+    // nextMessageId() on the L1 Bridge at the pinned release block, before the DAO executes.
+    uint64 private constant _L1_RELEASE_MESSAGE_ID = 40_657;
 
     bytes32 private constant _L1_TAIKO_TOKEN_CODEHASH =
         0x8772ce5a3d7656ef6b56f417bbc0a262ccb0aea7f8702c4979d1311e83d352ff;
@@ -78,7 +84,7 @@ contract Proposal0029ForkTest is Test {
     }
 
     function test_l1_UpgradesTaikoTokenAndVaults() external {
-        if (!_selectFork("L1_FORK_URL", "L1_FORK_BLOCK", 1, 26_540_199)) return;
+        if (!_selectFork("L1_FORK_URL", "L1_FORK_BLOCK", 1, _L1_RELEASE_BLOCK)) return;
         _rehearse(
             Side({
                 bridge: L1.BRIDGE,
@@ -261,10 +267,10 @@ contract Proposal0029ForkTest is Test {
     }
 
     /// @dev Fresh tokens must follow their vault as a beacon. The fresh ERC20 also supports V2 permits.
-    function _rehearseFresh(Side memory _s, address holder) private {
+    function _rehearseFresh(Side memory _s, address _holder) private {
         address[3] memory freshCanonical =
             [makeAddr("fresh ERC20"), makeAddr("fresh ERC721"), makeAddr("fresh ERC1155")];
-        address[3] memory fresh = _receiveTokens(_s, freshCanonical, holder, 3);
+        address[3] memory fresh = _receiveTokens(_s, freshCanonical, _holder, 3);
         for (uint256 i; i < 3; ++i) {
             assertEq(vm.load(fresh[i], _BEACON_SLOT), bytes32(uint256(uint160(_s.vaults[i]))));
             assertEq(_implementationOf(fresh[i]), address(0));
@@ -273,7 +279,7 @@ contract Proposal0029ForkTest is Test {
         assertEq(BridgedERC20V2(fresh[0]).decimals(), 6);
         assertEq(uint8(uint256(vm.load(fresh[0], bytes32(0)))), 2);
         _checkPermit(BridgedERC20V2(fresh[0]), _s.vaults[0]);
-        _sendBack(_s, fresh, holder, 3);
+        _sendBack(_s, fresh, _holder, 3);
     }
 
     /// @dev Checks the initialized name, version, chain and proxy in the domain and submits a
@@ -331,7 +337,7 @@ contract Proposal0029ForkTest is Test {
         assertEq(_implementationOf(_bridge), required, "fork needs the Proposal0027 bridge");
     }
 
-    /// @dev Executes the seven local actions through the DAO and checks the TaikoToken state.
+    /// @dev Executes all eight committed actions through the DAO and checks the TaikoToken state.
     function _executeL1(Proposal0029Harness _proposal) private {
         address tokenImpl = _proposal.TAIKO_TOKEN_NEW_IMPL_L1();
         assertEq(
@@ -346,10 +352,7 @@ contract Proposal0029ForkTest is Test {
         assertGt(token.getVotes(_TREASURY), 0, "treasury has no current votes before upgrade");
         assertGt(token.getVotes(L1.ERC20_VAULT), 0, "vault has no current votes before upgrade");
 
-        Controller.Action[] memory actions = _proposal.l1Actions();
-        MainnetDAOController controller = MainnetDAOController(payable(L1.DAO_CONTROLLER));
-        vm.prank(controller.owner());
-        controller.execute(abi.encode(actions));
+        _executeDaoBatch(_proposal);
 
         assertEq(_implementationOf(address(token)), tokenImpl);
         assertEq(
@@ -359,16 +362,141 @@ contract Proposal0029ForkTest is Test {
         );
         assertEq(token.getVotes(_TREASURY), 0);
         assertEq(token.getVotes(L1.ERC20_VAULT), 0);
+        assertEq(token.getVotes(_LEGACY_DAO_CONTROLLER), 0);
+        assertEq(token.getVotes(address(0)), 0);
+        _checkDelegation(token);
     }
 
-    /// @dev Delivers the six-action batch to the real L2 DelegateController.
+    /// @dev The live Bridge sends the governance envelope as the eighth DAO action.
+    function _executeDaoBatch(Proposal0029Harness _proposal) private {
+        bytes memory batch = _proposal.committedCalldata();
+        IBridge bridge = IBridge(L1.BRIDGE);
+        uint64 id = bridge.nextMessageId();
+        if (block.number == _L1_RELEASE_BLOCK) assertEq(id, _L1_RELEASE_MESSAGE_ID);
+        IBridge.Message memory message = _governanceMessage(_proposal, batch, id);
+        MainnetDAOController controller = MainnetDAOController(payable(L1.DAO_CONTROLLER));
+        address owner = controller.owner();
+        bytes32 msgHash = bridge.hashMessage(message);
+        vm.expectEmit(L1.BRIDGE);
+        emit IBridge.MessageSent(msgHash, message);
+        vm.prank(owner);
+        controller.execute(batch);
+        assertEq(bridge.nextMessageId(), id + 1);
+        assertTrue(bridge.isMessageSent(message));
+    }
+
+    /// @dev The committed envelope plus the three fields filled in by Bridge.sendMessage.
+    function _governanceMessage(
+        Proposal0029Harness _proposal,
+        bytes memory _batch,
+        uint64 _id
+    )
+        private
+        pure
+        returns (IBridge.Message memory message_)
+    {
+        Controller.Action[] memory actions = abi.decode(_batch, (Controller.Action[]));
+        assertEq(actions.length, 8);
+        assertEq(actions[7].target, L1.BRIDGE);
+        message_ = _proposal.decodeSendMessage(actions[7].data);
+        assertEq(message_.srcOwner, L1.DAO_CONTROLLER);
+        assertEq(message_.to, L2.DELEGATE_CONTROLLER);
+        assertEq(message_.destOwner, L2.PERMISSIONLESS_EXECUTOR);
+        assertEq(message_.destChainId, 167_000);
+        assertEq(message_.gasLimit, 5_000_000);
+        message_.id = _id;
+        message_.from = L1.DAO_CONTROLLER;
+        message_.srcChainId = 1;
+    }
+
+    /// @dev Rejects direct delegation in both directions and signed delegation to each excluded
+    /// account. A positive control moves real voting power using the same signer, nonce and domain.
+    function _checkDelegation(TaikoToken _token) private {
+        (address signer, uint256 key) = makeAddrAndKey("Proposal0029 delegator");
+        address delegatee = makeAddr("Proposal0029 eligible delegate");
+        vm.prank(_TREASURY);
+        _token.transfer(signer, 1 ether);
+
+        uint256 nonce = _token.nonces(signer);
+        address[4] memory excluded = [address(0), _TREASURY, _LEGACY_DAO_CONTROLLER, L1.ERC20_VAULT];
+        for (uint256 i; i < excluded.length; ++i) {
+            vm.prank(signer);
+            vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
+            _token.delegate(excluded[i]);
+
+            vm.prank(excluded[i]);
+            vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
+            _token.delegate(delegatee);
+
+            _delegateBySig(_token, key, excluded[i], nonce, true);
+        }
+        assertEq(_token.nonces(signer), nonce);
+        uint256 votes = _token.getVotes(delegatee);
+        _delegateBySig(_token, key, delegatee, nonce, false);
+        assertEq(_token.nonces(signer), nonce + 1);
+        assertEq(_token.delegates(signer), delegatee);
+        assertEq(_token.getVotes(delegatee), votes + 1 ether);
+    }
+
+    /// @dev Signs the actual proxy's EIP-712 delegation message and submits it as a relayer.
+    function _delegateBySig(
+        TaikoToken _token,
+        uint256 _key,
+        address _delegatee,
+        uint256 _nonce,
+        bool _excluded
+    )
+        private
+    {
+        uint256 expiry = block.timestamp + 1 hours;
+        bytes32 structHash = keccak256(
+            abi.encode(
+                keccak256("Delegation(address delegatee,uint256 nonce,uint256 expiry)"),
+                _delegatee,
+                _nonce,
+                expiry
+            )
+        );
+        bytes32 digest =
+            keccak256(abi.encodePacked(hex"1901", _token.DOMAIN_SEPARATOR(), structHash));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_key, digest);
+        if (_excluded) vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
+        _token.delegateBySig(_delegatee, _nonce, expiry, v, r, s);
+    }
+
+    /// @dev Both delivery paths start in NEW state with the same L1 message. The relayer
+    /// exercises its encoded gas cap; the destination owner exercises the owner path.
     function _executeL2(Proposal0029Harness _proposal) private {
-        (uint64 executionId,, Controller.Action[] memory actions) = _proposal.l2Actions();
-        _mockContext(L2.BRIDGE, L1.DAO_CONTROLLER, 1);
-        vm.prank(L2.BRIDGE);
-        DelegateController(payable(L2.DELEGATE_CONTROLLER))
-            .onMessageInvocation(abi.encodePacked(executionId, abi.encode(actions)));
+        IBridge.Message memory message =
+            _governanceMessage(_proposal, _proposal.committedCalldata(), _L1_RELEASE_MESSAGE_ID);
+        Bridge bridge = Bridge(payable(L2.BRIDGE));
+        bytes32 msgHash = bridge.hashMessage(message);
+        vm.mockCall(
+            L2.SIGNAL_SERVICE,
+            abi.encodeCall(ISignalService.verifySignalReceived, (1, L1.BRIDGE, msgHash, bytes(""))),
+            ""
+        );
+        uint256 snapshot = vm.snapshotState();
+        _relay(bridge, message, msgHash, message.destOwner);
+        assertTrue(vm.revertToState(snapshot));
+        _relay(bridge, message, msgHash, makeAddr("Proposal0029 relayer"));
         vm.clearMockedCalls();
+    }
+
+    /// @dev Requires a successful invocation of the controller and persisted DONE status.
+    function _relay(
+        Bridge _bridge,
+        IBridge.Message memory _message,
+        bytes32 _msgHash,
+        address _caller
+    )
+        private
+    {
+        vm.prank(_caller);
+        (IBridge.Status status, IBridge.StatusReason reason) = _bridge.processMessage(_message, "");
+        assertEq(uint8(status), uint8(IBridge.Status.DONE));
+        assertEq(uint8(reason), uint8(IBridge.StatusReason.INVOCATION_OK));
+        assertEq(uint8(_bridge.messageStatus(_msgHash)), uint8(IBridge.Status.DONE));
     }
 
     /// @dev Keccak-256 of each deployed runtime, including its constructor immutables and metadata.

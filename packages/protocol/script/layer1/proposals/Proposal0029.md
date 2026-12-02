@@ -23,6 +23,8 @@ slots, offsets, and types. The renunciation mapping is appended at slot 554.
   positive current votes. [Plugin source](https://github.com/taikoxyz/dao-contracts/blob/76aae6e38f168f094800644778411244a424653c/src/OptimisticTokenVotingPlugin.sol).
 - The legacy DAO controller (`0xfC3C4ca95a8C4e5a587373f1718CD91301d6b2D3`) is also on
   the hardcoded non-voting list. Its `getVotes` will return zero.
+- The current implementation already rejects direct `delegate(address(0))`. With the upgrade,
+  signed delegations to the zero address also revert with `TT_NON_VOTING_ACCOUNT`.
 - Renunciation is voluntary and irreversible. The flag has no checkpoint, so once an account
   renounces, subsequent `getPastVotes` reads for that account return zero even for snapshots of
   proposals already in progress. This also suppresses voting power delegated to that account.
@@ -84,9 +86,9 @@ later leaves each token's owner in place. On a beacon token `impl()` returns zer
 `upgradeTo` reverts. Previously deployed ERC-1967 tokens, including L2 TAIKO, keep their
 individual implementations and vault mappings.
 
-**Gas.** A token call through the vault beacon costs about 1,100 more gas than through an
-ERC-1967 proxy. Delivering a first-time ERC20 costs about 27,000 more, because the beacon
-proxy's runtime is 135 bytes larger. Both are Foundry fixture measurements.
+**Gas.** In the Foundry fixture, a warm ERC20 transfer through the vault beacon costs about
+1,100 more gas than through an ERC-1967 proxy. Delivering a first-time ERC20 costs about 27,000
+more gas in the fixture because the beacon proxy's runtime is 135 bytes larger.
 
 ## Deployment record
 
@@ -104,13 +106,33 @@ byte for byte, and the fork tests pin all twelve runtime code hashes. The metada
 after a full `pnpm install`, because the remappings Foundry auto-detects from `node_modules` are
 part of the metadata.
 
-Etherscan shows the TaikoToken implementation only as a Similar Match to
-`0xcc9AEbb03b8fe319cf92ba572407272e1f443f5a`, an identical earlier build that this proposal does
-not use. The two runtimes differ only in the UUPS self-address immutable, so the source that
-Etherscan and the TaikoToken code diff show is the deployed source. Until Etherscan whitelists the
-deployer for an exact match, verify the creation bytecode at the TaikoToken release commit
+The L1 TaikoToken creation transaction matches its release build at
 [`1bda695e4`](https://github.com/taikoxyz/taiko-mono/commit/1bda695e4834815c2e470cf4204085a2c2a877b6)
-with `ETHERSCAN_API_KEY` and `L1_RPC` set.
+byte for byte. In TaikoToken's compiler inputs, #22460 changed only a comment and whitespace
+in `LibNames.sol`. Building at post-#22460 `main` (`d4396bbf8`) produces identical executable
+code and a different Solidity metadata hash. The proposal uses the original release.
+
+On 2026-12-02 the Etherscan V2 API returned verified source directly for all twelve vault and
+bridged-token implementations. For L1 TaikoToken it reported a Similar Match to the earlier
+`0xcc9AEbb03B8fE319cF92bA572407272E1F443F5a` deployment. The runtimes differ only in the UUPS
+self-address immutable. Resubmitting the original release input returned `Already Verified` and
+the proposal address still showed a Similar Match. Before voting, the deployer should verify
+ownership with Etherscan, request permission to reverify, and confirm Exact Match on the proposal
+address. Also check that all thirteen CodeDiff links in the governance table render their diffs.
+[Etherscan's Similar Match verification procedure](https://info.etherscan.com/update-on-similar-match-contract-verification/).
+
+If CodeDiff reports `Invalid API Key (#err2)`, compare the explorer sources locally. From an
+empty directory, use the chain ID and the old and new addresses from one table link. Cast reads
+`ETHERSCAN_API_KEY` from the environment.
+
+```bash
+cast source --chain "$CHAIN_ID" -d old "$OLD_IMPL"
+cast source --chain "$CHAIN_ID" -d new "$NEW_IMPL"
+git diff --no-index -- old new
+```
+
+To reproduce the TaikoToken creation bytecode, run at `1bda695e4` with `ETHERSCAN_API_KEY` and
+`L1_RPC` set.
 
 ```bash
 FOUNDRY_PROFILE=layer1 forge verify-bytecode 0x9A871574295b07d00afDbC3c4cFe26D230fa7810 \
@@ -170,11 +192,13 @@ L1_FORK_URL="$L1_RPC" L2_FORK_URL="$L2_RPC" \
   FOUNDRY_PROFILE=layer1 forge test --match-contract '^Proposal0029(Fork)?Test$' -vv
 ```
 
-The committed [Proposal0029.action.md](Proposal0029.action.md) holds the production batch: seven
-L1 actions, with the six L2 actions nested in the final Bridge message. Both dry runs revert with
-`DryrunSucceeded()`. The fork tests execute the batch against the deployed implementations and
-bridge existing and first-time tokens through all six vaults. On forks still running the
-Proposal0025 bridge, they apply the Proposal0027 upgrade first.
+The committed [Proposal0029.action.md](Proposal0029.action.md) holds eight L1 actions. The DAO
+executes seven local actions, then calls `Bridge.sendMessage` with the six L2 actions. Both dry
+runs revert with `DryrunSucceeded()`. The fork tests execute the committed batch on L1 and deliver
+the governance message through the L2 Bridge and DelegateController with a mocked signal proof.
+They also exercise existing and first-time tokens through all six vaults. Inbound token tests supply
+the Bridge context, and outbound token tests use the deployed Bridge and SignalService. On forks
+still running the Proposal0025 bridge, the tests apply the Proposal0027 upgrade first.
 
 ## Relay and reconcile
 

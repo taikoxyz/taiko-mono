@@ -23,13 +23,13 @@ contract Proposal0029 is BuildProposal {
         address bridgedERC1155;
     }
 
-    /// @dev Previously deployed TaikoToken release.
+    /// @dev TaikoToken release from before #22460. See the deployment record for its exact build.
     /// https://codediff.taiko.xyz/?addr=0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106&newimpl=0x9A871574295b07d00afDbC3c4cFe26D230fa7810&chainid=1
     address public constant TAIKO_TOKEN_NEW_IMPL_L1 = 0x9A871574295b07d00afDbC3c4cFe26D230fa7810;
 
     /// @dev Verified release addresses deployed by DeployProposal0029L1.
     /// @return impls_ The vault and bridged-token releases on L1.
-    function configuredVaultsL1() internal pure returns (VaultImplementations memory impls_) {
+    function _configuredVaultsL1() internal pure returns (VaultImplementations memory impls_) {
         return VaultImplementations({
             // https://codediff.taiko.xyz/?addr=0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92&newimpl=0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D&chainid=1
             erc20Vault: 0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D,
@@ -48,7 +48,7 @@ contract Proposal0029 is BuildProposal {
 
     /// @dev Verified release addresses deployed by DeployProposal0029L2.
     /// @return impls_ The vault and bridged-token releases on L2.
-    function configuredVaultsL2() internal pure returns (VaultImplementations memory impls_) {
+    function _configuredVaultsL2() internal pure returns (VaultImplementations memory impls_) {
         return VaultImplementations({
             // https://codediff.taiko.xyz/?addr=0x25D8465fD0C8D89bfdE910E47c41f4E465672B5c&newimpl=0x94563F84f8B5Bb5d54695a4b875e64856b5e592A&chainid=167000
             erc20Vault: 0x94563F84f8B5Bb5d54695a4b875e64856b5e592A,
@@ -67,14 +67,14 @@ contract Proposal0029 is BuildProposal {
 
     /// @inheritdoc BuildProposal
     function buildL1Actions() internal pure virtual override returns (Controller.Action[] memory) {
-        return buildL1Actions(TAIKO_TOKEN_NEW_IMPL_L1, configuredVaultsL1());
+        return _buildL1Actions(TAIKO_TOKEN_NEW_IMPL_L1, _configuredVaultsL1());
     }
 
     /// @dev Builds the TaikoToken upgrade followed by the local vault actions.
     /// @param _token The new TaikoToken implementation.
     /// @param _impls The L1 release addresses.
     /// @return actions_ The ordered L1 actions.
-    function buildL1Actions(
+    function _buildL1Actions(
         address _token,
         VaultImplementations memory _impls
     )
@@ -103,7 +103,7 @@ contract Proposal0029 is BuildProposal {
         override
         returns (uint64, uint32, Controller.Action[] memory)
     {
-        return buildL2Actions(configuredVaultsL2());
+        return _buildL2Actions(_configuredVaultsL2());
     }
 
     /// @dev Builds the unordered DelegateController batch.
@@ -111,7 +111,7 @@ contract Proposal0029 is BuildProposal {
     /// @return executionId_ Zero for unordered execution.
     /// @return gasLimit_ Gas limit for the governance message.
     /// @return actions_ The ordered L2 actions.
-    function buildL2Actions(VaultImplementations memory _impls)
+    function _buildL2Actions(VaultImplementations memory _impls)
         internal
         pure
         returns (uint64 executionId_, uint32 gasLimit_, Controller.Action[] memory actions_)
