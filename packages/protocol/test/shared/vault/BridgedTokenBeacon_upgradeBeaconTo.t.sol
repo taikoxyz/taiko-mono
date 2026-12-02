@@ -31,6 +31,9 @@ abstract contract UpgradeBeaconToTests is BridgedTokenBeaconTestBase {
     /// @dev Upgrades the Taiko vault, as its owner, to an implementation that names `_impl`.
     function _upgradeVaultTo(address _impl) internal virtual;
 
+    /// @dev The address of the canonical token number `_index` (0, 1 or 2) on Ethereum.
+    function _canonicalAddress(uint256 _index) internal view virtual returns (address);
+
     /// @dev Bridges the canonical token number `_index` (0, 1 or 2) in to Alice and gives the
     /// bridged token balances and approvals. Returns the bridged token, on Taiko.
     function _bridgeInToken(uint256 _index) internal virtual returns (address);
@@ -342,57 +345,154 @@ abstract contract UpgradeBeaconToTests is BridgedTokenBeaconTestBase {
 
     function test_upgradeBeaconTo_RevertWhen_NewBeaconIsNotContract() public {
         address a = _bridgeInToken(0);
-        bytes memory stateA = _state(a);
+        bytes memory invalidBeacon = _error(BridgedTokenBase.BTOKEN_INVALID_BEACON.selector);
 
-        vm.prank(deployer);
-        vm.expectRevert("ERC1967: new beacon is not a contract");
-        BridgedTokenBase(a).upgradeBeaconTo(address(0));
+        _assertRefused(a, deployer, address(0), invalidBeacon);
 
         // An EOA.
-        vm.prank(deployer);
-        vm.expectRevert("ERC1967: new beacon is not a contract");
-        BridgedTokenBase(a).upgradeBeaconTo(Carol);
-
-        _assertIsBeaconProxyOf(a, _vault());
-        assertEq(_state(a), stateA);
+        _assertRefused(a, deployer, Carol, invalidBeacon);
     }
 
     function test_upgradeBeaconTo_RevertWhen_BeaconImplementationHasNoCode() public {
         address a = _bridgeInToken(0);
-        bytes memory stateA = _state(a);
+        bytes memory invalidBeacon = _error(BridgedTokenBase.BTOKEN_INVALID_BEACON.selector);
 
         // A token delegating to an account without code would answer every call with success and
         // nothing else.
-        address beacon = address(new BeaconNamingAnyImplementation(Carol));
-        vm.prank(deployer);
-        vm.expectRevert("ERC1967: beacon implementation is not a contract");
-        BridgedTokenBase(a).upgradeBeaconTo(beacon);
-
-        beacon = address(new BeaconNamingAnyImplementation(address(0)));
-        vm.prank(deployer);
-        vm.expectRevert("ERC1967: beacon implementation is not a contract");
-        BridgedTokenBase(a).upgradeBeaconTo(beacon);
-
-        _assertIsBeaconProxyOf(a, _vault());
-        assertEq(_state(a), stateA);
+        _assertRefused(a, deployer, _beaconNaming(Carol), invalidBeacon);
+        _assertRefused(a, deployer, _beaconNaming(address(0)), invalidBeacon);
     }
 
     function test_upgradeBeaconTo_RevertWhen_BeaconHasNoImplementationFunction() public {
         address a = _bridgeInToken(0);
-        bytes memory stateA = _state(a);
 
         // Contracts that are not beacons: the resolver, the bridge, an implementation and the
-        // token itself.
+        // token itself. The call to their `implementation()` reverts without a reason.
         address[4] memory notBeacons =
             [address(resolver), address(tBridge), IBeacon(_vault()).implementation(), a];
         for (uint256 i; i < notBeacons.length; ++i) {
-            vm.prank(deployer);
-            vm.expectRevert();
-            BridgedTokenBase(a).upgradeBeaconTo(notBeacons[i]);
+            _assertRefused(a, deployer, notBeacons[i], "");
+        }
+    }
+
+    /// @dev A token delegating to a proxy would run that proxy's fallback on its own storage,
+    /// where the slots the proxy reads its implementation or beacon from mean something else. The
+    /// proxies at hand all sit in front of a UUPS logic contract, which answers
+    /// `proxiableUUID()` only when called directly.
+    function test_upgradeBeaconTo_RevertWhen_BeaconImplementationIsProxy() public {
+        address legacy = _deployLegacyToken();
+        address a = _bridgeInToken(1);
+        address b = _bridgeInToken(2);
+        bytes memory delegated = "UUPSUpgradeable: must not be called through delegatecall";
+
+        // Another token of the same vault, i.e. a beacon proxy.
+        _assertRefused(a, deployer, _beaconNaming(b), delegated);
+
+        // The token itself.
+        _assertRefused(a, deployer, _beaconNaming(a), delegated);
+
+        // A legacy token, i.e. an ERC-1967 proxy over a bridged token implementation.
+        _assertRefused(a, deployer, _beaconNaming(legacy), delegated);
+
+        // The vault proxy and the resolver proxy, which are UUPS proxies.
+        _assertRefused(a, deployer, _beaconNaming(_vault()), delegated);
+        _assertRefused(a, deployer, _beaconNaming(address(resolver)), delegated);
+    }
+
+    function test_upgradeBeaconTo_RevertWhen_BeaconImplementationIsNotUUPSLogicContract() public {
+        address a = _bridgeInToken(0);
+
+        // Contracts without `proxiableUUID()`: a canonical token, a beacon and this test contract.
+        // The call to their `proxiableUUID()` reverts without a reason.
+        address[3] memory notLogic =
+            [_canonicalAddress(1), address(_newBeacon(_newImpl(5))), address(this)];
+        for (uint256 i; i < notLogic.length; ++i) {
+            _assertRefused(a, deployer, _beaconNaming(notLogic[i]), "");
         }
 
-        _assertIsBeaconProxyOf(a, _vault());
-        assertEq(_state(a), stateA);
+        // A contract whose `proxiableUUID()` is not the ERC-1967 implementation slot.
+        _assertRefused(
+            a,
+            deployer,
+            _beaconNaming(address(new LogicWithForeignProxiableUUID())),
+            _error(BridgedTokenBase.BTOKEN_INVALID_BEACON.selector)
+        );
+    }
+
+    /// @dev The beacon is looked at last. Somebody who is not the owner of the token learns
+    /// nothing about the beacon it names: the answer is that it is not the owner.
+    function test_upgradeBeaconTo_RevertWhen_NonOwnerNamesInvalidBeacon() public {
+        address a = _bridgeInToken(0);
+        address b = _bridgeInToken(1);
+        _transferTokenOwnership(a, Emma);
+
+        // No code, no `implementation()`, an implementation without code, a proxy and a contract
+        // that is not a UUPS logic contract.
+        address[5] memory invalidBeacons = [
+            Carol,
+            address(resolver),
+            _beaconNaming(Carol),
+            _beaconNaming(b),
+            _beaconNaming(_canonicalAddress(1))
+        ];
+        // The vault owner, the vault and a holder.
+        address[3] memory callers = [deployer, _vault(), Alice];
+        for (uint256 i; i < invalidBeacons.length; ++i) {
+            for (uint256 j; j < callers.length; ++j) {
+                _assertRefused(a, callers[j], invalidBeacons[i], bytes(NOT_OWNER));
+            }
+        }
+    }
+
+    /// @dev Nor does the owner of a legacy token learn anything about the beacon it names: the
+    /// answer is that the token is not a beacon proxy.
+    function test_upgradeBeaconTo_RevertWhen_LegacyTokenOwnerNamesInvalidBeacon() public {
+        address legacy = _deployLegacyToken();
+        // The vault mints the legacy token for the canonical token number 0.
+        assertEq(_bridgeInToken(0), legacy);
+        address b = _bridgeInToken(1);
+        bytes memory notBeaconProxy = _error(BridgedTokenBase.BTOKEN_NOT_BEACON_PROXY.selector);
+
+        address[5] memory invalidBeacons = [
+            Carol,
+            address(resolver),
+            _beaconNaming(Carol),
+            _beaconNaming(b),
+            _beaconNaming(_canonicalAddress(1))
+        ];
+        for (uint256 i; i < invalidBeacons.length; ++i) {
+            _assertRefused(legacy, deployer, invalidBeacons[i], notBeaconProxy);
+        }
+
+        // A valid beacon is refused for the same reason, and anybody else for not being the owner.
+        _assertRefused(legacy, deployer, _vault(), notBeaconProxy);
+        _assertRefused(legacy, deployer, address(_newBeacon(_newImpl(5))), notBeaconProxy);
+        _assertRefused(legacy, Alice, Carol, bytes(NOT_OWNER));
+    }
+
+    /// @dev Pins the limit of the check on the beacon: it tells a UUPS logic contract from
+    /// anything else, not a bridged token from another UUPS logic contract. The owner of a token
+    /// who names a beacon over the wrong logic contract, here the implementation of the resolver,
+    /// is not stopped, and a token running logic without `upgradeBeaconTo` behind a beacon that
+    /// cannot change is beyond its owner's reach for good.
+    function test_upgradeBeaconTo_AcceptsBeaconOverAnyUUPSLogicContract() public {
+        address a = _bridgeInToken(0);
+        address vault = _vault();
+        address vaultTokenImpl = IBeacon(vault).implementation();
+        address beacon = _beaconNaming(resolver.impl());
+
+        vm.prank(deployer);
+        BridgedTokenBase(a).upgradeBeaconTo(beacon);
+        _assertIsBeaconProxyOf(a, beacon);
+
+        // The token no longer has the function that could point it back at the vault.
+        vm.prank(deployer);
+        vm.expectRevert();
+        BridgedTokenBase(a).upgradeBeaconTo(vault);
+        vm.prank(deployer);
+        vm.expectRevert(bytes(NOT_ACTIVE_PROXY));
+        BridgedTokenBase(a).upgradeTo(vaultTokenImpl);
+        _assertIsBeaconProxyOf(a, beacon);
     }
 
     // ---------------------------------------------------------------
@@ -509,6 +609,46 @@ abstract contract UpgradeBeaconToTests is BridgedTokenBeaconTestBase {
         address tokenOwner = BridgedTokenBase(_token).owner();
         vm.prank(tokenOwner);
         BridgedTokenBase(_token).upgradeBeaconTo(address(beacon_));
+    }
+
+    /// @dev Deploys a beacon that names `_impl` as its implementation, whatever `_impl` is.
+    function _beaconNaming(address _impl) internal returns (address) {
+        return address(new BeaconNamingAnyImplementation(_impl));
+    }
+
+    /// @dev The revert data of a custom error without arguments.
+    function _error(bytes4 _selector) internal pure returns (bytes memory) {
+        return abi.encodeWithSelector(_selector);
+    }
+
+    /// @dev Asserts that `_caller` cannot point `_token` at `_beacon` and that the attempt leaves
+    /// the token as it was: it reverts with `_revertData` (with anything if empty), writes no
+    /// storage slot of the token, emits nothing, and the ERC-1967 beacon and implementation slots
+    /// and the state of the token are what they were.
+    function _assertRefused(
+        address _token,
+        address _caller,
+        address _beacon,
+        bytes memory _revertData
+    )
+        internal
+    {
+        bytes32 beaconSlot = vm.load(_token, BEACON_SLOT);
+        bytes32 implementationSlot = vm.load(_token, IMPLEMENTATION_SLOT);
+        bytes memory state = _state(_token);
+
+        vm.recordLogs();
+        vm.record();
+        vm.prank(_caller);
+        if (_revertData.length == 0) vm.expectRevert();
+        else vm.expectRevert(_revertData);
+        BridgedTokenBase(_token).upgradeBeaconTo(_beacon);
+
+        assertEq(vm.getRecordedLogs().length, 0, "event emitted");
+        _assertNoStorageWrites(_token);
+        assertEq(vm.load(_token, BEACON_SLOT), beaconSlot, "beacon slot changed");
+        assertEq(vm.load(_token, IMPLEMENTATION_SLOT), implementationSlot, "impl slot changed");
+        assertEq(_state(_token), state, "state changed");
     }
 
     /// @dev Hands `_token` over to `_newOwner` in the two steps `Ownable2Step` takes.
@@ -690,6 +830,10 @@ contract TestBridgedERC20_upgradeBeaconTo is BridgedERC20BeaconTestBase, Upgrade
         );
     }
 
+    function _canonicalAddress(uint256 _index) internal view override returns (address) {
+        return address(_canonicalToken(_index));
+    }
+
     function _canonicalToken(uint256 _index) private view returns (CanonicalERC20Token) {
         return _index == 0 ? eTokenA : _index == 1 ? eTokenB : eTokenC;
     }
@@ -814,6 +958,10 @@ contract TestBridgedERC721_upgradeBeaconTo is BridgedERC721BeaconTestBase, Upgra
                 token.balanceOf(_fuzzedHolder(_holderSeeds[2]))
             )
         );
+    }
+
+    function _canonicalAddress(uint256 _index) internal view override returns (address) {
+        return address(_canonicalToken(_index));
     }
 
     function _canonicalToken(uint256 _index) private view returns (CanonicalERC721Token) {
@@ -987,6 +1135,10 @@ contract TestBridgedERC1155_upgradeBeaconTo is BridgedERC1155BeaconTestBase, Upg
     /// @dev The amount of the token id `_value` that `_bridgeInFuzzed` bridges in.
     function _fuzzedAmount(uint256 _value) private pure returns (uint256) {
         return bound(uint256(keccak256(abi.encode(_value))), 1, type(uint96).max);
+    }
+
+    function _canonicalAddress(uint256 _index) internal view override returns (address) {
+        return address(_canonicalToken(_index));
     }
 
     function _canonicalToken(uint256 _index) private view returns (CanonicalERC1155Token) {

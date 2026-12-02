@@ -123,6 +123,14 @@ interface IVersioned {
     function version() external view returns (uint256);
 }
 
+/// @dev A logic contract that answers `proxiableUUID()` when called directly, as a UUPS logic
+/// contract does, but with a slot that is not the ERC-1967 implementation slot.
+contract LogicWithForeignProxiableUUID {
+    function proxiableUUID() external pure returns (bytes32) {
+        return keccak256("another.proxy.implementation");
+    }
+}
+
 /// @dev A beacon that names whatever it is deployed with as its implementation. OpenZeppelin's
 /// `UpgradeableBeacon` and the vaults refuse an implementation without code; this one does not.
 contract BeaconNamingAnyImplementation is IBeacon {

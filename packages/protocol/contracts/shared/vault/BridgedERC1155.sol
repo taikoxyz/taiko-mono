@@ -3,7 +3,7 @@ pragma solidity ^0.8.24;
 
 import "../common/EssentialContract.sol";
 import "../libs/LibNames.sol";
-import { BridgedTokenBase } from "./BridgedTokenBase.sol";
+import "./BridgedTokenBase.sol";
 import "./IBridgedERC1155.sol";
 import "./LibBridgedToken.sol";
 import "@openzeppelin/contracts-upgradeable/token/ERC1155/ERC1155Upgradeable.sol";
