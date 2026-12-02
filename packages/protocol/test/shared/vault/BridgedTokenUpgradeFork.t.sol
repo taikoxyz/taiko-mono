@@ -4,7 +4,9 @@ pragma solidity ^0.8.24;
 import {
     Ownable2StepUpgradeable
 } from "@openzeppelin/contracts-upgradeable/access/Ownable2StepUpgradeable.sol";
-import { OwnableUpgradeable } from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
+import {
+    OwnableUpgradeable
+} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import { IERC1155 } from "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
 import {
     IERC1155MetadataURI
@@ -12,7 +14,9 @@ import {
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import { IERC721 } from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
-import { IERC721Metadata } from "@openzeppelin/contracts/token/ERC721/extensions/IERC721Metadata.sol";
+import {
+    IERC721Metadata
+} from "@openzeppelin/contracts/token/ERC721/extensions/IERC721Metadata.sol";
 import { Test, console2 } from "forge-std/src/Test.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
@@ -36,7 +40,7 @@ import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
 /// endpoints. The forks are taken at the latest block, so the endpoints need no archive state.
 /// Run with:
 ///
-///   L1_FORK_URL=<l1 rpc> L2_FORK_URL=https://rpc.mainnet.taiko.xyz \
+///   L1_FORK_URL=<l1 rpc> L2_FORK_URL=<l2 rpc> \
 ///     FOUNDRY_PROFILE=shared forge test --match-path test/shared/vault/BridgedTokenUpgradeFork.t.sol -vv
 ///
 /// @dev Every storage slot the upgrade transaction writes is recorded, for every token, and must
@@ -361,7 +365,8 @@ contract BridgedTokenUpgradeForkTest is Test {
 
         // What every bridged token has.
         probes_[n++] = _probe("owner", abi.encodeCall(OwnableUpgradeable.owner, ()));
-        probes_[n++] = _probe("pendingOwner", abi.encodeCall(Ownable2StepUpgradeable.pendingOwner, ()));
+        probes_[n++] =
+            _probe("pendingOwner", abi.encodeCall(Ownable2StepUpgradeable.pendingOwner, ()));
         probes_[n++] = _probe("paused", abi.encodeCall(EssentialContract.paused, ()));
         probes_[n++] = _probe("canonical", abi.encodeCall(BridgedERC20.canonical, ()));
         probes_[n++] = _probe("srcToken", abi.encodeWithSignature("srcToken()"));
@@ -372,10 +377,8 @@ contract BridgedTokenUpgradeForkTest is Test {
             probes_[n++] = _probe("symbol", abi.encodeCall(IERC20Metadata.symbol, ()));
             probes_[n++] = _probe("decimals", abi.encodeCall(BridgedERC20.decimals, ()));
             probes_[n++] = _probe("totalSupply", abi.encodeCall(IERC20.totalSupply, ()));
-            probes_[n++] =
-                _probe("migratingAddress", abi.encodeWithSignature("migratingAddress()"));
-            probes_[n++] =
-                _probe("migratingInbound", abi.encodeWithSignature("migratingInbound()"));
+            probes_[n++] = _probe("migratingAddress", abi.encodeWithSignature("migratingAddress()"));
+            probes_[n++] = _probe("migratingInbound", abi.encodeWithSignature("migratingInbound()"));
             probes_[n++] = _probe("balanceOf(vault)", abi.encodeCall(IERC20.balanceOf, (_vault)));
             for (uint256 i; i < _t.holders.length; ++i) {
                 address holder = _t.holders[i];
@@ -408,15 +411,13 @@ contract BridgedTokenUpgradeForkTest is Test {
             }
         } else {
             // `name` and `symbol` are optional for an ERC1155.
-            probes_[n++] =
-                Probe("name", abi.encodeWithSignature("name()"), Mode.EQUAL_IF_ANSWERED);
+            probes_[n++] = Probe("name", abi.encodeWithSignature("name()"), Mode.EQUAL_IF_ANSWERED);
             probes_[n++] =
                 Probe("symbol", abi.encodeWithSignature("symbol()"), Mode.EQUAL_IF_ANSWERED);
             for (uint256 i; i < _t.holders.length; ++i) {
                 address holder = _t.holders[i];
                 uint256 id = _t.tokenIds[i];
-                probes_[n++] =
-                    _probe("balanceOf", abi.encodeCall(IERC1155.balanceOf, (holder, id)));
+                probes_[n++] = _probe("balanceOf", abi.encodeCall(IERC1155.balanceOf, (holder, id)));
                 probes_[n++] =
                     _probe("balanceOf(vault)", abi.encodeCall(IERC1155.balanceOf, (_vault, id)));
                 probes_[n++] = _probe(
@@ -434,7 +435,14 @@ contract BridgedTokenUpgradeForkTest is Test {
         }
     }
 
-    function _probe(string memory _what, bytes memory _callData) private pure returns (Probe memory) {
+    function _probe(
+        string memory _what,
+        bytes memory _callData
+    )
+        private
+        pure
+        returns (Probe memory)
+    {
         return Probe(_what, _callData, Mode.REQUIRED);
     }
 
@@ -523,7 +531,14 @@ contract BridgedTokenUpgradeForkTest is Test {
     /// first slot of each of its gaps, or, for a full scan, every slot below `_FULL_SCAN_SLOTS`.
     /// Slot 151 is where the implementations before `EssentialResolverContract` kept the address
     /// of their address manager.
-    function _slots(Kind _kind, bool _fullScan) private pure returns (uint256[] memory slots_) {
+    function _slots(
+        Kind _kind,
+        bool _fullScan
+    )
+        private
+        pure
+        returns (uint256[] memory slots_)
+    {
         if (_fullScan) {
             slots_ = new uint256[](_FULL_SCAN_SLOTS + 2);
             for (uint256 i; i < _FULL_SCAN_SLOTS; ++i) {
@@ -537,18 +552,87 @@ contract BridgedTokenUpgradeForkTest is Test {
         uint16[25] memory declared;
         if (_kind == Kind.ERC20) {
             declared = [
-                0, 1, 51, 52, 101, 102, 151, 201, 202, 251, 252, 253, 254, 255,
-                256, 301, 302, 303, 304, 351, 352, 353, 354, 355, 403
+                0,
+                1,
+                51,
+                52,
+                101,
+                102,
+                151,
+                201,
+                202,
+                251,
+                252,
+                253,
+                254,
+                255,
+                256,
+                301,
+                302,
+                303,
+                304,
+                351,
+                352,
+                353,
+                354,
+                355,
+                403
             ];
         } else if (_kind == Kind.ERC721) {
             declared = [
-                0, 1, 51, 52, 101, 102, 151, 201, 202, 251, 301, 302, 303, 304,
-                305, 306, 307, 351, 352, 353, 354, 355, 403, 404, 449
+                0,
+                1,
+                51,
+                52,
+                101,
+                102,
+                151,
+                201,
+                202,
+                251,
+                301,
+                302,
+                303,
+                304,
+                305,
+                306,
+                307,
+                351,
+                352,
+                353,
+                354,
+                355,
+                403,
+                404,
+                449
             ];
         } else {
             declared = [
-                0, 1, 51, 52, 101, 102, 151, 201, 202, 251, 301, 302, 303, 304,
-                305, 351, 352, 353, 354, 355, 356, 403, 404, 405, 449
+                0,
+                1,
+                51,
+                52,
+                101,
+                102,
+                151,
+                201,
+                202,
+                251,
+                301,
+                302,
+                303,
+                304,
+                305,
+                351,
+                352,
+                353,
+                354,
+                355,
+                356,
+                403,
+                404,
+                405,
+                449
             ];
         }
         slots_ = new uint256[](declared.length + 2);
@@ -850,7 +934,9 @@ contract BridgedTokenUpgradeForkTest is Test {
             assertEq(token.balanceOf(holder, _t.tokenIds[i]), balance - 1, "balance after transfer");
             vm.prank(stranger);
             token.safeTransferFrom(stranger, holder, _t.tokenIds[i], 1, "");
-            assertEq(token.balanceOf(holder, _t.tokenIds[i]), balance, "balance after transfer back");
+            assertEq(
+                token.balanceOf(holder, _t.tokenIds[i]), balance, "balance after transfer back"
+            );
             break;
         }
 
@@ -901,7 +987,7 @@ contract BridgedTokenUpgradeForkTest is Test {
             newImpl = address(new BridgedERC20V2(vault));
         } else if (_kind == Kind.ERC721) {
             vault = _chain.erc721Vault;
-            newImpl = address(new BridgedERC1155(vault));
+            newImpl = address(new BridgedERC721(vault));
         } else {
             vault = _chain.erc1155Vault;
             newImpl = address(new BridgedERC1155(vault));
@@ -931,7 +1017,14 @@ contract BridgedTokenUpgradeForkTest is Test {
         assertEq(_upgradedWithInit2 + _upgradedWithoutCall, tokens.length, "tokens checked");
     }
 
-    function _logSummary(Network memory _chain, uint256 _total, uint256 _failures) private view {
+    function _logSummary(
+        Network memory _chain,
+        uint256 _total,
+        uint256 _failures
+    )
+        private
+        view
+    {
         console2.log(_chain.name, "block", block.number);
         console2.log("  tokens in the fixture:           ", _total);
         console2.log("  failed:                          ", _failures);
@@ -952,7 +1045,12 @@ contract BridgedTokenUpgradeForkTest is Test {
 
     /// @dev Counts, per function, the tokens whose old implementation did not answer at least one
     /// call of it that was optional.
-    function _countNotAnsweredBefore(Probe[] memory _questions, Answer[] memory _before) private {
+    function _countNotAnsweredBefore(
+        Probe[] memory _questions,
+        Answer[] memory _before
+    )
+        private
+    {
         for (uint256 i; i < _questions.length; ++i) {
             if (_before[i].ok || _questions[i].mode != Mode.EQUAL_IF_ANSWERED) continue;
             // Once per token and function.
@@ -1007,7 +1105,14 @@ contract BridgedTokenUpgradeForkTest is Test {
     }
 
     /// @dev Reads the tokens of `_kind` from a fixture.
-    function _tokens(string memory _json, Kind _kind) private view returns (Token[] memory tokens_) {
+    function _tokens(
+        string memory _json,
+        Kind _kind
+    )
+        private
+        view
+        returns (Token[] memory tokens_)
+    {
         uint256 total;
         while (vm.keyExistsJson(_json, _key(total, ""))) {
             ++total;
