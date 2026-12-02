@@ -232,11 +232,10 @@ contract TestBridgedTokenBeacon is BridgedERC20BeaconTestBase {
     }
 
     /// @dev What following the vault costs per call on top of an ERC-1967 proxy that runs the same
-    /// implementation: reading the beacon slot and one call to the vault proxy, which delegates to
-    /// the vault implementation. Measured with every account and slot already accessed in the
-    /// transaction; a first access adds the cold surcharges of the beacon slot being read instead
-    /// of the implementation slot (none), the vault proxy (2600), its implementation slot (2100)
-    /// and the vault implementation (2600).
+    /// implementation: one call to the vault proxy, which delegates to the vault implementation.
+    /// Measured with every account and slot already accessed in the transaction. The first call
+    /// of a transaction also pays the cold surcharges of the vault proxy (2600 gas), of its
+    /// implementation slot (2100) and of the vault implementation (2600).
     function test_fallback_GasOverheadOverERC1967Proxy() public {
         BridgedERC20V2 legacy = BridgedERC20V2(
             address(
