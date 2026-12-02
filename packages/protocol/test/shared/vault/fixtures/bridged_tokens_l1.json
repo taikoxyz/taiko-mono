@@ -1,0 +1,260 @@
+{
+ "chainId": 1,
+ "forkHint": 26539902,
+ "tokens": [
+  {
+   "kind": "erc721",
+   "btoken": "0xb899d483ca67bc3cec8b6e9d3295a2871cb3051f",
+   "ctoken": "0x56b0d8d04de22f2539945258ddb288c123026775",
+   "srcChainId": 167000,
+   "impl": "0xc3310905e2bc9cfb198695b75ef3e5b69c6a1bf7",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "tokenIds": [
+    306
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0xeb7db5a01a56e5a207d18ef345bb9d61280896cc",
+   "ctoken": "0x2d9e1da77f086c50f93db46e554974b71536a9ee",
+   "srcChainId": 167000,
+   "impl": "0x79bc0aada00fcf6e7ab514bfeb093b5fae3653e3",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x4e97111d6b0c4c3867ce703f7ecf39489fe64c83"
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0xb4f8eb14481ae4ef29653ede4cf0653573ea0055",
+   "ctoken": "0xa51894664a773981c6c112c43ce576f315d5b1b6",
+   "srcChainId": 167000,
+   "impl": "0x79bc0aada00fcf6e7ab514bfeb093b5fae3653e3",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x996282ca11e5deb6b5d122cc3b9a1fcaad4415ab",
+    "0x86e5568cd41188a0957d6ddf12d0a4194e122465",
+    "0x6c50686cb8024c23f76d723b533110580dc629ee"
+   ]
+  },
+  {
+   "kind": "erc721",
+   "btoken": "0xf50cffb00c05127382535fe9c29da3c5d9d7d2dd",
+   "ctoken": "0xa20a8856e00f5ad024a55a663f06dcc419ffc4d5",
+   "srcChainId": 167000,
+   "impl": "0xc3310905e2bc9cfb198695b75ef3e5b69c6a1bf7",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "tokenIds": [
+    493143,
+    425321,
+    165322
+   ]
+  },
+  {
+   "kind": "erc721",
+   "btoken": "0xe740d74374d0869cea6236b0584c3cf0b6d9d17e",
+   "ctoken": "0xb99e5534d42500eb1d5820fba3bb8416ccb76396",
+   "srcChainId": 167000,
+   "impl": "0xc3310905e2bc9cfb198695b75ef3e5b69c6a1bf7",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "tokenIds": [
+    321
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0x51392cfe1dbe0fb779e7ccae4322d5bb73528a66",
+   "ctoken": "0x19e26b0638bf63aa9fa4d14c6baf8d52ebe86c5c",
+   "srcChainId": 167000,
+   "impl": "0x79bc0aada00fcf6e7ab514bfeb093b5fae3653e3",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x41ddb6fa6af16d7c4992204aa9a265b1d47af396",
+    "0x996282ca11e5deb6b5d122cc3b9a1fcaad4415ab",
+    "0xc8dae6e1964039c8444171928bd948b771635fc5"
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0x51455b8743ac2dd663cf685c8efd34ada6d60e00",
+   "ctoken": "0xead61539c1d72da3118de5e8ab46dacd97733a0c",
+   "srcChainId": 167000,
+   "impl": "0x79bc0aada00fcf6e7ab514bfeb093b5fae3653e3",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x5858926d03bc634f114f19448e78a11a0a73d042"
+   ]
+  },
+  {
+   "kind": "erc721",
+   "btoken": "0x3ff594d042796c9efe7ff98b44339716870039f9",
+   "ctoken": "0x33531bdbfe34fa6fd5963d0423f7699775aacaaf",
+   "srcChainId": 167000,
+   "impl": "0xc3310905e2bc9cfb198695b75ef3e5b69c6a1bf7",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "tokenIds": [
+    40181,
+    7360
+   ]
+  },
+  {
+   "kind": "erc721",
+   "btoken": "0xa46d13391c2a16a0485e4ded1a178659aa895360",
+   "ctoken": "0x4a045c5016b200f7e08a4cabb2cda6e85bf53295",
+   "srcChainId": 167000,
+   "impl": "0xc3310905e2bc9cfb198695b75ef3e5b69c6a1bf7",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "tokenIds": [
+    267
+   ]
+  },
+  {
+   "kind": "erc721",
+   "btoken": "0xd3f7cec7fbac6ea350dff7128f199a002c8df00b",
+   "ctoken": "0x6293432e8731d8267f76b90fa82650552e7811f2",
+   "srcChainId": 167000,
+   "impl": "0xc3310905e2bc9cfb198695b75ef3e5b69c6a1bf7",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "tokenIds": [
+    640000368
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0x8610e4a6c9937335a70f08f8c69f9107d4a0e4c2",
+   "ctoken": "0xda9a0fbce1b8b11fcbd8114354ec266594c0ff5a",
+   "srcChainId": 167000,
+   "impl": "0x65666141a541423606365123ed280ab16a09a2e1",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x6d90919dec49a1239518cd7b7dc7e09f2f089330",
+    "0x996282ca11e5deb6b5d122cc3b9a1fcaad4415ab",
+    "0xec2509f4e0cff21c42f94cdd40f01e30845fbf99"
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0x858a382ef781c46b919623e55422e263ca835817",
+   "ctoken": "0xe9ca67e5051e1806546d0a06ee465221c5877fee",
+   "srcChainId": 167000,
+   "impl": "0x65666141a541423606365123ed280ab16a09a2e1",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x996282ca11e5deb6b5d122cc3b9a1fcaad4415ab",
+    "0xfb38da210bc71172b6bb07416b47e7da206112f4",
+    "0xe9e4c4b06654fa8e0cc9a45ba8ad49423b8c7624"
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0x63e0c387e9fc1b2271157971a3d2fc1509f131b0",
+   "ctoken": "0xfe9c3d526a6a426637a2f0a47795d3dbb932fd9f",
+   "srcChainId": 167000,
+   "impl": "0x65666141a541423606365123ed280ab16a09a2e1",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x55792e1f0a41d3af8b6d41dfdcf24651aa80fa1e"
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0x07d08b0954f6054c80f321c057e6d58e41cf728a",
+   "ctoken": "0xe05829ad32476138e4669aca372b140e4e1afa0a",
+   "srcChainId": 167000,
+   "impl": "0x65666141a541423606365123ed280ab16a09a2e1",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x55792e1f0a41d3af8b6d41dfdcf24651aa80fa1e"
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0xd29bd1e4406d60a5eaacf73dea10b6453561f79c",
+   "ctoken": "0x673bdbd336cfe4b95ab77971627a21e7c39f311a",
+   "srcChainId": 167000,
+   "impl": "0x65666141a541423606365123ed280ab16a09a2e1",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x2b87d25d56689b514b7d67c9864ee6a3b4f40453"
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0xf750014288ddaaf6fdc7b4b3faab1712de0148a9",
+   "ctoken": "0x541fd749419ca806a8bc7da8ac23d346f2df8b77",
+   "srcChainId": 167000,
+   "impl": "0x65666141a541423606365123ed280ab16a09a2e1",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x996282ca11e5deb6b5d122cc3b9a1fcaad4415ab",
+    "0x19d02acc8c4cfc19ed0483cfee08af09ce592252"
+   ]
+  },
+  {
+   "kind": "erc721",
+   "btoken": "0x611375e695f3459f457d9520b40bad6d8d448675",
+   "ctoken": "0xc0294aa9eff33c369fa93ebcebb86aec6a0b8080",
+   "srcChainId": 167000,
+   "impl": "0xc3310905e2bc9cfb198695b75ef3e5b69c6a1bf7",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "tokenIds": [
+    1335
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0x226ab0d533c03624019ee6675e3c17f8e1c77c53",
+   "ctoken": "0x2416092f143378750bb29b79ed961ab195cceea5",
+   "srcChainId": 167000,
+   "impl": "0x65666141a541423606365123ed280ab16a09a2e1",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x9c00daf4bc28e5d352f4b4df4fa8a22f21b7b761"
+   ]
+  },
+  {
+   "kind": "erc721",
+   "btoken": "0x77d511fdcbd5497567473ebcdb6659e56b303b61",
+   "ctoken": "0x8b3c541c30f9b29560f56b9e44b59718916b69ef",
+   "srcChainId": 167000,
+   "impl": "0xc3310905e2bc9cfb198695b75ef3e5b69c6a1bf7",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "tokenIds": [
+    9706
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0xb84dda5a026e7e754c88e426e7c9be3659892245",
+   "ctoken": "0x31def2cf5109d3e696caab69fac245770a206976",
+   "srcChainId": 167000,
+   "impl": "0x9ccb9eba4335096c5b64f050c3c734632d497c3b",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x56706f118e42ae069f20c5636141b844d1324ae1"
+   ]
+  },
+  {
+   "kind": "erc20",
+   "btoken": "0xca00b8d8f73b76fdea56d31488f4b550618f549f",
+   "ctoken": "0x9c2dc7377717603eb92b2655c5f2e7997a4945bd",
+   "srcChainId": 167000,
+   "impl": "0x9ccb9eba4335096c5b64f050c3c734632d497c3b",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "holders": [
+    "0x4c2400ea2776117524806c428c9608bb400fb723"
+   ]
+  },
+  {
+   "kind": "erc721",
+   "btoken": "0x21bfcdd0b0b10c91e1e4f0d5c904b3a0312d8a8d",
+   "ctoken": "0x31e8dc461d9ef94c50fa8d0e30c7bc67dcde93aa",
+   "srcChainId": 167000,
+   "impl": "0xd9c9db7519011437c54bcd32495c0347a410bc4d",
+   "owner": "0x75ba76403b13b26ad1bec70d6ee937314eeacd0a",
+   "tokenIds": [
+    47
+   ]
+  }
+ ]
+}
