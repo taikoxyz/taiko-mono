@@ -8,6 +8,9 @@ import { Ownable2Step } from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import { ReentrancyGuard } from "@openzeppelin/contracts/security/ReentrancyGuard.sol";
 import { ECDSA } from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
+/// @dev The validity period shared by the verifier and deployment preflight.
+uint64 constant SGX_INSTANCE_EXPIRY = 90 days;
+
 /// @title SgxVerifier
 /// @notice Abstract base that verifies SGX signature proofs onchain using attested SGX instances.
 /// Each instance is registered via remote attestation and can verify proofs until expiry. The
@@ -47,7 +50,7 @@ abstract contract SgxVerifier is IProofVerifier, Ownable2Step, ReentrancyGuard {
     }
 
     /// @notice The expiry time for the SGX instance (3 months).
-    uint64 public constant INSTANCE_EXPIRY = 90 days;
+    uint64 public constant INSTANCE_EXPIRY = SGX_INSTANCE_EXPIRY;
 
     /// @dev SGX ATTRIBUTES.FLAGS bits that a production application enclave must never set. In DCAP
     /// quote bytes the 16-byte ATTRIBUTES field is FLAGS (low 8 bytes, little-endian) followed by
