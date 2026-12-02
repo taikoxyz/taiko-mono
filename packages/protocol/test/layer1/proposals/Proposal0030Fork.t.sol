@@ -369,7 +369,13 @@ contract Proposal0030ForkTest is Test {
     /// @param _token The upgraded bridged token proxy.
     /// @param _kind The token standard.
     /// @param _vault The vault authorised for this token.
-    function _assertMintAndBurnPermissions(address _token, Kind _kind, address _vault) private {
+    function _assertMintAndBurnPermissions(
+        address _token,
+        Kind _kind,
+        address _vault
+    )
+        private
+    {
         address holder = makeAddr("Proposal0030 unauthorised holder");
         uint256 tokenId = uint256(keccak256(abi.encode("Proposal0030", _token)));
         if (_kind == Kind.ERC20) {
