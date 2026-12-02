@@ -2,9 +2,7 @@
 pragma solidity ^0.8.24;
 
 import "../CommonTest.sol";
-import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import { BeaconProxy } from "@openzeppelin/contracts/proxy/beacon/BeaconProxy.sol";
-import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { ERC1155 } from "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import { ERC721 } from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
@@ -45,7 +43,12 @@ contract CanonicalERC1155Token is ERC1155 {
     string public name;
     string public symbol;
 
-    constructor(string memory _name, string memory _symbol) ERC1155("https://example.com/{id}") {
+    constructor(
+        string memory _name,
+        string memory _symbol
+    )
+        ERC1155("https://example.com/{id}")
+    {
         name = _name;
         symbol = _symbol;
     }

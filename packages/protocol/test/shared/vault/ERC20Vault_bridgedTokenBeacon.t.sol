@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import "./BridgedTokenBeacon.h.sol";
+import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 
 /// @dev Covers the ERC20Vault as the beacon of the bridged tokens it deploys: which implementation
 /// it accepts, how it deploys a token, that upgrading the vault switches the implementation of all
@@ -224,11 +225,11 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
 
         // Transfer, directly and through an allowance.
         vm.prank(Alice);
-        btoken.transfer(Bob, 30 ether);
+        assertTrue(btoken.transfer(Bob, 30 ether));
         vm.prank(Alice);
         btoken.approve(Carol, 5 ether);
         vm.prank(Carol);
-        btoken.transferFrom(Alice, Carol, 5 ether);
+        assertTrue(btoken.transferFrom(Alice, Carol, 5 ether));
         assertEq(btoken.balanceOf(Alice), 65 ether);
         assertEq(btoken.balanceOf(Bob), 30 ether);
         assertEq(btoken.balanceOf(Carol), 5 ether);
@@ -332,7 +333,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
 
         // And it is still live state under the new implementation. Allowances and permit nonces:
         vm.prank(Bob);
-        a.transferFrom(Alice, Bob, 10 ether);
+        assertTrue(a.transferFrom(Alice, Bob, 10 ether));
         assertEq(a.balanceOf(Bob), 35 ether);
         _permit(a, Carol, 7 ether, 1);
         assertEq(a.allowance(Alice, Carol), 7 ether);
@@ -350,7 +351,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         vm.prank(deployer);
         b.unpause();
         vm.prank(Bob);
-        b.transfer(Alice, 1);
+        assertTrue(b.transfer(Alice, 1));
         assertEq(b.balanceOf(Alice), 1);
 
         // C still obeys its own owner only.
@@ -498,7 +499,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         address to = holders[_to % 3];
         _transferAmount = bound(_transferAmount, 0, btoken.balanceOf(from));
         vm.prank(from);
-        btoken.transfer(to, _transferAmount);
+        assertTrue(btoken.transfer(to, _transferAmount));
 
         uint256[3] memory balances;
         for (uint256 i; i < 3; ++i) {
@@ -516,7 +517,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
 
         // The transfer can be undone under the new implementation.
         vm.prank(to);
-        btoken.transfer(from, _transferAmount);
+        assertTrue(btoken.transfer(from, _transferAmount));
         assertEq(btoken.totalSupply(), minted);
 
         // And a holder can bridge its whole balance back to Ethereum.
@@ -671,7 +672,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
         a.transfer(Bob, 1 ether);
         vm.prank(Bob);
-        b.transfer(Alice, 1000);
+        assertTrue(b.transfer(Alice, 1000));
         assertEq(b.balanceOf(Alice), 1000);
 
         // The vault cannot mint the paused token: the message stays retriable. It still delivers
@@ -886,7 +887,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         assertEq(btoken.nonces(Alice), 1);
 
         vm.prank(Bob);
-        btoken.transferFrom(Alice, Bob, 40 ether);
+        assertTrue(btoken.transferFrom(Alice, Bob, 40 ether));
         assertEq(btoken.balanceOf(Bob), 40 ether);
 
         // The signature cannot be replayed.
@@ -1122,7 +1123,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         c_ = BridgedERC20V2(_bridgeIn(eTokenC, Carol, Carol, 7e8));
 
         vm.prank(Alice);
-        a_.transfer(Bob, 25 ether);
+        assertTrue(a_.transfer(Bob, 25 ether));
         vm.prank(Alice);
         a_.approve(Bob, 10 ether);
         _permit(a_, Carol, 3 ether, 0);
@@ -1130,13 +1131,13 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         a_.transferOwnership(Frank);
 
         vm.prank(Bob);
-        b_.transfer(Carol, 1_000_000);
+        assertTrue(b_.transfer(Carol, 1_000_000));
         vm.prank(deployer);
         b_.pause();
 
         _transferTokenOwnership(c_, Emma);
         vm.prank(Carol);
-        c_.transfer(Alice, 1e8);
+        assertTrue(c_.transfer(Alice, 1e8));
     }
 
     /// @dev Hands `_token` over to `_newOwner` in the two steps `Ownable2Step` takes.

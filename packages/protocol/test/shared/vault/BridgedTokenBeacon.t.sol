@@ -2,6 +2,8 @@
 pragma solidity ^0.8.24;
 
 import "./BridgedTokenBeacon.h.sol";
+import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
+import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 
 /// @dev Covers what a bridged token is as a proxy: an OpenZeppelin `BeaconProxy` whose beacon is
 /// the vault that deployed it. The token under test is the one a real ERC20Vault deployed for a
@@ -65,7 +67,7 @@ contract TestBridgedTokenBeacon is BridgedERC20BeaconTestBase {
 
         // Using the token does not change that...
         vm.prank(Alice);
-        btoken.transfer(Bob, 1 ether);
+        assertTrue(btoken.transfer(Bob, 1 ether));
         vm.prank(deployer);
         btoken.pause();
         vm.prank(deployer);
@@ -226,7 +228,7 @@ contract TestBridgedTokenBeacon is BridgedERC20BeaconTestBase {
 
         assertFalse(btoken.paused());
         vm.prank(Alice);
-        btoken.transfer(Bob, 40 ether);
+        assertTrue(btoken.transfer(Bob, 40 ether));
         assertEq(btoken.balanceOf(Bob), 40 ether);
         assertEq(btoken.balanceOf(Alice), 60 ether);
     }
@@ -253,12 +255,12 @@ contract TestBridgedTokenBeacon is BridgedERC20BeaconTestBase {
 
         // Warm up every account and slot both transfers touch.
         vm.startPrank(Alice);
-        btoken.transfer(Bob, 1 ether);
-        legacy.transfer(Bob, 1 ether);
+        assertTrue(btoken.transfer(Bob, 1 ether));
+        assertTrue(legacy.transfer(Bob, 1 ether));
 
-        btoken.transfer(Bob, 1 ether);
+        assertTrue(btoken.transfer(Bob, 1 ether));
         uint256 gasBeaconProxy = vm.lastCallGas().gasTotalUsed;
-        legacy.transfer(Bob, 1 ether);
+        assertTrue(legacy.transfer(Bob, 1 ether));
         uint256 gasERC1967Proxy = vm.lastCallGas().gasTotalUsed;
         vm.stopPrank();
 
