@@ -412,7 +412,8 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
             tVault.upgradeToAndCall(newVaultImpl, "");
         }
 
-        // Route 2: upgrading the token, as its owner.
+        // Route 2: the UUPS functions of the token, which do not work on a beacon proxy, not even
+        // for its owner.
         vm.prank(Emma);
         vm.expectRevert(bytes(NOT_ACTIVE_PROXY));
         btoken.upgradeTo(newTokenImpl);
@@ -420,7 +421,16 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         vm.expectRevert(bytes(NOT_ACTIVE_PROXY));
         btoken.upgradeToAndCall(newTokenImpl, "");
 
-        // Route 3: the implementation contracts themselves, which nobody owns and nobody can
+        // Route 3: changing the beacon of the token, which only the owner of the token can. The
+        // vault owner, the vault, the bridge and a holder cannot move somebody else's token.
+        address[4] memory beaconCallers = [deployer, address(tVault), address(tBridge), Alice];
+        for (uint256 i; i < beaconCallers.length; ++i) {
+            vm.prank(beaconCallers[i]);
+            vm.expectRevert(bytes(NOT_OWNER));
+            btoken.upgradeBeaconTo(newVaultImpl);
+        }
+
+        // Route 4: the implementation contracts themselves, which nobody owns and nobody can
         // initialize.
         vm.prank(Emma);
         vm.expectRevert("Function must be called through delegatecall");
@@ -441,7 +451,9 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         vm.expectRevert();
         IVersioned(address(btoken)).version();
 
-        // The vault owner is the only one who can, for a token it does not even own.
+        // The vault owner is the only one who can change the implementation the vault provides,
+        // also to a token it does not own. The owner of a token can only point that one token at
+        // another beacon, see `BridgedTokenBeacon_upgradeBeaconTo.t.sol`.
         vm.prank(deployer);
         tVault.upgradeTo(newVaultImpl);
         assertEq(IVersioned(address(btoken)).version(), 3);
@@ -583,7 +595,8 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         BridgedERC20V2 c = BridgedERC20V2(_bridgeIn(eTokenC, Carol, Carol, 7e8));
         assertEq(c.owner(), Frank);
 
-        // The implementation of all three is in the hands of the new vault owner alone.
+        // The implementation the vault provides to all three is in the hands of the new vault
+        // owner alone.
         vm.prank(deployer);
         vm.expectRevert(bytes(NOT_OWNER));
         tVault.upgradeTo(newVaultImpl);

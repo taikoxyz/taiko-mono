@@ -138,8 +138,9 @@ contract TestBridgedTokenBeacon is BridgedERC20BeaconTestBase {
         btoken.proxiableUUID();
     }
 
-    /// @dev Nobody can give a token an implementation or a beacon of its own, whoever they are
-    /// and whatever implementation they name.
+    /// @dev Nobody can give a token an implementation of its own, whoever they are and whatever
+    /// implementation they name. What the owner of a token can do instead, pointing it at another
+    /// beacon, is covered in `BridgedTokenBeacon_upgradeBeaconTo.t.sol`.
     function testFuzz_upgradeTo_RevertWhen_CalledOnToken(
         address _caller,
         address _newImpl,

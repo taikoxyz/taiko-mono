@@ -335,13 +335,14 @@ contract TestERC20Vault is CommonTest {
             new BridgedERC20V2_WithHelloWorld(address(tVault));
         vm.stopPrank();
 
-        // A bridged token deployed by the vault reads its implementation from the vault, so it can
-        // no longer be upgraded on its own, not even by its owner...
+        // A bridged token deployed by the vault reads its implementation from its beacon, the
+        // vault, so the UUPS `upgradeTo` does not work on it, not even for its owner...
         vm.prank(deployer);
         vm.expectRevert("Function must be called through active proxy");
         BridgedERC20(payable(bridgedAddressAfter)).upgradeTo(address(newBridgedContract));
 
         // ...it is upgraded by upgrading the vault to an implementation that names the new one.
+        // (Its owner could also point it at another beacon with `upgradeBeaconTo`.)
         ERC20Vault newVaultImpl =
             new ERC20Vault(address(resolver), address(0), address(newBridgedContract));
         vm.prank(deployer);
