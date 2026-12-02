@@ -901,7 +901,7 @@ contract BridgedTokenUpgradeForkTest is Test {
             newImpl = address(new BridgedERC20V2(vault));
         } else if (_kind == Kind.ERC721) {
             vault = _chain.erc721Vault;
-            newImpl = address(new BridgedERC721(vault));
+            newImpl = address(new BridgedERC1155(vault));
         } else {
             vault = _chain.erc1155Vault;
             newImpl = address(new BridgedERC1155(vault));
