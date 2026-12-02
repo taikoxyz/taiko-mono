@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import "../CommonTest.sol";
 import { BeaconProxy } from "@openzeppelin/contracts/proxy/beacon/BeaconProxy.sol";
+import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { ERC1155 } from "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import { ERC721 } from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
@@ -89,9 +90,47 @@ contract BridgedERC1155_Versioned is BridgedERC1155 {
     }
 }
 
+/// @dev A later `BridgedERC20V2` whose version is chosen at deployment, so that a test can tell
+/// several of them apart.
+contract BridgedERC20V2_VersionedAs is BridgedERC20V2 {
+    uint256 public immutable version;
+
+    constructor(address _erc20Vault, uint256 _version) BridgedERC20V2(_erc20Vault) {
+        version = _version;
+    }
+}
+
+/// @dev The ERC721 counterpart of `BridgedERC20V2_VersionedAs`.
+contract BridgedERC721_VersionedAs is BridgedERC721 {
+    uint256 public immutable version;
+
+    constructor(address _erc721Vault, uint256 _version) BridgedERC721(_erc721Vault) {
+        version = _version;
+    }
+}
+
+/// @dev The ERC1155 counterpart of `BridgedERC20V2_VersionedAs`.
+contract BridgedERC1155_VersionedAs is BridgedERC1155 {
+    uint256 public immutable version;
+
+    constructor(address _erc1155Vault, uint256 _version) BridgedERC1155(_erc1155Vault) {
+        version = _version;
+    }
+}
+
 /// @dev Used on `version()`, which only the implementations above have.
 interface IVersioned {
     function version() external view returns (uint256);
+}
+
+/// @dev A beacon that names whatever it is deployed with as its implementation. OpenZeppelin's
+/// `UpgradeableBeacon` and the vaults refuse an implementation without code; this one does not.
+contract BeaconNamingAnyImplementation is IBeacon {
+    address public immutable override implementation;
+
+    constructor(address _implementation) {
+        implementation = _implementation;
+    }
 }
 
 // ---------------------------------------------------------------
