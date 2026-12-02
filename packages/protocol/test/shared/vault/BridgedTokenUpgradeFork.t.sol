@@ -7,6 +7,7 @@ import {
 import {
     OwnableUpgradeable
 } from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
+import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import { IERC1155 } from "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
 import {
     IERC1155MetadataURI
@@ -72,7 +73,9 @@ contract BridgedTokenUpgradeForkTest is Test {
         // revert after. For questions about a token id that may have been burned.
         SAME_OUTCOME,
         // If it answered before, it must answer the same after. A revert before means the old
-        // implementation does not have the function.
+        // implementation does not have the function: then it must answer after, and the run logs
+        // which implementation lacks it. What the function reads is still compared, as raw
+        // storage.
         EQUAL_IF_ANSWERED
     }
 
@@ -116,6 +119,8 @@ contract BridgedTokenUpgradeForkTest is Test {
         uint256[] slots;
         bytes32[] values;
         Answer domainSeparator;
+        // The implementation the token runs before the upgrade.
+        address impl;
     }
 
     /// @dev bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1)
@@ -239,7 +244,7 @@ contract BridgedTokenUpgradeForkTest is Test {
         if (withInit2) ++_upgradedWithInit2;
         else ++_upgradedWithoutCall;
         if (_fullScan) ++_fullScans;
-        _countNotAnsweredBefore(snapshot.probes, snapshot.answers);
+        _countNotAnsweredBefore(snapshot.probes, snapshot.answers, snapshot.impl);
         _countRegistration(_t, _vault);
     }
 
@@ -281,17 +286,14 @@ contract BridgedTokenUpgradeForkTest is Test {
         returns (Snapshot memory snapshot_)
     {
         address token = _t.btoken;
+        snapshot_.impl = address(uint160(uint256(vm.load(token, _IMPLEMENTATION_SLOT))));
         snapshot_.probes = _probes(_t, _vault);
         snapshot_.answers = _ask(token, snapshot_.probes);
         snapshot_.slots = _slots(_t.kind, _fullScan);
         snapshot_.values = _load(token, snapshot_.slots);
         snapshot_.domainSeparator =
             _staticcall(token, abi.encodeCall(BridgedERC20V2.DOMAIN_SEPARATOR, ()));
-        if (_fullScan) {
-            _logNonZeroSlots(
-                token, EssentialContract(token).impl(), snapshot_.slots, snapshot_.values
-            );
-        }
+        if (_fullScan) _logNonZeroSlots(token, snapshot_.impl, snapshot_.slots, snapshot_.values);
     }
 
     /// @dev Upgrades `_token` as its owner and checks that the transaction wrote no storage slot
@@ -376,19 +378,21 @@ contract BridgedTokenUpgradeForkTest is Test {
         // What every bridged token has.
         probes_[n++] = _probe("owner", abi.encodeCall(OwnableUpgradeable.owner, ()));
         probes_[n++] =
-            _probe("pendingOwner", abi.encodeCall(Ownable2StepUpgradeable.pendingOwner, ()));
+            _optional("pendingOwner", abi.encodeCall(Ownable2StepUpgradeable.pendingOwner, ()));
         probes_[n++] = _probe("paused", abi.encodeCall(EssentialContract.paused, ()));
         probes_[n++] = _probe("canonical", abi.encodeCall(BridgedERC20.canonical, ()));
-        probes_[n++] = _probe("srcToken", abi.encodeWithSignature("srcToken()"));
-        probes_[n++] = _probe("srcChainId", abi.encodeWithSignature("srcChainId()"));
+        probes_[n++] = _optional("srcToken", abi.encodeWithSignature("srcToken()"));
+        probes_[n++] = _optional("srcChainId", abi.encodeWithSignature("srcChainId()"));
 
         if (_t.kind == Kind.ERC20) {
             probes_[n++] = _probe("name", abi.encodeCall(IERC20Metadata.name, ()));
             probes_[n++] = _probe("symbol", abi.encodeCall(IERC20Metadata.symbol, ()));
             probes_[n++] = _probe("decimals", abi.encodeCall(BridgedERC20.decimals, ()));
             probes_[n++] = _probe("totalSupply", abi.encodeCall(IERC20.totalSupply, ()));
-            probes_[n++] = _probe("migratingAddress", abi.encodeWithSignature("migratingAddress()"));
-            probes_[n++] = _probe("migratingInbound", abi.encodeWithSignature("migratingInbound()"));
+            probes_[n++] =
+                _optional("migratingAddress", abi.encodeWithSignature("migratingAddress()"));
+            probes_[n++] =
+                _optional("migratingInbound", abi.encodeWithSignature("migratingInbound()"));
             probes_[n++] = _probe("balanceOf(vault)", abi.encodeCall(IERC20.balanceOf, (_vault)));
             for (uint256 i; i < _t.holders.length; ++i) {
                 address holder = _t.holders[i];
@@ -445,6 +449,18 @@ contract BridgedTokenUpgradeForkTest is Test {
         }
     }
 
+    /// @dev A function an old implementation need not have.
+    function _optional(
+        string memory _what,
+        bytes memory _callData
+    )
+        private
+        pure
+        returns (Probe memory)
+    {
+        return Probe(_what, _callData, Mode.EQUAL_IF_ANSWERED);
+    }
+
     function _probe(
         string memory _what,
         bytes memory _callData
@@ -499,6 +515,8 @@ contract BridgedTokenUpgradeForkTest is Test {
                 assertTrue(false, string.concat(what, " reverted before the upgrade"));
             } else if (mode == Mode.SAME_OUTCOME) {
                 assertFalse(_after[i].ok, string.concat(what, " answers after the upgrade only"));
+            } else {
+                assertTrue(_after[i].ok, string.concat(what, " reverts before and after"));
             }
         }
     }
@@ -536,11 +554,9 @@ contract BridgedTokenUpgradeForkTest is Test {
     // Raw storage
     // ---------------------------------------------------------------
 
-    /// @dev The storage slots compared before and after: the ERC-1967 admin and beacon slots,
-    /// then either every slot the layout of the new implementation of `_kind` declares, with the
-    /// first slot of each of its gaps, or, for a full scan, every slot below `_FULL_SCAN_SLOTS`.
-    /// Slot 151 is where the implementations before `EssentialResolverContract` kept the address
-    /// of their address manager.
+    /// @dev The storage slots compared before and after: for a full scan every slot below
+    /// `_FULL_SCAN_SLOTS`, otherwise the declared ones, and in both cases the ERC-1967 admin and
+    /// beacon slots.
     function _slots(
         Kind _kind,
         bool _fullScan
@@ -549,108 +565,136 @@ contract BridgedTokenUpgradeForkTest is Test {
         pure
         returns (uint256[] memory slots_)
     {
-        if (_fullScan) {
-            slots_ = new uint256[](_FULL_SCAN_SLOTS + 2);
-            for (uint256 i; i < _FULL_SCAN_SLOTS; ++i) {
-                slots_[i] = i;
-            }
-            slots_[_FULL_SCAN_SLOTS] = uint256(_ADMIN_SLOT);
-            slots_[_FULL_SCAN_SLOTS + 1] = uint256(_BEACON_SLOT);
-            return slots_;
-        }
+        if (!_fullScan) return _declaredSlots(_kind);
 
-        uint16[25] memory declared;
+        slots_ = new uint256[](_FULL_SCAN_SLOTS + 2);
+        for (uint256 i; i < _FULL_SCAN_SLOTS; ++i) {
+            slots_[i] = i;
+        }
+        slots_[_FULL_SCAN_SLOTS] = uint256(_ADMIN_SLOT);
+        slots_[_FULL_SCAN_SLOTS + 1] = uint256(_BEACON_SLOT);
+    }
+
+    /// @dev Every slot the storage layout of the new implementation of `_kind` declares, see
+    /// `BridgedERC20V2_Layout.sol`, `BridgedERC721_Layout.sol` and `BridgedERC1155_Layout.sol`,
+    /// with the first slot of each of its gaps, then the ERC-1967 admin and beacon slots. Slot 151
+    /// starts the gap where the implementations before `EssentialResolverContract` kept the
+    /// address of their address manager. `_assertDeclaredSlotsCoverImplementation` checks the
+    /// list against what the implementation writes.
+    function _declaredSlots(Kind _kind) private pure returns (uint256[] memory slots_) {
+        slots_ = new uint256[](40);
+        uint256 n;
+        // Initializable, Ownable2Step and EssentialContract, common to the three kinds.
+        n = _append(slots_, n, 0, 1);
+        n = _append(slots_, n, 51, 52);
+        n = _append(slots_, n, 101, 102);
+        n = _append(slots_, n, 151, 151);
+        n = _append(slots_, n, 201, 202);
         if (_kind == Kind.ERC20) {
-            declared = [
-                0,
-                1,
-                51,
-                52,
-                101,
-                102,
-                151,
-                201,
-                202,
-                251,
-                252,
-                253,
-                254,
-                255,
-                256,
-                301,
-                302,
-                303,
-                304,
-                351,
-                352,
-                353,
-                354,
-                355,
-                403
-            ];
+            // ERC20, BridgedERC20, EIP712 and the permit nonces of BridgedERC20V2.
+            n = _append(slots_, n, 251, 256);
+            n = _append(slots_, n, 301, 304);
+            n = _append(slots_, n, 351, 355);
+            n = _append(slots_, n, 403, 404);
         } else if (_kind == Kind.ERC721) {
-            declared = [
-                0,
-                1,
-                51,
-                52,
-                101,
-                102,
-                151,
-                201,
-                202,
-                251,
-                301,
-                302,
-                303,
-                304,
-                305,
-                306,
-                307,
-                351,
-                352,
-                353,
-                354,
-                355,
-                403,
-                404,
-                449
-            ];
+            // ERC721 and BridgedERC721.
+            n = _append(slots_, n, 251, 251);
+            n = _append(slots_, n, 301, 307);
+            n = _append(slots_, n, 351, 353);
         } else {
-            declared = [
-                0,
-                1,
-                51,
-                52,
-                101,
-                102,
-                151,
-                201,
-                202,
-                251,
-                301,
-                302,
-                303,
-                304,
-                305,
-                351,
-                352,
-                353,
-                354,
-                355,
-                356,
-                403,
-                404,
-                405,
-                449
-            ];
+            // ERC1155 and BridgedERC1155.
+            n = _append(slots_, n, 251, 251);
+            n = _append(slots_, n, 301, 304);
+            n = _append(slots_, n, 351, 355);
         }
-        slots_ = new uint256[](declared.length + 2);
-        for (uint256 i; i < declared.length; ++i) {
-            slots_[i] = declared[i];
+        slots_[n++] = uint256(_ADMIN_SLOT);
+        slots_[n++] = uint256(_BEACON_SLOT);
+        assembly {
+            mstore(slots_, n)
         }
-        slots_[declared.length] = uint256(_ADMIN_SLOT);
-        slots_[declared.length + 1] = uint256(_BEACON_SLOT);
+    }
+
+    function _append(
+        uint256[] memory _list,
+        uint256 _length,
+        uint256 _from,
+        uint256 _to
+    )
+        private
+        pure
+        returns (uint256 length_)
+    {
+        length_ = _length;
+        for (uint256 slot = _from; slot <= _to; ++slot) {
+            _list[length_++] = slot;
+        }
+    }
+
+    /// @dev Guards `_declaredSlots` against a slot of the new implementation it does not list: a
+    /// fresh token running the new implementation is initialized and put through everything that
+    /// writes one of its variables, and every slot written that is not derived from a hash, i.e.
+    /// that is a declared variable and not an entry of a mapping or the data of a long string,
+    /// must be on the list.
+    function _assertDeclaredSlotsCoverImplementation(
+        Kind _kind,
+        address _vault,
+        address _newImpl
+    )
+        private
+    {
+        address tokenOwner = makeAddr("owner of a fresh bridged token");
+        address holder = makeAddr("holder of a fresh bridged token");
+        address canonical = makeAddr("canonical token on another chain");
+        bytes memory init = _kind == Kind.ERC20
+            ? abi.encodeCall(
+                BridgedERC20V2.init,
+                (tokenOwner, canonical, block.chainid + 1, 18, "FRESH", "Fresh")
+            )
+            : abi.encodeCall(
+                BridgedERC721.init, (tokenOwner, canonical, block.chainid + 1, "FRESH", "Fresh")
+            );
+
+        vm.record();
+        address token = address(new ERC1967Proxy(_newImpl, init));
+        vm.startPrank(_vault);
+        if (_kind == Kind.ERC20) {
+            BridgedERC20V2(token).mint(holder, 1);
+            BridgedERC20V2(token).changeMigrationStatus(canonical, true);
+        } else if (_kind == Kind.ERC721) {
+            BridgedERC721(token).mint(holder, 1);
+        } else {
+            uint256[] memory one = new uint256[](1);
+            one[0] = 1;
+            BridgedERC1155(token).mintBatch(holder, one, one);
+        }
+        vm.stopPrank();
+        vm.startPrank(holder);
+        if (_kind == Kind.ERC20) IERC20(token).approve(_vault, 1);
+        else if (_kind == Kind.ERC721) IERC721(token).approve(_vault, 1);
+        if (_kind != Kind.ERC20) IERC721(token).setApprovalForAll(_vault, true);
+        vm.stopPrank();
+        vm.startPrank(tokenOwner);
+        EssentialContract(token).transferOwnership(holder);
+        EssentialContract(token).pause();
+        vm.stopPrank();
+        (, bytes32[] memory writes) = vm.accesses(token);
+
+        uint256[] memory declared = _declaredSlots(_kind);
+        uint256 lowSlotsWritten;
+        for (uint256 i; i < writes.length; ++i) {
+            // Slots derived from a hash are astronomically large.
+            if (uint256(writes[i]) >= 1 << 32) continue;
+            ++lowSlotsWritten;
+            bool listed;
+            for (uint256 j; j < declared.length && !listed; ++j) {
+                listed = declared[j] == uint256(writes[i]);
+            }
+            assertTrue(
+                listed, string.concat("slot not declared: ", vm.toString(uint256(writes[i])))
+            );
+        }
+        // The owner, the pending owner, the pause, the name and the canonical token at the least.
+        assertGe(lowSlotsWritten, 6, "the fresh token wrote too few slots to check the list");
     }
 
     function _load(
@@ -766,6 +810,7 @@ contract BridgedTokenUpgradeForkTest is Test {
         BridgedERC20V2 token = BridgedERC20V2(_t.btoken);
         assertEq(token.erc20Vault(), _vault, "bound to another vault");
         address stranger = makeAddr("recipient of a bridged token");
+        assertEq(token.balanceOf(stranger), 0, "the recipient holds the token already");
         uint256 supply = token.totalSupply();
 
         if (token.paused()) {
@@ -830,6 +875,8 @@ contract BridgedTokenUpgradeForkTest is Test {
     function _exercisePermit(BridgedERC20V2 _token, address _vault) private {
         (address holder, uint256 holderKey) = makeAddrAndKey("holder of a bridged token");
         address spender = makeAddr("spender of a bridged token");
+        assertEq(_token.balanceOf(holder), 0, "the permit holder holds the token already");
+        assertEq(_token.allowance(holder, spender), 0, "the spender has an allowance already");
         uint256 nonce = _token.nonces(holder);
         vm.prank(_vault);
         _token.mint(holder, 500);
@@ -1008,6 +1055,7 @@ contract BridgedTokenUpgradeForkTest is Test {
             newImpl = address(new BridgedERC1155(vault));
         }
         assertTrue(vault.code.length != 0, "no vault");
+        _assertDeclaredSlotsCoverImplementation(_kind, vault, newImpl);
 
         string memory scan = vm.envOr("BRIDGED_TOKEN_FORK_FULL_SCAN", string("implementation"));
         uint256 failures;
@@ -1066,11 +1114,12 @@ contract BridgedTokenUpgradeForkTest is Test {
         }
     }
 
-    /// @dev Counts, per function, the tokens whose old implementation did not answer at least one
-    /// call of it that was optional.
+    /// @dev Counts, per function and implementation, the tokens whose old implementation `_impl`
+    /// did not answer a function that an old implementation need not have.
     function _countNotAnsweredBefore(
         Probe[] memory _questions,
-        Answer[] memory _before
+        Answer[] memory _before,
+        address _impl
     )
         private
     {
@@ -1082,9 +1131,8 @@ contract BridgedTokenUpgradeForkTest is Test {
                 counted = !_before[j].ok && _equal(_questions[j].what, _questions[i].what);
             }
             if (counted) continue;
-            if (_notAnsweredBefore[_questions[i].what]++ == 0) {
-                _notAnsweredBeforeKeys.push(_questions[i].what);
-            }
+            string memory key = string.concat(_questions[i].what, " on ", vm.toString(_impl));
+            if (_notAnsweredBefore[key]++ == 0) _notAnsweredBeforeKeys.push(key);
         }
     }
 
