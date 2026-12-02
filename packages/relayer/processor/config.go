@@ -48,6 +48,9 @@ type Config struct {
 	ProfitableOnly       bool
 	EnableTaikoL2        bool
 
+	// EtnaL1ArchiveProofs allows proving older anchors when the source retains historical trie nodes.
+	EtnaL1ArchiveProofs bool
+
 	// backoff configs
 	BackoffRetryInterval uint64
 	BackOffMaxRetries    uint64
@@ -163,6 +166,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		SrcRPCUrl:                          c.String(flags.SrcRPCUrl.Name),
 		DestRPCUrl:                         c.String(flags.DestRPCUrl.Name),
 		HeaderSyncInterval:                 c.Uint64(flags.HeaderSyncInterval.Name),
+		EtnaL1ArchiveProofs:                c.Bool(flags.EtnaL1ArchiveProofs.Name),
 		Confirmations:                      c.Uint64(flags.Confirmations.Name),
 		ConfirmationsTimeout:               c.Uint64(flags.ConfirmationTimeout.Name),
 		EnableTaikoL2:                      c.Bool(flags.EnableTaikoL2.Name),

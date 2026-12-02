@@ -437,6 +437,21 @@ func TestEtnaAnchorForAcceptsAnAnchorExactlyMaxAnchorAgeOld(t *testing.T) {
 	assert.Equal(t, testAnchorBase+3, anchor.l1Block)
 }
 
+func TestEtnaAnchorForAcceptsAnOlderAnchorWithL1ArchiveProofs(t *testing.T) {
+	p, l2, l1, _ := etnaFixture()
+	p.cfg = &Config{EtnaL1ArchiveProofs: true}
+	l1.head = testAnchorBase + 3 + 206
+
+	anchor, err := p.etnaAnchorFor(context.Background(), l1, l2.headers[9], testAnchorBase)
+
+	require.NoError(t, err)
+	assert.Equal(t, &etnaAnchor{
+		l2Timestamp: testEtnaTimestamp + 6,
+		l1Block:     testAnchorBase + 3,
+		stateRoot:   testRoot(3),
+	}, anchor)
+}
+
 func TestAnchorBlockNumberDecodesBigEndianUint48(t *testing.T) {
 	// basefeeSharingPctg | generation | anchorBlockNumber | missBitmap
 	extra := append([]byte{100, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06},

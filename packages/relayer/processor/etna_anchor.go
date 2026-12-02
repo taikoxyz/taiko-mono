@@ -89,13 +89,15 @@ func (p *Processor) etnaAnchorFor(
 		return nil, nil
 	}
 
-	l1Head, err := srcEthClient.BlockNumber(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("L1 head: %w", err)
-	}
+	if p.cfg == nil || !p.cfg.EtnaL1ArchiveProofs {
+		l1Head, err := srcEthClient.BlockNumber(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("L1 head: %w", err)
+		}
 
-	if l1Head > l1Block+maxAnchorAge {
-		return nil, fmt.Errorf("%w: anchor %d, L1 head %d", errAnchorTooOld, l1Block, l1Head)
+		if l1Head > l1Block+maxAnchorAge {
+			return nil, fmt.Errorf("%w: anchor %d, L1 head %d", errAnchorTooOld, l1Block, l1Head)
+		}
 	}
 
 	root := *block.ParentBeaconRoot
