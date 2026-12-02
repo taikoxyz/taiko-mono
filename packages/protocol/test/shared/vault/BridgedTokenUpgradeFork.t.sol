@@ -98,6 +98,14 @@ contract BridgedTokenUpgradeForkTest is Test {
         bytes data;
     }
 
+    struct Snapshot {
+        Probe[] probes;
+        Answer[] answers;
+        uint256[] slots;
+        bytes32[] values;
+        Answer domainSeparator;
+    }
+
     /// @dev bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1)
     bytes32 private constant _IMPLEMENTATION_SLOT =
         0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
@@ -179,35 +187,13 @@ contract BridgedTokenUpgradeForkTest is Test {
     {
         require(msg.sender == address(this), "only this test");
         address token = _t.btoken;
-
-        // The token is an ERC-1967 proxy with an implementation of its own and no beacon.
-        address impl = address(uint160(uint256(vm.load(token, _IMPLEMENTATION_SLOT))));
-        assertTrue(impl.code.length != 0, "no implementation");
-        assertTrue(impl != _newImpl, "already on the new implementation");
-        assertEq(vm.load(token, _BEACON_SLOT), bytes32(0), "has a beacon");
-        assertEq(vm.load(token, _ADMIN_SLOT), bytes32(0), "has an admin");
-
-        // It is the bridged token of the canonical token the fixture names.
-        (address ctoken, uint256 srcChainId) = BridgedERC20(token).canonical();
-        assertEq(ctoken, _t.ctoken, "canonical token");
-        assertEq(srcChainId, _t.srcChainId, "canonical chain");
-
-        address tokenOwner = EssentialContract(token).owner();
-        assertTrue(tokenOwner != address(0), "no owner");
+        address tokenOwner = _assertUpgradeableERC1967Proxy(_t, _newImpl);
         _assertOnlyOwnerUpgrades(token, tokenOwner, _vault, _newImpl, false);
 
-        // Before.
-        Probe[] memory probes = _probes(_t, _vault);
-        Answer[] memory answers = _ask(token, probes);
-        uint256[] memory slots = _slots(_t.kind, _fullScan);
-        bytes32[] memory values = _load(token, slots);
-        Answer memory domainSeparator =
-            _staticcall(token, abi.encodeCall(BridgedERC20V2.DOMAIN_SEPARATOR, ()));
-        if (_fullScan) _logNonZeroSlots(token, impl, slots, values);
-
+        Snapshot memory snapshot = _snapshot(_t, _vault, _fullScan);
         bool withInit2 = _upgrade(_t.kind, token, tokenOwner, _newImpl);
 
-        // After: the token runs the new implementation, still as an ERC-1967 proxy...
+        // The token runs the new implementation, still as an ERC-1967 proxy...
         assertEq(
             vm.load(token, _IMPLEMENTATION_SLOT),
             bytes32(uint256(uint160(_newImpl))),
@@ -218,9 +204,13 @@ contract BridgedTokenUpgradeForkTest is Test {
         assertEq(vm.load(token, _ADMIN_SLOT), bytes32(0), "admin slot");
 
         // ...and everything it held is what it was.
-        _assertSameAnswers(probes, answers, _ask(token, probes));
-        _assertSameSlots(token, slots, values, _load(token, slots), withInit2);
-        if (_t.kind == Kind.ERC20) _assertDomainSeparator(token, domainSeparator, withInit2);
+        _assertSameAnswers(snapshot.probes, snapshot.answers, _ask(token, snapshot.probes));
+        _assertSameSlots(
+            token, snapshot.slots, snapshot.values, _load(token, snapshot.slots), withInit2
+        );
+        if (_t.kind == Kind.ERC20) {
+            _assertDomainSeparator(token, snapshot.domainSeparator, withInit2);
+        }
 
         // Its owner, and nobody else, can upgrade it again. It cannot be given a beacon.
         _assertOnlyOwnerUpgrades(token, tokenOwner, _vault, _newImpl, true);
@@ -236,8 +226,58 @@ contract BridgedTokenUpgradeForkTest is Test {
         if (withInit2) ++_upgradedWithInit2;
         else ++_upgradedWithoutCall;
         if (_fullScan) ++_fullScans;
-        _countNotAnsweredBefore(probes, answers);
+        _countNotAnsweredBefore(snapshot.probes, snapshot.answers);
         _countRegistration(_t, _vault);
+    }
+
+    /// @dev The token is an ERC-1967 proxy with an implementation of its own and no beacon, for
+    /// the canonical token the fixture names, and it has an owner.
+    /// @return tokenOwner_ The owner of the token.
+    function _assertUpgradeableERC1967Proxy(
+        Token calldata _t,
+        address _newImpl
+    )
+        private
+        view
+        returns (address tokenOwner_)
+    {
+        address token = _t.btoken;
+        address impl = address(uint160(uint256(vm.load(token, _IMPLEMENTATION_SLOT))));
+        assertTrue(impl.code.length != 0, "no implementation");
+        assertTrue(impl != _newImpl, "already on the new implementation");
+        assertEq(vm.load(token, _BEACON_SLOT), bytes32(0), "has a beacon");
+        assertEq(vm.load(token, _ADMIN_SLOT), bytes32(0), "has an admin");
+
+        (address ctoken, uint256 srcChainId) = BridgedERC20(token).canonical();
+        assertEq(ctoken, _t.ctoken, "canonical token");
+        assertEq(srcChainId, _t.srcChainId, "canonical chain");
+
+        tokenOwner_ = EssentialContract(token).owner();
+        assertTrue(tokenOwner_ != address(0), "no owner");
+    }
+
+    /// @dev What the token answers and what its storage holds before the upgrade.
+    function _snapshot(
+        Token calldata _t,
+        address _vault,
+        bool _fullScan
+    )
+        private
+        view
+        returns (Snapshot memory snapshot_)
+    {
+        address token = _t.btoken;
+        snapshot_.probes = _probes(_t, _vault);
+        snapshot_.answers = _ask(token, snapshot_.probes);
+        snapshot_.slots = _slots(_t.kind, _fullScan);
+        snapshot_.values = _load(token, snapshot_.slots);
+        snapshot_.domainSeparator =
+            _staticcall(token, abi.encodeCall(BridgedERC20V2.DOMAIN_SEPARATOR, ()));
+        if (_fullScan) {
+            _logNonZeroSlots(
+                token, EssentialContract(token).impl(), snapshot_.slots, snapshot_.values
+            );
+        }
     }
 
     /// @dev Upgrades `_token` as its owner and checks that the transaction wrote no storage slot
@@ -438,7 +478,7 @@ contract BridgedTokenUpgradeForkTest is Test {
                 assertTrue(_after[i].ok, string.concat(what, " reverts after the upgrade"));
                 assertEq(_after[i].data, _before[i].data, string.concat(what, " changed"));
             } else if (mode == Mode.REQUIRED) {
-                fail(string.concat(what, " reverted before the upgrade"));
+                assertTrue(false, string.concat(what, " reverted before the upgrade"));
             } else if (mode == Mode.SAME_OUTCOME) {
                 assertFalse(_after[i].ok, string.concat(what, " answers after the upgrade only"));
             }
