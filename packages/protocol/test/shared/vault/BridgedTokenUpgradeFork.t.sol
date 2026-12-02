@@ -19,6 +19,7 @@ import {
     IERC721Metadata
 } from "@openzeppelin/contracts/token/ERC721/extensions/IERC721Metadata.sol";
 import { Test, console2 } from "forge-std/src/Test.sol";
+import { Proposal0030Tokens } from "script/layer1/proposals/Proposal0030Tokens.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
@@ -34,23 +35,22 @@ import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
 /// @dev The existing bridged tokens are ERC-1967/UUPS proxies with an implementation of their own;
 /// none of them is a beacon proxy. Each is upgraded the way its owner would upgrade it: with
 /// `upgradeTo`, or, for an ERC20 that has not run `init2()` yet, with `upgradeToAndCall` and
-/// `init2()`. The tokens are listed in `fixtures/bridged_tokens_l1.json` and
-/// `fixtures/bridged_tokens_l2.json`, together with sample holders taken from their Transfer logs;
-/// everything else is read from the fork.
+/// `init2()`. The tokens are the ones `Proposal0030Tokens` lists, which also says which of the
+/// two an ERC20 needs; everything else is read from the fork.
 /// @dev Skipped unless `L1_FORK_URL` / `L2_FORK_URL` are set, because CI configures no RPC
-/// endpoints. The forks are taken at the latest block, not at the block the fixtures were written
-/// at (their `forkHint`), so that an endpoint without archive state will do. The chain may have
-/// moved since: a token that is not in the fixture is not tested, a token whose owner changed
-/// fails, and a token that runs another implementation than the fixture says is tested against the
-/// one it runs, with a note in the log. Run with:
+/// endpoints. The forks are taken at the latest block, so that an endpoint without archive state
+/// will do. The chain may have moved since the lists were written: a token that is not listed is
+/// not tested, and a token whose owner or initializer version is no longer what its list says
+/// fails. Run with:
 ///
 ///   L1_FORK_URL=<l1 rpc> L2_FORK_URL=<l2 rpc> \
 ///     FOUNDRY_PROFILE=shared forge test --match-path test/shared/vault/BridgedTokenUpgradeFork.t.sol -vv
 ///
-/// @dev What is compared before and after the upgrade of a token:
-/// - what its view functions answer, including the balances, allowances, permit nonces, token
-///   holders and approvals of the sample holders and token ids. This is how the content of its
-///   mappings is covered;
+/// @dev Before a token is upgraded, its vault mints a holding of it to a holder of this test, on
+/// the implementation the token runs today, and the holder approves an operator. What is then
+/// compared before and after the upgrade:
+/// - what its view functions answer, including the balance and the approvals of that holder. This
+///   is how the content of its mappings is covered;
 /// - the storage slots the layout of the new implementation declares, by their raw content, and
 ///   the ERC-1967 slots;
 /// - for one token per implementation that is live today, every slot below `_FULL_SCAN_SLOTS`,
@@ -70,9 +70,6 @@ contract BridgedTokenUpgradeForkTest is Test {
     enum Mode {
         // The function must answer before and after, with the same data.
         REQUIRED,
-        // If it answered before, it must answer the same after; if it reverted before, it must
-        // revert after. For questions about a token id that may have been burned.
-        SAME_OUTCOME,
         // If it answered before, it must answer the same after. A revert before means the old
         // implementation does not have the function: then it must answer after, and the run logs
         // which implementation lacks it. What the function reads is still compared, as raw
@@ -83,24 +80,39 @@ contract BridgedTokenUpgradeForkTest is Test {
     struct Network {
         string name;
         string envVar;
-        string fixture;
         uint256 chainId;
+        // The owner of every bridged token on the chain.
+        address tokenOwner;
         address erc20Vault;
         address erc721Vault;
         address erc1155Vault;
     }
 
-    /// @dev A bridged token of the fixture. `holders` and `tokenIds` are sample holders (ERC20),
-    /// sample token ids (ERC721) or sample pairs of a holder and a token id (ERC1155).
+    /// @dev A bridged token `Proposal0030Tokens` lists, with the initializer version its list
+    /// says it is at.
     struct Token {
         Kind kind;
         address btoken;
-        address ctoken;
-        uint256 srcChainId;
-        address impl;
-        address owner;
-        address[] holders;
-        uint256[] tokenIds;
+        uint8 version;
+    }
+
+    /// @dev What is the same for all tokens of a kind on a chain.
+    struct Run {
+        address vault;
+        address newImpl;
+        address tokenOwner;
+    }
+
+    /// @dev The holding the vault mints to `holder` before the upgrade: `amount` of an ERC20, the
+    /// token `id` of an ERC721 or `amount` of the token `id` of an ERC1155. `operator` is approved
+    /// by the holder. Nothing is minted of a token that is paused or that was replaced.
+    struct Seed {
+        bool minted;
+        address holder;
+        uint256 holderKey;
+        address operator;
+        uint256 id;
+        uint256 amount;
     }
 
     struct Probe {
@@ -154,7 +166,6 @@ contract BridgedTokenUpgradeForkTest is Test {
     uint256 private _migratingOut;
     uint256 private _notRegisteredInVault;
     uint256 private _fullScans;
-    uint256 private _implDiffersFromFixture;
     mapping(string what => uint256 tokens) private _notAnsweredBefore;
     string[] private _notAnsweredBeforeKeys;
     mapping(address impl => bool scanned) private _implScanned;
@@ -196,29 +207,26 @@ contract BridgedTokenUpgradeForkTest is Test {
     /// @dev Upgrades one token and checks it. Called by this contract on itself, so that a token
     /// that fails does not keep the remaining tokens from being checked: the caller collects the
     /// failures and fails the test with all of them.
-    function upgradeAndCheck(
-        Token calldata _t,
-        address _vault,
-        address _newImpl,
-        bool _fullScan
-    )
-        external
-    {
+    function upgradeAndCheck(Token calldata _t, Run calldata _r, bool _fullScan) external {
         require(msg.sender == address(this), "only this test");
         address token = _t.btoken;
-        address tokenOwner = _assertUpgradeableERC1967Proxy(_t, _newImpl);
-        _assertOnlyOwnerUpgrades(token, tokenOwner, _vault, _newImpl, false);
+        _assertUpgradeableERC1967Proxy(token, _r);
+        _assertOnlyOwnerUpgrades(token, _r, false);
 
-        Snapshot memory snapshot = _snapshot(_t, _vault, _fullScan);
-        bool withInit2 = _upgrade(_t.kind, token, tokenOwner, _newImpl);
+        // A holding and approvals to carry through the upgrade, made by the implementation the
+        // token runs today.
+        Seed memory seed = _seed(_t, _r.vault);
+        Snapshot memory snapshot = _snapshot(_t, _r.vault, seed, _fullScan);
+
+        bool withInit2 = _upgrade(_t, _r);
 
         // The token runs the new implementation, still as an ERC-1967 proxy...
         assertEq(
             vm.load(token, _IMPLEMENTATION_SLOT),
-            bytes32(uint256(uint160(_newImpl))),
+            bytes32(uint256(uint160(_r.newImpl))),
             "implementation slot"
         );
-        assertEq(EssentialContract(token).impl(), _newImpl, "impl()");
+        assertEq(EssentialContract(token).impl(), _r.newImpl, "impl()");
         assertEq(vm.load(token, _BEACON_SLOT), bytes32(0), "beacon slot");
         assertEq(vm.load(token, _ADMIN_SLOT), bytes32(0), "admin slot");
 
@@ -232,54 +240,92 @@ contract BridgedTokenUpgradeForkTest is Test {
         }
 
         // Its owner, and nobody else, can upgrade it again. It cannot be given a beacon.
-        _assertOnlyOwnerUpgrades(token, tokenOwner, _vault, _newImpl, true);
-        vm.prank(tokenOwner);
+        _assertOnlyOwnerUpgrades(token, _r, true);
+        vm.prank(_r.tokenOwner);
         vm.expectRevert(BridgedTokenBase.BTOKEN_NOT_BEACON_PROXY.selector);
-        BridgedTokenBase(token).upgradeBeaconTo(_vault);
+        BridgedTokenBase(token).upgradeBeaconTo(_r.vault);
 
-        // It still works: for its holders and with the vault.
-        if (_t.kind == Kind.ERC20) _exerciseERC20(_t, _vault);
-        else if (_t.kind == Kind.ERC721) _exerciseERC721(_t, _vault);
-        else _exerciseERC1155(_t, _vault);
+        // It still works: for its holder, for the operator and with the vault.
+        if (_t.kind == Kind.ERC20) _exerciseERC20(token, _r.vault, seed);
+        else if (_t.kind == Kind.ERC721) _exerciseERC721(token, _r.vault, seed);
+        else _exerciseERC1155(token, _r.vault, seed);
 
         if (withInit2) ++_upgradedWithInit2;
         else ++_upgradedWithoutCall;
         if (_fullScan) ++_fullScans;
         _countNotAnsweredBefore(snapshot.probes, snapshot.answers, snapshot.impl);
-        _countRegistration(_t, _vault);
+        _countRegistration(token, _r.vault);
     }
 
-    /// @dev The token is an ERC-1967 proxy with an implementation of its own and no beacon, for
-    /// the canonical token the fixture names, and it has an owner.
-    /// @return tokenOwner_ The owner of the token.
-    function _assertUpgradeableERC1967Proxy(
-        Token calldata _t,
-        address _newImpl
-    )
-        private
-        view
-        returns (address tokenOwner_)
-    {
-        address token = _t.btoken;
-        address impl = address(uint160(uint256(vm.load(token, _IMPLEMENTATION_SLOT))));
+    /// @dev The token is an ERC-1967 proxy with an implementation of its own and no beacon, it is
+    /// the bridged token of a token on another chain, and its owner is the owner every bridged
+    /// token of the chain has.
+    function _assertUpgradeableERC1967Proxy(address _token, Run calldata _r) private view {
+        address impl = address(uint160(uint256(vm.load(_token, _IMPLEMENTATION_SLOT))));
         assertTrue(impl.code.length != 0, "no implementation");
-        assertTrue(impl != _newImpl, "already on the new implementation");
-        assertEq(vm.load(token, _BEACON_SLOT), bytes32(0), "has a beacon");
-        assertEq(vm.load(token, _ADMIN_SLOT), bytes32(0), "has an admin");
+        assertTrue(impl != _r.newImpl, "already on the new implementation");
+        assertEq(vm.load(_token, _BEACON_SLOT), bytes32(0), "has a beacon");
+        assertEq(vm.load(_token, _ADMIN_SLOT), bytes32(0), "has an admin");
 
-        (address ctoken, uint256 srcChainId) = BridgedERC20(token).canonical();
-        assertEq(ctoken, _t.ctoken, "canonical token");
-        assertEq(srcChainId, _t.srcChainId, "canonical chain");
+        (address ctoken, uint256 srcChainId) = BridgedERC20(_token).canonical();
+        assertTrue(ctoken != address(0), "no canonical token");
+        assertTrue(srcChainId != 0 && srcChainId != block.chainid, "canonical chain");
 
-        tokenOwner_ = EssentialContract(token).owner();
-        assertTrue(tokenOwner_ != address(0), "no owner");
-        assertEq(tokenOwner_, _t.owner, "owner differs from the fixture");
+        assertEq(EssentialContract(_token).owner(), _r.tokenOwner, "owner");
+    }
+
+    /// @dev Has the vault mint a holding of the token to a holder, who approves an operator, on
+    /// the implementation the token runs before the upgrade.
+    function _seed(Token calldata _t, address _vault) private returns (Seed memory seed_) {
+        address token = _t.btoken;
+        (seed_.holder, seed_.holderKey) = makeAddrAndKey("holder of a bridged token");
+        seed_.operator = makeAddr("operator of a bridged token");
+        // A token id nobody holds.
+        seed_.id = uint256(keccak256(abi.encode("BridgedTokenUpgradeFork", token)));
+        seed_.amount = _t.kind == Kind.ERC20 ? 1000 : _t.kind == Kind.ERC721 ? 1 : 5;
+
+        if (EssentialContract(token).paused()) return seed_;
+        if (_t.kind == Kind.ERC20 && _isMigratingOut(token)) return seed_;
+
+        if (_t.kind == Kind.ERC20) {
+            assertEq(IERC20(token).balanceOf(seed_.holder), 0, "the holder holds the token already");
+            vm.prank(_vault);
+            BridgedERC20(token).mint(seed_.holder, seed_.amount);
+            vm.prank(seed_.holder);
+            IERC20(token).approve(seed_.operator, 300);
+        } else if (_t.kind == Kind.ERC721) {
+            vm.expectRevert();
+            IERC721(token).ownerOf(seed_.id);
+            vm.prank(_vault);
+            BridgedERC721(token).mint(seed_.holder, seed_.id);
+            vm.startPrank(seed_.holder);
+            IERC721(token).approve(_vault, seed_.id);
+            IERC721(token).setApprovalForAll(seed_.operator, true);
+            vm.stopPrank();
+        } else {
+            assertEq(IERC1155(token).balanceOf(seed_.holder, seed_.id), 0, "token id in use");
+            vm.prank(_vault);
+            BridgedERC1155(token).mintBatch(seed_.holder, _one(seed_.id), _one(seed_.amount));
+            vm.prank(seed_.holder);
+            IERC1155(token).setApprovalForAll(seed_.operator, true);
+        }
+        seed_.minted = true;
+    }
+
+    /// @dev Whether an ERC20 was replaced by another bridged token, so that it is no longer
+    /// minted. An implementation that does not answer is one from before tokens could be replaced.
+    function _isMigratingOut(address _token) private view returns (bool) {
+        Answer memory to = _staticcall(_token, abi.encodeWithSignature("migratingAddress()"));
+        Answer memory inbound = _staticcall(_token, abi.encodeWithSignature("migratingInbound()"));
+        if (!to.ok || !inbound.ok) return false;
+        return abi.decode(to.data, (address)) != address(0) && !abi.decode(inbound.data, (bool));
     }
 
     /// @dev What the token answers and what its storage holds before the upgrade.
     function _snapshot(
         Token calldata _t,
         address _vault,
+        Seed memory _seed_,
         bool _fullScan
     )
         private
@@ -288,7 +334,7 @@ contract BridgedTokenUpgradeForkTest is Test {
     {
         address token = _t.btoken;
         snapshot_.impl = address(uint160(uint256(vm.load(token, _IMPLEMENTATION_SLOT))));
-        snapshot_.probes = _probes(_t, _vault);
+        snapshot_.probes = _probes(_t.kind, _vault, _seed_);
         snapshot_.answers = _ask(token, snapshot_.probes);
         snapshot_.slots = _slots(_t.kind, _fullScan);
         snapshot_.values = _load(token, snapshot_.slots);
@@ -297,41 +343,34 @@ contract BridgedTokenUpgradeForkTest is Test {
         if (_fullScan) _logNonZeroSlots(token, snapshot_.impl, snapshot_.slots, snapshot_.values);
     }
 
-    /// @dev Upgrades `_token` as its owner and checks that the transaction wrote no storage slot
-    /// of the token other than the ones the upgrade is meant to write.
+    /// @dev Upgrades the token as its owner, the way its list in `Proposal0030Tokens` says, and
+    /// checks that the transaction wrote no storage slot of the token other than the ones the
+    /// upgrade is meant to write.
     /// @return withInit2_ Whether `init2()` was called as part of the upgrade.
-    function _upgrade(
-        Kind _kind,
-        address _token,
-        address _tokenOwner,
-        address _newImpl
-    )
-        private
-        returns (bool withInit2_)
-    {
-        // An ERC20 that has not run `init2()` is at initializer version 1: OZ `_initialized` is
-        // the lowest byte of slot 0.
-        uint8 version = uint8(uint256(vm.load(_token, bytes32(_SLOT_INITIALIZED))));
-        assertTrue(version == 1 || version == 2, "unexpected initializer version");
-        withInit2_ = _kind == Kind.ERC20 && version < 2;
-        if (_kind != Kind.ERC20) assertEq(version, 1, "initializer version of an NFT");
-        bytes32 eip712Name = vm.load(_token, bytes32(_SLOT_EIP712_NAME));
+    function _upgrade(Token calldata _t, Run calldata _r) private returns (bool withInit2_) {
+        address token = _t.btoken;
+        // OZ `_initialized` is the lowest byte of slot 0. An ERC20 that has not run `init2()` is
+        // at version 1, one that has is at version 2, and an NFT is at version 1.
+        uint8 version = uint8(uint256(vm.load(token, bytes32(_SLOT_INITIALIZED))));
+        assertEq(version, _t.version, "initializer version is not the one of its list");
+        withInit2_ = _t.kind == Kind.ERC20 && version == 1;
+        bytes32 eip712Name = vm.load(token, bytes32(_SLOT_EIP712_NAME));
 
         vm.record();
-        vm.prank(_tokenOwner);
+        vm.prank(_r.tokenOwner);
         if (withInit2_) {
-            BridgedERC20V2(_token)
-                .upgradeToAndCall(_newImpl, abi.encodeCall(BridgedERC20V2.init2, ()));
+            BridgedERC20V2(token)
+                .upgradeToAndCall(_r.newImpl, abi.encodeCall(BridgedERC20V2.init2, ()));
         } else {
-            EssentialContract(_token).upgradeTo(_newImpl);
+            EssentialContract(token).upgradeTo(_r.newImpl);
         }
-        (, bytes32[] memory writes) = vm.accesses(_token);
+        (, bytes32[] memory writes) = vm.accesses(token);
 
         assertTrue(writes.length != 0, "nothing written");
         for (uint256 i; i < writes.length; ++i) {
             if (writes[i] == _IMPLEMENTATION_SLOT) continue;
             assertTrue(
-                withInit2_ && _isWrittenByInit2(_token, uint256(writes[i]), eip712Name),
+                withInit2_ && _isWrittenByInit2(token, uint256(writes[i]), eip712Name),
                 string.concat("upgrade wrote slot ", vm.toString(writes[i]))
             );
         }
@@ -366,15 +405,19 @@ contract BridgedTokenUpgradeForkTest is Test {
     // ---------------------------------------------------------------
 
     function _probes(
-        Token calldata _t,
-        address _vault
+        Kind _kind,
+        address _vault,
+        Seed memory _seed_
     )
         private
         pure
         returns (Probe[] memory probes_)
     {
-        probes_ = new Probe[](16 + 4 * _t.holders.length + 4 * _t.tokenIds.length);
+        probes_ = new Probe[](24);
         uint256 n;
+        address holder = _seed_.holder;
+        address operator = _seed_.operator;
+        uint256 id = _seed_.id;
 
         // What every bridged token has.
         probes_[n++] = _probe("owner", abi.encodeCall(OwnableUpgradeable.owner, ()));
@@ -385,7 +428,7 @@ contract BridgedTokenUpgradeForkTest is Test {
         probes_[n++] = _optional("srcToken", abi.encodeWithSignature("srcToken()"));
         probes_[n++] = _optional("srcChainId", abi.encodeWithSignature("srcChainId()"));
 
-        if (_t.kind == Kind.ERC20) {
+        if (_kind == Kind.ERC20) {
             probes_[n++] = _probe("name", abi.encodeCall(IERC20Metadata.name, ()));
             probes_[n++] = _probe("symbol", abi.encodeCall(IERC20Metadata.symbol, ()));
             probes_[n++] = _probe("decimals", abi.encodeCall(BridgedERC20.decimals, ()));
@@ -395,59 +438,53 @@ contract BridgedTokenUpgradeForkTest is Test {
             probes_[n++] =
                 _optional("migratingInbound", abi.encodeWithSignature("migratingInbound()"));
             probes_[n++] = _probe("balanceOf(vault)", abi.encodeCall(IERC20.balanceOf, (_vault)));
-            for (uint256 i; i < _t.holders.length; ++i) {
-                address holder = _t.holders[i];
-                probes_[n++] = _probe("balanceOf", abi.encodeCall(IERC20.balanceOf, (holder)));
-                probes_[n++] =
-                    _probe("allowance", abi.encodeCall(IERC20.allowance, (holder, _vault)));
-                // Only a `BridgedERC20V2` has permit nonces.
-                probes_[n++] = Probe(
-                    "nonces",
-                    abi.encodeCall(BridgedERC20V2.nonces, (holder)),
-                    Mode.EQUAL_IF_ANSWERED
-                );
-            }
-        } else if (_t.kind == Kind.ERC721) {
+            probes_[n++] = _probe("balanceOf(holder)", abi.encodeCall(IERC20.balanceOf, (holder)));
+            probes_[n++] = _probe("allowance", abi.encodeCall(IERC20.allowance, (holder, operator)));
+            // Only a `BridgedERC20V2` has permit nonces.
+            probes_[n++] = _optional("nonces", abi.encodeCall(BridgedERC20V2.nonces, (holder)));
+        } else if (_kind == Kind.ERC721) {
             probes_[n++] = _probe("name", abi.encodeCall(IERC721Metadata.name, ()));
             probes_[n++] = _probe("symbol", abi.encodeCall(IERC721Metadata.symbol, ()));
             probes_[n++] = _probe("balanceOf(vault)", abi.encodeCall(IERC721.balanceOf, (_vault)));
-            for (uint256 i; i < _t.tokenIds.length; ++i) {
-                uint256 id = _t.tokenIds[i];
-                // A sample token id may have been burned since: then the token says so, before
-                // and after.
-                probes_[n++] =
-                    Probe("ownerOf", abi.encodeCall(IERC721.ownerOf, (id)), Mode.SAME_OUTCOME);
-                probes_[n++] = Probe(
-                    "getApproved", abi.encodeCall(IERC721.getApproved, (id)), Mode.SAME_OUTCOME
-                );
-                probes_[n++] = Probe(
-                    "tokenURI", abi.encodeCall(BridgedERC721.tokenURI, (id)), Mode.EQUAL_IF_ANSWERED
-                );
+            probes_[n++] = _probe("balanceOf(holder)", abi.encodeCall(IERC721.balanceOf, (holder)));
+            probes_[n++] = _probe(
+                "isApprovedForAll", abi.encodeCall(IERC721.isApprovedForAll, (holder, operator))
+            );
+            // Of a token id that exists only if the vault could mint it before the upgrade.
+            if (_seed_.minted) {
+                probes_[n++] = _probe("ownerOf", abi.encodeCall(IERC721.ownerOf, (id)));
+                probes_[n++] = _probe("getApproved", abi.encodeCall(IERC721.getApproved, (id)));
+                probes_[n++] = _optional("tokenURI", abi.encodeCall(BridgedERC721.tokenURI, (id)));
             }
         } else {
             // `name` and `symbol` are optional for an ERC1155.
-            probes_[n++] = Probe("name", abi.encodeWithSignature("name()"), Mode.EQUAL_IF_ANSWERED);
+            probes_[n++] = _optional("name", abi.encodeWithSignature("name()"));
+            probes_[n++] = _optional("symbol", abi.encodeWithSignature("symbol()"));
             probes_[n++] =
-                Probe("symbol", abi.encodeWithSignature("symbol()"), Mode.EQUAL_IF_ANSWERED);
-            for (uint256 i; i < _t.holders.length; ++i) {
-                address holder = _t.holders[i];
-                uint256 id = _t.tokenIds[i];
-                probes_[n++] = _probe("balanceOf", abi.encodeCall(IERC1155.balanceOf, (holder, id)));
-                probes_[n++] =
-                    _probe("balanceOf(vault)", abi.encodeCall(IERC1155.balanceOf, (_vault, id)));
-                probes_[n++] = _probe(
-                    "isApprovedForAll", abi.encodeCall(IERC1155.isApprovedForAll, (holder, _vault))
-                );
-                probes_[n++] = Probe(
-                    "uri", abi.encodeCall(IERC1155MetadataURI.uri, (id)), Mode.EQUAL_IF_ANSWERED
-                );
-            }
+                _probe("balanceOf(vault)", abi.encodeCall(IERC1155.balanceOf, (_vault, id)));
+            probes_[n++] =
+                _probe("balanceOf(holder)", abi.encodeCall(IERC1155.balanceOf, (holder, id)));
+            probes_[n++] = _probe(
+                "isApprovedForAll", abi.encodeCall(IERC1155.isApprovedForAll, (holder, operator))
+            );
+            probes_[n++] = _optional("uri", abi.encodeCall(IERC1155MetadataURI.uri, (id)));
         }
 
         // Trim to what was filled in.
         assembly {
             mstore(probes_, n)
         }
+    }
+
+    function _probe(
+        string memory _what,
+        bytes memory _callData
+    )
+        private
+        pure
+        returns (Probe memory)
+    {
+        return Probe(_what, _callData, Mode.REQUIRED);
     }
 
     /// @dev A function an old implementation need not have.
@@ -460,17 +497,6 @@ contract BridgedTokenUpgradeForkTest is Test {
         returns (Probe memory)
     {
         return Probe(_what, _callData, Mode.EQUAL_IF_ANSWERED);
-    }
-
-    function _probe(
-        string memory _what,
-        bytes memory _callData
-    )
-        private
-        pure
-        returns (Probe memory)
-    {
-        return Probe(_what, _callData, Mode.REQUIRED);
     }
 
     function _ask(
@@ -507,17 +533,15 @@ contract BridgedTokenUpgradeForkTest is Test {
         pure
     {
         for (uint256 i; i < _questions.length; ++i) {
-            Mode mode = _questions[i].mode;
             string memory what = _questions[i].what;
+            assertTrue(_after[i].ok, string.concat(what, " reverts after the upgrade"));
             if (_before[i].ok) {
-                assertTrue(_after[i].ok, string.concat(what, " reverts after the upgrade"));
                 assertEq(_after[i].data, _before[i].data, string.concat(what, " changed"));
-            } else if (mode == Mode.REQUIRED) {
-                assertTrue(false, string.concat(what, " reverted before the upgrade"));
-            } else if (mode == Mode.SAME_OUTCOME) {
-                assertFalse(_after[i].ok, string.concat(what, " answers after the upgrade only"));
             } else {
-                assertTrue(_after[i].ok, string.concat(what, " reverts before and after"));
+                assertTrue(
+                    _questions[i].mode == Mode.EQUAL_IF_ANSWERED,
+                    string.concat(what, " reverted before the upgrade")
+                );
             }
         }
     }
@@ -636,13 +660,7 @@ contract BridgedTokenUpgradeForkTest is Test {
     /// writes one of its variables, and every slot written that is not derived from a hash, i.e.
     /// that is a declared variable and not an entry of a mapping or the data of a long string,
     /// must be on the list.
-    function _assertDeclaredSlotsCoverImplementation(
-        Kind _kind,
-        address _vault,
-        address _newImpl
-    )
-        private
-    {
+    function _assertDeclaredSlotsCoverImplementation(Kind _kind, Run memory _r) private {
         address tokenOwner = makeAddr("owner of a fresh bridged token");
         address holder = makeAddr("holder of a fresh bridged token");
         address canonical = makeAddr("canonical token on another chain");
@@ -657,24 +675,22 @@ contract BridgedTokenUpgradeForkTest is Test {
             );
 
         vm.record();
-        address token = address(new ERC1967Proxy(_newImpl, init));
-        vm.startPrank(_vault);
+        address token = address(new ERC1967Proxy(_r.newImpl, init));
+        vm.startPrank(_r.vault);
         if (_kind == Kind.ERC20) {
             BridgedERC20V2(token).mint(holder, 1);
             BridgedERC20V2(token).changeMigrationStatus(canonical, true);
         } else if (_kind == Kind.ERC721) {
             BridgedERC721(token).mint(holder, 1);
         } else {
-            uint256[] memory one = new uint256[](1);
-            one[0] = 1;
-            BridgedERC1155(token).mintBatch(holder, one, one);
+            BridgedERC1155(token).mintBatch(holder, _one(1), _one(1));
         }
         vm.stopPrank();
         vm.startPrank(holder);
-        if (_kind == Kind.ERC20) IERC20(token).approve(_vault, 1);
-        else if (_kind == Kind.ERC721) IERC721(token).approve(_vault, 1);
-        if (_kind == Kind.ERC721) IERC721(token).setApprovalForAll(_vault, true);
-        else if (_kind == Kind.ERC1155) IERC1155(token).setApprovalForAll(_vault, true);
+        if (_kind == Kind.ERC20) IERC20(token).approve(_r.vault, 1);
+        else if (_kind == Kind.ERC721) IERC721(token).approve(_r.vault, 1);
+        if (_kind == Kind.ERC721) IERC721(token).setApprovalForAll(_r.vault, true);
+        else if (_kind == Kind.ERC1155) IERC1155(token).setApprovalForAll(_r.vault, true);
         vm.stopPrank();
         vm.startPrank(tokenOwner);
         EssentialContract(token).transferOwnership(holder);
@@ -778,30 +794,26 @@ contract BridgedTokenUpgradeForkTest is Test {
     // Who can upgrade
     // ---------------------------------------------------------------
 
-    /// @dev The vault, a stranger and a holder cannot upgrade the token. Before the upgrade the
-    /// reason depends on the implementation the token runs; after, it is the new one's.
+    /// @dev The vault and a stranger cannot upgrade the token. Before the upgrade the reason
+    /// depends on the implementation the token runs; after, it is the new one's.
     function _assertOnlyOwnerUpgrades(
         address _token,
-        address _tokenOwner,
-        address _vault,
-        address _newImpl,
+        Run calldata _r,
         bool _upgraded
     )
         private
     {
-        address[2] memory callers = [_vault, makeAddr("not the owner of the token")];
+        address[2] memory callers = [_r.vault, makeAddr("not the owner of the token")];
         for (uint256 i; i < callers.length; ++i) {
-            if (callers[i] == _tokenOwner) continue;
+            vm.prank(callers[i]);
+            if (_upgraded) vm.expectRevert(bytes(_NOT_OWNER));
+            else vm.expectRevert();
+            EssentialContract(_token).upgradeTo(_r.newImpl);
 
             vm.prank(callers[i]);
             if (_upgraded) vm.expectRevert(bytes(_NOT_OWNER));
             else vm.expectRevert();
-            EssentialContract(_token).upgradeTo(_newImpl);
-
-            vm.prank(callers[i]);
-            if (_upgraded) vm.expectRevert(bytes(_NOT_OWNER));
-            else vm.expectRevert();
-            EssentialContract(_token).upgradeToAndCall(_newImpl, "");
+            EssentialContract(_token).upgradeToAndCall(_r.newImpl, "");
         }
     }
 
@@ -809,81 +821,83 @@ contract BridgedTokenUpgradeForkTest is Test {
     // The token still works
     // ---------------------------------------------------------------
 
-    function _exerciseERC20(Token calldata _t, address _vault) private {
-        BridgedERC20V2 token = BridgedERC20V2(_t.btoken);
+    function _exerciseERC20(address _token, address _vault, Seed memory _seed_) private {
+        BridgedERC20V2 token = BridgedERC20V2(_token);
         assertEq(token.erc20Vault(), _vault, "bound to another vault");
         address stranger = makeAddr("recipient of a bridged token");
         assertEq(token.balanceOf(stranger), 0, "the recipient holds the token already");
+
+        if (!_seed_.minted) {
+            // A paused token stays paused and a token that was replaced stays replaced: the vault
+            // cannot mint either, after the upgrade as before.
+            vm.prank(_vault);
+            if (token.paused()) {
+                ++_paused;
+                vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
+            } else {
+                ++_migratingOut;
+                assertTrue(token.isMigratingOut(), "neither paused nor replaced");
+                vm.expectRevert(BridgedERC20.BTOKEN_MINT_DISALLOWED.selector);
+            }
+            token.mint(stranger, 1);
+            return;
+        }
+
+        address holder = _seed_.holder;
         uint256 supply = token.totalSupply();
-
-        if (token.paused()) {
-            // A paused token stays paused: the vault cannot mint it and it does not move.
-            ++_paused;
-            vm.prank(_vault);
-            vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
-            token.mint(stranger, 1);
-            return;
-        }
-
-        // A holder moves the token, and gets it back.
-        for (uint256 i; i < _t.holders.length; ++i) {
-            address holder = _t.holders[i];
-            uint256 balance = token.balanceOf(holder);
-            if (balance == 0 || holder == stranger) continue;
-            vm.prank(holder);
-            assertTrue(token.transfer(stranger, 1), "transfer");
-            assertEq(token.balanceOf(holder), balance - 1, "balance after transfer");
-            assertEq(token.balanceOf(stranger), 1, "balance of the recipient");
-            vm.prank(stranger);
-            assertTrue(token.transfer(holder, 1), "transfer back");
-            assertEq(token.balanceOf(holder), balance, "balance after transfer back");
-            break;
-        }
-
-        if (token.isMigratingOut()) {
-            // A token that was replaced by another one is no longer minted, as before.
-            ++_migratingOut;
-            vm.prank(_vault);
-            vm.expectRevert(BridgedERC20.BTOKEN_MINT_DISALLOWED.selector);
-            token.mint(stranger, 1);
-            assertEq(token.totalSupply(), supply, "total supply");
-            return;
-        }
-
-        // The vault, known to the new implementation by its address, mints...
-        vm.prank(_vault);
-        token.mint(stranger, 1000);
-        assertEq(token.balanceOf(stranger), 1000, "minted balance");
-        assertEq(token.totalSupply(), supply + 1000, "total supply after mint");
-
-        // ...and burns what it was handed, the way it does for a transfer to the other chain.
         uint256 vaultBalance = token.balanceOf(_vault);
+
+        // The holder moves what the vault minted before the upgrade, and gets it back.
+        vm.prank(holder);
+        assertTrue(token.transfer(stranger, 1), "transfer");
+        assertEq(token.balanceOf(holder), _seed_.amount - 1, "balance after transfer");
+        assertEq(token.balanceOf(stranger), 1, "balance of the recipient");
         vm.prank(stranger);
-        assertTrue(token.transfer(_vault, 1000), "transfer to the vault");
+        assertTrue(token.transfer(holder, 1), "transfer back");
+
+        // The operator spends the allowance the holder gave it before the upgrade.
+        vm.prank(_seed_.operator);
+        assertTrue(token.transferFrom(holder, _vault, 300), "transferFrom");
+        assertEq(token.allowance(holder, _seed_.operator), 0, "allowance after transferFrom");
+
+        // The holder permits a spender, who spends that allowance.
+        _permitAndSpend(token, _vault, _seed_, 400);
+
+        // The vault, known to the new implementation by its address, burns what it was handed,
+        // the way it does for a transfer to the other chain...
+        vm.prank(holder);
+        assertTrue(token.transfer(_vault, 300), "transfer to the vault");
+        assertEq(token.balanceOf(holder), 0, "balance of the holder in the end");
         vm.prank(_vault);
-        token.burn(1000);
+        token.burn(_seed_.amount);
         assertEq(token.balanceOf(_vault), vaultBalance, "balance of the vault after burn");
-        assertEq(token.totalSupply(), supply, "total supply after burn");
+        assertEq(token.totalSupply(), supply - _seed_.amount, "total supply after burn");
+
+        // ...and mints.
+        vm.prank(_vault);
+        token.mint(stranger, 7);
+        assertEq(token.balanceOf(stranger), 7, "minted balance");
+        assertEq(token.totalSupply(), supply - _seed_.amount + 7, "total supply after mint");
 
         // Nobody else mints.
         vm.prank(stranger);
         vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
         token.mint(stranger, 1);
-
-        _exercisePermit(token, _vault);
-        assertEq(token.totalSupply(), supply, "total supply in the end");
     }
 
-    /// @dev A holder with a key permits a spender, who spends the allowance.
-    function _exercisePermit(BridgedERC20V2 _token, address _vault) private {
-        (address holder, uint256 holderKey) = makeAddrAndKey("holder of a bridged token");
+    /// @dev The holder signs a permit for a spender, who hands `_value` to the vault with it.
+    function _permitAndSpend(
+        BridgedERC20V2 _token,
+        address _vault,
+        Seed memory _seed_,
+        uint256 _value
+    )
+        private
+    {
+        address holder = _seed_.holder;
         address spender = makeAddr("spender of a bridged token");
-        assertEq(_token.balanceOf(holder), 0, "the permit holder holds the token already");
         assertEq(_token.allowance(holder, spender), 0, "the spender has an allowance already");
         uint256 nonce = _token.nonces(holder);
-        vm.prank(_vault);
-        _token.mint(holder, 500);
-
         uint256 deadline = block.timestamp + 1 hours;
         bytes32 structHash = keccak256(
             abi.encode(
@@ -892,174 +906,172 @@ contract BridgedTokenUpgradeForkTest is Test {
                 ),
                 holder,
                 spender,
-                uint256(500),
+                _value,
                 nonce,
                 deadline
             )
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(
-            holderKey,
+            _seed_.holderKey,
             keccak256(abi.encodePacked("\x19\x01", _token.DOMAIN_SEPARATOR(), structHash))
         );
-        _token.permit(holder, spender, 500, deadline, v, r, s);
-        assertEq(_token.allowance(holder, spender), 500, "allowance after permit");
+
+        _token.permit(holder, spender, _value, deadline, v, r, s);
+        assertEq(_token.allowance(holder, spender), _value, "allowance after permit");
         assertEq(_token.nonces(holder), nonce + 1, "nonce after permit");
 
-        // The spender hands the tokens to the vault, which burns them.
         vm.prank(spender);
-        assertTrue(_token.transferFrom(holder, _vault, 500), "transferFrom");
-        vm.prank(_vault);
-        _token.burn(500);
-        assertEq(_token.balanceOf(holder), 0, "balance of the permit holder");
+        assertTrue(_token.transferFrom(holder, _vault, _value), "transferFrom with a permit");
     }
 
-    function _exerciseERC721(Token calldata _t, address _vault) private {
-        BridgedERC721 token = BridgedERC721(_t.btoken);
+    function _exerciseERC721(address _token, address _vault, Seed memory _seed_) private {
+        BridgedERC721 token = BridgedERC721(_token);
         assertEq(token.erc721Vault(), _vault, "bound to another vault");
         address stranger = makeAddr("recipient of a bridged token");
-        // A token id nobody holds.
-        uint256 id = uint256(keccak256(abi.encode("BridgedTokenUpgradeFork", _t.btoken)));
-        vm.expectRevert();
-        token.ownerOf(id);
+        uint256 id = _seed_.id;
+        // Another token id nobody holds.
+        uint256 newId = id ^ 1;
+        vm.expectRevert("ERC721: invalid token ID");
+        token.ownerOf(newId);
 
-        if (token.paused()) {
+        if (!_seed_.minted) {
+            // A paused token stays paused: the vault cannot mint it, after the upgrade as before.
             ++_paused;
+            assertTrue(token.paused(), "not minted although not paused");
             vm.prank(_vault);
             vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
-            token.mint(stranger, id);
+            token.mint(stranger, newId);
             return;
         }
 
-        // The holder of a sample token id moves it, and gets it back.
-        for (uint256 i; i < _t.tokenIds.length; ++i) {
-            (bool held, bytes memory data) =
-                _t.btoken.staticcall(abi.encodeCall(IERC721.ownerOf, (_t.tokenIds[i])));
-            if (!held) continue;
-            address holder = abi.decode(data, (address));
-            if (holder == stranger) continue;
-            vm.prank(holder);
-            token.transferFrom(holder, stranger, _t.tokenIds[i]);
-            assertEq(token.ownerOf(_t.tokenIds[i]), stranger, "holder after transfer");
-            vm.prank(stranger);
-            token.transferFrom(stranger, holder, _t.tokenIds[i]);
-            assertEq(token.ownerOf(_t.tokenIds[i]), holder, "holder after transfer back");
-            break;
-        }
-
-        // The vault, known to the new implementation by its address, mints...
+        address holder = _seed_.holder;
         uint256 vaultBalance = token.balanceOf(_vault);
-        vm.prank(_vault);
-        token.mint(stranger, id);
-        assertEq(token.ownerOf(id), stranger, "holder of the minted token");
 
-        // ...and burns what it was handed, the way it does for a transfer to the other chain.
+        // The holder moves the token the vault minted before the upgrade, and gets it back.
+        vm.prank(holder);
+        token.transferFrom(holder, stranger, id);
+        assertEq(token.ownerOf(id), stranger, "holder after transfer");
         vm.prank(stranger);
-        token.transferFrom(stranger, _vault, id);
+        token.transferFrom(stranger, holder, id);
+        assertEq(token.ownerOf(id), holder, "holder after transfer back");
+
+        // The operator the holder approved before the upgrade hands the token to the vault, which,
+        // known to the new implementation by its address, burns it, the way it does for a
+        // transfer to the other chain...
+        vm.prank(_seed_.operator);
+        token.transferFrom(holder, _vault, id);
+        assertEq(token.ownerOf(id), _vault, "holder after transfer by the operator");
         vm.prank(_vault);
         token.burn(id);
         vm.expectRevert("ERC721: invalid token ID");
         token.ownerOf(id);
         assertEq(token.balanceOf(_vault), vaultBalance, "balance of the vault after burn");
+        assertEq(token.balanceOf(holder), 0, "balance of the holder in the end");
 
-        // Nobody else mints.
+        // ...and mints.
+        vm.prank(_vault);
+        token.mint(stranger, newId);
+        assertEq(token.ownerOf(newId), stranger, "holder of the minted token");
+
+        // Nobody else mints or burns.
         vm.prank(stranger);
         vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
         token.mint(stranger, id);
+        vm.prank(stranger);
+        vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
+        token.burn(newId);
     }
 
-    function _exerciseERC1155(Token calldata _t, address _vault) private {
-        BridgedERC1155 token = BridgedERC1155(_t.btoken);
+    function _exerciseERC1155(address _token, address _vault, Seed memory _seed_) private {
+        BridgedERC1155 token = BridgedERC1155(_token);
         assertEq(token.erc1155Vault(), _vault, "bound to another vault");
         address stranger = makeAddr("recipient of a bridged token");
-        uint256 id = uint256(keccak256(abi.encode("BridgedTokenUpgradeFork", _t.btoken)));
-        uint256[] memory ids = new uint256[](1);
-        ids[0] = id;
-        uint256[] memory amounts = new uint256[](1);
-        amounts[0] = 5;
-        assertEq(token.balanceOf(stranger, id), 0, "token id in use");
-        uint256 vaultBalance = token.balanceOf(_vault, id);
+        uint256 id = _seed_.id;
+        uint256 amount = _seed_.amount;
+        assertEq(token.balanceOf(stranger, id), 0, "the recipient holds the token already");
 
-        if (token.paused()) {
+        if (!_seed_.minted) {
+            // A paused token stays paused: the vault cannot mint it, after the upgrade as before.
             ++_paused;
+            assertTrue(token.paused(), "not minted although not paused");
             vm.prank(_vault);
             vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
-            token.mintBatch(stranger, ids, amounts);
+            token.mintBatch(stranger, _one(id), _one(amount));
             return;
         }
 
-        // A sample holder that is not a contract moves a token, and gets it back.
-        for (uint256 i; i < _t.holders.length; ++i) {
-            address holder = _t.holders[i];
-            uint256 balance = token.balanceOf(holder, _t.tokenIds[i]);
-            if (balance == 0 || holder.code.length != 0 || holder == stranger) continue;
-            vm.prank(holder);
-            token.safeTransferFrom(holder, stranger, _t.tokenIds[i], 1, "");
-            assertEq(token.balanceOf(holder, _t.tokenIds[i]), balance - 1, "balance after transfer");
-            vm.prank(stranger);
-            token.safeTransferFrom(stranger, holder, _t.tokenIds[i], 1, "");
-            assertEq(
-                token.balanceOf(holder, _t.tokenIds[i]), balance, "balance after transfer back"
-            );
-            break;
-        }
+        address holder = _seed_.holder;
+        uint256 vaultBalance = token.balanceOf(_vault, id);
 
-        // The vault, known to the new implementation by its address, mints...
-        vm.prank(_vault);
-        token.mintBatch(stranger, ids, amounts);
-        assertEq(token.balanceOf(stranger, id), 5, "minted balance");
-
-        // ...and burns what it was handed, the way it does for a transfer to the other chain.
+        // The holder moves what the vault minted before the upgrade, and gets it back.
+        vm.prank(holder);
+        token.safeTransferFrom(holder, stranger, id, 1, "");
+        assertEq(token.balanceOf(holder, id), amount - 1, "balance after transfer");
+        assertEq(token.balanceOf(stranger, id), 1, "balance of the recipient");
         vm.prank(stranger);
-        token.safeTransferFrom(stranger, _vault, id, 5, "");
-        assertEq(token.balanceOf(_vault, id), vaultBalance + 5, "balance of the vault");
-        vm.prank(_vault);
-        token.burn(id, 5);
-        assertEq(token.balanceOf(_vault, id), vaultBalance, "balance of the vault after burn");
+        token.safeTransferFrom(stranger, holder, id, 1, "");
 
-        // Nobody else mints.
+        // The operator the holder approved before the upgrade hands the tokens to the vault,
+        // which, known to the new implementation by its address, burns them, the way it does for
+        // a transfer to the other chain...
+        vm.prank(_seed_.operator);
+        token.safeTransferFrom(holder, _vault, id, amount, "");
+        assertEq(token.balanceOf(_vault, id), vaultBalance + amount, "balance of the vault");
+        vm.prank(_vault);
+        token.burn(id, amount);
+        assertEq(token.balanceOf(_vault, id), vaultBalance, "balance of the vault after burn");
+        assertEq(token.balanceOf(holder, id), 0, "balance of the holder in the end");
+
+        // ...and mints.
+        vm.prank(_vault);
+        token.mintBatch(stranger, _one(id), _one(7));
+        assertEq(token.balanceOf(stranger, id), 7, "minted balance");
+
+        // Nobody else mints or burns.
         vm.prank(stranger);
         vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
-        token.mintBatch(stranger, ids, amounts);
+        token.mintBatch(stranger, _one(id), _one(1));
+        vm.prank(stranger);
+        vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
+        token.burn(id, 1);
     }
 
     // ---------------------------------------------------------------
     // All tokens of a kind on a chain
     // ---------------------------------------------------------------
 
-    function _upgradeAll(Network memory _chain, Kind _kind) private {
-        string memory url = vm.envOr(_chain.envVar, string(""));
+    function _upgradeAll(Network memory _network, Kind _kind) private {
+        string memory url = vm.envOr(_network.envVar, string(""));
         if (bytes(url).length == 0) {
-            vm.skip(true, string.concat(_chain.envVar, " is not set"));
+            vm.skip(true, string.concat(_network.envVar, " is not set"));
             return;
         }
-        string memory json = vm.readFile(_chain.fixture);
-        Token[] memory tokens = _tokens(json, _kind);
+        Token[] memory tokens = _tokens(_network.chainId, _kind);
         if (tokens.length == 0) {
-            vm.skip(true, string.concat("no such bridged token on ", _chain.name));
+            vm.skip(true, string.concat("no such bridged token on ", _network.name));
             return;
         }
 
-        // At the latest block: the fixture's `forkHint` is the block the fixture was written at,
-        // which an endpoint without archive state no longer serves.
+        // At the latest block: an endpoint without archive state serves no other.
         vm.createSelectFork(url);
-        assertEq(block.chainid, _chain.chainId, "fork of another chain");
-        assertEq(vm.parseJsonUint(json, ".chainId"), block.chainid, "fixture of another chain");
+        assertEq(block.chainid, _network.chainId, "fork of another chain");
 
         // One new implementation for all tokens of the kind, bound to the vault proxy.
-        address vault;
-        address newImpl;
+        Run memory run;
+        run.tokenOwner = _network.tokenOwner;
         if (_kind == Kind.ERC20) {
-            vault = _chain.erc20Vault;
-            newImpl = address(new BridgedERC20V2(vault));
+            run.vault = _network.erc20Vault;
+            run.newImpl = address(new BridgedERC20V2(run.vault));
         } else if (_kind == Kind.ERC721) {
-            vault = _chain.erc721Vault;
-            newImpl = address(new BridgedERC721(vault));
+            run.vault = _network.erc721Vault;
+            run.newImpl = address(new BridgedERC721(run.vault));
         } else {
-            vault = _chain.erc1155Vault;
-            newImpl = address(new BridgedERC1155(vault));
+            run.vault = _network.erc1155Vault;
+            run.newImpl = address(new BridgedERC1155(run.vault));
         }
-        assertTrue(vault.code.length != 0, "no vault");
-        _assertDeclaredSlotsCoverImplementation(_kind, vault, newImpl);
+        assertTrue(run.vault.code.length != 0, "no vault");
+        assertTrue(run.tokenOwner.code.length != 0, "the owner of the tokens is not a contract");
+        _assertDeclaredSlotsCoverImplementation(_kind, run);
 
         string memory scan = vm.envOr("BRIDGED_TOKEN_FORK_FULL_SCAN", string("implementation"));
         uint256 failures;
@@ -1069,15 +1081,8 @@ contract BridgedTokenUpgradeForkTest is Test {
             if (_tokensPerImpl[impl]++ == 0) _impls.push(impl);
             // By default, the first token of every implementation that is live gets a full scan.
             bool fullScan = _equal(scan, "all") || (!_equal(scan, "none") && !_implScanned[impl]);
-            // The fork is taken at the latest block, so a token may have been upgraded since the
-            // fixture was written. It is tested all the same, against what it runs now.
-            if (impl != tokens[i].impl) {
-                ++_implDiffersFromFixture;
-                console2.log("NOTE", tokens[i].btoken, "no longer runs the implementation of");
-                console2.log("     the fixture", tokens[i].impl, "but", impl);
-            }
 
-            try this.upgradeAndCheck(tokens[i], vault, newImpl, fullScan) {
+            try this.upgradeAndCheck(tokens[i], run, fullScan) {
                 _implScanned[impl] = true;
             } catch (bytes memory reason) {
                 ++failures;
@@ -1086,21 +1091,21 @@ contract BridgedTokenUpgradeForkTest is Test {
             }
         }
 
-        _logSummary(_chain, tokens.length, failures);
+        _logSummary(_network, tokens.length, failures);
         assertEq(failures, 0, "bridged tokens that do not survive the upgrade, see the log");
         assertEq(_upgradedWithInit2 + _upgradedWithoutCall, tokens.length, "tokens checked");
     }
 
     function _logSummary(
-        Network memory _chain,
+        Network memory _network,
         uint256 _total,
         uint256 _failures
     )
         private
         view
     {
-        console2.log(_chain.name, "block", block.number);
-        console2.log("  tokens in the fixture:           ", _total);
+        console2.log(_network.name, "block", block.number);
+        console2.log("  tokens listed:                   ", _total);
         console2.log("  failed:                          ", _failures);
         console2.log("  upgraded with upgradeTo:         ", _upgradedWithoutCall);
         console2.log("  upgraded with upgradeToAndCall and init2:", _upgradedWithInit2);
@@ -1108,7 +1113,6 @@ contract BridgedTokenUpgradeForkTest is Test {
         console2.log("  migrating out:                   ", _migratingOut);
         console2.log("  no longer registered in the vault:", _notRegisteredInVault);
         console2.log("  full storage scans:              ", _fullScans);
-        console2.log("  implementation differs from the fixture:", _implDiffersFromFixture);
         for (uint256 i; i < _impls.length; ++i) {
             console2.log("  tokens on implementation", _impls[i], _tokensPerImpl[_impls[i]]);
         }
@@ -1128,13 +1132,7 @@ contract BridgedTokenUpgradeForkTest is Test {
         private
     {
         for (uint256 i; i < _questions.length; ++i) {
-            if (_before[i].ok || _questions[i].mode != Mode.EQUAL_IF_ANSWERED) continue;
-            // Once per token and function.
-            bool counted;
-            for (uint256 j; j < i && !counted; ++j) {
-                counted = !_before[j].ok && _equal(_questions[j].what, _questions[i].what);
-            }
-            if (counted) continue;
+            if (_before[i].ok) continue;
             string memory key = string.concat(_questions[i].what, " on ", vm.toString(_impl));
             if (_notAnsweredBefore[key]++ == 0) _notAnsweredBeforeKeys.push(key);
         }
@@ -1143,24 +1141,25 @@ contract BridgedTokenUpgradeForkTest is Test {
     /// @dev Counts the tokens the vault no longer mints, because another bridged token replaced
     /// them. The vaults live on the forks answer `canonicalToBridged`; a vault that does not is
     /// not one of them.
-    function _countRegistration(Token calldata _t, address _vault) private {
+    function _countRegistration(address _token, address _vault) private {
+        (address ctoken, uint256 srcChainId) = BridgedERC20(_token).canonical();
         (bool ok, bytes memory data) = _vault.staticcall(
-            abi.encodeWithSignature("canonicalToBridged(uint256,address)", _t.srcChainId, _t.ctoken)
+            abi.encodeWithSignature("canonicalToBridged(uint256,address)", srcChainId, ctoken)
         );
         assertTrue(ok && data.length == 32, "the vault does not answer canonicalToBridged");
-        if (abi.decode(data, (address)) != _t.btoken) ++_notRegisteredInVault;
+        if (abi.decode(data, (address)) != _token) ++_notRegisteredInVault;
     }
 
     // ---------------------------------------------------------------
-    // Fixtures
+    // The chains and their tokens
     // ---------------------------------------------------------------
 
     function _l1() private pure returns (Network memory) {
         return Network({
             name: "Ethereum",
             envVar: "L1_FORK_URL",
-            fixture: "test/shared/vault/fixtures/bridged_tokens_l1.json",
             chainId: 1,
+            tokenOwner: L1.DAO_CONTROLLER,
             erc20Vault: L1.ERC20_VAULT,
             erc721Vault: L1.ERC721_VAULT,
             erc1155Vault: L1.ERC1155_VAULT
@@ -1171,85 +1170,49 @@ contract BridgedTokenUpgradeForkTest is Test {
         return Network({
             name: "Taiko",
             envVar: "L2_FORK_URL",
-            fixture: "test/shared/vault/fixtures/bridged_tokens_l2.json",
             chainId: 167_000,
+            tokenOwner: L2.DELEGATE_CONTROLLER,
             erc20Vault: L2.ERC20_VAULT,
             erc721Vault: L2.ERC721_VAULT,
             erc1155Vault: L2.ERC1155_VAULT
         });
     }
 
-    /// @dev Reads the tokens of `_kind` from a fixture.
+    /// @dev The tokens of `_kind` that `Proposal0030Tokens` lists for a chain, each with the
+    /// initializer version its list says it is at.
     function _tokens(
-        string memory _json,
+        uint256 _chainId,
         Kind _kind
     )
         private
-        view
+        pure
         returns (Token[] memory tokens_)
     {
-        uint256 total;
-        while (vm.keyExistsJson(_json, _key(total, ""))) {
-            ++total;
+        bool l1 = _chainId == 1;
+        address[] memory v1;
+        address[] memory v2;
+        if (_kind == Kind.ERC20) {
+            v1 = l1 ? Proposal0030Tokens.l1Erc20V1() : Proposal0030Tokens.l2Erc20V1();
+            v2 = l1 ? Proposal0030Tokens.l1Erc20V2() : Proposal0030Tokens.l2Erc20V2();
+        } else if (_kind == Kind.ERC721) {
+            v1 = l1 ? Proposal0030Tokens.l1Erc721() : Proposal0030Tokens.l2Erc721();
+        } else if (!l1) {
+            // Ethereum has no bridged ERC1155.
+            v1 = Proposal0030Tokens.l2Erc1155();
         }
-        assertTrue(total != 0, "empty fixture");
 
-        tokens_ = new Token[](total);
-        uint256 n;
-        for (uint256 i; i < total; ++i) {
-            string memory kind = vm.parseJsonString(_json, _key(i, ".kind"));
-            Kind parsed;
-            if (_equal(kind, "erc20")) parsed = Kind.ERC20;
-            else if (_equal(kind, "erc721")) parsed = Kind.ERC721;
-            else if (_equal(kind, "erc1155")) parsed = Kind.ERC1155;
-            else revert(string.concat("unknown kind in the fixture: ", kind));
-            if (parsed != _kind) continue;
-
-            Token memory t;
-            t.kind = parsed;
-            t.btoken = vm.parseJsonAddress(_json, _key(i, ".btoken"));
-            t.ctoken = vm.parseJsonAddress(_json, _key(i, ".ctoken"));
-            t.srcChainId = vm.parseJsonUint(_json, _key(i, ".srcChainId"));
-            t.impl = vm.parseJsonAddress(_json, _key(i, ".impl"));
-            t.owner = vm.parseJsonAddress(_json, _key(i, ".owner"));
-            if (parsed == Kind.ERC20) {
-                t.holders = vm.parseJsonAddressArray(_json, _key(i, ".holders"));
-            } else if (parsed == Kind.ERC721) {
-                t.tokenIds = vm.parseJsonUintArray(_json, _key(i, ".tokenIds"));
-            } else {
-                // Pairs of a holder and a token id.
-                uint256 pairs;
-                while (vm.keyExistsJson(_json, _pairKey(i, pairs, ""))) {
-                    ++pairs;
-                }
-                t.holders = new address[](pairs);
-                t.tokenIds = new uint256[](pairs);
-                for (uint256 j; j < pairs; ++j) {
-                    t.holders[j] = vm.parseJsonAddress(_json, _pairKey(i, j, "[0]"));
-                    t.tokenIds[j] = vm.parseJsonUint(_json, _pairKey(i, j, "[1]"));
-                }
-            }
-            tokens_[n++] = t;
+        tokens_ = new Token[](v1.length + v2.length);
+        for (uint256 i; i < v1.length; ++i) {
+            tokens_[i] = Token(_kind, v1[i], 1);
         }
-        assembly {
-            mstore(tokens_, n)
+        for (uint256 i; i < v2.length; ++i) {
+            tokens_[v1.length + i] = Token(_kind, v2[i], 2);
         }
     }
 
-    function _key(uint256 _index, string memory _field) private pure returns (string memory) {
-        return string.concat(".tokens[", vm.toString(_index), "]", _field);
-    }
-
-    function _pairKey(
-        uint256 _index,
-        uint256 _pair,
-        string memory _field
-    )
-        private
-        pure
-        returns (string memory)
-    {
-        return string.concat(_key(_index, ".holderIds["), vm.toString(_pair), "]", _field);
+    function _one(uint256 _value) private pure returns (uint256[] memory array_) {
+        array_ = new uint256[](1);
+        array_[0] = _value;
     }
 
     function _equal(string memory _a, string memory _b) private pure returns (bool) {
