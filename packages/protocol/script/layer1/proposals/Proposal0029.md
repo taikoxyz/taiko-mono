@@ -42,14 +42,14 @@ The Taiko DelegateController executes its six actions with unordered execution I
 | Next three            | Upgrade the ERC20, ERC721 and ERC1155 vault proxies, in that order.                                  | Upgrade the corresponding local vault proxies in the same order. |
 | Last three            | Clear `bridged_erc20`, `bridged_erc721` and `bridged_erc1155` on the shared resolver for chain ID 1. | Clear the same names on the shared resolver for chain ID 167000. |
 
-| Chain    | Vault   | Current vault implementation                 | Current bridged-token resolver entry → zero  | New vault / token implementations |
-| -------- | ------- | -------------------------------------------- | -------------------------------------------- | --------------------------------- |
-| Ethereum | ERC20   | `0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92` | `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b` | Pending / pending                 |
-| Ethereum | ERC721  | `0x611f3Dc278A14b6ED14410Cd9d56E1721cf33802` | `0xD9c9dB7519011437C54BCD32495c0347A410bc4D` | Pending / pending                 |
-| Ethereum | ERC1155 | `0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E` | `0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e` | Pending / pending                 |
-| Taiko    | ERC20   | `0x25D8465fD0C8D89bfdE910E47c41f4E465672B5c` | `0xD6601cdea5857338EbdEE4CF38298aff43f01431` | Pending / pending                 |
-| Taiko    | ERC721  | `0x4cAb75DBE321084fD15c7AA9f7398e073A7EaBd0` | `0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0` | Pending / pending                 |
-| Taiko    | ERC1155 | `0xe148CceFFcd5494301c20e047634995C60611e57` | `0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F` | Pending / pending                 |
+| Chain    | Vault   | Outgoing vault logic                         | New vault logic                                                                                                                                                                                                                                                                                  | Resolver template to clear                   | New token logic                                                                                                                                                                                                                                                                                  |
+| -------- | ------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ethereum | ERC20   | `0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92` | [`0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D`](https://codediff.taiko.xyz/?addr=0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92&newimpl=0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D&chainid=1) ([tx](https://etherscan.io/tx/0xdfc33119d98ea990bb2ba37cf6084da3d4b9dfdcf954e48db4310e3dd97dc355))      | `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b` | [`0xA51B040b4E6eBB1c484131eF42589b26deCe74B9`](https://codediff.taiko.xyz/?addr=0x9ccB9eBa4335096c5B64f050C3c734632D497c3b&newimpl=0xA51B040b4E6eBB1c484131eF42589b26deCe74B9&chainid=1) ([tx](https://etherscan.io/tx/0xea336213c9dfdd6282084499f53822c4b4acd0a6887383da4a983adc47bef3ee))      |
+| Ethereum | ERC721  | `0x611f3Dc278A14b6ED14410Cd9d56E1721cf33802` | [`0xF166BEEc87503e997c88b090605F25f31F65A628`](https://codediff.taiko.xyz/?addr=0x611f3Dc278A14b6ED14410Cd9d56E1721cf33802&newimpl=0xF166BEEc87503e997c88b090605F25f31F65A628&chainid=1) ([tx](https://etherscan.io/tx/0x5badd201bd0ea821b2beddbea6b280d9e6b5438b8f18a60ca0b0d382d2a06c0c))      | `0xD9c9dB7519011437C54BCD32495c0347A410bc4D` | [`0x94563F84f8B5Bb5d54695a4b875e64856b5e592A`](https://codediff.taiko.xyz/?addr=0xD9c9dB7519011437C54BCD32495c0347A410bc4D&newimpl=0x94563F84f8B5Bb5d54695a4b875e64856b5e592A&chainid=1) ([tx](https://etherscan.io/tx/0x08976f258d1e8b61473cbf8abe02f68fc2cbd3226bf76563eb2cf35beb61f597))      |
+| Ethereum | ERC1155 | `0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E` | [`0xd1164BF04da699FAc42188D8a5d0561611850Ee8`](https://codediff.taiko.xyz/?addr=0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E&newimpl=0xd1164BF04da699FAc42188D8a5d0561611850Ee8&chainid=1) ([tx](https://etherscan.io/tx/0xbb107e40440fd6ef570f63a4f2156430c4fee412a893d91c362600cad033a7c4))      | `0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e` | [`0x10050d29cD19a7B18D0A34106965FAf318694ABF`](https://codediff.taiko.xyz/?addr=0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e&newimpl=0x10050d29cD19a7B18D0A34106965FAf318694ABF&chainid=1) ([tx](https://etherscan.io/tx/0x4248e4f55cd0f70b500460782b1e7619eeb273d7b132a41beadfd6cdfd330aa7))      |
+| Taiko    | ERC20   | `0x25D8465fD0C8D89bfdE910E47c41f4E465672B5c` | [`0x94563F84f8B5Bb5d54695a4b875e64856b5e592A`](https://codediff.taiko.xyz/?addr=0x25D8465fD0C8D89bfdE910E47c41f4E465672B5c&newimpl=0x94563F84f8B5Bb5d54695a4b875e64856b5e592A&chainid=167000) ([tx](https://taikoscan.io/tx/0xc4331876beb59ffafe0b32c8bbf2db28a6f500738807633df8e693a7f6338bf7)) | `0xD6601cdea5857338EbdEE4CF38298aff43f01431` | [`0x9A871574295b07d00afDbC3c4cFe26D230fa7810`](https://codediff.taiko.xyz/?addr=0xD6601cdea5857338EbdEE4CF38298aff43f01431&newimpl=0x9A871574295b07d00afDbC3c4cFe26D230fa7810&chainid=167000) ([tx](https://taikoscan.io/tx/0x90e4d0f162c5addbec0fd037038821dc231857ce11b3fe00aea7c899bb4e97e6)) |
+| Taiko    | ERC721  | `0x4cAb75DBE321084fD15c7AA9f7398e073A7EaBd0` | [`0x10050d29cD19a7B18D0A34106965FAf318694ABF`](https://codediff.taiko.xyz/?addr=0x4cAb75DBE321084fD15c7AA9f7398e073A7EaBd0&newimpl=0x10050d29cD19a7B18D0A34106965FAf318694ABF&chainid=167000) ([tx](https://taikoscan.io/tx/0x3320085139d3fa561371da000731f1bdeb6cf3f5cfeaac6b5f02d6d7d591e143)) | `0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0` | [`0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB`](https://codediff.taiko.xyz/?addr=0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0&newimpl=0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB&chainid=167000) ([tx](https://taikoscan.io/tx/0x58087f1dd607c64b575f19dca330b57f9d5390b7cb9273322056935aa12fb15d)) |
+| Taiko    | ERC1155 | `0xe148CceFFcd5494301c20e047634995C60611e57` | [`0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D`](https://codediff.taiko.xyz/?addr=0xe148CceFFcd5494301c20e047634995C60611e57&newimpl=0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D&chainid=167000) ([tx](https://taikoscan.io/tx/0x6214c3d297296e7fd8c5169bc6ae8912d83c9f1e020ba4290b3ce4157d60bc1d)) | `0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F` | [`0xA51B040b4E6eBB1c484131eF42589b26deCe74B9`](https://codediff.taiko.xyz/?addr=0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F&newimpl=0xA51B040b4E6eBB1c484131eF42589b26deCe74B9&chainid=167000) ([tx](https://taikoscan.io/tx/0x339fa282c2c0907778030b807b382152546339d3a855f195abb611361237d248)) |
 
 After the upgrade, `impl()` on each vault proxy identifies the vault logic, and
 `implementation()` returns the bridged-token logic. A new token proxy reads that logic from
@@ -86,8 +86,19 @@ with the same contracts tree as `e598875fe`. The fork test pins its runtime hash
 
 The earlier BridgedERC20V2 deployments on Ethereum (`0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB`)
 and Taiko (`0xd39600c0055AE6F6acbFcc6a70230837273031C0`) predate #22460 and lack
-`upgradeBeaconTo`. Both are superseded. All twelve vault and bridged-token release addresses
-are pending deployment from source that includes #22460 (`d4396bbf8`).
+`upgradeBeaconTo`. Both are superseded.
+
+**All twelve vault and bridged-token implementations are deployed. Do not rerun either deployment
+script.** The deployer was `0xc6e44270c52fe1da926c605a77afa45dbd2522e7` on both chains.
+The creation receipts in the governance table above are at Ethereum block **26,540,199** and
+Taiko block **14,771,640**. Several addresses recur across chains with different contract types.
+Use the chain ID and address together.
+
+All twelve creation transactions match the corresponding layer profile's compiled creation
+bytecode and ABI-encoded constructor arguments byte for byte at [`14e962fa2`](https://github.com/taikoxyz/taiko-mono/commit/14e962fa2e0e75064ee000afad6d83a67b853dd4).
+The deployed runtimes also match the local artifacts, including metadata, after masking the
+compiler-reported immutable offsets. The fork tests pin all twelve full on-chain runtime hashes
+and check the immutable bindings through the vault proxies and token implementations.
 
 The metadata hash matches only after a full `pnpm install`. Foundry then auto-detects the
 `optimism/`, `p256-verifier/`, `risc0-ethereum/`, `sp1-contracts/`, and `urc/` remappings
@@ -111,38 +122,46 @@ FOUNDRY_PROFILE=layer1 forge verify-bytecode 0x9A871574295b07d00afDbC3c4cFe26D23
   contracts/layer1/mainnet/TaikoToken.sol:TaikoToken --rpc-url "$L1_RPC" --ignore runtime
 ```
 
-## Deploy the vaults and their token implementations
+## Verify the twelve deployments
 
-Run a full `pnpm install` at the repository root, then run the following from
-`packages/protocol` with the release signer. Omit `--broadcast` for a simulation.
+After a full `pnpm install` at the release commit, run from `packages/protocol` with
+`ETHERSCAN_API_KEY`, `L1_RPC` and `L2_RPC` set. The token constructors bind each token to
+its local vault proxy. Each vault constructor ends with the new token logic address.
+Before broadcasting, the deployment scripts check all three outgoing vaults' resolvers,
+the ERC20 quota manager, and the resolver's owner and local vault registrations.
 
 ```bash
-FOUNDRY_PROFILE=layer1 forge script script/layer1/mainnet/DeployProposal0029L1.s.sol \
-  --rpc-url "$L1_RPC" --account "$SIGNER" --broadcast --verify
-FOUNDRY_PROFILE=layer2 forge script script/layer2/mainnet/DeployProposal0029L2.s.sol \
-  --rpc-url "$L2_RPC" --account "$SIGNER" --broadcast --verify
+verify() {
+  local contract="$1" address="$2" signature="$3"
+  shift 3
+  FOUNDRY_PROFILE="$profile" forge verify-bytecode "$address" \
+    "contracts/shared/vault/$contract.sol:$contract" --rpc-url "$rpc" \
+    --encoded-constructor-args "$(cast abi-encode "$signature" "$@")"
+}
+
+profile=layer1
+rpc="$L1_RPC"
+verify BridgedERC20V2 0xA51B040b4E6eBB1c484131eF42589b26deCe74B9 'args(address)' 0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab
+verify BridgedERC721 0x94563F84f8B5Bb5d54695a4b875e64856b5e592A 'args(address)' 0x0b470dd3A0e1C41228856Fb319649E7c08f419Aa
+verify BridgedERC1155 0x10050d29cD19a7B18D0A34106965FAf318694ABF 'args(address)' 0xaf145913EA4a56BE22E120ED9C24589659881702
+verify ERC20Vault 0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D 'args(address,address,address)' 0x8Efa01564425692d0a0838DC10E300BD310Cb43e 0xBaCb003f0B13CeAF09Eb9Baf5915A640BD4Bc6cC 0xA51B040b4E6eBB1c484131eF42589b26deCe74B9
+verify ERC721Vault 0xF166BEEc87503e997c88b090605F25f31F65A628 'args(address,address)' 0x8Efa01564425692d0a0838DC10E300BD310Cb43e 0x94563F84f8B5Bb5d54695a4b875e64856b5e592A
+verify ERC1155Vault 0xd1164BF04da699FAc42188D8a5d0561611850Ee8 'args(address,address)' 0x8Efa01564425692d0a0838DC10E300BD310Cb43e 0x10050d29cD19a7B18D0A34106965FAf318694ABF
+
+profile=layer2
+rpc="$L2_RPC"
+verify BridgedERC20V2 0x9A871574295b07d00afDbC3c4cFe26D230fa7810 'args(address)' 0x1670000000000000000000000000000000000002
+verify BridgedERC721 0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB 'args(address)' 0x1670000000000000000000000000000000000003
+verify BridgedERC1155 0xA51B040b4E6eBB1c484131eF42589b26deCe74B9 'args(address)' 0x1670000000000000000000000000000000000004
+verify ERC20Vault 0x94563F84f8B5Bb5d54695a4b875e64856b5e592A 'args(address,address,address)' 0x2ea05A9CD06984Cf533a1829d8b0BE6289a43984 0x0000000000000000000000000000000000000000 0x9A871574295b07d00afDbC3c4cFe26D230fa7810
+verify ERC721Vault 0x10050d29cD19a7B18D0A34106965FAf318694ABF 'args(address,address)' 0x2ea05A9CD06984Cf533a1829d8b0BE6289a43984 0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB
+verify ERC1155Vault 0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D 'args(address,address)' 0x2ea05A9CD06984Cf533a1829d8b0BE6289a43984 0xA51B040b4E6eBB1c484131eF42589b26deCe74B9
 ```
 
-Each script deploys BridgedERC20V2, BridgedERC721 and BridgedERC1155 with the matching local
-vault proxy, then passes those token implementations as the last argument to the three vault
-constructors. The ERC20 vault keeps the L1 quota manager on Ethereum and uses zero on Taiko.
-Before broadcast, each script reads all three outgoing vaults' resolvers, the ERC20 vault's
-quota manager, the shared resolver's owner and its three local vault registrations. A mismatch
-with the intended deployment arguments aborts the script. On deployment it checks the new
-vault immutables and verifies both directions of each vault/token binding.
-
-Record the source commit, creation transactions, blocks and verified addresses, then fill
-`configuredVaultsL1()` and `configuredVaultsL2()` in `Proposal0029.s.sol`. Verify each
-implementation against its chain's release build. For each of the twelve deployments, record the
-`forge verify-bytecode` command with its actual constructor arguments, pin its runtime code hash
-in the fork test, and add its code diff to the script, this runbook and the link-sync test. Mark
-each completed deployment **do not rerun**. A missing address makes the proposal builder revert.
-
-When updating `LibL1Addrs.BRIDGED_*` and `LibL2Addrs.BRIDGED_*` to the new token logic
-addresses, first pin the old addresses above in the historical Proposal0024/0025 builders and
-fixtures that read those constants. Verify their committed payloads still match. From
-Proposal0029 onward the live token logic is read from the vault beacon, and the three
-resolver entries are zero.
+The address libraries now name the new token logic. Proposal0024 and Proposal0025 retain
+their original template addresses for historical payloads and rehearsals. Once Proposal0029
+executes, the local `bridged_*` resolver entries are zero and each vault supplies token logic
+through `implementation()`.
 
 ## Generate and rehearse the proposal
 
@@ -150,20 +169,18 @@ resolver entries are zero.
 P=0029 pnpm proposal
 
 MODE=l1dryrun FOUNDRY_PROFILE=layer1 forge script \
-  script/layer1/proposals/Proposal0029.s.sol:Proposal0029 --rpc-url "$L1_RPC"
+  script/layer1/proposals/Proposal0029.s.sol:Proposal0029 --rpc-url "$L1_RPC" --fork-block-number 26540199
 MODE=l2dryrun FOUNDRY_PROFILE=layer1 forge script \
-  script/layer1/proposals/Proposal0029.s.sol:Proposal0029 --rpc-url "$L2_RPC"
+  script/layer1/proposals/Proposal0029.s.sol:Proposal0029 --rpc-url "$L2_RPC" --fork-block-number 14771640
 
 L1_FORK_URL="$L1_RPC" L2_FORK_URL="$L2_RPC" \
-  L1_FORK_BLOCK="$ETHEREUM_REHEARSAL_BLOCK" L2_FORK_BLOCK="$TAIKO_REHEARSAL_BLOCK" \
+  L1_FORK_BLOCK=26540199 L2_FORK_BLOCK=14771640 \
   FOUNDRY_PROFILE=layer1 forge test --match-contract '^Proposal0029(Fork)?Test$' -vv
 ```
 
-Commit the regenerated `Proposal0029.action.md` with the filled addresses. Decode the seven L1
-actions and the six L2 actions nested in the final Bridge message. Both controller dry runs
-signal success with `DryrunSucceeded()`. For release rehearsal, pin archive forks after the
-prerequisites and all twelve deployments and before Proposal0029 executes. The fork tests
-deploy the six implementations locally on any chain whose addresses are all placeholders.
+The committed [Proposal0029.action.md](Proposal0029.action.md) contains the production batch. Verify the seven L1
+actions and the six L2 actions nested in the final Bridge message. Both controller dry runs returned
+`DryrunSucceeded()` at the deployment blocks above. The fork tests use the deployed implementations.
 They pin the outgoing vault implementations and resolver entries before execution. They also
 exercise a previously deployed ERC20 on each chain and check a signed permit on a fresh ERC20V2.
 They create a token of each type with the outgoing vaults, then exercise inbound minting and

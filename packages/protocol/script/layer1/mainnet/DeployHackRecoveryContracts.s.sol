@@ -2,6 +2,9 @@
 pragma solidity ^0.8.24;
 
 import { Script, console2 } from "forge-std/src/Script.sol";
+import {
+    LibHistoricalBridgedTokens as HistoricalTokens
+} from "script/shared/LibHistoricalBridgedTokens.sol";
 import { LibL1Addrs } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { MainnetInbox } from "src/layer1/mainnet/MainnetInbox.sol";
 import { MainnetVerifier } from "src/layer1/mainnet/MainnetVerifier.sol";
@@ -79,7 +82,7 @@ contract DeployHackRecoveryContracts is Script {
 
         deployment_.mainnetErc20VaultImpl = address(
             new ERC20Vault(
-                LibL1Addrs.SHARED_RESOLVER, deployment_.quotaManager, LibL1Addrs.BRIDGED_ERC20
+                LibL1Addrs.SHARED_RESOLVER, deployment_.quotaManager, HistoricalTokens.ERC20_L1
             )
         );
 

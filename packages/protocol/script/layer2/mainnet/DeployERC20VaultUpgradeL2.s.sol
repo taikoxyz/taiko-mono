@@ -2,6 +2,9 @@
 pragma solidity ^0.8.24;
 
 import { Script, console2 } from "forge-std/src/Script.sol";
+import {
+    LibHistoricalBridgedTokens as HistoricalTokens
+} from "script/shared/LibHistoricalBridgedTokens.sol";
 import { LibL2Addrs } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { DefaultResolver } from "src/shared/common/DefaultResolver.sol";
 import { BridgedERC20 } from "src/shared/vault/BridgedERC20.sol";
@@ -71,7 +74,7 @@ contract DeployERC20VaultUpgradeL2 is Script {
         // No quota manager on L2: `quota_manager` is unset on the legacy L2 registry, so the live
         // vault enforces no token quota today, and zero preserves that.
         deployment_.erc20VaultImpl = address(
-            new ERC20Vault(LibL2Addrs.SHARED_RESOLVER, address(0), LibL2Addrs.BRIDGED_ERC20)
+            new ERC20Vault(LibL2Addrs.SHARED_RESOLVER, address(0), HistoricalTokens.ERC20_L2)
         );
     }
 
@@ -83,8 +86,8 @@ contract DeployERC20VaultUpgradeL2 is Script {
             BridgedERC20(_deployment.bridgedErc20Impl).erc20Vault() == LibL2Addrs.ERC20_VAULT
                 && vaultImpl.resolver() == LibL2Addrs.SHARED_RESOLVER
                 && address(vaultImpl.quotaManager()) == address(0)
-                && vaultImpl.implementation() == LibL2Addrs.BRIDGED_ERC20
-                && BridgedERC20(LibL2Addrs.BRIDGED_ERC20).erc20Vault() == LibL2Addrs.ERC20_VAULT,
+                && vaultImpl.implementation() == HistoricalTokens.ERC20_L2
+                && BridgedERC20(HistoricalTokens.ERC20_L2).erc20Vault() == LibL2Addrs.ERC20_VAULT,
             ImmutableMismatch()
         );
     }

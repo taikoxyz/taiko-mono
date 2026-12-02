@@ -5,6 +5,9 @@ import { Proposal0024Harness } from "./Proposal0024Harness.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { Test } from "forge-std/src/Test.sol";
 import { Proposal0024 } from "script/layer1/proposals/Proposal0024.s.sol";
+import {
+    LibHistoricalBridgedTokens as HistoricalTokens
+} from "script/shared/LibHistoricalBridgedTokens.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
@@ -101,12 +104,12 @@ contract Proposal0024ForkTest is Test {
         address vaultOwnerBefore = ERC20Vault(L1.ERC20_VAULT).owner();
 
         // The implementations DeployBridgeUpgradeL1, DeployERC20VaultUpgradeL1 and
-        // DeployBridgedERC20V2L1 deployed, as the proposal and LibL1Addrs name them.
+        // DeployBridgedERC20V2L1 deployed for Proposal0024.
         Proposal0024Harness harness = new Proposal0024Harness();
         Proposal0024.L1Deployment memory l1 = Proposal0024.L1Deployment({
             bridgeImpl: harness.BRIDGE_NEW_IMPL_L1(),
             erc20VaultImpl: harness.ERC20_VAULT_NEW_IMPL_L1(),
-            bridgedErc20Impl: L1.BRIDGED_ERC20
+            bridgedErc20Impl: HistoricalTokens.ERC20_L1
         });
         assertGt(l1.bridgeImpl.code.length, 0, "L1 bridge implementation is not deployed");
         assertGt(l1.erc20VaultImpl.code.length, 0, "L1 vault implementation is not deployed");
@@ -301,13 +304,13 @@ contract Proposal0024ForkTest is Test {
         assertTrue(before.bridgedUsdt != address(0), "no bridged USDT on this fork");
 
         // The contracts DeployBridgeUpgradeL2, DeployERC20VaultUpgradeL2 and DeployBridgedERC20V2L2
-        // deployed, as the proposal and LibL2Addrs name them.
+        // deployed for Proposal0024.
         Proposal0024Harness harness = new Proposal0024Harness();
         Proposal0024.L2Deployment memory l2 = Proposal0024.L2Deployment({
             sharedResolver: L2.SHARED_RESOLVER,
             bridgeImpl: harness.BRIDGE_NEW_IMPL_L2(),
             erc20VaultImpl: harness.ERC20_VAULT_NEW_IMPL_L2(),
-            bridgedErc20Impl: L2.BRIDGED_ERC20
+            bridgedErc20Impl: HistoricalTokens.ERC20_L2
         });
         _assertL2ContractsDeployed(l2);
 

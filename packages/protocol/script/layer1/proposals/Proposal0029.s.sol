@@ -27,29 +27,41 @@ contract Proposal0029 is BuildProposal {
     /// https://codediff.taiko.xyz/?addr=0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106&newimpl=0x9A871574295b07d00afDbC3c4cFe26D230fa7810&chainid=1
     address public constant TAIKO_TOKEN_NEW_IMPL_L1 = 0x9A871574295b07d00afDbC3c4cFe26D230fa7810;
 
-    /// @dev Fill in the six addresses logged by DeployProposal0029L1 after deployment.
+    /// @dev Verified release addresses deployed by DeployProposal0029L1.
     /// @return impls_ The vault and bridged-token releases on L1.
     function configuredVaultsL1() internal pure returns (VaultImplementations memory impls_) {
         return VaultImplementations({
-            erc20Vault: address(0),
-            erc721Vault: address(0),
-            erc1155Vault: address(0),
-            bridgedERC20: address(0),
-            bridgedERC721: address(0),
-            bridgedERC1155: address(0)
+            // https://codediff.taiko.xyz/?addr=0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92&newimpl=0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D&chainid=1
+            erc20Vault: 0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D,
+            // https://codediff.taiko.xyz/?addr=0x611f3Dc278A14b6ED14410Cd9d56E1721cf33802&newimpl=0xF166BEEc87503e997c88b090605F25f31F65A628&chainid=1
+            erc721Vault: 0xF166BEEc87503e997c88b090605F25f31F65A628,
+            // https://codediff.taiko.xyz/?addr=0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E&newimpl=0xd1164BF04da699FAc42188D8a5d0561611850Ee8&chainid=1
+            erc1155Vault: 0xd1164BF04da699FAc42188D8a5d0561611850Ee8,
+            // https://codediff.taiko.xyz/?addr=0x9ccB9eBa4335096c5B64f050C3c734632D497c3b&newimpl=0xA51B040b4E6eBB1c484131eF42589b26deCe74B9&chainid=1
+            bridgedERC20: 0xA51B040b4E6eBB1c484131eF42589b26deCe74B9,
+            // https://codediff.taiko.xyz/?addr=0xD9c9dB7519011437C54BCD32495c0347A410bc4D&newimpl=0x94563F84f8B5Bb5d54695a4b875e64856b5e592A&chainid=1
+            bridgedERC721: 0x94563F84f8B5Bb5d54695a4b875e64856b5e592A,
+            // https://codediff.taiko.xyz/?addr=0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e&newimpl=0x10050d29cD19a7B18D0A34106965FAf318694ABF&chainid=1
+            bridgedERC1155: 0x10050d29cD19a7B18D0A34106965FAf318694ABF
         });
     }
 
-    /// @dev Fill in the six addresses logged by DeployProposal0029L2 after deployment.
+    /// @dev Verified release addresses deployed by DeployProposal0029L2.
     /// @return impls_ The vault and bridged-token releases on L2.
     function configuredVaultsL2() internal pure returns (VaultImplementations memory impls_) {
         return VaultImplementations({
-            erc20Vault: address(0),
-            erc721Vault: address(0),
-            erc1155Vault: address(0),
-            bridgedERC20: address(0),
-            bridgedERC721: address(0),
-            bridgedERC1155: address(0)
+            // https://codediff.taiko.xyz/?addr=0x25D8465fD0C8D89bfdE910E47c41f4E465672B5c&newimpl=0x94563F84f8B5Bb5d54695a4b875e64856b5e592A&chainid=167000
+            erc20Vault: 0x94563F84f8B5Bb5d54695a4b875e64856b5e592A,
+            // https://codediff.taiko.xyz/?addr=0x4cAb75DBE321084fD15c7AA9f7398e073A7EaBd0&newimpl=0x10050d29cD19a7B18D0A34106965FAf318694ABF&chainid=167000
+            erc721Vault: 0x10050d29cD19a7B18D0A34106965FAf318694ABF,
+            // https://codediff.taiko.xyz/?addr=0xe148CceFFcd5494301c20e047634995C60611e57&newimpl=0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D&chainid=167000
+            erc1155Vault: 0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D,
+            // https://codediff.taiko.xyz/?addr=0xD6601cdea5857338EbdEE4CF38298aff43f01431&newimpl=0x9A871574295b07d00afDbC3c4cFe26D230fa7810&chainid=167000
+            bridgedERC20: 0x9A871574295b07d00afDbC3c4cFe26D230fa7810,
+            // https://codediff.taiko.xyz/?addr=0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0&newimpl=0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB&chainid=167000
+            bridgedERC721: 0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB,
+            // https://codediff.taiko.xyz/?addr=0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F&newimpl=0xA51B040b4E6eBB1c484131eF42589b26deCe74B9&chainid=167000
+            bridgedERC1155: 0xA51B040b4E6eBB1c484131eF42589b26deCe74B9
         });
     }
 

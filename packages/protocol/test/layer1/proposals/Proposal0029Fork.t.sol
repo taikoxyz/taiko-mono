@@ -6,9 +6,7 @@ import { IERC1155 } from "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IERC721 } from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import { Test } from "forge-std/src/Test.sol";
-import { DeployProposal0029L1 } from "script/layer1/mainnet/DeployProposal0029L1.s.sol";
 import { Proposal0029 } from "script/layer1/proposals/Proposal0029.s.sol";
-import { DeployProposal0029L2 } from "script/layer2/mainnet/DeployProposal0029L2.s.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { MainnetDAOController } from "src/layer1/mainnet/MainnetDAOController.sol";
 import { TaikoToken } from "src/layer1/mainnet/TaikoToken.sol";
@@ -30,7 +28,8 @@ import { ERC721Vault } from "src/shared/vault/ERC721Vault.sol";
 
 /// @notice Rehearses each chain's governance batch, then bridges legacy and new tokens in and out.
 /// @dev Inbound calls start at the receiver with an accepted Bridge context. Outbound calls use
-/// the real vault, bridge and signal service. All deployments and transfers stay on the fork.
+/// the real vault, bridge and signal service. Each fork starts after the reviewed implementations
+/// were deployed and before Proposal0029 execution.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0029ForkTest is Test {
     bytes32 private constant _IMPL_SLOT =
@@ -79,7 +78,7 @@ contract Proposal0029ForkTest is Test {
     }
 
     function test_l1_UpgradesTaikoTokenAndVaults() external {
-        if (!_selectFork("L1_FORK_URL", "L1_FORK_BLOCK", 1)) return;
+        if (!_selectFork("L1_FORK_URL", "L1_FORK_BLOCK", 1, 26_540_199)) return;
         _rehearse(
             Side({
                 bridge: L1.BRIDGE,
@@ -93,7 +92,7 @@ contract Proposal0029ForkTest is Test {
     }
 
     function test_l2_UpgradesVaultsThroughDelegateController() external {
-        if (!_selectFork("L2_FORK_URL", "L2_FORK_BLOCK", 167_000)) return;
+        if (!_selectFork("L2_FORK_URL", "L2_FORK_BLOCK", 167_000, 14_771_640)) return;
         _rehearse(
             Side({
                 bridge: L2.BRIDGE,
@@ -122,9 +121,10 @@ contract Proposal0029ForkTest is Test {
         }
 
         Proposal0029Harness proposal = new Proposal0029Harness();
-        Proposal0029.VaultImplementations memory impls = _implementations(proposal);
-        if (block.chainid == 1) _executeL1(proposal, impls);
-        else _executeL2(proposal, impls);
+        Proposal0029.VaultImplementations memory impls =
+            block.chainid == 1 ? proposal.configuredL1() : proposal.configuredL2();
+        if (block.chainid == 1) _executeL1(proposal);
+        else _executeL2(proposal);
         _assertVaults(_s, impls, live);
 
         address holder = makeAddr("new holder");
@@ -135,24 +135,6 @@ contract Proposal0029ForkTest is Test {
             assertEq(_implementationOf(legacy[i]), oldTemplates[i], "legacy implementation changed");
         }
         _rehearseFresh(_s, holder);
-    }
-
-    /// @dev Runs the actual chain-specific script entry point when all six addresses are placeholders.
-    function _implementations(Proposal0029Harness _proposal)
-        private
-        returns (Proposal0029.VaultImplementations memory impls_)
-    {
-        impls_ = block.chainid == 1 ? _proposal.configuredL1() : _proposal.configuredL2();
-        Proposal0029.VaultImplementations memory empty;
-        if (keccak256(abi.encode(impls_)) != keccak256(abi.encode(empty))) return impls_;
-        if (block.chainid == 1) {
-            return DeployProposal0029L1(
-                    vm.deployCode("DeployProposal0029L1.s.sol:DeployProposal0029L1")
-                ).run();
-        }
-        return DeployProposal0029L2(
-                vm.deployCode("DeployProposal0029L2.s.sol:DeployProposal0029L2")
-            ).run();
     }
 
     /// @dev Checks the address libraries against the outgoing contracts and both resolver namespaces
@@ -350,12 +332,7 @@ contract Proposal0029ForkTest is Test {
     }
 
     /// @dev Executes the seven local actions through the DAO and checks the TaikoToken state.
-    function _executeL1(
-        Proposal0029Harness _proposal,
-        Proposal0029.VaultImplementations memory _impls
-    )
-        private
-    {
+    function _executeL1(Proposal0029Harness _proposal) private {
         address tokenImpl = _proposal.TAIKO_TOKEN_NEW_IMPL_L1();
         assertEq(
             tokenImpl.codehash, _L1_TAIKO_TOKEN_CODEHASH, "unexpected release TaikoToken bytecode"
@@ -369,7 +346,7 @@ contract Proposal0029ForkTest is Test {
         assertGt(token.getVotes(_TREASURY), 0, "treasury has no current votes before upgrade");
         assertGt(token.getVotes(L1.ERC20_VAULT), 0, "vault has no current votes before upgrade");
 
-        Controller.Action[] memory actions = _proposal.l1Actions(tokenImpl, _impls);
+        Controller.Action[] memory actions = _proposal.l1Actions();
         MainnetDAOController controller = MainnetDAOController(payable(L1.DAO_CONTROLLER));
         vm.prank(controller.owner());
         controller.execute(abi.encode(actions));
@@ -385,18 +362,37 @@ contract Proposal0029ForkTest is Test {
     }
 
     /// @dev Delivers the six-action batch to the real L2 DelegateController.
-    function _executeL2(
-        Proposal0029Harness _proposal,
-        Proposal0029.VaultImplementations memory _impls
-    )
-        private
-    {
-        (uint64 executionId,, Controller.Action[] memory actions) = _proposal.l2Actions(_impls);
+    function _executeL2(Proposal0029Harness _proposal) private {
+        (uint64 executionId,, Controller.Action[] memory actions) = _proposal.l2Actions();
         _mockContext(L2.BRIDGE, L1.DAO_CONTROLLER, 1);
         vm.prank(L2.BRIDGE);
         DelegateController(payable(L2.DELEGATE_CONTROLLER))
             .onMessageInvocation(abi.encodePacked(executionId, abi.encode(actions)));
         vm.clearMockedCalls();
+    }
+
+    /// @dev Keccak-256 of each deployed runtime, including its constructor immutables and metadata.
+    /// The first three hashes are the ERC20, ERC721 and ERC1155 vaults; the last three are
+    /// their respective bridged-token implementations.
+    function _releaseCodehashes() private view returns (bytes32[6] memory) {
+        if (block.chainid == 1) {
+            return [
+                bytes32(0xa7fc0337ddcafc4f2d9030dc1b0b9645c850f4707d18066fde1e5110142cc526),
+                0x1b0bd2bafe9657afe54e3b73b6f68e79bf325b8fdb627bcb518eac4ee1792018,
+                0x2a2b8b3821183365e39c75735bba0d4eb5066f4c39bedf50ad3e11a71d38b979,
+                0x29f0d3a8405b1bceff43ef030d878d1c785027ee40866ff4a84472d8b30a34bf,
+                0xd8817826281abe16d6bf9867e8b4e7560810a072cc3643e9d7ff56bfd32d02c3,
+                0xdadbd507693a3c247be20431f85b43f5a307f2b41908970d4f9f19d11368e636
+            ];
+        }
+        return [
+            bytes32(0xee86a8c89f4c71c33cb78c7c1ee14a23bd59a5a10ef310af9e814e224db15b62),
+            0x80bedc96d56888630497c524ba84be6874d88642cbab983f90fe77466b3ed8a3,
+            0x652447ae0143434a92f6b976a7e1a0beeff75b248d4e18ae8483be9fafbd185e,
+            0xb26cff26888cbde13369137e38a9e91a0a50209c426336d158e29447b8b3cf21,
+            0x076a5a42f0107d8b812945af098affeecb67d88c4eb0ab0d6c0e69e82f0378c2,
+            0x7e2055bf44fffc72941efd3f87f58856ea6b05746f907fc63b2a5b6914b50d97
+        ];
     }
 
     /// @dev Checks both directions of each immutable link through the upgraded proxies.
@@ -411,8 +407,11 @@ contract Proposal0029ForkTest is Test {
         address[3] memory vaultImpls = [_impls.erc20Vault, _impls.erc721Vault, _impls.erc1155Vault];
         address[3] memory tokenImpls =
             [_impls.bridgedERC20, _impls.bridgedERC721, _impls.bridgedERC1155];
+        bytes32[6] memory hashes = _releaseCodehashes();
         bytes32[3] memory names = _templateNames();
         for (uint256 i; i < 3; ++i) {
+            assertEq(vaultImpls[i].codehash, hashes[i], "unexpected release vault runtime");
+            assertEq(tokenImpls[i].codehash, hashes[3 + i], "unexpected release token runtime");
             assertEq(
                 DefaultResolver(_s.resolver).resolve(block.chainid, names[i], true), address(0)
             );
@@ -582,15 +581,17 @@ contract Proposal0029ForkTest is Test {
         return address(uint160(uint256(vm.load(_proxy, _IMPL_SLOT))));
     }
 
-    /// @dev Selects a read-only RPC fork, optionally pinned to a pre-execution block.
+    /// @dev Selects a read-only RPC fork at the release snapshot, or a supplied pre-execution block.
     /// @param _rpcEnv The RPC URL environment variable for the chain.
     /// @param _blockEnv The optional block-number environment variable for the chain.
     /// @param _chainId The chain ID the RPC must return.
+    /// @param _releaseBlock The default block, after all six deployments on this chain.
     /// @return selected_ Whether an RPC URL was supplied and the fork selected.
     function _selectFork(
         string memory _rpcEnv,
         string memory _blockEnv,
-        uint256 _chainId
+        uint256 _chainId,
+        uint256 _releaseBlock
     )
         private
         returns (bool selected_)
@@ -601,9 +602,7 @@ contract Proposal0029ForkTest is Test {
             return false;
         }
 
-        uint256 forkBlock = vm.envOr(_blockEnv, uint256(0));
-        if (forkBlock == 0) vm.createSelectFork(rpc);
-        else vm.createSelectFork(rpc, forkBlock);
+        vm.createSelectFork(rpc, vm.envOr(_blockEnv, _releaseBlock));
         assertEq(block.chainid, _chainId, "wrong fork chain");
         return true;
     }
