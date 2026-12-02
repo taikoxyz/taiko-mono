@@ -147,10 +147,10 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
 
 ## Before Submission
 
-1. **Deploy** the implementations (the Ethereum ones with `DeployProposal0030L1`). Each must be
-   constructed with its own chain's vault proxy as the vault immutable (`erc20Vault`,
-   `erc721Vault`, `erc1155Vault`); the fork tests check this. Verify them and record the six
-   addresses in `Proposal0030Base.sol` with a codediff link each. Review every pair:
+1. **Deploy** the implementations. Each must be constructed with its own chain's vault proxy as
+   the vault immutable (`erc20Vault`, `erc721Vault`, `erc1155Vault`); the fork tests check this.
+   Verify them and record the six addresses in `Proposal0030Base.sol` with a codediff link each.
+   Review every pair:
    `https://codediff.taiko.xyz/?addr=<old>&newimpl=<new>&chainid=<1|167000>` for each running
    implementation in [Scope](#scope).
 2. **Re-enumerate.** A bridged token deployed after the snapshot is not covered. These must print

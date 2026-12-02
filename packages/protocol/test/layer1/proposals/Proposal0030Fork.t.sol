@@ -421,7 +421,7 @@ contract Proposal0030ForkTest is Test {
     // ---------------------------------------------------------------
 
     /// @dev The Ethereum implementations: the constants once deployed, otherwise built from this
-    /// tree with the vault immutables `DeployProposal0030L1` must bake in.
+    /// tree with the vault immutables every deployment must bake in.
     function _l1Implementations(Proposal0030Base _harness)
         private
         returns (Proposal0030Base.Implementations memory impls_)
