@@ -343,8 +343,7 @@ abstract contract CommonTest is Test, Script {
     function predictVaultProxy() internal returns (address) {
         (VmSafe.CallerMode mode, address sender,) = vm.readCallers();
         if (
-            mode == VmSafe.CallerMode.RecurrentPrank
-                || mode == VmSafe.CallerMode.RecurrentBroadcast
+            mode == VmSafe.CallerMode.RecurrentPrank || mode == VmSafe.CallerMode.RecurrentBroadcast
         ) {
             return vm.computeCreateAddress(sender, vm.getNonce(sender) + 2);
         }

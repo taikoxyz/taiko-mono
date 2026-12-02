@@ -660,8 +660,7 @@ contract TestERC1155Vault is CommonTest {
         BridgedERC1155(payable(deployedContract)).upgradeTo(address(newBridgedContract));
 
         // ...it is upgraded by upgrading the vault to an implementation that names the new one.
-        ERC1155Vault newVaultImpl =
-            new ERC1155Vault(address(resolver), address(newBridgedContract));
+        ERC1155Vault newVaultImpl = new ERC1155Vault(address(resolver), address(newBridgedContract));
         vm.prank(deployer);
         tVault.upgradeTo(address(newVaultImpl));
 
