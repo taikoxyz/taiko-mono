@@ -106,12 +106,6 @@ byte for byte, and the fork tests pin all twelve runtime code hashes. The metada
 after a full `pnpm install`, because the remappings Foundry auto-detects from `node_modules` are
 part of the metadata.
 
-The same deployer created the L1 TaikoToken implementation at Ethereum block **26,541,364**.
-Its creation transaction matches the build from `main` at
-[`d4396bbf8`](https://github.com/taikoxyz/taiko-mono/commit/d4396bbf805848096636a155775bb0b4e7cd126e)
-byte for byte, including compiler metadata. Etherscan reports an Exact Match for this address.
-[Verified TaikoToken source](https://etherscan.io/address/0xb67664A773389E84B86686357F3556E2EBe2Af6F#code).
-
 If CodeDiff reports `Invalid API Key (#err2)`, compare the explorer sources locally. From an
 empty directory, use the chain ID and the old and new addresses from one table link. Cast reads
 `ETHERSCAN_API_KEY` from the environment.
