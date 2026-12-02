@@ -17,4 +17,11 @@ library LibSGXConstants {
         0xfeabd725eb5bb621b5c6a5071d1702bcbe06a643b42a0db8f381d5bc07dd81bf;
     bytes32 internal constant V0_9_0_SGXRETH_EDMM_MR_ENCLAVE =
         0x6f3c8c55ec62fe48b83e57463e8717aa9f8594418203c9520f0f80e6f4fc4d87;
+
+    bytes32 internal constant V0_10_0_SGXGETH_MR_ENCLAVE =
+        0x73d600c3adbc208e86c69b0cef95fd5083b958cc839edd5eb141042134d37a71;
+    bytes32 internal constant V0_10_0_SGXRETH_NON_EDMM_MR_ENCLAVE =
+        0x523012e6db12da04c57f16b0541473097ba0cfd326b9df57b8a6889b5a8cada1;
+    bytes32 internal constant V0_10_0_SGXRETH_EDMM_MR_ENCLAVE =
+        0xc4b576e64ffb489bb402c8823171496557e0d766b8b445619473c6eaba882cbb;
 }
