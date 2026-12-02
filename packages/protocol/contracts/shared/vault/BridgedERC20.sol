@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import "../common/EssentialContract.sol";
 import "../libs/LibNames.sol";
+import { BridgedTokenBase } from "./BridgedTokenBase.sol";
 import "./IBridgedERC20.sol";
 import "./LibBridgedToken.sol";
 import "@openzeppelin/contracts-upgradeable/token/ERC20/ERC20Upgradeable.sol";
@@ -15,7 +16,7 @@ import "./BridgedERC20_Layout.sol"; // DO NOT DELETE
 /// another chain.
 /// @custom:security-contact security@taiko.xyz
 contract BridgedERC20 is
-    EssentialContract,
+    BridgedTokenBase,
     IBridgedERC20,
     IBridgedERC20Initializable,
     IBridgedERC20Migratable,

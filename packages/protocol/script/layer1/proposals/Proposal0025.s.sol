@@ -97,6 +97,11 @@ contract Proposal0025 is BuildProposal {
     uint256 private constant _L1_CHAIN_ID = 1;
     uint256 private constant _L2_CHAIN_ID = 167_000;
 
+    // The resolver names the vault implementations of this proposal read. They are no longer in
+    // `LibNames`: vaults built from this tree do not read them.
+    bytes32 private constant _B_BRIDGED_ERC721 = bytes32("bridged_erc721");
+    bytes32 private constant _B_BRIDGED_ERC1155 = bytes32("bridged_erc1155");
+
     error ImplementationNotDeployed();
 
     function buildL1Actions() internal pure override returns (Controller.Action[] memory actions) {
@@ -141,10 +146,10 @@ contract Proposal0025 is BuildProposal {
         // NFT collection canonical on another chain revert, the fault Proposal0024 fixed for
         // `bridged_erc20`. The resolver already names both vaults and both bridges on both chains.
         actions[2] = _registerAction(
-            L1.SHARED_RESOLVER, _L1_CHAIN_ID, bytes32("bridged_erc721"), _d.bridgedErc721Impl
+            L1.SHARED_RESOLVER, _L1_CHAIN_ID, _B_BRIDGED_ERC721, _d.bridgedErc721Impl
         );
         actions[3] = _registerAction(
-            L1.SHARED_RESOLVER, _L1_CHAIN_ID, bytes32("bridged_erc1155"), _d.bridgedErc1155Impl
+            L1.SHARED_RESOLVER, _L1_CHAIN_ID, _B_BRIDGED_ERC1155, _d.bridgedErc1155Impl
         );
 
         // 4-5: Upgrade the mainnet ERC721 and ERC1155 vaults. The live implementations resolve
@@ -231,10 +236,10 @@ contract Proposal0025 is BuildProposal {
         //      actions 2 and 3: the legacy implementations `0x0167…010097` and `0x0167…010098`
         //      only implement the six-argument, AddressManager-based init.
         actions[5] = _registerAction(
-            L2.SHARED_RESOLVER, _L2_CHAIN_ID, bytes32("bridged_erc721"), _d.bridgedErc721Impl
+            L2.SHARED_RESOLVER, _L2_CHAIN_ID, _B_BRIDGED_ERC721, _d.bridgedErc721Impl
         );
         actions[6] = _registerAction(
-            L2.SHARED_RESOLVER, _L2_CHAIN_ID, bytes32("bridged_erc1155"), _d.bridgedErc1155Impl
+            L2.SHARED_RESOLVER, _L2_CHAIN_ID, _B_BRIDGED_ERC1155, _d.bridgedErc1155Impl
         );
 
         // 7-9: Upgrade the three L2 vaults. Each proxy is owned by the DelegateController, which

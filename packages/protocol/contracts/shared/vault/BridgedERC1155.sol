@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import "../common/EssentialContract.sol";
 import "../libs/LibNames.sol";
+import { BridgedTokenBase } from "./BridgedTokenBase.sol";
 import "./IBridgedERC1155.sol";
 import "./LibBridgedToken.sol";
 import "@openzeppelin/contracts-upgradeable/token/ERC1155/ERC1155Upgradeable.sol";
@@ -13,7 +14,7 @@ import "./BridgedERC1155_Layout.sol"; // DO NOT DELETE
 /// @notice Contract for bridging ERC1155 tokens across different chains.
 /// @custom:security-contact security@taiko.xyz
 contract BridgedERC1155 is
-    EssentialContract,
+    BridgedTokenBase,
     IBridgedERC1155,
     IBridgedERC1155Initializable,
     ERC1155Upgradeable
