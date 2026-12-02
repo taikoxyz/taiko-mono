@@ -63,15 +63,9 @@ later leaves each token's owner in place. On a beacon token `impl()` returns zer
 `upgradeTo` reverts. Previously deployed ERC-1967 tokens, including L2 TAIKO, keep their
 individual implementations and vault mappings.
 
-**ERC20 gas measurements.** With Foundry 1.4.2, solc 0.8.30 and the shared Osaka profile,
-the warm transfer benchmark used 4,929 gas through the vault beacon and 3,847 through the
-ERC-1967 proxy (+1,082). For a first-time inbound ERC20V2, the vault's
-`onMessageInvocation` used 508,796 gas at `d4396bbf8` versus 481,804 on its parent (+26,992).
-The proxy creation frame alone increased by 29,391 gas, including 27,000 to deposit 135
-additional runtime bytes (305 versus 170). These are fixture measurements. To reproduce
-the first receipt, trace `test_20Vault_receive_erc20_non_canonical_to_dest_chain_deploys_new_bridged_token_and_mints`
-at both commits with `-vvvv`, configuring the parent fixture's resolver registrations to use
-`BridgedERC20V2` so both tokens initialize to version 2.
+**Gas.** A token call through the vault beacon costs about 1,100 more gas than through an
+ERC-1967 proxy. Delivering a first-time ERC20 costs about 27,000 more, because the beacon
+proxy's runtime is 135 bytes larger. Both are Foundry fixture measurements.
 
 ## Deployment record
 
@@ -84,38 +78,26 @@ Deployer `0xc6e44270c52fe1da926c605a77afa45dbd2522e7`, block 26,535,206.
 Its release source was [`1bda695e4`](https://github.com/taikoxyz/taiko-mono/commit/1bda695e4834815c2e470cf4204085a2c2a877b6),
 with the same contracts tree as `e598875fe`. The fork test pins its runtime hash.
 
-The earlier BridgedERC20V2 deployments on Ethereum (`0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB`)
-and Taiko (`0xd39600c0055AE6F6acbFcc6a70230837273031C0`) predate #22460 and lack
-`upgradeBeaconTo`. Both are superseded.
-
 **All twelve vault and bridged-token implementations are deployed. Do not rerun either deployment
-script.** The deployer was `0xc6e44270c52fe1da926c605a77afa45dbd2522e7` on both chains.
-The creation receipts in the governance table above are at Ethereum block **26,540,199** and
-Taiko block **14,771,640**. Several addresses recur across chains with different contract types.
-Use the chain ID and address together.
+script.** The same deployer created them at Ethereum block **26,540,199** and Taiko block
+**14,771,640**. The governance table above links each creation transaction. Because one deployer
+served both chains, several addresses hold different contracts on each chain, so always pair an
+address with its chain ID. The deployer's earlier BridgedERC20V2 deployments
+(`0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB` on Ethereum, `0xd39600c0055AE6F6acbFcc6a70230837273031C0`
+on Taiko) predate #22460 and are superseded.
 
-All twelve creation transactions match the corresponding layer profile's compiled creation
-bytecode and ABI-encoded constructor arguments byte for byte at [`14e962fa2`](https://github.com/taikoxyz/taiko-mono/commit/14e962fa2e0e75064ee000afad6d83a67b853dd4).
-The deployed runtimes also match the local artifacts, including metadata, after masking the
-compiler-reported immutable offsets. The fork tests pin all twelve full on-chain runtime hashes
-and check the immutable bindings through the vault proxies and token implementations.
-
-The metadata hash matches only after a full `pnpm install`. Foundry then auto-detects the
-`optimism/`, `p256-verifier/`, `risc0-ethereum/`, `sp1-contracts/`, and `urc/` remappings
-from `node_modules`, and remappings are part of the metadata. With a partial install the
-executable code still matches, but the metadata hash does not.
+All twelve creation transactions match the compiled creation bytecode plus ABI-encoded constructor
+arguments at [`14e962fa2`](https://github.com/taikoxyz/taiko-mono/commit/14e962fa2e0e75064ee000afad6d83a67b853dd4)
+byte for byte, and the fork tests pin all twelve runtime code hashes. The metadata hash matches only
+after a full `pnpm install`, because the remappings Foundry auto-detects from `node_modules` are
+part of the metadata.
 
 Etherscan shows the TaikoToken implementation only as a Similar Match to
-`0xcc9AEbb03b8fe319cf92ba572407272e1f443f5a`. That contract is an identical build deployed
-earlier, at Ethereum block 26,535,094, by `0x1d2d1bb9d180541e88a6a682acf3f61c1605b190`. The
-same sender also deployed an L1 template at `0x76f5c29d114835de94155d4b6ff5a269bc24ba81`.
-Neither contract is used by this proposal. The two TaikoToken runtimes differ only in the
-contract's own address, which UUPS embeds as an immutable. The source Etherscan shows is
-therefore the deployed source, but the page names the other contract, and the TaikoToken
-codediff link loads that contract's verified source. Etherscan re-verifies a Similar Match as
-an exact match only after it whitelists the deployer. Until then, the `forge verify-bytecode`
-command below checks the creation bytecode independently. Run it at the TaikoToken deployment
-commit with `ETHERSCAN_API_KEY` and `L1_RPC` set.
+`0xcc9AEbb03b8fe319cf92ba572407272e1f443f5a`, an identical earlier build that this proposal does
+not use. The two runtimes differ only in the UUPS self-address immutable, so the source that
+Etherscan and the TaikoToken code diff show is the deployed source. Until Etherscan whitelists the deployer
+for an exact match, verify the creation bytecode at the TaikoToken release commit with
+`ETHERSCAN_API_KEY` and `L1_RPC` set.
 
 ```bash
 FOUNDRY_PROFILE=layer1 forge verify-bytecode 0x9A871574295b07d00afDbC3c4cFe26D230fa7810 \
@@ -127,8 +109,6 @@ FOUNDRY_PROFILE=layer1 forge verify-bytecode 0x9A871574295b07d00afDbC3c4cFe26D23
 After a full `pnpm install` at the release commit, run from `packages/protocol` with
 `ETHERSCAN_API_KEY`, `L1_RPC` and `L2_RPC` set. The token constructors bind each token to
 its local vault proxy. Each vault constructor ends with the new token logic address.
-Before broadcasting, the deployment scripts check all three outgoing vaults' resolvers,
-the ERC20 quota manager, and the resolver's owner and local vault registrations.
 
 ```bash
 verify() {
@@ -177,16 +157,11 @@ L1_FORK_URL="$L1_RPC" L2_FORK_URL="$L2_RPC" \
   FOUNDRY_PROFILE=layer1 forge test --match-contract '^Proposal0029(Fork)?Test$' -vv
 ```
 
-The committed [Proposal0029.action.md](Proposal0029.action.md) contains the production batch. Verify the seven L1
-actions and the six L2 actions nested in the final Bridge message. Both controller dry runs returned
-`DryrunSucceeded()` at the deployment blocks above. The fork tests use the deployed implementations.
-They pin the outgoing vault implementations and resolver entries before execution. They also
-exercise a previously deployed ERC20 on each chain and check a signed permit on a fresh ERC20V2.
-They create a token of each type with the outgoing vaults, then exercise inbound minting and
-outbound transfers for those tokens and for three first-time tokens after the upgrade. Inbound
-delivery simulates the Bridge context. Outbound transfers call the fork's Bridge and SignalService.
-On historical forks still running the Proposal0025 bridge, the tests apply the Proposal0027
-bridge upgrade locally before exercising transfers.
+The committed [Proposal0029.action.md](Proposal0029.action.md) holds the production batch: seven
+L1 actions, with the six L2 actions nested in the final Bridge message. Both dry runs revert with
+`DryrunSucceeded()`. The fork tests execute the batch against the deployed implementations and
+bridge existing and first-time tokens through all six vaults. On forks still running the
+Proposal0025 bridge, they apply the Proposal0027 upgrade first.
 
 ## Relay and reconcile
 
