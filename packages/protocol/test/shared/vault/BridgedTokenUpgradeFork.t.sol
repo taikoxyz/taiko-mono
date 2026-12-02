@@ -57,7 +57,8 @@ import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
 ///   which is also logged. Reading that range for every token would take about 60,000 requests;
 ///   set `BRIDGED_TOKEN_FORK_FULL_SCAN=all` to do it anyway, or `none` to skip it.
 /// On top of that, every storage slot the upgrade transaction writes is recorded, wherever it is,
-/// and must be one the upgrade is meant to write.
+/// and must be one the upgrade is meant to write. A slot that keeps its content but that the new
+/// implementation reads as something else shows in what the view functions answer, and only there.
 contract BridgedTokenUpgradeForkTest is Test {
     enum Kind {
         ERC20,
@@ -645,6 +646,7 @@ contract BridgedTokenUpgradeForkTest is Test {
         address tokenOwner = makeAddr("owner of a fresh bridged token");
         address holder = makeAddr("holder of a fresh bridged token");
         address canonical = makeAddr("canonical token on another chain");
+        // `BridgedERC721` and `BridgedERC1155` are initialized with the same call.
         bytes memory init = _kind == Kind.ERC20
             ? abi.encodeCall(
                 BridgedERC20V2.init,
@@ -671,7 +673,8 @@ contract BridgedTokenUpgradeForkTest is Test {
         vm.startPrank(holder);
         if (_kind == Kind.ERC20) IERC20(token).approve(_vault, 1);
         else if (_kind == Kind.ERC721) IERC721(token).approve(_vault, 1);
-        if (_kind != Kind.ERC20) IERC721(token).setApprovalForAll(_vault, true);
+        if (_kind == Kind.ERC721) IERC721(token).setApprovalForAll(_vault, true);
+        else if (_kind == Kind.ERC1155) IERC1155(token).setApprovalForAll(_vault, true);
         vm.stopPrank();
         vm.startPrank(tokenOwner);
         EssentialContract(token).transferOwnership(holder);
@@ -974,6 +977,7 @@ contract BridgedTokenUpgradeForkTest is Test {
         uint256[] memory amounts = new uint256[](1);
         amounts[0] = 5;
         assertEq(token.balanceOf(stranger, id), 0, "token id in use");
+        uint256 vaultBalance = token.balanceOf(_vault, id);
 
         if (token.paused()) {
             ++_paused;
@@ -1007,10 +1011,10 @@ contract BridgedTokenUpgradeForkTest is Test {
         // ...and burns what it was handed, the way it does for a transfer to the other chain.
         vm.prank(stranger);
         token.safeTransferFrom(stranger, _vault, id, 5, "");
-        assertEq(token.balanceOf(_vault, id), 5, "balance of the vault");
+        assertEq(token.balanceOf(_vault, id), vaultBalance + 5, "balance of the vault");
         vm.prank(_vault);
         token.burn(id, 5);
-        assertEq(token.balanceOf(_vault, id), 0, "balance of the vault after burn");
+        assertEq(token.balanceOf(_vault, id), vaultBalance, "balance of the vault after burn");
 
         // Nobody else mints.
         vm.prank(stranger);
@@ -1137,14 +1141,14 @@ contract BridgedTokenUpgradeForkTest is Test {
     }
 
     /// @dev Counts the tokens the vault no longer mints, because another bridged token replaced
-    /// them. The vaults live on the forks answer `canonicalToBridged`.
+    /// them. The vaults live on the forks answer `canonicalToBridged`; a vault that does not is
+    /// not one of them.
     function _countRegistration(Token calldata _t, address _vault) private {
         (bool ok, bytes memory data) = _vault.staticcall(
             abi.encodeWithSignature("canonicalToBridged(uint256,address)", _t.srcChainId, _t.ctoken)
         );
-        if (!ok || data.length != 32 || abi.decode(data, (address)) != _t.btoken) {
-            ++_notRegisteredInVault;
-        }
+        assertTrue(ok && data.length == 32, "the vault does not answer canonicalToBridged");
+        if (abi.decode(data, (address)) != _t.btoken) ++_notRegisteredInVault;
     }
 
     // ---------------------------------------------------------------
