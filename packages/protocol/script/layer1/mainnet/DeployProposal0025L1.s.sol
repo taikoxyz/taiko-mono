@@ -7,6 +7,7 @@ import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IResolver } from "src/shared/common/IResolver.sol";
 import { LibNames } from "src/shared/libs/LibNames.sol";
 import { BridgedERC1155 } from "src/shared/vault/BridgedERC1155.sol";
+import { BridgedERC20 } from "src/shared/vault/BridgedERC20.sol";
 import { BridgedERC721 } from "src/shared/vault/BridgedERC721.sol";
 import { ERC1155Vault } from "src/shared/vault/ERC1155Vault.sol";
 import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
@@ -126,7 +127,8 @@ contract DeployProposal0025L1 is Script {
                 && bridgeImpl.pauser() == LibL1Addrs.MULTISIG_ADMIN_TAIKO_ETH
                 && !bridgeImpl.recallEnabled() && vaultImpl.resolver() == LibL1Addrs.SHARED_RESOLVER
                 && address(vaultImpl.quotaManager()) == LibL1Addrs.QUOTA_MANAGER
-                && vaultImpl.implementation() == LibL1Addrs.BRIDGED_ERC20,
+                && vaultImpl.implementation() == LibL1Addrs.BRIDGED_ERC20
+                && BridgedERC20(LibL1Addrs.BRIDGED_ERC20).erc20Vault() == LibL1Addrs.ERC20_VAULT,
             ImmutableMismatch()
         );
         require(

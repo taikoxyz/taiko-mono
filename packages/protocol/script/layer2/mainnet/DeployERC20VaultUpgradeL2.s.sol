@@ -83,7 +83,8 @@ contract DeployERC20VaultUpgradeL2 is Script {
             BridgedERC20(_deployment.bridgedErc20Impl).erc20Vault() == LibL2Addrs.ERC20_VAULT
                 && vaultImpl.resolver() == LibL2Addrs.SHARED_RESOLVER
                 && address(vaultImpl.quotaManager()) == address(0)
-                && vaultImpl.implementation() == LibL2Addrs.BRIDGED_ERC20,
+                && vaultImpl.implementation() == LibL2Addrs.BRIDGED_ERC20
+                && BridgedERC20(LibL2Addrs.BRIDGED_ERC20).erc20Vault() == LibL2Addrs.ERC20_VAULT,
             ImmutableMismatch()
         );
     }

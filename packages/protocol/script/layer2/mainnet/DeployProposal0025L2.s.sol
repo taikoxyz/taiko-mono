@@ -7,6 +7,7 @@ import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { DefaultResolver } from "src/shared/common/DefaultResolver.sol";
 import { LibNames } from "src/shared/libs/LibNames.sol";
 import { BridgedERC1155 } from "src/shared/vault/BridgedERC1155.sol";
+import { BridgedERC20 } from "src/shared/vault/BridgedERC20.sol";
 import { BridgedERC721 } from "src/shared/vault/BridgedERC721.sol";
 import { ERC1155Vault } from "src/shared/vault/ERC1155Vault.sol";
 import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
@@ -110,7 +111,8 @@ contract DeployProposal0025L2 is Script {
                 && bridgeImpl.pauser() == address(0) && !bridgeImpl.recallEnabled()
                 && vaultImpl.resolver() == LibL2Addrs.SHARED_RESOLVER
                 && address(vaultImpl.quotaManager()) == address(0)
-                && vaultImpl.implementation() == LibL2Addrs.BRIDGED_ERC20,
+                && vaultImpl.implementation() == LibL2Addrs.BRIDGED_ERC20
+                && BridgedERC20(LibL2Addrs.BRIDGED_ERC20).erc20Vault() == LibL2Addrs.ERC20_VAULT,
             ImmutableMismatch()
         );
         require(

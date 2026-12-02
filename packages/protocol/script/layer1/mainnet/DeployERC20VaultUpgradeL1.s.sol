@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { Script, console2 } from "forge-std/src/Script.sol";
 import { LibL1Addrs } from "src/layer1/mainnet/LibL1Addrs.sol";
+import { BridgedERC20 } from "src/shared/vault/BridgedERC20.sol";
 import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
 
 /// @title DeployERC20VaultUpgradeL1
@@ -66,7 +67,8 @@ contract DeployERC20VaultUpgradeL1 is Script {
         require(
             _vaultImpl.resolver() == LibL1Addrs.SHARED_RESOLVER
                 && address(_vaultImpl.quotaManager()) == LibL1Addrs.QUOTA_MANAGER
-                && _vaultImpl.implementation() == LibL1Addrs.BRIDGED_ERC20,
+                && _vaultImpl.implementation() == LibL1Addrs.BRIDGED_ERC20
+                && BridgedERC20(LibL1Addrs.BRIDGED_ERC20).erc20Vault() == LibL1Addrs.ERC20_VAULT,
             ImmutableMismatch()
         );
     }
