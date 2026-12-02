@@ -205,11 +205,13 @@ abstract contract Proposal0028Assertions is Test {
         string[] memory targetParts = vm.split(_file, "\n- To (DAO Controller): `");
         require(targetParts.length == 2, MalformedActionFile());
         string memory targetLine = vm.split(targetParts[1], "\n")[0];
+        string[] memory targetField = vm.split(targetLine, "`");
         require(
-            keccak256(bytes(targetLine))
-                == keccak256(bytes(string.concat(vm.toString(DAO_CONTROLLER), "`"))),
+            targetField.length == 2 && bytes(targetField[0]).length == 42
+                && bytes(targetField[1]).length == 0,
             MalformedActionFile()
         );
+        require(vm.parseAddress(targetField[0]) == DAO_CONTROLLER, MalformedActionFile());
         raw_ = vm.parseBytes(vm.split(parts[1], "`")[0]);
         require(
             keccak256(raw_) == keccak256(abi.encode(_expectedActions())), NoncanonicalCalldata()
@@ -272,6 +274,16 @@ contract Proposal0028Test is Proposal0028Assertions {
         );
         vm.expectRevert(MalformedActionFile.selector);
         this.parseFile(file);
+    }
+
+    /// @notice Address casing does not change the strict anchored DAO target field.
+    function test_actionFile_AcceptsLowercaseTargetAddress() external pure {
+        string memory file = string.concat(
+            "# Proposal0028\n- To (DAO Controller): `0x75ba76403b13b26ad1bec70d6ee937314eeacd0a`\n- Calldata: `",
+            vm.toString(abi.encode(_expectedActions())),
+            "`\n"
+        );
+        assertEq(_parseFile(file), abi.encode(_expectedActions()));
     }
 
     /// @notice No L2 message or execution budget is part of this rotation.

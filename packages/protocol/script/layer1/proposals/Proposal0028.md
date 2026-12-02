@@ -14,6 +14,20 @@ constants remain available for historical proposals. MRSIGNER, attestation
 attribute policies, the official RISC0 router, and all contract implementations
 and owners remain unchanged.
 
+The [independent review](https://github.com/taikoxyz/taiko-mono/pull/22454#pullrequestreview-6127146979)
+observed all 45 Mainnet `Proved` events in blocks `26526679..26533879` using
+SGX-geth instance `3` plus the v0.9.0 SP1 aggregation key. This batch retires that
+reported production path at execution. Plan for its proving pause, and for
+finalization/new-checkpoint-dependent L2-to-L1 withdrawals to wait unless another
+accepted prover pair continues progress. [ZkRequiredVerifier](../../../contracts/layer1/verifiers/compose/ZkRequiredVerifier.sol)
+also accepts RISC0 + SP1; already-finalized withdrawal claims remain usable.
+
+For the planned SGX-geth + SP1 cutover, the pause ends only after new registration,
+the provider instance-ID switch and the first accepted real v0.10.0 proof restore
+progress. Registration or provider health alone is insufficient. Budget for
+registration, any chosen confirmation wait, provider readiness and SP1
+proving/submission latency; no maximum pause has been established here.
+
 ## Release provenance
 
 The release tag resolves to Raiko2 commit
@@ -108,7 +122,11 @@ not a replayable maintenance operation.
 ## Reproduce and simulate
 
 From `packages/protocol`, generate the action file with the normal print entry
-point. This is offline generation, without a wallet or transaction submission:
+point. This is offline generation, without a wallet or transaction submission.
+Compare the decoded **Calldata bytes**, not a whole-file Markdown diff: Prettier
+adds a blank line after the heading which the printer does not emit. Preserve a
+copy of the committed Calldata field before regenerating and compare that field
+byte for byte afterward; whitespace outside it is not part of the DAO payload:
 
 ```bash
 P=0028 pnpm proposal
@@ -155,13 +173,23 @@ L1_FORK_URL="$L1_RPC" FOUNDRY_PROFILE=layer1 \
   forge test --match-contract Proposal0028ForkTest -vv
 ```
 
-The recorded local rehearsal passed all three fork checks at block `26533727`,
+The recorded local rehearsal of the original three-case fork suite passed at block `26533727`,
 hash `0x826e44e23cf197bf97e369d28453826af5c99988508736effca3f6745b43528d`,
 using `L1_FORK_BLOCK=26533727`. The suite asserts the selected block but does not
 print its hash; record the environment override and an independent
 `cast block "$L1_FORK_BLOCK" --rpc-url "$L1_RPC"` readback with every run. Do not
 describe an overridden run as a rehearsal at the historical default, or count a
-run without `L1_FORK_URL` as a fork rehearsal.
+run without `L1_FORK_URL` as a fork rehearsal. The [independent review](https://github.com/taikoxyz/taiko-mono/pull/22454#pullrequestreview-6127146979)
+also reports passing those original three cases at the committed default and
+latest blocks; that report predates the added replay case and is not evidence
+for it.
+
+The current focused run passed **six unit tests** and **four fork tests**, with
+zero failures/skips. The four-case fork run, including absent-instance/full-batch
+replay rejection, used finalized block `26538915`, hash
+`0xaea884fc128de9bb003c37b8ceadb16c86a80524d7ca4ac795427b399580ea79`,
+with `L1_FORK_BLOCK=26538915`. These checks exercise allowlist rotation and
+retirement; they do not meet the real-proof acceptance gate below.
 
 For a fresh L1 simulation, call the Controller through read-only `eth_call`:
 
@@ -175,6 +203,90 @@ simulation. The package scripts named `proposal:dryrun:l1/l2` include transactio
 broadcasting and are not validation commands for this proposal. There is no L2
 leg to rehearse. Offline generation, fork simulation and read-only checks do not
 execute DAO governance or register any enclave instance.
+
+## Cutover readiness
+
+**NOT YET SATISFIED.** This PR contains a reviewed payload and configuration
+simulations, not evidence that the new production proof path works. The release
+has no fresh Mainnet workload/live-chain regression establishing this gate, and
+no accepted v0.10.0 SGX-geth + SP1 proof is attached here. PR review or merge does
+not authorize governance submission or execution. Do not submit the single-batch
+proposal with the acceptance or recovery gates open; all time-sensitive Safe,
+quote and staffing preparation must be complete before its earliest executable
+window. This documentation update performs none of those operational steps.
+
+### Required acceptance evidence before retirement
+
+Use one of these routes, with actual v0.10.0 proofs and the published identities:
+
+1. On a recorded Mainnet fork, execute the exact twenty committed actions through
+   the DAO Controller, then execute the exact registrar Safe registration batch
+   using real quotes and the deployed registration ABI. Register SGX-geth and the
+   selected non-EDMM SGX-reth variant. Call the live inbox's `prove(bytes,bytes)`
+   for that fork's next unproven range with a real v0.10.0 SGX-geth + SP1 proof.
+   Record successful verification and the resulting `Proved`/inbox state, with
+   the actual registered instance ID and new SP1 aggregation key. Mock proofs,
+   isolated verifier calls, allowlist writes, or the existing retirement fork
+   tests do not establish acceptance by the full inbox path.
+2. Alternatively, attach finalized accepted testnet transactions demonstrating
+   both v0.10.0 SGX-geth and SP1, with the same release identities and equivalent
+   verifier/registration policies, and explain any Mainnet differences. A
+   testnet SGX-geth + SGX-reth proof without SP1 is insufficient.
+
+The operator must attach this evidence and revalidate it against the intended
+cutover state; this PR does not claim either route has run:
+
+| Gate                             | Current status        | Evidence required to close it                                                                                                                                                                                                                                                                              |
+| -------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Real proof acceptance            | **NOT YET SATISFIED** | Chain ID, block number/hash, next-unproven proposal/block range, inbox and verifier addresses, exact release/image identities, proof/input hashes, registration and `prove` calldata, successful trace/receipts and resulting inbox state; or both accepted testnet transactions and equivalence analysis. |
+| Safe registration handoff        | **NOT YET SATISFIED** | Reserved nonce, Safe transaction hash and exact batch, threshold signatures, quote/key-address hashes, attestation/certificate validity window, successful caller-accurate simulation and execution operators.                                                                                             |
+| Provider and execution readiness | **NOT YET SATISFIED** | Earliest executable timestamp, staffed coverage and fallback RPC/gas plan, digest-pinned providers/SP1 worker ready, actual-ID update procedure, measured proof delivery plan, confirmation/reorg policy, pause budget and recovery trigger.                                                               |
+| Recovery package                 | **NOT YET SATISFIED** | Selected authorized route, actors and permission/approval evidence, exact restore calldata, usable fresh SGX-geth key/registration path and successful recovery rehearsal.                                                                                                                                 |
+
+### Prepare before the earliest executable window
+
+- Start the **registration hold at governance submission**, on **both** SGX
+  registries, and keep it through retirement and the coordinated replacement
+  registration. The submitted payload is frozen. Any registration/inventory or
+  relevant trust/authority change requires reassessment, refreshed simulation,
+  and regeneration before submission or a fresh proposal when needed afterward.
+  In particular an instance allocated ID `4` before retirement survives this
+  batch's `deleteInstances([3])`. A last-minute hold is insufficient.
+- Prepare the exact v0.10.0 provider images, quote/bootstrap material and unused
+  key addresses before execution. The intended SGX-reth registration is
+  **non-EDMM**, MRENCLAVE `0x523012e6db12da04c57f16b0541473097ba0cfd326b9df57b8a6889b5a8cada1`;
+  the EDMM value becomes trusted but is not to be registered in this cutover.
+  SGX-geth plus SP1 is the path whose acceptance closes the primary proving pause.
+- Prepare fresh quotes near the executable window, not seventeen-day-old quotes
+  merely because submission occurred earlier. Revalidate the complete parsed
+  quote, identity/TCB policy, certificate chain, revocation state and certificate
+  `notBefore`/`notAfter` at the intended execution time. The deployed verifier's
+  `INSTANCE_EXPIRY` bounds registered-instance lifetime; it is not a quote TTL.
+  Refresh quotes and re-sign the Safe transaction if its attestation material,
+  collateral, key address, nonce or intended validity window changes.
+- Before execution, reserve a registrar Safe nonce with its operators and obtain
+  threshold signatures for the exact `registerInstance` batch for SGX-geth and
+  non-EDMM SGX-reth, using each **deployed** ABI and verifier address. Rehearse it
+  as a call from the registrar after the twenty actions, with actual quotes.
+  Both registrars read as Safe `0x9CBeE534B5D8a6280e01a14844Ee8aF350399C7F`;
+  finalized block `26538884` (`0x9ceac618f473573f9bed4367c14c8249e8de64c809b65d80f800a97d7fd06faf`)
+  observed nonce `153`, threshold `4`, Safe version `1.4.1`. This is an observation,
+  **not a nonce reservation or a signed transaction**. Protect the reserved nonce
+  from unrelated Safe traffic and recheck it and signatures before execution.
+- Staff the earliest time governance becomes executable and arrange for Taiko's
+  operator to execute promptly then, followed immediately by the prepared Safe
+  transaction. Governance execution is permissionless once its timelock and
+  execution conditions are met; staffing does not grant exclusive timing
+  control. Do not assume the team can postpone execution after eligibility. All
+  readiness gates must therefore cover the earliest executable window, not a
+  privately chosen later slot. If readiness deteriorates after submission, use
+  a verified governance cancellation/recovery route before eligibility rather
+  than assuming execution can be held.
+- Pre-stage the recovery package below and the provider switch before execution.
+  Current `nextInstanceId = 4` is not an ID reservation. Derive IDs from the actual
+  registration returns/`InstanceAdded` events, verify address and validity, and
+  use them in both providers and their proof encoders. Never set `4` merely
+  because a prediction or a pre-signed registration expected it.
 
 ## Before execution
 
@@ -225,11 +337,11 @@ IDs `0..2` must have zero addresses; ID `3` must remain the reviewed old instanc
 (GETH `0x4671851681a276f8beb88d998f10be21b8e5ac95`, RETH
 `0x538432c550cc507d429c84aa05c2d63b0ca5fe55`). Stop and reassess the payload if
 ownership, trust state, instance IDs, or the registered addresses changed. A new
-old-release registration must not be left active by this batch. Coordinate
-registrations so this inventory stays valid until execution; repeat the fork
-simulation against the fresh pre-execution state. Hold new instance registrations
-during the final precheck/execution window so the reviewed inventory does not
-change underneath the retirement.
+old-release registration must not be left active by this batch. The registration
+hold must already have covered both registries since governance submission;
+repeat the fork simulation against the fresh pre-execution state. Any intervening
+registration or inventory drift blocks execution pending the reassessment or
+replacement proposal described above.
 
 Confirm the RISC0 verifier still points to official router
 `0x8eab2d97dfce405a1692a21b3ff3a172d593d319`, and that its released selector
@@ -258,35 +370,98 @@ done
 Require the router result to be the expected deployed 3.1 verifier, with code
 present; an absent or stopped route blocks use of the new RISC0 proofs. Record
 MRSIGNER, attestation policies and implementations before execution to compare
-afterward. Prepare the digest-pinned release images and their registration
-procedure separately; this proposal does not deploy services or register keys.
+afterward. Confirm all readiness evidence, pre-signed Safe registration and
+recovery preparation above are complete; this proposal does not deploy services
+or register keys.
+
+## Pre-staged recovery route
+
+Before submission/execution, prepare and rehearse a separate approved restore
+package for failure of v0.10.0 Mainnet proving. It must restore both the v0.9.0
+SP1 keys (both proposal/aggregation representations from this table) and a usable
+v0.9.0 SGX-geth instance. Merely selecting an old image or old instance `3` cannot
+restore the retired path.
+
+The source-established owner route is a new DAO-authorized call to
+[`MainnetDAOController.execute(bytes)`](../../../contracts/layer1/mainnet/MainnetDAOController.sol),
+which is `onlyOwner`, followed by the owner-only verifier/attester actions.
+The finalized authority readback above names the Controller owner as Taiko DAO
+`0x9CDf589C941ee81D75F34d3755671d614f7cf261`. Record its currently authorized
+proposal/execution route and approval/timelock requirements; an ordinary DAO
+cycle may leave a prolonged outage. The registrar Safe is not the verifier owner
+and cannot directly re-trust keys or call owner-only `addInstances`.
+
+An emergency alternative must be established before relying on a short recovery.
+The [governance plugin source](https://github.com/taikoxyz/dao-contracts/tree/76aae6e38f168f094800644778411244a424653c)
+uses EmergencyMultisig approvals and matching metadata/actions hashes to create
+a proposal on a destination OptimisticTokenVoting plugin; that plugin must have
+the required live permissions/settings to reach DAO execution and the Controller.
+It is not an unconditional direct multisig call to the verifier. Record the
+actual plugin/destination addresses, approvals, proposal expiry, reveal payload,
+permissions/conditions and successful full-calldata simulation. Empty-data
+permission probes do not establish or disprove that conditional route. **This
+emergency authority and pre-staged package are NOT YET VERIFIED here**; do not
+advertise an immediately available emergency rollback until this gate is closed.
+
+For the SGX-geth part, select and prove one authorized path on the deployed code:
+
+- Re-trust the old MRENCLAVE on the legacy attester and use the registrar to
+  register a fresh quote from a v0.9.0 enclave with a **fresh, never-registered
+  key/address**, rechecking all current attestation policies and quote validity.
+  The legacy attester's setter permits re-trust; verify the actual deployed
+  version rather than assuming newer permanent-revocation semantics apply.
+- Or have the DAO-authorized Controller call owner-only `addInstances` for a
+  separately approved, trusted fresh address. This bypasses quote registration
+  and therefore needs explicit trust justification; the registrar alone cannot
+  authorize it. Rehearse the deployed path's address, validity and expiry checks.
+
+In the [deployment-era verifier](https://github.com/taikoxyz/taiko-mono/blob/b73608696/packages/protocol/contracts/layer1/verifiers/SgxVerifier.sol),
+`deleteInstances` does not clear `addressRegistered`, and both registration paths
+reject a previously registered address. The deleted instance-3 key cannot simply
+be re-added or re-registered. Retain the old sealed-key directory separately for
+trusted recovery analysis, but possession of it neither restores authority nor
+makes its address registerable. Record the new recovery instance ID, update the
+old-release provider to it, and prove that the restored SGX-geth + SP1 pair is
+accepted. Include all identities, actors, exact calldata and rehearsal evidence
+in the recovery package before retiring the working production path.
 
 ## After execution and prover cutover
 
-1. Record the successful finalized DAO execution and its twenty `ActionExecuted`
-   events; compare each target, value and calldata with the generated batch.
-   All nine v0.9.0 identity flags must now be `false`, all nine v0.10.0 flags
-   `true`. Both old instance `3` addresses must be zero. With no intervening
-   registration, both `nextInstanceId` values remain `4`.
-2. Check that all owners, implementations, MRSIGNER/attribute policies and the
-   official RISC0 router still equal the pre-execution readback. Historical
-   v0.6/v0.8 trust flags remain disabled. No L2 execution or bridge event belongs
-   to this batch.
-3. Perform fresh quote/bootstrap and instance registration separately using the
-   exact final images and MRENCLAVE values in the release manifest. New instances
-   normally receive ID `4` if nothing registered in between; use the returned IDs
-   and verify their live addresses rather than assuming them. New allowlist
-   entries alone do not establish a usable registered prover.
-4. Drain and stop the previous Raiko2 process before starting a replacement in the
-   same persistence namespace. Persisted completed proof identities do not
-   include the SDK/image revision. Use a fresh runtime namespace or the documented
-   one-shot [proof-state cleanup procedure](https://github.com/taikoxyz/raiko2/blob/c2db759f4613ad488de339ab11677784daa39d69/docs/API.md#terminal-proof-cleanup),
-   and remove `runtime.startup_cleanup = ["proof"]` after a successful cutover.
-   This reset can discard provider checkpoints and cause duplicate proving cost;
-   follow the release's operator procedure. Reprove pending old-image work as
-   needed, using the newly trusted identities.
-5. Verify actual new-release proposal and aggregation proofs end to end on the
-   intended lanes, including new SGX instance IDs and RISC0 selector routing.
-   Monitor admission, proving and onchain acceptance before treating the service
-   cutover as complete. This PR's offline/fork checks establish payload behavior,
-   not live enclave registration or successful proof execution.
+1. Observe successful **canonical inclusion** of the DAO execution, recording
+   the receipt/block hash and twenty `ActionExecuted` events. Compare every target,
+   value and Calldata byte with the committed batch; all old flags must be `false`,
+   new flags `true`, and both instance `3` addresses zero. Without intervening
+   registration the counters remain `4`. Measure the reported SGX-geth + SP1
+   workload's pause from this execution; withdrawals requiring a new finalized
+   checkpoint can wait while that workload is unavailable.
+2. Follow the confirmation/reorg policy agreed before eligibility and promptly
+   submit the **already prepared and threshold-signed** registrar Safe batch on
+   the canonical post-governance state, after nonce/quote/attestation revalidation.
+   The rapid handoff observes canonical inclusion rather than waiting for finality
+   merely to collect audit evidence; record finality afterward. If operators elect
+   to require confirmations or finality first, include that wait in the pause
+   budget and publish the choice before execution. On a reorg or failed/missing
+   governance receipt, stop the handoff/provider submission and reconcile the
+   canonical governance state, Safe nonce and registrations before continuing.
+   Do not begin bootstrap, quote collection or signer coordination for the first
+   time now.
+   Verify successful registrations, actual IDs, key addresses and `validSince`;
+   only the planned non-EDMM SGX-reth variant is registered.
+3. Switch SGX-geth and SGX-reth providers to the actual newly registered IDs and
+   verify the IDs embedded in their proofs; start the digest-pinned v0.10.0 SP1
+   path. Drain and stop the previous Raiko2 process before replacing it within a
+   namespace. Use a fresh namespace or the documented one-shot
+   [proof-state cleanup procedure](https://github.com/taikoxyz/raiko2/blob/c2db759f4613ad488de339ab11677784daa39d69/docs/API.md#terminal-proof-cleanup)
+   to avoid reusing retired proof identities, and remove
+   `runtime.startup_cleanup = ["proof"]` after success. This can discard provider
+   checkpoints and incur duplicate proving cost; preserve old sealed material
+   separately and follow the reviewed recovery plan.
+4. Confirm real Mainnet acceptance of the first v0.10.0 SGX-geth + SP1 proof for
+   the required next range and resumed finalization/withdrawal progress. This is
+   post-execution confirmation of the hard pre-execution acceptance gate, not a
+   substitute for it. Health checks or registration receipts alone do not count.
+   Record finalized governance, registration and proof receipts for the audit trail.
+   Check unchanged owners, implementations, MRSIGNER/attribute policies, router
+   and historical disabled flags, and monitor latency/error rates. If acceptance
+   fails, activate the pre-staged authorized recovery plan and communicate the
+   ongoing pause; do not improvise ownership or key-reuse assumptions.

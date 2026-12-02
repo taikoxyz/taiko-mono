@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { Proposal0028Assertions } from "./Proposal0028.t.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
+import { LibBytes } from "src/shared/libs/LibBytes.sol";
 
 /// @notice Local EVM rehearsal at finalized mainnet block 26,533,663; never broadcasts.
 /// @dev Opt in with L1_FORK_URL. Historical default needs archive access; set L1_FORK_BLOCK
@@ -18,11 +19,7 @@ contract Proposal0028ForkTest is Proposal0028Assertions {
         bytes32 beforeConfig = _configHash();
         Controller.Action[] memory actions = _committedActions();
         assertEq(abi.encode(actions), abi.encode(_expectedActions()));
-        for (uint256 i; i < actions.length; ++i) {
-            vm.prank(DAO_CONTROLLER);
-            (bool success, bytes memory reason) = actions[i].target.call(actions[i].data);
-            if (!success) assembly { revert(add(reason, 32), mload(reason)) }
-        }
+        _executeAsDao(actions);
         _assertState(false, true, false);
         assertEq(_configHash(), beforeConfig, "owner/router/implementation/policy/config drift");
     }
@@ -50,6 +47,43 @@ contract Proposal0028ForkTest is Proposal0028Assertions {
         Controller(payable(DAO_CONTROLLER)).dryrun(abi.encode(actions));
         _assertState(true, false, true);
         assertEq(_configHash(), beforeConfig);
+    }
+
+    /// @notice Deployed verifiers reject absent deletions and a second batch without state drift.
+    function test_l1_RevertWhen_ReplayingBatchOrDeletingAbsentInstance() external {
+        if (!_fork()) return;
+        _assertState(true, false, true);
+        Controller.Action[] memory actions = _committedActions();
+        bytes32 beforeConfig = _configHash();
+        _executeAsDao(actions);
+        _assertState(false, true, false);
+        bytes4 expectedError = bytes4(keccak256("SGX_INVALID_INSTANCE()"));
+
+        for (uint256 i = 18; i < 20; ++i) {
+            vm.prank(DAO_CONTROLLER);
+            (bool success, bytes memory reason) = actions[i].target.call(actions[i].data);
+            assertFalse(success, "absent instance deletion accepted");
+            assertEq(reason, abi.encodePacked(expectedError), "unexpected deletion failure");
+        }
+        (bool replaySuccess, bytes memory replayReason) =
+            DAO_CONTROLLER.call(abi.encodeCall(Controller.dryrun, (abi.encode(actions))));
+        assertFalse(replaySuccess);
+        assertEq(
+            replayReason,
+            abi.encodeWithSelector(LibBytes.INNER_ERROR.selector, abi.encodePacked(expectedError)),
+            "batch replay did not fail on absent instance"
+        );
+        _assertState(false, true, false);
+        assertEq(_configHash(), beforeConfig, "failed replay/deletion changed configuration");
+    }
+
+    /// @dev Executes only local-fork calls, impersonating the existing DAO owner.
+    function _executeAsDao(Controller.Action[] memory _actions) private {
+        for (uint256 i; i < _actions.length; ++i) {
+            vm.prank(DAO_CONTROLLER);
+            (bool success, bytes memory reason) = _actions[i].target.call(_actions[i].data);
+            if (!success) assembly { revert(add(reason, 32), mload(reason)) }
+        }
     }
 
     /// @dev Creates a read-only public RPC fork, or explicitly skips when not configured.
@@ -95,7 +129,13 @@ contract Proposal0028ForkTest is Proposal0028Assertions {
             for (uint256 id; id < 4; ++id) {
                 (address addr, uint64 since) = verifier.instances(id);
                 if (id == 3 && _instanceActive) {
-                    assertTrue(addr != address(0));
+                    assertEq(
+                        addr,
+                        i == 18
+                            ? address(0x4671851681a276f8beb88d998F10be21b8E5ac95)
+                            : address(0x538432c550cC507d429C84Aa05c2D63b0CA5fE55),
+                        "instance 3 differs from the reviewed registration"
+                    );
                     assertGt(since, 0);
                 } else {
                     assertEq(addr, address(0));
@@ -201,11 +241,11 @@ contract Proposal0028ForkTest is Proposal0028Assertions {
         hash_ = keccak256(abi.encode(hash_, router));
         bytes32 signer = 0x48fa5bbad91d274735d238715913c8712a7505bb6d0dd832764bedb46d587013;
         for (uint256 i = 2; i < 4; ++i) {
-            (ok, router) = targets[i]
+            (bool signerOk, bytes memory signerTrust) = targets[i]
             .staticcall(abi.encodeWithSignature("trustedUserMrSigner(bytes32)", signer));
-            assertTrue(ok);
-            assertTrue(abi.decode(router, (bool)));
-            hash_ = keccak256(abi.encode(hash_, router));
+            assertTrue(signerOk);
+            assertTrue(abi.decode(signerTrust, (bool)));
+            hash_ = keccak256(abi.encode(hash_, signerTrust));
         }
     }
 }
