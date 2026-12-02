@@ -3,20 +3,20 @@ pragma solidity ^0.8.26;
 
 import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import { Script, console2 } from "forge-std/src/Script.sol";
+import { DevnetAnyVerifier } from "src/layer1/devnet/DevnetAnyVerifier.sol";
 import { SecureSgxVerifier } from "src/layer1/verifiers/SecureSgxVerifier.sol";
-import { DevnetAnyVerifier } from "src/layer1/verifiers/compose/DevnetAnyVerifier.sol";
+import { SGX_INSTANCE_EXPIRY } from "src/layer1/verifiers/SgxVerifier.sol";
 
 /// @title DeployEtnaDevnetVerifier
 /// @notice Deploys a dedicated Etna devnet composition configured with only SecureSgxVerifier.
+/// @dev MUST NOT be used on mainnet or public testnets.
+///
 /// @dev Requires PRIVATE_KEY, CONTRACT_OWNER, L1_CHAIN_ID, L2_CHAIN_ID, DCAP_ATTESTATION,
 /// SGX_REGISTRAR and SGX_INSTANCE_VALIDITY_DELAY in seconds. The trusted registrar vouches for
 /// quote freshness. The script leaves the enclave trust policy and instance registry at their
 /// constructor defaults. Inbox configuration is a separate operation.
 /// @custom:security-contact security@taiko.xyz
 contract DeployEtnaDevnetVerifier is Script {
-    // Matches the SecureSgxVerifier constructor bound, checked before broadcast.
-    uint64 private constant MAX_INSTANCE_VALIDITY_DELAY = 90 days;
-
     /// @notice Settings for the dedicated SGX sub-verifier.
     struct DeploymentConfig {
         uint256 l1ChainId;
@@ -79,7 +79,7 @@ contract DeployEtnaDevnetVerifier is Script {
         require(_config.sgxRegistrar != address(0), InvalidSgxRegistrar());
         require(
             _config.instanceValidityDelay > 0
-                && _config.instanceValidityDelay <= MAX_INSTANCE_VALIDITY_DELAY,
+                && _config.instanceValidityDelay <= SGX_INSTANCE_EXPIRY,
             InvalidInstanceValidityDelay()
         );
 
@@ -120,5 +120,5 @@ contract DeployEtnaDevnetVerifier is Script {
     error InvalidOwner();
     error InvalidSgxRegistrar();
     error InvalidInstanceValidityDelay();
-    error DcapAttestationHasNoCode(address dependency);
+    error DcapAttestationHasNoCode(address dcapAttestation);
 }

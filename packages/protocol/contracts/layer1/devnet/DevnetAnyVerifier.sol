@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-import { ComposeVerifier } from "./ComposeVerifier.sol";
+import { ComposeVerifier } from "../verifiers/compose/ComposeVerifier.sol";
 
 /// @title DevnetAnyVerifier
 /// @notice Etna devnet composition that requires at least one configured subproof to verify.
+/// @dev MUST NOT be used on mainnet or public testnets. Production uses ZkRequiredVerifier.
+///
 /// @dev ComposeVerifier requires strictly increasing verifier IDs and successful verification of
 /// every supplied subproof. A zero address disables its verifier type.
 /// @custom:security-contact security@taiko.xyz

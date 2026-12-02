@@ -2,9 +2,9 @@
 pragma solidity ^0.8.26;
 
 import { Test } from "forge-std/src/Test.sol";
+import { DevnetAnyVerifier } from "src/layer1/devnet/DevnetAnyVerifier.sol";
 import { IProofVerifier } from "src/layer1/verifiers/IProofVerifier.sol";
 import { ComposeVerifier } from "src/layer1/verifiers/compose/ComposeVerifier.sol";
-import { DevnetAnyVerifier } from "src/layer1/verifiers/compose/DevnetAnyVerifier.sol";
 
 contract DevnetArgumentVerifier is IProofVerifier {
     uint256 private immutable _id;

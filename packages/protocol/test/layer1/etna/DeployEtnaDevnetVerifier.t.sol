@@ -3,11 +3,11 @@ pragma solidity ^0.8.26;
 
 import { Test } from "forge-std/src/Test.sol";
 import { DeployEtnaDevnetVerifier } from "script/layer1/etna/DeployEtnaDevnetVerifier.s.sol";
+import { DevnetAnyVerifier } from "src/layer1/devnet/DevnetAnyVerifier.sol";
 import { LibPublicInput } from "src/layer1/verifiers/LibPublicInput.sol";
 import { SecureSgxVerifier } from "src/layer1/verifiers/SecureSgxVerifier.sol";
 import { SgxVerifier } from "src/layer1/verifiers/SgxVerifier.sol";
 import { ComposeVerifier } from "src/layer1/verifiers/compose/ComposeVerifier.sol";
-import { DevnetAnyVerifier } from "src/layer1/verifiers/compose/DevnetAnyVerifier.sol";
 
 contract DevnetDcapCodeFixture { }
 
@@ -89,6 +89,58 @@ contract DeployEtnaDevnetVerifierTest is Test {
         verifier.verifyProof(0, COMMITMENT, wrongDomain);
     }
 
+    function test_deploy_AcceptsExactInstanceExpiryAndPreservesGetter() external {
+        _config.instanceValidityDelay = _expiry();
+        DeployEtnaDevnetVerifier.VerifierAddresses memory addresses =
+            _script.deploy(_config, DEPLOYER_KEY);
+        SecureSgxVerifier sgx = SecureSgxVerifier(addresses.sgxReth);
+        assertEq(sgx.instanceValidityDelay(), sgx.INSTANCE_EXPIRY());
+        assertEq(sgx.INSTANCE_EXPIRY(), 90 days);
+        (bool ok, bytes memory result) =
+            address(sgx).staticcall(abi.encodeWithSignature("INSTANCE_EXPIRY()"));
+        assertTrue(ok, "original public constant getter remains callable");
+        assertEq(abi.decode(result, (uint64)), _config.instanceValidityDelay);
+    }
+
+    /// @dev Every environment input is a fixed synthetic fixture, never a caller's wallet.
+    function test_run_ReadsDocumentedEnvironmentAndWiresDedicatedVerifier() external {
+        vm.setEnv("PRIVATE_KEY", vm.toString(DEPLOYER_KEY));
+        vm.setEnv("L1_CHAIN_ID", vm.toString(_config.l1ChainId));
+        vm.setEnv("L2_CHAIN_ID", vm.toString(_config.l2ChainId));
+        vm.setEnv("CONTRACT_OWNER", vm.toString(_config.owner));
+        vm.setEnv("DCAP_ATTESTATION", vm.toString(_config.dcapAttestation));
+        vm.setEnv("SGX_REGISTRAR", vm.toString(_config.sgxRegistrar));
+        vm.setEnv("SGX_INSTANCE_VALIDITY_DELAY", vm.toString(VALIDITY_DELAY));
+        DeployEtnaDevnetVerifier.VerifierAddresses memory addresses = _script.run();
+        SecureSgxVerifier sgx = SecureSgxVerifier(addresses.sgxReth);
+        DevnetAnyVerifier verifier = DevnetAnyVerifier(addresses.proofVerifier);
+        assertEq(sgx.owner(), _config.owner);
+        assertEq(sgx.taikoChainId(), _config.l2ChainId);
+        assertEq(sgx.automataDcapAttestation(), _config.dcapAttestation);
+        assertEq(sgx.registrar(), _config.sgxRegistrar);
+        assertEq(sgx.instanceValidityDelay(), VALIDITY_DELAY);
+        assertEq(sgx.nextInstanceId(), 0);
+        assertEq(verifier.sgxRethVerifier(), address(sgx));
+        assertEq(verifier.sgxGethVerifier(), address(0));
+        assertEq(verifier.tdxGethVerifier(), address(0));
+        assertEq(verifier.opVerifier(), address(0));
+        assertEq(verifier.risc0RethVerifier(), address(0));
+        assertEq(verifier.sp1RethVerifier(), address(0));
+    }
+
+    /// @dev Reads the verifier's authoritative validity bound.
+    /// @return The existing public constant getter value.
+    function _expiry() private returns (uint64) {
+        SecureSgxVerifier verifier = new SecureSgxVerifier(
+            L2_CHAIN_ID,
+            _config.owner,
+            _config.dcapAttestation,
+            _config.sgxRegistrar,
+            uint64(VALIDITY_DELAY)
+        );
+        return verifier.INSTANCE_EXPIRY();
+    }
+
     function test_deploy_RevertWhen_PrivateKeyZero() external {
         vm.expectRevert(DeployEtnaDevnetVerifier.InvalidPrivateKey.selector);
         _script.deploy(_config, 0);
@@ -140,7 +192,7 @@ contract DeployEtnaDevnetVerifierTest is Test {
 
     function test_deploy_RevertWhen_InstanceValidityDelayOutsideBounds() external {
         uint256[3] memory invalid =
-            [uint256(0), uint256(90 days + 1), uint256(type(uint64).max) + 1];
+            [uint256(0), uint256(_expiry()) + 1, uint256(type(uint64).max) + 1];
         for (uint256 i; i < invalid.length; ++i) {
             _config.instanceValidityDelay = invalid[i];
             vm.expectRevert(DeployEtnaDevnetVerifier.InvalidInstanceValidityDelay.selector);
