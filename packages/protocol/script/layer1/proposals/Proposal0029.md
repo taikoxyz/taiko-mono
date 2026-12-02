@@ -33,14 +33,34 @@ slots, offsets, and types. The renunciation mapping is appended at slot 554.
 ## Governance actions
 
 This proposal assumes both legs of every applicable proposal through Proposal0028 have executed.
-The DAO Controller executes seven local actions on Ethereum and sends one governance message.
-The Taiko DelegateController executes its six actions with unordered execution ID `0`.
 
-| Order                 | Ethereum                                                                                             | Taiko                                                            |
-| --------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| First (Ethereum only) | Upgrade `L1.TAIKO_TOKEN` with `upgradeTo`. The proxy is already initialized to version 2.            | —                                                                |
-| Next three            | Upgrade the ERC20, ERC721 and ERC1155 vault proxies, in that order.                                  | Upgrade the corresponding local vault proxies in the same order. |
-| Last three            | Clear `bridged_erc20`, `bridged_erc721` and `bridged_erc1155` on the shared resolver for chain ID 1. | Clear the same names on the shared resolver for chain ID 167000. |
+**Ethereum: 8 actions, executed by the DAO Controller.**
+
+1. `upgradeTo` on the TaikoToken proxy `0x10dea67478c5F8C5E2D90e5E9B26dBe60c54d800`. The proxy is
+   already initialized to version 2.
+2. `upgradeTo` on the ERC20 vault proxy `0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab`.
+3. `upgradeTo` on the ERC721 vault proxy `0x0b470dd3A0e1C41228856Fb319649E7c08f419Aa`.
+4. `upgradeTo` on the ERC1155 vault proxy `0xaf145913EA4a56BE22E120ED9C24589659881702`.
+5. `registerAddress` on the shared resolver `0x8Efa01564425692d0a0838DC10E300BD310Cb43e`, setting
+   `bridged_erc20` for chain ID 1 to `address(0)`.
+6. The same for `bridged_erc721`.
+7. The same for `bridged_erc1155`.
+8. `sendMessage` on the L1 Bridge `0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC`, appended by
+   `BuildProposal`: the Taiko batch below to the DelegateController
+   `0xfA06E15B8b4c5BF3FC5d9cfD083d45c53Cbe8C7C`, with `gasLimit = 5_000_000`, no value or fee, and
+   `destOwner` = `PERMISSIONLESS_EXECUTOR` `0x4EBeC8a624ac6f01Bb6C7F13947E6Af3727319CA`.
+
+**Taiko: 6 actions, executed by the DelegateController with unordered execution ID `0`.**
+
+1. `upgradeTo` on the ERC20 vault proxy `0x1670000000000000000000000000000000000002`.
+2. `upgradeTo` on the ERC721 vault proxy `0x1670000000000000000000000000000000000003`.
+3. `upgradeTo` on the ERC1155 vault proxy `0x1670000000000000000000000000000000000004`.
+4. `registerAddress` on the shared resolver `0x2ea05A9CD06984Cf533a1829d8b0BE6289a43984`, setting
+   `bridged_erc20` for chain ID 167000 to `address(0)`.
+5. The same for `bridged_erc721`.
+6. The same for `bridged_erc1155`.
+
+Each upgrade's outgoing and new implementation, and each cleared resolver template:
 
 | Chain    | Contract      | Outgoing logic                               | New logic                                                                                                                                                                                                                                                                                        | Resolver template to clear                   | New token logic                                                                                                                                                                                                                                                                                  |
 | -------- | ------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
