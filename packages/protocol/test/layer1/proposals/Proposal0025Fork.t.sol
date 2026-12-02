@@ -263,8 +263,8 @@ contract Proposal0025ForkTest is Test {
         assertEq(resolver.resolve(1, LibNames.B_ERC1155_VAULT, true), address(0));
         assertEq(resolver.resolve(167_000, LibNames.B_ERC721_VAULT, true), address(0));
         assertEq(resolver.resolve(167_000, LibNames.B_ERC1155_VAULT, true), address(0));
-        assertEq(resolver.resolve(167_000, bytes32("bridged_erc721"), true), address(0));
-        assertEq(resolver.resolve(167_000, bytes32("bridged_erc1155"), true), address(0));
+        assertEq(resolver.resolve(167_000, LibNames.B_BRIDGED_ERC721, true), address(0));
+        assertEq(resolver.resolve(167_000, LibNames.B_BRIDGED_ERC1155, true), address(0));
 
         // Proposal0024's batch lands, and then anyone can retry the message.
         _ensureProposal0024ExecutedOnL2(relayer);
@@ -436,8 +436,8 @@ contract Proposal0025ForkTest is Test {
             L1.ERC1155_VAULT, _l1.erc1155VaultImpl, L1.SHARED_RESOLVER, L1.DAO_CONTROLLER
         );
         DefaultResolver resolver = DefaultResolver(L1.SHARED_RESOLVER);
-        assertEq(resolver.resolve(1, bytes32("bridged_erc721"), false), _l1.bridgedErc721Impl);
-        assertEq(resolver.resolve(1, bytes32("bridged_erc1155"), false), _l1.bridgedErc1155Impl);
+        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC721, false), _l1.bridgedErc721Impl);
+        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC1155, false), _l1.bridgedErc1155Impl);
     }
 
     /// @dev The cycle from the report: `_attacker` locks `_amount` of Ether for L2 and recalls it
@@ -778,9 +778,9 @@ contract Proposal0025ForkTest is Test {
         assertEq(resolver.resolve(1, LibNames.B_ERC1155_VAULT, false), L1.ERC1155_VAULT);
         assertEq(resolver.resolve(167_000, LibNames.B_ERC721_VAULT, false), L2.ERC721_VAULT);
         assertEq(resolver.resolve(167_000, LibNames.B_ERC1155_VAULT, false), L2.ERC1155_VAULT);
-        assertEq(resolver.resolve(167_000, bytes32("bridged_erc721"), false), _l2.bridgedErc721Impl);
+        assertEq(resolver.resolve(167_000, LibNames.B_BRIDGED_ERC721, false), _l2.bridgedErc721Impl);
         assertEq(
-            resolver.resolve(167_000, bytes32("bridged_erc1155"), false), _l2.bridgedErc1155Impl
+            resolver.resolve(167_000, LibNames.B_BRIDGED_ERC1155, false), _l2.bridgedErc1155Impl
         );
     }
 

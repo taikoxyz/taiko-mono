@@ -92,7 +92,7 @@ contract Proposal0024ForkTest is Test {
         assertEq(_implementationOf(L1.BRIDGE), _LIVE_BRIDGE_IMPL_L1, notPreUpgrade);
         assertEq(_implementationOf(L1.ERC20_VAULT), _LIVE_ERC20_VAULT_IMPL_L1, notPreUpgrade);
         assertEq(
-            DefaultResolver(L1.SHARED_RESOLVER).resolve(1, bytes32("bridged_erc20"), false),
+            DefaultResolver(L1.SHARED_RESOLVER).resolve(1, LibNames.B_BRIDGED_ERC20, false),
             _LIVE_BRIDGED_ERC20_L1,
             notPreUpgrade
         );
@@ -252,7 +252,7 @@ contract Proposal0024ForkTest is Test {
         private
     {
         assertEq(
-            DefaultResolver(L1.SHARED_RESOLVER).resolve(1, bytes32("bridged_erc20"), false),
+            DefaultResolver(L1.SHARED_RESOLVER).resolve(1, LibNames.B_BRIDGED_ERC20, false),
             _newImpl
         );
         assertEq(BridgedERC20(_newImpl).erc20Vault(), L1.ERC20_VAULT);
@@ -493,7 +493,7 @@ contract Proposal0024ForkTest is Test {
         assertEq(resolver.resolve(167_000, LibNames.B_BRIDGE, false), L2.BRIDGE);
         assertEq(resolver.resolve(1, LibNames.B_ERC20_VAULT, false), L1.ERC20_VAULT);
         assertEq(resolver.resolve(167_000, LibNames.B_ERC20_VAULT, false), L2.ERC20_VAULT);
-        assertEq(resolver.resolve(167_000, bytes32("bridged_erc20"), false), _l2.bridgedErc20Impl);
+        assertEq(resolver.resolve(167_000, LibNames.B_BRIDGED_ERC20, false), _l2.bridgedErc20Impl);
     }
 
     /// @dev Storage survived the bridge's 1.10.0 to main jump, the new immutables read as

@@ -52,7 +52,7 @@ contract Proposal0024Test is Test {
         _assertUpgrades(actions[0], L1.BRIDGE, BRIDGE_NEW_IMPL_L1);
         _assertUpgrades(actions[1], L1.ERC20_VAULT, ERC20_VAULT_NEW_IMPL_L1);
         _assertRegistersOn(
-            actions[2], L1.SHARED_RESOLVER, 1, bytes32("bridged_erc20"), BRIDGED_ERC20_NEW_IMPL_L1
+            actions[2], L1.SHARED_RESOLVER, 1, LibNames.B_BRIDGED_ERC20, BRIDGED_ERC20_NEW_IMPL_L1
         );
     }
 
@@ -85,7 +85,7 @@ contract Proposal0024Test is Test {
         _assertRegisters(actions[1], 167_000, LibNames.B_BRIDGE, L2.BRIDGE);
         _assertRegisters(actions[2], 1, LibNames.B_ERC20_VAULT, L1.ERC20_VAULT);
         _assertRegisters(actions[3], 167_000, LibNames.B_ERC20_VAULT, L2.ERC20_VAULT);
-        _assertRegisters(actions[4], 167_000, bytes32("bridged_erc20"), BRIDGED_ERC20_NEW_IMPL_L2);
+        _assertRegisters(actions[4], 167_000, LibNames.B_BRIDGED_ERC20, BRIDGED_ERC20_NEW_IMPL_L2);
         _assertUpgrades(actions[5], L2.ERC20_VAULT, ERC20_VAULT_NEW_IMPL_L2);
         _assertUpgrades(actions[6], L2.BRIDGE, BRIDGE_NEW_IMPL_L2);
     }
@@ -125,7 +125,7 @@ contract Proposal0024Test is Test {
             actions[2],
             L1.SHARED_RESOLVER,
             1,
-            bytes32("bridged_erc20"),
+            LibNames.B_BRIDGED_ERC20,
             DEPLOYED_BRIDGED_ERC20_IMPL_L1
         );
         assertEq(actions[3].target, L1.BRIDGE);
@@ -176,7 +176,7 @@ contract Proposal0024Test is Test {
             actions[2],
             L1.SHARED_RESOLVER,
             1,
-            bytes32("bridged_erc20"),
+            LibNames.B_BRIDGED_ERC20,
             DEPLOYED_BRIDGED_ERC20_IMPL_L1
         );
     }
@@ -196,7 +196,7 @@ contract Proposal0024Test is Test {
             actions[4].data,
             abi.encodeCall(
                 DefaultResolver.registerAddress,
-                (uint256(167_000), bytes32("bridged_erc20"), DEPLOYED_BRIDGED_ERC20_IMPL_L2)
+                (uint256(167_000), LibNames.B_BRIDGED_ERC20, DEPLOYED_BRIDGED_ERC20_IMPL_L2)
             )
         );
         _assertUpgrades(actions[5], L2.ERC20_VAULT, DEPLOYED_ERC20_VAULT_IMPL_L2);

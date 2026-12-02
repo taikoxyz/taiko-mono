@@ -243,10 +243,10 @@ contract Proposal0025Test is Test {
         _assertUpgrades(_actions[0], L1.BRIDGE, _d.bridgeImpl);
         _assertUpgrades(_actions[1], L1.ERC20_VAULT, _d.erc20VaultImpl);
         _assertRegisters(
-            _actions[2], L1.SHARED_RESOLVER, 1, bytes32("bridged_erc721"), _d.bridgedErc721Impl
+            _actions[2], L1.SHARED_RESOLVER, 1, LibNames.B_BRIDGED_ERC721, _d.bridgedErc721Impl
         );
         _assertRegisters(
-            _actions[3], L1.SHARED_RESOLVER, 1, bytes32("bridged_erc1155"), _d.bridgedErc1155Impl
+            _actions[3], L1.SHARED_RESOLVER, 1, LibNames.B_BRIDGED_ERC1155, _d.bridgedErc1155Impl
         );
         _assertUpgrades(_actions[4], L1.ERC721_VAULT, _d.erc721VaultImpl);
         _assertUpgrades(_actions[5], L1.ERC1155_VAULT, _d.erc1155VaultImpl);
@@ -279,14 +279,14 @@ contract Proposal0025Test is Test {
             _actions[5],
             L2.SHARED_RESOLVER,
             167_000,
-            bytes32("bridged_erc721"),
+            LibNames.B_BRIDGED_ERC721,
             _d.bridgedErc721Impl
         );
         _assertRegisters(
             _actions[6],
             L2.SHARED_RESOLVER,
             167_000,
-            bytes32("bridged_erc1155"),
+            LibNames.B_BRIDGED_ERC1155,
             _d.bridgedErc1155Impl
         );
         _assertUpgrades(_actions[7], L2.ERC721_VAULT, _d.erc721VaultImpl);
