@@ -243,7 +243,7 @@ contract TestGenerateGenesis is Test {
 
         // The predeployed vault names the predeployed bridged token implementation.
         address bridgedTokenImpl = getPredeployedContractAddress("BridgedERC20Impl");
-        assertEq(bridgedTokenImpl, erc20VaultProxy.bridgedTokenImpl());
+        assertEq(bridgedTokenImpl, erc20VaultProxy.implementation());
 
         vm.startPrank(addressManager.owner());
         addressManager.registerAddress(1, "bridge", bridgeAddress);
@@ -262,7 +262,7 @@ contract TestGenerateGenesis is Test {
 
         vm.stopPrank();
 
-        assertEq(bridgedTokenImpl, erc20VaultProxy.bridgedTokenImpl());
+        assertEq(bridgedTokenImpl, erc20VaultProxy.implementation());
     }
 
     function testERC721Vault() public {
@@ -277,7 +277,7 @@ contract TestGenerateGenesis is Test {
 
         // The predeployed vault names the predeployed bridged token implementation.
         address bridgedTokenImpl = getPredeployedContractAddress("BridgedERC721Impl");
-        assertEq(bridgedTokenImpl, ERC721Vault(erc721VaultAddress).bridgedTokenImpl());
+        assertEq(bridgedTokenImpl, ERC721Vault(erc721VaultAddress).implementation());
 
         vm.startPrank(addressManager.owner());
         addressManager.registerAddress(1, "bridge", bridgeAddress);
@@ -294,7 +294,7 @@ contract TestGenerateGenesis is Test {
 
         vm.stopPrank();
 
-        assertEq(bridgedTokenImpl, ERC721Vault(erc721VaultAddress).bridgedTokenImpl());
+        assertEq(bridgedTokenImpl, ERC721Vault(erc721VaultAddress).implementation());
     }
 
     function testERC1155Vault() public {
@@ -309,7 +309,7 @@ contract TestGenerateGenesis is Test {
 
         // The predeployed vault names the predeployed bridged token implementation.
         address bridgedTokenImpl = getPredeployedContractAddress("BridgedERC1155Impl");
-        assertEq(bridgedTokenImpl, ERC1155Vault(erc1155VaultProxyAddress).bridgedTokenImpl());
+        assertEq(bridgedTokenImpl, ERC1155Vault(erc1155VaultProxyAddress).implementation());
 
         vm.startPrank(addressManager.owner());
         addressManager.registerAddress(1, "bridge", bridgeProxyAddress);
@@ -326,7 +326,7 @@ contract TestGenerateGenesis is Test {
 
         vm.stopPrank();
 
-        assertEq(bridgedTokenImpl, ERC1155Vault(erc1155VaultProxyAddress).bridgedTokenImpl());
+        assertEq(bridgedTokenImpl, ERC1155Vault(erc1155VaultProxyAddress).implementation());
     }
 
     function testSignalService() public {

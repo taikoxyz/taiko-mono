@@ -58,10 +58,10 @@ contract TestERC20Vault_quotaRecall is CommonTest {
         eVault = deployERC20Vault();
         qm = deployQuotaManager(address(0), address(eVault));
         // The upgrade keeps the bridged token implementation the vault was deployed with.
-        address bridgedTokenImpl = eVault.bridgedTokenImpl();
+        address bridgedTokenImpl = eVault.implementation();
         eVault.upgradeTo(address(new ERC20Vault(address(resolver), address(qm), bridgedTokenImpl)));
         assertEq(address(eVault.quotaManager()), address(qm));
-        assertEq(eVault.bridgedTokenImpl(), bridgedTokenImpl);
+        assertEq(eVault.implementation(), bridgedTokenImpl);
 
         eERC20Token1 = new FreeMintERC20Token("ERC20", "ERC20");
         eERC20Token1.mint(address(eVault));
