@@ -37,18 +37,26 @@ import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
 /// `fixtures/bridged_tokens_l2.json`, together with sample holders taken from their Transfer logs;
 /// everything else is read from the fork.
 /// @dev Skipped unless `L1_FORK_URL` / `L2_FORK_URL` are set, because CI configures no RPC
-/// endpoints. The forks are taken at the latest block, so the endpoints need no archive state.
-/// Run with:
+/// endpoints. The forks are taken at the latest block, not at the block the fixtures were written
+/// at (their `forkHint`), so that an endpoint without archive state will do. The chain may have
+/// moved since: a token that is not in the fixture is not tested, a token whose owner changed
+/// fails, and a token that runs another implementation than the fixture says is tested against the
+/// one it runs, with a note in the log. Run with:
 ///
 ///   L1_FORK_URL=<l1 rpc> L2_FORK_URL=<l2 rpc> \
 ///     FOUNDRY_PROFILE=shared forge test --match-path test/shared/vault/BridgedTokenUpgradeFork.t.sol -vv
 ///
-/// @dev Every storage slot the upgrade transaction writes is recorded, for every token, and must
-/// be one the upgrade is meant to write. In addition, the slots the storage layout of the new
-/// implementation declares are compared before and after for every token, and the whole range
-/// `[0, FULL_SCAN_SLOTS)` for one token per implementation that is live today, which is also
-/// logged: reading it for every token would take about 60,000 requests. Set
-/// `BRIDGED_TOKEN_FORK_FULL_SCAN=all` to read it for every token, or `none` for none.
+/// @dev What is compared before and after the upgrade of a token:
+/// - what its view functions answer, including the balances, allowances, permit nonces, token
+///   holders and approvals of the sample holders and token ids. This is how the content of its
+///   mappings is covered;
+/// - the storage slots the layout of the new implementation declares, by their raw content, and
+///   the ERC-1967 slots;
+/// - for one token per implementation that is live today, every slot below `_FULL_SCAN_SLOTS`,
+///   which is also logged. Reading that range for every token would take about 60,000 requests;
+///   set `BRIDGED_TOKEN_FORK_FULL_SCAN=all` to do it anyway, or `none` to skip it.
+/// On top of that, every storage slot the upgrade transaction writes is recorded, wherever it is,
+/// and must be one the upgrade is meant to write.
 contract BridgedTokenUpgradeForkTest is Test {
     enum Kind {
         ERC20,
@@ -140,6 +148,7 @@ contract BridgedTokenUpgradeForkTest is Test {
     uint256 private _migratingOut;
     uint256 private _notRegisteredInVault;
     uint256 private _fullScans;
+    uint256 private _implDiffersFromFixture;
     mapping(string what => uint256 tokens) private _notAnsweredBefore;
     string[] private _notAnsweredBeforeKeys;
     mapping(address impl => bool scanned) private _implScanned;
@@ -258,6 +267,7 @@ contract BridgedTokenUpgradeForkTest is Test {
 
         tokenOwner_ = EssentialContract(token).owner();
         assertTrue(tokenOwner_ != address(0), "no owner");
+        assertEq(tokenOwner_, _t.owner, "owner differs from the fixture");
     }
 
     /// @dev What the token answers and what its storage holds before the upgrade.
@@ -675,9 +685,11 @@ contract BridgedTokenUpgradeForkTest is Test {
             if (!_withInit2 || slot > _SLOT_EIP712_VERSION) {
                 assertEq(_after[i], _before[i], what);
             } else if (slot == _SLOT_INITIALIZED) {
-                // `_initialized` goes from 1 to 2; `_initializing`, next to it, is false again.
-                assertEq(uint256(_before[i]), 1, what);
-                assertEq(uint256(_after[i]), 2, what);
+                // `_initialized`, the lowest byte, goes from 1 to 2. The rest of the slot, which
+                // holds `_initializing` next to it, is what it was.
+                assertEq(uint8(uint256(_before[i])), 1, what);
+                assertEq(uint8(uint256(_after[i])), 2, what);
+                assertEq(uint256(_after[i]) >> 8, uint256(_before[i]) >> 8, what);
             } else if (slot == _SLOT_EIP712_HASHED_NAME || slot == _SLOT_EIP712_HASHED_VERSION) {
                 assertEq(_after[i], bytes32(0), what);
             } else if (slot == _SLOT_EIP712_NAME) {
@@ -976,8 +988,11 @@ contract BridgedTokenUpgradeForkTest is Test {
             return;
         }
 
+        // At the latest block: the fixture's `forkHint` is the block the fixture was written at,
+        // which an endpoint without archive state no longer serves.
         vm.createSelectFork(url);
         assertEq(block.chainid, _chain.chainId, "fork of another chain");
+        assertEq(vm.parseJsonUint(json, ".chainId"), block.chainid, "fixture of another chain");
 
         // One new implementation for all tokens of the kind, bound to the vault proxy.
         address vault;
@@ -1002,10 +1017,17 @@ contract BridgedTokenUpgradeForkTest is Test {
             if (_tokensPerImpl[impl]++ == 0) _impls.push(impl);
             // By default, the first token of every implementation that is live gets a full scan.
             bool fullScan = _equal(scan, "all") || (!_equal(scan, "none") && !_implScanned[impl]);
-            _implScanned[impl] = true;
+            // The fork is taken at the latest block, so a token may have been upgraded since the
+            // fixture was written. It is tested all the same, against what it runs now.
+            if (impl != tokens[i].impl) {
+                ++_implDiffersFromFixture;
+                console2.log("NOTE", tokens[i].btoken, "no longer runs the implementation of");
+                console2.log("     the fixture", tokens[i].impl, "but", impl);
+            }
 
-            try this.upgradeAndCheck(tokens[i], vault, newImpl, fullScan) { }
-            catch (bytes memory reason) {
+            try this.upgradeAndCheck(tokens[i], vault, newImpl, fullScan) {
+                _implScanned[impl] = true;
+            } catch (bytes memory reason) {
                 ++failures;
                 console2.log("FAILED", tokens[i].btoken, "on implementation", impl);
                 console2.log("      ", _reason(reason));
@@ -1034,6 +1056,7 @@ contract BridgedTokenUpgradeForkTest is Test {
         console2.log("  migrating out:                   ", _migratingOut);
         console2.log("  no longer registered in the vault:", _notRegisteredInVault);
         console2.log("  full storage scans:              ", _fullScans);
+        console2.log("  implementation differs from the fixture:", _implDiffersFromFixture);
         for (uint256 i; i < _impls.length; ++i) {
             console2.log("  tokens on implementation", _impls[i], _tokensPerImpl[_impls[i]]);
         }
@@ -1181,14 +1204,21 @@ contract BridgedTokenUpgradeForkTest is Test {
         return keccak256(bytes(_a)) == keccak256(bytes(_b));
     }
 
-    /// @dev The reason a token failed, readable when it is a revert string or a failed assertion.
+    /// @dev The reason a token failed: the message of a revert string (`Error(string)`) or of a
+    /// failed assertion (forge's `CheatcodeError(string)`), and the raw revert data otherwise.
     function _reason(bytes memory _revertData) private pure returns (string memory) {
         if (_revertData.length < 68) return vm.toString(_revertData);
+        bytes4 selector = bytes4(_revertData);
+        if (
+            selector != bytes4(keccak256("Error(string)"))
+                && selector != bytes4(keccak256("CheatcodeError(string)"))
+        ) {
+            return vm.toString(_revertData);
+        }
         bytes memory payload = new bytes(_revertData.length - 4);
         for (uint256 i; i < payload.length; ++i) {
             payload[i] = _revertData[i + 4];
         }
-        // `Error(string)` and the error of a failed assertion both carry a single string.
         return abi.decode(payload, (string));
     }
 }
