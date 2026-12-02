@@ -66,7 +66,7 @@ Each upgrade's outgoing and new implementation, and each cleared resolver templa
 
 | Chain    | Contract      | Outgoing logic                               | New logic                                                                                                                                                                                                                                                                                        | Resolver template to clear                   | New token logic                                                                                                                                                                                                                                                                                  |
 | -------- | ------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Ethereum | TaikoToken    | `0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106` | [`0x9A871574295b07d00afDbC3c4cFe26D230fa7810`](https://codediff.taiko.xyz/?addr=0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106&newimpl=0x9A871574295b07d00afDbC3c4cFe26D230fa7810&chainid=1) ([tx](https://etherscan.io/tx/0x0dc54d447b9cdbe32fa4deabba9825d1e1d49ee5c491eb2e06fcbe0c363d3550))      | —                                            | —                                                                                                                                                                                                                                                                                                |
+| Ethereum | TaikoToken    | `0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106` | [`0xb67664A773389E84B86686357F3556E2EBe2Af6F`](https://codediff.taiko.xyz/?addr=0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106&newimpl=0xb67664A773389E84B86686357F3556E2EBe2Af6F&chainid=1) ([tx](https://etherscan.io/tx/0xf8289a7d395385131fcf2817fd8a6b3f2e8ff5a5669c896fc90254ec0f941857))      | —                                            | —                                                                                                                                                                                                                                                                                                |
 | Ethereum | ERC20 vault   | `0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92` | [`0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D`](https://codediff.taiko.xyz/?addr=0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92&newimpl=0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D&chainid=1) ([tx](https://etherscan.io/tx/0xdfc33119d98ea990bb2ba37cf6084da3d4b9dfdcf954e48db4310e3dd97dc355))      | `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b` | [`0xA51B040b4E6eBB1c484131eF42589b26deCe74B9`](https://codediff.taiko.xyz/?addr=0x9ccB9eBa4335096c5B64f050C3c734632D497c3b&newimpl=0xA51B040b4E6eBB1c484131eF42589b26deCe74B9&chainid=1) ([tx](https://etherscan.io/tx/0xea336213c9dfdd6282084499f53822c4b4acd0a6887383da4a983adc47bef3ee))      |
 | Ethereum | ERC721 vault  | `0x611f3Dc278A14b6ED14410Cd9d56E1721cf33802` | [`0xF166BEEc87503e997c88b090605F25f31F65A628`](https://codediff.taiko.xyz/?addr=0x611f3Dc278A14b6ED14410Cd9d56E1721cf33802&newimpl=0xF166BEEc87503e997c88b090605F25f31F65A628&chainid=1) ([tx](https://etherscan.io/tx/0x5badd201bd0ea821b2beddbea6b280d9e6b5438b8f18a60ca0b0d382d2a06c0c))      | `0xD9c9dB7519011437C54BCD32495c0347A410bc4D` | [`0x94563F84f8B5Bb5d54695a4b875e64856b5e592A`](https://codediff.taiko.xyz/?addr=0xD9c9dB7519011437C54BCD32495c0347A410bc4D&newimpl=0x94563F84f8B5Bb5d54695a4b875e64856b5e592A&chainid=1) ([tx](https://etherscan.io/tx/0x08976f258d1e8b61473cbf8abe02f68fc2cbd3226bf76563eb2cf35beb61f597))      |
 | Ethereum | ERC1155 vault | `0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E` | [`0xd1164BF04da699FAc42188D8a5d0561611850Ee8`](https://codediff.taiko.xyz/?addr=0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E&newimpl=0xd1164BF04da699FAc42188D8a5d0561611850Ee8&chainid=1) ([tx](https://etherscan.io/tx/0xbb107e40440fd6ef570f63a4f2156430c4fee412a893d91c362600cad033a7c4))      | `0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e` | [`0x10050d29cD19a7B18D0A34106965FAf318694ABF`](https://codediff.taiko.xyz/?addr=0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e&newimpl=0x10050d29cD19a7B18D0A34106965FAf318694ABF&chainid=1) ([tx](https://etherscan.io/tx/0x4248e4f55cd0f70b500460782b1e7619eeb273d7b132a41beadfd6cdfd330aa7))      |
@@ -106,20 +106,11 @@ byte for byte, and the fork tests pin all twelve runtime code hashes. The metada
 after a full `pnpm install`, because the remappings Foundry auto-detects from `node_modules` are
 part of the metadata.
 
-The L1 TaikoToken creation transaction matches its release build at
-[`1bda695e4`](https://github.com/taikoxyz/taiko-mono/commit/1bda695e4834815c2e470cf4204085a2c2a877b6)
-byte for byte. In TaikoToken's compiler inputs, #22460 changed only a comment and whitespace
-in `LibNames.sol`. Building at post-#22460 `main` (`d4396bbf8`) produces identical executable
-code and a different Solidity metadata hash. The proposal uses the original release.
-
-On 2026-12-02 the Etherscan V2 API returned verified source directly for all twelve vault and
-bridged-token implementations. For L1 TaikoToken it reported a Similar Match to the earlier
-`0xcc9AEbb03B8fE319cF92bA572407272E1F443F5a` deployment. The runtimes differ only in the UUPS
-self-address immutable. Resubmitting the original release input returned `Already Verified` and
-the proposal address still showed a Similar Match. Before voting, the deployer should verify
-ownership with Etherscan, request permission to reverify, and confirm Exact Match on the proposal
-address. Also check that all thirteen CodeDiff links in the governance table render their diffs.
-[Etherscan's Similar Match verification procedure](https://info.etherscan.com/update-on-similar-match-contract-verification/).
+The same deployer created the L1 TaikoToken implementation at Ethereum block **26,541,364**.
+Its creation transaction matches the build from `main` at
+[`d4396bbf8`](https://github.com/taikoxyz/taiko-mono/commit/d4396bbf805848096636a155775bb0b4e7cd126e)
+byte for byte, including compiler metadata. Etherscan reports an Exact Match for this address.
+[Verified TaikoToken source](https://etherscan.io/address/0xb67664A773389E84B86686357F3556E2EBe2Af6F#code).
 
 If CodeDiff reports `Invalid API Key (#err2)`, compare the explorer sources locally. From an
 empty directory, use the chain ID and the old and new addresses from one table link. Cast reads
@@ -131,11 +122,11 @@ cast source --chain "$CHAIN_ID" -d new "$NEW_IMPL"
 git diff --no-index -- old new
 ```
 
-To reproduce the TaikoToken creation bytecode, run at `1bda695e4` with `ETHERSCAN_API_KEY` and
+To reproduce the TaikoToken creation bytecode, run at `d4396bbf8` with `ETHERSCAN_API_KEY` and
 `L1_RPC` set.
 
 ```bash
-FOUNDRY_PROFILE=layer1 forge verify-bytecode 0x9A871574295b07d00afDbC3c4cFe26D230fa7810 \
+FOUNDRY_PROFILE=layer1 forge verify-bytecode 0xb67664A773389E84B86686357F3556E2EBe2Af6F \
   contracts/layer1/mainnet/TaikoToken.sol:TaikoToken --rpc-url "$L1_RPC" --ignore runtime
 ```
 
@@ -183,12 +174,12 @@ supplies token logic through `implementation()`. This proposal leaves `LibL1Addr
 P=0029 pnpm proposal
 
 MODE=l1dryrun FOUNDRY_PROFILE=layer1 forge script \
-  script/layer1/proposals/Proposal0029.s.sol:Proposal0029 --rpc-url "$L1_RPC" --fork-block-number 26540199
+  script/layer1/proposals/Proposal0029.s.sol:Proposal0029 --rpc-url "$L1_RPC" --fork-block-number 26541364
 MODE=l2dryrun FOUNDRY_PROFILE=layer1 forge script \
   script/layer1/proposals/Proposal0029.s.sol:Proposal0029 --rpc-url "$L2_RPC" --fork-block-number 14771640
 
 L1_FORK_URL="$L1_RPC" L2_FORK_URL="$L2_RPC" \
-  L1_FORK_BLOCK=26540199 L2_FORK_BLOCK=14771640 \
+  L1_FORK_BLOCK=26541364 L2_FORK_BLOCK=14771640 \
   FOUNDRY_PROFILE=layer1 forge test --match-contract '^Proposal0029(Fork)?Test$' -vv
 ```
 

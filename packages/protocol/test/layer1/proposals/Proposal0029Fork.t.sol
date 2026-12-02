@@ -38,12 +38,12 @@ contract Proposal0029ForkTest is Test {
     address private constant _TREASURY = 0x363e846B91AF677Fb82f709b6c35BD1AaFc6B3Da;
 
     address private constant _LEGACY_DAO_CONTROLLER = 0xfC3C4ca95a8C4e5a587373f1718CD91301d6b2D3;
-    uint256 private constant _L1_RELEASE_BLOCK = 26_540_199;
+    uint256 private constant _L1_RELEASE_BLOCK = 26_541_364;
     // nextMessageId() on the L1 Bridge at the pinned release block, before the DAO executes.
     uint64 private constant _L1_RELEASE_MESSAGE_ID = 40_657;
 
     bytes32 private constant _L1_TAIKO_TOKEN_CODEHASH =
-        0x8772ce5a3d7656ef6b56f417bbc0a262ccb0aea7f8702c4979d1311e83d352ff;
+        0x923945d6548c020adddef4a685174fed6e6af753b2570340039635730fd5227c;
 
     bytes32 private constant _BEACON_SLOT =
         0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50;
