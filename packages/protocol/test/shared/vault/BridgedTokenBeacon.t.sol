@@ -1,24 +1,15 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import "./BridgedTokenProxy.h.sol";
+import "./BridgedTokenBeacon.h.sol";
 
-/// @dev Covers `BridgedTokenProxy` itself. The provider is a real ERC20Vault (a real ERC721Vault
-/// and ERC1155Vault where the kind of token matters) and the token under test is the one the vault
-/// deployed for a message delivered through real bridges. What the vaults do with such tokens is
-/// covered in `ERC20Vault_bridgedTokenProxy.t.sol` and its ERC721 and ERC1155 counterparts.
-contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
-    ERC721Vault private tVault721;
-    ERC1155Vault private tVault1155;
-
+/// @dev Covers what a bridged token is as a proxy: an OpenZeppelin `BeaconProxy` whose beacon is
+/// the vault that deployed it. The token under test is the one a real ERC20Vault deployed for a
+/// message delivered through real bridges. What the vaults do with such tokens is covered in
+/// `ERC20Vault_bridgedTokenBeacon.t.sol` and its ERC721 and ERC1155 counterparts.
+contract TestBridgedTokenBeacon is BridgedERC20BeaconTestBase {
     /// @dev The bridged token the Taiko vault deployed for `eTokenA`. Alice holds 100 of it.
     BridgedERC20V2 private btoken;
-
-    function setUpOnTaiko() internal override {
-        super.setUpOnTaiko();
-        tVault721 = deployERC721Vault();
-        tVault1155 = deployERC1155Vault();
-    }
 
     function setUp() public override {
         super.setUp();
@@ -28,140 +19,49 @@ contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
     }
 
     // ---------------------------------------------------------------
-    // constructor
+    // Deployment
     // ---------------------------------------------------------------
 
-    function test_constructor_InitializesTokenAndLeavesERC1967SlotsEmpty() public {
-        address srcToken = randAddress();
-        bytes memory data = _erc20InitData(Carol, srcToken);
+    function test_deployment_TokenIsBeaconProxyFollowingVault() public {
+        IBridge.Message memory message = _sendToTaiko(eTokenB, Bob, Bob, 1_000_000);
+        vm.chainId(taikoChainId);
+        address expectedToken = _nextCreateAddress(address(tVault));
 
         vm.recordLogs();
-        BridgedERC20V2 token = BridgedERC20V2(address(new BridgedTokenProxy(address(tVault), data)));
-
-        // The init call ran in the storage of the proxy.
-        assertEq(token.owner(), Carol);
-        assertEq(token.name(), "Direct");
-        assertEq(token.symbol(), "DRT");
-        assertEq(token.decimals(), 9);
-        (address canonicalToken, uint256 canonicalChainId) = token.canonical();
-        assertEq(canonicalToken, srcToken);
-        assertEq(canonicalChainId, ethereumChainId);
-        assertFalse(token.paused());
-        assertEq(_initializedVersion(address(token)), 2);
-        assertEq(token.erc20Vault(), address(tVault));
-
-        // Nothing of ERC-1967 was written or announced.
-        _assertERC1967SlotsEmpty(address(token));
+        vm.prank(Bob);
+        tBridge.processMessage(message, "");
         Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        address token = tVault.canonicalToBridged(ethereumChainId, address(eTokenB));
+        assertEq(token, expectedToken);
+        _assertIsBeaconProxyOf(token, address(tVault));
+
+        // The token announced its beacon, once, and never an implementation or an admin.
+        uint256 beaconUpgraded;
         for (uint256 i; i < logs.length; ++i) {
-            assertEq(logs[i].emitter, address(token));
-            assertTrue(logs[i].topics[0] != keccak256("Upgraded(address)"));
-            assertTrue(logs[i].topics[0] != keccak256("AdminChanged(address,address)"));
-            assertTrue(logs[i].topics[0] != keccak256("BeaconUpgraded(address)"));
+            if (logs[i].emitter != token) continue;
+            bytes32 topic0 = logs[i].topics[0];
+            assertTrue(topic0 != IERC1967.Upgraded.selector, "Upgraded emitted");
+            assertTrue(topic0 != IERC1967.AdminChanged.selector, "AdminChanged emitted");
+            if (topic0 == IERC1967.BeaconUpgraded.selector) {
+                ++beaconUpgraded;
+                assertEq(logs[i].topics[1], bytes32(uint256(uint160(address(tVault)))));
+            }
         }
-    }
+        assertEq(beaconUpgraded, 1, "BeaconUpgraded not emitted exactly once");
 
-    function test_constructor_RevertWhen_VaultHasNoCode() public {
-        bytes memory data = _erc20InitData(Carol, randAddress());
-
-        // An account without code.
-        vm.expectRevert();
-        new BridgedTokenProxy(Carol, data);
-
-        vm.expectRevert();
-        new BridgedTokenProxy(address(0), data);
-    }
-
-    function test_constructor_RevertWhen_VaultDoesNotProvideImplementation() public {
-        bytes memory data = _erc20InitData(Carol, randAddress());
-
-        // Contracts with code but without `bridgedTokenImpl()`.
-        vm.expectRevert();
-        new BridgedTokenProxy(address(resolver), data);
-
-        vm.expectRevert();
-        new BridgedTokenProxy(address(tBridge), data);
-    }
-
-    function test_constructor_RevertWhen_VaultReturnsImplementationWithoutCode() public {
-        bytes memory data = _erc20InitData(Carol, randAddress());
-
-        // A delegatecall to an account without code succeeds without doing anything, which would
-        // leave the token uninitialized. The real vaults cannot be built with such an
-        // implementation, hence the stub.
-        address provider = address(new BridgedTokenImplProviderStub(David));
-        vm.expectRevert("Address: call to non-contract");
-        new BridgedTokenProxy(provider, data);
-
-        provider = address(new BridgedTokenImplProviderStub(address(0)));
-        vm.expectRevert("Address: call to non-contract");
-        new BridgedTokenProxy(provider, data);
-    }
-
-    function test_constructor_RevertWhen_InitRevertsWithCustomError() public {
-        // The source chain must differ from the chain the token is deployed on.
-        bytes memory data = abi.encodeCall(
-            IBridgedERC20Initializable.init, (Carol, randAddress(), block.chainid, 9, "DRT", "Direct")
-        );
-        vm.expectRevert(LibBridgedToken.BTOKEN_INVALID_PARAMS.selector);
-        new BridgedTokenProxy(address(tVault), data);
-
-        // The same through the ERC721 and the ERC1155 implementations: no source token.
-        data = abi.encodeCall(
-            IBridgedERC721Initializable.init, (Carol, address(0), ethereumChainId, "DRT", "Direct")
-        );
-        vm.expectRevert(LibBridgedToken.BTOKEN_INVALID_PARAMS.selector);
-        new BridgedTokenProxy(address(tVault721), data);
-
-        vm.expectRevert(LibBridgedToken.BTOKEN_INVALID_PARAMS.selector);
-        new BridgedTokenProxy(address(tVault1155), data);
-    }
-
-    function test_constructor_RevertWhen_InitRevertsWithReasonString() public {
-        // In fresh storage the owner is zero, so an `onlyOwner` function reverts with a reason.
-        bytes memory data = abi.encodeCall(OwnableUpgradeable.renounceOwnership, ());
-        vm.expectRevert(bytes(NOT_OWNER));
-        new BridgedTokenProxy(address(tVault), data);
-    }
-
-    function test_constructor_RevertWhen_DataIsEmpty() public {
-        // The init call is not optional: with no data the implementation is still called, and
-        // none of the real implementations accepts an empty call.
-        vm.expectRevert("Address: low-level delegate call failed");
-        new BridgedTokenProxy(address(tVault), "");
-
-        vm.expectRevert("Address: low-level delegate call failed");
-        new BridgedTokenProxy(address(tVault721), "");
-
-        vm.expectRevert("Address: low-level delegate call failed");
-        new BridgedTokenProxy(address(tVault1155), "");
-    }
-
-    /// @dev Pins the limit of what the constructor guarantees: it makes the call it is given, but
-    /// it cannot tell whether that call initializes the token. The vaults always pass `init`.
-    function test_constructor_DoesNotRequireDataToInitialize() public {
-        bytes memory data = abi.encodeCall(EssentialContract.paused, ());
-        BridgedERC20V2 token = BridgedERC20V2(address(new BridgedTokenProxy(address(tVault), data)));
-
-        assertEq(_initializedVersion(address(token)), 0);
-        assertEq(token.owner(), address(0));
-
-        // Whoever comes first initializes such a token. It is not known to the vault, though.
-        address srcToken = randAddress();
-        vm.prank(Emma);
-        token.init(Emma, srcToken, ethereumChainId, 18, "EMM", "Emma's");
-        assertEq(token.owner(), Emma);
-        assertEq(tVault.canonicalToBridged(ethereumChainId, srcToken), address(0));
-        (, address ctokenAddr,,,) = tVault.bridgedToCanonical(address(token));
-        assertEq(ctokenAddr, address(0));
+        // The vault itself is an ERC-1967 proxy with its own implementation, which is not the
+        // implementation it provides to its tokens as their beacon.
+        assertEq(_implementationSlot(address(tVault)), tVault.impl());
+        assertTrue(tVault.impl() != tVault.implementation());
     }
 
     // ---------------------------------------------------------------
-    // ERC-1967 implementation slot, impl(), upgradeTo, upgradeToAndCall
+    // ERC-1967 slots, impl(), upgradeTo, upgradeToAndCall
     // ---------------------------------------------------------------
 
-    function test_impl_ReturnsZeroAndERC1967SlotsStayEmpty() public {
-        _assertIsBridgedTokenProxy(address(btoken), address(tVault));
+    function test_impl_ReturnsZeroAndImplementationSlotStaysEmpty() public {
+        _assertIsBeaconProxyOf(address(btoken), address(tVault));
 
         // Using the token does not change that...
         vm.prank(Alice);
@@ -170,12 +70,12 @@ contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
         btoken.pause();
         vm.prank(deployer);
         btoken.unpause();
-        _assertERC1967SlotsEmpty(address(btoken));
+        _assertIsBeaconProxyOf(address(btoken), address(tVault));
 
         // ...and neither does switching its implementation.
         _upgradeVault(address(new BridgedERC20V2_Versioned(address(tVault))));
         assertEq(IVersioned(address(btoken)).version(), 3);
-        _assertERC1967SlotsEmpty(address(btoken));
+        _assertIsBeaconProxyOf(address(btoken), address(tVault));
     }
 
     function test_upgradeTo_RevertWhen_CalledOnTokenEvenByItsOwner() public {
@@ -187,7 +87,7 @@ contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
         vm.expectRevert(bytes(NOT_ACTIVE_PROXY));
         btoken.upgradeTo(newImpl);
 
-        // ...the vault the token belongs to, the bridge and a stranger.
+        // ...the vault the token follows, the bridge and a stranger.
         address[3] memory callers = [address(tVault), address(tBridge), Carol];
         for (uint256 i; i < callers.length; ++i) {
             vm.prank(callers[i]);
@@ -196,12 +96,12 @@ contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
         }
 
         // Not even to the implementation it already runs.
-        address currentImpl = tVault.bridgedTokenImpl();
+        address currentImpl = tVault.implementation();
         vm.prank(deployer);
         vm.expectRevert(bytes(NOT_ACTIVE_PROXY));
         btoken.upgradeTo(currentImpl);
 
-        _assertERC1967SlotsEmpty(address(btoken));
+        _assertIsBeaconProxyOf(address(btoken), address(tVault));
         vm.expectRevert();
         IVersioned(address(btoken)).version();
     }
@@ -217,7 +117,7 @@ contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
         vm.expectRevert(bytes(NOT_ACTIVE_PROXY));
         btoken.upgradeToAndCall(newImpl, abi.encodeCall(IVersioned.version, ()));
 
-        // `upgradeToAndCall` is payable: the Ether does not get stuck in the token either.
+        // `upgradeToAndCall` is payable: no Ether gets stuck in the token either.
         vm.deal(deployer, 1 ether);
         vm.prank(deployer);
         vm.expectRevert(bytes(NOT_ACTIVE_PROXY));
@@ -228,7 +128,7 @@ contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
         btoken.upgradeToAndCall(newImpl, "");
 
         assertEq(address(btoken).balance, 0);
-        _assertERC1967SlotsEmpty(address(btoken));
+        _assertIsBeaconProxyOf(address(btoken), address(tVault));
     }
 
     function test_proxiableUUID_RevertWhen_CalledThroughToken() public {
@@ -236,8 +136,8 @@ contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
         btoken.proxiableUUID();
     }
 
-    /// @dev Nobody can attach a token to an implementation of its own, whoever they are and
-    /// whatever implementation they name.
+    /// @dev Nobody can give a token an implementation or a beacon of its own, whoever they are
+    /// and whatever implementation they name.
     function testFuzz_upgradeTo_RevertWhen_CalledOnToken(
         address _caller,
         address _newImpl,
@@ -255,7 +155,7 @@ contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
         vm.expectRevert(bytes(NOT_ACTIVE_PROXY));
         btoken.upgradeToAndCall(_newImpl, _data);
 
-        _assertERC1967SlotsEmpty(address(btoken));
+        _assertIsBeaconProxyOf(address(btoken), address(tVault));
     }
 
     // ---------------------------------------------------------------
@@ -289,63 +189,14 @@ contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
         assertFalse(success);
         assertEq(returned.length, 0);
 
-        // Calldata too short to hold a selector is forwarded as well.
-        (success,) = address(btoken).call(hex"de");
-        assertFalse(success);
-    }
-
-    /// @dev The proxy has no function of its own, not even the one it calls on its vault: a call
-    /// to `bridgedTokenImpl()` on the token goes to the implementation like any other.
-    function test_fallback_BridgedTokenImplIsNotAnsweredByProxy() public {
-        // The real implementations do not have such a function.
+        // The token has no function of its own, not even the one it calls on its beacon: a call
+        // to `implementation()` goes to the implementation, which does not have it.
         vm.expectRevert();
-        IBridgedTokenImplProvider(address(btoken)).bridgedTokenImpl();
-
-        // Under an implementation that has it, the token answers with what the implementation
-        // returns, not with the implementation the vault provides.
-        BridgedERC20V2_WithBridgedTokenImpl impl =
-            new BridgedERC20V2_WithBridgedTokenImpl(address(tVault));
-        _upgradeVault(address(impl));
-
-        assertEq(tVault.bridgedTokenImpl(), address(impl));
-        assertEq(
-            IBridgedTokenImplProvider(address(btoken)).bridgedTokenImpl(), impl.bridgedTokenImpl()
-        );
-        assertEq(IBridgedTokenImplProvider(address(btoken)).bridgedTokenImpl(), address(0xC0FFEE));
-    }
-
-    /// @dev Under an implementation that echoes what it is called with, every call to the token,
-    /// whatever its selector, length and value, reaches the implementation unchanged and runs in
-    /// the context of the token. No calldata is answered or altered by the proxy.
-    function testFuzz_fallback_ForwardsEveryCallUnchanged(
-        address _caller,
-        uint96 _value,
-        bytes calldata _data
-    )
-        public
-    {
-        assumeNotForgeAddress(_caller);
-        assumeNotPrecompile(_caller);
-        vm.assume(_caller != address(btoken));
-
-        _upgradeVault(address(new EchoImplementation()));
-
-        vm.deal(_caller, _value);
-        vm.prank(_caller);
-        (bool success, bytes memory returned) = address(btoken).call{ value: _value }(_data);
-
-        assertTrue(success);
-        (address sender, uint256 value, address self, bytes memory data) =
-            abi.decode(returned, (address, uint256, address, bytes));
-        assertEq(sender, _caller);
-        assertEq(value, _value);
-        assertEq(self, address(btoken));
-        assertEq(data, _data);
-        assertEq(address(btoken).balance, _value);
+        IBeacon(address(btoken)).implementation();
     }
 
     function test_fallback_ReadsImplementationFromVaultOnEveryCall() public {
-        address originalImpl = tVault.bridgedTokenImpl();
+        address originalImpl = tVault.implementation();
         address versionedImpl = address(new BridgedERC20V2_Versioned(address(tVault)));
 
         vm.expectRevert();
@@ -366,16 +217,6 @@ contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
         assertEq(btoken.balanceOf(Alice), 100 ether);
     }
 
-    function test_fallback_AsksVaultOncePerCall() public {
-        vm.expectCall(
-            address(tVault), abi.encodeCall(IBridgedTokenImplProvider.bridgedTokenImpl, ()), 3
-        );
-        btoken.name();
-        btoken.totalSupply();
-        vm.prank(Alice);
-        btoken.transfer(Bob, 1 ether);
-    }
-
     /// @dev Pausing the vault stops bridging. It does not stop the tokens: the vault keeps
     /// providing the implementation.
     function test_fallback_KeepsWorkingWhileVaultIsPaused() public {
@@ -390,16 +231,21 @@ contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
         assertEq(btoken.balanceOf(Alice), 60 ether);
     }
 
-    /// @dev What reading the implementation from the vault costs on top of an ERC-1967 proxy that
-    /// runs the same implementation: one call to the vault proxy, which delegates to the vault
-    /// implementation. Measured with every account already accessed in the transaction; a first
-    /// access adds the cold surcharges of the vault proxy, its implementation slot and the vault
-    /// implementation (2600 + 2100 + 2600 gas).
+    /// @dev What following the vault costs per call on top of an ERC-1967 proxy that runs the same
+    /// implementation: reading the beacon slot and one call to the vault proxy, which delegates to
+    /// the vault implementation. Measured with every account and slot already accessed in the
+    /// transaction; a first access adds the cold surcharges of the beacon slot being read instead
+    /// of the implementation slot (none), the vault proxy (2600), its implementation slot (2100)
+    /// and the vault implementation (2600).
     function test_fallback_GasOverheadOverERC1967Proxy() public {
         BridgedERC20V2 legacy = BridgedERC20V2(
             address(
                 new ERC1967Proxy(
-                    tVault.bridgedTokenImpl(), _erc20InitData(deployer, address(eTokenB))
+                    tVault.implementation(),
+                    abi.encodeCall(
+                        IBridgedERC20Initializable.init,
+                        (deployer, address(eTokenB), ethereumChainId, 6, "TKB", "Token B")
+                    )
                 )
             )
         );
@@ -412,26 +258,15 @@ contract TestBridgedTokenProxy is BridgedERC20ProxyTestBase {
         legacy.transfer(Bob, 1 ether);
 
         btoken.transfer(Bob, 1 ether);
-        uint256 gasBridgedTokenProxy = vm.lastCallGas().gasTotalUsed;
+        uint256 gasBeaconProxy = vm.lastCallGas().gasTotalUsed;
         legacy.transfer(Bob, 1 ether);
         uint256 gasERC1967Proxy = vm.lastCallGas().gasTotalUsed;
         vm.stopPrank();
 
-        console2.log("transfer through BridgedTokenProxy:", gasBridgedTokenProxy);
-        console2.log("transfer through ERC1967Proxy:     ", gasERC1967Proxy);
+        console2.log("transfer through BeaconProxy: ", gasBeaconProxy);
+        console2.log("transfer through ERC1967Proxy:", gasERC1967Proxy);
 
-        assertGt(gasBridgedTokenProxy, gasERC1967Proxy);
-        assertLt(gasBridgedTokenProxy - gasERC1967Proxy, 5000);
-    }
-
-    // ---------------------------------------------------------------
-    // Helpers
-    // ---------------------------------------------------------------
-
-    function _erc20InitData(address _owner, address _srcToken) private view returns (bytes memory) {
-        return abi.encodeCall(
-            IBridgedERC20Initializable.init,
-            (_owner, _srcToken, ethereumChainId, 9, "DRT", "Direct")
-        );
+        assertGt(gasBeaconProxy, gasERC1967Proxy);
+        assertLt(gasBeaconProxy - gasERC1967Proxy, 5000);
     }
 }

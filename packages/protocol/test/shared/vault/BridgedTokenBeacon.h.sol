@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import "../CommonTest.sol";
 import { ERC1155 } from "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import { BeaconProxy } from "@openzeppelin/contracts/proxy/beacon/BeaconProxy.sol";
 import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { ERC721 } from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
@@ -424,6 +425,35 @@ abstract contract BridgedERC20BeaconTestBase is BridgedTokenBeaconTestBase {
         address vaultOwner = tVault.owner();
         vm.prank(vaultOwner);
         tVault.upgradeTo(vaultImpl_);
+    }
+
+    /// @dev Deploys a bridged token for `_token` the way the Taiko vault did before it became a
+    /// beacon: as an ERC-1967 proxy over `_legacyImpl`, owned by the vault owner and registered in
+    /// the vault. The vault runs the same implementation before and after. Returns on Taiko.
+    /// @return btoken_ The legacy bridged token.
+    function _deployLegacyBridgedToken(
+        CanonicalERC20Token _token,
+        address _legacyImpl
+    )
+        internal
+        returns (address btoken_)
+    {
+        vm.chainId(taikoChainId);
+        ERC20Vault.CanonicalERC20 memory ctoken = _canonical(_token);
+        address vaultOwner = tVault.owner();
+        address vaultImpl = tVault.impl();
+        address oldVaultImpl = address(
+            new ERC20Vault_DeployingERC1967Proxies(
+                address(resolver), address(0), tVault.implementation()
+            )
+        );
+
+        vm.startPrank(vaultOwner);
+        tVault.upgradeTo(oldVaultImpl);
+        btoken_ = ERC20Vault_DeployingERC1967Proxies(address(tVault))
+            .deployLegacyBridgedToken(ctoken, _legacyImpl);
+        tVault.upgradeTo(vaultImpl);
+        vm.stopPrank();
     }
 
     /// @dev The EIP-712 domain separator a bridged ERC20 is expected to use.
