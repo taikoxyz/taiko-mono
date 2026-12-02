@@ -5,10 +5,12 @@ import "../CommonTest.sol";
 import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import { BeaconProxy } from "@openzeppelin/contracts/proxy/beacon/BeaconProxy.sol";
 import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
+import { ERC1155 } from "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import { ERC721 } from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 
 // ---------------------------------------------------------------
-// Canonical token
+// Canonical tokens
 // ---------------------------------------------------------------
 
 /// @dev A canonical ERC20 with configurable decimals that anyone can mint.
@@ -28,8 +30,33 @@ contract CanonicalERC20Token is ERC20 {
     }
 }
 
+/// @dev A canonical ERC721 that anyone can mint.
+contract CanonicalERC721Token is ERC721 {
+    constructor(string memory _name, string memory _symbol) ERC721(_name, _symbol) { }
+
+    function mint(address _to, uint256 _tokenId) external {
+        _mint(_to, _tokenId);
+    }
+}
+
+/// @dev A canonical ERC1155 that anyone can mint. `name` and `symbol` are optional in ERC1155;
+/// the vault reads them when they exist.
+contract CanonicalERC1155Token is ERC1155 {
+    string public name;
+    string public symbol;
+
+    constructor(string memory _name, string memory _symbol) ERC1155("https://example.com/{id}") {
+        name = _name;
+        symbol = _symbol;
+    }
+
+    function mint(address _to, uint256 _tokenId, uint256 _amount) external {
+        _mint(_to, _tokenId, _amount, "");
+    }
+}
+
 // ---------------------------------------------------------------
-// Bridged token implementation a vault upgrade switches to
+// Bridged token implementations a vault upgrade switches to
 // ---------------------------------------------------------------
 
 /// @dev A later `BridgedERC20V2`: same storage, one more function.
@@ -41,13 +68,31 @@ contract BridgedERC20V2_Versioned is BridgedERC20V2 {
     }
 }
 
-/// @dev Used on `version()`, which only the implementation above has.
+/// @dev A later `BridgedERC721`: same storage, one more function.
+contract BridgedERC721_Versioned is BridgedERC721 {
+    constructor(address _erc721Vault) BridgedERC721(_erc721Vault) { }
+
+    function version() external pure returns (uint256) {
+        return 2;
+    }
+}
+
+/// @dev A later `BridgedERC1155`: same storage, one more function.
+contract BridgedERC1155_Versioned is BridgedERC1155 {
+    constructor(address _erc1155Vault) BridgedERC1155(_erc1155Vault) { }
+
+    function version() external pure returns (uint256) {
+        return 2;
+    }
+}
+
+/// @dev Used on `version()`, which only the implementations above have.
 interface IVersioned {
     function version() external view returns (uint256);
 }
 
 // ---------------------------------------------------------------
-// Vault implementation from before the vaults became beacons
+// Vault implementations from before the vaults became beacons
 // ---------------------------------------------------------------
 
 /// @dev Stands for an ERC20Vault implementation from before the vaults became beacons: it deploys
@@ -73,6 +118,60 @@ contract ERC20Vault_DeployingERC1967Proxies is ERC20Vault {
         bytes memory data = abi.encodeCall(
             IBridgedERC20Initializable.init,
             (owner(), _ctoken.addr, _ctoken.chainId, _ctoken.decimals, _ctoken.symbol, _ctoken.name)
+        );
+        btoken_ = address(new ERC1967Proxy(_impl, data));
+        bridgedToCanonical[btoken_] = _ctoken;
+        canonicalToBridged[_ctoken.chainId][_ctoken.addr] = btoken_;
+    }
+}
+
+/// @dev The ERC721 counterpart of `ERC20Vault_DeployingERC1967Proxies`.
+contract ERC721Vault_DeployingERC1967Proxies is ERC721Vault {
+    constructor(
+        address _resolver,
+        address _bridgedTokenImpl
+    )
+        ERC721Vault(_resolver, _bridgedTokenImpl)
+    { }
+
+    function deployLegacyBridgedToken(
+        CanonicalNFT calldata _ctoken,
+        address _impl
+    )
+        external
+        onlyOwner
+        returns (address btoken_)
+    {
+        bytes memory data = abi.encodeCall(
+            IBridgedERC721Initializable.init,
+            (owner(), _ctoken.addr, _ctoken.chainId, _ctoken.symbol, _ctoken.name)
+        );
+        btoken_ = address(new ERC1967Proxy(_impl, data));
+        bridgedToCanonical[btoken_] = _ctoken;
+        canonicalToBridged[_ctoken.chainId][_ctoken.addr] = btoken_;
+    }
+}
+
+/// @dev The ERC1155 counterpart of `ERC20Vault_DeployingERC1967Proxies`.
+contract ERC1155Vault_DeployingERC1967Proxies is ERC1155Vault {
+    constructor(
+        address _resolver,
+        address _bridgedTokenImpl
+    )
+        ERC1155Vault(_resolver, _bridgedTokenImpl)
+    { }
+
+    function deployLegacyBridgedToken(
+        CanonicalNFT calldata _ctoken,
+        address _impl
+    )
+        external
+        onlyOwner
+        returns (address btoken_)
+    {
+        bytes memory data = abi.encodeCall(
+            IBridgedERC1155Initializable.init,
+            (owner(), _ctoken.addr, _ctoken.chainId, _ctoken.symbol, _ctoken.name)
         );
         btoken_ = address(new ERC1967Proxy(_impl, data));
         bridgedToCanonical[btoken_] = _ctoken;
@@ -195,6 +294,11 @@ abstract contract BridgedTokenBeaconTestBase is CommonTest {
     /// @dev Reads OZ `Initializable._initialized` (slot 0, offset 0; see the `*_Layout.sol` files).
     function _initializedVersion(address _proxy) internal view returns (uint8) {
         return uint8(uint256(vm.load(_proxy, bytes32(0))));
+    }
+
+    function _toArray(uint256 _value) internal pure returns (uint256[] memory array_) {
+        array_ = new uint256[](1);
+        array_[0] = _value;
     }
 
     function _deployRealBridge(SignalService _signalService) private returns (Bridge) {
@@ -406,5 +510,344 @@ abstract contract BridgedERC20BeaconTestBase is BridgedTokenBeaconTestBase {
             )
         );
         (v_, r_, s_) = vm.sign(_pk, keccak256(abi.encodePacked("\x19\x01", _separator, structHash)));
+    }
+}
+
+/// @dev `BridgedTokenBeaconTestBase` with an ERC721Vault on each chain and three canonical
+/// collections on Ethereum.
+abstract contract BridgedERC721BeaconTestBase is BridgedTokenBeaconTestBase {
+    ERC721Vault internal eVault;
+    ERC721Vault internal tVault;
+
+    CanonicalERC721Token internal eNftA;
+    CanonicalERC721Token internal eNftB;
+    CanonicalERC721Token internal eNftC;
+
+    function setUpOnEthereum() internal virtual override {
+        super.setUpOnEthereum();
+        eVault = deployERC721Vault();
+        eNftA = new CanonicalERC721Token("Collection A", "NFTA");
+        eNftB = new CanonicalERC721Token("Collection B", "NFTB");
+        eNftC = new CanonicalERC721Token("Collection C", "NFTC");
+    }
+
+    function setUpOnTaiko() internal virtual override {
+        super.setUpOnTaiko();
+        tVault = deployERC721Vault();
+    }
+
+    function _canonical(CanonicalERC721Token _token)
+        internal
+        view
+        returns (BaseNFTVault.CanonicalNFT memory)
+    {
+        return BaseNFTVault.CanonicalNFT({
+            chainId: ethereumChainId,
+            addr: address(_token),
+            symbol: _token.symbol(),
+            name: _token.name()
+        });
+    }
+
+    /// @dev `_from` locks the freshly minted `_tokenIds` of `_token` in the Ethereum vault for
+    /// `_to` on Taiko. The message is not delivered. Returns on Ethereum.
+    function _sendToTaiko(
+        CanonicalERC721Token _token,
+        address _from,
+        address _to,
+        uint256[] memory _tokenIds
+    )
+        internal
+        returns (IBridge.Message memory message_)
+    {
+        vm.chainId(ethereumChainId);
+        for (uint256 i; i < _tokenIds.length; ++i) {
+            _token.mint(_from, _tokenIds[i]);
+        }
+
+        vm.startPrank(_from);
+        _token.setApprovalForAll(address(eVault), true);
+        message_ = eVault.sendToken(_op(taikoChainId, _to, address(_token), _tokenIds));
+        vm.stopPrank();
+    }
+
+    /// @dev Bridges `_tokenIds` of `_token` from `_from` on Ethereum to `_to` on Taiko through
+    /// both vaults and both bridges. Returns on Taiko.
+    /// @return btoken_ The bridged token on Taiko.
+    function _bridgeIn(
+        CanonicalERC721Token _token,
+        address _from,
+        address _to,
+        uint256[] memory _tokenIds
+    )
+        internal
+        returns (address btoken_)
+    {
+        _deliver(_sendToTaiko(_token, _from, _to, _tokenIds));
+        btoken_ = tVault.canonicalToBridged(ethereumChainId, address(_token));
+    }
+
+    function _bridgeIn(
+        CanonicalERC721Token _token,
+        address _from,
+        address _to,
+        uint256 _tokenId
+    )
+        internal
+        returns (address)
+    {
+        return _bridgeIn(_token, _from, _to, _toArray(_tokenId));
+    }
+
+    /// @dev `_from` hands `_tokenId` of the bridged token `_btoken` to the Taiko vault, which
+    /// burns it, for `_to` on Ethereum. The message is not delivered. Returns on Taiko.
+    function _sendToEthereum(
+        address _btoken,
+        address _from,
+        address _to,
+        uint256 _tokenId
+    )
+        internal
+        returns (IBridge.Message memory message_)
+    {
+        vm.chainId(taikoChainId);
+
+        vm.startPrank(_from);
+        IERC721(_btoken).approve(address(tVault), _tokenId);
+        message_ = tVault.sendToken(_op(ethereumChainId, _to, _btoken, _toArray(_tokenId)));
+        vm.stopPrank();
+    }
+
+    function _op(
+        uint64 _destChainId,
+        address _to,
+        address _token,
+        uint256[] memory _tokenIds
+    )
+        internal
+        pure
+        returns (BaseNFTVault.BridgeTransferOp memory)
+    {
+        return BaseNFTVault.BridgeTransferOp({
+            destChainId: _destChainId,
+            destOwner: _to,
+            to: _to,
+            fee: 0,
+            token: _token,
+            gasLimit: 0,
+            tokenIds: _tokenIds,
+            // The ERC721Vault requires every amount to be zero.
+            amounts: new uint256[](_tokenIds.length)
+        });
+    }
+
+    /// @dev Upgrades the Taiko vault, as its owner, to a new `ERC721Vault` implementation that
+    /// names `_bridgedTokenImpl`.
+    /// @return vaultImpl_ The new vault implementation.
+    function _upgradeVault(address _bridgedTokenImpl) internal returns (address vaultImpl_) {
+        vaultImpl_ = address(new ERC721Vault(address(resolver), _bridgedTokenImpl));
+        address vaultOwner = tVault.owner();
+        vm.prank(vaultOwner);
+        tVault.upgradeTo(vaultImpl_);
+    }
+
+    /// @dev Deploys a bridged token for `_token` the way the Taiko vault did before it became a
+    /// beacon: as an ERC-1967 proxy over `_legacyImpl`, owned by the vault owner and registered in
+    /// the vault. The vault runs the same implementation before and after. Returns on Taiko.
+    /// @return btoken_ The legacy bridged token.
+    function _deployLegacyBridgedToken(
+        CanonicalERC721Token _token,
+        address _legacyImpl
+    )
+        internal
+        returns (address btoken_)
+    {
+        vm.chainId(taikoChainId);
+        BaseNFTVault.CanonicalNFT memory ctoken = _canonical(_token);
+        address vaultOwner = tVault.owner();
+        address vaultImpl = tVault.impl();
+        address oldVaultImpl = address(
+            new ERC721Vault_DeployingERC1967Proxies(address(resolver), tVault.implementation())
+        );
+
+        vm.startPrank(vaultOwner);
+        tVault.upgradeTo(oldVaultImpl);
+        btoken_ = ERC721Vault_DeployingERC1967Proxies(address(tVault))
+            .deployLegacyBridgedToken(ctoken, _legacyImpl);
+        tVault.upgradeTo(vaultImpl);
+        vm.stopPrank();
+    }
+}
+
+/// @dev `BridgedTokenBeaconTestBase` with an ERC1155Vault on each chain and three canonical
+/// collections on Ethereum.
+abstract contract BridgedERC1155BeaconTestBase is BridgedTokenBeaconTestBase {
+    ERC1155Vault internal eVault;
+    ERC1155Vault internal tVault;
+
+    CanonicalERC1155Token internal eNftA;
+    CanonicalERC1155Token internal eNftB;
+    CanonicalERC1155Token internal eNftC;
+
+    function setUpOnEthereum() internal virtual override {
+        super.setUpOnEthereum();
+        eVault = deployERC1155Vault();
+        eNftA = new CanonicalERC1155Token("Collection A", "MTA");
+        eNftB = new CanonicalERC1155Token("Collection B", "MTB");
+        eNftC = new CanonicalERC1155Token("Collection C", "MTC");
+    }
+
+    function setUpOnTaiko() internal virtual override {
+        super.setUpOnTaiko();
+        tVault = deployERC1155Vault();
+    }
+
+    function _canonical(CanonicalERC1155Token _token)
+        internal
+        view
+        returns (BaseNFTVault.CanonicalNFT memory)
+    {
+        return BaseNFTVault.CanonicalNFT({
+            chainId: ethereumChainId,
+            addr: address(_token),
+            symbol: _token.symbol(),
+            name: _token.name()
+        });
+    }
+
+    /// @dev `_from` locks freshly minted `_amounts` of `_tokenIds` of `_token` in the Ethereum
+    /// vault for `_to` on Taiko. The message is not delivered. Returns on Ethereum.
+    function _sendToTaiko(
+        CanonicalERC1155Token _token,
+        address _from,
+        address _to,
+        uint256[] memory _tokenIds,
+        uint256[] memory _amounts
+    )
+        internal
+        returns (IBridge.Message memory message_)
+    {
+        vm.chainId(ethereumChainId);
+        for (uint256 i; i < _tokenIds.length; ++i) {
+            _token.mint(_from, _tokenIds[i], _amounts[i]);
+        }
+
+        vm.startPrank(_from);
+        _token.setApprovalForAll(address(eVault), true);
+        message_ = eVault.sendToken(_op(taikoChainId, _to, address(_token), _tokenIds, _amounts));
+        vm.stopPrank();
+    }
+
+    /// @dev Bridges `_amounts` of `_tokenIds` of `_token` from `_from` on Ethereum to `_to` on
+    /// Taiko through both vaults and both bridges. Returns on Taiko.
+    /// @return btoken_ The bridged token on Taiko.
+    function _bridgeIn(
+        CanonicalERC1155Token _token,
+        address _from,
+        address _to,
+        uint256[] memory _tokenIds,
+        uint256[] memory _amounts
+    )
+        internal
+        returns (address btoken_)
+    {
+        _deliver(_sendToTaiko(_token, _from, _to, _tokenIds, _amounts));
+        btoken_ = tVault.canonicalToBridged(ethereumChainId, address(_token));
+    }
+
+    function _bridgeIn(
+        CanonicalERC1155Token _token,
+        address _from,
+        address _to,
+        uint256 _tokenId,
+        uint256 _amount
+    )
+        internal
+        returns (address)
+    {
+        return _bridgeIn(_token, _from, _to, _toArray(_tokenId), _toArray(_amount));
+    }
+
+    /// @dev `_from` hands `_amount` of `_tokenId` of the bridged token `_btoken` to the Taiko
+    /// vault, which burns it, for `_to` on Ethereum. The message is not delivered. Returns on
+    /// Taiko.
+    function _sendToEthereum(
+        address _btoken,
+        address _from,
+        address _to,
+        uint256 _tokenId,
+        uint256 _amount
+    )
+        internal
+        returns (IBridge.Message memory message_)
+    {
+        vm.chainId(taikoChainId);
+
+        vm.startPrank(_from);
+        IERC1155(_btoken).setApprovalForAll(address(tVault), true);
+        message_ = tVault.sendToken(
+            _op(ethereumChainId, _to, _btoken, _toArray(_tokenId), _toArray(_amount))
+        );
+        vm.stopPrank();
+    }
+
+    function _op(
+        uint64 _destChainId,
+        address _to,
+        address _token,
+        uint256[] memory _tokenIds,
+        uint256[] memory _amounts
+    )
+        internal
+        pure
+        returns (BaseNFTVault.BridgeTransferOp memory)
+    {
+        return BaseNFTVault.BridgeTransferOp({
+            destChainId: _destChainId,
+            destOwner: _to,
+            to: _to,
+            fee: 0,
+            token: _token,
+            gasLimit: 0,
+            tokenIds: _tokenIds,
+            amounts: _amounts
+        });
+    }
+
+    /// @dev Upgrades the Taiko vault, as its owner, to a new `ERC1155Vault` implementation that
+    /// names `_bridgedTokenImpl`.
+    /// @return vaultImpl_ The new vault implementation.
+    function _upgradeVault(address _bridgedTokenImpl) internal returns (address vaultImpl_) {
+        vaultImpl_ = address(new ERC1155Vault(address(resolver), _bridgedTokenImpl));
+        address vaultOwner = tVault.owner();
+        vm.prank(vaultOwner);
+        tVault.upgradeTo(vaultImpl_);
+    }
+
+    /// @dev Deploys a bridged token for `_token` the way the Taiko vault did before it became a
+    /// beacon: as an ERC-1967 proxy over `_legacyImpl`, owned by the vault owner and registered in
+    /// the vault. The vault runs the same implementation before and after. Returns on Taiko.
+    /// @return btoken_ The legacy bridged token.
+    function _deployLegacyBridgedToken(
+        CanonicalERC1155Token _token,
+        address _legacyImpl
+    )
+        internal
+        returns (address btoken_)
+    {
+        vm.chainId(taikoChainId);
+        BaseNFTVault.CanonicalNFT memory ctoken = _canonical(_token);
+        address vaultOwner = tVault.owner();
+        address vaultImpl = tVault.impl();
+        address oldVaultImpl = address(
+            new ERC1155Vault_DeployingERC1967Proxies(address(resolver), tVault.implementation())
+        );
+
+        vm.startPrank(vaultOwner);
+        tVault.upgradeTo(oldVaultImpl);
+        btoken_ = ERC1155Vault_DeployingERC1967Proxies(address(tVault))
+            .deployLegacyBridgedToken(ctoken, _legacyImpl);
+        tVault.upgradeTo(vaultImpl);
+        vm.stopPrank();
     }
 }
