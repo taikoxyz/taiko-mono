@@ -158,10 +158,9 @@ verify ERC721Vault 0x10050d29cD19a7B18D0A34106965FAf318694ABF 'args(address,addr
 verify ERC1155Vault 0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D 'args(address,address)' 0x2ea05A9CD06984Cf533a1829d8b0BE6289a43984 0xA51B040b4E6eBB1c484131eF42589b26deCe74B9
 ```
 
-The address libraries now name the new token logic. Proposal0024 and Proposal0025 retain
-their original template addresses for historical payloads and rehearsals. Once Proposal0029
-executes, the local `bridged_*` resolver entries are zero and each vault supplies token logic
-through `implementation()`.
+Once Proposal0029 executes, the local `bridged_*` resolver entries are zero and each vault
+supplies token logic through `implementation()`. This proposal leaves `LibL1Addrs` and
+`LibL2Addrs` unchanged, so their `BRIDGED_*` constants keep the outgoing template addresses.
 
 ## Generate and rehearse the proposal
 

@@ -359,8 +359,11 @@ contracts.
 | L2 `BridgedERC721` implementation  | `0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0` | registered as `bridged_erc721`  |
 | L2 `BridgedERC1155` implementation | `0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F` | registered as `bridged_erc1155` |
 
-The eight proxy implementations are recorded in `Proposal0025.s.sol`.
-`LibHistoricalBridgedTokens.sol` pins the four NFT implementations registered by this proposal.
+The eight proxy implementations are constants in `Proposal0025.s.sol`. The four bridged-token
+implementations the resolvers name from this proposal on live in the address libraries:
+`LibL1Addrs.BRIDGED_ERC721` / `LibL1Addrs.BRIDGED_ERC1155` and `LibL2Addrs.BRIDGED_ERC721` /
+`LibL2Addrs.BRIDGED_ERC1155` now hold them in place of the May 2024 implementations the proposal
+retires.
 
 Creation transactions, all from deployer `0x56706f118e42ae069f20c5636141b844d1324ae1` on
 2026-09-23, each at the deployer's CREATE address for the nonce (L1 685–690, L2 335–340):

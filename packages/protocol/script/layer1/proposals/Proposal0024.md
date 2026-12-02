@@ -441,9 +441,10 @@ fork test does. A second reviewer should re-run `P=0024 pnpm proposal` and diff
 | L2 `DefaultResolver` proxy          | `0x2ea05A9CD06984Cf533a1829d8b0BE6289a43984` | new proxy, nothing to diff                                                                |
 | L2 `DefaultResolver` implementation | `0x8Af4669E3068Bae96b92cD73603f5D86beD07a9a` | new contract, nothing to diff                                                             |
 
-The four proxy implementations are recorded in `Proposal0024.s.sol`. The new L2 resolver is
-`LibL2Addrs.SHARED_RESOLVER`. `LibHistoricalBridgedTokens.sol` pins the two ERC20 implementations
-registered by this proposal.
+The four proxy implementations are constants in `Proposal0024.s.sol`. The addresses the resolvers
+name from this proposal on live in the address libraries: `LibL2Addrs.SHARED_RESOLVER` is new, and
+`LibL1Addrs.BRIDGED_ERC20` / `LibL2Addrs.BRIDGED_ERC20` now hold the two `BridgedERC20V2`
+implementations in place of the July 2024 ones the proposal retires.
 
 Codediff of each proxy upgrade, the live implementation against the new one:
 

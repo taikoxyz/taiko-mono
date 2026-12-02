@@ -8,9 +8,6 @@ import { Test } from "forge-std/src/Test.sol";
 import { DeployProposal0029L1 } from "script/layer1/mainnet/DeployProposal0029L1.s.sol";
 import { Proposal0029 } from "script/layer1/proposals/Proposal0029.s.sol";
 import { DeployProposal0029Vaults } from "script/shared/DeployProposal0029Vaults.sol";
-import {
-    LibHistoricalBridgedTokens as HistoricalTokens
-} from "script/shared/LibHistoricalBridgedTokens.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { MainnetDAOController } from "src/layer1/mainnet/MainnetDAOController.sol";
 import { TaikoToken } from "src/layer1/mainnet/TaikoToken.sol";
@@ -107,15 +104,6 @@ contract Proposal0029Test is Test, DeployProposal0029Vaults {
     }
 
     function test_configuredActions_MatchReleaseAndCommittedCalldata() external {
-        Proposal0029.VaultImplementations memory l1 = _proposal.configuredL1();
-        Proposal0029.VaultImplementations memory l2 = _proposal.configuredL2();
-        assertEq(l1.bridgedERC20, L1.BRIDGED_ERC20);
-        assertEq(l1.bridgedERC721, L1.BRIDGED_ERC721);
-        assertEq(l1.bridgedERC1155, L1.BRIDGED_ERC1155);
-        assertEq(l2.bridgedERC20, L2.BRIDGED_ERC20);
-        assertEq(l2.bridgedERC721, L2.BRIDGED_ERC721);
-        assertEq(l2.bridgedERC1155, L2.BRIDGED_ERC1155);
-
         string memory actionFile = vm.readFile(_ACTION_FILE);
         string[] memory parts = vm.split(actionFile, "- Calldata: `");
         assertEq(parts.length, 2, "expected one Calldata entry");
@@ -149,9 +137,15 @@ contract Proposal0029Test is Test, DeployProposal0029Vaults {
         _assertCodediff(
             script, runbook, 1, 0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E, l1.erc1155Vault
         );
-        _assertCodediff(script, runbook, 1, HistoricalTokens.ERC20_L1, l1.bridgedERC20);
-        _assertCodediff(script, runbook, 1, HistoricalTokens.ERC721_L1, l1.bridgedERC721);
-        _assertCodediff(script, runbook, 1, HistoricalTokens.ERC1155_L1, l1.bridgedERC1155);
+        _assertCodediff(
+            script, runbook, 1, 0x9ccB9eBa4335096c5B64f050C3c734632D497c3b, l1.bridgedERC20
+        );
+        _assertCodediff(
+            script, runbook, 1, 0xD9c9dB7519011437C54BCD32495c0347A410bc4D, l1.bridgedERC721
+        );
+        _assertCodediff(
+            script, runbook, 1, 0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e, l1.bridgedERC1155
+        );
 
         Proposal0029.VaultImplementations memory l2 = _proposal.configuredL2();
         _assertCodediff(
@@ -163,9 +157,15 @@ contract Proposal0029Test is Test, DeployProposal0029Vaults {
         _assertCodediff(
             script, runbook, 167_000, 0xe148CceFFcd5494301c20e047634995C60611e57, l2.erc1155Vault
         );
-        _assertCodediff(script, runbook, 167_000, HistoricalTokens.ERC20_L2, l2.bridgedERC20);
-        _assertCodediff(script, runbook, 167_000, HistoricalTokens.ERC721_L2, l2.bridgedERC721);
-        _assertCodediff(script, runbook, 167_000, HistoricalTokens.ERC1155_L2, l2.bridgedERC1155);
+        _assertCodediff(
+            script, runbook, 167_000, 0xD6601cdea5857338EbdEE4CF38298aff43f01431, l2.bridgedERC20
+        );
+        _assertCodediff(
+            script, runbook, 167_000, 0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0, l2.bridgedERC721
+        );
+        _assertCodediff(
+            script, runbook, 167_000, 0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F, l2.bridgedERC1155
+        );
     }
 
     function test_execute_L1ActionsPreserveTokenAndInstallVaultBeacons() external {

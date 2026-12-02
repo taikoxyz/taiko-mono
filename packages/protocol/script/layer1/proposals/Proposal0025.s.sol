@@ -2,9 +2,6 @@
 pragma solidity ^0.8.24;
 
 import { BuildProposal } from "../governance/BuildProposal.sol";
-import {
-    LibHistoricalBridgedTokens as HistoricalTokens
-} from "script/shared/LibHistoricalBridgedTokens.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { DefaultResolver } from "src/shared/common/DefaultResolver.sol";
@@ -55,6 +52,11 @@ contract Proposal0025 is BuildProposal {
         // The `BridgedERC1155` implementation the L2 resolver registers as `bridged_erc1155`.
         address bridgedErc1155Impl;
     }
+
+    // Only the proxy implementations are proposal-local. The bridged-token implementations the
+    // resolvers name from this proposal on live in `LibL1Addrs.BRIDGED_ERC721`,
+    // `LibL1Addrs.BRIDGED_ERC1155`, `LibL2Addrs.BRIDGED_ERC721` and `LibL2Addrs.BRIDGED_ERC1155`,
+    // updated ahead of execution.
 
     // The codediff links compare each new implementation against the one it replaces (`addr`):
     // for the bridges and ERC20 vaults the one Proposal0024 installs, which the proxies do not run
@@ -262,8 +264,8 @@ contract Proposal0025 is BuildProposal {
             erc20VaultImpl: ERC20_VAULT_NEW_IMPL_L1,
             erc721VaultImpl: ERC721_VAULT_NEW_IMPL_L1,
             erc1155VaultImpl: ERC1155_VAULT_NEW_IMPL_L1,
-            bridgedErc721Impl: HistoricalTokens.ERC721_L1,
-            bridgedErc1155Impl: HistoricalTokens.ERC1155_L1
+            bridgedErc721Impl: L1.BRIDGED_ERC721,
+            bridgedErc1155Impl: L1.BRIDGED_ERC1155
         });
     }
 
@@ -275,8 +277,8 @@ contract Proposal0025 is BuildProposal {
             erc20VaultImpl: ERC20_VAULT_NEW_IMPL_L2,
             erc721VaultImpl: ERC721_VAULT_NEW_IMPL_L2,
             erc1155VaultImpl: ERC1155_VAULT_NEW_IMPL_L2,
-            bridgedErc721Impl: HistoricalTokens.ERC721_L2,
-            bridgedErc1155Impl: HistoricalTokens.ERC1155_L2
+            bridgedErc721Impl: L2.BRIDGED_ERC721,
+            bridgedErc1155Impl: L2.BRIDGED_ERC1155
         });
     }
 

@@ -11,9 +11,6 @@ import { ERC721 } from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 import { IERC721 } from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import { Test, console2 } from "forge-std/src/Test.sol";
 import { Proposal0025 } from "script/layer1/proposals/Proposal0025.s.sol";
-import {
-    LibHistoricalBridgedTokens as HistoricalTokens
-} from "script/shared/LibHistoricalBridgedTokens.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
@@ -339,8 +336,8 @@ contract Proposal0025ForkTest is Test {
             erc20VaultImpl: _harness.ERC20_VAULT_NEW_IMPL_L1(),
             erc721VaultImpl: _harness.ERC721_VAULT_NEW_IMPL_L1(),
             erc1155VaultImpl: _harness.ERC1155_VAULT_NEW_IMPL_L1(),
-            bridgedErc721Impl: HistoricalTokens.ERC721_L1,
-            bridgedErc1155Impl: HistoricalTokens.ERC1155_L1
+            bridgedErc721Impl: L1.BRIDGED_ERC721,
+            bridgedErc1155Impl: L1.BRIDGED_ERC1155
         });
         if (_placeholders(
                 d_.bridgeImpl, d_.erc20VaultImpl, d_.erc721VaultImpl, d_.erc1155VaultImpl
@@ -359,9 +356,8 @@ contract Proposal0025ForkTest is Test {
             // each vault implementation names the bridged token implementation in an immutable.
             d_.bridgedErc721Impl = address(new BridgedERC721(L1.ERC721_VAULT));
             d_.bridgedErc1155Impl = address(new BridgedERC1155(L1.ERC1155_VAULT));
-            d_.erc20VaultImpl = address(
-                new ERC20Vault(L1.SHARED_RESOLVER, L1.QUOTA_MANAGER, HistoricalTokens.ERC20_L1)
-            );
+            d_.erc20VaultImpl =
+                address(new ERC20Vault(L1.SHARED_RESOLVER, L1.QUOTA_MANAGER, L1.BRIDGED_ERC20));
             d_.erc721VaultImpl = address(new ERC721Vault(L1.SHARED_RESOLVER, d_.bridgedErc721Impl));
             d_.erc1155VaultImpl =
                 address(new ERC1155Vault(L1.SHARED_RESOLVER, d_.bridgedErc1155Impl));
@@ -388,8 +384,8 @@ contract Proposal0025ForkTest is Test {
             erc20VaultImpl: _harness.ERC20_VAULT_NEW_IMPL_L2(),
             erc721VaultImpl: _harness.ERC721_VAULT_NEW_IMPL_L2(),
             erc1155VaultImpl: _harness.ERC1155_VAULT_NEW_IMPL_L2(),
-            bridgedErc721Impl: HistoricalTokens.ERC721_L2,
-            bridgedErc1155Impl: HistoricalTokens.ERC1155_L2
+            bridgedErc721Impl: L2.BRIDGED_ERC721,
+            bridgedErc1155Impl: L2.BRIDGED_ERC1155
         });
         if (d_.bridgeImpl == address(0)) d_.bridgeImpl = makeAddr("L2 bridge implementation");
         if (d_.erc20VaultImpl == address(0)) {
@@ -690,8 +686,8 @@ contract Proposal0025ForkTest is Test {
             erc20VaultImpl: _harness.ERC20_VAULT_NEW_IMPL_L2(),
             erc721VaultImpl: _harness.ERC721_VAULT_NEW_IMPL_L2(),
             erc1155VaultImpl: _harness.ERC1155_VAULT_NEW_IMPL_L2(),
-            bridgedErc721Impl: HistoricalTokens.ERC721_L2,
-            bridgedErc1155Impl: HistoricalTokens.ERC1155_L2
+            bridgedErc721Impl: L2.BRIDGED_ERC721,
+            bridgedErc1155Impl: L2.BRIDGED_ERC1155
         });
         if (_placeholders(
                 d_.bridgeImpl, d_.erc20VaultImpl, d_.erc721VaultImpl, d_.erc1155VaultImpl
@@ -705,7 +701,7 @@ contract Proposal0025ForkTest is Test {
             d_.bridgedErc721Impl = address(new BridgedERC721(L2.ERC721_VAULT));
             d_.bridgedErc1155Impl = address(new BridgedERC1155(L2.ERC1155_VAULT));
             d_.erc20VaultImpl =
-                address(new ERC20Vault(L2.SHARED_RESOLVER, address(0), HistoricalTokens.ERC20_L2));
+                address(new ERC20Vault(L2.SHARED_RESOLVER, address(0), L2.BRIDGED_ERC20));
             d_.erc721VaultImpl = address(new ERC721Vault(L2.SHARED_RESOLVER, d_.bridgedErc721Impl));
             d_.erc1155VaultImpl =
                 address(new ERC1155Vault(L2.SHARED_RESOLVER, d_.bridgedErc1155Impl));

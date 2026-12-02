@@ -2,9 +2,6 @@
 pragma solidity ^0.8.24;
 
 import { BuildProposal } from "../governance/BuildProposal.sol";
-import {
-    LibHistoricalBridgedTokens as HistoricalTokens
-} from "script/shared/LibHistoricalBridgedTokens.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { DefaultResolver } from "src/shared/common/DefaultResolver.sol";
@@ -39,6 +36,11 @@ contract Proposal0024 is BuildProposal {
         address bridgedErc20Impl;
     }
 
+    // Only the proxy implementations are proposal-local. The addresses the resolvers name from
+    // this proposal on (the new L2 resolver, the two `BridgedERC20V2` implementations) live in
+    // `LibL2Addrs.SHARED_RESOLVER`, `LibL1Addrs.BRIDGED_ERC20` and `LibL2Addrs.BRIDGED_ERC20`,
+    // updated ahead of execution.
+
     /// @dev Deployed by `DeployBridgeUpgradeL1` on Ethereum mainnet.
     /// https://codediff.taiko.xyz/?addr=0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC&newimpl=0xA15dca0A72da684f20e0FC708DECFb230a715462&chainid=1
     address public constant BRIDGE_NEW_IMPL_L1 = 0xA15dca0A72da684f20e0FC708DECFb230a715462;
@@ -65,7 +67,7 @@ contract Proposal0024 is BuildProposal {
             L1Deployment({
                 bridgeImpl: BRIDGE_NEW_IMPL_L1,
                 erc20VaultImpl: ERC20_VAULT_NEW_IMPL_L1,
-                bridgedErc20Impl: HistoricalTokens.ERC20_L1
+                bridgedErc20Impl: L1.BRIDGED_ERC20
             })
         );
     }
@@ -120,7 +122,7 @@ contract Proposal0024 is BuildProposal {
                 sharedResolver: L2.SHARED_RESOLVER,
                 bridgeImpl: BRIDGE_NEW_IMPL_L2,
                 erc20VaultImpl: ERC20_VAULT_NEW_IMPL_L2,
-                bridgedErc20Impl: HistoricalTokens.ERC20_L2
+                bridgedErc20Impl: L2.BRIDGED_ERC20
             })
         );
     }

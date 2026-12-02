@@ -2,9 +2,6 @@
 pragma solidity ^0.8.24;
 
 import { Script, console2 } from "forge-std/src/Script.sol";
-import {
-    LibHistoricalBridgedTokens as HistoricalTokens
-} from "script/shared/LibHistoricalBridgedTokens.sol";
 import { LibL2Addrs } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { DefaultResolver } from "src/shared/common/DefaultResolver.sol";
@@ -94,7 +91,7 @@ contract DeployProposal0025L2 is Script {
         deployment_.bridgedErc721Impl = address(new BridgedERC721(LibL2Addrs.ERC721_VAULT));
         deployment_.bridgedErc1155Impl = address(new BridgedERC1155(LibL2Addrs.ERC1155_VAULT));
         deployment_.erc20VaultImpl = address(
-            new ERC20Vault(LibL2Addrs.SHARED_RESOLVER, address(0), HistoricalTokens.ERC20_L2)
+            new ERC20Vault(LibL2Addrs.SHARED_RESOLVER, address(0), LibL2Addrs.BRIDGED_ERC20)
         );
         deployment_.erc721VaultImpl =
             address(new ERC721Vault(LibL2Addrs.SHARED_RESOLVER, deployment_.bridgedErc721Impl));
@@ -114,8 +111,8 @@ contract DeployProposal0025L2 is Script {
                 && bridgeImpl.pauser() == address(0) && !bridgeImpl.recallEnabled()
                 && vaultImpl.resolver() == LibL2Addrs.SHARED_RESOLVER
                 && address(vaultImpl.quotaManager()) == address(0)
-                && vaultImpl.implementation() == HistoricalTokens.ERC20_L2
-                && BridgedERC20(HistoricalTokens.ERC20_L2).erc20Vault() == LibL2Addrs.ERC20_VAULT,
+                && vaultImpl.implementation() == LibL2Addrs.BRIDGED_ERC20
+                && BridgedERC20(LibL2Addrs.BRIDGED_ERC20).erc20Vault() == LibL2Addrs.ERC20_VAULT,
             ImmutableMismatch()
         );
         require(
