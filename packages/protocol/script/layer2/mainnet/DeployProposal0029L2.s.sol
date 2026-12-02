@@ -1,27 +1,21 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import { Script, console2 } from "forge-std/src/Script.sol";
-import { LibL2Addrs } from "src/layer2/mainnet/LibL2Addrs.sol";
-import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
+import { Proposal0029 } from "script/layer1/proposals/Proposal0029.s.sol";
+import { DeployProposal0029Vaults } from "script/shared/DeployProposal0029Vaults.sol";
+import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 
-/// @title DeployProposal0029L2
-/// @notice Deploys the BridgedERC20V2 implementation for Taiko mainnet.
+/// @notice Deploys the six new Proposal0029 vault and token implementations on Taiko.
 /// @custom:security-contact security@taiko.xyz
-contract DeployProposal0029L2 is Script {
-    /// @notice Deploys the implementation, checks its vault immutable, and logs its address.
-    function run() external {
+contract DeployProposal0029L2 is DeployProposal0029Vaults {
+    /// @notice Deploys and logs the release addresses with the selected Foundry signer.
+    /// @return impls_ Deployments to record in configuredVaultsL2().
+    function run() external returns (Proposal0029.VaultImplementations memory impls_) {
         require(block.chainid == 167_000, WrongChain());
-
         vm.startBroadcast();
-        BridgedERC20V2 template = new BridgedERC20V2(LibL2Addrs.ERC20_VAULT);
+        impls_ = _deployVaults(
+            L2.SHARED_RESOLVER, address(0), L2.ERC20_VAULT, L2.ERC721_VAULT, L2.ERC1155_VAULT
+        );
         vm.stopBroadcast();
-
-        require(template.erc20Vault() == LibL2Addrs.ERC20_VAULT, WrongVault());
-
-        console2.log("BRIDGED_ERC20_NEW_IMPL_L2:", address(template));
     }
-
-    error WrongChain();
-    error WrongVault();
 }

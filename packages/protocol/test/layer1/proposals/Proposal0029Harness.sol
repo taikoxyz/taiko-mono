@@ -27,6 +27,16 @@ contract Proposal0029Harness is Proposal0029 {
         return abi.decode(_data[4:], (IBridge.Message));
     }
 
+    /// @notice Returns the configured Ethereum vault and bridged-token implementations.
+    function configuredL1() external pure returns (VaultImplementations memory) {
+        return configuredVaultsL1();
+    }
+
+    /// @notice Returns the configured Taiko vault and bridged-token implementations.
+    function configuredL2() external pure returns (VaultImplementations memory) {
+        return configuredVaultsL2();
+    }
+
     /// @notice Returns the L1 actions configured for the release.
     /// @return actions_ The L1 actions.
     function l1Actions() external pure returns (Controller.Action[] memory actions_) {
@@ -35,17 +45,17 @@ contract Proposal0029Harness is Proposal0029 {
 
     /// @notice Builds L1 actions using supplied implementation addresses.
     /// @param _taikoTokenImpl The TaikoToken implementation.
-    /// @param _bridgedErc20Impl The Ethereum template.
+    /// @param _impls The Ethereum vaults and their bridged-token implementations.
     /// @return actions_ The L1 actions.
     function l1Actions(
         address _taikoTokenImpl,
-        address _bridgedErc20Impl
+        VaultImplementations memory _impls
     )
         external
         pure
         returns (Controller.Action[] memory actions_)
     {
-        return buildL1Actions(_taikoTokenImpl, _bridgedErc20Impl);
+        return buildL1Actions(_taikoTokenImpl, _impls);
     }
 
     /// @notice Returns the L2 actions configured for the release.
@@ -60,16 +70,16 @@ contract Proposal0029Harness is Proposal0029 {
         return buildL2Actions();
     }
 
-    /// @notice Builds L2 actions using the supplied template address.
-    /// @param _bridgedErc20Impl The Taiko template.
+    /// @notice Builds L2 actions using supplied implementation addresses.
+    /// @param _impls The Taiko vaults and their bridged-token implementations.
     /// @return executionId_ The governance execution ID.
     /// @return gasLimit_ The message gas limit.
     /// @return actions_ The L2 actions.
-    function l2Actions(address _bridgedErc20Impl)
+    function l2Actions(VaultImplementations memory _impls)
         external
         pure
         returns (uint64 executionId_, uint32 gasLimit_, Controller.Action[] memory actions_)
     {
-        return buildL2Actions(_bridgedErc20Impl);
+        return buildL2Actions(_impls);
     }
 }

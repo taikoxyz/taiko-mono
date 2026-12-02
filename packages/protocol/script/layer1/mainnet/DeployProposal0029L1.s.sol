@@ -1,35 +1,21 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.26;
+pragma solidity ^0.8.24;
 
-import { Script, console2 } from "forge-std/src/Script.sol";
-import { LibL1Addrs } from "src/layer1/mainnet/LibL1Addrs.sol";
-import { TaikoToken } from "src/layer1/mainnet/TaikoToken.sol";
-import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
+import { Proposal0029 } from "script/layer1/proposals/Proposal0029.s.sol";
+import { DeployProposal0029Vaults } from "script/shared/DeployProposal0029Vaults.sol";
+import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 
-/// @title DeployProposal0029L1
-/// @notice Deploys the TaikoToken and BridgedERC20V2 implementations for Ethereum mainnet.
+/// @notice Deploys the six new Proposal0029 vault and token implementations on Ethereum.
 /// @custom:security-contact security@taiko.xyz
-contract DeployProposal0029L1 is Script {
-    bytes32 private constant _IMPLEMENTATION_SLOT =
-        0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
-
-    /// @notice Deploys and checks both implementations, then logs the proposal addresses.
-    function run() external {
+contract DeployProposal0029L1 is DeployProposal0029Vaults {
+    /// @notice Deploys and logs the release addresses with the selected Foundry signer.
+    /// @return impls_ Deployments to record in configuredVaultsL1().
+    function run() external returns (Proposal0029.VaultImplementations memory impls_) {
         require(block.chainid == 1, WrongChain());
-
         vm.startBroadcast();
-        TaikoToken tokenImpl = new TaikoToken();
-        BridgedERC20V2 template = new BridgedERC20V2(LibL1Addrs.ERC20_VAULT);
+        impls_ = _deployVaults(
+            L1.SHARED_RESOLVER, L1.QUOTA_MANAGER, L1.ERC20_VAULT, L1.ERC721_VAULT, L1.ERC1155_VAULT
+        );
         vm.stopBroadcast();
-
-        require(tokenImpl.proxiableUUID() == _IMPLEMENTATION_SLOT, InvalidTokenImplementation());
-        require(template.erc20Vault() == LibL1Addrs.ERC20_VAULT, WrongVault());
-
-        console2.log("TAIKO_TOKEN_NEW_IMPL_L1:", address(tokenImpl));
-        console2.log("BRIDGED_ERC20_NEW_IMPL_L1:", address(template));
     }
-
-    error WrongChain();
-    error InvalidTokenImplementation();
-    error WrongVault();
 }

@@ -6,6 +6,7 @@ import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { Test } from "forge-std/src/Test.sol";
 import { Proposal0029 } from "script/layer1/proposals/Proposal0029.s.sol";
+import { DeployProposal0029Vaults } from "script/shared/DeployProposal0029Vaults.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { MainnetDAOController } from "src/layer1/mainnet/MainnetDAOController.sol";
 import { TaikoToken } from "src/layer1/mainnet/TaikoToken.sol";
@@ -14,57 +15,56 @@ import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
 import { DefaultResolver } from "src/shared/common/DefaultResolver.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 import { LibNames } from "src/shared/libs/LibNames.sol";
-import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
+import { BaseVault } from "src/shared/vault/BaseVault.sol";
+import { ERC1155Vault } from "src/shared/vault/ERC1155Vault.sol";
+import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
+import { ERC721Vault } from "src/shared/vault/ERC721Vault.sol";
 
-/// @dev Captures the exact calldata the proposal would pass to the DAO controller.
+/// @dev Uses distinct addresses for every release so swapped actions cannot match.
+function _standIns(uint160 _base) pure returns (Proposal0029.VaultImplementations memory) {
+    return Proposal0029.VaultImplementations({
+        erc20Vault: address(_base + 1),
+        erc721Vault: address(_base + 2),
+        erc1155Vault: address(_base + 3),
+        bridgedERC20: address(_base + 4),
+        bridgedERC721: address(_base + 5),
+        bridgedERC1155: address(_base + 6)
+    });
+}
+
+/// @dev Captures the DAO calldata from BuildProposal's production dry run.
 contract Proposal0029DryrunRecorder {
     bytes public batch;
 
-    /// @notice Records the encoded batch supplied by the proposal dry run.
-    /// @param _batch The encoded DAO actions.
+    /// @notice Records the encoded actions passed to the DAO controller.
     function dryrun(bytes calldata _batch) external {
         batch = _batch;
     }
 }
 
-/// @dev Runs BuildProposal's production envelope builder before implementations are deployed.
 contract Proposal0029StandInHarness is Proposal0029Harness {
-    /// @dev Builds L1 actions with test implementation addresses.
-    /// @return actions_ The L1 actions.
-    function buildL1Actions() internal pure override returns (Controller.Action[] memory actions_) {
-        return buildL1Actions(address(0x1001), address(0x1002));
+    /// @inheritdoc Proposal0029
+    function buildL1Actions() internal pure override returns (Controller.Action[] memory) {
+        return buildL1Actions(TAIKO_TOKEN_NEW_IMPL_L1, _standIns(0x1000));
     }
 
-    /// @dev Builds L2 actions with a test implementation address.
-    /// @return executionId_ The governance execution ID.
-    /// @return gasLimit_ The message gas limit.
-    /// @return actions_ The L2 actions.
+    /// @inheritdoc Proposal0029
     function buildL2Actions()
         internal
         pure
         override
-        returns (uint64 executionId_, uint32 gasLimit_, Controller.Action[] memory actions_)
+        returns (uint64, uint32, Controller.Action[] memory)
     {
-        return buildL2Actions(address(0x2001));
+        return buildL2Actions(_standIns(0x2000));
     }
 }
 
-contract Proposal0029Test is Test {
+contract Proposal0029Test is Test, DeployProposal0029Vaults {
     string private constant _ACTION_FILE = "script/layer1/proposals/Proposal0029.action.md";
     string private constant _SCRIPT_FILE = "script/layer1/proposals/Proposal0029.s.sol";
     string private constant _RUNBOOK_FILE = "script/layer1/proposals/Proposal0029.md";
-
-    // What the proxy runs and the resolvers register before execution, for the codediff links.
     address private constant _OUTGOING_TAIKO_TOKEN_IMPL =
         0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106;
-    address private constant _OUTGOING_BRIDGED_ERC20_L1 =
-        0x9ccB9eBa4335096c5B64f050C3c734632D497c3b;
-    address private constant _OUTGOING_BRIDGED_ERC20_L2 =
-        0xD6601cdea5857338EbdEE4CF38298aff43f01431;
-
-    address private constant _TAIKO_TOKEN_IMPL = address(0x1001);
-    address private constant _BRIDGED_ERC20_IMPL_L1 = address(0x1002);
-    address private constant _BRIDGED_ERC20_IMPL_L2 = address(0x2001);
 
     Proposal0029Harness private _proposal;
 
@@ -72,238 +72,17 @@ contract Proposal0029Test is Test {
         _proposal = new Proposal0029Harness();
     }
 
-    function test_buildL1Actions_UpgradesTaikoTokenAndRegistersBridgedERC20() external view {
-        _assertL1Actions(
-            _proposal.l1Actions(_TAIKO_TOKEN_IMPL, _BRIDGED_ERC20_IMPL_L1),
-            _TAIKO_TOKEN_IMPL,
-            _BRIDGED_ERC20_IMPL_L1
-        );
-    }
-
-    function test_buildL2Actions_RegistersBridgedERC20() external view {
-        (uint64 executionId, uint32 gasLimit, Controller.Action[] memory actions) =
-            _proposal.l2Actions(_BRIDGED_ERC20_IMPL_L2);
-        _assertL2Actions(executionId, gasLimit, actions, _BRIDGED_ERC20_IMPL_L2);
-    }
-
-    function test_buildL1Actions_RevertWhen_TaikoTokenImplementationIsMissing() external {
-        vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
-        _proposal.l1Actions(address(0), _BRIDGED_ERC20_IMPL_L1);
-    }
-
-    function test_buildL1Actions_RevertWhen_BridgedERC20ImplementationIsMissing() external {
-        vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
-        _proposal.l1Actions(_TAIKO_TOKEN_IMPL, address(0));
-    }
-
-    function test_buildL2Actions_RevertWhen_BridgedERC20ImplementationIsMissing() external {
-        vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
-        _proposal.l2Actions(address(0));
-    }
-
-    function test_buildL1Actions_UsesConfiguredImplementations() external {
-        address taikoTokenImpl = _proposal.TAIKO_TOKEN_NEW_IMPL_L1();
-        address bridgedErc20Impl = _proposal.BRIDGED_ERC20_NEW_IMPL_L1();
-        if (taikoTokenImpl == address(0) || bridgedErc20Impl == address(0)) {
-            vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
-            _proposal.l1Actions();
-            return;
-        }
-
-        _assertL1Actions(_proposal.l1Actions(), taikoTokenImpl, bridgedErc20Impl);
-    }
-
-    function test_buildL2Actions_UsesConfiguredImplementation() external {
-        address bridgedErc20Impl = _proposal.BRIDGED_ERC20_NEW_IMPL_L2();
-        if (bridgedErc20Impl == address(0)) {
-            vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
-            _proposal.l2Actions();
-            return;
-        }
-
-        (uint64 executionId, uint32 gasLimit, Controller.Action[] memory actions) =
-            _proposal.l2Actions();
-        _assertL2Actions(executionId, gasLimit, actions, bridgedErc20Impl);
-    }
-
-    function test_dryrunL1Actions_WrapsTheL2Registration() external {
+    function test_dryrunL1Actions_WrapsAllSixL2Actions() external {
         Proposal0029Harness standIn = new Proposal0029StandInHarness();
-        _assertBatch(
-            _productionCalldata(standIn),
-            _TAIKO_TOKEN_IMPL,
-            _BRIDGED_ERC20_IMPL_L1,
-            _BRIDGED_ERC20_IMPL_L2
-        );
-    }
+        Controller.Action[] memory batch =
+            abi.decode(_productionCalldata(standIn), (Controller.Action[]));
+        assertEq(batch.length, 8);
+        _assertUpgrade(batch[0], L1.TAIKO_TOKEN, _proposal.TAIKO_TOKEN_NEW_IMPL_L1());
+        _assertVaultActions(batch, 1, _standIns(0x1000));
 
-    function test_dryrunL1Actions_MatchesCommittedCalldataAndWrapsL2Registration() external {
-        bytes memory batch = _productionCalldata(_proposal);
-
-        // Compare the committed payload to BuildProposal's production dryrun path.
-        string memory actionFile = vm.readFile(_ACTION_FILE);
-        string[] memory parts = vm.split(actionFile, "- Calldata: `");
-        assertEq(parts.length, 2, "expected one Calldata entry");
-        assertEq(
-            vm.parseBytes(vm.split(parts[1], "`")[0]),
-            batch,
-            "regenerate Proposal0029.action.md with P=0029 pnpm proposal"
-        );
-        assertTrue(
-            vm.contains(
-                actionFile,
-                string.concat("- To (DAO Controller): `", vm.toString(L1.DAO_CONTROLLER), "`")
-            ),
-            "action file targets the wrong controller"
-        );
-
-        _assertBatch(
-            batch,
-            _proposal.TAIKO_TOKEN_NEW_IMPL_L1(),
-            _proposal.BRIDGED_ERC20_NEW_IMPL_L1(),
-            _proposal.BRIDGED_ERC20_NEW_IMPL_L2()
-        );
-    }
-
-    function test_codediffLinks_NameTheNewImplementations() external {
-        string[3] memory links = [
-            _codediffLink(_OUTGOING_TAIKO_TOKEN_IMPL, _proposal.TAIKO_TOKEN_NEW_IMPL_L1(), "1"),
-            _codediffLink(_OUTGOING_BRIDGED_ERC20_L1, _proposal.BRIDGED_ERC20_NEW_IMPL_L1(), "1"),
-            _codediffLink(
-                _OUTGOING_BRIDGED_ERC20_L2, _proposal.BRIDGED_ERC20_NEW_IMPL_L2(), "167000"
-            )
-        ];
-        string[3] memory names = ["TaikoToken", "L1 template", "L2 template"];
-
-        string memory script = vm.toLowercase(vm.readFile(_SCRIPT_FILE));
-        string memory runbook = vm.toLowercase(vm.readFile(_RUNBOOK_FILE));
-        for (uint256 i; i < links.length; ++i) {
-            // The script ends each link at a line break; the runbook wraps it in a Markdown link.
-            assertTrue(
-                vm.contains(script, string.concat(links[i], "\n")),
-                string.concat(_SCRIPT_FILE, ": ", names[i], " codediff link")
-            );
-            assertTrue(
-                vm.contains(runbook, string.concat(links[i], ")")),
-                string.concat(_RUNBOOK_FILE, ": ", names[i], " codediff link")
-            );
-        }
-    }
-
-    function test_execute_L1ActionsUpgradeTokenPreserveOwnerAndBalanceAndRegisterTemplate()
-        external
-    {
-        // Place real proxies at the addresses used by the proposal's actions.
-        vm.cloneAccount(
-            address(
-                new ERC1967Proxy(
-                    address(new MainnetDAOController()),
-                    abi.encodeCall(MainnetDAOController.init, (address(this)))
-                )
-            ),
-            L1.DAO_CONTROLLER
-        );
-        vm.cloneAccount(
-            address(
-                new ERC1967Proxy(
-                    address(new TaikoToken()),
-                    abi.encodeCall(TaikoToken.init, (L1.DAO_CONTROLLER, address(this)))
-                )
-            ),
-            L1.TAIKO_TOKEN
-        );
-        vm.cloneAccount(
-            address(
-                new ERC1967Proxy(
-                    address(new DefaultResolver()),
-                    abi.encodeCall(DefaultResolver.init, (L1.DAO_CONTROLLER))
-                )
-            ),
-            L1.SHARED_RESOLVER
-        );
-
-        TaikoToken token = TaikoToken(L1.TAIKO_TOKEN);
-        token.init2();
-        uint256 balance = token.balanceOf(address(this));
-        address taikoTokenImpl = address(new TaikoToken());
-        address bridgedErc20Impl = address(new BridgedERC20V2(L1.ERC20_VAULT));
-
-        MainnetDAOController(payable(L1.DAO_CONTROLLER))
-            .execute(abi.encode(_proposal.l1Actions(taikoTokenImpl, bridgedErc20Impl)));
-
-        assertEq(token.impl(), taikoTokenImpl);
-        assertEq(token.owner(), L1.DAO_CONTROLLER);
-        assertEq(token.balanceOf(address(this)), balance);
-        assertEq(
-            DefaultResolver(L1.SHARED_RESOLVER).resolve(1, LibNames.B_BRIDGED_ERC20, false),
-            bridgedErc20Impl
-        );
-    }
-
-    /// @dev Builds a codediff link, lower-cased so the comparison ignores address checksums.
-    /// The terminator the caller appends keeps the L1 link, which ends in `chainid=1`, from
-    /// matching one that ends in `chainid=167000`.
-    /// @param _oldImpl The implementation or template in use before execution.
-    /// @param _newImpl The implementation or template the proposal installs.
-    /// @param _chainId The chain ID query value.
-    /// @return link_ The lower-cased codediff link.
-    function _codediffLink(
-        address _oldImpl,
-        address _newImpl,
-        string memory _chainId
-    )
-        private
-        pure
-        returns (string memory link_)
-    {
-        link_ = vm.toLowercase(
-            string.concat(
-                "https://codediff.taiko.xyz/?addr=",
-                vm.toString(_oldImpl),
-                "&newimpl=",
-                vm.toString(_newImpl),
-                "&chainid=",
-                _chainId
-            )
-        );
-    }
-
-    /// @dev Captures the DAO batch from the same builder as the action file generator.
-    /// @param _harness The production or stand-in proposal harness.
-    /// @return batch_ The ABI-encoded actions received by the DAO controller.
-    function _productionCalldata(Proposal0029Harness _harness)
-        private
-        returns (bytes memory batch_)
-    {
-        vm.etch(L1.DAO_CONTROLLER, type(Proposal0029DryrunRecorder).runtimeCode);
-        _harness.exposedDryrunL1Actions();
-        return Proposal0029DryrunRecorder(L1.DAO_CONTROLLER).batch();
-    }
-
-    /// @dev Checks the L1 actions and the governance bridge message wrapping the L2 registration.
-    /// @param _batch The ABI-encoded actions received by the DAO controller.
-    /// @param _taikoTokenImpl The expected TaikoToken implementation.
-    /// @param _l1Template The expected L1 bridged ERC20 template.
-    /// @param _l2Template The expected L2 bridged ERC20 template.
-    function _assertBatch(
-        bytes memory _batch,
-        address _taikoTokenImpl,
-        address _l1Template,
-        address _l2Template
-    )
-        private
-        view
-    {
-        Controller.Action[] memory actions = abi.decode(_batch, (Controller.Action[]));
-        assertEq(actions.length, 3);
-
-        Controller.Action[] memory l1Actions = new Controller.Action[](2);
-        l1Actions[0] = actions[0];
-        l1Actions[1] = actions[1];
-        _assertL1Actions(l1Actions, _taikoTokenImpl, _l1Template);
-        assertEq(actions[2].target, L1.BRIDGE);
-        assertEq(actions[2].value, 0);
-
-        IBridge.Message memory message = _proposal.decodeSendMessage(actions[2].data);
+        assertEq(batch[7].target, L1.BRIDGE);
+        assertEq(batch[7].value, 0);
+        IBridge.Message memory message = _proposal.decodeSendMessage(batch[7].data);
         assertEq(message.id, 0);
         assertEq(message.from, address(0));
         assertEq(message.srcChainId, 0);
@@ -315,75 +94,228 @@ contract Proposal0029Test is Test {
         assertEq(message.fee, 0);
         assertEq(message.value, 0);
 
-        Controller.Action[] memory l2Actions = new Controller.Action[](1);
-        l2Actions[0] = Controller.Action({
-            target: L2.SHARED_RESOLVER,
-            value: 0,
-            data: abi.encodeCall(
-                DefaultResolver.registerAddress, (167_000, LibNames.B_BRIDGED_ERC20, _l2Template)
-            )
-        });
+        (uint64 executionId, uint32 gasLimit, Controller.Action[] memory l2Actions) =
+            _proposal.l2Actions(_standIns(0x2000));
+        assertEq(executionId, 0);
+        assertEq(gasLimit, message.gasLimit);
+        assertEq(l2Actions.length, 6);
+        _assertVaultActions(l2Actions, 167_000, _standIns(0x2000));
         assertEq(
             message.data,
             abi.encodeCall(
                 IMessageInvocable.onMessageInvocation,
-                (abi.encodePacked(uint64(0), abi.encode(l2Actions)))
+                (abi.encodePacked(executionId, abi.encode(l2Actions)))
             )
         );
     }
 
-    /// @dev Checks that the L1 token upgrade carries no initializer call and the resolver is local.
-    /// @param _actions The DAO controller actions.
-    /// @param _taikoTokenImpl The expected TaikoToken implementation.
-    /// @param _bridgedErc20Impl The expected BridgedERC20V2 implementation.
-    function _assertL1Actions(
-        Controller.Action[] memory _actions,
-        address _taikoTokenImpl,
-        address _bridgedErc20Impl
-    )
-        private
-        pure
-    {
-        assertEq(_actions.length, 2);
-        assertEq(_actions[0].target, L1.TAIKO_TOKEN);
-        assertEq(_actions[0].value, 0);
-        assertEq(_actions[0].data, abi.encodeCall(UUPSUpgradeable.upgradeTo, (_taikoTokenImpl)));
+    function test_buildActions_RevertForEachMissingImplementation() external {
+        address token = _proposal.TAIKO_TOKEN_NEW_IMPL_L1();
+        vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
+        _proposal.l1Actions(address(0), _standIns(0x1000));
 
-        assertEq(_actions[1].target, L1.SHARED_RESOLVER);
-        assertEq(_actions[1].value, 0);
+        for (uint256 i; i < 6; ++i) {
+            Proposal0029.VaultImplementations memory impls = _standIns(0x1000);
+            if (i == 0) impls.erc20Vault = address(0);
+            else if (i == 1) impls.erc721Vault = address(0);
+            else if (i == 2) impls.erc1155Vault = address(0);
+            else if (i == 3) impls.bridgedERC20 = address(0);
+            else if (i == 4) impls.bridgedERC721 = address(0);
+            else impls.bridgedERC1155 = address(0);
+            vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
+            _proposal.l1Actions(token, impls);
+            vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
+            _proposal.l2Actions(impls);
+        }
+    }
+
+    function test_configuredActions_MatchReleaseAndCommittedCalldata() external {
+        Proposal0029.VaultImplementations memory l1 = _proposal.configuredL1();
+        Proposal0029.VaultImplementations memory l2 = _proposal.configuredL2();
+        if (_missing(l1)) {
+            vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
+            _proposal.l1Actions();
+        } else {
+            Controller.Action[] memory actions = _proposal.l1Actions();
+            assertEq(actions.length, 7);
+            _assertUpgrade(actions[0], L1.TAIKO_TOKEN, _proposal.TAIKO_TOKEN_NEW_IMPL_L1());
+            _assertVaultActions(actions, 1, l1);
+        }
+
+        if (_missing(l2)) {
+            vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
+            _proposal.l2Actions();
+        } else {
+            (uint64 executionId, uint32 gasLimit, Controller.Action[] memory actions) =
+                _proposal.l2Actions();
+            assertEq(executionId, 0);
+            assertEq(gasLimit, 5_000_000);
+            assertEq(actions.length, 6);
+            _assertVaultActions(actions, 167_000, l2);
+        }
+
+        if (_missing(l1) || _missing(l2)) {
+            assertFalse(vm.exists(_ACTION_FILE), "remove stale governance calldata until deployed");
+            vm.expectRevert(Proposal0029.ImplementationNotDeployed.selector);
+            _proposal.exposedDryrunL1Actions();
+            return;
+        }
+
+        string memory actionFile = vm.readFile(_ACTION_FILE);
+        string[] memory parts = vm.split(actionFile, "- Calldata: `");
+        assertEq(parts.length, 2, "expected one Calldata entry");
         assertEq(
-            _actions[1].data,
-            abi.encodeCall(
-                DefaultResolver.registerAddress, (1, LibNames.B_BRIDGED_ERC20, _bridgedErc20Impl)
+            vm.parseBytes(vm.split(parts[1], "`")[0]),
+            _productionCalldata(_proposal),
+            "regenerate Proposal0029.action.md with P=0029 pnpm proposal"
+        );
+        assertTrue(
+            vm.contains(
+                actionFile,
+                string.concat("- To (DAO Controller): `", vm.toString(L1.DAO_CONTROLLER), "`")
             )
         );
     }
 
-    /// @dev Checks the L2 message parameters and the registration on the Taiko resolver.
-    /// @param _executionId The DelegateController execution ID.
-    /// @param _gasLimit The bridge message gas limit.
-    /// @param _actions The DelegateController actions.
-    /// @param _bridgedErc20Impl The expected BridgedERC20V2 implementation.
-    function _assertL2Actions(
-        uint64 _executionId,
-        uint32 _gasLimit,
+    function test_codediffLink_NamesTheTaikoTokenImplementation() external {
+        string memory url = vm.toLowercase(
+            string.concat(
+                "https://codediff.taiko.xyz/?addr=",
+                vm.toString(_OUTGOING_TAIKO_TOKEN_IMPL),
+                "&newimpl=",
+                vm.toString(_proposal.TAIKO_TOKEN_NEW_IMPL_L1()),
+                "&chainid=1"
+            )
+        );
+        assertTrue(vm.contains(vm.toLowercase(vm.readFile(_SCRIPT_FILE)), string.concat(url, "\n")));
+        assertTrue(vm.contains(vm.toLowercase(vm.readFile(_RUNBOOK_FILE)), string.concat(url, ")")));
+    }
+
+    function test_execute_L1ActionsPreserveTokenAndInstallVaultBeacons() external {
+        _placeProxy(
+            L1.DAO_CONTROLLER,
+            address(new MainnetDAOController()),
+            abi.encodeCall(MainnetDAOController.init, (address(this)))
+        );
+        _placeProxy(
+            L1.TAIKO_TOKEN,
+            address(new TaikoToken()),
+            abi.encodeCall(TaikoToken.init, (L1.DAO_CONTROLLER, address(this)))
+        );
+        _placeProxy(
+            L1.SHARED_RESOLVER,
+            address(new DefaultResolver()),
+            abi.encodeCall(DefaultResolver.init, (L1.DAO_CONTROLLER))
+        );
+
+        Proposal0029.VaultImplementations memory previous = _deployL1Vaults();
+        _placeProxy(
+            L1.ERC20_VAULT,
+            previous.erc20Vault,
+            abi.encodeCall(ERC20Vault.init, (L1.DAO_CONTROLLER))
+        );
+        _placeProxy(
+            L1.ERC721_VAULT,
+            previous.erc721Vault,
+            abi.encodeCall(ERC721Vault.init, (L1.DAO_CONTROLLER))
+        );
+        _placeProxy(
+            L1.ERC1155_VAULT,
+            previous.erc1155Vault,
+            abi.encodeCall(ERC1155Vault.init, (L1.DAO_CONTROLLER))
+        );
+        DefaultResolver resolver = DefaultResolver(L1.SHARED_RESOLVER);
+        vm.startPrank(L1.DAO_CONTROLLER);
+        resolver.registerAddress(1, LibNames.B_BRIDGED_ERC20, previous.bridgedERC20);
+        resolver.registerAddress(1, LibNames.B_BRIDGED_ERC721, previous.bridgedERC721);
+        resolver.registerAddress(1, LibNames.B_BRIDGED_ERC1155, previous.bridgedERC1155);
+        vm.stopPrank();
+
+        TaikoToken token = TaikoToken(L1.TAIKO_TOKEN);
+        token.init2();
+        uint256 balance = token.balanceOf(address(this));
+        address tokenImpl = address(new TaikoToken());
+        Proposal0029.VaultImplementations memory release = _deployL1Vaults();
+        MainnetDAOController(payable(L1.DAO_CONTROLLER))
+            .execute(abi.encode(_proposal.l1Actions(tokenImpl, release)));
+
+        assertEq(token.impl(), tokenImpl);
+        assertEq(token.owner(), L1.DAO_CONTROLLER);
+        assertEq(token.balanceOf(address(this)), balance);
+        assertEq(BaseVault(L1.ERC20_VAULT).implementation(), release.bridgedERC20);
+        assertEq(BaseVault(L1.ERC721_VAULT).implementation(), release.bridgedERC721);
+        assertEq(BaseVault(L1.ERC1155_VAULT).implementation(), release.bridgedERC1155);
+        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC20, true), address(0));
+        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC721, true), address(0));
+        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC1155, true), address(0));
+    }
+
+    /// @dev Installs a freshly initialized proxy account at the proposal's target address.
+    function _placeProxy(address _proxy, address _impl, bytes memory _init) private {
+        vm.cloneAccount(address(new ERC1967Proxy(_impl, _init)), _proxy);
+    }
+
+    /// @dev Deploys real vault/token pairs with the same arguments as the L1 deployment script.
+    function _deployL1Vaults() private returns (Proposal0029.VaultImplementations memory) {
+        return _deployVaults(
+            L1.SHARED_RESOLVER, L1.QUOTA_MANAGER, L1.ERC20_VAULT, L1.ERC721_VAULT, L1.ERC1155_VAULT
+        );
+    }
+
+    /// @dev True until all six deployments on the chain have been recorded.
+    function _missing(Proposal0029.VaultImplementations memory _v) private pure returns (bool) {
+        return _v.erc20Vault == address(0) || _v.erc721Vault == address(0)
+            || _v.erc1155Vault == address(0) || _v.bridgedERC20 == address(0)
+            || _v.bridgedERC721 == address(0) || _v.bridgedERC1155 == address(0);
+    }
+
+    /// @dev Captures the DAO batch from the same builder as the action file generator.
+    function _productionCalldata(Proposal0029Harness _harness) private returns (bytes memory) {
+        vm.etch(L1.DAO_CONTROLLER, type(Proposal0029DryrunRecorder).runtimeCode);
+        _harness.exposedDryrunL1Actions();
+        return Proposal0029DryrunRecorder(L1.DAO_CONTROLLER).batch();
+    }
+
+    /// @dev Checks the ordered upgrades, followed by the three local resolver removals.
+    function _assertVaultActions(
         Controller.Action[] memory _actions,
-        address _bridgedErc20Impl
+        uint256 _chainId,
+        Proposal0029.VaultImplementations memory _v
     )
         private
         pure
     {
-        assertEq(_executionId, 0);
-        assertEq(_gasLimit, 5_000_000);
-        assertEq(_actions.length, 1);
-        assertEq(_actions[0].target, L2.SHARED_RESOLVER);
-        assertEq(_actions[0].value, 0);
-        assertEq(
-            _actions[0].data,
-            abi.encodeCall(
-                DefaultResolver.registerAddress,
-                (167_000, LibNames.B_BRIDGED_ERC20, _bridgedErc20Impl)
-            )
+        bool l1 = _chainId == 1;
+        uint256 offset = l1 ? 1 : 0;
+        _assertUpgrade(_actions[offset], l1 ? L1.ERC20_VAULT : L2.ERC20_VAULT, _v.erc20Vault);
+        _assertUpgrade(_actions[offset + 1], l1 ? L1.ERC721_VAULT : L2.ERC721_VAULT, _v.erc721Vault);
+        _assertUpgrade(
+            _actions[offset + 2], l1 ? L1.ERC1155_VAULT : L2.ERC1155_VAULT, _v.erc1155Vault
         );
+        bytes32[3] memory names =
+            [LibNames.B_BRIDGED_ERC20, LibNames.B_BRIDGED_ERC721, LibNames.B_BRIDGED_ERC1155];
+        for (uint256 i; i < names.length; ++i) {
+            Controller.Action memory clear = _actions[offset + 3 + i];
+            assertEq(clear.target, l1 ? L1.SHARED_RESOLVER : L2.SHARED_RESOLVER);
+            assertEq(clear.value, 0);
+            assertEq(
+                clear.data,
+                abi.encodeCall(DefaultResolver.registerAddress, (_chainId, names[i], address(0)))
+            );
+        }
+    }
+
+    /// @dev Checks the target and exact upgrade calldata, including the absence of an initializer.
+    function _assertUpgrade(
+        Controller.Action memory _action,
+        address _proxy,
+        address _impl
+    )
+        private
+        pure
+    {
+        assertEq(_action.target, _proxy);
+        assertEq(_action.value, 0);
+        assertEq(_action.data, abi.encodeCall(UUPSUpgradeable.upgradeTo, (_impl)));
     }
 }

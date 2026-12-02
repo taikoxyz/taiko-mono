@@ -1,7 +1,8 @@
-# Proposal0029 — TaikoToken and bridged ERC20 implementations
+# Proposal0029 — TaikoToken and vault beacon upgrades
 
 Proposal0029 brings [#22449](https://github.com/taikoxyz/taiko-mono/pull/22449) to Ethereum
-mainnet and Taiko mainnet. The change landed on `main` at `326d51f0b`. It applies the
+mainnet and installs the vault beacons from [#22460](https://github.com/taikoxyz/taiko-mono/pull/22460)
+on both Ethereum and Taiko. The token change landed on `main` at `326d51f0b`. It applies the
 non-voting account rule through `TaikoToken._delegate` for both `delegate` and `delegateBySig`,
 and makes `getVotes` return zero for those accounts. `BridgedERC20V2.init` now requires a fresh
 proxy and still initializes it to version 2.
@@ -32,43 +33,38 @@ slots, offsets, and types. The renunciation mapping is appended at slot 554.
 
 ## Governance actions
 
-| Chain          | Executor           | Target               | Action                                                              | Current proxy implementation or resolver template |
-| -------------- | ------------------ | -------------------- | ------------------------------------------------------------------- | ------------------------------------------------- |
-| Ethereum (1)   | DAO Controller     | `L1.TAIKO_TOKEN`     | `upgradeTo(TAIKO_TOKEN_NEW_IMPL_L1)`                                | `0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106`      |
-| Ethereum (1)   | DAO Controller     | `L1.SHARED_RESOLVER` | `registerAddress(1, bridged_erc20, BRIDGED_ERC20_NEW_IMPL_L1)`      | `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b`      |
-| Taiko (167000) | DelegateController | `L2.SHARED_RESOLVER` | `registerAddress(167000, bridged_erc20, BRIDGED_ERC20_NEW_IMPL_L2)` | `0xD6601cdea5857338EbdEE4CF38298aff43f01431`      |
+This proposal assumes both legs of every applicable proposal through Proposal0028 have executed.
+The DAO Controller executes seven local actions on Ethereum and sends one governance message.
+The Taiko DelegateController executes its six actions with unordered execution ID `0`.
 
-Owners, the token implementation, and the two resolver entries were verified at Ethereum block
-`26534765` and Taiko block `14738942`. The Ethereum token proxy was already initialized to
-version 2. The upgrade uses `upgradeTo` without initializer calldata. The DAO Controller runs
-the two Ethereum actions and sends the Taiko batch through the L1 Bridge. When relayed, the
-DelegateController runs the local registration with unordered execution ID `0`.
+| Order                 | Ethereum                                                                                             | Taiko                                                            |
+| --------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| First (Ethereum only) | Upgrade `L1.TAIKO_TOKEN` with `upgradeTo`. The proxy is already initialized to version 2.            | —                                                                |
+| Next three            | Upgrade the ERC20, ERC721 and ERC1155 vault proxies, in that order.                                  | Upgrade the corresponding local vault proxies in the same order. |
+| Last three            | Clear `bridged_erc20`, `bridged_erc721` and `bridged_erc1155` on the shared resolver for chain ID 1. | Clear the same names on the shared resolver for chain ID 167000. |
 
-Both registrations affect the template used for newly created ERC-1967 proxies. A fresh token
-still initializes to V2 and uses the same local vault, metadata, and permit interface. The new
-template adds the `init` guard from #22449. The compiled runtime differs from the registered
-templates even after discarding the compiler metadata. For a supported V1-to-V2 migration the
-proxy owner would call `upgradeToAndCall` with the new implementation and encoded
-`BridgedERC20V2.init2()` in the same transaction. Existing proxies retain their own
-implementation slots, including the L2 TAIKO proxy that uses `BridgedTaikoToken`.
+Each vault creates new tokens as beacon proxies. The token reads its implementation from the
+local vault proxy's `implementation()`. Future vault upgrades can change the logic of all tokens
+following that vault in one transaction, so the replacement logic must support their existing
+storage without a per-token initializer. A beacon token's owner can select a different beacon
+using `upgradeBeaconTo`. Previously created ERC-1967 token proxies, including L2 TAIKO, keep
+their individual implementations and existing vault mappings.
 
 ## Deployment record
 
-**Already deployed. Do not rerun the deployment scripts.** Rerunning them creates new implementation
-addresses. The recorded deployer is `0xc6e44270c52fe1da926c605a77afa45dbd2522e7`. The source was
-PR branch commit [`1bda695e4`](https://github.com/taikoxyz/taiko-mono/commit/1bda695e4834815c2e470cf4204085a2c2a877b6).
-Its `packages/protocol/contracts` tree matches its main base, `e598875fe`.
+The Ethereum TaikoToken implementation is already deployed. Reuse
+`0x9A871574295b07d00afDbC3c4cFe26D230fa7810` for the upgrade from
+`0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106`.
+[Code diff](https://codediff.taiko.xyz/?addr=0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106&newimpl=0x9A871574295b07d00afDbC3c4cFe26D230fa7810&chainid=1).
+Deployer `0xc6e44270c52fe1da926c605a77afa45dbd2522e7`, block 26,535,206.
+[Creation transaction](https://etherscan.io/tx/0x0dc54d447b9cdbe32fa4deabba9825d1e1d49ee5c491eb2e06fcbe0c363d3550).
+Its release source was [`1bda695e4`](https://github.com/taikoxyz/taiko-mono/commit/1bda695e4834815c2e470cf4204085a2c2a877b6),
+with the same contracts tree as `e598875fe`. The fork test pins its runtime hash.
 
-| Chain    | Implementation | Deployed address                             | Block      | Creation transaction                                                                                        | Code diff                                                                                                                                                |
-| -------- | -------------- | -------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ethereum | TaikoToken     | `0x9A871574295b07d00afDbC3c4cFe26D230fa7810` | 26,535,206 | [`0x0dc54d44…`](https://etherscan.io/tx/0x0dc54d447b9cdbe32fa4deabba9825d1e1d49ee5c491eb2e06fcbe0c363d3550) | [Compare](https://codediff.taiko.xyz/?addr=0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106&newimpl=0x9A871574295b07d00afDbC3c4cFe26D230fa7810&chainid=1)      |
-| Ethereum | BridgedERC20V2 | `0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB` | 26,535,206 | [`0x16a8aa83…`](https://etherscan.io/tx/0x16a8aa83a0434274b1f13722dd0db13b3c461934164859be6a1e19f37bd3d707) | [Compare](https://codediff.taiko.xyz/?addr=0x9ccB9eBa4335096c5B64f050C3c734632D497c3b&newimpl=0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB&chainid=1)      |
-| Taiko    | BridgedERC20V2 | `0xd39600c0055AE6F6acbFcc6a70230837273031C0` | 14,741,590 | [`0x64d1896b…`](https://taikoscan.io/tx/0x64d1896ba4c44d2b123c3f40f447136ea9beb77f802efb4f5642ba07c7b69401) | [Compare](https://codediff.taiko.xyz/?addr=0xD6601cdea5857338EbdEE4CF38298aff43f01431&newimpl=0xd39600c0055AE6F6acbFcc6a70230837273031C0&chainid=167000) |
-
-The on-chain runtimes matched the local builds, including compiler metadata, after masking the
-compiler's immutable offsets. The TaikoToken implementation returned the ERC-1967 implementation
-slot from `proxiableUUID()`, and both templates reported their chain's vault from `erc20Vault()`.
-The fork tests pin the full deployed runtime hash of all three implementations.
+The earlier BridgedERC20V2 deployments on Ethereum (`0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB`)
+and Taiko (`0xd39600c0055AE6F6acbFcc6a70230837273031C0`) predate #22460 and lack
+`upgradeBeaconTo`. Both are superseded. All twelve vault and bridged-token release addresses
+are pending deployment from source that includes #22460 (`d4396bbf8`).
 
 The metadata hash matches only after a full `pnpm install`. Foundry then auto-detects the
 `optimism/`, `p256-verifier/`, `risc0-ethereum/`, `sp1-contracts/`, and `urc/` remappings
@@ -84,22 +80,35 @@ contract's own address, which UUPS embeds as an immutable. The source Etherscan 
 therefore the deployed source, but the page names the other contract, and the TaikoToken
 codediff link loads that contract's verified source. Etherscan re-verifies a Similar Match as
 an exact match only after it whitelists the deployer. Until then, the `forge verify-bytecode`
-commands below check the creation bytecode independently. Both templates show an exact match
-on Etherscan and Taikoscan.
-
-To verify the creation bytecode, run these commands from `packages/protocol` at the deployed
-source commit with `ETHERSCAN_API_KEY`, `L1_RPC`, and `L2_RPC` set.
+command below checks the creation bytecode independently. Run it at the TaikoToken deployment
+commit with `ETHERSCAN_API_KEY` and `L1_RPC` set.
 
 ```bash
 FOUNDRY_PROFILE=layer1 forge verify-bytecode 0x9A871574295b07d00afDbC3c4cFe26D230fa7810 \
   contracts/layer1/mainnet/TaikoToken.sol:TaikoToken --rpc-url "$L1_RPC" --ignore runtime
-FOUNDRY_PROFILE=layer1 forge verify-bytecode 0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB \
-  contracts/shared/vault/BridgedERC20V2.sol:BridgedERC20V2 --rpc-url "$L1_RPC" --ignore runtime \
-  --constructor-args 0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab
-FOUNDRY_PROFILE=layer2 forge verify-bytecode 0xd39600c0055AE6F6acbFcc6a70230837273031C0 \
-  contracts/shared/vault/BridgedERC20V2.sol:BridgedERC20V2 --rpc-url "$L2_RPC" --ignore runtime \
-  --constructor-args 0x1670000000000000000000000000000000000002
 ```
+
+## Deploy the vaults and their token implementations
+
+Run a full `pnpm install` at the repository root, then run the following from
+`packages/protocol` with the release signer. Omit `--broadcast` for a simulation.
+
+```bash
+FOUNDRY_PROFILE=layer1 forge script script/layer1/mainnet/DeployProposal0029L1.s.sol \
+  --rpc-url "$L1_RPC" --account "$SIGNER" --broadcast --verify
+FOUNDRY_PROFILE=layer2 forge script script/layer2/mainnet/DeployProposal0029L2.s.sol \
+  --rpc-url "$L2_RPC" --account "$SIGNER" --broadcast --verify
+```
+
+Each script deploys BridgedERC20V2, BridgedERC721 and BridgedERC1155 with the matching local
+vault proxy, then passes those token implementations as the last argument to the three vault
+constructors. The ERC20 vault keeps the L1 quota manager on Ethereum and uses zero on Taiko.
+The scripts check the resolver, quota manager and both directions of each vault/token binding.
+
+Record the source commit, creation transactions, blocks and verified addresses, then fill
+`configuredVaultsL1()` and `configuredVaultsL2()` in `Proposal0029.s.sol`. Verify each
+implementation against its chain's release build and add the twelve code diff links before
+generating the vote payload. A missing address makes the proposal builder revert.
 
 ## Generate and rehearse the proposal
 
@@ -111,34 +120,32 @@ MODE=l1dryrun FOUNDRY_PROFILE=layer1 forge script \
 MODE=l2dryrun FOUNDRY_PROFILE=layer1 forge script \
   script/layer1/proposals/Proposal0029.s.sol:Proposal0029 --rpc-url "$L2_RPC"
 
-L1_FORK_URL="$L1_RPC" L2_FORK_URL="$L2_RPC" L1_FORK_BLOCK=26535206 L2_FORK_BLOCK=14741590 \
-  FOUNDRY_PROFILE=layer1 \
-  forge test --match-contract '^Proposal0029(Fork)?Test$' -vv
+L1_FORK_URL="$L1_RPC" L2_FORK_URL="$L2_RPC" \
+  L1_FORK_BLOCK="$ETHEREUM_REHEARSAL_BLOCK" L2_FORK_BLOCK="$TAIKO_REHEARSAL_BLOCK" \
+  FOUNDRY_PROFILE=layer1 forge test --match-contract '^Proposal0029(Fork)?Test$' -vv
 ```
 
-Both dry runs are simulations and report success through `DryrunSucceeded()`. Review the
-generated `Proposal0029.action.md`. The unit test always compares it to the production batch
-and checks the nested L2 action. For pinned forks, use archive RPCs and choose blocks with all
-release implementations deployed and before governance execution. The commands above use the
-deployment blocks. The fork tests simulate the Bridge context for delivery.
+Commit the regenerated `Proposal0029.action.md` with the filled addresses. Decode the seven L1
+actions and the six L2 actions nested in the final Bridge message. Both controller dry runs
+signal success with `DryrunSucceeded()`. For release rehearsal, pin archive forks after the
+prerequisites and all twelve deployments and before Proposal0029 executes. The fork tests
+deploy the six implementations locally on any chain whose addresses are all placeholders.
+They create a token of each type with the outgoing vaults, then exercise inbound minting and
+outbound transfers for those tokens and for three first-time tokens after the upgrade. Inbound
+delivery simulates the Bridge context. Outbound transfers call the fork's Bridge and SignalService.
+On historical forks still running the Proposal0025 bridge, the tests apply the Proposal0027
+bridge upgrade locally before exercising transfers.
 
 ## Relay and reconcile
 
 - After L1 execution, record the message and hash from the L1 Bridge's `MessageSent` event.
-  Wait until the source signal is provable on Taiko, then obtain and simulate the real proof
-  against the emitted message before submitting the L2 relay.
-- The message pays zero processing fee. Relayers running in profitable-only mode skip it, so
-  arrange manual delivery. The message carries a 5,000,000 gas limit. If Proposal0027's L2 upgrade
-  executes first, fund the relayer path's full invocation budget plus Bridge overhead. Estimate
-  with the actual message, proof, and sender. The `L2.PERMISSIONLESS_EXECUTOR` named as the
-  message owner can use the owner path. See [Proposal0027 relay notes](Proposal0027.md#upgrade-safety).
-- Verify the L2 Bridge reports `DONE` for this message hash and the L2 DelegateController
-  emitted `ActionExecuted` for the expected resolver registration in the same receipt.
-  Check the L1 token implementation and both resolver entries against the proposal addresses.
-  Record the upgrade and both registrations in the deployment logs.
-- In the post-execution update, first pin Proposal0024's historical template addresses in its
-  builder and in the L1 and L2 deployment fixtures in `Proposal0024Fork.t.sol`. Verify its
-  committed action file and fork tests. Then update
-  `LibL1Addrs.BRIDGED_ERC20` and `LibL2Addrs.BRIDGED_ERC20` to the newly registered addresses.
-  Proposal0024 currently reads those constants directly, so changing them first would change
-  the historical calldata.
+  Wait until the source signal is provable on Taiko, then simulate the actual proof and message.
+- The message pays zero processing fee. Arrange manual delivery and fund the full invocation
+  budget plus Bridge overhead. The message gas limit is 5,000,000. Estimate with the actual
+  message, proof, and sender. The `L2.PERMISSIONLESS_EXECUTOR` named as the message owner
+  can use the owner path. [Proposal0027 relay notes](Proposal0027.md#upgrade-safety).
+- Verify the L2 Bridge reports `DONE` and the DelegateController executed all six actions.
+  Check the TaikoToken proxy implementation. On both chains, read each vault's `impl()`,
+  its `implementation()` and the corresponding token implementation's vault getter. Verify
+  that all three local names resolve to zero with `allowZeroAddress = true`. Record the
+  upgrades and resolver changes in the deployment logs.
