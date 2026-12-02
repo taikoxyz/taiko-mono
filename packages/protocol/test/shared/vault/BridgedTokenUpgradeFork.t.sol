@@ -44,8 +44,10 @@ import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
 /// fails. Run with:
 ///
 ///   L1_FORK_URL=<l1 rpc> L2_FORK_URL=<l2 rpc> \
-///     FOUNDRY_PROFILE=shared forge test --match-path test/shared/vault/BridgedTokenUpgradeFork.t.sol -vv
+///     FOUNDRY_PROFILE=shared forge test --match-path test/shared/vault/BridgedTokenUpgradeFork.t.sol -j 1 -vv
 ///
+/// `-j 1` runs the six tests one after the other: together they make about 10,000 requests, which
+/// a public endpoint may refuse when they come from several tests at once.
 /// @dev Before a token is upgraded, its vault mints a holding of it to a holder of this test, on
 /// the implementation the token runs today, and the holder approves an operator. What is then
 /// compared before and after the upgrade:
@@ -157,6 +159,9 @@ contract BridgedTokenUpgradeForkTest is Test {
     /// @dev The storage layouts of the three implementations end below this slot.
     uint256 private constant _FULL_SCAN_SLOTS = 450;
 
+    /// @dev How often a token is checked when a request to the endpoint fails in transit.
+    uint256 private constant _MAX_ATTEMPTS = 3;
+
     string private constant _NOT_OWNER = "Ownable: caller is not the owner";
 
     // What happened to the tokens that passed, for the summary a run logs.
@@ -166,6 +171,7 @@ contract BridgedTokenUpgradeForkTest is Test {
     uint256 private _migratingOut;
     uint256 private _notRegisteredInVault;
     uint256 private _fullScans;
+    uint256 private _retries;
     mapping(string what => uint256 tokens) private _notAnsweredBefore;
     string[] private _notAnsweredBeforeKeys;
     mapping(address impl => bool scanned) private _implScanned;
@@ -1082,12 +1088,23 @@ contract BridgedTokenUpgradeForkTest is Test {
             // By default, the first token of every implementation that is live gets a full scan.
             bool fullScan = _equal(scan, "all") || (!_equal(scan, "none") && !_implScanned[impl]);
 
-            try this.upgradeAndCheck(tokens[i], run, fullScan) {
-                _implScanned[impl] = true;
-            } catch (bytes memory reason) {
-                ++failures;
-                console2.log("FAILED", tokens[i].btoken, "on implementation", impl);
-                console2.log("      ", _reason(reason));
+            // A request to the endpoint that fails in transit says nothing about the token: the
+            // token is checked again, a limited number of times. Anything else fails it.
+            for (uint256 attempt = 1;; ++attempt) {
+                try this.upgradeAndCheck(tokens[i], run, fullScan) {
+                    _implScanned[impl] = true;
+                    break;
+                } catch (bytes memory reason) {
+                    string memory why = _reason(reason);
+                    if (attempt < _MAX_ATTEMPTS && _isTransportError(why)) {
+                        ++_retries;
+                        continue;
+                    }
+                    ++failures;
+                    console2.log("FAILED", tokens[i].btoken, "on implementation", impl);
+                    console2.log("      ", why);
+                    break;
+                }
             }
         }
 
@@ -1113,6 +1130,7 @@ contract BridgedTokenUpgradeForkTest is Test {
         console2.log("  migrating out:                   ", _migratingOut);
         console2.log("  no longer registered in the vault:", _notRegisteredInVault);
         console2.log("  full storage scans:              ", _fullScans);
+        console2.log("  checks repeated after a failed request:", _retries);
         for (uint256 i; i < _impls.length; ++i) {
             console2.log("  tokens on implementation", _impls[i], _tokensPerImpl[_impls[i]]);
         }
@@ -1213,6 +1231,26 @@ contract BridgedTokenUpgradeForkTest is Test {
     function _one(uint256 _value) private pure returns (uint256[] memory array_) {
         array_ = new uint256[](1);
         array_[0] = _value;
+    }
+
+    /// @dev Whether a token failed because a request of the fork to its endpoint did, which
+    /// forge reports as a failed cheatcode that names the request.
+    function _isTransportError(string memory _why) private pure returns (bool) {
+        return _contains(_why, "error sending request") || _contains(_why, "failed to get ");
+    }
+
+    function _contains(string memory _text, string memory _part) private pure returns (bool) {
+        bytes memory text = bytes(_text);
+        bytes memory part = bytes(_part);
+        if (part.length > text.length) return false;
+        for (uint256 i; i <= text.length - part.length; ++i) {
+            bool matches = true;
+            for (uint256 j; j < part.length && matches; ++j) {
+                matches = text[i + j] == part[j];
+            }
+            if (matches) return true;
+        }
+        return false;
     }
 
     function _equal(string memory _a, string memory _b) private pure returns (bool) {
