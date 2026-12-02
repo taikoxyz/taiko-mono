@@ -91,8 +91,9 @@ Out of scope:
   on live state:
   - `Proposal0030Fork.t.sol` upgrades all 134 proxies and compares owner, pause flag, canonical
     token, name, symbol, and for ERC20 decimals, total supply and migration state, before and
-    after. It checks the EIP-712 domain of every ERC20, and that the vault, and only the vault,
-    can still mint and burn.
+    after. It checks the EIP-712 domain of every ERC20. During normal operation, it verifies that
+    the vault and, for ERC20s, the owner can mint and burn, and that an unauthorized holder
+    cannot burn.
   - A separate replay on anvil forks of both chains (Ethereum block 26,540,042, Taiko block
     14,770,753) sampled holders from each token's transfer events and compared 314 mapping reads
     before and after: ERC20 balances, ERC721 `ownerOf` and balances, ERC1155 balances and `uri`.
@@ -164,21 +165,28 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
    Review every pair:
    `https://codediff.taiko.xyz/?addr=<old>&newimpl=<new>&chainid=<1|167000>` for each running
    implementation in [Scope](#scope).
-2. **Re-enumerate.** A bridged token deployed after the snapshot is not covered. These must print
-   nothing (the L1 endpoint must serve logs back to the snapshot block):
+2. **Re-enumerate.** A bridged token deployed after the snapshot is not covered by the current
+   inventory. The L1 endpoint must serve logs back to the snapshot block.
+
+   - [ ] After Proposal0029 executes on Ethereum and its vault upgrades succeed on Taiko, rescan
+         the vaults on each chain through its activation block, inclusive. Add any missing legacy
+         ERC-1967 proxies to the inventory before generating and submitting Proposal0030.
 
    ```bash
+   L1_RPC="<l1 rpc>"
+   L1_ACTIVATION_BLOCK="<Ethereum activation block>"
+   L2_ACTIVATION_BLOCK="<Taiko activation block>"
    ERC20_DEPLOYED=0xb6b427556e8cb0ebf9175da4bc48c64c4f56e44cfaf8c3ab5ebf8e2ea1309079
    NFT_DEPLOYED=0x44977f2d30fe1e3aee2c1476f2f95aaacaf34e44b9359c403da01fcc93fd751b
-   cast logs --from-block 26539571 --address 0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab $ERC20_DEPLOYED --rpc-url <l1 rpc>
-   cast logs --from-block 26539571 --address 0x0b470dd3A0e1C41228856Fb319649E7c08f419Aa $NFT_DEPLOYED --rpc-url <l1 rpc>
-   cast logs --from-block 26539571 --address 0xaf145913EA4a56BE22E120ED9C24589659881702 $NFT_DEPLOYED --rpc-url <l1 rpc>
-   cast logs --from-block 14767910 --address 0x1670000000000000000000000000000000000002 $ERC20_DEPLOYED --rpc-url https://rpc.mainnet.taiko.xyz
-   cast logs --from-block 14767910 --address 0x1670000000000000000000000000000000000003 $NFT_DEPLOYED --rpc-url https://rpc.mainnet.taiko.xyz
-   cast logs --from-block 14767910 --address 0x1670000000000000000000000000000000000004 $NFT_DEPLOYED --rpc-url https://rpc.mainnet.taiko.xyz
+   cast logs --from-block 26539571 --to-block "$L1_ACTIVATION_BLOCK" --address 0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab $ERC20_DEPLOYED --rpc-url "$L1_RPC"
+   cast logs --from-block 26539571 --to-block "$L1_ACTIVATION_BLOCK" --address 0x0b470dd3A0e1C41228856Fb319649E7c08f419Aa $NFT_DEPLOYED --rpc-url "$L1_RPC"
+   cast logs --from-block 26539571 --to-block "$L1_ACTIVATION_BLOCK" --address 0xaf145913EA4a56BE22E120ED9C24589659881702 $NFT_DEPLOYED --rpc-url "$L1_RPC"
+   cast logs --from-block 14767910 --to-block "$L2_ACTIVATION_BLOCK" --address 0x1670000000000000000000000000000000000002 $ERC20_DEPLOYED --rpc-url https://rpc.mainnet.taiko.xyz
+   cast logs --from-block 14767910 --to-block "$L2_ACTIVATION_BLOCK" --address 0x1670000000000000000000000000000000000003 $NFT_DEPLOYED --rpc-url https://rpc.mainnet.taiko.xyz
+   cast logs --from-block 14767910 --to-block "$L2_ACTIVATION_BLOCK" --address 0x1670000000000000000000000000000000000004 $NFT_DEPLOYED --rpc-url https://rpc.mainnet.taiko.xyz
    ```
 
-   Add any new proxy to `Proposal0030Tokens.sol` (an ERC20's list follows its initializer
+   Add any missing legacy proxy to `Proposal0030Tokens.sol` (an ERC20's list follows its initializer
    version, `cast storage <proxy> 0`), then run the tests again.
 
 3. **Generate** the three action files and run the checks:

@@ -16,6 +16,7 @@ import { MainnetDAOController } from "src/layer1/mainnet/MainnetDAOController.so
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
+import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 import { ISignalService } from "src/shared/signal/ISignalService.sol";
 import { BridgedERC1155 } from "src/shared/vault/BridgedERC1155.sol";
@@ -42,7 +43,7 @@ import { BridgedERC721 } from "src/shared/vault/BridgedERC721.sol";
 /// For every proxy the rehearsal checks that the implementation slot moved, that the owner,
 /// pause flag, canonical token, name, symbol and (ERC20) decimals, total supply and migration
 /// state are unchanged, that every ERC20 ends at initializer version 2 with an EIP-712 domain
-/// named after the token, and that the vault, and only the vault, can still mint and burn.
+/// named after the token. It also checks mint and burn permissions during normal operation.
 /// `test_l2_gas_*` measure what each L2 batch costs with every proxy cold.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0030ForkTest is Test {
@@ -77,7 +78,7 @@ contract Proposal0030ForkTest is Test {
     // ---------------------------------------------------------------
 
     /// @notice The DAO controller executes part A's batch: all 22 Ethereum proxies move, keep
-    /// their state, and keep minting and burning through their vaults only.
+    /// their state, and preserve their mint and burn permissions.
     function test_l1_partA_upgradesEveryEthereumProxy() external {
         if (!_forkOrSkip("L1_FORK_URL")) return;
         Proposal0030AHarness harness = new Proposal0030AHarness();
@@ -342,7 +343,7 @@ contract Proposal0030ForkTest is Test {
             } else {
                 assertEq(a.initVersion, b.initVersion, string.concat(id, ": init version"));
             }
-            if (!a.paused) _assertOnlyVaultMintsAndBurns(token, _kind, _vault);
+            if (!a.paused) _assertMintAndBurnPermissions(token, _kind, _vault);
         }
     }
 
@@ -363,47 +364,94 @@ contract Proposal0030ForkTest is Test {
         assertEq(verifyingContract, _token, string.concat(id, ": EIP-712 contract"));
     }
 
-    /// @dev The vault immutable baked into the new implementation authorises the live vault, and
-    /// nobody else, to mint and burn. Mints into the vault, which every burn burns from.
-    function _assertOnlyVaultMintsAndBurns(
-        address _token,
-        Kind _kind,
-        address _vault
-    )
-        private
-    {
-        string memory id = vm.toString(_token);
+    /// @dev During normal operation, the vault and ERC20 contract owner are authorised to mint
+    /// and burn. An unauthorised holder must fail the permission check even with tokens to burn.
+    /// @param _token The upgraded bridged token proxy.
+    /// @param _kind The token standard.
+    /// @param _vault The vault authorised for this token.
+    function _assertMintAndBurnPermissions(address _token, Kind _kind, address _vault) private {
+        address holder = makeAddr("Proposal0030 unauthorised holder");
         uint256 tokenId = uint256(keccak256(abi.encode("Proposal0030", _token)));
-        bytes memory mintCall;
-        bytes memory burnCall;
         if (_kind == Kind.ERC20) {
-            mintCall = abi.encodeWithSignature("mint(address,uint256)", _vault, 1);
-            burnCall = abi.encodeWithSignature("burn(uint256)", 1);
+            BridgedERC20V2 token = BridgedERC20V2(_token);
+            // Outbound migration allows holders to burn and disables normal minting.
+            if (token.isMigratingOut()) return;
+
+            uint256 vaultBalance = token.balanceOf(_vault);
+            uint256 holderBalance = token.balanceOf(holder);
+
+            vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
+            vm.prank(holder);
+            token.mint(holder, 1);
+
+            vm.prank(_vault);
+            token.mint(holder, 1);
+            assertEq(token.balanceOf(holder), holderBalance + 1);
+
+            vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
+            vm.prank(holder);
+            token.burn(1);
+
+            vm.prank(holder);
+            assertTrue(token.transfer(_vault, 1));
+            vm.prank(_vault);
+            token.burn(1);
+            assertEq(token.balanceOf(_vault), vaultBalance);
+
+            address owner = token.owner();
+            uint256 ownerBalance = token.balanceOf(owner);
+            vm.prank(owner);
+            token.mint(owner, 1);
+            assertEq(token.balanceOf(owner), ownerBalance + 1);
+            vm.prank(owner);
+            token.burn(1);
+            assertEq(token.balanceOf(owner), ownerBalance);
         } else if (_kind == Kind.ERC721) {
-            mintCall = abi.encodeWithSignature("mint(address,uint256)", _vault, tokenId);
-            burnCall = abi.encodeWithSignature("burn(uint256)", tokenId);
+            BridgedERC721 token = BridgedERC721(_token);
+            uint256 vaultBalance = token.balanceOf(_vault);
+
+            vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
+            vm.prank(holder);
+            token.mint(holder, tokenId);
+
+            vm.prank(_vault);
+            token.mint(holder, tokenId);
+            assertEq(token.ownerOf(tokenId), holder);
+
+            vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
+            vm.prank(holder);
+            token.burn(tokenId);
+
+            vm.prank(holder);
+            token.transferFrom(holder, _vault, tokenId);
+            vm.prank(_vault);
+            token.burn(tokenId);
+            assertEq(token.balanceOf(_vault), vaultBalance);
         } else {
-            mintCall = abi.encodeWithSignature(
-                "mintBatch(address,uint256[],uint256[])", _vault, _one(tokenId), _one(1)
-            );
-            burnCall = abi.encodeWithSignature("burn(uint256,uint256)", tokenId, 1);
+            BridgedERC1155 token = BridgedERC1155(_token);
+            uint256 vaultBalance = token.balanceOf(_vault, tokenId);
+            uint256 holderBalance = token.balanceOf(holder, tokenId);
+            uint256[] memory tokenIds = _one(tokenId);
+            uint256[] memory amounts = _one(1);
+
+            vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
+            vm.prank(holder);
+            token.mintBatch(holder, tokenIds, amounts);
+
+            vm.prank(_vault);
+            token.mintBatch(holder, tokenIds, amounts);
+            assertEq(token.balanceOf(holder, tokenId), holderBalance + 1);
+
+            vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
+            vm.prank(holder);
+            token.burn(tokenId, 1);
+
+            vm.prank(holder);
+            token.safeTransferFrom(holder, _vault, tokenId, 1, "");
+            vm.prank(_vault);
+            token.burn(tokenId, 1);
+            assertEq(token.balanceOf(_vault, tokenId), vaultBalance);
         }
-
-        vm.prank(_STRANGER);
-        (bool ok,) = _token.call(mintCall);
-        assertFalse(ok, string.concat(id, ": stranger minted"));
-
-        vm.prank(_vault);
-        (ok,) = _token.call(mintCall);
-        assertTrue(ok, string.concat(id, ": vault cannot mint"));
-
-        vm.prank(_STRANGER);
-        (ok,) = _token.call(burnCall);
-        assertFalse(ok, string.concat(id, ": stranger burned"));
-
-        vm.prank(_vault);
-        (ok,) = _token.call(burnCall);
-        assertTrue(ok, string.concat(id, ": vault cannot burn"));
     }
 
     function _assertInitVersion(address[] memory _tokens, uint8 _version) private view {
