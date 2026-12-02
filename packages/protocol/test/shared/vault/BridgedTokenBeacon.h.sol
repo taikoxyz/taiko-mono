@@ -45,7 +45,12 @@ contract CanonicalERC1155Token is ERC1155 {
     string public name;
     string public symbol;
 
-    constructor(string memory _name, string memory _symbol) ERC1155("https://example.com/{id}") {
+    constructor(
+        string memory _name,
+        string memory _symbol
+    )
+        ERC1155("https://example.com/{id}")
+    {
         name = _name;
         symbol = _symbol;
     }

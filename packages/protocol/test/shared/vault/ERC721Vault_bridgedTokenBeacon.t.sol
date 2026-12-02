@@ -137,8 +137,12 @@ contract TestERC721Vault_bridgedTokenBeacon is BridgedERC721BeaconTestBase {
 
         // The vault knows the token in both directions.
         assertEq(tVault.canonicalToBridged(ethereumChainId, address(eNftB)), expectedToken);
-        (uint64 ctokenChainId, address ctokenAddr, string memory ctokenSymbol, string memory ctokenName)
-        = tVault.bridgedToCanonical(expectedToken);
+        (
+            uint64 ctokenChainId,
+            address ctokenAddr,
+            string memory ctokenSymbol,
+            string memory ctokenName
+        ) = tVault.bridgedToCanonical(expectedToken);
         assertEq(ctokenChainId, ethereumChainId);
         assertEq(ctokenAddr, address(eNftB));
         assertEq(ctokenSymbol, "NFTB");
@@ -669,7 +673,13 @@ contract TestERC721Vault_bridgedTokenBeacon is BridgedERC721BeaconTestBase {
         state_.initializedVersion = _initializedVersion(address(_token));
     }
 
-    function _assertSameState(TokenState memory _before, TokenState memory _after) private pure {
+    function _assertSameState(
+        TokenState memory _before,
+        TokenState memory _after
+    )
+        private
+        pure
+    {
         assertEq(_after.name, _before.name, "name");
         assertEq(_after.symbol, _before.symbol, "symbol");
         assertEq(_after.srcToken, _before.srcToken, "canonical token");
@@ -684,9 +694,7 @@ contract TestERC721Vault_bridgedTokenBeacon is BridgedERC721BeaconTestBase {
         assertEq(_after.bobBalance, _before.bobBalance, "balance of Bob");
         assertEq(_after.approvedFor1, _before.approvedFor1, "approved for 1");
         assertEq(_after.approvedFor2, _before.approvedFor2, "approved for 2");
-        assertEq(
-            _after.carolIsOperatorOfAlice, _before.carolIsOperatorOfAlice, "operator of Alice"
-        );
+        assertEq(_after.carolIsOperatorOfAlice, _before.carolIsOperatorOfAlice, "operator of Alice");
         assertEq(_after.carolIsOperatorOfBob, _before.carolIsOperatorOfBob, "operator of Bob");
         assertEq(_after.tokenURI1, _before.tokenURI1, "token URI");
         assertEq(_after.initializedVersion, _before.initializedVersion, "initialized version");
