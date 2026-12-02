@@ -14,7 +14,7 @@ Base: protocol PR #22286, 447f9cb87bd915e6121c198dfa90b06e37a1a75c.
 
 - [x] D01: Implement contract, focused positive/negative tests and standalone SGX-first deployment helper. Check exact config, disabled types, empty proof, ordering, sub-verifier failures and actual signature acceptance.
 - [x] D02: Independent adversarial review and independent behavioral verification of complete diff; fix/recheck material findings. Reuse existing matching node dependencies and isolated Foundry output; no Rust/guest/image builds.
-- [ ] D03: Publish a reviewable PR against the exact protocol development branch, record commands and remaining registration/DCAP/Inbox limits, and report actual GitHub head/action readback. Do not merge or deploy.
+- [x] D03: Publish a reviewable PR against the exact protocol development branch, record commands and remaining registration/DCAP/Inbox limits, and report actual GitHub head/action readback. Do not merge or deploy.
 
 ## Validation checkpoint
 
@@ -34,3 +34,17 @@ Commands and public fixture hashes are retained in the local implementation and
 independent reports; the PR description records the command shapes and test scope.
 Real DCAP/collateral validation, registration, deployment and Inbox landing remain
 separate integration steps. The script does not implement those steps implicitly.
+
+## Publication
+
+[PR #22463](https://github.com/taikoxyz/taiko-mono/pull/22463) targets
+`codex/protocol-etna-contracts`; the reviewed implementation commit is
+`6cc7251af6ce4f40e56197ddd076093ed3c10227`. The PR is open for review and David
+has been requested. CI was still running at publication; no merge or deployment
+was performed.
+
+The default pre-commit wrapper could not run with installed pnpm 9 against the
+base branch's pnpm 12.21.0 declaration and obsolete protocol lint selector.
+Markdown Prettier, focused Forge formatting and composition Solhint were run
+directly. Only the wrapper was skipped for the commit; dependency and package
+manager configuration files were not changed.
