@@ -28,12 +28,14 @@ contract Proposal0029Harness is Proposal0029 {
     }
 
     /// @notice Returns the configured Ethereum vault and bridged-token implementations.
-    function configuredL1() external pure returns (VaultImplementations memory) {
+    /// @return impls_ The three vault implementations and their corresponding token implementations.
+    function configuredL1() external pure returns (VaultImplementations memory impls_) {
         return configuredVaultsL1();
     }
 
     /// @notice Returns the configured Taiko vault and bridged-token implementations.
-    function configuredL2() external pure returns (VaultImplementations memory) {
+    /// @return impls_ The three vault implementations and their corresponding token implementations.
+    function configuredL2() external pure returns (VaultImplementations memory impls_) {
         return configuredVaultsL2();
     }
 

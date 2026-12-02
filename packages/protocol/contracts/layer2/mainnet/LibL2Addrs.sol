@@ -15,8 +15,8 @@ library LibL2Addrs {
     address public constant ERC20_VAULT = 0x1670000000000000000000000000000000000002;
     address public constant ERC721_VAULT = 0x1670000000000000000000000000000000000003;
     address public constant ERC1155_VAULT = 0x1670000000000000000000000000000000000004;
-    // BridgedERC20V2 registered as bridged_erc20 on SHARED_RESOLVER by Proposal0024;
-    // replaces 0x98161D67f762A9E589E502348579FA38B1Ac47A8, left on the legacy AddressManager
+    // Bridged-token implementations. Through Proposal0028 the resolver supplies the templates.
+    // After Proposal0029 use the corresponding vault proxy's implementation() getter.
     address public constant BRIDGED_ERC20 = 0xD6601cdea5857338EbdEE4CF38298aff43f01431;
     address public constant BRIDGED_ERC721 = 0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0;
     address public constant BRIDGED_ERC1155 = 0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F;

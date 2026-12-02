@@ -3,6 +3,9 @@ pragma solidity ^0.8.24;
 
 import { Script, console2 } from "forge-std/src/Script.sol";
 import { Proposal0029 } from "script/layer1/proposals/Proposal0029.s.sol";
+import { DefaultResolver } from "src/shared/common/DefaultResolver.sol";
+import { LibNames } from "src/shared/libs/LibNames.sol";
+import { BaseVault } from "src/shared/vault/BaseVault.sol";
 import { BridgedERC1155 } from "src/shared/vault/BridgedERC1155.sol";
 import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
 import { BridgedERC721 } from "src/shared/vault/BridgedERC721.sol";
@@ -10,9 +13,72 @@ import { ERC1155Vault } from "src/shared/vault/ERC1155Vault.sol";
 import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
 import { ERC721Vault } from "src/shared/vault/ERC721Vault.sol";
 
+/// @title DeployProposal0029Vaults
 /// @notice Deploys and checks the three vault/token pairs used by Proposal0029.
 /// @custom:security-contact security@taiko.xyz
 abstract contract DeployProposal0029Vaults is Script {
+    /// @dev Validates the exact constructor inputs on the selected chain before broadcasting.
+    /// @param _resolver Shared resolver the outgoing vaults use.
+    /// @param _quotaManager Quota manager the outgoing ERC20 vault uses.
+    /// @param _erc20Proxy Local ERC20 vault proxy.
+    /// @param _erc721Proxy Local ERC721 vault proxy.
+    /// @param _erc1155Proxy Local ERC1155 vault proxy.
+    /// @param _owner Controller authorized to clear the local resolver entries.
+    /// @return impls_ Addresses of the six deployments.
+    function _deployCheckedVaults(
+        address _resolver,
+        address _quotaManager,
+        address _erc20Proxy,
+        address _erc721Proxy,
+        address _erc1155Proxy,
+        address _owner
+    )
+        internal
+        returns (Proposal0029.VaultImplementations memory impls_)
+    {
+        _checkLiveProxies(
+            _resolver, _quotaManager, _erc20Proxy, _erc721Proxy, _erc1155Proxy, _owner
+        );
+        vm.startBroadcast();
+        impls_ = _deployVaults(_resolver, _quotaManager, _erc20Proxy, _erc721Proxy, _erc1155Proxy);
+        vm.stopBroadcast();
+    }
+
+    /// @dev Checks the existing vault immutables and the local resolver namespace before deployment.
+    /// @param _resolver Shared resolver expected by the release.
+    /// @param _quotaManager ERC20 quota manager expected by the release.
+    /// @param _erc20Proxy ERC20 vault proxy.
+    /// @param _erc721Proxy ERC721 vault proxy.
+    /// @param _erc1155Proxy ERC1155 vault proxy.
+    /// @param _owner Expected owner of the shared resolver.
+    function _checkLiveProxies(
+        address _resolver,
+        address _quotaManager,
+        address _erc20Proxy,
+        address _erc721Proxy,
+        address _erc1155Proxy,
+        address _owner
+    )
+        private
+        view
+    {
+        require(
+            BaseVault(_erc20Proxy).resolver() == _resolver
+                && BaseVault(_erc721Proxy).resolver() == _resolver
+                && BaseVault(_erc1155Proxy).resolver() == _resolver
+                && address(ERC20Vault(_erc20Proxy).quotaManager()) == _quotaManager,
+            LiveProxyMismatch()
+        );
+        DefaultResolver registry = DefaultResolver(_resolver);
+        require(
+            registry.owner() == _owner
+                && registry.resolve(block.chainid, LibNames.B_ERC20_VAULT, true) == _erc20Proxy
+                && registry.resolve(block.chainid, LibNames.B_ERC721_VAULT, true) == _erc721Proxy
+                && registry.resolve(block.chainid, LibNames.B_ERC1155_VAULT, true) == _erc1155Proxy,
+            LiveProxyMismatch()
+        );
+    }
+
     /// @dev Deploys token implementations bound to the proxies and vaults pointing back to them.
     /// @param _resolver Local shared resolver.
     /// @param _quotaManager Local ERC20 quota manager (zero on Taiko).
@@ -71,5 +137,6 @@ abstract contract DeployProposal0029Vaults is Script {
     }
 
     error ImmutableMismatch();
+    error LiveProxyMismatch();
     error WrongChain();
 }

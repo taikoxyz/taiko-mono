@@ -1,11 +1,10 @@
 # Proposal0029 — TaikoToken and vault beacon upgrades
 
-Proposal0029 brings [#22449](https://github.com/taikoxyz/taiko-mono/pull/22449) to Ethereum
-mainnet and installs the vault beacons from [#22460](https://github.com/taikoxyz/taiko-mono/pull/22460)
-on both Ethereum and Taiko. The token change landed on `main` at `326d51f0b`. It applies the
-non-voting account rule through `TaikoToken._delegate` for both `delegate` and `delegateBySig`,
-and makes `getVotes` return zero for those accounts. `BridgedERC20V2.init` now requires a fresh
-proxy and still initializes it to version 2.
+Proposal0029 deploys the BridgedERC20V2 initialization guard from [#22449](https://github.com/taikoxyz/taiko-mono/pull/22449)
+and the vault beacons from [#22460](https://github.com/taikoxyz/taiko-mono/pull/22460) on both
+Ethereum and Taiko. A fresh ERC20 proxy initializes to version 2. On Ethereum, the TaikoToken
+upgrade also applies the non-voting account rule to both `delegate` and `delegateBySig` through
+`_delegate`, and `getVotes` returns zero for those accounts.
 
 The deployed L1 implementation also includes permanent voting-power renunciation from
 [#21672](https://github.com/taikoxyz/taiko-mono/pull/21672) and the transient reentrancy
@@ -43,12 +42,36 @@ The Taiko DelegateController executes its six actions with unordered execution I
 | Next three            | Upgrade the ERC20, ERC721 and ERC1155 vault proxies, in that order.                                  | Upgrade the corresponding local vault proxies in the same order. |
 | Last three            | Clear `bridged_erc20`, `bridged_erc721` and `bridged_erc1155` on the shared resolver for chain ID 1. | Clear the same names on the shared resolver for chain ID 167000. |
 
-Each vault creates new tokens as beacon proxies. The token reads its implementation from the
-local vault proxy's `implementation()`. Future vault upgrades can change the logic of all tokens
-following that vault in one transaction, so the replacement logic must support their existing
-storage without a per-token initializer. A beacon token's owner can select a different beacon
-using `upgradeBeaconTo`. Previously created ERC-1967 token proxies, including L2 TAIKO, keep
-their individual implementations and existing vault mappings.
+| Chain    | Vault   | Current vault implementation                 | Current bridged-token resolver entry → zero  | New vault / token implementations |
+| -------- | ------- | -------------------------------------------- | -------------------------------------------- | --------------------------------- |
+| Ethereum | ERC20   | `0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92` | `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b` | Pending / pending                 |
+| Ethereum | ERC721  | `0x611f3Dc278A14b6ED14410Cd9d56E1721cf33802` | `0xD9c9dB7519011437C54BCD32495c0347A410bc4D` | Pending / pending                 |
+| Ethereum | ERC1155 | `0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E` | `0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e` | Pending / pending                 |
+| Taiko    | ERC20   | `0x25D8465fD0C8D89bfdE910E47c41f4E465672B5c` | `0xD6601cdea5857338EbdEE4CF38298aff43f01431` | Pending / pending                 |
+| Taiko    | ERC721  | `0x4cAb75DBE321084fD15c7AA9f7398e073A7EaBd0` | `0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0` | Pending / pending                 |
+| Taiko    | ERC1155 | `0xe148CceFFcd5494301c20e047634995C60611e57` | `0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F` | Pending / pending                 |
+
+After the upgrade, `impl()` on each vault proxy identifies the vault logic, and
+`implementation()` returns the bridged-token logic. A new token proxy reads that logic from
+the vault on every call. A subsequent vault upgrade can switch all tokens following it in one
+transaction, so the new logic must support existing token storage without a per-token initializer.
+
+The vault sets each new token's owner to its own owner at creation: the DAO Controller on
+Ethereum and the DelegateController on Taiko. That controller can call `upgradeBeaconTo`
+on the token to select another beacon or return to the vault. Transferring vault ownership
+later leaves each token's owner in place. On a beacon token `impl()` returns zero and UUPS
+`upgradeTo` reverts. Previously deployed ERC-1967 tokens, including L2 TAIKO, keep their
+individual implementations and vault mappings.
+
+**ERC20 gas measurements.** With Foundry 1.4.2, solc 0.8.30 and the shared Osaka profile,
+the warm transfer benchmark used 4,929 gas through the vault beacon and 3,847 through the
+ERC-1967 proxy (+1,082). For a first-time inbound ERC20V2, the vault's
+`onMessageInvocation` used 508,796 gas at `d4396bbf8` versus 481,804 on its parent (+26,992).
+The proxy creation frame alone increased by 29,391 gas, including 27,000 to deposit 135
+additional runtime bytes (305 versus 170). These are fixture measurements. To reproduce
+the first receipt, trace `test_20Vault_receive_erc20_non_canonical_to_dest_chain_deploys_new_bridged_token_and_mints`
+at both commits with `-vvvv`, configuring the parent fixture's resolver registrations to use
+`BridgedERC20V2` so both tokens initialize to version 2.
 
 ## Deployment record
 
@@ -103,12 +126,23 @@ FOUNDRY_PROFILE=layer2 forge script script/layer2/mainnet/DeployProposal0029L2.s
 Each script deploys BridgedERC20V2, BridgedERC721 and BridgedERC1155 with the matching local
 vault proxy, then passes those token implementations as the last argument to the three vault
 constructors. The ERC20 vault keeps the L1 quota manager on Ethereum and uses zero on Taiko.
-The scripts check the resolver, quota manager and both directions of each vault/token binding.
+Before broadcast, each script reads all three outgoing vaults' resolvers, the ERC20 vault's
+quota manager, the shared resolver's owner and its three local vault registrations. A mismatch
+with the intended deployment arguments aborts the script. On deployment it checks the new
+vault immutables and verifies both directions of each vault/token binding.
 
 Record the source commit, creation transactions, blocks and verified addresses, then fill
 `configuredVaultsL1()` and `configuredVaultsL2()` in `Proposal0029.s.sol`. Verify each
-implementation against its chain's release build and add the twelve code diff links before
-generating the vote payload. A missing address makes the proposal builder revert.
+implementation against its chain's release build. For each of the twelve deployments, record the
+`forge verify-bytecode` command with its actual constructor arguments, pin its runtime code hash
+in the fork test, and add its code diff to the script, this runbook and the link-sync test. Mark
+each completed deployment **do not rerun**. A missing address makes the proposal builder revert.
+
+When updating `LibL1Addrs.BRIDGED_*` and `LibL2Addrs.BRIDGED_*` to the new token logic
+addresses, first pin the old addresses above in the historical Proposal0024/0025 builders and
+fixtures that read those constants. Verify their committed payloads still match. From
+Proposal0029 onward the live token logic is read from the vault beacon, and the three
+resolver entries are zero.
 
 ## Generate and rehearse the proposal
 
@@ -130,6 +164,8 @@ actions and the six L2 actions nested in the final Bridge message. Both controll
 signal success with `DryrunSucceeded()`. For release rehearsal, pin archive forks after the
 prerequisites and all twelve deployments and before Proposal0029 executes. The fork tests
 deploy the six implementations locally on any chain whose addresses are all placeholders.
+They pin the outgoing vault implementations and resolver entries before execution. They also
+exercise a previously deployed ERC20 on each chain and check a signed permit on a fresh ERC20V2.
 They create a token of each type with the outgoing vaults, then exercise inbound minting and
 outbound transfers for those tokens and for three first-time tokens after the upgrade. Inbound
 delivery simulates the Bridge context. Outbound transfers call the fork's Bridge and SignalService.

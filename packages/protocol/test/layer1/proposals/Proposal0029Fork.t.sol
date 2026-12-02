@@ -6,8 +6,9 @@ import { IERC1155 } from "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IERC721 } from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import { Test } from "forge-std/src/Test.sol";
+import { DeployProposal0029L1 } from "script/layer1/mainnet/DeployProposal0029L1.s.sol";
 import { Proposal0029 } from "script/layer1/proposals/Proposal0029.s.sol";
-import { DeployProposal0029Vaults } from "script/shared/DeployProposal0029Vaults.sol";
+import { DeployProposal0029L2 } from "script/layer2/mainnet/DeployProposal0029L2.s.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { MainnetDAOController } from "src/layer1/mainnet/MainnetDAOController.sol";
 import { TaikoToken } from "src/layer1/mainnet/TaikoToken.sol";
@@ -31,7 +32,7 @@ import { ERC721Vault } from "src/shared/vault/ERC721Vault.sol";
 /// @dev Inbound calls start at the receiver with an accepted Bridge context. Outbound calls use
 /// the real vault, bridge and signal service. All deployments and transfers stay on the fork.
 /// @custom:security-contact security@taiko.xyz
-contract Proposal0029ForkTest is Test, DeployProposal0029Vaults {
+contract Proposal0029ForkTest is Test {
     bytes32 private constant _IMPL_SLOT =
         0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
     address private constant _TREASURY = 0x363e846B91AF677Fb82f709b6c35BD1AaFc6B3Da;
@@ -50,6 +51,18 @@ contract Proposal0029ForkTest is Test, DeployProposal0029Vaults {
         uint64 peerChainId;
         address[3] vaults;
         address[3] peerVaults;
+    }
+
+    struct LiveConfig {
+        address resolver;
+        address quotaManager;
+        address owner;
+    }
+
+    struct ExistingERC20 {
+        ERC20Vault.CanonicalERC20 canonical;
+        address proxy;
+        address implementation;
     }
 
     struct TokenState {
@@ -97,40 +110,176 @@ contract Proposal0029ForkTest is Test, DeployProposal0029Vaults {
     /// batch. Both generations must accept inbound mints and burn tokens on their return trip.
     function _rehearse(Side memory _s) private {
         _ensureProposal0027Bridge(_s.bridge);
+        LiveConfig memory live = _liveConfig(_s);
+        address[3] memory oldTemplates = _assertOutgoingReleases(_s);
+        ExistingERC20 memory existing = _existingERC20(_s);
+
         address[3] memory legacyCanonical =
             [makeAddr("legacy ERC20"), makeAddr("legacy ERC721"), makeAddr("legacy ERC1155")];
         address[3] memory legacy = _receiveTokens(_s, legacyCanonical, makeAddr("old holder"), 1);
-        bytes32[3] memory names =
-            [LibNames.B_BRIDGED_ERC20, LibNames.B_BRIDGED_ERC721, LibNames.B_BRIDGED_ERC1155];
-        address[3] memory oldImpls;
         for (uint256 i; i < 3; ++i) {
-            oldImpls[i] = DefaultResolver(_s.resolver).resolve(block.chainid, names[i], false);
-            assertEq(_implementationOf(legacy[i]), oldImpls[i]);
+            assertEq(_implementationOf(legacy[i]), oldTemplates[i]);
         }
 
         Proposal0029Harness proposal = new Proposal0029Harness();
-        Proposal0029.VaultImplementations memory impls =
-            block.chainid == 1 ? proposal.configuredL1() : proposal.configuredL2();
-        Proposal0029.VaultImplementations memory empty;
-        if (keccak256(abi.encode(impls)) == keccak256(abi.encode(empty))) {
-            impls = _deployVaults(
-                _s.resolver, _s.quotaManager, _s.vaults[0], _s.vaults[1], _s.vaults[2]
-            );
-        }
+        Proposal0029.VaultImplementations memory impls = _implementations(proposal);
         if (block.chainid == 1) _executeL1(proposal, impls);
         else _executeL2(proposal, impls);
-        _assertVaults(_s, impls);
+        _assertVaults(_s, impls, live);
 
         address holder = makeAddr("new holder");
+        _bridgeExistingERC20(_s, existing, holder);
         assertEq(abi.encode(_receiveTokens(_s, legacyCanonical, holder, 2)), abi.encode(legacy));
         _sendBack(_s, legacy, holder, 2);
         for (uint256 i; i < 3; ++i) {
-            assertEq(_implementationOf(legacy[i]), oldImpls[i], "legacy implementation changed");
+            assertEq(_implementationOf(legacy[i]), oldTemplates[i], "legacy implementation changed");
+        }
+        _rehearseFresh(_s, holder);
+    }
+
+    /// @dev Runs the actual chain-specific script entry point when all six addresses are placeholders.
+    function _implementations(Proposal0029Harness _proposal)
+        private
+        returns (Proposal0029.VaultImplementations memory impls_)
+    {
+        impls_ = block.chainid == 1 ? _proposal.configuredL1() : _proposal.configuredL2();
+        Proposal0029.VaultImplementations memory empty;
+        if (keccak256(abi.encode(impls_)) != keccak256(abi.encode(empty))) return impls_;
+        if (block.chainid == 1) {
+            return DeployProposal0029L1(
+                    vm.deployCode("DeployProposal0029L1.s.sol:DeployProposal0029L1")
+                ).run();
+        }
+        return DeployProposal0029L2(
+                vm.deployCode("DeployProposal0029L2.s.sol:DeployProposal0029L2")
+            ).run();
+    }
+
+    /// @dev Checks the address libraries against the outgoing contracts and both resolver namespaces
+    /// before using the installed values as the reference for the new immutables.
+    function _liveConfig(Side memory _s) private view returns (LiveConfig memory live_) {
+        live_.resolver = BaseVault(_s.vaults[0]).resolver();
+        live_.quotaManager = address(ERC20Vault(_s.vaults[0]).quotaManager());
+        live_.owner = BaseVault(_s.vaults[0]).owner();
+        assertEq(live_.resolver, _s.resolver, "resolver constant differs from installed vault");
+        assertEq(
+            live_.quotaManager,
+            _s.quotaManager,
+            "quota manager constant differs from installed vault"
+        );
+        assertEq(live_.owner, block.chainid == 1 ? L1.DAO_CONTROLLER : L2.DELEGATE_CONTROLLER);
+        DefaultResolver resolver = DefaultResolver(live_.resolver);
+        assertEq(resolver.owner(), live_.owner);
+        bytes32[3] memory names =
+            [LibNames.B_ERC20_VAULT, LibNames.B_ERC721_VAULT, LibNames.B_ERC1155_VAULT];
+        for (uint256 i; i < 3; ++i) {
+            assertEq(BaseVault(_s.vaults[i]).name(), names[i]);
+            assertEq(BaseVault(_s.vaults[i]).resolver(), live_.resolver);
+            assertEq(BaseVault(_s.vaults[i]).owner(), live_.owner);
+            assertEq(resolver.resolve(block.chainid, names[i], false), _s.vaults[i]);
+            assertEq(resolver.resolve(_s.peerChainId, names[i], false), _s.peerVaults[i]);
+        }
+    }
+
+    /// @dev Immutable historical baseline. Proposal0025 installed all six vaults and both NFT
+    /// templates per chain. The bridged ERC20 templates came from Proposal0024.
+    function _assertOutgoingReleases(Side memory _s)
+        private
+        view
+        returns (address[3] memory templates_)
+    {
+        address[3] memory vaultImpls;
+        if (block.chainid == 1) {
+            vaultImpls = [
+                0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92,
+                0x611f3Dc278A14b6ED14410Cd9d56E1721cf33802,
+                0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E
+            ];
+            templates_ = [
+                0x9ccB9eBa4335096c5B64f050C3c734632D497c3b,
+                0xD9c9dB7519011437C54BCD32495c0347A410bc4D,
+                0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e
+            ];
+        } else {
+            vaultImpls = [
+                0x25D8465fD0C8D89bfdE910E47c41f4E465672B5c,
+                0x4cAb75DBE321084fD15c7AA9f7398e073A7EaBd0,
+                0xe148CceFFcd5494301c20e047634995C60611e57
+            ];
+            templates_ = [
+                0xD6601cdea5857338EbdEE4CF38298aff43f01431,
+                0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0,
+                0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F
+            ];
+        }
+        bytes32[3] memory names = _templateNames();
+        for (uint256 i; i < 3; ++i) {
+            assertEq(_implementationOf(_s.vaults[i]), vaultImpls[i], "wrong outgoing vault release");
             assertEq(
-                DefaultResolver(_s.resolver).resolve(block.chainid, names[i], true), address(0)
+                DefaultResolver(_s.resolver).resolve(block.chainid, names[i], false),
+                templates_[i],
+                "wrong outgoing template"
             );
         }
+    }
 
+    /// @dev Historical assets on the live forks, independently of the tokens seeded by this test.
+    function _existingERC20(Side memory _s) private view returns (ExistingERC20 memory existing_) {
+        ERC20Vault vault = ERC20Vault(_s.vaults[0]);
+        // Taiko-native WETH on Ethereum, and Ethereum USDT on Taiko.
+        address canonical =
+            block.chainid == 1 ? 0xA51894664A773981C6C112C43ce576f315d5b1B6 : L1.USDT_TOKEN;
+        existing_.proxy = vault.canonicalToBridged(_s.peerChainId, canonical);
+        assertEq(
+            existing_.proxy,
+            block.chainid == 1
+                ? 0xb4f8Eb14481Ae4ef29653eDe4CF0653573eA0055
+                : 0x2DEF195713CF4a606B49D07E520e22C17899a736
+        );
+        existing_.implementation = _implementationOf(existing_.proxy);
+        assertNotEq(existing_.implementation, address(0));
+        (uint64 chain, address addr, uint8 decimals, string memory symbol, string memory name) =
+            vault.bridgedToCanonical(existing_.proxy);
+        assertEq(chain, _s.peerChainId);
+        assertEq(addr, canonical);
+        existing_.canonical = ERC20Vault.CanonicalERC20(chain, addr, decimals, symbol, name);
+    }
+
+    /// @dev Mints to a new holder and burns the received units through the upgraded vault. This
+    /// exercises the existing contract without assuming anyone has a balance or allowance.
+    function _bridgeExistingERC20(
+        Side memory _s,
+        ExistingERC20 memory _existing,
+        address _holder
+    )
+        private
+    {
+        ERC20Vault vault = ERC20Vault(_s.vaults[0]);
+        IERC20 token = IERC20(_existing.proxy);
+        uint256 supply = token.totalSupply();
+        assertEq(token.balanceOf(_holder), 0);
+        assertEq(
+            vault.canonicalToBridged(_s.peerChainId, _existing.canonical.addr), _existing.proxy
+        );
+        _mockContext(_s.bridge, _s.peerVaults[0], _s.peerChainId);
+        vm.prank(_s.bridge);
+        vault.onMessageInvocation(abi.encode(_existing.canonical, _holder, _holder, uint256(10)));
+        vm.clearMockedCalls();
+        assertEq(token.balanceOf(_holder), 10);
+        assertEq(token.totalSupply(), supply + 10);
+        vm.startPrank(_holder);
+        token.approve(address(vault), 10);
+        IBridge.Message memory sent =
+            vault.sendToken(_erc20ReturnOp(_s.peerChainId, _holder, _existing.proxy));
+        vm.stopPrank();
+        assertEq(sent.to, _s.peerVaults[0]);
+        assertEq(token.balanceOf(_holder), 0);
+        assertEq(token.totalSupply(), supply);
+        assertEq(_implementationOf(_existing.proxy), _existing.implementation);
+    }
+
+    /// @dev Fresh tokens must follow their vault as a beacon. The fresh ERC20 also supports V2 permits.
+    function _rehearseFresh(Side memory _s, address holder) private {
         address[3] memory freshCanonical =
             [makeAddr("fresh ERC20"), makeAddr("fresh ERC721"), makeAddr("fresh ERC1155")];
         address[3] memory fresh = _receiveTokens(_s, freshCanonical, holder, 3);
@@ -141,7 +290,46 @@ contract Proposal0029ForkTest is Test, DeployProposal0029Vaults {
         assertEq(BridgedERC20V2(fresh[0]).owner(), ERC20Vault(_s.vaults[0]).owner());
         assertEq(BridgedERC20V2(fresh[0]).decimals(), 6);
         assertEq(uint8(uint256(vm.load(fresh[0], bytes32(0)))), 2);
+        _checkPermit(BridgedERC20V2(fresh[0]), _s.vaults[0]);
         _sendBack(_s, fresh, holder, 3);
+    }
+
+    /// @dev Checks the initialized name, version, chain and proxy in the domain and submits a
+    /// signature computed independently of the token's implementation.
+    function _checkPermit(BridgedERC20V2 _token, address _spender) private {
+        (address owner, uint256 key) = makeAddrAndKey("permit owner");
+        bytes32 domain = keccak256(
+            abi.encode(
+                keccak256(
+                    "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
+                ),
+                keccak256("ERC20"),
+                keccak256("1"),
+                block.chainid,
+                address(_token)
+            )
+        );
+        assertEq(_token.DOMAIN_SEPARATOR(), domain);
+        uint256 deadline = block.timestamp + 1 hours;
+        assertEq(_token.nonces(owner), 0);
+        assertEq(_token.allowance(owner, _spender), 0);
+        bytes32 permit = keccak256(
+            abi.encode(
+                keccak256(
+                    "Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)"
+                ),
+                owner,
+                _spender,
+                uint256(10),
+                uint256(0),
+                deadline
+            )
+        );
+        (uint8 v, bytes32 r, bytes32 s) =
+            vm.sign(key, keccak256(abi.encodePacked(hex"1901", domain, permit)));
+        _token.permit(owner, _spender, 10, deadline, v, r, s);
+        assertEq(_token.nonces(owner), 1);
+        assertEq(_token.allowance(owner, _spender), 10);
     }
 
     /// @dev Historical forks can still run the 0025 bridge. Apply the 0027 upgrade there to
@@ -214,7 +402,8 @@ contract Proposal0029ForkTest is Test, DeployProposal0029Vaults {
     /// @dev Checks both directions of each immutable link through the upgraded proxies.
     function _assertVaults(
         Side memory _s,
-        Proposal0029.VaultImplementations memory _impls
+        Proposal0029.VaultImplementations memory _impls,
+        LiveConfig memory _live
     )
         private
         view
@@ -222,12 +411,17 @@ contract Proposal0029ForkTest is Test, DeployProposal0029Vaults {
         address[3] memory vaultImpls = [_impls.erc20Vault, _impls.erc721Vault, _impls.erc1155Vault];
         address[3] memory tokenImpls =
             [_impls.bridgedERC20, _impls.bridgedERC721, _impls.bridgedERC1155];
+        bytes32[3] memory names = _templateNames();
         for (uint256 i; i < 3; ++i) {
+            assertEq(
+                DefaultResolver(_s.resolver).resolve(block.chainid, names[i], true), address(0)
+            );
+            assertEq(BaseVault(_s.vaults[i]).owner(), _live.owner);
             assertEq(_implementationOf(_s.vaults[i]), vaultImpls[i]);
             assertEq(BaseVault(_s.vaults[i]).implementation(), tokenImpls[i]);
-            assertEq(BaseVault(_s.vaults[i]).resolver(), _s.resolver);
+            assertEq(BaseVault(_s.vaults[i]).resolver(), _live.resolver);
         }
-        assertEq(address(ERC20Vault(_s.vaults[0]).quotaManager()), _s.quotaManager);
+        assertEq(address(ERC20Vault(_s.vaults[0]).quotaManager()), _live.quotaManager);
         assertEq(BridgedERC20V2(tokenImpls[0]).erc20Vault(), _s.vaults[0]);
         assertEq(BridgedERC721(tokenImpls[1]).erc721Vault(), _s.vaults[1]);
         assertEq(BridgedERC1155(tokenImpls[2]).erc1155Vault(), _s.vaults[2]);
@@ -304,18 +498,8 @@ contract Proposal0029ForkTest is Test, DeployProposal0029Vaults {
         uint256 supply = IERC20(_tokens[0]).totalSupply();
         vm.startPrank(_holder);
         IERC20(_tokens[0]).approve(_s.vaults[0], 10);
-        sent[0] = ERC20Vault(_s.vaults[0])
-            .sendToken(
-                ERC20Vault.BridgeTransferOp({
-                    destChainId: _s.peerChainId,
-                    destOwner: _holder,
-                    to: _holder,
-                    fee: 0,
-                    token: _tokens[0],
-                    gasLimit: 0,
-                    amount: 10
-                })
-            );
+        sent[0] =
+            ERC20Vault(_s.vaults[0]).sendToken(_erc20ReturnOp(_s.peerChainId, _holder, _tokens[0]));
         BaseNFTVault.BridgeTransferOp memory op = BaseNFTVault.BridgeTransferOp({
             destChainId: _s.peerChainId,
             destOwner: _holder,
@@ -345,6 +529,32 @@ contract Proposal0029ForkTest is Test, DeployProposal0029Vaults {
         assertEq(IERC721(_tokens[1]).balanceOf(_s.vaults[1]), 0);
         assertEq(IERC1155(_tokens[2]).balanceOf(_holder, _id), 0);
         assertEq(IERC1155(_tokens[2]).balanceOf(_s.vaults[2], _id), 0);
+    }
+
+    /// @dev Builds the return operation for ten bridged ERC20 units.
+    function _erc20ReturnOp(
+        uint64 _peerChainId,
+        address _holder,
+        address _token
+    )
+        private
+        pure
+        returns (ERC20Vault.BridgeTransferOp memory)
+    {
+        return ERC20Vault.BridgeTransferOp({
+            destChainId: _peerChainId,
+            destOwner: _holder,
+            to: _holder,
+            fee: 0,
+            token: _token,
+            gasLimit: 0,
+            amount: 10
+        });
+    }
+
+    /// @dev Names removed by the governance batch, in vault array order.
+    function _templateNames() private pure returns (bytes32[3] memory) {
+        return [LibNames.B_BRIDGED_ERC20, LibNames.B_BRIDGED_ERC721, LibNames.B_BRIDGED_ERC1155];
     }
 
     /// @dev Encodes a single token ID or quantity for an NFT vault operation.

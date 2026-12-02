@@ -5,6 +5,7 @@ import { Proposal0029Harness } from "./Proposal0029Harness.sol";
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { Test } from "forge-std/src/Test.sol";
+import { DeployProposal0029L1 } from "script/layer1/mainnet/DeployProposal0029L1.s.sol";
 import { Proposal0029 } from "script/layer1/proposals/Proposal0029.s.sol";
 import { DeployProposal0029Vaults } from "script/shared/DeployProposal0029Vaults.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
@@ -16,6 +17,9 @@ import { DefaultResolver } from "src/shared/common/DefaultResolver.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 import { LibNames } from "src/shared/libs/LibNames.sol";
 import { BaseVault } from "src/shared/vault/BaseVault.sol";
+import { BridgedERC1155 } from "src/shared/vault/BridgedERC1155.sol";
+import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
+import { BridgedERC721 } from "src/shared/vault/BridgedERC721.sol";
 import { ERC1155Vault } from "src/shared/vault/ERC1155Vault.sol";
 import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
 import { ERC721Vault } from "src/shared/vault/ERC721Vault.sol";
@@ -202,6 +206,63 @@ contract Proposal0029Test is Test, DeployProposal0029Vaults {
             address(new TaikoToken()),
             abi.encodeCall(TaikoToken.init, (L1.DAO_CONTROLLER, address(this)))
         );
+        _installLocalL1Vaults();
+        DefaultResolver resolver = DefaultResolver(L1.SHARED_RESOLVER);
+
+        TaikoToken token = TaikoToken(L1.TAIKO_TOKEN);
+        token.init2();
+        uint256 balance = token.balanceOf(address(this));
+        address tokenImpl = address(new TaikoToken());
+        Proposal0029.VaultImplementations memory release = new DeployProposal0029L1().run();
+        MainnetDAOController(payable(L1.DAO_CONTROLLER))
+            .execute(abi.encode(_proposal.l1Actions(tokenImpl, release)));
+
+        assertEq(token.impl(), tokenImpl);
+        assertEq(token.owner(), L1.DAO_CONTROLLER);
+        assertEq(token.balanceOf(address(this)), balance);
+        assertEq(BaseVault(L1.ERC20_VAULT).implementation(), release.bridgedERC20);
+        assertEq(BaseVault(L1.ERC721_VAULT).implementation(), release.bridgedERC721);
+        assertEq(BaseVault(L1.ERC1155_VAULT).implementation(), release.bridgedERC1155);
+        assertEq(BridgedERC20V2(release.bridgedERC20).erc20Vault(), L1.ERC20_VAULT);
+        assertEq(BridgedERC721(release.bridgedERC721).erc721Vault(), L1.ERC721_VAULT);
+        assertEq(BridgedERC1155(release.bridgedERC1155).erc1155Vault(), L1.ERC1155_VAULT);
+        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC20, true), address(0));
+        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC721, true), address(0));
+        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC1155, true), address(0));
+    }
+
+    function test_deployL1_RevertsWhenLiveConfigurationDiffers() external {
+        _installLocalL1Vaults();
+        DeployProposal0029L1 script = new DeployProposal0029L1();
+        bytes memory wrong = abi.encode(address(0xBAD));
+
+        vm.mockCall(L1.ERC20_VAULT, abi.encodeWithSignature("quotaManager()"), wrong);
+        vm.expectRevert(LiveProxyMismatch.selector);
+        script.run();
+        vm.clearMockedCalls();
+
+        vm.mockCall(L1.ERC721_VAULT, abi.encodeWithSignature("resolver()"), wrong);
+        vm.expectRevert(LiveProxyMismatch.selector);
+        script.run();
+        vm.clearMockedCalls();
+
+        vm.mockCall(L1.SHARED_RESOLVER, abi.encodeWithSignature("owner()"), wrong);
+        vm.expectRevert(LiveProxyMismatch.selector);
+        script.run();
+        vm.clearMockedCalls();
+
+        DefaultResolver resolver = DefaultResolver(L1.SHARED_RESOLVER);
+        vm.startPrank(L1.DAO_CONTROLLER);
+        resolver.registerAddress(1, LibNames.B_ERC721_VAULT, L1.ERC1155_VAULT);
+        resolver.registerAddress(1, LibNames.B_ERC1155_VAULT, L1.ERC721_VAULT);
+        vm.stopPrank();
+        vm.expectRevert(LiveProxyMismatch.selector);
+        script.run();
+    }
+
+    /// @dev Installs the pre-proposal vault proxies, resolver and existing registrations.
+    function _installLocalL1Vaults() private {
+        vm.chainId(1);
         _placeProxy(
             L1.SHARED_RESOLVER,
             address(new DefaultResolver()),
@@ -226,28 +287,13 @@ contract Proposal0029Test is Test, DeployProposal0029Vaults {
         );
         DefaultResolver resolver = DefaultResolver(L1.SHARED_RESOLVER);
         vm.startPrank(L1.DAO_CONTROLLER);
+        resolver.registerAddress(1, LibNames.B_ERC20_VAULT, L1.ERC20_VAULT);
+        resolver.registerAddress(1, LibNames.B_ERC721_VAULT, L1.ERC721_VAULT);
+        resolver.registerAddress(1, LibNames.B_ERC1155_VAULT, L1.ERC1155_VAULT);
         resolver.registerAddress(1, LibNames.B_BRIDGED_ERC20, previous.bridgedERC20);
         resolver.registerAddress(1, LibNames.B_BRIDGED_ERC721, previous.bridgedERC721);
         resolver.registerAddress(1, LibNames.B_BRIDGED_ERC1155, previous.bridgedERC1155);
         vm.stopPrank();
-
-        TaikoToken token = TaikoToken(L1.TAIKO_TOKEN);
-        token.init2();
-        uint256 balance = token.balanceOf(address(this));
-        address tokenImpl = address(new TaikoToken());
-        Proposal0029.VaultImplementations memory release = _deployL1Vaults();
-        MainnetDAOController(payable(L1.DAO_CONTROLLER))
-            .execute(abi.encode(_proposal.l1Actions(tokenImpl, release)));
-
-        assertEq(token.impl(), tokenImpl);
-        assertEq(token.owner(), L1.DAO_CONTROLLER);
-        assertEq(token.balanceOf(address(this)), balance);
-        assertEq(BaseVault(L1.ERC20_VAULT).implementation(), release.bridgedERC20);
-        assertEq(BaseVault(L1.ERC721_VAULT).implementation(), release.bridgedERC721);
-        assertEq(BaseVault(L1.ERC1155_VAULT).implementation(), release.bridgedERC1155);
-        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC20, true), address(0));
-        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC721, true), address(0));
-        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC1155, true), address(0));
     }
 
     /// @dev Installs a freshly initialized proxy account at the proposal's target address.
