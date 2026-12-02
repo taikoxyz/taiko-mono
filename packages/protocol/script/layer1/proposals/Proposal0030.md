@@ -1,0 +1,205 @@
+# PROPOSAL-0030: Upgrade Every Bridged Token to New Implementations
+
+## Executive Summary
+
+Proposal0030 moves every bridged-token proxy the Taiko vaults have deployed, 22 on Ethereum and
+112 on Taiko, onto one new implementation per chain and token standard: `BridgedERC20V2`,
+`BridgedERC721` and `BridgedERC1155`. Native USDC and bridged TAIKO on Taiko are excluded.
+
+It is submitted as **three DAO proposals**, Proposal0030A, Proposal0030B and Proposal0030C. All
+134 upgrades in one Aragon proposal would need about 20,000,000 gas in a single transaction,
+over EIP-7825's 16,777,216 per-transaction cap (see [Gas](#gas)). The three parts upgrade
+disjoint sets of proxies, carry unordered L2 messages (execution id 0), and can be created,
+executed and relayed in any order.
+
+| Part | Ethereum                                               | Taiko                                  | Aragon payload |
+| ---- | ------------------------------------------------------ | -------------------------------------- | -------------: |
+| A    | 13 BridgedERC20 (4 through `init2()`), 9 BridgedERC721 | 19 BridgedERC1155                      |       10,500 B |
+| B    | —                                                      | 32 BridgedERC20 (15 through `init2()`) |        9,540 B |
+| C    | —                                                      | 61 BridgedERC721                       |       14,596 B |
+
+The six implementation addresses are placeholders until the implementations are deployed. Every
+builder reverts with `ImplementationNotDeployed` while any of them is zero, so no action file can
+be generated against a placeholder.
+
+## Scope
+
+`Proposal0030Tokens.sol` lists the proxies. They were enumerated from every `BridgedTokenDeployed`
+event the six vaults have emitted, cross-checked against every contract the vaults have created
+(internal `create` transactions; the only extra entry, an L1 ERC20Vault create in tx
+`0x2ff33689…cdcaa`, reverted), at Ethereum block 26,539,570 and Taiko block 14,767,909. Every one
+is owned by the DAO controller (Ethereum) or the DelegateController (Taiko), with no pending
+ownership transfer.
+
+| Chain    | Standard | Proxies | Running today                                                                                                  |
+| -------- | -------- | ------: | -------------------------------------------------------------------------------------------------------------- |
+| Ethereum | ERC20    |       4 | `BridgedERC20` May 2024 `0x79BC0Aada00fcF6E7AB514Bfeb093b5Fae3653e3`, initializer version 1                    |
+| Ethereum | ERC20    |       9 | `BridgedERC20V2` `0x65666141…A2e1` (7) and `0x9ccB9eBa…7c3b` (2), version 2                                    |
+| Ethereum | ERC721   |       9 | `BridgedERC721` `0xC3310905…1Bf7` (8) and `0xD9c9dB75…bc4D` (1)                                                |
+| Taiko    | ERC20    |      15 | `BridgedERC20` genesis predeploy `0x0167000000000000000000000000000000010096`, version 1                       |
+| Taiko    | ERC20    |      17 | `BridgedERC20V2` `0x98161D67…47A8` (15) and `0xD6601cde…1431` (2), version 2                                   |
+| Taiko    | ERC721   |      61 | `BridgedERC721` genesis predeploy `0x0167000000000000000000000000000000010097`                                 |
+| Taiko    | ERC1155  |      19 | `BridgedERC1155` genesis predeploy `0x0167000000000000000000000000000000010098` (18) and `0x7dF8bfBf…830F` (1) |
+
+Out of scope:
+
+- **Taiko native USDC** `0x07d83526730c7438048D55A4fc0b850e2aaB6f0b`, a Circle `FiatTokenProxy`.
+- **Taiko bridged TAIKO** `0xA9d23408b9bA935c230493c40C73824Df71A0975`, a `BridgedTaikoToken`
+  proxy. Its storage layout (votes and checkpoints) is not `BridgedERC20V2`'s, so pointing it at a
+  `BridgedERC20V2` implementation would corrupt it.
+- **Bridged ERC1155 on Ethereum**: none exist. `BRIDGED_ERC1155_NEW_IMPL_L1` is declared only so
+  the six implementations are deployed and reviewed together.
+- **Tokens deployed after the snapshot.** See [Before Submission](#before-submission).
+
+## What Changes
+
+- **Implementations.** Each proxy's EIP-1967 slot moves to the new implementation of its
+  standard. Nothing else is written, except by `init2()` below.
+- **`init2()` for the 19 version-1 ERC20 proxies.** These run the 2024 `BridgedERC20`, which has
+  no EIP-2612 `permit`. They upgrade through `upgradeToAndCall(impl, init2())`, which moves them
+  to initializer version 2 and sets the EIP-712 domain to the token's name and version `"1"`, as
+  `BridgedERC20V2.init` does for tokens deployed behind it. Without it, `permit` would sign
+  against an empty name. These 19 tokens gain `permit`; this is a user-visible feature change.
+  `init2()` reverts on a version-2 proxy, so a misfiled proxy fails the batch rather than being
+  skipped.
+- **Authorisation.** The legacy implementations resolve their vault through the legacy
+  AddressManagers; the new ones authorise `mint` and `burn` through a vault immutable set to the
+  vault proxy. After this proposal no bridged token reads an AddressManager.
+- **Everything else** in the new implementations (pause handling, recipient checks, metadata) is
+  what the reviewers approve in the codediffs below.
+
+## Upgrade Safety
+
+- **Ownership.** Each proxy is owned by the controller that executes its upgrade, so the calls
+  are plain owner upgrades through the running implementation's `upgradeTo` /
+  `upgradeToAndCall` (OpenZeppelin 4.9 UUPS), which checks the new implementation's
+  `proxiableUUID`. A new implementation without code reverts the batch.
+- **Storage.** The current contracts reserve slots 151–200 as `__gapFromOldAddressResolver`,
+  where the legacy implementations kept their AddressManager, so the token state stays at the
+  slots the legacy implementations use. Rather than relying on the layout files, this was checked
+  on live state:
+  - `Proposal0030Fork.t.sol` upgrades all 134 proxies and compares owner, pause flag, canonical
+    token, name, symbol, and for ERC20 decimals, total supply and migration state, before and
+    after. It checks the EIP-712 domain of every ERC20, and that the vault, and only the vault,
+    can still mint and burn.
+  - A separate replay on anvil forks of both chains (Ethereum block 26,540,042, Taiko block
+    14,770,753) sampled holders from each token's transfer events and compared 314 mapping reads
+    before and after: ERC20 balances, ERC721 `ownerOf` and balances, ERC1155 balances and `uri`.
+    No differences.
+- **Atomicity.** Each part's L1 actions run in one DAO execution, and each L2 batch in one
+  DelegateController invocation. If an L2 action reverts, or the invocation runs out of gas, the
+  message stays `RETRIABLE` and no proxy in that batch moves. Anyone can retry it with
+  `retryMessage`; the destination owner, reachable by anyone through `PERMISSIONLESS_EXECUTOR`, can
+  retry with all remaining gas.
+- **Independence.** No part reads state another part writes. Proposal0029 (open), which
+  registers new `bridged_erc20` templates, does not interact with this proposal. If it executes
+  first, its `BridgedERC20V2` implementations could serve as this proposal's ERC20 ones.
+
+## Gas
+
+Both chains run Osaka, so every transaction is capped at 16,777,216 gas (EIP-7825).
+
+### Ethereum: the Aragon flow
+
+The Standard Multisig stores a proposal's actions in `createProposal`. `Multisig.execute` reads
+them back and creates the Optimistic Token Voting proposal, which stores them again, in one
+transaction; after the veto period, the plugin's `execute` reads them and has the DAO call the DAO
+controller. Each part's three transactions were replayed on an anvil fork of Ethereum at block
+26,539,982 (`--hardfork osaka`), with the Security Council's real accounts and the real plugins:
+
+| Part |  Payload | `createProposal` | `Multisig.execute` | Plugin `execute` | Largest / cap |
+| ---- | -------: | ---------------: | -----------------: | ---------------: | ------------: |
+| A    | 10,500 B |        6,260,384 |          6,942,936 |        1,950,855 |           41% |
+| B    |  9,540 B |        5,276,870 |          5,904,741 |        1,303,728 |           35% |
+| C    | 14,596 B |        8,000,067 |          8,944,963 |        1,876,343 |           53% |
+
+`Multisig.execute` is the largest at about 600 gas per byte of payload. A single proposal
+carrying all 134 upgrades would be about 33 KB, roughly 20,000,000 gas, which is why Proposal0030
+is split. A council member who approves with `_tryExecution = true` pays the `Multisig.execute`
+cost in the approving transaction; it still fits.
+
+`Proposal0030.t.sol` pins each part's payload size and caps it at 15,000 bytes (about 9,200,000
+gas at the measured rate). A change to the token lists that moves a payload fails that test, and
+the Aragon flow must be measured again.
+
+If Ethereum activates EIP-8037 (draft) before these transactions, every fresh storage slot also
+costs about 98,000 state gas. State gas does not count against the per-transaction cap, so the
+parts still fit it, but part C's `createProposal` and `Multisig.execute`, which each write about
+300 non-zero words, would then cost on the order of 35,000,000 gas in total and need a
+correspondingly high transaction gas limit. Measure again if that fork is scheduled.
+
+### Taiko: the L2 messages
+
+Each message's invocation receives its gas limit minus `Bridge.getMessageMinGasLimit(data
+length)`. `Proposal0030Fork.t.sol` measured each batch with every proxy cold at Taiko block
+14,770,690:
+
+| Part | L2 actions | Message data |      Used | Budget (limit)         | Headroom |
+| ---- | ---------: | -----------: | --------: | ---------------------- | -------: |
+| A    |         19 |      4,420 B |   399,828 | 5,122,176 (6,000,000)  |    12.8× |
+| B    |         32 |      8,772 B | 1,587,519 | 9,052,544 (10,000,000) |     5.7× |
+| C    |         61 |     13,828 B | 1,241,070 | 4,971,648 (6,000,000)  |     4.0× |
+
+Part B's limit is higher because its 15 `init2()` calls write 30 fresh slots, the one cost here
+that rises sharply (to about 110,000 gas a slot) if Taiko adopts EIP-8037 before the message is
+relayed. A relayer must provide the budget plus 1/63 and the proof verification, about
+6,500,000 gas for parts A and C and 10,500,000 for part B, under the cap.
+
+## Before Submission
+
+1. **Deploy** the implementations with `DeployProposal0030L1` and `DeployProposal0030L2` (see their
+   NatSpec), verify them, and record the six addresses in `Proposal0030Base.sol` with a codediff
+   link each. Review every pair:
+   `https://codediff.taiko.xyz/?addr=<old>&newimpl=<new>&chainid=<1|167000>` for each running
+   implementation in [Scope](#scope).
+2. **Re-enumerate.** A bridged token deployed after the snapshot is not covered. These must print
+   nothing (the L1 endpoint must serve logs back to the snapshot block):
+
+   ```bash
+   ERC20_DEPLOYED=0xb6b427556e8cb0ebf9175da4bc48c64c4f56e44cfaf8c3ab5ebf8e2ea1309079
+   NFT_DEPLOYED=0x44977f2d30fe1e3aee2c1476f2f95aaacaf34e44b9359c403da01fcc93fd751b
+   cast logs --from-block 26539571 --address 0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab $ERC20_DEPLOYED --rpc-url <l1 rpc>
+   cast logs --from-block 26539571 --address 0x0b470dd3A0e1C41228856Fb319649E7c08f419Aa $NFT_DEPLOYED --rpc-url <l1 rpc>
+   cast logs --from-block 26539571 --address 0xaf145913EA4a56BE22E120ED9C24589659881702 $NFT_DEPLOYED --rpc-url <l1 rpc>
+   cast logs --from-block 14767910 --address 0x1670000000000000000000000000000000000002 $ERC20_DEPLOYED --rpc-url https://rpc.mainnet.taiko.xyz
+   cast logs --from-block 14767910 --address 0x1670000000000000000000000000000000000003 $NFT_DEPLOYED --rpc-url https://rpc.mainnet.taiko.xyz
+   cast logs --from-block 14767910 --address 0x1670000000000000000000000000000000000004 $NFT_DEPLOYED --rpc-url https://rpc.mainnet.taiko.xyz
+   ```
+
+   Add any new proxy to `Proposal0030Tokens.sol` (an ERC20's list follows its initializer
+   version, `cast storage <proxy> 0`), then run the tests again.
+
+3. **Generate** the three action files and run the checks:
+
+   ```bash
+   P=0030A pnpm proposal && P=0030B pnpm proposal && P=0030C pnpm proposal
+   FOUNDRY_PROFILE=layer1 forge test --match-path "test/layer1/proposals/Proposal0030*.t.sol"
+   L1_FORK_URL=<l1 rpc> L2_FORK_URL=https://rpc.mainnet.taiko.xyz \
+     FOUNDRY_PROFILE=layer1 forge test --match-contract Proposal0030ForkTest -vv
+   P=0030A pnpm proposal:dryrun:l1   # and l2; B and C have an L2 leg only
+   ```
+
+   `test_actionFilesMatchTheBuiltCalldata` stops skipping once the constants are set, and fails
+   if an action file is stale.
+
+## Execution
+
+1. Create the three proposals on the Standard Multisig, each with the single action in its action
+   file (to the DAO controller, `execute`, value 0).
+2. After approval and the veto period, execute each through the Optimistic Token Voting plugin.
+   Part A upgrades the Ethereum proxies in that transaction.
+3. Relay each L2 message, or process it through `PERMISSIONLESS_EXECUTOR`, and confirm it is
+   `DONE`: a reverted or out-of-gas invocation leaves it `RETRIABLE` without reverting
+   `processMessage`.
+
+## Verification
+
+```bash
+# Every listed proxy names its new implementation.
+SLOT=0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc
+cast storage <proxy> $SLOT --rpc-url <rpc>
+
+# Every ERC20 is at initializer version 2 with an EIP-712 domain named after the token.
+cast storage <erc20 proxy> 0 --rpc-url <rpc>
+cast call <erc20 proxy> "eip712Domain()(bytes1,string,string,uint256,address,bytes32,uint256[])" --rpc-url <rpc>
+```
