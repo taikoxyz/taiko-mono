@@ -386,7 +386,7 @@ contract DeployProtocolOnL1 is DeployCapability {
 
         // A bridged token implementation names its vault proxy in an immutable and the vault
         // implementation names the bridged token implementation in an immutable. Each vault proxy
-        // address is therefore computed before the three contracts are deployed.
+        // address is therefore computed before its three contracts are deployed.
         address deployer = vm.addr(vm.envUint("PRIVATE_KEY"));
 
         // Deploy ERC20 Vault
@@ -427,11 +427,6 @@ contract DeployProtocolOnL1 is DeployCapability {
                 registerTo: sharedResolver
             })
         );
-
-        // The vaults no longer read these entries; they are kept for off-chain tooling.
-        register(sharedResolver, "bridged_erc20", bridgedErc20);
-        register(sharedResolver, "bridged_erc721", bridgedErc721);
-        register(sharedResolver, "bridged_erc1155", bridgedErc1155);
     }
 
     /// @dev Aborts if a vault proxy did not land on the address its bridged token implementation

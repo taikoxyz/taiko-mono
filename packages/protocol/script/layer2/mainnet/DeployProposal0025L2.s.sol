@@ -109,13 +109,18 @@ contract DeployProposal0025L2 is Script {
                 && address(bridgeImpl.quotaManager()) == address(0)
                 && bridgeImpl.pauser() == address(0) && !bridgeImpl.recallEnabled()
                 && vaultImpl.resolver() == LibL2Addrs.SHARED_RESOLVER
-                && address(vaultImpl.quotaManager()) == address(0),
+                && address(vaultImpl.quotaManager()) == address(0)
+                && vaultImpl.implementation() == LibL2Addrs.BRIDGED_ERC20,
             ImmutableMismatch()
         );
         require(
             ERC721Vault(_deployment.erc721VaultImpl).resolver() == LibL2Addrs.SHARED_RESOLVER
                 && ERC1155Vault(_deployment.erc1155VaultImpl).resolver()
                     == LibL2Addrs.SHARED_RESOLVER
+                && ERC721Vault(_deployment.erc721VaultImpl).implementation()
+                    == _deployment.bridgedErc721Impl
+                && ERC1155Vault(_deployment.erc1155VaultImpl).implementation()
+                    == _deployment.bridgedErc1155Impl
                 && BridgedERC721(_deployment.bridgedErc721Impl).erc721Vault()
                     == LibL2Addrs.ERC721_VAULT
                 && BridgedERC1155(_deployment.bridgedErc1155Impl).erc1155Vault()

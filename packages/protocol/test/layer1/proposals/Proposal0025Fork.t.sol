@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { Proposal0024Harness } from "./Proposal0024Harness.sol";
 import { Proposal0025Harness } from "./Proposal0025Harness.sol";
+import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { ERC1155 } from "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
 import { IERC1155 } from "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -23,7 +24,6 @@ import { ISignalService } from "src/shared/signal/ISignalService.sol";
 import { BaseNFTVault } from "src/shared/vault/BaseNFTVault.sol";
 import { BridgedERC1155 } from "src/shared/vault/BridgedERC1155.sol";
 import { BridgedERC721 } from "src/shared/vault/BridgedERC721.sol";
-import { IBridgedTokenImplProvider } from "src/shared/vault/BridgedTokenProxy.sol";
 import { ERC1155Vault } from "src/shared/vault/ERC1155Vault.sol";
 import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
 import { ERC721Vault } from "src/shared/vault/ERC721Vault.sol";
@@ -263,8 +263,8 @@ contract Proposal0025ForkTest is Test {
         assertEq(resolver.resolve(1, LibNames.B_ERC1155_VAULT, true), address(0));
         assertEq(resolver.resolve(167_000, LibNames.B_ERC721_VAULT, true), address(0));
         assertEq(resolver.resolve(167_000, LibNames.B_ERC1155_VAULT, true), address(0));
-        assertEq(resolver.resolve(167_000, LibNames.B_BRIDGED_ERC721, true), address(0));
-        assertEq(resolver.resolve(167_000, LibNames.B_BRIDGED_ERC1155, true), address(0));
+        assertEq(resolver.resolve(167_000, bytes32("bridged_erc721"), true), address(0));
+        assertEq(resolver.resolve(167_000, bytes32("bridged_erc1155"), true), address(0));
 
         // Proposal0024's batch lands, and then anyone can retry the message.
         _ensureProposal0024ExecutedOnL2(relayer);
@@ -358,8 +358,7 @@ contract Proposal0025ForkTest is Test {
             d_.bridgedErc1155Impl = address(new BridgedERC1155(L1.ERC1155_VAULT));
             d_.erc20VaultImpl =
                 address(new ERC20Vault(L1.SHARED_RESOLVER, L1.QUOTA_MANAGER, L1.BRIDGED_ERC20));
-            d_.erc721VaultImpl =
-                address(new ERC721Vault(L1.SHARED_RESOLVER, d_.bridgedErc721Impl));
+            d_.erc721VaultImpl = address(new ERC721Vault(L1.SHARED_RESOLVER, d_.bridgedErc721Impl));
             d_.erc1155VaultImpl =
                 address(new ERC1155Vault(L1.SHARED_RESOLVER, d_.bridgedErc1155Impl));
         } else {
@@ -437,8 +436,8 @@ contract Proposal0025ForkTest is Test {
             L1.ERC1155_VAULT, _l1.erc1155VaultImpl, L1.SHARED_RESOLVER, L1.DAO_CONTROLLER
         );
         DefaultResolver resolver = DefaultResolver(L1.SHARED_RESOLVER);
-        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC721, false), _l1.bridgedErc721Impl);
-        assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC1155, false), _l1.bridgedErc1155Impl);
+        assertEq(resolver.resolve(1, bytes32("bridged_erc721"), false), _l1.bridgedErc721Impl);
+        assertEq(resolver.resolve(1, bytes32("bridged_erc1155"), false), _l1.bridgedErc1155Impl);
     }
 
     /// @dev The cycle from the report: `_attacker` locks `_amount` of Ether for L2 and recalls it
@@ -703,8 +702,7 @@ contract Proposal0025ForkTest is Test {
             d_.bridgedErc1155Impl = address(new BridgedERC1155(L2.ERC1155_VAULT));
             d_.erc20VaultImpl =
                 address(new ERC20Vault(L2.SHARED_RESOLVER, address(0), L2.BRIDGED_ERC20));
-            d_.erc721VaultImpl =
-                address(new ERC721Vault(L2.SHARED_RESOLVER, d_.bridgedErc721Impl));
+            d_.erc721VaultImpl = address(new ERC721Vault(L2.SHARED_RESOLVER, d_.bridgedErc721Impl));
             d_.erc1155VaultImpl =
                 address(new ERC1155Vault(L2.SHARED_RESOLVER, d_.bridgedErc1155Impl));
         } else {
@@ -780,9 +778,9 @@ contract Proposal0025ForkTest is Test {
         assertEq(resolver.resolve(1, LibNames.B_ERC1155_VAULT, false), L1.ERC1155_VAULT);
         assertEq(resolver.resolve(167_000, LibNames.B_ERC721_VAULT, false), L2.ERC721_VAULT);
         assertEq(resolver.resolve(167_000, LibNames.B_ERC1155_VAULT, false), L2.ERC1155_VAULT);
-        assertEq(resolver.resolve(167_000, LibNames.B_BRIDGED_ERC721, false), _l2.bridgedErc721Impl);
+        assertEq(resolver.resolve(167_000, bytes32("bridged_erc721"), false), _l2.bridgedErc721Impl);
         assertEq(
-            resolver.resolve(167_000, LibNames.B_BRIDGED_ERC1155, false), _l2.bridgedErc1155Impl
+            resolver.resolve(167_000, bytes32("bridged_erc1155"), false), _l2.bridgedErc1155Impl
         );
     }
 
@@ -1312,8 +1310,8 @@ contract Proposal0025ForkTest is Test {
 
     /// @dev A bridged token `_vault` deployed runs `_bridgedImpl`. The vault implementations the
     /// constants in `Proposal0025.s.sol` name deploy it as an ERC-1967 proxy. A vault implementation
-    /// built from this tree deploys it behind a `BridgedTokenProxy`, which leaves the EIP-1967 slot
-    /// empty and reads the implementation from the vault on every call.
+    /// built from this tree deploys it as a beacon proxy, which leaves the EIP-1967 implementation
+    /// slot empty and reads the implementation from the vault on every call.
     /// @param _token The bridged token.
     /// @param _vault The vault that deployed it.
     /// @param _bridgedImpl The implementation it must run.
@@ -1327,7 +1325,7 @@ contract Proposal0025ForkTest is Test {
     {
         address slotImpl = _implementationOf(_token);
         if (slotImpl == address(0)) {
-            assertEq(IBridgedTokenImplProvider(_vault).bridgedTokenImpl(), _bridgedImpl);
+            assertEq(IBeacon(_vault).implementation(), _bridgedImpl);
         } else {
             assertEq(slotImpl, _bridgedImpl);
         }

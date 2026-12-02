@@ -5,8 +5,10 @@ import "../bridge/IBridge.sol";
 import "../common/EssentialResolverContract.sol";
 import { LibBytes as LibBytesInternal } from "../libs/LibBytes.sol";
 import "../libs/LibNames.sol";
-import { BridgedTokenProxy, IBridgedTokenImplProvider } from "./BridgedTokenProxy.sol";
 import "@openzeppelin/contracts-upgradeable/utils/introspection/IERC165Upgradeable.sol";
+import { IERC1822Proxiable } from "@openzeppelin/contracts/interfaces/draft-IERC1822.sol";
+import { BeaconProxy } from "@openzeppelin/contracts/proxy/beacon/BeaconProxy.sol";
+import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 
 /// @title INameSymbol
 /// @notice Interface for contracts that provide name() and symbol()
@@ -20,21 +22,26 @@ interface INameSymbol {
 
 /// @title BaseVault
 /// @notice This abstract contract provides a base implementation for vaults.
+/// @dev A vault is the ERC-1967 beacon of the bridged tokens it deploys: they are `BeaconProxy`
+/// instances that read their implementation from the vault's `implementation()` on every call.
 /// @custom:security-contact security@taiko.xyz
 abstract contract BaseVault is
     EssentialResolverContract,
     IRecallableSender,
     IMessageInvocable,
     IERC165Upgradeable,
-    IBridgedTokenImplProvider
+    IBeacon
 {
     using LibBytesInternal for bytes;
 
-    /// @inheritdoc IBridgedTokenImplProvider
+    /// @notice The implementation of the bridged tokens deployed by this vault. This is not the
+    /// vault's own implementation, which `impl()` returns.
     /// @dev Being an immutable, it only changes by upgrading the vault, which switches every
-    /// bridged token behind a `BridgedTokenProxy` to the new implementation at once. Bridged tokens
-    /// deployed earlier as ERC-1967 proxies are not affected.
-    address public immutable override bridgedTokenImpl;
+    /// bridged token deployed as a beacon proxy to the new implementation at once. As no per-token
+    /// initializer can run as part of that switch, a new implementation must work on the existing
+    /// token storage as is. Each token keeps its own owner, and bridged tokens deployed earlier as
+    /// ERC-1967 proxies with their own implementation are not affected.
+    address public immutable override implementation;
 
     uint256[50] private __gap;
 
@@ -51,9 +58,14 @@ abstract contract BaseVault is
     )
         EssentialResolverContract(_resolver)
     {
-        // A proxy delegating to an address without code would succeed without doing anything.
-        if (_bridgedTokenImpl.code.length == 0) revert VAULT_INVALID_BTOKEN_IMPL();
-        bridgedTokenImpl = _bridgedTokenImpl;
+        // A proxy delegating to an address that does not run the token logic, such as an address
+        // without code or another proxy, could succeed without doing anything. Only a UUPS logic
+        // contract answers `proxiableUUID()` when called directly.
+        if (
+            _bridgedTokenImpl.code.length == 0
+                || IERC1822Proxiable(_bridgedTokenImpl).proxiableUUID() != _IMPLEMENTATION_SLOT
+        ) revert VAULT_INVALID_BTOKEN_IMPL();
+        implementation = _bridgedTokenImpl;
     }
 
     /// @notice Checks if the contract supports the given interface.
@@ -90,11 +102,11 @@ abstract contract BaseVault is
         }
     }
 
-    /// @dev Deploys and initializes a bridged token that runs `bridgedTokenImpl`.
+    /// @dev Deploys and initializes a bridged token as a beacon proxy that follows this vault.
     /// @param _data The call that initializes the bridged token.
     /// @return The address of the deployed bridged token.
     function _deployBridgedTokenProxy(bytes memory _data) internal returns (address) {
-        return address(new BridgedTokenProxy(address(this), _data));
+        return address(new BeaconProxy(address(this), _data));
     }
 
     function safeSymbol(address _token) internal view returns (string memory symbol_) {

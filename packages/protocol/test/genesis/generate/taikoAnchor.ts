@@ -201,7 +201,7 @@ async function generateContractConfigs(
         ["__self"],
     );
     const baseVaultReferencesMap: any = getImmutableReference("BaseVault", [
-        "bridgedTokenImpl",
+        "implementation",
     ]);
     const taikoAnchorReferencesMap: any = Object.assign(
         {},
@@ -294,15 +294,6 @@ async function generateContractConfigs(
                             ethers.utils.toUtf8Bytes("signal_service"),
                         )]: addressMap.SignalService,
                         [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("bridged_erc20"),
-                        )]: addressMap.BridgedERC20Impl,
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("bridged_erc721"),
-                        )]: addressMap.BridgedERC721Impl,
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("bridged_erc1155"),
-                        )]: addressMap.BridgedERC1155Impl,
-                        [ethers.utils.hexlify(
                             ethers.utils.toUtf8Bytes("taiko"),
                         )]: addressMap.TaikoAnchor,
                     },
@@ -382,7 +373,7 @@ async function generateContractConfigs(
                         ),
                     },
                     {
-                        id: baseVaultReferencesMap.bridgedTokenImpl.id,
+                        id: baseVaultReferencesMap.implementation.id,
                         value: ethers.utils.hexZeroPad(
                             addressMap.BridgedERC20Impl,
                             32,
@@ -433,7 +424,7 @@ async function generateContractConfigs(
                         ),
                     },
                     {
-                        id: baseVaultReferencesMap.bridgedTokenImpl.id,
+                        id: baseVaultReferencesMap.implementation.id,
                         value: ethers.utils.hexZeroPad(
                             addressMap.BridgedERC721Impl,
                             32,
@@ -484,7 +475,7 @@ async function generateContractConfigs(
                         ),
                     },
                     {
-                        id: baseVaultReferencesMap.bridgedTokenImpl.id,
+                        id: baseVaultReferencesMap.implementation.id,
                         value: ethers.utils.hexZeroPad(
                             addressMap.BridgedERC1155Impl,
                             32,

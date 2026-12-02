@@ -125,13 +125,18 @@ contract DeployProposal0025L1 is Script {
                 && address(bridgeImpl.quotaManager()) == LibL1Addrs.QUOTA_MANAGER
                 && bridgeImpl.pauser() == LibL1Addrs.MULTISIG_ADMIN_TAIKO_ETH
                 && !bridgeImpl.recallEnabled() && vaultImpl.resolver() == LibL1Addrs.SHARED_RESOLVER
-                && address(vaultImpl.quotaManager()) == LibL1Addrs.QUOTA_MANAGER,
+                && address(vaultImpl.quotaManager()) == LibL1Addrs.QUOTA_MANAGER
+                && vaultImpl.implementation() == LibL1Addrs.BRIDGED_ERC20,
             ImmutableMismatch()
         );
         require(
             ERC721Vault(_deployment.erc721VaultImpl).resolver() == LibL1Addrs.SHARED_RESOLVER
                 && ERC1155Vault(_deployment.erc1155VaultImpl).resolver()
                     == LibL1Addrs.SHARED_RESOLVER
+                && ERC721Vault(_deployment.erc721VaultImpl).implementation()
+                    == _deployment.bridgedErc721Impl
+                && ERC1155Vault(_deployment.erc1155VaultImpl).implementation()
+                    == _deployment.bridgedErc1155Impl
                 && BridgedERC721(_deployment.bridgedErc721Impl).erc721Vault()
                     == LibL1Addrs.ERC721_VAULT
                 && BridgedERC1155(_deployment.bridgedErc1155Impl).erc1155Vault()

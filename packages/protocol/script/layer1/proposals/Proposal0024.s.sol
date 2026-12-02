@@ -107,7 +107,7 @@ contract Proposal0024 is BuildProposal {
         // token canonical on another chain reverts today. Same fix as L2 action 4; independent of
         // the two upgrades above, so its position in the batch does not matter.
         actions[2] = _registerAction(
-            L1.SHARED_RESOLVER, _L1_CHAIN_ID, LibNames.B_BRIDGED_ERC20, _d.bridgedErc20Impl
+            L1.SHARED_RESOLVER, _L1_CHAIN_ID, bytes32("bridged_erc20"), _d.bridgedErc20Impl
         );
     }
 
@@ -184,7 +184,7 @@ contract Proposal0024 is BuildProposal {
         //    L2 revert. `BridgedERC20V2` rather than plain `BridgedERC20` so new bridged tokens keep
         //    the EIP-2612 `permit` the legacy implementation has and `sendTokenWithPermit` needs.
         actions[4] = _registerAction(
-            _d.sharedResolver, _L2_CHAIN_ID, LibNames.B_BRIDGED_ERC20, _d.bridgedErc20Impl
+            _d.sharedResolver, _L2_CHAIN_ID, bytes32("bridged_erc20"), _d.bridgedErc20Impl
         );
 
         // 5: Upgrade the L2 ERC20 vault. The vault proxy is owned by the DelegateController, which

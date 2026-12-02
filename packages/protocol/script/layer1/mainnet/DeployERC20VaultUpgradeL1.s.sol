@@ -58,14 +58,15 @@ contract DeployERC20VaultUpgradeL1 is Script {
         );
     }
 
-    /// @dev Aborts if a constructor argument landed in the wrong position. Both are addresses, so
+    /// @dev Aborts if a constructor argument landed in the wrong position. All are addresses, so
     /// a swapped pair compiles cleanly and would otherwise only surface once the proxy is pointed
     /// at it.
     /// @param _vaultImpl The freshly deployed implementation.
     function _checkImmutables(ERC20Vault _vaultImpl) private view {
         require(
             _vaultImpl.resolver() == LibL1Addrs.SHARED_RESOLVER
-                && address(_vaultImpl.quotaManager()) == LibL1Addrs.QUOTA_MANAGER,
+                && address(_vaultImpl.quotaManager()) == LibL1Addrs.QUOTA_MANAGER
+                && _vaultImpl.implementation() == LibL1Addrs.BRIDGED_ERC20,
             ImmutableMismatch()
         );
     }
