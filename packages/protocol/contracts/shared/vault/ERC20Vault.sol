@@ -183,7 +183,13 @@ contract ERC20Vault is BaseVault {
     error VAULT_LAST_MIGRATION_TOO_CLOSE();
     error VAULT_PERMIT_NO_ALLOWANCE();
 
-    constructor(address _resolver, address _quotaManager) BaseVault(_resolver) {
+    constructor(
+        address _resolver,
+        address _quotaManager,
+        address _bridgedTokenImpl
+    )
+        BaseVault(_resolver, _bridgedTokenImpl)
+    {
         quotaManager = IQuotaManager(_quotaManager);
     }
 
@@ -643,7 +649,7 @@ contract ERC20Vault is BaseVault {
             (owner(), ctoken.addr, ctoken.chainId, ctoken.decimals, ctoken.symbol, ctoken.name)
         );
 
-        btoken = address(new ERC1967Proxy(resolve(LibNames.B_BRIDGED_ERC20, false), data));
+        btoken = _deployBridgedTokenProxy(data);
         bridgedToCanonical[btoken] = ctoken;
         canonicalToBridged[ctoken.chainId][ctoken.addr] = btoken;
 

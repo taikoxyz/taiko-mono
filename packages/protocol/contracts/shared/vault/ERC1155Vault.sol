@@ -20,7 +20,12 @@ contract ERC1155Vault is BaseNFTVault, ERC1155ReceiverUpgradeable {
 
     uint256[50] private __gap;
 
-    constructor(address _resolver) BaseNFTVault(_resolver) { }
+    constructor(
+        address _resolver,
+        address _bridgedTokenImpl
+    )
+        BaseNFTVault(_resolver, _bridgedTokenImpl)
+    { }
 
     /// @notice Initializes the contract.
     /// @param _owner The owner of this contract. msg.sender will be used if this value is zero.
@@ -298,7 +303,7 @@ contract ERC1155Vault is BaseNFTVault, ERC1155ReceiverUpgradeable {
             (owner(), _ctoken.addr, _ctoken.chainId, _ctoken.symbol, _ctoken.name)
         );
 
-        btoken_ = address(new ERC1967Proxy(resolve(LibNames.B_BRIDGED_ERC1155, false), data));
+        btoken_ = _deployBridgedTokenProxy(data);
 
         bridgedToCanonical[btoken_] = _ctoken;
         canonicalToBridged[_ctoken.chainId][_ctoken.addr] = btoken_;

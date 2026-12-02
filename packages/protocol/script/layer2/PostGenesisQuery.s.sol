@@ -40,15 +40,6 @@ contract PostGenesisQuery is BaseScript {
         );
 
         console2.log(
-            "- bridged_erc20:", sharedResolver.resolve(taikoChainId, "bridged_erc20", true)
-        );
-        console2.log(
-            "- bridged_erc721:", sharedResolver.resolve(taikoChainId, "bridged_erc721", true)
-        );
-        console2.log(
-            "- bridged_erc1155:", sharedResolver.resolve(taikoChainId, "bridged_erc1155", true)
-        );
-        console2.log(
             "- bridge_watchdog:", sharedResolver.resolve(taikoChainId, "bridge_watchdog", true)
         );
 

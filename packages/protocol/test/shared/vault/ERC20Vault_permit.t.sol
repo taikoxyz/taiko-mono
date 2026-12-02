@@ -132,8 +132,6 @@ contract TestERC20VaultPermit is CommonTest {
         eToken = new FreeMintERC20TokenWithPermit("ERC20Permit", "E20P");
         eToken.mint(Alice);
 
-        register("bridged_erc20", address(new BridgedERC20(address(eVault))));
-
         // Place the mock's runtime code at Permit2's canonical address, which is what the vault
         // calls. The mock derives its domain separator from `address(this)`, so it stays valid.
         permit2 = eVault.PERMIT2();

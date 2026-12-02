@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { Script, console2 } from "forge-std/src/Script.sol";
 import { LibL1Addrs } from "src/layer1/mainnet/LibL1Addrs.sol";
+import { BridgedERC20 } from "src/shared/vault/BridgedERC20.sol";
 import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
 
 /// @title DeployERC20VaultUpgradeL1
@@ -11,10 +12,11 @@ import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
 /// @dev Deploys a new implementation only. It does not upgrade the proxy and does not call any
 /// initializer.
 ///
-/// The two constructor arguments reproduce the immutables the live implementation
+/// The first two constructor arguments reproduce the immutables the live implementation
 /// (`0x024253C6FDC27d3161aFd43fb0241411A28dDc3c`, a `MainnetERC20Vault` deployed by Proposal0017)
 /// already carries, and the script reads them back from the live proxy before broadcasting so a
-/// drifted `LibL1Addrs` constant aborts the run instead of baking into the new immutables.
+/// drifted `LibL1Addrs` constant aborts the run instead of baking into the new immutables. The
+/// third is the bridged token implementation every bridged token deployed from then on runs.
 ///
 /// Diffing the implementation's dependency tree from that commit to `main` leaves `ERC20Vault.sol`
 /// with the new `IPermit2.sol` (#22093), `EssentialContract.sol` (#22058, which folded
@@ -35,7 +37,9 @@ contract DeployERC20VaultUpgradeL1 is Script {
         _checkLiveProxy();
 
         vm.startBroadcast(privateKey);
-        ERC20Vault vaultImpl = new ERC20Vault(LibL1Addrs.SHARED_RESOLVER, LibL1Addrs.QUOTA_MANAGER);
+        ERC20Vault vaultImpl = new ERC20Vault(
+            LibL1Addrs.SHARED_RESOLVER, LibL1Addrs.QUOTA_MANAGER, LibL1Addrs.BRIDGED_ERC20
+        );
         vm.stopBroadcast();
 
         _checkImmutables(vaultImpl);
@@ -55,14 +59,16 @@ contract DeployERC20VaultUpgradeL1 is Script {
         );
     }
 
-    /// @dev Aborts if a constructor argument landed in the wrong position. Both are addresses, so
+    /// @dev Aborts if a constructor argument landed in the wrong position. All are addresses, so
     /// a swapped pair compiles cleanly and would otherwise only surface once the proxy is pointed
     /// at it.
     /// @param _vaultImpl The freshly deployed implementation.
     function _checkImmutables(ERC20Vault _vaultImpl) private view {
         require(
             _vaultImpl.resolver() == LibL1Addrs.SHARED_RESOLVER
-                && address(_vaultImpl.quotaManager()) == LibL1Addrs.QUOTA_MANAGER,
+                && address(_vaultImpl.quotaManager()) == LibL1Addrs.QUOTA_MANAGER
+                && _vaultImpl.implementation() == LibL1Addrs.BRIDGED_ERC20
+                && BridgedERC20(LibL1Addrs.BRIDGED_ERC20).erc20Vault() == LibL1Addrs.ERC20_VAULT,
             ImmutableMismatch()
         );
     }
