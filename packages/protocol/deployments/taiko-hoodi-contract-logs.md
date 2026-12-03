@@ -13,7 +13,7 @@
 - owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
-  - cleared `bridged_erc20`, `bridged_erc721`, and `bridged_erc1155` on Dec 3, 2026 as part of Proposal0029 ([ERC20](https://hoodi.etherscan.io/tx/0x345595ff97744b09d21999e2741b5c3a81d3a9c0ab495c9938113a87a2b4f54e), [ERC721](https://hoodi.etherscan.io/tx/0x191d202b18aafa70128dc3d21f2c12102c5a18807c1ba792cd6f1bf8a8cd1fef), [ERC1155](https://hoodi.etherscan.io/tx/0xb00bb4884e1684fac4a8b7e7bb7ff91f20030e375454e096f0f5e75ed2b9f7b3))
+  - cleared `bridged_erc20`, `bridged_erc721`, and `bridged_erc1155` on Dec 3, 2026 as part of Proposal0029
 
 ### taiko_token
 
@@ -22,7 +22,7 @@
 - owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
-  - upgraded and initialized to version 2 on Dec 3, 2026 at commit `6f9f391483` ([tx](https://hoodi.etherscan.io/tx/0x4bf06a4c9a0f1b35c1d02dc7f8435c37b04fcec28d3d6b677dea65c1edb60104))
+  - upgraded and initialized to version 2 on Dec 3, 2026 at commit `6f9f391483`
 
 ### signal_service
 
@@ -53,7 +53,7 @@
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
   - upgraded on Sep 3, 2026 at commit `dd6aad6`
-  - upgraded on Dec 3, 2026 at commit `6f9f391483` ([tx](https://hoodi.etherscan.io/tx/0x588cbe713f0ecbe2350758169546b6f85e888bcb2135b94e1deb0e0ae87c76a4))
+  - upgraded on Dec 3, 2026 at commit `6f9f391483`
 
 ### erc721_vault
 
@@ -62,7 +62,7 @@
 - owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
-  - upgraded on Dec 3, 2026 at commit `6f9f391483` ([tx](https://hoodi.etherscan.io/tx/0x234d014103c90f51d63e3b966c3ebaeabd49f45e2b519b684f771c141fa34686))
+  - upgraded on Dec 3, 2026 at commit `6f9f391483`
 
 ### erc1155_vault
 
@@ -71,7 +71,7 @@
 - owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
-  - upgraded on Dec 3, 2026 at commit `6f9f391483` ([tx](https://hoodi.etherscan.io/tx/0xa050df45bc37d930227013a943a788e8ab51c2fe6ae3f0b0b2afa1fc29822d31))
+  - upgraded on Dec 3, 2026 at commit `6f9f391483`
 
 ### bridged_erc20
 
@@ -194,7 +194,7 @@
 - owner: `0xF7176c3aC622be8bab1B839b113230396E6877ab`
 - logs:
   - transferred ownership to `0xF7176c3aC622be8bab1B839b113230396E6877ab` on Nov 26, 2025
-  - cleared `bridged_erc20`, `bridged_erc721`, and `bridged_erc1155` on Dec 3, 2026 as part of Proposal0029 ([L2 governance execution](https://hoodi.taikoscan.io/tx/0xa2003996aa5a10bf01aff972554fa8239ea31591082313a1b43d8b6eef17cb86))
+  - cleared `bridged_erc20`, `bridged_erc721`, and `bridged_erc1155` on Dec 3, 2026 as part of Proposal0029
 
 ### taiko_anchor
 
