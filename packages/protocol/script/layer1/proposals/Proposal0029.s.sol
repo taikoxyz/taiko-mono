@@ -23,9 +23,9 @@ contract Proposal0029 is BuildProposal {
         address bridgedERC1155;
     }
 
-    /// @dev TaikoToken release from before #22460. See the deployment record for its exact build.
-    /// https://codediff.taiko.xyz/?addr=0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106&newimpl=0x9A871574295b07d00afDbC3c4cFe26D230fa7810&chainid=1
-    address public constant TAIKO_TOKEN_NEW_IMPL_L1 = 0x9A871574295b07d00afDbC3c4cFe26D230fa7810;
+    /// @dev L1 TaikoToken built from main at d4396bbf8.
+    /// https://codediff.taiko.xyz/?addr=0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106&newimpl=0xb67664A773389E84B86686357F3556E2EBe2Af6F&chainid=1
+    address public constant TAIKO_TOKEN_NEW_IMPL_L1 = 0xb67664A773389E84B86686357F3556E2EBe2Af6F;
 
     /// @dev Verified release addresses deployed by DeployProposal0029L1.
     /// @return impls_ The vault and bridged-token releases on L1.
