@@ -58,6 +58,10 @@ Environment variables are crucial for the configuration of the Relayer’s proce
    claims on Ethereum, and the only one where `DEST_PRIVATE_RPC_URLS` applies — start from
    `.l2processor.example.env` instead.
 
+   For Etna L1 to L2, set `ETNA_L1_ARCHIVE_PROOFS=true` if the source RPC serves `eth_getProof`
+   for the entire age range of active L1 anchors. By default the processor waits for an anchor
+   within 96 L1 blocks of the source head to accommodate RPCs with pruned trie history.
+
 2. **Run the Processor**:
    Before running the processor, specify which environment file it should use by setting the `RELAYER_ENV_FILE` environment variable:
    ```sh

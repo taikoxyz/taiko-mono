@@ -53,6 +53,12 @@ var (
 		Category: processorCategory,
 		EnvVars:  []string{"HEADER_SYNC_INTERVAL_IN_SECONDS"},
 	}
+	EtnaL1ArchiveProofs = &cli.BoolFlag{
+		Name:     "etnaL1ArchiveProofs",
+		Usage:    "Allow older Etna L1 anchors when the source RPC serves historical eth_getProof",
+		Category: processorCategory,
+		EnvVars:  []string{"ETNA_L1_ARCHIVE_PROOFS"},
+	}
 	Confirmations = &cli.Uint64Flag{
 		Name:     "confirmations",
 		Usage:    "Confirmations to wait for on source chain before processing on destination chain",
@@ -162,6 +168,7 @@ var ProcessorFlags = MergeFlags(CommonFlags, QueueFlags, TxmgrFlags, []cli.Flag{
 	ProcessorPrivateKey,
 	// optional
 	HeaderSyncInterval,
+	EtnaL1ArchiveProofs,
 	Confirmations,
 	ConfirmationTimeout,
 	ProfitableOnly,
