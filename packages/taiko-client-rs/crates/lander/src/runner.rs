@@ -101,14 +101,15 @@ struct Job {
     landed_at: Option<(u64, B256)>,
 }
 
-/// A request the prover cancelled, which it would answer with the same cancelled task.
-#[derive(Clone, Copy, Debug)]
+/// Requests the prover cancelled from one checkpoint; it would answer each with the same
+/// cancelled task.
+#[derive(Debug)]
 struct Cancelled {
-    /// The cancelled statement; a rebuilt batch with it is not submitted.
-    statement: B256,
-    /// The checkpoint it was built from.
+    /// The checkpoint they were built from.
     checkpoint: CheckpointId,
-    /// The L1 block of the last rebuild attempt.
+    /// Their statements; a rebuilt batch with one of them is not submitted.
+    statements: Vec<B256>,
+    /// The L1 block of the last cancellation or rebuild attempt.
     at: u64,
 }
 
@@ -124,8 +125,9 @@ pub struct Runner {
     proofs: Arc<dyn ProofProvider>,
     /// The batch being proved, landed or confirmed, kept across temporary failures.
     job: Option<Job>,
-    /// The last request the prover cancelled; from its checkpoint, a batch is rebuilt at most
-    /// every [`CANCELLED_HOLD_BLOCKS`] and submitted only with another statement.
+    /// The requests the prover cancelled from the latest checkpoint it cancelled one at; from
+    /// that checkpoint, a batch is rebuilt at most every [`CANCELLED_HOLD_BLOCKS`] and submitted
+    /// only with a statement none of them had.
     cancelled: Option<Cancelled>,
     /// Checkpoint and monotonic start of this process's first backlog observation there.
     waiting: Option<(CheckpointId, Instant)>,
@@ -211,6 +213,7 @@ impl Runner {
         let snapshot = self.l1.snapshot().await?;
         self.reconcile_wait_checkpoint(&snapshot);
         self.batches.validate_checkpoint(&snapshot).await?;
+        let l1_block = snapshot.l1_block_number;
         tracing::debug!(
             landed_height = snapshot.checkpoint_height,
             l1_height = snapshot.l1_block_number,
@@ -222,28 +225,30 @@ impl Runner {
                 Err(outcome) => return Ok(outcome),
             },
             None => {
-                let (checkpoint, l1_block) =
-                    (CheckpointId::of(&snapshot), snapshot.l1_block_number);
-                let held = self.cancelled.filter(|cancelled| cancelled.checkpoint == checkpoint);
-                if held.is_some_and(|held| l1_block < held.at.saturating_add(CANCELLED_HOLD_BLOCKS))
-                {
+                let checkpoint = CheckpointId::of(&snapshot);
+                if self.cancelled.as_ref().is_some_and(|held| {
+                    held.checkpoint == checkpoint &&
+                        l1_block < held.at.saturating_add(CANCELLED_HOLD_BLOCKS)
+                }) {
                     return Ok(StepOutcome::Waiting);
                 }
                 let Some(request) = self.prepare(snapshot).await? else {
                     return Ok(StepOutcome::Waiting);
                 };
-                if let Some(held) = held &&
-                    held.statement == request.batch.statement_hash
+                let statement = request.batch.statement_hash;
+                if let Some(held) =
+                    self.cancelled.as_mut().filter(|held| held.checkpoint == checkpoint) &&
+                    held.statements.contains(&statement)
                 {
-                    tracing::warn!(statement=%held.statement,
-                        "lander rebuilt the batch the prover cancelled; waiting for a new reference or range");
-                    self.cancelled = Some(Cancelled { at: l1_block, ..held });
+                    tracing::warn!(%statement,
+                        "lander rebuilt a batch the prover cancelled; waiting for a new reference or range");
+                    held.at = l1_block;
                     return Ok(StepOutcome::Waiting);
                 }
                 Job { request, proof: None, landed_at: None }
             }
         };
-        let outcome = self.prove_and_land(&mut job).await;
+        let outcome = self.prove_and_land(&mut job, l1_block).await;
         if outcome.is_err() || job.landed_at.is_some() {
             self.job = Some(job);
         }
@@ -267,28 +272,32 @@ impl Runner {
             snapshot.checkpoint_height == last &&
             snapshot.checkpoint_hash == batch.input.lastBlockHash &&
             snapshot.checkpoint_comet_hash == batch.input.lastCometHash;
-        if landed_here {
-            job.landed_at.get_or_insert((snapshot.l1_block_number, snapshot.l1_block_hash));
-        }
+        // Drop a landing block a reorg replaced first, so a new branch that lands the same end
+        // counts from its own block.
         if let Some((number, hash)) = job.landed_at {
-            let canonical = match self.l1.canonical_hash(number).await {
-                Ok(canonical) => canonical == hash,
+            match self.l1.canonical_hash(number).await {
+                Ok(canonical) if canonical != hash => {
+                    tracing::warn!(block_number = number, "lander landing was reorganized out");
+                    job.landed_at = None;
+                }
+                Ok(_) => {}
                 Err(error) => {
                     self.job = Some(job);
                     return Err(error);
                 }
-            };
-            if !canonical {
-                tracing::warn!(block_number = number, "lander landing was reorganized out");
-                job.landed_at = None;
-            } else if snapshot.l1_block_number.saturating_add(1) <
+            }
+        }
+        if landed_here && job.landed_at.is_none() {
+            job.landed_at = Some((snapshot.l1_block_number, snapshot.l1_block_hash));
+        }
+        if let Some((number, _)) = job.landed_at {
+            if snapshot.l1_block_number.saturating_add(1) <
                 number.saturating_add(self.config.confirmations)
             {
                 self.job = Some(job);
                 return Ok(Err(StepOutcome::Waiting));
-            } else {
-                return Ok(Err(self.settle(last)));
             }
+            return Ok(Err(self.settle(last)));
         }
         match self.current(snapshot, &job.request.batch).await {
             Ok(true) => Ok(Ok(job)),
@@ -378,7 +387,7 @@ impl Runner {
 
     /// Prove the job unless it already holds its proof, then land it. A landing that needs more
     /// confirmations stays in the job, and later steps settle it.
-    async fn prove_and_land(&mut self, job: &mut Job) -> Result<StepOutcome> {
+    async fn prove_and_land(&mut self, job: &mut Job, l1_block: u64) -> Result<StepOutcome> {
         let proof = match &job.proof {
             Some(proof) => proof.clone(),
             None => {
@@ -393,11 +402,20 @@ impl Runner {
                         let batch = &job.request.batch;
                         tracing::warn!(%reason, hold_blocks = CANCELLED_HOLD_BLOCKS,
                             "lander batch cancelled by the prover; rebuilding with a new reference or range");
-                        self.cancelled = Some(Cancelled {
-                            statement: batch.statement_hash,
-                            checkpoint: CheckpointId::of(&batch.snapshot),
-                            at: batch.snapshot.l1_block_number,
-                        });
+                        let checkpoint = CheckpointId::of(&batch.snapshot);
+                        match &mut self.cancelled {
+                            Some(held) if held.checkpoint == checkpoint => {
+                                held.statements.push(batch.statement_hash);
+                                held.at = l1_block;
+                            }
+                            cancelled => {
+                                *cancelled = Some(Cancelled {
+                                    checkpoint,
+                                    statements: vec![batch.statement_hash],
+                                    at: l1_block,
+                                });
+                            }
+                        }
                         return Ok(StepOutcome::Rebuild);
                     }
                     Err(error) => return Err(proof_error(error)),

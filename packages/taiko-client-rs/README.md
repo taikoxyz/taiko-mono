@@ -425,7 +425,8 @@ The lander keeps the batch, its proof and its receipt in memory: a temporary fai
 nothing while the batch still lands, and a landing settles once its block is `--confirmations`
 deep (default 1, counting its own), or is sent again if a reorg drops that block. A batch whose
 own end became the checkpoint has landed, as when a send that timed out is mined later: it
-settles at the same depth, counted from the first snapshot block that shows it. The lander keeps
+settles at the same depth, counted from the first snapshot block of the current branch that
+shows it. The lander keeps
 no durable state: after a restart it rebuilds the next batch from L1. A landing
 still pending from before either lands first, which leaves a batch from the same origin valid (an
 overlapping landing), or is replaced at its nonce by the new one.
@@ -457,8 +458,8 @@ is registered is checked by L1, at gas estimation. An admission refusal or a pro
 these checks stops the lander. A failed task is retried, since Raiko2 also fails a task on an
 RPC or witness outage and its error does not say which. A cancelled request is never
 resubmitted, since Raiko2 answers it with the cancelled task: from that checkpoint the lander
-rebuilds at most once per 32 L1 blocks and proves only a batch with another statement, as after
-the finalized reference moves.
+rebuilds at most once per 32 L1 blocks and proves only a batch whose statement none of its
+cancelled requests had, as after the finalized reference moves.
 
 Raiko2's current SGX profile proves a range only when it consumes no forced inclusion and the
 forced-inclusion queue holds nothing past the range's cursor at every anchor it covers, and only
