@@ -28,10 +28,13 @@ use crate::{
     l1::{LandingSource, ParentContext},
     proof::ProofRequest,
     statement,
-    store::MAX_JOURNAL_BYTES,
     types::{CertifiedBlock, HeightReads, LandingSnapshot, Limits, PreparedBatch, SidecarMode},
     validate::{EnvelopeContext, select_envelope_rules, verify_commit, verify_selected_envelope},
 };
+
+/// The bound on a batch's JSON-encoded proof request, proof and landing calldata, which caps the
+/// private witnesses one batch retains in memory.
+pub(crate) const MAX_JOURNAL_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Uncompressed published execution DA bytes prefix selection admits into one batch.
 ///

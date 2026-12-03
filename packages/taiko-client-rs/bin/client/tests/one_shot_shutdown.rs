@@ -1,4 +1,4 @@
-use std::{fs::Permissions, os::unix::fs::PermissionsExt, process::Stdio, time::Duration};
+use std::{process::Stdio, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use tokio::{io::AsyncReadExt, net::TcpListener};
@@ -50,9 +50,6 @@ async fn interrupted_exact_lander_exits_unsuccessfully() -> Result<()> {
     let jwt = files.path().join("jwt.hex");
     std::fs::write(&jwt, "22".repeat(32))?;
     for land_to in [Some("12"), None] {
-        // The journal lease lives beside the data directory, in a parent only its owner writes.
-        let root = tempfile::Builder::new().permissions(Permissions::from_mode(0o700)).tempdir()?;
-        let data = root.path().join("lander");
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = format!("http://{}", listener.local_addr()?);
         let endpoint = endpoint.as_str();
@@ -65,12 +62,7 @@ async fn interrupted_exact_lander_exits_unsuccessfully() -> Result<()> {
             ("--comet.http", endpoint),
             ("--jwt.secret", jwt.to_str().context("jwt path")?),
             ("--signing-key", key.to_str().context("key path")?),
-            ("--data-dir", data.to_str().context("data path")?),
             ("--max-blocks", "6"),
-            ("--max-fee-per-gas", "1"),
-            ("--max-priority-fee-per-gas", "1"),
-            ("--max-fee-per-blob-gas", "1"),
-            ("--sidecar", "eip7594"),
         ] {
             process.args([flag, value]);
         }

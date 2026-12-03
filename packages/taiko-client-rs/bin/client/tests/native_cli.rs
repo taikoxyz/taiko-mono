@@ -350,51 +350,6 @@ async fn engine_control_excludes_same_domain_and_allows_independent_engine() {
     assert_eq!(*endpoint.methods.lock().unwrap(), ["eth_chainId"]);
 }
 
-#[tokio::test]
-async fn recovery_lander_refuses_external_owner_before_key_or_rpc() {
-    use abci::ownership::{ComponentLease, ComponentPaths, ComponentRole};
-    let root = tempfile::tempdir().unwrap();
-    let directory = root.path().join("lander");
-    std::fs::create_dir(&directory).unwrap();
-    let paths = ComponentPaths::new(ComponentRole::Lander, &directory).unwrap();
-    let _owner = ComponentLease::acquire(&paths).unwrap();
-    std::fs::write(directory.join("lander-state.json"), "immutable signed landing bytes").unwrap();
-    let output = run(&[
-        "lander",
-        "--l1.http",
-        "http://127.0.0.1:1",
-        "--l2.http",
-        "http://127.0.0.1:1",
-        "--l2.auth",
-        "http://127.0.0.1:1",
-        "--jwt.secret",
-        "/not-read",
-        "--comet.http",
-        "http://127.0.0.1:1",
-        "--signing-key",
-        "/not-read",
-        "--data-dir",
-        directory.to_str().unwrap(),
-        "--max-blocks",
-        "6",
-        "--max-fee-per-gas",
-        "2",
-        "--max-priority-fee-per-gas",
-        "1",
-        "--max-fee-per-blob-gas",
-        "1",
-        "--sidecar",
-        "eip4844",
-    ])
-    .await;
-    assert!(!output.status.success());
-    assert!(stderr(&output).contains("ownership is busy"), "{}", stderr(&output));
-    assert_eq!(
-        std::fs::read_to_string(directory.join("lander-state.json")).unwrap(),
-        "immutable signed landing bytes"
-    );
-}
-
 /// `status` only reads: it reports an absent or interrupted root and never creates, locks or
 /// changes anything beside it.
 #[tokio::test]

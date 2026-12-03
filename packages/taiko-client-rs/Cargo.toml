@@ -55,6 +55,7 @@ alloy-rpc-types-engine = { version = "2.4.2", default-features = false }
 alloy-transport = { version = "2.4.2", default-features = false }
 alloy-transport-http = { version = "2.4.2", features = ["hyper", "jwt-auth"] }
 alloy-trie = { version = "0.9.5", default-features = false }
+base-tx-manager = { git = "https://github.com/base/base", rev = "5f281faa8d799ed07b08ef8a25517c40c71dce85" }
 k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
 
 # taiko

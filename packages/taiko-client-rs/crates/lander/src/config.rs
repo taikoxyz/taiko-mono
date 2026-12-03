@@ -4,9 +4,12 @@ use std::{path::PathBuf, time::Duration};
 
 use url::Url;
 
+pub use base_tx_manager::TxManagerConfig;
+
 use crate::{
-    Limits, SidecarMode,
+    Limits,
     error::{LanderError, Result},
+    raiko2::Raiko2Config,
 };
 
 /// Upper bound on configurable call deadlines, in seconds.
@@ -15,9 +18,6 @@ pub const MAX_TIMEOUT_SECS: u64 = 3600;
 /// The fixed CometBFT `block.max_bytes` of every Etna genesis, 2,097,152, bounding one block's
 /// protobuf and so each published header and execution block.
 pub const COMET_BLOCK_MAX_BYTES: usize = abci::genesis::BLOCK_MAX_BYTES as usize;
-
-/// Explicit transaction fee ceilings supplied by the operator, in wei.
-pub use crate::tx::FeeCaps;
 
 /// Deadlines applied to network calls and the pluggable proof provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,22 +28,13 @@ pub struct Timeouts {
     pub engine: Duration,
     /// Deadline of one proof request.
     pub proof: Duration,
-    /// Deadline of one raw-transaction broadcast.
-    pub broadcast: Duration,
-    /// Deadline of one transaction/receipt reconciliation operation.
-    pub receipt: Duration,
 }
 
 impl Timeouts {
     /// Reject zero or excessive deadlines.
     pub fn validate(&self) -> Result<()> {
-        for (name, deadline) in [
-            ("RPC", self.rpc),
-            ("engine", self.engine),
-            ("proof", self.proof),
-            ("broadcast", self.broadcast),
-            ("receipt", self.receipt),
-        ] {
+        for (name, deadline) in [("RPC", self.rpc), ("engine", self.engine), ("proof", self.proof)]
+        {
             if deadline.is_zero() || deadline > Duration::from_secs(MAX_TIMEOUT_SECS) {
                 return Err(LanderError::Configuration(format!(
                     "{name} deadline must be positive and at most {MAX_TIMEOUT_SECS} seconds"
@@ -61,8 +52,6 @@ impl Default for Timeouts {
             rpc: Duration::from_secs(30),
             engine: Duration::from_secs(30),
             proof: Duration::from_secs(300),
-            broadcast: Duration::from_secs(30),
-            receipt: Duration::from_secs(30),
         }
     }
 }
@@ -114,24 +103,20 @@ pub struct LanderConfig {
     pub comet_http: Url,
     /// File containing a hex-encoded signing key.
     pub signing_key: PathBuf,
-    /// Exclusive durable state directory, independent of the ABCI directory.
-    pub data_dir: PathBuf,
     /// Optional existing chain-parameter TOML override.
     pub chain_config: Option<PathBuf>,
     /// Explicit batch, blob and codec limits.
     pub limits: Limits,
     /// Collection threshold and maximum wait before a batch becomes eligible.
     pub batch_policy: BatchPolicy,
-    /// Operator-supplied transaction fee ceilings, in wei.
-    pub fee_caps: FeeCaps,
-    /// Network sidecar representation matching the operator's L1 fork.
-    pub sidecar_mode: SidecarMode,
+    /// Transaction manager settings: confirmations, fee floors and resubmission.
+    pub tx: TxManagerConfig,
+    /// Raiko2 SGX proofs; the dummy 0x00 proof when absent.
+    pub raiko2: Option<Raiko2Config>,
     /// Independent RPC and proof deadlines.
     pub timeouts: Timeouts,
     /// Idle polling and minimum retry delay.
     pub poll_interval: Duration,
-    /// Number of canonical confirmations, counting the receipt's own block.
-    pub confirmations: u64,
     /// Land exactly one batch ending at this height, then exit
     /// ([`crate::batch::BatchBuilder::with_land_to`]).
     pub land_to: Option<u64>,
@@ -147,33 +132,34 @@ impl LanderConfig {
                 "minimum batch blocks cannot exceed maximum batch blocks".into(),
             ));
         }
-        self.fee_caps.validate()?;
+        self.tx.validate().map_err(|e| LanderError::Configuration(e.to_string()))?;
         self.timeouts.validate()?;
         for (name, endpoint) in [
             ("L1", &self.l1_http),
             ("L2", &self.l2_http),
             ("Engine", &self.l2_auth),
             ("CometBFT", &self.comet_http),
-        ] {
+        ]
+        .into_iter()
+        .chain(self.raiko2.as_ref().map(|raiko2| ("Raiko2", &raiko2.url)))
+        {
             if !matches!(endpoint.scheme(), "http" | "https") || endpoint.host_str().is_none() {
                 return Err(LanderError::Configuration(format!(
                     "{name} endpoint requires HTTP(S) and a host"
                 )));
             }
         }
-        if self.signing_key.as_os_str().is_empty() ||
-            self.data_dir.as_os_str().is_empty() ||
-            self.jwt_secret.as_os_str().is_empty()
-        {
+        if self.signing_key.as_os_str().is_empty() || self.jwt_secret.as_os_str().is_empty() {
             return Err(LanderError::Configuration(
-                "signing-key and data-dir paths must be nonempty".into(),
+                "signing-key and JWT secret paths must be nonempty".into(),
             ));
         }
         if self.poll_interval.is_zero() ||
-            self.poll_interval > Duration::from_secs(MAX_TIMEOUT_SECS) ||
-            self.confirmations == 0
+            self.poll_interval > Duration::from_secs(MAX_TIMEOUT_SECS)
         {
-            return Err(LanderError::Configuration("poll interval must be positive and at most one hour; confirmations must be nonzero".into()));
+            return Err(LanderError::Configuration(
+                "poll interval must be positive and at most one hour".into(),
+            ));
         }
         Ok(())
     }
@@ -191,7 +177,6 @@ mod tests {
             jwt_secret: "jwt.hex".into(),
             comet_http: Url::parse("http://comet:26657").unwrap(),
             signing_key: PathBuf::from("/keys/lander.hex"),
-            data_dir: PathBuf::from("/data/lander"),
             chain_config: None,
             limits: Limits {
                 max_blocks: 16,
@@ -201,15 +186,10 @@ mod tests {
                 max_decompressed_bytes: 16 * COMET_BLOCK_MAX_BYTES,
             },
             batch_policy: BatchPolicy::default(),
-            fee_caps: FeeCaps {
-                max_fee_per_gas: 10,
-                max_priority_fee_per_gas: 1,
-                max_fee_per_blob_gas: 10,
-            },
-            sidecar_mode: SidecarMode::Eip4844,
+            tx: TxManagerConfig { num_confirmations: 1, ..TxManagerConfig::default() },
+            raiko2: None,
             timeouts: Timeouts::default(),
             poll_interval: Duration::from_secs(1),
-            confirmations: 1,
             land_to: None,
         }
     }
@@ -263,14 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_both_explicit_sidecar_modes() {
-        for sidecar_mode in [SidecarMode::Eip4844, SidecarMode::Eip7594] {
-            LanderConfig { sidecar_mode, ..valid() }.validate().unwrap();
-        }
-    }
-
-    #[test]
-    fn rejects_zero_limits_and_fee_caps() {
+    fn rejects_zero_limits_and_confirmations() {
         let mut configs = Vec::new();
         let mut c = valid();
         c.limits.max_blocks = 0;
@@ -288,13 +261,7 @@ mod tests {
         c.limits.max_decompressed_bytes = 0;
         configs.push(c);
         let mut c = valid();
-        c.fee_caps.max_fee_per_gas = 0;
-        configs.push(c);
-        let mut c = valid();
-        c.fee_caps.max_fee_per_blob_gas = 0;
-        configs.push(c);
-        let mut c = valid();
-        c.fee_caps.max_priority_fee_per_gas = 0;
+        c.tx.num_confirmations = 0;
         configs.push(c);
         for c in configs {
             assert!(c.validate().is_err(), "configuration accepted: {c:?}");
@@ -310,14 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_priority_fee_above_execution_cap() {
-        let mut c = valid();
-        c.fee_caps.max_priority_fee_per_gas = c.fee_caps.max_fee_per_gas + 1;
-        assert!(c.validate().is_err());
-    }
-
-    #[test]
-    fn rejects_zero_deadlines_polling_and_confirmations() {
+    fn rejects_zero_deadlines_and_polling() {
         let mut configs = Vec::new();
         let mut c = valid();
         c.timeouts.rpc = Duration::ZERO;
@@ -326,16 +286,7 @@ mod tests {
         c.timeouts.proof = Duration::ZERO;
         configs.push(c);
         let mut c = valid();
-        c.timeouts.broadcast = Duration::ZERO;
-        configs.push(c);
-        let mut c = valid();
-        c.timeouts.receipt = Duration::ZERO;
-        configs.push(c);
-        let mut c = valid();
         c.poll_interval = Duration::ZERO;
-        configs.push(c);
-        let mut c = valid();
-        c.confirmations = 0;
         configs.push(c);
         let mut c = valid();
         c.timeouts.rpc = Duration::from_secs(MAX_TIMEOUT_SECS + 1);
@@ -358,10 +309,16 @@ mod tests {
         c.comet_http = Url::parse("ftp://comet/rpc").unwrap();
         configs.push(c);
         let mut c = valid();
-        c.data_dir = PathBuf::new();
+        c.signing_key = PathBuf::new();
         configs.push(c);
         let mut c = valid();
-        c.signing_key = PathBuf::new();
+        c.raiko2 = Some(Raiko2Config {
+            url: Url::parse("unix:///raiko2.sock").unwrap(),
+            api_key: None,
+            sgx_verifier: Default::default(),
+            poll_interval: Duration::from_secs(1),
+            request_timeout: Duration::from_secs(30),
+        });
         configs.push(c);
         for c in configs {
             assert!(c.validate().is_err(), "configuration accepted: {c:?}");

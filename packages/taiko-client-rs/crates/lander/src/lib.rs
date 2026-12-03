@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), deny(missing_docs, clippy::missing_docs_in_private_items))]
 #![cfg_attr(test, allow(missing_docs, clippy::missing_docs_in_private_items))]
-//! Permissionless Etna landing: authenticated batches, bound blobs and durable submission.
+//! Permissionless Etna landing: authenticated batches, bound blobs, proofs and submission.
 
 /// Blob sidecars in Unzen's blob encoding (DATA-5.2-2), shared with the `protocol` crate.
 pub mod blob;
@@ -14,6 +14,8 @@ pub mod contracts;
 pub mod error;
 /// Asynchronous proof-provider boundary and explicitly dummy implementation.
 pub mod proof;
+/// Raiko2 SGX proofs from the main Raiko2 service.
+pub mod raiko2;
 /// Exact V1 public statement encoding and hashing.
 pub mod statement;
 /// Immutable contexts shared by collectors, proof providers and persistence.
@@ -33,9 +35,7 @@ mod proptests;
 pub mod config;
 /// Hash-pinned L1 and public L2 source adapters.
 pub mod l1;
-/// Atomic journal with exclusive data-directory ownership.
-pub mod store;
-/// Signing and submission of a complete blob transaction.
+/// Landing transactions through the base transaction manager.
 pub mod tx;
 
 /// Immutable authenticated batch assembly and complete-prefix selection.
@@ -47,10 +47,10 @@ pub mod committee;
 /// CometBFT certificate and exact block consistency validation.
 pub mod validate;
 
-/// Prometheus gauges for progress, durable transaction phases and retries.
+/// Prometheus gauges for progress, batches and retries.
 pub mod metrics;
 
-/// Polling and reconciliation of one durable job and outstanding nonce.
+/// The collect, prove and land loop.
 pub mod runner;
 
 /// The encoded-size bound of retained execution headers.

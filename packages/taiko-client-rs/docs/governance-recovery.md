@@ -6,9 +6,9 @@ home and an empty app directory from that plan. `status` summarizes a plan offli
 starts, stops or signals a service: the operator stops the old services and starts the new ones.
 The commands do not execute the governance transaction.
 
-Use only disposable development chains: the lander still uses `DummyProofProvider` (`0x00`),
-and the end-to-end fixtures use an explicit disposable `MockVerifier`. Real proving, Unzen
-migration, upgrade activation and verifier-failure rollback are outside this workflow.
+Use only development chains: the end-to-end fixtures land the dummy `0x00` proof on an explicit
+disposable `MockVerifier`, and Raiko2 SGX is the only real proof. ZK proving, Unzen migration,
+upgrade activation and verifier-failure rollback are outside this workflow.
 
 ## Scope
 
@@ -119,7 +119,7 @@ block's signing set.
 Stop the old app, the supervisor (signer and Comet), the lander and every restart controller
 that could start them again (systemd, Kubernetes, containers). Fencing and failover are
 operational practice (RECOV-8.2-6): nothing in `abci-recover` can stop a process it did not
-start. Leave the old app directory, Comet home and lander journal untouched as archives. They are
+start. Leave the old app directory and Comet home untouched as archives. They are
 never reused: a superseded generation's app directory keeps its safety latches, and its records
 must not count for the new generation.
 
@@ -263,24 +263,13 @@ Start in this order (START-10-6):
    `--chain-config`, `--abci.addr` and `--fee-recipient` flags as before;
 2. the supervisor with the environment of step 4; it starts the signer, then Comet on the new
    home;
-3. the lander with its unchanged journal (`--data-dir`) and `--comet.http` at the new home's
-   `rpc.laddr`.
+3. the lander with `--comet.http` at the new home's `rpc.laddr`.
 
 The app runs InitChain at c+1, and its checkpoint trust is the ordinary section 9 check.
 
-The lander preserves each old job's proof, blobs, account nonce and signed network bytes.
-Never-broadcast obsolete work can finish; possibly broadcast work must reconcile canonical
-receipt/account nonce first. When the RPC no longer knows the pending transaction and both
-account nonce views still equal its nonce, the runner automatically rebroadcasts the **exact
-original signed network bytes**, including after a receipt reorg or generation recovery.
-An old-generation call can revert under the new generation and consume that nonce; canonical
-receipt/account reconciliation then allows new work. The runner never signs a replacement,
-raises its fee caps or allocates another nonce to bypass unresolved work.
-A known or underpriced transaction can still leave that job **Waiting** while consensus
-continues. If the confirmed account nonce advances without this transaction's receipt, the
-runner allows a bounded receipt-index grace period, then stops for reconciliation. Investigate
-with the account owner and canonical L1; do not edit the journal, reset the nonce or bypass the
-account path.
+The lander keeps no state across the recovery: it builds the new generation's first batch from
+L1. An old-generation landing still pending either reverts under the new generation or is
+replaced at its nonce by the transaction manager.
 
 ## A crash inside the first block
 

@@ -3,53 +3,26 @@ mod support;
 
 use alloy::{consensus::Transaction, rpc::types::TransactionReceipt, sol_types::SolCall};
 use alloy_eips::eip2718::Encodable2718;
-use alloy_primitives::{B256, Bytes, U256};
+use alloy_primitives::{B256, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result};
-use lander::{
-    DummyProofProvider, ProofProvider, ProofRequest, SidecarMode,
-    contracts::IEtnaInbox::landCall,
-    tx::{FeeCaps, RpcTransactionTransport, SignedTransaction, TransactionTransport},
-};
+use lander::{ProofRequest, SidecarMode, contracts::IEtnaInbox::landCall};
 use support::{
     ContractFixture,
-    contracts::{EtnaInbox, EtnaSignalService, receipt, transact, view},
+    contracts::{EtnaInbox, EtnaSignalService, land, land_as, land_unestimated, transact, view},
     fixtures::FixtureChain,
 };
 use test_harness::{dev_signer, mine_l1_blocks};
 
-/// The transport's fee caps.
-const FEES: FeeCaps = FeeCaps {
-    max_fee_per_gas: 20_000_000_000,
-    max_priority_fee_per_gas: 1_000_000_000,
-    max_fee_per_blob_gas: 20_000_000_000,
-};
-
-fn transport(fixture: &ContractFixture) -> Result<RpcTransactionTransport> {
-    Ok(RpcTransactionTransport::new(fixture.anvil.provider.clone(), dev_signer(), FEES)?)
-}
-
-async fn sign(fixture: &ContractFixture, request: &ProofRequest) -> Result<SignedTransaction> {
-    let proof = DummyProofProvider.prove(request).await?;
-    assert_eq!(proof.as_ref(), &[0]);
-    let signed = transport(fixture)?.sign(request, &proof).await?;
-    signed.validate(request, &proof)?;
-    assert!(
-        transport(fixture)?.receipt(signed.hash).await?.is_none(),
-        "signing must not broadcast"
-    );
-    Ok(signed)
-}
-
+/// Land `request` with the dummy proof through the lander's transaction manager and check every
+/// effect of the landing.
 async fn assert_landed(
     fixture: &ContractFixture,
     request: &ProofRequest,
-    signed: &SignedTransaction,
 ) -> Result<TransactionReceipt> {
     let p = &fixture.anvil.provider;
-    let hash = transport(fixture)?.broadcast(signed).await?;
-    assert_eq!(hash, signed.hash);
-    let receipt = receipt(p, hash).await?;
+    let receipt = land(p, request).await?;
+    let hash = receipt.transaction_hash;
     assert!(receipt.status());
     assert_eq!(receipt.to, Some(fixture.inbox));
     assert_eq!(
@@ -117,8 +90,7 @@ async fn lander_actual_contract_blob_landing_in_consecutive_batches() -> Result<
     chain.extend(&fixture, 6).await?;
     let first = chain.prepare(&fixture, 6, SidecarMode::Eip7594).await?;
     fixture.expect_statement(first.batch.statement_hash).await?;
-    let signed = sign(&fixture, &first).await?;
-    assert_landed(&fixture, &first, &signed).await?;
+    assert_landed(&fixture, &first).await?;
     // The next batches start from a landed checkpoint above the generation's first two blocks.
     for last in [12, 18, 24] {
         mine_l1_blocks(p, 3).await?;
@@ -126,7 +98,7 @@ async fn lander_actual_contract_blob_landing_in_consecutive_batches() -> Result<
         let next = chain.prepare(&fixture, last, SidecarMode::Eip7594).await?;
         assert_eq!(next.batch.input.lastHeight, last);
         fixture.expect_statement(next.batch.statement_hash).await?;
-        assert_landed(&fixture, &next, &sign(&fixture, &next).await?).await?;
+        assert_landed(&fixture, &next).await?;
     }
     fixture.anvil.stop().await
 }
@@ -177,8 +149,7 @@ async fn lander_actual_contract_forced_inclusion_lands_and_fee_is_swept_to_treas
     assert_eq!(request.batch.snapshot.forced_inclusion_head, 0);
     assert_eq!(request.batch.input.forcedInclusionHead, U256::from(1));
     fixture.expect_statement(request.batch.statement_hash).await?;
-    let signed = sign(&fixture, &request).await?;
-    assert_landed(&fixture, &request, &signed).await?;
+    assert_landed(&fixture, &request).await?;
 
     assert_eq!(fixture.forced_inclusion_state().await?, (1, 1));
     assert_eq!(
@@ -211,12 +182,11 @@ async fn lander_rejecting_verifier_rolls_back_checkpoint_signal_and_committees()
     chain.extend(&fixture, 6).await?;
     let request = chain.prepare(&fixture, 6, SidecarMode::Eip7594).await?;
     fixture.expect_statement(request.batch.statement_hash).await?;
-    // Sign while estimation accepts the call, then change the verifier from a separate account.
-    let signed = sign(&fixture, &request).await?;
+    // The verifier rejects the call; a fixed gas limit skips estimation so it is mined.
     fixture.set_rejects(true).await?;
-    transport(&fixture)?.broadcast(&signed).await?;
-    let receipt = receipt(&fixture.anvil.provider, signed.hash).await?;
+    let receipt = land_unestimated(&fixture.anvil.provider, &request, 3_000_000).await?;
     assert!(!receipt.status());
+    assert!(receipt.gas_used < 3_000_000, "the verifier rejected it, not out-of-gas");
     assert!(receipt.logs().is_empty(), "reverted call must remove all emitted protocol events");
     assert_eq!(fixture.checkpoint().await?, (0, fixture.genesis.genesis_hash));
     assert_eq!(
@@ -250,7 +220,7 @@ async fn lander_rejecting_verifier_rolls_back_checkpoint_signal_and_committees()
 
 #[tokio::test]
 #[ignore = "requires Docker: actual Etna contracts on Osaka anvil"]
-async fn lander_competing_sender_partial_progress_keeps_original_signed_batch() -> Result<()> {
+async fn lander_competing_sender_partial_progress_keeps_original_batch() -> Result<()> {
     competing_partial_progress(6, false).await
 }
 
@@ -263,8 +233,8 @@ async fn lander_competing_off_grid_progress_past_a_forced_entry_keeps_original_b
     competing_partial_progress(5, true).await
 }
 
-/// The original batch (0, 12] is signed, then another sender lands the prefix (0, c]. The
-/// original's bytes stay valid unchanged and land (c, 12] (BATCH-6.3-10). With `forced`, block 3
+/// The original batch (0, 12] is proved, then another sender lands the prefix (0, c]. The
+/// original batch stays valid unchanged and lands (c, 12] (BATCH-6.3-10). With `forced`, block 3
 /// consumes entry 0 inside (0, c].
 async fn competing_partial_progress(c: u64, forced: bool) -> Result<()> {
     let fixture = ContractFixture::deploy().await?;
@@ -291,18 +261,10 @@ async fn competing_partial_progress(c: u64, forced: bool) -> Result<()> {
     assert_eq!(chain.forced_cursor(), head);
     let original = chain.prepare(&fixture, 12, SidecarMode::Eip7594).await?;
     assert_eq!(original.batch.input.forcedInclusionHead, U256::from(head));
-    let signed = sign(&fixture, &original).await?;
-    let bytes = signed.network_bytes.clone();
     let prefix = chain.prepare(&fixture, c, SidecarMode::Eip7594).await?;
-    let other = RpcTransactionTransport::new(
-        p.clone(),
-        "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d".parse()?,
-        FEES,
-    )?;
+    let other = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d".parse()?;
     fixture.expect_statement(prefix.batch.statement_hash).await?;
-    let tx = other.sign(&prefix, &Bytes::from_static(&[0])).await?;
-    other.broadcast(&tx).await?;
-    assert!(receipt(p, tx.hash).await?.status());
+    assert!(land_as(p, other, &prefix).await?.status());
     assert_eq!(fixture.checkpoint().await?.0, c);
     // One leaf per interior height: the original's leaf at c sits at index c-p-1 and recomputes
     // from c's record, whose head is the cursor after c (ENC-A-29).
@@ -318,15 +280,13 @@ async fn competing_partial_progress(c: u64, forced: bool) -> Result<()> {
         lander::statement::cut_leaf(c, at_c.elHash, at_c.cometHash, at_c.head.to::<u64>())
     );
     fixture.expect_statement(original.batch.statement_hash).await?;
-    transport(&fixture)?.broadcast(&signed).await?;
-    let landed = receipt(p, signed.hash).await?;
+    let landed = land(p, &original).await?;
     assert!(landed.status());
     let event = landed.decoded_log::<EtnaInbox::Landed>().context("overlap landed")?;
     assert_eq!(
         (event.data.parentHeight, event.data.checkpointHeight, event.data.lastHeight),
         (U256::ZERO, U256::from(c), U256::from(12))
     );
-    assert_eq!(signed.network_bytes, bytes);
     assert_eq!(fixture.checkpoint().await?.0, 12);
     assert_eq!(fixture.forced_inclusion_state().await?, (head, head));
     fixture.anvil.stop().await
@@ -334,15 +294,17 @@ async fn competing_partial_progress(c: u64, forced: bool) -> Result<()> {
 
 #[tokio::test]
 #[ignore = "requires Docker: actual statement-bound verifier"]
-async fn lander_statement_mismatch_is_refused_before_broadcast() -> Result<()> {
+async fn lander_statement_mismatch_is_refused_at_estimation() -> Result<()> {
     let fixture = ContractFixture::deploy().await?;
     let mut chain = FixtureChain::new(&fixture).await?;
     chain.extend(&fixture, 6).await?;
     let request = chain.prepare(&fixture, 6, SidecarMode::Eip7594).await?;
     fixture.expect_statement(B256::repeat_byte(0xee)).await?;
-    let before = transport(&fixture)?.nonce_state().await?;
-    assert!(transport(&fixture)?.sign(&request, &Bytes::from(vec![0])).await.is_err());
-    assert_eq!(transport(&fixture)?.nonce_state().await?, before);
+    let p = &fixture.anvil.provider;
+    let before = p.get_transaction_count(dev_signer().address()).pending().await?;
+    let error = land(p, &request).await.unwrap_err();
+    assert!(matches!(error.downcast_ref(), Some(lander::LanderError::Reverted(_))), "{error:#}");
+    assert_eq!(p.get_transaction_count(dev_signer().address()).pending().await?, before);
     assert_eq!(fixture.checkpoint().await?, (0, fixture.genesis.genesis_hash));
     assert_eq!(
         view(&fixture.anvil.provider, fixture.inbox, EtnaInbox::fallbackKeysHashCall {}, None)

@@ -29,17 +29,16 @@ use anyhow::{Context, Result, ensure};
 use lander::{
     SidecarMode,
     l1::{LandingSource, RpcLandingSource},
-    tx::{FeeCaps, RpcTransactionTransport, TransactionTransport},
 };
 use support::{
     ContractFixture,
     contracts::{
         EtnaInbox, EtnaSignalService, ICheckpointStore, L2_CHAIN_ID, MockUnzenInbox, Switching,
-        USER_KEY, receipt, transact, view,
+        USER_KEY, transact, view,
     },
     fixtures::FixtureChain,
 };
-use test_harness::{anvil_request, dev_signer, mine_l1_blocks};
+use test_harness::{anvil_request, mine_l1_blocks};
 
 /// The Etna start S, the last Unzen block: the first block on the fixture's EL genesis.
 const S: u64 = 1;
@@ -354,20 +353,9 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     f.anvil.stop().await
 }
 
-/// Signs `request` with the dummy proof from the dev account and lands it; requires success.
+/// Lands `request` with the dummy proof from the dev account; requires success.
 async fn land(f: &ContractFixture, request: &lander::ProofRequest) -> Result<TransactionReceipt> {
-    let transport = RpcTransactionTransport::new(
-        f.anvil.provider.clone(),
-        dev_signer(),
-        FeeCaps {
-            max_fee_per_gas: 20_000_000_000,
-            max_priority_fee_per_gas: 1_000_000_000,
-            max_fee_per_blob_gas: 20_000_000_000,
-        },
-    )?;
-    let signed = transport.sign(request, &Bytes::from_static(&[0])).await?;
-    transport.broadcast(&signed).await?;
-    let landed = receipt(&f.anvil.provider, signed.hash).await?;
-    ensure!(landed.status(), "the first landing from S reverted: {}", signed.hash);
+    let landed = support::contracts::land(&f.anvil.provider, request).await?;
+    ensure!(landed.status(), "the first landing from S reverted: {}", landed.transaction_hash);
     Ok(landed)
 }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Raiko2 SGX proofs and transaction-manager landings
+
+- Lander: `--raiko2.url` with `--raiko2.sgx-verifier` (and `--raiko2.api-key` for a service with a submit ACL) proves each batch with Raiko2 SGX. The lander posts the batch's statement, original blobs and digest as a `raiko2-etna-host-request-v1` job to `POST /v4/proof/etna`, polls `GET /v4/tasks/{id}` within `--proof.timeout`, checks that the 89-byte SGX proof signs the batch's digest in the SGX child verifier's `VERIFY_PROOF` domain, and lands it as a one-element `ComposeVerifier.SubProof[]` with `SGX_RETH`. An admission refusal or a proof that fails these checks stops the lander; a failed task or an unreachable service is retried. Without `--raiko2.url` it lands the dummy `0x00`. `lander_dummy_provider` is 0 with Raiko2.
+- **BREAKING (lander):** landings go through the base transaction manager, as the Unzen proposer's did: it estimates gas, prices the blob transaction with its blob fee policy, resubmits with bumped fees every `--tx.resubmission-timeout` seconds (default 48), gives a landing up after `--tx.send-timeout` seconds (default 600) and attaches an EIP-7594 sidecar. A temporary failure keeps the batch and its proof in memory while the batch still lands. The durable journal, the lander's own signing and rebroadcast transport and the 20% gas margin are removed; after a restart the lander rebuilds its next batch from L1, and a pending landing either lands first or is replaced at its nonce. A landing mined as a revert is rebuilt instead of stopping the lander. `--data-dir`, `--max-fee-per-gas`, `--max-priority-fee-per-gas`, `--max-fee-per-blob-gas`, `--sidecar`, `--broadcast.timeout` and `--receipt.timeout` are removed, and so are the `lander_transaction_phase`, `lander_pending_nonce` and `lander_confirmations` metrics.
+
 ### Per-generation forced inclusion delay and anchor age, ruleset-first extraData
 
 The client follows the Etna specification merged on main as `e740a4f64` (#22425) with the contracts of #22286 at `8b0fe734d` and alethia-reth #248 at `aa89a01`.

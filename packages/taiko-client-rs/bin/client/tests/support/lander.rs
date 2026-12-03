@@ -27,7 +27,7 @@ use tokio::{
     process::{Child, Command},
     sync::RwLock,
     task::JoinHandle,
-    time::{sleep, timeout},
+    time::timeout,
 };
 use url::Url;
 
@@ -216,7 +216,6 @@ pub struct CliInputs {
     pub l1: Url,
     pub rpc: Url,
     pub key: PathBuf,
-    pub data: PathBuf,
     pub chain_config: PathBuf,
     pub max_blocks: u64,
 }
@@ -237,30 +236,18 @@ impl CliInputs {
             self.rpc.to_string(),
             "--signing-key".into(),
             self.key.display().to_string(),
-            "--data-dir".into(),
-            self.data.display().to_string(),
             "--chain-config".into(),
             self.chain_config.display().to_string(),
             "--max-blocks".into(),
             self.max_blocks.to_string(),
-            "--max-fee-per-gas".into(),
-            "100000000000".into(),
-            "--max-priority-fee-per-gas".into(),
-            "1000000000".into(),
-            "--max-fee-per-blob-gas".into(),
-            "100000000000".into(),
-            "--sidecar".into(),
-            "eip7594".into(),
             "--poll.interval".into(),
             "50".into(),
             "--rpc.timeout".into(),
             "5".into(),
             "--proof.timeout".into(),
             "10".into(),
-            "--broadcast.timeout".into(),
-            "10".into(),
-            "--receipt.timeout".into(),
-            "5".into(),
+            "--tx.resubmission-timeout".into(),
+            "1".into(),
             "--confirmations".into(),
             "1".into(),
         ];
@@ -336,23 +323,6 @@ impl CliProcess {
         let result = unsafe { libc::kill(i32::try_from(id)?, signal) };
         ensure!(result == 0, "send child signal: {}", std::io::Error::last_os_error());
         self.wait_exit().await
-    }
-
-    pub async fn wait_phase(&mut self, directory: &Path, phase: &str) -> Result<Value> {
-        timeout(Duration::from_secs(45), async {
-            loop {
-                self.assert_running()?;
-                if let Ok(bytes) = std::fs::read(directory.join("lander-state.json")) &&
-                    let Ok(journal) = serde_json::from_slice::<Value>(&bytes) &&
-                    journal["state"]["phase"].as_str() == Some(phase)
-                {
-                    return Ok(journal);
-                }
-                sleep(Duration::from_millis(25)).await;
-            }
-        })
-        .await
-        .with_context(|| format!("lander did not persist phase {phase}\n{}", self.output()))?
     }
 }
 

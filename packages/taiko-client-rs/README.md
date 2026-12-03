@@ -79,8 +79,9 @@ specification merged on main as `e740a4f64` (#22425) and is aligned with the pro
 `8b0fe734d41fa2d9b1fcf6bdbe258eba1819e5d0` (#22286; `PINNED_REVISION` in
 `script/gen_lander_artifacts.sh`, the Inbox and the other pinned contract artifacts)
 and alethia-reth commit `aa89a01aad2f127e342e39fd069352b2e4ebcf86` (#248). Start the EL and verify its block 0 before the Inbox
-is initialized (spec section 10, Startup and deployment). The proof provider is a dummy `0x00`,
-so run the client only on disposable development chains.
+is initialized (spec section 10, Startup and deployment). The lander lands Raiko2 SGX proofs or
+the dummy `0x00`; no ZK proof or production proof policy exists yet, so run the client only on
+development chains.
 
 The client Dockerfile builds that exact EL source by default, and `just test` builds its
 `execution-runtime` target as the local default test image. `ALETHIA_RETH_IMAGE` remains an
@@ -195,13 +196,12 @@ The ABCI app supports new networks with Etna start S = 0 and authenticated nonze
 through [the restored Unzen driver handoff](docs/unzen-etna-handoff.md). The standalone lander
 lands batches ending at any height above S, starting from generation 0's origin fallback keys,
 with first-landing switch checks. It retains the raw L2 SignalService and `EtnaStaking`
-implementation proofs at S for the proof backend. The supplied backend still emits dummy proofs;
-real proving and switch deployment remain separate work.
+implementation proofs at S for the proof backend. Raiko2's SGX profile does not yet prove ranges
+with forced inclusions; ZK proving and switch deployment remain separate work.
 [Checkpoint import](docs/checkpoint-import.md) supports nonzero starts using a separately obtained
 offline EL dataset and the operator's original EL chainspec. Public EL snapshot tooling remains
-separate work. App state uses schema 23; lander journals use schema 22; checkpoint import
-packages use schema 4.
-Older stores and witnesses are refused without rewriting signed jobs or FilePV state.
+separate work. App state uses schema 23; checkpoint import packages use schema 4.
+Older stores and witnesses are refused without rewriting them or FilePV state.
 
 ## Forced inclusion
 
@@ -338,23 +338,22 @@ first two blocks, the sets of p and p + 1 from its Comet node's archived `/valid
 against header(p), and each later set from the verified `EtnaStaking` proof of the deciding
 block's post-state and its anchor's `minTotalStake` and fallback key list), checks every block's
 validator hashes, commit and `missBitmap` against them, authenticates execution/FI rules, and
-submits `land(input, leaves, proof)` blob transactions. `DummyProofProvider` returns exactly `0x00`; use an explicitly compatible dummy
-verifier on a disposable devnet. This does not establish validity-proof soundness.
+submits `land(input, leaves, proof)` blob transactions. Proofs come from Raiko2 SGX
+([below](#raiko2-sgx-proofs)) or, without `--raiko2.url`, from `DummyProofProvider`, which
+returns exactly `0x00` for a disposable devnet with an explicitly compatible dummy verifier.
 
 Required inputs are `--l1.http`, `--l2.http`, `--l2.auth`, `--jwt.secret`, `--comet.http`, a
-`--signing-key` file containing a hex key, an exclusive `--data-dir`, `--max-blocks`, all three
-positive fee caps and `--sidecar`. Landing pays the lander nothing: execution fees go to each
-block's beneficiary, and forced inclusion fees stay in the Inbox until `sweepProtocolFees()`.
+`--signing-key` file containing a hex key and `--max-blocks`. Landing pays the lander nothing:
+execution fees go to each block's beneficiary, and forced inclusion fees stay in the Inbox until
+`sweepProtocolFees()`.
 
 ```sh
 taiko-client lander --l1.http http://l1-node:8545 \
   --l2.http http://localhost:8545 --l2.auth http://localhost:8551 --jwt.secret ./jwt.hex \
   --comet.http http://localhost:26657 --chain-config ./chain.toml \
-  --signing-key ./lander.key --data-dir ./lander-data \
-  --min-blocks 60 --max-blocks 120 --max-batch-wait 300 --sidecar eip7594 \
-  --max-fee-per-gas "$LANDER_MAX_FEE_PER_GAS" \
-  --max-priority-fee-per-gas "$LANDER_MAX_PRIORITY_FEE_PER_GAS" \
-  --max-fee-per-blob-gas "$LANDER_MAX_FEE_PER_BLOB_GAS"
+  --signing-key ./lander.key \
+  --min-blocks 60 --max-blocks 120 --max-batch-wait 300 \
+  --raiko2.url http://raiko2:8080 --raiko2.sgx-verifier "$ETNA_SGX_VERIFIER"
 ```
 
 A landing may end at any height, so a batch holds one or more complete blocks. At startup the
@@ -369,15 +368,15 @@ it again. Batches can cross signing-set changes and switches between the candida
 fallback keys; batch timing and back-pressure follow spec sections 6.3 (Batches) and 6.4
 (Back-pressure).
 
-The proof request of a batch is journaled, so its size is bounded by the journal's 256 MiB: the
-lander refuses to start with a batch cap above 2,275 blocks (set `--max-blocks` to at most 2,275
-unless the Inbox's `maxBatchBlocks` already lowers the cap), ends a batch's selection early when
-the next block's request bytes (its block and commit protobufs plus 48 KiB of staking reads and
-lists) would pass the budget, and refuses, before proving, a request that would journal beyond
-240 MiB. A 300-block worst-case request journals about 40 MB.
+A batch's JSON-encoded proof request is bounded at 256 MiB: the lander refuses to start with a
+batch cap above 2,275 blocks (set `--max-blocks` to at most 2,275 unless the Inbox's
+`maxBatchBlocks` already lowers the cap), ends a batch's selection early when the next block's
+request bytes (its block and commit protobufs plus 48 KiB of staking reads and lists) would pass
+the budget, and refuses, before proving, a request beyond 240 MiB. A 300-block worst-case
+request encodes to about 40 MB.
 
 `--land-to HEIGHT` runs the lander once: it lands exactly one batch from the latest checkpoint p
-to HEIGHT, with the same selection, leaves and journal as any batch, and exits 0 once that
+to HEIGHT, with the same selection and leaves as any batch, and exits 0 once that
 landing is confirmed. It waits while the decided tip is below HEIGHT and ignores `--min-blocks`
 and `--max-batch-wait`. It exits nonzero when p is already at or above HEIGHT, when HEIGHT − p
 exceeds the batch cap, when the blocks do not fit one batch, when another landing reaches or
@@ -397,53 +396,62 @@ endpoint.
 
 `--chain-config` uses the same authenticated parameters as ABCI. L1 identity is read as full
 uint256 from the actual endpoint; an explicit `l1_chain_id` must match. L2 IDs above uint64 are
-rejected, never truncated. `--engine.timeout`, `--rpc.timeout`, `--proof.timeout`,
-`--broadcast.timeout` and `--receipt.timeout` accept 1–3600 seconds. Defaults are respectively
-30, 30, 300, 30 and 30. `--poll.interval` is milliseconds (default 1000);
-`--confirmations` counts the receipt's own canonical block (default 1).
+rejected, never truncated. `--engine.timeout`, `--rpc.timeout` and `--proof.timeout` accept
+1–3600 seconds. Defaults are respectively 30, 30 and 300. `--poll.interval` is milliseconds
+(default 1000); it also paces receipt and Raiko2 task polling.
 
 Engine/JWT access is required for historical singleton skip checks. Startup checks Engine
-capabilities before opening the journal or signing. Temporary endpoint failures retry with
-bounded backoff and remain signal-cancellable; unsupported capabilities and malformed replies
-stop. Logs identify failed endpoints without exposing credentials or upstream response bodies.
-The priority fee cap cannot exceed the total execution cap. Gas estimation adds a checked 20%
-margin within EIP-7825's 16,777,216 cap; no automatic fee or nonce replacement is supported.
+capabilities before anything is sent. Temporary endpoint failures retry with bounded backoff and
+remain signal-cancellable; unsupported capabilities and malformed replies stop. Logs identify
+failed endpoints without exposing credentials or upstream response bodies.
 
-The public blob payload carries execution blocks only (spec section 5.2, Blob payload);
-`--sidecar eip4844` or `eip7594` selects the sidecar format for the same payload. The `land`
-input and statement are spec section 6.1 (land). At startup and for each batch the lander reads
-the Inbox's `VERSION`, initialization, L2 chain id, configuration hash and `maxBatchBlocks`. Before signing or first scheduling a broadcast it
-rechecks the checkpoint frontier and the reference block.
+The public blob payload carries execution blocks only (spec section 5.2, Blob payload). The
+`land` input and statement are spec section 6.1 (land). At startup and for each batch the lander
+reads the Inbox's `VERSION`, initialization, L2 chain id, configuration hash and
+`maxBatchBlocks`. After proving and before sending it rechecks the checkpoint frontier and the
+reference block.
 
-`lander-state.json` uses schema 21 and is protected by `lander.lock`; other schemas are refused
-and left intact. The journal is verified once at startup (statement hash, blob and KZG binding,
-signed bytes); later writes are not re-verified. Signed bytes and blob sidecars are durably
-written before broadcast. For an original range (p,h] and competing checkpoint p<=c<h, the
-original input, leaves, proof, blobs, nonce and signed bytes remain unchanged. At c>=h,
-never-broadcast work can finish; possibly-broadcast work remains pending until canonical
-receipt/nonce reconciliation.
-An ambiguous send or dropped transaction never authorizes recycling its nonce.
-When the RPC no longer knows a pending transaction and both account nonce views still match
-its nonce, the lander rebroadcasts the identical persisted bytes, including after competing
-checkpoint progress or reference expiry and across restart. A canonical revert can then resolve
-the outstanding nonce. It never signs a replacement or raises the original fee caps. A known
-or underpriced transaction can still require operator reconciliation; investigate the account and
-journal using
-the [nonce reconciliation procedure](docs/governance-recovery.md#5-start-the-new-services)
-before any operator action; never delete the journal or allocate a replacement nonce to bypass it.
+Landings go through the base transaction manager (`base-tx-manager`), as the Unzen proposer's
+did: it estimates gas, prices a blob transaction with its blob fee policy, attaches an EIP-7594
+sidecar, resubmits with bumped fees every `--tx.resubmission-timeout` seconds (default 48) and
+returns the receipt once it has `--confirmations` blocks (default 1, counting its own). Only fees
+and the nonce change between resubmissions; the calldata and blobs are the batch's. A landing
+not confirmed within `--tx.send-timeout` seconds (default 600) is given up: the lander rechecks
+the batch and sends it again at the same nonce. A temporary failure keeps the batch and its
+proof in memory while the batch still lands, so the retry reproves nothing. The lander keeps no
+durable state: after a restart it rebuilds the next batch from L1. A landing still pending from
+before either lands first, which leaves a batch from the same origin valid (an overlapping
+landing), or is replaced at its nonce by the new one.
 
-A canonical revert where a competing landing moved the checkpoint settles and continues. With the
-checkpoint unchanged, the lander also continues if the signed reference had expired in the receipt's
-block and the L1 RPC's `debug_traceTransaction` with `callTracer` confirms `ReferenceBlockUnavailable`
-as the top-level revert. It persists Idle, builds a fresh job and signs at the next nonce. Temporary
-trace RPC errors leave the transaction in Confirming for retry. A missing tracing capability, an
-inconclusive trace or another revert such as out-of-gas persists Idle and stops the lander. Restart
-after fixing the cause. A deterministic revert then stops at gas estimation before signing.
+A gas estimate that reverts stops the lander while the batch is still current; one whose
+checkpoint moved meanwhile is rebuilt. A landing mined as a revert after its estimate passed (a
+competing landing, or a reference that crossed the 256-block `BLOCKHASH` window into EIP-2935)
+is rebuilt with a fresh reference.
+
+### Raiko2 SGX proofs
+
+With `--raiko2.url` the lander posts each batch as a compact `raiko2-etna-host-request-v1` job to
+the main Raiko2 service (`POST /v4/proof/etna`, `x-api-key` from `--raiko2.api-key` when its ACL
+requires one) and polls `GET /v4/tasks/{id}` until the task ends, within `--proof.timeout`. The
+job carries the batch's statement, original blobs and digest; Raiko2 fetches every witness and
+checks the range natively before the SGX enclave signs it. Reposting the same job reattaches to
+its task, so a restart or a failed task retries the same work.
+
+The lander checks that the completed task proves the batch's digest and that its 89-byte SGX
+proof (instance id, instance address, signature) is signed by that instance over
+`keccak256("VERIFY_PROOF", l2ChainId, sgxVerifier, digest, instance)`, where `sgxVerifier` is
+`--raiko2.sgx-verifier`, the SGX child verifier rather than the Inbox's outer verifier. It lands
+the proof as a one-element `ComposeVerifier.SubProof[]` with `SGX_RETH` (4); whether the instance
+is registered is checked by L1, at gas estimation. An admission refusal or a proof that fails
+these checks stops the lander; a failed task or an unreachable service is retried. Raiko2's
+current SGX profile refuses a range with forced inclusions, which stops the lander until
+Raiko2 proves them.
+
 An authenticated unsupported ruleset pauses preparation until the software is upgraded. The
 log reports `software upgrade required`, and
 `lander_retries_total{reason="unsupported_ruleset"}` records this separately from RPC or
 finality waits.
-Use one active lander per signing account and preserve journals across restarts. Keep unpruned
+Use one active lander per signing account. Keep unpruned
 Comet blocks, commits and validator sets: the lander reads the archived `/validators` of p and
 p + 1, and the blocks from the one carrying p's anchor witness up to p, at most as many blocks
 below p as `maxAnchorAge` has seconds (the app never asks CometBFT to prune, and an imported
@@ -1047,8 +1055,8 @@ committing those values to the Inbox.
 - Existing stores without these auxiliary bodies keep the peer-sync path. Missing/corrupt bodies
   or unavailable origin/import state remain missing data, not permission to invent payloads or
   reset Comet/FilePV state. If no peer retains the data, restore a verified execution dataset and
-  its state boundary; restarting alone cannot recreate lost data. No signed journal or AppState
-  schema is migrated by this recovery path.
+  its state boundary; restarting alone cannot recreate lost data. No AppState schema is migrated
+  by this recovery path.
 - Replay and block sync need the own L1 node. For each block the node never judged whose
   envelope carries an anchor witness, `FinalizeBlock` requires the own L1 to have finalized that
   very header (plus the extra finality depth), as `ProcessProposal` does. So the L1 node must
@@ -1181,7 +1189,8 @@ committing those values to the Inbox.
 
 ### Future validity proof boundary
 
-The current proof provider returns dummy `0x00`; no real guest/prover is implemented. Current host
+Raiko2 SGX proofs ([above](#raiko2-sgx-proofs)) re-execute a range natively before the enclave
+signs it; no ZK guest is implemented. Current host
 skip checks use Engine provided-list builds. A future prover can use the existing
 `debug_executionWitnessForTxList` replay RPC as a witness collection primitive: recoverable
 nonce/balance failures can contribute attempted state reads, and replay stops at the first zk-gas
@@ -1204,9 +1213,9 @@ keys, header(p) with the sets of p and p + 1, the `EtnaStaking` words of each de
 read through its execution witness, every fallback key list a decision used, and each block's
 `missBitmap`. The beneficiary is proposer-selected; full execution must establish its fee credit.
 Prove FI behavior and L1 reference ancestry. The lander's proof request carries these inputs
-(about 40 MB for a 300-block batch, up to the 240 MiB journal bound), so a proof service must
-accept requests of that size. No real guest is implemented; the dummy verifier cannot establish
-these claims, so this version is restricted to disposable development chains.
+(about 40 MB for a 300-block batch, up to the 240 MiB bound); Raiko2 takes only the compact
+statement and the original blobs and fetches the witnesses itself. No ZK guest is implemented and
+SGX alone is one trusted-hardware proof, so this version is restricted to development chains.
 
 ## Development
 
@@ -1247,9 +1256,10 @@ contract harness.
   0x00 landing, signer timeout recovery and offline catchup with retained HRS and Comet block
   IDs at or above the committed anchor's checkpoint,
   execution-DA replay, permissionless overlap races,
-  verifier rejection, a pending L1 reference crossing the BLOCKHASH/EIP-2935 boundary, stock
-  CometBFT collection, and actual-CLI SIGKILL/SIGTERM restarts, minimum/timeout batching, and
-  pressure flushes; runner and store unit tests cover receipt reorgs and journal restarts.
+  verifier rejection, an L1 reference past the BLOCKHASH window, stock CometBFT collection, and
+  actual-CLI SIGKILL/SIGTERM restarts, minimum/timeout batching, and pressure flushes; runner unit
+  tests cover competing progress and reverts, and the Raiko2 job, polling and SGX signature
+  checks run against a stub service.
   The test-harness devnets plant a `minTotalStake` of 2^256 − 1, and the contract-backed fixtures
   initialize the real Inbox with it, so their origin fallback keys sign every height unless a
   scenario lowers it. The staking scenarios do: they register bonds on the L2 `EtnaStaking`

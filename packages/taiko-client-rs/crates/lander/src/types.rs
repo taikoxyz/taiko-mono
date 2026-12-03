@@ -469,12 +469,24 @@ pub struct HeightReads {
 const RESTORE_LIMITS: Limits = Limits {
     max_blocks: 100_000,
     max_blobs: 128,
-    max_payload_bytes: crate::store::MAX_JOURNAL_BYTES as usize,
-    max_message_bytes: crate::store::MAX_JOURNAL_BYTES as usize,
-    max_decompressed_bytes: crate::store::MAX_JOURNAL_BYTES as usize,
+    max_payload_bytes: 256 * 1024 * 1024,
+    max_message_bytes: 256 * 1024 * 1024,
+    max_decompressed_bytes: 256 * 1024 * 1024,
 };
 
 impl PreparedBatch {
+    /// Hash of the reference header Q, the newest of `reference_headers`, which the statement
+    /// binds.
+    pub fn reference_hash(&self) -> Result<B256> {
+        let raw = self
+            .reference_headers
+            .first()
+            .ok_or_else(|| LanderError::Safety("job has no L1 reference header".into()))?;
+        RawL1Header::from_raw(raw.clone())
+            .map(|header| header.hash())
+            .map_err(|e| LanderError::Safety(format!("job reference header: {e}")))
+    }
+
     /// Recheck a restored job against what its statement and signed transaction bind, cheapest
     /// check first: the V1 shape (LAND-6.1-5/7), the terminal Comet hash (PROOF-6.2-15), the
     /// reference number, the statement hash, the blob payload against the retained blocks

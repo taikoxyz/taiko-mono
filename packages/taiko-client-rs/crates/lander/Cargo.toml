@@ -18,6 +18,7 @@ alloy-provider = { workspace = true }
 alloy-rlp = { workspace = true, features = ["std", "derive"] }
 alloy-rpc-types = { workspace = true }
 async-trait = { workspace = true }
+base-tx-manager = { workspace = true }
 base64 = { workspace = true }
 flate2 = { workspace = true }
 futures = { workspace = true }

@@ -1,12 +1,12 @@
-//! The external proof boundary. The initial implementation deliberately supplies a dummy proof.
+//! The external proof boundary: a dummy proof, or Raiko2 SGX proofs ([`crate::raiko2`]).
 
 use crate::types::PreparedBatch;
 use alloy_primitives::Bytes;
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// Immutable prepared inputs passed to a proof backend.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ProofRequest {
     /// Batch and statement bound before any provider invocation.
     pub batch: PreparedBatch,
@@ -69,41 +69,5 @@ mod tests {
             provider.prove(&request()).await,
             Err(ProofError::Rejected("bad witness".into()))
         );
-    }
-}
-
-#[cfg(test)]
-mod journal_tests {
-    use super::*;
-    use crate::test_utils::protocol::request;
-    use alloy::sol_types::SolValue;
-
-    /// The seven input fields are journaled as their exact Solidity `abi.encode` bytes;
-    /// truncated, extended or noncanonical bytes are refused, an eighth word included.
-    #[test]
-    fn immutable_request_round_trip_uses_canonical_abi_inputs() {
-        let request = request();
-        let json = serde_json::to_value(&request).unwrap();
-        let restored: ProofRequest = serde_json::from_value(json.clone()).unwrap();
-        assert_eq!(restored, request);
-        let bytes = request.batch.input.abi_encode();
-        assert_eq!(bytes.len(), 7 * 32);
-        assert_eq!(
-            json["batch"]["input"],
-            serde_json::to_value(Bytes::from(bytes.clone())).unwrap()
-        );
-        assert!(json["batch"].get("participation").is_none());
-        assert!(json["batch"].get("settlements").is_none());
-        for bad_bytes in [
-            vec![],
-            bytes[..bytes.len() - 1].to_vec(),
-            [bytes.as_slice(), &[0]].concat(),
-            bytes[..6 * 32].to_vec(),
-            [bytes.as_slice(), &[0u8; 32]].concat(),
-        ] {
-            let mut bad = json.clone();
-            bad["batch"]["input"] = serde_json::to_value(Bytes::from(bad_bytes)).unwrap();
-            assert!(serde_json::from_value::<ProofRequest>(bad).is_err());
-        }
     }
 }

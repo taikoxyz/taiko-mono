@@ -5,7 +5,7 @@ mod support;
 mod trust_timeout;
 use alloy::sol_types::SolCall;
 use alloy_eips::{BlockId, BlockNumberOrTag, eip2718::Encodable2718};
-use alloy_primitives::{Address, B256, Bytes, U256};
+use alloy_primitives::{Address, B256, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
 use lander::{
@@ -13,7 +13,6 @@ use lander::{
     batch::{BatchBuilder, BatchBuilderConfig, BatchSource},
     comet::HttpCometSource,
     l1::{LandingSource, RpcLandingSource},
-    tx::{FeeCaps, RpcTransactionTransport, TransactionTransport},
 };
 use std::{sync::Arc, time::Duration};
 use support::{
@@ -47,19 +46,7 @@ async fn land(f: &ContractFixture, c: &ContractConsensus) -> Result<(ProofReques
     )?;
     let request = builder.prepare(snapshot).await?.context("nonempty batch")?;
     f.expect_statement(request.batch.statement_hash).await?;
-    let transport = RpcTransactionTransport::new(
-        f.anvil.provider.clone(),
-        dev_signer(),
-        FeeCaps {
-            max_fee_per_gas: 20_000_000_000,
-            max_priority_fee_per_gas: 1_000_000_000,
-            max_fee_per_blob_gas: 20_000_000_000,
-        },
-    )?;
-    let proof = Bytes::from_static(&[0]);
-    let tx = transport.sign(&request, &proof).await?;
-    transport.broadcast(&tx).await?;
-    let landed = receipt(&f.anvil.provider, tx.hash).await?;
+    let landed = support::contracts::land(&f.anvil.provider, &request).await?;
     ensure!(landed.status(), "dummy landing reverted");
     let event = landed.decoded_log::<EtnaInbox::Landed>().context("real Landed event")?;
     assert_eq!(event.data.lastHeight, request.batch.input.lastHeight);
@@ -78,7 +65,7 @@ async fn land(f: &ContractFixture, c: &ContractConsensus) -> Result<(ProofReques
         (request.batch.input.lastBlockHash, request.batch.input.lastCometHash),
         "landing record at {height}"
     );
-    Ok((request, tx.hash))
+    Ok((request, landed.transaction_hash))
 }
 
 async fn recover_landed_execution(

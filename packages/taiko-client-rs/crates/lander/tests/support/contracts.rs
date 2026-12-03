@@ -557,3 +557,52 @@ pub async fn receipt(provider: &RootProvider, hash: B256) -> Result<TransactionR
     )
     .await
 }
+
+/// Land `request` with the dummy proof through the lander's transaction manager as `signer`, and
+/// return the mined receipt, successful or reverted.
+pub async fn land_as(
+    provider: &RootProvider,
+    signer: PrivateKeySigner,
+    request: &lander::ProofRequest,
+) -> Result<TransactionReceipt> {
+    use lander::tx::LandingSender;
+    let config = lander::config::TxManagerConfig {
+        num_confirmations: 1,
+        receipt_query_interval: std::time::Duration::from_millis(50),
+        ..Default::default()
+    };
+    let chain_id = provider.get_chain_id().await?;
+    let sender = lander::tx::tx_manager(provider.clone(), signer, config, chain_id).await?;
+    let landed = sender.land(&request.batch, &Bytes::from_static(&[0])).await?;
+    receipt(provider, landed.transaction_hash).await
+}
+
+/// [`land_as`] from the dev account.
+pub async fn land(
+    provider: &RootProvider,
+    request: &lander::ProofRequest,
+) -> Result<TransactionReceipt> {
+    land_as(provider, dev_signer(), request).await
+}
+
+/// Send `land` with the dummy proof from the dev account at a fixed gas limit, skipping
+/// estimation, so a call the Inbox now rejects is still mined, as a revert.
+pub async fn land_unestimated(
+    provider: &RootProvider,
+    request: &lander::ProofRequest,
+    gas: u64,
+) -> Result<TransactionReceipt> {
+    use alloy::{network::EthereumWallet, providers::ProviderBuilder};
+    let batch = &request.batch;
+    let wallet = ProviderBuilder::new()
+        .wallet(EthereumWallet::from(dev_signer()))
+        .connect_provider(provider.clone());
+    let mut tx = TransactionRequest::default()
+        .to(batch.snapshot.inbox)
+        .input(lander::tx::land_calldata(batch, &Bytes::from_static(&[0])).into())
+        .gas_limit(gas);
+    tx.sidecar = Some(batch.blobs.sidecar.clone());
+    tx.populate_blob_hashes();
+    let hash = *wallet.send_transaction(tx).await?.tx_hash();
+    receipt(provider, hash).await
+}

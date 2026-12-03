@@ -97,7 +97,7 @@ pub(crate) const fn payload_bound(list_len: usize) -> usize {
 
 /// The most canonical block and commit protobuf bytes one batch retains as private witnesses: a
 /// quarter of the journal bound, before their base64 journal encoding.
-pub(crate) const MAX_PRIVATE_BYTES: usize = crate::store::MAX_JOURNAL_BYTES as usize / 4;
+pub(crate) const MAX_PRIVATE_BYTES: usize = crate::batch::MAX_JOURNAL_BYTES as usize / 4;
 
 /// A V6 payload's RLP list, built one validated block at a time so prefix selection checks and
 /// encodes each block once rather than once per candidate prefix.

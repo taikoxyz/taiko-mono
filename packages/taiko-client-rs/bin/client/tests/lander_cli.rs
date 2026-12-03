@@ -11,11 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alloy_primitives::U256;
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
 use contracts_support::{ContractFixture, fixtures::FixtureChain};
-use lander::store::{JournalIdentity, Store};
 use serde_json::json;
 use support::lander::{CliInputs, CliProcess, FixtureRpc, RpcData};
 use tempfile::TempDir;
@@ -50,7 +48,6 @@ fn inputs(fixture: &ContractFixture, rpc: &FixtureRpc, root: &TempDir) -> Result
         l1: fixture.anvil.http.clone(),
         rpc: rpc.url.clone(),
         key,
-        data: root.path().join("lander"),
         chain_config,
         max_blocks: 24,
     })
@@ -86,6 +83,24 @@ async fn wait_checkpoint_before(
     })?
 }
 
+/// Wait until the sender's pending nonce reaches `pending`: a landing is in the mempool.
+async fn wait_pending(
+    fixture: &ContractFixture,
+    process: &mut CliProcess,
+    pending: u64,
+) -> Result<()> {
+    let sender = dev_signer().address();
+    tokio::time::timeout(Duration::from_secs(45), async {
+        while fixture.anvil.provider.get_transaction_count(sender).pending().await? < pending {
+            process.assert_running()?;
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await
+    .with_context(|| format!("no landing became pending\n{}", process.output()))?
+}
+
 fn assert_key_absent(process: &CliProcess) {
     let output = process.output();
     let key = DEV_KEY.to_string();
@@ -93,10 +108,11 @@ fn assert_key_absent(process: &CliProcess) {
     assert!(!output.contains(key.trim_start_matches("0x")), "CLI output exposed raw key bytes");
 }
 
-/// One devnet covers both restart kinds: SIGKILL while a landing is pending resumes the same signed
-/// bytes and nonce, and SIGTERM after a landing exits cleanly and the next process resumes the
-/// suffix in one further landing, rebuilding the landed checkpoint's signing sets from the
-/// archived `/validators` and each later block's set from its staking read.
+/// One devnet covers both restart kinds: after SIGKILL while a landing is pending, the restarted
+/// process lands the same range without spending another nonce (its transaction manager starts
+/// from the confirmed nonce), and SIGTERM after a landing exits cleanly and the next process
+/// resumes the suffix in one further landing, rebuilding the landed checkpoint's signing sets
+/// from the archived `/validators` and each later block's set from its staking read.
 #[tokio::test]
 #[ignore = "docker"]
 async fn lander_cli_recovers_from_sigkill_and_resumes_after_sigterm() -> Result<()> {
@@ -121,9 +137,7 @@ async fn lander_cli_recovers_from_sigkill_and_resumes_after_sigterm() -> Result<
             directory.path().join("pending-first.log"),
             &[],
         )?;
-        let journal = first.wait_phase(&args.data, "pending").await?;
-        let original = &journal["state"]["transaction"];
-        ensure!(original["nonce"].as_u64() == Some(nonce), "journal recorded a different nonce");
+        wait_pending(&fixture, &mut first, nonce + 1).await?;
         ensure!(!first.signal(libc::SIGKILL).await?.success(), "SIGKILL should be an abrupt exit");
         assert_key_absent(&first);
         let mut second = CliProcess::spawn(
@@ -132,14 +146,17 @@ async fn lander_cli_recovers_from_sigkill_and_resumes_after_sigterm() -> Result<
             directory.path().join("pending-second.log"),
             &[],
         )?;
-        let resumed = second.wait_phase(&args.data, "pending").await?;
-        ensure!(
-            resumed["state"]["transaction"] == *original,
-            "restart changed signed network bytes or nonce"
-        );
-        // Resume from both sides of the broadcast boundary: the durable phase may have been
-        // written immediately before SIGKILL, or the first process may already have sent it.
-        // Mining remains disabled long enough for the restarted process to reconcile/rebroadcast.
+        // Mining stays disabled while the restarted process proves and sends its landing, which
+        // replaces the pending one at the same nonce or loses to it.
+        tokio::time::timeout(Duration::from_secs(45), async {
+            while !second.output().contains("lander batch collection threshold reached") {
+                second.assert_running()?;
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            anyhow::Ok(())
+        })
+        .await
+        .context("restarted process prepared no batch")??;
         tokio::time::sleep(Duration::from_millis(750)).await;
         anvil_request::<serde_json::Value>(
             &fixture.anvil.provider,
@@ -192,7 +209,7 @@ async fn lander_cli_recovers_from_sigkill_and_resumes_after_sigterm() -> Result<
 
 #[tokio::test]
 #[ignore = "docker"]
-async fn lander_cli_refuses_locks_corrupt_journals_and_invalid_caps_before_signing() -> Result<()> {
+async fn lander_cli_refuses_an_unreachable_minimum_before_landing() -> Result<()> {
     let fixture = ContractFixture::deploy().await?;
     let result = async {
         let mut chain = FixtureChain::new(&fixture).await?;
@@ -202,46 +219,6 @@ async fn lander_cli_refuses_locks_corrupt_journals_and_invalid_caps_before_signi
         let args = inputs(&fixture, &rpc, &directory)?;
         let sender = dev_signer().address();
         let nonce = fixture.anvil.provider.get_transaction_count(sender).await?;
-        let identity = JournalIdentity {
-            l1_chain_id: U256::from(31337),
-            l2_chain_id: 167001,
-            inbox: fixture.inbox,
-            sender,
-        };
-        let lock = Store::open(&args.data, identity)?;
-        let mut locked =
-            CliProcess::spawn(Path::new(CLIENT), &args, directory.path().join("locked.log"), &[])?;
-        ensure!(!locked.wait_exit().await?.success(), "second process obtained an owned journal");
-        ensure!(
-            locked.output().contains("locked"),
-            "lock error lacks operator context: {}",
-            locked.output()
-        );
-        assert_key_absent(&locked);
-        drop(lock);
-        std::fs::write(args.data.join("lander-state.json"), "{broken committed journal")?;
-        let mut corrupt =
-            CliProcess::spawn(Path::new(CLIENT), &args, directory.path().join("corrupt.log"), &[])?;
-        ensure!(!corrupt.wait_exit().await?.success(), "corrupt main journal was discarded");
-        ensure!(
-            corrupt.output().contains("unreadable journal (retained unchanged)"),
-            "unexpected corruption error: {}",
-            corrupt.output()
-        );
-        assert_key_absent(&corrupt);
-        let mut invalid = CliProcess::spawn(
-            Path::new(CLIENT),
-            &args,
-            directory.path().join("invalid.log"),
-            &[("--max-priority-fee-per-gas", "100000000001")],
-        )?;
-        ensure!(!invalid.wait_exit().await?.success(), "invalid fee policy reached the runner");
-        ensure!(
-            invalid.output().contains("fee caps"),
-            "invalid fee error lacked context: {}",
-            invalid.output()
-        );
-        assert_key_absent(&invalid);
         // --min-blocks 1001 is within --max-blocks 2000, but above the Inbox's maxBatchBlocks.
         let mut unreachable = CliProcess::spawn(
             Path::new(CLIENT),
@@ -303,12 +280,7 @@ async fn lander_cli_submits_at_minimum_or_timeout_and_restarts_wait_after_sigkil
             Path::new(CLIENT),
             &args,
             directory.path().join("batch-first.log"),
-            &[
-                ("--min-blocks", "1"),
-                ("--max-batch-wait", "30"),
-                ("--rpc.timeout", "30"),
-                ("--broadcast.timeout", "30"),
-            ],
+            &[("--min-blocks", "1"), ("--max-batch-wait", "30"), ("--rpc.timeout", "30")],
         )?;
         // Seed before measuring batching policy. Cold Anvil EIP-7594 verification can exceed
         // the ordinary five-second CLI test RPC budget; this startup uses the harness margin.
@@ -437,7 +409,7 @@ async fn lander_cli_flushes_back_pressure_before_deadline() -> Result<()> {
 /// Exercise the actual startup wiring without contracts, history or a pending forced skip.
 /// Runs in the Docker-free unit lane alongside the other CLI process regressions.
 #[tokio::test]
-async fn lander_cli_checks_engine_before_opening_journal_or_running() -> Result<()> {
+async fn lander_cli_checks_engine_before_running() -> Result<()> {
     use axum::http::StatusCode;
     use std::sync::atomic::Ordering;
 
@@ -483,7 +455,6 @@ async fn lander_cli_checks_engine_before_opening_journal_or_running() -> Result<
             rpc: rpc.url.clone(),
             key,
             chain_config,
-            data: directory.path().join("lander"),
             max_blocks: 6,
         };
         let mut process =
@@ -514,18 +485,6 @@ async fn lander_cli_checks_engine_before_opening_journal_or_running() -> Result<
             !output.contains("running the permissionless Etna lander"),
             "runner started without Engine"
         );
-        // Cooperative ownership reserves the private directory before Engine bootstrap.
-        // No journal file or its lock may be created before authenticated capabilities.
-        ensure!(
-            std::fs::read_dir(&args.data)?.next().is_none(),
-            "startup failure wrote transaction journal data"
-        );
-        let paths = abci::ownership::ComponentPaths::new(
-            abci::ownership::ComponentRole::Lander,
-            &args.data,
-        )?;
-        let _lease = abci::ownership::ComponentLease::acquire(&paths)
-            .context("startup retained ownership after failure or cancellation")?;
         assert_key_absent(&process);
     }
     Ok(())

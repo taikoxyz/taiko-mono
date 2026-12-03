@@ -112,7 +112,6 @@ impl Liveness for RecoveredNode {
 /// and, for a validator, its registered key/HRS directory.
 pub struct Commands {
     pub dir: tempfile::TempDir,
-    pub journal: PathBuf,
     pub chain: PathBuf,
     pub key: PathBuf,
     pub origin: u64,
@@ -127,7 +126,7 @@ pub struct Commands {
     pub old_home: PathBuf,
     /// The registered key/HRS directory; `None` for a full node.
     pub signer: Option<PathBuf>,
-    /// Whether `start_recovered` also starts the lander on the original journal.
+    /// Whether `start_recovered` also starts the lander.
     pub lander: bool,
     /// The recovered app's `--checkpoint-archive-dir`.
     pub archive: Option<PathBuf>,
@@ -156,12 +155,9 @@ impl Commands {
         )?;
         let key = base.join("account.hex");
         write_private(&key, DEV_KEY.to_string())?;
-        let journal = base.join("lander");
-        fs::create_dir(&journal)?;
         let (l2_http, l2_auth) = c.execution_endpoints(index, &f.l2);
         Ok(Self {
             dir,
-            journal,
             chain,
             key,
             origin: 6,
@@ -187,18 +183,12 @@ impl Commands {
             &key.display().to_string(),
             "--max-blocks",
             "6",
-            "--sidecar",
-            "eip7594",
             "--poll.interval",
             "100",
             "--confirmations",
             "1",
-            "--max-fee-per-gas",
-            "100000000000",
-            "--max-priority-fee-per-gas",
-            "1000000000",
-            "--max-fee-per-blob-gas",
-            "100000000000",
+            "--tx.resubmission-timeout",
+            "1",
         ]
         .map(String::from)
         .to_vec()
@@ -249,8 +239,6 @@ impl Commands {
             self.jwt.display().to_string(),
             "--comet.http".into(),
             c.url().to_string(),
-            "--data-dir".into(),
-            self.journal.display().to_string(),
             "--chain-config".into(),
             self.chain.display().to_string(),
         ]);
@@ -332,7 +320,7 @@ impl Commands {
     }
     /// The operator's restart on the installed stores (START-10-6): the app on the new
     /// directory, then the supervisor on the new chain_id (or stock Comet for a full node), then
-    /// the lander on its original journal.
+    /// the lander.
     pub async fn start_recovered(
         &self,
         installed: &Installed,
@@ -395,7 +383,6 @@ impl Commands {
             for (flag, value) in [
                 ("--chain-config", self.chain.display().to_string()),
                 ("--comet.http", rpc.replace("tcp://", "http://")),
-                ("--data-dir", self.journal.display().to_string()),
             ] {
                 args.extend([flag.into(), value]);
             }

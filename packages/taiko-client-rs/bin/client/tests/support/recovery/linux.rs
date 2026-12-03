@@ -80,7 +80,6 @@ impl LinuxRuntime {
         // Only the original transport template changes, before prepare; no persisted app,
         // Comet store, signing state or contract slot is edited.
         this.exec(&["python3", "-c", "from pathlib import Path; p=Path('/fixture/original-comet/config/config.toml'); p.write_text(p.read_text().replace('tcp://127.0.0.1:', 'tcp://0.0.0.0:')); p=Path('/fixture/original-comet/config/node_key.json'); p.chmod(0o600)"])?;
-        this.exec(&["mkdir", "-m", "700", "/fixture/lander"])?;
         Ok(this)
     }
     fn docker(&self, args: &[&str]) -> Result<String> {
@@ -273,12 +272,7 @@ impl LinuxRuntime {
         )?;
         let mut args = Commands::lander_prefix(Path::new("/fixture/account.hex"));
         args.extend(self.endpoints());
-        args.extend([
-            "--comet.http".into(),
-            format!("http://127.0.0.1:{}", self.rpc),
-            "--data-dir".into(),
-            "/fixture/lander".into(),
-        ]);
+        args.extend(["--comet.http".into(), format!("http://127.0.0.1:{}", self.rpc)]);
         let lander =
             Process::in_container(&self.name, "/app/taiko-client", &args, &[], log("lander"))?;
         Ok(RecoveredNode::new(app, supervisor, Some(lander)))

@@ -14,8 +14,6 @@ use std::{
 pub enum ComponentRole {
     /// ABCI application writer.
     App,
-    /// Transaction journal writer.
-    Lander,
 }
 /// Canonical writer storage and its protected sibling lock.
 #[derive(Clone, Debug)]
@@ -175,7 +173,8 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let alias = root.path().join("alias");
         std::os::unix::fs::symlink(&dir, &alias).unwrap();
-        for role in [ComponentRole::App, ComponentRole::Lander] {
+        {
+            let role = ComponentRole::App;
             let paths = ComponentPaths::new(role, &dir).unwrap();
             let first = ComponentLease::acquire(&paths).unwrap();
             let unresolved = ComponentPaths { role, directory: alias.clone() };
