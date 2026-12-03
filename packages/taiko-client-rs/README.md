@@ -424,8 +424,9 @@ is given up: the lander rechecks the batch and sends it again.
 The lander keeps the batch, its proof and its receipt in memory: a temporary failure reproves
 nothing while the batch still lands, and a landing settles once its block is `--confirmations`
 deep (default 1, counting its own), or is sent again if a reorg drops that block. A batch whose
-own end became the checkpoint has landed, as when a send that timed out is mined later. The
-lander keeps no durable state: after a restart it rebuilds the next batch from L1. A landing
+own end became the checkpoint has landed, as when a send that timed out is mined later: it
+settles at the same depth, counted from the first snapshot block that shows it. The lander keeps
+no durable state: after a restart it rebuilds the next batch from L1. A landing
 still pending from before either lands first, which leaves a batch from the same origin valid (an
 overlapping landing), or is replaced at its nonce by the new one.
 
@@ -453,16 +454,16 @@ proof (instance id, instance address, signature) is signed by that instance over
 `--raiko2.sgx-verifier`, the SGX child verifier rather than the Inbox's outer verifier. It lands
 the proof as a one-element `ComposeVerifier.SubProof[]` with `SGX_RETH` (4); whether the instance
 is registered is checked by L1, at gas estimation. An admission refusal or a proof that fails
-these checks stops the lander. A failed task is retried, and stops the lander with Raiko2's
-error once the same batch's task has failed three times: Raiko2 retries transient failures
-inside a task, so a range it cannot prove fails every time. A cancelled task is not resubmitted,
-since Raiko2 answers the same request with the cancelled task: the lander builds no batch from
-that checkpoint until 32 more L1 blocks, after which the finalized reference has moved.
+these checks stops the lander. A failed task is retried, since Raiko2 also fails a task on an
+RPC or witness outage and its error does not say which. A cancelled request is never
+resubmitted, since Raiko2 answers it with the cancelled task: from that checkpoint the lander
+rebuilds at most once per 32 L1 blocks and proves only a batch with another statement, as after
+the finalized reference moves.
 
-Raiko2's current SGX profile proves a range only when the forced-inclusion queue is empty at
-every anchor the range covers, whether or not the range consumes an entry, and only from S = 0:
-a first batch from a nonzero S needs its switching profile. Outside that scope its tasks fail
-and the lander stops as above.
+Raiko2's current SGX profile proves a range only when it consumes no forced inclusion and the
+forced-inclusion queue holds nothing past the range's cursor at every anchor it covers, and only
+from S = 0: a first batch from a nonzero S needs its switching profile. The lander checks this
+before submitting and stops on a batch outside it, which Raiko2 would fail on every attempt.
 
 An authenticated unsupported ruleset pauses preparation until the software is upgraded. The
 log reports `software upgrade required`, and

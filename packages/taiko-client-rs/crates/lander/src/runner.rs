@@ -10,15 +10,16 @@ use crate::{
     l1::LandingSource,
     metrics::LanderMetrics,
     proof::{ProofError, ProofProvider, ProofRequest},
-    tx::{LandingReceipt, LandingSender},
+    tx::LandingSender,
     types::{LandingSnapshot, PreparedBatch},
 };
 use alloy_primitives::{B256, Bytes, U256};
 use std::{sync::Arc, time::Duration};
 use tokio::time::{Instant, timeout};
 
-/// L1 blocks a cancelled batch waits before it is rebuilt: one epoch, after which the finalized
-/// block, its reference, has moved, so the rebuilt batch is a request the prover has not seen.
+/// L1 blocks between rebuilds after the prover cancels a request: about one epoch, after which
+/// the finalized block, the batch's reference, has normally moved. A rebuilt batch with the
+/// cancelled statement is still never resubmitted.
 const CANCELLED_HOLD_BLOCKS: u64 = 32;
 
 /// Runtime deadlines and confirmation depth; the transaction manager has its own send policy.
@@ -88,14 +89,27 @@ impl CheckpointId {
     }
 }
 
-/// A prepared batch and, once obtained, its proof and the receipt of its landing.
+/// A prepared batch and, once obtained, its proof and where it landed.
 struct Job {
     /// The batch.
     request: ProofRequest,
     /// Its proof, once the provider returned it.
     proof: Option<Bytes>,
-    /// Its successful landing, until it is `confirmations` deep.
-    receipt: Option<LandingReceipt>,
+    /// An L1 block (number, hash) that holds its landing: the receipt's block, or the first
+    /// snapshot block whose checkpoint is its end when the landing outlived its send. The
+    /// landing settles once that block is canonical and `confirmations` deep.
+    landed_at: Option<(u64, B256)>,
+}
+
+/// A request the prover cancelled, which it would answer with the same cancelled task.
+#[derive(Clone, Copy, Debug)]
+struct Cancelled {
+    /// The cancelled statement; a rebuilt batch with it is not submitted.
+    statement: B256,
+    /// The checkpoint it was built from.
+    checkpoint: CheckpointId,
+    /// The L1 block of the last rebuild attempt.
+    at: u64,
 }
 
 /// Independently runnable lander.
@@ -110,12 +124,12 @@ pub struct Runner {
     proofs: Arc<dyn ProofProvider>,
     /// The batch being proved, landed or confirmed, kept across temporary failures.
     job: Option<Job>,
-    /// The checkpoint and L1 block at which the prover cancelled a batch; no batch is built from
-    /// that checkpoint for [`CANCELLED_HOLD_BLOCKS`].
-    cancelled: Option<(CheckpointId, u64)>,
+    /// The last request the prover cancelled; from its checkpoint, a batch is rebuilt at most
+    /// every [`CANCELLED_HOLD_BLOCKS`] and submitted only with another statement.
+    cancelled: Option<Cancelled>,
     /// Checkpoint and monotonic start of this process's first backlog observation there.
     waiting: Option<(CheckpointId, Instant)>,
-    /// Terminal height of the last landing this process settled with a successful receipt.
+    /// Terminal height of the last landing this process settled.
     landed: Option<u64>,
     /// Time bounds.
     config: RunnerConfig,
@@ -208,31 +222,40 @@ impl Runner {
                 Err(outcome) => return Ok(outcome),
             },
             None => {
-                if let Some((checkpoint, at)) = self.cancelled {
-                    if checkpoint == CheckpointId::of(&snapshot) &&
-                        snapshot.l1_block_number < at.saturating_add(CANCELLED_HOLD_BLOCKS)
-                    {
-                        return Ok(StepOutcome::Waiting);
-                    }
-                    self.cancelled = None;
+                let (checkpoint, l1_block) =
+                    (CheckpointId::of(&snapshot), snapshot.l1_block_number);
+                let held = self.cancelled.filter(|cancelled| cancelled.checkpoint == checkpoint);
+                if held.is_some_and(|held| l1_block < held.at.saturating_add(CANCELLED_HOLD_BLOCKS))
+                {
+                    return Ok(StepOutcome::Waiting);
                 }
-                match self.prepare(snapshot).await? {
-                    Some(request) => Job { request, proof: None, receipt: None },
-                    None => return Ok(StepOutcome::Waiting),
+                let Some(request) = self.prepare(snapshot).await? else {
+                    return Ok(StepOutcome::Waiting);
+                };
+                if let Some(held) = held &&
+                    held.statement == request.batch.statement_hash
+                {
+                    tracing::warn!(statement=%held.statement,
+                        "lander rebuilt the batch the prover cancelled; waiting for a new reference or range");
+                    self.cancelled = Some(Cancelled { at: l1_block, ..held });
+                    return Ok(StepOutcome::Waiting);
                 }
+                Job { request, proof: None, landed_at: None }
             }
         };
         let outcome = self.prove_and_land(&mut job).await;
-        if outcome.is_err() || job.receipt.is_some() {
+        if outcome.is_err() || job.landed_at.is_some() {
             self.job = Some(job);
         }
         outcome
     }
 
     /// Continue a kept job, or end it: `Err` carries the step's outcome. A landing settles once
-    /// its block is `confirmations` deep, and is sent again if a reorg drops that block. A batch
-    /// whose own end became the checkpoint landed, whoever sent it; any other batch the
-    /// checkpoint or reference no longer admits is dropped.
+    /// the block that holds it is canonical and `confirmations` deep, and is sent again if a
+    /// reorg drops that block. A batch whose own end became the checkpoint landed, whoever sent
+    /// it, as when a send that timed out is mined later; the snapshot block that first shows it
+    /// holds that landing. Any other batch the checkpoint or reference no longer admits is
+    /// dropped.
     async fn resume(
         &mut self,
         snapshot: &LandingSnapshot,
@@ -240,20 +263,26 @@ impl Runner {
     ) -> Result<std::result::Result<Job, StepOutcome>> {
         let batch = &job.request.batch;
         let last = crate::types::protocol_u48(batch.input.lastHeight)?;
-        if let Some(receipt) = job.receipt {
-            let canonical = match self.l1.canonical_hash(receipt.block_number).await {
-                Ok(hash) => hash == receipt.block_hash,
+        let landed_here = snapshot.generation == batch.snapshot.generation &&
+            snapshot.checkpoint_height == last &&
+            snapshot.checkpoint_hash == batch.input.lastBlockHash &&
+            snapshot.checkpoint_comet_hash == batch.input.lastCometHash;
+        if landed_here {
+            job.landed_at.get_or_insert((snapshot.l1_block_number, snapshot.l1_block_hash));
+        }
+        if let Some((number, hash)) = job.landed_at {
+            let canonical = match self.l1.canonical_hash(number).await {
+                Ok(canonical) => canonical == hash,
                 Err(error) => {
                     self.job = Some(job);
                     return Err(error);
                 }
             };
             if !canonical {
-                tracing::warn!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
-                    "lander landing was reorganized out; sending it again");
-                job.receipt = None;
+                tracing::warn!(block_number = number, "lander landing was reorganized out");
+                job.landed_at = None;
             } else if snapshot.l1_block_number.saturating_add(1) <
-                receipt.block_number.saturating_add(self.config.confirmations)
+                number.saturating_add(self.config.confirmations)
             {
                 self.job = Some(job);
                 return Ok(Err(StepOutcome::Waiting));
@@ -261,15 +290,7 @@ impl Runner {
                 return Ok(Err(self.settle(last)));
             }
         }
-        let batch = &job.request.batch;
-        if snapshot.generation == batch.snapshot.generation &&
-            snapshot.checkpoint_height == last &&
-            snapshot.checkpoint_hash == batch.input.lastBlockHash &&
-            snapshot.checkpoint_comet_hash == batch.input.lastCometHash
-        {
-            return Ok(Err(self.settle(last)));
-        }
-        match self.current(snapshot, batch).await {
+        match self.current(snapshot, &job.request.batch).await {
             Ok(true) => Ok(Ok(job)),
             Ok(false) => Ok(Err(StepOutcome::Rebuild)),
             Err(error) => {
@@ -369,10 +390,14 @@ impl Runner {
                 let proof = match proved {
                     Ok(proof) => proof,
                     Err(ProofError::Cancelled(reason)) => {
-                        let built = &job.request.batch.snapshot;
+                        let batch = &job.request.batch;
                         tracing::warn!(%reason, hold_blocks = CANCELLED_HOLD_BLOCKS,
-                            "lander batch cancelled by the prover; rebuilding after the reference moves");
-                        self.cancelled = Some((CheckpointId::of(built), built.l1_block_number));
+                            "lander batch cancelled by the prover; rebuilding with a new reference or range");
+                        self.cancelled = Some(Cancelled {
+                            statement: batch.statement_hash,
+                            checkpoint: CheckpointId::of(&batch.snapshot),
+                            at: batch.snapshot.l1_block_number,
+                        });
                         return Ok(StepOutcome::Rebuild);
                     }
                     Err(error) => return Err(proof_error(error)),
@@ -410,7 +435,7 @@ impl Runner {
         tracing::info!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
             "lander landing mined");
         if self.config.confirmations > 1 {
-            job.receipt = Some(receipt);
+            job.landed_at = Some((receipt.block_number, receipt.block_hash));
             return Ok(StepOutcome::Waiting);
         }
         Ok(self.settle(crate::types::protocol_u48(batch.input.lastHeight)?))

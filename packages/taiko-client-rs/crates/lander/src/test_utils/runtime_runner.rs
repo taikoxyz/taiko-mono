@@ -54,13 +54,26 @@ struct Control {
     prepare_empty: bool,
     /// Required confirmations of the runner the fixture builds.
     confirmations: u64,
-    /// Whether the landing's receipt block is still canonical.
-    receipt_canonical: bool,
+    /// Whether L1 blocks keep the hashes the snapshots read; false is a reorg.
+    canonical: bool,
     /// Whether the prover cancels the next request.
     cancel: bool,
+    /// The statement the next prepared batch carries, as after a new reference.
+    statement: Option<B256>,
+}
+
+/// The mock L1's hash of block `number`.
+fn l1_hash(number: u64) -> B256 {
+    B256::from(alloy_primitives::U256::from(number))
 }
 
 impl Control {
+    /// Move the snapshot to L1 block `number`.
+    fn at_l1(&mut self, number: u64) {
+        self.snapshot.l1_block_number = number;
+        self.snapshot.l1_block_hash = l1_hash(number);
+    }
+
     /// Move the checkpoint to `height` of the fixture's batch, as a competing landing would.
     fn compete(&mut self, height: u64) {
         let pair = &self.request.batch.blocks[height as usize - 1];
@@ -97,10 +110,13 @@ impl Fixture {
             checkpoint_error: false,
             prepare_empty: false,
             confirmations: 1,
-            receipt_canonical: true,
+            canonical: true,
             cancel: false,
+            statement: None,
         };
-        Self { request, control: Arc::new(Mutex::new(control)) }
+        let control = Arc::new(Mutex::new(control));
+        control.lock().unwrap().at_l1(request.batch.snapshot.l1_block_number);
+        Self { request, control }
     }
     fn runner(&self) -> Runner {
         self.with_policy(BatchPolicy::default())
@@ -157,8 +173,16 @@ impl BatchSource for MockBatch {
         if control.prepare_empty {
             return Ok(None);
         }
-        Ok((snapshot.checkpoint_height == control.request.batch.snapshot.checkpoint_height)
-            .then(|| control.request.clone()))
+        let statement = control.statement;
+        Ok((snapshot.checkpoint_height == control.request.batch.snapshot.checkpoint_height).then(
+            || {
+                let mut request = control.request.clone();
+                if let Some(statement) = statement {
+                    request.batch.statement_hash = statement;
+                }
+                request
+            },
+        ))
     }
     async fn validate_checkpoint(&self, _: &LandingSnapshot) -> Result<()> {
         if self.control.lock().unwrap().checkpoint_error {
@@ -219,9 +243,8 @@ impl LandingSource for MockL1 {
         unreachable!("the runner reads no deployment getters")
     }
     async fn canonical_hash(&self, number: u64) -> Result<B256> {
-        assert_eq!(number, 30, "only the receipt block is checked");
-        let canonical = self.control.lock().unwrap().receipt_canonical;
-        Ok(if canonical { B256::repeat_byte(30) } else { B256::ZERO })
+        let canonical = self.control.lock().unwrap().canonical;
+        Ok(if canonical { l1_hash(number) } else { B256::ZERO })
     }
     async fn validate_reference(&self, _: &LandingSnapshot, _: u64, _: B256) -> Result<()> {
         if self.control.lock().unwrap().reference_current {
@@ -248,7 +271,7 @@ impl LandingSender for MockSender {
         let receipt = |success| LandingReceipt {
             transaction_hash: B256::repeat_byte(7),
             block_number: 30,
-            block_hash: B256::repeat_byte(30),
+            block_hash: l1_hash(30),
             success,
         };
         match control.landing {
@@ -260,7 +283,7 @@ impl LandingSender for MockSender {
                     return Ok(receipt(false));
                 }
                 control.compete(batch.input.lastHeight.to::<u64>());
-                control.snapshot.l1_block_number = 30;
+                control.at_l1(30);
                 Ok(receipt(true))
             }
         }
@@ -652,18 +675,26 @@ async fn temporary_failure_keeps_the_proved_batch_while_it_still_lands() {
 }
 
 /// A kept batch whose own end became the checkpoint landed, as a send that timed out and was
-/// mined later did: it settles, so an exact run (`--land-to`) succeeds.
+/// mined later did. It settles at the confirmation depth counted from the first snapshot block
+/// that shows it, which holds the landing, so an exact run (`--land-to`) succeeds then and not
+/// before.
 #[tokio::test]
-async fn a_kept_batch_settles_once_its_own_end_is_the_checkpoint() {
+async fn a_kept_batch_settles_at_its_depth_once_its_own_end_is_the_checkpoint() {
     let fixture = Fixture::new();
     let end = fixture.request.batch.input.lastHeight.to::<u64>();
     fixture.set(|c| {
         c.landing = Landing::Temporary;
         c.land_to = Some(end);
+        c.confirmations = 3;
     });
     let mut runner = fixture.runner();
     assert!(runner.step().await.is_err());
     fixture.set(|c| c.compete(12));
+    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
+    fixture.set(|c| c.at_l1(21));
+    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
+    assert_eq!(runner.landed, None);
+    fixture.set(|c| c.at_l1(22));
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
     assert_eq!(runner.landed, Some(end));
     assert_eq!(fixture.lands(), 0);
@@ -677,38 +708,51 @@ async fn landing_settles_at_its_depth_and_is_sent_again_after_a_reorg() {
     fixture.set(|c| c.confirmations = 3);
     let mut runner = fixture.runner();
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-    fixture.set(|c| c.snapshot.l1_block_number = 31);
+    fixture.set(|c| c.at_l1(31));
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
     fixture.set(|c| {
-        c.receipt_canonical = false;
+        c.canonical = false;
         c.snapshot = c.request.batch.snapshot.clone();
     });
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
     assert_eq!(fixture.lands(), 2);
     fixture.set(|c| {
-        c.receipt_canonical = true;
-        c.snapshot.l1_block_number = 32;
+        c.canonical = true;
+        c.at_l1(32);
     });
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
     let control = fixture.control.lock().unwrap();
     assert_eq!((control.prepares, control.proofs), (1, 1));
 }
 
-/// A cancelled request is never resubmitted: no batch is built from that checkpoint until the
-/// reference can have moved.
+/// A cancelled request is never resubmitted. From its checkpoint a batch is rebuilt at most
+/// once per hold, and only one with another statement, as after the reference moves, is proved;
+/// a stalled finality that keeps the same reference keeps it waiting.
 #[tokio::test]
-async fn cancelled_batch_is_rebuilt_only_after_the_reference_moves() {
+async fn cancelled_request_is_never_resubmitted() {
     let fixture = Fixture::new();
     fixture.set(|c| c.cancel = true);
     let mut runner = fixture.runner();
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
-    fixture.set(|c| c.snapshot.l1_block_number = 51);
+    fixture.set(|c| c.at_l1(51));
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
     assert_eq!(fixture.control.lock().unwrap().prepares, 1);
-    fixture.set(|c| c.snapshot.l1_block_number = 52);
+    // The rebuilt batch still carries the cancelled statement: it is not proved.
+    fixture.set(|c| c.at_l1(52));
+    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
+    fixture.set(|c| c.at_l1(83));
+    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
+    {
+        let control = fixture.control.lock().unwrap();
+        assert_eq!((control.prepares, control.proofs), (2, 1));
+    }
+    fixture.set(|c| {
+        c.statement = Some(B256::repeat_byte(0x51));
+        c.at_l1(84);
+    });
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
     let control = fixture.control.lock().unwrap();
-    assert_eq!((control.prepares, control.proofs, control.lands.len()), (2, 2, 1));
+    assert_eq!((control.prepares, control.proofs, control.lands.len()), (3, 2, 1));
 }
 
 /// A landed checkpoint c at any height inside the batch's interval is accepted only when its

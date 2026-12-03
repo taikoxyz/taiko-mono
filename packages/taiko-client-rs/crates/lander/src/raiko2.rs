@@ -27,12 +27,6 @@ const SGX_PROOF_BYTES: usize = 89;
 /// `ComposeVerifier.VerifierType.SGX_RETH`.
 const SGX_RETH: u8 = 4;
 
-/// Failed tasks of one statement after which its failure is taken as deterministic. Raiko2
-/// retries transient failures inside a task before marking it failed, and reposting a failed
-/// task reschedules it; a range its profile cannot prove (a pending forced inclusion under a
-/// covered anchor, a switching start without the switch profile) fails every time.
-const MAX_FAILED_TASKS: u32 = 3;
-
 alloy::sol! {
     /// `ComposeVerifier.SubProof`.
     struct SubProof {
@@ -63,8 +57,6 @@ pub struct Raiko2ProofProvider {
     client: reqwest::Client,
     /// Endpoint, key and verifier.
     config: Raiko2Config,
-    /// The statement whose tasks failed last, and how many times in a row.
-    failures: std::sync::Mutex<(B256, u32)>,
 }
 
 impl Raiko2ProofProvider {
@@ -81,7 +73,7 @@ impl Raiko2ProofProvider {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| crate::LanderError::Configuration(format!("Raiko2 client: {e}")))?;
-        Ok(Self { client, config, failures: Default::default() })
+        Ok(Self { client, config })
     }
 
     /// One Raiko2 call returning the `data` of its `{"status":"ok","data":...}` envelope.
@@ -136,9 +128,11 @@ impl Raiko2ProofProvider {
 #[async_trait]
 impl ProofProvider for Raiko2ProofProvider {
     /// Submit (an identical repost reattaches to the same task) and poll until the task ends;
-    /// the runner's proof deadline bounds the whole call.
+    /// the runner's proof deadline bounds the whole call. A failed task is retried: Raiko2 also
+    /// fails a task on an RPC or witness outage, and its error does not say which.
     async fn prove(&self, request: &ProofRequest) -> Result<Bytes, ProofError> {
         let batch = &request.batch;
+        check_profile(batch)?;
         let job = serde_json::json!({ "proof_type": "sgx", "job": host_request(batch)? });
         let submitted: Task = self.call(Method::POST, "v4/proof/etna", Some(&job)).await?;
         let path = format!("v4/tasks/{}", submitted.task_id);
@@ -155,19 +149,7 @@ impl ProofProvider for Raiko2ProofProvider {
             match task.status.as_str() {
                 "completed" => return verify(batch, self.config.sgx_verifier, task),
                 "cancelled" => return Err(ProofError::Cancelled(reason())),
-                "failed" => {
-                    let mut failures = self.failures.lock().expect("failure count lock");
-                    if failures.0 == batch.statement_hash {
-                        failures.1 += 1;
-                    } else {
-                        *failures = (batch.statement_hash, 1);
-                    }
-                    return Err(if failures.1 >= MAX_FAILED_TASKS {
-                        ProofError::Rejected(format!("{} (failed {} times)", reason(), failures.1))
-                    } else {
-                        ProofError::Temporary(reason())
-                    });
-                }
+                "failed" => return Err(ProofError::Temporary(reason())),
                 _ => tokio::time::sleep(self.config.poll_interval).await,
             }
         }
@@ -268,6 +250,29 @@ struct Input {
     l1_reference_block_number: U256,
     /// Forced-inclusion cursor after h.
     forced_inclusion_head: U256,
+}
+
+/// Refuse a batch outside Raiko2's current SGX profile, which would fail as a task on every
+/// attempt with an error that does not tell it from an outage. The profile proves no forced
+/// inclusion: the range consumes none, and no anchor it covers queues an entry past its cursor.
+/// It has no switching profile for a first batch from a nonzero start S.
+fn check_profile(batch: &PreparedBatch) -> Result<(), ProofError> {
+    let cursor = batch.snapshot.forced_inclusion_head;
+    let refuse =
+        |reason: String| ProofError::Rejected(format!("outside Raiko2's SGX profile: {reason}"));
+    if batch.input.forcedInclusionHead != U256::from(cursor) {
+        return Err(refuse("the range consumes a forced inclusion".into()));
+    }
+    if let Some(anchor) = batch.anchors.iter().find(|a| a.inbox.forced_inclusion_tail > cursor) {
+        return Err(refuse(format!(
+            "L1 anchor {} queues forced inclusions past cursor {cursor}",
+            anchor.number
+        )));
+    }
+    if batch.start_signal_service_witness.is_some() {
+        return Err(refuse("a first batch from a nonzero Etna start".into()));
+    }
+    Ok(())
 }
 
 /// Project the batch onto Raiko2's compact job.
@@ -507,6 +512,35 @@ mod tests {
         (url, seen)
     }
 
+    /// A batch outside the SGX profile is refused before anything is sent.
+    #[test]
+    fn batches_outside_the_sgx_profile_are_refused() {
+        let batch = request().batch;
+        check_profile(&batch).unwrap();
+        let mut consumes = batch.clone();
+        consumes.input.forcedInclusionHead += U256::from(1);
+        let mut queued = batch.clone();
+        queued.anchors[3].inbox.forced_inclusion_tail = batch.snapshot.forced_inclusion_head + 1;
+        let mut switching = batch.clone();
+        switching.start_signal_service_witness = Some(abci::AccountWitness {
+            address: Address::ZERO,
+            nonce: 0,
+            balance: U256::ZERO,
+            storage_root: B256::ZERO,
+            code_hash: B256::ZERO,
+            account_proof: vec![],
+            storage: vec![],
+        });
+        for (batch, expected) in [
+            (consumes, "consumes"),
+            (queued, "queues forced inclusions"),
+            (switching, "nonzero Etna start"),
+        ] {
+            let error = check_profile(&batch).unwrap_err();
+            assert!(matches!(&error, ProofError::Rejected(m) if m.contains(expected)), "{error}");
+        }
+    }
+
     #[test]
     fn routes_resolve_below_a_path_prefix() {
         let mut config = provider(Url::parse("http://raiko2/api").unwrap()).config;
@@ -614,24 +648,12 @@ mod tests {
         .await;
         assert!(matches!(provider(url).prove(&request).await, Err(ProofError::Cancelled(_))));
 
-        // A statement whose task keeps failing is refused at the third failure; another
-        // statement starts its own count.
+        // A failed task is retried: an outage fails it too.
         let (url, _) = serve(task(
             200,
-            serde_json::json!({"status":"ok","data":{"task_id":"task_1","status":"failed","error":"Etna anchor forced-inclusion queue"}}),
+            serde_json::json!({"status":"ok","data":{"task_id":"task_1","status":"failed","error":"RPC error"}}),
         ))
         .await;
-        let failing = provider(url);
-        let mut other = request.clone();
-        other.batch.statement_hash = B256::repeat_byte(9);
-        assert!(matches!(failing.prove(&other).await, Err(ProofError::Temporary(_))));
-        for _ in 1..MAX_FAILED_TASKS {
-            assert!(matches!(failing.prove(&request).await, Err(ProofError::Temporary(_))));
-        }
-        let error = failing.prove(&request).await.unwrap_err();
-        assert!(
-            matches!(&error, ProofError::Rejected(m) if m.contains("forced-inclusion")),
-            "{error}"
-        );
+        assert!(matches!(provider(url).prove(&request).await, Err(ProofError::Temporary(_))));
     }
 }
