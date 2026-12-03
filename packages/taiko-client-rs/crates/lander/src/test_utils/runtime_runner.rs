@@ -54,8 +54,11 @@ struct Control {
     prepare_empty: bool,
     /// Required confirmations of the runner the fixture builds.
     confirmations: u64,
-    /// The canonical L1 branch; a reorg moves to another, which hashes every block anew.
+    /// The canonical L1 branch; a reorg moves to another, which hashes every block above
+    /// `fork` anew.
     branch: u64,
+    /// The highest block every branch shares.
+    fork: u64,
     /// Whether the next snapshot read is followed by a reorg onto a new branch.
     reorg_after_snapshot: bool,
     /// Whether the prover cancels the next request.
@@ -70,10 +73,15 @@ fn l1_hash(number: u64, branch: u64) -> B256 {
 }
 
 impl Control {
+    /// The canonical hash of L1 block `number`.
+    fn hash_of(&self, number: u64) -> B256 {
+        l1_hash(number, if number <= self.fork { 0 } else { self.branch })
+    }
+
     /// Move the snapshot to L1 block `number`.
     fn at_l1(&mut self, number: u64) {
         self.snapshot.l1_block_number = number;
-        self.snapshot.l1_block_hash = l1_hash(number, self.branch);
+        self.snapshot.l1_block_hash = self.hash_of(number);
     }
 
     /// Move the checkpoint to `height` of the fixture's batch, as a competing landing would.
@@ -113,6 +121,7 @@ impl Fixture {
             prepare_empty: false,
             confirmations: 1,
             branch: 0,
+            fork: 0,
             reorg_after_snapshot: false,
             cancel: false,
             statement: None,
@@ -256,7 +265,7 @@ impl LandingSource for MockL1 {
         if number > control.snapshot.l1_block_number {
             return Err(LanderError::Temporary(format!("L1 block {number} not found")));
         }
-        Ok(l1_hash(number, control.branch))
+        Ok(control.hash_of(number))
     }
     async fn validate_reference(&self, _: &LandingSnapshot, _: u64, _: B256) -> Result<()> {
         if self.control.lock().unwrap().reference_current {
@@ -280,11 +289,11 @@ impl LandingSender for MockSender {
         if let Some(hook) = control.on_land.take() {
             hook(&mut control);
         }
-        let branch = control.branch;
+        let block_hash = control.hash_of(30);
         let receipt = |success| LandingReceipt {
             transaction_hash: B256::repeat_byte(7),
             block_number: 30,
-            block_hash: l1_hash(30, branch),
+            block_hash,
             success,
         };
         match control.landing {
@@ -822,6 +831,30 @@ async fn a_landing_seen_in_a_reorganized_snapshot_does_not_settle() {
     assert_eq!(runner.landed, Some(end));
     let control = fixture.control.lock().unwrap();
     assert_eq!((control.proofs, control.lands.len()), (1, 1));
+}
+
+/// A reorg that keeps the landing block but drops the snapshot's head counts no confirmation
+/// from that head: the step retries, and the landing settles at its depth on the new branch.
+#[tokio::test]
+async fn a_landing_does_not_settle_on_a_reorganized_head() {
+    let fixture = Fixture::new();
+    fixture.set(|c| {
+        c.confirmations = 3;
+        c.fork = 30;
+    });
+    let mut runner = fixture.runner();
+    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
+    fixture.set(|c| {
+        c.at_l1(32);
+        c.reorg_after_snapshot = true;
+    });
+    assert!(runner.step().await.unwrap_err().is_retryable());
+    assert_eq!(runner.landed, None);
+    fixture.set(|c| c.at_l1(31));
+    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
+    fixture.set(|c| c.at_l1(32));
+    assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
+    assert_eq!(fixture.lands(), 1);
 }
 
 /// Every request cancelled from one checkpoint stays cancelled: one cancelled before another

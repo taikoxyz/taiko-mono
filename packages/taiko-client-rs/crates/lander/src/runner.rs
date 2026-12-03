@@ -306,7 +306,16 @@ impl Runner {
                 self.job = Some(job);
                 return Ok(Err(StepOutcome::Waiting));
             }
-            return Ok(Err(self.settle(last)));
+            // The depth counts up to the snapshot's block, which must still be canonical too.
+            let head = match self.l1.canonical_hash(snapshot.l1_block_number).await {
+                Ok(canonical) if canonical == snapshot.l1_block_hash => {
+                    return Ok(Err(self.settle(last)))
+                }
+                Ok(_) => LanderError::Temporary("L1 snapshot was reorganized; retrying".into()),
+                Err(error) => error,
+            };
+            self.job = Some(job);
+            return Err(head);
         }
         match self.current(snapshot, &job.request.batch).await {
             Ok(true) => Ok(Ok(job)),
