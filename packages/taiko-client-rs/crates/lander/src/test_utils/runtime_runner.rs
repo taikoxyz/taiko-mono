@@ -56,6 +56,8 @@ struct Control {
     confirmations: u64,
     /// The canonical L1 branch; a reorg moves to another, which hashes every block anew.
     branch: u64,
+    /// Whether the next snapshot read is followed by a reorg onto a new branch.
+    reorg_after_snapshot: bool,
     /// Whether the prover cancels the next request.
     cancel: bool,
     /// The statement the next prepared batch carries, as after a new reference.
@@ -111,6 +113,7 @@ impl Fixture {
             prepare_empty: false,
             confirmations: 1,
             branch: 0,
+            reorg_after_snapshot: false,
             cancel: false,
             statement: None,
         };
@@ -203,7 +206,12 @@ struct MockL1 {
 #[async_trait]
 impl LandingSource for MockL1 {
     async fn snapshot(&self) -> Result<LandingSnapshot> {
-        Ok(self.control.lock().unwrap().snapshot.clone())
+        let mut control = self.control.lock().unwrap();
+        let snapshot = control.snapshot.clone();
+        if std::mem::take(&mut control.reorg_after_snapshot) {
+            control.branch += 1;
+        }
+        Ok(snapshot)
     }
     async fn parent_header(&self, _: &LandingSnapshot) -> Result<ParentContext> {
         Ok(ParentContext {
@@ -242,8 +250,13 @@ impl LandingSource for MockL1 {
     async fn deployment(&self, _: &LandingSnapshot) -> Result<crate::l1::Deployment> {
         unreachable!("the runner reads no deployment getters")
     }
+    /// As the RPC does, a block above the head is not found.
     async fn canonical_hash(&self, number: u64) -> Result<B256> {
-        Ok(l1_hash(number, self.control.lock().unwrap().branch))
+        let control = self.control.lock().unwrap();
+        if number > control.snapshot.l1_block_number {
+            return Err(LanderError::Temporary(format!("L1 block {number} not found")));
+        }
+        Ok(l1_hash(number, control.branch))
     }
     async fn validate_reference(&self, _: &LandingSnapshot, _: u64, _: B256) -> Result<()> {
         if self.control.lock().unwrap().reference_current {
@@ -701,7 +714,9 @@ async fn a_kept_batch_settles_at_its_depth_once_its_own_end_is_the_checkpoint() 
 }
 
 /// The transaction manager returns at the first block; the runner settles at the configured
-/// depth and sends the same proved batch again if a reorg drops the block.
+/// depth and sends the same proved batch again if a reorg drops the block. A reorg that lowers
+/// the head below that block drops it at once: the RPC would not find the block, and waiting for
+/// the new branch to regrow would stall the batch.
 #[tokio::test]
 async fn landing_settles_at_its_depth_and_is_sent_again_after_a_reorg() {
     let fixture = Fixture::new();
@@ -777,6 +792,36 @@ async fn a_new_branch_landing_the_same_end_restarts_the_confirmation_count() {
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
     assert_eq!(runner.landed, Some(end));
     assert_eq!(fixture.lands(), 1);
+}
+
+/// A snapshot that shows the batch's end but leaves with a reorg before the runner settles
+/// settles nothing, even at one confirmation: the step retries, and on the new branch, which
+/// lacks the landing, the kept proof lands again.
+#[tokio::test]
+async fn a_landing_seen_in_a_reorganized_snapshot_does_not_settle() {
+    let fixture = Fixture::new();
+    let end = fixture.request.batch.input.lastHeight.to::<u64>();
+    fixture.set(|c| {
+        c.landing = Landing::Temporary;
+        c.land_to = Some(end);
+    });
+    let mut runner = fixture.runner();
+    assert!(runner.step().await.is_err());
+    fixture.set(|c| {
+        c.compete(12);
+        c.reorg_after_snapshot = true;
+    });
+    assert!(runner.step().await.unwrap_err().is_retryable());
+    assert_eq!(runner.landed, None);
+    fixture.set(|c| {
+        c.snapshot = c.request.batch.snapshot.clone();
+        c.at_l1(20);
+        c.landing = Landing::Success;
+    });
+    assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
+    assert_eq!(runner.landed, Some(end));
+    let control = fixture.control.lock().unwrap();
+    assert_eq!((control.proofs, control.lands.len()), (1, 1));
 }
 
 /// Every request cancelled from one checkpoint stays cancelled: one cancelled before another

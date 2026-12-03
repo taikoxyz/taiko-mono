@@ -272,23 +272,32 @@ impl Runner {
             snapshot.checkpoint_height == last &&
             snapshot.checkpoint_hash == batch.input.lastBlockHash &&
             snapshot.checkpoint_comet_hash == batch.input.lastCometHash;
-        // Drop a landing block a reorg replaced first, so a new branch that lands the same end
-        // counts from its own block.
-        if let Some((number, hash)) = job.landed_at {
-            match self.l1.canonical_hash(number).await {
-                Ok(canonical) if canonical != hash => {
-                    tracing::warn!(block_number = number, "lander landing was reorganized out");
-                    job.landed_at = None;
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    self.job = Some(job);
-                    return Err(error);
-                }
+        // The recorded landing block, then the snapshot's own block when it shows the end: the
+        // first still canonical counts, so a new branch that lands the same end counts from its
+        // own block, and no block is counted before L1 confirms it.
+        let previous = job.landed_at.take();
+        let snapshot_block = (snapshot.l1_block_number, snapshot.l1_block_hash);
+        for (number, hash) in previous.into_iter().chain(landed_here.then_some(snapshot_block)) {
+            // A block above the head left with a reorg; the RPC would not find it.
+            let canonical = number <= snapshot.l1_block_number &&
+                match self.l1.canonical_hash(number).await {
+                    Ok(canonical) => canonical == hash,
+                    Err(error) => {
+                        job.landed_at = previous;
+                        self.job = Some(job);
+                        return Err(error);
+                    }
+                };
+            if canonical {
+                job.landed_at = Some((number, hash));
+                break;
             }
+            tracing::warn!(block_number = number, "lander landing was reorganized out");
         }
         if landed_here && job.landed_at.is_none() {
-            job.landed_at = Some((snapshot.l1_block_number, snapshot.l1_block_hash));
+            // The snapshot that shows the end is itself no longer canonical.
+            self.job = Some(job);
+            return Err(LanderError::Temporary("L1 snapshot was reorganized; retrying".into()));
         }
         if let Some((number, _)) = job.landed_at {
             if snapshot.l1_block_number.saturating_add(1) <
