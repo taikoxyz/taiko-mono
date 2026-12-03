@@ -352,8 +352,9 @@ taiko-client lander --l1.http http://l1-node:8545 \
   --l2.http http://localhost:8545 --l2.auth http://localhost:8551 --jwt.secret ./jwt.hex \
   --comet.http http://localhost:26657 --chain-config ./chain.toml \
   --signing-key ./lander.key \
-  --min-blocks 60 --max-blocks 120 --max-batch-wait 300 \
-  --raiko2.url http://raiko2:8080 --raiko2.sgx-verifier "$ETNA_SGX_VERIFIER"
+  --min-blocks 32 --max-blocks 64 --max-batch-wait 300 \
+  --raiko2.url http://raiko2:8080 --raiko2.sgx-verifier "$ETNA_SGX_VERIFIER" \
+  --raiko2.max-blocks 64
 ```
 
 A landing may end at any height, so a batch holds one or more complete blocks. At startup the
@@ -414,14 +415,19 @@ reference block.
 Landings go through the base transaction manager (`base-tx-manager`), as the Unzen proposer's
 did: it estimates gas, prices a blob transaction with its blob fee policy, attaches an EIP-7594
 sidecar, resubmits with bumped fees every `--tx.resubmission-timeout` seconds (default 48) and
-returns the receipt once it has `--confirmations` blocks (default 1, counting its own). Only fees
-and the nonce change between resubmissions; the calldata and blobs are the batch's. A landing
-not confirmed within `--tx.send-timeout` seconds (default 600) is given up: the lander rechecks
-the batch and sends it again at the same nonce. A temporary failure keeps the batch and its
-proof in memory while the batch still lands, so the retry reproves nothing. The lander keeps no
-durable state: after a restart it rebuilds the next batch from L1. A landing still pending from
-before either lands first, which leaves a batch from the same origin valid (an overlapping
-landing), or is replaced at its nonce by the new one.
+returns the receipt in its first block. Only fees and the nonce change between resubmissions; the
+calldata and blobs are the batch's. Each landing gets a fresh manager, which starts from the
+account's latest nonce, so a nonce gap left by a reorg or a send that never reached a mempool
+cannot outlive one landing. A landing not mined within `--tx.send-timeout` seconds (default 600)
+is given up: the lander rechecks the batch and sends it again.
+
+The lander keeps the batch, its proof and its receipt in memory: a temporary failure reproves
+nothing while the batch still lands, and a landing settles once its block is `--confirmations`
+deep (default 1, counting its own), or is sent again if a reorg drops that block. A batch whose
+own end became the checkpoint has landed, as when a send that timed out is mined later. The
+lander keeps no durable state: after a restart it rebuilds the next batch from L1. A landing
+still pending from before either lands first, which leaves a batch from the same origin valid (an
+overlapping landing), or is replaced at its nonce by the new one.
 
 A gas estimate that reverts stops the lander while the batch is still current; one whose
 checkpoint moved meanwhile is rebuilt. A landing mined as a revert after its estimate passed (a
@@ -435,7 +441,11 @@ the main Raiko2 service (`POST /v4/proof/etna`, `x-api-key` from `--raiko2.api-k
 requires one) and polls `GET /v4/tasks/{id}` until the task ends, within `--proof.timeout`. The
 job carries the batch's statement, original blobs and digest; Raiko2 fetches every witness and
 checks the range natively before the SGX enclave signs it. Reposting the same job reattaches to
-its task, so a restart or a failed task retries the same work.
+its task, so a restart or a failed task retries the same work. Raiko2 limits the blocks it proves
+in one range, by the host's `[prover.etna].max_blocks` and the SGX backend's
+`--etna-max-blocks`, both 64 by default; `--raiko2.max-blocks` (default 64) must be at most the
+lower of the two and caps every batch with `--max-blocks` and the Inbox's `maxBatchBlocks`. The
+lander does not follow redirects, so `x-api-key` never leaves the configured origin.
 
 The lander checks that the completed task proves the batch's digest and that its 89-byte SGX
 proof (instance id, instance address, signature) is signed by that instance over
@@ -443,9 +453,16 @@ proof (instance id, instance address, signature) is signed by that instance over
 `--raiko2.sgx-verifier`, the SGX child verifier rather than the Inbox's outer verifier. It lands
 the proof as a one-element `ComposeVerifier.SubProof[]` with `SGX_RETH` (4); whether the instance
 is registered is checked by L1, at gas estimation. An admission refusal or a proof that fails
-these checks stops the lander; a failed task or an unreachable service is retried. Raiko2's
-current SGX profile refuses a range with forced inclusions, which stops the lander until
-Raiko2 proves them.
+these checks stops the lander. A failed task is retried, and stops the lander with Raiko2's
+error once the same batch's task has failed three times: Raiko2 retries transient failures
+inside a task, so a range it cannot prove fails every time. A cancelled task is not resubmitted,
+since Raiko2 answers the same request with the cancelled task: the lander builds no batch from
+that checkpoint until 32 more L1 blocks, after which the finalized reference has moved.
+
+Raiko2's current SGX profile proves a range only when the forced-inclusion queue is empty at
+every anchor the range covers, whether or not the range consumes an entry, and only from S = 0:
+a first batch from a nonzero S needs its switching profile. Outside that scope its tasks fail
+and the lander stops as above.
 
 An authenticated unsupported ruleset pauses preparation until the software is upgraded. The
 log reports `software upgrade required`, and

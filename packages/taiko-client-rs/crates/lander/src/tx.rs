@@ -22,18 +22,20 @@ pub fn land_calldata(batch: &PreparedBatch, proof: &Bytes) -> Vec<u8> {
         .abi_encode()
 }
 
-/// A landing transaction's receipt at the configured confirmation depth.
+/// A landing transaction's receipt in its first block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LandingReceipt {
     /// The mined transaction hash.
     pub transaction_hash: B256,
     /// Number of the block containing the receipt.
     pub block_number: u64,
+    /// Hash of that block; a reorg that drops it drops the landing.
+    pub block_hash: B256,
     /// Whether execution succeeded rather than reverted.
     pub success: bool,
 }
 
-/// Sends one landing and waits for its receipt. The calldata and blobs are the job's own: only
+/// Sends one landing and waits until it is mined. The calldata and blobs are the job's own: only
 /// fees and the nonce are chosen by the sender (BATCH-6.3-13).
 #[async_trait]
 pub trait LandingSender: Send + Sync {
@@ -44,10 +46,58 @@ pub trait LandingSender: Send + Sync {
     async fn land(&self, batch: &PreparedBatch, proof: &Bytes) -> Result<LandingReceipt>;
 }
 
+/// Lands through a base transaction manager built for each landing, so no nonce outlives one:
+/// every landing starts from the account's latest nonce. A reused manager would keep a nonce
+/// past a reorg that dropped its predecessor, and one it signed but could not publish (nonce too
+/// high) goes back to a reuse pool that a reset leaves in place. Landings are sequential, so
+/// nothing is lost. The runner counts confirmations; the manager returns at the first.
+pub struct TxSender {
+    /// L1 provider.
+    provider: RootProvider,
+    /// The landing account.
+    signer: PrivateKeySigner,
+    /// Fee, resubmission and send-deadline policy.
+    config: TxManagerConfig,
+    /// L1 chain id the manager checks against the provider.
+    chain_id: u64,
+}
+
+impl TxSender {
+    /// Check the configuration and the provider's chain id once, as every landing will.
+    pub async fn new(
+        provider: RootProvider,
+        signer: PrivateKeySigner,
+        config: TxManagerConfig,
+        chain_id: u64,
+    ) -> Result<Self> {
+        let sender = Self {
+            provider,
+            signer,
+            config: TxManagerConfig { num_confirmations: 1, ..config },
+            chain_id,
+        };
+        sender.manager().await?;
+        Ok(sender)
+    }
+
+    /// A fresh manager, which reads the nonce from L1 at its first send.
+    async fn manager(&self) -> Result<SimpleTxManager<RootProvider>> {
+        SimpleTxManager::from_wallet(
+            self.provider.clone(),
+            EthereumWallet::from(self.signer.clone()),
+            self.config.clone(),
+            self.chain_id,
+            Arc::new(NoopTxMetrics),
+        )
+        .await
+        .map_err(tx_error)
+    }
+}
+
 #[async_trait]
-impl LandingSender for SimpleTxManager<RootProvider> {
+impl LandingSender for TxSender {
     fn sender(&self) -> Address {
-        self.sender_address()
+        self.signer.address()
     }
 
     async fn land(&self, batch: &PreparedBatch, proof: &Bytes) -> Result<LandingReceipt> {
@@ -59,31 +109,14 @@ impl LandingSender for SimpleTxManager<RootProvider> {
             gas_limit: 0,
             value: U256::ZERO,
         };
-        let receipt = self.send(candidate).await.map_err(tx_error)?;
+        let receipt = self.manager().await?.send(candidate).await.map_err(tx_error)?;
         Ok(LandingReceipt {
             transaction_hash: receipt.transaction_hash,
             block_number: receipt.block_number.unwrap_or_default(),
+            block_hash: receipt.block_hash.unwrap_or_default(),
             success: receipt.status(),
         })
     }
-}
-
-/// Build the transaction manager on the L1 provider; it checks `chain_id` against the provider.
-pub async fn tx_manager(
-    provider: RootProvider,
-    signer: PrivateKeySigner,
-    config: TxManagerConfig,
-    chain_id: u64,
-) -> Result<SimpleTxManager<RootProvider>> {
-    SimpleTxManager::from_wallet(
-        provider,
-        EthereumWallet::from(signer),
-        config,
-        chain_id,
-        Arc::new(NoopTxMetrics),
-    )
-    .await
-    .map_err(tx_error)
 }
 
 /// Read a bounded hex key file; parser failures never render the key bytes.

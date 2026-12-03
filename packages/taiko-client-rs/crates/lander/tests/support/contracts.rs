@@ -567,12 +567,11 @@ pub async fn land_as(
 ) -> Result<TransactionReceipt> {
     use lander::tx::LandingSender;
     let config = lander::config::TxManagerConfig {
-        num_confirmations: 1,
         receipt_query_interval: std::time::Duration::from_millis(50),
         ..Default::default()
     };
     let chain_id = provider.get_chain_id().await?;
-    let sender = lander::tx::tx_manager(provider.clone(), signer, config, chain_id).await?;
+    let sender = lander::tx::TxSender::new(provider.clone(), signer, config, chain_id).await?;
     let landed = sender.land(&request.batch, &Bytes::from_static(&[0])).await?;
     receipt(provider, landed.transaction_hash).await
 }

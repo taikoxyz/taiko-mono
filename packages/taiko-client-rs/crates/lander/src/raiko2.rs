@@ -27,6 +27,12 @@ const SGX_PROOF_BYTES: usize = 89;
 /// `ComposeVerifier.VerifierType.SGX_RETH`.
 const SGX_RETH: u8 = 4;
 
+/// Failed tasks of one statement after which its failure is taken as deterministic. Raiko2
+/// retries transient failures inside a task before marking it failed, and reposting a failed
+/// task reschedules it; a range its profile cannot prove (a pending forced inclusion under a
+/// covered anchor, a switching start without the switch profile) fails every time.
+const MAX_FAILED_TASKS: u32 = 3;
+
 alloy::sol! {
     /// `ComposeVerifier.SubProof`.
     struct SubProof {
@@ -51,12 +57,14 @@ pub struct Raiko2Config {
 }
 
 /// Proofs from the main Raiko2 service.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Raiko2ProofProvider {
     /// HTTP client with the per-request deadline.
     client: reqwest::Client,
     /// Endpoint, key and verifier.
     config: Raiko2Config,
+    /// The statement whose tasks failed last, and how many times in a row.
+    failures: std::sync::Mutex<(B256, u32)>,
 }
 
 impl Raiko2ProofProvider {
@@ -67,11 +75,13 @@ impl Raiko2ProofProvider {
             let path = format!("{}/", config.url.path());
             config.url.set_path(&path);
         }
+        // A redirect could carry `x-api-key` to another origin; the routes are fixed.
         let client = reqwest::Client::builder()
             .timeout(config.request_timeout)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| crate::LanderError::Configuration(format!("Raiko2 client: {e}")))?;
-        Ok(Self { client, config })
+        Ok(Self { client, config, failures: Default::default() })
     }
 
     /// One Raiko2 call returning the `data` of its `{"status":"ok","data":...}` envelope.
@@ -134,15 +144,29 @@ impl ProofProvider for Raiko2ProofProvider {
         let path = format!("v4/tasks/{}", submitted.task_id);
         loop {
             let task: Task = self.call(Method::GET, &path, None).await?;
+            let reason = || {
+                format!(
+                    "Raiko2 task {} {}: {}",
+                    task.task_id,
+                    task.status,
+                    task.error.as_deref().unwrap_or_default()
+                )
+            };
             match task.status.as_str() {
                 "completed" => return verify(batch, self.config.sgx_verifier, task),
-                "failed" | "cancelled" => {
-                    return Err(ProofError::Temporary(format!(
-                        "Raiko2 task {} {}: {}",
-                        task.task_id,
-                        task.status,
-                        task.error.unwrap_or_default()
-                    )));
+                "cancelled" => return Err(ProofError::Cancelled(reason())),
+                "failed" => {
+                    let mut failures = self.failures.lock().expect("failure count lock");
+                    if failures.0 == batch.statement_hash {
+                        failures.1 += 1;
+                    } else {
+                        *failures = (batch.statement_hash, 1);
+                    }
+                    return Err(if failures.1 >= MAX_FAILED_TASKS {
+                        ProofError::Rejected(format!("{} (failed {} times)", reason(), failures.1))
+                    } else {
+                        ProofError::Temporary(reason())
+                    });
                 }
                 _ => tokio::time::sleep(self.config.poll_interval).await,
             }
@@ -565,22 +589,49 @@ mod tests {
         let (url, _) = serve(|_, _| (401, serde_json::Value::String("<html>".into()))).await;
         assert!(matches!(provider(url).prove(&request).await, Err(ProofError::Rejected(_))));
 
-        for task in [
-            (404, serde_json::json!({"status":"error","error":"task_not_found"})),
-            (
-                200,
-                serde_json::json!({"status":"ok","data":{"task_id":"task_1","status":"failed","error":"beacon unavailable"}}),
-            ),
-        ] {
-            let (url, _) = serve(move |method, _| match method {
+        let task = |status: u16, body: serde_json::Value| {
+            move |method: &str, _: &str| match method {
                 "POST" => (
                     200,
                     serde_json::json!({"status":"ok","data":{"task_id":"task_1","status":"registered"}}),
                 ),
-                _ => task.clone(),
-            })
-            .await;
-            assert!(matches!(provider(url).prove(&request).await, Err(ProofError::Temporary(_))));
+                _ => (status, body.clone()),
+            }
+        };
+        let (url, _) =
+            serve(task(404, serde_json::json!({"status":"error","error":"task_not_found"}))).await;
+        assert!(matches!(provider(url).prove(&request).await, Err(ProofError::Temporary(_))));
+
+        // A redirect is not followed, so the key never reaches another origin.
+        let (url, seen) = serve(|_, _| (307, serde_json::json!({"status":"error"}))).await;
+        assert!(matches!(provider(url).prove(&request).await, Err(ProofError::Temporary(_))));
+        assert_eq!(seen.lock().unwrap().len(), 1);
+
+        let (url, _) = serve(task(
+            200,
+            serde_json::json!({"status":"ok","data":{"task_id":"task_1","status":"cancelled"}}),
+        ))
+        .await;
+        assert!(matches!(provider(url).prove(&request).await, Err(ProofError::Cancelled(_))));
+
+        // A statement whose task keeps failing is refused at the third failure; another
+        // statement starts its own count.
+        let (url, _) = serve(task(
+            200,
+            serde_json::json!({"status":"ok","data":{"task_id":"task_1","status":"failed","error":"Etna anchor forced-inclusion queue"}}),
+        ))
+        .await;
+        let failing = provider(url);
+        let mut other = request.clone();
+        other.batch.statement_hash = B256::repeat_byte(9);
+        assert!(matches!(failing.prove(&other).await, Err(ProofError::Temporary(_))));
+        for _ in 1..MAX_FAILED_TASKS {
+            assert!(matches!(failing.prove(&request).await, Err(ProofError::Temporary(_))));
         }
+        let error = failing.prove(&request).await.unwrap_err();
+        assert!(
+            matches!(&error, ProofError::Rejected(m) if m.contains("forced-inclusion")),
+            "{error}"
+        );
     }
 }

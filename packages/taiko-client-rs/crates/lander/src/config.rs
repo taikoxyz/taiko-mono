@@ -109,8 +109,10 @@ pub struct LanderConfig {
     pub limits: Limits,
     /// Collection threshold and maximum wait before a batch becomes eligible.
     pub batch_policy: BatchPolicy,
-    /// Transaction manager settings: confirmations, fee floors and resubmission.
+    /// Transaction manager settings: resubmission and the send deadline.
     pub tx: TxManagerConfig,
+    /// Required canonical depth of a landing, counting its own block as one.
+    pub confirmations: u64,
     /// Raiko2 SGX proofs; the dummy 0x00 proof when absent.
     pub raiko2: Option<Raiko2Config>,
     /// Independent RPC and proof deadlines.
@@ -155,10 +157,12 @@ impl LanderConfig {
             ));
         }
         if self.poll_interval.is_zero() ||
-            self.poll_interval > Duration::from_secs(MAX_TIMEOUT_SECS)
+            self.poll_interval > Duration::from_secs(MAX_TIMEOUT_SECS) ||
+            self.confirmations == 0
         {
             return Err(LanderError::Configuration(
-                "poll interval must be positive and at most one hour".into(),
+                "poll interval must be positive and at most one hour; confirmations must be nonzero"
+                    .into(),
             ));
         }
         Ok(())
@@ -186,7 +190,8 @@ mod tests {
                 max_decompressed_bytes: 16 * COMET_BLOCK_MAX_BYTES,
             },
             batch_policy: BatchPolicy::default(),
-            tx: TxManagerConfig { num_confirmations: 1, ..TxManagerConfig::default() },
+            tx: TxManagerConfig::default(),
+            confirmations: 1,
             raiko2: None,
             timeouts: Timeouts::default(),
             poll_interval: Duration::from_secs(1),
@@ -261,7 +266,7 @@ mod tests {
         c.limits.max_decompressed_bytes = 0;
         configs.push(c);
         let mut c = valid();
-        c.tx.num_confirmations = 0;
+        c.confirmations = 0;
         configs.push(c);
         for c in configs {
             assert!(c.validate().is_err(), "configuration accepted: {c:?}");

@@ -10,14 +10,18 @@ use crate::{
     l1::LandingSource,
     metrics::LanderMetrics,
     proof::{ProofError, ProofProvider, ProofRequest},
-    tx::LandingSender,
+    tx::{LandingReceipt, LandingSender},
     types::{LandingSnapshot, PreparedBatch},
 };
 use alloy_primitives::{B256, Bytes, U256};
 use std::{sync::Arc, time::Duration};
 use tokio::time::{Instant, timeout};
 
-/// Runtime deadlines; the transaction manager has its own send and confirmation policy.
+/// L1 blocks a cancelled batch waits before it is rebuilt: one epoch, after which the finalized
+/// block, its reference, has moved, so the rebuilt batch is a request the prover has not seen.
+const CANCELLED_HOLD_BLOCKS: u64 = 32;
+
+/// Runtime deadlines and confirmation depth; the transaction manager has its own send policy.
 #[derive(Clone, Copy, Debug)]
 pub struct RunnerConfig {
     /// Minimum complete-prefix size or maximum first-backlog wait before preparing a batch.
@@ -28,6 +32,8 @@ pub struct RunnerConfig {
     pub proof_timeout: Duration,
     /// Upper bound of exponential transport retry delay.
     pub retry_max_delay: Duration,
+    /// Required canonical depth of a landing, counting its own block as one.
+    pub confirmations: u64,
 }
 
 impl RunnerConfig {
@@ -36,10 +42,12 @@ impl RunnerConfig {
         self.batch_policy.validate()?;
         if self.poll_interval.is_zero() ||
             self.proof_timeout.is_zero() ||
-            self.retry_max_delay < self.poll_interval
+            self.retry_max_delay < self.poll_interval ||
+            self.confirmations == 0
         {
             return Err(LanderError::Configuration(
-                "runner requires nonzero deadlines and retry cap >= poll interval".into(),
+                "runner requires nonzero deadlines and confirmations and retry cap >= poll interval"
+                    .into(),
             ));
         }
         Ok(())
@@ -80,12 +88,14 @@ impl CheckpointId {
     }
 }
 
-/// A prepared batch and, once obtained, its proof.
+/// A prepared batch and, once obtained, its proof and the receipt of its landing.
 struct Job {
     /// The batch.
     request: ProofRequest,
     /// Its proof, once the provider returned it.
     proof: Option<Bytes>,
+    /// Its successful landing, until it is `confirmations` deep.
+    receipt: Option<LandingReceipt>,
 }
 
 /// Independently runnable lander.
@@ -98,8 +108,11 @@ pub struct Runner {
     sender: Arc<dyn LandingSender>,
     /// Proof backend: dummy or Raiko2.
     proofs: Arc<dyn ProofProvider>,
-    /// The batch being proved or landed, kept across temporary failures.
+    /// The batch being proved, landed or confirmed, kept across temporary failures.
     job: Option<Job>,
+    /// The checkpoint and L1 block at which the prover cancelled a batch; no batch is built from
+    /// that checkpoint for [`CANCELLED_HOLD_BLOCKS`].
+    cancelled: Option<(CheckpointId, u64)>,
     /// Checkpoint and monotonic start of this process's first backlog observation there.
     waiting: Option<(CheckpointId, Instant)>,
     /// Terminal height of the last landing this process settled with a successful receipt.
@@ -118,7 +131,17 @@ impl Runner {
         config: RunnerConfig,
     ) -> Result<Self> {
         config.validate()?;
-        Ok(Self { batches, l1, sender, proofs, job: None, waiting: None, landed: None, config })
+        Ok(Self {
+            batches,
+            l1,
+            sender,
+            proofs,
+            job: None,
+            cancelled: None,
+            waiting: None,
+            landed: None,
+            config,
+        })
     }
 
     /// Run until the caller's shutdown handling drops this future, or a fatal error occurs.
@@ -180,28 +203,87 @@ impl Runner {
             "lander coherent checkpoint"
         );
         let mut job = match self.job.take() {
-            Some(job) => match self.current(&snapshot, &job.request.batch).await {
-                Ok(true) => job,
-                Ok(false) => return Ok(StepOutcome::Rebuild),
+            Some(job) => match self.resume(&snapshot, job).await? {
+                Ok(job) => job,
+                Err(outcome) => return Ok(outcome),
+            },
+            None => {
+                if let Some((checkpoint, at)) = self.cancelled {
+                    if checkpoint == CheckpointId::of(&snapshot) &&
+                        snapshot.l1_block_number < at.saturating_add(CANCELLED_HOLD_BLOCKS)
+                    {
+                        return Ok(StepOutcome::Waiting);
+                    }
+                    self.cancelled = None;
+                }
+                match self.prepare(snapshot).await? {
+                    Some(request) => Job { request, proof: None, receipt: None },
+                    None => return Ok(StepOutcome::Waiting),
+                }
+            }
+        };
+        let outcome = self.prove_and_land(&mut job).await;
+        if outcome.is_err() || job.receipt.is_some() {
+            self.job = Some(job);
+        }
+        outcome
+    }
+
+    /// Continue a kept job, or end it: `Err` carries the step's outcome. A landing settles once
+    /// its block is `confirmations` deep, and is sent again if a reorg drops that block. A batch
+    /// whose own end became the checkpoint landed, whoever sent it; any other batch the
+    /// checkpoint or reference no longer admits is dropped.
+    async fn resume(
+        &mut self,
+        snapshot: &LandingSnapshot,
+        mut job: Job,
+    ) -> Result<std::result::Result<Job, StepOutcome>> {
+        let batch = &job.request.batch;
+        let last = crate::types::protocol_u48(batch.input.lastHeight)?;
+        if let Some(receipt) = job.receipt {
+            let canonical = match self.l1.canonical_hash(receipt.block_number).await {
+                Ok(hash) => hash == receipt.block_hash,
                 Err(error) => {
                     self.job = Some(job);
                     return Err(error);
                 }
-            },
-            None => match self.prepare(snapshot).await? {
-                Some(request) => Job { request, proof: None },
-                None => return Ok(StepOutcome::Waiting),
-            },
-        };
-        let outcome = self.prove_and_land(&mut job).await;
-        match outcome {
-            Ok(StepOutcome::Settled) => {
-                self.landed = Some(crate::types::protocol_u48(job.request.batch.input.lastHeight)?);
+            };
+            if !canonical {
+                tracing::warn!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
+                    "lander landing was reorganized out; sending it again");
+                job.receipt = None;
+            } else if snapshot.l1_block_number.saturating_add(1) <
+                receipt.block_number.saturating_add(self.config.confirmations)
+            {
+                self.job = Some(job);
+                return Ok(Err(StepOutcome::Waiting));
+            } else {
+                return Ok(Err(self.settle(last)));
             }
-            Err(_) => self.job = Some(job),
-            Ok(_) => {}
         }
-        outcome
+        let batch = &job.request.batch;
+        if snapshot.generation == batch.snapshot.generation &&
+            snapshot.checkpoint_height == last &&
+            snapshot.checkpoint_hash == batch.input.lastBlockHash &&
+            snapshot.checkpoint_comet_hash == batch.input.lastCometHash
+        {
+            return Ok(Err(self.settle(last)));
+        }
+        match self.current(snapshot, batch).await {
+            Ok(true) => Ok(Ok(job)),
+            Ok(false) => Ok(Err(StepOutcome::Rebuild)),
+            Err(error) => {
+                self.job = Some(job);
+                Err(error)
+            }
+        }
+    }
+
+    /// Record a settled landing ending at `last`.
+    fn settle(&mut self, last: u64) -> StepOutcome {
+        self.landed = Some(last);
+        tracing::info!(landed_height = last, "lander landing settled");
+        StepOutcome::Settled
     }
 
     /// Observe the backlog and build a batch once the collection threshold is reached.
@@ -273,15 +355,28 @@ impl Runner {
         Ok(Some(request))
     }
 
-    /// Prove the job unless it already holds its proof, then land it.
-    async fn prove_and_land(&self, job: &mut Job) -> Result<StepOutcome> {
+    /// Prove the job unless it already holds its proof, then land it. A landing that needs more
+    /// confirmations stays in the job, and later steps settle it.
+    async fn prove_and_land(&mut self, job: &mut Job) -> Result<StepOutcome> {
         let proof = match &job.proof {
             Some(proof) => proof.clone(),
             None => {
-                let proof = timeout(self.config.proof_timeout, self.proofs.prove(&job.request))
+                let proved = timeout(self.config.proof_timeout, self.proofs.prove(&job.request))
                     .await
-                    .map_err(|_| LanderError::Temporary("proof provider deadline exceeded".into()))?
-                    .map_err(proof_error)?;
+                    .map_err(|_| {
+                        LanderError::Temporary("proof provider deadline exceeded".into())
+                    })?;
+                let proof = match proved {
+                    Ok(proof) => proof,
+                    Err(ProofError::Cancelled(reason)) => {
+                        let built = &job.request.batch.snapshot;
+                        tracing::warn!(%reason, hold_blocks = CANCELLED_HOLD_BLOCKS,
+                            "lander batch cancelled by the prover; rebuilding after the reference moves");
+                        self.cancelled = Some((CheckpointId::of(built), built.l1_block_number));
+                        return Ok(StepOutcome::Rebuild);
+                    }
+                    Err(error) => return Err(proof_error(error)),
+                };
                 job.proof = Some(proof.clone());
                 // Proving takes time: recheck the checkpoint and reference before paying.
                 if !self.current(&self.l1.snapshot().await?, &job.request.batch).await? {
@@ -313,8 +408,12 @@ impl Runner {
             return Ok(StepOutcome::Rebuild);
         }
         tracing::info!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
-            landed_height=%batch.input.lastHeight, "lander landing settled");
-        Ok(StepOutcome::Settled)
+            "lander landing mined");
+        if self.config.confirmations > 1 {
+            job.receipt = Some(receipt);
+            return Ok(StepOutcome::Waiting);
+        }
+        Ok(self.settle(crate::types::protocol_u48(batch.input.lastHeight)?))
     }
 
     /// Whether the batch still lands on `snapshot`: the checkpoint is on its range and its
@@ -404,7 +503,9 @@ fn overlapping_frontier(
 /// Preserve backend retryability without treating rejected proofs as temporary transport failures.
 fn proof_error(error: ProofError) -> LanderError {
     match error {
-        ProofError::Temporary(reason) => LanderError::Temporary(reason),
+        ProofError::Temporary(reason) | ProofError::Cancelled(reason) => {
+            LanderError::Temporary(reason)
+        }
         ProofError::Rejected(reason) => {
             LanderError::Safety(format!("proof provider rejected immutable job: {reason}"))
         }

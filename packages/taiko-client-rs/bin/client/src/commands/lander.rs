@@ -13,7 +13,7 @@ use lander::{
     metrics::LanderMetrics,
     raiko2::Raiko2ProofProvider,
     runner::{Runner, RunnerConfig},
-    tx::{LandingSender, signer_from_file, tx_manager},
+    tx::{LandingSender, TxSender, signer_from_file},
 };
 use rpc::client::connect_http_with_timeout;
 use tracing::{info, warn};
@@ -127,7 +127,7 @@ impl LanderSubCommand {
         })?;
         let sender = Arc::new(
             retry_bootstrap(config.poll_interval, retry_max_delay, || {
-                tx_manager(l1.clone(), signer.clone(), config.tx.clone(), l1_chain_id)
+                TxSender::new(l1.clone(), signer.clone(), config.tx.clone(), l1_chain_id)
             })
             .await?,
         );
@@ -186,6 +186,7 @@ impl LanderSubCommand {
                 poll_interval: config.poll_interval,
                 proof_timeout: config.timeouts.proof,
                 retry_max_delay,
+                confirmations: config.confirmations,
             },
         )?;
         // Returns only on a fatal error or, under --land-to, once that landing is confirmed.

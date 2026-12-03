@@ -59,8 +59,8 @@ pub struct LanderArgs {
     /// Seconds before an unconfirmed landing is resubmitted with bumped fees.
     #[clap(long = "tx.resubmission-timeout", env = "LANDER_TX_RESUBMISSION_TIMEOUT", default_value_t = 48, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub resubmission_timeout_secs: u64,
-    /// Seconds one landing may take from its first send to its confirmations before the lander
-    /// gives it up, rechecks its batch and sends again at the same nonce.
+    /// Seconds one landing may take from its first send until it is mined before the lander gives
+    /// it up, rechecks its batch and sends again from the account's latest nonce.
     #[clap(long = "tx.send-timeout", env = "LANDER_TX_SEND_TIMEOUT", default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub send_timeout_secs: u64,
     /// Base URL of the main Raiko2 service proving Etna ranges with SGX. Without it the lander
@@ -75,6 +75,11 @@ pub struct LanderArgs {
         requires = "raiko2_url"
     )]
     pub raiko2_api_key: Option<String>,
+    /// The most blocks Raiko2 proves in one range: the lower of the host's
+    /// `[prover.etna].max_blocks` and the SGX backend's `--etna-max-blocks` (both default to 64).
+    /// It caps batches with `--max-blocks` and the Inbox's `maxBatchBlocks`.
+    #[clap(long = "raiko2.max-blocks", env = "LANDER_RAIKO2_MAX_BLOCKS", default_value_t = 64, value_parser = positive_usize, requires = "raiko2_url")]
+    pub raiko2_max_blocks: usize,
     /// The SGX child verifier whose signature domain Raiko2's proofs use; not the Inbox's outer
     /// verifier.
     #[clap(
@@ -109,10 +114,15 @@ impl LanderArgs {
     ///
     /// The compressed payload fills at most six blobs (`MAX_LANDING_BLOBS`); each message is
     /// bounded by the CometBFT block size, and the decompressed list by the lesser of the fixed
-    /// 64 MiB protocol ceiling and that size times `--max-blocks`.
+    /// 64 MiB protocol ceiling and that size times the block cap: `--max-blocks`, lowered to
+    /// `--raiko2.max-blocks` with Raiko2.
     pub fn config(&self) -> lander::Result<LanderConfig> {
+        let max_blocks = match self.raiko2_url {
+            Some(_) => self.max_blocks.min(self.raiko2_max_blocks),
+            None => self.max_blocks,
+        };
         let max_decompressed_bytes = COMET_BLOCK_MAX_BYTES
-            .checked_mul(self.max_blocks)
+            .checked_mul(max_blocks)
             .ok_or_else(|| {
                 lander::LanderError::Configuration(
                     "decompressed batch capacity overflows usize".into(),
@@ -130,7 +140,7 @@ impl LanderArgs {
             signing_key: self.signing_key.clone(),
             chain_config: self.chain_config.clone(),
             limits: Limits {
-                max_blocks: self.max_blocks,
+                max_blocks,
                 max_blobs: MAX_LANDING_BLOBS,
                 max_payload_bytes: MAX_LANDING_BLOBS * PAYLOAD_BYTES_PER_BLOB,
                 max_message_bytes: COMET_BLOCK_MAX_BYTES,
@@ -141,13 +151,13 @@ impl LanderArgs {
                 max_wait: Duration::from_secs(self.max_batch_wait_secs),
             },
             tx: TxManagerConfig {
-                num_confirmations: self.confirmations,
                 network_timeout: rpc_timeout,
                 resubmission_timeout: Duration::from_secs(self.resubmission_timeout_secs),
                 tx_send_timeout: Duration::from_secs(self.send_timeout_secs),
                 receipt_query_interval: poll_interval,
                 ..TxManagerConfig::default()
             },
+            confirmations: self.confirmations,
             raiko2: self.raiko2_url.clone().map(|url| Raiko2Config {
                 url,
                 api_key: self.raiko2_api_key.clone(),
@@ -202,6 +212,7 @@ mod tests {
             "LANDER_RAIKO2_URL",
             "LANDER_RAIKO2_API_KEY",
             "LANDER_RAIKO2_SGX_VERIFIER",
+            "LANDER_RAIKO2_MAX_BLOCKS",
             "LANDER_RPC_TIMEOUT",
             "LANDER_PROOF_TIMEOUT",
             "LANDER_POLL_INTERVAL",
@@ -262,7 +273,7 @@ mod tests {
         assert_eq!(c.batch_policy.min_blocks, 1);
         assert_eq!(c.batch_policy.max_wait, Duration::from_secs(30));
         assert_eq!(c.raiko2, None);
-        assert_eq!(c.tx.num_confirmations, 1);
+        assert_eq!(c.confirmations, 1);
         assert_eq!(c.tx.resubmission_timeout, Duration::from_secs(48));
         assert_eq!(c.tx.tx_send_timeout, Duration::from_secs(600));
         assert_eq!(c.tx.receipt_query_interval, Duration::from_secs(1));
@@ -297,6 +308,25 @@ mod tests {
             "0x3fCCb9707677c88B0229A3Aa8A639f6791408989".parse::<Address>().unwrap()
         );
         assert_eq!(c.timeouts.proof, Duration::from_secs(600));
+        // Raiko2's block limit, 64 by default, caps the batch below `--max-blocks`.
+        let mut args = argv();
+        let i = args.iter().position(|v| *v == "--max-blocks").unwrap();
+        args[i + 1] = "120";
+        args.extend([
+            "--raiko2.url",
+            "http://raiko2:8080",
+            "--raiko2.sgx-verifier",
+            "0x3fCCb9707677c88B0229A3Aa8A639f6791408989",
+        ]);
+        assert_eq!(
+            parse(args.clone()).unwrap().lander_flags.config().unwrap().limits.max_blocks,
+            64
+        );
+        args.extend(["--raiko2.max-blocks", "100"]);
+        assert_eq!(parse(args).unwrap().lander_flags.config().unwrap().limits.max_blocks, 100);
+        let mut args = argv();
+        args.extend(["--raiko2.max-blocks", "100"]);
+        assert_eq!(parse(args).unwrap_err().kind(), ErrorKind::MissingRequiredArgument);
     }
 
     #[test]
