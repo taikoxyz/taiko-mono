@@ -58,6 +58,11 @@
 
 - [x] Independently verify raw TLC states and error identity, rerun the complete selected bank and meaningful runner regressions.
 - [x] Independently review the original request, current SPEC and complete diff. Resolve confirmed findings and obtain same-finder rechecks (maximum two material repair iterations under workspace policy).
-- [ ] Inspect complete diff, path hygiene, source pins and preserved historical tree; commit only the new package/workflow/design/plan.
-- [ ] Push the new branch, open and read back a small draft PR with truthful validation/limits; retain all artifacts and keep the monitor disabled.
-- [ ] Stop after this bounded delivery. Any unfinished obligation is explicitly OPEN rather than silently counted as verified.
+- [x] Inspect complete diff, path hygiene, source pins and preserved historical tree; commit only the new package/workflow/design/plan.
+- [x] Push the new branch, open and read back a small draft PR with truthful validation/limits; retain all artifacts and keep the monitor disabled.
+- [x] Stop after this bounded delivery. Any unfinished obligation is explicitly OPEN rather than silently counted as verified.
+
+Publication: draft PR #22467; first implementation commit `4dcb87a0b1231ca65bb91711f380438657834878`.
+Its hosted run `47288251260` passed; the official artifact digest, 21 raw outcomes
+and all 26 executed input hashes were read back. Subsequent closure prose does
+not change the executed models, CFGs, runner or source profile.

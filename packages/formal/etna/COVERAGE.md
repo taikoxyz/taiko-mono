@@ -45,6 +45,10 @@
 CI 会另行产生带自身运行时间的 receipt，不能要求其 JSON 哈希等于本机
 结果；应对照实际执行的 source/model/CFG/tool 输入哈希。
 
+首个发布提交 `4dcb87a0` 的 [hosted CI](https://github.com/taikoxyz/taiko-mono/actions/runs/47288251260)
+已通过。官方 artifact 的下载摘要已核对；其中 21 项原始结果和 26 个输入
+哈希均与提交及本机执行一致。这个结果仍只适用于本表声明的有限范围。
+
 ## 有限实例与审查中补齐的盲区
 
 | 模型              | 实际范围                                                                                                                                         |
