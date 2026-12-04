@@ -1,0 +1,64 @@
+name: Etna Finite Interface Checks
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "packages/formal/etna/**"
+      - "packages/protocol/docs/etna/SPEC.md"
+      - ".github/workflows/formal-etna--test.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/formal/etna/**"
+      - "packages/protocol/docs/etna/SPEC.md"
+      - ".github/workflows/formal-etna--test.yml"
+
+concurrency:
+  group: etna-finite-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    # Drafts also run; this selected package has no production/native lane.
+    name: Finite graphs, witnesses and fault controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Prepare the checksum-pinned tool
+        run: |
+          curl --fail --location --retry 2 --connect-timeout 15 --max-time 120 \
+            --output "${RUNNER_TEMP}/tla2tools.jar" \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  ${RUNNER_TEMP}/tla2tools.jar" | sha256sum --check --strict
+      - name: Gate acceptance regressions
+        run: python3 -I -S -B -m unittest discover -s packages/formal/etna/tests -v
+      - name: Run the complete selected case inventory
+        run: |
+          python3 -I -S -B packages/formal/etna/check.py \
+            --java "${JAVA_HOME}/bin/java" --tlc-jar "${RUNNER_TEMP}/tla2tools.jar" \
+            --output-dir "${RUNNER_TEMP}/etna-receipts"
+      - name: Retain exact inputs and raw diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: etna-finite-evidence
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/etna-receipts/*/receipt.json
+            ${{ runner.temp }}/etna-receipts/*/inputs/**
+            ${{ runner.temp }}/etna-receipts/*/*/tlc.log

@@ -1,0 +1,79 @@
+# Etna: three reviewable finite interface checks
+
+Start with the [Chinese review walkthrough](REVIEW_GUIDE.zh-CN.md), then inspect
+the [claim and limitation table](COVERAGE.md). This package checks selected Etna
+interfaces at explicit finite bounds. It is not a whole-protocol proof or a
+certification of contracts, clients, guests, signatures or CometBFT replay.
+
+## Authority and historical evidence
+
+The source is `packages/protocol/docs/etna/SPEC.md` at main
+`5d4f33e88b8843d208172077f93d24ff46d7f852`, SHA-256
+`9e9c6b0ac263b34ece41eb2bb04bde46b3f696cc814216eb72055ee60a1d8b91`.
+`source.json` records this identity and the exact case inventory. The gate rejects
+different SPEC bytes before running TLC. A source change requires a reviewed
+correspondence update; changing the hash alone does not establish correspondence.
+
+PR [#22387](https://github.com/taikoxyz/taiko-mono/pull/22387) remains historical
+evidence with its original source pins and larger experiments. Nothing here
+relabels that evidence, completes its twelve inconclusive Free searches, or
+restarts its paused hourly monitor. The three modules below have separate state
+spaces; passing them separately does not establish their composition.
+
+## Review order
+
+1. `LandingRecovery.tla`: immutable proof jobs, execution-time interior checkpoint
+   cuts, competing landing and stale recovery authorization. Begin here.
+2. `CommitteePipeline.tla`: live seats, block-start snapshot and delayed committee
+   updates, fallback, penalties and seat reuse at a small monetary instance.
+3. `SignerAdmission.tla`: durable signing/fencing state versus volatile sessions
+   and own-L1 trust; validated replay is an external interface premise.
+4. `configs/`: what TLC actually checks. The two comment headers distinguish
+   normal safety, fault sensitivity and existential witnesses.
+5. `check.py` and `tests/test_check.py`: evidence acceptance, not protocol logic.
+
+## Reproduce
+
+Use an existing Java 17+ executable, Python 3.11+ and the official TLA+ tools
+1.7.4 jar. The expected jar SHA-256 is
+`936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`.
+The runner installs or downloads nothing. Set `PYTHON`, `JAVA`, `TLA2TOOLS_JAR`
+and `EVIDENCE_DIR` to your existing managed tools and a fresh output location
+outside Git. From the repository root:
+
+```sh
+"$PYTHON" -I -S -B -m unittest discover -s packages/formal/etna/tests -v
+"$PYTHON" -I -S -B packages/formal/etna/check.py \
+  --java "$JAVA" --tlc-jar "$TLA2TOOLS_JAR" \
+  --output-dir "$EVIDENCE_DIR"
+```
+
+Add `--case <CFG filename without .cfg>` for a selected example. A selected run
+is marked as partial in its receipt and cannot substitute for the complete bank.
+Every case uses one worker, seed 1, 512 MiB heap and a 45-second deadline. Finite
+domains are declared in the model headers/definitions; each CFG selects a fault
+mode and the actual enabled property. The wrapper disables TLC's
+deadlock check because these bounded safety products intentionally terminate;
+that setting is not a liveness result.
+
+The runner copies the executed modules/configurations, source profile, SPEC and
+jar into one unique evidence directory. It executes those copies with a minimal
+environment, records their hashes, and retains per-case `tlc.log` files plus
+`receipt.json`. Inspect the originals in that directory, not only the final line
+printed by the wrapper. No real signing, network or chain operation is performed.
+
+## Reading outcomes
+
+| Receipt outcome     | Meaning                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------ |
+| `PASS`              | Normal TLC graph exhausted without violating the enabled properties, at this finite instance.          |
+| `CONTROL_CONFIRMED` | A deliberate fault violated the exact named invariant; this is sensitivity evidence.                   |
+| `WITNESS_FOUND`     | A reachability-denial invariant was disproved, establishing one permitted history.                     |
+| `INCONCLUSIVE`      | Deadline expired; the case is incomplete and the gate fails.                                           |
+| `ERROR`             | Wrong property, nonmatching exit code, parser/tool error, or incomplete normal output; the gate fails. |
+
+A witness is not a universal progress theorem. A control does not establish
+protocol correctness. Even an exhausted graph requires review of its source
+mapping, abstractions, assumptions and excluded inputs. The next implementation
+step is conformance against the same claims and vectors, not increasing a
+percentage based on the number of models or passing cases.
