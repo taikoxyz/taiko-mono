@@ -353,8 +353,8 @@ pub fn batch_cap(max_blocks: usize, max_batch_blocks: u64) -> Result<usize> {
     if cap as u64 > MAX_REQUEST_HEIGHTS {
         return Err(LanderError::Configuration(format!(
             "batches of up to {cap} blocks, the lower of --max-blocks {max_blocks} and the Inbox \
-             maxBatchBlocks {max_batch_blocks}, can need a proof request beyond the journal \
-             bound; set --max-blocks to at most {MAX_REQUEST_HEIGHTS}"
+             maxBatchBlocks {max_batch_blocks}, can need a proof request beyond its byte bound; \
+             set --max-blocks to at most {MAX_REQUEST_HEIGHTS}"
         )));
     }
     Ok(cap)
