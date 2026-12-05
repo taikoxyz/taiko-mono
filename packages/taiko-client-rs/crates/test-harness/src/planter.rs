@@ -1,21 +1,7 @@
 //! The planter: writes Etna Inbox state into anvil following `abci::l1::layout`.
 //!
-//! Writes are real transactions, not `anvil_setStorageAt`: anvil stores block `n`'s historical
-//! state when it starts mining block `n + 1`, so an out-of-band `anvil_setStorageAt` made in
-//! between leaks into block `n`'s state, and `eth_getProof` / `eth_getStorageAt` at `n` then
-//! disagree with `n`'s header `stateRoot`. [`Planter::install`] therefore places a tiny
-//! storage-setter contract ([`setter_code`]) at the Inbox address once, before the genesis block,
-//! and every later write is a transaction to it from anvil's first dev account.
-//!
-//! anvil also keeps every zero `SSTORE` as an explicit zero leaf, so zeros are never written:
-//! a zero for a slot that reads zero is skipped and clearing a non-zero slot is an error.
-//!
-//! As the Inbox holds the setter, forced inclusion entries cannot be submitted through
-//! `saveForcedInclusion`: [`Planter::plant_forced_transaction`] writes an entry's slots instead,
-//! and emits the admission event in the same mined transaction. Likewise a fallback key list is
-//! planted through the setter's `plantFallbackKeys` ([`Planter::plant_fallback_keys`]), which
-//! writes its hash at slot 278, serves it from `getFallbackKeys()` and emits
-//! `FallbackKeysUpdated`, as the Inbox's `setFallbackKeys` does.
+//! Writes are transactions to a setter contract at the Inbox address, not `anvil_setStorageAt`,
+//! which would leak into the previous block's state and break `eth_getProof` against its root.
 
 use std::{sync::Arc, time::Duration};
 
@@ -41,8 +27,7 @@ fn setter_code() -> Bytes {
     artifact["deployedBytecode"]["object"].as_str().expect("runtime").parse().expect("runtime hex")
 }
 
-/// The setter's `plantFallbackKeys(keys)` calldata: its selector, then `abi.encode(keys)` as
-/// etna-core encodes the list.
+/// The setter's `plantFallbackKeys(keys)` calldata.
 fn fallback_keys_input(keys: &FallbackKeys) -> Bytes {
     [&InboxSetter::plantFallbackKeysCall::SELECTOR[..], &keys.abi_encode()].concat().into()
 }
@@ -75,7 +60,7 @@ pub struct PlantedEntry {
 /// Inbox values to write; `None` / empty fields are left untouched.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InboxValues {
-    /// `status` (slot 258, exposed by the compatibility `migrationState` getter).
+    /// `status` (slot 258).
     pub status: Option<u8>,
     /// `recoveryGeneration` (slot 268).
     pub recovery_generation: Option<u64>,
@@ -83,26 +68,18 @@ pub struct InboxValues {
     pub last_checkpoint: Option<(u64, B256)>,
     /// Native Comet hash in the checkpoint landing record.
     pub checkpoint_comet_hash: Option<B256>,
-    /// The genesis record: the start write (slots 272–274, `S | L1_0 << 48` in 272), the
-    /// configuration hash (slot 269) and generation 0's origin start height and L1 block
-    /// (slot 290).
+    /// The genesis record: slots 272–274 and 269, and generation 0's origin record (slot 290).
     pub genesis: Option<GenesisRecord>,
-    /// The forced inclusion delay and maximum anchor age, packed into slot 282 and, with
-    /// `genesis`, into generation 0's origin record's fifth word, which the start write copies
-    /// from slot 282.
+    /// Slot 282; with `genesis`, also generation 0's fifth origin word.
     pub timing: Option<GenerationTiming>,
-    /// The fallback key list, planted through the setter's `plantFallbackKeys` (see
-    /// [`Planter::plant_fallback_keys`]), which writes its hash whole at slot 278, as anchor
-    /// witnesses prove it; with `genesis`, its hash is also generation 0's origin record's fourth
-    /// word, which the start write takes from slot 278.
+    /// Planted through the setter (slot 278); with `genesis`, also the fourth origin word.
     pub fallback_keys: Option<FallbackKeys>,
     /// `minTotalStake` at slot 279, the whole word, as anchor witnesses prove it.
     pub min_total_stake: Option<U256>,
 }
 
 impl InboxValues {
-    /// The raw `(slot, value)` writes of the present fields; the fallback key list is planted
-    /// apart, through the setter.
+    /// The raw `(slot, value)` writes of the present fields, except the fallback key list.
     fn writes(&self) -> Vec<(B256, U256)> {
         let slot = inbox::slot;
         let mut w = Vec::new();
@@ -147,8 +124,7 @@ impl InboxValues {
     }
 }
 
-/// `timing` packed as slot 282 and an origin record's fifth word hold it: the forced inclusion
-/// delay in bits 0–47 and the maximum anchor age in bits 48–95.
+/// `timing` packed: the delay in bits 0–47, the maximum anchor age in bits 48–95.
 fn timing_word(timing: GenerationTiming) -> U256 {
     U256::from(timing.forced_inclusion_delay) | (U256::from(timing.max_anchor_age) << 48)
 }
@@ -170,8 +146,7 @@ impl Planter {
         Self { l1, inbox, mining: Arc::new(Mutex::new(())) }
     }
 
-    /// Places [`setter_code`] at the Inbox address (`anvil_setCode`, out of band) and mines one
-    /// block so the code is in place before any planted state.
+    /// Places [`setter_code`] at the Inbox address and mines one block, before any planted state.
     pub async fn install(&self) -> Result<()> {
         anvil_request::<serde_json::Value>(
             &self.l1,
@@ -183,8 +158,7 @@ impl Planter {
     }
 
     /// Pauses interval mining and returns the section whose writes land in exactly the next
-    /// block; [`NextBlock::commit`] mines it and resumes interval mining. If pausing or reading
-    /// the block number fails, interval mining is resumed before the error is returned.
+    /// block.
     pub async fn next_block(&self) -> Result<NextBlock> {
         let guard = self.mining.clone().lock_owned().await;
         // The number must be read while paused, or a block could be mined in between.
@@ -209,9 +183,8 @@ impl Planter {
         }
     }
 
-    /// Writes the present fields of `v` into the Inbox, the fallback key list through the setter,
-    /// and waits until every transaction is mined (interval mining must be running); returns the
-    /// block the last one landed in.
+    /// Writes `v` into the Inbox and waits until mined (interval mining must be running); returns
+    /// the last block.
     pub async fn plant_inbox(&self, v: &InboxValues) -> Result<Option<u64>> {
         let mut landed = None;
         for tx in self.send_inbox(&v.writes(), v.fallback_keys.as_ref()).await? {
@@ -220,9 +193,7 @@ impl Planter {
         Ok(landed)
     }
 
-    /// Plants `keys` as the Inbox's fallback key list through the setter's `plantFallbackKeys`:
-    /// slot 278 then holds its hash, `getFallbackKeys()` returns it and a `FallbackKeysUpdated`
-    /// log carries it. Waits until the transaction is mined and returns its block.
+    /// Plants `keys` as the Inbox's fallback key list; returns the block it was mined in.
     pub async fn plant_fallback_keys(&self, keys: &FallbackKeys) -> Result<u64> {
         let tx = self.send_fallback_keys(keys).await?;
         self.mined_in(tx).await
@@ -289,8 +260,7 @@ impl Planter {
             .with_context(|| format!("reading {address} slot {slot}"))
     }
 
-    /// Sends the setter transactions that write `writes` and plant `keys` into the Inbox, in that
-    /// order; none for nothing to write.
+    /// Sends the setter transactions for `writes`, then `keys`.
     async fn send_inbox(
         &self,
         writes: &[(B256, U256)],
@@ -317,12 +287,8 @@ impl Planter {
     }
 
     /// Sends one setter transaction writing `writes` to `to`; `None` when there is nothing to
-    /// write.
-    ///
-    /// anvil keeps every zero `SSTORE` as an explicit zero leaf in the storage trie (Ethereum
-    /// never stores zeros), which the node's proof checks rightly reject. So a zero written to a
-    /// slot that already reads zero is dropped (a no-op anyway), and clearing a non-zero slot is
-    /// refused.
+    /// write. anvil keeps zero `SSTORE`s as zero leaves that proofs reject, so zeros are skipped
+    /// and clearing a non-zero slot is refused.
     async fn submit(&self, to: Address, writes: &[(B256, U256)]) -> Result<Option<B256>> {
         let mut kept = Vec::with_capacity(writes.len());
         for &(slot, value) in writes {
@@ -370,9 +336,7 @@ impl Planter {
     }
 }
 
-/// A section with interval mining paused: writes made through it land in block
-/// [`NextBlock::number`]. Dropping it without [`NextBlock::commit`] resumes interval mining in the
-/// background without mining.
+/// A section with interval mining paused whose writes land in block [`NextBlock::number`].
 #[derive(Debug)]
 pub struct NextBlock {
     /// The planter.
@@ -391,12 +355,11 @@ impl NextBlock {
         self.number
     }
 
-    /// Queues the Inbox writes of `v`, the fallback key list through the setter, into the block.
+    /// Queues the Inbox writes of `v` into the block.
     pub async fn plant_inbox(&mut self, v: &InboxValues) -> Result<()> {
         let mut writes = v.writes();
         if v.genesis.is_some() {
-            // Bind the immutable origin timestamp to the actual initialization block.
-            // Mining is paused for this section, so this explicit next timestamp is stable.
+            // The origin timestamp must equal the initialization block's; mining is paused.
             let parent = self
                 .planter
                 .l1
@@ -417,8 +380,7 @@ impl NextBlock {
         Ok(())
     }
 
-    /// Mines the block, checks every queued transaction landed in it, and resumes interval
-    /// mining (1 s); returns the block number.
+    /// Mines the block, checks every queued transaction landed in it, and resumes mining.
     pub async fn commit(mut self) -> Result<u64> {
         let planter = self.planter.clone();
         let mined = async {
@@ -462,9 +424,7 @@ mod tests {
 
     use super::*;
 
-    /// The committed artifact is the compiled source, and its ABI serves the Inbox's fallback
-    /// key interface as etna-core declares it: `getFallbackKeys()` and `FallbackKeysUpdated`
-    /// match, and `plantFallbackKeys` takes the list in its canonical encoding.
+    /// The artifact matches its source and the Inbox's fallback key ABI.
     #[test]
     fn generated_setter_matches_source_provenance() {
         let manifest: Value =
@@ -526,7 +486,6 @@ mod tests {
         assert!(InboxValues::default().writes().is_empty());
     }
 
-    /// Slot 279 is written whole, as every anchor witness proves it.
     #[test]
     fn inbox_values_write_the_minimum_total_stake_whole() {
         let v = InboxValues { min_total_stake: Some(U256::MAX), ..Default::default() };
@@ -542,19 +501,12 @@ mod tests {
         FallbackKeys::new(vec![k1]).unwrap()
     }
 
-    /// A fallback key list is planted only through the setter, which writes its hash at slot 278
-    /// itself: the list writes no raw word.
     #[test]
     fn fallback_keys_are_planted_through_the_setter() {
         let v = InboxValues { fallback_keys: Some(k1_list()), ..Default::default() };
         assert!(v.writes().is_empty());
     }
 
-    /// The genesis record writes the start write (`S | L1_0 << 48` at slot 272), generation 0's
-    /// origin start height, L1 block and, with a fallback key list, its hash as the fourth origin
-    /// word and, with the forced inclusion delay and maximum anchor age, their word as the fifth,
-    /// the start hash and state root, the configuration hash and slot 282, which holds the same
-    /// word; slot 278 is left to the setter, which plants the list.
     #[test]
     fn inbox_values_write_the_genesis_with_its_origin_and_forced_inclusion_config() {
         let genesis = GenesisRecord {
@@ -587,8 +539,7 @@ mod tests {
                 (inbox::slot(282), U256::from(10u64) | U256::from(11u64) << 48),
             ]
         );
-        // Without the genesis record, the delay and age are written to slot 282 alone, as an
-        // Inbox upgrade rewrites it: no origin record changes.
+        // Without the genesis record no origin record changes.
         let rewrite = InboxValues {
             timing: Some(GenerationTiming { forced_inclusion_delay: 12, max_anchor_age: 13 }),
             ..Default::default()

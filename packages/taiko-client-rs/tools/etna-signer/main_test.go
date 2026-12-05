@@ -20,14 +20,12 @@ import (
 	tm "github.com/cometbft/cometbft/proto/tendermint/types"
 )
 
-// serveArgs are the full serve flags, the domains log last; the absent Comet, trust and
-// supervisor sockets keep a signer that passed every startup check alive and retrying.
+// serveArgs are the full serve flags; the absent sockets keep a signer that passed every startup
+// check alive and retrying.
 func serveArgs(key, state, log string) []string {
 	return []string{"--comet-signer-addr", "unix:///nonexistent-comet.sock", "--trust-socket", "/nonexistent-trust.sock", "--supervisor-socket", "/nonexistent-supervisor.sock", "--chain-id", chain, "--priv-key", key, "--priv-state", state, "--domains-log", log}
 }
 
-// writeSignedState writes chain's schema-3 state at path holding the stock last-sign state lss,
-// bound to testInstance.
 func writeSignedState(t *testing.T, path string, lss privval.FilePVLastSignState) {
 	t.Helper()
 	state := zeroState(chain)
@@ -37,7 +35,6 @@ func writeSignedState(t *testing.T, path string, lss privval.FilePVLastSignState
 	}
 }
 
-// runSigner runs the real binary to its exit and returns the exit code and stderr.
 func runSigner(t *testing.T, args ...string) (int, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -56,7 +53,6 @@ func runSigner(t *testing.T, args ...string) (int, string) {
 	return cmd.ProcessState.ExitCode(), stderr.String()
 }
 
-// signingFiles maps every regular file under root to its bytes. Lock files carry no data.
 func signingFiles(t *testing.T, root string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -93,9 +89,7 @@ func holdLock(t *testing.T, path string) {
 	}
 }
 
-// Every lost, malformed or ambiguous signing state refuses serving with exit 3, which the
-// supervisor latches (RECOV-8.2-3); nothing is created, repaired or reset. A configuration or
-// lock error exits 1.
+// RECOV-8.2-3.
 func TestServeRefusalMatrix(t *testing.T) {
 	write := func(path, content string) {
 		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
@@ -120,7 +114,6 @@ func TestServeRefusalMatrix(t *testing.T) {
 		}
 		writeSignedState(t, l.state(chain), pv.LastSignState)
 	}
-	// schema3 is a schema-3 state for chain with fields replaced or added.
 	schema3 := func(changes map[string]any) string {
 		fields := map[string]any{"schema": 3, "chain_id": chain, "height": "0", "round": 0, "step": 0, "store_instance": "", "floor": "0", "replay": nil}
 		for key, value := range changes {
@@ -172,8 +165,6 @@ func TestServeRefusalMatrix(t *testing.T) {
 		{"unlogged-state", func(l stateLayout) []string { write(l.log, domainsLogHeader+"\n"); return nil }, 3, "not initialized"},
 		{"logged-state-missing", func(l stateLayout) []string { os.Remove(l.state(chain)); return nil }, 3, "missing"},
 		{"logged-state-directory-missing", func(l stateLayout) []string { os.RemoveAll(l.hrs); return nil }, 3, "missing"},
-		// The stock FilePV state of earlier signers, and every other schema, is refused without
-		// migration.
 		{"stock-filepv-state", func(l stateLayout) []string { write(l.state(chain), `{"height":"0","round":0,"step":0}`); return nil }, 3, "no schema"},
 		{"previous-schema", func(l stateLayout) []string { write(l.state(chain), schema3(map[string]any{"schema": 2})); return nil }, 3, "schema 2 is not 3"},
 		{"other-schema", func(l stateLayout) []string { write(l.state(chain), schema3(map[string]any{"schema": 4})); return nil }, 3, "schema 4 is not 3"},
@@ -221,13 +212,11 @@ func TestServeRefusalMatrix(t *testing.T) {
 		{"retained-fence", func(l stateLayout) []string { write(fencePath(l.state(chain)), "evidence"); return nil }, 3, "fence"},
 		// A signer that died while synchronizing its state on this boot (RECOV-8.2-3).
 		{"inflight-this-boot", func(l stateLayout) []string { write(inflightPath(l.state(chain)), bootID()+"\n"); return nil }, 3, "inflight marker"},
-		// The supervisor's marker beside the domains log outlives a fresh app store: a forced
-		// kill before the fence, or an exit 3 whose fence write failed (ACCEPTANCE §7.7).
+		// ACCEPTANCE §7.7.
 		{"retained-signer-unsafe-marker", func(l stateLayout) []string {
 			write(unsafeMarkerPath(l.log, chain), "signer did not stop within 5s of SIGTERM and was killed\n")
 			return nil
 		}, 3, "signer-unsafe marker"},
-		// Like the fence, any inode refuses, here a dangling alias.
 		{"retained-signer-unsafe-marker-alias", func(l stateLayout) []string {
 			if err := os.Symlink(filepath.Join(t.TempDir(), "absent"), unsafeMarkerPath(l.log, chain)); err != nil {
 				t.Fatal(err)
@@ -281,9 +270,7 @@ func TestServeRefusalMatrix(t *testing.T) {
 			}
 		})
 	}
-	// A healthy layout passes every check and keeps serving; a marker is per chain_id, so another
-	// chain's marker, such as an older generation's, does not refuse this one, and an inflight
-	// marker from an earlier boot is stale.
+	// Another chain's unsafe marker and an earlier boot's inflight marker do not refuse.
 	l := newStateLayout(t)
 	if err := initState(chain, l.key, l.state(chain), l.log); err != nil {
 		t.Fatal(err)
@@ -374,10 +361,7 @@ func TestHardlinkedStateCannotSplitSigningHistory(t *testing.T) {
 	}
 }
 
-// Every trust query is bounded by --trust-timeout and a signing request's whole decision by the
-// 3.5 s hold, so a refused request is answered before CometBFT's fixed 5 s signer read timeout,
-// after which Comet would retry it instead of giving up on it (SYNC-9-11). A timeout above 2 s
-// is refused at startup.
+// A refusal must be answered within 3.5 s, before Comet's 5 s signer read timeout (SYNC-9-11).
 func TestTrustTimeoutAbove2sIsRejected(t *testing.T) {
 	for _, c := range []struct {
 		timeout time.Duration
@@ -402,10 +386,7 @@ func TestTrustTimeoutAbove2sIsRejected(t *testing.T) {
 	}
 }
 
-// The binary accepts only unix:// and noise:// signer transports (START-10-6): bare tcp://,
-// whose stock listener generates a fresh identity at every start, another scheme, Noise
-// without its transport key and a key for a Unix transport are configuration errors (exit 1)
-// once the signing state checks pass, and nothing is signed or changed.
+// START-10-6.
 func TestServeRefusesUnsupportedTransports(t *testing.T) {
 	_, key, state := filePV(t)
 	transportKey := filepath.Join(t.TempDir(), "transport.json")
@@ -433,7 +414,7 @@ func TestServeRefusesUnsupportedTransports(t *testing.T) {
 	}
 }
 
-// The await-trust recovery mode is gone: the signer always connects promptly (SYNC-9-12).
+// SYNC-9-12.
 func TestAwaitTrustFlagIsGone(t *testing.T) {
 	_, key, state := filePV(t)
 	if code, stderr := runSigner(t, append(serveArgs(key, state, domainsLogOf(state)), "--await-trust")...); code == 0 || !strings.Contains(stderr, "await-trust") {

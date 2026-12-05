@@ -31,28 +31,24 @@ import (
 	"github.com/cometbft/cometbft/types"
 )
 
-// firstHeight is the fixtures' generation initial_height, above 1 as for a recovery generation
-// or a nonzero Etna start.
+// firstHeight is the fixtures' initial_height; the failure needs one above 1.
 const firstHeight = 71
 
-// firstBlockApp is a deterministic ABCI app with the Etna app's height rules: Info reports 0
-// until Commit, InitChain answers the same app hash every time, and FinalizeBlock of the first
-// block answers the same result every time (CONS-3.1-9).
+// firstBlockApp is a deterministic ABCI app with the Etna app's height rules (CONS-3.1-9).
 type firstBlockApp struct {
 	abci.BaseApplication
 	mu sync.Mutex
-	// genesisHash is InitChain's app hash, the one the first block's header carries.
+	// genesisHash is InitChain's app hash.
 	genesisHash []byte
 	// committed is 0 or firstHeight; committedHash the app hash after it.
 	committed     int64
 	committedHash []byte
 	pending       []byte
-	// salt changes the FinalizeBlock result, standing for an app that answers differently.
+	// salt changes the FinalizeBlock result.
 	salt string
-	// updates are the validator updates FinalizeBlock of the first block returns, as the Etna app
-	// does when the set it decides there differs from the genesis validators.
+	// updates are the validator updates FinalizeBlock returns.
 	updates []abci.ValidatorUpdate
-	// failInitChain makes that many InitChain calls fail, as an app that stops mid-repair.
+	// failInitChain makes that many InitChain calls fail.
 	failInitChain int
 	calls         []string
 }
@@ -155,9 +151,8 @@ type firstBlockFixture struct {
 	app    *firstBlockApp
 }
 
-// newFirstBlockFixture builds a genesis at firstHeight whose validators are n fallback keys at
-// power 1, as every generation's genesis validators are, and a first block carrying envelope,
-// committed by the first signers validators in set order.
+// newFirstBlockFixture builds a genesis of n power-1 keys at firstHeight and a first block
+// committed by the first signers validators.
 func newFirstBlockFixture(t *testing.T, n, signers int, envelope string) *firstBlockFixture {
 	t.Helper()
 	f := &firstBlockFixture{app: &firstBlockApp{genesisHash: bytes.Repeat([]byte{0x11}, 32)}}
@@ -183,8 +178,7 @@ func newFirstBlockFixture(t *testing.T, n, signers int, envelope string) *firstB
 	return f
 }
 
-// makeBlock builds the first block with envelope as its one transaction, committed by the
-// first signers genesis validators in set order.
+// makeBlock builds the first block, committed by the first signers genesis validators.
 func (f *firstBlockFixture) makeBlock(t *testing.T, envelope string, signers int) (*types.Block, *types.PartSet, types.BlockID, *types.Commit) {
 	t.Helper()
 	block, err := f.state.MakeBlock(firstHeight, []types.Tx{types.Tx(envelope)}, &types.Commit{}, nil, f.vals.GetProposer().Address)
@@ -217,8 +211,7 @@ func (f *firstBlockFixture) makeBlock(t *testing.T, envelope string, signers int
 }
 
 // home writes a stopped home as stock leaves it after a crash between saving the first block
-// and saving its state: genesis, the post-InitChain state at height 0, the block with its seen
-// commit unless withBlock is false, and a WAL.
+// and saving its state.
 func (f *firstBlockFixture) home(t *testing.T, withBlock bool) string {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "comet")
@@ -261,8 +254,7 @@ func (f *firstBlockFixture) withStores(t *testing.T, home string, visit func(sm.
 	visit(sm.NewStore(stateDB, sm.StoreOptions{}), bs.NewBlockStore(blockDB))
 }
 
-// stockHandshake runs the pinned stock Handshaker on home against app, as CometBFT does at
-// startup, and returns its error or panic.
+// stockHandshake runs the pinned stock Handshaker and returns its error or panic.
 func (f *firstBlockFixture) stockHandshake(t *testing.T, home string, app abci.Application) (err error) {
 	t.Helper()
 	f.withStores(t, home, func(states sm.Store, blocks *bs.BlockStore) {
@@ -288,7 +280,6 @@ func (f *firstBlockFixture) stockHandshake(t *testing.T, home string, app abci.A
 	return err
 }
 
-// stored reads home's state height and app hash and its block store height.
 func (f *firstBlockFixture) stored(t *testing.T, home string) (stateHeight int64, appHash []byte, storeHeight int64) {
 	t.Helper()
 	f.withStores(t, home, func(states sm.Store, blocks *bs.BlockStore) {
@@ -301,7 +292,6 @@ func (f *firstBlockFixture) stored(t *testing.T, home string) (stateHeight int64
 	return
 }
 
-// tree reads every regular file under root by its relative path.
 func tree(t *testing.T, root string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -344,12 +334,7 @@ func readInstance(t *testing.T, home string) string {
 	return strings.TrimSpace(string(raw))
 }
 
-// TestStockHandshakeStopsOnTheFirstBlockAndTheRepairResumesIt reproduces the CONS-3.1-9
-// first-block failure with the pinned stock Handshaker: initial_height 71, the block and its
-// seen commit saved, the state still at 0, so stock panics whatever the app reports. The repair
-// preserves the original stores, verifies the certified block, applies it through the app
-// (InitChain, FinalizeBlock and Commit, as stock's real-app replay would), writes a fresh store
-// instance ID, and the unmodified stock handshake then completes (vector 9.q).
+// Vector 9.q.
 func TestStockHandshakeStopsOnTheFirstBlockAndTheRepairResumesIt(t *testing.T) {
 	f := newFirstBlockFixture(t, 4, 3, "certified-envelope")
 	home := f.home(t, true)
@@ -385,16 +370,13 @@ func TestStockHandshakeStopsOnTheFirstBlockAndTheRepairResumesIt(t *testing.T) {
 		t.Fatalf("the stock handshake still stops after the repair: %v", err)
 	}
 
-	// A rerun only checks, and changes nothing, the store instance ID included.
 	again, _, err := f.repair(t, home, serve(t, f.app), "")
 	if err != nil || again.Applied != "already_repaired" || again.AppHash != want.AppHash || again.StoreInstance != "" || readInstance(t, home) != want.StoreInstance {
 		t.Fatalf("rerun %+v: %v", again, err)
 	}
 }
 
-// The repair replaces the store instance ID only once every check passed and immediately before
-// it changes the stores (RECOV-8.2-2): a refusal, whatever its cause, and a rerun that only checks
-// leave the ID the home had, so they never fence the signer needlessly.
+// RECOV-8.2-2: a refusal must not fence the signer needlessly.
 func TestRepairWritesTheStoreInstanceOnlyWhenItChangesTheStores(t *testing.T) {
 	const prior = "0123456789abcdef0123456789abcdef"
 	withInstance := func(t *testing.T, home string) {
@@ -460,9 +442,6 @@ func TestRepairWritesTheStoreInstanceOnlyWhenItChangesTheStores(t *testing.T) {
 	}
 }
 
-// When the app committed the first block before the crash, stock kept its FinalizeBlock
-// response; the repair replays that response instead of executing the block again, as stock's
-// mock-app replay does. Without the response, or with one the app's hash contradicts, it stops.
 func TestRepairReplaysTheKeptResponseOfAnAppThatCommitted(t *testing.T) {
 	for _, tc := range []struct {
 		name, kept string
@@ -511,11 +490,8 @@ func TestRepairReplaysTheKeptResponseOfAnAppThatCommitted(t *testing.T) {
 	}
 }
 
-// decidedAtTheFirstBlock is the set f's first block decides for firstHeight + 2, a staking
-// candidate set that holds f's first fallback key at another power and two keys outside the
-// genesis, and the validator updates FinalizeBlock returns to turn the genesis validators into it:
-// the shared key re-weighted, the candidate keys added and the other fallback keys removed at
-// power 0.
+// decidedAtTheFirstBlock is the set decided for firstHeight + 2 (one genesis key re-weighted, two
+// new keys, the rest removed) and the updates that produce it.
 func decidedAtTheFirstBlock(f *firstBlockFixture) (*types.ValidatorSet, []abci.ValidatorUpdate) {
 	members := []*types.Validator{
 		types.NewValidator(f.keys[0].PubKey(), 5),
@@ -532,13 +508,7 @@ func decidedAtTheFirstBlock(f *firstBlockFixture) (*types.ValidatorSet, []abci.V
 	return types.NewValidatorSet(members), updates
 }
 
-// Every generation's genesis validators are its origin record's fallback keys at power 1, and
-// FinalizeBlock of its first block returns validator updates when the set it decides for
-// firstHeight + 2 differs from them. A response kept from before the crash that carries updates
-// must equal the app's new result byte for byte, updates included, before stock ApplyBlock
-// applies it; for an app that committed, the kept response is replayed as it is. Either way stock
-// keeps that response, installs the updated set for firstHeight + 2, and the unmodified stock
-// handshake then completes.
+// A kept response's validator updates must match the app's new result byte for byte.
 func TestFirstBlockKeepsUpdates(t *testing.T) {
 	for _, tc := range []struct {
 		name, kept string
@@ -632,9 +602,7 @@ func TestFirstBlockKeepsUpdates(t *testing.T) {
 	}
 }
 
-// A kept FinalizeBlock response the state store holds but stock cannot load for the first height,
-// here one saved for another height, is refused before anything changes, for an app at 0 as for
-// one that committed: the repair never takes a kept response it cannot read for an absent one.
+// A kept response saved for another height must not be taken for an absent one.
 func TestRepairRefusesAKeptResponseItCannotLoad(t *testing.T) {
 	for _, committed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("committed %v", committed), func(t *testing.T) {
@@ -662,11 +630,7 @@ func TestRepairRefusesAKeptResponseItCannotLoad(t *testing.T) {
 	}
 }
 
-// Every validator set the checkpoint tools read has at most 128 members, the most a staking
-// candidate set or a fallback key list holds: a window frame's or a peer export's validators, each
-// set of a validator-state preimage, and the genesis validators the first-block tools certify the
-// first block with. A 129th member is refused wherever a set is read, and 128 are accepted; a
-// preimage of two 128-member sets is exactly MaxValidatorStateBytes, 33,024 bytes.
+// Every validator set the checkpoint tools read has at most 128 members.
 func TestSet129IsRefused(t *testing.T) {
 	keys := make([]Validator, 129)
 	members := make([]*types.Validator, 129)
@@ -733,9 +697,7 @@ func TestSet129IsRefused(t *testing.T) {
 	})
 }
 
-// A node whose block store never saved the first block, while the genesis validators decided it,
-// applies exactly that certified block from a peer's export instead of letting fresh rounds
-// replace it (vector 9.t); the export is the blocks.jsonl line format.
+// Vector 9.t.
 func TestRepairInstallsTheCertifiedBlockFromAPeerExport(t *testing.T) {
 	f := newFirstBlockFixture(t, 4, 3, "certified-envelope")
 	peerHome := f.home(t, true)
@@ -769,8 +731,7 @@ func TestRepairInstallsTheCertifiedBlockFromAPeerExport(t *testing.T) {
 	}
 }
 
-// damaged is commit with its first signature corrupted: it still decodes and names the same
-// BlockID, but no longer certifies it.
+// damaged is commit with its first signature corrupted; it still names the same BlockID.
 func damaged(commit *types.Commit) *types.Commit {
 	broken := commit.Clone()
 	broken.Signatures[0].Signature = append([]byte(nil), broken.Signatures[0].Signature...)
@@ -778,8 +739,7 @@ func damaged(commit *types.Commit) *types.Commit {
 	return broken
 }
 
-// stockLastCommit reconstructs home's LastCommit from its seen commit as stock consensus does
-// when it starts above the handshake (votesFromSeenCommit), returning its panic or quorum error.
+// stockLastCommit checks the seen commit as stock votesFromSeenCommit would.
 func (f *firstBlockFixture) stockLastCommit(t *testing.T, home string) (err error) {
 	t.Helper()
 	f.withStores(t, home, func(states sm.Store, blocks *bs.BlockStore) {
@@ -804,7 +764,6 @@ func (f *firstBlockFixture) stockLastCommit(t *testing.T, home string) (err erro
 	return err
 }
 
-// writeExport writes item as a peer export file.
 func writeExport(t *testing.T, item Block) string {
 	t.Helper()
 	export := filepath.Join(t.TempDir(), "first-block.json")
@@ -815,10 +774,6 @@ func writeExport(t *testing.T, item Block) string {
 	return export
 }
 
-// The stored block's seen commit is damaged while a peer's export certifies the same BlockID:
-// the repair installs the peer's verified commit as the seen commit before it touches the app,
-// so the block it applies carries a certificate stock consensus can rebuild its LastCommit from
-// (CONS-3.1-9). Before that, nothing runs: without the export it refuses with no app call.
 func TestRepairInstallsAVerifiedPeerCommitOverADamagedSeenCommit(t *testing.T) {
 	f := newFirstBlockFixture(t, 4, 3, "certified-envelope")
 	item, err := ExportFirstBlock(f.home(t, true))
@@ -861,10 +816,6 @@ func TestRepairInstallsAVerifiedPeerCommitOverADamagedSeenCommit(t *testing.T) {
 	}
 }
 
-// A home an earlier run left with the first block applied but a seen commit that does not
-// certify it (the app and EL committed, so the block cannot be applied again) converges: a rerun
-// with a peer export of the same certified block installs its commit as the seen commit and
-// checks everything else.
 func TestRepairRerunConvergesOnAnAppliedBlockWithADamagedSeenCommit(t *testing.T) {
 	f := newFirstBlockFixture(t, 4, 3, "certified-envelope")
 	item, err := ExportFirstBlock(f.home(t, true))
@@ -902,12 +853,6 @@ func TestRepairRerunConvergesOnAnAppliedBlockWithADamagedSeenCommit(t *testing.T
 	}
 }
 
-// Every check that can refuse runs before the first store write or app call: an app at another
-// height, an app that committed without a kept response and a peer export whose commit does not
-// certify its block leave the stores and the app as they were, and a state that names the first
-// block over an empty block store is not the first-block failure. A failure after the first write
-// (the app stops in InitChain after the peer's block was saved) converges on a rerun, which finds
-// the certified block in the block store.
 func TestRepairRefusesBeforeItWritesAndConvergesAfterALaterFailure(t *testing.T) {
 	f := newFirstBlockFixture(t, 4, 3, "certified-envelope")
 	item, err := ExportFirstBlock(f.home(t, true))
@@ -991,9 +936,6 @@ func TestRepairRefusesBeforeItWritesAndConvergesAfterALaterFailure(t *testing.T)
 	})
 }
 
-// Only a block that more than 2/3 of the genesis validators certified, for the full BlockID, is
-// applied; a peer's different certified block contradicts the stored one; an app whose result
-// differs from the one stock kept stops the repair before stock saves anything.
 func TestRepairRefusesUncertifiedAndContradictingFirstBlocks(t *testing.T) {
 	t.Run("two thirds not reached", func(t *testing.T) {
 		f := newFirstBlockFixture(t, 4, 2, "certified-envelope")
@@ -1048,8 +990,6 @@ func TestRepairRefusesUncertifiedAndContradictingFirstBlocks(t *testing.T) {
 	})
 }
 
-// The repair runs only offline on a stopped Comet home of a generation above height 1, and
-// never overwrites or nests its backup.
 func TestRepairRefusesARunningCometAndAnUnusableBackup(t *testing.T) {
 	f := newFirstBlockFixture(t, 1, 1, "certified-envelope")
 	home := f.home(t, true)
@@ -1093,10 +1033,6 @@ func TestRepairRefusesARunningCometAndAnUnusableBackup(t *testing.T) {
 	}
 }
 
-// The offline tools read goleveldb stores in <home>/data only. A home whose config.toml keeps its
-// stores elsewhere (another db_dir, absolute or relative, in any key spelling) or in another
-// backend is refused before anything is read, copied or written; the stock default, spelled out
-// or implied by a config without the keys or by no config.toml at all, is accepted.
 func TestFirstBlockToolsRefuseStoresOutsideTheStockDefault(t *testing.T) {
 	f := newFirstBlockFixture(t, 1, 1, "certified-envelope")
 	for _, tc := range []struct {

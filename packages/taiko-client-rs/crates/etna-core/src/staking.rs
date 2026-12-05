@@ -1,9 +1,5 @@
-//! `EtnaStaking` ERC-7201 storage layout: the candidate snapshot and key-to-seat words that nodes
-//! and guests read (Appendix B of the Etna specification).
-//!
-//! Slot arithmetic wraps in 256 bits, as Solidity storage offsets do. Words are returned whole:
-//! callers compare `snapshotHeight` with a block number in all 256 bits and check the unused bits
-//! of each record's second word themselves.
+//! `EtnaStaking` storage layout (spec appendix B): the snapshot and key-to-seat words nodes and
+//! guests read. Slot arithmetic wraps in 256 bits; words are returned whole and unmasked.
 
 use alloy_primitives::{Address, B256, U256, b256, keccak256};
 
@@ -13,16 +9,13 @@ pub const NAMESPACE: &str = "taiko.etna.staking";
 /// The ERC-7201 base slot `T` of [`NAMESPACE`], as [`erc7201_base`] computes it.
 pub const BASE: B256 = b256!("5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19e00");
 
-/// The number of snapshot seat records, one per seat number whatever the contract's seat limit
-/// is; seat numbers are below this count.
+/// The number of snapshot seat records, whatever the contract's seat limit.
 pub const RECORD_COUNT: usize = 128;
 
-/// The number of words one candidate snapshot read takes: `snapshotHeight`,
-/// `snapshotTotalStake` and two words per seat record.
+/// The number of words in one snapshot read.
 pub const SNAPSHOT_SLOT_COUNT: usize = 2 + 2 * RECORD_COUNT;
 
-/// The ERC-7201 base slot of `namespace`:
-/// `keccak256(abi.encode(uint256(keccak256(namespace)) - 1)) & ~bytes32(uint256(0xff))`.
+/// The ERC-7201 base slot of `namespace`.
 pub fn erc7201_base(namespace: &str) -> B256 {
     let id = U256::from_be_bytes(keccak256(namespace).0);
     let mut base = keccak256(B256::from(id.wrapping_sub(U256::from(1))));
@@ -45,8 +38,7 @@ pub fn snapshot_total_stake_slot() -> B256 {
     base_plus(1)
 }
 
-/// The slot of the live key-to-seat value of consensus key address `ck_addr`:
-/// `keccak256(abi.encode(ck_addr, T + 2))`. Its word decodes with [`decode_seat`].
+/// The slot of the live key-to-seat word of `ck_addr` (mapping at `T + 2`).
 pub fn key_to_seat_slot(ck_addr: Address) -> B256 {
     let mut preimage = [0u8; 64];
     preimage[..32].copy_from_slice(ck_addr.into_word().as_slice());
@@ -54,22 +46,15 @@ pub fn key_to_seat_slot(ck_addr: Address) -> B256 {
     keccak256(preimage)
 }
 
-/// The two slots of snapshot seat record `seat`, `[T + 3 + 2 * seat, T + 4 + 2 * seat]`.
-///
-/// Word one is `ckX`; word two packs `ckPrefix` (bits 0–7) and power (bits 8–71) with every other
-/// bit zero. A record whose two words are both zero is an empty seat.
-///
-/// # Panics
-///
-/// If `seat` is not below [`RECORD_COUNT`]: those slots hold no seat record.
+/// The two slots of snapshot seat record `seat`: `ckX`, then `ckPrefix | power << 8`. Two zero
+/// words are an empty seat.
 pub fn record_slots(seat: u8) -> [B256; 2] {
     assert!(usize::from(seat) < RECORD_COUNT, "seat {seat} has no snapshot record");
     let first = 3 + 2 * u64::from(seat);
     [base_plus(first), base_plus(first + 1)]
 }
 
-/// Every slot of one candidate snapshot read, in read order: `snapshotHeight`,
-/// `snapshotTotalStake`, then word one and word two of each record from seat 0 to seat 127.
+/// Every slot of one snapshot read: the two header words, then each record by seat.
 pub fn snapshot_slots() -> [B256; SNAPSHOT_SLOT_COUNT] {
     let mut slots = [B256::ZERO; SNAPSHOT_SLOT_COUNT];
     slots[0] = snapshot_height_slot();
@@ -81,12 +66,8 @@ pub fn snapshot_slots() -> [B256; SNAPSHOT_SLOT_COUNT] {
     slots
 }
 
-/// The seat a live key-to-seat word names, or `None` when the key holds no seat or the word is
-/// malformed.
-///
-/// The word packs `holdsSeat` (bits 0–7) and the seat number (bits 8–15) with every bit from 16 up
-/// zero. It is well formed and names a seat only when `holdsSeat` is 1, the seat number is below
-/// [`RECORD_COUNT`] and the high bits are zero; a key holding no seat maps to the zero word.
+/// The seat a key-to-seat word (`holdsSeat | seat << 8`) names, or `None` when the key holds no
+/// seat or the word is malformed.
 pub fn decode_seat(word: U256) -> Option<u8> {
     let holds_seat = word.byte(0);
     let seat = word.byte(1);
@@ -101,24 +82,22 @@ pub struct StakingWords {
     pub snapshot_height: U256,
     /// The word at `T + 1`, `snapshotTotalStake`.
     pub total_stake: U256,
-    /// Each seat record's two words, indexed by seat number: `[ckX, packed ckPrefix and power]`.
+    /// Each seat record's two words, by seat.
     pub records: [[U256; 2]; RECORD_COUNT],
 }
 
 impl StakingWords {
-    /// The snapshot from `values` read at [`snapshot_slots`], in that order; `None` unless there
-    /// are exactly [`SNAPSHOT_SLOT_COUNT`] values.
+    /// The snapshot from the values read at [`snapshot_slots`]; `None` on a wrong count.
     pub fn from_snapshot_values(values: &[U256]) -> Option<Self> {
         if values.len() != SNAPSHOT_SLOT_COUNT {
             return None;
         }
         let mut records = [[U256::ZERO; 2]; RECORD_COUNT];
-        // The length check leaves exactly two words for each record after the header.
         records.copy_from_slice(values[2..].as_chunks::<2>().0);
         Some(Self { snapshot_height: values[0], total_stake: values[1], records })
     }
 
-    /// A snapshot with the given header words and every seat record empty (all zero).
+    /// A snapshot with these header words and every seat empty.
     pub fn header_only(snapshot_height: U256, total_stake: U256) -> Self {
         Self { snapshot_height, total_stake, records: [[U256::ZERO; 2]; RECORD_COUNT] }
     }
@@ -146,7 +125,6 @@ mod tests {
             snapshot_total_stake_slot(),
             b256_at("/staking_layout/snapshot_total_stake_slot")
         );
-        // The key-to-seat mapping's base slot, T + 2.
         assert_eq!(at(2), b256_at("/staking_layout/key_seat_slot"));
     }
 
@@ -172,7 +150,6 @@ mod tests {
         record_slots(128);
     }
 
-    /// The key-to-seat slot of each shared vector address, the first the key of secret one.
     #[test]
     fn key_to_seat_slot_of_the_key_of_secret_one() {
         assert_eq!(
@@ -191,21 +168,18 @@ mod tests {
         for (word, seat) in [(0x0501, 5), (0x0301, 3), (0x7f01, 127), (0x6401, 100), (0x0001, 0)] {
             assert_eq!(decode_seat(U256::from(word)), Some(seat), "word {word:#x}");
         }
-        // Not holding a seat, a holdsSeat flag other than one, a seat at or above the record
-        // count, a nonzero bit from bit 16 up, and a released seat that kept its number.
+        // No seat, flag 2, seat 128, bit 16 set, released seat that kept its number.
         for word in [0, 0x0302, 0x8001, 0x10301, 0x0500] {
             assert_eq!(decode_seat(U256::from(word)), None, "word {word:#x}");
         }
         assert_eq!(decode_seat(U256::MAX), None);
         assert_eq!(decode_seat((U256::from(1) << 255) | U256::from(0x0501)), None);
-        // The shared key-to-seat words, each with its seat or none.
         for index in 0..len_at("/staking_layout/key_seat_words") {
             let path = format!("/staking_layout/key_seat_words/{index}");
             let seat =
                 vector(&format!("{path}/seat")).as_str().map(|seat| seat.parse::<u8>().unwrap());
             assert_eq!(decode_seat(word_at(&format!("{path}/word"))), seat, "{path}");
         }
-        // The packed holdsSeat flag and seat number.
         for index in 0..len_at("/packed_words/staking_key_seat") {
             let path = |field: &str| format!("/packed_words/staking_key_seat/{index}/{field}");
             assert_eq!(u64_at(&path("holds_seat")), 1);

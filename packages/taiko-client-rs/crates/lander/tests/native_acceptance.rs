@@ -155,8 +155,7 @@ async fn four_validator_native_consensus_fees_fi_landing_and_restart() -> Result
     c.wait_for_height(fi_height + 1).await?;
     assert_eq!(c.cmt.envelope(fi_height).await?.block.transactions[0].as_ref(), raw);
     c.wait_for_height(18.max(fi_height + 1)).await?;
-    // `minTotalStake` is 2^256 − 1 and no bond is registered, so no candidate is usable and the
-    // origin fallback keys, which the anchors keep proving, sign every height.
+    // `minTotalStake` is 2^256 − 1 and no bond is registered: the fallback keys sign throughout.
     assert_eq!(c.cmt.validators(Some(15)).await?, c.cmt.validators(Some(1)).await?);
     let trust_path = c.app_dir(0).join("checkpoint-trust.sock");
     let before_timeout = trust_timeout::observe(&trust_path).await?;
@@ -168,9 +167,7 @@ async fn four_validator_native_consensus_fees_fi_landing_and_restart() -> Result
         timeout.ready_when_delayed.load(std::sync::atomic::Ordering::SeqCst),
         "the actual app stayed Ready at the failed signer-specific query"
     );
-    // The supervisor starts Comet only after the fresh session is Ready; recovery is complete
-    // once that Comet serves again and its signer signs above the refused step, with no
-    // further refusal and restart.
+    // Recovery is complete once Comet serves again and signs above the refused step.
     let refused_height = hrs["height"].as_str().unwrap().parse::<u64>()?;
     wait_until(
         "recovered validator signs above the refused step",
@@ -193,8 +190,7 @@ async fn four_validator_native_consensus_fees_fi_landing_and_restart() -> Result
         .await?;
     assert_eq!(p.get_balance(f.admin).await?, treasury_before + fi_fee);
     mine_l1_blocks(p, 3).await?;
-    // Landing observes peer 0. The other three can decide a block before peer 3 has
-    // executed it, so establish the offline validator's own durable baseline before stopping.
+    // The other three can decide a block before peer 3 executes it: take its own baseline first.
     let first_height = first.batch.input.lastHeight.to::<u64>();
     let history = abci::Store::new(c.app_dir(3));
     let hrs_path = c.signing_state_path(3);
@@ -261,9 +257,7 @@ async fn four_validator_native_consensus_fees_fi_landing_and_restart() -> Result
         "registered key changed across peer 3 restart at {}",
         key_path.display()
     );
-    // Restart never rewrites a committed Comet block ID. Commits delete one only once the
-    // committed anchor's checkpoint has passed its segment, after saving that state, so read the
-    // record before the state.
+    // Commits delete a Comet block ID only after saving the state past it: read the record first.
     match history.load_comet_hash(first_height)? {
         Some(hash) => assert_eq!(hash, local_hash),
         None => {
@@ -292,13 +286,8 @@ async fn four_validator_native_consensus_fees_fi_landing_and_restart() -> Result
     f.anvil.stop().await
 }
 
-/// The four fallback keys also register bonds of two minStakes each, owned by the four harness
-/// stakers, after the DAO lowered `minTotalStake` to seven minStakes: the candidate, the same keys
-/// at their stakes' power, signs from X + 3, X being the last registration's block, through one
-/// update list that re-weights every key. The lander lands a batch across that switch; one bond
-/// then exits in block E, the fallback keys sign again from E + 3, and the next batch, which
-/// rebuilds the landed checkpoint's candidate sets from `/validators`, lands across the switch
-/// back.
+/// The fallback keys also bond, so the candidate is the same keys re-weighted from X + 3; an exit
+/// at E switches back from E + 3. A batch lands across each switch.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn four_validator_landing_across_candidate_and_fallback_switches() -> Result<()> {
@@ -306,8 +295,7 @@ async fn four_validator_landing_across_candidate_and_fallback_switches() -> Resu
     let f = ContractFixture::deploy_validators(4).await?;
     let p = &f.anvil.provider;
     set_interval_mining(p, 1).await?;
-    // Before consensus starts, so every anchor proves the lowered minimum: none of the blocks
-    // before X has the four bonds in its snapshot.
+    // Before consensus starts, so every anchor proves the lowered minimum.
     let staking_params = {
         let staking = Staking::new(vec![f.l2.provider.clone()], f.params.staking).await?;
         staking.params().await?

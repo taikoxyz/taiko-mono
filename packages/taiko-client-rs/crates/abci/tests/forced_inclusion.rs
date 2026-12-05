@@ -1,10 +1,7 @@
 //! Docker scenarios: forced inclusion and anchor freshness on the ABCI devnet.
 //!
-//! [`Planter::plant_forced_transaction`](test_harness::Planter::plant_forced_transaction) writes
-//! one calldata entry and its admission event into the setter-planted Inbox. Proposers retrieve
-//! the exact bytes from L1 logs and carry them with the authenticated entry proof. A canonical
-//! transaction included at position zero may consume its entry before the 10 s delay; the delay
-//! determines when an absent transaction requires a skip decision.
+//! Included at position zero, a transaction may consume its entry before the delay; the delay
+//! only decides when an absent one requires a skip.
 
 use std::{
     collections::BTreeSet,
@@ -20,21 +17,19 @@ use test_harness::{
     mine_l1_blocks, sign_transfer, wait_until,
 };
 
-/// The forced inclusion delay of generation 0's origin record in the forced inclusion scenarios,
-/// in seconds.
+/// Generation 0's forced inclusion delay, in seconds.
 const DELAY: u64 = 10;
 
-/// The recipient of the forced transfers (a fresh account).
+/// A fresh account.
 const RECIPIENT: Address = address!("00000000000000000000000000000000000f0ced");
 
-/// The value of each forced transfer, in wei.
+/// Wei.
 const VALUE: u64 = 4_242;
 
-/// The `/status` halt reason of the anchor freshness rule (`RuleViolation::AnchorTooOld`).
+/// The `/status` halt reason of `RuleViolation::AnchorTooOld`.
 const ANCHOR_TOO_OLD: &str = "anchor_too_old";
 
-/// Waits until L2 node 0 holds a successful receipt of `tx`; returns its block number. Fails
-/// after `timeout`, or at once when an app halts.
+/// Returns the block of `tx`'s successful receipt on node 0; fails at once when an app halts.
 async fn wait_for_inclusion(devnet: &Devnet, tx: B256, timeout: Duration) -> anyhow::Result<u64> {
     let l2 = devnet.l2_provider(0);
     let (l2, validators) = (&l2, devnet.keys().len());
@@ -57,7 +52,6 @@ async fn wait_for_inclusion(devnet: &Devnet, tx: B256, timeout: Duration) -> any
     receipt.block_number.context("receipt without a block number")
 }
 
-/// The timestamp of anvil's block `n`.
 async fn l1_timestamp(devnet: &Devnet, n: u64) -> anyhow::Result<u64> {
     let block = devnet
         .l1()
@@ -67,14 +61,8 @@ async fn l1_timestamp(devnet: &Devnet, n: u64) -> anyhow::Result<u64> {
     Ok(block.header.timestamp)
 }
 
-/// Plants `count` forced transfers of [`VALUE`] to [`RECIPIENT`] from the funded dev account,
-/// one per L1 admission transaction, and waits up to `timeout` for the last to execute.
-///
-/// Checks strictly increasing inclusion heights in queue order, each block's exact transaction,
-/// sender/recipient balance changes including gas, an anchor no older than the entry's submission,
-/// and the entry index and transaction-bearing witness. Earlier pending witnesses carry entry 0's
-/// bytes. Returns the actual receipt heights, which need not be consecutive; early inclusion is
-/// allowed.
+/// Plants `count` forced transfers and checks their inclusion in queue order; returns the
+/// receipt heights, which need not be consecutive.
 async fn force_transfers(
     devnet: &Devnet,
     count: u64,
@@ -177,16 +165,13 @@ async fn calldata_forced_inclusion_executes_and_replays() -> anyhow::Result<()> 
 
     let forced = force_transfers(&devnet, 1, Duration::from_secs(DELAY + 30)).await?[0];
 
-    // The entry is consumed: later blocks carry no forced witness.
     devnet.wait_for_height(0, forced + 3, Duration::from_secs(30)).await?;
     for h in forced + 1..=forced + 3 {
         let envelope = devnet.cmt(0).envelope(h).await?;
         assert_eq!(envelope.forced, None, "block {h} carries a forced witness");
     }
 
-    // Crash replay: the app loses its state and replays every block, the forced one included,
-    // through a cold FinalizeBlock that rebuilds the forced block on its parent while the EL's
-    // head is far above it.
+    // Cold replay rebuilds the forced block on its parent while the EL's head is far above it.
     let (before, restored) = devnet.replay_after_state_loss(0).await?;
     assert!(before.last_height > forced, "the crash is past the forced block");
     assert_eq!(before.forced_cursor, 1, "the persisted forced inclusion cursor");
@@ -199,14 +184,11 @@ async fn calldata_forced_inclusion_executes_and_replays() -> anyhow::Result<()> 
     Ok(())
 }
 
-/// With L1 paused, logical parent-plus-one timestamps reach the valid 1152-second anchor age
-/// minimum at a fast commit cadence. Only freshness can stop this chain: its unsettled limit
-/// exceeds the number of blocks needed to reach the boundary. Advancing the test L1 clock to
-/// the stopped L2 head then finalizing fresh L1 blocks permits consensus to resume.
+/// With L1 paused, parent-plus-one timestamps reach the 1152 s anchor age minimum quickly; the
+/// unsettled limit is set high enough that only freshness can stop the chain.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn stale_l1_finality_pauses_and_resumes_l2() -> anyhow::Result<()> {
-    /// Bounded time to produce the logical seconds needed to reach the valid minimum.
     const FRESHNESS_TIMEOUT: Duration = Duration::from_secs(300);
     let started = Instant::now();
     let spec = DevnetSpec {
@@ -228,7 +210,6 @@ async fn stale_l1_finality_pauses_and_resumes_l2() -> anyhow::Result<()> {
     let paused_at = devnet.cmt(0).latest_height().await?;
     eprintln!("L1 paused at finalized {frozen}, CometBFT height {paused_at}");
 
-    // The chain stops once its anchor is too old.
     let d = &devnet;
     wait_until(
         "the anchor freshness halt",
@@ -264,8 +245,7 @@ async fn stale_l1_finality_pauses_and_resumes_l2() -> anyhow::Result<()> {
     let age = head.header.timestamp.saturating_sub(l1_timestamp(&devnet, anchor).await?);
     assert!(age <= spec.max_anchor_age, "head {stalled_at} is {age} s younger than its anchor");
 
-    // Fast L2 logical time is ahead of wall time. Move the ephemeral L1 clock to that timestamp
-    // and mine enough blocks for its two-block finality delay before resuming interval mining.
+    // L2 time is ahead of wall time: move the L1 clock there and mine past its 2-block finality.
     anvil_request::<serde_json::Value>(
         l1,
         "evm_setNextBlockTimestamp",

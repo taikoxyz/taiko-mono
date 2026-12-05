@@ -1,6 +1,5 @@
-// Regenerates validator-state vectors using stock CometBFT v0.40.0.
-// Invoke generate.sh. Only exported types.ValidatorSet methods run, in the order
-// state/execution.go updateState and state/state.go MakeGenesisState call them.
+// Regenerates validator-state vectors with stock CometBFT v0.40.0 types.ValidatorSet, in the
+// order updateState and MakeGenesisState call it. Invoke generate.sh.
 package main
 
 import (
@@ -20,17 +19,15 @@ import (
 	"github.com/cometbft/cometbft/types"
 )
 
-// update is one (key, power) change, as committee::validator_updates returns it; at a case's
-// first step it is a genesis member.
+// update is one (key, power) change; at a case's first step it is a genesis member.
 type update struct {
 	KeyHex string
 	Power  int64
 }
 
-// step is the state after one height, or the error that height's updates raise. The first
-// step of a case is its genesis. Updates are comma-separated `key:power` items and sets are
-// comma-separated `key:power:priority` items in set order, where key indexes the top-level
-// key table: strings, which the repository's JSON formatter never rewraps.
+// step is the state after one height, or the error its updates raise; the first is genesis.
+// Items are `key:power` / `key:power:priority` indexes into the key table, kept as strings so
+// the JSON formatter never rewraps them.
 type step struct {
 	Updates         string  `json:"updates"`
 	Height          *uint64 `json:"height,omitempty"`
@@ -41,9 +38,8 @@ type step struct {
 	Error           string  `json:"error,omitempty"`
 }
 
-// rpcRebuild is what LoadValidators (the /validators RPC) returns for the set the live state
-// holds as `next` at step Step: the full set stored at ChangeStep, advanced Blocks heights by
-// one IncrementProposerPriority(Blocks).
+// rpcRebuild is what LoadValidators returns for the live `next` at Step: the set stored at
+// ChangeStep advanced by one IncrementProposerPriority(Blocks).
 type rpcRebuild struct {
 	Seed           uint64 `json:"seed"`
 	ChangeStep     int    `json:"change_step"`
@@ -53,8 +49,7 @@ type rpcRebuild struct {
 	BulkProposer   int    `json:"bulk_proposer"`
 }
 
-// vcase is one named sequence of steps. ValidatorsHash is the stock ValidatorSet.Hash() of the
-// genesis set, recorded for a case without updates, where every set has that hash.
+// vcase is one named sequence of steps; ValidatorsHash is the genesis set's hash.
 type vcase struct {
 	Name           string      `json:"name"`
 	Steps          []step      `json:"steps"`
@@ -68,24 +63,20 @@ func must(err error) {
 	}
 }
 
-// byteSeeds is the number of seeds whose secret repeats one byte. The random cases draw from
-// these seeds only.
+// byteSeeds is the number of seeds whose secret repeats one byte.
 const byteSeeds = 255
 
 // maxSetMembers is the largest set that signs an Etna block.
 const maxSetMembers = 128
 
-// pool[s] is the public key of GenPrivKeySecp256k1Eth(secret(s)), s in 1..256, so seeds 1..128
-// and 129..256 are two disjoint sets of maxSetMembers keys. The key table lists them in seed
-// order, so key index s-1 is seed s.
+// pool[s] is the public key of secret(s), s in 1..256; key table index s-1 is seed s.
 var (
 	pool     [byteSeeds + 2]crypto.PubKey
 	keyTable []string
 	keyIndex = map[string]int{}
 )
 
-// secret is 32 repetitions of byte s for s in 1..255, and the 32-byte big-endian encoding of s
-// for s = 256.
+// secret is byte s repeated 32 times, or s big-endian in 32 bytes for s = 256.
 func secret(s int) []byte {
 	if s <= byteSeeds {
 		return bytes.Repeat([]byte{byte(s)}, 32)
@@ -104,7 +95,6 @@ func init() {
 	}
 }
 
-// encodeUpdates lists updates as `key:power` items, in their order.
 func encodeUpdates(updates []update) string {
 	items := make([]string, len(updates))
 	for i, u := range updates {
@@ -117,7 +107,6 @@ func encodeUpdates(updates []update) string {
 	return strings.Join(items, ",")
 }
 
-// member is a committee member: a pool key seed and its voting power.
 type member struct {
 	seed  int
 	power int64
@@ -147,10 +136,8 @@ func validators(updates []update) []*types.Validator {
 	return out
 }
 
-// validatorUpdates restates a committee change in full: every old member at power 0, overwritten
-// by the new committee's members, sorted by compressed key; nothing when the two committees are
-// identical. Unchanged members repeat their power, which stock CometBFT treats as the difference
-// alone that committee::validator_updates returns.
+// validatorUpdates restates a committee change in full, sorted by compressed key; stock treats
+// the repeated unchanged powers like the difference alone.
 func validatorUpdates(old, new []member) []update {
 	same := len(old) == len(new)
 	byKey := map[string]int64{}
@@ -177,10 +164,8 @@ func validatorUpdates(old, new []member) []update {
 	return sortedUpdates(byKey)
 }
 
-// diffUpdates is the difference alone, as committee::validator_updates returns it: a key that
-// leaves at power 0, a new key or a changed power at its new power and no unchanged member,
-// sorted by compressed key. A key in both committees at different powers is re-weighted by one
-// entry, never removed.
+// diffUpdates is the difference alone, as committee::validator_updates returns it, sorted by
+// compressed key.
 func diffUpdates(old, new []member) []update {
 	byKey := map[string]int64{}
 	for _, m := range old {
@@ -197,7 +182,6 @@ func diffUpdates(old, new []member) []update {
 	return sortedUpdates(byKey)
 }
 
-// sortedUpdates lists byKey's updates sorted by compressed key.
 func sortedUpdates(byKey map[string]int64) []update {
 	keys := make([]string, 0, len(byKey))
 	for key := range byKey {
@@ -218,8 +202,7 @@ type chain struct {
 	steps     []step
 }
 
-// snapshot lists a set as `key:power:priority` items in set order, with the index of its
-// stored proposer.
+// snapshot lists a set as `key:power:priority` items with its stored proposer's index.
 func snapshot(vals *types.ValidatorSet) (string, *int) {
 	if vals.Proposer == nil {
 		panic("no stored proposer")
@@ -250,9 +233,7 @@ func (c *chain) record(updates []update) {
 	c.steps = append(c.steps, s)
 }
 
-// genesis is MakeGenesisState: Validators = NewValidatorSet(vals), NextValidators =
-// NewValidatorSet(vals).CopyIncrementProposerPriority(1). NewValidatorSet panics on invalid
-// members; the panic is recorded as the step's error and ends the case.
+// genesis is MakeGenesisState; a NewValidatorSet panic is recorded as the step's error.
 func genesis(height uint64, list []update) (c *chain, ok bool) {
 	c = &chain{height: height}
 	defer func() {
@@ -267,9 +248,7 @@ func genesis(height uint64, list []update) (c *chain, ok bool) {
 	return c, true
 }
 
-// advance is updateState for height+1: next' = NextValidators.Copy(), updated with the
-// change set if there is one, then IncrementProposerPriority(1); Validators' =
-// NextValidators.Copy(). An UpdateWithChangeSet error is recorded and ends the case.
+// advance is updateState for height+1; an UpdateWithChangeSet error is recorded.
 func (c *chain) advance(updates []update) bool {
 	n := c.next.Copy()
 	if len(updates) > 0 {
@@ -317,7 +296,6 @@ func start(height uint64, list ...member) *chain {
 	return c
 }
 
-// seedOf is the pool seed of key.
 func seedOf(key crypto.PubKey) int {
 	for s := 1; s < len(pool); s++ {
 		if bytes.Equal(pool[s].Bytes(), key.Bytes()) {
@@ -364,8 +342,7 @@ func namedCases() []vcase {
 	c.idle(1)
 	cases = append(cases, c.done("genesis_120"))
 
-	// One heavy add starts at -(P + P>>3), below every existing priority, and is still the
-	// lowest after the height's IncrementProposerPriority(1).
+	// A heavy add starts at -(P + P>>3) and stays the lowest after one increment.
 	old := []member{{1, 40}, {2, 30}, {3, 20}, {4, 10}}
 	c = start(0, old...)
 	c.idle(3)
@@ -382,7 +359,6 @@ func namedCases() []vcase {
 	c.idle(3)
 	cases = append(cases, c.done("added_member_ends_lowest"))
 
-	// The change set removes the proposer stored in the NextValidators it applies to.
 	old = []member{{1, 25}, {2, 25}, {3, 25}, {4, 25}}
 	c = start(0, old...)
 	c.idle(2)
@@ -404,8 +380,6 @@ func namedCases() []vcase {
 	c.idle(4)
 	cases = append(cases, c.done("power_only_change"))
 
-	// A lone same-power entry, then a full restatement where unchanged members repeat their
-	// power next to a real change.
 	old = []member{{1, 10}, {2, 20}, {3, 30}}
 	c = start(0, old...)
 	c.idle(2)
@@ -415,10 +389,8 @@ func namedCases() []vcase {
 	c.idle(2)
 	cases = append(cases, c.done("same_power_update"))
 
-	// A 1,000,000 member joins three power-1 members at -(P + P>>3) and swings by a million
-	// per height. Dropping it to power 1 leaves priorities about 10^5 times wider than
-	// 2·total, so UpdateWithChangeSet rescales by a large ratio; raising it back restarts the
-	// swing from that tiny window.
+	// Dropping a 1,000,000 member to power 1 leaves priorities ~10^5 times wider than 2·total,
+	// forcing a large rescale.
 	low := []member{{1, 1}, {2, 1}, {3, 1}, {4, 1}}
 	high := []member{{1, 1}, {2, 1}, {3, 1}, {4, 1_000_000}}
 	c = start(0, low[:3]...)
@@ -441,8 +413,7 @@ func namedCases() []vcase {
 	c.idle(5)
 	cases = append(cases, c.done("priority_ties"))
 
-	// Total MaxTotalVotingPower - 1; replacing a third keeps it there while the updated total
-	// before removals, which prices the new member, is about 4/3 of the maximum.
+	// The total before removals, which prices the new member, is about 4/3 of the maximum.
 	third := maxTotal / 3
 	old = []member{{1, third}, {2, third}, {3, maxTotal - 2*third - 1}}
 	c = start(0, old...)
@@ -458,8 +429,7 @@ func namedCases() []vcase {
 	c.idle(3)
 	cases = append(cases, c.done("full_replacement"))
 
-	// The cases below record the difference alone at each height, as FinalizeBlock returns it.
-	// One member re-weighted at each of ten consecutive heights.
+	// The cases below record the difference alone, as FinalizeBlock returns it.
 	current := []member{{1, 10}, {2, 20}, {3, 30}, {4, 40}}
 	c = start(0, current...)
 	for h := 1; h <= 10; h++ {
@@ -474,8 +444,6 @@ func namedCases() []vcase {
 	}
 	cases = append(cases, c.done("per_block_diff_ten_heights"))
 
-	// A mode switch between two disjoint sets of the maximum size: seeds 1..128 at power 1, as
-	// fallback keys sign, then seeds 129..256 through one list of 128 removals and 128 additions.
 	first := make([]member, maxSetMembers)
 	second := make([]member, maxSetMembers)
 	for i := range maxSetMembers {
@@ -488,8 +456,6 @@ func namedCases() []vcase {
 	c.idle(2)
 	cases = append(cases, c.done("replace_128_with_128_other_keys"))
 
-	// Key 1 signs at power 1 among four fallback keys, then at 250,000 as the only seat key:
-	// one list re-weights it and removes the other three.
 	fallback := []member{{1, 1}, {2, 1}, {3, 1}, {4, 1}}
 	c = start(0, fallback...)
 	c.idle(1)
@@ -497,9 +463,7 @@ func namedCases() []vcase {
 	c.idle(2)
 	cases = append(cases, c.done("fallback_key_reweighted_as_seat_key"))
 
-	// maxSetMembers members at MaxTotalVotingPower: member i (seed i + 1) has power
-	// 2^53 + (i mod 64) - 32 for i < 127 and member 127 the rest, 2^53 + 94, so equal powers
-	// come in pairs ordered by address.
+	// Total exactly MaxTotalVotingPower; equal powers come in pairs, ordered by address.
 	maximum := make([]member, maxSetMembers)
 	var sum int64
 	for i := range maxSetMembers - 1 {
@@ -514,13 +478,9 @@ func namedCases() []vcase {
 	maxCase.ValidatorsHash = hash
 	cases = append(cases, maxCase)
 
-	// Whole-set switches at maxSetMembers members between seeds 129..256 at power 1, as the
-	// fallback keys sign, and the maximum set at MaxTotalVotingPower, each way one list of 128
-	// removals and 128 additions whose total before the removals is MaxTotalVotingPower + 128.
-	// Stock verifyUpdates checks the total after the removals, and computeNewPriorities prices
-	// every new member with the total before them. Then the same switches with a maximum set
-	// whose last member is seed 129, a fallback key re-weighted rather than removed, so the
-	// rescale after each weighs that key's own priority against the new members' price.
+	// Whole-set switches whose total before removals exceeds MaxTotalVotingPower: stock checks
+	// the total after removals but prices new members with the one before. The sharing set
+	// re-weights one fallback key instead of removing it.
 	fallbackKeys := make([]member, maxSetMembers)
 	for i := range maxSetMembers {
 		fallbackKeys[i] = member{maxSetMembers + i + 1, 1}
@@ -569,8 +529,7 @@ func namedCases() []vcase {
 	return cases
 }
 
-// totalBeforeRemovals is the total voting power of vals once updates are applied and before
-// their removals are, as stock verifyUpdates returns it.
+// totalBeforeRemovals is stock verifyUpdates' total with updates applied, removals not yet.
 func totalBeforeRemovals(vals *types.ValidatorSet, updates []update) int64 {
 	total := vals.TotalVotingPower()
 	for _, v := range validators(updates) {
@@ -585,7 +544,6 @@ func totalBeforeRemovals(vals *types.ValidatorSet, updates []update) int64 {
 	return total
 }
 
-// priorityDiff is the max-min spread of a set's priorities.
 func priorityDiff(vals *types.ValidatorSet) int64 {
 	lo, hi := int64(math.MaxInt64), int64(math.MinInt64)
 	for _, v := range vals.Validators {
@@ -594,7 +552,6 @@ func priorityDiff(vals *types.ValidatorSet) int64 {
 	return hi - lo
 }
 
-// fuzz draws the random parts of the vectors from one seeded generator.
 type fuzz struct{ *rand.Rand }
 
 // committee draws distinct keys of the byte seeds with powers 1..100.
@@ -607,9 +564,7 @@ func (f fuzz) committee(lo, hi int) []member {
 	return out
 }
 
-// next draws a committee switch: each member leaves with probability 3/10, changes its power
-// with probability 3/10 and otherwise keeps it; up to 5 fresh keys join. It never empties the
-// set.
+// next draws a committee switch that never empties the set.
 func (f fuzz) next(old []member) []member {
 	var out []member
 	in := map[int]bool{}
@@ -639,7 +594,6 @@ func (f fuzz) next(old []member) []member {
 	return out
 }
 
-// randomCases are sequences of 50 heights with a committee switch every 5 to 20 heights.
 func randomCases() []vcase {
 	f := fuzz{rand.New(rand.NewPCG(22280, 2026))}
 	var cases []vcase
@@ -663,12 +617,8 @@ func randomCases() []vcase {
 	return cases
 }
 
-// rpcRebuildDiverges finds the first seed s whose random committee (4 to 12 members),
-// after 0 to 10 idle heights and one switch, has a height within 1,000 where the
-// LoadValidators rebuild differs from the live state. LoadValidators reads the full set
-// stored at the change (NextValidators after the switch's height, stored for that height + 2)
-// and calls IncrementProposerPriority(k) once for the k heights since: one rescale for all
-// k, where updateState rescales at every height.
+// rpcRebuildDiverges finds the first seed whose LoadValidators rebuild differs from the live
+// state: it increments k heights with one rescale, where updateState rescales every height.
 func rpcRebuildDiverges() vcase {
 	for seed := uint64(1); seed <= 100_000; seed++ {
 		f := fuzz{rand.New(rand.NewPCG(22280, seed))}

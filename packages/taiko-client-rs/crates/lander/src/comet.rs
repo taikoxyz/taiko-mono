@@ -34,29 +34,27 @@ pub trait CometSource: Send + Sync {
     async fn status(&self) -> Result<CometStatus>;
     /// Reads a complete block and its decision certificate at exactly `height`.
     async fn block(&self, height: u64) -> Result<CertifiedBlock>;
-    /// Reads the raw validator-state preimage (ENC-A-29a) the app reports after `height`, any
-    /// height it retains (`/val_state/<height>`), unauthenticated. A rejected query or an
-    /// unreachable node is [`LanderError::Temporary`].
+    /// Reads the unauthenticated validator-state preimage (ENC-A-29a) after `height`. Every
+    /// failure is [`LanderError::Temporary`].
     async fn val_state(&self, height: u64) -> Result<Vec<u8>>;
-    /// Reads the validator set, keys and powers in the node's order, that the node stored for
-    /// `height` (`/validators`), unauthenticated: the caller checks it against the hash a header
-    /// commits. An answer of more than [`MAX_SET_MEMBERS`] members, which no signing set holds,
-    /// is refused as [`LanderError::Encoding`], as is a malformed page.
+    /// Reads the unauthenticated keys and powers stored for `height` (`/validators`), in the
+    /// node's order; the caller checks them against a header. More than [`MAX_SET_MEMBERS`]
+    /// members or a malformed page is [`LanderError::Encoding`].
     async fn archive_validators(&self, height: u64) -> Result<Vec<(ConsensusKey, u64)>>;
 }
 
-/// A typed HTTP adapter that bounds the complete response body before JSON decoding.
+/// HTTP JSON-RPC source with a bounded response body.
 #[derive(Clone, Debug)]
 pub struct HttpCometSource {
-    /// Validated HTTP endpoint; credentials are not included in error strings.
+    /// Endpoint; may hold credentials, so errors never include it.
     url: Url,
-    /// Client timeout bounds DNS, connect, header and streamed body reads.
+    /// Client whose timeout covers the whole request, body included.
     client: reqwest::Client,
     /// Maximum accumulated JSON bytes of one RPC response.
     max_response_bytes: usize,
 }
 
-/// Typed JSON-RPC envelope, retaining explicit remote errors.
+/// JSON-RPC envelope.
 #[derive(Deserialize)]
 struct RpcResponse<T> {
     /// Result payload, absent on JSON-RPC errors.
@@ -65,7 +63,7 @@ struct RpcResponse<T> {
     error: Option<RpcError>,
 }
 
-/// CometBFT JSON-RPC error without endpoint credentials.
+/// JSON-RPC error; only the code is read, as messages may echo credentials.
 #[derive(Deserialize)]
 struct RpcError {
     /// Numeric protocol error code.
@@ -75,37 +73,37 @@ struct RpcError {
 /// Fields used from `/status`.
 #[derive(Deserialize)]
 struct StatusResponse {
-    /// Network identity reported by CometBFT.
+    /// Node info.
     node_info: NodeInfo,
-    /// Available decided range tip.
+    /// Sync info.
     sync_info: SyncInfo,
 }
 
-/// CometBFT's configured network name.
+/// Fields used from `node_info`.
 #[derive(Deserialize)]
 struct NodeInfo {
-    /// Generation-qualified chain id.
+    /// Chain ID.
     network: String,
 }
 
-/// String-encoded status height.
+/// Fields used from `sync_info`.
 #[derive(Deserialize)]
 struct SyncInfo {
-    /// JSON-RPC intentionally encodes int64 heights as decimal strings.
+    /// Decimal string.
     latest_block_height: String,
 }
 
-/// Complete result from `/block`.
+/// Result from `/block`.
 #[derive(Deserialize)]
 struct BlockResponse {
-    /// Header/part-set identity of the returned block.
+    /// Block ID.
     block_id: Id,
-    /// Original protobuf-shaped JSON, retained before the domain adapter can rewrite evidence.
+    /// The block, decoded losslessly.
     #[serde(deserialize_with = "deserialize_block")]
     block: RawBlock,
 }
 
-/// Decodes stock RPC JSON through the lossless native bridge before projection.
+/// Decodes a block with `native::decode_block`.
 fn deserialize_block<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<RawBlock, D::Error> {
@@ -136,10 +134,10 @@ fn deserialize_commit<'de, D: serde::Deserializer<'de>>(
         .map_err(serde::de::Error::custom)
 }
 
-/// Complete certificate result from `/commit`.
+/// Result from `/commit`.
 #[derive(Deserialize)]
 struct CommitResponse {
-    /// Header plus that height's precommit certificate.
+    /// Header and its certificate.
     signed_header: SignedHeader,
 }
 
@@ -150,8 +148,7 @@ struct QueryResponse {
     response: QueryResult,
 }
 
-/// The fields used from the app's `ResponseQuery`; CometBFT omits a zero code and an empty
-/// value.
+/// Fields used from `ResponseQuery`; CometBFT omits a zero code and an empty value.
 #[derive(Deserialize)]
 struct QueryResult {
     /// The app's result code; 0 answers the query.
@@ -171,7 +168,7 @@ const MAX_ECHOED_LOG_CHARS: usize = 256;
 /// The most validators stock CometBFT's `/validators` returns per page.
 const VALIDATORS_PER_PAGE: usize = 100;
 
-/// Avoids assuming the `/block` and `/commit` calls referred to identical headers.
+/// `/commit`'s header and certificate, checked against `/block`'s header.
 #[derive(Deserialize)]
 struct SignedHeader {
     /// Header the certificate signs.
@@ -198,7 +195,7 @@ impl HttpCometSource {
         Ok(Self { url, client, max_response_bytes })
     }
 
-    /// Sends one typed read RPC and accumulates only up to the configured body bound.
+    /// Sends one RPC, reading at most `max_response_bytes` of body.
     async fn rpc<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
         let response = self
             .client
@@ -268,11 +265,8 @@ impl HttpCometSource {
             .ok_or_else(|| LanderError::Encoding(format!("Comet {method} response has no result")))
     }
 
-    /// The remote app's refusal `log` as an error may carry it: its first
-    /// [`MAX_ECHOED_LOG_CHARS`] characters, each outside printable ASCII replaced by `?`. A log
-    /// naming any part of the endpoint that may hold a credential (its user, password, path or
-    /// query) is withheld whole: errors never echo the endpoint, and a provider may rewrite
-    /// what the app wrote.
+    /// `log` truncated to printable ASCII for an error, or withheld whole when it names a part
+    /// of the endpoint that may hold a credential.
     fn echo(&self, log: &str) -> String {
         let url = &self.url;
         let parts = [
@@ -335,8 +329,7 @@ impl CometSource for HttpCometSource {
     async fn val_state(&self, height: u64) -> Result<Vec<u8>> {
         let params =
             json!({"path":format!("/val_state/{height}"),"data":"","height":"0","prove":false});
-        // The app answers only retained heights it has committed; a lagging or unreadable answer
-        // is waited out, never a reason to stop.
+        // A lagging or unreadable answer is waited out, never a reason to stop.
         let temporary = |error: LanderError| match error {
             LanderError::Unavailable(detail) | LanderError::Encoding(detail) => {
                 LanderError::Temporary(detail)
@@ -358,23 +351,23 @@ impl CometSource for HttpCometSource {
         })
     }
 
-    /// Reads only the paginated original signing keys and powers. Never infer landed priorities
-    /// or the stored proposer from a reconstructed stock RPC response.
+    /// Reads keys and powers only: the RPC rebuilds priorities and the proposer, which must
+    /// never be trusted.
     async fn archive_validators(&self, height: u64) -> Result<Vec<(ConsensusKey, u64)>> {
         #[derive(Deserialize)]
         struct Row {
-            /// Native stock public key, including its algorithm discriminator.
+            /// Public key.
             pub_key: abci::key::CometPublicKey,
-            /// Comet int64 encoded as decimal text.
+            /// Decimal string.
             voting_power: String,
         }
         #[derive(Deserialize)]
         struct Page {
-            /// Height selected by stock state store.
+            /// Height served.
             block_height: String,
-            /// Complete number of validators on all pages.
+            /// Validators across all pages.
             total: String,
-            /// Exactly this ordered page.
+            /// This page's rows, in order.
             validators: Vec<Row>,
         }
         let invalid = || LanderError::Encoding("invalid archive validators page".into());
@@ -410,7 +403,7 @@ impl CometSource for HttpCometSource {
     }
 }
 
-/// Keeps missing/pruned history actionable even when the remote error omitted its height.
+/// Adds the height to an [`LanderError::Unavailable`] error.
 fn annotate_history(error: LanderError, height: u64) -> LanderError {
     match error {
         LanderError::Unavailable(message) => {
@@ -421,12 +414,11 @@ fn annotate_history(error: LanderError, height: u64) -> LanderError {
 }
 
 impl HttpCometSource {
-    /// Read only the predecessor header; evidence-window discovery must never read its block,
-    /// certificate or historical validator set.
+    /// Reads the header at `height` (`/header`) and nothing else.
     pub async fn archive_header(&self, height: u64) -> Result<Header> {
         #[derive(Deserialize)]
         struct Response {
-            /// Original header with explicit timestamp.
+            /// Header.
             #[serde(deserialize_with = "deserialize_header")]
             header: Header,
         }
@@ -606,13 +598,6 @@ mod tests {
         }
     }
 
-    /// Stock blocks and certificates as CometBFT's RPC serves them, named edge cases (Unix-epoch
-    /// times, int32-extreme rounds and indices, 120 validators, an app version, light-client
-    /// attacks with a 65-byte nil signature or a secp256k1 validator) then seeded random ones
-    /// (validator sets, heights, commit flags, times including the Unix epoch and Go's zero time,
-    /// duplicate-vote and light-client-attack evidence with extensions): each reads back into
-    /// exactly Go's block and commit protobufs, its certificate verifies, its commitments match,
-    /// and the journal wire restores it unchanged.
     #[tokio::test]
     async fn reads_stock_go_blocks_and_commits_byte_for_byte() {
         use crate::validate::{ValidationError, verify_body, verify_commit};
@@ -676,8 +661,7 @@ mod tests {
                 vector["parts_total"].as_u64().unwrap(),
                 "{name}"
             );
-            // Every consensus commitment precedes the envelope's execution height, which the
-            // shared height-1 fixture envelope only matches at height 1.
+            // The shared fixture envelope only matches height 1.
             let body = |pair: &CertifiedBlock| match verify_body(pair, height, B256::ZERO) {
                 Ok(_) => assert_eq!(height, 1, "{name}"),
                 Err(ValidationError::Etna(reason)) if height > 1 => {
@@ -734,8 +718,6 @@ mod tests {
         assert!(error.to_string().contains("height 7"));
     }
 
-    /// `abci_query` answers the raw preimage in base64, with CometBFT's zero code omitted; a
-    /// rejected query, a JSON-RPC error, unreadable JSON or a transport failure is temporary.
     #[tokio::test]
     async fn reads_the_validator_state_and_waits_on_any_refusal() {
         let preimage = vec![7u8; 70];
@@ -771,7 +753,6 @@ mod tests {
         );
     }
 
-    /// `/validators` pages of a set, as stock CometBFT serves them 100 at a time.
     fn validator_pages(height: u64, total: usize, members: &[(ConsensusKey, u64)]) -> Vec<Value> {
         members
             .chunks(VALIDATORS_PER_PAGE)
@@ -791,9 +772,6 @@ mod tests {
             .collect()
     }
 
-    /// A set of 128 members, the most any signing set holds, reads in full across two pages, in
-    /// the node's order; an answer that names 129 members is refused from its first page, and
-    /// so is a page whose total changes or whose rows fall short of it.
     #[tokio::test]
     async fn validators_answer_above_128_is_refused() {
         let (_, set, _) = committee(&[1; 129]);
@@ -823,8 +801,6 @@ mod tests {
         }
     }
 
-    /// A refusal log reaches the error bounded and in printable ASCII, and never when it names
-    /// a part of the endpoint that may hold a credential.
     #[test]
     fn refusal_logs_are_bounded_and_never_echo_the_endpoint() {
         let url = "https://user-secret:pass-secret@provider/path-secret?key=query-secret";

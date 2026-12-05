@@ -1,20 +1,12 @@
-//! The `missBitmap` a block's `extraData` carries: which seats the validators missing from its
-//! LastCommit hold.
-//!
-//! The validators considered are the set that signs the parent, in CometBFT order, whether they
-//! are candidate members or fallback keys. One is missing when its LastCommit entry is not a
-//! commit for the parent block (an absent or nil vote). Each missing validator's live key-to-seat
-//! word, read from the parent's post-state, gives its seat through
-//! [`decode_seat`](crate::staking::decode_seat); a word naming no seat, malformed ones included,
-//! sets no bit. A generation's first block has no LastCommit and its `missBitmap` is 0.
+//! The `missBitmap` of a block: the seats of the parent's signers its LastCommit marks absent or
+//! nil, from their key-to-seat words in the parent's post-state.
 
 use crate::staking::decode_seat;
 use alloc::vec::Vec;
 use alloy_primitives::{Address, U256};
 
-/// The validators of `signers` whose LastCommit entry is not a commit: `committed[i]` says whether
-/// the i-th entry, which belongs to `signers[i]` as in stock CometBFT, has the commit flag. `None`
-/// when the two lengths differ, as a LastCommit that does not list exactly the parent's signers.
+/// The `signers` whose LastCommit entry (`committed[i]` for `signers[i]`) is not a commit;
+/// `None` when the lengths differ.
 pub fn missing_addresses(signers: &[Address], committed: &[bool]) -> Option<Vec<Address>> {
     (signers.len() == committed.len()).then(|| {
         signers
@@ -25,10 +17,8 @@ pub fn missing_addresses(signers: &[Address], committed: &[bool]) -> Option<Vec<
     })
 }
 
-/// The `missBitmap` of the `missing` validators: bit `s` is set exactly when `seat_word` gives
-/// some missing validator's address a key-to-seat word naming seat `s`, so a seat that two
-/// addresses map to is set when either is missing. `seat_word` is called only for the addresses
-/// in `missing`.
+/// The `missBitmap` of `missing`; a word naming no seat sets no bit. `seat_word` is called only
+/// for `missing`.
 pub fn miss_bitmap(missing: &[Address], mut seat_word: impl FnMut(Address) -> U256) -> u128 {
     missing
         .iter()
@@ -46,8 +36,6 @@ mod tests {
         Address::with_last_byte(n)
     }
 
-    /// The `missBitmap` of a LastCommit whose i-th entry, for `signers[i]`, has `committed[i]`,
-    /// with the key-to-seat word of each address in `words` and the zero word for every other.
     fn bitmap(signers: &[Address], committed: &[bool], words: &[(Address, u64)]) -> u128 {
         let words: BTreeMap<_, _> = words.iter().copied().collect();
         let missing = missing_addresses(signers, committed).expect("one flag per signer");
@@ -65,7 +53,6 @@ mod tests {
 
     #[test]
     fn absent_or_nil_with_seat_3_gives_8() {
-        // An absent vote and a nil vote both leave the entry's flag other than commit.
         let signers = [addr(1), addr(2), addr(3)];
         let committed = [true, false, true];
         assert_eq!(missing_addresses(&signers, &committed), Some(vec![addr(2)]));
@@ -93,8 +80,6 @@ mod tests {
 
     #[test]
     fn malformed_words_set_no_bit() {
-        // A holdsSeat flag of 2, a seat of 128, a nonzero bit from bit 16 up, and a seat number
-        // without the holdsSeat flag.
         for word in [0x0302, 0x8001, 0x10301, 0x0500] {
             assert_eq!(bitmap(&[addr(1)], &[false], &[(addr(1), word)]), 0, "word {word:#x}");
         }
@@ -125,9 +110,7 @@ mod tests {
         assert_eq!(miss_bitmap(&[], |address| panic!("read the seat of {address}")), 0);
     }
 
-    /// Every shared miss bitmap vector: the parent's signers in order with their LastCommit
-    /// flags (2 is a commit, 1 absent and 3 nil) and live key-to-seat words. A generation's first
-    /// block has no LastCommit, so its bitmap is 0 whatever the listed entries.
+    /// Flags: 2 commit, 1 absent, 3 nil. A generation's first block's bitmap is 0.
     #[test]
     fn shared_vectors_give_their_bitmaps() {
         use crate::test_utils::vectors::{at, b256_at, len_at, str_at};

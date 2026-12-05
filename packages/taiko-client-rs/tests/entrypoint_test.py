@@ -17,8 +17,7 @@ from selected_dependencies import LONG_FENCE, NATIVE_EL, RECOVERY_IMAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "bin/client/tests"
-# The `rust-build-meta` shape of `cargo nextest list --message-format json` (nextest 0.9.148): non-test
-# binaries keyed by package ID, each path relative to target-directory.
+# The `rust-build-meta` shape of `cargo nextest list --message-format json` (nextest 0.9.148).
 CLIENT_ID = "path+file:///t/bin/client#taiko-client@2.3.0"
 CLIENT_BIN = {"name": "taiko-client", "kind": "bin-exe", "path": "debug/taiko-client", "build-platform": "target"}
 DEFAULT_EL_IMAGE = re.search(r"^default_el_image=(\S+)$", (ROOT / "tests/entrypoint.sh").read_text(), re.M).group(1)
@@ -176,7 +175,6 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
         builds = [row for row in self.calls() if row[:2] == ["build", "recovery_runtime"]]
         self.assertEqual(builds, [["build", "recovery_runtime", {"target": "execution-runtime", "image": DEFAULT_EL_IMAGE}]])
         self.assertNotIn(["docker", "pull", "--quiet", DEFAULT_EL_IMAGE], self.calls())
-        # Cleanup removes only a recovery image this run built, never the reusable EL image.
         self.assertEqual([row for row in self.calls() if row[:3] == ["docker", "image", "rm"]], [])
 
     def test_explicit_el_image_keeps_the_callers_override(self):
@@ -195,7 +193,6 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(set(self.builds()), {"etna_signer", "stock_comet", "etna_el_import", "etna_el_runtime"})
         self.assertEqual(self.pulls(), {LANDER_ANVIL})
-        # The default EL image is ready before the Linux EL copy reads it, and is never pulled.
         calls = self.calls()
         self.assertLess(calls.index(["docker", "image", "inspect", DEFAULT_EL_IMAGE]), calls.index(["build", "etna_el_runtime"]))
         self.assertNotIn(["docker", "pull", "--quiet", DEFAULT_EL_IMAGE], calls)
@@ -358,11 +355,9 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
         self.assertIn(["docker", "network", "rm", "owned-network"], self.calls())
 
 
-# Only callers that pass `with_import = true` reach `support::checkpoint_import::recovered`, and
-# those callers are listed in NATIVE_EL by hand.
+# Callers passing `with_import = true` reach checkpoint_import::recovered; NATIVE_EL lists them.
 CONDITIONAL_EL_HELPERS = {"checkpoint_roundtrip"}
-# Lander tests call `ContractConsensus::start` with docker Comet; only the native starts need the
-# stock binary.
+# Lander's `ContractConsensus::start` uses docker Comet; only native starts need the binary.
 NATIVE_MARKERS = {
     "recovery": re.compile(r"\bLinuxRuntime::start\b"),
     "el": re.compile(r'"ETNA_EL_BIN"|"ETNA_EL_IMPORT_BIN"'),

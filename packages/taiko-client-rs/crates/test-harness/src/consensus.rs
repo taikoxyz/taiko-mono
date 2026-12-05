@@ -14,25 +14,25 @@ use std::{path::PathBuf, time::Duration};
 use tempfile::TempDir;
 use url::Url;
 
-/// Owns only consensus resources; never plants contracts or advances L1 checkpoints.
+/// Consensus resources only; never plants contracts or advances L1 checkpoints.
 pub struct ContractConsensus {
-    /// First validator RPC used by batch collection.
+    /// The first validator's RPC.
     pub cmt: CmtClient,
-    /// Native RPC for every independent validator.
+    /// Every validator's RPC.
     pub peers: Vec<CmtClient>,
-    /// Exact authenticated genesis bytes shared by all Comet nodes.
+    /// The genesis document shared by all Comet nodes.
     pub genesis_json: String,
-    /// Running ABCI apps and their retained stores.
+    /// The ABCI apps.
     apps: Vec<AppNode>,
-    /// Supervisors using caller-owned registered signing files.
+    /// Supervisors over caller-owned signing files.
     signers: Vec<SignerNode>,
-    /// Owned Comet container names.
+    /// Comet container names.
     names: Vec<String>,
-    /// Independent execution replicas for all peers after the first.
+    /// The ELs of every validator after the first.
     extra_el: Vec<StandaloneReth>,
-    /// Scoped Comet network and container lifecycle.
+    /// The Comet network and containers.
     docker: DockerEnv,
-    /// Retained Comet homes and private app history for this scenario.
+    /// Comet homes and app stores.
     tmp: TempDir,
     /// Suppresses failure diagnostics after clean teardown.
     stopped: bool,
@@ -40,7 +40,7 @@ pub struct ContractConsensus {
     native: bool,
 }
 impl ContractConsensus {
-    /// Start one independently executing validator for each authoritative bootstrap directory.
+    /// Starts one validator, with its own EL, per signer directory.
     pub async fn start(
         l1_http: Url,
         l2: &StandaloneReth,
@@ -50,7 +50,7 @@ impl ContractConsensus {
         Self::start_mode(l1_http, l2, params, signer_dirs, false).await
     }
 
-    /// Starts the pinned stock binary as foreground supervisor-owned host processes.
+    /// Like [`ContractConsensus::start`], with Comet as host processes (`ETNA_COMET_BIN`).
     pub async fn start_native(
         l1_http: Url,
         l2: &StandaloneReth,
@@ -60,9 +60,7 @@ impl ContractConsensus {
         Self::start_mode(l1_http, l2, params, signer_dirs, true).await
     }
 
-    /// Each signer directory holds a registered key and an initialized domains log; once the
-    /// genesis chain ID is known, `init-state` creates that chain's HRS in it, as an operator does
-    /// before the first start.
+    /// Starts the validators; each signer directory needs a key and a domains log.
     async fn start_mode(
         l1_http: Url,
         l2: &StandaloneReth,
@@ -122,10 +120,7 @@ impl ContractConsensus {
                 if native { "127.0.0.1" } else { "host.docker.internal" },
                 app.port()
             );
-            // Native Comet uses the production Unix transport: this marker only selects it, and
-            // the supervisor assigns each start a fresh run/signer-<16 hex>.sock. Docker Comet
-            // listens in its container on the Noise transport pinning the signer's transport
-            // key; the host signer dials the configured published port, pinning Comet's node key.
+            // Native: this marker selects the Unix transport; the supervisor picks the socket.
             let transport_key = tmp.path().join(format!("transport-{i}.json"));
             let (signer_address, listener) = if native {
                 ("unix://run/signer.sock".into(), String::new())
@@ -227,7 +222,7 @@ impl ContractConsensus {
         Ok(this)
     }
 
-    /// Broadcast the same signed transaction into the isolated peers' real pools.
+    /// Sends a signed transaction to the pools of every EL after the first.
     pub async fn broadcast_to_peers(&self, raw: &[u8]) -> Result<()> {
         use alloy_provider::Provider;
         for el in &self.extra_el {
@@ -235,32 +230,31 @@ impl ContractConsensus {
         }
         Ok(())
     }
-    /// Public JSON-RPC providers of every validator's EL, `first` (validator 0's) first, as the
-    /// [`Staking`](crate::Staking) driver sends to them.
+    /// Providers of every validator's EL, `first` (validator 0's) first.
     pub fn execution_providers(&self, first: &StandaloneReth) -> Vec<alloy_provider::RootProvider> {
         std::iter::once(first.provider.clone())
             .chain(self.extra_el.iter().map(|el| el.provider.clone()))
             .collect()
     }
-    /// Private durable application store for a validator.
+    /// Validator `i`'s app store.
     pub fn app_dir(&self, i: usize) -> PathBuf {
         self.tmp.path().join(format!("app-{i}"))
     }
-    /// Retained Comet WAL/blockstore directory for a validator.
+    /// Validator `i`'s Comet home.
     pub fn comet_home(&self, i: usize) -> PathBuf {
         self.tmp.path().join(format!("comet-{i}"))
     }
-    /// Endpoints of an independently executing peer, with the caller-owned first EL supplied.
+    /// The `(http, auth)` endpoints of validator `i`'s EL.
     pub fn execution_endpoints(&self, i: usize, first: &StandaloneReth) -> (Url, Url) {
         let el = if i == 0 { first } else { &self.extra_el[i - 1] };
         (el.http.clone(), el.auth.clone())
     }
-    /// Reads authoritative HRS without modifying it.
+    /// Validator `i`'s HRS state.
     pub fn signing_state(&self, i: usize) -> Result<serde_json::Value> {
         self.signers[i].state()
     }
 
-    /// Validator `i`'s HRS path for this chain, `<signer dir>/hrs/<chain_id>.json`.
+    /// Validator `i`'s HRS path for this chain.
     pub fn signing_state_path(&self, i: usize) -> PathBuf {
         self.signers[i].state_path()
     }
@@ -271,9 +265,8 @@ impl ContractConsensus {
         Ok(genesis["chain_id"].as_str().context("genesis chain_id")?.to_owned())
     }
 
-    /// A controlled restart retains exact authoritative HRS, Comet WAL and app history. A
-    /// supervisor that had to kill its Docker client can leave the container running, so it
-    /// is stopped too.
+    /// Stops validator `i`, keeping its state. The container is stopped too, as a killed
+    /// supervisor can leave it running.
     pub async fn stop_node(&mut self, i: usize) -> Result<()> {
         self.signers[i].stop();
         let stopped = if self.native {
@@ -284,20 +277,19 @@ impl ContractConsensus {
         self.apps[i].stop().await;
         stopped
     }
-    /// Restarts app then supervised consensus, preserving every storage directory.
+    /// Restarts the app, then its supervised Comet.
     pub async fn restart_node(&mut self, i: usize) -> Result<()> {
         self.apps[i].launch().await?;
         self.signers[i].start()
     }
-    /// Fails with a [`Fatal`](crate::Fatal) error, which ends a [`wait_until`] at once, when an
-    /// app halted or stopped on its own.
+    /// Fails with a [`Fatal`](crate::Fatal) error when an app halted or stopped on its own.
     pub fn check_apps(&self) -> Result<()> {
         for app in &self.apps {
             check_app_running(app.halt(), app.exited())?;
         }
         Ok(())
     }
-    /// Waits for the first validator while surfacing terminal app failures.
+    /// Waits until the first validator reaches `height`.
     pub async fn wait_for_height(&self, height: u64) -> Result<()> {
         wait_until(
             "real consensus height",
@@ -310,7 +302,7 @@ impl ContractConsensus {
         )
         .await
     }
-    /// Stops supervisors and apps, then removes this fixture’s Docker resources.
+    /// Stops every node, then removes the Docker resources.
     pub async fn stop(mut self) -> Result<()> {
         for i in 0..self.apps.len() {
             self.stop_node(i).await?;
@@ -324,7 +316,7 @@ impl ContractConsensus {
     }
 }
 impl Drop for ContractConsensus {
-    /// Dumps failures and reaps only resources owned by this fixture.
+    /// Dumps diagnostics unless stopped, then reaps this fixture's resources.
     fn drop(&mut self) {
         if !self.stopped {
             for app in &self.apps {
@@ -342,7 +334,7 @@ impl Drop for ContractConsensus {
     }
 }
 
-/// Terminal app failures must escape readiness polling rather than appear as transient RPC lag.
+/// A [`Fatal`](crate::wait::Fatal) error for a halted or exited app, so polling stops at once.
 fn check_app_running(halt: Option<String>, exited: bool) -> Result<()> {
     if let Some(reason) = halt {
         return Err(crate::wait::Fatal(anyhow::anyhow!("ABCI halted: {reason}")).into());

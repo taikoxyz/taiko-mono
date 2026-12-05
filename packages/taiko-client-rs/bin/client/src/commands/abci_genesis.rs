@@ -54,9 +54,7 @@ pub struct AbciGenesisSubCommand {
 }
 
 impl AbciGenesisSubCommand {
-    /// Builds the genesis from L1 and writes it as pretty JSON with a trailing newline.
-    ///
-    /// Logs go to standard error, so the JSON on standard output stays clean.
+    /// Builds the genesis from L1 and writes it as pretty JSON; logs go to standard error.
     pub async fn run(&self) -> Result<()> {
         let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
         let _ = tracing_subscriber::fmt()
@@ -99,7 +97,6 @@ mod tests {
     use super::*;
     use crate::cli::{Cli, Commands};
 
-    /// Parses `argv` and returns the `abci-genesis` subcommand.
     fn parse(argv: &[&str]) -> std::result::Result<AbciGenesisSubCommand, clap::Error> {
         match Cli::try_parse_from(argv)?.subcommand {
             Commands::AbciGenesis(cmd) => Ok(*cmd),

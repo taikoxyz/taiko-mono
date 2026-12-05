@@ -1,11 +1,7 @@
 //! The staking driver: bonds on the L2 `EtnaStaking` predeploy, held by the harness stakers.
 //!
-//! The harness devnet genesis premints three minStakes of bridged TAIKO to each of anvil's first
-//! four dev accounts, the stakers ([`STAKER_KEYS`]). Its L1 TAIKO token and SignalService are
-//! placeholders without code, so nothing is bridged: a staker approves the staking contract and
-//! registers, tops up or exits straight from that premint. The ELs of a harness chain do not share
-//! their pools, so every transaction goes to each EL the driver knows, and the block of whichever
-//! proposer builds next carries it. Reads go to the first EL.
+//! Stakers spend a genesis premint of bridged TAIKO. The ELs do not share their pools, so every
+//! transaction goes to each EL; reads go to the first.
 
 use std::time::Duration;
 
@@ -22,8 +18,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::{keys::ValidatorKey, wait::wait_until};
 
-/// The pinned protocol revision's `EtnaStaking` ABI, from the lander fixture its artifacts
-/// reproduce. Its event constructors take more arguments than the lint allows.
+/// The `EtnaStaking` ABI from the lander fixture; its event constructors exceed the lint's arity.
 #[allow(clippy::too_many_arguments)]
 mod bindings {
     alloy::sol!(EtnaStaking, "../lander/tests/fixtures/contracts/EtnaStaking.json");
@@ -38,9 +33,8 @@ alloy::sol! {
     }
 }
 
-/// Private keys of anvil's first four dev accounts, the stakers the harness genesis premints three
-/// minStakes of bridged TAIKO each, in account order (`0xf39F…2266`, `0x7099…79C8`,
-/// `0x3C44…93BC`, `0x90F7…b906`). The first is also [`DEV_KEY`](crate::DEV_KEY).
+/// Private keys of anvil's first four dev accounts, each preminted three minStakes of bridged
+/// TAIKO. The first is also [`DEV_KEY`](crate::DEV_KEY).
 pub const STAKER_KEYS: [B256; 4] = [
     b256!("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"),
     b256!("59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"),
@@ -69,13 +63,11 @@ pub struct StakingParams {
     pub min_stake: U256,
     /// `vpUnit`: a seated bond's power is its stake divided by it, rounded down.
     pub vp_unit: U256,
-    /// `missLimit`: a seat's bond loses `missSlashBps` at every positive multiple of this many
-    /// consecutive misses.
+    /// `missLimit`: a penalty falls at every positive multiple of this many consecutive misses.
     pub miss_limit: u64,
     /// `missSlashBps`: the share of its stake, in basis points, a bond loses per penalty.
     pub miss_slash_bps: U256,
-    /// `missReleaseLimit`: the consecutive misses after which a seated bond releases its seat,
-    /// whatever its stake, with no exit set.
+    /// `missReleaseLimit`: the consecutive misses after which a seated bond releases its seat.
     pub miss_release_limit: u64,
 }
 
@@ -90,16 +82,13 @@ impl StakingParams {
         (stake * self.miss_slash_bps).div_ceil(U256::from(10_000))
     }
 
-    /// Whether the block-start call that raises a seat's count to `count` penalizes its bond: at
-    /// every positive multiple of `missLimit`. The count is not reset by a penalty, so one run of
-    /// misses is penalized again and again.
+    /// Whether raising a seat's miss count to `count` penalizes its bond; a penalty does not
+    /// reset the count.
     pub fn penalizes(&self, count: u64) -> bool {
         count != 0 && count.is_multiple_of(self.miss_limit)
     }
 
-    /// Whether the block-start call that raises a seat's count to `count` releases its seat
-    /// although its bond still holds `minStake` or more: from `missReleaseLimit` on, after any
-    /// penalty due in the same call.
+    /// Whether raising a seat's miss count to `count` releases its seat, after any penalty due.
     pub fn releases(&self, count: u64) -> bool {
         count >= self.miss_release_limit
     }
@@ -116,8 +105,7 @@ pub struct Bond {
     pub block: u64,
 }
 
-/// One registration: the staker that owns the bond, the consensus key it registers and the
-/// stake.
+/// One registration.
 #[derive(Clone, Debug)]
 pub struct Registration<'a> {
     /// The bond's owner, a staker holding the premint.
@@ -177,9 +165,8 @@ impl Staking {
         read_at(&self.els[0], self.token, call, BlockId::latest()).await
     }
 
-    /// The registration proof of `key` for bonds owned by `owner`: its 65-byte recoverable
-    /// signature of the [`registration_preimage`], after checking that the contract's
-    /// `registerDigest(owner)` is that preimage's hash.
+    /// The registration proof of `key` for bonds owned by `owner`, checked against the
+    /// contract's `registerDigest`.
     pub async fn registration_proof(&self, owner: Address, key: &ValidatorKey) -> Result<Bytes> {
         let preimage = registration_preimage(self.chain_id, self.address, owner);
         let digest =
@@ -193,9 +180,8 @@ impl Staking {
         Ok(key.sign_native_message(&preimage).into())
     }
 
-    /// Registers each of `registrations`, approving the stakes first; returns the bonds in the
-    /// same order. Each round of transactions is sent before any is awaited, so independent
-    /// stakers' registrations can share a block.
+    /// Registers each of `registrations`, approving the stakes first; returns the bonds in order.
+    /// Each round is sent before any is awaited, so registrations can share a block.
     pub async fn register_all(&self, registrations: &[Registration<'_>]) -> Result<Vec<Bond>> {
         let mut approvals = Vec::with_capacity(registrations.len());
         for r in registrations {
@@ -235,7 +221,7 @@ impl Staking {
         Ok(bonds)
     }
 
-    /// Registers `key` with stake `amount` owned by `owner` (see [`Staking::register_all`]).
+    /// Registers `key` with stake `amount` owned by `owner`.
     pub async fn register(
         &self,
         owner: &PrivateKeySigner,
@@ -246,8 +232,7 @@ impl Staking {
         Ok(self.register_all(&[registration]).await?.remove(0))
     }
 
-    /// Adds `amount` to bond `bond`, owned by `owner`, approving it first; returns the block of
-    /// the top-up.
+    /// Adds `amount` to bond `bond`, approving it first; returns the top-up's block.
     pub async fn top_up(&self, owner: &PrivateKeySigner, bond: U256, amount: U256) -> Result<u64> {
         let approve = ITaikoToken::approveCall { spender: self.address, amount };
         let hash = self.send(owner, self.token, approve.abi_encode()).await?;
@@ -257,8 +242,7 @@ impl Staking {
         self.mined(hash, "topUp").await
     }
 
-    /// Requests the exit of bond `bond`, owned by `owner`; returns the block of the request,
-    /// whose call releases the bond's seat.
+    /// Requests the exit of bond `bond`; returns the block of the request, which frees the seat.
     pub async fn request_exit(&self, owner: &PrivateKeySigner, bond: U256) -> Result<u64> {
         let call = EtnaStaking::requestExitCall { _bondId: bond };
         let hash = self.send(owner, self.address, call.abi_encode()).await?;
@@ -276,8 +260,7 @@ impl Staking {
         Ok(seat.holdsSeat_.then_some(seat.seat_))
     }
 
-    /// The candidate snapshot in the post-state of block `at`: its height, its total stake and
-    /// its occupied seat records in seat order.
+    /// The candidate snapshot `(height, total stake, seats in order)` after block `at`.
     pub async fn snapshot(
         &self,
         at: BlockId,
@@ -291,8 +274,7 @@ impl Staking {
         self.read(EtnaStaking::missCountCall { _seat: seat }, at).await
     }
 
-    /// The live key-to-seat word of the consensus key address `key` in the post-state of block
-    /// `at`, the word nodes read for the `missBitmap`: zero for a key that holds no seat.
+    /// The key-to-seat word of `key` after block `at`, read for the `missBitmap`; zero if unseated.
     pub async fn key_seat_word(&self, key: Address, at: BlockId) -> Result<U256> {
         let slot = U256::from_be_bytes(abci::staking::key_to_seat_slot(key).0);
         let word = self.els[0]
@@ -308,10 +290,8 @@ impl Staking {
         read_at(&self.els[0], self.address, call, at).await
     }
 
-    /// Signs an EIP-1559 call of `input` to `to` from `owner` at its next pending nonce, with
-    /// the estimated gas plus a margin and a max fee of twice the latest base fee plus 1 gwei,
-    /// and sends it to every EL; returns its hash. An EL refusing it is logged: another may
-    /// still carry it, and [`Staking::receipt`] waits for it on the first.
+    /// Signs a call of `input` to `to` from `owner` and sends it to every EL; returns its hash.
+    /// A refusing EL is only logged, as another may still carry it.
     async fn send(&self, owner: &PrivateKeySigner, to: Address, input: Vec<u8>) -> Result<B256> {
         let reader = &self.els[0];
         let from = owner.address();
@@ -367,17 +347,15 @@ impl Staking {
         Ok(receipt)
     }
 
-    /// The block of `hash`'s successful receipt ([`Staking::receipt`]).
+    /// The block of `hash`'s successful receipt.
     async fn mined(&self, hash: B256, what: &str) -> Result<u64> {
         let receipt = self.receipt(hash, what).await?;
         receipt.block_number.with_context(|| format!("{what} receipt without a block"))
     }
 }
 
-/// The registration proof's preimage for bonds of the staking proxy `staking` on the L2 chain
-/// `chain_id` owned by `owner`, `0x1901 ‖ domainSeparator ‖ structHash`: the EIP-712 domain is
-/// name "EtnaStaking", version "1", the chain id and the proxy, and the struct is
-/// `Register(address owner)`. The consensus key signs its Keccak-256 hash.
+/// The EIP-712 `Register(address owner)` preimage (`0x1901 ‖ domain ‖ struct`) that the
+/// consensus key signs.
 pub fn registration_preimage(chain_id: u64, staking: Address, owner: Address) -> Vec<u8> {
     let domain = keccak256(
         [
@@ -414,7 +392,6 @@ mod tests {
 
     use super::*;
 
-    /// The stakers are the four premint holders the harness genesis funds.
     #[test]
     fn stakers_are_the_premint_holders() {
         let holders = [
@@ -429,7 +406,6 @@ mod tests {
         assert_eq!(STAKER_KEYS[0], crate::DEV_KEY);
     }
 
-    /// A penalty rounds up and a power rounds down, as the staking contract computes them.
     #[test]
     fn penalty_rounds_up_and_power_rounds_down() {
         let params = StakingParams {
@@ -444,8 +420,6 @@ mod tests {
         assert_eq!(params.power(U256::from(20)).unwrap(), 2);
     }
 
-    /// A run of misses is penalized at every multiple of `missLimit`, its count kept, and its seat
-    /// is released at `missReleaseLimit`, in the call that also penalizes it there.
     #[test]
     fn penalties_repeat_at_every_miss_limit_until_the_release() {
         let params = StakingParams {
@@ -463,8 +437,6 @@ mod tests {
         assert!(off_multiple.releases(25) && !off_multiple.penalizes(25));
     }
 
-    /// The preimage hashes to the shared vectors' registration digests, which the contracts'
-    /// `registerDigest` and the signer's `pop` reproduce.
     #[test]
     fn registration_preimage_matches_the_shared_digests() {
         let vectors: serde_json::Value =
@@ -497,8 +469,7 @@ mod tests {
         }
     }
 
-    /// A harness key's registration proof is the 65-byte `R ‖ S ‖ V` form the contract takes:
-    /// `V` is 0 or 1, `s` is low, and it recovers the key's address over the preimage's hash.
+    /// The proof is the 65-byte `R ‖ S ‖ V` form the contract takes.
     #[test]
     fn registration_proof_recovers_the_key_address() {
         let key = crate::keys::validator_keys(3).remove(2);

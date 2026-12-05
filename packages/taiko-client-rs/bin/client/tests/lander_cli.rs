@@ -19,7 +19,6 @@ use support::lander::{CliInputs, CliProcess, FixtureRpc, RpcData};
 use tempfile::TempDir;
 use test_harness::{DEV_KEY, anvil_request, dev_signer, mine_l1_blocks};
 
-/// Cargo supplies the exact client executable built with this integration target.
 const CLIENT: &str = env!("CARGO_BIN_EXE_taiko-client");
 
 fn rpc_data(chain: &FixtureChain) -> RpcData {
@@ -108,11 +107,8 @@ fn assert_key_absent(process: &CliProcess) {
     assert!(!output.contains(key.trim_start_matches("0x")), "CLI output exposed raw key bytes");
 }
 
-/// One devnet covers both restart kinds: after SIGKILL while a landing is pending, the restarted
-/// process lands the same range without spending another nonce (its transaction manager starts
-/// from the confirmed nonce), and SIGTERM after a landing exits cleanly and the next process
-/// resumes the suffix in one further landing, rebuilding the landed checkpoint's signing sets
-/// from the archived `/validators` and each later block's set from its staking read.
+/// After SIGKILL with a landing pending, the restart reuses the confirmed nonce; after SIGTERM,
+/// the next process resumes the suffix in one further landing.
 #[tokio::test]
 #[ignore = "docker"]
 async fn lander_cli_recovers_from_sigkill_and_resumes_after_sigterm() -> Result<()> {
@@ -146,8 +142,7 @@ async fn lander_cli_recovers_from_sigkill_and_resumes_after_sigterm() -> Result<
             directory.path().join("pending-second.log"),
             &[],
         )?;
-        // Mining stays disabled while the restarted process proves and sends its landing, which
-        // replaces the pending one at the same nonce or loses to it.
+        // Mining stays off: the new landing replaces the pending one at its nonce or loses.
         tokio::time::timeout(Duration::from_secs(45), async {
             while !second.output().contains("lander batch collection threshold reached") {
                 second.assert_running()?;
@@ -188,7 +183,6 @@ async fn lander_cli_recovers_from_sigkill_and_resumes_after_sigterm() -> Result<
                 (resumed_height, chain.headers[usize::try_from(resumed_height)?].hash_slow()),
             "resumed CLI checkpoint differs"
         );
-        // The available suffix lands in one batch.
         ensure!(
             fixture.anvil.provider.get_transaction_count(sender).await? == nonce + 2,
             "the suffix must use exactly one further landing nonce"
@@ -252,8 +246,7 @@ async fn lander_cli_refuses_an_unreachable_minimum_before_landing() -> Result<()
     result
 }
 
-/// The latest batch-trigger log line of a process; matching the message alone keeps the check
-/// independent of the log format.
+/// The latest batch-trigger log line, matched by message alone to stay format-independent.
 fn threshold_line(process: &CliProcess) -> Result<String> {
     process
         .output()
@@ -282,8 +275,7 @@ async fn lander_cli_submits_at_minimum_or_timeout_and_restarts_wait_after_sigkil
             directory.path().join("batch-first.log"),
             &[("--min-blocks", "1"), ("--max-batch-wait", "30"), ("--rpc.timeout", "30")],
         )?;
-        // Seed before measuring batching policy. Cold Anvil EIP-7594 verification can exceed
-        // the ordinary five-second CLI test RPC budget; this startup uses the harness margin.
+        // Cold Anvil EIP-7594 verification can exceed the usual 5 s RPC budget.
         wait_checkpoint(&fixture, &mut first, 6).await?;
         ensure!(first.signal(libc::SIGTERM).await?.success(), "initial checkpoint exits cleanly");
         let mut first = CliProcess::spawn(
@@ -304,8 +296,7 @@ async fn lander_cli_submits_at_minimum_or_timeout_and_restarts_wait_after_sigkil
         );
         chain.extend(&fixture, 18).await?;
         rpc.replace(rpc_data(&chain)).await;
-        // Three publishable blocks trigger before the twenty-second timer.
-        // The fifteen-second observation window includes real signing and inclusion overhead.
+        // Three publishable blocks trigger before the 20 s timer.
         wait_checkpoint_before(&fixture, &mut first, 18, Duration::from_secs(15)).await?;
         let trigger = threshold_line(&first)?;
         ensure!(
@@ -316,8 +307,7 @@ async fn lander_cli_submits_at_minimum_or_timeout_and_restarts_wait_after_sigkil
         mine_l1_blocks(&fixture.anvil.provider, 3).await?;
         chain.extend(&fixture, 24).await?;
         rpc.replace(rpc_data(&chain)).await;
-        // The first process sees the checkpoint-18 backlog and starts its in-memory timer, which
-        // SIGKILL discards: the restarted process waits the full twenty seconds again.
+        // SIGKILL discards the in-memory timer, so the restart waits the full 20 s again.
         tokio::time::sleep(Duration::from_secs(2)).await;
         ensure!(fixture.checkpoint().await?.0 == 18, "landed before the batch deadline");
         ensure!(!first.signal(libc::SIGKILL).await?.success(), "SIGKILL should be abrupt");
@@ -406,8 +396,7 @@ async fn lander_cli_flushes_back_pressure_before_deadline() -> Result<()> {
     result
 }
 
-/// Exercise the actual startup wiring without contracts, history or a pending forced skip.
-/// Runs in the Docker-free unit lane alongside the other CLI process regressions.
+/// Startup wiring without contracts, history or a pending forced skip; Docker-free.
 #[tokio::test]
 async fn lander_cli_checks_engine_before_running() -> Result<()> {
     use axum::http::StatusCode;

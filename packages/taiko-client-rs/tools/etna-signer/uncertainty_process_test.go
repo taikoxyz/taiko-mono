@@ -20,11 +20,7 @@ import (
 	tm "github.com/cometbft/cometbft/proto/tendermint/types"
 )
 
-// The supervisor is stopped before the actual directory fsync failure, then
-// SIGKILLed before it can write any app latch. The stock FilePV/transport child
-// runs production synchronization and shutdown; only its sync scheduling is held.
-// The failed fsync leaves the signer's fence, which alone makes the restarted
-// supervisor halt.
+// The signer's fence alone, with no app latch, makes the restarted supervisor halt.
 func TestSupervisorSIGKILLBeforeHaltRetainsSignerFence(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses the directory-read permission fault")
@@ -48,8 +44,6 @@ func TestSupervisorSIGKILLBeforeHaltRetainsSignerFence(t *testing.T) {
 	if err := os.Symlink(fixture.Control, filepath.Join(store, "checkpoint-trust.sock")); err != nil {
 		t.Fatal(err)
 	}
-	// The re-executed helper dials fixture.Comet itself; the supervisor's own Unix transport
-	// only needs its private run/ directory.
 	if err := os.Mkdir(filepath.Join(home, "run"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -193,14 +187,9 @@ func TestSupervisorSIGKILLBeforeHaltRetainsSignerFence(t *testing.T) {
 	}
 }
 
-// The re-executed helper is SIGKILLed inside its state fsync, after stock FilePV synchronously
-// wrote and renamed the new HRS, before the transport received any signature. That fsync might
-// have failed before the fence was written, so it leaves no fence but this boot's inflight
-// marker, and a restart on the same boot exits 3 without touching the HRS (RECOV-8.2-3). After
-// a reboot, here a marker naming another boot, the real signer continues from the HRS on disk:
-// the identical step returns the stored signature (a fresh one only if the rename was lost,
-// which needs a host crash), a different block at the same HRS is refused as conflicting data,
-// and the next height signs (RECOV-8.2-1, SYNC-9-13).
+// A SIGKILL inside the state fsync leaves this boot's inflight marker: a restart on the same boot
+// exits 3 (RECOV-8.2-3); after a reboot the signer continues from the HRS (RECOV-8.2-1,
+// SYNC-9-13).
 func TestSIGKILLMidSignRefusesTheSameBootAndResumesAfterReboot(t *testing.T) {
 	_, key, state := filePV(t)
 	root := shortTemp(t)

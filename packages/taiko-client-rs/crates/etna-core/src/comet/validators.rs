@@ -1,39 +1,36 @@
-//! Structurally validated native validator order and power, without signing set authority.
+//! A checked validator set in certificate-slot order; it does not authorize the set.
 use crate::key::{ConsensusKey, KeyError};
 use alloc::{collections::BTreeSet, vec::Vec};
 use tendermint::{Hash, account::Id};
 
-/// Native validator metadata in the exact ordered certificate slot.
+/// One validator, in its certificate slot.
 #[derive(Clone, Debug)]
 pub struct Validator {
-    /// Ethereum address derived from the authorized compressed key.
+    /// Address of the key.
     pub address: Id,
-    /// Authorized native key, validated by the core key type.
+    /// Key.
     pub pub_key: ConsensusKey,
-    /// Positive voting power of the key in the set that signs.
+    /// Positive voting power.
     voting_power: u64,
 }
 impl Validator {
-    /// Voting power contributed by a valid block vote.
+    /// Voting power.
     pub fn power(&self) -> u64 {
         self.voting_power
     }
 }
-/// Structurally checked native slots; deciding and authenticating the set remain caller
-/// obligations.
+/// A structurally valid set; the caller decides and authenticates it.
 #[derive(Clone, Debug)]
 pub struct Validators {
-    /// Validators in descending power and ascending Ethereum-address order.
+    /// Validators in CometBFT order.
     members: Vec<Validator>,
-    /// Stock native protobuf validator Merkle commitment.
+    /// Validator-set hash.
     hash: Hash,
-    /// Total power of the members, at most `MAX_TOTAL_POWER`.
+    /// Total power, at most `MAX_TOTAL_POWER`.
     total: u64,
 }
 impl Validators {
-    /// Builds positive unique native slots with checked stock total-power bounds from 1 to
-    /// [`MAX_SET_MEMBERS`](crate::params::MAX_SET_MEMBERS) keys and their powers, in any order.
-    /// This validates keys/powers only, not where the set comes from or whether it signs.
+    /// Builds a valid CometBFT set from `members` in any order.
     pub fn from_members(members: &[(ConsensusKey, u64)]) -> Result<Self, KeyError> {
         if members.is_empty() || members.len() > crate::params::MAX_SET_MEMBERS {
             return Err(KeyError);
@@ -61,15 +58,15 @@ impl Validators {
         let hash = crate::validator::validators_hash(members)?;
         Ok(Self { members: validators, hash: Hash::Sha256(hash.0), total })
     }
-    /// Ordered signature slots.
+    /// Validators in slot order.
     pub fn validators(&self) -> &[Validator] {
         &self.members
     }
-    /// Commitment used by Comet header validators_hash fields.
+    /// The header `validators_hash`.
     pub fn hash(&self) -> Hash {
         self.hash
     }
-    /// Total voting power of all slots.
+    /// Total voting power.
     pub fn total_voting_power(&self) -> u64 {
         self.total
     }
@@ -80,7 +77,6 @@ mod tests {
     use super::*;
     use crate::params::MAX_SET_MEMBERS;
 
-    /// `n` members with distinct keys, each at power 1.
     fn members(n: usize) -> Vec<(ConsensusKey, u64)> {
         (0..n as u64).map(|seed| (crate::test_utils::test_key(seed), 1)).collect()
     }

@@ -1,67 +1,10 @@
-//! Etna client conformance: the client's block rules and signing-set decisions against vector
-//! files.
+//! Etna client conformance: the client's block rules and signing-set decisions against the
+//! vector files in `tests/fixtures/etna_conformance/` (schema `etna-client-conformance-1`).
 //!
-//! Five families, each a `tests/fixtures/etna_conformance/<family>.json` file in the
-//! `etna-client-conformance-1` schema that the formal model's vector generator documents
-//! (`testdata/etna_conformance/README.md` there):
-//! - `forced_step`, `block_rules` and `block_size` were generated from the historical Lean model's
-//!   executable definitions (`Forced.step`, `BlockValidity.HeaderValid`/`AnchorValid`) at
-//!   `provenance.formalCommit`. They are kept as regressions, adapted by hand for the specification
-//!   at `provenance.specCommit`: the block rules no longer carry an epoch length, and this harness
-//!   gives every block a 29-byte `extraData`, a parent LastCommit in which every signer committed,
-//!   and fallback keys as the set that signs it. The model's decisions are unchanged. They stay
-//!   until the formal model generates current families, which then replace them byte for byte
-//!   (`lake exe etna-vectors --write <this crate>/tests/fixtures/etna_conformance --families
-//!   <families> --provenance <formal commit>`).
-//! - `miss_bitmap` and `candidate` are written by hand from the specification's accept/reject
-//!   vectors at `provenance.specCommit`. Each vector names the row it transcribes, and some rows
-//!   have more than one vector.
-//!
-//! The fixture README records the sources and what each family leaves out. Each test runs every
-//! vector of one family against this crate and compares the client's decision with the file's.
-//! A vector in [`known_divergences`] is checked against the client decision recorded there
-//! instead: each entry must name a vector of its family and must differ from the file's
-//! decision, so a fixed divergence fails the suite until its entry is removed. Every mismatch of
-//! a family is listed before the test fails, and so is every vector the harness cannot encode
-//! (a rejection for a reason the vector does not vary is a harness fault, never a verdict).
-//!
-//! What runs, per family:
-//! - every family builds a whole envelope on a committed chain and judges it with
-//!   [`validate_block`], the deterministic validation `ProcessProposal`, `FinalizeBlock` and the
-//!   lander share: real raw L1 headers, EIP-1186 proofs of the Inbox under them, the derived header
-//!   fields, a set that signs the block holding the certified proposer, and the `missBitmap` the
-//!   client derives for the block ([`BlockCase::derived_bitmap`]), as both handlers do: the
-//!   validators of the set that signs the parent whose LastCommit flag is not a commit
-//!   ([`missing_addresses`]), their live key-to-seat words read at the parent's hash through
-//!   [`seat_words`] from an EL that holds the parent's and the block's own post-states, and
-//!   [`miss_bitmap`] over them.
-//! - `forced_step` then completes the decision with [`verify_forced`] against an engine that builds
-//!   the singleton from the attributes it is given, as both handlers do, and advances the cursor as
-//!   `FinalizeBlock` does. The node-local checks (L1 finality, the local checkpoint fence,
-//!   `newPayload`) are not run: the model's verdict leaves them out too (its `NodeValid` adds
-//!   them).
-//! - `miss_bitmap` reports the derived bitmap and whether a block whose header carries the vector's
-//!   bitmap, or its whole `extraData`, is valid.
-//! - `candidate` decides the set that signs H + 2 as `FinalizeBlock(H)` does: H's anchor, new or
-//!   inherited, comes from [`validate_block`] and proves the minimum total stake and the fallback
-//!   keys hash; [`fetch_fallback_keys`] obtains the list from an L1 that answers
-//!   `getFallbackKeys()` at the anchor hash and holds the Inbox's list logs; [`staking_words`]
-//!   reads the candidate snapshot at H's hash; [`committee::decide`] picks the set.
-//!
-//! The harness maps the files' abstract values to concrete client inputs:
-//! - transaction kinds to concrete, really signed bytes ([`tx_bytes`]), checked against the file's
-//!   kind table; the model's "canonical" is the client's [`decode_eligible`];
-//! - key names to keys ([`named_key`]), and sets to `name:power` items, a run of consecutively
-//!   numbered names at one power written `first..last:power` ([`render`]);
-//! - LastCommit flags by the rule's text, only a commit flag committing: the handlers' reading of a
-//!   request's vote list, with its check against the replica's parent signers, is pinned by the
-//!   crate's handler tests;
-//! - an anchor number above `uint48` has no `extraData` encoding, so such a header carries its low
-//!   48 bits;
-//! - the vectors' `staleHeartbeat` and `content` inputs, which the model ignores, are ignored here
-//!   too: the client has no heartbeat rule and bounds the uncompressed block;
-//! - some vectors set U = 1, a value `ChainParams::validate` accepts; the rules under test read the
-//!   parameters directly, so the harness overrides them without validating.
+//! `forced_step`, `block_rules` and `block_size` come from the formal model; `miss_bitmap` and
+//! `candidate` transcribe the spec's accept/reject vectors. Every family judges a whole envelope
+//! with [`validate_block`]; a rejection for a reason the vector does not vary is a harness fault.
+//! A vector in [`known_divergences`] must keep differing from the file, or the suite fails.
 
 use std::{collections::BTreeMap, ops::RangeInclusive, sync::OnceLock};
 
@@ -112,13 +55,7 @@ use protocol::shasta::{
 use serde_json::{Value, json};
 use tendermint::block::BlockIdFlag;
 
-// ---------------------------------------------------------------------------------------------
-// Known divergences.
-// ---------------------------------------------------------------------------------------------
-
-/// A vector on which this client is known to differ from the file: the vector id, the spec
-/// lines involved, why they differ, and the client's recorded decision on a subset of the
-/// vector's `expect` keys.
+/// A vector on which the client knowingly differs from the file, with the client's decision.
 struct KnownDivergence {
     id: &'static str,
     spec: &'static str,
@@ -126,8 +63,7 @@ struct KnownDivergence {
     client: Value,
 }
 
-/// Every known divergence of this client. Remove an entry once the spec, the model or the client
-/// changes so that the two agree; the suite fails while a listed vector matches the file.
+/// Every known divergence; the suite fails while a listed vector matches the file.
 fn known_divergences() -> Vec<KnownDivergence> {
     vec![KnownDivergence {
         id: "block_rules.hw.height-2pow48",
@@ -141,17 +77,12 @@ fn known_divergences() -> Vec<KnownDivergence> {
     }]
 }
 
-// ---------------------------------------------------------------------------------------------
-// Vector files and the comparison shared by every family.
-// ---------------------------------------------------------------------------------------------
-
 /// The revision of the Etna specification every family follows.
 const SPEC_COMMIT: &str = "e740a4f64ca7d30d7119142cc520184440537470";
 
 /// The families generated by the formal model, each with its `provenance.formalCommit`.
 const GENERATED: [&str; 3] = ["forced_step", "block_rules", "block_size"];
 
-/// The parsed vector file of `family`.
 fn document(family: &str) -> &'static Value {
     static FILES: OnceLock<BTreeMap<&'static str, Value>> = OnceLock::new();
     let files = FILES.get_or_init(|| {
@@ -186,18 +117,15 @@ fn document(family: &str) -> &'static Value {
     doc
 }
 
-/// `value` as a `u64`.
 fn u64_of(value: &Value) -> u64 {
     value.as_u64().unwrap_or_else(|| panic!("{value} is not a u64"))
 }
 
-/// The `0x`-prefixed hex string `value` as a word.
 fn u256_of(value: &Value) -> U256 {
     let text = value.as_str().unwrap_or_else(|| panic!("{value} is not a hex string"));
     text.parse().unwrap_or_else(|_| panic!("{text} is not a word"))
 }
 
-/// The `0x`-prefixed hex string `value` as a `u128`.
 fn u128_of(value: &Value) -> u128 {
     let text = value.as_str().unwrap_or_else(|| panic!("{value} is not a hex string"));
     let digits = text.strip_prefix("0x").unwrap_or_else(|| panic!("{text} has no 0x prefix"));
@@ -214,10 +142,8 @@ fn project(value: &Value, keys: &[String]) -> Value {
 /// The client's decision on one vector, or why the harness cannot encode it faithfully.
 type Decision = Result<Value, String>;
 
-/// Runs `client` on every vector of `family` (it receives the whole vector) and fails listing
-/// every vector whose client decision differs from the file's (or, for a known divergence, from
-/// the recorded client decision) and every vector the harness could not encode. `compared`
-/// names the `expect` keys a decision is judged on.
+/// Runs `client` on every vector of `family`, failing with every mismatch and harness fault.
+/// `compared` names the `expect` keys a decision is judged on.
 async fn run_family(
     family: &str,
     compared: impl Fn(&Value) -> Vec<String>,
@@ -307,19 +233,13 @@ async fn run_family(
     );
 }
 
-/// Every `expect` key.
 fn all_keys(expect: &Value) -> Vec<String> {
     expect.as_object().expect("expect").keys().cloned().collect()
 }
 
-/// The devnet chain parameters every family starts from.
 fn params() -> ChainParams {
     ChainParams::builtin(TAIKO_DEVNET_CHAIN_ID).expect("devnet parameters")
 }
-
-// ---------------------------------------------------------------------------------------------
-// Named keys and sets.
-// ---------------------------------------------------------------------------------------------
 
 /// The consensus key a vector names: the public key of the secret
 /// `keccak256("etna conformance key " ‖ name)`.
@@ -329,20 +249,17 @@ fn named_key(name: &str) -> ConsensusKey {
     ConsensusKey::from_slice(secret.public_key().to_encoded_point(true).as_bytes()).expect("key")
 }
 
-/// A name's letters and number: `C12` is `("C", 12)`.
 fn split_name(name: &str) -> (&str, u64) {
     let at = name.find(|c: char| c.is_ascii_digit()).unwrap_or_else(|| panic!("{name}: no number"));
     (&name[..at], name[at..].parse().unwrap_or_else(|_| panic!("{name}: not a number")))
 }
 
-/// The numbers `a..b` of a span, both included.
 fn span(text: &str) -> RangeInclusive<u64> {
     let (a, b) = text.split_once("..").unwrap_or((text, text));
     a.parse().expect("a span start")..=b.parse().expect("a span end")
 }
 
-/// The names of `list`: space-separated names, or runs `C0..C3` of the consecutively numbered
-/// names from the first to the last.
+/// Space-separated names; a run `C0..C3` expands to every name from the first to the last.
 fn names(list: &str) -> Vec<String> {
     list.split_whitespace()
         .flat_map(|item| match item.split_once("..") {
@@ -356,28 +273,23 @@ fn names(list: &str) -> Vec<String> {
         .collect()
 }
 
-/// The fallback key list of the named keys `list` ([`names`]).
 fn fallback_list(list: &str) -> FallbackKeys {
     let mut keys: Vec<_> = names(list).iter().map(|name| named_key(name)).collect();
     keys.sort();
     FallbackKeys::new(keys).expect("a valid fallback key list")
 }
 
-/// The fallback keys an anchor proves unless a vector says otherwise; with the minimum total
-/// stake of all ones the anchors prove, they also sign every block the harness judges.
+/// With a minimum total stake of all ones, these keys also sign every block the harness judges.
 fn default_fallback() -> FallbackKeys {
     fallback_list("F1..F4")
 }
 
-/// The keys and powers of a vector's `{name: power}` set.
 fn members(value: &Value) -> Vec<(ConsensusKey, u64)> {
     let set = value.as_object().unwrap_or_else(|| panic!("{value} is not a set"));
     set.iter().map(|(name, power)| (named_key(name), u64_of(power))).collect()
 }
 
-/// `members` as the vectors write a set: `name:power` items in name order, each run of names
-/// with consecutive numbers and one power written `first..last:power`. Keys are named over the
-/// names `C0` to `C255` and `F0` to `F255`; any other key is `?`.
+/// `members` as `name:power` items, runs written `first..last:power`; unknown keys are `?`.
 fn render(members: &[(ConsensusKey, u64)]) -> String {
     static NAMES: OnceLock<BTreeMap<ConsensusKey, (char, u64)>> = OnceLock::new();
     let table = NAMES.get_or_init(|| {
@@ -420,11 +332,6 @@ fn record_words(key: ConsensusKey, power: u64) -> [U256; 2] {
     [U256::from_be_bytes(key.x().0), U256::from(key.prefix()) | (U256::from(power) << 8usize)]
 }
 
-// ---------------------------------------------------------------------------------------------
-// Synthetic L1 state: accounts, storage words and EIP-1186 witnesses under one state root.
-// ---------------------------------------------------------------------------------------------
-
-/// Builds a trie over `leaves` and keeps the proof nodes on the paths to `targets`.
 fn build_trie(leaves: &BTreeMap<B256, Vec<u8>>, targets: Vec<Nibbles>) -> (B256, ProofNodes) {
     let mut builder = HashBuilder::default().with_proof_retainer(ProofRetainer::new(targets));
     for (key, value) in leaves {
@@ -434,16 +341,14 @@ fn build_trie(leaves: &BTreeMap<B256, Vec<u8>>, targets: Vec<Nibbles>) -> (B256,
     (root, builder.take_proof_nodes())
 }
 
-/// The retained proof of `key` (an inclusion or an exclusion proof), root first.
 fn proof_for(nodes: &ProofNodes, key: B256) -> Vec<Bytes> {
     nodes.matching_nodes_sorted(&Nibbles::unpack(key)).into_iter().map(|(_, node)| node).collect()
 }
 
-/// An L1 state: each account's storage words (zero words are absent from its trie).
+/// Each account's storage words; zero words are absent from its trie.
 struct L1State(BTreeMap<Address, BTreeMap<B256, U256>>);
 
 impl L1State {
-    /// The storage root of `address` and the proofs of `slots` under it.
     fn storage(&self, address: Address, slots: &[B256]) -> (B256, Vec<StorageProof>) {
         let words = &self.0[&address];
         let leaves = words
@@ -464,7 +369,6 @@ impl L1State {
         (root, proofs)
     }
 
-    /// The account record of `address`.
     fn account(&self, address: Address) -> TrieAccount {
         TrieAccount {
             nonce: 1,
@@ -474,7 +378,6 @@ impl L1State {
         }
     }
 
-    /// The state root and the account proof of `target`.
     fn state(&self, target: Address) -> (B256, Vec<Bytes>) {
         let leaves = self
             .0
@@ -485,13 +388,11 @@ impl L1State {
         (root, proof_for(&nodes, keccak256(target)))
     }
 
-    /// The state root.
     fn root(&self) -> B256 {
         let any = *self.0.keys().next().expect("a state with an account");
         self.state(any).0
     }
 
-    /// The EIP-1186 witness of `address` and exactly `slots`, in that order.
     fn witness(&self, address: Address, slots: &[B256]) -> AccountWitness {
         let account = self.account(address);
         let (storage_root, storage) = self.storage(address, slots);
@@ -507,15 +408,13 @@ impl L1State {
     }
 }
 
-/// The node's own L1 as the fallback key lists need it: the Inbox's `getFallbackKeys()` at each
-/// anchor hash in `served` answers the list held there, and its `FallbackKeysUpdated` logs hold
-/// the lists in `logged`. Every other read is an error.
+/// An L1 that serves only `getFallbackKeys()` at the anchor hashes in `served` and the
+/// `FallbackKeysUpdated` logs in `logged`.
 struct ListL1 {
     served: BTreeMap<B256, FallbackKeys>,
     logged: Vec<FallbackKeys>,
 }
 
-/// The error of an L1 read [`ListL1`] does not serve.
 fn no_l1_read(name: &str) -> L1Error {
     L1Error::Rpc(format!("unexpected L1 read {name}"))
 }
@@ -575,11 +474,7 @@ impl L1Source for ListL1 {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Blocks on a committed chain, judged by `validate_block`.
-// ---------------------------------------------------------------------------------------------
-
-/// What an anchor L1 block holds: its header facts and the Inbox words it proves.
+/// An anchor L1 block's header facts and the Inbox words it proves.
 #[derive(Clone)]
 struct AnchorFacts {
     number: u64,
@@ -589,15 +484,11 @@ struct AnchorFacts {
     tail: u64,
     /// Forced inclusion queue entries by index: `(txHash, L1 timestamp, L1 block)`.
     queue: BTreeMap<u64, (B256, u64, u64)>,
-    /// The fallback key list whose hash the Inbox stores.
     fallback_keys: FallbackKeys,
-    /// The minimum total stake, in all 256 bits.
     min_total_stake: U256,
 }
 
 impl AnchorFacts {
-    /// An anchor with an empty forced inclusion queue, the default fallback keys and a minimum
-    /// total stake of all ones.
     fn new(number: u64, timestamp: u64, checkpoint_height: u64, generation: u64) -> Self {
         Self {
             number,
@@ -611,7 +502,6 @@ impl AnchorFacts {
         }
     }
 
-    /// The L1 state at this anchor: the Inbox's anchor slots and queue.
     fn l1_state(&self) -> L1State {
         let mut words = BTreeMap::from([
             (inbox::slot(inbox::RECOVERY_GENERATION), U256::from(self.generation)),
@@ -632,7 +522,6 @@ impl AnchorFacts {
         L1State(BTreeMap::from([(params().inbox, words)]))
     }
 
-    /// The raw L1 header of this anchor over `state_root`.
     fn header(&self, state_root: B256) -> RawL1Header {
         RawL1Header::from(&Header {
             parent_hash: B256::repeat_byte(0x0a),
@@ -643,7 +532,6 @@ impl AnchorFacts {
         })
     }
 
-    /// The anchor witness a block moving to this anchor carries.
     fn witness(&self) -> AnchorWitness {
         let state = self.l1_state();
         AnchorWitness {
@@ -652,7 +540,6 @@ impl AnchorFacts {
         }
     }
 
-    /// The anchor a verified witness of this anchor yields, as the committed chain holds it.
     fn anchor_state(&self) -> AnchorState {
         let header = self.header(self.l1_state().root());
         AnchorState {
@@ -674,8 +561,8 @@ impl AnchorFacts {
     }
 }
 
-/// The 29-byte `extraData` `[fee share | generation (uint48) | anchor (uint48) | missBitmap
-/// (uint128)]`; a value above `uint48` keeps its low 48 bits (no header can encode it).
+/// The 29-byte `extraData` `[fee share | generation u48 | anchor u48 | missBitmap u128]`; a
+/// value above `uint48` keeps its low 48 bits (no header can encode it).
 fn extra_data(fee_share: u8, generation: u64, anchor: u64, miss_bitmap: u128) -> Bytes {
     let mut out = vec![fee_share];
     out.extend_from_slice(&generation.to_be_bytes()[2..]);
@@ -684,59 +571,43 @@ fn extra_data(fee_share: u8, generation: u64, anchor: u64, miss_bitmap: u128) ->
     out.into()
 }
 
-/// One L2 block on its committed parent: every input [`validate_block`] reads.
 struct BlockCase {
-    /// The chain's recovery generation.
     generation: u64,
-    /// `L1_0`, the generation's L1 origin.
     l1_0: u64,
     max_anchor_age: u64,
-    /// The forced inclusion delay `D`, in seconds.
+    /// `D`, in seconds.
     delay: u64,
-    /// U, the unsettled-block limit.
     unsettled: u64,
     parent_height: u64,
     parent_timestamp: u64,
-    /// The committed parent's anchor (the whole anchor when the block inherits it).
     parent_anchor: AnchorFacts,
-    /// The block's anchor.
     anchor: AnchorFacts,
     height: u64,
-    /// `floor(time_H)`, the BFT time in seconds.
+    /// `floor(time_H)`, in seconds.
     bft: u64,
-    /// The header's timestamp.
     timestamp: u64,
-    /// `extraData[0]`.
     fee_share: u8,
-    /// The `extraData` generation.
     extra_generation: u64,
-    /// The forced inclusion cursor after the parent.
     cursor: u64,
     forced: Option<ForcedWitness>,
     transactions: Vec<Bytes>,
-    /// The set that signs the block; it holds the certified proposer.
     signers: Vec<(ConsensusKey, u64)>,
-    /// The certified proposer.
     proposer: ConsensusKey,
-    /// The set that signs the parent, for every parent but the generation's origin.
     parent_signers: Vec<(ConsensusKey, u64)>,
-    /// The LastCommit flag of a parent signer whose vote is not a commit; every other committed.
+    /// Flags of parent signers whose vote is not a commit; every other signer committed.
     flags: BTreeMap<ConsensusKey, BlockIdFlag>,
-    /// The staking contract's words in the parent's post-state; every other slot is zero.
+    /// Staking words; every other slot is zero.
     parent_post_state: BTreeMap<B256, U256>,
-    /// The staking contract's words in the block's own post-state; every other slot is zero.
+    /// Staking words; every other slot is zero.
     block_post_state: BTreeMap<B256, U256>,
-    /// The header's `missBitmap`.
     miss_bitmap: u128,
-    /// The header's whole `extraData`, in place of the one the fields above encode.
+    /// Replaces the `extraData` the fields above encode.
     raw_extra_data: Option<Bytes>,
 }
 
 impl BlockCase {
-    /// An ordinary valid block 5 on parent 4 that moves the anchor from 110 to 111, whose
-    /// timestamp is `anchor_timestamp` (so the anchor is not older than the block). The default
-    /// fallback keys sign the block and its parent, every one of them committed the parent, and
-    /// the header's `missBitmap` is 0.
+    /// A valid block 5 on parent 4 moving the anchor from 110 to 111, signed by the default
+    /// fallback keys, all of which committed the parent.
     fn ordinary(anchor_timestamp: u64) -> Self {
         let fallback = default_fallback().validator_set();
         Self {
@@ -768,12 +639,11 @@ impl BlockCase {
         }
     }
 
-    /// The devnet parameters with this case's U.
+    /// The devnet parameters with this case's U, unvalidated: some vectors set U = 1.
     fn params(&self) -> ChainParams {
         ChainParams { unsettled_limit: self.unsettled, ..params() }
     }
 
-    /// The committed parent block, whose hash, timestamps and gas feed the derived header.
     fn parent(&self) -> ParentInfo {
         let p = params();
         ParentInfo {
@@ -788,8 +658,7 @@ impl BlockCase {
         }
     }
 
-    /// The set that signs the parent, in CometBFT order: the validators the block's LastCommit
-    /// lists. The generation's first block, on the origin at height 0, has no LastCommit.
+    /// The parent's signers in CometBFT order; empty on the origin, which has no LastCommit.
     fn parent_set(&self) -> Vec<ValEntry> {
         if self.parent_height == 0 {
             return Vec::new();
@@ -797,15 +666,12 @@ impl BlockCase {
         comet_order(&self.parent_signers).expect("a valid parent signing set")
     }
 
-    /// Whether the block carries an anchor witness: the first block of the generation and every
-    /// block that moves the anchor (3.3), as the model's `AnchorValid` requires.
+    /// The generation's first block and every block that moves the anchor carry a witness (3.3).
     fn carries_anchor(&self) -> bool {
         self.parent_height == 0 || self.anchor.number != self.parent_anchor.number
     }
 
-    /// The header: the case's height, timestamp and `extraData`, and every other field at the
-    /// value 3.2 derives (the base fee and mix hash by the protocol formulas, the anchor's state
-    /// root, the chain's gas limit and the fixed Etna fields).
+    /// Every field not set by the case is derived as in 3.2.
     fn header(&self) -> Header {
         let parent = self.parent();
         let p = self.params();
@@ -842,8 +708,6 @@ impl BlockCase {
         }
     }
 
-    /// An EL that holds the parent's and the block's post-states and builds singletons with
-    /// `singleton`.
     fn engine(&self, singleton: Option<&str>) -> FixtureEngine {
         FixtureEngine {
             singleton: singleton.map(str::to_string),
@@ -854,11 +718,7 @@ impl BlockCase {
         }
     }
 
-    /// The `missBitmap` the client derives for the block, as `ProcessProposal` and
-    /// `FinalizeBlock` do: the parent signers whose LastCommit flag is not a commit
-    /// ([`missing_addresses`]), each one's live key-to-seat word read at the parent's hash
-    /// ([`seat_words`]), and the bitmap of their seats ([`miss_bitmap`]). `Err` when the EL
-    /// could not serve a read.
+    /// The `missBitmap` the client derives, as `ProcessProposal` and `FinalizeBlock` do.
     async fn derived_bitmap(&self) -> Result<u128, String> {
         let signers = self.parent_set();
         let addresses: Vec<Address> = signers.iter().map(|entry| entry.key.address()).collect();
@@ -874,17 +734,12 @@ impl BlockCase {
         Ok(miss_bitmap(&missing, |address| words[&address]))
     }
 
-    /// Judges the block with [`validate_block`] on the committed chain the case describes, given
-    /// the derived `missBitmap` ([`BlockCase::derived_bitmap`]); `Err` when the EL could not
-    /// serve a read.
     #[allow(clippy::result_large_err, reason = "validate_block's own result")]
     async fn judge(&self) -> Result<Result<Validated, Rejection>, String> {
         let bitmap = self.derived_bitmap().await?;
         Ok(self.validate(bitmap))
     }
 
-    /// Judges the block with [`validate_block`] on the committed chain the case describes, given
-    /// the `missBitmap` `miss_bitmap` the block must carry.
     #[allow(clippy::result_large_err, reason = "validate_block's own result")]
     fn validate(&self, miss_bitmap: u128) -> Result<Validated, Rejection> {
         let params = self.params();
@@ -925,23 +780,14 @@ impl BlockCase {
     }
 }
 
-/// `Err` naming the rejection when it is not one the vector varies: the harness then failed to
-/// make every other input valid.
 fn unexpected(rejection: &Rejection) -> String {
     format!("rejected for a reason the vector does not vary: {rejection}")
 }
 
-// ---------------------------------------------------------------------------------------------
-// forced_step: `validate_block`'s forced inclusion step and `verify_forced` against
-// `Forced.step`.
-// ---------------------------------------------------------------------------------------------
-
-/// The key that signs every forced transaction of the vectors.
 fn tx_signer() -> PrivateKeySigner {
     PrivateKeySigner::from_bytes(&B256::repeat_byte(0x42)).expect("signing key")
 }
 
-/// A signed legacy transaction for this chain carrying `input`.
 fn legacy(input: Vec<u8>) -> Bytes {
     let tx = TxLegacy {
         chain_id: Some(TAIKO_DEVNET_CHAIN_ID),
@@ -956,7 +802,6 @@ fn legacy(input: Vec<u8>) -> Bytes {
     TxEnvelope::Legacy(tx.into_signed(signature)).encoded_2718().into()
 }
 
-/// The concrete bytes of a transaction kind of the vector file.
 fn tx_bytes(kind: &str) -> Bytes {
     match kind {
         "empty" => Bytes::new(),
@@ -984,8 +829,7 @@ fn tx_bytes(kind: &str) -> Bytes {
     }
 }
 
-/// The file's kind table holds for the concrete bytes: emptiness, the 8,192-byte class,
-/// canonicity (the client's eligibility), and the exact length of every non-canonical kind.
+/// The model's "canonical" is the client's `decode_eligible`.
 #[test]
 fn forced_step_transaction_kinds_match_their_bytes() {
     let p = params();
@@ -1016,17 +860,12 @@ fn forced_step_transaction_kinds_match_their_bytes() {
     assert_eq!(hashes.len(), kinds.len(), "kinds must have distinct hashes");
 }
 
-/// An execution engine of fixed answers. Its singleton build gives the vector's result, building
-/// from the attributes it is given as alethia-reth does: an empty block with the requested
-/// header, a block retaining the transaction, an empty block for another context (a later
-/// timestamp), or a transport failure (no result yet). Its storage reads answer the staking
-/// contract's words in the post-state of each block it holds. Every other engine call is an
-/// error.
+/// An engine whose singleton build gives the vector's result from the given attributes, as
+/// alethia-reth builds, and whose storage reads serve staking post-states.
 struct FixtureEngine {
-    /// The singleton build's result; `None` when nothing may build.
+    /// `None` when nothing may build.
     singleton: Option<String>,
-    /// The staking contract's words in the post-state of each block, by block hash; every slot
-    /// absent there is zero.
+    /// Staking words by block hash; every absent slot is zero.
     post_states: BTreeMap<B256, BTreeMap<B256, U256>>,
 }
 
@@ -1117,13 +956,8 @@ impl Engine for FixtureEngine {
     }
 }
 
-/// The client's decision on one `forced_step` input. The block is an ordinary valid block whose
-/// anchor proves the vector's queue tail and timestamp and, when the vector has a witness, the
-/// entry it names; it carries the witness (with a proof of that entry under the anchor's root,
-/// or under another root when unauthenticated) and the first transaction. [`validate_block`]
-/// classifies it; [`verify_forced`] completes the decision with the singleton result; the cursor
-/// advances as `FinalizeBlock` advances it. A retryable build error is `waiting`:
-/// `ProcessProposal` and `FinalizeBlock` both wait and retry it (no build result exists yet).
+/// Against `Forced.step`. Node-local checks (L1 finality, checkpoint fence, `newPayload`) are not
+/// run; the model's verdict leaves them out too. A retryable build error is `waiting`.
 async fn forced_step_client(input: &Value) -> Decision {
     let cursor = u64_of(&input["cursor"]);
     let mut case = BlockCase::ordinary(u64_of(&input["anchorTimestamp"]));
@@ -1141,7 +975,7 @@ async fn forced_step_client(input: &Value) -> Decision {
         case.anchor.queue.insert(index, entry);
         let mut state = case.anchor.l1_state();
         if !w["authenticated"].as_bool().unwrap() {
-            // The same entry under another state root, which the anchor does not commit to.
+            // The same entry under a state root the anchor does not commit to.
             state.0.get_mut(&params().inbox).unwrap().insert(B256::repeat_byte(0xee), U256::ONE);
         }
         case.forced = Some(ForcedWitness {
@@ -1177,15 +1011,8 @@ async fn forced_step_vectors() {
     run_family("forced_step", all_keys, async |v| forced_step_client(&v["input"]).await).await;
 }
 
-// ---------------------------------------------------------------------------------------------
-// block_rules: `validate_block` against `HeaderValid ∧ AnchorValid`.
-// ---------------------------------------------------------------------------------------------
-
-/// The client's verdict on one block: [`validate_block`] on the vector's parent, anchor and
-/// header. A block that keeps its parent's anchor number inherits the whole anchor, as in the
-/// model. A rejection must come from a rule the vectors vary: height linkage, the derived
-/// timestamp, the `extraData` (base-fee sharing byte, generation, anchor range), the generation
-/// triple, anchor progress, freshness or back-pressure.
+/// Against `HeaderValid ∧ AnchorValid`. A block keeping its parent's anchor number inherits the
+/// whole anchor, as in the model.
 async fn block_rules_client(input: &Value) -> Decision {
     let (p, b, a) = (&input["parent"], &input["block"], &input["anchor"]);
     let anchor = AnchorFacts::new(
@@ -1244,12 +1071,7 @@ async fn block_rules_vectors() {
     run_family("block_rules", all_keys, async |v| block_rules_client(&v["input"]).await).await;
 }
 
-// ---------------------------------------------------------------------------------------------
-// block_size: `validate_block`'s size bound against the `blockBytes ≤ 124,000` conjunct of
-// `HeaderValid`.
-// ---------------------------------------------------------------------------------------------
-
-/// `n` deterministic bytes that zlib cannot compress (xorshift64).
+/// Deterministic bytes zlib cannot compress (xorshift64).
 fn noise(n: usize) -> Vec<u8> {
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
     (0..n)
@@ -1262,14 +1084,12 @@ fn noise(n: usize) -> Vec<u8> {
         .collect()
 }
 
-/// The block of `header` and one opaque transaction of `len` bytes.
 fn filler_block(header: &Header, len: usize, incompressible: bool) -> ExecutionBlock {
     let tx = if incompressible { noise(len) } else { vec![0; len] };
     ExecutionBlock { header: header.clone(), transactions: vec![Bytes::from(tx)] }
 }
 
-/// One filler transaction whose block item `[header, transactions]`, with its list header, is
-/// exactly `bytes` long.
+/// A filler transaction whose block item `[header, transactions]` is exactly `bytes` long.
 fn sized_filler(header: &Header, bytes: usize, incompressible: bool) -> Bytes {
     let mut len = bytes - filler_block(header, 0, false).length();
     for _ in 0..8 {
@@ -1284,8 +1104,7 @@ fn sized_filler(header: &Header, bytes: usize, incompressible: bool) -> Bytes {
     block.transactions[0].clone()
 }
 
-/// The client's decision: whether an otherwise valid block of exactly `blockBytes` passes
-/// [`validate_block`], whose first check is the block size bound.
+/// Against the `blockBytes ≤ 124,000` conjunct of `HeaderValid`.
 async fn block_size_client(input: &Value) -> Decision {
     let bytes = u64_of(&input["blockBytes"]) as usize;
     let incompressible = match input["content"].as_str() {
@@ -1307,13 +1126,7 @@ async fn block_size_vectors() {
     run_family("block_size", all_keys, async |v| block_size_client(&v["input"]).await).await;
 }
 
-// ---------------------------------------------------------------------------------------------
-// miss_bitmap: the `missBitmap` a block must carry and the 29-byte `extraData` that holds it.
-// ---------------------------------------------------------------------------------------------
-
-/// The staking contract's words a vector's post-state names: the live key-to-seat word of each
-/// named key (`keyToSeat`), and each snapshot seat record that holds a named key at power 1
-/// (`records`, by seat).
+/// The `keyToSeat` words and the power-1 seat `records` a vector's post-state names.
 fn post_state(value: &Value) -> BTreeMap<B256, U256> {
     let mut words = BTreeMap::new();
     for (name, word) in value["keyToSeat"].as_object().expect("keyToSeat") {
@@ -1327,7 +1140,6 @@ fn post_state(value: &Value) -> BTreeMap<B256, U256> {
     words
 }
 
-/// The LastCommit flag a vector names.
 fn block_id_flag(value: &Value) -> BlockIdFlag {
     match value.as_str() {
         Some("commit") => BlockIdFlag::Commit,
@@ -1337,13 +1149,8 @@ fn block_id_flag(value: &Value) -> BlockIdFlag {
     }
 }
 
-/// The client's decision on one block of an ordinary chain: the `missBitmap` it derives
-/// ([`BlockCase::derived_bitmap`]) from the vector's parent signers, their LastCommit flags and
-/// the parent's post-state (the block's own post-state also held by the EL), and whether a
-/// block whose header carries the vector's `missBitmap`, or its whole `extraData`, then passes
-/// [`validate_block`]. A first block of the generation sits on the origin, with no LastCommit.
-/// A rejection must come from the `missBitmap` comparison or, for a whole `extraData`, from its
-/// layout.
+/// The derived `missBitmap`, and whether a header carrying the vector's bitmap or whole
+/// `extraData` is valid.
 async fn miss_bitmap_client(input: &Value) -> Decision {
     let mut case = BlockCase::ordinary(1_700_000_000);
     case.parent_signers = members(&input["parentSigners"]);
@@ -1401,16 +1208,7 @@ async fn miss_bitmap_vectors() {
     run_family("miss_bitmap", all_keys, async |v| miss_bitmap_client(&v["input"]).await).await;
 }
 
-// ---------------------------------------------------------------------------------------------
-// candidate: the set that signs H + 2, decided at H from H's candidate snapshot and anchor.
-// ---------------------------------------------------------------------------------------------
-
-/// The staking contract's words of a vector's candidate snapshot: `snapshotHeight`,
-/// `snapshotTotalStake` and the listed seat records, every other record empty. A record lists
-/// `seats`, a span of seats each holding the key named `C` and its seat number; or one `seat`
-/// with its two `words`; or one `seat` holding the named `key`, optionally with another
-/// `prefix` byte and with `orPacked` bits set in its second word. Each record but a raw one has
-/// a `power`.
+/// The staking words of a vector's candidate snapshot; unlisted records are empty.
 fn snapshot_state(snapshot: &Value) -> BTreeMap<B256, U256> {
     let mut records = [[U256::ZERO; 2]; RECORD_COUNT];
     for record in snapshot["records"].as_array().expect("records") {
@@ -1442,7 +1240,6 @@ fn snapshot_state(snapshot: &Value) -> BTreeMap<B256, U256> {
     snapshot_slots().into_iter().zip(values).collect()
 }
 
-/// The anchor `base` proving a vector's `minTotalStake` and `fallbackKeys`.
 fn anchor_proving(value: &Value, base: AnchorFacts) -> AnchorFacts {
     AnchorFacts {
         min_total_stake: u256_of(&value["minTotalStake"]),
@@ -1451,14 +1248,8 @@ fn anchor_proving(value: &Value, base: AnchorFacts) -> AnchorFacts {
     }
 }
 
-/// The client's decision on the sets that sign H + 2, H + 3, …: one block per snapshot from
-/// height H on, each moving from the parent's anchor to H's (or inheriting the parent's), with
-/// that snapshot in its own post-state. Each block is judged with [`validate_block`], whose
-/// anchor gives the minimum total stake and the fallback keys hash; [`fetch_fallback_keys`]
-/// obtains the list from an L1 that answers `getFallbackKeys()` at each anchor hash with that
-/// anchor's list (H's with `servedList` when the vector gives one) and holds both anchors' lists
-/// in its logs; [`staking_words`] reads the snapshot at the block's hash; [`committee::decide`]
-/// picks the set.
+/// The sets that sign H + 2, H + 3, …, decided as `FinalizeBlock(H)` does: one block per
+/// snapshot from height H on.
 async fn candidate_client(input: &Value) -> Decision {
     let height = u64_of(&input["height"]);
     let ordinary = BlockCase::ordinary(1_700_000_000);
@@ -1517,12 +1308,7 @@ async fn candidate_vectors() {
     run_family("candidate", all_keys, async |v| candidate_client(&v["input"]).await).await;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Appendix A encodings the spec fixes by value.
-// ---------------------------------------------------------------------------------------------
-
-/// ENC-A-29b.g: appHash(6) of the block hash `0x11…11` and 29a.l's valStateHash(6), a 96-byte
-/// preimage.
+/// ENC-A-29b.g, with 29a.l's valStateHash(6).
 #[test]
 fn app_hash_matches_29b_g() {
     let block_hash = B256::repeat_byte(0x11);

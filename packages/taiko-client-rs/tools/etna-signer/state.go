@@ -15,21 +15,16 @@ import (
 	"github.com/cometbft/cometbft/crypto"
 )
 
-// The domains log records, one line per full chain_id, every stock HRS state ever initialized
-// for this key: `etna-signer-domains-v1\n` followed by exactly one `<chain_id>\n` per chain. It
-// lives on a different volume from the HRS states, so losing a state file is detectable: a
-// logged chain without its state is lost signing state, never a fresh start (RECOV-8.2-1/3).
+// The domains log lists every chain_id whose HRS state was ever initialized for this key. It
+// lives on another volume than the states, so a logged chain without its state is lost signing
+// state, never a fresh start (RECOV-8.2-1/3).
 const domainsLogHeader = "etna-signer-domains-v1"
 
-// errSigningStateUnsafe marks signing state that is lost or whose latest value is uncertain:
-// a missing or malformed domains log, a chain absent from it, a logged chain's missing state,
-// an unauthentic or ambiguous HRS, a retained fence, the supervisor's signer-unsafe marker or a
-// failed fsync. The signer stops signing and exits exitSigningStateUnsafe, which the supervisor
-// latches; deleting or recreating state never restores service (RECOV-8.2-3).
+// errSigningStateUnsafe marks signing state that is lost or uncertain. The supervisor latches the
+// exit; deleting or recreating state never restores service (RECOV-8.2-3).
 var errSigningStateUnsafe = errors.New("signing state lost or uncertain (RECOV-8.2-3)")
 
-// exitSigningStateUnsafe is the exit status for errSigningStateUnsafe. Configuration, transport
-// and lock errors exit 1.
+// exitSigningStateUnsafe is the exit status for errSigningStateUnsafe; other errors exit 1.
 const exitSigningStateUnsafe = 3
 
 // unsafeState wraps a refusal of the signing state as errSigningStateUnsafe.
@@ -67,8 +62,7 @@ func syncDirectory(path string) error {
 	return f.Sync()
 }
 
-// syncDomainsLog flushes the opened domains log and then its directory, before serving.
-// Tests replace it to count or fail.
+// syncDomainsLog fsyncs the domains log and its directory; tests replace it.
 var syncDomainsLog = func(f *os.File) error {
 	if err := f.Sync(); err != nil {
 		return err
@@ -92,8 +86,7 @@ func ownerLock(path string) (*os.File, error) {
 	return f, nil
 }
 
-// readSignerState reads chain's schema-3 state from its canonical single-link path and
-// authenticates it with the registered or fallback key's public key (parseSignerState).
+// readSignerState reads chain's state from its canonical single-link path and authenticates it.
 func readSignerState(path, chain string, pub crypto.PubKey) (signerState, error) {
 	canonical, e := existingFile(path)
 	if e != nil {
@@ -112,8 +105,7 @@ func readSignerState(path, chain string, pub crypto.PubKey) (signerState, error)
 	return parseSignerState(raw, chain, pub)
 }
 
-// initDomainsLog creates the log with only its header, durably, and never replaces or follows
-// an existing path.
+// initDomainsLog durably creates the log with only its header; it never replaces a path.
 func initDomainsLog(path string) (err error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -140,8 +132,7 @@ func initDomainsLog(path string) (err error) {
 	return syncDirectory(filepath.Dir(path))
 }
 
-// readDomainsLog returns the logged chains. A wrong header, a missing final newline (a torn
-// append), a blank or invalid line, a duplicate or an oversize log is malformed.
+// readDomainsLog returns the logged chains; a torn final line is malformed.
 func readDomainsLog(f *os.File) (map[string]bool, error) {
 	info, err := f.Stat()
 	if err != nil {
@@ -183,8 +174,8 @@ func readDomainsLog(f *os.File) (map[string]bool, error) {
 	return logged, nil
 }
 
-// statePlacement checks that the state file is named `<chain>.json` and that the domains log is
-// in another directory, so a lost state volume cannot also take the evidence of its chains.
+// statePlacement keeps the domains log outside the state directory, so a lost state volume cannot
+// also take the evidence of its chains.
 func statePlacement(chain, state, log string) error {
 	if err := validChainID(chain); err != nil {
 		return err
@@ -212,13 +203,9 @@ func statePlacement(chain, state, log string) error {
 	return nil
 }
 
-// initState creates chain's stock zero HRS and then logs the chain, both durably. It holds the
-// key's owner lock and the log's exclusive lock throughout, so it never runs beside a serving
-// signer for this key. It refuses a logged chain and an existing state file, so an HRS is never
-// reset (RECOV-8.2-1). An interruption after the state and before the log line leaves an unlogged
-// zero state that serve and init-state both refuse: after checking it equals zeroStateBytes(), the
-// operator removes it and reruns this command. The log is never edited by hand, except for the
-// torn-tail repair the README documents.
+// initState durably creates chain's zero HRS, then logs the chain, under the key's owner lock and
+// the log's exclusive lock. A logged chain or an existing state is refused, so an HRS is never
+// reset (RECOV-8.2-1). A crash between the two leaves an unlogged zero state that serve refuses.
 func initState(chain, key, state, log string) error {
 	if err := statePlacement(chain, state, log); err != nil {
 		return err
@@ -256,8 +243,7 @@ func initState(chain, key, state, log string) error {
 	if err = createZeroState(chain, state); err != nil {
 		return fmt.Errorf("new signing state: %w", err)
 	}
-	// One write: an append is the whole line or, after a crash, a torn line that makes the log
-	// malformed, which serve refuses.
+	// One write: a crash leaves at worst a torn line, which serve refuses.
 	if _, err = journal.Write([]byte(chain + "\n")); err != nil {
 		return fmt.Errorf("append %s to the domains log: %w", chain, err)
 	}
@@ -267,9 +253,8 @@ func initState(chain, key, state, log string) error {
 	return syncDirectory(filepath.Dir(log))
 }
 
-// createZeroState exclusively creates state as chain's unsigned schema-3 state, durably: no
-// HRS, no store binding, no floor. A failed write removes only the file created here: it is
-// unlogged, so nothing has signed with it.
+// createZeroState durably creates chain's unsigned state. A failed write removes the file, which
+// is unlogged, so nothing has signed with it.
 func createZeroState(chain, state string) (err error) {
 	f, err := os.OpenFile(state, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -292,16 +277,9 @@ func createZeroState(chain, state string) (err error) {
 	return syncDirectory(filepath.Dir(state))
 }
 
-// openSigningState opens chain's HRS for serving, in this order: the chain ID, the state's
-// name and the log's directory (configuration, exit 1); the key and its owner flock (exit 1 on
-// contention); the domains log under a shared flock, which is fsynced and must list chain; the
-// state, which a logged chain must have, and its owner flock; the fence; an inflight marker
-// this boot left; the supervisor's `<chain>.signer-unsafe` marker beside the log; and the HRS,
-// authenticated by the key for
-// chain. A refusal of the state itself is errSigningStateUnsafe:
-// nothing is created or reset, and a lost state is never mistaken for a fresh start
-// (RECOV-8.2-1..3). release closes the locks, which the caller holds while serving
-// (RECOV-8.2-2).
+// openSigningState opens chain's HRS for serving. A refusal of the state itself is
+// errSigningStateUnsafe: nothing is created or reset (RECOV-8.2-1..3). The caller holds the locks
+// until release while serving (RECOV-8.2-2).
 func openSigningState(chain, key, state, log string) (_ *guardedPV, release func(), err error) {
 	if err = statePlacement(chain, state, log); err != nil {
 		return nil, nil, err
@@ -347,9 +325,8 @@ func openSigningState(chain, key, state, log string) (_ *guardedPV, release func
 	if err != nil {
 		return nil, nil, unsafeState("domains log %s: %v", log, err)
 	}
-	// An init-state killed after its append and before its own fsync leaves a line the page
-	// cache shows and a host crash can lose. Make the log as read durable before any signature
-	// depends on it; a failed fsync leaves it uncertain (RECOV-8.2-3).
+	// An init-state killed before its fsync leaves a line a host crash can lose; make the log as
+	// read durable before any signature depends on it (RECOV-8.2-3).
 	if err = syncDomainsLog(journal); err != nil {
 		return nil, nil, unsafeState("domains log %s: fsync: %v", log, err)
 	}
@@ -395,9 +372,8 @@ func openSigningState(chain, key, state, log string) (_ *guardedPV, release func
 	return newGuardedPV(native, chain, canonical, loaded), unlock, nil
 }
 
-// removeStaleTemporaries removes the temporary files of state writes that a crash interrupted
-// before their rename (guardedPV.writeState). They were never the state; the caller holds the
-// state's owner lock, so no write is in progress.
+// removeStaleTemporaries removes temporaries of state writes a crash interrupted before rename.
+// The caller holds the owner lock, so no write is in progress.
 func removeStaleTemporaries(state string) error {
 	matches, err := filepath.Glob(state + ".tmp-*")
 	if err != nil {

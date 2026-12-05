@@ -40,8 +40,7 @@ impl Process {
             .spawn()?;
         Ok(Self { child, log, remote: None })
     }
-    /// Runs `program args` in `container` with `env` (`docker exec -e K=V`). It records its PID
-    /// in /fixture before exec, so a stop signals that exact process inside the container.
+    /// Runs `program args` in `container`, recording its PID so a stop signals that process.
     pub fn in_container(
         container: &str,
         program: &str,

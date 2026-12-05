@@ -14,7 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 REVISION = re.search(r"^TASK_PINNED_REVISION=([0-9a-f]{40})$",
                      (ROOT / "script/build_etna_el_runtime.sh").read_text(), re.M).group(1)
-# The local image tests/entrypoint.sh builds from the production Dockerfile's execution-runtime target.
+# Built locally by tests/entrypoint.sh from the Dockerfile's execution-runtime target.
 PINNED = f"alethia-reth:etna-{REVISION}"
 LOG = "with open(os.environ['CALLS'], 'a') as f: f.write(json.dumps([{name!r}] + sys.argv[1:]) + '\\n')\n"
 
@@ -105,7 +105,6 @@ class ElRuntime(FakeHost, unittest.TestCase):
 
     def test_macos_overridden_and_missing_images_build_from_source(self):
         info = ["docker", "info", "--format", "{{.Architecture}}"]
-        # The default image is local only; a missing one is built from source, never pulled.
         for env, before in (({"UNAME_S": "Darwin"}, []), ({"ALETHIA_RETH_IMAGE": "other:tag"}, []),
                             ({"DOCKER_ARCH": "aarch64"}, [info]),
                             ({"MISSING_IMAGE": "1"}, [info, ["docker", "image", "inspect", PINNED]])):
@@ -128,27 +127,23 @@ class ElRuntime(FakeHost, unittest.TestCase):
             self.assertEqual(len(found), count, f"{path}: {pattern} matched {found}")
             return set(found)
 
-        # The production Dockerfile builds the pinned source unless ALETHIA_RETH_IMAGE overrides it.
         dockerfile = (ROOT / "Dockerfile").read_text()
         self.assertTrue(dockerfile.startswith("ARG ALETHIA_RETH_IMAGE=execution-source\n"))
         source_build = " ".join(dict(dockerfile_stages(ROOT / "Dockerfile"))["execution-build"])
         self.assertEqual(set(re.findall(r"\b[0-9a-f]{40}\b", source_build)), {REVISION})
         self.assertEqual(pin("tests/entrypoint.sh", r"^default_el_image=(\S+)$"), PINNED)
         self.assertEqual(pin("crates/test-harness/src/boot.rs", r'^pub\(crate\) const RETH_IMAGE: &str = "([^"]+)";$'), PINNED)
-        # Every alethia-reth crate of the workspace and the import helper, and every locked source.
         dependency = r'^alethia-reth-(?:chainspec|consensus|primitives|rpc-types) = \{.*\brev = "([0-9a-f]{40})"'
         self.assertEqual(pins("Cargo.toml", dependency, 4), {REVISION})
         self.assertEqual(pins("tools/etna-el-import/Cargo.toml", dependency, 2), {REVISION})
         locked = r'^source = "git\+https://github\.com/taikoxyz/alethia-reth\?rev=([0-9a-f]{40})#\1"$'
         self.assertEqual(pins("Cargo.lock", locked, 4), {REVISION})
         self.assertEqual(pins("tools/etna-el-import/Cargo.lock", locked, 2), {REVISION})
-        # The import receipt names the alethia-reth revision and the reth commit its tag locks.
         dataset = "tools/etna-el-import/src/dataset.rs"
         self.assertEqual(pin(dataset, r'^const ALETHIA_REVISION: &str = "([0-9a-f]{40})";$'), REVISION)
         reth = r'^source = "git\+https://github\.com/ethereum-optimism/reth\?tag=[^#"]+#([0-9a-f]{40})"$'
         self.assertEqual({pin(dataset, r'^const RETH_REVISION: &str = "([0-9a-f]{40})";$')},
                          set(re.findall(reth, (ROOT / "tools/etna-el-import/Cargo.lock").read_text(), re.M)))
-        # The generated test-harness genesis records the EL checkout it was generated from.
         self.assertEqual(pin("script/gen_test_harness_artifacts.sh", r'^revision = "([0-9a-f]{40})"$'), REVISION)
         manifest = json.loads((ROOT / "crates/test-harness/contracts/genesis.manifest.json").read_text())
         self.assertEqual(manifest["revision"], REVISION)
@@ -215,7 +210,6 @@ class RecoveryImage(FakeHost, unittest.TestCase):
                 result = self.run_script(UNAME_M=machine, DOCKER_ARCH=machine, CARGO_BUILD_JOBS="4")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 build = self.build()
-                # It compiles nothing, so it takes no build jobs.
                 self.assertEqual([arg for arg in build if arg.startswith("CARGO_BUILD_JOBS=")], [])
                 for flag, value in (("--platform", platform), ("--build-arg", "BASE_IMAGE=ubuntu:26.04"),
                                     ("--build-arg", f"ALETHIA_RETH_IMAGE={PINNED}"),
@@ -244,7 +238,7 @@ class RecoveryImage(FakeHost, unittest.TestCase):
                 workdir = posixpath.join(workdir, arguments)
             elif keyword == "COPY":
                 copied[posixpath.normpath(posixpath.join(workdir, arguments.split()[-1]))] = instruction
-        # No recovery-image consumer imports; the production-image job covers the importer.
+        # The production-image job covers the importer.
         self.assertEqual(set(copied) - {"/app/etna-el-import"}, staged | {"/app/alethia-reth"})
         test_image = dockerfile_stages(ROOT / "tests/docker/recovery-runtime.Dockerfile")[-1][1]
         expected = [instruction for instruction in runtime_tools if instruction.split()[0] in ("RUN", "WORKDIR", "ENV")]
@@ -273,8 +267,7 @@ class RecoveryImage(FakeHost, unittest.TestCase):
         subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
         fedora = self.root / "fedora-os-release"
         fedora.write_text("ID=fedora\nVERSION_ID=43\n")
-        # An empty ETNA_BUILD_TARGET under /bin/bash (Bash 3.2 on macOS) passes no target, and a
-        # set CARGO_BUILD_JOBS reaches the Dockerfile's release builds.
+        # /bin/bash is Bash 3.2 on macOS.
         for bash, env in (("bash", {"UNAME_S": "Darwin"}), ("bash", {"ETNA_HOST_OS_RELEASE": str(fedora)}),
                           ("bash", {"DOCKER_ARCH": "aarch64"}),
                           ("/bin/bash", {"UNAME_S": "Darwin", "ETNA_BUILD_TARGET": ""}),
@@ -295,10 +288,9 @@ class RecoveryImage(FakeHost, unittest.TestCase):
                     self.assertOption(build, "--build-arg", "CARGO_BUILD_JOBS=4")
 
     def test_build_target_builds_only_that_production_stage(self):
-        # Even on a host that would stage host binaries; /bin/bash is Bash 3.2 on macOS.
+        # Even on a host that would stage host binaries.
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
-        # CI sets CARGO_BUILD_JOBS for this in-Docker alethia-reth build (tests/entrypoint.sh).
         result = self.run_script(bash="/bin/bash", ETNA_BUILD_TARGET="execution-runtime", ETNA_RECOVERY_IMAGE=PINNED,
                                  CARGO_BUILD_JOBS="4")
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -22,21 +22,15 @@ pub struct RecoveryStatus {
     pub genesis_time: String,
     /// keccak256 of the exact genesis.json bytes; equal across honest operators.
     pub genesis_hash: B256,
-    /// The `fallbackKeysHash` of the generation's origin record: slot 278 when `recover`
-    /// executed, whatever list the Inbox holds later.
+    /// The origin record's `fallbackKeysHash` (slot 278 at `recover`).
     pub fallback_keys_hash: B256,
-    /// The keys of the list with that hash, in ascending order: the genesis validators, each at
-    /// power 1, which sign c + 1 and c + 2.
+    /// The keys of that list, ascending: the genesis validators at power 1.
     pub origin_keys: Vec<ConsensusKey>,
-    /// The `forcedInclusionDelay` of the generation's origin record (its fifth word, slot 282
-    /// when `recover` executed), in seconds: every block of the generation uses it.
+    /// The origin record's `forcedInclusionDelay`, in seconds.
     pub forced_inclusion_delay: u64,
-    /// The `maxAnchorAge` of the generation's origin record, in seconds: every block of the
-    /// generation uses it.
+    /// The origin record's `maxAnchorAge`, in seconds.
     pub max_anchor_age: u64,
-    /// `minTotalStake` (slot 279) in the proof at R, for display only. With 2^256 − 1 no
-    /// candidate is usable while the anchors still prove that value, so the fallback key set
-    /// keeps signing after c + 2.
+    /// `minTotalStake` (slot 279) in the proof at R, for display only.
     pub min_total_stake: U256,
     /// Latest checkpoint height `prepare` observed on own finalized L1; not a runtime fact.
     pub observed_checkpoint_height: u64,
@@ -46,9 +40,7 @@ pub struct RecoveryStatus {
     pub local_key_is_origin_key: Option<bool>,
 }
 
-/// Summarizes `plan` and, with `home`, whether it is installed there, and with `local_key`,
-/// whether that key is an origin key. No network, no writes. A home holding another genesis is
-/// a mismatch, not "not installed".
+/// Summarizes `plan` offline. A home holding another genesis is a mismatch, not "not installed".
 pub fn status(
     plan: &RecoveryPlan,
     home: Option<&Path>,
@@ -105,8 +97,7 @@ pub fn status(
 }
 
 impl std::fmt::Display for RecoveryStatus {
-    /// The text report: the plan's identity on one line, the origin record's forced inclusion
-    /// delay and maximum anchor age, R's `minTotalStake`, then the origin keys, one per line.
+    /// The text report, ending with the origin keys one per line.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let installed = self.installed.map_or("unchecked", |yes| if yes { "yes" } else { "no" });
         writeln!(

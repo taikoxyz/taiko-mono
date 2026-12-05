@@ -1,4 +1,4 @@
-//! Rebuild a private pruned baseline rather than trusting a publisher's historical indexes.
+//! Rebuild a private pruned baseline instead of trusting a publisher's indexes.
 
 use std::{
     fmt::Display,
@@ -39,59 +39,59 @@ use tempfile::TempDir;
 
 use crate::{ElTrust, HeaderManifest, ImportError, StateCounts, VerifiedHeaders, install_headers};
 
-/// Pinned consensus-side EL library revision.
+/// Pinned alethia-reth revision.
 const ALETHIA_REVISION: &str = "aa89a01aad2f127e342e39fd069352b2e4ebcf86";
-/// Pinned backing database/static-file implementation revision.
+/// Pinned reth revision.
 const RETH_REVISION: &str = "ed91041f36b973eda3521ff90b3a25165087c133";
-/// Bounded number of derived leaves/updates retained before releasing a write transaction.
+/// Items written per write transaction.
 const BATCH_ITEMS: u64 = 10_000;
 
-/// Same chain/storage/payload types as the pinned runtime, without starting any service.
+/// The runtime's node types, with no service started.
 type ImportTypes = AnyNodeTypes<EthPrimitives, TaikoChainSpec, EthStorage, TaikoEngineTypes>;
-/// Provider backed by the candidate's owned MDBX environment and fresh auxiliary stores.
+/// Provider over the candidate's MDBX environment and fresh auxiliary stores.
 type ImportFactory = ProviderFactory<NodeTypesWithDBAdapter<ImportTypes, Arc<DatabaseEnv>>>;
 
-/// Receipt of a completed install; it grants no application trust or signing right.
+/// Receipt of a completed install; it grants no trust or signing right.
 #[derive(Clone, Debug, Serialize)]
 pub struct DatasetReport {
-    /// Supported local receipt schema.
+    /// Receipt schema.
     pub schema: u32,
-    /// Exact helper package version.
+    /// Helper package version.
     pub helper_version: &'static str,
-    /// Actual pinned EL source dependency.
+    /// Pinned alethia-reth revision.
     pub alethia_revision: &'static str,
-    /// Actual pinned database/static-file source dependency.
+    /// Pinned reth revision.
     pub reth_revision: &'static str,
-    /// Runtime L2 chain identifier checked against the local chainspec.
+    /// L2 chain ID.
     pub chain_id: u64,
-    /// Authenticated original EL genesis hash.
+    /// Original EL genesis hash.
     pub genesis_hash: B256,
-    /// Selected landed state height s.
+    /// Landed state height s.
     pub height: u64,
-    /// Exact selected EL hash.
+    /// EL hash at s.
     pub block_hash: B256,
-    /// Trusted state root, equal to the single root recomputed from the installed leaves.
+    /// Trusted state root, equal to the root recomputed from the installed leaves.
     pub state_root: B256,
-    /// Exact inherited checkpoint height retained by the EL finality fence.
+    /// Inherited checkpoint height kept by the EL finality fence.
     pub finalized_height: u64,
-    /// Exact inherited checkpoint hash, not substituted with s or zero.
+    /// Inherited checkpoint hash, never replaced with s or zero.
     pub finalized_hash: B256,
-    /// First retained contiguous context header, excluding a separate genesis singleton.
+    /// First context header, excluding a separate genesis singleton.
     pub first_header: u64,
-    /// Last retained context header.
+    /// Last context header.
     pub last_header: u64,
-    /// Number of authenticated context headers installed.
+    /// Number of context headers installed.
     pub header_count: usize,
-    /// Actual account/storage/code enumeration.
+    /// Account, storage and code counts.
     pub state: StateCounts,
 }
 
-/// Preserve the pinned storage error without guessing that it proves history pruning.
+/// Map a storage error, without reading it as proof of pruning.
 fn db_error(error: impl Display) -> ImportError {
     ImportError::Database(error.to_string())
 }
 
-/// Derive the original header from the operator's runtime chainspec and compare trusted identities.
+/// The runtime chainspec and original header, checked against the trusted identities.
 fn chain(genesis: &Genesis, trust: &ElTrust) -> Result<(TaikoChainSpec, Header), ImportError> {
     if genesis.config.chain_id != trust.chain_id {
         return Err(ImportError::Invalid("runtime genesis uses another chain id"));
@@ -104,23 +104,21 @@ fn chain(genesis: &Genesis, trust: &ElTrust) -> Result<(TaikoChainSpec, Header),
     Ok((spec, header))
 }
 
-/// Apply the pinned native CLI's validated canonical-devnet fork-table repair.
+/// The runtime chainspec, with the native CLI's canonical-devnet fork-table repair.
 ///
-/// Generic Genesis conversion omits Taiko's complete Ethereum fork table. The native helper
-/// restores it only when every field outside alloc matches the canonical devnet definition;
-/// a matching genesis hash alone never authorizes changing a custom runtime configuration.
+/// Generic Genesis conversion drops Taiko's fork table; it is restored only for a genesis that
+/// matches the canonical devnet outside alloc.
 fn runtime_spec(genesis: &Genesis) -> TaikoChainSpec {
     let parsed = TaikoChainSpec::from(genesis.clone());
     parsed.clone_with_devnet_etna_timestamp(0).unwrap_or(parsed)
 }
 
-/// Original block-zero identity derived from the operator-selected runtime chain configuration.
-/// This is distinct from the Inbox's Etna start hash when Etna starts above block zero.
+/// Original block-zero hash of the runtime chain; not the Inbox's Etna start hash.
 pub fn runtime_genesis_hash(genesis: &Genesis) -> B256 {
     runtime_spec(genesis).genesis_hash()
 }
 
-/// Construct an immutable receipt only from verified local results and trusted expectations.
+/// Build the receipt from verified results and trusted expectations only.
 fn report(state: StateCounts, headers: &VerifiedHeaders<'_>, trust: &ElTrust) -> DatasetReport {
     DatasetReport {
         schema: 1,
@@ -141,7 +139,7 @@ fn report(state: StateCounts, headers: &VerifiedHeaders<'_>, trust: &ElTrust) ->
     }
 }
 
-/// Neither the fresh datadir nor scratch may sit inside the stopped source, which is never written.
+/// Refuse a datadir or scratch inside the source, which is never written.
 fn outside_source(
     source: &Path,
     data_dir: &Path,
@@ -160,7 +158,7 @@ fn outside_source(
     Ok(())
 }
 
-/// Create the absent private datadir and copy only the source's MDBX data and version into it.
+/// Create the private datadir and copy only the source's MDBX data and version into it.
 fn copy_source(source: &Path, data_dir: &Path) -> Result<PathBuf, ImportError> {
     DirBuilder::new().mode(0o700).create(data_dir).map_err(|e| match e.kind() {
         std::io::ErrorKind::AlreadyExists => ImportError::Invalid("EL datadir already exists"),
@@ -177,7 +175,7 @@ fn copy_source(source: &Path, data_dir: &Path) -> Result<PathBuf, ImportError> {
     Ok(data_dir)
 }
 
-/// Establish empty active auxiliary tables while retaining only canonical state/code leaves.
+/// Clear every table but the state and code leaves.
 fn sanitize_mdbx(database: &Path, storage_v2: bool) -> Result<(), ImportError> {
     let db = reth_db::open_db(database, crate::offline::write_arguments()).map_err(db_error)?;
     let tx = db.tx_mut().map_err(db_error)?;
@@ -201,7 +199,7 @@ fn sanitize_mdbx(database: &Path, storage_v2: bool) -> Result<(), ImportError> {
     Ok(())
 }
 
-/// Open the normal pinned provider without healing incomplete frontiers during construction.
+/// Open the normal provider without healing incomplete frontiers.
 pub(crate) fn open_factory(
     data_dir: &Path,
     genesis: &Genesis,
@@ -237,8 +235,7 @@ pub(crate) fn open_factory(
         .map_err(db_error)
 }
 
-/// Rebuild legacy hashed indexes from the v1 leaves already rehashed and checked by
-/// `verify_owned_state`; sanitizing kept the plain leaves and code they were derived from.
+/// Copy the v1 hashed indexes `verify_owned_state` already built and checked.
 fn rebuild_legacy_hashes(factory: &ImportFactory, hashed: &TempDir) -> Result<(), ImportError> {
     let scratch =
         reth_db::open_db_read_only(hashed.path().join("db"), DatabaseArguments::default())
@@ -270,9 +267,8 @@ fn rebuild_legacy_hashes(factory: &ImportFactory, hashed: &TempDir) -> Result<()
     Ok(())
 }
 
-/// The single state-root computation: recompute the root from the installed leaves only
-/// (DATA-5.3-4), compare it to the trusted root and materialize v1/v2 trie caches in bounded
-/// progress chunks.
+/// The one state-root computation (DATA-5.3-4): from the installed leaves, against the trusted
+/// root, writing the trie caches in chunks.
 fn rebuild_tries(factory: &ImportFactory, expected: B256) -> Result<(), ImportError> {
     let mut intermediate = None;
     loop {
@@ -303,7 +299,7 @@ fn rebuild_tries(factory: &ImportFactory, expected: B256) -> Result<(), ImportEr
     }
 }
 
-/// Seed only block-s empty payload/change markers; no row represents invented pre-s history.
+/// Seed empty block-s markers only; no pre-s history is invented.
 fn seed_static_frontiers(data_dir: &Path, height: u64) -> Result<(), ImportError> {
     let files = StaticFileProviderBuilder::read_write(data_dir.join("static_files"))
         .with_blocks_per_file(1)
@@ -331,7 +327,7 @@ fn seed_static_frontiers(data_dir: &Path, height: u64) -> Result<(), ImportError
     Ok(())
 }
 
-/// Record the exact available post-state floor and fresh coherent pipeline frontiers.
+/// Set every stage and prune checkpoint to `height`.
 fn set_frontiers(factory: &ImportFactory, height: u64) -> Result<(), ImportError> {
     let provider = factory.provider_rw().map_err(db_error)?;
     for id in StageId::ALL {
@@ -361,7 +357,7 @@ fn set_frontiers(factory: &ImportFactory, height: u64) -> Result<(), ImportError
     Ok(())
 }
 
-/// Flush all owned native stores before returning the install receipt.
+/// Sync `path` and everything under it.
 fn sync_tree(path: &Path) -> Result<(), ImportError> {
     if path.is_dir() {
         for entry in std::fs::read_dir(path)? {
@@ -372,11 +368,9 @@ fn sync_tree(path: &Path) -> Result<(), ImportError> {
     Ok(())
 }
 
-/// Build a complete normal-provider-compatible baseline in a fresh datadir from a stopped source.
+/// Build a pruned baseline at s in a fresh datadir from a stopped source.
 ///
-/// The source is only read. The caller owns the operation and discards a failed or interrupted
-/// datadir. Every through-s body/transaction/receipt/history row is unavailable after this
-/// baseline; future normal execution writes genuine post-s data.
+/// The caller discards a failed datadir. No body, receipt or history row through s is kept.
 pub fn install_dataset(
     source: &Path,
     data_dir: &Path,
@@ -387,7 +381,7 @@ pub fn install_dataset(
     install(source, data_dir, genesis, manifest, trust, None)
 }
 
-/// Install as `install_dataset`, allocating heavy transient state under owned scratch.
+/// `install_dataset` with transient state under `scratch_parent`.
 pub fn install_dataset_with_scratch(
     source: &Path,
     data_dir: &Path,
@@ -399,8 +393,7 @@ pub fn install_dataset_with_scratch(
     install(source, data_dir, genesis, manifest, trust, Some(scratch_parent))
 }
 
-/// Copy the stopped source into a fresh datadir, check it and install it once; scratch defaults
-/// to the new datadir.
+/// Copy, check and install once; scratch defaults to the new datadir.
 fn install(
     source: &Path,
     data_dir: &Path,

@@ -136,10 +136,8 @@ func main() {
 	must(err)
 	nilDve, err := types.NewDuplicateVoteEvidence(signVote(key(1), types.BlockID{}), signVote(key(1), id(5)), time.Unix(100, 0).UTC(), vals)
 	must(err)
-	// Vote signatures do not cover extensions, so anyone can attach one to a double-signed
-	// precommit; CometBFT verifies and commits such evidence, and its JSON carries base64 bytes.
-	// Evidence never checks the extension signature, whose length may be anything up to
-	// MaxSignatureSize, with or without an extension.
+	// Vote signatures do not cover extensions, so anyone can attach one to evidence; the
+	// extension signature is never checked and may be any length up to MaxSignatureSize.
 	extendedDve := func(extension []byte, signature int) *types.DuplicateVoteEvidence {
 		extended := signVote(key(1), id(3))
 		extended.Extension = extension
@@ -193,8 +191,8 @@ func main() {
 	must(os.WriteFile(os.Args[3], append(differentialOutput, '\n'), 0644))
 }
 
-// differentialVector is one stock-encoded block and certificate for byte-for-byte comparison:
-// the Rust lander must read the JSON both RPCs serve back into exactly these protobufs.
+// differentialVector is one stock-encoded block and certificate the Rust lander must read back
+// into exactly these protobufs.
 type differentialVector struct {
 	Name         string          `json:"name"`
 	Height       int64           `json:"height"`
@@ -213,8 +211,7 @@ const chainID = "etna-rFfVfgyjbP1zElufI3Hsqar8zT_q-s2n_fB74bWyvP4"
 
 var epoch = time.Unix(0, 0).UTC()
 
-// joinPowers lists powers comma-separated: a string the repository's JSON formatter never
-// rewraps, unlike a long number array.
+// joinPowers lists powers comma-separated, a string the JSON formatter never rewraps.
 func joinPowers(powers []int64) string {
 	fields := make([]string, len(powers))
 	for i, power := range powers {
@@ -235,7 +232,6 @@ func validatorSet(powers []int64) *types.ValidatorSet {
 // secpKey is the one secp256k1 fixture key, for a light-client attack's lunatic validator set.
 var secpKey = secp256k1.GenPrivKeySecp256k1([]byte("lander differential secp256k1"))
 
-// keyOf is the fixture key whose public key is v's.
 func keyOf(v *types.Validator) crypto.PrivKey {
 	if bytes.Equal(secpKey.PubKey().Bytes(), v.PubKey.Bytes()) {
 		return secpKey
@@ -248,14 +244,13 @@ func keyOf(v *types.Validator) crypto.PrivKey {
 	panic("validator without a fixture key")
 }
 
-// sigSpec is one validator's entry in a commit: its flag and its signed vote time.
 type sigSpec struct {
 	flag types.BlockIDFlag
 	time time.Time
 }
 
-// signedCommit signs every validator's precommit for `id` (or nil) at its own time; absent
-// entries carry Go's zero time, as CometBFT requires.
+// signedCommit signs each precommit at its own time; absent entries carry Go's zero time, as
+// CometBFT requires.
 func signedCommit(height int64, round int32, id types.BlockID, vals *types.ValidatorSet, specs []sigSpec) *types.Commit {
 	result := &types.Commit{Height: height, Round: round, BlockID: id}
 	for index, v := range vals.Validators {
@@ -288,9 +283,7 @@ type blockOption struct {
 	app   uint64
 }
 
-// differential builds a block at `height` over `last` (nil at height 1) carrying `evidence`,
-// certifies it with `own`, checks it with stock validation and exports it as CometBFT's RPC
-// serves a stored block and commit (decoded from their protobufs).
+// differential builds and certifies a stock-validated block and exports it as the RPC serves it.
 func differential(name string, height int64, at time.Time, powers []int64, last *types.Commit, evidence []types.Evidence, own []sigSpec, envelope []byte, options ...blockOption) differentialVector {
 	var option blockOption
 	if len(options) > 0 {
@@ -354,7 +347,6 @@ func differential(name string, height int64, at time.Time, powers []int64, last 
 	}
 }
 
-// fuzz draws the random parts of differential vectors from one seeded generator.
 type fuzz struct{ *rand.Rand }
 
 // time picks the Unix epoch (which tendermint-proto's JSON reads as absent), Go's zero time,
@@ -392,8 +384,7 @@ func (f fuzz) powers() []int64 {
 	return powers
 }
 
-// specs certifies with more than 2/3 of the power at commit flags; the rest vote nil or are
-// absent. Every entry may carry any time.
+// specs certifies with more than 2/3 of the power; the rest vote nil or are absent.
 func (f fuzz) specs(vals *types.ValidatorSet) []sigSpec {
 	for {
 		specs := make([]sigSpec, vals.Size())
@@ -415,8 +406,7 @@ func (f fuzz) specs(vals *types.ValidatorSet) []sigSpec {
 	}
 }
 
-// vote signs a vote of validator `v` with random fields; a non-nil precommit may carry an
-// extension and an extension signature of any length evidence allows.
+// vote signs a random vote of v; a non-nil precommit may carry an extension.
 func (f fuzz) vote(v *types.Validator, index int32, height int64, round int32, voteType cmtproto.SignedMsgType, id types.BlockID) *types.Vote {
 	vote := &types.Vote{
 		Type: voteType, Height: height, Round: round, BlockID: id, Timestamp: f.time(),
@@ -482,7 +472,6 @@ func (f fuzz) lightClientAttack(vals *types.ValidatorSet) types.Evidence {
 	return evidence
 }
 
-// differentialVectors are named Unix-epoch cases, then seeded random blocks and certificates.
 func differentialVectors(envelope []byte) []differentialVector {
 	two := []int64{10, 30}
 	vals := validatorSet(two)
@@ -553,8 +542,7 @@ func differentialVectors(envelope []byte) []differentialVector {
 	return vectors
 }
 
-// extremeDuplicateVote double-signs at the largest height, round and validator index stock
-// validation allows (no signature covers the index), with large extension fields.
+// extremeDuplicateVote double-signs at the largest height, round and index stock allows.
 func extremeDuplicateVote(vals *types.ValidatorSet) types.Evidence {
 	v := vals.Validators[1]
 	vote := func(id types.BlockID) *types.Vote {
@@ -578,9 +566,7 @@ func extremeDuplicateVote(vals *types.ValidatorSet) types.Evidence {
 	return evidence
 }
 
-// oddLightClientAttack is a light-client attack whose conflicting commit carries a 65-byte nil
-// signature (stock CometBFT never verifies nil signatures there) or whose lunatic validator set
-// includes a secp256k1 key.
+// oddLightClientAttack carries an unverified 65-byte nil signature or a secp256k1 lunatic key.
 func oddLightClientAttack(vals *types.ValidatorSet, secp bool) types.Evidence {
 	conflicting := vals
 	if secp {

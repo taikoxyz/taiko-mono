@@ -1,7 +1,7 @@
-//! Lossless stock CometBFT native certificates and key-bearing block protobufs.
+//! Lossless stock CometBFT certificates and key-bearing block protobufs.
 //!
-//! Header/vote/commit wire fields reuse the pinned SDK. Only its unsupported native signature
-//! and key-bearing evidence nodes are represented here; no alternate cryptography is used.
+//! Only the nodes the SDK cannot hold (65-byte signatures, native and foreign evidence keys)
+//! are defined here.
 
 use self::evidence::Sum as RawEvidence;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -22,7 +22,7 @@ use tendermint_proto::{
 /// Native signature bytes; cryptographic validity is checked against the authenticated key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Signature(
-    /// Exactly 65 bytes retained without scalar normalization or recovery-byte rewriting.
+    /// Exactly 65 bytes, never normalized.
     Vec<u8>,
 );
 impl Signature {
@@ -34,7 +34,7 @@ impl Signature {
 impl TryFrom<Vec<u8>> for Signature {
     /// Incorrect native signature width.
     type Error = String;
-    /// Rejects generic 64-byte signatures rather than truncating or padding them.
+    /// Rejects any width but 65.
     fn try_from(bytes: Vec<u8>) -> Result<Self, Self::Error> {
         if bytes.len() != 65 {
             return Err("native signature must contain 65 bytes".into());
@@ -50,18 +50,18 @@ pub enum CommitSig {
     BlockIdFlagAbsent,
     /// Vote for this certificate's block identifier.
     BlockIdFlagCommit {
-        /// Ethereum identity derived from the native consensus key.
+        /// Ethereum address of the consensus key.
         validator_address: account::Id,
-        /// Canonical stock vote timestamp, including the Unix epoch.
+        /// Vote timestamp; the Unix epoch is a valid value.
         timestamp: Time,
-        /// Full native signature, absent only in malformed in-memory input.
+        /// Full native signature.
         signature: Option<Signature>,
     },
     /// Authenticated nil vote; contributes no block voting power.
     BlockIdFlagNil {
-        /// Ethereum identity derived from the native consensus key.
+        /// Ethereum address of the consensus key.
         validator_address: account::Id,
-        /// Canonical stock vote timestamp.
+        /// Vote timestamp.
         timestamp: Time,
         /// Full native signature.
         signature: Option<Signature>,
@@ -80,7 +80,7 @@ impl CommitSig {
 impl TryFrom<RawCommitSig> for CommitSig {
     /// Malformed flag, address, timestamp or native signature width.
     type Error = String;
-    /// Preserves native signed fields and enforces the stock absent-slot shape.
+    /// Enforces the stock absent-slot shape.
     fn try_from(raw: RawCommitSig) -> Result<Self, Self::Error> {
         if raw.block_id_flag == 1 {
             if !raw.validator_address.is_empty() ||
@@ -111,7 +111,7 @@ fn zero_timestamp() -> Timestamp {
     Timestamp { seconds: -62135596800, nanos: 0 }
 }
 impl From<CommitSig> for RawCommitSig {
-    /// Reconstructs the exact stock protobuf fields without a signature-domain adapter.
+    /// Reconstructs the exact stock protobuf fields.
     fn from(sig: CommitSig) -> Self {
         let (flag, address, time, signature) = match sig {
             CommitSig::BlockIdFlagAbsent => {
@@ -138,21 +138,21 @@ impl From<CommitSig> for RawCommitSig {
     }
 }
 
-/// Native certificate retaining all stock metadata and ordered signature slots.
+/// Native commit certificate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(into = "RawCommit")]
 pub struct Commit {
     /// Decided Comet height.
     pub height: Height,
-    /// Nonnegative stock consensus round.
+    /// Consensus round.
     pub round: Round,
-    /// Header hash and original-block part-set commitment.
+    /// Header hash and part-set commitment.
     pub block_id: Id,
-    /// Received slot order; authentication must compare descending power/ascending address order.
+    /// Slots as received; authentication must check them against the set order.
     pub signatures: Vec<CommitSig>,
 }
 impl<'de> Deserialize<'de> for Commit {
-    /// Requires explicit signature timestamps before the SDK can collapse epoch and null values.
+    /// Requires explicit timestamps: the SDK collapses the epoch and null.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let json = CommitJson::deserialize(deserializer)?;
         RawCommit {
@@ -174,33 +174,32 @@ impl<'de> Deserialize<'de> for Commit {
         .map_err(serde::de::Error::custom)
     }
 }
-/// Stock commit JSON metadata with a timestamp-preserving signature adapter.
-/// Typed serde retains its duplicate-field rejection for direct JSON deserialization.
+/// Stock commit JSON with timestamp-preserving signatures.
 #[derive(Deserialize)]
 struct CommitJson {
-    /// Stock string-encoded signed height; domain conversion checks its range.
+    /// String-encoded height.
     #[serde(with = "tendermint_proto::serializers::from_str")]
     height: i64,
-    /// Stock numeric round; domain conversion rejects negative values.
+    /// Round.
     round: i32,
-    /// Supported SDK block ID, required by the domain conversion.
+    /// Block ID.
     block_id: Option<tendermint_proto::v0_38::types::BlockId>,
-    /// Received slot order; stock JSON permits a null list for an empty commit.
+    /// Slots; stock JSON may send null for an empty commit.
     #[serde(with = "tendermint_proto::serializers::nullable")]
     signatures: Vec<CommitSigJson>,
 }
 
-/// Stock signature JSON with a required timestamp rather than SDK's lossy optional adapter.
+/// Stock signature JSON with a required timestamp.
 #[derive(Deserialize)]
 struct CommitSigJson {
-    /// Original absent, block or nil discriminator, checked by the native conversion.
+    /// Absent, block or nil flag.
     block_id_flag: i32,
-    /// Original hexadecimal validator identity, without address rewriting.
+    /// Hex validator address.
     #[serde(with = "tendermint_proto::serializers::bytes::hexstring")]
     validator_address: Vec<u8>,
-    /// Required RFC3339 stock timestamp; null and missing are errors, Unix epoch is retained.
+    /// RFC3339 timestamp; null and missing are errors.
     timestamp: Timestamp,
-    /// Original base64 signature bytes, including the native recovery byte.
+    /// Base64 signature, including the recovery byte.
     #[serde(with = "tendermint_proto::serializers::bytes::base64string")]
     signature: Vec<u8>,
 }
@@ -208,7 +207,7 @@ struct CommitSigJson {
 impl TryFrom<RawCommit> for Commit {
     /// Invalid metadata or native signature slot.
     type Error = String;
-    /// Converts supported metadata while retaining each full native signature.
+    /// Converts the metadata and keeps each full signature.
     fn try_from(raw: RawCommit) -> Result<Self, Self::Error> {
         Ok(Self {
             height: raw.height.try_into().map_err(|e: tendermint::Error| e.to_string())?,
@@ -227,7 +226,7 @@ impl TryFrom<RawCommit> for Commit {
     }
 }
 impl From<Commit> for RawCommit {
-    /// Produces exact canonical stock protobuf bytes, including all recovery bytes.
+    /// Produces the exact stock protobuf.
     fn from(commit: Commit) -> Self {
         Self {
             height: commit.height.into(),
@@ -238,7 +237,7 @@ impl From<Commit> for RawCommit {
     }
 }
 impl Default for Commit {
-    /// Empty height-zero last commit used only by the stock genesis block shape.
+    /// The empty last commit of a genesis block.
     fn default() -> Self {
         Self {
             height: 0u32.into(),
@@ -249,21 +248,21 @@ impl Default for Commit {
     }
 }
 
-/// Structurally checked host projection; authentication still requires the original `RawBlock`.
+/// Structurally checked view of a block; authentication still needs the original `RawBlock`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
-    /// Supported stock header representation and hash algorithm.
+    /// Header.
     pub header: tendermint::block::Header,
-    /// Original consensus transaction bytes, containing one private Etna envelope.
+    /// Consensus transactions, holding one Etna envelope.
     pub data: Vec<Vec<u8>>,
-    /// Previous height's native certificate; absent at a generation's first consensus height.
+    /// Previous height's certificate; absent at a generation's first height.
     pub last_commit: Option<Commit>,
 }
 impl TryFrom<RawBlock> for Block {
     /// Invalid stock header or last certificate.
     type Error = String;
-    /// Keeps evidence exclusively in the original witness rather than normalizing it.
-    /// Empty ancestry is structural here; origin-aware body verification authorizes its height.
+    /// Drops evidence. Accepts an empty last commit at any height; body verification checks
+    /// that the height allows it.
     fn try_from(raw: RawBlock) -> Result<Self, Self::Error> {
         let header: tendermint::block::Header = raw
             .header
@@ -288,15 +287,15 @@ impl TryFrom<RawBlock> for Block {
 #[derive(Clone, PartialEq, Message, Serialize, Deserialize)]
 pub struct ValidatorSet {
     #[prost(message, repeated, tag = "1")]
-    /// All validators in the conflicting light-client block, in their original order.
+    /// Validators in their original order.
     pub validators: Vec<Validator>,
     #[prost(message, optional, tag = "2")]
-    /// Selected proposer, including its original priority and full public key.
+    /// Proposer.
     pub proposer: Option<Validator>,
     #[prost(int64, tag = "3")]
     #[serde(with = "tendermint_proto::serializers::from_str", default)]
     #[serde(skip_serializing)]
-    /// Signed total power retained in protobuf; stock set JSON omits this cached field.
+    /// Total power; stock set JSON omits it.
     pub total_voting_power: i64,
 }
 /// Lossless stock `Validator` wire node with native key support.
@@ -304,51 +303,50 @@ pub struct ValidatorSet {
 pub struct Validator {
     #[prost(bytes = "vec", tag = "1")]
     #[serde(with = "tendermint_proto::serializers::bytes::hexstring")]
-    /// Stock validator identity bytes; native committee authentication checks the Ethereum
-    /// address.
+    /// Validator address bytes.
     pub address: Vec<u8>,
     #[prost(message, optional, tag = "2")]
-    /// Exact algorithm discriminator and public bytes, without substituting a supported SDK key.
+    /// Public key with its exact algorithm tag.
     pub pub_key: Option<PublicKey>,
     #[prost(int64, tag = "3")]
     #[serde(alias = "power", with = "tendermint_proto::serializers::from_str")]
-    /// Signed stock voting-power field; evidence hashing must not normalize it.
+    /// Voting power; evidence hashing must not normalize it.
     pub voting_power: i64,
     #[prost(int64, tag = "4")]
     #[serde(with = "tendermint_proto::serializers::from_str_allow_null")]
     #[serde(default)]
-    /// Signed proposer priority retained for the conflicting validator-set protobuf.
+    /// Proposer priority.
     pub proposer_priority: i64,
 }
 /// Lossless stock `LightBlock` wire node with native key support.
 #[derive(Clone, PartialEq, Message, Serialize, Deserialize)]
 pub struct LightBlock {
     #[prost(message, optional, tag = "1")]
-    /// Foreign header and raw commit, preserving signature bytes without Etna-key conversion.
+    /// Header and raw commit.
     pub signed_header: Option<tendermint_proto::v0_38::types::SignedHeader>,
     #[prost(message, optional, tag = "2")]
-    /// Original conflicting validator set, including every key-bearing node.
+    /// Conflicting validator set.
     pub validator_set: Option<ValidatorSet>,
 }
 /// Lossless stock `LightClientAttackEvidence` wire node with native key support.
 #[derive(Clone, PartialEq, Message, Serialize, Deserialize)]
 pub struct LightClientAttackEvidence {
     #[prost(message, optional, tag = "1")]
-    /// Complete conflicting light-client block whose original encoding enters evidence hashes.
+    /// Conflicting light block; its encoding enters evidence hashes.
     pub conflicting_block: Option<LightBlock>,
     #[prost(int64, tag = "2")]
     #[serde(with = "tendermint_proto::serializers::from_str")]
-    /// Stock common ancestor height, retained as signed int64.
+    /// Common ancestor height.
     pub common_height: i64,
     #[prost(message, repeated, tag = "3")]
-    /// Accused validators with original keys, powers and priorities.
+    /// Accused validators.
     pub byzantine_validators: Vec<Validator>,
     #[prost(int64, tag = "4")]
     #[serde(with = "tendermint_proto::serializers::from_str")]
-    /// Evidence-reported signed total power; hashing must preserve its exact value.
+    /// Reported total power; hashing must preserve it exactly.
     pub total_voting_power: i64,
     #[prost(message, optional, tag = "5")]
-    /// Original evidence time in seconds/nanoseconds, including Go zero and Unix epoch.
+    /// Evidence time, including Go zero and the Unix epoch.
     pub timestamp: Option<tendermint_proto::google::protobuf::Timestamp>,
 }
 /// Lossless stock `EvidenceList` wire node with native key support.
@@ -356,94 +354,93 @@ pub struct LightClientAttackEvidence {
 pub struct EvidenceList {
     #[prost(message, repeated, tag = "1")]
     #[serde(with = "tendermint_proto::serializers::nullable")]
-    /// Original ordered evidence bodies; never publish these as execution DA.
+    /// Evidence in order.
     pub evidence: Vec<Evidence>,
 }
 /// Lossless stock `Block` wire node with native key support.
 #[derive(Clone, PartialEq, Message, Serialize, Deserialize)]
 pub struct RawBlock {
     #[prost(message, optional, tag = "1")]
-    /// Supported stock header fields, including the original nullable protobuf shapes.
+    /// Header.
     pub header: Option<tendermint_proto::v0_38::types::Header>,
     #[prost(message, optional, tag = "2")]
-    /// Original consensus transactions; their hashes bind the private Etna envelope.
+    /// Consensus transactions.
     pub data: Option<tendermint_proto::v0_38::types::Data>,
     #[prost(message, optional, tag = "3")]
-    /// Original ordered evidence bodies; never publish these as execution DA.
+    /// Evidence; never publish it as execution DA.
     pub evidence: Option<EvidenceList>,
     #[prost(message, optional, tag = "4")]
-    /// Raw previous certificate, retaining its full native signatures and genesis empty form.
+    /// Previous certificate, raw.
     pub last_commit: Option<RawCommit>,
 }
 
-/// Evidence wrapper whose protobuf oneof retains the concrete stock evidence bytes.
+/// Stock `Evidence` wire node.
 #[derive(Clone, PartialEq, Message, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Evidence {
-    /// Duplicate-vote or native light-client attack evidence.
+    /// The concrete evidence.
     #[prost(oneof = "evidence::Sum", tags = "1, 2")]
     pub sum: Option<evidence::Sum>,
 }
-/// Concrete evidence variants; only the light-client key-bearing subtree differs from the SDK.
+/// Evidence variants; only the light-client subtree differs from the SDK.
 pub mod evidence {
-    /// Stock evidence discriminator and exact concrete protobuf body.
+    /// Stock evidence oneof.
     #[derive(Clone, PartialEq, prost::Oneof, serde::Serialize, serde::Deserialize)]
     #[serde(tag = "type", content = "value")]
     pub enum Sum {
-        /// Stock duplicate-vote evidence, with raw native signature bytes.
+        /// Duplicate-vote evidence.
         #[prost(message, tag = "1")]
         #[serde(rename = "tendermint/DuplicateVoteEvidence")]
         DuplicateVoteEvidence(tendermint_proto::v0_38::types::DuplicateVoteEvidence),
-        /// Light-client attack evidence retaining every native validator key.
+        /// Light-client attack evidence.
         #[prost(message, tag = "2")]
         #[serde(rename = "tendermint/LightClientAttackEvidence")]
         LightClientAttackEvidence(super::LightClientAttackEvidence),
     }
 }
-/// Opaque key wire wrapper for evidence, including foreign algorithms.
-/// Etna committee keys must separately pass `abci::key::ConsensusKey` validation.
+/// Opaque evidence key of any stock algorithm; not validated as an Etna committee key.
 #[derive(Clone, PartialEq, Message, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PublicKey {
-    /// Explicit algorithm tag; never recoded as a different consensus algorithm.
+    /// The key and its algorithm tag.
     #[prost(oneof = "public_key::Sum", tags = "1, 2, 3, 4, 5")]
     pub sum: Option<public_key::Sum>,
 }
-/// Supported stock key tags needed for preserving evidence from foreign light-client blocks.
+/// Stock key tags, kept so foreign evidence round-trips.
 pub mod public_key {
-    /// Exact protobuf oneof and stock JSON key discriminator.
+    /// Stock key oneof.
     #[derive(Clone, PartialEq, prost::Oneof, serde::Serialize, serde::Deserialize)]
     #[serde(tag = "type", content = "value")]
     pub enum Sum {
-        /// Historical/foreign Ed25519 evidence key, never accepted as an Etna committee key.
+        /// Ed25519 key.
         #[prost(bytes, tag = "1")]
         #[serde(
             rename = "tendermint/PubKeyEd25519",
             with = "tendermint_proto::serializers::bytes::base64string"
         )]
         Ed25519(Vec<u8>),
-        /// Foreign generic-secp evidence key, never accepted as an Etna committee key.
+        /// Generic secp256k1 key.
         #[prost(bytes, tag = "2")]
         #[serde(
             rename = "tendermint/PubKeySecp256k1",
             with = "tendermint_proto::serializers::bytes::base64string"
         )]
         Secp256k1(Vec<u8>),
-        /// Foreign BLS evidence key, preserved opaquely without enabling it for Etna consensus.
+        /// BLS12-381 key.
         #[prost(bytes, tag = "3")]
         #[serde(
             rename = "cometbft/PubKeyBls12_381",
             with = "tendermint_proto::serializers::bytes::base64string"
         )]
         Bls12381(Vec<u8>),
-        /// Foreign ML-DSA evidence key, preserved opaquely without enabling it for Etna consensus.
+        /// ML-DSA-65 key.
         #[prost(bytes, tag = "4")]
         #[serde(
             rename = "cometbft/PubKeyMlDsa65",
             with = "tendermint_proto::serializers::bytes::base64string"
         )]
         MlDsa65(Vec<u8>),
-        /// Native tag5 bytes; valid Etna keys contain 33 canonical compressed SEC1 bytes.
+        /// Native secp256k1eth key; a valid Etna key is 33 compressed SEC1 bytes.
         #[prost(bytes, tag = "5")]
         #[serde(
             rename = "tendermint/PubKeySecp256k1eth",
@@ -452,7 +449,7 @@ pub mod public_key {
         Secp256k1eth(Vec<u8>),
     }
 }
-/// Decodes stock block RPC JSON, preserving evidence, native keys and canonical timestamps.
+/// Decodes stock block RPC JSON losslessly.
 pub fn decode_block(mut value: serde_json::Value) -> Result<RawBlock, String> {
     if let Some(evidence) = value.pointer_mut("/evidence/evidence").and_then(Value::as_array_mut) {
         for item in evidence {
@@ -492,12 +489,12 @@ pub fn decode_block(mut value: serde_json::Value) -> Result<RawBlock, String> {
     restore_block_times(&mut block);
     Ok(block)
 }
-/// Decodes a stock decision certificate without the SDK's 64-byte signature restriction.
+/// Decodes a stock commit certificate with 65-byte signatures.
 pub fn decode_commit(value: serde_json::Value) -> Result<Commit, String> {
     serde_json::from_value(value).map_err(|e| e.to_string())
 }
 
-/// Rejects absent, null or malformed timestamp fields while their JSON presence is still known.
+/// Rejects an absent, null or malformed timestamp while JSON still shows its presence.
 fn check_timestamp(value: &Value, field: &str) -> Result<(), String> {
     let timestamp = value.get(field).ok_or_else(|| format!("missing {field}"))?;
     if !timestamp.is_string() {
@@ -506,7 +503,7 @@ fn check_timestamp(value: &Value, field: &str) -> Result<(), String> {
     serde_json::from_value::<Timestamp>(timestamp.clone()).map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// Checks each present raw certificate slot before SDK optional timestamp deserialization.
+/// [`check_timestamp`] for each commit slot.
 fn check_commit_timestamps(commit: &Value) -> Result<(), String> {
     if let Some(signatures) = commit.get("signatures").and_then(Value::as_array) {
         for signature in signatures {
@@ -516,8 +513,7 @@ fn check_commit_timestamps(commit: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks every timestamp that the stock block RPC carries, including nested evidence.
-/// Optional message nodes remain structural-validation inputs; every present node must supply time.
+/// [`check_timestamp`] for every present node of a block, nested evidence included.
 fn check_block_timestamps(block: &Value) -> Result<(), String> {
     if let Some(header) = block.get("header").filter(|v| !v.is_null()) {
         check_timestamp(header, "time")?;
@@ -563,8 +559,7 @@ fn check_block_timestamps(block: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Restores the Unix-epoch times of `block`'s header, last commit and evidence votes and
-/// light-client headers and commits ([`restore_header_time`]).
+/// [`restore_header_time`] for every time in `block`.
 fn restore_block_times(block: &mut RawBlock) {
     if let Some(header) = &mut block.header {
         restore_header_time(header);
@@ -598,9 +593,8 @@ fn restore_block_times(block: &mut RawBlock) {
     }
 }
 
-/// Restores only the supplied Unix-epoch timestamp erased by SDK's optional JSON adapter.
-/// `check_block_timestamps` first requires and parses every corresponding original JSON field,
-/// so neither an explicit null nor an omitted timestamp can reach this restoration path.
+/// Restores a Unix-epoch time the SDK's JSON adapter erased. Safe because
+/// `check_block_timestamps` already rejected null and missing times.
 fn restore_header_time(header: &mut RawHeader) {
     header.time.get_or_insert_with(Default::default);
 }
@@ -617,8 +611,7 @@ fn restore_vote_time(vote: &mut RawVote) {
     vote.timestamp.get_or_insert_with(Default::default);
 }
 
-/// Replaces a vote's base64 `extension` and `extension_signature` strings with the byte arrays the
-/// proto JSON adapter reads; `null` (no extension) and absent fields stay as they are.
+/// Turns a vote's base64 extension strings into the byte arrays the proto JSON adapter reads.
 fn decode_vote_extensions(vote: &mut Value) -> std::result::Result<(), String> {
     for field in ["extension", "extension_signature"] {
         let Some(slot) = vote.get_mut(field) else { continue };
@@ -757,7 +750,6 @@ mod tests {
             (4, "cometbft/PubKeyMlDsa65"),
             (5, "tendermint/PubKeySecp256k1eth"),
         ] {
-            // Opaque bytes test representation only; these are deliberately not committee keys.
             let encoded = vec![(tag << 3) | 2, 3, 0, 7, 0];
             let key = PublicKey::decode(encoded.as_slice()).unwrap();
             assert_eq!(key.encode_to_vec(), encoded, "stock key tag {tag} must not disappear");

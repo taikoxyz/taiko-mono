@@ -1,7 +1,5 @@
-// etna-signer signs with stock FilePV's HRS rules over its own schema-3 signer state, authorizing
-// each signature against the local app trust session and the supervisor's continuity checks
-// (RECOV-8.2-2). It serves one full chain_id from that chain's own state, which init-state created
-// and logged.
+// etna-signer is a remote signer for one chain_id with stock FilePV HRS rules, authorizing each
+// signature against the app trust session and the supervisor's continuity checks (RECOV-8.2-2).
 package main
 
 import (
@@ -21,8 +19,7 @@ import (
 	"github.com/cometbft/cometbft/types"
 )
 
-// Resolve directory and file symlinks before both owner locking and state loading.
-// Every write atomically replaces the state path, so loading via an alias would fork HRS.
+// existingFile resolves symlinks: writes replace the state path, so an alias would fork HRS.
 func existingFile(path string) (string, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -42,8 +39,7 @@ func existingFile(path string) (string, error) {
 	return canonical, nil
 }
 
-// Hard links cannot be canonicalized to a unique pathname and the state's atomic
-// replacement would split them. Refuse this configuration without changing it.
+// singleLinkState refuses hard links, which atomic replacement would split.
 func singleLinkState(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -56,9 +52,8 @@ func singleLinkState(path string) error {
 	return nil
 }
 
-// validTrustTimeout bounds each private trust-control query. A signing request's whole trust
-// decision is bounded by signingHold, which caps every query in it; a query never outlives the
-// timeout, so a hung app cannot hold one round longer than this (SYNC-9-11).
+// validTrustTimeout bounds each trust query, so a hung app cannot hold a round longer
+// (SYNC-9-11).
 func validTrustTimeout(d time.Duration) bool {
 	return d > 0 && d <= 2*time.Second
 }
@@ -110,8 +105,7 @@ func run() error {
 	logger := log.NewTMLogger(log.NewSyncWriter(os.Stderr))
 	signer.logger = logger
 	gate := newGate(*control, *timeout)
-	// The supervisor that started this signer is its parent; a later parent, after it died, is
-	// not trusted.
+	// Only the parent at start is trusted, never a later one after it died.
 	gate.supervisor = newSupervisorChannel(*supervisorSocket, os.Getppid())
 	gate.hold = signingHold
 	gate.denialPath = *denial
@@ -134,9 +128,8 @@ func run() error {
 	return awaitSignerShutdown(server, gate, signals)
 }
 
-// awaitSignerShutdown joins and fences the stock request handler before deciding
-// the exit status, retaining uncertainty discovered during ordinary signal shutdown.
-// The caller owns signal registration and the signing server.
+// awaitSignerShutdown fences the stock request handler before deciding the exit status, so
+// uncertainty found during shutdown is not lost.
 func awaitSignerShutdown(server *privval.SignerServer, gate *gate, signals <-chan os.Signal) error {
 	var terminal error
 	select {
@@ -145,9 +138,7 @@ func awaitSignerShutdown(server *privval.SignerServer, gate *gate, signals <-cha
 	}
 	gate.closeTransports()
 	stopErr := server.Stop()
-	// Stock Stop only closes transport. SetRequestHandler holds the stock handler
-	// mutex until an active request finishes and fences any already-decoded request
-	// that has not started yet, so no later handler can discover an omitted failure.
+	// SetRequestHandler waits for an active request and fences already-decoded ones.
 	server.SetRequestHandler(func(types.PrivValidator, pv.Message, string) (pv.Message, error) {
 		return pv.Message{}, errors.New("signer stopped")
 	})

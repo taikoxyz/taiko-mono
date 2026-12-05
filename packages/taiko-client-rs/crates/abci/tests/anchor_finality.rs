@@ -1,13 +1,8 @@
-//! Docker scenario: no block anchors above anvil's `finalized`, and the chain does not wait for
-//! L1: with L1 paused, it keeps producing past a target height on anchors L1 already finalized,
-//! each block's signing set decided from the anchor it inherits.
+//! Docker scenario: no block anchors above anvil's `finalized`, and with L1 paused the chain keeps
+//! producing on anchors L1 already finalized.
 //!
-//! A legal unsettled limit `U = 18` leaves room for the blocks past the pause, so the fake
-//! lander's `lastCheckpoint`, frozen with L1 and trailing the head by a few blocks, does not stop
-//! the chain before it passes the target. The head's own anchor can trail L1's frozen
-//! `finalized` block by the proposer's anchor hold; a block that anchor would put past the
-//! limit moves the anchor to the frozen block, so the limit comes from the checkpoint landed
-//! there.
+//! `U = 18` leaves room past the pause, so the checkpoint frozen with L1 does not stop the chain
+//! before the target.
 
 use std::time::{Duration, Instant};
 
@@ -24,13 +19,10 @@ async fn a_paused_l1_does_not_stop_the_chain() -> anyhow::Result<()> {
     let started = Instant::now();
     let spec = DevnetSpec { unsettled_limit: 18, ..Default::default() };
     let devnet = Devnet::start(spec.clone()).await?;
-    // The height the chain must pass while L1 is paused.
     let target = 21;
     let l1 = devnet.l1();
     let l2 = devnet.l2_provider(0);
 
-    // Pause L1 before the target; each block decides its successor's successor from the anchor
-    // it inherits and its own L2 state.
     let pause_at = target - 7;
     wait_until("the pause point", Duration::from_secs(90), Duration::from_millis(250), || async {
         Ok((devnet.cmt(0).latest_height().await? >= pause_at).then_some(()))
@@ -59,7 +51,6 @@ async fn a_paused_l1_does_not_stop_the_chain() -> anyhow::Result<()> {
         landed + limit
     );
 
-    // The chain keeps producing on the frozen anchor past the target.
     let past = target + 1;
     devnet.wait_for_height(0, past, Duration::from_secs(40)).await?;
     assert_eq!(finalized_number(l1).await?, frozen, "L1 finalized moved while paused");

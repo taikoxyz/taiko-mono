@@ -71,15 +71,14 @@ pub async fn fund_pool(devnet: &Devnet) -> Result<()> {
         .await?;
     ensure!(receipt.status(), "pool funding reverted");
     let height = receipt.block_number.context("funding receipt has no block")?;
-    // EL receipts become visible before ABCI Commit. Freezing in that interval would build
-    // on an unfunded committed parent while signing with the later EL nonce and balance.
+    // EL receipts become visible before ABCI Commit; freezing then would build on an unfunded
+    // parent.
     wait_until(
         "pool funding committed by ABCI",
         Duration::from_secs(30),
         Duration::from_millis(100),
         || async {
-            // Query publishes the committed state only after its atomic save. Store::load is
-            // startup recovery and removes temporary files, so never poll it on a running app.
+            // Never poll Store::load on a running app: it removes temporary files.
             Ok((devnet.abci_status(0).await?.head >= height).then_some(()))
         },
     )
@@ -105,8 +104,7 @@ pub fn now() -> Time {
     )
     .unwrap()
 }
-/// The LastCommit of the block after `parent` in which every validator of the set that signs
-/// `parent` committed, as CometBFT lists it.
+/// The LastCommit after `parent` in which every signer of `parent` committed.
 pub fn full_commit(parent: &AppState) -> CommitInfo {
     let votes = parent
         .parent_signers
@@ -226,7 +224,7 @@ pub struct Build {
     pub list: Option<Bytes>,
     pub count: usize,
 }
-/// Real Engine with observable calls and source-backed unavailable-history error emulation.
+/// Real Engine with observable calls and emulated unavailable-history errors.
 pub struct ObservedEngine {
     pub inner: RpcEngine,
     pub builds: Arc<Mutex<Vec<Build>>>,
@@ -304,7 +302,7 @@ impl Engine for ObservedEngine {
     }
 }
 
-/// Thread-safe tracing sink for observing fail-closed replay diagnostics.
+/// Thread-safe tracing sink.
 pub struct LogWriter {
     pub bytes: Arc<Mutex<Vec<u8>>>,
     pub retry_recorded: Arc<tokio::sync::Notify>,

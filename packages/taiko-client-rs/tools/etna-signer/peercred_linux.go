@@ -10,8 +10,7 @@ import (
 	"syscall"
 )
 
-// peerCredentials is the PID and UID of a connected Unix socket's peer, as the kernel recorded
-// them when the peer listened or connected (SO_PEERCRED).
+// peerCredentials is the PID and UID of a Unix socket's peer (SO_PEERCRED).
 func peerCredentials(conn net.Conn) (int, int, error) {
 	unix, ok := conn.(*net.UnixConn)
 	if !ok {
@@ -34,8 +33,8 @@ func peerCredentials(conn net.Conn) (int, int, error) {
 	return int(cred.Pid), int(cred.Uid), nil
 }
 
-// processStart is a live process's start time in clock ticks since boot (/proc/<pid>/stat field
-// 22), which with the PID identifies the process across PID reuse.
+// processStart is a process's start time in ticks since boot (/proc/<pid>/stat field 22), which
+// with the PID survives PID reuse.
 func processStart(pid int) (string, error) {
 	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {

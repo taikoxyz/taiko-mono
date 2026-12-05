@@ -1,5 +1,4 @@
-//! Docker scenario: a one-validator devnet produces blocks, includes the transactions sent to
-//! its EL, and every block follows the header rules of `abci::rules::expected_header`.
+//! Docker scenario: a one-validator devnet includes transactions and follows the header rules.
 
 use std::{
     collections::BTreeSet,
@@ -24,13 +23,11 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
     let devnet = Devnet::start(DevnetSpec::default()).await?;
     devnet.wait_for_height(0, 1, Duration::from_secs(60)).await?;
 
-    // The one fallback key signs at power 1: the planted minTotalStake of 2^256 − 1 makes no
-    // candidate usable.
+    // A minTotalStake of 2^256 − 1 leaves the fallback key alone at power 1.
     let status = devnet.cmt_status(0).await?;
     let key = devnet.keys()[0].pubkey();
     assert_eq!(status.validators, vec![CmtValidator { pubkey: key, power: 1 }]);
 
-    // Two EIP-1559 transfers into reth 0's pool; the EL selects them when the app builds.
     let l2 = devnet.l2_provider(0);
     let signer = dev_signer();
     let nonce = l2.get_transaction_count(signer.address()).await?;
@@ -58,9 +55,7 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
         "the recipient did not receive both transfers"
     );
 
-    // Every L2 block up to the head follows the header rules; CometBFT commits each block's
-    // appHash (CONS-3.1-8).
-    // Run a few blocks past the transfers so the anchor moves several times.
+    // Run past the transfers so the anchor moves several times. appHash: CONS-3.1-8.
     let last_tx_block = tx_blocks.last().copied().unwrap_or_default();
     devnet.wait_for_height(0, (last_tx_block + 4).max(10), Duration::from_secs(60)).await?;
     let head = l2.get_block_number().await?;
@@ -73,8 +68,7 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
         l2.get_block_by_number(BlockNumberOrTag::Number(0)).await?.context("no L2 block 0")?;
     let mut prev_timestamp = genesis.header.timestamp;
     let mut prev_anchor = devnet.genesis().l1_0;
-    // Every block decides the same fallback key set, so no FinalizeBlock returns an update and
-    // the validator state after h is the genesis one advanced h times.
+    // No FinalizeBlock returns an update, so the state after h is the genesis one advanced h times.
     let mut val_state = abci::valstate::ValState::genesis(0, &[(key, 1)])?;
     for h in 1..=head {
         let block =
@@ -101,9 +95,7 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
             "block {h}: parentBeaconBlockRoot is not the state root of L1 block {anchor}"
         );
         assert!(header.timestamp > prev_timestamp, "block {h}: timestamp not increasing");
-        // The timestamp rule max(parent + 1, floor(BFT time of CometBFT block h), anchor
-        // timestamp), written out here rather than through `rules::block_timestamp` so a wrong
-        // formula shared by PrepareProposal and ProcessProposal still fails.
+        // Written out, not via `rules::block_timestamp`, so a wrong shared formula still fails.
         let bft_secs = cmt_time_secs(devnet.cmt(0), h).await?;
         let anchor_ts = l1_block.header.timestamp;
         let expected = (prev_timestamp + 1).max(bft_secs).max(anchor_ts);
@@ -141,8 +133,7 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
     Ok(())
 }
 
-/// `floor` of the BFT time (`header.time`, RFC 3339 with nanoseconds) of CometBFT block `height`,
-/// in Unix seconds.
+/// `floor` of CometBFT block `height`'s BFT time, in Unix seconds.
 async fn cmt_time_secs(cmt: &CmtClient, height: u64) -> anyhow::Result<u64> {
     let block = cmt.call("block", &[("height", height.to_string())]).await?;
     let time = block["block"]["header"]["time"]

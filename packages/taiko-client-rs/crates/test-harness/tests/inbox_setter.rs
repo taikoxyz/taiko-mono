@@ -1,7 +1,4 @@
-//! The harness Inbox setter serves a fallback key list as the Inbox does: slot 278 holds its
-//! hash, `getFallbackKeys()` returns it in the state of every block where that hash is stored,
-//! and its `FallbackKeysUpdated` log carries it, so a node still finds a replaced list by its
-//! hash.
+//! The harness Inbox setter serves a fallback key list as the Inbox does.
 
 use abci::{
     L1Source, RpcL1Source,
@@ -29,8 +26,7 @@ async fn served(l1: &RpcL1Source, at: B256) -> Result<FallbackKeys> {
     Ok(FallbackKeys::from_abi(&data)?)
 }
 
-/// List A, then list B: B's hash is the latest slot 278, A comes from `getFallbackKeys()` at A's
-/// planting block and, where the call answers B, from A's log found by its hash.
+/// A replaced list is still found: by the call at its block, by its log after.
 #[tokio::test]
 #[ignore = "requires Docker: harness Inbox setter on anvil"]
 async fn planted_fallback_keys_are_served_by_the_setter() -> Result<()> {
@@ -49,10 +45,8 @@ async fn planted_fallback_keys_are_served_by_the_setter() -> Result<()> {
 
     let l1 = RpcL1Source::new(anvil.provider.clone());
     let (a_at, b_at) = (l1.canonical_hash(a_block).await?, l1.canonical_hash(b_block).await?);
-    // The call path: at A's planting block the setter answers A.
     assert_eq!(served(&l1, a_at).await?, a);
     assert_eq!(fetch_fallback_keys(&l1, INBOX, a.hash(), a_at, a_block, 0).await?, a);
-    // The log path: at B's planting block the setter answers B, and A's log holds A.
     assert_eq!(served(&l1, b_at).await?, b);
     assert_eq!(
         l1.inbox_logs(INBOX, FALLBACK_KEYS_UPDATED, a.hash(), a_block, a_block).await?,

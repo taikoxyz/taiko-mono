@@ -1,26 +1,6 @@
-//! Docker scenarios of the per-block signing sets on a six-validator devnet, one validator
-//! instance per key. Keys 0 to 3 form the Inbox's fallback key list; keys 2 to 5 register bonds
-//! of two minStakes each on the L2 `EtnaStaking` predeploy, owned by the four harness stakers, and
-//! the DAO's `minTotalStake` is planted at seven minStakes, which the four bonds reach and any
-//! three do not:
-//!
-//! - the fallback keys sign from the first block, each at power 1, until the snapshot of X + 1
-//!   holds the four bonds, X being the block of the last registration; the candidate, each member
-//!   at its stake's power, signs X + 3;
-//! - a candidate member offline for a multiple of `missLimit` consecutive blocks loses
-//!   `missSlashBps` of its stake in the block-start call that counts its last miss, keeps its seat
-//!   and its count and is in the set of two blocks later at its lower power; at `missReleaseLimit`
-//!   consecutive misses that call also releases its seat, with no exit set, so the snapshot of that
-//!   block R falls below the minimum and the fallback keys sign R + 2, until the owner's top-up of
-//!   one base unit in block T takes the seat again and the candidate signs T + 3;
-//! - an exit in block E drops the snapshot of E + 1 below the minimum, so the fallback keys sign E
-//!   + 3, and every fallback key's instance precommits again;
-//! - a `minTotalStake` of 2^256 − 1 hands H + 2 to the fallback keys, H being the first block whose
-//!   anchor proves it.
-//!
-//! Keys 2 and 3 are both fallback keys and candidate members: every switch re-weights them in the
-//! one update list that removes the other source's other keys and adds its own. The expected
-//! update lists are written out, not computed by the client's own rule.
+//! Docker scenarios of the per-block signing sets on a six-validator devnet: keys 0 to 3 are the
+//! fallback keys, keys 2 to 5 bond two minStakes each, and `minTotalStake` is seven minStakes.
+//! The expected update lists are written out, not computed by the client's own rule.
 
 use std::{
     collections::BTreeSet,
@@ -37,21 +17,16 @@ use test_harness::{
     first_anchored_at, staker, wait_until,
 };
 
-/// Validators started, each with its own instance.
 const VALIDATORS: usize = 6;
 /// The keys of the Inbox's fallback key list.
 const FALLBACK_KEYS: Range<usize> = 0..4;
-/// The keys that register bonds; key `CANDIDATE_KEYS.start + i` is owned by staker `i`.
+/// Key `CANDIDATE_KEYS.start + i` is owned by staker `i`.
 const CANDIDATE_KEYS: Range<usize> = 2..6;
-/// The planted `minTotalStake`, in minStakes: the four bonds of two minStakes reach it, three do
-/// not, and the three missed-signature penalties of 10 % that one bond takes before its release
-/// leave the four above it.
+/// Four bonds reach it, three do not, and four still do after one bond's three 10 % penalties.
 const MIN_TOTAL_STAKE_IN_MIN_STAKES: u64 = 7;
-/// Bound on any one wait for heights, receipts or anchors.
 const WAIT: Duration = Duration::from_secs(120);
-/// Poll interval of the waits.
 const POLL: Duration = Duration::from_millis(250);
-/// Bound on an offline member's run of `missReleaseLimit` misses, from its stop to its release.
+/// Bound on an offline member's run of `missReleaseLimit` misses.
 const RUN_WAIT: Duration = Duration::from_secs(240);
 
 /// A devnet on which the candidate took over from the fallback keys.
@@ -59,28 +34,20 @@ struct Takeover {
     devnet: Devnet,
     staking: Staking,
     params: StakingParams,
-    /// Each candidate key's bond, in [`CANDIDATE_KEYS`] order.
     bonds: Vec<Bond>,
-    /// Each bond's stake: two minStakes.
     stake: U256,
-    /// The planted `minTotalStake`.
     minimum: U256,
-    /// The fallback key set, each key at power 1, sorted.
     fallback: Vec<(ConsensusKey, u64)>,
-    /// The candidate, each member at its stake's power, sorted.
     candidate: Vec<(ConsensusKey, u64)>,
-    /// X: the block of the registration that brought the bonds' total stake to the minimum.
+    /// The block of the registration that brought the total stake to the minimum.
     x: u64,
 }
 
-/// The fallback keys sign the first blocks at power 1; once all four bonds are in the snapshot
-/// of X + 1, the candidate signs X + 3, through one update list returned at X + 1.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn fallback_keys_sign_from_genesis_then_candidate_takes_over_at_h_plus_2() -> Result<()> {
     let started = Instant::now();
     let t = take_over().await?;
-    // The candidate keeps signing: X + 2 decided it again from the same four bonds.
     t.devnet.wait_for_height(0, t.x + 5, WAIT).await?;
     assert_eq!(
         t.devnet.cmt(0).signing_set(t.x + 4).await?,
@@ -96,16 +63,8 @@ async fn fallback_keys_sign_from_genesis_then_candidate_takes_over_at_h_plus_2()
     Ok(())
 }
 
-/// A candidate member that stops signing is missing from every LastCommit. Each block-start call
-/// that raises its seat's count to a multiple of `missLimit` deducts `missSlashBps` of its stake,
-/// rounded up, and keeps the count; with two minStakes the bond keeps its seat, and the set that
-/// block decides holds it at its lower power, although it signs nothing. The call that raises the
-/// count to `missReleaseLimit`, R, releases the seat after its own penalty, with no exit set and
-/// nothing more deducted: R's post-state maps the key to no seat and discards the count, and R's
-/// snapshot holds the three other bonds, below the minimum, so the fallback keys sign R + 2. A
-/// top-up of one base unit by the owner in block T takes the released seat again with count 0;
-/// the snapshot of T + 1 holds the four bonds, and the candidate signs T + 3 with the member at its
-/// lower power.
+/// An offline member is slashed every `missLimit` misses and released at `missReleaseLimit` (R),
+/// handing R + 2 to the fallback keys; a one-unit top-up at T retakes the seat for T + 3.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_up() -> Result<()> {
@@ -134,9 +93,7 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     )
     .await?;
 
-    // R: the first block whose post-state holds the release. Its call carries the run's
-    // `missReleaseLimit`-th miss: the seat's bit is set in the `missBitmap` of the
-    // `missReleaseLimit` blocks ending at R and clear in the one before them.
+    // R: the first block whose post-state holds the release.
     let mut r = stopped;
     while t.staking.seat_of_bond(bond.id, BlockId::number(r)).await?.is_some() {
         r += 1;
@@ -156,9 +113,7 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
         bond.seat
     );
 
-    // Each call of the run raises the count by one and never resets it: every multiple of
-    // `missLimit` deducts a penalty from the stake the previous one left, and the bond keeps its
-    // seat, above minStake, until R.
+    // The count never resets: each multiple of `missLimit` compounds a penalty until R.
     let mut stake = before;
     let mut penalties = Vec::new();
     for h in first + 1..=r {
@@ -187,7 +142,6 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     assert!(stake >= t.params.min_stake, "the release at {r} is the count's, not the stake's");
     eprintln!("penalties {penalties:?}; seat released in block {r} at stake {stake}");
 
-    // A penalty before R re-weights the member in the set that its block decides.
     for &(p, prior, lowered) in penalties.iter().filter(|&&(p, ..)| p < r) {
         t.devnet.wait_for_height(0, p + 3, WAIT).await?;
         let (prior, lower) = (t.params.power(prior)?, t.params.power(lowered)?);
@@ -205,8 +159,6 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
         assert_eq!(updates_at(&t.devnet, p).await?, vec![(key, lower)], "the updates of {p}");
     }
 
-    // At R the bond holds no seat and no exit, its stake is what the last penalty left, its key's
-    // key-to-seat word is zero and the seat's count is discarded.
     let at_r = BlockId::number(r);
     let released = t.staking.bond(bond.id, at_r).await?;
     assert!(!released.holdsSeat, "the bond holds a seat at {r}");
@@ -221,8 +173,7 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     assert_eq!(seat_word(at_r).await?, U256::ZERO, "the key's key-to-seat word at {r}");
     assert_eq!(t.staking.miss_count(bond.seat, at_r).await?, 0, "the released seat's count");
 
-    // R's snapshot holds the three other bonds, below the minimum: R decides the fallback keys for
-    // R + 2, while R + 1, decided at R − 1, is still the candidate's.
+    // R + 1, decided at R − 1, is still the candidate's.
     let (height, total, members) = t.staking.snapshot(at_r).await?;
     assert_eq!(height, U256::from(r), "the snapshot of R");
     assert_eq!((total, members.len()), (t.stake * U256::from(3), 3), "the snapshot of R");
@@ -238,16 +189,13 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
         switch_updates(&t.devnet, None),
         "the mode switch's one update list at R"
     );
-    // R's post-state maps the key to no seat, so the next block counts nothing for the seat,
-    // although the member is still missing from its LastCommit.
+    // The member still misses R + 1, but its key maps to no seat any more.
     assert!(!seat_missed(&t.devnet, r + 1, bond.seat).await?, "seat {} missed at R + 1", bond.seat);
     let signers = t.devnet.cmt(0).abci_signers().await?;
     assert_eq!(signers.after.fallback_reason, Some(FallbackReason::BelowMinTotalStake));
     every_fallback_key_precommits(&t, r + 2).await?;
 
-    // The owner's top-up of one base unit in block T takes the lowest empty seat, the released
-    // one, with count 0. T's snapshot was stored before it; the snapshot of T + 1 holds the four
-    // bonds again.
+    // T's snapshot was stored before the top-up; T + 1's holds the four bonds again.
     let top_up = t.staking.top_up(&owner, bond.id, U256::from(1)).await?;
     let at_t = BlockId::number(top_up);
     let topped = stake + U256::from(1);
@@ -268,8 +216,7 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     );
     assert!(total >= t.minimum);
 
-    // T + 1 decides the candidate for T + 3, the member at the topped-up stake's power. The
-    // fallback keys' commits give it no miss; the candidate's first commit without it does.
+    // The fallback keys' commits give the member no miss; the candidate's first commit does.
     let lower = t.params.power(topped)?;
     assert_eq!(
         t.devnet.cmt(0).signing_set(top_up + 2).await?,
@@ -297,9 +244,7 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     Ok(())
 }
 
-/// An exit in block E releases the bond's seat in that call, so the snapshot of E + 1 holds three
-/// bonds, below the minimum: the fallback keys sign E + 3, and every fallback key's instance, the
-/// two whose keys signed nothing while the candidate did included, precommits again.
+/// Includes the two fallback-only instances that signed nothing while the candidate did.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn exit_below_min_total_stake_returns_to_fallback() -> Result<()> {
@@ -334,9 +279,7 @@ async fn exit_below_min_total_stake_returns_to_fallback() -> Result<()> {
     Ok(())
 }
 
-/// A `minTotalStake` of 2^256 − 1 makes no candidate usable: H, the first block whose anchor
-/// proves it, decides the fallback keys for H + 2, while H + 1, decided under the older anchor,
-/// is still the candidate's.
+/// H is the first block whose anchor proves the new minimum; H + 1 is still the candidate's.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn max_min_total_stake_forces_fallback() -> Result<()> {
@@ -358,7 +301,6 @@ async fn max_min_total_stake_forces_fallback() -> Result<()> {
         switch_updates(&t.devnet, None),
         "the mode switch's one update list at H"
     );
-    // The bonds are untouched: only the DAO's threshold moved.
     let (_, total, members) = t.staking.snapshot(BlockId::number(h)).await?;
     assert_eq!((total, members.len()), (t.stake * U256::from(4), 4), "the snapshot of H");
     let signers = t.devnet.cmt(0).abci_signers().await?;
@@ -371,10 +313,8 @@ async fn max_min_total_stake_forces_fallback() -> Result<()> {
     Ok(())
 }
 
-/// Boots the devnet and lets the candidate take over, checking each step: the fallback keys
-/// sign 1 and 2 and every block up to X + 2 with no update returned; the DAO's minimum is planted
-/// and proved by an anchor before the registrations, so the snapshot of X + 1 is the first to
-/// reach it; the update list of X + 1 switches the set; the candidate signs X + 3.
+/// Boots the devnet and lets the candidate take over at X + 3, checking each step. The minimum
+/// is proved by an anchor before the registrations, so X + 1's snapshot is the first to reach it.
 async fn take_over() -> Result<Takeover> {
     let devnet = Devnet::start(DevnetSpec {
         validators: VALIDATORS,
@@ -461,8 +401,7 @@ async fn take_over() -> Result<Takeover> {
     Ok(Takeover { devnet, staking, params, bonds, stake, minimum, fallback, candidate, x })
 }
 
-/// Waits until every fallback key's address precommitted a block from `from` on: the union of
-/// the commits of `from`, `from + 1`, … covers them all, and no other key signs any of them.
+/// Waits until the commits from `from` on cover every fallback key and no other key.
 async fn every_fallback_key_precommits(t: &Takeover, from: u64) -> Result<()> {
     let expected = addresses(&t.devnet, FALLBACK_KEYS);
     let deadline = Instant::now() + WAIT;
@@ -490,7 +429,7 @@ async fn every_fallback_key_precommits(t: &Takeover, from: u64) -> Result<()> {
     Ok(())
 }
 
-/// Plants `minTotalStake` (slot 279) into the Inbox; returns its L1 block.
+/// Plants `minTotalStake` (slot 279); returns its L1 block.
 async fn plant_min_total_stake(devnet: &Devnet, value: U256) -> Result<u64> {
     devnet
         .planter()
@@ -499,7 +438,6 @@ async fn plant_min_total_stake(devnet: &Devnet, value: U256) -> Result<u64> {
         .context("the minTotalStake write was a no-op")
 }
 
-/// The `extraData` of L2 block `h` on EL 0, once it serves the block.
 async fn extra_at(devnet: &Devnet, h: u64) -> Result<ExtraData> {
     let l2 = devnet.l2_provider(0);
     let l2 = &l2;
@@ -509,15 +447,12 @@ async fn extra_at(devnet: &Devnet, h: u64) -> Result<ExtraData> {
     .await
 }
 
-/// Whether block `h`'s `missBitmap` has the bit of seat `seat`.
 async fn seat_missed(devnet: &Devnet, h: u64, seat: u8) -> Result<bool> {
     Ok((extra_at(devnet, h).await?.miss_bitmap >> seat) & 1 == 1)
 }
 
-/// The one update list of a mode switch, written out: to the candidate at `power`, the fallback
-/// keys outside it leave at power 0 and every candidate key comes in at `power`, the two shared
-/// keys re-weighted; back to the fallback keys (`None`), the candidate keys outside the list leave
-/// and every fallback key comes in at power 1, the shared ones re-weighted. Sorted by key.
+/// The one update list of a switch to the candidate at `power`, or back to the fallback keys
+/// (`None`); the two shared keys are re-weighted, not removed.
 fn switch_updates(devnet: &Devnet, to_candidate: Option<u64>) -> Vec<(ConsensusKey, u64)> {
     let mut updates: Vec<_> = devnet
         .keys()
@@ -536,7 +471,6 @@ fn switch_updates(devnet: &Devnet, to_candidate: Option<u64>) -> Vec<(ConsensusK
     updates
 }
 
-/// `set` with `key` at `power`.
 fn reweighted(
     set: &[(ConsensusKey, u64)],
     key: ConsensusKey,
@@ -545,19 +479,16 @@ fn reweighted(
     set.iter().map(|&(member, p)| (member, if member == key { power } else { p })).collect()
 }
 
-/// The validator updates `FinalizeBlock(h)` returned, sorted.
 async fn updates_at(devnet: &Devnet, h: u64) -> Result<Vec<(ConsensusKey, u64)>> {
     let mut updates = devnet.cmt(0).validator_updates(h).await?;
     updates.sort();
     Ok(updates)
 }
 
-/// The CometBFT validator addresses of `keys`.
 fn addresses(devnet: &Devnet, keys: Range<usize>) -> BTreeSet<String> {
     devnet.keys()[keys].iter().map(|key| key.address()).collect()
 }
 
-/// The consensus key of a snapshot seat record.
 fn member_key(member: &test_harness::IEtnaStaking::SeatMember) -> Result<ConsensusKey> {
     let bytes = [&[member.ckPrefix][..], member.ckX.as_slice()].concat();
     Ok(ConsensusKey::from_slice(&bytes)?)

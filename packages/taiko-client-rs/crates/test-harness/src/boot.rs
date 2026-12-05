@@ -35,17 +35,15 @@ use crate::{
 
 /// Default anvil image (override with `ANVIL_IMAGE`), pinned like `tests/entrypoint.sh`'s.
 const ANVIL_IMAGE: &str = "ghcr.io/foundry-rs/foundry:v1.5.1";
-/// Image built from the pinned EL source by `tests/entrypoint.sh`; an explicit
-/// `ALETHIA_RETH_IMAGE` overrides it.
+/// Image `tests/entrypoint.sh` builds from the pinned EL source (override: `ALETHIA_RETH_IMAGE`).
 pub(crate) const RETH_IMAGE: &str = "alethia-reth:etna-aa89a01aad2f127e342e39fd069352b2e4ebcf86";
 /// Default CometBFT image (override with `COMETBFT_IMAGE`).
 const COMETBFT_IMAGE: &str = "cometbft/cometbft:v0.40.0@sha256:0703fb881dac0987c8e41a5810cc09dbcb503bb59ac91705f6936c4b972ac798";
 
 /// anvil's command line after the image: 1 s blocks, `finalized = latest − 2`.
 const ANVIL_CMD: &str = "--host 0.0.0.0 --block-time 1 --slots-in-an-epoch 1 --gas-limit 200000000";
-/// alethia-reth's command line after the image: devnet with Etna from genesis, no discovery.
-/// The lander, the export and the switch checks read `eth_getProof` at past L2 blocks, which reth
-/// serves only within `--rpc.eth-proof-window` (0 by default), so it is reth's maximum.
+/// alethia-reth's command line after the image. The proof window is reth's maximum because
+/// tests read `eth_getProof` at past L2 blocks.
 pub(crate) const RETH_CMD: &str = "./alethia-reth node --chain /genesis.json --devnet-etna-timestamp 0 --http \
     --http.addr 0.0.0.0 --http.api eth,net,debug --rpc.eth-proof-window 1209600 \
     --authrpc.addr 0.0.0.0 --authrpc.jwtsecret /jwt.hex --disable-discovery";
@@ -70,7 +68,7 @@ pub(crate) struct Booted {
     pub lander: Lander,
     /// The apps, by validator index.
     pub apps: Vec<AppNode>,
-    /// Guarded signers, whose private files are outside every Comet mount.
+    /// Guarded signers.
     pub signers: Vec<SignerNode>,
     /// The CometBFT RPC clients, by validator index.
     pub cmt: Vec<CmtClient>,
@@ -88,16 +86,7 @@ pub(crate) struct Booted {
     pub planter: Planter,
 }
 
-/// Boots the devnet `id` into `docker`, keeping files under `tmp`:
-///
-/// 1. anvil and one alethia-reth per validator, waiting for their RPCs;
-/// 2. the chain parameters for alethia-reth's chain id with a legal direct unsettled limit U;
-/// 3. the setter contract, then the initialized Inbox in an L1 block `L1_0`, whose fallback key
-///    list, the first `fallback_keys` keys, signs the first blocks at power 1;
-/// 4. once `L1_0` is final, the CometBFT genesis via `abci::build_genesis`;
-/// 5. one app per validator, listening before CometBFT starts;
-/// 6. one CometBFT node per validator, waiting for their RPCs;
-/// 7. the fake lander (advancing checkpoints only).
+/// Boots the devnet `id` into `docker`, keeping files under `tmp`.
 pub(crate) async fn boot(
     id: &str,
     spec: &DevnetSpec,
@@ -221,9 +210,7 @@ pub(crate) async fn boot(
     let mut rpc_ports = Vec::with_capacity(n);
     for i in 0..n {
         let home = tmp.join(format!("cmt-{i}"));
-        // Fixed host ports survive container restarts. Comet listens in the container on the
-        // Noise transport pinning the signer's transport key; the host supervisor's signer
-        // dials the configured published address, pinning Comet's node key.
+        // Fixed host ports survive container restarts.
         let rpc_port = free_port()?;
         let signer_port = free_port()?;
         let transport_key = tmp.join(format!("transport-{i}.json"));
@@ -281,8 +268,6 @@ pub(crate) async fn boot(
             &listener,
         ];
         docker.create_container(&cmt_names[i], &args).await?;
-        // The supervisor starts Comet, which owns the listener and waits for PubKey before its
-        // ABCI handshake.
         signer.start()?;
         signers.push(signer);
         rpc_ports.push(rpc_port);
@@ -312,13 +297,8 @@ async fn genesis_block(l2: &RootProvider) -> Result<(B256, B256)> {
     Ok((block.header.hash, block.header.state_root))
 }
 
-/// Plants the initialized Inbox into an L1 block `L1_0`: the genesis record over the L2 genesis
-/// `(hash, state root)`, `lastCheckpoint = (0, genesis hash)`, generation 0, the fallback key list
-/// `fallback_keys` in generation 0's origin record and planted through the setter (slot 278,
-/// `getFallbackKeys()` and its `FallbackKeysUpdated` log, whence the genesis takes it), a minimum
-/// total stake of 2^256 − 1 (no candidate is usable, so the fallback keys sign), and the spec's
-/// forced inclusion delay and maximum anchor age at slot 282 and as generation 0's origin record's
-/// fifth word; the forced inclusion queue stays empty. Returns the genesis record.
+/// Plants the initialized Inbox into an L1 block `L1_0`; returns the genesis record. The minimum
+/// total stake is `U256::MAX` so no candidate is usable and the fallback keys sign.
 async fn plant_genesis(
     planter: &Planter,
     params: &ChainParams,

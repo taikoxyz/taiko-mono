@@ -1,61 +1,58 @@
-//! Narrow stock CometBFT v0.40 adapter for the secp256k1eth public-key variant.
-//!
-//! The pinned Rust types implement the remaining ABCI fields. They cannot represent key tag5;
-//! this module carries that key natively without converting it to a different algorithm.
+//! Stock CometBFT v0.40 ABCI messages, adapted only where tendermint-rs cannot hold the
+//! secp256k1eth key (tag 5).
 
 use crate::key::KeyError;
 use etna_core::validator::WireValidator;
 pub use etna_core::validator::{ValidatorUpdate, validators_hash, validators_hash_in_order};
 use prost::Message;
 
-/// Requests retaining native InitChain keys and uninterpreted Query/snapshot fields.
+/// Requests, with native InitChain keys and raw Query/snapshot protobufs.
 pub mod request {
     pub use tendermint::v0_38::abci::request::*;
-    // These methods consume only Query.path or ignore their inputs entirely. Keep the stock
-    // protobuf domains rather than rejecting unused fields in tendermint-rs conversions.
+    // Raw protobufs, so tendermint-rs conversions cannot reject fields the app ignores.
     pub use tendermint_proto::v0_38::abci::{
         RequestApplySnapshotChunk as ApplySnapshotChunk,
         RequestLoadSnapshotChunk as LoadSnapshotChunk, RequestOfferSnapshot as OfferSnapshot,
         RequestQuery as Query,
     };
-    /// Stock InitChain with native tag5 validators and raw consensus key-type strings.
+    /// Stock InitChain with native validator keys.
     #[derive(Clone, Debug, PartialEq)]
     pub struct InitChain {
-        /// Fixed canonical L1 origin timestamp.
+        /// Genesis time.
         pub time: tendermint::Time,
-        /// Exact deployment/generation domain string.
+        /// Chain ID.
         pub chain_id: String,
-        /// Stock parameters, retaining the unsupported-in-Rust secp256k1eth type string.
+        /// Raw consensus params; tendermint-rs cannot hold the secp256k1eth key type.
         pub consensus_params: tendermint_proto::v0_38::types::ConsensusParams,
-        /// Genesis validators, validated without substituting another key algorithm.
+        /// Genesis validators.
         pub validators: Vec<super::ValidatorUpdate>,
-        /// Authenticated genesis witness, encoded by the application.
+        /// App genesis state.
         pub app_state_bytes: prost::bytes::Bytes,
-        /// First new-generation Comet block, distinct from the EL bootstrap boundary.
+        /// First Comet height of the generation, distinct from the EL bootstrap boundary.
         pub initial_height: tendermint::block::Height,
     }
 }
 
-/// Native responses retaining stock non-key fields.
+/// Responses, with native FinalizeBlock validator keys.
 pub mod response {
     pub use tendermint::v0_38::abci::response::*;
-    /// Stock FinalizeBlock with native secp256k1eth H+2 validator updates.
+    /// Stock FinalizeBlock with native validator keys.
     #[derive(Clone, Debug, PartialEq)]
     pub struct FinalizeBlock {
         /// Application events.
         pub events: Vec<tendermint::abci::Event>,
-        /// Canonical per-transaction execution results.
+        /// Per-transaction results.
         pub tx_results: Vec<tendermint::abci::types::ExecTxResult>,
-        /// Validator authority changes effective two heights later.
+        /// Validator updates, effective two heights later.
         pub validator_updates: Vec<super::ValidatorUpdate>,
-        /// Etna never updates consensus parameters; always None.
+        /// Always `None`: Etna never updates consensus params.
         pub consensus_param_updates: Option<tendermint_proto::v0_38::types::ConsensusParams>,
-        /// Executed EL block hash.
+        /// The app hash (`valstate::app_hash`).
         pub app_hash: tendermint::AppHash,
     }
 }
 
-/// Invalid protobuf, key type or required stock field at the native ABCI boundary.
+/// An invalid ABCI message.
 #[derive(Debug, thiserror::Error)]
 pub enum WireError {
     /// Malformed protobuf wire bytes.
@@ -69,7 +66,7 @@ pub enum WireError {
     Field(String),
 }
 
-/// Stock ABCI request retaining native keys and the full domains of ignored fields.
+/// Stock ABCI request.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     /// Stock Echo request.
@@ -106,7 +103,7 @@ pub enum Request {
     FinalizeBlock(request::FinalizeBlock),
 }
 
-/// Stock ABCI response with only key-bearing messages adapted.
+/// Stock ABCI response.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Response {
     /// Stock Exception response.
@@ -146,7 +143,7 @@ pub enum Response {
 }
 
 impl Request {
-    /// Decodes an unframed stock ABCI request, retaining tag5 InitChain validators.
+    /// Decodes an unframed stock ABCI request.
     pub fn decode(bytes: &[u8]) -> Result<Self, WireError> {
         use WireRequestValue as Raw;
         let value = WireRequest::decode(bytes)?
@@ -199,7 +196,7 @@ impl Request {
 }
 
 impl Response {
-    /// Encodes an unframed stock ABCI response with canonical native validator keys.
+    /// Encodes an unframed stock ABCI response.
     pub fn encode(self) -> Vec<u8> {
         use tendermint::v0_38::abci::Response as Legacy;
         let typed = match self {
@@ -279,7 +276,7 @@ mod stock_wire_tests {
         ));
         let echo_then_init = [echo.as_slice(), init.as_ref()].concat();
         assert!(matches!(Request::decode(&echo_then_init).unwrap(), Request::InitChain(_)));
-        // The superseded InitChain is syntactically valid but lacks required native fields.
+        // A superseded, incomplete InitChain must not fail the decode.
         assert!(matches!(
             Request::decode(&[&[0x2a, 0][..], &echo].concat()).unwrap(),
             Request::Echo(_)
@@ -315,16 +312,15 @@ mod stock_wire_tests {
     }
 }
 
-/// Converts typed protobuf validation errors to one boundary error.
+/// Wraps a conversion error as [`WireError::Field`].
 fn field_error(error: impl std::fmt::Display) -> WireError {
     WireError::Field(error.to_string())
 }
 
-/// Selects the stock Request oneof before validating application-consumed fields.
-/// InitChain shares the oneof so a superseded native-key request cannot override the last tag.
+/// Stock `Request`. InitChain shares the oneof, so the last variant on the wire wins.
 #[derive(Clone, PartialEq, Message)]
 struct WireRequest {
-    /// Stock Request variants, including the native-key InitChain representation.
+    /// The request variant.
     #[prost(
         oneof = "WireRequestValue",
         tags = "1, 2, 3, 5, 6, 8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20"
@@ -332,7 +328,7 @@ struct WireRequest {
     value: Option<WireRequestValue>,
 }
 
-/// Stock request variants with full protobuf fields and native InitChain validators.
+/// Stock request variants.
 #[derive(Clone, PartialEq, prost::Oneof)]
 enum WireRequestValue {
     /// Stock Echo request.
@@ -384,51 +380,51 @@ enum WireRequestValue {
     #[prost(message, tag = "20")]
     FinalizeBlock(tendermint_proto::v0_38::abci::RequestFinalizeBlock),
 }
-/// Exact stock InitChain fields with native validator keys.
+/// Stock `RequestInitChain` with native validator keys.
 #[derive(Clone, PartialEq, Message)]
 struct WireInit {
-    /// Fixed genesis timestamp.
+    /// Genesis time.
     #[prost(message, optional, tag = "1")]
     time: Option<tendermint_proto::google::protobuf::Timestamp>,
-    /// Deployment/generation signing domain.
+    /// Chain ID.
     #[prost(string, tag = "2")]
     chain_id: String,
-    /// Stock params retain string algorithm identifiers without typed narrowing.
+    /// Consensus params.
     #[prost(message, optional, tag = "3")]
     consensus_params: Option<tendermint_proto::v0_38::types::ConsensusParams>,
-    /// Native stock validators.
+    /// Genesis validators.
     #[prost(message, repeated, tag = "4")]
     validators: Vec<WireValidator>,
-    /// Private authenticated genesis bundle.
+    /// App genesis state.
     #[prost(bytes = "bytes", tag = "5")]
     app_state_bytes: prost::bytes::Bytes,
-    /// First new-generation block height.
+    /// Initial height.
     #[prost(int64, tag = "6")]
     initial_height: i64,
 }
-/// Writes only the key-bearing FinalizeBlock response variant.
+/// A stock `Response` holding only its FinalizeBlock variant.
 #[derive(Clone, PartialEq, Message)]
 struct FinalizeEnvelope {
-    /// Stock Response.FinalizeBlock tag21.
+    /// `Response.finalize_block`.
     #[prost(message, optional, tag = "21")]
     finalize: Option<WireFinalize>,
 }
-/// Exact stock FinalizeBlock fields with native validator keys.
+/// Stock `ResponseFinalizeBlock` with native validator keys.
 #[derive(Clone, PartialEq, Message)]
 struct WireFinalize {
     /// Application events.
     #[prost(message, repeated, tag = "1")]
     events: Vec<tendermint_proto::v0_38::abci::Event>,
-    /// Canonical per-transaction execution results.
+    /// Per-transaction results.
     #[prost(message, repeated, tag = "2")]
     tx_results: Vec<tendermint_proto::v0_38::abci::ExecTxResult>,
-    /// H+2 authority updates.
+    /// Validator updates.
     #[prost(message, repeated, tag = "3")]
     validators: Vec<WireValidator>,
     /// Always absent for Etna.
     #[prost(message, optional, tag = "4")]
     params: Option<tendermint_proto::v0_38::types::ConsensusParams>,
-    /// Executed EL block hash.
+    /// The app hash.
     #[prost(bytes = "bytes", tag = "5")]
     app_hash: prost::bytes::Bytes,
 }

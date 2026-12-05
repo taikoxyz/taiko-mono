@@ -16,25 +16,9 @@ import (
 	tm "github.com/cometbft/cometbft/proto/tendermint/types"
 )
 
-// ACCEPTANCE §2.4: signers keep HRS state through crashes, restarts and failover, without reset
-// or rollback. The real binary serves the official privval wire to a Comet-owned Unix listener,
-// with a trust peer that begins closed sessions and reports them Ready, and a supervisor channel
-// that reports that listener's process and its home's store instance.
-//
-//  1. Host 1, set up with keygen, init-domains-log and init-state in separate key, hrs/ and
-//     domains/ directories, signs prevote H5 R0 for block A, bound to host 1's store instance.
-//  2. After a SIGKILL and a restart on the same home, same-height continuity is not established,
-//     so the new session takes the durable floor 6 before it is admitted: the identical vote,
-//     block B at the same HRS and H4 are all refused, and the HRS is unchanged (RECOV-8.2-1/2,
-//     SYNC-9-13).
-//  3. Failover is operational practice (RECOV-8.2-6): with host 1 stopped, its key, state and
-//     log move byte for byte to host 2, the state and the log again in separate directories,
-//     and host 1's state is removed, so host 1 refuses to serve again. Host 2's home has its own
-//     store instance; the floor stays 6, H5 stays refused, and host 2 signs precommit H6 once
-//     the app makes H6 eligible.
-//  4. A failover that moves the state without its log, or the log without its state, is lost
-//     signing state: exit 3, nothing created (RECOV-8.2-3). The log detects absence only; it
-//     cannot detect a state restored from a backup, which is forbidden.
+// ACCEPTANCE §2.4, RECOV-8.2-1/2/3/6, SYNC-9-13: the real binary keeps HRS state through a
+// SIGKILL restart and a failover, and refuses a failover missing its state or log. The log
+// detects absence only, not a state restored from a backup, which is forbidden.
 func TestHRSSurvivesCrashRestartAndFailover(t *testing.T) {
 	binary := signerBinary(t)
 	var eligible atomic.Uint64
@@ -99,7 +83,7 @@ func TestHRSSurvivesCrashRestartAndFailover(t *testing.T) {
 		refused(conn, heightVote(tm.PrecommitType, 5, 1), "durable floor")
 		refused(conn, heightVote(tm.PrevoteType, 4, 1), "not the eligible height 5")
 	}
-	// hrs is the HRS part of a state: the floor and binding may change, never the HRS.
+	// The floor and binding may change, never the HRS.
 	hrs := func(raw []byte) string {
 		t.Helper()
 		var fields map[string]json.RawMessage

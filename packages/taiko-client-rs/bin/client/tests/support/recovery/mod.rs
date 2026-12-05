@@ -1,5 +1,4 @@
-//! Real contracts and the actual recovery commands: `prepare`, `install`, then an operator-style
-//! start of the app, the supervisor or stock Comet, and the lander. No fabricated RPC or store.
+//! The actual recovery commands against real contracts, then an operator-style restart.
 pub mod full_node;
 pub mod linux;
 pub mod process;
@@ -72,8 +71,7 @@ impl Installed {
     }
 }
 
-/// A recovered node the operator started: the app, then the supervisor (validator) or stock
-/// Comet (full node), then the optional lander (START-10-6).
+/// A recovered node: the app, the supervisor or stock Comet, and the optional lander.
 pub struct RecoveredNode {
     app: Process,
     consensus: Process,
@@ -83,7 +81,7 @@ impl RecoveredNode {
     pub fn new(app: Process, consensus: Process, lander: Option<Process>) -> Self {
         Self { app, consensus, lander }
     }
-    /// Stops in reverse order: lander, then supervisor or Comet, then the app.
+    /// Stops in reverse start order.
     pub async fn stop(&mut self) -> Result<()> {
         if let Some(lander) = &mut self.lander {
             lander.stop().await?;
@@ -108,8 +106,7 @@ impl Liveness for RecoveredNode {
     }
 }
 
-/// One node's recovery inputs: its own endpoints, its stopped Comet home (template and P2P key)
-/// and, for a validator, its registered key/HRS directory.
+/// One node's recovery inputs.
 pub struct Commands {
     pub dir: tempfile::TempDir,
     pub chain: PathBuf,
@@ -122,11 +119,10 @@ pub struct Commands {
     /// This EL's writer domain, shared across recovered stores, generations and restarts.
     pub engine_control_dir: PathBuf,
     pub jwt: PathBuf,
-    /// The stopped node's Comet home; `install` reads its config.toml and node_key.json.
+    /// The stopped node's Comet home, source of its config and node key.
     pub old_home: PathBuf,
     /// The registered key/HRS directory; `None` for a full node.
     pub signer: Option<PathBuf>,
-    /// Whether `start_recovered` also starts the lander.
     pub lander: bool,
     /// The recovered app's `--checkpoint-archive-dir`.
     pub archive: Option<PathBuf>,
@@ -207,10 +203,7 @@ impl Commands {
         let args = self.lander_args(f, c, http, auth);
         Process::spawn(Path::new(CLIENT), &args, self.dir.path().join("original-lander.log"))
     }
-    /// Lands exactly `height` with the original lander on `c`'s chain and the original EL
-    /// (`lander --land-to`): one batch from the latest checkpoint to `height`, run until the
-    /// process exits once that landing is confirmed. Its batch cap admits every height these
-    /// scenarios land in one batch.
+    /// Lands exactly `height` in one batch (`lander --land-to`) and waits for the process to exit.
     pub async fn land_to(&self, f: &ContractFixture, c: &CmtClient, height: u64) -> Result<()> {
         let mut args = self.lander_args(f, c, &f.l2.http, &f.l2.auth);
         let cap = args.iter().position(|arg| arg == "--max-blocks").context("lander batch cap")?;
@@ -273,8 +266,7 @@ impl Commands {
         let output = self.cli(args, log).await?;
         output.lines().rev().find_map(|line| serde_json::from_str(line).ok()).context("status JSON")
     }
-    /// `prepare` against this node's own L1 and EL, then `status`: the plan keeps the actual
-    /// origin c.
+    /// `prepare`, then `status`: the plan keeps the actual origin c.
     pub async fn prepare_command(&self, generation: u64) -> Result<PathBuf> {
         let plan = self.dir.path().join(format!("plan-g{generation}.json"));
         let mut args = vec!["abci-recover".into(), "prepare".into()];
@@ -294,8 +286,7 @@ impl Commands {
         );
         Ok(plan)
     }
-    /// `install` into a new home and app directory, from the stopped node's own Comet config
-    /// and P2P key.
+    /// `install` into a new home and app directory from the stopped node's config and P2P key.
     pub async fn install_command(&self, plan: &Path, name: &str) -> Result<Installed> {
         let home = self.dir.path().canonicalize()?.join(format!("comet-{name}"));
         let app = self.dir.path().canonicalize()?.join(format!("app-{name}"));
@@ -318,9 +309,7 @@ impl Commands {
         }
         Ok(installed)
     }
-    /// The operator's restart on the installed stores (START-10-6): the app on the new
-    /// directory, then the supervisor on the new chain_id (or stock Comet for a full node), then
-    /// the lander.
+    /// The operator's restart on the installed stores (START-10-6).
     pub async fn start_recovered(
         &self,
         installed: &Installed,
@@ -418,10 +407,8 @@ impl Commands {
     }
 }
 
-/// The runbook's signer step for a new generation (RECOV-8.2-1/8.2-5): `etna-signer init-state`
-/// for the new chain_id with the same key, state directory and domains log, the old signer
-/// stopped. It adds exactly the new chain's unsigned schema-3 state and log line; every earlier
-/// state keeps its bytes and is never reused.
+/// The runbook's signer step for a new generation (RECOV-8.2-1/8.2-5); earlier states keep their
+/// bytes.
 pub fn init_signer_state(key_dir: &Path, chain_id: &str) -> Result<()> {
     let log = test_harness::signer_domains_log(key_dir);
     let hrs = key_dir.join("hrs");
@@ -443,7 +430,7 @@ pub fn init_signer_state(key_dir: &Path, chain_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Every regular file under `dirs` with its bytes, to show later that nothing rewrote them.
+/// Every regular file under `dirs` with its bytes.
 pub fn snapshot(dirs: &[&Path]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
     let mut files = vec![];
     let mut pending: Vec<PathBuf> = dirs.iter().map(|dir| dir.to_path_buf()).collect();
@@ -479,8 +466,7 @@ pub async fn recover_with_lists(
     Ok(())
 }
 
-/// The Inbox owner and its `recover` calldata from `generation` at the landed checkpoint `c`,
-/// clearing `fi_to_clear`, valid for an hour, with the current recovery nonce and no ruleset.
+/// The Inbox owner and its `recover` calldata from `generation` at the landed checkpoint `c`.
 pub async fn recover_call(
     f: &ContractFixture,
     generation: u64,
@@ -525,8 +511,7 @@ pub async fn wait_committed(c: &CmtClient, height: u64, node: &mut impl Liveness
     tokio::time::timeout(Duration::from_secs(120), async {
         loop {
             node.running()?;
-            // Stock blockstore publication precedes the ABCI Commit callback and EL FCU.
-            // Wait on the application's durable committed boundary as well.
+            // Comet publishes the block before the app's Commit and EL FCU.
             if c.latest_height().await.is_ok_and(|current| current >= height) &&
                 c.abci_status().await.is_ok_and(|status| status.head >= height)
             {

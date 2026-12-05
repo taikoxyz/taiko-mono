@@ -14,8 +14,6 @@ use support::{
 };
 use test_harness::{dev_signer, mine_l1_blocks};
 
-/// Land `request` with the dummy proof through the lander's transaction manager and check every
-/// effect of the landing.
 async fn assert_landed(
     fixture: &ContractFixture,
     request: &ProofRequest,
@@ -78,9 +76,7 @@ async fn assert_landed(
     Ok(receipt)
 }
 
-/// Consecutive batches each rebuild the landed checkpoint's signing sets and decide every later
-/// height's set from that height's staking read and anchor: with `minTotalStake` at 2^256 − 1
-/// and no bond, the origin fallback keys sign every height, so every batch's sets stay theirs.
+/// With `minTotalStake` at 2^256 − 1 and no bond, every batch's sets stay the fallback keys'.
 #[tokio::test]
 #[ignore = "requires Docker: actual Etna contracts on Osaka anvil"]
 async fn lander_actual_contract_blob_landing_in_consecutive_batches() -> Result<()> {
@@ -91,7 +87,6 @@ async fn lander_actual_contract_blob_landing_in_consecutive_batches() -> Result<
     let first = chain.prepare(&fixture, 6, SidecarMode::Eip7594).await?;
     fixture.expect_statement(first.batch.statement_hash).await?;
     assert_landed(&fixture, &first).await?;
-    // The next batches start from a landed checkpoint above the generation's first two blocks.
     for last in [12, 18, 24] {
         mine_l1_blocks(p, 3).await?;
         chain.extend(&fixture, last).await?;
@@ -103,10 +98,7 @@ async fn lander_actual_contract_blob_landing_in_consecutive_batches() -> Result<
     fixture.anvil.stop().await
 }
 
-/// A user stores a forced inclusion, its transaction as calldata, on the real Inbox; a decided
-/// block whose anchor holds the entry consumes it with a real entry proof and carries the
-/// transaction first, and landing that batch moves the queue head. The fee stays in the Inbox
-/// until `sweepProtocolFees` pays it to the treasury.
+/// The fee stays in the Inbox until `sweepProtocolFees` pays it to the treasury.
 #[tokio::test]
 #[ignore = "requires Docker: actual Etna contracts on Osaka anvil"]
 async fn lander_actual_contract_forced_inclusion_lands_and_fee_is_swept_to_treasury() -> Result<()>
@@ -128,7 +120,6 @@ async fn lander_actual_contract_forced_inclusion_lands_and_fee_is_swept_to_treas
     let (saved, blob, fee) = fixture.save_forced_inclusion(&payload).await?;
     assert_eq!(fee, U256::from(1_000_000_000u64), "1 gwei with an empty queue");
     assert_eq!(fixture.forced_inclusion_state().await?, (0, 1));
-    // Finalize the entry's L1 block, so the next block's anchor holds it.
     mine_l1_blocks(p, 3).await?;
     chain.forced_transactions.insert(0, blob.clone());
     chain.extend(&fixture, 6).await?;
@@ -182,7 +173,6 @@ async fn lander_rejecting_verifier_rolls_back_checkpoint_signal_and_committees()
     chain.extend(&fixture, 6).await?;
     let request = chain.prepare(&fixture, 6, SidecarMode::Eip7594).await?;
     fixture.expect_statement(request.batch.statement_hash).await?;
-    // The verifier rejects the call; a fixed gas limit skips estimation so it is mined.
     fixture.set_rejects(true).await?;
     let receipt = land_unestimated(&fixture.anvil.provider, &request, 3_000_000).await?;
     assert!(!receipt.status());
@@ -224,8 +214,7 @@ async fn lander_competing_sender_partial_progress_keeps_original_batch() -> Resu
     competing_partial_progress(6, false).await
 }
 
-/// A competitor lands an off-grid prefix to c = 5 that consumed a forced inclusion entry at
-/// height 3: the original's leaf at c carries the cursor after that entry.
+/// The original's leaf at c = 5 carries the cursor after the entry consumed at height 3.
 #[tokio::test]
 #[ignore = "requires Docker: actual Etna contracts on Osaka anvil"]
 async fn lander_competing_off_grid_progress_past_a_forced_entry_keeps_original_batch() -> Result<()>
@@ -233,16 +222,14 @@ async fn lander_competing_off_grid_progress_past_a_forced_entry_keeps_original_b
     competing_partial_progress(5, true).await
 }
 
-/// The original batch (0, 12] is proved, then another sender lands the prefix (0, c]. The
-/// original batch stays valid unchanged and lands (c, 12] (BATCH-6.3-10). With `forced`, block 3
-/// consumes entry 0 inside (0, c].
+/// After another sender lands (0, c], the unchanged batch (0, 12] lands (c, 12] (BATCH-6.3-10).
 async fn competing_partial_progress(c: u64, forced: bool) -> Result<()> {
     let fixture = ContractFixture::deploy().await?;
     let p = &fixture.anvil.provider;
     let mut chain = FixtureChain::new(&fixture).await?;
     let head = u64::from(forced);
     if forced {
-        // As in the forced inclusion landing test: block 3's anchor holds the entry.
+        // Block 3's anchor holds the entry.
         chain.extend(&fixture, 2).await?;
         let payload = test_harness::sign_transfer(
             &fixture.l2.provider,
@@ -266,8 +253,7 @@ async fn competing_partial_progress(c: u64, forced: bool) -> Result<()> {
     fixture.expect_statement(prefix.batch.statement_hash).await?;
     assert!(land_as(p, other, &prefix).await?.status());
     assert_eq!(fixture.checkpoint().await?.0, c);
-    // One leaf per interior height: the original's leaf at c sits at index c-p-1 and recomputes
-    // from c's record, whose head is the cursor after c (ENC-A-29).
+    // The leaf at c sits at index c-p-1; its record's head is the cursor after c (ENC-A-29).
     let at_c =
         view(p, fixture.inbox, EtnaInbox::landingsCall { _height: U256::from(c) }, None).await?;
     assert_eq!(original.batch.leaves.len(), 11);
@@ -314,7 +300,6 @@ async fn lander_statement_mismatch_is_refused_at_estimation() -> Result<()> {
     fixture.anvil.stop().await
 }
 
-/// A planned stop on the real contracts ends consensus after the first late block.
 #[tokio::test]
 #[ignore = "docker"]
 async fn authenticated_planned_stop_ends_real_consensus_after_the_first_late_block() -> Result<()> {
@@ -363,12 +348,10 @@ async fn authenticated_planned_stop_ends_real_consensus_after_the_first_late_blo
     let dirs = vec![f.signer_storage.path().join("0")];
     let consensus =
         ContractConsensus::start(f.anvil.http.clone(), &f.l2, f.params.clone(), dirs).await?;
-    // Block 1's finalized anchor is mined at or after `stopTime`, so block 1's timestamp is too,
-    // and the planned stop refuses its successor at any height.
+    // Block 1's anchor is mined at or after `stopTime`, so its timestamp is too.
     consensus.wait_for_height(1).await?;
     let first = f.l2.provider.get_block_by_number(1.into()).await?.context("L2 block 1")?;
     assert!(first.header.timestamp >= stop_time);
-    // Three ordinary one-second commit intervals: a node ignoring the stop would pass height 1.
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     assert_eq!(consensus.cmt.latest_height().await?, 1);
     consensus.stop().await?;

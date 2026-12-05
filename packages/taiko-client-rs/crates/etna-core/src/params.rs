@@ -4,46 +4,35 @@ use crate::committee::{tag, word};
 use alloy_primitives::{Address, B256, U256, keccak256};
 use serde::Deserialize;
 
-/// `type(uint48).max`: the largest generation the signing domain and `extraData` encode, the
-/// largest L2 height `land` accepts and the largest anchor L1 block number `extraData` encodes.
-/// CometBFT's `int64` heights are wider.
+/// `type(uint48).max`: the bound on generations, anchor numbers and landed L2 heights.
 pub const UINT48_MAX: u64 = (1 << 48) - 1;
 
-/// The largest unsettled limit U, in L2 blocks: U is in `1..=MAX_UNSETTLED_LIMIT`.
+/// The largest unsettled limit U, in L2 blocks.
 pub const MAX_UNSETTLED_LIMIT: u64 = 262_144;
 
-/// The most members any validator set has: a usable candidate and every fallback key list both
-/// have 1 to this many, whatever the staking contract's seat limit is.
+/// The most members any signing set has, whatever the staking contract's seat limit.
 pub const MAX_SET_MEMBERS: usize = 128;
 
-/// `bytes32("ETNA_CONFIG_V1")`: domain tag of the configuration hash ([`config_hash`]).
+/// Domain tag of [`config_hash`].
 const CONFIG_TAG: B256 = tag(b"ETNA_CONFIG_V1");
 
-/// The configuration hash the Inbox stores at initialization and nodes and guests check:
-/// `keccak256(abi.encode(bytes32("ETNA_CONFIG_V1"), l2ChainId, staking, U))`, four words.
-/// `staking` is the address of the `EtnaStaking` proxy on L2.
+/// The configuration hash the Inbox stores; `staking` is the L2 `EtnaStaking` proxy.
 pub fn config_hash(l2_chain_id: u64, staking: Address, unsettled_limit: u64) -> B256 {
     keccak256([CONFIG_TAG, word(l2_chain_id), staking.into_word(), word(unsettled_limit)].concat())
 }
 
-/// Deployment constants for authenticating an Unzen to Etna switch (SPEC PARAM-11-12a).
-/// Production networks compile these values into their chain parameters; private devnets may
-/// set the explicit `[switch]` TOML table before creating the signing domain.
+/// Deployment constants for an Unzen-to-Etna switch (PARAM-11-12a).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SwitchConfig {
-    /// Live L1 Unzen Inbox proxy whose closed proposal history defines the final Unzen block.
+    /// L1 Unzen Inbox proxy whose proposal history ends at the final Unzen block.
     pub unzen_inbox: Address,
-    /// The node's Etna fork time (`ETNA_FORK_TIME`), in Unix seconds: the shared Unzen cutoff
-    /// and Etna activation timestamp. Trust requires it to equal the switching EtnaInbox's
-    /// immutable `etnaForkTime()` in the own finalized L1 view (SYNC-9-5a).
+    /// `ETNA_FORK_TIME`, in Unix seconds; must equal the EtnaInbox's `etnaForkTime()`
+    /// (SYNC-9-5a).
     pub fork_timestamp: u64,
-    /// Etna L2 SignalService implementation built into the client for the L2 chain id: the L2
-    /// SignalService proxy's EIP-1967 slot holds it at S (SYNC-9-5a, PARAM-11-12a).
+    /// The Etna L2 SignalService implementation the proxy must hold at S (SYNC-9-5a).
     pub signal_service_implementation: Address,
-    /// `EtnaStaking` implementation built into the client for the L2 chain id: the EIP-1967
-    /// implementation slot of the staking proxy that the configuration hash commits holds it at
-    /// the start, and a start where it does not is refused.
+    /// The `EtnaStaking` implementation the staking proxy must hold at the start.
     pub staking_implementation: Address,
 }
 
@@ -54,32 +43,30 @@ pub struct ChainParams {
     pub l2_chain_id: u64,
     /// `ETNA_INBOX`: L1 address of the Etna Inbox.
     pub inbox: Address,
-    /// Address of the `EtnaStaking` proxy on L2, built into the client for the L2 chain id; the
-    /// configuration hash commits it.
+    /// The L2 `EtnaStaking` proxy; the configuration hash commits it.
     pub staking: Address,
-    /// Full L1 chain identifier used to bind the Comet signing domain.
+    /// L1 chain id, bound into the Comet signing domain.
     pub l1_chain_id: U256,
-    /// Maximum unsettled depth U, in L2 blocks; the configuration hash commits it.
+    /// Unsettled limit U, in L2 blocks; the configuration hash commits it.
     pub unsettled_limit: u64,
-    /// Local execution beneficiary chosen by this proposer; not signing set data.
+    /// This proposer's fee recipient; not consensus data.
     pub fee_recipient: Address,
-    /// `L2_BLOCK_GAS_LIMIT`: gas limit of every L2 block, in gas; `> 0`.
+    /// `L2_BLOCK_GAS_LIMIT`, in gas; `> 0`.
     pub block_gas_limit: u64,
-    /// Switching-network deployment constants; absent for a fresh network starting at S=0.
+    /// Switch constants; `None` for a fresh network starting at S = 0.
     pub switch: Option<SwitchConfig>,
 }
 
 /// Invalid consensus deployment parameters.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParamsError {
-    /// A switch requires a nonzero Unzen Inbox, fork timestamp, L2 SignalService implementation
-    /// and staking implementation.
+    /// A switch constant is zero.
     #[error(
         "switch configuration requires nonzero Unzen Inbox, fork timestamp, L2 SignalService \
          implementation and staking implementation"
     )]
     InvalidSwitch,
-    /// U must lie within the protocol unsettled-depth bounds, `1..=`[`MAX_UNSETTLED_LIMIT`].
+    /// U is outside `1..=`[`MAX_UNSETTLED_LIMIT`].
     #[error("unsettled_limit must be in 1..={MAX_UNSETTLED_LIMIT}")]
     InvalidUnsettledLimit,
     /// `block_gas_limit == 0`.
@@ -93,13 +80,12 @@ impl ChainParams {
         self.unsettled_limit
     }
 
-    /// The configuration hash of this chain's L2 chain id, staking proxy and U ([`config_hash`]).
+    /// This chain's [`config_hash`].
     pub fn config_hash(&self) -> B256 {
         config_hash(self.l2_chain_id, self.staking, self.unsettled_limit)
     }
 
-    /// Checks a switch's nonzero deployment constants, the unsettled-depth bounds and a positive
-    /// block gas limit. Returns the first invalid deployment parameter.
+    /// Returns the first invalid parameter.
     pub fn validate(&self) -> Result<(), ParamsError> {
         if self.switch.as_ref().is_some_and(|switch| {
             switch.unzen_inbox.is_zero() ||
@@ -123,8 +109,6 @@ impl ChainParams {
 mod tests {
     use super::*;
 
-    /// A switch configuration names the Etna L2 SignalService implementation; the replaced
-    /// `anchor_implementation` key is unknown and refused, alone or beside the new key.
     #[test]
     fn switch_configuration_refuses_the_old_anchor_implementation_key() {
         let config = |keys: &str| {
@@ -148,8 +132,6 @@ mod tests {
         }
     }
 
-    /// The configuration hash is four words, the tag, the L2 chain id, the staking proxy address
-    /// and U, and matches the appendix vector and the shared configuration vector.
     #[test]
     fn config_hash_matches_the_appendix_vector() {
         use crate::test_utils::vectors::{b256_at, str_at, u64_at};
@@ -178,7 +160,6 @@ mod tests {
         );
     }
 
-    /// U is any integer from 1 to 262,144, not only a multiple of a grid interval.
     #[test]
     fn unsettled_limit_is_any_value_from_one_to_262144() {
         let base = crate::test_utils::params();
@@ -199,8 +180,6 @@ mod tests {
         }
     }
 
-    /// A switch names the staking implementation the proxy must hold at the start: the key is
-    /// required, and a zero address is an invalid switch.
     #[test]
     fn switch_requires_a_staking_implementation() {
         let switch = SwitchConfig {

@@ -60,7 +60,6 @@ impl Command {
 mod tests {
     use super::*;
 
-    /// The documented interface parses; every input of `import` is required.
     #[test]
     fn documented_flags_parse() {
         let own = ["--l1.http", "http://127.0.0.1:8545", "--l2.chain-id", "167001"];

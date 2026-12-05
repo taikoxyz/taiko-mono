@@ -30,21 +30,21 @@ pub const HISTORY: Address = address!("0000f90827f1c53a10cb7a02335b175320002935"
 const BASE: &str = include_str!("../contracts/devnet-genesis.json");
 const SYSTEMS: &str = include_str!("../contracts/system-runtimes.json");
 
-/// Canonical system predeploys and independently computed fresh Etna block zero.
+/// The Etna devnet genesis with system predeploys and its independently computed block zero.
 #[derive(Debug, Clone)]
 pub struct EtnaGenesis {
-    /// Deterministic custom-chain JSON; canonical fields except alloc and derived stateRoot.
+    /// Deterministic custom-chain JSON, without `stateRoot`.
     pub json: String,
-    /// Independently computed canonical Osaka block-zero header hash.
+    /// Block zero's header hash.
     pub hash: B256,
-    /// Full canonical header corresponding to the independently computed block-zero hash.
+    /// Block zero's header.
     pub header: Header,
-    /// Alloc trie root, computed without trusting the JSON stateRoot field.
+    /// Alloc trie root.
     pub state_root: B256,
 }
 
 impl EtnaGenesis {
-    /// Build canonical generated genesis with the pinned execution system predeploys.
+    /// Builds the genesis with the pinned system predeploys.
     pub fn build() -> Result<Self> {
         let mut base: Value = serde_json::from_str(BASE)?;
         let mut alloc = serde_json::Map::new();
@@ -66,8 +66,7 @@ impl EtnaGenesis {
         let state_root = state_root_unhashed(
             genesis.alloc.iter().map(|(address, account)| (*address, trie_account(account))),
         );
-        // The pinned devnet activates Osaka at genesis. Only the state root differs from
-        // its canonical header: do not add Ethereum fork fields to the source JSON.
+        // Osaka at genesis; do not add Ethereum fork fields to the source JSON.
         let header = Header {
             number: genesis.number.unwrap_or_default(),
             parent_hash: genesis.parent_hash.unwrap_or_default(),
@@ -90,8 +89,7 @@ impl EtnaGenesis {
         Ok(Self { json, hash: header.hash_slow(), header, state_root })
     }
 
-    /// Fail startup if EL ignored generated allocs, fork overrides, system code or genesis
-    /// identity.
+    /// Fails unless the EL serves this genesis and its system code.
     pub async fn verify(&self, l2: &RootProvider) -> Result<()> {
         ensure!(l2.get_chain_id().await? == 167001, "unexpected L2 chain id");
         let block = l2
@@ -113,9 +111,7 @@ impl EtnaGenesis {
         Ok(())
     }
 
-    /// Fail startup unless the EL's block-start call targets `staking`, the proxy the client's
-    /// configuration hash commits, as `taikoAuth_etnaStakingAddress` on the JWT-authenticated
-    /// endpoint `auth` reports it, and the EL serves this genesis's predeployed proxy code there.
+    /// Fails unless the EL's block-start call targets `staking` and serves the predeployed proxy.
     pub async fn verify_staking(
         &self,
         l2: &RootProvider,
@@ -135,10 +131,8 @@ impl EtnaGenesis {
         Ok(())
     }
 
-    /// The EIP-1186 proof of `address` and its storage `slots` under block zero's state root, as
-    /// `eth_getProof` at block zero answers it. For an address the alloc does not hold it is the
-    /// exclusion proof, with empty account fields and every requested word zero, each without
-    /// storage proof nodes.
+    /// The EIP-1186 proof of `address` and `slots` at block zero, as `eth_getProof` answers it
+    /// (an exclusion proof for an absent address).
     pub fn account_witness(&self, address: Address, slots: &[B256]) -> Result<AccountWitness> {
         let genesis: Genesis = serde_json::from_str(&self.json)?;
         let leaves = genesis
@@ -206,8 +200,7 @@ fn storage_words(account: &GenesisAccount) -> impl Iterator<Item = (B256, U256)>
     })
 }
 
-/// The root of the trie of `leaves`, keyed by hashed path, and the nodes that prove each of
-/// `targets`.
+/// The root of the trie of `leaves` and the nodes that prove each of `targets`.
 fn proof_trie(
     leaves: impl Iterator<Item = (B256, Vec<u8>)>,
     targets: &[B256],
@@ -225,40 +218,38 @@ fn proof_nodes(nodes: &ProofNodes, key: B256) -> Vec<Bytes> {
     nodes.matching_nodes_sorted(&Nibbles::unpack(key)).into_iter().map(|(_, node)| node).collect()
 }
 
-/// A fresh custom-genesis EL. Real fixtures predict Inbox before starting this node.
+/// A fresh custom-genesis EL.
 #[derive(Debug)]
 pub struct StandaloneReth {
-    /// Public JSON-RPC access to this owned EL.
+    /// Public JSON-RPC provider.
     pub provider: RootProvider,
     /// Loopback public RPC endpoint.
     pub http: Url,
     /// Loopback JWT-authenticated Engine endpoint.
     pub auth: Url,
-    /// Genesis whose header and deployed code were verified during startup.
+    /// The verified genesis.
     pub genesis: EtnaGenesis,
     docker: DockerEnv,
     _tmp: TempDir,
 }
 impl StandaloneReth {
-    /// Owned network for attaching another fixture container without exposing Engine RPC.
+    /// The private network another fixture container can join.
     pub fn docker_network(&self) -> &str {
         self.docker.network()
     }
 
-    /// Name of this exact retained EL container, also used for restart.
+    /// The EL container's name.
     pub fn docker_container(&self) -> &str {
         self._tmp.path().file_name().unwrap().to_str().unwrap()
     }
 
-    /// Start a fresh EL with canonical generated system predeploys and no obsolete fee vault.
+    /// Starts a fresh EL on free ports.
     pub async fn start() -> Result<Self> {
         Self::start_with_ports(|| Ok((crate::app::free_port()?, crate::app::free_port()?))).await
     }
 
-    /// Start with caller-supplied explicit HTTP/auth port pairs for initial Docker publication.
-    /// Make at most three initial attempts, removing the exact failed container and network
-    /// before requesting a fresh pair after a Docker port conflict. The winning pair stays fixed
-    /// across restart. Readiness and genesis failures are returned without another attempt.
+    /// Starts on caller-supplied HTTP/auth ports, fixed across restarts. A port conflict retries
+    /// with a fresh pair, up to three attempts, as `free_port` can race.
     pub async fn start_with_ports(mut ports: impl FnMut() -> Result<(u16, u16)>) -> Result<Self> {
         let genesis = EtnaGenesis::build()?;
         let tmp = tempfile::Builder::new().prefix("etna-el-").tempdir()?;
@@ -268,8 +259,7 @@ impl StandaloneReth {
         let mount = format!("{}:/genesis.json:ro", path.display());
         let jwt_mount = format!("{}:/jwt.hex:ro", jwt_path()?.display());
         let image = std::env::var("ALETHIA_RETH_IMAGE").unwrap_or_else(|_| RETH_IMAGE.into());
-        // Recovery profiles bind these endpoints immutably. Keep explicit loopback mappings;
-        // free_port only observes availability, so initial Docker acquisition can still race.
+        // Recovery profiles bind these endpoints immutably, so the ports are explicit.
         let mut attempt = 0;
         let docker = loop {
             attempt += 1;
@@ -302,7 +292,7 @@ impl StandaloneReth {
         genesis.verify_staking(&provider, &auth_provider(auth.clone())?, staking).await?;
         Ok(Self { provider, http, auth, genesis, docker, _tmp: tmp })
     }
-    /// Engine access for tests that explicitly build and validate subsequent blocks.
+    /// An Engine API client.
     pub fn engine(&self) -> Result<abci::RpcEngine> {
         Ok(abci::RpcEngine::new(
             self.http.clone(),
@@ -311,7 +301,7 @@ impl StandaloneReth {
             Duration::from_secs(30),
         )?)
     }
-    /// Restart the same owned EL container, retaining its canonical database and ports.
+    /// Restarts the EL container, keeping its database and ports.
     pub async fn restart(&self) -> Result<()> {
         let name = self._tmp.path().file_name().unwrap().to_string_lossy();
         crate::docker::docker(&["restart", &name]).await?;
@@ -321,13 +311,13 @@ impl StandaloneReth {
         .await?;
         Ok(())
     }
-    /// Explicitly remove this instance's container and private network.
+    /// Removes the container and its network.
     pub async fn stop(mut self) -> Result<()> {
         self.docker.cleanup().await
     }
 }
 
-/// Whether initial Docker publication failed because one of this attempt's host ports is busy.
+/// Whether `docker run` failed because one of `ports` is busy.
 fn is_initial_port_conflict(error: &anyhow::Error, ports: (u16, u16)) -> bool {
     let message = error.to_string();
     let Some((_, stderr)) = message.strip_prefix("docker run ").and_then(|message| {
@@ -394,7 +384,6 @@ mod tests {
                 assert_eq!(actual["alloc"][format!("{address:#x}")], *account);
             }
         }
-        // The Etna genesis builder that laid the predeploys over the base dropped its root.
         assert!(original.get("stateRoot").is_none(), "the source carries a stale root");
         assert!(actual.get("stateRoot").is_none(), "alloc changes invalidate the source root");
         actual["alloc"] = original["alloc"].clone();
@@ -432,7 +421,7 @@ mod tests {
         }
     }
 
-    /// The pinned protocol revision's lander fixtures of the predeploys' contracts.
+    /// The lander fixtures of the predeploys' contracts.
     const PROXY_ARTIFACT: &str =
         include_str!("../../lander/tests/fixtures/contracts/ERC1967Proxy.json");
     const STAKING_ARTIFACT: &str =
@@ -448,18 +437,13 @@ mod tests {
         artifact["deployedBytecode"]["object"].as_str().unwrap().parse().unwrap()
     }
 
-    /// Whether `code` is the runtime `compiled` with its immutables filled in: as long, and equal
-    /// at every byte the compiler did not leave zero.
+    /// Whether `code` is the runtime `compiled` with its immutables filled in.
     fn fills_immutables_of(code: &[u8], compiled: &[u8]) -> bool {
         code != compiled &&
             code.len() == compiled.len() &&
             code.iter().zip(compiled).all(|(byte, compiled)| *compiled == 0 || byte == compiled)
     }
 
-    /// The devnet genesis predeploys `EtnaStaking` where alethia-reth's block-start call and the
-    /// client's built-in parameters expect it, as the pinned protocol revision's proxy over its
-    /// implementation, and bridged TAIKO likewise, holding the harness stakers' premint: three
-    /// minStakes for each of anvil's first four dev accounts, which also hold ETH for gas.
     #[test]
     fn devnet_genesis_has_etna_staking_at_the_builtin_address() {
         use alethia_reth_primitives::addresses::etna_staking_address;
@@ -506,8 +490,6 @@ mod tests {
         assert_eq!(word(B256::from(U256::from(303))), premint * U256::from(stakers.len()));
     }
 
-    /// The devnet genesis's L2 SignalService proxy points at the pinned protocol revision's
-    /// root-only `EtnaSignalService`, the implementation L1 runs too, with its immutables filled.
     #[test]
     fn devnet_genesis_runs_the_root_only_signal_service() {
         use alloy_primitives::b256;

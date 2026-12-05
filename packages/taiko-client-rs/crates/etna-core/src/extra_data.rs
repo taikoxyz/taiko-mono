@@ -1,18 +1,8 @@
-//! The block header's 29-byte `extraData` (appendix A of the Etna specification):
-//! `0x64 ‖ uint48_be(generation) ‖ uint48_be(anchorNumber) ‖ uint128_be(missBitmap)`.
+//! The block header's `extraData` (spec appendix A).
 //!
-//! The first byte is the base-fee sharing percentage, always
-//! [`BASEFEE_SHARING_PCTG`](crate::extra_data::BASEFEE_SHARING_PCTG). Bit `s` of `missBitmap`
-//! belongs to seat `s` ([`seat_bit`](crate::extra_data::seat_bit)): seat 0 is the low bit of the
-//! last byte and seat 127 the high bit of byte 13.
-//! [`ExtraData::decode`](crate::extra_data::ExtraData::decode) returns every field as it finds it,
-//! so callers compare the decoded value with the one the block must carry.
-//!
-//! The first 13 bytes, the sharing percentage, the generation and the anchor number, are
-//! deployment core: every ruleset keeps them, so [`ExtraDataPrefix`] decodes them before a
-//! block's ruleset is selected. The bytes after them, ruleset 0's `missBitmap` and its 29-byte
-//! length, belong to the block's ruleset, so [`ExtraData::decode`] applies only once the block is
-//! known to run ruleset 0.
+//! Decoders return fields verbatim; callers compare them with what the block must carry. The
+//! 13-byte prefix is kept by every ruleset and decodes before the ruleset is known; the rest is
+//! ruleset 0's.
 
 use crate::params::UINT48_MAX;
 
@@ -22,8 +12,7 @@ pub const EXTRA_DATA_LEN: usize = 29;
 /// The length of the deployment-core prefix of every Etna `extraData`: `1 + 6 + 6`.
 pub const EXTRA_DATA_PREFIX_LEN: usize = 13;
 
-/// The base-fee sharing percentage every Etna block carries in `extraData[0]`: all base fees go
-/// to the beneficiary.
+/// The base-fee sharing percentage every Etna block carries in `extraData[0]`.
 pub const BASEFEE_SHARING_PCTG: u8 = 100;
 
 /// The fields of an Etna `extraData`.
@@ -35,12 +24,11 @@ pub struct ExtraData {
     pub generation: u64,
     /// The anchor L1 block number, a `uint48`.
     pub anchor: u64,
-    /// The seats of the validators missing from the block's LastCommit, one bit per seat.
+    /// Seats missing from the block's LastCommit; bit `s` is seat `s`.
     pub miss_bitmap: u128,
 }
 
-/// The deployment-core fields of an Etna `extraData`, its first [`EXTRA_DATA_PREFIX_LEN`] bytes,
-/// which every ruleset keeps: they select the block's anchor, and through it its ruleset.
+/// The prefix fields every ruleset keeps; they select the anchor and thus the ruleset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExtraDataPrefix {
     /// `extraData[0]`, the base-fee sharing percentage.
@@ -52,9 +40,7 @@ pub struct ExtraDataPrefix {
 }
 
 impl ExtraDataPrefix {
-    /// The prefix fields of `bytes`, refused when it is shorter than
-    /// [`EXTRA_DATA_PREFIX_LEN`]. The bytes after the prefix are not read, so a later ruleset may
-    /// change them. The first byte is returned verbatim.
+    /// The prefix fields of `bytes`; bytes after the prefix are not read.
     pub fn decode(bytes: &[u8]) -> Result<Self, ExtraDataError> {
         let prefix: &[u8; EXTRA_DATA_PREFIX_LEN] = bytes
             .get(..EXTRA_DATA_PREFIX_LEN)
@@ -78,8 +64,7 @@ pub enum ExtraDataError {
     /// The bytes are not [`EXTRA_DATA_LEN`] long; their length.
     #[error("extraData is {0} bytes, not {EXTRA_DATA_LEN}")]
     Length(usize),
-    /// The bytes are shorter than the [`EXTRA_DATA_PREFIX_LEN`]-byte prefix every ruleset keeps;
-    /// their length.
+    /// The bytes are shorter than [`EXTRA_DATA_PREFIX_LEN`]; their length.
     #[error("extraData is {0} bytes, shorter than its {EXTRA_DATA_PREFIX_LEN}-byte prefix")]
     PrefixLength(usize),
     /// A `uint48` field holds a larger value.
@@ -103,9 +88,7 @@ impl ExtraData {
         Ok(bytes)
     }
 
-    /// The fields of `bytes` under ruleset 0, refused unless it is exactly [`EXTRA_DATA_LEN`]
-    /// bytes long. The first byte is returned verbatim; the caller compares it with
-    /// [`BASEFEE_SHARING_PCTG`].
+    /// The fields of `bytes` under ruleset 0, which must be [`EXTRA_DATA_LEN`] bytes long.
     pub fn decode(bytes: &[u8]) -> Result<Self, ExtraDataError> {
         let bytes: &[u8; EXTRA_DATA_LEN] =
             bytes.try_into().map_err(|_| ExtraDataError::Length(bytes.len()))?;
@@ -122,8 +105,7 @@ impl ExtraData {
     }
 }
 
-/// Whether `miss_bitmap` marks seat `seat` missing: bit `seat`, `(miss_bitmap >> seat) & 1`.
-/// Seats from 128 up have no bit and give `false`.
+/// Whether `miss_bitmap` marks `seat` missing; seats from 128 up give `false`.
 pub fn seat_bit(miss_bitmap: u128, seat: u8) -> bool {
     miss_bitmap.checked_shr(u32::from(seat)).is_some_and(|bits| bits & 1 == 1)
 }
@@ -167,8 +149,6 @@ mod tests {
         assert_eq!(ExtraData::decode(&bytes), Ok(data));
     }
 
-    /// Every shared extraData vector encodes its generation, anchor number and miss bitmap after
-    /// the base fee sharing percentage, and decodes back to them.
     #[test]
     fn shared_vectors_encode_and_decode() {
         use crate::test_utils::vectors::{len_at, str_at, u64_at};
@@ -185,9 +165,6 @@ mod tests {
         }
     }
 
-    /// The prefix decoder reads the first 13 bytes of any longer `extraData`, whatever follows
-    /// them, and refuses fewer than 13; the ruleset-0 decoder agrees on the prefix and alone
-    /// requires 29 bytes.
     #[test]
     fn prefix_decodes_the_first_13_bytes_of_any_longer_extra_data() {
         let data = extra(7, 258, u128::MAX);
@@ -230,7 +207,6 @@ mod tests {
         let decoded = ExtraData::decode(&bytes).unwrap().miss_bitmap;
         assert!(seat_bit(decoded, 127));
         assert!((0..127).all(|seat| !seat_bit(decoded, seat)));
-        // Seats from 128 up have no bit, even in a full bitmap.
         assert!((128..=u8::MAX).all(|seat| !seat_bit(u128::MAX, seat)));
     }
 

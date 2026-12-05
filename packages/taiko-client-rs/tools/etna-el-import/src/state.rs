@@ -22,56 +22,56 @@ use reth_primitives_traits::{
 use serde::Serialize;
 use tempfile::TempDir;
 
-/// Maximum leaf writes retained in one scratch MDBX transaction.
+/// Leaf writes per scratch MDBX transaction.
 const SCRATCH_BATCH: u64 = 10_000;
 
-/// An invalid/incomplete dataset or a failed offline storage operation.
+/// An invalid or incomplete dataset, or a failed offline storage operation.
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
-    /// A filesystem operation failed before publication.
+    /// A filesystem operation failed.
     #[error("EL import filesystem: {0}")]
     Io(#[from] std::io::Error),
-    /// Metadata was not encoded in the pinned supported format.
+    /// Metadata was not in the supported format.
     #[error("EL import metadata: {0}")]
     Json(#[from] serde_json::Error),
-    /// A pinned storage API refused the dataset.
+    /// The storage API refused the dataset.
     #[error("EL import database: {0}")]
     Database(String),
-    /// Required local material has not yet been obtained or completed.
+    /// Required local material is missing or incomplete.
     #[error("incomplete EL import: {0}")]
     Incomplete(&'static str),
-    /// Source bytes, schema, identity or a local invariant failed validation.
+    /// Source bytes, schema, identity or an invariant failed validation.
     #[error("invalid EL import: {0}")]
     Invalid(&'static str),
-    /// Actual state leaves disagree with the authenticated terminal header.
+    /// The state leaves disagree with the authenticated terminal header.
     #[error("EL leaf root {computed} differs from authenticated root {expected}")]
     StateRoot {
-        /// Root committed by the authenticated execution header.
+        /// Root of the authenticated header.
         expected: B256,
-        /// Root recomputed from all canonical state leaves.
+        /// Root recomputed from the leaves.
         computed: B256,
     },
 }
 
-/// Counts from complete local leaf/code checks; the state root is checked once at install.
+/// Counts from the leaf and code checks; the state root is checked once at install.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct StateCounts {
-    /// Number of canonical account leaves examined.
+    /// Account leaves examined.
     pub accounts: u64,
-    /// Number of nonzero canonical storage leaves examined.
+    /// Nonzero storage leaves examined.
     pub storage_slots: u64,
-    /// Number of stored bytecode rows whose original bytes were hashed.
+    /// Bytecode rows whose bytes were hashed.
     pub bytecodes: u64,
-    /// Whether hashed state is authoritative under the pinned v2 layout.
+    /// Whether the v2 layout makes hashed state authoritative.
     pub storage_v2: bool,
 }
 
-/// Preserve lower-level storage failures without treating an error as proof of pruning.
+/// Map a storage error, without reading it as proof of pruning.
 fn db_error(error: impl Display) -> ImportError {
     ImportError::Database(error.to_string())
 }
 
-/// Reject path aliases before opening the dataset; callers must pass canonical absolute paths.
+/// Reject path aliases; callers must pass canonical absolute paths.
 pub(crate) fn existing_directory(path: &Path) -> Result<(), ImportError> {
     if !path.is_absolute() || !path.metadata()?.is_dir() || path.canonicalize()? != path {
         return Err(ImportError::Invalid("dataset path must be a canonical absolute directory"));
@@ -90,7 +90,7 @@ pub(crate) fn existing_directory(path: &Path) -> Result<(), ImportError> {
     Ok(())
 }
 
-/// Read the same authoritative layout that the pinned runtime uses, rejecting unknown metadata.
+/// Read the runtime's storage layout, rejecting unknown metadata.
 fn layout<T: DbTx>(tx: &T) -> Result<StorageSettings, ImportError> {
     if let Some(bytes) = tx.get::<tables::Metadata>("snap_attempt".into()).map_err(db_error)? {
         let json: serde_json::Value = serde_json::from_slice(&bytes)?;
@@ -119,14 +119,12 @@ fn layout<T: DbTx>(tx: &T) -> Result<StorageSettings, ImportError> {
     Ok(serde_json::from_value(json)?)
 }
 
-/// The pinned Alethia CLI's TaikoTables adds these ordinary MDBX tables to Reth Tables::ALL
-/// (alethia-reth 20a9282, crates/cli/src/tables.rs and crates/db/src/model.rs). We inspect
-/// only their native names/flags and never interpret or retain publisher origin records.
+/// The tables alethia-reth adds to reth's `Tables::ALL`; only names and flags are checked, and
+/// their records are never kept.
 const ALETHIA_TABLES: [&str; 3] =
     ["StoredL1OriginTable", "StoredL1HeadOriginTable", "BatchToLastBlock"];
 
-/// Check every DBI and physical comparator in a complete pinned Reth or Alethia catalog.
-/// Return the checked handles so sanitization clears every table except authenticated leaves.
+/// Check every DBI and its flags against the reth and alethia catalog; return the handles.
 pub(crate) fn checked_tables<K: TransactionKind>(
     tx: &Tx<K>,
 ) -> Result<Vec<(&'static str, MDBX_dbi)>, ImportError> {
@@ -164,8 +162,8 @@ pub(crate) fn checked_tables<K: TransactionKind>(
         .collect()
 }
 
-/// Read the pinned compact envelope without constructing an analyzed object from foreign metadata.
-/// Legacy raw rows have no derived fields; current analyzed/7702 rows must equal a fresh encoding.
+/// Check a compact bytecode row without trusting its analysis metadata: non-raw rows must equal
+/// a fresh encoding.
 fn check_bytecode(hash: B256, row: &[u8]) -> Result<(), ImportError> {
     const INVALID: ImportError = ImportError::Invalid("invalid compact bytecode");
     let (size, rest) = row.split_first_chunk::<4>().ok_or(INVALID)?;
@@ -192,7 +190,7 @@ fn check_bytecode(hash: B256, row: &[u8]) -> Result<(), ImportError> {
     Ok(())
 }
 
-/// Authenticate original bytes and every persisted analysis field before a typed code lookup.
+/// Check every bytecode row in key order; returns the count.
 fn verify_bytecodes<T: DbTx>(tx: &T) -> Result<u64, ImportError> {
     let mut cursor = tx.cursor_read::<RawTable<tables::Bytecodes>>().map_err(db_error)?;
     let mut count = 0;
@@ -213,7 +211,7 @@ fn verify_bytecodes<T: DbTx>(tx: &T) -> Result<u64, ImportError> {
     Ok(count)
 }
 
-/// Bound the pinned compact account fields before invoking its infallible internal decoder.
+/// Bound the compact leaf fields before reth's infallible decoder sees them.
 fn validate_leaf_encoding<A, S>(tx: &impl DbTx, key_len: usize) -> Result<(), ImportError>
 where
     A: Table<Value = Account>,
@@ -262,7 +260,7 @@ where
     Ok(())
 }
 
-/// Every nonempty code hash referenced by an account must have a verified stored preimage.
+/// Require a stored preimage for the account's nonempty code hash.
 fn check_code<T: DbTx>(tx: &T, account: &Account) -> Result<(), ImportError> {
     if let Some(hash) = account.bytecode_hash &&
         hash != KECCAK256_EMPTY &&
@@ -273,7 +271,7 @@ fn check_code<T: DbTx>(tx: &T, account: &Account) -> Result<(), ImportError> {
     Ok(())
 }
 
-/// Compute a root from complete hashed leaves, with no access to imported intermediate nodes.
+/// The root of the hashed leaves alone, ignoring imported trie nodes.
 #[cfg(test)]
 pub(crate) fn leaf_root<T: DbTx>(tx: &T) -> Result<B256, ImportError> {
     use reth_trie::{StateRoot, trie_cursor::noop::NoopTrieCursorFactory};
@@ -283,7 +281,7 @@ pub(crate) fn leaf_root<T: DbTx>(tx: &T) -> Result<B256, ImportError> {
         .map_err(db_error)
 }
 
-/// Rehash legacy plain leaves into a private scratch database in bounded write batches.
+/// Rehash v1 plain leaves into a private scratch database.
 fn rehash_plain<T: DbTx>(source: &T, scratch: &DatabaseEnv) -> Result<(u64, u64), ImportError> {
     let mut accounts = 0;
     let mut storage_slots = 0;
@@ -323,7 +321,7 @@ fn rehash_plain<T: DbTx>(source: &T, scratch: &DatabaseEnv) -> Result<(u64, u64)
     Ok((accounts, storage_slots))
 }
 
-/// Verify complete v2 hashed state leaves, which are canonical state rather than an index.
+/// Verify v2 hashed leaves, which are canonical state, not an index.
 fn verify_hashed<T: DbTx>(tx: &T) -> Result<(u64, u64), ImportError> {
     let mut accounts = 0;
     let mut storage_slots = 0;
@@ -346,7 +344,7 @@ fn verify_hashed<T: DbTx>(tx: &T) -> Result<(u64, u64), ImportError> {
     Ok((accounts, storage_slots))
 }
 
-/// Test-only read-only check of a copy against a root; install checks the root in `rebuild_tries`.
+/// Check a copy against a root; install does this in `rebuild_tries`.
 #[cfg(test)]
 pub(crate) fn verify_state(
     database: &Path,
@@ -373,11 +371,10 @@ pub(crate) fn verify_state(
     Ok(counts)
 }
 
-/// Check an owned offline copy's code, leaf encoding and orphans; it may create a local reader
-/// lock. Never open the operator's source.
+/// Check an owned copy's code, leaf encoding and orphans; never the operator's source.
 ///
-/// V1 plain leaves are rehashed into a private database under `scratch_parent`, returned for
-/// install to reuse; v2 hashed leaves are canonical in place. No state root is computed here.
+/// V1 plain leaves are rehashed under `scratch_parent` and returned for install. No state root
+/// is computed here.
 pub(crate) fn verify_owned_state(
     database: &Path,
     scratch_parent: &Path,

@@ -1,7 +1,5 @@
-// Package walcheck reads a stock CometBFT v0.40.0 consensus WAL the way stock replay does, for the
-// RECOV-8.2-2 replay binding of a validator's signer. It runs in the supervisor's helper process,
-// never in the serving signer, and it only reads: the stock WAL group is opened without being
-// started, and the state and block stores read-only.
+// Package walcheck reads a stock CometBFT consensus WAL as stock replay does, for the RECOV-8.2-2
+// replay binding. It only reads, and runs in the supervisor's helper, never in the signer.
 package walcheck
 
 import (
@@ -34,10 +32,8 @@ type Binding struct {
 	Digest string `json:"wal_sha256"`
 }
 
-// suffix returns every byte that follows `#ENDHEIGHT marker`, as stock catchupReplay reads it:
-// stock SearchForEndHeight from the newest file backwards, ignoring corrupted entries, and the
-// group reader it returns. found is false when stock replay would not find the marker. The group
-// is reopened when a concurrent rotation changed it during the read.
+// suffix returns every byte after `#ENDHEIGHT marker` as stock catchupReplay reads it; found is
+// false when stock replay would not find the marker. A rotation during the read forces a retry.
 func suffix(walFile string, marker int64) (data []byte, found bool, err error) {
 	info, err := os.Lstat(walFile)
 	if errors.Is(err, os.ErrNotExist) {
@@ -123,11 +119,9 @@ func digest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Live is the binding of a signature Comet requested just now: Comet flushes and syncs its WAL
-// before it asks for a vote or a proposal and writes nothing more while it waits, so every byte
-// after the marker is flushed input, through the record that triggered the request and the
-// round-state records written while handling it. nil when the marker is absent: same-height
-// replay is then unavailable.
+// Live is the binding of a signature Comet requested just now. Comet syncs its WAL before asking
+// and writes nothing while it waits, so every byte after the marker is flushed input. nil when the
+// marker is absent.
 func Live(walFile string, marker int64) (*Binding, error) {
 	data, found, err := suffix(walFile, marker)
 	if err != nil || !found {
@@ -138,24 +132,18 @@ func Live(walFile string, marker int64) (*Binding, error) {
 
 // Preflight is the startup check of a saved binding against a stopped node's stores.
 type Preflight struct {
-	// Eligible is true only when stock v0.40.0 can replay Height from the verified predecessor
-	// through the whole bound prefix: the stores hold exactly the predecessor, the WAL holds
-	// `#ENDHEIGHT Marker` and no `#ENDHEIGHT Height`, and the bytes after the marker begin with
-	// the bound prefix and decode completely.
+	// Eligible is true only when stock can replay Height through the whole bound prefix.
 	Eligible bool   `json:"eligible"`
 	Reason   string `json:"reason"`
-	// Repair is true when the bound prefix is intact and only bytes after it fail to decode, a
-	// torn tail that stock repairs at startup: this start cannot replay, and the next one may.
+	// Repair marks a torn tail after an intact prefix: stock repairs it, so this start cannot
+	// replay and the next one may.
 	Repair bool `json:"repair"`
-	// Startup is the pinned startup prefix: the contiguous, decodable bytes from the marker
-	// through the last complete record.
+	// Startup is the decodable prefix through the last complete record.
 	Startup *Binding `json:"startup"`
 }
 
-// Check verifies the saved binding of the last signature at height (round-state records
-// included) against the WAL and the stopped node's stores at dbDir (goleveldb only): the
-// committed state must be the predecessor of height and, after the generation's first block, its
-// block must hash to predecessor.
+// Check verifies the saved binding of the last signature at height against the WAL and the
+// stopped node's goleveldb stores, which must hold exactly the predecessor.
 func Check(walFile, dbDir string, height int64, saved Binding, predecessor []byte) (Preflight, error) {
 	refuse := func(format string, args ...any) (Preflight, error) {
 		return Preflight{Reason: fmt.Sprintf(format, args...)}, nil
@@ -196,8 +184,7 @@ func Check(walFile, dbDir string, height int64, saved Binding, predecessor []byt
 	return Preflight{Eligible: true, Startup: startup}, nil
 }
 
-// decodable is the length of the longest prefix of data that the stock decoder reads as complete
-// records, and the error that stopped it.
+// decodable is the length of data's longest prefix of complete records, and the stopping error.
 func decodable(data []byte) (int64, error) {
 	reader := bytes.NewReader(data)
 	decoder := cs.NewWALDecoder(reader)
@@ -214,8 +201,7 @@ func decodable(data []byte) (int64, error) {
 	}
 }
 
-// predecessorOf reads, read-only, the committed state and the hash of the block at marker (none
-// for marker 0) from a stopped node's goleveldb stores.
+// predecessorOf reads the committed state and the hash of the block at marker (none for 0).
 func predecessorOf(dbDir string, marker int64) (sm.State, []byte, error) {
 	options := &opt.Options{ReadOnly: true, ErrorIfMissing: true}
 	stateDB, err := dbm.NewGoLevelDBWithOpts("state", dbDir, options)
@@ -242,8 +228,7 @@ func predecessorOf(dbDir string, marker int64) (sm.State, []byte, error) {
 	return state, meta.BlockID.Hash, nil
 }
 
-// Head is the committed height of a stopped node's goleveldb stores and its block's hash (none
-// at height 0).
+// Head is a stopped node's committed height and block hash (none at height 0).
 func Head(dbDir string) (int64, []byte, error) {
 	state, _, err := predecessorOf(dbDir, 0)
 	if err != nil {

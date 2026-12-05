@@ -1,22 +1,22 @@
-//! Native compressed SEC1 keys and Ethereum validator identities for stock CometBFT.
+//! secp256k1eth consensus keys and their Ethereum addresses.
 
 use alloc::string::String;
 use alloy_primitives::{Address, FixedBytes, keccak256};
 use k256::elliptic_curve::sec1::ToEncodedPoint;
 use serde::{Deserialize, Serialize};
 
-/// Validated 33-byte secp256k1 public key; never an Ed25519 or transport identity.
+/// A valid compressed secp256k1 public key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "FixedBytes<33>", into = "FixedBytes<33>")]
 pub struct ConsensusKey(FixedBytes<33>);
 
-/// Invalid compressed key or noncanonical/invalid secp256k1eth signature.
+/// An invalid key or signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("invalid secp256k1eth key or signature")]
 pub struct KeyError;
 
 impl ConsensusKey {
-    /// Validates canonical compressed SEC1 bytes, including curve membership.
+    /// Parses compressed SEC1 bytes, checking curve membership.
     pub fn from_slice(bytes: &[u8]) -> Result<Self, KeyError> {
         let raw = FixedBytes::<33>::try_from(bytes).map_err(|_| KeyError)?;
         if !matches!(raw[0], 2 | 3) {
@@ -26,25 +26,24 @@ impl ConsensusKey {
         Ok(Self(raw))
     }
 
-    /// SEC1 parity prefix (2 or 3): the `ckPrefix` of a staking contract seat record and of a
-    /// fallback key.
+    /// The prefix byte, 2 or 3 (`ckPrefix`).
     pub const fn prefix(self) -> u8 {
         self.0.0[0]
     }
 
-    /// SEC1 x-coordinate as a fixed-width ABI word.
+    /// The X coordinate (`ckX`).
     pub fn x(self) -> alloy_primitives::B256 {
         alloy_primitives::B256::from_slice(&self.0.0[1..])
     }
 
-    /// Ethereum account address from the uncompressed key, excluding its SEC1 prefix.
+    /// The Ethereum address of the key.
     pub fn address(self) -> Address {
         let key = k256::PublicKey::from_sec1_bytes(self.0.as_slice()).expect("validated key");
         let uncompressed = key.to_encoded_point(false);
         Address::from_slice(&keccak256(&uncompressed.as_bytes()[1..])[12..])
     }
 
-    /// Verifies stock low-s R||S||V over Keccak256 of canonical Comet sign bytes.
+    /// Verifies a low-s `R ‖ S ‖ V` signature over the Keccak-256 of `sign_bytes`.
     pub fn verify_signature(self, sign_bytes: &[u8], signature: &[u8]) -> bool {
         if signature.len() != 65 || signature[64] > 1 {
             return false;
@@ -64,7 +63,7 @@ impl ConsensusKey {
         .is_ok_and(|key| key.to_encoded_point(true).as_bytes() == self.as_bytes())
     }
 
-    /// Compressed SEC1 bytes, including the parity prefix.
+    /// The 33 bytes.
     pub fn as_bytes(&self) -> &[u8; 33] {
         &self.0.0
     }
@@ -73,13 +72,13 @@ impl ConsensusKey {
 impl TryFrom<FixedBytes<33>> for ConsensusKey {
     /// SEC1 validation failed.
     type Error = KeyError;
-    /// Rejects noncanonical SEC1 points during deserialization as well as explicit construction.
+    /// [`ConsensusKey::from_slice`].
     fn try_from(value: FixedBytes<33>) -> Result<Self, Self::Error> {
         Self::from_slice(value.as_slice())
     }
 }
 impl From<ConsensusKey> for FixedBytes<33> {
-    /// Preserves all 33 canonical bytes.
+    /// The 33 bytes.
     fn from(key: ConsensusKey) -> Self {
         key.0
     }
@@ -109,33 +108,32 @@ mod tests {
 }
 
 impl core::fmt::Display for ConsensusKey {
-    /// Displays canonical SEC1 bytes as 0x-prefixed hex.
+    /// 0x-prefixed hex.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.0.fmt(f)
     }
 }
 
-/// Stock JSON public key (key type and base64 bytes), separate from the 0x-prefixed hex JSON
-/// form of [`ConsensusKey`] that fallback key lists use.
+/// A key in stock CometBFT JSON (type and base64), unlike [`ConsensusKey`]'s hex JSON.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "PublicKeyJson", into = "PublicKeyJson")]
 pub struct CometPublicKey(
-    /// Validated compressed secp256k1eth key.
+    /// The key.
     pub ConsensusKey,
 );
 
-/// Stock key JSON discriminator and padded base64 bytes.
+/// Stock key JSON.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PublicKeyJson {
-    /// Stock Amino key-type name.
+    /// Amino key type.
     #[serde(rename = "type")]
     kind: String,
-    /// Canonical padded standard-base64 SEC1 bytes.
+    /// Padded standard base64.
     value: String,
 }
 impl From<CometPublicKey> for PublicKeyJson {
-    /// Serializes the exact stock key type and bytes.
+    /// The stock JSON of `key`.
     fn from(key: CometPublicKey) -> Self {
         use base64::Engine as _;
         Self {
@@ -147,7 +145,7 @@ impl From<CometPublicKey> for PublicKeyJson {
 impl TryFrom<PublicKeyJson> for CometPublicKey {
     /// Invalid or unsupported key encoding.
     type Error = KeyError;
-    /// Refuses old algorithms rather than substituting an Ethereum address for their identity.
+    /// Accepts only `tendermint/PubKeySecp256k1eth`.
     fn try_from(value: PublicKeyJson) -> Result<Self, Self::Error> {
         use base64::Engine as _;
         if value.kind != "tendermint/PubKeySecp256k1eth" {

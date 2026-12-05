@@ -19,7 +19,6 @@ async fn native_long_fence_restarts_and_executes_with_body_pruned_parents() -> R
     let zero = engine.header_by_number(0).await?.context("genesis header")?;
     ensure!(zero.hash_slow() == genesis.hash && zero.state_root == genesis.state_root);
     donor.stop().await?;
-    // The helper creates the datadir from the stopped source.
     let local = base.join("imported");
     let params = ChainParams::builtin(167001)?;
     let mut headers: Vec<Header> = vec![];
@@ -46,8 +45,7 @@ async fn native_long_fence_restarts_and_executes_with_body_pruned_parents() -> R
     let finalized = headers[(q - 601) as usize].hash_slow();
     let terminal = headers.last().unwrap();
     let head = terminal.hash_slow();
-    // U = 300: the context starts at s - U + 1 = 601, the caller's header floor. The helper's
-    // manifest holds the inherited fence q and the context ending at s, written as import does.
+    // U = 300: the context starts at s - U + 1 = 601, the caller's header floor.
     let path = base.join("manifest.jsonl");
     lander::checkpoint_import::write_el_manifest(
         fs::File::create_new(&path)?,
@@ -90,8 +88,7 @@ async fn native_long_fence_restarts_and_executes_with_body_pruned_parents() -> R
             report["last_header"] == s,
         "{report}"
     );
-    // Preserve a closed, installed floor independent of the immediate-build branch. Neither
-    // database is live during this copy, and neither contains signer or consensus data.
+    // A closed copy of the installed floor, independent of the immediate-build branch.
     let cold = base.join("cold");
     let copied = std::process::Command::new("cp").arg("-R").arg(&local).arg(&cold).output()?;
     ensure!(
@@ -205,8 +202,7 @@ async fn native_long_fence_restarts_and_executes_with_body_pruned_parents() -> R
             ensure!(engine.forkchoice(next, B256::ZERO, finalized).await? == PayloadVerdict::Valid);
         }
         ensure!(rpc.get_block_number().await? == s + 1);
-        // Execute BLOCKHASH in the actual EVM against persisted indexes, including its oldest
-        // legal argument. The state override supplies only temporary bytecode for eth_call.
+        // BLOCKHASH against persisted indexes, down to its oldest legal argument.
         let account = Address::repeat_byte(0x74);
         for h in [s, s - 1, s - 255, s - 256] {
             let code = format!("0x61{h:04x}4060005260206000f3");

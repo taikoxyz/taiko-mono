@@ -15,7 +15,6 @@ import (
 	"github.com/cometbft/cometbft/types"
 )
 
-// node is a stopped validator home's data directory: its stock WAL and goleveldb stores.
 type node struct {
 	t    *testing.T
 	data string
@@ -28,8 +27,7 @@ func newNode(t *testing.T) *node {
 	return &node{t: t, data: data, wal: filepath.Join(data, "cs.wal", "wal")}
 }
 
-// write appends messages to the WAL through stock BaseWAL, which starts an empty WAL with
-// `#ENDHEIGHT 0`.
+// write appends through stock BaseWAL, which starts an empty WAL with `#ENDHEIGHT 0`.
 func (n *node) write(messages ...cs.WALMessage) {
 	n.t.Helper()
 	wal, err := cs.NewWAL(n.wal)
@@ -50,13 +48,10 @@ func (n *node) write(messages ...cs.WALMessage) {
 	wal.Wait()
 }
 
-// step is a round-state record, the kind of record stock writes for every step.
 func step(height int64, round int32, name string) cs.WALMessage {
 	return types.EventDataRoundState{Height: height, Round: round, Step: name}
 }
 
-// commit saves a stock state at lastHeight, for a generation whose initial height is initial,
-// and a block at lastHeight when it is above zero; it returns that block's hash.
 func (n *node) commit(initial, lastHeight int64) []byte {
 	n.t.Helper()
 	key := secp256k1eth.GenPrivKey()
@@ -119,9 +114,6 @@ func (n *node) check(height int64, saved Binding, predecessor []byte) Preflight 
 	return result
 }
 
-// A live binding covers every flushed byte after the predecessor's marker; the startup check
-// accepts it while those bytes are intact and pins the complete records after them, including
-// those written later, as the startup prefix.
 func TestLiveBindingAndEligiblePreflight(t *testing.T) {
 	n := newNode(t)
 	predecessor := n.commit(1, 4)
@@ -130,7 +122,6 @@ func TestLiveBindingAndEligiblePreflight(t *testing.T) {
 	if saved == nil || saved.Length == 0 {
 		t.Fatalf("no live binding: %+v", saved)
 	}
-	// Round-state records written while handling later input after the signature.
 	n.write(step(5, 0, "RoundStepPrevoteWait"), step(5, 1, "RoundStepPropose"))
 	result := n.check(5, *saved, predecessor)
 	if !result.Eligible || result.Startup == nil || result.Startup.Length <= saved.Length || result.Startup.Marker != 4 {
@@ -141,8 +132,7 @@ func TestLiveBindingAndEligiblePreflight(t *testing.T) {
 	}
 }
 
-// RECOV-8.2-2 vectors 2.c/2.g/2.h/2.i/2.o: every way stock cannot replay the bound decision is
-// ineligible, and the reason is reported.
+// RECOV-8.2-2 vectors 2.c/2.g/2.h/2.i/2.o.
 func TestPreflightRefusals(t *testing.T) {
 	setup := func(t *testing.T) (*node, Binding, []byte) {
 		n := newNode(t)
@@ -154,12 +144,12 @@ func TestPreflightRefusals(t *testing.T) {
 		name   string
 		mutate func(n *node, saved *Binding, predecessor *[]byte, height *int64)
 	}{
-		// 2.c/2.o: the marker is gone, as after the 1 GiB limit or a rebuilt WAL.
+		// 2.c/2.o
 		{"missing-marker", func(n *node, _ *Binding, _ *[]byte, _ *int64) {
 			os.RemoveAll(filepath.Dir(n.wal))
 			n.write(step(5, 0, "RoundStepPrevote"))
 		}},
-		// 2.i: an import at s starts a fresh WAL with #ENDHEIGHT 0, never #ENDHEIGHT s.
+		// 2.i: an import at s starts a fresh WAL with #ENDHEIGHT 0.
 		{"fresh-wal-after-import", func(n *node, _ *Binding, _ *[]byte, _ *int64) {
 			os.RemoveAll(filepath.Dir(n.wal))
 			n.write()
@@ -169,7 +159,7 @@ func TestPreflightRefusals(t *testing.T) {
 		}},
 		{"truncated-prefix", func(n *node, saved *Binding, _ *[]byte, _ *int64) { saved.Length += 1 }},
 		{"other-predecessor", func(n *node, _ *Binding, predecessor *[]byte, _ *int64) { *predecessor = make([]byte, 32) }},
-		// 2.h: the stores moved past the predecessor (block sync).
+		// 2.h
 		{"stores-not-at-the-predecessor", func(n *node, _ *Binding, _ *[]byte, height *int64) { *height = 6 }},
 		{"decided-height", func(n *node, _ *Binding, _ *[]byte, _ *int64) { n.write(cs.EndHeightMessage{Height: 5}) }},
 	} {
@@ -184,9 +174,7 @@ func TestPreflightRefusals(t *testing.T) {
 	}
 }
 
-// A torn record after all signer-bound input is a recoverable tail (vector 2.l): not eligible
-// for this start and flagged for stock repair, with the intact prefix pinned. A torn record
-// inside the bound prefix is damage (no repair flag).
+// Vector 2.l: a torn record after the bound prefix is repairable; one inside it is damage.
 func TestTornTail(t *testing.T) {
 	n := newNode(t)
 	predecessor := n.commit(1, 4)
@@ -211,8 +199,6 @@ func TestTornTail(t *testing.T) {
 	}
 }
 
-// At the generation's initial height the predecessor is genesis: the marker is #ENDHEIGHT 0 and
-// the stores hold no block, here at a non-one initial height.
 func TestInitialHeightBindsGenesis(t *testing.T) {
 	n := newNode(t)
 	n.commit(1201, 0)
@@ -229,7 +215,6 @@ func TestInitialHeightBindsGenesis(t *testing.T) {
 	}
 }
 
-// Without the marker a live signature records that same-height replay is unavailable.
 func TestLiveWithoutMarker(t *testing.T) {
 	n := newNode(t)
 	n.write(step(7, 0, "RoundStepPrevote"))

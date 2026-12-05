@@ -31,20 +31,19 @@ use tokio::{
 };
 use url::Url;
 
-/// Decided source data; every block/certificate comes from the shared genuine fixture generator.
+/// Decided source data from the shared fixture generator.
 #[derive(Clone)]
 pub struct RpcData {
     pub chain_id: String,
     pub blocks: Vec<CertifiedBlock>,
     pub headers: Vec<Header>,
-    /// The validator-state preimage after each height, indexed by height; `/val_state/<height>`
-    /// answers it at any committed height, as the app does.
+    /// The validator-state preimage after each height, indexed by height.
     pub val_states: Vec<Vec<u8>>,
-    /// The one set that signs every height, which `/validators` answers at each.
+    /// The one set that signs every height.
     pub validators: Vec<(abci::key::ConsensusKey, u64)>,
 }
 
-/// One local fixture endpoint supports both public L2 and CometBFT read APIs.
+/// One local endpoint serving both the L2 and the CometBFT read APIs.
 pub struct FixtureRpc {
     pub url: Url,
     pub data: Arc<RwLock<RpcData>>,
@@ -135,8 +134,7 @@ async fn rpc(State(state): State<RpcState>, Json(request): Json<Value>) -> Respo
                 }
             })
         }
-        // Every structural block keeps the genesis state root, so each block's staking read is the
-        // genesis proof of the account and slots asked for.
+        // Every block keeps the genesis state root, so each read gets the genesis proof.
         "eth_getProof" => match proof(params) {
             Ok(proof) => Some(proof),
             Err(error) => {
@@ -181,8 +179,7 @@ async fn rpc(State(state): State<RpcState>, Json(request): Json<Value>) -> Respo
     }).into_response()
 }
 
-/// The EIP-1186 answer of `eth_getProof(address, slots, block)` under the genesis state root,
-/// whatever the block.
+/// `eth_getProof` under the genesis state root, whatever the block.
 fn proof(params: &Value) -> Result<Value> {
     let address: alloy_primitives::Address =
         params[0].as_str().context("eth_getProof address")?.parse()?;

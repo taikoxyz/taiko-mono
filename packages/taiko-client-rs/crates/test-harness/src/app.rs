@@ -1,9 +1,6 @@
 //! In-process `abci` apps, each on a dedicated OS thread with its own tokio runtime.
 //!
-//! Stopping an app shuts its runtime down, which drops the listener and every tower-abci
-//! connection task with it: CometBFT sees exactly what it sees when the app process dies. Starting
-//! it again builds a fresh app over the same store directory and port, as an operator restarting
-//! the process would.
+//! Stopping an app shuts its runtime down, so CometBFT sees what it sees when the process dies.
 
 use std::{
     fs,
@@ -68,7 +65,7 @@ impl AppNode {
         Ok(node)
     }
 
-    /// Independent real Engine client for deterministic tests while this app is stopped.
+    /// A real Engine client for tests while this app is stopped.
     pub(crate) fn rpc_engine(&self) -> Result<RpcEngine> {
         ensure!(!self.is_running(), "stop the live app before direct Engine builds");
         let c = &self.config;
@@ -80,13 +77,8 @@ impl AppNode {
         )?)
     }
 
-    /// Loads a caller-owned store with real L1 and the selected Engine adapter.
-    ///
-    /// The app has no anchor hold and moves its anchor at every height ([`test_options`]). A
-    /// fresh app first sees the own L1's finalized block at its first `PrepareProposal`, so the
-    /// default hold would keep the parent's anchor there, and a test that waited for L1 to
-    /// finalize a new anchor would get a proposal without it. Both are proposer policy only: no
-    /// validity rule depends on them.
+    /// Loads a caller-owned store with real L1 and the given Engine adapter. No anchor hold:
+    /// otherwise a fresh app's first proposal would keep the parent's anchor (proposer policy).
     pub(crate) fn detached_app<E: Engine>(
         &self,
         store: Store,
@@ -116,17 +108,15 @@ impl AppNode {
         self.running.as_ref().is_some_and(|t| !t.is_finished())
     }
 
-    /// Whether its thread exited on its own (the server stopped, e.g. after a safety halt),
-    /// rather than through [`AppNode::stop`].
+    /// Whether its thread exited on its own rather than through [`AppNode::stop`].
     pub(crate) fn exited(&self) -> bool {
         self.running.as_ref().is_some_and(AppThread::is_finished)
     }
 
-    /// Starts a stopped app again over the same store and port; returns once it listens. An
-    /// app whose thread exited on its own counts as stopped.
+    /// Starts a stopped (or self-exited) app over the same store and port; returns once it
+    /// listens.
     pub(crate) async fn launch(&mut self) -> Result<()> {
         if self.exited() {
-            // Join the finished thread and drop its handle.
             self.stop().await;
         }
         ensure!(self.running.is_none(), "app {} is already running", self.config.index);
@@ -173,8 +163,7 @@ impl AppNode {
         Ok(())
     }
 
-    /// Stops the app completely (runtime shut down, listener and connections closed); a no-op
-    /// when it is not running.
+    /// Stops the app completely; a no-op when it is not running.
     pub(crate) async fn stop(&mut self) {
         if let Some(thread) = self.running.take() {
             let i = self.config.index;
@@ -214,8 +203,7 @@ impl Drop for AppThread {
     }
 }
 
-/// The app thread: builds a runtime, builds the app inside it (reporting on `ready`), serves it
-/// until `stop` fires or the server stops, then shuts the runtime down.
+/// The app thread: serves the app until `stop` fires or the server stops.
 fn run(
     config: AppConfig,
     halt: Arc<Mutex<Option<String>>>,
@@ -264,11 +252,8 @@ fn run(
     runtime.shutdown_timeout(SHUTDOWN_TIMEOUT);
 }
 
-/// The options of every harness app: the defaults, but with the anchor moved at every height
-/// (an anchor interval of 1) rather than at multiples of 1,024 (CONS-3.3-4). The scenarios run
-/// short chains with U = 12 and wait seconds, not hours, for forced inclusion entries, fallback
-/// key changes and landings to reach L2 through the anchor; the interval is proposer policy
-/// only, and the abci crate's unit tests cover the 1,024-block rule.
+/// The defaults with an anchor interval of 1 instead of 1,024 (CONS-3.3-4), so short scenarios
+/// see L1 changes on L2 within seconds; the interval is proposer policy only.
 fn test_options() -> AppOptions {
     AppOptions { anchor_interval: 1, ..AppOptions::default() }
 }

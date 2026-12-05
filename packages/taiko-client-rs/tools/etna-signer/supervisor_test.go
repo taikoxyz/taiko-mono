@@ -28,8 +28,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
-// supervisorEnvironment is the supervisor's environment for this process's state layout,
-// without any inherited ETNA_ variable.
+// supervisorEnvironment drops every inherited ETNA_ variable.
 func supervisorEnvironment(home, store, key, state string, extra ...string) []string {
 	environment := make([]string, 0, len(os.Environ()))
 	for _, value := range os.Environ() {
@@ -43,16 +42,13 @@ func supervisorEnvironment(home, store, key, state string, extra ...string) []st
 	return append(environment, extra...)
 }
 
-// validatorConfig is a supervised validator's config.toml: its signer listener and the
-// listed-peer P2P settings the supervisor requires (START-10-6).
+// validatorConfig is a supervised validator's config.toml (START-10-6).
 func validatorConfig(laddr string) []byte {
 	return []byte(fmt.Sprintf("priv_validator_laddr = %q\n[p2p]\npex = false\nmax_num_inbound_peers = 0\n", laddr))
 }
 
-// cometManifest writes a deployment manifest pinning executable for this host's platform, as the
-// shipped comet-manifest.json pins the official linux/amd64 executable, and returns the
-// supervisor environment entry naming it (CONS-3.1-1).
-// Its timeout_commit floor is stock Comet's 1s, which validatorConfig, setting none, meets.
+// cometManifest pins executable for this host's platform (CONS-3.1-1); its timeout_commit floor
+// is stock Comet's 1s default.
 func cometManifest(t *testing.T, dir, executable string) string {
 	t.Helper()
 	resolved, err := filepath.EvalSymlinks(executable)
@@ -71,10 +67,7 @@ func cometManifest(t *testing.T, dir, executable string) string {
 	return "ETNA_COMET_MANIFEST=" + path
 }
 
-// noiseComet plays stock Comet's noise://<signer-peer-id>@127.0.0.1:<port> signer listener for a
-// supervised home: Comet's persistent node key in <home>/config/node_key.json, and a signer
-// transport key in keyDir that the listener pins. It returns the listener, its config.toml
-// address and the environment entry naming the transport key.
+// noiseComet plays stock Comet's pinned noise:// signer listener for a supervised home.
 func noiseComet(t *testing.T, home, keyDir string) (net.Listener, string, string) {
 	t.Helper()
 	cometKey := ed25519.GenPrivKey()
@@ -105,10 +98,7 @@ func noiseComet(t *testing.T, home, keyDir string) (net.Listener, string, string
 	return listener, "noise://" + mustPeer(t, signerKey).String() + "@" + tcp.Addr().String(), "ETNA_SIGNER_TRANSPORT_KEY=" + transportKey
 }
 
-// A real persistence failure must reach the supervisor's durable terminal path,
-// rather than its trust-refusal restart path. The parent supplies Comet's official
-// transport while the supervised Comet child records process incarnations. A recovered
-// generation runs the same single mode on its own chain_id state.
+// A real persistence failure must reach the supervisor's terminal path, not its restart path.
 func TestSupervisorLatchesUncertainSigningStateAcrossRestart(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses the directory-read permission fault")
@@ -249,9 +239,7 @@ func TestSupervisorLatchesUncertainSigningStateAcrossRestart(t *testing.T) {
 	}
 }
 
-// The real signer refuses an unsafe signing state with exit 3 (here a lost domains log), and the
-// supervisor latches: Comet started once with the first pair never starts again, across a
-// supervisor restart too, and the HRS is untouched (RECOV-8.2-3).
+// The supervisor latches an exit 3 across its own restart (RECOV-8.2-3).
 func TestSupervisorLatchesRefusedSigningState(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
@@ -339,14 +327,12 @@ func TestSupervisorLatchesRefusedSigningState(t *testing.T) {
 	if _, err := os.Lstat(domainsLogOf(state)); !os.IsNotExist(err) {
 		t.Fatal("a lost domains log was recreated")
 	}
-	// The supervisor's marker lands where this signer looks for it (TestServeRefusalMatrix), so
-	// a fresh app store cannot hide the exit 3.
+	// The marker lands where the signer looks for it (TestServeRefusalMatrix).
 	if marker, err := os.ReadFile(unsafeMarkerPath(domainsLogOf(state), chain)); err != nil || !bytes.Contains(marker, []byte("unsafe signing state")) {
 		t.Fatalf("no signer-unsafe marker beside the domains log: %q %v", marker, err)
 	}
 }
 
-// heightVote is voteRequest at height, round 0, for the block whose hash repeats block.
 func heightVote(typ tm.SignedMsgType, height int64, block byte) pv.Message {
 	request := voteRequest(typ, 0, false)
 	vote := request.GetSignVoteRequest().Vote
@@ -355,20 +341,8 @@ func heightVote(typ tm.SignedMsgType, height int64, block byte) pv.Message {
 	return request
 }
 
-// A signer crash outside a supervisor stop restarts the pair from the same HRS, with no latch
-// (SYNC-9-14). The supervisor reaps the dead signer and Comet, then starts a new real signer on
-// the same state path together with Comet; the signer reconnects over Noise with a fresh closed
-// session (SYNC-9-12). The new signer holds the key and state flocks, so the old one released
-// them (RECOV-8.2-2), and it continues from the signer state on disk (RECOV-8.2-1, SYNC-9-13).
-// The restarted Comet is a new process on the same store instance, and this home has no WAL
-// that could replay the last signed height, so the new session takes the durable floor H + 1
-// before it is admitted (RECOV-8.2-2): every request at H5 is refused, and H6 signs once the
-// app makes it eligible.
-//   - sigkill: SIGKILL after a released prevote.
-//   - write-panic (exit 2): the state directory loses write permission, so the signer cannot
-//     create the precommit's inflight marker and panics, as a failed write does, before any
-//     fsync, write or signature. The state on disk is unchanged, and the withheld precommit at
-//     H5 stays refused after the restart.
+// A signer crash restarts the pair from the same HRS with no latch (SYNC-9-14). With no WAL to
+// replay, the new session takes the floor H + 1 (RECOV-8.2-2), so H5 is refused and H6 signs.
 func TestSupervisorRestartsCrashedSignerFromItsHRS(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
@@ -404,7 +378,6 @@ func TestSupervisorRestartsCrashedSignerFromItsHRS(t *testing.T) {
 			}
 			starts, pids := filepath.Join(root, "comet-starts"), filepath.Join(root, "signer-pids")
 			cometCommand, _ := json.Marshal([]string{python, "-c", "import os,time; open(os.environ['COMET_STARTS'],'a').write('start\\n'); time.sleep(300)"})
-			// Record each real signer's PID; exec keeps it.
 			signerCommand, _ := json.Marshal([]string{"/bin/sh", "-c", `echo $$ >> "$SIGNER_PIDS"; exec "$0" "$@"`, binary})
 			environment := supervisorEnvironment(home, store, key, state, "ETNA_SIGNER_COMMAND_JSON="+string(signerCommand),
 				"ETNA_COMET_COMMAND_JSON="+string(cometCommand), "COMET_STARTS="+starts, "SIGNER_PIDS="+pids,

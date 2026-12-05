@@ -25,31 +25,27 @@ import (
 const (
 	// genesisFile holds the original GenesisDoc JSON.
 	genesisFile = "genesis.json"
-	// validatorStateFile holds the raw appendix-A preimage of valStateHash(s): the state the
-	// importer derived for s from the package's authenticated preimage for s-1 (DATA-5.4-3).
+	// validatorStateFile holds the raw appendix-A preimage of valStateHash(s) (DATA-5.4-3).
 	validatorStateFile = "validator-state.bin"
 	// blocksFile holds one Block JSON object per line, ascending from w+1 to s.
 	blocksFile = "blocks.jsonl"
 )
 
-// stockInput is one decoded stock dir. Its blocks stay on disk: install streams them once to
-// write the stores and once more to check the reopened stores.
+// stockInput is one decoded stock dir; its blocks stay on disk and are streamed.
 type stockInput struct {
 	genesisRaw []byte
 	genesis    *types.GenesisDoc
 	// height is s, the height of the derived validator state.
 	height int64
-	// current and next are the s+1 and s+2 sets with their derived priorities and proposers.
+	// current and next are the s+1 and s+2 sets.
 	current, next *types.ValidatorSet
-	// appHash is the post-s AppHash appHash(ELHash(s), valStateHash(s)) (CONS-3.1-8), as the
-	// importer computed it; it is installed, not recomputed.
+	// appHash is the post-s AppHash (CONS-3.1-8), installed, not recomputed.
 	appHash []byte
 	// blocks is the path of blocksFile.
 	blocks string
 }
 
-// readStock decodes the stock dir's genesis, whose consensus params must be the fixed ones, and
-// its preimage; blocks are read by walk.
+// readStock decodes the stock dir's genesis and preimage; blocks are read by walk.
 func readStock(dir string, appHash []byte) (*stockInput, error) {
 	if len(appHash) != 32 {
 		return nil, errors.New("app hash must have 32 bytes")
@@ -106,9 +102,7 @@ func (in *stockInput) walk(visit func(*blockRecord) error) error {
 	}
 }
 
-// state builds the post-s state (DATA-5.4-4): the terminal BlockID, time and signing set,
-// the preimage's s+1 and s+2 sets, AppHash = appHash(ELHash(s), valStateHash(s)) and the
-// original InitialHeight.
+// state builds the post-s state (DATA-5.4-4).
 func (in *stockInput) state(terminal *blockRecord) (sm.State, error) {
 	if terminal == nil {
 		return sm.State{}, errors.New("empty consensus window")
@@ -143,9 +137,8 @@ func syncDir(path string) (err error) {
 	return f.Sync()
 }
 
-// syncStockTree flushes the closed private native files before the installer reports
-// success. Children precede their directory entries. Reject links, devices and other
-// unexpected entries instead of following an alias outside the fresh home.
+// syncStockTree fsyncs a closed tree, children before their directory, and refuses links and
+// other unexpected inodes rather than follow an alias outside the fresh home.
 func syncStockTree(path string) (err error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -180,12 +173,8 @@ func syncStockTree(path string) (err error) {
 	return f.Sync()
 }
 
-// Install decodes the stock dir, creates the absent home with config/genesis.json, the stock
-// state and blockstore databases, an empty evidence database and a fresh store instance ID
-// (data/etna-store-instance), then reopens them read-only and checks them. It is the offline store tool CONS-3.1-1 permits for 5.4 import: it runs with
-// CometBFT stopped and the signer disconnected, never runs consensus or signs, and never reads
-// signer keys, signer state or the WAL. The genesis must carry the fixed consensus params. The
-// caller stages the other stores and publishes them together.
+// Install creates an absent Comet home from a stock dir and checks it reopened read-only. It is
+// the offline store tool CONS-3.1-1 permits for 5.4 import: it never signs or reads signer state.
 func Install(home, stockDir string, appHash []byte) (Report, error) {
 	return installFresh(home, stockDir, appHash, syncStockTree)
 }
@@ -225,8 +214,8 @@ func installFresh(home, stockDir string, appHash []byte, flushTree func(string) 
 	if report, err = writeStores(filepath.Join(home, "data"), in); err != nil {
 		return Report{}, err
 	}
-	// New stores get a fresh instance ID, so a signer that signed on another home fences its
-	// last signed height here (RECOV-8.2-2, DATA-5.4-7).
+	// A fresh instance ID makes a signer that signed on another home fence its last signed height
+	// (RECOV-8.2-2, DATA-5.4-7).
 	if _, err = writeStoreInstance(filepath.Join(home, "data")); err != nil {
 		return Report{}, err
 	}
@@ -246,15 +235,10 @@ func installFresh(home, stockDir string, appHash []byte, flushTree func(string) 
 	return report, nil
 }
 
-// writeStores saves every window block and commit through stock SaveBlock, the historical
-// validator and params records, s's own commit under the block-commit lookup and the post-s
-// state through stock Bootstrap (DATA-5.4-3/4). The evidence database is created empty: the stock
-// pool starts with no pending or committed evidence, and no window block carries any
-// (CONS-3.1-10).
+// writeStores writes the window, historical records and post-s state (DATA-5.4-3/4) and an empty
+// evidence database (CONS-3.1-10).
 func writeStores(data string, in *stockInput) (Report, error) {
-	// Native consensus fsyncs each live commit. Here every row belongs to a fresh,
-	// unpublished image: a crash discards it. Use the same stock block/state APIs and
-	// enforce file and directory durability for the closed image as a whole.
+	// NoSync is safe: a crash discards the unpublished image, which is synced whole afterwards.
 	options := &opt.Options{NoSync: true, ErrorIfExist: true}
 	stateDB, err := dbm.NewGoLevelDBWithOpts("state", data, options)
 	if err != nil {
@@ -273,9 +257,8 @@ func writeStores(data string, in *stockInput) (Report, error) {
 	defer evidenceDB.Close()
 	store := sm.NewStore(stateDB, sm.StoreOptions{})
 	blocks := bs.NewBlockStore(blockDB)
-	// The public Bootstrap API has no historical-record-only operation. Use the
-	// pinned public protobuf records and stock key formats, with bounded metadata pointers.
-	// Reopening through LoadValidators/LoadConsensusParams checks compatibility.
+	// Bootstrap cannot write historical records alone; the pinned stock key formats are used and
+	// the reopen check covers compatibility.
 	params := in.genesis.ConsensusParams.ToProto()
 	var first int64
 	var last *blockRecord
@@ -334,9 +317,7 @@ func writeStores(data string, in *stockInput) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	// A stock node writes C:s only when it saves s+1, from that block's LastCommit. Stock
-	// evidence verification reads C:x for a signed header at any height it accepts, s
-	// included, so s's verified own commit is installed there as well as under SC:s.
+	// Stock writes C:s only with s+1, but evidence verification reads C:s, so install it too.
 	terminal, err := last.commit.ToProto().Marshal()
 	if err != nil {
 		return Report{}, err
@@ -362,8 +343,7 @@ func writeStores(data string, in *stockInput) (Report, error) {
 	return Report{FirstHeight: first, LastHeight: state.LastBlockHeight, BlockID: BlockID{Hash: hexBytes(id.Hash), Parts: PartSet{Total: id.PartSetHeader.Total, Hash: hexBytes(id.PartSetHeader.Hash)}}}, nil
 }
 
-// fullSetHeight reports whether stock saveValidatorsInfo stores a full set at height: the height
-// its set changed or a multiple of valSetCheckpointInterval (100,000, state/store.go). The first
+// fullSetHeight mirrors stock saveValidatorsInfo (valSetCheckpointInterval 100,000). The first
 // window height counts as a change, so no record points below the window.
 func fullSetHeight(height, lastChanged int64) bool {
 	return height == lastChanged || height%100000 == 0
@@ -379,8 +359,7 @@ func openReadOnly(home, name string) (*dbm.GoLevelDB, error) {
 	return dbm.NewGoLevelDBWithOpts(name, filepath.Join(home, "data"), &opt.Options{ReadOnly: true, ErrorIfMissing: true})
 }
 
-// historicalValidatorLookup exposes only the pinned stock keys/powers fast path, which reads
-// the same stored record as LoadValidators without its in-memory priority increment.
+// historicalValidatorLookup returns stock LoadValidatorsFast (no priority increment).
 func historicalValidatorLookup(store sm.Store) (func(int64) (*types.ValidatorSet, error), error) {
 	fast, ok := store.(interface {
 		LoadValidatorsFast(int64) (*types.ValidatorSet, error)
@@ -391,8 +370,7 @@ func historicalValidatorLookup(store sm.Store) (func(int64) (*types.ValidatorSet
 	return fast.LoadValidatorsFast, nil
 }
 
-// storedFullSet decodes the full set stored at height, or returns nil where stock keeps only a
-// pointer, and holds it to checkFullSet.
+// storedFullSet decodes the full set stored at height, or nil where stock keeps only a pointer.
 func storedFullSet(db dbm.DB, height int64) (*types.ValidatorSet, error) {
 	raw, err := db.Get(validatorsKey(height))
 	if err != nil {
@@ -428,19 +406,9 @@ func sameCommit(stored, input *types.Commit) bool {
 	return e1 == nil && e2 == nil && bytes.Equal(a, b)
 }
 
-// verifyReopened reads the closed stores back through stock APIs and compares them with a
-// second decode of the stock dir, as DATA-5.4-3 requires before P2P is enabled: at every window
-// height x, LoadBlockMeta(x) holds the authenticated header and time, LoadBlockCommit(x) x's own
-// commit and the stored validator lookup the matching set; every full set passes checkFullSet;
-// the evidence database is empty. It re-verifies no commit: the stored bytes must equal the input
-// bytes that authenticate_import already verified.
-//
-// Stock LoadValidators(x) rebuilds a height without a stored set by advancing the last stored
-// one by x minus its height, so calling it at every height costs the window length squared times
-// the set size. It is called at every height still inside either evidence age limit at s, the
-// only heights a stock pool at s or later passes to it (verify checks expiry first), and at
-// every stored full set; the other heights check the same stored record through stock
-// LoadValidatorsFast, which skips only the in-memory priority increment.
+// verifyReopened compares the reopened stores with a second decode of the stock dir (DATA-5.4-3).
+// Stock LoadValidators is quadratic over a window, so it runs only at heights inside the evidence
+// age limits and at full sets; other heights use LoadValidatorsFast on the same record.
 func verifyReopened(home string, in *stockInput) (err error) {
 	sd, e := openReadOnly(home, "state")
 	if e != nil {

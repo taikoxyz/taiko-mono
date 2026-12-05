@@ -37,10 +37,8 @@ pub struct LanderSubCommand {
 }
 
 impl LanderSubCommand {
-    /// Validate local options, authenticate Engine capabilities, then drive the runner.
-    ///
-    /// Startup endpoint outages are retried; safety/configuration errors stop. With `--land-to`
-    /// it returns once that one landing is confirmed.
+    /// Validate options, authenticate Engine capabilities, then drive the runner. Startup outages
+    /// are retried; safety and configuration errors stop.
     pub async fn run(&self) -> Result<()> {
         let config = self.lander_flags.config()?;
         init_logs(&self.observability_flags)?;
@@ -104,9 +102,7 @@ impl LanderSubCommand {
         let landing = Arc::new(RpcLandingSource::new(l1.clone(), l2, params.clone()));
         let snapshot =
             retry_bootstrap(config.poll_interval, retry_max_delay, || landing.snapshot()).await?;
-        // The deployment reads refuse an Inbox this client cannot land on, such as one of
-        // another version or configuration, before anything else starts. Its maxBatchBlocks caps
-        // batch selection together with --max-blocks, and --min-blocks must not exceed that cap.
+        // Refuses an Inbox this client cannot land on before anything else starts.
         let deployment = retry_bootstrap(config.poll_interval, retry_max_delay, || {
             landing.deployment(&snapshot)
         })
@@ -135,9 +131,7 @@ impl LanderSubCommand {
             Some(raiko2) => Arc::new(Raiko2ProofProvider::new(raiko2)?),
             None => Arc::new(DummyProofProvider),
         };
-        // The message bound is CometBFT's block size; its JSON carries base64 transaction bytes
-        // and structural overhead. The body budget is derived with checked arithmetic,
-        // independently of bounded protobuf decoding.
+        // JSON carries base64 transaction bytes plus structural overhead.
         let max_response_bytes = config
             .limits
             .max_message_bytes
@@ -158,8 +152,7 @@ impl LanderSubCommand {
                 BatchBuilderConfig {
                     params: params.clone(),
                     limits: config.limits,
-                    // The transaction manager builds the network sidecar; the batch only needs
-                    // the blobs and their hashes, so it takes the cheaper proof format.
+                    // The transaction manager builds the network sidecar.
                     mode: SidecarMode::Eip4844,
                     engine,
                     engine_timeout: config.timeouts.engine,
@@ -189,16 +182,12 @@ impl LanderSubCommand {
                 confirmations: config.confirmations,
             },
         )?;
-        // Returns only on a fatal error or, under --land-to, once that landing is confirmed.
         runner.run().await?;
         Ok(())
     }
 }
 
-/// Retry startup reads with the runner's operational classification and configured delay bounds.
-///
-/// Each call is awaited in this future, so the existing signal handler can cancel the complete
-/// bootstrap by dropping it. A fatal configuration or safety error is never retried.
+/// Retry retryable startup reads with exponential backoff; fatal errors return at once.
 async fn retry_bootstrap<T, F, Fut>(
     base_delay: Duration,
     max_delay: Duration,
@@ -247,7 +236,6 @@ mod tests {
                     trace.push(Instant::now().duration_since(started));
                     trace.len()
                 };
-                // The endpoint consumes time of its own; the backoff applies after the error.
                 sleep(Duration::from_millis(10)).await;
                 if attempt < 5 {
                     Err(LanderError::Temporary("delayed test endpoint outage".into()))

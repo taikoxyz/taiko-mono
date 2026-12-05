@@ -1,11 +1,7 @@
 //! Genuine signed CometBFT fixtures with real authenticated L1 witnesses.
 //!
-//! The EL headers are structural fixtures, not an EVM execution proof. Every host rule and
-//! certificate is checked before these fixtures are submitted to the accepting test verifier.
-//! Each structural block keeps its base's state root, the real L2 state at the generation's start
-//! o (the genesis, or S on a switching network): the lander's per-block staking read at any of
-//! them is the real EL's proof at o, where no bond is registered, so no candidate is usable and
-//! the origin fallback keys sign every height.
+//! The EL headers are structural, not executed: every block keeps the real state root of the
+//! generation's start o, where no bond is registered, so the fallback keys sign every height.
 
 use async_trait::async_trait;
 use std::{collections::BTreeMap, sync::Arc};
@@ -46,7 +42,7 @@ use super::contracts::{ContractFixture, EtnaInbox, L2_CHAIN_ID, view};
 
 use lander::native::{Block, Commit, CommitSig, EvidenceList, RawBlock};
 
-/// Generous explicit fixture limits; no block is truncated to fit a blob.
+/// Generous limits; no block is truncated to fit a blob.
 pub fn limits() -> Limits {
     Limits {
         max_blocks: 100,
@@ -57,34 +53,26 @@ pub fn limits() -> Limits {
     }
 }
 
-/// The decided chain survives checkpoint advances so later fixtures preserve exact history.
-/// Heights count from the generation's start o: `blocks[i]` is height o + 1 + i, and
+/// The decided chain from the generation's start o: `blocks[i]` is height o + 1 + i, and
 /// `headers[i]`, `anchors[i]` and `val_states[i]` belong to height o + i.
 #[derive(Clone)]
 pub struct FixtureChain {
     pub chain_id: String,
     pub keys: Vec<test_harness::ValidatorKey>,
-    /// The generation's start o, whose real EL header is `headers[0]`.
     pub origin: u64,
-    /// The timestamp of o − 1, the first block's grandparent: 0 at a genesis start.
+    /// The first block's grandparent timestamp; 0 at a genesis start.
     pub origin_parent_timestamp: u64,
     pub blocks: Vec<CertifiedBlock>,
     pub headers: Vec<Header>,
     pub anchors: Vec<AnchorState>,
-    /// The origin fallback key set, which signs every height.
     pub validators: Validators,
-    /// Exact admitted transaction bytes by queue index, carried whenever the anchor proves
-    /// that entry pending; inclusion at position zero consumes it.
+    /// Exact admitted transaction bytes by queue index.
     pub forced_transactions: BTreeMap<u64, Bytes>,
-    /// The validator state after each height from o on: the genesis state at o, then one
-    /// advance per block by an empty update list, which abci's app returns while the origin set
-    /// keeps signing, as `/val_state/<height>` serves them.
+    /// The validator state after each height from o on, as `/val_state/<height>` serves it.
     pub val_states: Vec<ValState>,
 }
 
 impl FixtureChain {
-    /// A chain at the fixture's start: its `genesis` record and `parent_header`, the real L2 header
-    /// at o.
     pub async fn new(fixture: &ContractFixture) -> Result<Self> {
         let source = RpcL1Source::new(fixture.anvil.provider.clone());
         let header = source.header(fixture.genesis.l1_0).await?;
@@ -134,17 +122,14 @@ impl FixtureChain {
         })
     }
 
-    /// The decided height of the last block.
     pub fn head(&self) -> u64 {
         self.origin + self.blocks.len() as u64
     }
 
-    /// The index of height `height` in `headers`, `anchors` and `val_states`.
     fn index(&self, height: u64) -> usize {
         usize::try_from(height - self.origin).expect("a fixture height")
     }
 
-    /// Append structurally valid blocks up to `last` against actual finalized Inbox state.
     pub async fn extend(&mut self, fixture: &ContractFixture, last: u64) -> Result<()> {
         let source = RpcL1Source::new(fixture.anvil.provider.clone());
         while self.head() < last {
@@ -168,8 +153,6 @@ impl FixtureChain {
                 Some(witness) => verify_anchor_witness(witness, fixture.inbox)?,
                 None => parent_anchor.clone(),
             };
-            // The entry at the cursor, while the anchor's queue holds one: its real entry proof at
-            // the anchor, with the exact admitted transaction bytes.
             let index = self.forced_cursor();
             let forced = if index < anchor.inbox.forced_inclusion_tail {
                 Some(ForcedWitness {
@@ -299,9 +282,7 @@ impl FixtureChain {
         Ok(())
     }
 
-    /// The forced inclusion cursor after the last block: the entries the chain has consumed,
-    /// each by a block carrying its blob (the chain starts at genesis and consumes no expired
-    /// entry).
+    /// The forced inclusion cursor after the last block; the chain consumes no expired entry.
     pub fn forced_cursor(&self) -> u64 {
         self.blocks
             .iter()
@@ -309,8 +290,6 @@ impl FixtureChain {
             .count() as u64
     }
 
-    /// Prepare immutable production transport inputs; the real Inbox helper independently hashes
-    /// them.
     pub async fn prepare(
         &self,
         fixture: &ContractFixture,
@@ -380,8 +359,7 @@ impl FixtureChain {
         });
         let adapter = Arc::new(FixtureLanding {
             chain: chain.clone(),
-            // anvil for the L1 reads, and the fixture's EL, whose real start the structural
-            // blocks extend, for the staking, start-proxy and below-start header reads.
+            // The fixture's EL serves the staking, start-proxy and below-start header reads.
             rpc: RpcLandingSource::new(
                 p.clone(),
                 fixture.l2.provider.clone(),
@@ -439,8 +417,7 @@ pub fn signed_pair(
         validators_hash: committee.hash(),
         next_validators_hash: next.hash(),
         consensus_hash: Hash::Sha256([2; 32]),
-        // appHash of the parent's EL hash (CONS-3.1-8), never the bare hash. The lander leaves it
-        // unchecked (PROOF-6.2-42), so a zero validator-state hash stands in.
+        // CONS-3.1-8; the lander leaves it unchecked (PROOF-6.2-42), so a zero hash stands in.
         app_hash: AppHash::try_from(abci::valstate::app_hash(parent, B256::ZERO).to_vec()).unwrap(),
         last_results_hash: None,
         evidence_hash: Some(merkle(&[])),
@@ -512,7 +489,6 @@ impl lander::comet::CometSource for FixtureChain {
             .cloned()
             .ok_or_else(|| lander::error::LanderError::Unavailable("fixture block".into()))
     }
-    /// As the app answers `/val_state/<height>`: any retained height.
     async fn val_state(&self, height: u64) -> lander::error::Result<Vec<u8>> {
         height
             .checked_sub(self.origin)
@@ -525,7 +501,6 @@ impl lander::comet::CometSource for FixtureChain {
                 ))
             })
     }
-    /// As stock CometBFT answers `/validators`: the one set that signs every fixture height.
     async fn archive_validators(
         &self,
         height: u64,
@@ -559,7 +534,6 @@ impl LandingSource for FixtureLanding {
                 .map_or(self.chain.origin_parent_timestamp, |h| self.chain.headers[h].timestamp),
         })
     }
-    /// The start S is the real EL's block, so its proxies' implementation proofs are the EL's.
     async fn start_proxy_witness(
         &self,
         snapshot: &LandingSnapshot,
@@ -567,7 +541,6 @@ impl LandingSource for FixtureLanding {
     ) -> lander::error::Result<Option<abci::AccountWitness>> {
         self.rpc.start_proxy_witness(snapshot, proxy).await
     }
-    /// The structural blocks' headers; below the start, the real EL's.
     async fn execution_header(&self, number: u64) -> lander::error::Result<Header> {
         if number < self.chain.origin {
             return self.rpc.execution_header(number).await;
@@ -598,8 +571,7 @@ impl LandingSource for FixtureLanding {
     ) -> lander::error::Result<abci::fallback::FallbackKeys> {
         self.rpc.fallback_keys(hash, at, at_number, from_block).await
     }
-    /// Every structural block keeps the start's state root (see the module docs), so the real
-    /// EL's proof at the start proves each block's staking words.
+    /// Every structural block keeps the start's state root, so the EL's proof at the start serves.
     async fn staking_witness(
         &self,
         _block_hash: B256,

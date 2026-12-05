@@ -14,9 +14,8 @@ import tomllib
 
 assert os.getuid() == 0, "supported supervisor uses root to drop Comet privileges"
 assert os.environ["ETNA_COMET_UID"] == os.environ["ETNA_COMET_GID"] == "10001"
-# OCI platform labels and successful execution under binfmt do not prove that
-# every bundled executable is native. In particular, the upstream v0.40.0
-# arm64 image packaged an x86-64 Comet binary that Docker Desktop could emulate.
+# Platform labels and binfmt execution do not prove native executables (upstream v0.40.0 arm64
+# shipped an x86-64 Comet).
 expected_platform = os.environ["ETNA_EXPECTED_PLATFORM"]
 expected_uname, expected_machine = {
     "linux/arm64": ("aarch64", 183), "linux/amd64": ("x86_64", 62)
@@ -36,9 +35,7 @@ for executable in ["/app/etna-signer", "/usr/bin/cometbft", "/app/taiko-client"]
 version = subprocess.check_output(["cometbft", "version"], text=True).strip()
 # Exact stock source 0880b4d retains this upstream stale version constant.
 assert version == "0.39.0+0880b4d", version
-# CONS-3.1-1: the deployment manifest pins the official executable per platform by digest; a
-# version string alone does not identify the build. Upstream published none for linux/arm64,
-# whose image keeps an unmodified source build that the validator supervisor refuses.
+# CONS-3.1-1: upstream published no linux/arm64 executable, so the supervisor refuses that image.
 manifest = json.loads(Path("/app/comet-manifest.json").read_text())
 assert (manifest["release"], manifest["source_commit"]) == ("v0.40.0", "0880b4d378f347ab16e54ec677ff50d803f37d62"), manifest
 comet_sha256 = hashlib.sha256(Path("/usr/bin/cometbft").read_bytes()).hexdigest()
@@ -53,8 +50,6 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
     root.chmod(0o755)
     private = root / "private"
     private.mkdir(mode=0o700)
-    # The operator's bootstrap: the key, the domains log on its own volume (here its own
-    # directory), then init-state for the chain_id.
     key, hrs, domains = private / "key.json", private / "hrs", private / "domains"
     hrs.mkdir(mode=0o700)
     domains.mkdir(mode=0o700)
@@ -71,7 +66,6 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
                            "--priv-state", str(state), "--domains-log", str(log)])
     assert log.read_text() == "etna-signer-domains-v1\n" + chain + "\n"
     before = key.read_bytes(), state.read_bytes(), log.read_bytes()
-    # The packaged signer refuses a chain_id the log does not list with exit 3, creating nothing.
     unlogged = hrs / "etna-unlogged.json"
     refused_domain = subprocess.run([
         "/app/etna-signer", "--comet-signer-addr", "unix:///nonexistent-comet.sock",
@@ -87,15 +81,12 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
     (home / "config").mkdir(parents=True)
     (home / "data").mkdir()
     (home / "run").mkdir(mode=0o700)
-    # The configured path only selects Unix mode; the supervisor names each pair's socket. The
-    # validator exchanges P2P messages only with listed peers (START-10-6).
-    # Its timeout_commit is the floor the shipped deployment manifest pins.
+    # The configured path only selects Unix mode; the supervisor names each pair's socket.
     config = ('proxy_app = "kvstore"\npriv_validator_laddr = "unix://run/signer.sock"\n'
               '[p2p]\npex = false\nmax_num_inbound_peers = 0\n'
               f'[consensus]\ntimeout_commit = "{manifest["configuration"]["consensus.timeout_commit"]["min"]}"\n')
     (home / "config/config.toml").write_text(config)
     assert tomllib.loads(config)["priv_validator_laddr"].startswith("unix://")
-    # Only public registered metadata is installed in the Comet home.
     native = json.loads(key.read_bytes())["pub_key"]
     genesis = dict(genesis_time="2026-01-01T00:00:00Z", chain_id=chain, initial_height="1",
                    validators=[dict(address=public["address"][2:].upper(), pub_key=native,
@@ -112,7 +103,6 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
                        ETNA_PRIV_KEY=str(key), ETNA_PRIV_STATE_DIR=str(hrs),
                        ETNA_DOMAINS_LOG=str(log), ETNA_CHAIN_ID=chain)
     if official is None:
-        # No official executable for this platform: the supervisor refuses before any child.
         refused = subprocess.run(["python3", "/app/script/etna_validator.py"], env=environment,
                                  capture_output=True, timeout=30)
         assert refused.returncode == 1, refused
@@ -124,15 +114,13 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
                               comet_sha256=comet_sha256, official_executable=False,
                               supervisor_refuses_unofficial_comet=True)))
         raise SystemExit(0)
-    # The supervisor deletes the pending-evidence store, and only that, before every Comet start
-    # (CONS-3.1-10); stock Comet then creates an empty one.
+    # CONS-3.1-10: the supervisor deletes this before every Comet start.
     (home / "data/evidence.db").mkdir()
     (home / "data/evidence.db/etna-pending-marker").write_text("pending")
     (home / "data/keep.marker").write_text("kept")
     for path in [home / "data", *(home / "data").rglob("*")]:
         os.chown(path, 10001, 10001)
-    # The stock node uses its built-in kvstore only to complete startup. This
-    # private peer always closes/denies signing trust; no synthetic authorization.
+    # The kvstore only completes startup; this peer always denies signing trust.
     control = socket.socket(socket.AF_UNIX)
     control.bind(str(app / "checkpoint-trust.sock"))
     control.listen()
@@ -156,10 +144,8 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
                 peer.sendall((json.dumps(response) + "\n").encode())
     server = threading.Thread(target=serve_control, daemon=True)
     server.start()
-    # Actual stock Comet must bind again over the same retained home and authority,
-    # each time at the fresh run/signer-<16 hex>.sock its supervisor assigns. Both
-    # supervisors hold only the documented capabilities: with empty inheritable and ambient
-    # sets, an exec'd root process gets exactly its bounding set as permitted and effective.
+    # With empty inheritable and ambient sets, the exec'd root supervisor's permitted and
+    # effective capabilities are exactly its bounding set.
     supervisor_command = ["setpriv", "--inh-caps=-all", "--ambient-caps=-all",
                           "--bounding-set=-all,+setuid,+setgid,+kill,+dac_override",
                           "--", "python3", "/app/script/etna_validator.py"]
@@ -168,7 +154,7 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
     listeners = []
     for incarnation in range(2):
         if incarnation == 1:
-            # The stale socket of an unclean stock exit: Comet-owned, bound and closed.
+            # The stale socket of an unclean stock exit.
             subprocess.run(["python3", "-c", "import socket,sys;s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1]);s.close()",
                             str(stale)], user=10001, group=10001, extra_groups=[], check=True)
             assert stale.is_socket() and stale.lstat().st_uid == 10001
@@ -182,9 +168,7 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
                     children = Path(f"/proc/{supervisor.pid}/task/{supervisor.pid}/children").read_text().split()
                     for pid in children:
                         try:
-                            # The supervisor execs Comet from its sealed memfd copy through
-                            # /proc/self/fd/<n>, so the kernel names that process after the
-                            # descriptor (`comm` is "6"); argv[0] keeps the configured name.
+                            # Exec'd via /proc/self/fd/<n>, `comm` is the descriptor; argv[0] is not.
                             argv0 = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0].decode()
                             name = Path(argv0).name
                             status = Path(f"/proc/{pid}/status").read_text().splitlines()
@@ -239,20 +223,14 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
     assert listeners[0] != listeners[1], "each signer+Comet pair must use a fresh socket name"
     assert not os.path.lexists(stale), "stale signer socket survived the restart"
     assert before == (key.read_bytes(), state.read_bytes(), log.read_bytes()), "runtime must not reset HRS"
-    # The supervisor gave the home a store instance ID before its first Comet start and kept it.
     instance = (home / "data/etna-store-instance").read_bytes()
     assert len(instance) == 33 and instance.endswith(b"\n") and all(c in b"0123456789abcdef" for c in instance[:32])
-    # Stock DefaultNewNode creates a dummy FilePV before replacing it with SocketPV.
-    # It must be an unregistered identity and must never sign or substitute for the helper.
+    # Stock DefaultNewNode creates a dummy FilePV, which must stay unregistered and unused.
     unused = json.loads((home / "config/priv_validator_key.json").read_bytes())
     assert unused["pub_key"] != native
     assert json.loads((home / "data/priv_validator_state.json").read_bytes())["height"] == "0"
-    # The real signer refuses a lost key, HRS or domains log, and nothing is regenerated. A lost
-    # HRS or log is lost signing state (exit 3, RECOV-8.2-3), which latches at once; a lost key
-    # is a configuration error (exit 1), which the supervisor restarts until the fifth exit
-    # within 600 s latches. Exit 3 also leaves the signer-unsafe record in the app store and the
-    # <chain_id>.signer-unsafe marker beside the domains log, which the signer itself refuses; this
-    # smoke clears both with the latch before the next case, as an operator repair would.
+    # A lost HRS or log exits 3 and latches at once; a lost key exits 1 and latches on the fifth
+    # exit. Each case clears the latch, record and marker, as an operator repair would.
     latch, unsafe = app / "validator-supervisor.halted", app / "validator-supervisor.signer-unsafe"
     marker = log.parent / (chain + ".signer-unsafe")
     for missing in [key, state, log]:

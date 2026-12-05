@@ -40,8 +40,7 @@ struct Fixture {
     params: Deployment,
     witness: Bytes,
     blocks: Vec<Block>,
-    /// The list whose hash the origin record holds, which the Inbox answers
-    /// `getFallbackKeys()` with.
+    /// The origin record's list, returned by `getFallbackKeys()`.
     fallback_keys: abci::fallback::FallbackKeys,
 }
 #[derive(Deserialize)]
@@ -58,19 +57,15 @@ struct Account {
 struct Source {
     fixture: Fixture,
     finalized: Mutex<VecDeque<u64>>,
-    /// Whether `getFallbackKeys()` fails, as on an L1 without archive state at R: the origin
-    /// list then comes only from its `FallbackKeysUpdated` log at [`L1_0`].
+    /// `getFallbackKeys()` fails, as without archive state at R; the list comes from logs.
     pruned: bool,
-    /// How long each log query takes.
     log_delay: Duration,
-    /// The block ranges of the log queries made, in order.
     log_ranges: Mutex<Vec<(u64, u64)>>,
 }
 impl Source {
     fn new() -> Arc<Self> {
         Arc::new(Self::serving())
     }
-    /// The fixture L1, whose `getFallbackKeys()` returns the origin list.
     fn serving() -> Self {
         Self {
             fixture: serde_json::from_str(include_str!("testdata/recovery.json")).unwrap(),
@@ -241,12 +236,10 @@ fn mode(path: &Path) -> u32 {
     std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
 }
 
-/// A stock validator template: the signer address only selects the external-signer role.
 const VALIDATOR_TEMPLATE: &str = "proxy_app = 'tcp://127.0.0.1:26658'\npriv_validator_laddr = 'tcp://127.0.0.1:26659'\ndb_dir = '/old-private/database'\nnode_key_file = '/old-private/key'\n[rpc]\nladdr = 'tcp://127.0.0.1:26657'\n[p2p]\nladdr = 'tcp://0.0.0.0:26656'\npersistent_peers = 'abcd@peer.example:26656'\nunconditional_peer_ids = 'abcd'\npex = false\nmax_num_inbound_peers = 0\naddr_book_file = '/old-private/addrbook'\n[mempool]\nwal_dir = '/old-private/mempool'\n[consensus]\nwal_file = '/old-private/wal'\n[statesync]\nenable = false\ntemp_dir = '/old-private/snapshots'\n";
-/// A full-node template has no signer.
 const FULL_NODE_TEMPLATE: &str = "proxy_app = 'tcp://127.0.0.1:26658'\npriv_validator_laddr = ''\n[p2p]\npersistent_peers = ''\n";
 
-/// Operator inputs beside a fresh home and app directory, all under one short private parent.
+/// Operator inputs beside a fresh home and app directory, under one short parent.
 struct Inputs {
     dir: tempfile::TempDir,
     template: PathBuf,
@@ -272,14 +265,12 @@ impl Inputs {
     fn install(&self, plan: &RecoveryPlan) -> Result<(), RecoveryCommandError> {
         install(plan, &self.template, &self.node_key, &self.home, &self.app)
     }
-    /// The exact config.toml install writes: the shared template helper's output.
     fn expected_config(&self) -> Vec<u8> {
         normalized_comet_config(
             parse_comet_template(&std::fs::read(&self.template).unwrap()).unwrap(),
         )
         .unwrap()
     }
-    /// Every entry beside the operator inputs, so a test sees anything install leaves behind.
     fn entries(&self) -> Vec<String> {
         let mut names: Vec<_> = std::fs::read_dir(self.dir.path())
             .unwrap()
@@ -302,8 +293,7 @@ async fn prepare_authenticates_fixed_origin_and_genesis() {
     assert_eq!(doc.chain_id, abci::rules::chain_id_for(&params, 1).unwrap());
     assert_eq!(doc.chain_id.len(), 48);
     assert_eq!(doc.initial_height, "7"); // c + 1
-    // appHash(c): ELHash(c) with the origin fallback keys' genesis validator state at c, each
-    // key at power 1.
+    // appHash(c) over the origin keys' genesis validator state, each at power 1.
     let keys = &source.fixture.fallback_keys;
     assert_eq!(keys.hash(), plan.origin.fallback_keys_hash);
     let val_state =
@@ -324,7 +314,6 @@ async fn prepare_authenticates_fixed_origin_and_genesis() {
     let validators: Vec<_> =
         doc.validators.iter().map(|v| (v.pub_key.0, v.power.as_str())).collect();
     assert_eq!(validators, keys.keys().iter().map(|key| (*key, "1")).collect::<Vec<_>>());
-    // The only EL state read is the exact origin c; no build, payload or forkchoice.
     assert!(
         engine.calls.lock().unwrap().contains(&format!("state:{}", plan.origin.el_hash)),
         "prepare requires usable EL state at c"
@@ -335,19 +324,16 @@ async fn prepare_authenticates_fixed_origin_and_genesis() {
     assert_eq!(mode(&out) & 0o777, 0o600);
     assert!(plan.write_new(&out).is_err(), "never clobbers an existing plan");
     assert_eq!(RecoveryPlan::load(&out).unwrap(), plan);
-    // The plan never carries endpoints, a JWT path or credentials: these five fields only.
+    // No endpoints, JWT path or credentials.
     let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
     let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert_eq!(keys, ["deployment", "genesis", "origin", "schema_version", "witness"]);
     assert_eq!(value["schema_version"], 3);
-    // The origin carries the forced inclusion delay and maximum anchor age of its record's
-    // fifth word, which every block of the generation is checked with.
     assert_eq!(
         value["origin"]["timing"],
         serde_json::json!({ "forced_inclusion_delay": 1_800, "max_anchor_age": 5_400 })
     );
-    // A torn or edited file never loads.
     let torn = dir.path().join("torn.json");
     let bytes = std::fs::read(&out).unwrap();
     std::fs::write(&torn, &bytes[..bytes.len() / 2]).unwrap();
@@ -378,7 +364,7 @@ async fn prepare_superseded_at_final_check_returns_no_plan() {
 
 #[tokio::test]
 async fn prepare_later_checkpoint_keeps_fixed_genesis() {
-    // RECOV-8.4-15, SYNC-9-9: a later finalized observation never moves the genesis or origin.
+    // RECOV-8.4-15, SYNC-9-9
     let source = Source::new();
     let engine = ReadEngine::new(&source);
     let first = prepare(&source.params(), 1, source.clone(), &engine).await.unwrap();
@@ -431,17 +417,13 @@ async fn prepare_reports_an_el_without_the_settled_block_at_c_as_missing() {
                 message.contains("docs/governance-recovery.md"),
             "{message}"
         );
-        // The runbook quotes the message it points to, with an illustrative hash.
         let quoted = message.replace(&settled.to_string(), "0x…");
         assert!(RUNBOOK.contains(&format!("```text\n{quoted}\n```")), "{quoted}");
     }
     assert!(RUNBOOK.contains("\n## Take the settled EL state at c\n"));
 }
 
-/// An L1 without archive state at R: `getFallbackKeys()` at R fails and the origin list was
-/// stored at `L1_0`, so it comes only from its log, 20 queries of 10,000 blocks below R. Each
-/// query takes 7 s, within the deadline of one read, and the 140 s scan completes: no deadline
-/// bounds the acquisition as a whole.
+/// 20 log queries of 7 s each: no deadline bounds the scan as a whole.
 #[tokio::test(start_paused = true)]
 async fn prepare_obtains_an_old_origin_list_from_logs_far_below_r() {
     let source =
@@ -462,8 +444,6 @@ async fn prepare_obtains_an_old_origin_list_from_logs_far_below_r() {
     assert_eq!(validators, keys.keys().iter().map(|key| (*key, "1")).collect::<Vec<_>>());
 }
 
-/// A log query that outlasts the deadline of one L1 read fails the scan: the history is missing,
-/// and no plan is written.
 #[tokio::test(start_paused = true)]
 async fn prepare_reports_a_timed_out_list_read_as_missing() {
     let source =
@@ -476,9 +456,7 @@ async fn prepare_reports_a_timed_out_list_read_as_missing() {
     assert!(source.log_ranges.lock().unwrap().is_empty(), "the first query timed out");
 }
 
-/// The plan format is schema 3: a plan with another `schema_version`, among them schema 2,
-/// whose origin had no forced inclusion delay and maximum anchor age, or without one as the
-/// earliest format was written, is refused, never migrated.
+/// Other plan schemas are refused, never migrated.
 #[tokio::test]
 async fn plan_without_schema_3_is_refused() {
     let source = Source::new();
@@ -526,7 +504,6 @@ async fn install_writes_genesis_config_and_p2p_key_into_fresh_stores() {
         assert_eq!(read("config/config.toml"), x.expected_config());
         let config: toml::Table =
             toml::from_str(&String::from_utf8(read("config/config.toml")).unwrap()).unwrap();
-        // The signer address only selects the role; the supervisor assigns the real socket.
         let signer = if validator { "unix://run/signer.sock" } else { "" };
         assert_eq!(config["priv_validator_laddr"].as_str(), Some(signer));
         assert_eq!(
@@ -541,7 +518,6 @@ async fn install_writes_genesis_config_and_p2p_key_into_fresh_stores() {
         if validator {
             assert_eq!(config["p2p"]["persistent_peers"].as_str(), Some("abcd@peer.example:26656"));
         }
-        // Fresh stores only: no registered key, HRS, WAL or history enters the new home.
         let names = |dir: &Path| {
             let mut names: Vec<_> = std::fs::read_dir(dir)
                 .unwrap()
@@ -552,13 +528,12 @@ async fn install_writes_genesis_config_and_p2p_key_into_fresh_stores() {
         };
         assert_eq!(names(&x.home), ["config", "data", "run"]);
         assert_eq!(names(&x.home.join("config")), ["config.toml", "genesis.json", "node_key.json"]);
-        // data/ holds only a fresh store instance ID (RECOV-8.2-2).
+        // RECOV-8.2-2
         assert_eq!(names(&x.home.join("data")), [crate::store_instance::FILE]);
         assert!(crate::store_instance::valid(&read("data/etna-store-instance")));
         assert_eq!(mode(&x.home.join("data/etna-store-instance")), 0o600);
         assert!(names(&x.home.join("run")).is_empty());
         assert!(x.app.is_dir() && x.app.read_dir().unwrap().next().is_none());
-        // I3: run/ always exists, private, for the supervisor's per-start signer sockets.
         for dir in
             [&x.home, &x.home.join("config"), &x.home.join("data"), &x.home.join("run"), &x.app]
         {
@@ -567,7 +542,6 @@ async fn install_writes_genesis_config_and_p2p_key_into_fresh_stores() {
         for file in ["config.toml", "genesis.json", "node_key.json"] {
             assert_eq!(mode(&x.home.join("config").join(file)), 0o600, "{file}");
         }
-        // Nothing outside home/app is created or changed.
         assert_eq!(x.entries(), ["app-g1", "comet-g1", "config.toml", "node_key.json"]);
         assert_eq!(std::fs::read_to_string(&x.template).unwrap(), template);
         assert_eq!(std::fs::read(&x.node_key).unwrap(), node_key);
@@ -579,7 +553,6 @@ async fn install_is_idempotent_and_completes_after_interruption() {
     let source = Source::new();
     let plan = fixture_plan(&source).await;
     let x = inputs(VALIDATOR_TEMPLATE);
-    // An interrupted install: config.toml already written, a torn temporary genesis, no marker.
     std::fs::create_dir_all(x.home.join("config")).unwrap();
     std::fs::write(x.home.join("config/config.toml"), x.expected_config()).unwrap();
     std::fs::write(x.home.join("config/.genesis.json.tmp"), b"torn").unwrap();
@@ -595,7 +568,6 @@ async fn install_is_idempotent_and_completes_after_interruption() {
     ];
     let before: Vec<_> = files.map(inode).to_vec();
     let id = std::fs::read(x.home.join("data/etna-store-instance")).unwrap();
-    // A second install is a no-op: nothing is rewritten, the store instance ID included.
     x.install(&plan).unwrap();
     let after: Vec<_> = files.map(inode).to_vec();
     assert_eq!(before, after);
@@ -608,7 +580,6 @@ async fn install_refuses_foreign_home_used_app_store_tampered_plan_or_registered
     let source = Source::new();
     let plan = fixture_plan(&source).await;
 
-    // A home holding another genesis is never overwritten, and nothing else is written there.
     let x = inputs(VALIDATOR_TEMPLATE);
     std::fs::create_dir_all(x.home.join("config")).unwrap();
     std::fs::write(x.home.join("config/genesis.json"), b"{\"chain_id\":\"other\"}").unwrap();
@@ -620,15 +591,13 @@ async fn install_refuses_foreign_home_used_app_store_tampered_plan_or_registered
     assert_eq!(std::fs::read_dir(x.home.join("config")).unwrap().count(), 1);
     assert!(!x.app.exists());
 
-    // A home a Comet already ran in is not fresh.
     let x = inputs(VALIDATOR_TEMPLATE);
     std::fs::create_dir_all(x.home.join("data")).unwrap();
     std::fs::write(x.home.join("data/priv_validator_state.json"), b"{}").unwrap();
     assert!(x.install(&plan).is_err());
     assert!(!x.home.join("config").exists() && !x.app.exists());
 
-    // An app dir from an earlier generation keeps its latches and records: never reused
-    // (RECOV-8-14/16; SYNC-9-5c: a record from an earlier generation does not count).
+    // RECOV-8-14/16, SYNC-9-5c
     let snapshots = "val-state-00000000000000000000.log";
     for latch in ["fatal-evidence.txt", "validator-supervisor.halted", snapshots] {
         let x = inputs(VALIDATOR_TEMPLATE);
@@ -639,7 +608,6 @@ async fn install_refuses_foreign_home_used_app_store_tampered_plan_or_registered
         assert_eq!(std::fs::read(x.app.join(latch)).unwrap(), b"old generation");
     }
 
-    // A tampered plan is refused before anything is created.
     let mut doc: serde_json::Value = serde_json::from_slice(&plan.genesis).unwrap();
     doc["initial_height"] = "8".into();
     let mut edited_genesis = plan.clone();
@@ -655,7 +623,7 @@ async fn install_refuses_foreign_home_used_app_store_tampered_plan_or_registered
         assert!(!x.home.exists() && !x.app.exists());
     }
 
-    // RECOV-8.2-2: the registered consensus key (FilePV, secp256k1) is never a P2P identity.
+    // RECOV-8.2-2
     let x = inputs(VALIDATOR_TEMPLATE);
     let registered = test_harness::validator_keys(1)[0].priv_validator_key_json();
     let transport_shaped = serde_json::json!({"priv_key": registered["priv_key"].clone()});
@@ -668,7 +636,6 @@ async fn install_refuses_foreign_home_used_app_store_tampered_plan_or_registered
         assert!(!x.home.exists() && !x.app.exists());
     }
 
-    // Unsupported templates: state sync, Unix listeners, custom TLS, a custom home.
     let template = FULL_NODE_TEMPLATE.replace("[p2p]", "[statesync]\nenable = true\n[p2p]");
     let mut unsupported = vec![template];
     for listeners in [
@@ -694,8 +661,7 @@ async fn install_refuses_foreign_home_used_app_store_tampered_plan_or_registered
 
 #[tokio::test]
 async fn install_refuses_socket_paths_beyond_the_unix_limit() {
-    // Unix socket paths hold at most 103 bytes plus NUL on macOS (108 on Linux). The supervisor
-    // binds home/run/signer-<16 hex>.sock and the app binds app/checkpoint-trust.sock.
+    // macOS allows 103 bytes plus NUL.
     let source = Source::new();
     let plan = fixture_plan(&source).await;
     let x = inputs(VALIDATOR_TEMPLATE);
@@ -715,7 +681,7 @@ async fn install_refuses_socket_paths_beyond_the_unix_limit() {
     ));
     assert!(!x.home.exists() && !long_app.exists());
     install(&plan, &x.template, &x.node_key, &fitting_home, &x.app).unwrap();
-    // A full node never binds the signer socket, so only the app's socket bounds it.
+    // A full node has no signer socket.
     let full = inputs(FULL_NODE_TEMPLATE);
     let full_home = full.dir.path().join("h".repeat(80));
     install(&plan, &full.template, &full.node_key, &full_home, &full.app).unwrap();
@@ -746,10 +712,6 @@ async fn status_is_offline_and_reports_install_state() {
     assert!(matches!(status(&plan, Some(&x.home), None), Err(RecoveryCommandError::PlanMismatch)));
 }
 
-/// The report names who signs the new generation's first two blocks: the origin record's
-/// `fallbackKeysHash` and the keys of the list with that hash, in order. It shows the
-/// `minTotalStake` that the proof at R holds, for display only, and, given this node's
-/// public key, whether that key is one of the origin keys.
 #[tokio::test]
 async fn status_lists_origin_keys_and_marks_the_local_key() {
     let source = Source::new();
@@ -763,10 +725,8 @@ async fn status_lists_origin_keys_and_marks_the_local_key() {
     let slot = abci::l1::layout::inbox::slot(abci::l1::layout::inbox::MIN_TOTAL_STAKE);
     let at_r = witness.recovery_inbox.storage.iter().find(|word| word.slot == slot).unwrap();
     assert_eq!(s.min_total_stake, at_r.value);
-    // The fixture's Inbox holds 2^256 - 1 there, which the text report names as such.
     assert_eq!(at_r.value, U256::MAX);
     assert!(s.to_string().contains("minTotalStake at R: 2^256-1"), "{s}");
-    // The generation's forced inclusion delay and maximum anchor age, from its origin record.
     assert_eq!((s.forced_inclusion_delay, s.max_anchor_age), (1_800, 5_400));
     assert!(
         s.to_string().contains("Origin record: forcedInclusionDelay 1800 s, maxAnchorAge 5400 s"),
@@ -783,7 +743,6 @@ async fn status_lists_origin_keys_and_marks_the_local_key() {
     .unwrap();
     assert!(!keys.contains(&other));
     assert_eq!(status(&plan, None, Some(other)).unwrap().local_key_is_origin_key, Some(false));
-    // The text summary lists every origin key on its own line and says what the local key is.
     let text = status(&plan, None, Some(keys[1])).unwrap().to_string();
     assert!(text.contains(&s.fallback_keys_hash.to_string()), "{text}");
     for key in &keys {
@@ -886,10 +845,8 @@ async fn recovery_engine_read_deadlines_bound_a_stalled_public_endpoint() {
     task.abort();
 }
 
-/// `prepare`'s own L1 lets each read run to its own deadline: a log query that the L1 answers
-/// after 20 s, past the default 12 s HTTP request timeout but within the 30 s of one read,
-/// completes instead of being cut by the transport. The server pauses the clock once the request
-/// has arrived, so the connection is made in real time and only the wait runs on virtual time.
+/// A 20 s answer exceeds the 12 s default HTTP timeout but not the 30 s read deadline. The server
+/// pauses the clock after the request arrives, so only the wait is virtual.
 #[tokio::test]
 async fn prepare_l1_transport_never_cuts_a_read_short_of_its_deadline() {
     use serde_json::{Value, json};
@@ -950,7 +907,6 @@ fn recovery_runbook_commands_parse_exactly() {
             RecoveryAction::Status { home: Some(_), public_key: Some(_), json: true, .. }
         ]
     ));
-    // `--public-key` takes only a valid compressed secp256k1 key.
     let words: Vec<_> = commands[2].split_whitespace().collect();
     let key = words[words.iter().position(|word| *word == "--public-key").unwrap() + 1];
     for bad in
@@ -967,7 +923,6 @@ async fn recovery_runbook_status_json_matches_actual_output() {
     let plan = fixture_plan(&source).await;
     let x = inputs(VALIDATOR_TEMPLATE);
     x.install(&plan).unwrap();
-    // The runbook's command passes the fixture's first origin key.
     let local = source.fixture.fallback_keys.keys()[0];
     assert!(runbook_blocks("sh")[2].contains(&format!("--public-key {local} ")));
     let mut actual =

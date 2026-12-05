@@ -38,7 +38,7 @@ async fn checkpoint_trust_first_start_comet_reconnect_and_app_crash_fail_closed(
     assert_ne!(first["session_id"], second["session_id"], "Comet-only restart must rearm");
     devnet.wait_for_height(0, height + 2, WAIT).await?;
 
-    // An authorization immediately preceding crash can finish; allow that one to drain.
+    // An authorization just before the crash may still finish.
     devnet.app_stop(0).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let stopped = devnet.signer_state(0)?;
@@ -54,15 +54,14 @@ async fn checkpoint_trust_first_start_comet_reconnect_and_app_crash_fail_closed(
         response["session_id"], second["session_id"],
         "app-only restart changes incarnation"
     );
-    // The pinned ABCI socket client may hang after app EOF; bounded pair supervision reaps it.
+    // The ABCI socket client may hang after app EOF.
     devnet.node_stop(0).await?;
     devnet.app_start(0).await?;
     devnet.cmt_restart(0).await?;
     ready(&devnet, 0).await?;
     devnet.wait_for_height(0, height + 4, WAIT).await?;
 
-    // Own-L1 proof acquisition must remain closed even when Comet itself is ready. Keep
-    // Anvil's process/ports/state intact, then prove idle retries recover without a new block.
+    // Signing stays closed while own-L1 proofs fail, even with Comet ready; idle retries recover.
     devnet.node_stop(0).await?;
     let before_l1 = devnet.signer_state(0)?;
     let calls = devnet.signer_authorizations(0)?;
@@ -131,8 +130,7 @@ async fn checkpoint_trust_mismatch_during_intact_comet_replay_never_signs_or_com
         })
         .await?;
     tokio::time::sleep(Duration::from_secs(4)).await;
-    // Only the app's test-owned state is moved aside. Every Comet WAL/blockstore byte and
-    // the actual signing state remain intact, as in the existing state-loss replay test.
+    // Only the app's state is moved aside; Comet's data and the signing state stay intact.
     let file = devnet.app_data_dir(0).join(abci::store::STATE_FILE);
     fs::rename(&file, file.with_extension("saved.json"))?;
     devnet.app_start(0).await?;
@@ -151,9 +149,8 @@ async fn checkpoint_trust_mismatch_during_intact_comet_replay_never_signs_or_com
     devnet.stop().await
 }
 
-/// The retained-history peer restarts as an unregistered observer, avoiding a blocked signer
-/// holding its consensus mutex. The behind peer takes the existing real key+state by reference.
-/// Its local voting power causes stock Comet to enter consensus early, exercising commit gossip.
+/// The retained-history peer restarts as an unregistered observer, so no blocked signer holds its
+/// consensus mutex; the behind peer's voting power makes Comet enter consensus early.
 async fn catch_up_with_local_voting_power(validators: usize, initial: usize) -> Result<()> {
     let mut devnet =
         Devnet::start(DevnetSpec { validators, fallback_keys: initial, ..Default::default() })

@@ -299,7 +299,6 @@ async fn recovery_app_refuses_external_owner_before_rpc() {
     assert!(stderr(&output).contains("ownership is busy"), "{}", stderr(&output));
 }
 
-/// Independent ELs progress while another Engine domain is held; the same domain stays exclusive.
 #[tokio::test]
 async fn engine_control_excludes_same_domain_and_allows_independent_engine() {
     use abci::ownership::{ComponentLease, ComponentRole};
@@ -350,8 +349,7 @@ async fn engine_control_excludes_same_domain_and_allows_independent_engine() {
     assert_eq!(*endpoint.methods.lock().unwrap(), ["eth_chainId"]);
 }
 
-/// `status` only reads: it reports an absent or interrupted root and never creates, locks or
-/// changes anything beside it.
+/// `status` only reads.
 #[tokio::test]
 async fn import_status_reports_absent_and_interrupted_roots_without_touching_neighbours() {
     let dir = tempfile::tempdir().unwrap();
@@ -380,7 +378,7 @@ async fn import_status_reports_absent_and_interrupted_roots_without_touching_nei
     assert_eq!(std::fs::read(&wal).unwrap(), b"existing consensus wal");
 }
 
-/// A Safety latch is terminal: `import` refuses before reading any input or contacting L1.
+/// `import` refuses before reading any input or contacting L1.
 #[tokio::test]
 async fn halted_import_stays_terminal_even_if_sources_are_offline() {
     let dir = tempfile::tempdir().unwrap();

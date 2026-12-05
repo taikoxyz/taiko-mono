@@ -1,19 +1,8 @@
 """Checks a launcher makes before every start of stock CometBFT.
 
-The official executable only (CONS-3.1-1): the deployment manifest (comet-manifest.json beside
-script/, or ETNA_COMET_MANIFEST) pins the executable's sha256 for each supported platform, and a
-reported version string alone does not identify the build. A launcher copies the executable into
-a sealed memfd, hashing the bytes it copies, refuses any other digest and execs that memfd, so the
-bytes it hashed are the bytes that start: no rename over the path or write to the file in between
-reaches them.
-
-An empty pending-evidence store at every start (CONS-3.1-10, LIMIT-12-22): no block commits
-evidence, so the stock pool is bounded only by expiry, and neither age limit advances while no
-block commits. With CometBFT stopped, the launcher deletes <db_dir>/evidence.db and nothing
-else; the WAL, block, state, app/EL and signer stores stay.
-
-start_etna_full_node.py and the validator supervisor (etna_validator.py) load this module by
-path.
+Only the manifest-pinned executable runs, exec'd from the sealed memfd it was hashed from
+(CONS-3.1-1), and the pending-evidence store is deleted while Comet is stopped (CONS-3.1-10).
+Loaded by path from start_etna_full_node.py and etna_validator.py.
 """
 import errno
 import fcntl
@@ -25,21 +14,15 @@ import shutil
 import stat
 import sys
 
-# The engine every node runs (CONS-3.1-1): the deployment manifest names its official executable
-# per platform by digest. Schema 2 also pins the validators' timeout_commit floor, which only the
-# validator supervisor reads; an earlier schema is refused.
+# Schema 2 also pins the validators' timeout_commit floor (read only by the supervisor).
 COMET_MANIFEST_SCHEMA = 2
 COMET_RELEASE = "v0.40.0"
 COMET_SOURCE_COMMIT = "0880b4d378f347ab16e54ec677ff50d803f37d62"
-# Database backends whose stores live at <db_dir>/<name>.db in stock cometbft-db v0.14.1 and
-# that the official executable supports.
+# Backends that keep stores at <db_dir>/<name>.db in stock cometbft-db v0.14.1.
 COMET_DB_BACKENDS = ("goleveldb", "pebbledb")
-# Settings read here, by Viper path, with their stock defaults.
 READ_SETTINGS = {"db_dir": "data", "db_backend": "goleveldb"}
-# memfd_create's MFD_EXEC (Linux 6.3), which keeps a memfd executable under vm.memfd_noexec = 1;
-# older kernels refuse the flag, and their memfds are executable.
+# MFD_EXEC (Linux 6.3) keeps a memfd executable under vm.memfd_noexec = 1; older kernels refuse it.
 MFD_EXEC = getattr(os, "MFD_EXEC", 0x10)
-# The seals that freeze a memfd's contents for good.
 EXECUTABLE_SEALS = (getattr(fcntl, "F_SEAL_SEAL", 0) | getattr(fcntl, "F_SEAL_SHRINK", 0)
                     | getattr(fcntl, "F_SEAL_GROW", 0) | getattr(fcntl, "F_SEAL_WRITE", 0))
 
@@ -59,8 +42,7 @@ def sha256_file(path):
 
 
 def load_manifest():
-    """The deployment manifest: ETNA_COMET_MANIFEST, or the comet-manifest.json shipped beside
-    script/. Only a manifest for CometBFT v0.40.0 at its source commit is used."""
+    """The deployment manifest for CometBFT v0.40.0 at its source commit; others are refused."""
     path = Path(os.environ.get("ETNA_COMET_MANIFEST", str(Path(__file__).resolve().parents[1] / "comet-manifest.json")))
     try:
         manifest = json.loads(path.read_bytes())
@@ -90,12 +72,8 @@ def sealed_memfd():
 
 
 def sealed_comet_executable(manifest, name):
-    """An open, sealed in-memory copy of executable `name` (a path, or a name looked up on PATH)
-    whose digest is the one the manifest pins for this platform; anything else is refused. The
-    copy is hashed as it is written and sealed against writes, shrinking and growth before the
-    digest is compared, and the caller execs it through executable_path, passing the descriptor
-    to the child: the bytes hashed are exactly the bytes started. Needs Linux memfd_create, the
-    only platform the manifest supports, and an executable memfd (vm.memfd_noexec below 2)."""
+    """An open, sealed memfd copy of executable `name` whose digest the manifest pins, so the
+    bytes hashed are exactly the bytes started; needs Linux memfd_create."""
     platform = comet_platform()
     entry = manifest["platforms"].get(platform)
     if not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str) or len(entry["sha256"]) != 64:
@@ -134,8 +112,7 @@ def sealed_comet_executable(manifest, name):
 
 
 def config_values(config):
-    """Every value config.toml gives each Viper path. Viper folds key case and also reads a
-    literal dotted key, so one path can have several spellings."""
+    """Every value config.toml gives each Viper path; one path can have several spellings."""
     found = {}
 
     def walk(table, prefix=""):
@@ -149,16 +126,13 @@ def config_values(config):
 
 
 def env_values(path):
-    """Every nonempty CMT_* override of a string setting stock Comet could apply: both
-    CMT_DB_DIR and the copied CMTDB_DIR spelling count; an empty value is ignored, as by Viper."""
+    """Every nonempty CMT_* (or CMT*) override of a string setting."""
     suffix = path.upper().replace(".", "_").replace("-", "_")
     return [(name, os.environ[name]) for name in ("CMT_" + suffix, "CMT" + suffix) if os.environ.get(name, "")]
 
 
 def read_setting(settings, path):
-    """The one value stock Comet uses for an unpinned string setting: each config.toml spelling,
-    or the stock default when there is none, and each CMT_* override. Candidates that disagree
-    are refused, since the launcher could not tell which one Comet applies."""
+    """The one value stock Comet uses for an unpinned string setting; disagreeing candidates refuse."""
     values = (settings.get(path) or [READ_SETTINGS[path]]) + [value for _, value in env_values(path)]
     if len({repr(value) for value in values}) != 1 or not all(isinstance(value, str) and value for value in values):
         raise ValueError(f"CometBFT {path} is ambiguous or invalid across config.toml and CMT_* overrides: "
@@ -167,8 +141,7 @@ def read_setting(settings, path):
 
 
 def evidence_store(home, settings):
-    """Stock cometbft-db's evidence pool store, <db_dir>/evidence.db, with db_dir rooted at the
-    Comet home as stock rootify does. Only backends that keep it there are accepted."""
+    """Stock cometbft-db's evidence pool store, <db_dir>/evidence.db under the Comet home."""
     if read_setting(settings, "db_backend") not in COMET_DB_BACKENDS:
         raise ValueError(f"CometBFT db_backend must be one of {COMET_DB_BACKENDS}")
     db_dir = read_setting(settings, "db_dir")
@@ -176,9 +149,7 @@ def evidence_store(home, settings):
 
 
 def remove_pending_evidence(store, label):
-    """Delete the pending-evidence store `store`, and only it, then make the removal durable. The
-    caller has CometBFT stopped; a symlinked store is refused rather than followed. Prints
-    `<label>_pending_evidence_removed: <store>` when something was removed."""
+    """Durably delete the pending-evidence store, refusing a symlink; CometBFT must be stopped."""
     try:
         metadata = os.lstat(store)
     except FileNotFoundError:

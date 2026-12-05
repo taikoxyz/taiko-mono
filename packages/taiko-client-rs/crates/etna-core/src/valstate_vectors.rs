@@ -1,4 +1,4 @@
-//! Independent stock CometBFT state vectors exercised through the ABCI validator replica.
+//! Stock CometBFT validator-state vectors replayed through the replica.
 
 use std::collections::BTreeMap;
 
@@ -67,8 +67,7 @@ fn recorded_set(value: &Value, proposer: &Value, keys: &BTreeMap<&str, Consensus
     }
 }
 
-// Alloy's ABI encoder builds the expectation directly from the recorded entries, rather than
-// using the replica's manual encoder (including its offsets and int64 sign extension).
+// Alloy's ABI encoder, independent of the replica's hand-written one.
 fn abi_preimage(state: &ValState) -> Vec<u8> {
     type Rows = Array<(Uint<8>, FixedBytes<32>, Uint<64>, Int<64>)>;
     type Preimage = (FixedBytes<32>, Uint<256>, Rows, Uint<256>, Rows, Uint<256>);
@@ -88,8 +87,7 @@ fn abi_preimage(state: &ValState) -> Vec<u8> {
     ))
 }
 
-// Apply the actual validator update builder and native ABCI key/power codec. Both the stock
-// inputs and the ABCI list are the difference from the set in force.
+// The updates as the app builds and ABCI encodes them.
 fn abci_updates(previous: &ValSet, recorded: &ValSet) -> Vec<(ConsensusKey, u64)> {
     committee::validator_updates(&previous.members(), &recorded.members())
         .into_iter()
@@ -101,9 +99,7 @@ fn abci_updates(previous: &ValSet, recorded: &ValSet) -> Vec<(ConsensusKey, u64)
         .collect()
 }
 
-// Catches update activation one height early/late, incorrect proposer indexes, priority
-// centering/rescaling/ties and treating the recovery origin as height zero. Expected hashes and
-// every set row come from stock ApplyVerifiedBlock, not another replay of our arithmetic.
+// Expected rows and hashes come from stock ApplyVerifiedBlock.
 #[test]
 fn shared_stock_chains_replay_every_abci_validator_state() {
     assert_eq!(at("/schema_version"), "12");
@@ -173,10 +169,6 @@ fn shared_stock_chains_replay_every_abci_validator_state() {
     assert_eq!(checked, 95);
 }
 
-// Catches priority arithmetic, proposer selection and ordering going wrong at the 128-member bound
-// with CometBFT's MaxTotalVotingPower, against the shared vectors' stock-recorded rows: the
-// genesis and one increment, their valStateHash, preimage size and the first and last three rows
-// of each set.
 #[test]
 fn shared_stock_max_committee_replays_both_recorded_hashes() {
     let fixture = at("/val_state_chains/max_committee");
@@ -184,8 +176,7 @@ fn shared_stock_max_committee_replays_both_recorded_hashes() {
     assert_eq!(size, MAX_SET_MEMBERS);
     let first: U256 = fixture["first_private_key"].as_str().unwrap().parse().unwrap();
     let first: u64 = first.try_into().unwrap();
-    // Member i has private key first + i, which `test_key` derives from seed first - 1 + i; its
-    // power is 2^48 + (i mod 64) - 32, and the last member takes the rest of the total.
+    // `test_key(seed)` has private key seed + 1; the last member takes the rest of the total.
     let mut genesis = (0..size)
         .map(|index| (test_key(first - 1 + index as u64), (1_u64 << 48) + (index % 64) as u64 - 32))
         .collect::<Vec<_>>();
@@ -222,10 +213,6 @@ fn shared_stock_max_committee_replays_both_recorded_hashes() {
     }
 }
 
-// Catches full-size power/address ordering and priority arithmetic at MaxTotalVotingPower, at
-// the 128-member bound of every set that signs. Every set row comes from stock NewValidatorSet
-// and updateState, the native hash from stock ValidatorSet.Hash(), and the preimage from Alloy's
-// ABI encoder.
 #[test]
 fn stock_maximum_committee_replays_at_max_total_power() {
     let vectors = super::tests::vectors();
@@ -252,8 +239,7 @@ fn stock_maximum_committee_replays_at_max_total_power() {
     assert_eq!(state.height, 3);
 }
 
-// Catches accidental hashing of priorities/proposer and a cached hash surviving add/remove or
-// power updates. This expected native hash was produced by the separate stock wire oracle.
+// The expected hash comes from the stock wire oracle.
 #[test]
 fn canonical_set_native_hash_tracks_changes_and_excludes_proposer_state() {
     let oracle: Value = serde_json::from_str(include_str!("../testdata/comet-wire.json")).unwrap();

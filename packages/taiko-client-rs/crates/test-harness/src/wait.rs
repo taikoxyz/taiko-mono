@@ -5,8 +5,7 @@ use std::{fmt, future::Future, time::Duration};
 use anyhow::{Result, bail};
 use tokio::time::{Instant, sleep};
 
-/// Marks an error of a [`wait_until`] check as final: the wait fails at once with it instead of
-/// polling on until its timeout (e.g. an app that halted will never reach the awaited height).
+/// Marks an error of a [`wait_until`] check as final: the wait fails at once with it.
 #[derive(Debug)]
 pub struct Fatal(pub anyhow::Error);
 
@@ -19,10 +18,8 @@ impl fmt::Display for Fatal {
 
 impl std::error::Error for Fatal {}
 
-/// Polls `check` every `interval` until it yields `Some`, failing after `timeout`.
-///
-/// Errors from `check` count as "not yet"; the last one is included in the timeout error. A
-/// [`Fatal`] error ends the wait at once.
+/// Polls `check` every `interval` until it yields `Some`, failing after `timeout`. Errors count
+/// as "not yet", except a [`Fatal`] one.
 pub async fn wait_until<T, F, Fut>(
     what: &str,
     timeout: Duration,

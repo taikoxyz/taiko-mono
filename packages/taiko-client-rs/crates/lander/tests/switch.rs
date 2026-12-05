@@ -1,10 +1,5 @@
-//! The switch's start write and first landing on the pinned contracts: a mock live Unzen Inbox
-//! serves `proposeCutoff()` and `getCoreState()`, the state root of its checkpoint at S reaches
-//! the root-only L1 SignalService through the EtnaInbox forwarder, the designated multisig writes
-//! the start while an unrelated account cannot, the client authenticates it from its own L1 view,
-//! the lander's first batch from S carries the implementation proofs of the L2 SignalService and
-//! `EtnaStaking` proxies at S and lands without reading Unzen state, and the forwarder is closed
-//! afterwards. S is a real block of the fixture's EL, so both proofs verify under its state root.
+//! The switch's start write and first landing on the pinned contracts, against a mock live Unzen
+//! Inbox. S is a real block of the fixture's EL, so the proxy proofs verify under its state root.
 mod support;
 
 use abci::{
@@ -40,15 +35,12 @@ use support::{
 };
 use test_harness::{anvil_request, mine_l1_blocks};
 
-/// The Etna start S, the last Unzen block: the first block on the fixture's EL genesis.
+/// The Etna start S, the last Unzen block.
 const S: u64 = 1;
 
-/// The EIP-1967 implementation slot.
 const IMPLEMENTATION_SLOT: B256 =
     b256!("360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc");
 
-/// Calls `to` with `input` from `sender` and requires a revert carrying the custom error
-/// `selector`, without mining anything.
 async fn assert_reverts(
     p: &RootProvider,
     sender: Address,
@@ -66,13 +58,10 @@ async fn assert_reverts(
     Ok(())
 }
 
-/// Sends EtnaInbox `saveCheckpoint` as the Unzen Inbox, which anvil impersonates: the
-/// forwarder accepts calls from the immutable Unzen Inbox only.
+/// Sends `saveCheckpoint` as the impersonated Unzen Inbox.
 ///
-/// Only the first call funds the Unzen Inbox. anvil keeps the state of its latest block for
-/// historical reads as it stands when it mines the next one, so a balance set after the start
-/// write would become part of the state of `L1_0`, the start write's block, and the genesis
-/// proofs read there would no longer match its state root.
+/// Only the first call funds it: anvil would fold a later balance into the state of `L1_0`, the
+/// start write's block, and the genesis proofs read there would stop matching its root.
 async fn forward(
     f: &ContractFixture,
     unzen: Address,
@@ -105,7 +94,6 @@ async fn forward(
     .await
 }
 
-/// The L1 head's timestamp.
 async fn now(p: &RootProvider) -> Result<u64> {
     Ok(p.get_block_by_number(alloy_eips::BlockNumberOrTag::Latest)
         .await?
@@ -114,11 +102,8 @@ async fn now(p: &RootProvider) -> Result<u64> {
         .timestamp)
 }
 
-/// Builds S on the EL's genesis through the Engine API, with no transaction, and makes it
-/// canonical. The fixture's EL runs Etna from genesis, so S is an Etna-built stand-in for the last
-/// Unzen block: the scenario needs only its hash, its state root and its pre-fork timestamp, the
-/// anchor's. Its state holds the genesis's L2 SignalService and `EtnaStaking` proxies, each with
-/// its implementation.
+/// Builds an empty S on the EL's genesis and makes it canonical: an Etna-built stand-in for the
+/// last Unzen block, of which only the hash, state root and timestamp matter.
 async fn build_start(f: &ContractFixture) -> Result<Header> {
     let source = RpcL1Source::new(f.anvil.provider.clone());
     let number = source.finalized_number().await?;
@@ -161,7 +146,6 @@ async fn build_start(f: &ContractFixture) -> Result<Header> {
     Ok(block.header)
 }
 
-/// The implementation the EIP-1967 slot of `proxy` holds in the state of L2 block `at`.
 async fn implementation(f: &ContractFixture, proxy: Address, at: B256) -> Result<Address> {
     let slot = U256::from_be_bytes(IMPLEMENTATION_SLOT.0);
     let word = f.l2.provider.get_storage_at(proxy, slot).block_id(BlockId::hash(at)).await?;
@@ -179,10 +163,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     let p = f.anvil.provider.clone();
     let user: Address = USER_KEY.parse::<alloy::signers::local::PrivateKeySigner>()?.address();
     assert_eq!(view(&p, f.inbox, EtnaInbox::originMultisigCall {}, None).await?, multisig);
-    // S, the last Unzen block, a real block of the fixture's EL; the contracts take its hash from
-    // the Unzen Inbox's finalized tip and its state root from the checkpoint the final Unzen proof
-    // saves. The client's switch parameters name the implementations S's proxies hold, as a
-    // release builds them in.
+    // The contracts take S's hash from the Unzen tip and its root from the forwarded checkpoint.
     let start = build_start(&f).await?;
     let (hash, root) = (start.hash_slow(), start.state_root);
     assert!(start.timestamp < fork_time, "S is not before the fork time");
@@ -194,8 +175,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     switch.staking_implementation = staking_implementation;
     let set_origin = EtnaInbox::setOriginCall { _s: U48::from(S) }.abi_encode();
 
-    // The final Unzen proof forwards S's checkpoint through the still open forwarder. The
-    // root-only SignalService keeps its state root alone and answers a zero hash.
+    // The root-only SignalService keeps the state root alone and answers a zero hash.
     forward(&f, unzen, (S, hash, root)).await?;
     let saved = view(
         &p,
@@ -206,8 +186,6 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     .await?;
     assert_eq!((saved.blockHash, saved.stateRoot), (B256::ZERO, root));
 
-    // Before ETNA_FORK_TIME, before the Unzen cutoff and while a proposal is unproven the
-    // multisig's start write reverts.
     assert!(now(&p).await? < fork_time);
     assert_reverts(
         &p,
@@ -270,8 +248,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     )
     .await?;
 
-    // Every Unzen proposal is proven at S. Every other gate passes, yet an unrelated account
-    // cannot write the start; the multisig, which supplies S, writes it.
+    // Every gate passes, yet only the multisig may write the start.
     let final_state = MockUnzenInbox::setCoreStateCall {
         _nextProposalId: U48::from(5),
         _lastFinalizedProposalId: U48::from(4),
@@ -292,7 +269,6 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     let recorded = view(&p, f.inbox, EtnaInbox::etnaStartCall {}, None).await?;
     assert_eq!((recorded.height_.to::<u64>(), recorded.blockHash_), (S, hash));
     assert_eq!(f.checkpoint().await?, (S, hash));
-    // Written once, and the forwarder is closed at every height.
     assert_reverts(&p, multisig, f.inbox, set_origin, EtnaInbox::StartAlreadyWritten::SELECTOR)
         .await?;
     for number in [S, S + 1] {
@@ -302,8 +278,6 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
         ensure!(text.contains(&closed), "forwarder after the start write: {text}");
     }
 
-    // The client authenticates the switching start from its own L1 view: the snapshot's start
-    // record and the Comet genesis at S + 1.
     mine_l1_blocks(&p, 4).await?;
     let source = RpcLandingSource::new(p.clone(), f.l2.provider.clone(), f.params.clone());
     let snapshot = source.snapshot().await?;
@@ -322,8 +296,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     let doc = abci::build_genesis(&abci::RpcL1Source::new(p.clone()), &f.params).await?;
     assert_eq!(doc.initial_height, (S + 1).to_string());
 
-    // The first landing reads no Unzen state: a reverting cutoff getter and an unproven Unzen
-    // proposal do not stop it, the start write having checked both.
+    // The first landing reads no Unzen state: the start write already checked the cutoff.
     transact(
         &p,
         f.admin,
@@ -332,8 +305,6 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     )
     .await?;
     transact(&p, f.admin, unzen, unproven.abi_encode()).await?;
-    // The lander's first batch from S: genuine certified blocks S + 1 and S + 2, signed by the
-    // origin fallback keys, and both proxies' implementation proofs at S.
     f.parent_header = start;
     let mut chain = FixtureChain::new(&f).await?;
     chain.extend(&f, S + 2).await?;
@@ -353,7 +324,6 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     f.anvil.stop().await
 }
 
-/// Lands `request` with the dummy proof from the dev account; requires success.
 async fn land(f: &ContractFixture, request: &lander::ProofRequest) -> Result<TransactionReceipt> {
     let landed = support::contracts::land(&f.anvil.provider, request).await?;
     ensure!(landed.status(), "the first landing from S reverted: {}", landed.transaction_hash);

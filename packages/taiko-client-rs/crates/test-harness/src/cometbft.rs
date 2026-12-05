@@ -20,29 +20,20 @@ pub(crate) struct HomeConfig<'a> {
     pub proxy_app: &'a str,
     /// `[consensus] timeout_commit`, in milliseconds.
     pub timeout_commit_ms: u64,
-    /// `[p2p] persistent_peers` (`<node id>@<host>:<port>`, comma separated). Every listed
-    /// peer may also dial in: [`write_home`] makes their node IDs and the harness full node's
-    /// ([`full_node_key`]) the only unconditional, and so the only inbound, peers (LIMIT-12-2).
+    /// `[p2p] persistent_peers` (`<node id>@<host>:<port>`, comma separated); these and the
+    /// harness full node are the only inbound peers.
     pub persistent_peers: &'a str,
     /// The genesis document.
     pub genesis_json: &'a str,
-    /// Mandatory remote guarded signer listener, `unix://…` or
-    /// `noise://<signer-peer-id>@<ip>:<port>`; the real key is outside this home.
+    /// Mandatory remote signer listener (`unix://` or `noise://`); the key is outside the home.
     pub signer_addr: &'a str,
     /// The node key (`node_key.json`).
     pub node: &'a crate::keys::NodeKey,
 }
 
-/// Writes a CometBFT home into `dir`: a minimal `config/config.toml`, `config/genesis.json`,
-/// the node key, a mandatory remote signer listener and the supervisor's private `run/` for
-/// Unix signer sockets. The real FilePV files live elsewhere. The validator P2P settings are the
-/// ones the supervisor and `abci-recover install` require (START-10-6, LIMIT-12-2): no peer
-/// exchange, seeds, seed mode, unsafe RPC or libp2p switch, and no inbound slot, so only the
-/// persistent peers and the harness full node, listed as unconditional peers, connect inbound:
-/// a test's full node syncs from a validator only with [`full_node_key`]. The supervisor's
-/// `ETNA_P2P_INBOUND_PEER_IDS` must list the same IDs ([`inbound_peer_ids`]). Comet logs JSON so
-/// the supervisor's log observer can follow its replay and a restarted validator can resume an
-/// undecided height instead of fencing it (RECOV-8.2-2).
+/// Writes a CometBFT home into `dir` with the P2P settings the supervisor requires (START-10-6,
+/// LIMIT-12-2), so a test full node syncs only with [`full_node_key`]. JSON logs let the
+/// supervisor follow replay and resume an undecided height (RECOV-8.2-2).
 pub(crate) fn write_home(dir: &Path, c: &HomeConfig<'_>) -> Result<()> {
     ensure!(!c.signer_addr.is_empty(), "validator harness requires priv_validator_laddr");
     let full_node = full_node_key().node_id();
@@ -105,8 +96,7 @@ timeout_commit = "{timeout_commit}ms"
     Ok(())
 }
 
-/// The `[p2p] unconditional_peer_ids` of the Comet home `home`, which the supervisor's
-/// `ETNA_P2P_INBOUND_PEER_IDS` must equal (LIMIT-12-2); `None` without a readable config.
+/// The `[p2p] unconditional_peer_ids` of `home`, which `ETNA_P2P_INBOUND_PEER_IDS` must equal.
 pub(crate) fn inbound_peer_ids(home: &Path) -> Option<String> {
     let config: toml::Table =
         toml::from_str(&fs::read_to_string(home.join("config/config.toml")).ok()?).ok()?;
@@ -199,11 +189,8 @@ impl CmtClient {
         Ok(set)
     }
 
-    /// Every validator `/validators` reports at `height` (the latest when `None`), page by
-    /// page, in CometBFT order with its power and proposer priority. CometBFT stores a set in
-    /// full only at genesis, at each height a changed set first signs and every 100,000
-    /// heights; at any other height it rebuilds the priorities in bulk, which can differ from
-    /// the live state.
+    /// Every validator `/validators` reports at `height` (the latest when `None`), in CometBFT
+    /// order. Priorities at heights CometBFT did not store in full can differ from live state.
     pub async fn validator_entries(&self, mut height: Option<u64>) -> Result<Vec<ValEntry>> {
         /// CometBFT's largest `per_page`.
         const PER_PAGE: u64 = 100;
@@ -239,8 +226,7 @@ impl CmtClient {
         Ok(entries)
     }
 
-    /// The validator updates the app's `FinalizeBlock` returned at `height`, as `/block_results`
-    /// records them (a removal at power 0).
+    /// The validator updates `FinalizeBlock` returned at `height` (a removal at power 0).
     pub async fn validator_updates(&self, height: u64) -> Result<Vec<(ConsensusKey, u64)>> {
         /// The JSON type name of a secp256k1eth `crypto.PublicKey`.
         const SECP256K1ETH: &str = "tendermint.crypto.PublicKey_Secp256K1Eth";
@@ -279,8 +265,7 @@ impl CmtClient {
         Ok(self.abci_answer(path).await?.ok())
     }
 
-    /// `abci_query` of `path`: the value when the app answers code 0, otherwise the app's
-    /// refusal log.
+    /// `abci_query` of `path`: the value on code 0, otherwise the app's refusal log.
     pub async fn abci_answer(&self, path: &str) -> Result<std::result::Result<Vec<u8>, String>> {
         let result = self.call("abci_query", &[("path", format!("\"{path}\""))]).await?;
         let response = &result["response"];
@@ -297,16 +282,14 @@ impl CmtClient {
         Ok(serde_json::from_slice(&bytes)?)
     }
 
-    /// The app's `/signers`: where the sets that sign the two heights after its committed head
-    /// come from.
+    /// The app's `/signers`.
     pub async fn abci_signers(&self) -> Result<Signers> {
         let bytes = self.abci_query("/signers").await?.context("the app rejected /signers")?;
         Ok(serde_json::from_slice(&bytes)?)
     }
 
-    /// The validator addresses (upper-case hex, as [`ValidatorKey::address`]) whose precommit
-    /// for the block is in the commit of `height` (`block_id_flag` = commit). Below the latest
-    /// height this is the canonical commit carried by block `height + 1`.
+    /// The upper-case hex addresses of the validators whose precommit is in the commit of
+    /// `height`.
     pub async fn commit_signers(&self, height: u64) -> Result<Vec<String>> {
         /// CometBFT's `BlockIDFlagCommit`.
         const BLOCK_ID_FLAG_COMMIT: u64 = 2;
@@ -336,8 +319,7 @@ impl CmtClient {
         hash.parse().with_context(|| format!("app_hash {hash:?}"))
     }
 
-    /// The address (upper-case hex, as [`ValidatorKey::address`]) of the validator that
-    /// proposed the block at `height`.
+    /// The upper-case hex address of the proposer of the block at `height`.
     pub async fn proposer_address(&self, height: u64) -> Result<String> {
         let block = self.block(height).await?;
         let address =

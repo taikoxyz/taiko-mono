@@ -20,8 +20,7 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 )
 
-// Exercise the guarded FilePV boundary against independent pinned wire/signature
-// vectors, including nil votes, generation/domain changes and signed timestamps.
+// Independent pinned wire/signature vectors.
 func TestGuardedFilePVMatchesCanonicalVoteVectors(t *testing.T) {
 	raw, err := os.ReadFile("../../../../testdata/etna_vectors/vectors.json")
 	if err != nil {
@@ -142,8 +141,7 @@ func TestGuardedFilePVMatchesCanonicalVoteVectors(t *testing.T) {
 	}
 }
 
-// Pin the stock verifier's inclusive half-order boundary. Recovering each
-// synthetic signature's own key isolates scalar canonicality from signer match.
+// Recovering each synthetic signature's own key isolates scalar canonicality from signer match.
 func TestNativeFilePVPublicKeyLowSInteropBoundary(t *testing.T) {
 	dir := t.TempDir()
 	key, state := filepath.Join(dir, "key"), filepath.Join(dir, "state")
@@ -173,7 +171,6 @@ func TestNativeFilePVPublicKeyLowSInteropBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Use the same concrete stock public-key type persisted by our bootstrap.
 			if got := secp256k1eth.PubKey(pub.SerializeCompressed()).VerifySignature(msg, sig); got != c.want {
 				t.Fatalf("low-s boundary accepted=%v want=%v", got, c.want)
 			}
@@ -188,8 +185,7 @@ func TestNativeFilePVPublicKeyLowSInteropBoundary(t *testing.T) {
 	}
 }
 
-// A logged chain whose state is missing is lost signing state (RECOV-8.2-3): serving exits 3
-// and never recreates it, even for an existing registered key.
+// RECOV-8.2-3.
 func TestRuntimeNeverRecreatesMissingStateForExistingNativeKey(t *testing.T) {
 	_, key, state := filePV(t)
 	before, err := os.ReadFile(key)

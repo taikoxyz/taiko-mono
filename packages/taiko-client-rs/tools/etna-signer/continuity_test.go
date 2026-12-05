@@ -33,8 +33,7 @@ func reportJSON(proc *cometProcess) any {
 	return report
 }
 
-// serveSupervisor serves the supervisor channel at a fresh socket to signer children of this
-// test process, which runs their Comet listeners: every comet query is answered with report().
+// serveSupervisor serves the supervisor channel at a fresh socket, answering comet with report().
 func serveSupervisor(t *testing.T, report func() *cometProcess) string {
 	t.Helper()
 	path := filepath.Join(shortTemp(t), "supervisor.sock")
@@ -79,8 +78,6 @@ func serveSupervisor(t *testing.T, report func() *cometProcess) string {
 	return path
 }
 
-// reportsComet is a report function for the in-process listener of this test process on
-// instance.
 func reportsComet(instance string) func() *cometProcess {
 	return func() *cometProcess {
 		proc := testComet()
@@ -92,16 +89,14 @@ func reportsComet(instance string) func() *cometProcess {
 // otherInstance is another home's store instance.
 const otherInstance = "ffeeddccbbaa99887766554433221100"
 
-// session is one signer-to-Comet connection's view through the gate: a fresh transport (a new
-// cometConn) reporting proc, at the eligible height the trust peer reports.
+// session is one signer-to-Comet connection seen through the gate.
 type session struct {
 	t      *testing.T
 	g      *gate
 	signer *guardedPV
 }
 
-// sessionFor admits nothing yet: it is a fresh transport to proc served by signer, with trust
-// Ready at *eligible.
+// sessionFor is a fresh, not yet admitted transport to proc, with trust Ready at *eligible.
 func sessionFor(t *testing.T, signer *guardedPV, proc cometProcess, eligible *atomic.Uint64) *session {
 	t.Helper()
 	path := control(t, func(map[string]any) any { return snapshotAt(true, eligible.Load()) })
@@ -119,7 +114,6 @@ func (s *session) request(request pv.Message) ([]byte, *pv.RemoteSignerError) {
 	return released(response)
 }
 
-// signs requires a signature.
 func (s *session) signs(request pv.Message) []byte {
 	s.t.Helper()
 	signature, remote := s.request(request)
@@ -129,7 +123,6 @@ func (s *session) signs(request pv.Message) []byte {
 	return signature
 }
 
-// refuses requires an explicit refusal mentioning reason.
 func (s *session) refuses(request pv.Message, reason string) {
 	s.t.Helper()
 	signature, remote := s.request(request)
@@ -138,7 +131,6 @@ func (s *session) refuses(request pv.Message, reason string) {
 	}
 }
 
-// at is request at height h, round r.
 func at(request pv.Message, h int64, r int32) pv.Message {
 	if vote := request.GetSignVoteRequest(); vote != nil {
 		vote.Vote.Height, vote.Vote.Round = h, r
@@ -149,19 +141,16 @@ func at(request pv.Message, h int64, r int32) pv.Message {
 	return request
 }
 
-// persisted is the signer state on disk, as a restarted signer reads it.
 func persisted(t *testing.T, key, state string) signerState {
 	t.Helper()
 	return openPV(t, key, state).state
 }
 
-// restarted is a new signer process on the persisted state: nothing admitted yet.
 func restarted(t *testing.T, key, state string) *guardedPV {
 	t.Helper()
 	return openPV(t, key, state)
 }
 
-// otherProcess is a Comet process other than testComet on instance.
 func otherProcess(instance string) cometProcess {
 	proc := testComet()
 	proc.PID++
@@ -169,8 +158,7 @@ func otherProcess(instance string) cometProcess {
 	return proc
 }
 
-// RECOV-8.2-2: a never-used key/domain binds to the Comet store instance before its first
-// signature, durably, and keeps no floor.
+// RECOV-8.2-2: a new key binds durably before its first signature.
 func TestNewKeyBindsWithoutFloor(t *testing.T) {
 	_, key, state := filePV(t)
 	// filePV's own session bound it; start again from the unbound zero state.
@@ -197,10 +185,7 @@ func TestNewKeyBindsWithoutFloor(t *testing.T) {
 	}
 }
 
-// RECOV-8.2-2 (vector 2.g, ACCEPTANCE §2.4): a store rebuilt after a signature at H has a fresh
-// instance ID. The signer persists a floor of H + 1 before admitting the replacement session, and
-// then refuses every proposal and vote at H, nil votes, later rounds and identical retries
-// included, with the HRS unchanged; H + 1 signs once the app makes it eligible.
+// RECOV-8.2-2 vector 2.g: a rebuilt store fences every request at H, identical retries included.
 func TestRebuildAfterSignatureFencesThroughH(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
@@ -245,7 +230,6 @@ func TestRebuildAfterSignatureFencesThroughH(t *testing.T) {
 			if got.Floor != 2 || got.StoreInstance != rebuild.proc.StoreInstance || got.Height != 1 || got.Step != stepPrevote || !bytes.Equal(got.Signature, hrs.Signature) {
 				t.Fatalf("after the rebuild: floor %d instance %q HRS %d/%d", got.Floor, got.StoreInstance, got.Height, got.Step)
 			}
-			// H + 1 signs once the app has committed H.
 			eligible.Store(2)
 			defer eligible.Store(1)
 			s.signs(at(voteRequest(tm.PrevoteType, 0, true), 2, 0))
@@ -253,9 +237,7 @@ func TestRebuildAfterSignatureFencesThroughH(t *testing.T) {
 	}
 }
 
-// RECOV-8.2-2: an ID copied with an older database cannot establish continuity, and no restart
-// with an intact binding can either until same-height replay is established: a new Comet process
-// on the bound instance takes the floor too.
+// RECOV-8.2-2: a copied instance ID or a restart without established replay is fenced.
 func TestCopiedInstanceIDAndRestartDoNotRestoreContinuity(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
@@ -265,9 +247,7 @@ func TestCopiedInstanceIDAndRestartDoNotRestoreContinuity(t *testing.T) {
 		name string
 		proc cometProcess
 	}{
-		// The supervisor reports the bound ID again, as an older home copied with its ID would.
 		{"copied-id-new-process", otherProcess(testInstance)},
-		// A new signer process facing the same Comet process.
 		{"signer-restart-same-process", testComet()},
 	} {
 		t.Run(restart.name, func(t *testing.T) {
@@ -280,9 +260,7 @@ func TestCopiedInstanceIDAndRestartDoNotRestoreContinuity(t *testing.T) {
 	}
 }
 
-// SYNC-9-4: a reconnect to the same live Comet process repeats the binding check with the
-// durable HRS and floor intact, and fences nothing: the identical retry returns the saved
-// signature. Another process in the same signer's lifetime is fenced.
+// SYNC-9-4.
 func TestReconnectToTheSameProcessKeepsContinuity(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
@@ -298,14 +276,12 @@ func TestReconnectToTheSameProcessKeepsContinuity(t *testing.T) {
 	sessionFor(t, signer, otherProcess(testInstance), &eligible).refuses(voteRequest(tm.PrecommitType, 0, false), "durable floor")
 }
 
-// RECOV-8.2-2: rebinding never lowers the floor, and the old instance stays fenced after a
-// failover: binding back to it is another change, and the floor only rises.
+// RECOV-8.2-2.
 func TestFloorNeverLowersAndFailoverFencesTheOldInstance(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
 	eligible.Store(1)
 	sessionFor(t, signer, testComet(), &eligible).signs(voteRequest(tm.PrevoteType, 0, false))
-	// Failover to a standby home: floor 2, bound to the standby's instance.
 	standby := otherProcess(otherInstance)
 	s := sessionFor(t, restarted(t, key, state), standby, &eligible)
 	s.refuses(voteRequest(tm.PrecommitType, 0, false), "durable floor")
@@ -314,14 +290,11 @@ func TestFloorNeverLowersAndFailoverFencesTheOldInstance(t *testing.T) {
 	if got := persisted(t, key, state); got.Floor != 2 || got.Height != 2 {
 		t.Fatalf("standby: floor %d height %d", got.Floor, got.Height)
 	}
-	// The old instance comes back: it is fenced through the standby's last signature.
 	old := sessionFor(t, restarted(t, key, state), testComet(), &eligible)
 	old.refuses(at(voteRequest(tm.PrecommitType, 0, false), 2, 0), "durable floor")
 	if got := persisted(t, key, state); got.Floor != 3 || got.StoreInstance != testInstance {
 		t.Fatalf("old instance: floor %d instance %q", got.Floor, got.StoreInstance)
 	}
-	// A later rebinding at a lower last-signed height never lowers it (state edited back to H1
-	// with floor 3 stays at 3).
 	lower := persisted(t, key, state)
 	if err := os.WriteFile(state, lower.encode(), 0600); err != nil {
 		t.Fatal(err)
@@ -335,9 +308,7 @@ func TestFloorNeverLowersAndFailoverFencesTheOldInstance(t *testing.T) {
 	}
 }
 
-// The supervisor's report must name this transport's Comet: on a Unix transport its PID and
-// start time; a missing report or channel is pending and refused once the hold runs out; a
-// report that changes during one connection is refused. Nothing reaches the HRS.
+// A refused admission never reaches the HRS.
 func TestSessionAdmissionVerifiesTheSupervisorReport(t *testing.T) {
 	signer, key, state := filePV(t)
 	before := readFile(t, state)
@@ -367,18 +338,15 @@ func TestSessionAdmissionVerifiesTheSupervisorReport(t *testing.T) {
 			}
 		})
 	}
-	// The verified Unix peer signs.
 	s := sessionFor(t, signer, own, &eligible)
 	s.g.conn.Store(&cometConn{unix: true, pid: own.PID})
 	s.signs(voteRequest(tm.PrevoteType, 0, false))
-	// A report that changes during the connection is refused.
 	s.g.supervisor = reporting(func() cometProcess { p := own; p.StoreInstance = otherInstance; return p }())
 	s.refuses(voteRequest(tm.PrecommitType, 0, false), "changed during this transport connection")
 	_ = key
 }
 
-// A failed fsync while persisting a floor or a binding is uncertain state (RECOV-8.2-3): the
-// session is not admitted, the fence is written and the signer stops.
+// RECOV-8.2-3.
 func TestFloorPersistenceFailureIsUncertain(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
@@ -409,8 +377,6 @@ func TestFloorPersistenceFailureIsUncertain(t *testing.T) {
 	}
 }
 
-// The supervisor channel authenticates its peer: only the PID this signer was told (its parent
-// in production) may serve it, and replies must carry the schema and the request's id.
 func TestSupervisorChannelAuthenticatesItsPeer(t *testing.T) {
 	path := serveSupervisor(t, reportsComet(testInstance))
 	deadline := time.Now().Add(time.Second)
@@ -454,8 +420,7 @@ func TestSupervisorChannelAuthenticatesItsPeer(t *testing.T) {
 	}
 }
 
-// randomRequest is a vote or proposal at heights 1..3 and rounds 0..2, for a nil block or one of
-// two blocks, at one of two timestamps.
+// randomRequest is a vote or proposal at heights 1..3, rounds 0..2, three blocks, two timestamps.
 func randomRequest(random *rand.Rand) pv.Message {
 	h, r := int64(1+random.Intn(3)), int32(random.Intn(3))
 	block := random.Intn(3)
@@ -490,9 +455,6 @@ func randomRequest(random *rand.Rand) pv.Message {
 	return request
 }
 
-// The guarded signer applies stock FilePV's HRS rules exactly: the same request sequence through
-// stock FilePV and through it gives the same answers, signatures, extension signatures and
-// timestamps, and leaves the same HRS.
 func TestGuardedSignerMatchesStockFilePV(t *testing.T) {
 	random := rand.New(rand.NewSource(7))
 	var signed, refused, retried int
@@ -551,16 +513,13 @@ func TestGuardedSignerMatchesStockFilePV(t *testing.T) {
 	}
 }
 
-// testBinding is a live replay binding for a signature at height 1: the generation's initial
-// height, so the marker is #ENDHEIGHT 0 and the predecessor is genesis.
+// testBinding is a live replay binding at height 1: marker #ENDHEIGHT 0, genesis predecessor.
 func testBinding(length int64) replayBinding {
 	return replayBinding{Marker: 0, Length: length, Digest: bytes.Repeat([]byte{byte(length)}, 32)}
 }
 
-// replayRig is a signer restarted on a new Comet process of the bound home after it signed
-// saved, whose live binding the supervisor reported, with a supervisor whose startup check
-// verified that binding and pinned a longer startup prefix, and whose observer reports an open
-// replay attempt of height 1.
+// replayRig is a signer restarted on a new Comet process after signing saved, whose supervisor
+// verified the saved binding and reports an open replay attempt of height 1.
 type replayRig struct {
 	t                *testing.T
 	key, state       string
@@ -594,7 +553,6 @@ func newReplayRig(t *testing.T, saved pv.Message) *replayRig {
 	return r
 }
 
-// observe changes what the observer reports from now on.
 func (r *replayRig) observe(o replayObservation) {
 	r.reporter.observation = &o
 	r.s.g.supervisor = *r.reporter
@@ -612,11 +570,7 @@ func vote(typ tm.SignedMsgType, round int32, block byte, stamp int64) pv.Message
 	return request
 }
 
-// RECOV-8.2-2 vectors 2.e/2.k and SYNC-9-12 12.a, SYNC-9-13 13.e (signer response loss): the
-// saved prevote's reply was lost; the restarted pair replays from the verified predecessor, the
-// request repeating the saved HRS with only another timestamp gets the saved signature and
-// timestamp and confirms the decision, and the first precommit is signed during that replay and
-// persisted with the pinned startup prefix. After the replay ends the session continues live.
+// RECOV-8.2-2 vectors 2.e/2.k, SYNC-9-12 12.a, SYNC-9-13 13.e: the saved prevote's reply was lost.
 func TestReplayConfirmsTheSavedVoteAndSignsHigherHRS(t *testing.T) {
 	r := newReplayRig(t, vote(tm.PrevoteType, 0, 1, 100))
 	if r.floor() != 0 {
@@ -635,7 +589,6 @@ func TestReplayConfirmsTheSavedVoteAndSignsHigherHRS(t *testing.T) {
 	if got := persisted(t, r.key, r.state); got.Step != stepPrecommit || got.Replay == nil || !got.Replay.equal(r.startup) || got.Floor != 0 {
 		t.Fatalf("the replayed precommit was not bound to the startup prefix: %+v floor %d", got.Replay, got.Floor)
 	}
-	// Replay: Done; the confirmed session goes on live, with live bindings.
 	r.observe(replayObservation{Attempt: 1, Height: 1})
 	r.s.signs(vote(tm.PrevoteType, 1, 1, 400))
 	if got := persisted(t, r.key, r.state); got.Round != 1 || got.Replay == nil || got.Replay.Length != 500 {
@@ -643,9 +596,7 @@ func TestReplayConfirmsTheSavedVoteAndSignsHigherHRS(t *testing.T) {
 	}
 }
 
-// Fresh signing at the replayed height stays closed until the saved decision is confirmed, and
-// an unconfirmed request outside an authenticated attempt (stock fell through on a replay error,
-// vector 2.j; a skipped replay) raises the durable floor, after which nothing at H signs.
+// Vector 2.j.
 func TestUnconfirmedReplayFencesOutsideTheAttempt(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -674,10 +625,8 @@ func TestUnconfirmedReplayFencesOutsideTheAttempt(t *testing.T) {
 	}
 }
 
-// Vector 2.m/2.n: after a proposal, a request at that proposal HRS marks progress to the propose
-// step only. The identical proposal gets the saved signature, a rebuilt one with another BlockID
-// or POLRound is refused, and no fresh vote at H is signed without independent confirmation,
-// which this signer does not implement: when the attempt ends, H is fenced.
+// Vectors 2.m/2.n: a fresh vote after a proposal needs confirmation this signer does not
+// implement, so H is fenced when the attempt ends.
 func TestProposalReplayMarksProgressOnly(t *testing.T) {
 	proposal := func(block byte, pol int32) pv.Message {
 		request := at(proposalRequest(), 1, 1)
@@ -701,11 +650,7 @@ func TestProposalReplayMarksProgressOnly(t *testing.T) {
 	}
 }
 
-// Vectors 2.q/2.r: an upgraded app accepts a proposal it rejected, so replay asks for a block
-// prevote although the saved last signature is the nil precommit (2.q): the earlier HRS is
-// refused, the saved precommit's timestamp-only retry confirms, and higher HRS are admitted
-// after it. With only the nil prevote saved (2.r), the conflicting block prevote is refused and
-// fresh signing at H stays closed.
+// Vectors 2.q/2.r: an upgraded app now prevotes a block it rejected before.
 func TestUpgradedAppReplayAtTheSavedPrecommit(t *testing.T) {
 	t.Run("2.q", func(t *testing.T) {
 		r := newReplayRig(t, vote(tm.PrecommitType, 0, 0, 100))
@@ -725,13 +670,11 @@ func TestUpgradedAppReplayAtTheSavedPrecommit(t *testing.T) {
 	})
 }
 
-// Replay admission is cleared by a repair, a replay error, another attempt and a disconnect
-// (RECOV-8.2-2): a new attempt must confirm again against the latest durable HRS.
+// RECOV-8.2-2.
 func TestReplayAdmissionIsClearedAndMustConfirmAgain(t *testing.T) {
 	t.Run("disconnect", func(t *testing.T) {
 		r := newReplayRig(t, vote(tm.PrevoteType, 0, 1, 100))
 		r.s.signs(vote(tm.PrevoteType, 0, 1, 100))
-		// A reconnect to the same process clears the confirmation.
 		again := sessionFor(t, r.signer, otherProcess(testInstance), &r.eligible)
 		again.g.supervisor = *r.reporter
 		again.refuses(vote(tm.PrecommitType, 0, 1, 100), "stays closed until replay confirms")
@@ -755,9 +698,7 @@ func TestReplayAdmissionIsClearedAndMustConfirmAgain(t *testing.T) {
 	})
 }
 
-// Vector 2.l: a torn tail after all bound input keeps this start closed at H without a floor,
-// while stock repairs it; a transient refusal of a request at H (trust, a timeout) does the same,
-// as the supervisor's guarded restart retries it (SYNC-9-12).
+// Vector 2.l, SYNC-9-12: the supervisor's guarded restart retries these, so no floor is needed.
 func TestRecoverableInterruptionsKeepHClosedWithoutAFloor(t *testing.T) {
 	t.Run("torn-tail", func(t *testing.T) {
 		r := newReplayRig(t, vote(tm.PrevoteType, 0, 1, 100))
@@ -788,9 +729,6 @@ func TestRecoverableInterruptionsKeepHClosedWithoutAFloor(t *testing.T) {
 	})
 }
 
-// The startup check must verify exactly the saved binding: another binding, height or a startup
-// prefix that does not extend it opens no replay session, and the restart is fenced as without
-// one; an unavailable observer refuses the request at H without touching the state.
 func TestReplaySessionNeedsTheSavedBinding(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -821,9 +759,8 @@ func TestReplaySessionNeedsTheSavedBinding(t *testing.T) {
 	})
 }
 
-// armedSession is a session whose supervisor has armed the stop on a precommit, records the
-// signer's stop reports and computes live replay bindings, so the precommits it signs can be
-// confirmed by same-height replay.
+// armedSession is a session whose supervisor armed the stop, records stop reports and computes
+// live replay bindings.
 func armedSession(t *testing.T, signer *guardedPV, eligible *atomic.Uint64) (*session, *stopLog) {
 	t.Helper()
 	s := sessionFor(t, signer, testComet(), eligible)
@@ -842,10 +779,7 @@ func bound(proc cometProcess) staticReporter {
 	return reporter
 }
 
-// An armed stop closes only after a precommit that same-height replay can confirm after the
-// upgrade (RECOV-8.2-2): a precommit signed while the supervisor cannot compute its replay
-// binding, as the last signature at arming or a fresh one, leaves the gate open, and the next
-// precommit that carries a binding closes it.
+// RECOV-8.2-2: a precommit without a replay binding could not be confirmed after the upgrade.
 func TestStopOnPrecommitWaitsForAReplayablePrecommit(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
@@ -872,10 +806,7 @@ func TestStopOnPrecommitWaitsForAReplayablePrecommit(t *testing.T) {
 	s.refuses(vote(tm.PrevoteType, 3, 1, 100), "stopped after its precommit")
 }
 
-// START-10.1-14b, RECOV-8.2-2 vector 2.p: armed for a planned ruleset upgrade after the old app
-// rejected a proposal and prevoted nil at H, the signer still signs the prevote, then persists
-// and returns the next precommit, nil included, as its last signature and closes: every later
-// request, its own retry included, is refused, and the stop is reported once.
+// START-10.1-14b, RECOV-8.2-2 vector 2.p.
 func TestStopOnPrecommitClosesAfterIt(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
@@ -901,8 +832,6 @@ func TestStopOnPrecommitClosesAfterIt(t *testing.T) {
 	}
 }
 
-// If a precommit already is the last signature, arming closes the gate under the same signing
-// lock: at once from the supervisor poll, before any later request.
 func TestStopOnPrecommitWhenThePrecommitIsAlreadyLast(t *testing.T) {
 	signer, _, _ := filePV(t)
 	var eligible atomic.Uint64
@@ -925,8 +854,6 @@ func TestStopOnPrecommitWhenThePrecommitIsAlreadyLast(t *testing.T) {
 	s.refuses(vote(tm.PrevoteType, 1, 0, 100), "stopped after its precommit")
 }
 
-// Without the armed stop a precommit closes nothing; arming waits for the next precommit, and a
-// repeat of a saved prevote does not count.
 func TestStopOnPrecommitWaitsForAPrecommit(t *testing.T) {
 	signer, _, _ := filePV(t)
 	var eligible atomic.Uint64

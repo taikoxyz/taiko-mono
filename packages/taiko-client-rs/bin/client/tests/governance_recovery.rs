@@ -28,28 +28,22 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
     checkpoint_roundtrip(true, false, false).await
 }
 
-/// The recovery blanks the pending forced inclusion entry, which stays pending until its delay
-/// elapses, and the recovered generation, signed by the origin fallback keys, lands.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn governance_recovery_blanks_fi_and_lands() -> Result<()> {
     checkpoint_roundtrip(false, true, false).await
 }
 
-/// Imports a delayed generation-one full node at the fixed recovery origin (s = 6: no app state,
-/// InitChain builds it) and at a later landing s, the height after the stock snapshot (an
-/// ordinary import), and runs each as an ordinary node.
+/// Imports at the fixed origin (s = 6, InitChain builds app state) and at a later landing.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn checkpoint_import_recovered_fixed_and_landed_points_continue_stock() -> Result<()> {
     checkpoint_roundtrip(true, false, true).await
 }
 
-/// Lands c = 6, stops the original validator, recovers at c and runs generation one on fresh
-/// stores until it lands. With `history`, it also keeps the original blocks 1 to 6, builds an
-/// unpromoted candidate on c and, without an import, joins a full node after the landing.
-/// `clear_fi` blanks the pending forced inclusion entry instead of letting the recovered
-/// generation include it; `with_import` imports the recovered generation's checkpoints.
+/// Lands c = 6, recovers at c and runs generation one on fresh stores until it lands. `history`
+/// also builds an unpromoted candidate on c and joins a full node; `clear_fi` blanks the pending
+/// forced inclusion; `with_import` imports the recovered checkpoints.
 async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) -> Result<()> {
     test_harness::init_tracing();
     let f = ContractFixture::deploy_config(1, 120).await?;
@@ -64,8 +58,7 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
     let mut commands = Commands::new(&f, &c)?;
     if with_import {
         support::checkpoint_import::enable_recovery_archive(&mut commands)?;
-        // The import lands exactly the height after its stock snapshot (`--land-to`), so the
-        // recovered node runs no lander that could land past it first.
+        // The import lands exactly via `--land-to`; no lander may land past it first.
         commands.lander = false;
     }
     let result: Result<()> =
@@ -146,10 +139,8 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
             if history {
                 build_unpromoted_origin_candidate(&f, old_head.hash).await?;
             }
-            // The operator's restart on fresh stores: install, then app, supervisor and lander.
             let installed = commands.install_command(&plan, "first").await?;
-            // Runbook step 4: init-state gave the new chain_id its own zero HRS and log line
-            // beside the old chain's, whose HRS keeps its bytes (RECOV-8.2-1/8.2-5).
+            // RECOV-8.2-1/8.2-5: a new HRS domain; the old chain's HRS keeps its bytes.
             let new_chain = installed.chain_id()?;
             assert_ne!(new_chain, old_chain);
             assert_eq!(
@@ -209,8 +200,7 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
             );
             let stock = commands.dir.path().join("stock-state");
             let import_at = if with_import {
-                // The producer procedure: snapshot the stopped node, then land exactly the
-                // height s after the snapshot (docs/checkpoint-import.md).
+                // docs/checkpoint-import.md: snapshot, then land the height after it.
                 wait_committed(&c.cmt, 11, &mut node).await?;
                 node.stop().await?;
                 support::checkpoint_import::copy_stock_state(&installed.home, &stock)?;
@@ -234,8 +224,6 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
             assert_eq!(landed.generation, 1);
             assert!(landed.checkpoint_height > 6);
             let origin = landed.recovery.as_ref().context("authenticated recovery origin")?;
-            // The recovery origin names the list the fixture deployed, which signs c + 1 = 7,
-            // each key at power 1.
             assert_eq!(origin.fallback_keys_hash, f.fallback_keys.hash());
             let mut signers: Vec<_> = c
                 .cmt
@@ -319,7 +307,6 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
                 installed.home.join("data/priv_validator_state.json"),
             )?)?;
             assert_eq!(dummy["height"], "0", "stock local dummy never signs");
-            // An ordinary restart of the same stores, as after any operator stop.
             f.l2.restart().await?;
             let mut restarted = commands.start_recovered(&installed, "restart").await?;
             wait_committed(&c.cmt, 14, &mut restarted).await?;
@@ -386,8 +373,6 @@ async fn build_unpromoted_origin_candidate(
         params: &f.params,
         min_base_fee: protocol::shasta::constants::min_base_fee_for_chain(f.params.l2_chain_id),
     })?;
-    // All old writers are already stopped. This normal provided-list build creates a real
-    // candidate on c without importing it or changing the pinned EL's unwind configuration.
     let candidate =
         f.l2.engine()?
             .build_block(
@@ -413,13 +398,8 @@ async fn build_unpromoted_origin_candidate(
     Ok(())
 }
 
-/// Every generation starts on its origin record's fallback keys. The one validator's key is both
-/// the fallback key and, through a bond of two minStakes under a `minTotalStake` of two
-/// minStakes, the candidate's one member at its stake's power, which signs from X + 3, X being the
-/// registration's block. The original lander lands past that switch, the validator stops and
-/// governance recovers at the landed c. Generation one's c + 1 and c + 2 are signed by the origin
-/// record's fallback key at power 1, although c's state holds the usable candidate, and c + 1
-/// decides the candidate again for c + 3.
+/// Recovering at a c whose state holds a usable candidate: c + 1 and c + 2 are still signed by the
+/// origin fallback key, and the candidate signs again from c + 3.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn recovery_generation_starts_on_origin_fallback_keys() -> Result<()> {
@@ -429,7 +409,7 @@ async fn recovery_generation_starts_on_origin_fallback_keys() -> Result<()> {
     let staking = Staking::new(vec![f.l2.provider.clone()], f.params.staking).await?;
     let params = staking.params().await?;
     let stake = params.min_stake * U256::from(2);
-    // Before consensus starts, so every anchor of both generations proves the minimum.
+    // Before consensus starts, so every anchor proves the minimum.
     f.set_min_total_stake(stake).await?;
     mine_l1_blocks(&f.anvil.provider, 3).await?;
     let mut c = ContractConsensus::start_native(
@@ -472,8 +452,6 @@ async fn recovery_generation_starts_on_origin_fallback_keys() -> Result<()> {
             );
         }
         assert_eq!(c.cmt.signing_set(origin + 3).await?, candidate, "the candidate signs c + 3");
-        // c + 1's block-start call stored the snapshot that decided c + 3, with the bond that c's
-        // state holds.
         let (height, total, _) = staking.snapshot(BlockId::number(origin + 1)).await?;
         assert_eq!(height, U256::from(origin + 1), "the snapshot of c + 1");
         assert_eq!(total, stake, "the total stake in the snapshot of c + 1");
@@ -489,14 +467,8 @@ async fn recovery_generation_starts_on_origin_fallback_keys() -> Result<()> {
     result
 }
 
-/// The first DAO recovery sequence: `setMinTotalStake(2^256 − 1)` and `recover` in one proposal,
-/// executed in one L1 block. Before it, the one validator's key, the fallback key, is also the
-/// candidate's one member: a bond of one minStake, below the `minTotalStake` of two minStakes,
-/// leaves the fallback key signing until its owner tops it up by another minStake in block T, and
-/// the candidate signs from T + 3. After the recovery at the landed c, generation one's c + 1 and
-/// c + 2 are signed by the origin record's fallback key at power 1, and so is every later height:
-/// the snapshot of c + 1 still holds the bond, but every anchor of generation one proves
-/// 2^256 − 1, so no candidate is usable.
+/// `setMinTotalStake(2^256 − 1)` and `recover` in one L1 block: the snapshot still holds the bond,
+/// but no candidate is usable, so the origin fallback key signs every height.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn recovery_with_maximum_min_total_stake_stays_on_origin_fallback_keys() -> Result<()> {
@@ -507,7 +479,7 @@ async fn recovery_with_maximum_min_total_stake_stays_on_origin_fallback_keys() -
     let staking = Staking::new(vec![f.l2.provider.clone()], f.params.staking).await?;
     let params = staking.params().await?;
     let stake = params.min_stake * U256::from(2);
-    // Before consensus starts, so every anchor of generation zero proves the minimum.
+    // Before consensus starts, so every anchor proves the minimum.
     f.set_min_total_stake(stake).await?;
     mine_l1_blocks(p, 3).await?;
     let mut c = ContractConsensus::start_native(
@@ -580,12 +552,8 @@ async fn recovery_with_maximum_min_total_stake_stays_on_origin_fallback_keys() -
     result
 }
 
-/// The second DAO recovery sequence: `setFallbackKeys` with a replacement list, then `recover`.
-/// Two validators run generation zero, each key in the fallback key list at power 1. The DAO
-/// replaces the list with validator 1's key alone and recovers at the landed c, so generation
-/// one's origin record names the new list. Validator 1, that key's own instance, recovers onto
-/// fresh stores and signs c + 1, c + 2 and every later height alone at power 1; validator 0, whose
-/// key the list no longer holds, stays stopped.
+/// `setFallbackKeys` with validator 1's key alone, then `recover`: validator 1 signs every height
+/// of generation one alone while validator 0 stays stopped.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn recovery_after_replacing_fallback_keys_starts_on_the_new_keys() -> Result<()> {
@@ -618,7 +586,6 @@ async fn recovery_after_replacing_fallback_keys_starts_on_the_new_keys() -> Resu
         let plan = commands.prepare_command(1).await?;
         let installed = commands.install_command(&plan, "replaced").await?;
         let mut node = commands.start_recovered(&installed, "replaced").await?;
-        // Validator 1's installed home keeps its RPC address.
         let rpc = &c.peers[1];
         wait_committed(rpc, origin + 5, &mut node).await?;
         assert_eq!(rpc.abci_status().await?.generation, 1);
@@ -665,7 +632,6 @@ async fn governance_recovery_zero_origin_and_second_generation_preserve_archives
     let old_wal = fs::read(c.comet_home(0).join("data/cs.wal/wal"))?;
     let result: Result<()> = async {
         recover_and_finalize(&f, 0, 0).await?;
-        // Generation one runs without a lander, so nothing lands before the second recovery.
         commands.lander = false;
         let first_plan = commands.prepare_command(1).await?;
         let first_installed = commands.install_command(&first_plan, "g1").await?;
@@ -681,7 +647,7 @@ async fn governance_recovery_zero_origin_and_second_generation_preserve_archives
         commands.lander = true;
         let second_plan = commands.prepare_command(2).await?;
         assert_ne!(fs::read(&first_plan)?, fs::read(&second_plan)?);
-        // A new generation always gets fresh stores; the old ones stay as archives (RECOV-8-14).
+        // RECOV-8-14
         let second_installed = commands.install_command(&second_plan, "g2").await?;
         let mut second = commands.start_recovered(&second_installed, "generation-two-zero").await?;
         wait_committed(&c.cmt, 1, &mut second).await?;
@@ -710,7 +676,6 @@ async fn governance_recovery_zero_origin_and_second_generation_preserve_archives
         for (path, bytes) in first_domain {
             assert_eq!(fs::read(path)?, bytes);
         }
-        // One HRS per full chain_id, in initialization order; none is ever reset.
         assert_eq!(
             fs::read_to_string(test_harness::signer_domains_log(
                 &f.signer_storage.path().join("0")
@@ -736,7 +701,7 @@ async fn governance_recovery_zero_origin_and_second_generation_preserve_archives
     result
 }
 
-/// Every chain_id's HRS state of validator 0, one `<chain_id>.json` per initialized chain.
+/// Validator 0's `<chain_id>.json` HRS files.
 fn archived_domain_states(f: &ContractFixture) -> Result<Vec<(std::path::PathBuf, Vec<u8>)>> {
     let mut states = snapshot(&[&f.signer_storage.path().join("0/hrs")])?;
     states.retain(|(path, _)| path.extension().is_some_and(|ext| ext == "json"));
@@ -781,7 +746,6 @@ async fn governance_recovery_linux_comet_uid_reads_p2p_and_cannot_read_registere
     }
     let result: Result<()> = async {
         recover_and_finalize(&f, 0, 0).await?;
-        // In the runtime: prepare, install, chown the home to the Comet UID, then restart.
         runtime.prepare_and_install(&commands).await?;
         let mut node = runtime.start_recovered(&f, &commands).await?;
         wait_committed(&c.cmt, 1, &mut node).await?;

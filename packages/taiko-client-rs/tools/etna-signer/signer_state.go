@@ -13,14 +13,9 @@ import (
 	tm "github.com/cometbft/cometbft/proto/tendermint/types"
 )
 
-// signerStateSchema is the version of a chain's persisted signer state. Schema 3 keeps stock
-// FilePV's HRS fields (height, round, step, signature, signbytes, encoded as stock FilePV
-// encodes them) and adds, in the same file and the same atomic write, the RECOV-8.2-2
-// continuity binding: the chain ID, the store instance the key is bound to, the minimum signable
-// height and the replay binding of the last signature. The stock FilePV state that earlier
-// signers wrote has no schema; it and every other schema are refused without migration.
-// Schema 3 has the fields of schema 2: the bump refuses every state an earlier release wrote, so
-// a deployment of this release starts from fresh signer states, never from migrated ones.
+// signerStateSchema is the persisted signer state version: stock FilePV's HRS plus the
+// RECOV-8.2-2 continuity binding, written atomically together. Any other schema is refused
+// without migration.
 const signerStateSchema = 3
 
 // storeInstanceLen is the length of a store instance ID: 128 random bits as lowercase hex.
@@ -30,29 +25,25 @@ const storeInstanceLen = 32
 type signerState struct {
 	Schema  int32  `json:"schema"`
 	ChainID string `json:"chain_id"`
-	// The stock FilePV HRS (RECOV-8.2-1, SYNC-9-13): the last signed height, round and step,
-	// its canonical sign bytes and its signature.
+	// The stock FilePV HRS (RECOV-8.2-1, SYNC-9-13).
 	Height    int64             `json:"height"`
 	Round     int32             `json:"round"`
 	Step      int8              `json:"step"`
 	Signature []byte            `json:"signature,omitempty"`
 	SignBytes cmtbytes.HexBytes `json:"signbytes,omitempty"`
-	// StoreInstance is the consensus store instance the key is bound to in this domain: empty
-	// until the first session binds it, which happens before the first signature (RECOV-8.2-2).
+	// StoreInstance is the bound store instance; empty until bound before the first signature
+	// (RECOV-8.2-2).
 	StoreInstance string `json:"store_instance"`
-	// Floor is the minimum signable height. It never decreases, and every proposal and vote
-	// below it, nil votes included, is refused before the HRS changes (RECOV-8.2-2).
+	// Floor is the minimum signable height; it never decreases, and everything below it, nil votes
+	// included, is refused (RECOV-8.2-2).
 	Floor int64 `json:"floor"`
-	// Replay binds the last signature to its committed predecessor and to the flushed WAL
-	// prefix that stock replay needs to repeat it; null when same-height replay is unavailable.
+	// Replay binds the last signature to its predecessor and WAL prefix; null when same-height
+	// replay is unavailable.
 	Replay *replayBinding `json:"replay"`
 }
 
-// replayBinding is the RECOV-8.2-2 binding of the last signing decision at height H to the WAL
-// that can replay it: the bytes following the predecessor end-height marker (`#ENDHEIGHT H-1`,
-// or `#ENDHEIGHT 0` at the generation's initial height) through the input record that triggered
-// the signature, by length and SHA-256, and the predecessor block's hash (empty at the
-// generation's initial height).
+// replayBinding binds the last signature at H to the WAL bytes after `#ENDHEIGHT H-1` (0 at the
+// initial height), by length and SHA-256, and to the predecessor hash (RECOV-8.2-2).
 type replayBinding struct {
 	Marker      int64             `json:"marker"`
 	Predecessor cmtbytes.HexBytes `json:"predecessor"`
@@ -101,10 +92,7 @@ func validStoreInstance(id string) bool {
 var stateFields = map[string]bool{"schema": true, "chain_id": true, "height": true, "round": true, "step": true, "signature": false, "signbytes": false, "store_instance": true, "floor": true, "replay": true}
 
 // parseSignerState decodes and authenticates chain's state. Unsigned means exactly the zero
-// state, never an arbitrary HRS; a signed HRS must carry the signature of the registered or
-// fallback key over chain's canonical sign bytes for that height and round. Duplicate, unknown or
-// missing keys, a missing or other schema (no migration), another chain ID, an invalid store
-// instance, a floor above H + 1 and an inconsistent replay binding are all ambiguous.
+// state; anything inconsistent is ambiguous.
 func parseSignerState(raw []byte, chain string, pub crypto.PubKey) (signerState, error) {
 	var s signerState
 	if err := uniqueJSON(json.NewDecoder(bytes.NewReader(raw))); err != nil {
@@ -156,8 +144,7 @@ func parseSignerState(raw []byte, chain string, pub crypto.PubKey) (signerState,
 	if err := authenticateHRS(s, chain, pub); err != nil {
 		return s, err
 	}
-	// Binding precedes the first signature, and a floor is raised to at most H + 1 at a fence;
-	// every later signature is at or above it.
+	// Binding precedes the first signature; a fence raises the floor to at most H + 1.
 	if s.StoreInstance == "" {
 		return s, errors.New("a signed state must be bound to a store instance")
 	}
@@ -172,9 +159,7 @@ func parseSignerState(raw []byte, chain string, pub crypto.PubKey) (signerState,
 	return s, nil
 }
 
-// authenticateHRS checks a signed HRS with stock codecs: the registered or fallback key's
-// signature over the canonical sign bytes, whose type, chain ID, height and round must match the
-// HRS.
+// authenticateHRS checks the key's signature over sign bytes that must match the HRS.
 func authenticateHRS(s signerState, chain string, pub crypto.PubKey) error {
 	if s.Height <= 0 || s.Round < 0 || len(s.Signature) == 0 || len(s.SignBytes) == 0 || !pub.VerifySignature(s.SignBytes, s.Signature) {
 		return errors.New("ambiguous or unauthentic HRS")

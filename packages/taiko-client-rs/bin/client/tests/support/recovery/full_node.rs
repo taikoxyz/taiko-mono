@@ -18,16 +18,14 @@ pub async fn join_after_landing(
 ) -> Result<()> {
     let el = StandaloneReth::start().await?;
     let engine = el.engine()?;
-    // Import only the usable c prefix, without manufacturing any app/Comet state. The delayed
-    // node must genuinely replay recovered blocks to its independently finalized checkpoint.
+    // Only the c prefix; the delayed node must replay the recovered blocks itself.
     for block in old_blocks {
         assert_eq!(engine.new_payload(block).await?, PayloadVerdict::Valid);
         let hash = block.header.hash_slow();
         assert_eq!(engine.forkchoice(hash, hash, hash).await?, PayloadVerdict::Valid);
     }
     let mut commands = Commands::new(f, c)?;
-    // The full node's own stock template: no signer, the validator as its persistent peer and
-    // the node key every validator lists as an inbound peer.
+    // No signer; the node key every validator lists as an inbound peer.
     let template = commands.dir.path().join("full-node-template");
     fs::create_dir_all(template.join("config"))?;
     write_private(
@@ -63,7 +61,7 @@ pub async fn join_after_landing(
     commands.lander = false;
     commands.l2_http = el.http.clone();
     commands.l2_auth = el.auth.clone();
-    // This separately imported EL has its own writer domain; the validator stays live.
+    // A separate EL, so its own writer domain.
     commands.engine_control_dir = commands.dir.path().canonicalize()?.join("engine-control");
     let result = async {
         // prepare reads the EL state at c from this node's own EL (SYNC-9-16).

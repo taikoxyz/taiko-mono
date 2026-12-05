@@ -16,12 +16,10 @@ use std::{
 /// Maximum accepted plan size in bytes.
 const MAX_PLAN_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The one [`RecoveryPlan`] schema; a plan of any other schema is refused, never migrated.
-/// Schema 3 carries the origin's forced inclusion delay and maximum anchor age and a version 3
-/// recovery witness.
+/// The one [`RecoveryPlan`] schema; any other is refused, never migrated.
 pub const RECOVERY_PLAN_SCHEMA: u32 = 3;
 
-/// Exhaustive serializable ChainParams, validated through the consensus implementation.
+/// Serializable ChainParams.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Deployment {
@@ -29,7 +27,7 @@ pub struct Deployment {
     pub l2_chain_id: u64,
     /// Authenticated Inbox address.
     pub inbox: Address,
-    /// The `EtnaStaking` proxy on L2, which the configuration hash commits.
+    /// The `EtnaStaking` proxy on L2.
     pub staking: Address,
     /// Full 256-bit L1 chain identifier.
     pub l1_chain_id: U256,
@@ -41,7 +39,7 @@ pub struct Deployment {
     pub block_gas_limit: u64,
 }
 impl From<&ChainParams> for Deployment {
-    /// Copies every configured field without narrowing identifiers.
+    /// Copies every field.
     fn from(p: &ChainParams) -> Self {
         Self {
             l2_chain_id: p.l2_chain_id,
@@ -55,7 +53,7 @@ impl From<&ChainParams> for Deployment {
     }
 }
 impl Deployment {
-    /// Restores and validates the exact original consensus parameters.
+    /// Restores and validates the consensus parameters.
     pub fn params(&self) -> Result<ChainParams, RecoveryCommandError> {
         let p = ChainParams {
             switch: None,
@@ -72,32 +70,26 @@ impl Deployment {
     }
 }
 
-/// What `prepare` authenticated on the node's own finalized L1, as one strict JSON document.
-/// It holds no endpoint, path or credential, so operators can compare and share it.
+/// What `prepare` authenticated on own finalized L1. It holds no endpoint, path or credential, so
+/// operators can share it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecoveryPlan {
     /// Always [`RECOVERY_PLAN_SCHEMA`].
     pub schema_version: u32,
-    /// Complete configured deployment identity.
+    /// Deployment identity.
     pub deployment: Deployment,
-    /// Canonical RecoveryWitness RLP, including the latest authenticated observation.
+    /// Canonical RecoveryWitness RLP, including the latest observation.
     pub witness: Bytes,
-    /// Independently verified fixed generation boundary (c, R, and the `fallbackKeysHash` and the
-    /// forced inclusion delay and maximum anchor age of its origin record).
+    /// The verified generation boundary.
     pub origin: RecoveryOrigin,
-    /// Exact deterministic Comet genesis JSON bytes.
+    /// Exact Comet genesis JSON bytes.
     pub genesis: Bytes,
 }
 
 impl RecoveryPlan {
-    /// Refuses a plan of another schema ([`RECOVERY_PLAN_SCHEMA`]), then decodes the canonical
-    /// witness and checks that the deployment, origin and genesis are exactly what it proves:
-    /// the genesis is the original document of the R
-    /// witness ([`abci::genesis::verify_original_genesis`]: chain_id of the generation,
-    /// initial_height c+1, genesis_time R.timestamp, the keys of the list whose hash the origin
-    /// record holds, each at power 1, and app_hash appHash(c) of ELHash(c) and their genesis
-    /// validator state), for this plan's origin and witness.
+    /// Refuses another schema, then checks that the deployment, origin and genesis are exactly
+    /// what the canonical witness proves.
     pub fn validate(&self) -> Result<RecoveryWitness, RecoveryCommandError> {
         if self.schema_version != RECOVERY_PLAN_SCHEMA {
             return Err(RecoveryCommandError::Parse("plan schema"));
@@ -128,8 +120,8 @@ impl RecoveryPlan {
         Ok(witness)
     }
 
-    /// Creates `path` (never an existing one) with mode 0600, and makes its contents and its
-    /// directory entry durable. A crash can leave a torn file, which [`Self::load`] refuses.
+    /// Durably creates `path` (never an existing one) with mode 0600. A crash can leave a torn
+    /// file, which [`Self::load`] refuses.
     pub fn write_new(&self, path: &Path) -> Result<(), RecoveryCommandError> {
         let bytes =
             serde_json::to_vec_pretty(self).map_err(|_| RecoveryCommandError::Parse("plan"))?;

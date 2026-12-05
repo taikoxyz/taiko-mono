@@ -1,4 +1,4 @@
-//! Install actual authenticated headers, without fabricating a genesis-to-checkpoint prefix.
+//! Install authenticated headers; no genesis-to-checkpoint prefix is fabricated.
 
 use std::{fmt::Display, fs::File, path::Path};
 
@@ -16,12 +16,12 @@ use reth_static_file_types::{SegmentHeader, SegmentRangeInclusive, StaticFileSeg
 
 use crate::{ImportError, VerifiedHeaders, state::existing_directory};
 
-/// Convert a pinned storage/codec failure into a non-publishing local import error.
+/// Map a storage or codec failure to an import error.
 fn db_error(error: impl Display) -> ImportError {
     ImportError::Database(error.to_string())
 }
 
-/// Flush both file contents and the containing directory before exposing new paths.
+/// Sync every file in `directory`, then the directory itself.
 fn sync_files(directory: &Path) -> Result<(), ImportError> {
     for entry in std::fs::read_dir(directory)? {
         let entry = entry?;
@@ -34,7 +34,7 @@ fn sync_files(directory: &Path) -> Result<(), ImportError> {
     Ok(())
 }
 
-/// Append exactly the compact column encoding used by the pinned stock static writer.
+/// Append one column in the stock static writer's compact encoding.
 fn append_compact<T: Compact>(
     writer: &mut NippyJarWriter<SegmentHeader>,
     value: &T,
@@ -44,7 +44,7 @@ fn append_compact<T: Compact>(
     writer.append_column(Some(Ok(bytes))).map_err(db_error)
 }
 
-/// Create one real contiguous header jar, whose first row may start after a pruned gap.
+/// Write one contiguous header jar; its first row may follow a pruned gap.
 fn write_header_jar(directory: &Path, headers: &[Header]) -> Result<(), ImportError> {
     let first = headers.first().ok_or(ImportError::Invalid("empty header jar"))?;
     let last = headers.last().expect("nonempty slice checked");
@@ -67,11 +67,9 @@ fn write_header_jar(directory: &Path, headers: &[Header]) -> Result<(), ImportEr
     Ok(())
 }
 
-/// Replace header jars and both directions of canonical lookup in unpublished offline staging.
+/// Replace header jars and both canonical lookups in unpublished staging.
 ///
-/// The caller owns fresh staging and must verify actual state/code, sanitize auxiliary data,
-/// run normal provider consistency/startup checks, then publish its cross-store boundary.
-/// Failure leaves staging incomplete; it grants no permission to start an EL or signer.
+/// The caller still verifies state and code and runs the provider checks before publishing.
 pub fn install_headers(
     database: &Path,
     static_files: &Path,

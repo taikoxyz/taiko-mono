@@ -11,8 +11,7 @@ import (
 	"github.com/syndtr/goleveldb/leveldb/opt"
 )
 
-// ErrExportValStateMismatch means a stock state for the exact checkpoint predecessor
-// disagrees with the app's authenticated validator state. The producer must alert.
+// ErrExportValStateMismatch means stock state disagrees with the app's; the producer must alert.
 var ErrExportValStateMismatch = errors.New("validator-state preimage disagrees with stock CometBFT")
 
 // ExportIdentity binds a stock snapshot to the authenticated header at s.
@@ -24,13 +23,9 @@ type ExportIdentity struct {
 	AppHash       []byte
 }
 
-// VerifyExportState reads, read-only, the stock State an independent node's stopped or
-// snapshotted goleveldb state store holds: Store.Load(), the state immediately after its height,
-// which at the origin is the state after InitChain. It must be labelled with identity's height,
-// chain and predecessor, and its Validators and NextValidators, stored proposers included, must
-// equal the preimage's (DATA-5.4-8). A later state, a historical LoadValidators, /validators or an
-// app's copy cannot stand in: LoadValidators may rebuild priorities with different rescaling
-// (SYNC-9-5c).
+// VerifyExportState checks, read-only, that a stopped stock state store's Store.Load() matches
+// identity and the preimage's sets, stored proposers included (DATA-5.4-8). LoadValidators
+// cannot stand in: it may rebuild priorities with different rescaling (SYNC-9-5c).
 func VerifyExportState(dataDir string, preimage []byte, identity ExportIdentity) error {
 	height, current, next, err := DecodeValState(preimage)
 	if err != nil {
@@ -49,15 +44,12 @@ func VerifyExportState(dataDir string, preimage []byte, identity ExportIdentity)
 // SnapshotReport is what snapshot-height prints for a stopped stock state snapshot.
 type SnapshotReport struct {
 	ChainID string `json:"chain_id"`
-	// LastBlockHeight is the height x whose committed state the snapshot holds, so it serves
-	// the export of checkpoint s = x + 1.
+	// LastBlockHeight is the committed height x; the snapshot serves checkpoint x + 1.
 	LastBlockHeight int64 `json:"last_block_height"`
 }
 
-// SnapshotHeight reads, read-only, the height of the committed state that a stopped or
-// snapshotted stock state store holds. Stock CometBFT cannot stop at a chosen height, so the
-// producer reads the height of the snapshot it took and lands exactly the checkpoint after it
-// (DATA-5.4-8).
+// SnapshotHeight reads the committed height of a stopped stock state store; stock cannot stop
+// at a chosen height (DATA-5.4-8).
 func SnapshotHeight(dataDir string) (SnapshotReport, error) {
 	stock, err := loadStockState(dataDir)
 	if err != nil {
@@ -70,8 +62,7 @@ func SnapshotHeight(dataDir string) (SnapshotReport, error) {
 	return SnapshotReport{ChainID: stock.ChainID, LastBlockHeight: height}, nil
 }
 
-// loadStockState opens the goleveldb state store in dataDir read-only and loads the
-// exact committed state.
+// loadStockState loads the committed state from dataDir's goleveldb store, read-only.
 func loadStockState(dataDir string) (sm.State, error) {
 	db, err := dbm.NewGoLevelDBWithOpts("state", dataDir, &opt.Options{ReadOnly: true, ErrorIfMissing: true})
 	if err != nil {
@@ -85,9 +76,8 @@ func loadStockState(dataDir string) (sm.State, error) {
 	return stock, nil
 }
 
-// committedHeight is the height whose committed state stock holds. Stock represents the state
-// after InitChain with a zero LastBlockHeight even when the first consensus height is greater
-// than one; that state is the one at InitialHeight - 1.
+// committedHeight is the height of stock's committed state; the post-InitChain state, stored
+// with LastBlockHeight 0, is at InitialHeight - 1.
 func committedHeight(stock sm.State) (int64, error) {
 	switch {
 	case stock.IsEmpty():
@@ -124,9 +114,7 @@ func verifyExportState(stock sm.State, identity ExportIdentity, current, next *t
 	return nil
 }
 
-// sameExportSet compares one set of the stock State with the preimage's: every member's key,
-// power and priority in canonical order, and the stored proposer with its key, power and
-// priority (DATA-5.4-8).
+// sameExportSet compares members and stored proposer by key, power and priority (DATA-5.4-8).
 func sameExportSet(a, b *types.ValidatorSet) bool {
 	if a == nil || b == nil || a.Proposer == nil || b.Proposer == nil ||
 		len(a.Validators) != len(b.Validators) || !sameValidator(a.Proposer, b.Proposer) {

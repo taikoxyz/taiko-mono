@@ -28,7 +28,7 @@ pub(crate) struct LanderCtx {
     pub planter: Planter,
     /// The EL whose head is landed (node 0).
     pub l2: RootProvider,
-    /// Native committed history corresponding to the execution checkpoint.
+    /// Node 0's CometBFT RPC, for the checkpoint's Comet hash.
     pub cmt: crate::CmtClient,
 }
 
@@ -37,8 +37,7 @@ pub(crate) struct LanderCtx {
 struct Switches {
     /// While set, ticks write nothing.
     paused: AtomicBool,
-    /// Held by the task for the whole of a tick, from its pause check until its last write is
-    /// mined, so that [`Lander::pause`] can wait out a tick in flight.
+    /// Held for a whole tick so that [`Lander::pause`] can wait out a tick in flight.
     tick: Mutex<()>,
 }
 
@@ -59,12 +58,10 @@ impl Lander {
         Self { switches, task }
     }
 
-    /// Pauses landing and returns once a tick already in flight has finished (its writes
-    /// mined), so no landing happens after it returns.
+    /// Pauses landing; returns once a tick in flight has finished.
     pub(crate) async fn pause(&self) {
         self.switches.paused.store(true, Ordering::SeqCst);
-        // A tick that read `paused` before the store holds the lock until it is done; one that
-        // takes the lock after this point sees the pause.
+        // A tick that read `paused` before the store holds the lock until it is done.
         drop(self.switches.tick.lock().await);
     }
 
@@ -118,7 +115,7 @@ async fn tick(ctx: &LanderCtx, landed: &mut Landed) -> Result<()> {
             .get_block_by_number(BlockNumberOrTag::Number(target))
             .await?
             .with_context(|| format!("L2 block {target} missing"))?;
-        // The start record holds Comet hash 0; a later record holds the node's own Comet hash.
+        // The start record holds Comet hash 0.
         let comet_hash = if target == 0 {
             alloy_primitives::B256::ZERO
         } else {

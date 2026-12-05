@@ -1,5 +1,4 @@
-//! The recovery commands and the restarted roles inside one disposable Linux runtime, with stock
-//! Comet as the packaged Comet UID.
+//! Recovery and the restarted roles inside one disposable Linux container.
 use super::{Commands, RecoveredNode, package, process::Process};
 use crate::contracts_support::ContractFixture;
 use anyhow::{Context, Result, ensure};
@@ -59,9 +58,7 @@ impl LinuxRuntime {
         this.docker(&["network", "connect", f.l2.docker_network(), &this.name])?;
         this.exec(&["mkdir", "-m", "700", "/fixture"])?;
         this.exec(&["mkdir", "-m", "755", "/comet-homes"])?;
-        // These are stopped inputs, copied unchanged: the registered key, every chain's HRS and
-        // the domains log move together. This fixture transplant is not a production app or
-        // signing-state importer.
+        // Stopped inputs, copied unchanged; the key, every HRS and the domains log move together.
         let signer = f.signer_storage.path().join("0");
         ensure!(
             test_harness::signer_domains_log(&signer).is_file() && signer.join("hrs").is_dir(),
@@ -77,8 +74,7 @@ impl LinuxRuntime {
         ] {
             this.copy(&source, target)?;
         }
-        // Only the original transport template changes, before prepare; no persisted app,
-        // Comet store, signing state or contract slot is edited.
+        // Only the transport template changes; no persisted store or state is edited.
         this.exec(&["python3", "-c", "from pathlib import Path; p=Path('/fixture/original-comet/config/config.toml'); p.write_text(p.read_text().replace('tcp://127.0.0.1:', 'tcp://0.0.0.0:')); p=Path('/fixture/original-comet/config/node_key.json'); p.chmod(0o600)"])?;
         Ok(this)
     }
@@ -109,7 +105,6 @@ impl LinuxRuntime {
         ])?;
         Ok(alloy_primitives::hex::decode(encoded.trim())?)
     }
-    /// The in-container node's own endpoint flags, spelled as for `abci`.
     fn endpoints(&self) -> Vec<String> {
         [
             "--l1.http",
@@ -138,8 +133,7 @@ impl LinuxRuntime {
         .completed()
         .await
     }
-    /// `prepare` and `install` inside the runtime, then hand the home to the Comet UID as the
-    /// packaged runbook does.
+    /// `prepare` and `install`, then hand the home to the Comet UID as the runbook does.
     pub async fn prepare_and_install(&self, commands: &Commands) -> Result<()> {
         let mut args = vec!["abci-recover".to_string(), "prepare".into()];
         args.extend(self.endpoints());
@@ -172,8 +166,7 @@ impl LinuxRuntime {
             report["installed"] == true && report["origin_height"] == commands.origin,
             "{report}"
         );
-        // The runbook's signer step: init-state for the new chain_id with the same key, state
-        // directory and domains log (RECOV-8.2-1/8.2-5).
+        // The runbook's signer step (RECOV-8.2-1/8.2-5).
         let chain = self.chain_id()?;
         let hrs = format!("{SIGNER}/hrs/{chain}.json");
         let log = format!("{SIGNER}/domains/domains.log");
@@ -193,7 +186,6 @@ impl LinuxRuntime {
         self.exec(&["chown", "-R", "10001:10001", HOME])?;
         Ok(())
     }
-    /// The installed generation's chain ID, from its genesis.
     fn chain_id(&self) -> Result<String> {
         let genesis: abci::GenesisDoc =
             serde_json::from_slice(&self.read(&format!("{HOME}/config/genesis.json"))?)?;
@@ -233,9 +225,8 @@ impl LinuxRuntime {
         })
         .await
         .context("recovered app never listened")??;
-        // The supervisor's environment from the one harness definition; the image supplies
-        // ETNA_SIGNER_BIN, the Comet UID and the official executable's manifest. The installed
-        // home is in the container, so its inbound peers are added here (LIMIT-12-2).
+        // The installed home is in the container, so its inbound peers are added here
+        // (LIMIT-12-2).
         let mut env: Vec<(String, String)> = test_harness::supervisor_command(
             Path::new(HOME),
             Path::new(APP),
@@ -252,9 +243,7 @@ impl LinuxRuntime {
             .and_then(toml::Value::as_str)
             .unwrap_or_default();
         env.push(("ETNA_P2P_INBOUND_PEER_IDS".into(), inbound.into()));
-        // The image's deployment manifest pins the production timeout_commit floor, above this
-        // test chain's cadence, so the supervisor checks a copy whose floor is the installed
-        // home's own timeout_commit.
+        // The image's manifest pins the production timeout_commit floor, above this chain's.
         let manifest = test_harness::test_comet_manifest(
             &self.read("/app/comet-manifest.json")?,
             &String::from_utf8(self.read(&format!("{HOME}/config/config.toml"))?)?,

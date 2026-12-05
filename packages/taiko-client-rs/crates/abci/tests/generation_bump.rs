@@ -1,9 +1,5 @@
-//! Docker scenario: planting `recoveryGeneration = 1` into the Inbox supersedes the generation-0
-//! chain. Once a proposal anchors at a final L1 block that carries the bump, the app sets
-//! terminal private trust and the supervisor durably stops Comet and its signer.
-//!
-//! The fake lander advances only `lastCheckpoint`, and every signing set is decided per block
-//! with no publication, so settlement never overwrites the planted generation.
+//! Docker scenario: planting `recoveryGeneration = 1` supersedes the generation-0 chain, and the
+//! supervisor durably stops Comet and its signer. The fake lander never overwrites the generation.
 
 use std::time::{Duration, Instant};
 
@@ -13,8 +9,7 @@ use alloy_provider::Provider;
 use anyhow::Context;
 use test_harness::{Devnet, DevnetSpec, InboxValues, extra_data_of, wait_until};
 
-/// Bound on the blocks committed after the planting: the bump lands in one L1 block and becomes
-/// final two blocks later (~3 s), the next proposal then anchors on it; 1 s cadence.
+/// The bump is final about 3 s after the planting; 1 s cadence.
 const MAX_BLOCKS_AFTER_PLANT: u64 = 8;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -61,7 +56,6 @@ async fn generation_bump_supersedes_the_chain() -> anyhow::Result<()> {
     assert!(stop <= planted_at + MAX_BLOCKS_AFTER_PLANT);
     eprintln!("generation bump durably latched at {stop}; no signatures or restarts");
 
-    // Every committed block is generation 0 and anchors below the bump.
     let l2 = devnet.l2_provider(0);
     assert_eq!(l2.get_block_number().await?, stop, "the EL moved past CometBFT");
     for h in 1..=stop {

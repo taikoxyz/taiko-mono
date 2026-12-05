@@ -12,29 +12,23 @@ use alloy_primitives::hex;
 use proptest::{collection::vec, prelude::*};
 use std::sync::OnceLock;
 
-/// The block every decision below is made at, unless a test names another.
 const H: u64 = 1_000;
 
-/// The compressed public key of private key 1: prefix 2 and the X of the secp256k1 generator.
+/// The compressed public key of private key 1.
 const K1: [u8; 33] = hex!("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
 
 fn k1() -> ConsensusKey {
     ConsensusKey::from_slice(&K1).unwrap()
 }
 
-/// `M`, the minimum total stake that H's anchor proves.
 fn m() -> U256 {
     U256::from(1_000_000u64)
 }
 
-/// The two words of a seat record holding `key` at `power`: `ckX`, then `ckPrefix` in bits 0–7
-/// and the power in bits 8–71.
 fn record(key: ConsensusKey, power: u64) -> [U256; 2] {
     [U256::from_be_bytes(key.x().0), U256::from(key.prefix()) | (U256::from(power) << 8)]
 }
 
-/// The candidate snapshot that the block-start call of `height` wrote, with total stake `total`
-/// and the given `(seat, record)` pairs; every other seat is empty.
 fn words(height: u64, total: U256, records: &[(usize, [U256; 2])]) -> StakingWords {
     let mut words = StakingWords::header_only(U256::from(height), total);
     for (seat, record) in records {
@@ -43,21 +37,18 @@ fn words(height: u64, total: U256, records: &[(usize, [U256; 2])]) -> StakingWor
     words
 }
 
-/// Distinct valid keys in ascending order, one per seed.
 fn sorted_keys(seeds: core::ops::Range<u64>) -> Vec<ConsensusKey> {
     let mut keys: Vec<_> = seeds.map(test_key).collect();
     keys.sort();
     keys
 }
 
-/// The fallback key set F that H's anchor proves: four keys, none of them K1.
+/// Four fallback keys, none of them K1.
 fn fallback() -> &'static FallbackKeys {
     static FALLBACK: OnceLock<FallbackKeys> = OnceLock::new();
     FALLBACK.get_or_init(|| FallbackKeys::new(sorted_keys(100..104)).unwrap())
 }
 
-/// The set that signs H + 2 for the snapshot `words`, minimum total stake `min_total_stake` and
-/// the fallback key set F.
 fn decide_at(words: &StakingWords, min_total_stake: U256) -> SignerSet {
     decide(H, words, min_total_stake, fallback())
 }
@@ -66,12 +57,10 @@ fn candidate(members: Vec<(ConsensusKey, u64)>) -> SignerSet {
     SignerSet { source: SignerSource::Candidate, members }
 }
 
-/// F, each key at power 1.
 fn fallback_set() -> SignerSet {
     SignerSet { source: SignerSource::Fallback, members: fallback().validator_set() }
 }
 
-/// `members` in ascending key order, as a usable candidate lists them.
 fn ascending(mut members: Vec<(ConsensusKey, u64)>) -> Vec<(ConsensusKey, u64)> {
     members.sort();
     members
@@ -93,7 +82,6 @@ fn total_below_m_falls_back() {
 
 #[test]
 fn snapshot_from_h_minus_1_falls_back() {
-    // H's block-start call failed, so the snapshot is the one H − 1 wrote.
     let snapshot = words(H - 1, m(), &[(0, record(k1(), 5))]);
     assert_eq!(decide_at(&snapshot, m()), fallback_set());
 }
@@ -102,7 +90,6 @@ fn snapshot_from_h_minus_1_falls_back() {
 fn snapshot_height_with_bit_48_set_is_unusable() {
     let mut snapshot = words(H, m(), &[(0, record(k1(), 5))]);
     snapshot.snapshot_height = (U256::from(1) << 48) | U256::from(H);
-    // The low 48 bits are H, but the word is compared in all 256 bits.
     assert_eq!(snapshot.snapshot_height.wrapping_to::<u64>() & UINT48_MAX, H);
     assert!(!needs_records(H, snapshot.snapshot_height, snapshot.total_stake, m()));
     assert_eq!(decide_at(&snapshot, m()), fallback_set());
@@ -115,9 +102,6 @@ fn m_max_makes_even_max_total_unusable() {
     assert_eq!(decide_at(&snapshot, U256::MAX), fallback_set());
 }
 
-/// An unusable candidate names the first condition it fails: the minimum at 2^256 − 1 before a
-/// stale snapshot, a stale snapshot before a total below the minimum, and those three before
-/// records that form no valid set, which only a snapshot that passes them reaches.
 #[test]
 fn unusable_candidate_names_the_first_failed_condition() {
     let valid = [(0, record(k1(), 5))];
@@ -144,8 +128,7 @@ fn m_max_minus_one_with_max_total_is_usable() {
 
 #[test]
 fn record_at_or_above_n_max_is_a_member() {
-    // Every one of the 128 records counts whatever the contract's seat limit is: with 64 seats,
-    // a nonzero record 70 is still a member.
+    // All 128 records count, whatever the contract's seat limit.
     let other = test_key(1);
     let snapshot = words(H, m(), &[(0, record(k1(), 5)), (70, record(other, 7))]);
     assert_eq!(decide_at(&snapshot, m()), candidate(ascending(vec![(k1(), 5), (other, 7)])));
@@ -159,8 +142,7 @@ fn empty_seat_is_two_zero_words() {
     let snapshot = words(H, m(), &[(0, record(k1(), 5)), (2, record(other, 7))]);
     assert_eq!(snapshot.records[1], [U256::ZERO; 2]);
     assert_eq!(decide_at(&snapshot, m()), candidate(ascending(vec![(k1(), 5), (other, 7)])));
-    // A zero X beside a nonzero second word is not an empty seat but a member, and no compressed
-    // key has X = 0.
+    // A zero X beside a nonzero second word is a member, and no key has X = 0.
     let zero_x = words(H, m(), &[(0, record(k1(), 5)), (1, [U256::ZERO, record(other, 7)[1]])]);
     assert_eq!(decide_at(&zero_x, m()), fallback_set());
 }
@@ -170,7 +152,6 @@ fn vector_record_decodes() {
     let x = U256::from_be_bytes(hex!(
         "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
     ));
-    // Prefix 2 in bits 0–7 and power 250,000 in bits 8–71: the shared record word 2 vector.
     let packed = word_at("/staking_layout/record_word2/0/word");
     assert_eq!(vectors::u64_at("/staking_layout/record_word2/0/ck_prefix"), 2);
     assert_eq!(vectors::u64_at("/staking_layout/record_word2/0/power"), 250_000);
@@ -179,9 +160,6 @@ fn vector_record_decodes() {
     assert_eq!(decide_at(&snapshot, m()), candidate(vec![(k1(), 250_000)]));
 }
 
-/// Every shared record word 2 vector packs its prefix and power, and a record of that word
-/// beside a valid X decodes to a member of that prefix and power, the full 64-bit power
-/// included.
 #[test]
 fn shared_record_word_2_vectors_pack_prefix_and_power() {
     for family in ["/staking_layout/record_word2", "/packed_words/staking_record_word2"] {
@@ -201,13 +179,10 @@ fn shared_record_word_2_vectors_pack_prefix_and_power() {
     }
 }
 
-/// The decimal integer at `pointer`, of any width up to 256 bits.
 fn u256_at(pointer: &str) -> U256 {
     U256::from_str_radix(vectors::str_at(pointer), 10).unwrap()
 }
 
-/// Every shared candidate vector decides its signers: the candidate's members when it is usable,
-/// otherwise the fallback keys at power 1, for the first condition it fails.
 #[test]
 fn shared_candidate_vectors_decide_their_signers() {
     for index in 0..vectors::len_at("/candidate/cases") {
@@ -274,7 +249,6 @@ fn prefix_zero_record_is_unusable() {
 
 #[test]
 fn zero_power_is_unusable() {
-    // The zero-power member is not dropped to leave the other one usable.
     let snapshot = words(H, m(), &[(0, record(test_key(1), 7)), (1, record(k1(), 0))]);
     assert_eq!(decide_at(&snapshot, m()), fallback_set());
 }
@@ -295,7 +269,7 @@ fn invalid_key_is_unusable() {
     let mut one = [0u8; 33];
     one[0] = 2;
     one[32] = 1;
-    // X = 1 is a valid key's, so X = p + 1 is refused for being at or above p, not reduced to 1.
+    // X = p + 1 must be refused, not reduced to the valid X = 1.
     assert!(ConsensusKey::from_slice(&one).is_ok());
     let power = U256::from(5u64) << 8;
     for (name, x, prefix) in [
@@ -334,10 +308,8 @@ fn sum_that_wraps_u64_is_unusable() {
     let at = |power: u64| -> Vec<(usize, [U256; 2])> {
         keys.iter().enumerate().map(|(seat, key)| (seat, record(*key, power))).collect()
     };
-    // 128 powers of 2^57 sum to 2^64, which wrapping u64 arithmetic makes 0.
     assert_eq!(keys.iter().fold(0u64, |sum, _| sum.wrapping_add(1 << 57)), 0);
     assert_eq!(decide_at(&words(H, m(), &at(1 << 57)), m()), fallback_set());
-    // The same 128 members at power 1 are a valid set.
     let full = decide_at(&words(H, m(), &at(1)), m());
     assert_eq!(full, candidate(keys.iter().map(|key| (*key, 1)).collect()));
     assert_eq!(full.members.len(), RECORD_COUNT);
@@ -355,7 +327,6 @@ fn fallback_signs_with_power_one() {
 
 #[test]
 fn fallback_of_128_keys_is_allowed() {
-    // A contract seat limit of 16 does not bound the fallback key set.
     let keys = FallbackKeys::new(sorted_keys(200..328)).unwrap();
     let set = decide(H, &words(H - 1, m(), &[(0, record(k1(), 5))]), m(), &keys);
     assert_eq!(set, SignerSet { source: SignerSource::Fallback, members: keys.validator_set() });
@@ -382,7 +353,6 @@ fn signer_source_serializes_in_lowercase() {
     assert!(serde_json::from_value::<SignerSource>("Candidate".into()).is_err());
 }
 
-/// Eight distinct keys for the records of generated snapshots.
 fn pool() -> &'static [ConsensusKey] {
     static POOL: OnceLock<Vec<ConsensusKey>> = OnceLock::new();
     POOL.get_or_init(|| (1..9).map(test_key).collect())
@@ -392,7 +362,6 @@ fn any_word() -> impl Strategy<Value = U256> {
     any::<[u8; 32]>().prop_map(U256::from_be_bytes)
 }
 
-/// `value`, its neighbours, the extremes and an arbitrary word.
 fn near(value: U256) -> impl Strategy<Value = U256> {
     prop_oneof![
         Just(value),
@@ -404,8 +373,7 @@ fn near(value: U256) -> impl Strategy<Value = U256> {
     ]
 }
 
-/// A height with snapshot header words around it and a minimum total stake, near the
-/// boundaries of the header check.
+/// Header words near the boundaries of the header check.
 fn header() -> impl Strategy<Value = (u64, U256, U256, U256)> {
     let min_total_stake = prop_oneof![
         Just(U256::MAX),
@@ -422,8 +390,6 @@ fn header() -> impl Strategy<Value = (u64, U256, U256, U256)> {
 }
 
 proptest! {
-    /// When the header words already make the candidate unusable, the records are never
-    /// consulted: the decision equals the one for the same header with every seat empty.
     #[test]
     fn decide_ignores_records_when_the_header_already_rules_out_the_candidate(
         (height, snapshot_height, total_stake, min_total_stake) in header(),
@@ -448,12 +414,10 @@ proptest! {
     }
 }
 
-/// The set of keys `test_key(seed)` at the given powers.
 fn set(members: &[(u64, u64)]) -> Vec<(ConsensusKey, u64)> {
     members.iter().map(|(seed, power)| (test_key(*seed), *power)).collect()
 }
 
-/// Updates are sorted by key and list each key once.
 fn assert_sorted(updates: &[(ConsensusKey, u64)]) {
     assert!(updates.windows(2).all(|pair| pair[0].0 < pair[1].0), "{updates:?}");
 }
@@ -509,14 +473,12 @@ fn validator_updates_replace_the_fallback_keys_with_a_candidate() {
 
 #[test]
 fn validator_updates_reweights_a_shared_key() {
-    // K1 is a fallback key at power 1 and a candidate member at 250,000.
     let fallback_keys = vec![(k1(), 1), (test_key(1), 1)];
     let members = vec![(k1(), 250_000), (test_key(2), 7)];
     let updates = validator_updates(&fallback_keys, &members);
     let shared: Vec<_> = updates.iter().filter(|(key, _)| *key == k1()).collect();
     assert_eq!(shared, [&(k1(), 250_000)]);
     assert_eq!(updates, ascending(vec![(k1(), 250_000), (test_key(1), 0), (test_key(2), 7)]));
-    // And back: the key is re-weighted to 1, again never removed.
     let back = validator_updates(&members, &fallback_keys);
     assert_eq!(back, ascending(vec![(k1(), 1), (test_key(1), 1), (test_key(2), 0)]));
 }

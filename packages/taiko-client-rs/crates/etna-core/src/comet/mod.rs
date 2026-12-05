@@ -1,14 +1,12 @@
-//! Native CometBFT wire codecs, ordered validator slots, QC and body commitments.
-//!
-//! These checks do not decide or authenticate the set that signs, or execute an Etna envelope.
-/// Canonical native protobuf/domain conversion.
+//! CometBFT wire types and certificate and body checks; they do not authorize the signing set.
+/// Canonical protobuf decoding.
 pub mod codec;
-/// Lossless native signature, block and evidence representations.
+/// Lossless block, commit and evidence types.
 pub mod native;
-/// Checked native validator slots, distinct from opaque evidence validators.
+/// Checked validator sets.
 pub mod validators;
-/// Deterministic certificate, body and ancestry verification.
+/// Certificate, body and ancestry verification.
 pub mod verify;
 
-/// Etna application version committed by native headers and reported by ABCI.
+/// The app version headers commit and ABCI reports.
 pub const APP_VERSION: u64 = 1;

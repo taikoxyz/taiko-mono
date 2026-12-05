@@ -23,7 +23,7 @@ import (
 // signingFamilies are the three stock signing steps; each has its own HRS step.
 var signingFamilies = []string{"prevote", "precommit", "proposal"}
 
-// familyRequest is a signing request at H1 R0. A conflict differs only in its block at the same HRS.
+// familyRequest is a signing request at H1 R0; a conflict differs only in its block.
 func familyRequest(family string, conflict bool) pv.Message {
 	switch family {
 	case "prevote":
@@ -38,7 +38,6 @@ func familyRequest(family string, conflict bool) pv.Message {
 	return request
 }
 
-// signFamily signs one request directly on the durable FilePV and returns what the caller received.
 func signFamily(signer *guardedPV, request pv.Message) ([]byte, error) {
 	if vote := request.GetSignVoteRequest(); vote != nil {
 		err := signer.SignVote(chain, vote.Vote)
@@ -49,7 +48,6 @@ func signFamily(signer *guardedPV, request pv.Message) ([]byte, error) {
 	return proposal.Signature, err
 }
 
-// released is the signature a wire response carries and its remote error.
 func released(response pv.Message) ([]byte, *pv.RemoteSignerError) {
 	if vote := response.GetSignedVoteResponse(); vote != nil {
 		return append(append([]byte{}, vote.Vote.Signature...), vote.Vote.ExtensionSignature...), vote.Error
@@ -86,11 +84,8 @@ func readFence(t *testing.T, state string) fenceRecord {
 	return record
 }
 
-// A signing step first makes an inflight marker naming this boot durable, its file and then
-// the directory, before the state is written; then it fsyncs the written temporary state and,
-// after its rename, the directory, and removes the marker. That is four fsyncs, in that order,
-// and no fence (SYNC-9-13). A cached same-HRS retry fsyncs the state file and its directory the
-// same way, since an earlier synchronization may have failed.
+// SYNC-9-13: marker file, directory, temporary state, directory, in that order. A cached retry
+// syncs again, since an earlier sync may have failed.
 func TestSigningMakesTheMarkerDurableThenSyncsTheStateWithoutFence(t *testing.T) {
 	if bootID() == "" {
 		t.Fatal("no boot identity on this platform")
@@ -164,9 +159,7 @@ func TestSigningMakesTheMarkerDurableThenSyncsTheStateWithoutFence(t *testing.T)
 	}
 }
 
-// A marker whose own fsync fails refuses the step before the state is written: the HRS is
-// unchanged and nothing is signed. The HRS volume is failing, so the signer latches and writes
-// the fence like any failed fsync (RECOV-8.2-3).
+// RECOV-8.2-3.
 func TestMarkerSyncFailureRefusesBeforeTheStateChanges(t *testing.T) {
 	for _, failing := range []string{"file", "directory"} {
 		t.Run(failing, func(t *testing.T) {
@@ -195,12 +188,7 @@ func TestMarkerSyncFailureRefusesBeforeTheStateChanges(t *testing.T) {
 	}
 }
 
-// A failed state fsync makes the latest state uncertain (RECOV-8.2-3): the signature is
-// withheld, the fence records the cause, the in-memory latch refuses every later request
-// without reaching the HRS, and the gate reports the terminal error so the process exits 3. A
-// restart refuses on the fence; only an operator's removal of it lets a new process resume. The
-// failed write never replaced the state, so that process continues from the last durable HRS,
-// here the unsigned one, with the stock HRS protection.
+// RECOV-8.2-3.
 func TestStateSyncFailureWritesFenceLatchesAndStops(t *testing.T) {
 	for _, family := range signingFamilies {
 		t.Run(family, func(t *testing.T) {
@@ -233,7 +221,7 @@ func TestStateSyncFailureWritesFenceLatchesAndStops(t *testing.T) {
 			default:
 				t.Fatal("failed fsync did not stop the signer")
 			}
-			// The disk recovers; the latch still refuses, before stock signing or another fsync.
+			// The disk recovers; the latch still refuses.
 			signer.syncFile = (*os.File).Sync
 			for _, conflict := range []bool{false, true} {
 				response, err = g.handle(signer, familyRequest(family, conflict), chain)
@@ -250,14 +238,12 @@ func TestStateSyncFailureWritesFenceLatchesAndStops(t *testing.T) {
 			if _, _, err := openSigningState(chain, key, state, domainsLogOf(state)); !errors.Is(err, errSigningStateUnsafe) || !strings.Contains(err.Error(), "fence") {
 				t.Fatalf("restart bypassed the fence: %v", err)
 			}
-			// The inflight marker stays as same-boot evidence beside the fence.
 			if err := os.Remove(fencePath(state)); err != nil {
 				t.Fatal(err)
 			}
 			if _, _, err := openSigningState(chain, key, state, domainsLogOf(state)); !errors.Is(err, errSigningStateUnsafe) || !strings.Contains(err.Error(), "inflight marker") {
 				t.Fatalf("restart bypassed this boot's inflight marker: %v", err)
 			}
-			// Only an operator's removal of both lets a new process sign, from the HRS on disk.
 			if err := os.Remove(inflightPath(state)); err != nil {
 				t.Fatal(err)
 			}
@@ -285,14 +271,8 @@ func TestStateSyncFailureWritesFenceLatchesAndStops(t *testing.T) {
 	}
 }
 
-// A death after the inflight marker is durable and before the step finished or wrote the fence
-// leaves the marker naming this boot, and a restart on that boot refuses it: its page cache may
-// show a state whose failed fsync was already reported and cleared (RECOV-8.2-3, SYNC-9-13). Any
-// other content means the step never got past the marker's own fsync, with the HRS unchanged: an
-// empty or zero-filled marker, what a host crash leaves when only the name reached the disk, and
-// another boot's marker are removed and ignored. Any other inode, or an oversized one, refuses,
-// and a hard link to the state is refused as a second link to it. A marker that cannot be
-// created panics before any fsync or stock write.
+// RECOV-8.2-3, SYNC-9-13: a same-boot marker may hide a cleared fsync failure in the page cache.
+// An empty or zero-filled marker (only the name reached disk) or another boot's is ignored.
 func TestInflightMarkerRefusesOnlyTheSameBoot(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -308,7 +288,6 @@ func TestInflightMarkerRefusesOnlyTheSameBoot(t *testing.T) {
 			os.WriteFile(other, []byte("earlier-boot\n"), 0600)
 			os.Symlink(other, marker)
 		}, "inflight marker"},
-		// A hard link is refused before the marker is read, by the state's single-link check.
 		{"hard-link-to-the-state", func(marker, state string) { os.Link(state, marker) }, "exactly one filesystem link"},
 		{"empty-after-host-crash", func(marker, _ string) { os.WriteFile(marker, nil, 0600) }, ""},
 		{"zero-filled-after-host-crash", func(marker, _ string) { os.WriteFile(marker, make([]byte, 37), 0600) }, ""},
@@ -347,9 +326,7 @@ func TestInflightMarkerRefusesOnlyTheSameBoot(t *testing.T) {
 			}
 		})
 	}
-	// A marker that cannot be created (here an existing directory) panics before any fsync or
-	// stock write, like a failed stock write (exit 2), and writes no fence. The supervisor's
-	// restart then refuses the inode left at the marker's path (refuseInflight).
+	// An uncreatable marker panics (exit 2) without a fence; the restart refuses the inode.
 	t.Run("uncreatable", func(t *testing.T) {
 		_, key, state := filePV(t)
 		signer := reopen(t, key, state)
@@ -379,10 +356,8 @@ func TestInflightMarkerRefusesOnlyTheSameBoot(t *testing.T) {
 	})
 }
 
-// A stock persistence panic (a failed temporary write or rename, or a corrupt last-sign state)
-// comes at or before FilePV's atomic rename, with the HRS unchanged and none of the step's state
-// fsyncs run. The step removes its durable marker before the panic goes on, so the process exits
-// 2 without a fence and the supervisor's restart on this boot serves the unchanged HRS.
+// A persistence panic comes before the atomic rename, so the marker is removed and a same-boot
+// restart serves the unchanged HRS.
 func TestStockPanicRemovesTheMarkerSoTheRestartServes(t *testing.T) {
 	_, key, state := filePV(t)
 	signer := reopen(t, key, state)
@@ -421,7 +396,6 @@ func TestStockPanicRemovesTheMarkerSoTheRestartServes(t *testing.T) {
 	}
 }
 
-// listenComet is a fresh Comet-owned privval listener at socket.
 func listenComet(t *testing.T, socket string) net.Listener {
 	t.Helper()
 	raw, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
@@ -433,7 +407,6 @@ func listenComet(t *testing.T, socket string) net.Listener {
 	return listener
 }
 
-// signerLogs collects a child's output and prints it if the test fails.
 func signerLogs(t *testing.T) *os.File {
 	t.Helper()
 	logs, err := os.Create(filepath.Join(shortTemp(t), "signer.log"))
@@ -467,10 +440,7 @@ func serveDirectly(t *testing.T, listener net.Listener, logs *os.File, args []st
 	return child, conn
 }
 
-// The state directory stays writable and searchable, so the state file could be replaced, but
-// opening the directory for fsync fails. The serving process withholds the signature,
-// writes the fence and exits 3; a restart exits 3 on the fence and leaves the HRS unchanged
-// (RECOV-8.2-3, SYNC-9-13).
+// RECOV-8.2-3, SYNC-9-13: the state could be replaced, but the directory fsync fails.
 func TestFsyncFailureExitsThreeAndFenceRefusesRestart(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses the directory-read permission fault")
@@ -538,11 +508,7 @@ func TestFsyncFailureExitsThreeAndFenceRefusesRestart(t *testing.T) {
 	}
 }
 
-// SYNC-9-13 through the gate and the guarded signer's stock HRS rules, for votes and proposals: the HRS,
-// canonical sign bytes and signature are on disk when the reply is released; at equal HRS an
-// identical request returns the saved signature, and a stock timestamp-only retry gets the
-// original timestamp restored with that signature; any other conflict at that HRS and every
-// HRS regression (height, round and step) are refused with the state unchanged.
+// SYNC-9-13 through the gate, for votes and proposals.
 func TestPersistedSignatureAndRetrySemantics(t *testing.T) {
 	var eligible atomic.Uint64
 	eligible.Store(3)
@@ -595,17 +561,14 @@ func TestPersistedSignatureAndRetrySemantics(t *testing.T) {
 		if persisted.Height != 3 || persisted.Round != step.round || !bytes.Equal(persisted.Signature, original[:65]) || len(persisted.SignBytes) == 0 {
 			t.Fatalf("%s reply released before its HRS, sign bytes and signature were on disk: %+v", step.family, persisted)
 		}
-		// Identical request at equal HRS: the saved signature.
 		response, err = sign(at(familyRequest(step.family, false), 3, step.round, 100))
 		if again, remote := released(response); err != nil || remote != nil || !bytes.Equal(again, original) {
 			t.Fatalf("%s identical retry: %v %v", step.family, remote, err)
 		}
-		// Stock timestamp-only retry: the original timestamp and the saved signature.
 		response, err = sign(at(familyRequest(step.family, false), 3, step.round, 200))
 		if again, remote := released(response); err != nil || remote != nil || !bytes.Equal(again, original) || !timestamp(response).Equal(time.Unix(100, 0)) {
 			t.Fatalf("%s timestamp-only retry: %v %v %v", step.family, remote, err, timestamp(response))
 		}
-		// Any other conflict at that HRS.
 		refused(at(familyRequest(step.family, true), 3, step.round, 100), "conflicting data")
 	}
 	// Regressions: an earlier step of the same round, an earlier round and an earlier height.

@@ -21,11 +21,9 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-# A validator's listed-peer P2P configuration (START-10-6): no peer exchange, no inbound slot and,
-# with no ETNA_P2P_INBOUND_PEER_IDS, no unconditional peer.
+# A validator's listed-peer P2P configuration (START-10-6).
 VALIDATOR_P2P = "[p2p]\npex = false\nmax_num_inbound_peers = 0\n"
-# One stock Ed25519 node key and its libp2p peer ID, as the signer's Go tests pin them
-# (TestTransportPeerIDVector).
+# A stock Ed25519 node key and its peer ID, as TestTransportPeerIDVector pins them.
 PEER_ID_VECTOR = ('{"priv_key":{"type":"tendermint/PrivKeyEd25519","value":"nZGcTgiuNXtFuZUZGISAcSje3hVT+bGhna2LmuPCFRKyPL6KLy400isFcvbvDSQ5ljD7QR05nMHahbB+NhZltA=="}}',
                   "12D3KooWMp8TizWt75VicSKSACXjXQ8pByDngq47VN51SMPF5mfh")
 
@@ -38,9 +36,7 @@ def supervisor_module(name="etna_validator_under_test"):
 
 
 def write_manifest(path, executable, floor="1s"):
-    """A deployment manifest that pins executable for this host's platform, as the shipped one
-    pins the official linux/amd64 executable, and the validators' timeout_commit floor `floor`:
-    by default stock Comet's 1 s, which a config.toml without timeout_commit meets."""
+    """A deployment manifest pinning `executable` for this platform and timeout_commit `floor`."""
     module = supervisor_module("etna_manifest_writer")
     path.write_text(json.dumps(dict(schema=2, engine="cometbft", release="v0.40.0",
                                     source_commit="0880b4d378f347ab16e54ec677ff50d803f37d62",
@@ -125,8 +121,7 @@ class TrustPeer:
 
 
 class SupervisorLifecycle(TrustPeer):
-    """Lifecycle gates every signer transport repeats; UnixSupervisorTests and
-    NoiseSupervisorTests supply the transport."""
+    """Lifecycle gates every signer transport repeats."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="etna-supervisor-", dir="/tmp")
@@ -144,10 +139,8 @@ class SupervisorLifecycle(TrustPeer):
         self.store = self.root / "app"
         self.store.mkdir()
         self.key = self.root / "key.json"
-        # init-state's layout: one HRS per chain_id, the domains log in another directory.
         self.state_dir, self.domains_log = self.root / "hrs", self.root / "domains/domains.log"
         self.state = self.state_dir / (self.chain + ".json")
-        # The supervisor's signer-unsafe marker beside the log, which the signer refuses.
         self.marker = self.domains_log.parent / (self.chain + ".signer-unsafe")
         self.state_dir.mkdir()
         self.domains_log.parent.mkdir()
@@ -161,13 +154,8 @@ class SupervisorLifecycle(TrustPeer):
         self.bin.mkdir()
         for name, body in {
             "cometbft": self.comet_body(),
-            # The control files signer_exit_on_start and signer_exit_on_term hold the exit code
-            # the next signer uses right after starting, or when the supervisor stops it;
-            # signer_exit_now makes the running signer exit with its code once, as a crash, and
-            # signer_hang_on_term makes it ignore the supervisor's SIGTERM. Like the real signer
-            # each start first publishes its connection (sequence 0, an empty session), unless
-            # signer_skip_connect exists, and then records which earlier signers and which Comet
-            # were still alive.
+            # Control files: signer_exit_on_start, signer_exit_on_term, signer_exit_now (exit codes),
+            # signer_hang_on_term and signer_skip_connect.
             "signer": ('import json,os,signal,sys,time\nfrom pathlib import Path\n'
                        'root=Path(os.environ["COMET_PID"]).parent\n'
                        'def code(name):\n'
@@ -233,7 +221,6 @@ class SupervisorLifecycle(TrustPeer):
         self.proc = subprocess.Popen(["bash", str(ROOT / "script/start_etna_validator.sh")], env=self.env,
                                      stdout=self.log, stderr=self.log, start_new_session=True)
         try:
-            # The recovery tests count signer incarnations, so wait for the first one too.
             self.wait(lambda: self.starts() == 1 and len(self.signers()) == 1)
         except Exception:
             self.tearDown()
@@ -243,9 +230,7 @@ class SupervisorLifecycle(TrustPeer):
         pass
 
     def comet_body(self):
-        # Record the argv and working directory each Comet start receives. The pid file is
-        # replaced atomically: a signer started with this Comet reads it concurrently. With the
-        # control file comet_exit_on_start, Comet exits at once, as on a missed first connection.
+        # The pid file is replaced atomically: a signer reads it concurrently.
         return ('from pathlib import Path\nimport json,os,sys,time\n'
                 'with Path(os.environ["COMET_PID"]).with_name("comets").open("a") as out:\n'
                 ' out.write(json.dumps(dict(argv=sys.argv[1:],cwd=os.getcwd(),pid=os.getpid(),script=sys.argv[0]))+"\\n")\n'
@@ -265,8 +250,7 @@ class SupervisorLifecycle(TrustPeer):
         return len(self.count.read_text().splitlines()) if self.count.exists() else 0
 
     def saw_earlier_comet_alive(self, index):
-        """Whether signer `index` started while an earlier pair's Comet was still alive. The pair
-        starts together, so the Comet it saw may already be its own, the latest one."""
+        """Whether signer `index` started while an earlier pair's Comet was still alive."""
         seen, alive = self.signers()[index]["comet_seen"]
         return alive and seen != self.comets()[-1]["pid"]
 
@@ -307,7 +291,7 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.comets()[-1]["argv"], ["custom", "argv"] + self.listener_args(-1))
 
     def test_signer_address_override_is_gone(self):
-        """ETNA_SIGNER_ADDR no longer exists: the signer dials Comet's own listener."""
+        """ETNA_SIGNER_ADDR is ignored: the signer dials Comet's own listener."""
         self.restart_with(ETNA_SIGNER_ADDR="tcp://127.0.0.1:1")
         if self.fresh_listener_per_pair:
             self.assertEqual(self.signer_address(-1), self.comet_listener(-1))
@@ -351,8 +335,6 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(len(self.signers()), 1)
 
     def test_supervisor_sigterm_retains_signer_failure_for_restart(self):
-        """An unsafe signer exit, or a signer needing SIGKILL, during external shutdown must
-        survive restartAlways; an ordinary exit 1 there is restarted like any crash."""
         latch = self.store / "validator-supervisor.halted"
         def stop_and_restart(starts):
             self.proc.terminate()
@@ -382,8 +364,7 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.key.read_text(), "existing key")
 
     def test_supervisor_sigterm_latches_a_signer_it_must_kill(self):
-        """A signer still running 5 s after the shutdown SIGTERM may be blocked on a failing state
-        volume, past a failed fsync but before its fence (M1): the latch survives restartAlways."""
+        """It may be blocked on a failing state volume between a failed fsync and its fence."""
         (self.root / "signer_hang_on_term").touch()
         self.proc.terminate()
         self.assertEqual(self.proc.wait(timeout=15), 0)
@@ -415,7 +396,6 @@ class SupervisorLifecycle(TrustPeer):
                 self.assertNotEqual(blocked.returncode, 0)
                 self.assertIn(b"ownership is busy", blocked.stderr)
                 self.assertEqual(self.starts(), 1)
-                # Even after Comet exits, the surviving signer keeps the same reservation.
                 (self.root / "release_comet").touch()
                 time.sleep(.2)
                 with self.assertRaises(BlockingIOError):
@@ -456,11 +436,6 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(set(self.ops), {"observe"})
 
     def test_signer_exit_during_observation_restarts_signer(self):
-        """A signer killed after tick's first poll is reaped by the recovery stop, then restarted.
-
-        The kill is not the supervisor's, so the pair restarts with a fresh signer and Comet
-        together, after both old children were reaped, and the HRS is untouched.
-        """
         self.proc.terminate()
         self.proc.wait(timeout=5)
         spec = importlib.util.spec_from_file_location("etna_guard_exit_race", ROOT / "script/etna_validator.py")
@@ -504,11 +479,7 @@ class SupervisorLifecycle(TrustPeer):
                 self.observation_hold = None
 
     def test_ready_is_phase_and_identity(self):
-        """Readiness is the app's trust phase plus this chain_id (SYNC-9-15).
-
-        The full chain_id binds the generation, so a recovered generation is Ready under its
-        own chain_id like any other (RECOV-8.2-5).
-        """
+        """Readiness is the app's trust phase plus this chain_id (SYNC-9-15)."""
         spec = importlib.util.spec_from_file_location("etna_ready_phase", ROOT / "script/etna_validator.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -545,10 +516,7 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.starts(), 1)
 
     def test_other_chain_observation_latches(self):
-        """Another chain_id, such as another generation's, is a terminal identity mismatch.
-
-        The latch survives a supervisor restart; the HRS is never touched.
-        """
+        """Another chain_id, such as another generation's, is a terminal identity mismatch."""
         configured = self.chain
         self.chain = "etna-other"
         latch = self.store / "validator-supervisor.halted"
@@ -566,10 +534,7 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.state.read_text(), "authoritative HRS")
 
     def test_signer_gets_state_path_and_domains_log(self):
-        """The signer serves <ETNA_PRIV_STATE_DIR>/<chain_id>.json, checked against the log.
-
-        The complete argv: no generation, deployment or enrollment option exists.
-        """
+        """The signer serves <ETNA_PRIV_STATE_DIR>/<chain_id>.json, checked against the log."""
         root = self.root.resolve()
         self.assertEqual(self.signers()[0]["argv"], [
             "--trust-socket", str(self.store.resolve() / "checkpoint-trust.sock"),
@@ -600,15 +565,11 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.domains_log.read_text(), "etna-signer-domains-v1\n" + self.chain + "\n")
 
     def test_session_change_alone_does_not_restart(self):
-        """An app restart gives the app a new session; the signer begins one for its next
-        signing request and holds it there, so only a published refusal restarts Comet."""
         self.session = "app-restarted:0"
         time.sleep(.6)
         self.assertEqual((self.starts(), len(self.signers())), (1, 1))
 
     def test_another_refusal_repeats_the_guarded_restart(self):
-        """The restarted pair's replayed step can be refused again; once trust is Ready the
-        supervisor restarts the pair again (SYNC-9-12), with the HRS untouched."""
         self.ready, self.phase = False, "acquiring"
         self.publish(1, self.session)
         time.sleep(.4)
@@ -653,9 +614,7 @@ class SupervisorLifecycle(TrustPeer):
         self.assertNotIn("--await-trust", self.signers()[0]["argv"])
 
     def test_refusal_restarts_the_pair_together_once_ready(self):
-        """The refused step comes back only through a restarted Comet's WAL replay. Once trust
-        is Ready, both old children are reaped and the signer and Comet start together; the
-        signer connects promptly and holds the replayed step for its new session (SYNC-9-12)."""
+        """The refused step comes back only through a restarted Comet's WAL replay."""
         self.ready, self.phase = False, "acquiring"
         self.publish(1, self.session)
         time.sleep(.6)
@@ -672,14 +631,9 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.state.read_text(), "authoritative HRS")
 
     def test_signer_sigkill_restarts_pair_with_fresh_session(self):
-        """A crashed signer restarts with its pair: Comet is reaped first, then the new signer
-        and Comet start together on a fresh transport, where the signer begins a new closed
-        session (SYNC-9-12/14). The HRS path is the same and its bytes are untouched
-        (RECOV-8.2-1)."""
         os.kill(self.signers()[0]["pid"], signal.SIGKILL)
         self.wait(lambda: len(self.signers()) == 2 and self.starts() == 2)
         self.assertNotIn("--await-trust", self.signers()[1]["argv"])
-        # No overlap: the dead signer was reaped and Comet stopped before the new signer ran.
         self.assertEqual(self.signers()[1]["alive"], [])
         self.assertFalse(self.saw_earlier_comet_alive(1))
         self.assertEqual(self.signers()[1]["argv"][:10], self.signers()[0]["argv"][:10])
@@ -717,7 +671,6 @@ class SupervisorLifecycle(TrustPeer):
         self.assertIn("unsafe signing state", latch.read_text())
         self.assertIn("unsafe signing state", self.marker.read_text())
         time.sleep(.5)
-        # The restart started the pair together; the second signer's exit 3 stopped its Comet.
         self.assertEqual((len(self.signers()), self.starts()), (2, 2))
         self.assertFalse(self.alive(int((self.root / "comet.pid").read_text())))
         self.assertIsNone(self.proc.poll())
@@ -753,9 +706,7 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.state.read_text(), "authoritative HRS")
 
     def test_signer_needing_sigkill_during_recovery_stop_latches(self):
-        """A signer still running 5 s after the recovery stop's SIGTERM is SIGKILLed and latched,
-        never restarted: it may be blocked on a failing state volume after a failed fsync and
-        before its fence, and a restart on this boot could see that fsync error consumed (M1)."""
+        """A restart on this boot could see the failed fsync's error consumed."""
         (self.root / "signer_hang_on_term").touch()
         self.publish(1, self.session)
         latch = self.store / "validator-supervisor.halted"
@@ -770,12 +721,7 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.state.read_text(), "authoritative HRS")
 
     def test_kill_record_is_durable_before_the_sigkill_and_survives_supervisor_death(self):
-        """A signer blocked in a failed fsync or its fence write on a failing volume is in D-state:
-        SIGKILL cannot reap it until that I/O returns, and the supervisor may itself be killed
-        during that wait (the kubelet's grace period). So the kill is recorded durably, apart from
-        any first-cause latch, in the app store and beside the domains log, before the SIGKILL is
-        sent (RECOV-8.2-3). D-state cannot be produced portably, so the signer's reap after SIGKILL
-        never returns here: the supervisor dies in it."""
+        """D-state cannot be produced portably, so here the reap after SIGKILL never returns."""
         self.proc.terminate()
         self.assertEqual(self.proc.wait(timeout=10), 0)
         spec = importlib.util.spec_from_file_location("etna_kill_record", ROOT / "script/etna_validator.py")
@@ -835,7 +781,6 @@ class SupervisorLifecycle(TrustPeer):
         self.assertIn("recording before SIGKILL", output.getvalue())
         self.assertIn("etna_supervisor_signer_kill_recorded", output.getvalue())
         self.assertFalse(latch.exists(), "the supervisor died before any latch")
-        # The next supervisor refuses to start the signer over that state.
         self.proc = subprocess.Popen(["bash", str(ROOT / "script/start_etna_validator.sh")],
                                      env=self.env, stdout=self.log, stderr=self.log)
         self.wait(latch.exists)
@@ -847,8 +792,6 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.state.read_text(), "authoritative HRS")
 
     def test_kill_inside_halt_is_recorded_beside_the_first_cause(self):
-        """A signer that must be killed while halting for another cause leaves its kill record
-        beside that first cause, so repairing only the first cause never restarts it."""
         (self.root / "signer_hang_on_term").touch()
         self.phase = "halted"
         latch, record = self.store / "validator-supervisor.halted", self.store / "validator-supervisor.signer-unsafe"
@@ -857,7 +800,6 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(latch.read_text(), "terminal app trust or deployment identity\n")
         self.assertIn("did not stop", record.read_text())
         self.assertIn("etna_supervisor_signer_killed", Path(self.log.name).read_text(errors="replace"))
-        # The operator repairs only the app cause.
         self.proc.terminate()
         self.assertEqual(self.proc.wait(timeout=10), 0)
         latch.unlink()
@@ -872,11 +814,7 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.state.read_text(), "authoritative HRS")
 
     def test_fresh_app_store_with_the_same_domains_log_refuses(self):
-        """A signer the supervisor had to kill may have been stuck after a failed fsync and before
-        its fence, so the app-store record is not the only evidence: the marker beside the domains
-        log survives a fresh app store, as after a re-import, and a supervisor for the same
-        chain_id refuses it there (RECOV-8.2-3, ACCEPTANCE §7.7). The signer refuses it too
-        (TestServeRefusalMatrix)."""
+        """RECOV-8.2-3, ACCEPTANCE §7.7; the signer side is TestServeRefusalMatrix."""
         (self.root / "signer_hang_on_term").touch()
         self.proc.terminate()
         self.assertEqual(self.proc.wait(timeout=15), 0)
@@ -897,9 +835,6 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.state.read_text(), "authoritative HRS")
 
     def test_unwritable_marker_holds_back_the_sigkill(self):
-        """The app-store record and the marker beside the domains log persist in one loop: while
-        the marker cannot be written, the signer is never SIGKILLed although the record already
-        exists, and the SIGKILL follows only once both are durable (RECOV-8.2-3, SYNC-9-13)."""
         if os.geteuid() == 0:
             self.skipTest("root bypasses directory-write permission faults")
         self.proc.terminate()
@@ -971,8 +906,7 @@ class SupervisorLifecycle(TrustPeer):
         return (self.home / "data/etna-store-instance").read_text()
 
     def channel_reply(self, op="comet"):
-        """The signer's query over the supervisor channel, as the running fake signer makes it
-        once asked to."""
+        """The signer's query over the supervisor channel, made by the running fake signer."""
         (self.root / "signer_reply").unlink(missing_ok=True)
         (self.root / "signer_query").write_text(op)
         self.wait(lambda: (self.root / "signer_reply").exists())
@@ -980,9 +914,6 @@ class SupervisorLifecycle(TrustPeer):
         return json.loads((self.root / "signer_reply").read_text())
 
     def test_store_instance_is_assigned_once_and_reported_to_the_signer(self):
-        """A home without a store instance ID gets a fresh one before Comet starts, durably and
-        privately; the signer channel reports, to the signer, the Comet process the supervisor
-        runs (PID and kernel start time) and that ID; a restart keeps the ID (RECOV-8.2-2)."""
         instance = self.store_instance()
         self.assertRegex(instance, r"^[0-9a-f]{32}\n$")
         self.assertEqual(stat.S_IMODE((self.home / "data/etna-store-instance").stat().st_mode), 0o600)
@@ -996,8 +927,6 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(Path(self.log.name).read_text().count("etna_supervisor_store_instance_assigned"), 1)
 
     def test_stores_without_an_instance_id_get_a_fresh_one(self):
-        """Stores whose ID file is gone are treated as rebuilt: the next start assigns a fresh ID,
-        so the signer's binding changes and it fences its last signed height (RECOV-8.2-2)."""
         before = self.store_instance()
         self.proc.terminate()
         self.assertEqual(self.proc.wait(timeout=5), 0)
@@ -1010,8 +939,6 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.channel_reply()["comet"]["store_instance"], self.store_instance().strip())
 
     def test_channel_refuses_every_peer_but_the_signer(self):
-        """Only the signer the supervisor started may use the channel: another process of the same
-        user is refused by its peer credentials and gets no answer."""
         with socket.socket(socket.AF_UNIX) as peer:
             peer.settimeout(3)
             peer.connect(str(self.store / "supervisor/signer.sock"))
@@ -1046,7 +973,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
 
     def configure_transport(self):
         (self.home / "run").mkdir(mode=0o700)
-        # Only the scheme matters: the supervisor assigns every pair its own socket name.
+        # Only the scheme matters; the supervisor names every pair's socket.
         (self.home / "config/config.toml").write_text('priv_validator_laddr = "unix://run/signer.sock"\n')
 
     def comet_body(self):
@@ -1183,11 +1110,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertTrue(blocker.is_dir())
 
     def test_log_observer_follows_comet_through_its_own_pipe(self):
-        """With the stock JSON log format and the consensus module at Info, the supervisor owns a
-        fresh pipe for each Comet process's stdout: it forwards every line and follows the replay
-        attempts it announces, which the signer's observe op reports after consuming every record
-        already written (RECOV-8.2-2). Without them the observer is off for that start, reported,
-        and the channel reports no replay."""
         self.assertIn("etna_supervisor_log_observer_disabled: log_format is ['plain']", Path(self.log.name).read_text())
         self.assertIsNone(self.channel_reply()["comet"]["replay"])
         self.assertIn("is unavailable", self.channel_reply("observe")["error"])
@@ -1198,8 +1120,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         ]) + "\n")
         self.restart_over_settings('log_format = "json"\nlog_level = "consensus:info,*:error"')
         self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
-        # The first Comet, writing to the supervisor's own stdout, may have printed the same
-        # records: wait for the observer itself, not for the log.
+        # The first Comet may have logged the same records: wait for the observer, not the log.
         self.wait(lambda: self.channel_reply("observe")["replay"]["attempt"] == 1)
         self.assertEqual(self.channel_reply("observe")["replay"],
                          dict(attempt=1, open=True, height=7, tainted=False, repaired=False))
@@ -1210,10 +1131,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertEqual(Path(self.log.name).read_text().count("etna_supervisor_log_observer_disabled"), 1)
 
     def test_log_observer_prerequisites_are_checked_at_every_comet_start(self):
-        """START-10-6: the observer's prerequisites are checked again at every Comet start. A
-        config.toml that leaves the JSON format while the pair runs turns the observer off for
-        the next start: the supervisor reports the failed setting, gives that Comet no pipe and
-        the channel reports no replay, so observer-dependent signing stays closed (RECOV-8.2-2)."""
+        """START-10-6: the observer's prerequisites are checked again at every Comet start."""
         self.restart_over_settings('log_format = "json"')
         self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
         self.wait(lambda: "replay" in self.channel_reply("observe"))
@@ -1227,11 +1145,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertIn("is unavailable", self.channel_reply("observe")["error"])
 
     def test_torn_wal_tail_restarts_the_pair_after_the_stock_repair(self):
-        """RECOV-8.2-2 vector 2.l: when the startup check finds a torn tail after all bound input,
-        the channel reports the replay as needing a repair (the signer keeps that height closed
-        without a floor); once Comet's records show the stock repair and trust is Ready, the
-        supervisor restarts the pair so a clean replay from the verified predecessor can confirm
-        again. The WAL and store helpers run with the saved binding read from the signer state."""
+        """RECOV-8.2-2 vector 2.l."""
         helper = self.bin / "helper"
         calls = self.root / "helper_calls"
         helper.write_text("#!/usr/bin/env python3\nimport json,sys\n"
@@ -1249,8 +1163,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
                                                                        "successful WAL repair")) + "\n")
         self.env["ETNA_SIGNER_HELPER_JSON"] = json.dumps([str(helper)])
         self.restart_over_settings('log_format = "json"')
-        # This stand-in repeats the repair at every start: the supervisor restarts at most three
-        # times, then leaves the height closed.
+        # The stand-in repairs at every start, so restarts stop at MAX_REPAIR_RESTARTS.
         restarts = lambda: Path(self.log.name).read_text().count("etna_supervisor_restarted_after_wal_repair")
         self.wait(lambda: restarts() == 3 and self.starts() == 5 and len(self.signers()) == 5)
         time.sleep(1)
@@ -1274,10 +1187,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
             marker="4", predecessor="ab" * 32, wal_length="10", wal_sha256="00" * 32))))
 
     def test_stop_on_precommit_refuses_when_replay_could_not_confirm_it(self):
-        """RECOV-8.2-2: the stop arms only if the upgraded node could confirm the precommit by
-        same-height replay. With the log observer off, stores the startup check cannot read, or a
-        last signature without a replay binding, the supervisor refuses with the reason: the
-        command exits 1, nothing is armed, the request is withdrawn and the pair keeps running."""
         for settings, replayable, reason in (
                 ("", True, "the log observer is off (log_format is ['plain']"),
                 ('log_format = "json"\ndb_backend = "pebbledb"', True, "reads only goleveldb stores"),
@@ -1302,11 +1211,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
                 self.assertEqual(self.starts(), starts)
 
     def test_stop_on_precommit_for_a_planned_upgrade(self):
-        """START-10.1-14b, RECOV-8.2-2: the operator's stop-on-precommit command arms the signer
-        through the channel, while the log observer follows Comet and the signer's last signature
-        carries a replay binding; once the signer reports that its gate closed after a precommit,
-        the supervisor waits for Comet to record and send it, stops Comet and then the signer,
-        prints the outcome through the command and stays quiescent without restarting the pair."""
         self.restart_over_settings('log_format = "json"')
         self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
         self.replayable_signer_state()
@@ -1316,7 +1220,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
             self.wait(lambda: (self.store / "supervisor/stop-on-precommit").exists())
             self.wait(lambda: "etna_supervisor_stop_on_precommit_armed" in Path(self.log.name).read_text())
             self.assertEqual(self.channel_reply("stop")["stop"], True)
-            # Only an armed supervisor accepts the signer's report, and only with its HRS.
             self.assertEqual(self.channel_reply(json.dumps(dict(op="stopped", height=5, round=1)))["stopped"], True)
             output, error = command.communicate(timeout=20)
         finally:
@@ -1336,8 +1239,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertFalse((self.store / "validator-supervisor.halted").exists())
 
     def test_malformed_store_instance_is_refused_before_children(self):
-        """A store instance file that is not exactly one ID, or not a regular file, refuses the
-        start: it is never repaired or replaced."""
         path = self.home / "data/etna-store-instance"
         for content in ("short\n", "00112233445566778899AABBCCDDEEFF\n", "00112233445566778899aabbccddeeff",
                         "00112233445566778899aabbccddeeff\nextra\n"):
@@ -1350,8 +1251,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assert_refused_before_children("not a regular file")
 
     def test_unsafe_supervisor_run_directory_is_refused(self):
-        """The signer channel lives in a directory private to the supervisor: one open to others,
-        or a symlink, is refused before any child starts."""
         run = self.store / "supervisor"
         run.chmod(0o755)
         self.assert_refused_before_children("must be a directory private to the supervisor")
@@ -1376,8 +1275,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertEqual(os.listdir(home / "run"), [])
 
     def restart_over_settings(self, settings, p2p=VALIDATOR_P2P, env=None, **streams):
-        """Stop the running supervisor and start one whose config.toml adds `settings` and, last,
-        the P2P table `p2p`, with `env` added to its environment."""
+        """Restart the supervisor with `settings`, then `p2p`, in config.toml and `env` added."""
         if self.proc.poll() is None:
             self.proc.terminate()
             self.assertEqual(self.proc.wait(timeout=5), 0)
@@ -1409,15 +1307,10 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
                 self.assert_refused_before_children(f"requires CometBFT {path} ", settings, p2p=p2p)
 
     def test_refuses_adaptive_sync(self):
-        """Consensus running while block sync catches up can sign votes for heights already
-        decided, which signer state does not prevent (START-10-6). Viper folds key case and
-        reads a literal dotted key, so those spellings reach the same setting."""
         self.assert_settings_refused("blocksync.adaptive_sync", "[blocksync]\nadaptive_sync = true",
                                      "[BlockSync]\nAdaptive_Sync = true", '"blocksync.adaptive_sync" = true')
 
     def test_refuses_double_sign_check_height(self):
-        """A nonzero height stops a restarted Comet whose key signed recent blocks, which would
-        defeat the automatic restart (START-10-6)."""
         self.assert_settings_refused("consensus.double_sign_check_height",
                                      "[consensus]\ndouble_sign_check_height = 10",
                                      "[CONSENSUS]\nDOUBLE_SIGN_CHECK_HEIGHT = 10")
@@ -1429,8 +1322,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
                                      "[consensus]\nblock_time_tolerance = 60")
 
     def test_accepts_stock_defaults(self):
-        """setUp's config.toml leaves all three settings absent, and its pair started; spelled
-        out at their stock values, with each spelling of 60 s, they start the pair as well."""
         for count, tolerance in enumerate(("1m0s", "60s", "1m"), start=2):
             with self.subTest(tolerance=tolerance):
                 self.restart_over_settings("[blocksync]\nadaptive_sync = false\n[consensus]\n"
@@ -1443,8 +1334,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assert_settings_refused("p2p.pex", "", p2p="[p2p]\npex = true\nmax_num_inbound_peers = 0\n")
 
     def test_refuses_outbound_peers_beyond_the_list(self):
-        """Outbound peers are only persistent_peers: no seeds, no seed mode, no unsafe RPC that
-        dials arbitrary peers, and the stock switch rather than the experimental libp2p one."""
         seeds = "[p2p]\npex = false\nmax_num_inbound_peers = 0\nseeds = \"aa@127.0.0.1:26656\"\n"
         self.assert_settings_refused("p2p.seeds", "", p2p=seeds)
         self.assert_settings_refused("p2p.seed_mode", "", p2p=VALIDATOR_P2P + "seed_mode = true\n")
@@ -1452,14 +1341,10 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assert_settings_refused("rpc.unsafe", "[rpc]\nunsafe = true")
 
     def test_refuses_inbound_slots(self):
-        """max_num_inbound_peers = 0, so only unconditional peers connect inbound (vectors 6.q/6.r);
-        its stock default is 40, so it must be set."""
         self.assert_settings_refused("p2p.max_num_inbound_peers", "", p2p="[p2p]\npex = false\n")
         self.assert_settings_refused("p2p.max_num_inbound_peers", "", p2p="[p2p]\npex = false\nmax_num_inbound_peers = 1\n")
 
     def test_unconditional_peers_are_exactly_the_listed_inbound_peers(self):
-        """unconditional_peer_ids holds exactly ETNA_P2P_INBOUND_PEER_IDS: a missing, an extra and
-        an unlisted ID are refused; the listed set, in any order and spacing, starts the pair."""
         listed = {"ETNA_P2P_INBOUND_PEER_IDS": "aa" * 20 + ", " + "bb" * 20}
         for ids in ("", "aa" * 20, "aa" * 20 + "," + "bb" * 20 + "," + "cc" * 20, "cc" * 20):
             with self.subTest(ids=ids):
@@ -1471,8 +1356,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
 
     def test_environment_overrides_are_checked(self):
-        """CMT_* overrides are checked as stock Comet would apply them, in both spellings, and one
-        that cannot be evaluated exactly is refused; an override that agrees starts the pair."""
         for env, path in (({"CMT_P2P_PEX": "true"}, "p2p.pex"), ({"CMTP2P_PEX": "1"}, "p2p.pex"),
                           ({"CMT_P2P_MAX_NUM_INBOUND_PEERS": "40"}, "p2p.max_num_inbound_peers"),
                           ({"CMT_P2P_SEEDS": "aa@127.0.0.1:26656"}, "p2p.seeds"),
@@ -1487,13 +1370,10 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
             with self.subTest(env=env):
                 self.assert_refused_before_children("cannot evaluate", env=env)
         self.assert_refused_before_children("outside ETNA_COMET_HOME", env={"CMTHOME": str(self.root / "other")})
-        # An override that only restates config.toml cannot move it, and an empty one is ignored.
         self.restart_over_settings("", env={"CMT_P2P_PEX": "false", "CMTP2P_MAX_NUM_INBOUND_PEERS": "0", "CMT_RPC_UNSAFE": ""})
         self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
 
     def test_comet_argv_flags_for_pinned_settings_are_refused(self):
-        """A flag would beat config.toml and the environment, so an explicit Comet argv may not
-        set a pinned or read setting, nor the signer listener the supervisor assigns."""
         for flag in ("--p2p.pex", "--p2p.pex=true", "--p2p.seeds=aa@127.0.0.1:1", "--rpc.unsafe",
                      "--consensus.double_sign_check_height=1", "--db_dir=elsewhere", "--priv_validator_laddr=tcp://127.0.0.1:1"):
             with self.subTest(flag=flag):
@@ -1505,10 +1385,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         write_manifest(self.manifest, self.bin / "cometbft", floor)
 
     def test_timeout_commit_below_the_floor_is_refused_in_config_toml(self):
-        """A validator sets timeout_commit no lower than the floor the deployment manifest pins.
-        Every config.toml spelling is a candidate: Viper folds key case and reads a literal dotted
-        key, and Comet reads a bare integer as nanoseconds. One candidate below the floor, or one
-        that is no Go duration, refuses the start."""
+        """A validator sets timeout_commit no lower than the floor the deployment manifest pins."""
         self.pin_floor("4s")
         self.assert_settings_refused("consensus.timeout_commit",
                                      '[consensus]\ntimeout_commit = "3999ms"',
@@ -1520,9 +1397,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
                                      "[consensus]\ntimeout_commit = 4.0")
 
     def test_timeout_commit_below_the_floor_is_refused_in_env(self):
-        """CMT_* overrides of timeout_commit are candidates too, in both spellings, even over a
-        config.toml value at the floor; Viper hands their text to Go's duration parser, so a bare
-        integer, which it refuses, is refused here as well."""
         self.pin_floor("4s")
         at_floor = '[consensus]\ntimeout_commit = "4s"'
         for env in ({"CMT_CONSENSUS_TIMEOUT_COMMIT": "1s"}, {"CMTCONSENSUS_TIMEOUT_COMMIT": "3.999s"},
@@ -1532,8 +1406,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
                                                     at_floor, env=env)
 
     def test_timeout_commit_below_the_floor_is_refused_as_argv_flag(self):
-        """A flag would beat config.toml and the environment, so an explicit Comet argv may not
-        set timeout_commit."""
         self.pin_floor("4s")
         for argv in (["--consensus.timeout_commit=1s"], ["--consensus.timeout_commit", "1s"]):
             with self.subTest(argv=argv):
@@ -1542,8 +1414,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
                     env={"ETNA_COMET_COMMAND_JSON": json.dumps([str(self.bin / "cometbft"), "start", *argv])})
 
     def test_timeout_commit_at_and_above_the_floor_starts(self):
-        """An effective timeout_commit equal to the floor, in any spelling of that duration, or
-        above it starts the pair, and so does an override that is; an empty override is ignored."""
         self.pin_floor("4s")
         starts = 1
         for settings, env in (('[consensus]\ntimeout_commit = "4s"', {}),
@@ -1560,8 +1430,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
                 self.wait(lambda: self.starts() == starts and len(self.signers()) == starts)
 
     def test_absent_timeout_commit_is_stock_one_second(self):
-        """Without timeout_commit in config.toml or the environment Comet uses its stock 1 s: a 4 s
-        floor refuses the start, a 1 s floor accepts it."""
         self.pin_floor("4s")
         self.assert_refused_before_children("requires CometBFT consensus.timeout_commit at least 4s, the deployment "
                                             "manifest's floor; stock default gives '1s'")
@@ -1570,9 +1438,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
 
     def test_schema_1_manifest_is_refused(self):
-        """The deployment manifest is schema 2, which pins the validators' timeout_commit floor: an
-        earlier schema 1 manifest, and a schema 2 one without a valid floor, are refused before any
-        child starts."""
         manifest = json.loads(self.manifest.read_text())
         earlier = {key: value for key, value in manifest.items() if key != "configuration"}
         self.manifest.write_text(json.dumps(dict(earlier, schema=1)))
@@ -1586,9 +1451,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assert_refused_before_children("pins no valid CometBFT consensus.timeout_commit floor")
 
     def test_pending_evidence_store_is_deleted_before_every_comet_start(self):
-        """With Comet stopped, every start deletes <db_dir>/evidence.db and nothing else: the WAL,
-        block and state stores, the dummy FilePV state, the app store and the signer's files stay
-        (CONS-3.1-10, LIMIT-12-22)."""
         data = self.home / "data"
         kept = {data / "blockstore.db/000001.ldb": "blocks", data / "state.db/000001.ldb": "state",
                 data / "cs.wal/wal": "wal", data / "priv_validator_state.json": "dummy",
@@ -1604,7 +1466,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.restart_over_settings("")
         self.wait(lambda: self.starts() == 2)
         self.assertFalse(os.path.lexists(data / "evidence.db"))
-        # A guarded restart after a refusal deletes the store its Comet wrote again.
         populate("pending while running")
         self.publish(1, self.session)
         self.wait(lambda: self.starts() == 3)
@@ -1612,7 +1473,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertEqual({path: path.read_text() for path in kept}, kept)
         self.assertEqual((self.state.read_text(), self.key.read_text()), ("authoritative HRS", "existing key"))
         self.assertIn("etna_supervisor_pending_evidence_removed", Path(self.log.name).read_text(errors="replace"))
-        # The store follows db_dir, and a symlinked store is refused rather than followed.
         elsewhere = self.home / "elsewhere"
         (elsewhere / "evidence.db").mkdir(parents=True)
         self.restart_over_settings('db_dir = "elsewhere"')
@@ -1626,8 +1486,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertEqual((target / "keep").read_text(), "outside")
 
     def test_comet_executable_must_match_the_manifest(self):
-        """Only the executable whose digest the deployment manifest pins for this platform
-        starts (CONS-3.1-1 vector 1.f), at startup and at every later Comet start."""
+        """CONS-3.1-1 vector 1.f."""
         manifest = json.loads(self.manifest.read_text())
         platform = next(iter(manifest["platforms"]))
         other = dict(manifest, platforms={platform: dict(sha256="00" * 32)})
@@ -1643,7 +1502,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.manifest.write_text(json.dumps(manifest))
         self.restart_over_settings("")
         self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
-        # The executable changes while the supervisor runs: the next Comet start is refused.
         comet = self.bin / "cometbft"
         comet.write_text(comet.read_text() + "# rebuilt\n")
         self.publish(1, self.session)
@@ -1653,19 +1511,12 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertFalse(any(self.alive(signer["pid"]) for signer in self.signers()))
 
     def test_comet_runs_the_sealed_copy_it_hashed(self):
-        """Every Comet start execs the sealed copy of the executable that its digest check hashed,
-        through the copy's descriptor, never the path again (CONS-3.1-1): the stub, a script,
-        names that descriptor as itself, at the first start and after a guarded restart."""
         self.publish(1, self.session)
         self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
         for comet in self.comets():
             self.assertRegex(comet["script"], r"^/proc/self/fd/\d+$")
 
     def test_comet_config_is_checked_again_before_every_comet_start(self):
-        """The effective Comet configuration is read and checked again before every Comet start,
-        not only when the supervisor starts (START-10-6): a pinned setting moved in config.toml
-        while the pair runs stops the next start before any child runs, naming the setting, and
-        signing stays closed."""
         (self.home / "config/config.toml").write_text(self.base_config + "[blocksync]\nadaptive_sync = true\n" + VALIDATOR_P2P)
         self.publish(1, self.session)
         self.assertEqual(self.proc.wait(timeout=10), 1)
@@ -1674,9 +1525,6 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertFalse(any(self.alive(signer["pid"]) for signer in self.signers()))
 
     def test_missed_first_connection_restarts_the_pair_without_a_latch(self):
-        """Comet exits when the signer misses the 3 s accept of its first GetPubKey; the
-        supervisor starts the pair again with the same signer state and no latch (START-10-6).
-        Once the signer connects, the pair stays up."""
         self.proc.terminate()
         self.assertEqual(self.proc.wait(timeout=5), 0)
         (self.root / "signer_skip_connect").touch()
@@ -1698,26 +1546,21 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertEqual(self.state.read_text(), "authoritative HRS")
 
     def test_bare_tcp_signer_transport_is_refused(self):
-        """Bare tcp://, whose stock listener generates a fresh identity at every start, and any
-        other scheme are refused before any child starts (START-10-6 vector 6.p)."""
+        """START-10-6 vector 6.p."""
         for laddr in ("tcp://127.0.0.1:26659", "127.0.0.1:26659", ""):
             with self.subTest(laddr=laddr):
                 self.base_config = f'priv_validator_laddr = "{laddr}"\n'
                 self.assert_refused_before_children("priv_validator_laddr")
 
     def test_run_directory_open_to_others_is_refused(self):
-        """The socket's directory restricts access to the bound Comet process and the signer:
-        a run/ open to the group or others, where another user could replace the socket, is
-        refused (START-10-6 vector 6.p)."""
+        """START-10-6 vector 6.p."""
         self.stop_supervisor()
         (self.home / "run").chmod(0o750)
         self.assert_misconfigured_run_refused(f"{self.home.resolve() / 'run'} must be private to the Comet UID (mode 0700), not 0750")
 
 
 class NoiseSupervisorTests(SupervisorLifecycle, unittest.TestCase):
-    """Lifecycle gates over stock Noise with both peer IDs pinned (START-10-6): Comet listens on
-    its configured noise://<signer-peer-id>@<ip>:<port>, and the signer dials it with its own
-    transport key, pinning the peer ID of Comet's persistent node key."""
+    """Lifecycle gates over stock Noise with both peer IDs pinned (START-10-6)."""
 
     fresh_listener_per_pair = False
 
@@ -1742,8 +1585,6 @@ class NoiseSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         return ["--transport-key", str(self.transport_key.resolve())]
 
     def test_every_pair_pins_both_noise_peer_ids(self):
-        """Every pair's Comet listens on the configured address and its signer pins Comet's node
-        key with its own transport key, also after a guarded restart."""
         self.publish(1, self.session)
         self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
         for index in (0, 1):
@@ -1753,9 +1594,6 @@ class NoiseSupervisorTests(SupervisorLifecycle, unittest.TestCase):
             self.signer_address(index)
 
     def test_noise_configuration_is_refused_before_children(self):
-        """A missing or mismatched signer transport key, a key inside the Comet home, a missing
-        Comet node key, which stock Comet would replace with a fresh identity, and a malformed
-        address are refused before any child starts."""
         self.proc.terminate()
         self.assertEqual(self.proc.wait(timeout=5), 0)
         node_key = self.home / "config/node_key.json"
@@ -1821,8 +1659,7 @@ class MinimalCapabilityTests(TrustPeer, unittest.TestCase):
         self.chain, self.generation, self.origin = "etna-test", 0, None
         (self.home / "config/config.toml").write_text('priv_validator_laddr = "unix://run/signer.sock"\n' + VALIDATOR_P2P)
         (self.home / "config/genesis.json").write_text(json.dumps(dict(chain_id=self.chain)))
-        # Without CAP_CHOWN, let the Comet UID create its own private run/ and data/ in a briefly
-        # open home, as the image prepares them.
+        # Without CAP_CHOWN the Comet UID creates its own run/ and data/, as the image prepares them.
         self.home.chmod(0o777)
         for name in ("run", "data"):
             subprocess.run([sys.executable, "-c", "import os,sys; os.mkdir(sys.argv[1], 0o700)", str(self.home / name)],
@@ -1845,15 +1682,14 @@ class MinimalCapabilityTests(TrustPeer, unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         for name, body in {
-            # Unprivileged stock-like Comet: bind the assigned listener, record it, never unlink it.
+            # Unprivileged Comet: binds the assigned listener and never unlinks it.
             "cometbft": ('import json,os,socket,sys,time\n'
                          'path=sys.argv[sys.argv.index("--priv_validator_laddr")+1].removeprefix("unix://")\n'
                          's=socket.socket(socket.AF_UNIX)\ns.bind(path)\ns.listen()\n'
                          'with open(os.path.join(os.environ["OBSERVED"],"comets"),"a") as out:\n'
                          ' out.write(json.dumps(dict(pid=os.getpid(),path=path))+"\\n")\n'
                          'while True: time.sleep(1)'),
-            # Root signer: connect to Comet's listener, as the real signer dials it, and publish
-            # the connection.
+            # Root signer: dials Comet's listener and publishes the connection.
             "signer": ('import json,os,socket,sys,time\n'
                        'argv=sys.argv[1:]\n'
                        'open(os.environ["SIGNERS"],"a").write(json.dumps(dict(pid=os.getpid(),argv=argv))+"\\n")\n'
@@ -1929,11 +1765,7 @@ class MinimalCapabilityTests(TrustPeer, unittest.TestCase):
         return Path(self.comets()[count - 1]["path"])
 
     def served(self, phase):
-        """The supervisor's latest observation carried this phase.
-
-        A tick polls Comet before it observes, and ticks run one at a time, so the tick that
-        received this answer finishes before any later tick can see a Comet exit.
-        """
+        """The supervisor's latest observation carried this phase."""
         return bool(self.observations) and self.observations[-1]["phase"] == phase
 
     def test_unclean_comet_exit_stale_socket_supervisor_restarts_pair(self):
@@ -1948,8 +1780,7 @@ class MinimalCapabilityTests(TrustPeer, unittest.TestCase):
         self.wait(lambda: self.served("acquiring"))  # observed trust loss
         comet = self.comet_pid()
         os.kill(comet, signal.SIGKILL)  # stock leaves its socket inode
-        # Every earlier tick still read the loss, so the tick that reaps Comet sees its exit
-        # with the loss observed, whatever phase it then reads.
+        # Earlier ticks read the loss, so the reaping tick sees the exit with the loss observed.
         self.wait(lambda: not Path(f"/proc/{comet}").exists())
         self.phase = "ready"
         fresh = self.wait_socket(2)
@@ -1980,8 +1811,6 @@ class LauncherPathTests(unittest.TestCase):
         return module
 
     def test_full_node_launcher_execs_stock_comet_and_refuses_a_validator_config(self):
-        """The full-node launcher execs `cometbft start --home <home>` as is, and refuses a Comet
-        config that names a priv_validator_laddr; it reads nothing from the app store."""
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
             home = base / "ready/comet"
@@ -1996,7 +1825,7 @@ class LauncherPathTests(unittest.TestCase):
             (home / "config/config.toml").write_text('priv_validator_laddr = ""\n')
             proc = subprocess.run(launcher, env=env, capture_output=True, timeout=30)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            # The shell runs the sealed copy the launcher hashed, which it names as its script.
+            # The shell runs the sealed copy the launcher hashed.
             started = argv.read_text().splitlines()
             self.assertRegex(started[0], r"^/proc/self/fd/\d+$")
             self.assertEqual(started[1:], ["start", "--home", str(home)])
@@ -2020,7 +1849,6 @@ class LauncherPathTests(unittest.TestCase):
                 (501, 20, {}, []),
                 (501, 20, {"ETNA_COMET_UID": "501", "ETNA_COMET_GID": "20"}, []),
                 (0, 0, pair, [("setgroups", []), ("setgid", 10001), ("setuid", 10001)]),
-                # Half a configuration and a foreign identity without privilege fail closed.
                 (0, 0, {"ETNA_COMET_UID": "10001"}, "ETNA_COMET_UID and ETNA_COMET_GID must be set together"),
                 (0, 0, {"ETNA_COMET_GID": "10001"}, "ETNA_COMET_UID and ETNA_COMET_GID must be set together"),
                 (501, 20, pair, "cannot assume its configured OS identity")]:
@@ -2113,9 +1941,6 @@ class LauncherPathTests(unittest.TestCase):
 
 class SupervisorUnitTests(unittest.TestCase):
     def test_observation_in_control_schema_1_is_refused(self):
-        """The trust-control wire is version 2, whose recovery origin carries fallback_keys_hash
-        in place of version 1's committee hash: the supervisor asks in version 2 and refuses a
-        version-1 reply."""
         runtime = object.__new__(supervisor_module("etna_control_schema").Supervisor)
         requests = []
         with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as server:
@@ -2183,11 +2008,7 @@ class SupervisorUnitTests(unittest.TestCase):
         return runtime, preserved
 
     def test_superseded_halt_writes_generic_latch_and_preserves_store(self):
-        """A halted app, e.g. a superseded generation (RECOV-8-16), gets only the generic latch.
-
-        The latch is durable before Comet and then the signer are stopped, and every byte of the
-        old store stays as it was; `abci-recover install` never reuses that store.
-        """
+        """A halted app, e.g. a superseded generation (RECOV-8-16), gets only the generic latch."""
         with tempfile.TemporaryDirectory() as directory:
             runtime, preserved = self.supersession_with_children(directory, 0)
             runtime.events, runtime.prior_observation = runtime.store / "absent-denial.json", None
@@ -2235,9 +2056,6 @@ class SupervisorUnitTests(unittest.TestCase):
         return runtime
 
     def test_unsafe_exits_write_the_marker_before_the_restart_decision(self):
-        """Exit 3, a fence and a forced kill make the app-store record and the marker beside the
-        domains log durable before the supervisor decides against a restart; an ordinary crash
-        writes neither and restarts (RECOV-8.2-3, SYNC-9-14)."""
         for case in ("exit-3", "fence", "killed", "crash"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 runtime = self.bare_runtime(directory)
@@ -2271,9 +2089,6 @@ class SupervisorUnitTests(unittest.TestCase):
                 module.ed25519_peer_id(key, "vector")
 
     def test_shipped_manifest_pins_the_official_executable(self):
-        """comet-manifest.json names CometBFT v0.40.0 at its source commit; for linux/amd64 the
-        official image's executable, with the digests the Dockerfile verifies; linux/arm64 as
-        unsupported with its reason; and the configuration the supervisor enforces (CONS-3.1-1)."""
         module = supervisor_module()
         manifest = json.loads((ROOT / "comet-manifest.json").read_text())
         self.assertEqual((manifest["schema"], manifest["release"], manifest["source_commit"]),
@@ -2295,8 +2110,6 @@ class SupervisorUnitTests(unittest.TestCase):
         self.assertEqual(configuration["db_backend"], list(module.COMET_DB_BACKENDS))
 
     def test_shipped_manifest_pins_the_timeout_commit_floor(self):
-        """comet-manifest.json, a schema 2 deployment manifest, pins the validators' timeout_commit
-        floor for the 4 s block-time target, and the supervisor reads it as 4 s."""
         module = supervisor_module("etna_shipped_floor")
         manifest = json.loads((ROOT / "comet-manifest.json").read_text())
         self.assertEqual((manifest["schema"], module.COMET_MANIFEST_SCHEMA), (2, 2))
@@ -2304,9 +2117,6 @@ class SupervisorUnitTests(unittest.TestCase):
         self.assertEqual(module.timeout_commit_floor(manifest), ("4s", 4 * 10**9))
 
     def test_durations_follow_go_parsing(self):
-        """Comet reads a duration setting's string with Go's time.ParseDuration and a bare TOML
-        integer as nanoseconds; the supervisor evaluates both the same way, float64 rounding of
-        long fractions included (mostly Go's own vectors), and nothing else."""
         module = supervisor_module("etna_durations")
         second, minute, hour = 10**9, 60 * 10**9, 3600 * 10**9
         largest = (1 << 63) - 1
@@ -2327,8 +2137,7 @@ class SupervisorUnitTests(unittest.TestCase):
                 ("-9223372036854775.808us", -(1 << 63)), ("-9223372036s854ms775us808ns", -(1 << 63)),
                 ("-2562047h47m16.854775808s", -(1 << 63)), ("0.100000000000000000000h", 6 * minute),
                 ("0.830103483285477580700h", 49 * minute + 48 * second + 372539827),
-                # Checked against Go: float64 rounding lands just below 4 s, and Go sums the
-                # components in a uint64, so two 2^63 ns components wrap to zero.
+                # Checked against Go: float64 rounding, and uint64 sums that wrap to zero.
                 ("0.0666666666666666667m", 3_999_999_999), ("9223372036854775808ns9223372036854775808ns60s", minute),
                 (4_000_000_000, 4 * second), (0, 0)):
             with self.subTest(value=text):
@@ -2342,8 +2151,6 @@ class SupervisorUnitTests(unittest.TestCase):
                 self.assertIsNone(module.duration(value))
 
     def test_unreadable_unsafe_evidence_counts_as_present(self):
-        """A record or marker whose absence cannot be established (EACCES here, or EIO) counts as
-        present, as a fence does: only ENOENT proves absence (RECOV-8.2-3)."""
         if os.geteuid() == 0:
             self.skipTest("root bypasses directory-search permission faults")
         for unreadable in ("app store", "domains log directory"):
@@ -2389,8 +2196,6 @@ class SupervisorUnitTests(unittest.TestCase):
                 self.assertEqual(module.consensus_log_level(value), level)
 
     def test_observer_refusal_reports_the_failed_setting(self):
-        """START-10-6: the effective configuration, overrides included, must select the pinned JSON
-        format and let the consensus module emit Info and Error; the failed setting is reported."""
         module = supervisor_module("etna_observer_refusal")
         runtime = object.__new__(module.Supervisor)
         runtime.comet_command = ["/cometbft", "start"]
@@ -2416,10 +2221,6 @@ class SupervisorUnitTests(unittest.TestCase):
                     self.assertIn(refusal, reason)
 
     def test_log_observer_follows_replay_attempts_losslessly(self):
-        """Each record already written is consumed before a snapshot; Catchup opens an attempt,
-        Replay: Done ends it, corruption, repair and replay-error records cancel it and taint the
-        process, a second Catchup in one process taints it, other modules and malformed lines are
-        ignored, committed block hashes are kept, and the pipe's end taints too."""
         module = supervisor_module("etna_log_observer")
         read_end, write_end = os.pipe()
         observer = module.LogObserver(read_end)

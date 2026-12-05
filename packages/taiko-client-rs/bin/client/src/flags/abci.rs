@@ -5,8 +5,7 @@ use std::{path::PathBuf, time::Duration};
 use abci::{AppOptions, ListenAddr, server::DEFAULT_ADDR};
 use clap::Parser;
 
-/// Upper bound of every `abci` timeout flag, in seconds: an hour, far above any useful
-/// deadline, so that adding deadlines to each other or to an `Instant` cannot overflow.
+/// Upper bound of every `abci` timeout flag, in seconds, so summed deadlines cannot overflow.
 pub const MAX_TIMEOUT_SECS: u64 = 3600;
 
 /// Flags of the `abci` subcommand (besides the common ones).
@@ -104,8 +103,7 @@ pub struct AbciArgs {
 }
 
 impl AbciArgs {
-    /// The app's call deadlines and proposer anchor hold; the anchor interval is always the
-    /// specification's 1,024 (CONS-3.3-4).
+    /// The app's call deadlines and anchor hold; the anchor interval stays 1,024 (CONS-3.3-4).
     pub fn app_options(&self) -> AppOptions {
         AppOptions {
             l1_timeout: Duration::from_secs(self.l1_timeout_secs),
@@ -134,7 +132,6 @@ mod tests {
         flags::test_env::{ENV_LOCK, EnvGuard},
     };
 
-    /// Every environment variable the `abci` subcommand reads, unset.
     fn clear_env() -> Vec<EnvGuard> {
         [
             "ABCI_FEE_RECIPIENT",
@@ -156,7 +153,6 @@ mod tests {
         .collect()
     }
 
-    /// `taiko-client abci` with the common endpoints and `extra`.
     fn argv(extra: &[&'static str]) -> Vec<&'static str> {
         let mut argv = vec![
             "taiko-client",
@@ -176,7 +172,6 @@ mod tests {
         argv
     }
 
-    /// Parses `argv` and returns the `abci` subcommand.
     fn parse(argv: Vec<&'static str>) -> Result<AbciSubCommand, clap::Error> {
         match Cli::try_parse_from(argv)?.subcommand {
             Commands::Abci(cmd) => Ok(*cmd),

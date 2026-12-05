@@ -56,7 +56,7 @@ async fn forced_transaction_event_provenance() -> Result<()> {
         assert_eq!(keccak256(&fetched), proven.tx_hash);
         assert_eq!((proven.timestamp, proven.l1_block), (header.timestamp(), e.l1_block));
         assert_eq!((e.timestamp, e.tx_hash), (proven.timestamp, proven.tx_hash));
-        // The planted entry's second word is the real Inbox's: the two uint48s and nothing else.
+        // The second word is the real Inbox's: two uint48s and nothing else.
         let metadata_slot = abci::l1::layout::inbox::forced_inclusion_entry_slots(e.index)[1];
         assert_eq!(
             d.planter().inbox_word(metadata_slot).await?,
@@ -179,16 +179,14 @@ async fn forced_same_nonce_replacement_rejected() -> Result<()> {
         PayloadVerdict::Valid,
         "replacement payload itself is valid"
     );
-    // The honest included proposal omitted its duplicate preimage. After replacing tx[0],
-    // that omission cannot authorize skipping the original due entry.
+    // After tx[0] is replaced, the omitted duplicate preimage cannot authorize a skip.
     assert!(env.forced.as_ref().unwrap().tx.is_empty());
     let result = app.handle(Request::ProcessProposal(process_request(&env, time, &parent))).await?;
     assert!(matches!(result, Response::ProcessProposal(response::ProcessProposal::Reject)));
     assert_eq!(app.status().unwrap().halt_reason.as_deref(), Some("forced_inclusion"));
     assert_eq!(app.state(), Some(&parent));
 
-    // Supplying the correct preimage reaches the singleton checker, which still retains the
-    // original transaction on this parent. A same-nonce replacement cannot justify that skip.
+    // With the preimage, the singleton build still retains the original on this parent.
     env.forced.as_mut().unwrap().tx = tx.encoded_2718().into();
     let result = app.handle(Request::ProcessProposal(process_request(&env, time, &parent))).await?;
     assert!(matches!(result, Response::ProcessProposal(response::ProcessProposal::Reject)));
@@ -257,8 +255,7 @@ async fn forced_invalid_skip_keeps_mempool() -> Result<()> {
         value: U256::from(4242),
         ..Default::default()
     };
-    // Canonical bytes can fail deterministic eligibility locally.
-    // Fee, nonce, balance and zk-gas cases still require a real singleton result.
+    // Fee, nonce, balance and zk-gas cases need a real singleton result.
     let mut cases: Vec<(&str, Bytes, bool, bool)> = Vec::new();
     let mut tx = base.clone();
     tx.nonce += 10;
@@ -321,8 +318,7 @@ async fn forced_invalid_skip_keeps_mempool() -> Result<()> {
         false,
     ));
     cases.push(("empty", Bytes::new(), false, false));
-    // Plant every case, then wait once for the last entry to be anchored and due. Each block
-    // consumes exactly the next queue entry, so the cases still run one per block, in order.
+    // Each block consumes exactly the next entry, so the cases run one per block, in order.
     let mut planted = Vec::with_capacity(cases.len());
     for (name, raw, canonical, requires_singleton) in cases {
         assert_eq!(forced::decode_canonical(&raw).is_some(), canonical, "{name}");
@@ -407,7 +403,6 @@ async fn forced_invalid_skip_keeps_mempool() -> Result<()> {
             );
         }
         // Only deterministically eligible skips need retained parent state during cold replay.
-        // Emulate the pinned getPayload error, then release the real engine and verify recovery.
         let (_cold_dir, cold_store) = saved_store(&parent)?;
         let engine = ObservedEngine::new(d.rpc_engine(0)?);
         let attempts = engine.attempts.clone();
@@ -480,7 +475,6 @@ async fn forced_invalid_skip_keeps_mempool() -> Result<()> {
         );
         parent = app.state().unwrap().clone();
     }
-    // A reverting but executable transaction is included and consumes the queue entry.
     let mut tx = base;
     tx.to = TxKind::Call(fixture);
     tx.value = U256::ZERO;
@@ -502,14 +496,13 @@ async fn forced_invalid_skip_keeps_mempool() -> Result<()> {
     d.stop().await
 }
 
-/// A stalled Comet process must not prevent freezing the parent or later handshake replay.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn frozen_comet_is_reaped_before_parent_read_and_recovers() -> Result<()> {
     let mut d = Devnet::start(DevnetSpec::default()).await?;
     d.wait_for_height(0, 3, Duration::from_secs(60)).await?;
     let name = d.cmt_container(0);
-    // SIGSTOP makes graceful shutdown impossible without changing the app or its history.
+    // SIGSTOP makes graceful shutdown impossible.
     let paused = tokio::process::Command::new("docker")
         .args(["kill", "--signal=STOP", &name])
         .output()
@@ -530,8 +523,7 @@ async fn frozen_comet_is_reaped_before_parent_read_and_recovers() -> Result<()> 
     d.stop().await
 }
 
-/// Exercise the block size bound against executable blocks built by the pinned real EL, including
-/// legacy transactions that fit the production byte limit only when counted in block-body form.
+/// Includes legacy transactions that fit the byte limit only when counted in block-body form.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn raw_execution_boundary_124000_accepts_124001_rejects() -> Result<()> {
@@ -566,9 +558,7 @@ async fn raw_execution_boundary_124000_accepts_124001_rejects() -> Result<()> {
                 Some(protocol::shasta::encode_transactions(&[tx])),
             );
             assert_eq!(attrs.max_block_bytes, Some(124_000));
-            // The EL reserves a conservative header bound during selection. Give this
-            // test-only construction room to obtain exact executable boundary blocks;
-            // production attributes above always retain124000.
+            // Test-only room past the EL's header reserve, to build exact boundary blocks.
             attrs.max_block_bytes = Some(target as u64 + 1024);
             let block = app.engine().build_block(parent.parent.hash, attrs).await?;
             ensure!(
@@ -588,14 +578,9 @@ async fn raw_execution_boundary_124000_accepts_124001_rejects() -> Result<()> {
         blocks.push(found.context("exact executable raw boundary")?);
     }
 
-    // The client measures every transaction, legacy included, as an RLP byte string of its
-    // EIP-2718 bytes, as the envelope carries it; block-body form leaves out each legacy
-    // transaction's 3-byte string header. Eight legacy transactions are sized so that all of
-    // them make a 124,001-byte executionBlock in the client's measure. In block-body form the
-    // same block measures 24 bytes less, more than the at most 16 bytes the EL's header reserve
-    // leaves unused, so an EL counting block-body form would include all eight under the
-    // production limit and build a block the client rejects. An EL counting the client's form
-    // must leave the last one out.
+    // All eight make 124,001 bytes in the client's measure (RLP strings of the EIP-2718 bytes),
+    // 24 less in block-body form, beyond the EL's 16-byte header slack: an EL counting
+    // block-body form would include all eight and build a block the client rejects.
     const LEGACY: u64 = 8;
     const LEGACY_INPUT: usize = 15_000;
     let legacy_txs = |last_input: usize| {
@@ -623,8 +608,7 @@ async fn raw_execution_boundary_124000_accepts_124001_rejects() -> Result<()> {
             Some(protocol::shasta::encode_transactions(txs)),
         )
     };
-    // Size the last transaction with room for all eight in either form, so the sizing does not
-    // depend on how the EL counts.
+    // Sizing must not depend on how the EL counts.
     let mut last_input = 17_000usize;
     let mut sized = None;
     for _ in 0..8 {

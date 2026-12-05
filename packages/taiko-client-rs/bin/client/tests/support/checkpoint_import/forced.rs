@@ -1,6 +1,5 @@
-//! Run plain `abci` on an imported store against real stock decisions, with an explicit
-//! FinalizeBlock/Commit crash boundary. The test supplies only decisions made by the independent
-//! source consensus.
+//! Plain `abci` on an imported store against the source's real decisions, with a
+//! FinalizeBlock/Commit crash boundary.
 use super::*;
 use abci::{App, AppOptions, EngineError, RpcL1Source, Store};
 use alloy::{
@@ -14,9 +13,8 @@ use prost::Message;
 use tendermint_proto::v0_38::abci as pb;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-/// Inject only the pinned EL's permanent missing-state reply. Permit real checkpoint header and
-/// floor-state reads so the negative control must reach a singleton build against the recorded
-/// parent.
+/// Inject only the EL's permanent missing-state reply; real header and floor-state reads pass,
+/// so the negative control reaches a singleton build on the recorded parent.
 struct MissingParent {
     headers: RpcEngine,
     parent: B256,
@@ -60,8 +58,8 @@ impl Engine for MissingParent {
         self.headers.finalized_header().await
     }
     async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {
-        // The startup check reads the execution floor's state (DATA-5.4-6). The missing
-        // parent's singleton reply is decisive, so its state is never probed.
+        // The startup check reads the floor's state (DATA-5.4-6); the missing parent's is never
+        // probed.
         assert_ne!(hash, self.parent, "singleton reply is decisive");
         self.headers.historical_state_available(hash).await
     }
@@ -75,8 +73,7 @@ impl Engine for MissingParent {
     }
 }
 
-/// Submit two canonically signed, fee-eligible transactions with unavailable future nonces.
-/// U=6 holds the source at s until s lands. The subsequent proven anchor makes both entries due.
+/// Submit two fee-eligible forced transactions with future nonces, so both are skipped.
 pub(super) async fn enqueue(f: &ContractFixture) -> Result<()> {
     for nonce in [100_000, 100_001] {
         let tx = TxEip1559 {
@@ -125,9 +122,8 @@ async fn decided(rpc: &CmtClient, s: u64, h: u64) -> Result<pb::Request> {
     })
 }
 
-/// The LastCommit of the `/block` result `block` at `h` as `FinalizeBlock` receives it: every
-/// validator of the set that signs h - 1, in CometBFT order with its power, with its flag in the
-/// block's LastCommit.
+/// The LastCommit of `block` at `h` as `FinalizeBlock` receives it: the full set that signs
+/// h - 1, in CometBFT order.
 async fn decided_last_commit(rpc: &CmtClient, block: &Value, h: u64) -> Result<pb::CommitInfo> {
     let last = &block["block"]["last_commit"];
     let flags = last["signatures"].as_array().context("LastCommit signatures")?;
@@ -207,8 +203,7 @@ pub(super) async fn replay(
         ensure!(matches!(send(x.proxy, &later).await?, pb::response::Value::FinalizeBlock(_)));
         ensure!(reader.get_block_number().await? == s + 2);
         if launch == 0 {
-            // Deliberately stop before ABCI Commit. EL already executed s+2, while the
-            // independently stored app journal still selects the retained s+1 parent.
+            // Stop before Commit: the EL executed s+2, the app journal still selects s+1.
             runtime.stop().await?;
         } else {
             ensure!(matches!(send(x.proxy, &commit).await?, pb::response::Value::Commit(_)));

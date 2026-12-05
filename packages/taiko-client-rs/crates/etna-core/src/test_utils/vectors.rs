@@ -1,9 +1,5 @@
-//! The Etna vectors shared with the contracts: `testdata/etna_vectors/vectors.json` at the
-//! repository root (see its README), the byte-identical copy of the protocol package's file that
-//! the lander fixtures pin (`script/gen_lander_artifacts.sh`).
-//!
-//! Paths are JSON pointers (`/layout/inbox/slots/status`); integers are decimal strings, so
-//! every value survives parsing exactly.
+//! The Etna vectors shared with the contracts (`testdata/etna_vectors/vectors.json`). Paths are
+//! JSON pointers; integers are decimal strings.
 
 use std::sync::OnceLock;
 
@@ -56,8 +52,7 @@ pub(crate) fn word_at(pointer: &str) -> U256 {
     U256::from_be_bytes(b256_at(pointer).0)
 }
 
-/// The keys of the `{ck_prefix, ck_x}` array at `pointer`, each parsed as given: a vector key
-/// that is no valid compressed key is its error.
+/// The keys at `pointer`, each parsed or its error.
 pub(crate) fn key_results_at(pointer: &str) -> Vec<Result<ConsensusKey, KeyError>> {
     (0..len_at(pointer))
         .map(|index| {
@@ -69,7 +64,7 @@ pub(crate) fn key_results_at(pointer: &str) -> Vec<Result<ConsensusKey, KeyError
         .collect()
 }
 
-/// The keys of the `{ck_prefix, ck_x}` array at `pointer`, every one a valid compressed key.
+/// The keys at `pointer`, all valid.
 pub(crate) fn keys_at(pointer: &str) -> Vec<ConsensusKey> {
     key_results_at(pointer)
         .into_iter()

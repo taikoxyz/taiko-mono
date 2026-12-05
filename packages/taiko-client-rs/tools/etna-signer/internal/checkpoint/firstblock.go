@@ -1,27 +1,9 @@
 package checkpoint
 
-// Certified first-block repair (CONS-3.1-9). Stock CometBFT v0.40.0 keeps its state at height 0
-// until a generation's first block's state is saved, and its handshake requires the block store
-// to be at most one block above that state. When a generation's initial_height is above 1 and a
-// node crashes after saving the first block and before saving its state, the store is at
-// initial_height while the state is at 0, so the handshake panics whatever the app reports.
-//
-// RepairFirstBlock runs offline, with CometBFT stopped and the signer fenced. It preserves the
-// original stores, recovers the exact decided block and its commit (from the node's own block
-// store or a peer's export), verifies them against the fixed genesis, its chain_id and its
-// validators, and applies that block exactly as the stock handshake would have had its height
-// check used initial_height: InitChain if the app is at height 0, then stock BlockExecutor
-// ApplyBlock over the app's ABCI socket (FinalizeBlock and Commit on the real app, which aligns
-// its EL), or, when the app already committed the block, over the FinalizeBlock response the
-// state store kept, as stock's mock-app replay does. Stock code saves the response and the state.
-// The genesis validators are the generation's origin fallback keys at power 1, and the first
-// block's FinalizeBlock response carries validator updates whenever the set it decides for two
-// blocks later differs from them. The repair compares and replays that response whole, updates
-// included, without interpreting them, and stock applies them as it would have without the crash.
-// The block store changes only to receive the certified block from a peer, or a peer's commit for
-// the same BlockID as the seen commit when the stored one does not certify the block; the WAL
-// stays as it was. It never runs consensus, never signs and never accepts another block for the
-// height.
+// Certified first-block repair (CONS-3.1-9). With initial_height > 1, a crash after stock CometBFT
+// saves the first block but before it saves its state leaves the block store at initial_height
+// and the state at 0, and the handshake panics. The repair applies the certified block offline
+// with stock code; it never runs consensus, never signs and never accepts another block there.
 
 import (
 	"bytes"
@@ -49,10 +31,8 @@ import (
 	"github.com/syndtr/goleveldb/leveldb/opt"
 )
 
-// ErrFirstBlockContradiction marks an authenticated contradiction found by the repair: two
-// different certified blocks for the first height, an app whose result differs from the one the
-// state store kept, or an app reporting another committed boundary. Startup stops for
-// investigation; the CLI exits 2.
+// ErrFirstBlockContradiction marks an authenticated contradiction (two certified first blocks, or
+// an app disagreeing with the kept response or boundary); the CLI exits 2.
 var ErrFirstBlockContradiction = errors.New("first-block contradiction")
 
 // contradiction wraps a message as an ErrFirstBlockContradiction.
@@ -64,8 +44,7 @@ func contradiction(format string, args ...any) error {
 type RepairOptions struct {
 	// Home is the stopped CometBFT home: config/genesis.json and the goleveldb stores in data/.
 	Home string
-	// Backup is an absent directory outside data/ that receives a copy of data/ before anything
-	// changes.
+	// Backup is an absent directory outside data/ that receives a copy of data/ first.
 	Backup string
 	// App is the running app's ABCI address, tcp://host:port or unix://path.
 	App string
@@ -77,31 +56,27 @@ type RepairOptions struct {
 
 // RepairReport is the repair's one JSON line.
 type RepairReport struct {
-	// Height is the generation's first height, initial_height.
+	// Height is initial_height.
 	Height int64 `json:"height"`
 	// BlockID is the certified block's full ID.
 	BlockID BlockID `json:"block_id"`
-	// AppHash is the app hash after the block, which the state, the next header and the app's
-	// Info carry.
+	// AppHash is the app hash after the block.
 	AppHash string `json:"app_hash"`
-	// Source is "local" (the node's own block store), "peer" (installed from PeerExport) or
-	// "peer_commit" (the node's own block, with PeerExport's commit installed as its seen commit
-	// because the stored one does not certify it).
+	// Source is "local", "peer" (block from PeerExport) or "peer_commit" (own block, PeerExport's
+	// commit installed as seen commit because the stored one does not certify it).
 	Source string `json:"source"`
-	// Applied is "executed" (the real app ran FinalizeBlock and Commit), "replayed" (the app had
-	// committed the block; the kept response was replayed) or "already_repaired".
+	// Applied is "executed", "replayed" (app had committed; kept response replayed) or
+	// "already_repaired".
 	Applied string `json:"applied"`
-	// Backup is the preserved copy of the original data directory.
+	// Backup is the preserved copy of data/.
 	Backup string `json:"backup"`
-	// StoreInstance is the fresh store instance ID this run wrote before it changed the stores;
-	// empty when it changed nothing ("already_repaired" with the stored seen commit).
+	// StoreInstance is the fresh store instance ID written before changing the stores; empty when
+	// nothing changed.
 	StoreInstance string `json:"store_instance"`
 }
 
-// ExportFirstBlock reads a generation's certified first block from a stopped node's stores and
-// returns it in the blocks.jsonl line format: the original block, its own-height commit (C:h
-// when the node saved the next block, else the seen commit) and the genesis validators. The
-// commit must certify the block under the genesis validators.
+// ExportFirstBlock reads a generation's certified first block, its commit and the genesis
+// validators from a stopped node's stores as one blocks.jsonl line.
 func ExportFirstBlock(home string) (item Block, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -147,17 +122,10 @@ func ExportFirstBlock(home string) (item Block, err error) {
 	return item, nil
 }
 
-// RepairFirstBlock repairs a home stopped by the first-block crash; see the file comment. In
-// order: it refuses a home whose genesis starts at height 1 (stock replays that block) and one
-// whose stores CometBFT holds open; copies data/ to Backup and syncs the copy; classifies the
-// stores, recovers and verifies the certified block and asks the app for its committed boundary,
-// refusing before anything changes; writes a fresh store instance ID if it will change the
-// stores; writes the block store (a peer's block, or a peer's commit over a damaged seen commit);
-// applies the block; and reads back the state, the block store and the app's Info. A refusal
-// leaves the stores and their instance ID as they were. A later failure leaves stores a rerun
-// resumes from: the block store already holds the certified block and its certificate, and
-// stock's own write order (the kept response before Commit, the state after it) tells executed
-// from replayed.
+// RepairFirstBlock repairs a home stopped by the first-block crash. Every refusal happens before
+// anything changes; a later failure leaves stores a rerun resumes from, since the block store is
+// written first and stock's write order (kept response before Commit, state after) tells
+// executed from replayed.
 func RepairFirstBlock(o RepairOptions) (report RepairReport, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -233,17 +201,14 @@ func RepairFirstBlock(o RepairOptions) (report RepairReport, err error) {
 		return RepairReport{}, fmt.Errorf("app Info: %w", err)
 	}
 
-	// Decide everything that can refuse before anything changes: the app's committed boundary
-	// and, for an app that committed the block, the kept response stock replays.
+	// Everything that can refuse is decided before anything changes.
 	var kept *abci.ResponseFinalizeBlock
 	switch {
 	case state.LastBlockHeight == height:
-		// A rerun after the state was saved: the read-back below checks the app.
 		report.Applied = "already_repaired"
 	case info.LastBlockHeight == 0:
 		report.Applied = "executed"
-		// A response kept from a FinalizeBlock before the crash, if any, which the app's new
-		// result must equal byte for byte, validator updates included.
+		// The app's new result must equal a response kept before the crash byte for byte.
 		if kept, err = keptFinalizeBlockResponse(stateDB, stateStore, height); err != nil {
 			return RepairReport{}, err
 		}
@@ -262,18 +227,14 @@ func RepairFirstBlock(o RepairOptions) (report RepairReport, err error) {
 		return RepairReport{}, contradiction("the app reports committed height %d; a generation starting at %d can only be at 0 or %d", info.LastBlockHeight, height, height)
 	}
 
-	// Every check passed. A repair that changes the stores gives them a fresh instance ID first,
-	// so the signer fences through the last height its key signed (RECOV-8.2-2); one that only
-	// checks an applied block leaves the ID the earlier run wrote.
+	// Changed stores get a fresh instance ID first so the signer fences through the last height
+	// its key signed (RECOV-8.2-2).
 	if source != "local" || report.Applied != "already_repaired" {
 		if report.StoreInstance, err = writeStoreInstance(data); err != nil {
 			return RepairReport{}, err
 		}
 	}
-	// The block store first, so a later failure reruns from a block store that holds the
-	// certified block and its certificate: the whole block from a peer, as stock SaveBlock would
-	// have saved it, or the peer's verified commit as the seen commit stock consensus rebuilds
-	// its LastCommit from.
+	// The block store first, so a rerun after a later failure finds the certified block.
 	switch source {
 	case "peer":
 		blocks.SaveBlock(record.block, record.parts, record.commit)
@@ -284,7 +245,6 @@ func RepairFirstBlock(o RepairOptions) (report RepairReport, err error) {
 	}
 	switch report.Applied {
 	case "executed":
-		// As the stock handshake: the app version is set from Info while no block is committed.
 		state.Version.Consensus.App = info.AppVersion
 		if state, err = initChain(ctx, consensus, genesis, state, stateStore); err != nil {
 			return RepairReport{}, err
@@ -305,8 +265,7 @@ func RepairFirstBlock(o RepairOptions) (report RepairReport, err error) {
 		}
 	}
 
-	// Read back what stock's handshake and consensus will see, then the app's own boundary. A
-	// fresh BlockStore reads the database, not the seen commit cached before the repair.
+	// A fresh BlockStore reads the database, not the seen commit cached before the repair.
 	saved, err := stateStore.Load()
 	if err != nil {
 		return RepairReport{}, err
@@ -337,9 +296,7 @@ func RepairFirstBlock(o RepairOptions) (report RepairReport, err error) {
 	return report, nil
 }
 
-// firstBlockGenesis reads the home's fixed genesis and its validator set, once its Comet config
-// is known to keep the stores this tool reads. Only a generation whose initial_height is above 1
-// has the first-block failure.
+// firstBlockGenesis reads the home's fixed genesis and its validator set.
 func firstBlockGenesis(home string) (*types.GenesisDoc, *types.ValidatorSet, error) {
 	if err := requireStockStores(home); err != nil {
 		return nil, nil, err
@@ -362,12 +319,9 @@ func firstBlockGenesis(home string) (*types.GenesisDoc, *types.ValidatorSet, err
 	return genesis, set, nil
 }
 
-// requireStockStores refuses a home whose CometBFT config keeps its stores anywhere but where this
-// tool reads them: goleveldb databases in <home>/data, the stock db_backend and db_dir. Viper reads
-// config keys case-insensitively, so every spelling counts, and a relative db_dir is rooted at the
-// home as stock rootify does. A home without config.toml has the stock defaults, which stock
-// CometBFT writes into it on its next start. CMT_* overrides belong to the environment Comet
-// starts in, which the supervisor and the full-node launcher check.
+// requireStockStores refuses a home whose config keeps its stores anywhere but goleveldb in
+// <home>/data. Keys are matched case-insensitively as Viper reads them; CMT_* overrides are
+// checked by the supervisor and the full-node launcher.
 func requireStockStores(home string) error {
 	path := filepath.Join(home, "config", "config.toml")
 	raw, err := os.ReadFile(path)
@@ -401,15 +355,9 @@ func requireStockStores(home string) error {
 	return nil
 }
 
-// certifiedFirstBlock returns the first block and the commit the repair applies it with, and
-// where they come from: "local" (the block store's block and seen commit), "peer" (the peer
-// export, when the block store holds no block) or "peer_commit" (the block store's block with
-// the peer export's commit, when the stored seen commit does not certify it). Each block is
-// checked: canonical bytes, no evidence (no Comet block of an Etna chain carries any), the
-// genesis chain_id and initial height, at most maxValidators genesis validators, and a commit
-// holding more than 2/3 of the genesis validators' power for its full BlockID. A certified peer
-// block that differs from the stored one is a contradiction: two blocks at one height, which is
-// never resolved by taking either.
+// certifiedFirstBlock returns the first block, the commit to apply it with and its source
+// ("local", "peer" or "peer_commit"). A certified peer block that differs from the stored one is
+// a contradiction, never resolved by taking either.
 func certifiedFirstBlock(genesis *types.GenesisDoc, vals *types.ValidatorSet, blocks *bs.BlockStore, peer string) (*blockRecord, string, error) {
 	height := genesis.InitialHeight
 	certify := func(what string, record *blockRecord) error {
@@ -439,8 +387,7 @@ func certifiedFirstBlock(genesis *types.GenesisDoc, vals *types.ValidatorSet, bl
 		if !local.id.Equals(meta.BlockID) {
 			return nil, "", errors.New("the stored block does not hash to its stored BlockID")
 		}
-		// A seen commit that does not certify the stored block is damaged: only a peer's
-		// commit for the same BlockID can stand in for it.
+		// Only a peer's commit for the same BlockID can replace a damaged seen commit.
 		localErr = certify("stored", local)
 	case stored == 0:
 	default:
@@ -477,22 +424,17 @@ func certifiedFirstBlock(genesis *types.GenesisDoc, vals *types.ValidatorSet, bl
 	case remote == nil:
 		return nil, "", fmt.Errorf("%w; supply --peer-export with a peer's export of the same block to install its certificate", localErr)
 	}
-	// The stored seen commit does not certify the stored block, while the peer's commit
-	// certifies the same BlockID: the block is applied with that commit, which becomes the
-	// stored seen commit (the original stays in the backup).
+	// The peer's commit certifies the same BlockID and becomes the seen commit.
 	repaired := *local
 	repaired.commit = remote.commit
 	return &repaired, "peer_commit", nil
 }
 
-// lastFinalizeBlockResponseKey is stock state/store.go's key for the last FinalizeBlock response,
-// which stock saves before the app's Commit for crash recovery.
+// lastFinalizeBlockResponseKey is stock state/store.go's key for the last FinalizeBlock response.
 var lastFinalizeBlockResponseKey = []byte("lastABCIResponseKey")
 
-// keptFinalizeBlockResponse returns the FinalizeBlock response the state store kept for height, or
-// nil when it kept none. A failed read, or a kept response stock cannot load for height (one for
-// another height included), is an error: a kept response the repair cannot read is never taken
-// for an absent one, since the app's result must equal it byte for byte.
+// keptFinalizeBlockResponse returns the FinalizeBlock response kept for height, or nil when none
+// was kept. An unreadable kept response is an error, never taken for an absent one.
 func keptFinalizeBlockResponse(db dbm.DB, store sm.Store, height int64) (*abci.ResponseFinalizeBlock, error) {
 	raw, err := db.Get(lastFinalizeBlockResponseKey)
 	if err != nil {
@@ -508,8 +450,7 @@ func keptFinalizeBlockResponse(db dbm.DB, store sm.Store, height int64) (*abci.R
 	return kept, nil
 }
 
-// saveSeenCommit writes commit as the seen commit of its height under stock SaveSeenCommit's key
-// and encoding, with a synced write: stock consensus rebuilds its LastCommit from it.
+// saveSeenCommit writes commit as stock SaveSeenCommit would, synced.
 func saveSeenCommit(db dbm.DB, commit *types.Commit) error {
 	raw, err := commit.ToProto().Marshal()
 	if err != nil {
@@ -518,8 +459,7 @@ func saveSeenCommit(db dbm.DB, commit *types.Commit) error {
 	return db.SetSync(seenCommitKey(commit.Height), raw)
 }
 
-// encodeFirstBlock writes a block, its commit and the genesis keys and powers as one
-// blocks.jsonl line.
+// encodeFirstBlock writes a block, its commit and the genesis validators as one blocks.jsonl line.
 func encodeFirstBlock(block *types.Block, commit *types.Commit, vals *types.ValidatorSet) (Block, error) {
 	bp, err := block.ToProto()
 	if err != nil {
@@ -540,8 +480,7 @@ func encodeFirstBlock(block *types.Block, commit *types.Commit, vals *types.Vali
 	return item, nil
 }
 
-// initChain sends InitChain built from the genesis exactly as the stock handshake does at app
-// height 0, and saves the state as stock does while the state holds no block.
+// initChain sends InitChain and saves the state exactly as the stock handshake does at height 0.
 func initChain(ctx context.Context, consensus proxy.AppConnConsensus, genesis *types.GenesisDoc, state sm.State, store sm.Store) (sm.State, error) {
 	validators := make([]*types.Validator, len(genesis.Validators))
 	for i, val := range genesis.Validators {
@@ -578,10 +517,8 @@ func initChain(ctx context.Context, consensus proxy.AppConnConsensus, genesis *t
 	return state, store.Save(state)
 }
 
-// sameAsKept is the app's consensus connection, except that a FinalizeBlock result differing
-// from the response the state store kept for the height (the app finalized the block before the
-// crash but had not committed it) is refused before stock saves anything: FinalizeBlock must
-// return the same result again (CONS-3.1-9).
+// sameAsKept refuses a FinalizeBlock result that differs from the kept response before stock
+// saves anything (CONS-3.1-9).
 type sameAsKept struct {
 	proxy.AppConnConsensus
 	kept *abci.ResponseFinalizeBlock
@@ -601,8 +538,7 @@ func (c sameAsKept) FinalizeBlock(ctx context.Context, req *abci.RequestFinalize
 	return res, nil
 }
 
-// keptResponseApp answers FinalizeBlock with the kept response and an empty Commit, as stock's
-// mock-app replay does for an app that already committed the block.
+// keptResponseApp replays the kept response, as stock's mock-app replay does.
 func keptResponseApp(kept *abci.ResponseFinalizeBlock) (proxy.AppConnConsensus, error) {
 	client, err := proxy.NewLocalClientCreator(&keptResponse{kept: kept}).NewABCIClient()
 	if err != nil {
@@ -625,9 +561,8 @@ func (k *keptResponse) FinalizeBlock(context.Context, *abci.RequestFinalizeBlock
 	return k.kept, nil
 }
 
-// preserve copies the stopped data directory to backup, which must be absent and outside data,
-// and syncs the copy. The goleveldb stores are opened read-only meanwhile: their shared locks
-// fail while CometBFT holds them, and keep it from starting until the copy is complete.
+// preserve copies data to an absent backup outside it and syncs the copy. Holding the stores'
+// read-only locks fails while CometBFT runs and keeps it from starting during the copy.
 func preserve(data, backup string) (err error) {
 	if backup == "" {
 		return errors.New("a backup directory is required")

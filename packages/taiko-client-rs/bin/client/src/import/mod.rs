@@ -1,19 +1,9 @@
-//! Offline checkpoint import (DATA-5.4-5): authenticate a package against own finalized L1,
-//! install fresh app, stock Comet and EL stores in a private stage, then publish them together by
-//! one rename. The import never reads or writes signer files, and completion alone grants no
-//! signing authority (DATA-5.4-7): the published stores run as ordinary ones, under a fresh store
-//! instance ID, so a signer that signed elsewhere fences its last signed height (RECOV-8.2-2).
+//! Offline checkpoint import (DATA-5.4-5): authenticate a package against own finalized L1, build
+//! app, Comet and EL stores in a private stage, then publish them by one rename. It never touches
+//! signer files; the stores get a fresh store instance ID (DATA-5.4-7, RECOV-8.2-2).
 //!
-//! Root layout:
-//! - `ROOT/import.lock`: the one flock. `import` holds it and its helper children inherit it.
-//! - `ROOT/halted.json`: the Safety latch, the serialized [`ImportError`].
-//! - `ROOT/stage/`: the private 0700 working tree (`ready/{app,comet,el}`, `stock/`,
-//!   `headers.jsonl`, `scratch/`).
-//! - `ROOT/ready/{app,comet,el}`: published by one `rename(stage/ready, ROOT/ready)`.
-//!
-//! Publication makes ROOT and `ready` traverse-only ([`TRAVERSE_ONLY`]), so stock Comet can run as
-//! its own UID once the operator owns `ready/comet` for it. The lock, the latch, the stage and the
-//! app and EL stores stay owner-only.
+//! Root layout: `import.lock` (flock, inherited by helpers), `halted.json` (Safety latch),
+//! `stage/` (private), `ready/{app,comet,el}` (published).
 use alloy_primitives::B256;
 use lander::checkpoint_import::{ImportError, VerifiedImport};
 use serde_json::{Value, json};
@@ -67,8 +57,7 @@ pub struct Own {
 }
 
 impl Own {
-    /// Bind the chain parameters to the endpoint's full-width L1 chain id and connect to it
-    /// ([`own_l1`]).
+    /// Bind the chain parameters to the endpoint's L1 chain id and connect to it.
     async fn connect(&self) -> R<(abci::ChainParams, OwnL1)> {
         let (mut params, expected) =
             crate::commands::load_chain_params(self.l2_chain_id, self.chain_config.as_deref())
@@ -84,11 +73,8 @@ impl Own {
 /// The own L1 of `import` and `export`, every read bounded by its own deadline.
 type OwnL1 = abci::l1::ReadBounded<abci::RpcL1Source>;
 
-/// The own L1 at `url`, each read bounded by
-/// [`L1_READ_DEADLINE`](crate::recovery::prepare::L1_READ_DEADLINE) and the reads as a whole
-/// unbounded: the walk down the landed checkpoints and the log scan for a fallback key list
-/// stored long ago make many reads. The HTTP request timeout is at least that deadline, so the
-/// transport never cuts a read short of it.
+/// The own L1 at `url`, each read bounded by `L1_READ_DEADLINE` but the reads as a whole
+/// unbounded. The HTTP timeout is at least that deadline, so the transport never cuts a read short.
 fn own_l1(url: Url) -> OwnL1 {
     use crate::recovery::prepare::L1_READ_DEADLINE;
     let transport = rpc::client::connect_http_with_limits(
@@ -143,8 +129,7 @@ impl Inputs {
     }
 }
 
-/// Open and exclusively lock `ROOT/import.lock` without waiting. A held lock means another import
-/// or a helper of an earlier, killed one still runs: it is reported as unavailable.
+/// Lock `ROOT/import.lock` without waiting; a held lock is reported as unavailable.
 pub fn lock_root(root: &Path) -> R<File> {
     use std::os::fd::AsRawFd;
     let lock = OpenOptions::new()
@@ -170,9 +155,8 @@ pub fn lock_root(root: &Path) -> R<File> {
     Ok(lock)
 }
 
-/// A helper process that inherits the root lock: until the helper exits, no rerun can discard
-/// the stage it writes, even if this process is killed. stdout carries the helper's receipt and
-/// stderr its diagnostics.
+/// A helper process that inherits the root lock, so no rerun can discard its stage until it exits,
+/// even if this process is killed.
 pub fn helper_command(lock: &File, program: &Path) -> tokio::process::Command {
     use std::os::fd::AsRawFd;
     let fd = lock.as_raw_fd();
@@ -202,9 +186,8 @@ enum Begun {
     AlreadyReady,
 }
 
-/// Take the root lock, then: refuse a halted root; answer a published one; refuse `inputs` that
-/// overlap ROOT; and discard any interrupted stage for a fresh one (DATA-5.4-5: "discard its
-/// staging area").
+/// Take the root lock, refuse a halted root or overlapping `inputs`, answer a published root, and
+/// replace any interrupted stage with a fresh one (DATA-5.4-5).
 fn begin(root: &Path, inputs: &[&Path]) -> R<Begun> {
     let lock = lock_root(root)?;
     check_latch(root)?;
@@ -226,21 +209,15 @@ fn begin(root: &Path, inputs: &[&Path]) -> R<Begun> {
     Ok(Begun::Stage(lock, stage))
 }
 
-/// The mode of ROOT and `ready` once published: others may traverse them to reach `ready/comet`,
-/// never list or write them.
+/// The mode of published ROOT and `ready`, so stock Comet under its own UID reaches `ready/comet`.
 const TRAVERSE_ONLY: u32 = 0o711;
 
-/// Make the complete `stage/ready` durable, publish it as `ROOT/ready` by one rename, then drop
-/// the rest of the stage. The caller holds the root lock.
-///
-/// ROOT and `ready` become [`TRAVERSE_ONLY`] before the rename, each durably: `ready` inside the
-/// still-private stage, ROOT before it holds `ready`. A crash before the rename leaves only a
-/// traversable ROOT over owner-only entries; once `ready` is published its path is traversable.
+/// Make `stage/ready` durable, publish it as `ROOT/ready` by one rename, then drop the stage.
+/// Modes change durably before the rename, so a crash never exposes owner-only entries.
 fn publish(root: &Path) -> R<()> {
     let stage = root.join("stage");
     let ready = stage.join("ready");
     chmod(&ready, TRAVERSE_ONLY)?;
-    // Also flushes stage/ready itself, whose entries the helpers created, and its new mode.
     sync_tree(&ready)?;
     chmod(root, TRAVERSE_ONLY)?;
     sync(root)?;
@@ -275,9 +252,8 @@ fn check_latch(root: &Path) -> R<()> {
     }
 }
 
-/// The root's phase, and the generation and execution floor of a published app store, as one
-/// JSON object. A fixed-origin import has no AppState until InitChain, so both are null.
-/// Read-only: it takes no lock and changes nothing.
+/// The root's phase and a published app store's generation and execution floor, as JSON.
+/// Read-only. A fixed-origin import has no AppState until InitChain, so both are null.
 pub fn status(root: &Path) -> R<Value> {
     let ready = root.join("ready");
     let phase = match check_latch(root) {
@@ -302,8 +278,7 @@ pub fn status(root: &Path) -> R<Value> {
     }))
 }
 
-/// Import one checkpoint package into `ROOT/ready` (DATA-5.4-5), or answer an earlier
-/// publication. Every step writes only inside the stage; `ready` appears by one rename at the end.
+/// Import one checkpoint package into `ROOT/ready` (DATA-5.4-5), or answer an earlier one.
 pub async fn import(own: &Own, inputs: &Inputs, root: &Path) -> R<Value> {
     fs::DirBuilder::new().recursive(true).mode(0o700).create(root).map_err(io)?;
     let root = &fs::canonicalize(root).map_err(io)?;
@@ -315,8 +290,7 @@ pub async fn import(own: &Own, inputs: &Inputs, root: &Path) -> R<Value> {
     let (params, l1) = own.connect().await?;
     let stock = stage.join("stock");
     mkdir(&stock)?;
-    // The one authentication (DATA-5.4-2). It writes stock/blocks.jsonl from exactly the frames
-    // it verifies, so nothing is read from the package again.
+    // DATA-5.4-2. Writes stock/blocks.jsonl from the verified frames; the package is not reread.
     let v = latch(root, package::verify(&inputs.package, &params, &l1, Some(&stock)).await)?;
     let ready = stage.join("ready");
     mkdir(&ready)?;
@@ -336,7 +310,7 @@ pub async fn import(own: &Own, inputs: &Inputs, root: &Path) -> R<Value> {
         )?;
     }
     mkdir(&comet.join("run"))?;
-    // New stores: a fresh instance ID, replacing the one the stock helper wrote (RECOV-8.2-2).
+    // RECOV-8.2-2: replaces the instance ID the stock helper wrote.
     crate::store_instance::write_fresh(&comet.join("data")).map_err(io)?;
     write_new(&comet.join("config/config.toml"), &config)?;
     mkdir(&stage.join("scratch"))?;
@@ -344,9 +318,7 @@ pub async fn import(own: &Own, inputs: &Inputs, root: &Path) -> R<Value> {
     helpers::el_install(&lock, inputs, &stage, &manifest, &params, &v).await?;
     let store = abci::Store::new(ready.join("app"));
     let stored = if v.first_height().is_some() {
-        // The authenticated preimage for s - 1 is a state the node holds exactly: keep it as the
-        // snapshot of s - 1, which the retained `/val_state` range includes and retention keeps
-        // as its base while the checkpoint is s.
+        // Keep the authenticated s - 1 preimage: retention uses it as the `/val_state` base.
         v.val_state_before()
             .map_or(Ok(()), |before| store.save_val_state(before))
             .and_then(|()| store.install_import(v.state(), v.recovery_bootstrap()))
@@ -360,9 +332,8 @@ pub async fn import(own: &Own, inputs: &Inputs, root: &Path) -> R<Value> {
     status(root)
 }
 
-/// Read the stock Comet config to install. Checkpoint stores are GoLevelDB in `<home>/data`, the
-/// stock `db_dir`; CometBFT reads its keys case-insensitively, so every spelling of `db_backend`
-/// and `db_dir` must name them.
+/// Read the Comet config to install; it must keep GoLevelDB stores in `data`. CometBFT reads keys
+/// case-insensitively, so every spelling is checked.
 fn comet_config(path: &Path) -> R<Vec<u8>> {
     let bytes = read(path, 1 << 20)?;
     let table: toml::Table = std::str::from_utf8(&bytes)
@@ -435,8 +406,7 @@ fn write_lines<T: serde::Serialize>(
     Ok(())
 }
 
-/// Durably create `path` holding `bytes` through a fsynced temporary file and its directory. An
-/// existing `path` is kept unchanged: the first write wins.
+/// Durably create `path` holding `bytes`; an existing `path` is kept (the first write wins).
 fn write_first(path: &Path, bytes: &[u8]) -> R<()> {
     let dir = path.parent().expect("a file in a directory");
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
@@ -479,7 +449,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    /// A fresh canonical ROOT inside a temporary parent that holds neighbouring operator files.
+    /// A fresh canonical ROOT inside a temporary parent.
     fn root() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap().join("root");
@@ -494,7 +464,7 @@ mod tests {
         }
     }
 
-    /// DATA-5.4-5: an interrupted import discards its staging area and never publishes it.
+    /// DATA-5.4-5.
     #[test]
     fn rerun_discards_an_interrupted_stage_and_never_publishes_it() {
         let (dir, root) = root();
@@ -507,7 +477,6 @@ mod tests {
             fs::create_dir_all(&path).unwrap();
             fs::write(path.join("junk"), b"interrupted").unwrap();
         }
-        // Discarding the stage removes a link, never what it points at.
         std::os::unix::fs::symlink(&outside, root.join("stage/ready/el/link")).unwrap();
         assert_eq!(
             status(&root).unwrap(),
@@ -532,12 +501,10 @@ mod tests {
         drop(lock);
         assert_eq!(fs::read(root.join("ready/app/x")).unwrap(), b"x");
         assert!(!root.join("stage").exists());
-        // A fixed-origin import has no AppState yet.
         assert_eq!(
             status(&root).unwrap(),
             json!({"phase":"ready","generation":null,"execution_floor":null})
         );
-        // A crash after the rename leaves the rest of the stage; a rerun only removes it.
         fs::create_dir_all(root.join("stage/stock")).unwrap();
         assert!(matches!(begin(&root, &[]).unwrap(), Begun::AlreadyReady));
         assert!(!root.join("stage").exists());
@@ -545,14 +512,10 @@ mod tests {
         assert_eq!(status(&root).unwrap()["phase"], "ready");
     }
 
-    /// Stock Comet may run as its own UID and must reach `ready/comet` through ROOT and `ready`,
-    /// which become traverse-only at publication. Everything else stays owner-only: the stage
-    /// while it exists, the app and EL stores and the lock.
     #[test]
     fn publish_makes_root_and_ready_traverse_only_and_keeps_the_rest_private() {
         let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
         let (_dir, root) = root();
-        // As `import` creates it.
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
         let (lock, stage) = staged(begin(&root, &[]).unwrap());
         assert_eq!(mode(&stage), 0o700);
@@ -572,7 +535,7 @@ mod tests {
         assert!(!root.join("stage").exists());
     }
 
-    /// Only an authenticated contradiction is terminal (SYNC-9-7); it survives every rerun.
+    /// Only an authenticated contradiction is terminal (SYNC-9-7).
     #[test]
     fn halted_latch_survives_and_blocks_every_rerun() {
         let (_dir, root) = root();
@@ -590,15 +553,13 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(begin(&root, &[]).err(), Some(fatal.clone()));
         }
-        // The halted run's stage is evidence: it is kept, not discarded.
+        // The halted run's stage is evidence.
         assert!(root.join("stage").exists());
         assert_eq!(status(&root).unwrap()["phase"], "halted");
         fs::write(root.join("halted.json"), br#"{"class":"candidate","detail":"x"}"#).unwrap();
         assert!(matches!(begin(&root, &[]), Err(ImportError::Candidate(_))));
     }
 
-    /// Without inheritance, a SIGKILLed import could have its stage deleted by a rerun while one
-    /// of its helpers still writes there.
     #[tokio::test]
     async fn helpers_inherit_the_root_lock_until_they_exit() {
         let (_dir, root) = root();
@@ -622,10 +583,8 @@ mod tests {
             ("moniker = \"a\"\n[p2p]\nladdr = \"tcp://0.0.0.0:26656\"\n", true),
             ("db_backend = \"goleveldb\"\n", true),
             ("db_backend = \"memdb\"\n", false),
-            // CometBFT reads config keys case-insensitively.
             ("DB_Backend = \"memdb\"\n", false),
             ("db_backend = = \"goleveldb\"\n", false),
-            // The stores are installed in `<home>/data`, where stock `db_dir` puts them.
             ("db_dir = \"data\"\n", true),
             ("db_dir = \"elsewhere\"\n", false),
             ("DB_DIR = \"/srv/comet/data\"\n", false),
@@ -640,11 +599,8 @@ mod tests {
         }
     }
 
-    /// The own L1 of `import` and `export` lets each read run to its own deadline: a log query
-    /// that the L1 answers after 20 s, past the default 12 s HTTP request timeout but within the
-    /// 30 s of one read, completes instead of being cut by the transport; one answered after
-    /// the deadline is missing data. The server pauses the clock once the request has arrived,
-    /// so the connection is made in real time and only the wait runs on virtual time.
+    /// A 20 s answer exceeds the 12 s default HTTP timeout but not the 30 s read deadline. The
+    /// server pauses the clock after the request arrives, so only the wait is virtual.
     #[tokio::test]
     async fn own_l1_transport_never_cuts_a_read_short_of_its_deadline() {
         use crate::recovery::prepare::L1_READ_DEADLINE;
@@ -681,7 +637,7 @@ mod tests {
         }
     }
 
-    /// The import owns ROOT: an input there could be deleted with the stage.
+    /// An input inside ROOT could be deleted with the stage.
     #[test]
     fn inputs_inside_root_are_refused() {
         let (dir, root) = root();

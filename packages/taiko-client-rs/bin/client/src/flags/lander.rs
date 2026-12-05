@@ -110,12 +110,8 @@ pub struct LanderArgs {
 }
 
 impl LanderArgs {
-    /// Build and validate the shared runtime configuration before accessing any endpoint.
-    ///
-    /// The compressed payload fills at most six blobs (`MAX_LANDING_BLOBS`); each message is
-    /// bounded by the CometBFT block size, and the decompressed list by the lesser of the fixed
-    /// 64 MiB protocol ceiling and that size times the block cap: `--max-blocks`, lowered to
-    /// `--raiko2.max-blocks` with Raiko2.
+    /// Build and validate the runtime configuration before accessing any endpoint. The
+    /// decompressed bound is the lesser of 64 MiB and the Comet block size times the block cap.
     pub fn config(&self) -> lander::Result<LanderConfig> {
         let max_blocks = match self.raiko2_url {
             Some(_) => self.max_blocks.min(self.raiko2_max_blocks),
@@ -308,7 +304,6 @@ mod tests {
             "0x3fCCb9707677c88B0229A3Aa8A639f6791408989".parse::<Address>().unwrap()
         );
         assert_eq!(c.timeouts.proof, Duration::from_secs(600));
-        // Raiko2's block limit, 64 by default, caps the batch below `--max-blocks`.
         let mut args = argv();
         let i = args.iter().position(|v| *v == "--max-blocks").unwrap();
         args[i + 1] = "120";
@@ -352,8 +347,6 @@ mod tests {
         let _clear = clear_env();
         let c = parse(argv()).unwrap().lander_flags.config().unwrap();
         assert_eq!(c.limits.max_payload_bytes, 6 * 130_044);
-        // The fixed CometBFT block size bounds each message; 16 blocks of it stay below the
-        // 64 MiB protocol ceiling.
         assert_eq!(c.limits.max_message_bytes, 2_097_152);
         assert_eq!(c.limits.max_decompressed_bytes, 16 * 2_097_152);
         assert!(c.limits.max_decompressed_bytes < lander::codec::MAX_DECOMPRESSED_BYTES);

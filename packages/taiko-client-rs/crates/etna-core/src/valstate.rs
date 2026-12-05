@@ -1,33 +1,8 @@
-//! Stock CometBFT v0.40.0 validator-set arithmetic.
+//! Stock CometBFT v0.40.0 validator-set arithmetic, committed in the app's `app_hash`.
 //!
-//! [`ValState`] holds what CometBFT keeps after committing a height: `State.Validators`, which
-//! signs the next height, and `State.NextValidators`, which signs the one after, each with its
-//! proposer priorities and the index of its stored proposer (`ValidatorSet.Proposer`). The
-//! private helpers port `types/validator_set.go` one for one, including its int64 wrapping,
-//! clipping and division semantics; [`ValState::genesis`] follows `state.MakeGenesisState` and
-//! [`ValState::advance`] follows `state/execution.go` `updateState`.
-//!
-//! CometBFT's `/validators` RPC is not a reference for this state: away from the heights it
-//! stores in full, it rebuilds a set with one `IncrementProposerPriority(k)`, which rescales
-//! once where the live state rescales at every height.
-//!
-//! [`ValState::encode`] is the state's ENC-A-29a preimage, [`ValState::hash`] its
-//! `valStateHash` and [`ValState::decode`] the inverse of `encode`.
-//!
-//! [`app_hash`] commits an EL block hash and a [`ValState::hash`] in the `app_hash` the app
-//! returns, and [`comet_order`] lists a set's members in CometBFT's set order.
-//!
-//! The app computes this state and commits it in `app_hash` (CONS-3.1-8, SYNC-9-5c). A landing
-//! statement does not hold it and the guests do not compute it (PROOF-6.2-42).
-//!
-//! [`ValState`]: crate::valstate::ValState
-//! [`ValState::genesis`]: crate::valstate::ValState::genesis
-//! [`ValState::advance`]: crate::valstate::ValState::advance
-//! [`ValState::encode`]: crate::valstate::ValState::encode
-//! [`ValState::hash`]: crate::valstate::ValState::hash
-//! [`ValState::decode`]: crate::valstate::ValState::decode
-//! [`app_hash`]: crate::valstate::app_hash
-//! [`comet_order`]: crate::valstate::comet_order
+//! The private helpers port `types/validator_set.go` one for one, including its int64 wrapping,
+//! clipping and division. The `/validators` RPC rescales once per rebuild, not per height, so it
+//! is no reference for this state. Guests never compute it (PROOF-6.2-42).
 
 use crate::{
     committee::{tag, word},
@@ -87,9 +62,7 @@ impl ValSet {
         self.entries.iter().map(|entry| (entry.key, entry.power as u64)).collect()
     }
 
-    /// The stock native keys/powers commitment used by Comet header validator hashes.
-    /// This excludes proposer priorities and the stored proposer index. Entries must retain
-    /// the canonical order established by genesis, changesets or [`ValState::decode`].
+    /// The header `ValidatorsHash` of the set: keys and powers only, in entry order.
     pub fn validators_hash(&self) -> Result<B256, crate::key::KeyError> {
         crate::validator::validators_hash_in_order(
             self.entries.iter().map(|entry| (entry.key, entry.power as u64)),
@@ -109,9 +82,8 @@ pub struct ValState {
     pub next: ValSet,
 }
 
-/// A change set or genesis CometBFT v0.40.0 rejects, or a preimage [`ValState::decode`]
-/// rejects. CometBFT halts on each change-set and genesis error, so the caller, which produced
-/// the updates, must treat them as safety halts.
+/// A change set or genesis CometBFT rejects, or a malformed preimage. CometBFT halts on the
+/// change-set and genesis errors, so callers must treat them as safety halts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ValStateError {
     /// Two changes name the same validator.
@@ -154,18 +126,15 @@ pub enum ValStateError {
         /// The member's key.
         key: ConsensusKey,
     },
-    /// The bytes are not a preimage [`ValState::decode`] accepts; the text names the violation
-    /// found.
+    /// The bytes are not a canonical preimage.
     #[error("malformed validator-state preimage: {0}")]
     Malformed(&'static str),
 }
 
 impl ValState {
-    /// CometBFT's genesis state at `height`: `Validators = NewValidatorSet(members)` and
-    /// `NextValidators = NewValidatorSet(members).CopyIncrementProposerPriority(1)`.
+    /// CometBFT's genesis state at `height` (`state.MakeGenesisState`).
     pub fn genesis(height: u64, members: &[(ConsensusKey, u64)]) -> Result<Self, ValStateError> {
-        // NewValidatorSet(nil) is an empty set without a proposer, which CometBFT refuses to
-        // start from.
+        // CometBFT refuses to start from an empty set.
         if members.is_empty() {
             return Err(ValStateError::EmptySet);
         }
@@ -181,9 +150,7 @@ impl ValState {
         })
     }
 
-    /// The state after `height + 1`, whose FinalizeBlock returned `updates`
-    /// (`committee::validator_updates`: zero-power removals, new members and changed powers; a
-    /// member whose key and power stay the same is not listed).
+    /// The state after `height + 1`, whose FinalizeBlock returned `updates` (`updateState`).
     pub fn advance(&self, updates: &[(ConsensusKey, u64)]) -> Result<Self, ValStateError> {
         let mut next = ValidatorSet::from_val_set(&self.next);
         if !updates.is_empty() {
@@ -202,11 +169,7 @@ impl ValState {
         })
     }
 
-    /// The ENC-A-29a preimage: `abi.encode(bytes32("ETNA_VAL_STATE_V1"), uint256(height),
-    /// current, uint256(current.proposer), next, uint256(next.proposer))`, each set an
-    /// `(uint8 ckPrefix, bytes32 ckX, uint64 votingPower, int64 proposerPriority)[]`. A power
-    /// is written as its 64 bits, so only states with positive powers, as [`Self::genesis`]
-    /// and [`Self::advance`] build, decode back.
+    /// The ENC-A-29a preimage. Only states with positive powers decode back.
     pub fn encode(&self) -> Vec<u8> {
         let set_words = |set: &ValSet| 1 + ENTRY_WORDS * set.entries.len();
         let next_offset = 32 * (HEAD_WORDS + set_words(&self.current));
@@ -235,11 +198,8 @@ impl ValState {
         keccak256(self.encode())
     }
 
-    /// The state whose [`Self::encode`] is exactly `bytes`. Each key must be a valid
-    /// compressed secp256k1 point and each power a positive int64; each set must be in
-    /// CometBFT order, power descending and then address ascending, without a repeated
-    /// validator, and its proposer index must lie within it. Anything else is
-    /// [`ValStateError::Malformed`].
+    /// The state whose [`Self::encode`] is exactly `bytes`, with valid keys, positive powers,
+    /// sets in CometBFT order without repeats, and proposer indexes in range.
     pub fn decode(bytes: &[u8]) -> Result<Self, ValStateError> {
         let (words, []) = bytes.as_chunks::<32>() else {
             return Err(ValStateError::Malformed("not a whole number of words"));
@@ -260,18 +220,14 @@ impl ValState {
     }
 }
 
-/// The `app_hash` the app returns after committing a height x, which header x + 1 carries as
-/// its AppHash: `keccak256(abi.encode(bytes32("ETNA_APP_HASH_V1"), blockHash(x),
-/// valStateHash(x)))`, three words, from x's EL block hash and the [`ValState::hash`] of the
-/// state after x.
+/// The `app_hash` after height x (carried by header x + 1): x's EL block hash and the
+/// [`ValState::hash`] of the state after x, tagged and hashed as three words.
 pub fn app_hash(block_hash: B256, val_state_hash: B256) -> B256 {
     keccak256([APP_HASH_TAG.as_slice(), block_hash.as_slice(), val_state_hash.as_slice()].concat())
 }
 
-/// `members` in CometBFT's set order, voting power descending and then address ascending, each
-/// at proposer priority 0: the order in which `NewValidatorSet` holds them, before any proposer
-/// round. Refuses what `NewValidatorSet` refuses: a repeated key, a power of zero, a power that
-/// is negative as int64 or above `MaxTotalVotingPower`, or a total above it.
+/// `members` as `NewValidatorSet` holds them before any proposer round, at priority 0; refuses
+/// what `NewValidatorSet` refuses.
 pub fn comet_order(members: &[(ConsensusKey, u64)]) -> Result<Vec<ValEntry>, ValStateError> {
     let mut set = ValidatorSet::default();
     set.update_with_change_set(members, false)?;
@@ -282,10 +238,8 @@ pub fn comet_order(members: &[(ConsensusKey, u64)]) -> Result<Vec<ValEntry>, Val
         .collect())
 }
 
-/// What stock CometBFT's `LoadValidators` rebuilds for a height `steps` blocks after the one
-/// whose full `set` it stored: one `IncrementProposerPriority(steps)`, so one
-/// `RescalePriorities(2 · total)` and centring, then `steps` proposer rounds, the last round's
-/// proposer stored. `steps` must be positive, as Go panics otherwise.
+/// What stock `LoadValidators` rebuilds `steps` blocks after a stored `set`: one rescale, then
+/// `steps` proposer rounds.
 #[cfg(test)]
 fn stock_lookup(set: &ValSet, steps: u64) -> ValSet {
     assert!(steps > 0, "IncrementProposerPriority needs a positive count");
@@ -299,9 +253,7 @@ fn stock_lookup(set: &ValSet, steps: u64) -> ValSet {
     vals.into_val_set(proposer)
 }
 
-/// The SYNC-9-5c 5c.b/5c.c state x at `height`: powers A = B = C = 33 and N = 1, priorities A −26,
-/// B 71, C 67, N −110 in both sets, B the stored proposer. A < B < C are `test_key(1..=3)` by
-/// address and N is `test_key(4)`.
+/// The SYNC-9-5c 5c.b/5c.c state x at `height`.
 #[cfg(test)]
 fn spec_5c_state(height: u64) -> ValState {
     use crate::test_utils::test_key;
@@ -321,9 +273,8 @@ fn spec_5c_state(height: u64) -> ValState {
     ValState { height, current: set.clone(), next: set }
 }
 
-/// Reads one set's array (its length, then its entries) from the front of `rest`, and checks
-/// the entries and the `proposer` index as [`ValState::decode`] describes. Only the low eight
-/// bytes of each integer word are read; the caller's re-encoding checks the rest.
+/// Reads one set from the front of `rest`. Only the low eight bytes of each integer word are
+/// read; the caller's re-encoding checks the rest.
 fn decode_set(rest: &mut &[[u8; 32]], proposer: u64) -> Result<ValSet, ValStateError> {
     let (length, tail) = rest.split_first().ok_or(ValStateError::Malformed("truncated set"))?;
     let len = usize::try_from(low_u64(length))
@@ -385,8 +336,7 @@ fn low_u64(word: &[u8; 32]) -> u64 {
     u64::from_be_bytes(low_bytes(word))
 }
 
-/// Go's `Validator` during the arithmetic, with the secp256k1eth address that orders sets and
-/// breaks priority ties.
+/// Go's `Validator`; its address orders sets and breaks priority ties.
 #[derive(Clone, Copy, Debug)]
 struct Validator {
     /// `Address`.
@@ -406,8 +356,7 @@ impl Validator {
     }
 }
 
-/// Go's `ValidatorSet` without its stored proposer, which only
-/// [`ValidatorSet::increment_proposer_priority`] sets and the caller keeps as an index.
+/// Go's `ValidatorSet`; the caller keeps the stored proposer as an index.
 #[derive(Clone, Debug, Default)]
 struct ValidatorSet {
     /// `Validators`.
@@ -443,8 +392,7 @@ impl ValidatorSet {
         }
     }
 
-    /// `TotalVotingPower()`: the clipped sum of the powers (`updateTotalVotingPower`). Every
-    /// set holds at most `MaxTotalVotingPower`, which `verifyUpdates` enforces.
+    /// `TotalVotingPower()`: the clipped sum of the powers.
     fn total_voting_power(&self) -> i64 {
         self.validators.iter().fold(0, |sum, v| safe_add_clip(sum, v.power))
     }
@@ -454,9 +402,7 @@ impl ValidatorSet {
         self.validators.iter().find(|v| v.address == address)
     }
 
-    /// `IncrementProposerPriority(1)`: rescales the priorities into `2 · total`, centres them
-    /// on their average and runs one proposer round. Returns the proposer's index. The set
-    /// must not be empty.
+    /// `IncrementProposerPriority(1)`; returns the proposer's index. The set must not be empty.
     fn increment_proposer_priority(&mut self) -> usize {
         let diff_max = PRIORITY_WINDOW_SIZE_FACTOR.wrapping_mul(self.total_voting_power());
         self.rescale_priorities(diff_max);
@@ -464,8 +410,7 @@ impl ValidatorSet {
         self.increment_once()
     }
 
-    /// `RescalePriorities`: when the priorities spread wider than `diff_max`, divides each
-    /// (truncating) by `ceil(diff / diff_max)`.
+    /// `RescalePriorities`.
     fn rescale_priorities(&mut self, diff_max: i64) {
         if diff_max <= 0 {
             return;
@@ -481,8 +426,7 @@ impl ValidatorSet {
         }
     }
 
-    /// The unexported `incrementProposerPriority`: every priority gains its power, then the
-    /// highest loses the total power and becomes the proposer, whose index is returned.
+    /// The unexported `incrementProposerPriority`; returns the proposer's index.
     fn increment_once(&mut self) -> usize {
         for v in &mut self.validators {
             v.priority = safe_add_clip(v.priority, v.power);
@@ -494,8 +438,7 @@ impl ValidatorSet {
         most
     }
 
-    /// `computeAvgProposerPriority`: the big-integer sum divided by the size with
-    /// `big.Int.Div`, which is Euclidean (the floor, for a positive size).
+    /// `computeAvgProposerPriority`; Go's `big.Int.Div` is Euclidean.
     fn compute_avg_proposer_priority(&self) -> i64 {
         let n = self.validators.len() as i128;
         let sum: i128 = self.validators.iter().map(|v| i128::from(v.priority)).sum();
@@ -503,8 +446,7 @@ impl ValidatorSet {
         sum.div_euclid(n) as i64
     }
 
-    /// `computeMaxMinPriorityDiff`: `max - min` with int64 wrapping, negated (also wrapping)
-    /// when negative.
+    /// `computeMaxMinPriorityDiff`, with int64 wrapping.
     fn compute_max_min_priority_diff(&self) -> i64 {
         let max = self.validators.iter().map(|v| v.priority).max().unwrap_or(i64::MIN);
         let min = self.validators.iter().map(|v| v.priority).min().unwrap_or(i64::MAX);
@@ -512,8 +454,7 @@ impl ValidatorSet {
         if diff < 0 { diff.wrapping_neg() } else { diff }
     }
 
-    /// `getValWithMostPriority`: the index of the highest priority; of equal priorities, the
-    /// smaller address wins (`CompareProposerPriority`).
+    /// `getValWithMostPriority`: ties go to the smaller address.
     fn get_val_with_most_priority(&self) -> usize {
         let mut most = 0;
         for (i, v) in self.validators.iter().enumerate().skip(1) {
@@ -535,9 +476,7 @@ impl ValidatorSet {
         }
     }
 
-    /// `updateWithChangeSet`: validates `changes`, prices new members, merges updates and
-    /// removals in address order, rescales and centres the priorities and re-sorts the set by
-    /// power, then address. On an error the set is unchanged. `allow_deletes` is false for
+    /// `updateWithChangeSet`; on an error the set is unchanged. `allow_deletes` is false for
     /// `NewValidatorSet`, which refuses zero powers.
     fn update_with_change_set(
         &mut self,
@@ -567,8 +506,7 @@ impl ValidatorSet {
         Ok(())
     }
 
-    /// `applyUpdates`: sorts the set by address and merges `updates` (sorted by address, with
-    /// their priorities computed) into it; an update replaces the validator with its address.
+    /// `applyUpdates`: merges address-sorted `updates` into the set, sorted by address.
     fn apply_updates(&mut self, updates: &[Validator]) {
         let mut existing = core::mem::take(&mut self.validators);
         existing.sort_by_key(|v| v.address);
@@ -591,8 +529,7 @@ impl ValidatorSet {
         self.validators = merged;
     }
 
-    /// `applyRemovals`: drops the verified `deletes` (sorted by address) from the set, which
-    /// `apply_updates` left sorted by address.
+    /// `applyRemovals`: both the set and `deletes` are sorted by address.
     fn apply_removals(&mut self, deletes: &[Validator]) {
         let mut next = 0;
         self.validators.retain(|v| {
@@ -613,12 +550,9 @@ fn safe_sub_clip(a: i64, b: i64) -> i64 {
     a.saturating_sub(b)
 }
 
-/// `processChanges`: sorts copies of the changes by address, scans them for a repeated
-/// address, a negative power or one above `MaxTotalVotingPower`, and splits the rest into
-/// updates and zero-power removals. A `u64` power reaches CometBFT as protobuf int64, the same
-/// 64 bits, so 2^63 and above are negative. Go's `sort.Sort` is not stable, so when a repeated
-/// address also carries an invalid power, Go may report a different one of these errors; both
-/// reject the change set.
+/// `processChanges`: splits valid changes into updates and zero-power removals. A `u64` power
+/// reaches CometBFT as int64, so 2^63 and above are negative. Go's unstable sort may report a
+/// different error for a set with several faults; both reject it.
 fn process_changes(
     changes: &[(ConsensusKey, u64)],
 ) -> Result<(Vec<Validator>, Vec<Validator>), ValStateError> {
@@ -647,9 +581,8 @@ fn process_changes(
     Ok((updates, removals))
 }
 
-/// `verifyUpdates`: applies the power deltas in ascending order to the total after removals
-/// and rejects any running total above `MaxTotalVotingPower`. Returns the total after the
-/// updates but before the removals, which prices new members.
+/// `verifyUpdates`. Returns the total after the updates but before the removals, which prices
+/// new members.
 fn verify_updates(
     updates: &[Validator],
     vals: &ValidatorSet,
@@ -678,8 +611,7 @@ fn num_new_validators(updates: &[Validator], vals: &ValidatorSet) -> usize {
     updates.iter().filter(|u| vals.get_by_address(u.address).is_none()).count()
 }
 
-/// `computeNewPriorities`: a new member starts at `-(P + (P >> 3))`, P being the total after
-/// the updates and before the removals; an existing validator keeps its priority.
+/// `computeNewPriorities`: a new member starts at `-(P + (P >> 3))`; others keep theirs.
 fn compute_new_priorities(updates: &mut [Validator], vals: &ValidatorSet, updated_total: i64) {
     for update in updates {
         update.priority = match vals.get_by_address(update.address) {
@@ -939,10 +871,7 @@ mod tests {
         assert!(rpc.bulk_proposer < bulk.len());
     }
 
-    /// The cases that record the difference alone hold, at each height, exactly what
-    /// `committee::validator_updates` returns from the set in force to the recorded next set, so
-    /// stock CometBFT reached the recorded state from the decider's own list. A key in both sets
-    /// is re-weighted by one entry, never removed, and a full replacement is one list.
+    /// Stock CometBFT reached the recorded states from `committee::validator_updates`' own list.
     #[test]
     fn per_block_cases_record_the_decider_updates() {
         let vectors = vectors();
@@ -979,13 +908,8 @@ mod tests {
         assert_eq!(replaced.iter().filter(|(_, power)| *power == 0).count(), 128);
     }
 
-    /// 128 keys at power 1, as the fallback keys sign, and a 128-member set at a total of
-    /// `MAX_TOTAL_POWER` replace each other as a whole, so that each switch's total before its
-    /// removals is `MAX_TOTAL_POWER + 128`; then the same switches with a set that shares one
-    /// fallback key, re-weighted instead of removed. Stock CometBFT accepts every switch,
-    /// checking the total only after the removals and pricing each new member with the total
-    /// before them, and the replica follows it step by step
-    /// ([`every_go_vector_step_replays_exactly`]).
+    /// Stock CometBFT checks the total only after removals, so a switch may pass through
+    /// `MAX_TOTAL_POWER + 128` before them.
     #[test]
     fn max_total_switches_exceed_the_maximum_only_before_removals() {
         let vectors = vectors();
@@ -1033,9 +957,6 @@ mod tests {
         );
     }
 
-    /// [`comet_order`] lists the 128 genesis members of the maximum case, given in seed order or
-    /// reversed, in the order stock `NewValidatorSet` holds them, each at priority 0, and refuses
-    /// a repeated key.
     #[test]
     fn comet_order_matches_stock_set_order() {
         let vectors = vectors();
@@ -1059,8 +980,7 @@ mod tests {
         );
     }
 
-    /// The spec's appHash vector: the EL block hash `0x11…11` and the valStateHash of the spec's
-    /// two-member state at height 6, the tag and the two hashes encoded as three words.
+    /// The spec's appHash vector.
     #[test]
     fn app_hash_is_three_words() {
         let block_hash = B256::repeat_byte(0x11);
@@ -1080,7 +1000,6 @@ mod tests {
         assert_ne!(app_hash(val_state_hash, block_hash), app_hash(block_hash, val_state_hash));
     }
 
-    /// The entry priorities of `set`, in entry order.
     fn priorities(set: &ValSet) -> Vec<i64> {
         set.entries.iter().map(|e| e.priority).collect()
     }
@@ -1123,17 +1042,13 @@ mod tests {
         }
     }
 
-    /// `validator_states[0]` (`ENC-A-29a.l`) in the protocol's schema-6 vectors
-    /// (`testdata/etna_vectors/vectors.json`), read from the file, so a re-pin that changes the
-    /// encoding fails here.
+    /// `ENC-A-29a.l` in the protocol's shared vectors file.
     const SHARED_VECTOR: &str = "/validator_states/0";
 
-    /// The vector [`SHARED_VECTOR`]'s field `name`.
     fn shared_field(name: &str) -> String {
         format!("{SHARED_VECTOR}/{name}")
     }
 
-    /// The state of [`SHARED_VECTOR`].
     fn shared_vector_state() -> ValState {
         use crate::test_utils::vectors::{b256_at, len_at, str_at, u64_at, usize_at};
         let set = |name: &str| ValSet {
@@ -1168,7 +1083,6 @@ mod tests {
         assert_eq!(state.encode(), preimage);
         assert_eq!(ValState::decode(&preimage), Ok(state.clone()));
         assert_eq!(state.hash(), b256_at(&shared_field("hash")));
-        // The generator's proposer changes: current 0 with next 0, then current 1 with next 1.
         state.current.proposer = 0;
         state.next.proposer = 0;
         assert_eq!(state.hash(), b256_at(&shared_field("changed_current_proposer_hash")));
@@ -1194,14 +1108,12 @@ mod tests {
         assert!(states > 100, "only {states} states");
     }
 
-    /// [`ValState::decode`] rejects every non-canonical preimage.
     #[test]
     fn decode_rejects_non_canonical_bytes() {
         let state = shared_vector_state();
         let k1 = state.current.entries[0].key;
         let bytes = state.encode();
-        // Word indexes: the head is 0..6, the current length 6, current entry i's ckPrefix,
-        // ckX, votingPower and proposerPriority 7 + 4i..11 + 4i.
+        // Words: head 0..6, current length 6, current entry i at 7 + 4i..11 + 4i.
         let with_word = |index: usize, value: B256| {
             let mut out = bytes.clone();
             out[32 * index..32 * (index + 1)].copy_from_slice(value.as_slice());
@@ -1250,7 +1162,6 @@ mod tests {
 
     #[test]
     fn clipping_helpers_saturate_like_go() {
-        // safeAddClip: an overflow clips to MinInt64 for a negative b, else to MaxInt64.
         assert_eq!(safe_add_clip(i64::MAX, 1), i64::MAX);
         assert_eq!(safe_add_clip(i64::MAX - 1, 1), i64::MAX);
         assert_eq!(safe_add_clip(1, i64::MAX), i64::MAX);
@@ -1258,7 +1169,6 @@ mod tests {
         assert_eq!(safe_add_clip(i64::MIN + 1, -1), i64::MIN);
         assert_eq!(safe_add_clip(i64::MIN, i64::MIN), i64::MIN);
         assert_eq!(safe_add_clip(i64::MAX, i64::MIN), -1);
-        // safeSubClip: an overflow clips to MinInt64 for a positive b, else to MaxInt64.
         assert_eq!(safe_sub_clip(i64::MIN, 1), i64::MIN);
         assert_eq!(safe_sub_clip(i64::MIN + 1, 1), i64::MIN);
         assert_eq!(safe_sub_clip(i64::MIN, i64::MAX), i64::MIN);
@@ -1269,8 +1179,7 @@ mod tests {
     }
 }
 
-/// Appendix A's proposer-priority vectors new at #22422 (29a.n..p), whose expected states also
-/// come from stock CometBFT v0.40.0's `IncrementProposerPriority` and `UpdateWithChangeSet`.
+/// Appendix A's proposer-priority vectors 29a.n..p, from stock CometBFT v0.40.0.
 #[cfg(test)]
 mod priority_vector_tests {
     use super::*;
@@ -1297,10 +1206,7 @@ mod priority_vector_tests {
         )
     }
 
-    /// 29a.n: equal power 1, priorities (−3, 2): the spread 5 exceeds 2 × 2, so one increment
-    /// rescales toward zero to (−1, 1), centres to (−1, 1), adds power and B wins: (0, 0).
-    /// 29a.o: priorities (−1, 0) without an update: no rescale, the average floors to −1, centred
-    /// (0, 1), B wins: (1, 0).
+    /// 29a.n and 29a.o.
     #[test]
     fn one_increment_rescales_toward_zero_and_always_centres() {
         let [a, b, _] = ordered_keys();
@@ -1314,10 +1220,7 @@ mod priority_vector_tests {
         }
     }
 
-    /// 29a.p: A (power 5) and B (power 4) at priority 0; C joins at 8 and B leaves. The power
-    /// after additions and reweights but before removals is 17, so C starts at −(17 + 17 >> 3) =
-    /// −19; centring by floor(−19 / 2) = −10 gives C −9 and A 10, and the increment gives C −1
-    /// and A 2 with A as proposer.
+    /// 29a.p: C starts at −(17 + 17 >> 3) = −19, priced by the total before B's removal.
     #[test]
     fn a_new_member_starts_below_the_power_before_removals() {
         let [a, b, c] = ordered_keys();

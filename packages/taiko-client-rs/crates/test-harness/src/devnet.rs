@@ -37,8 +37,7 @@ use crate::{
 pub struct DevnetSpec {
     /// Validator keys generated (and nodes started); `>= 1`.
     pub validators: usize,
-    /// How many of the first keys form the Inbox's fallback key list, whose keys sign the first
-    /// blocks at power 1; `1..=validators`.
+    /// How many of the first keys form the Inbox's fallback key list; `1..=validators`.
     pub fallback_keys: usize,
     /// Direct unsettled block limit U.
     pub unsettled_limit: u64,
@@ -51,8 +50,7 @@ pub struct DevnetSpec {
 }
 
 impl Default for DevnetSpec {
-    /// One validator, its key the one fallback key, direct `U = 12`, 1 s commits,
-    /// forced inclusion delay 1 h, maximum anchor age 2 h, fake lander advancing checkpoints.
+    /// One validator and fallback key, `U = 12`, 1 s commits, 1 h delay, 2 h anchor age.
     fn default() -> Self {
         Self {
             validators: 1,
@@ -66,8 +64,7 @@ impl Default for DevnetSpec {
 }
 
 impl DevnetSpec {
-    /// How long a scenario watches a stalled chain to confirm it stays put: three commit
-    /// timeouts plus 2 s of slack.
+    /// How long a scenario watches a stalled chain to confirm it stays put.
     pub fn stall_hold(&self) -> Duration {
         Duration::from_millis(3 * self.timeout_commit_ms) + Duration::from_secs(2)
     }
@@ -99,7 +96,7 @@ pub struct Devnet {
     lander: Lander,
     /// The apps, by validator index.
     apps: Vec<AppNode>,
-    /// The guarded FilePV helpers and their separately owned signing files.
+    /// The guarded FilePV helpers.
     signers: Vec<SignerNode>,
     /// The CometBFT RPC clients, by validator index.
     cmt: Vec<CmtClient>,
@@ -107,7 +104,7 @@ pub struct Devnet {
     reth: Vec<RethNode>,
     /// anvil provider.
     l1: RootProvider,
-    /// The validator keys (the first `fallback_keys` form the fallback key list).
+    /// The validator keys.
     keys: Vec<ValidatorKey>,
     /// The chain parameters the apps run with.
     params: ChainParams,
@@ -117,16 +114,14 @@ pub struct Devnet {
     planter: Planter,
     /// The containers and the network.
     docker: DockerEnv,
-    /// CometBFT homes and app stores, held only so that they are deleted last, when the
-    /// devnet drops.
+    /// CometBFT homes and app stores, deleted last when the devnet drops.
     _tmp: TempDir,
     /// Whether [`Devnet::stop`] succeeded; otherwise dropping prints the diagnostics.
     stopped: bool,
 }
 
 impl Devnet {
-    /// Starts a devnet of shape `spec` (see the crate docs). On failure, prints the containers'
-    /// logs and removes everything it created.
+    /// Starts a devnet of shape `spec`; on failure prints logs and removes what it created.
     pub async fn start(spec: DevnetSpec) -> Result<Self> {
         init_tracing();
         spec.validate()?;
@@ -245,17 +240,14 @@ impl Devnet {
         format!("abci-{}-cmt-{i}", self.id)
     }
 
-    /// Whether CometBFT node `i`'s container is running. An ABCI disconnect alone does not
-    /// guarantee exit: the pinned socket client can leave consensus waiting during shutdown.
+    /// Whether CometBFT node `i`'s container is running; an ABCI disconnect alone may not exit it.
     pub async fn cmt_running(&self, i: usize) -> Result<bool> {
         let name = self.cmt_container(i);
         Ok(docker(&["inspect", "-f", "{{.State.Running}}", &name]).await? == "true")
     }
 
     /// Stops CometBFT before the app, keeping ABCI available while consensus drains.
-    /// Docker grants ten seconds before SIGKILL, so an already disconnected or unresponsive
-    /// Comet process cannot hold the fixture open indefinitely. The app is also stopped when
-    /// Docker reports an error; callers must not read or replace its store until this succeeds.
+    /// The 10 s grace bounds a stuck Comet. Callers must not touch the store until this succeeds.
     pub async fn node_stop(&mut self, i: usize) -> Result<()> {
         let name = self.cmt_container(i);
         self.signers[i].stop();
@@ -269,9 +261,7 @@ impl Devnet {
         Ok(())
     }
 
-    /// Restarts CometBFT node `i` (see [`Devnet::cmt_restart_begin`]; this also restarts a
-    /// container that exited, e.g. after losing its ABCI connection) and waits until its RPC
-    /// answers again, i.e. until its handshake with the app (and any block replay) is done.
+    /// Restarts CometBFT node `i` and waits until its RPC answers, i.e. the handshake is done.
     pub async fn cmt_restart(&self, i: usize) -> Result<()> {
         self.cmt_restart_begin(i).await?;
         let name = self.cmt_container(i);
@@ -283,10 +273,9 @@ impl Devnet {
         .map(drop)
     }
 
-    /// Starts a Comet/helper restart without waiting for handshake completion. Failure-path
-    /// tests can observe an app safety halt instead of waiting for an RPC that cannot start.
-    /// Stops the supervisor, then the container, which a supervisor that had to kill its Docker
-    /// client can leave running; a new supervisor starts it again on its fixed host ports.
+    /// Starts a Comet/helper restart without waiting for the handshake, so failure-path tests
+    /// can observe a safety halt. The container is stopped too: a killed supervisor can leave it
+    /// running.
     pub async fn cmt_restart_begin(&self, i: usize) -> Result<()> {
         let name = self.cmt_container(i);
         self.signers[i].stop();
@@ -299,8 +288,7 @@ impl Devnet {
         self.signers[i].state()
     }
 
-    /// Swaps existing test identities between Comet peers without replacing either node's
-    /// WAL or the real FilePV state. The previous helper is stopped before the new one starts.
+    /// Swaps test identities between Comet peers, keeping each node's WAL and FilePV state.
     pub fn signer_swap_identity(&self, destination: usize, source: usize) {
         assert_ne!(destination, source);
         self.signers[destination].swap_identity(&self.signers[source]);
@@ -338,8 +326,7 @@ impl Devnet {
         &self.planter
     }
 
-    /// Pauses the fake lander: `lastCheckpoint` stops moving. Returns once a
-    /// landing already in flight has been mined, so L1 holds the frozen values.
+    /// Pauses the fake lander; returns once any in-flight landing is mined.
     pub async fn lander_pause(&self) {
         self.lander.pause().await;
     }
@@ -359,31 +346,18 @@ impl Devnet {
         self.apps[i].is_running()
     }
 
-    /// Stops app `i` completely: its runtime shuts down, closing the listener and CometBFT's
-    /// ABCI connections. This intentionally models an app crash; CometBFT may remain stuck
-    /// after the disconnect. Use [`Devnet::node_stop`] for controlled shutdown and before
-    /// restarting the pair. A no-op when the app is not running.
+    /// Stops app `i`, modelling a crash (CometBFT may stay stuck); see [`Devnet::node_stop`].
     pub async fn app_stop(&mut self, i: usize) {
         self.apps[i].stop().await;
     }
 
-    /// Starts the stopped app `i` again with the same store directory and port; returns once it
-    /// listens.
+    /// Restarts app `i` on its store and port; returns once it listens.
     pub async fn app_start(&mut self, i: usize) -> Result<()> {
         self.apps[i].launch().await
     }
 
-    /// Crash-replays validator `i` after its app state is lost; returns the state it had
-    /// persisted and the state the replay rebuilt.
-    ///
-    /// Pauses the fake lander (freezing `lastCheckpoint`), stops app `i`, waits for CometBFT node
-    /// `i` to stop through the bounded supervisor, reads the app's state file and moves it aside
-    /// (`abci-state.saved.json`), then starts the app and CometBFT again: the app starts
-    /// without state, so the handshake replays every block from `InitChain` on through a
-    /// `FinalizeBlock` without a `ProcessProposal` verdict. Once node `i` is back at the old
-    /// head, the rebuilt state is read and the EL's blocks `1..=` the old head must be
-    /// unchanged; the lander then resumes and node `i` must commit three blocks past the old
-    /// head.
+    /// Crash-replays validator `i` after its app state is lost; returns the persisted and the
+    /// rebuilt state. The lander stays paused so `lastCheckpoint` is frozen during the replay.
     pub async fn replay_after_state_loss(&mut self, i: usize) -> Result<(AppState, AppState)> {
         self.lander_pause().await;
         self.app_stop(i).await;
@@ -413,19 +387,17 @@ impl Devnet {
         Ok((before, restored))
     }
 
-    /// Suspends only this fixture's L1 process, retaining container ports and state while
-    /// proof/header HTTP requests time out. This differs from merely pausing block mining.
+    /// Suspends the anvil container so L1 requests time out (unlike [`Devnet::l1_pause`]).
     pub async fn l1_rpc_pause(&self) -> Result<()> {
         docker(&["pause", &format!("abci-{}-anvil", self.id)]).await.map(drop)
     }
 
-    /// Resumes the same L1 process/listener so existing providers recover without reconfiguration.
+    /// Resumes the suspended anvil container.
     pub async fn l1_rpc_resume(&self) -> Result<()> {
         docker(&["unpause", &format!("abci-{}-anvil", self.id)]).await.map(drop)
     }
 
-    /// Pauses anvil's interval mining: no L1 block (hence no new `finalized`) until
-    /// [`Devnet::l1_resume`]. Planting with [`Planter::next_block`] resumes it on commit.
+    /// Pauses anvil's interval mining; [`Planter::next_block`] resumes it on commit.
     pub async fn l1_pause(&self) -> Result<()> {
         set_interval_mining(&self.l1, 0).await
     }
@@ -435,9 +407,7 @@ impl Devnet {
         set_interval_mining(&self.l1, 1).await
     }
 
-    /// Fails with a [`Fatal`] error, which ends a [`wait_until`] at once, when an app halted or
-    /// its thread exited on its own (an app the test stopped with [`Devnet::app_stop`] does not
-    /// count).
+    /// Fails with a [`Fatal`] error when an app halted or exited on its own.
     pub fn check_apps(&self) -> Result<()> {
         for (j, app) in self.apps.iter().enumerate() {
             if let Some(reason) = app.halt() {
@@ -450,9 +420,7 @@ impl Devnet {
         Ok(())
     }
 
-    /// Waits until CometBFT node `i` committed height `h`; returns the height reached. Fails on
-    /// timeout, or at once when [`Devnet::check_apps`] fails; on failure it first prints each
-    /// app's halt reason and the tail of every container's log.
+    /// Waits until CometBFT node `i` committed height `h`; returns the height reached.
     pub async fn wait_for_height(&self, i: usize, h: u64, timeout: Duration) -> Result<u64> {
         let what = format!("CometBFT node {i} at height {h}");
         wait_until(&what, timeout, POLL, || async move {
@@ -478,15 +446,12 @@ impl Devnet {
         self.cmt[i].abci_status().await
     }
 
-    /// Prints `docker logs --tail 200` of every container (a later drop without a successful
-    /// [`Devnet::stop`] does not print them again).
+    /// Prints the tail of every container's log.
     pub fn dump_logs(&self) {
         self.docker.dump_logs();
     }
 
-    /// Stops the devnet: the lander, each Comet/app pair, then every container and network; the
-    /// temporary directories go when `self` drops. Only a successful stop spares the drop's
-    /// diagnostics.
+    /// Stops the devnet; only a successful stop spares the drop's diagnostics.
     pub async fn stop(mut self) -> Result<()> {
         self.lander.stop();
         for i in 0..self.apps.len() {
@@ -497,7 +462,7 @@ impl Devnet {
         Ok(())
     }
 
-    /// Prints each app's halt reason (best effort, for failure diagnostics).
+    /// Prints signer logs and each app's halt reason.
     fn print_statuses(&self) {
         for signer in &self.signers {
             signer.dump_logs();
@@ -511,12 +476,8 @@ impl Devnet {
 }
 
 impl Drop for Devnet {
-    /// Stops the lander, then, when [`Devnet::stop`] did not succeed (the scenario panicked or
-    /// returned an error), prints each app's halt reason and the tail of every container's log
-    /// while everything still runs, unless a failed [`Devnet::wait_for_height`] or
-    /// [`Devnet::dump_logs`] already printed the logs. The apps then stop as they drop (joining
-    /// their threads), the docker environment removes the containers and the temporary
-    /// directories go.
+    /// Prints diagnostics unless [`Devnet::stop`] succeeded or logs were already dumped, then
+    /// removes the containers.
     fn drop(&mut self) {
         self.lander.stop();
         if !self.stopped && !self.docker.logs_dumped() {

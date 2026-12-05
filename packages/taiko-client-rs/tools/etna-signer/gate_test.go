@@ -41,14 +41,11 @@ func (p *recordingPV) SignProposal(chain string, proposal *tm.Proposal) error {
 // testInstance is the store instance of the tests' Comet home.
 const testInstance = "00112233445566778899aabbccddeeff"
 
-// testComet is the Comet process the tests' supervisor reports: this test process, which also
-// serves the in-process Comet listeners, on testInstance.
+// testComet is this test process, which serves the in-process Comet listeners, on testInstance.
 func testComet() cometProcess {
 	return cometAt(os.Getpid())
 }
 
-// cometAt is testComet of process pid, for re-executed helpers whose Comet listener the parent
-// test runs.
 func cometAt(pid int) cometProcess {
 	start, err := processStart(pid)
 	if err != nil {
@@ -57,8 +54,7 @@ func cometAt(pid int) cometProcess {
 	return cometProcess{PID: pid, Start: start, StoreInstance: testInstance}
 }
 
-// staticReporter is a supervisor that always gives the same answers: report (nil while no Comet
-// runs) or err, the observation and the live binding.
+// staticReporter is a supervisor that always gives the same answers.
 type staticReporter struct {
 	report      *cometReport
 	err         error
@@ -100,12 +96,11 @@ func (r staticReporter) observe(time.Time) (*replayObservation, error) {
 }
 func (r staticReporter) wal(int64, time.Time) (*replayBinding, error) { return r.binding, nil }
 
-// reporting is a supervisor that reports proc, with no replay.
 func reporting(proc cometProcess) staticReporter {
 	return staticReporter{report: &cometReport{Process: proc}}
 }
 
-// openPV reads key and chain's state as serve does, without the domains log and the locks.
+// openPV reads key and state as serve does, without the domains log and the locks.
 func openPV(t *testing.T, key, state string) *guardedPV {
 	t.Helper()
 	native, err := loadNativeKey(key)
@@ -119,17 +114,14 @@ func openPV(t *testing.T, key, state string) *guardedPV {
 	return newGuardedPV(native, chain, state, loaded)
 }
 
-// continued marks a restarted signer's session admitted for testComet without a fence, as if
-// same-height continuity were established. Tests of HRS persistence use it; the continuity rules
-// themselves are tested without it.
+// continued admits testComet without a fence, for HRS persistence tests only.
 func continued(p *guardedPV) *guardedPV {
 	proc := testComet()
 	p.admitted = &proc
 	return p
 }
 
-// reopen continues the same signer process on the state as persisted: its session stays admitted
-// for testComet, so nothing is fenced.
+// reopen continues the same signer process on the persisted state, still admitted.
 func reopen(t *testing.T, key, state string) *guardedPV {
 	t.Helper()
 	return continued(openPV(t, key, state))
@@ -171,22 +163,17 @@ func control(t *testing.T, reply func(map[string]any) any) string {
 	return path
 }
 
-// snapshot is a trust reply for chain's session "test:7" at eligible height 1: the gate's five
-// fields, plus the nullable reason and recovery_origin keys every app snapshot carries (the
-// supervisor's observe requires recovery_origin).
+// snapshot is a trust reply for session "test:7" at eligible height 1; the supervisor's observe
+// requires recovery_origin.
 func snapshot(ready bool) map[string]any {
 	return snapshotAt(ready, 1)
 }
 
-// snapshotAt is snapshot with the eligible height the app reports.
 func snapshotAt(ready bool, eligible uint64) map[string]any {
 	return map[string]any{"schema_version": controlSchema, "session_id": "test:7", "chain_id": chain, "phase": map[bool]string{true: "ready", false: "catching_up"}[ready], "eligible_height": eligible, "reason": nil, "recovery_origin": nil}
 }
 
-// filePV is one validator initialized as an operator does: a stock native key, then
-// init-domains-log and init-state for chain, with <d>/key.json, <d>/hrs/<chain>.json and
-// <d>/domains/domains.log (domainsLogOf), served by a signer whose first session, with
-// testComet, bound the state to testInstance.
+// filePV is one validator initialized as an operator does, admitted for testComet.
 func filePV(t *testing.T) (*guardedPV, string, string) {
 	t.Helper()
 	d := t.TempDir()
@@ -210,14 +197,11 @@ func filePV(t *testing.T) (*guardedPV, string, string) {
 	return signer, key, state
 }
 
-// domainsLogOf is filePV's domains log for its state path.
 func domainsLogOf(state string) string {
 	return filepath.Join(filepath.Dir(filepath.Dir(state)), "domains", "domains.log")
 }
 
-// recoveredSnapshot is the app's full Ready snapshot for chain at recovered generation g > 0,
-// recovered at c = 6, so its first eligible height is 7. The gate reads only its
-// schema_version, session_id, chain_id, phase and eligible_height.
+// recoveredSnapshot is a full Ready snapshot at generation g > 0 recovered at 6 (eligible 7).
 func recoveredSnapshot(g uint64) map[string]any {
 	hash, comet := "0x"+strings.Repeat("b", 64), "0x"+strings.Repeat("c", 64)
 	value := snapshotAt(true, 7)
@@ -229,16 +213,14 @@ func recoveredSnapshot(g uint64) map[string]any {
 	return value
 }
 
-// withComet gives g a supervisor that reports testComet and a transport connected to it; a
-// dialer replaces the transport with the one it dials.
+// withComet gives g a supervisor and a transport for testComet.
 func withComet(g *gate) *gate {
 	g.supervisor = reporting(testComet())
 	g.conn.Store(&cometConn{})
 	return g
 }
 
-// armed is a gate whose transport, connected to testComet, already began session "test:7", with
-// a supervisor that reports testComet.
+// armed is a gate for testComet that already began session "test:7".
 func armed(path string) *gate {
 	g := newGate(path, time.Second)
 	session := "test:7"
@@ -325,11 +307,7 @@ func TestReadyIsFreshAndFilePVPersistsDoubleSignProtection(t *testing.T) {
 	}
 }
 
-// The gate reads only schema_version, session_id, chain_id, phase and eligible_height
-// (SYNC-9-10/9-11, RECOV-8.2-4). Every other field, known or unknown, is ignored: the target
-// comparison is app-side (SYNC-9-5). Anything but phase "ready" for this chain_id in the armed
-// session at the request's eligible height denies before FilePV, and a reply for another
-// session also drops the armed session.
+// SYNC-9-10/9-11, RECOV-8.2-4: the target comparison is app-side (SYNC-9-5).
 func TestGateChecksOnlySessionChainAndPhase(t *testing.T) {
 	line := func(r map[string]any) string { raw, _ := json.Marshal(r); return string(raw) }
 	set := func(field string, value any) func(map[string]any) string {
@@ -409,9 +387,6 @@ func TestGateChecksOnlySessionChainAndPhase(t *testing.T) {
 	}
 }
 
-// The trust-control wire is version 2, whose recovery origin carries fallback_keys_hash in
-// place of version 1's committee hash. The gate asks in version 2 only, and a version-1 reply,
-// even a ready one for this chain, session and height, denies before FilePV.
 func TestControlSchema1IsRefused(t *testing.T) {
 	if controlSchema != 2 {
 		t.Fatalf("control schema %d", controlSchema)
@@ -448,8 +423,7 @@ func TestControlSchema1IsRefused(t *testing.T) {
 	}
 }
 
-// Before InitChain the app's snapshot carries chain_id null. begin_session still arms the
-// transport's session, so Comet's startup PubKey connects, and signing on it denies.
+// Before InitChain chain_id is null: begin_session arms the session, signing on it denies.
 func TestBeginArmsSessionBeforeInitChain(t *testing.T) {
 	path := control(t, func(req map[string]any) any {
 		r := snapshot(req["op"] != "begin_session")
@@ -471,9 +445,6 @@ func TestBeginArmsSessionBeforeInitChain(t *testing.T) {
 	}
 }
 
-// A reply that cannot carry Ready for this session and chain denies before FilePV: a wrong
-// schema, an absent, null or empty session, a null phase or chain_id, an absent gate field,
-// an error reply, or an absent app.
 func TestControlFailuresDeny(t *testing.T) {
 	for _, test := range []string{"version", "null_version", "session", "null_session", "empty_session", "missing_session", "chain", "null_chain", "missing_chain", "null_phase", "missing", "auth_error", "app_dead"} {
 		t.Run(test, func(t *testing.T) {
@@ -526,8 +497,7 @@ func TestControlFailuresDeny(t *testing.T) {
 	}
 }
 
-// Readiness is the phase alone (SYNC-9-10/9-11): every phase other than the exact string
-// "ready" denies before FilePV, and begin_session must answer a phase that is not "ready".
+// SYNC-9-10/9-11.
 func TestReadinessIsPhaseOnly(t *testing.T) {
 	const absent = "<absent>"
 	for _, phase := range []any{"ready", "acquiring", "catching_up", "halted", "READY", " ready", "ready\n", "unknown", "", nil, absent} {
@@ -575,10 +545,7 @@ func TestReadinessIsPhaseOnly(t *testing.T) {
 	}
 }
 
-// Every trust query is bounded by the control timeout (SYNC-9-11): a malformed, duplicate-key
-// or oversize reply, an app that accepts and never answers, a listener that never accepts, and
-// a stale socket with no listener all deny a signing request within that bound, and none
-// reaches FilePV. A dead or hung trust socket never hangs or authorizes a signature.
+// SYNC-9-11: a dead or hung trust socket never hangs or authorizes a signature.
 func TestMalformedAndTimeoutBounded(t *testing.T) {
 	encoded, _ := json.Marshal(snapshot(true))
 	duplicate := strings.Replace(string(encoded), `"phase":"ready"`, `"phase":"acquiring","phase":"ready"`, 1) + "\n"
@@ -673,8 +640,7 @@ func TestDialBeginsEachTransportAndRearmsAppRestart(t *testing.T) {
 	}
 }
 
-// appSessions answers like the app's trust handle: begin_session allocates a new closed
-// session and check_session reports the current session, which the app authenticates later.
+// appSessions answers like the app's trust handle, which authenticates a session later.
 type appSessions struct {
 	mu          sync.Mutex
 	current     string
@@ -724,9 +690,7 @@ func observation(t *testing.T, path string) (uint64, string) {
 	return event.Sequence, event.Session
 }
 
-// A held signing request on a fresh session, such as the step a restarted Comet replays after a
-// refusal, waits for the app's asynchronous check of that very session and is signed once it
-// passes, within the hold (SYNC-9-12). The session was begun when the transport connected.
+// SYNC-9-12.
 func TestHeldRequestSignsOnceTheFreshSessionIsTrusted(t *testing.T) {
 	app := &appSessions{}
 	path := control(t, app.reply)
@@ -754,9 +718,7 @@ func TestHeldRequestSignsOnceTheFreshSessionIsTrusted(t *testing.T) {
 	}
 }
 
-// Trust that stays closed is refused explicitly once the hold runs out, well before Comet's
-// fixed 5 s read timeout, and published; an app that restarts meanwhile gets a fresh session.
-// A halted app and another chain_id are final and refused at once, without holding.
+// The refusal must land before Comet's fixed 5 s read timeout.
 func TestHeldRequestRefusesInTimeAndFinalAnswersDoNotHold(t *testing.T) {
 	for _, test := range []struct {
 		name  string
@@ -787,7 +749,7 @@ func TestHeldRequestRefusesInTimeAndFinalAnswersDoNotHold(t *testing.T) {
 				t.Fatal(err)
 			}
 			if test.name == "closed" {
-				// An app restart mid-hold: the next round begins a fresh session and keeps holding.
+				// An app restart mid-hold.
 				go func() {
 					time.Sleep(200 * time.Millisecond)
 					app.set(func(a *appSessions) { a.current = "restarted:0" })
@@ -819,9 +781,7 @@ func TestHeldRequestRefusesInTimeAndFinalAnswersDoNotHold(t *testing.T) {
 	}
 }
 
-// The only signable height is the app's eligible height (SYNC-9-10): every other height, for
-// votes, nil votes and proposals alike, is refused before FilePV, with the HRS unchanged; the
-// eligible height signs. The app's answer moves with its committed boundary.
+// SYNC-9-10.
 func TestOnlyTheEligibleHeightSigns(t *testing.T) {
 	var eligible atomic.Uint64
 	eligible.Store(5)
@@ -865,10 +825,7 @@ func TestOnlyTheEligibleHeightSigns(t *testing.T) {
 	}
 }
 
-// The signer connects to Comet promptly whatever the app's state: a transport is exposed, and
-// answers PubKey and Ping, even when the app cannot begin its session (START-10-6). The empty
-// session it publishes tells the supervisor the transport connected, and the first signing
-// request begins the session, held until it is trusted.
+// START-10-6.
 func TestDialerConnectsPromptlyWithoutTheApp(t *testing.T) {
 	app := &appSessions{}
 	path := filepath.Join(shortTemp(t), "trust.sock")
@@ -904,7 +861,6 @@ func TestDialerConnectsPromptlyWithoutTheApp(t *testing.T) {
 	if sequence, session := observation(t, g.denialPath); sequence != 0 || session != "" || g.session.Load() != nil {
 		t.Fatalf("connection without the app: %d %q", sequence, session)
 	}
-	// The app comes up and authenticates the session the first signing request begins.
 	l, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
@@ -949,9 +905,7 @@ func TestNilAndWrongChainRequests(t *testing.T) {
 	}
 }
 
-// Use the same official protobuf endpoint and transports as a real Comet process: a Unix
-// socket, and stock Noise with both peer IDs pinned. Closed nil/locked/retained messages must
-// receive protocol denials.
+// Uses the real Comet endpoint over a Unix socket and stock Noise with both peer IDs pinned.
 func TestOfficialSignerWire(t *testing.T) {
 	for _, transport := range []string{"unix", "noise"} {
 		t.Run(transport, func(t *testing.T) {
@@ -1092,9 +1046,7 @@ func TestDenialSignalIncludesTimeoutWithoutChangingHRS(t *testing.T) {
 	}
 }
 
-// A recovered generation has its own full chain_id and so its own HRS state (RECOV-8.2-1,
-// RECOV-8.2-5): once its trust is Ready the gate signs into the state the signer serves, which
-// init-state created for that chain_id, and a request for any other chain is refused.
+// RECOV-8.2-1, RECOV-8.2-5.
 func TestGateSignsRecoveredGenerationIntoItsOwnState(t *testing.T) {
 	ready := recoveredSnapshot(1)
 	g := armed(control(t, func(map[string]any) any { return ready }))
@@ -1119,9 +1071,8 @@ func TestGateSignsRecoveredGenerationIntoItsOwnState(t *testing.T) {
 	}
 }
 
-// noisePair is stock Comet's Noise signer listener, keyed by cometKey and pinning signerKey's
-// peer ID as Comet's noise://<signer-peer-id>@<ip>:<port> does, and the signer's dialer for it,
-// keyed by signerKey and pinning cometKey's peer ID.
+// noisePair is stock Comet's Noise signer listener and the signer's dialer, each pinning the
+// other's peer ID.
 func noisePair(t *testing.T, cometKey, signerKey ed25519.PrivKey) (net.Listener, privval.SocketDialer) {
 	t.Helper()
 	signerPeer, err := transportPeerID(signerKey)
