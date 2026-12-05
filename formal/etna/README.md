@@ -7,9 +7,10 @@ Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACC
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
 **No end-to-end theorem for the current design exists yet.** The proofs cover decoded
-transitions, their local properties and the landing proof's committee chain over consecutive
-landings. An end-to-end landing, forced-inclusion, checkpoint or recoverability theorem over the
-complete L2 staking design remains open.
+transitions, their local properties, the landing proof's committee chain over consecutive
+landings and, under named premises, a governance recovery that lands again. An end-to-end
+landing, forced-inclusion, checkpoint or fund-safety theorem over the complete L2 staking design
+remains open.
 
 ## Libraries
 
@@ -64,7 +65,8 @@ complete L2 staking design remains open.
   decision reads the stored post-state snapshot even after a revert. A local EL execution
   fault prevents the transition. Block start decodes the 29-byte `extraData` field, rejects a
   generation other than the chain's and passes the decoded generation and miss bitmap to the
-  staking call. The Inbox slice holds the checkpoint height c, which the start write sets to S.
+  staking call. The Inbox slice holds the checkpoint height c, which the start write sets to S
+  with S's EL hash and landing record, and which only `land` advances.
   A recovery must name the current generation, c and nonce, and starts the next generation at c.
   The start and plain recovery write the fixed fallback hash, forced-inclusion delay and
   maximum anchor age into the generation origin. Decoded freshness, due-time and post-start
@@ -94,6 +96,41 @@ complete L2 staking design remains open.
   halts on a repeated key, a zero power or a sum above MAX and accepts 129 members; 4.3's
   valid-set check rejects all four. EL execution of transactions, the ABCI transport, consensus
   and the hand-over at a recovery are outside the model.
+- [`Land`](EtnaModel/Land.lean) adds the L1 `land` transition. The Inbox slice gains c's EL
+  hash, the slot 285 landing records, the forced-inclusion head and tail and the SignalService
+  checkpoints. `land` makes the reference Solidity's checks in order, all before any write:
+  range and origin record, leaves, FI head, reference block and blobs, then one verifier call on
+  the statement hash. Hashing, the statement encoding and the verifier are adapters. From every
+  Inbox state that the start write and the modeled calls reach, the owner's
+  `recoverWithFallback` succeeds while the generation, the nonce and R's words fit, and so does
+  `setFallbackKeys` with valid keys followed by `recover`. Either writes the next origin at c
+  with the fallback key hash the Inbox then holds. After either path the landing (c, c + 1] is
+  accepted and moves c to c + 1; the proof builds that one-block segment and does not assume
+  that `land` succeeds. Each premise is a named definition whose docstring says who discharges
+  it:
+  - `ProofComplete` (MODEL-1-1, MODEL-1-2): every certified statement has a proof that both
+    verifiers accept. The guests, the provers and the pinned verifier discharge it.
+  - `LandedHashNonzero`: no verified statement ends at EL hash 0. `land` does not check this,
+    and step 2 rejects an origin record with EL hash 0, so one such landing would block every
+    later generation. `VerifierSound` with keccak256 preimage resistance discharges it.
+  - `VerifierSound`: a statement both proofs verify is certified, meaning `acceptSegment` accepts
+    a segment from p's record to (h, lastBlockHash, lastCometHash) under the origin record the
+    reference block holds, and its execution is valid. The soundness of both proof systems and
+    their guests discharges it. It is stated for the fund-safety phase; no theorem uses it yet.
+  - `FallbackSigns`: more than 2/3 of the origin's fallback keys sign c + 1. The holders of
+    those keys, running stock CometBFT from the generation's genesis, discharge it.
+  - `ExecutionLive`: a valid block c + 1 exists that consumes at most the next queued FI entry.
+    The L2 execution layer and proposers discharge it.
+  - `L1Live`: the reference block is past, readable and holds the origin record, and the
+    transaction carries 1 to 6 blobs. L1 and the lander discharge it.
+
+  No premise is about the old generation's staking state, validator set or pending updates.
+  After `recoverWithFallback`, while the landed anchors prove the sentinel, the guest and the
+  node use the fallback key set at every landed height of the new generation, whatever L2
+  staking state c holds. Regressions reject each failing check and accept a valid landing, and a
+  fixture whose snapshot a captured committee holds recovers and then lands c + 1 with a
+  fallback commit. Reentrancy, events, voided landing records and `recover`'s FI blanking and
+  `rules` word are outside the model.
 - [`SignalService`](EtnaModel/SignalService.lean) models the shared read path with a decoded
   root resolver and Merkle verifier. Both entry points require a proof, bind it to the
   resolved root and write no received-signal cache. Regressions exercise checkpoint
@@ -116,8 +153,8 @@ still permit an unbacked token withdrawal through the bridge.
 
 ## Coverage
 
-The clause inventory is **15 partial / 611 deferred** clauses. The rule map has **18 partial /
-22 supporting / 555 deferred** binding rules, 47 deferred assumption and limitation rows and
+The clause inventory is **24 partial / 602 deferred** clauses. The rule map has **30 partial /
+26 supporting / 539 deferred** binding rules, 47 deferred assumption and limitation rows and
 101 retired IDs. A `partial` edge is narrow property or constant evidence, never proof of the
 whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Two claims in
 `current-coverage.json` rest on property theorems: the miss bitmap decoding and the overlap of

@@ -56,6 +56,7 @@ MODEL_ROOTS = (
     'Etna.Design.PerBlockGuest.boundarySets',
     'Etna.Design.PerBlockGuest.checkRequiredCommit',
     'Etna.Design.LandingSegment.acceptSegment',
+    'Etna.Design.Land.land',
     'Etna.Design.SignalService.proveSignalReceived',
     'Etna.Design.Bridge.run',
 )

@@ -26,7 +26,7 @@ private def switchKey (inbox : Inbox) : Option Inbox := do
 
 -- A landing outside this slice advances c from S = 100 to 111.
 private def landed : Option Inbox := do
-  let started ← start initialInbox 100 20 200
+  let started ← start initialInbox 100 20 200 1
   let changed ← switchKey started
   return { changed with timing := ⟨120, 1800⟩, checkpoint := 111 }
 
@@ -35,7 +35,7 @@ private def restarted : Option Inbox := do
   recoverWithFallback inbox 20 27 270 ⟨0, 111, 0, 280⟩
 
 -- The start write sets c to S. An authorization naming an earlier c fails after the landing.
-example : ((start initialInbox 100 20 200).map Inbox.checkpoint,
+example : ((start initialInbox 100 20 200 1).map Inbox.checkpoint,
     (do let inbox ← landed; recoverWithFallback inbox 20 27 270 ⟨0, 100, 0, 280⟩)) =
     (some 100, none) := by decide
 
@@ -50,7 +50,7 @@ example : (do
 
 -- Rewriting slot 282 changes the next origin and leaves the running generation fixed.
 example : (do
-    let started ← start initialInbox 100 20 200
+    let started ← start initialInbox 100 20 200 1
     let updated := { started with timing := ⟨120, 1800⟩ }
     let inbox ← restarted
     let old ← inbox.originAt 0
@@ -63,7 +63,7 @@ example : (do
     some ((some 1152, some 1152, some 1800), (true, false, true), (true, false, true)) :=
   by decide
 
-example : start { initialInbox with timing := ⟨limit48, 1152⟩ } 100 20 200 = none :=
+example : start { initialInbox with timing := ⟨limit48, 1152⟩ } 100 20 200 1 = none :=
   by decide
 
 example : (do
@@ -98,7 +98,7 @@ private def register : Option L2Staking.State := do
   return r.state
 
 private def finalizeFirst (stakingCall : StakingCallOutcome) (bitmap : Nat) : Option CommitState := do
-  let inbox ← start initialInbox 100 20 200
+  let inbox ← start initialInbox 100 20 200 1
   let inbox ← switchKey inbox
   let origin ← inbox.originAt 0
   let validators ← genesisValidators rules identity origin [initialKey]
@@ -119,7 +119,7 @@ example : (finalizeFirst .executionFault 0).isNone = true := by decide +kernel
 example : (finalizeFirst .applied 1).isNone = true := by decide +kernel
 
 private def firstStart (chainGeneration : Nat) (header : List UInt8) : Option Nat := do
-  let inbox ← start initialInbox 100 20 200
+  let inbox ← start initialInbox 100 20 200 1
   let origin ← inbox.originAt 0
   let validators ← genesisValidators rules identity origin [initialKey]
   let staking ← register
@@ -136,7 +136,7 @@ example : firstStart 3 (extraData 3 0) = some 3 ∧ firstStart 2 (extraData 3 0)
 -- A no-code call that deletes touched genesis storage removes that opening instead.
 private def blockStartWithPrewrittenSnapshot (outcome : StakingCallOutcome) :
     Option (Nat × List Hash) := do
-  let inbox ← start initialInbox 100 20 200
+  let inbox ← start initialInbox 100 20 200 1
   let origin ← inbox.originAt 0
   let validators ← genesisValidators rules identity origin [initialKey]
   let staking ← register

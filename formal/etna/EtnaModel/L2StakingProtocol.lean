@@ -39,8 +39,9 @@ def setMinTotalStake (owner caller : Nat) (settings : FallbackSettings) (value :
   if caller = owner ∧ value < limit256 then some { settings with minTotalStake := value }
   else none
 
-/-- The authority slice of the Inbox. `checkpoint` is the height c of lastCheckpoint
-(slot 270): the start write sets it to S and each landing, outside this slice, advances it. -/
+/-- The authority and settlement slice of the Inbox. `checkpoint` and `checkpointHash` are
+lastCheckpoint (slots 270/271), the height c and EL hash that the start write sets to S and the
+start's hash and each landing (`Land.land`) advances. -/
 structure Inbox where
   owner : Nat
   settings : FallbackSettings
@@ -49,10 +50,28 @@ structure Inbox where
   checkpoint : Nat := 0
   recoveryNonce : Nat := 0
   origins : List (Nat × GenerationOrigin) := []
+  checkpointHash : Hash := 0
+  /-- Slot 285 landing records, newest first. No record is voided: only a verifier-failure
+  rollback (RECOV-8-27), an upgrade outside the model, voids one. -/
+  landings : List Checkpoint := []
+  /-- Slot 281: the forced inclusion queue head and tail. -/
+  fiHead : Nat := 0
+  fiTail : Nat := 0
+  /-- The SignalService checkpoints that landings saved, newest first. -/
+  signals : List Signal := []
   deriving DecidableEq, Repr
 
 def Inbox.originAt (inbox : Inbox) (generation : Nat) : Option GenerationOrigin :=
   (inbox.origins.find? (fun entry => entry.1 == generation)).map Prod.snd
+
+/-- `generationStartHeight()`: the current generation's origin height, read from slot 290. -/
+def Inbox.generationStartHeight (inbox : Inbox) : Option Nat := do
+  let generation ← inbox.generation
+  (inbox.originAt generation).map (·.height)
+
+/-- The slot 285 record at a height; `none` is a missing record. -/
+def Inbox.landingAt (inbox : Inbox) (height : Nat) : Option Checkpoint :=
+  inbox.landings.find? (·.height == height)
 
 /-- The schedule calls use slot 282 until the start is written. Thereafter they use the
 current generation's fixed origin. -/
@@ -70,10 +89,28 @@ def recordOrigin (inbox : Inbox) (generation height l1Block timestamp : Nat) : O
     some { inbox with generation := some generation, origins := (generation, origin) :: inbox.origins }
   else none
 
-/-- Called after the decoded start write's authorization and start-data checks. -/
-def start (inbox : Inbox) (height l1Block timestamp : Nat) : Option Inbox :=
-  if inbox.generation.isNone then
-    (recordOrigin inbox 0 height l1Block timestamp).map ({ · with checkpoint := height })
+/-- Called after the decoded start write's authorization and start-data checks. It writes
+generation 0's origin, lastCheckpoint = (S, the start's hash) and S's slot 285 record: parent S,
+generation 0, FI head 0, the start's hash and Comet hash 0 (START-10-5b, STOR-B-9). The start
+is written exactly when its hash is nonzero. -/
+def start (inbox : Inbox) (height l1Block timestamp hash : Nat) : Option Inbox :=
+  if inbox.generation.isNone && hash != 0 then
+    (recordOrigin inbox 0 height l1Block timestamp).map fun next ↦
+      { next with checkpoint := height, checkpointHash := hash,
+                  landings := ⟨height, hash, 0, 0, 0, height⟩ :: next.landings }
+  else none
+
+/-- `invalidateRecoveryNonce(expectedRecoveryNonce)` (RECOV-8.3-9). -/
+def invalidateRecoveryNonce (inbox : Inbox) (caller expected : Nat) : Option Inbox :=
+  if caller = inbox.owner ∧ expected = inbox.recoveryNonce ∧ inbox.recoveryNonce + 1 < limit256 then
+    some { inbox with recoveryNonce := inbox.recoveryNonce + 1 }
+  else none
+
+/-- The queue-tail part of `saveForcedInclusion`, which reverts until the start is written
+(START-10-5b). Entries and fees are outside this slice (`Forced.enqueue`). -/
+def saveForcedInclusion (inbox : Inbox) : Option Inbox :=
+  if inbox.generation.isSome && decide (inbox.fiTail + 1 < limit48) then
+    some { inbox with fiTail := inbox.fiTail + 1 }
   else none
 
 structure RecoveryAuthorization where
