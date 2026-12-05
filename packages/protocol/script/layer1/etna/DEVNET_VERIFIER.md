@@ -170,3 +170,5 @@ instance settings to the client:
   conditional unlanded parent does not make it eligible for landing automatically.
 
 Software quote checks and offline tests do not complete these live gates.
+`DeployEtnaVerifiers.s.sol` and `DeployEtnaSwitch.s.sol` retain their production
+ZK-required policy; this internal-devnet guide does not bypass that switch path.

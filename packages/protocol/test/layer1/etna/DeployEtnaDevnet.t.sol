@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+import { DeployEtnaSwitchScenarios } from "./DeployEtnaSwitchScenarios.sol";
 import { EtnaInboxTestBase } from "./EtnaInboxTestBase.sol";
 import { LibEtnaLandStatement } from "./LibEtnaLandStatement.sol";
 import { VmSafe } from "forge-std/src/Vm.sol";
@@ -49,6 +50,11 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
     /// gas is unmetered because ten deployments exceed the 80M block gas limit.
     function test_deployment_OrderAndRejections() external {
         vm.pauseGasMetering();
+        DeployEtnaSwitchScenarios switching = DeployEtnaSwitchScenarios(
+            deployCode("DeployEtnaSwitchScenarios.sol:DeployEtnaSwitchScenarios")
+        );
+        switching.setUp();
+        switching.run();
         _deploysTheBootstrapProxyFirst();
         _ownerInitializesAndLandsBlockSix();
         _dedicatedVerifierInitializesAndLands();

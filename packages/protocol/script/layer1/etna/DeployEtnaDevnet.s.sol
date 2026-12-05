@@ -13,6 +13,7 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 
 /// @title DeployEtnaDevnet
 /// @notice Deploys a new Etna chain from L2 block 0 in the owner-initialized order (spec 10).
+/// A switch from Unzen is `DeployEtnaSwitch`.
 /// Steps:
 /// 1. `deployInboxProxy()`: Inbox proxy on `EtnaInboxBootstrap` and the L1 SignalService; export
 ///    INBOX_PROXY and SIGNAL_SERVICE.
@@ -37,6 +38,8 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 /// - MAX_ANCHOR_AGE: seconds, at least 1152; must exceed the L1 finality delay plus 1,024 L2
 ///   blocks (spec 11 PARAM-11-5). Nothing on chain checks the upper requirement.
 /// - ETNA_UNSETTLED_LIMIT: optional U in [1, 262,144]; defaults to `DEFAULT_UNSETTLED_LIMIT`.
+///   `DeployEtnaStaking` refuses zero and `BuildEtnaReadinessL2Message` requires a nonzero
+///   value, so set it explicitly for every script of one deployment.
 /// ETNA_STAKING and U enter the config hash, so the L2 genesis must use the same values. A
 /// verifier that accepts every proof is for ephemeral devnets only.
 /// @custom:security-contact security@taiko.xyz
