@@ -414,7 +414,8 @@ pub struct HeightReads {
     pub seat_words: Vec<(Address, U256)>,
 }
 
-/// Bounds for decoding a restored job's blobs, independent of operator limits.
+/// Blob decoding bounds for [`PreparedBatch::verify_restored`], independent of operator limits.
+#[cfg(test)]
 const RESTORE_LIMITS: Limits = Limits {
     max_blocks: 100_000,
     max_blobs: 128,
@@ -435,11 +436,11 @@ impl PreparedBatch {
             .map_err(|e| LanderError::Safety(format!("job reference header: {e}")))
     }
 
-    /// Rechecks a restored job against what its statement and signed transaction bind, plus the
-    /// shape of the commit heights and the origin sets.
-    ///
-    /// Other proof witnesses are not re-derived: a restored job's proof already exists.
-    pub fn verify_restored(&self) -> Result<()> {
+    /// Test oracle: rechecks a built batch against what its statement and signed transaction
+    /// bind, plus the shape of the commit heights and the origin sets. Other proof witnesses are
+    /// not re-derived.
+    #[cfg(test)]
+    pub(crate) fn verify_restored(&self) -> Result<()> {
         let u48 = |value: U256| {
             protocol_u48(value)
                 .map_err(|_| LanderError::Journal("job ABI integer exceeds uint48".into()))
