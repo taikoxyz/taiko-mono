@@ -2,6 +2,7 @@ use crate::{
     LanderError, Result,
     batch::{BatchObservation, BatchPreview, BatchSource},
     config::BatchPolicy,
+    contracts::IEtnaInbox::AlreadySettled,
     l1::{LandingSource, ParentContext},
     proof::{ProofError, ProofProvider, ProofRequest},
     runner::{Runner, RunnerConfig, StepOutcome},
@@ -10,6 +11,7 @@ use crate::{
     types::{LandingSnapshot, PreparedBatch},
 };
 use abci::{AnchorState, l1::header::RawL1Header};
+use alloy::sol_types::SolError;
 use alloy_primitives::{Address, B256, Bytes};
 use async_trait::async_trait;
 use std::{
@@ -29,6 +31,9 @@ enum Landing {
     Revert,
     /// Gas estimation executed and reverted.
     EstimateRevert,
+    /// Estimation against the pending block reverts `AlreadySettled()`: a landing that covers
+    /// the batch is pending, so the latest checkpoint has not moved.
+    PendingCompetitor,
     /// The manager gave up for a transient reason.
     Temporary,
 }
@@ -291,6 +296,12 @@ impl LandingSender for MockSender {
         };
         match control.landing {
             Landing::EstimateRevert => Err(LanderError::Reverted("estimation reverted".into())),
+            Landing::PendingCompetitor => {
+                Err(crate::tx::tx_error(base_tx_manager::TxManagerError::ExecutionReverted {
+                    reason: None,
+                    data: Some(AlreadySettled::SELECTOR.into()),
+                }))
+            }
             Landing::Temporary => Err(LanderError::Temporary("mempool deadline expired".into())),
             landing => {
                 control.lands.push((batch.statement_hash, proof.clone()));
@@ -640,6 +651,33 @@ async fn estimation_revert_stops_only_a_still_current_batch() {
         } else {
             assert!(matches!(result, Err(LanderError::Reverted(_))));
         }
+    }
+}
+
+/// LAND-6.1-4: a pending landing that covers the batch never stops the lander. The batch is
+/// kept, and counts as landed once that landing mines, or is sent again if it is dropped.
+#[tokio::test]
+async fn a_pending_competing_landing_keeps_the_batch() {
+    for mined in [true, false] {
+        let fixture = Fixture::new();
+        let end = fixture.request.batch.input.lastHeight.to::<u64>();
+        fixture.set(|c| c.landing = Landing::PendingCompetitor);
+        let mut runner = fixture.runner();
+        let error = runner.step().await.unwrap_err();
+        assert!(error.is_retryable(), "{error}");
+        fixture.set(|c| {
+            if mined {
+                c.compete(end);
+                c.at_l1(30);
+            } else {
+                c.landing = Landing::Success;
+            }
+        });
+        assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
+        assert_eq!(runner.landed, Some(end));
+        let control = fixture.control.lock().unwrap();
+        assert_eq!((control.prepares, control.proofs), (1, 1));
+        assert_eq!(control.lands.len(), usize::from(!mined));
     }
 }
 

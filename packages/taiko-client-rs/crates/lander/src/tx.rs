@@ -2,7 +2,11 @@
 
 use std::{io::Read, path::Path, sync::Arc};
 
-use alloy::{network::EthereumWallet, signers::local::PrivateKeySigner, sol_types::SolCall};
+use alloy::{
+    network::EthereumWallet,
+    signers::local::PrivateKeySigner,
+    sol_types::{SolCall, SolError},
+};
 use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_provider::RootProvider;
 use async_trait::async_trait;
@@ -11,7 +15,7 @@ use base_tx_manager::{
 };
 
 use crate::{
-    contracts::IEtnaInbox::landCall,
+    contracts::IEtnaInbox::{AlreadySettled, landCall},
     error::{LanderError, Result},
     types::PreparedBatch,
 };
@@ -42,7 +46,7 @@ pub trait LandingSender: Send + Sync {
     /// The signing account.
     fn sender(&self) -> Address;
     /// Sends the landing with the batch's blobs and waits for its receipt. A reverting gas
-    /// estimation is [`LanderError::Reverted`].
+    /// estimation is [`LanderError::Reverted`], except `AlreadySettled()`, which is temporary.
     async fn land(&self, batch: &PreparedBatch, proof: &Bytes) -> Result<LandingReceipt>;
 }
 
@@ -134,8 +138,15 @@ pub fn signer_from_file(path: &Path) -> Result<PrivateKeySigner> {
 }
 
 /// Classifies a manager failure. RPC errors are not rendered: they can echo endpoint credentials.
-fn tx_error(error: TxManagerError) -> LanderError {
+pub(crate) fn tx_error(error: TxManagerError) -> LanderError {
     match error {
+        // Estimation runs on the pending block, so a pending landing that covers the batch
+        // reverts it while the latest checkpoint has not moved (LAND-6.1-4).
+        TxManagerError::ExecutionReverted { data: Some(ref data), .. }
+            if data[..] == AlreadySettled::SELECTOR =>
+        {
+            LanderError::Temporary("a pending landing already covers the batch".into())
+        }
         TxManagerError::ExecutionReverted { .. } => {
             LanderError::Reverted(format!("gas estimation rejected land: {error}"))
         }
@@ -171,10 +182,12 @@ mod tests {
         let error = tx_error(TxManagerError::Rpc(secret.into()));
         assert!(error.is_retryable());
         assert!(!error.to_string().contains("secret"));
-        assert!(matches!(
-            tx_error(TxManagerError::ExecutionReverted { reason: None, data: None }),
-            LanderError::Reverted(_)
-        ));
+        for data in [None, Some(crate::contracts::IEtnaInbox::InvalidRange::SELECTOR.into())] {
+            assert!(matches!(
+                tx_error(TxManagerError::ExecutionReverted { reason: None, data }),
+                LanderError::Reverted(_)
+            ));
+        }
         assert!(matches!(
             tx_error(TxManagerError::Sign("bad key".into())),
             LanderError::Configuration(_)

@@ -142,7 +142,7 @@ async fn lander_cli_recovers_from_sigkill_and_resumes_after_sigterm() -> Result<
             directory.path().join("pending-second.log"),
             &[],
         )?;
-        // Mining stays off: the new landing replaces the pending one at its nonce or loses.
+        // Mining stays off: the pending landing covers the batch, so the new process waits for it.
         tokio::time::timeout(Duration::from_secs(45), async {
             while !second.output().contains("lander batch collection threshold reached") {
                 second.assert_running()?;
