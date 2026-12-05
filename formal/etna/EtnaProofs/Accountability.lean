@@ -385,578 +385,21 @@ theorem accepted_landings_agree {rules : BoundaryRules} {verify : VerifyVote}
 
 /-! ### The staking ledger -/
 
-open L2Staking (Bond Key noExit bondForKey writeBond writeSeat releaseSeat seatEligibleBond)
+open L2Staking (Bond Key noExit bondForKey runCalls paidOut)
 
-private theorem index_lt {α : Type} {xs : Array α} {i : Nat} {a : α} (found : xs[i]? = some a) :
-    i < xs.size := by
-  by_cases inside : i < xs.size
-  · exact inside
-  · rw [Array.getElem?_eq_none (Nat.le_of_not_lt inside)] at found
-    cases found
-
-/-- A live seat's bond exists, holds that seat, has not exited and is unwithdrawn. -/
-private def SeatsSound (s : L2Staking.State) : Prop :=
-  ∀ seat occupant, L2Staking.liveSeat s seat = some occupant →
-    ∃ bond, s.bonds[occupant.bondId]? = some bond ∧ bond.seat = some seat ∧
-      bond.exitHeight = noExit ∧ bond.withdrawn = false
-
-/-- Each registered key is canonical, its ckAddr is the address of that key, and `bondForKey`
-finds the key's own bond. -/
-private def KeysSound (address : Hash → Nat) (keys : Array Key) : Prop :=
-  ∀ (i : Nat) key, keys[i]? = some key → key.ckPrefix < 2^8 ∧
-    key.ckAddr = address (compressedKey key.ckPrefix key.ckX) ∧
-    keys.findIdx? (·.ckAddr == key.ckAddr) = some i
-
-private def Sound (address : Hash → Nat) (s : L2Staking.State) : Prop :=
-  SeatsSound s ∧ KeysSound address (s.bonds.map Bond.key)
-
-/-- One call's effect on a bond: its key stays, and either its exit and withdrawal stay, or an
-unwithdrawn bond stays unwithdrawn with an exit no lower than the old one or the call's height,
-or `withdraw` sets it withdrawn at least `delay` blocks after its exit. -/
-private def Step (delay height : Nat) (old new : Bond) : Prop :=
-  new.key = old.key ∧
-    ((new.exitHeight = old.exitHeight ∧ new.withdrawn = old.withdrawn) ∨
-      (old.withdrawn = false ∧ new.withdrawn = false ∧ min old.exitHeight height ≤ new.exitHeight) ∨
-      (old.withdrawn = false ∧ new.withdrawn = true ∧ new.exitHeight = old.exitHeight ∧
-        old.exitHeight + delay ≤ height))
-
-private def Keeps (old new : Bond) : Prop :=
-  new.key = old.key ∧ new.exitHeight = old.exitHeight ∧ new.withdrawn = old.withdrawn
-
-/-- Every bond of `before` is still present in `after`, related by `relate`. -/
-private def Within (relate : Bond → Bond → Prop) (before after : Array Bond) : Prop :=
-  ∀ (i : Nat) old, before[i]? = some old → ∃ new, after[i]? = some new ∧ relate old new
-
-private theorem within_refl {relate : Bond → Bond → Prop} (refl : ∀ bond, relate bond bond)
-    (bonds : Array Bond) : Within relate bonds bonds :=
-  fun _ old found ↦ ⟨old, found, refl old⟩
-
-private theorem within_set {relate : Bond → Bond → Prop} (refl : ∀ bond, relate bond bond)
-    {bonds : Array Bond} {id : Nat} {placed : Bond}
-    (moved : ∀ old, bonds[id]? = some old → relate old placed) :
-    Within relate bonds (bonds.setIfInBounds id placed) := by
-  intro i old found
-  rw [Array.getElem?_setIfInBounds]
-  by_cases same : id = i
-  · subst same
-    exact ⟨placed, by simp [index_lt found], moved old found⟩
-  · exact ⟨old, by simp [same, found], refl old⟩
-
-private theorem within_trans {relate : Bond → Bond → Prop}
-    (trans : ∀ a b c, relate a b → relate b c → relate a c) {xs ys zs : Array Bond}
-    (first : Within relate xs ys) (second : Within relate ys zs) : Within relate xs zs := by
-  intro i old found
-  obtain ⟨middle, middleAt, related⟩ := first i old found
-  obtain ⟨new, newAt, next⟩ := second i middle middleAt
-  exact ⟨new, newAt, trans _ _ _ related next⟩
-
-private theorem keeps_refl (bond : Bond) : Keeps bond bond := ⟨rfl, rfl, rfl⟩
-
-private theorem keeps_trans (a b c : Bond) (first : Keeps a b) (second : Keeps b c) :
-    Keeps a c :=
-  ⟨second.1.trans first.1, second.2.1.trans first.2.1, second.2.2.trans first.2.2⟩
-
-private theorem step_refl (delay height : Nat) (bond : Bond) : Step delay height bond bond :=
-  ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
-
-private theorem step_of_keeps {delay height : Nat} {old new : Bond} (kept : Keeps old new) :
-    Step delay height old new :=
-  ⟨kept.1, Or.inl kept.2⟩
-
-private theorem keys_set {bonds : Array Bond} {id : Nat} {placed : Bond}
-    (sameKey : ∀ old, bonds[id]? = some old → placed.key = old.key) :
-    (bonds.setIfInBounds id placed).map Bond.key = bonds.map Bond.key := by
-  apply Array.ext_getElem?
-  intro i
-  simp only [Array.getElem?_map, Array.getElem?_setIfInBounds]
-  by_cases same : id = i
-  · subst same
-    by_cases inside : id < bonds.size
-    · rw [ite_eq_left rfl, ite_eq_left inside, Array.getElem?_eq_getElem inside]
-      simp [sameKey _ (Array.getElem?_eq_getElem inside)]
-    · simp [inside]
-  · simp [same]
-
-/-- Bonds related by `Keeps`, with the same count, have the same keys. -/
-private theorem keys_of_within {before after : Array Bond} (size : after.size = before.size)
-    (kept : Within Keeps before after) : after.map Bond.key = before.map Bond.key := by
-  apply Array.ext_getElem?
-  intro i
-  simp only [Array.getElem?_map]
-  by_cases inside : i < before.size
-  · obtain ⟨new, newAt, related⟩ := kept i _ (Array.getElem?_eq_getElem inside)
-    rw [newAt, Array.getElem?_eq_getElem inside]
-    simp [related.1]
-  · rw [Array.getElem?_eq_none (Nat.le_of_not_lt inside),
-      Array.getElem?_eq_none (by omega)]
-
-private theorem bondForKey_keys (s : L2Staking.State) (address : Nat) :
-    bondForKey s address = (s.bonds.map Bond.key).findIdx? (·.ckAddr == address) := by
-  rw [Array.findIdx?_map]
-  rfl
-
-private theorem keysSound_push {address : Hash → Nat} {keys : Array Key} {key : Key}
-    (sound : KeysSound address keys)
-    (canonical : key.ckPrefix < 2^8 ∧ key.ckAddr = address (compressedKey key.ckPrefix key.ckX))
-    (fresh : keys.findIdx? (·.ckAddr == key.ckAddr) = none) :
-    KeysSound address (keys.push key) := by
-  intro i found listed
-  rw [Array.getElem?_push] at listed
-  split at listed
-  next atEnd =>
-    cases listed
-    refine ⟨canonical.1, canonical.2, ?_⟩
-    rw [Array.findIdx?_push, fresh, atEnd]
-    simp
-  next =>
-    obtain ⟨prefixOk, addressOk, own⟩ := sound i found listed
-    refine ⟨prefixOk, addressOk, ?_⟩
-    rw [Array.findIdx?_push, own]
-    rfl
-
-private theorem liveSeat_writeSeat (s : L2Staking.State) (k seat : Nat)
-    (occupant : Option L2Staking.LiveSeat) :
-    L2Staking.liveSeat (writeSeat s k occupant) seat =
-      if k = seat then (if k < s.seats.size then occupant else none)
-      else L2Staking.liveSeat s seat := by
-  unfold L2Staking.liveSeat writeSeat
-  rw [Array.getElem?_setIfInBounds]
-  by_cases same : k = seat
-  · subst same
-    by_cases inside : k < s.seats.size <;> simp [inside]
-  · simp [same]
+/-- One more call keeps a ledger reachable. -/
+private theorem reachable_step {adapters : L2Staking.Adapters} {s : L2Staking.State}
+    (reachable : L2Staking.Reachable adapters s) (call : Nat × L2Staking.Call) :
+    L2Staking.Reachable adapters (L2Staking.applyCall adapters s call) := by
+  obtain ⟨config, calls, rfl⟩ := reachable
+  exact ⟨config, calls ++ [call],
+    by simp only [runCalls, List.foldl_append, List.foldl_cons, List.foldl_nil]⟩
 
 private theorem releaseSeat_bonds (s : L2Staking.State) (id : Nat) (bond : Bond) :
-    (releaseSeat s id bond).bonds = s.bonds.setIfInBounds id { bond with seat := none } := by
-  unfold releaseSeat
+    (L2Staking.releaseSeat s id bond).bonds =
+      s.bonds.setIfInBounds id { bond with seat := none } := by
+  unfold L2Staking.releaseSeat
   split <;> rfl
-
-private theorem releaseSeat_config (s : L2Staking.State) (id : Nat) (bond : Bond) :
-    (releaseSeat s id bond).config = s.config := by
-  unfold releaseSeat
-  split <;> rfl
-
-private theorem seatsSound_writeBond {s : L2Staking.State} {id : Nat} {bond : Bond}
-    (sound : SeatsSound s)
-    (holds : ∀ seat occupant, L2Staking.liveSeat s seat = some occupant →
-      occupant.bondId = id →
-        bond.seat = some seat ∧ bond.exitHeight = noExit ∧ bond.withdrawn = false) :
-    SeatsSound (writeBond s id bond) := by
-  intro seat occupant live
-  obtain ⟨old, oldAt, rest⟩ := sound seat occupant live
-  simp only [writeBond, Array.getElem?_setIfInBounds]
-  by_cases same : id = occupant.bondId
-  · subst same
-    exact ⟨bond, by simp [index_lt oldAt], holds seat occupant live rfl⟩
-  · exact ⟨old, by simp [same, oldAt], rest⟩
-
-private theorem seatsSound_releaseSeat {s : L2Staking.State} {id : Nat} {bond : Bond}
-    (sound : SeatsSound s)
-    (holds : ∀ seat occupant, L2Staking.liveSeat s seat = some occupant →
-      occupant.bondId = id → bond.seat = some seat) :
-    SeatsSound (releaseSeat s id bond) := by
-  intro seat occupant live
-  have before : L2Staking.liveSeat s seat = some occupant ∧ bond.seat ≠ some seat := by
-    cases held : bond.seat with
-    | none =>
-      simp only [releaseSeat, held] at live
-      exact ⟨live, by simp⟩
-    | some k =>
-      simp only [releaseSeat, held, liveSeat_writeSeat] at live
-      by_cases same : k = seat
-      · simp [same] at live
-      · rw [ite_eq_right same] at live
-        exact ⟨live, by simp [same]⟩
-  obtain ⟨old, oldAt, rest⟩ := sound seat occupant before.1
-  have other : id ≠ occupant.bondId :=
-    fun same ↦ before.2 (holds seat occupant before.1 same.symm)
-  refine ⟨old, ?_, rest⟩
-  rw [releaseSeat_bonds, Array.getElem?_setIfInBounds, ite_eq_right other]
-  exact oldAt
-
-private theorem seatEligibleBond_sound {s t : L2Staking.State} {id : Nat} {bond : Bond}
-    (sound : SeatsSound s)
-    (holds : ∀ seat occupant, L2Staking.liveSeat s seat = some occupant →
-      occupant.bondId = id →
-        bond.seat = some seat ∧ bond.exitHeight = noExit ∧ bond.withdrawn = false)
-    (inside : id < s.bonds.size) (seated : seatEligibleBond s id bond = some t) :
-    SeatsSound t ∧ t.config = s.config ∧ ∃ placed : Bond,
-      t.bonds = s.bonds.setIfInBounds id placed ∧ Keeps bond placed := by
-  unfold seatEligibleBond at seated
-  split at seated
-  next eligible =>
-    obtain ⟨k, vacant, seated⟩ := Option.bind_eq_some_iff.mp seated
-    cases Option.some.inj seated
-    simp only [L2Staking.eligible, Bool.and_eq_true, decide_eq_true_eq,
-      Option.isNone_iff_eq_none] at eligible
-    obtain ⟨⟨unwithdrawn, open', -⟩, unseated⟩ := eligible
-    have kInside := (Array.findIdx?_eq_some_iff_getElem.mp vacant).1
-    refine ⟨?_, rfl, { bond with seat := some k }, rfl, rfl, rfl, rfl⟩
-    intro seat occupant live
-    rw [liveSeat_writeSeat] at live
-    by_cases same : k = seat
-    · subst same
-      simp only [↓reduceIte, writeBond, kInside] at live
-      cases live
-      exact ⟨{ bond with seat := some k }, by simp [writeSeat, writeBond, inside], rfl, open',
-        unwithdrawn⟩
-    · rw [ite_eq_right same] at live
-      obtain ⟨old, oldAt, rest⟩ := sound seat occupant live
-      have other : id ≠ occupant.bondId := fun equal ↦ by
-        have held := (holds seat occupant live equal.symm).1
-        rw [unseated] at held
-        cases held
-      exact ⟨old, by simp [writeSeat, writeBond, other, oldAt], rest⟩
-  next =>
-    cases Option.some.inj seated
-    exact ⟨seatsSound_writeBond sound holds, rfl, bond, rfl, keeps_refl bond⟩
-
-/-- A write of a `Step` of one bond keeps the ledger's keys and moves its bonds by `Step`. -/
-private theorem set_moves {address : Hash → Nat} {bonds : Array Bond} {id : Nat}
-    {bond placed : Bond} {delay height : Nat} (keys : KeysSound address (bonds.map Bond.key))
-    (found : bonds[id]? = some bond) (moved : Step delay height bond placed) :
-    KeysSound address ((bonds.setIfInBounds id placed).map Bond.key) ∧
-      Within (Step delay height) bonds (bonds.setIfInBounds id placed) := by
-  have only : ∀ old, bonds[id]? = some old → old = bond :=
-    fun old other ↦ Option.some.inj (other.symm.trans found)
-  refine ⟨?_, within_set (step_refl _ _) fun old other ↦ (only old other) ▸ moved⟩
-  rw [keys_set fun old other ↦ (only old other) ▸ moved.1]
-  exact keys
-
-/-- A seat that holds bond `id` is the seat `bond` records, when `bond` is the stored bond. -/
-private theorem held_seat {s : L2Staking.State} {id : Nat} {bond : Bond} (sound : SeatsSound s)
-    (found : s.bonds[id]? = some bond) {seat : Nat} {occupant : L2Staking.LiveSeat}
-    (live : L2Staking.liveSeat s seat = some occupant) (same : occupant.bondId = id) :
-    bond.seat = some seat ∧ bond.exitHeight = noExit ∧ bond.withdrawn = false := by
-  obtain ⟨old, oldAt, rest⟩ := sound seat occupant live
-  rw [same, found] at oldAt
-  cases oldAt
-  exact rest
-
-/-- One successful transaction keeps the ledger sound and its configuration, and moves each
-existing bond by one `Step` at the transaction's height. -/
-private theorem transact_sound {adapters : L2Staking.Adapters} {address : Hash → Nat}
-    (canonical : CanonicalRegistration adapters address) {s : L2Staking.State}
-    {ctx : L2Staking.Context} {action : L2Staking.Action} {result : L2Staking.Result}
-    (sound : Sound address s) (done : L2Staking.transact s adapters ctx action = some result) :
-    Sound address result.state ∧ result.state.config = s.config ∧
-      Within (Step s.config.withdrawalDelay ctx.height) s.bonds result.state.bonds := by
-  obtain ⟨seats, keys⟩ := sound
-  cases action with
-  | register key amount pop =>
-    unfold L2Staking.transact at done
-    dsimp only at done
-    split at done
-    · cases done
-    next rejected =>
-      obtain ⟨updated, seated, done⟩ := Option.bind_eq_some_iff.mp done
-      cases Option.some.inj done
-      have fresh : bondForKey s key.ckAddr = none := by
-        cases found : bondForKey s key.ckAddr with
-        | none => rfl
-        | some _ => simp [found] at rejected
-      have registered : adapters.registerOK ctx.caller key pop = true := by
-        cases ok : adapters.registerOK ctx.caller key pop with
-        | true => rfl
-        | false => simp [ok] at rejected
-      have pushedSound : SeatsSound
-          { s with bonds := s.bonds.push { key, owner := ctx.caller, effStake := amount } } := by
-        intro seat occupant live
-        obtain ⟨old, oldAt, rest⟩ := seats seat occupant live
-        refine ⟨old, ?_, rest⟩
-        rw [Array.getElem?_push, ite_eq_right (Nat.ne_of_lt (index_lt oldAt))]
-        exact oldAt
-      obtain ⟨updatedSeats, updatedConfig, placed, updatedBonds, kept⟩ :=
-        seatEligibleBond_sound pushedSound
-          (fun seat occupant live same ↦ by
-            obtain ⟨old, oldAt, -⟩ := seats seat occupant live
-            have := index_lt oldAt
-            omega)
-          (by simp) seated
-      refine ⟨⟨updatedSeats, ?_⟩, updatedConfig, ?_⟩
-      · rw [updatedBonds, keys_set fun old found ↦ by
-          rw [Array.getElem?_push_size] at found
-          cases found
-          exact kept.1, Array.map_push]
-        exact keysSound_push keys (canonical _ _ _ registered)
-          ((bondForKey_keys s key.ckAddr) ▸ fresh)
-      · rw [updatedBonds]
-        intro i old found
-        refine ⟨old, ?_, step_refl _ _ old⟩
-        rw [Array.getElem?_setIfInBounds, ite_eq_right (Nat.ne_of_gt (index_lt found)),
-          Array.getElem?_push, ite_eq_right (Nat.ne_of_lt (index_lt found))]
-        exact found
-  | topUp id amount =>
-    unfold L2Staking.transact at done
-    dsimp only at done
-    obtain ⟨bond, found, done⟩ := Option.bind_eq_some_iff.mp done
-    have found : s.bonds[id]? = some bond := found
-    split at done
-    next allowed =>
-      obtain ⟨updated, seated, done⟩ := Option.bind_eq_some_iff.mp done
-      cases Option.some.inj done
-      obtain ⟨-, unwithdrawn, open', -, -⟩ := allowed
-      obtain ⟨updatedSeats, updatedConfig, placed, updatedBonds, kept⟩ :=
-        seatEligibleBond_sound seats
-          (fun seat occupant live same ↦ by
-            obtain ⟨held, -, -⟩ := held_seat seats found live same
-            exact ⟨held, open', unwithdrawn⟩)
-          (index_lt found) seated
-      obtain ⟨newKeys, within⟩ := set_moves keys found (step_of_keeps kept)
-      refine ⟨⟨updatedSeats, ?_⟩, updatedConfig, ?_⟩
-      · rw [updatedBonds]; exact newKeys
-      · rw [updatedBonds]; exact within
-    · cases done
-  | requestExit id =>
-    unfold L2Staking.transact at done
-    dsimp only at done
-    obtain ⟨bond, found, done⟩ := Option.bind_eq_some_iff.mp done
-    have found : s.bonds[id]? = some bond := found
-    split at done
-    next allowed =>
-      cases Option.some.inj done
-      obtain ⟨-, unwithdrawn, -, -⟩ := allowed
-      obtain ⟨newKeys, within⟩ := set_moves (delay := s.config.withdrawalDelay)
-        (height := ctx.height) keys found
-        (placed := { { bond with exitHeight := ctx.height } with seat := none })
-        ⟨rfl, Or.inr (Or.inl ⟨unwithdrawn, unwithdrawn, Nat.min_le_right _ _⟩)⟩
-      refine ⟨⟨seatsSound_releaseSeat seats fun seat occupant live same ↦
-        (held_seat seats found live same).1, ?_⟩, releaseSeat_config _ _ _, ?_⟩
-      · rw [releaseSeat_bonds]; exact newKeys
-      · rw [releaseSeat_bonds]; exact within
-    · cases done
-  | withdraw id recipient =>
-    unfold L2Staking.transact at done
-    dsimp only at done
-    obtain ⟨bond, found, done⟩ := Option.bind_eq_some_iff.mp done
-    have found : s.bonds[id]? = some bond := found
-    split at done
-    next allowed =>
-      cases Option.some.inj done
-      obtain ⟨unwithdrawn, exited, late, -⟩ := allowed
-      obtain ⟨newKeys, within⟩ := set_moves (delay := s.config.withdrawalDelay)
-        (height := ctx.height) keys found
-        (placed := { bond with owner := 0, effStake := 0, withdrawn := true })
-        ⟨rfl, Or.inr (Or.inr ⟨unwithdrawn, rfl, rfl, late⟩)⟩
-      exact ⟨⟨seatsSound_writeBond seats fun seat occupant live same ↦
-        absurd (held_seat seats found live same).2.1 exited, newKeys⟩, rfl, within⟩
-    · cases done
-  | slashDoubleSign id a b sigA sigB =>
-    unfold L2Staking.transact at done
-    dsimp only at done
-    obtain ⟨bond, found, done⟩ := Option.bind_eq_some_iff.mp done
-    have found : s.bonds[id]? = some bond := found
-    split at done
-    next allowed =>
-      cases Option.some.inj done
-      obtain ⟨unwithdrawn, -, -⟩ := allowed
-      obtain ⟨newKeys, within⟩ := set_moves (delay := s.config.withdrawalDelay)
-        (height := ctx.height) keys found
-        (placed := { { bond with effStake := 0, exitHeight := min bond.exitHeight ctx.height } with
-          seat := none })
-        ⟨rfl, Or.inr (Or.inl ⟨unwithdrawn, unwithdrawn, Nat.le_refl _⟩)⟩
-      refine ⟨⟨seatsSound_releaseSeat seats fun seat occupant live same ↦
-        (held_seat seats found live same).1, ?_⟩, releaseSeat_config _ _ _, ?_⟩
-      · rw [releaseSeat_bonds]; exact newKeys
-      · rw [releaseSeat_bonds]; exact within
-    · cases done
-  | forfeit id incidentId validUntil =>
-    unfold L2Staking.transact at done
-    dsimp only at done
-    obtain ⟨bond, found, done⟩ := Option.bind_eq_some_iff.mp done
-    have found : s.bonds[id]? = some bond := found
-    split at done
-    next allowed =>
-      cases Option.some.inj done
-      obtain ⟨-, unwithdrawn, -, -, -⟩ := allowed
-      obtain ⟨newKeys, within⟩ := set_moves (delay := s.config.withdrawalDelay)
-        (height := ctx.height) keys found
-        (placed := { { bond with
-          effStake := bond.effStake - L2Staking.roundedPenalty bond.effStake s.config.forfeitBps
-          exitHeight := min bond.exitHeight ctx.height
-          forfeited := true } with seat := none })
-        ⟨rfl, Or.inr (Or.inl ⟨unwithdrawn, unwithdrawn, Nat.le_refl _⟩)⟩
-      refine ⟨⟨seatsSound_releaseSeat seats fun seat occupant live same ↦
-        (held_seat seats found live same).1, ?_⟩, releaseSeat_config _ _ _, ?_⟩
-      · rw [releaseSeat_bonds]; exact newKeys
-      · rw [releaseSeat_bonds]; exact within
-    · cases done
-
-private theorem execute_sound {adapters : L2Staking.Adapters} {address : Hash → Nat}
-    (canonical : CanonicalRegistration adapters address) {s : L2Staking.State}
-    {ctx : L2Staking.Context} {action : L2Staking.Action} {result : L2Staking.Result}
-    (sound : Sound address s) (done : L2Staking.execute s adapters ctx action = some result) :
-    Sound address result.state ∧ result.state.config = s.config ∧
-      Within (Step s.config.withdrawalDelay ctx.height) s.bonds result.state.bonds := by
-  unfold L2Staking.execute at done
-  split at done
-  · cases done
-  · obtain ⟨inner, transacted, done⟩ := Option.bind_eq_some_iff.mp done
-    split at done
-    · cases Option.some.inj done
-      obtain ⟨innerSound, -, within⟩ := transact_sound canonical sound transacted
-      exact ⟨innerSound, rfl, within⟩
-    · cases done
-
-/-- `t` keeps `s`'s seats sound, its configuration, its bond count and each bond's key, exit and
-withdrawal. -/
-private def Kept (s t : L2Staking.State) : Prop :=
-  SeatsSound t ∧ t.config = s.config ∧ t.bonds.size = s.bonds.size ∧ Within Keeps s.bonds t.bonds
-
-private theorem kept_refl {s : L2Staking.State} (sound : SeatsSound s) : Kept s s :=
-  ⟨sound, rfl, rfl, within_refl keeps_refl _⟩
-
-private theorem kept_trans {s t u : L2Staking.State} (first : Kept s t) (second : Kept t u) :
-    Kept s u :=
-  ⟨second.1, second.2.1.trans first.2.1, second.2.2.1.trans first.2.2.1,
-    within_trans keeps_trans first.2.2.2 second.2.2.2⟩
-
-private theorem kept_writeBond {s : L2Staking.State} {id : Nat} {old bond : Bond}
-    (sound : SeatsSound s) (found : s.bonds[id]? = some old) (kept : Keeps old bond)
-    (sameSeat : bond.seat = old.seat) : Kept s (writeBond s id bond) := by
-  refine ⟨seatsSound_writeBond sound fun seat occupant live same ↦ ?_, rfl, by simp [writeBond],
-    within_set keeps_refl fun other at' ↦ ?_⟩
-  · obtain ⟨held, open', unwithdrawn⟩ := held_seat sound found live same
-    exact ⟨sameSeat.trans held, kept.2.1.trans open', kept.2.2.trans unwithdrawn⟩
-  · rw [found] at at'
-    cases at'
-    exact kept
-
-private theorem kept_releaseSeat {s : L2Staking.State} {id : Nat} {old bond : Bond}
-    (sound : SeatsSound s) (found : s.bonds[id]? = some old) (kept : Keeps old bond)
-    (sameSeat : bond.seat = old.seat) : Kept s (releaseSeat s id bond) := by
-  refine ⟨seatsSound_releaseSeat sound fun seat occupant live same ↦
-      sameSeat.trans (held_seat sound found live same).1, releaseSeat_config _ _ _, ?_, ?_⟩
-  · rw [releaseSeat_bonds]; simp
-  · rw [releaseSeat_bonds]
-    exact within_set keeps_refl fun other at' ↦ by
-      rw [found] at at'
-      cases at'
-      exact kept
-
-private theorem countMiss_kept (bitmap : Nat) (s : L2Staking.State) (seat : Nat)
-    (sound : SeatsSound s) : Kept s (L2Staking.countMiss bitmap s seat) := by
-  unfold L2Staking.countMiss
-  split
-  · exact kept_refl sound
-  next occupant live =>
-    refine ⟨?_, rfl, rfl, within_refl keeps_refl _⟩
-    intro other replaced found
-    rw [liveSeat_writeSeat] at found
-    by_cases same : seat = other
-    · subst same
-      rw [ite_eq_left rfl] at found
-      split at found
-      · cases found
-        exact sound seat occupant live
-      · cases found
-    · rw [ite_eq_right same] at found
-      exact sound other replaced found
-
-private theorem penalize_kept (prior : L2Staking.State × List L2Staking.Transfer) (seat : Nat)
-    (sound : SeatsSound prior.1) : Kept prior.1 (L2Staking.penalize prior seat).1 := by
-  obtain ⟨s, transfers⟩ := prior
-  unfold L2Staking.penalize
-  dsimp only at sound ⊢
-  split
-  · exact kept_refl sound
-  next occupant live =>
-    split
-    · exact kept_refl sound
-    · split
-      · exact kept_refl sound
-      next bond found =>
-        have found : s.bonds[occupant.bondId]? = some bond := found
-        dsimp only
-        split
-        · exact kept_writeBond sound found ⟨rfl, rfl, rfl⟩ rfl
-        · exact kept_releaseSeat sound found ⟨rfl, rfl, rfl⟩ rfl
-
-private theorem releaseMissedSeat_kept (s : L2Staking.State) (seat : Nat) (sound : SeatsSound s) :
-    Kept s (L2Staking.releaseMissedSeat s seat) := by
-  unfold L2Staking.releaseMissedSeat
-  split
-  · split
-    · split
-      next bond found =>
-        exact kept_releaseSeat sound found ⟨rfl, rfl, rfl⟩ rfl
-      · exact kept_refl sound
-    · exact kept_refl sound
-  · exact kept_refl sound
-
-private theorem foldl_invariant {α β : Type} (f : β → α → β) (P : β → Prop)
-    (step : ∀ b a, P b → P (f b a)) : ∀ (xs : List α) (b : β), P b → P (xs.foldl f b)
-  | [], _, holds => holds
-  | x :: xs, b, holds => foldl_invariant f P step xs (f b x) (step b x holds)
-
-/-- A block start keeps the ledger sound, its configuration and every bond's key, exit and
-withdrawal, and records the snapshot of the state it leaves at its height. -/
-private theorem blockStart_sound {address : Hash → Nat} {s : L2Staking.State}
-    {height caller generation bitmap : Nat} {ok : Bool} {result : L2Staking.Result}
-    (sound : Sound address s)
-    (started : L2Staking.blockStartTransition s height caller generation bitmap ok = some result) :
-    Sound address result.state ∧ result.state.config = s.config ∧
-      Within Keeps s.bonds result.state.bonds ∧
-      result.state.snapshot = L2Staking.buildSnapshot result.state height ∧ height < limit48 := by
-  unfold L2Staking.blockStartTransition at started
-  split at started
-  next checks =>
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at checks
-    dsimp only at started
-    cases Option.some.inj started
-    have counted := foldl_invariant (L2Staking.countMiss bitmap) (Kept s)
-      (fun b seat held ↦ kept_trans held (countMiss_kept bitmap b seat held.1))
-      (List.range s.config.nMax) { s with generation } (kept_refl sound.1)
-    have afterPenalty := foldl_invariant L2Staking.penalize (fun prior ↦ Kept s prior.1)
-      (fun prior seat held ↦ kept_trans held (penalize_kept prior seat held.1))
-      (List.range s.config.nMax) (_, []) counted
-    obtain ⟨releasedSeats, releasedConfig, releasedSize, releasedKept⟩ :=
-      foldl_invariant L2Staking.releaseMissedSeat (Kept s)
-        (fun b seat held ↦ kept_trans held (releaseMissedSeat_kept b seat held.1))
-        (List.range s.config.nMax) _ afterPenalty
-    refine ⟨⟨releasedSeats, ?_⟩, releasedConfig, releasedKept, rfl, checks.2.2.1⟩
-    dsimp only
-    rw [keys_of_within releasedSize releasedKept]
-    exact sound.2
-  next => cases started
-
-private theorem applyCall_sound {adapters : L2Staking.Adapters} {address : Hash → Nat}
-    (canonical : CanonicalRegistration adapters address) {s : L2Staking.State}
-    (sound : Sound address s) (call : Nat × StakingCall) :
-    Sound address (applyCall adapters s call) ∧ (applyCall adapters s call).config = s.config ∧
-      Within (Step s.config.withdrawalDelay call.1) s.bonds (applyCall adapters s call).bonds := by
-  obtain ⟨height, call⟩ := call
-  cases call with
-  | blockStart generation bitmap ok =>
-    simp only [applyCall, L2Staking.onBlockStart]
-    cases started : L2Staking.blockStartTransition s height L2Staking.systemCaller generation
-      bitmap ok with
-    | none => exact ⟨sound, rfl, within_refl (step_refl _ _) _⟩
-    | some result =>
-      obtain ⟨resultSound, resultConfig, kept, -, -⟩ := blockStart_sound sound started
-      exact ⟨resultSound, resultConfig, fun i old found ↦
-        let ⟨new, newAt, related⟩ := kept i old found
-        ⟨new, newAt, step_of_keeps related⟩⟩
-  | transaction timestamp caller action =>
-    simp only [applyCall]
-    cases done : L2Staking.execute s adapters ⟨height, timestamp, caller, false⟩ action with
-    | none => exact ⟨sound, rfl, within_refl (step_refl _ _) _⟩
-    | some result => exact execute_sound canonical sound done
-
-private theorem empty_sound (address : Hash → Nat) (config : L2Staking.Config) :
-    Sound address (L2Staking.State.empty config) := by
-  refine ⟨fun seat occupant live ↦ ?_, fun i key found ↦ ?_⟩
-  · unfold L2Staking.liveSeat L2Staking.State.empty at live
-    rw [Array.getElem?_replicate] at live
-    split at live <;> cases live
-  · simp [L2Staking.State.empty] at found
-
-private theorem reachable_sound {adapters : L2Staking.Adapters} {address : Hash → Nat}
-    (canonical : CanonicalRegistration adapters address) {s : L2Staking.State}
-    (reachable : StakingReachable adapters s) : Sound address s := by
-  obtain ⟨config, calls, rfl⟩ := reachable
-  exact foldl_invariant (applyCall adapters) (Sound address)
-    (fun b call held ↦ (applyCall_sound canonical held call).1) calls _ (empty_sound address config)
 
 private theorem mapM_mem {α β : Type} {f : α → Option β} :
     ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ∀ y ∈ ys, ∃ x ∈ xs, f x = some y
@@ -988,9 +431,9 @@ private theorem decode_packed {ckPrefix x power : Nat} {member : Member} (small 
 
 /-- A member of the candidate set decoded from a recorded snapshot is the key and power of a bond
 in a live seat of the state the snapshot recorded. -/
-private theorem candidate_member {address : Hash → Nat} {rules : Rules} {s : L2Staking.State}
+private theorem candidate_member {rules : Rules} {s : L2Staking.State}
     {height recorded threshold : Nat} {members : List Member} {member : Member}
-    (sound : Sound address s)
+    (small : ∀ id bond, L2Staking.bondAt s id = some bond → bond.key.ckPrefix < 2^8)
     (candidate : usableCandidate rules height threshold
       (L2StakingProtocol.snapshotWords (L2Staking.buildSnapshot s recorded)) = some members)
     (listed : member ∈ members) :
@@ -1019,8 +462,7 @@ private theorem candidate_member {address : Hash → Nat} {rules : Rules} {s : L
             obtain ⟨bond, bondIs, rfl⟩ := Option.map_eq_some_iff.mp recordIs
             obtain ⟨id, idIs, found⟩ := Option.bind_eq_some_iff.mp bondIs
             have found : s.bonds[id]? = some bond := found
-            have small := (sound.2 id bond.key (by simp [found])).1
-            cases decode_packed small decodes
+            cases decode_packed (small id bond found) decodes
             exact ⟨seat, id, bond, idIs, found, rfl, rfl⟩
           · cases List.eq_of_mem_replicate inPadding
       · cases chosen
@@ -1052,43 +494,43 @@ private theorem slash_succeeds {s : L2Staking.State} {adapters : L2Staking.Adapt
     exists_eq_left']
   refine ⟨?_, ?_⟩
   · rw [releaseSeat_bonds, Array.getElem?_setIfInBounds, ite_eq_left rfl,
-      ite_eq_left (index_lt found)]
+      ite_eq_left (Array.getElem?_eq_some_iff.mp found).1]
     rfl
   · generalize bond.effStake * s.config.slashBountyBps / 10000 = bounty at bountyLe ⊢
     split <;> simp only [paidOut, List.nil_append, List.cons_append] <;> omega
 
-/-- Through calls at heights from `decided` to `bound`, bond `id` keeps its key and an exit at or
-after `decided`, and it is withdrawn only `delay` blocks or more after that exit. -/
-private theorem run_tracks {adapters : L2Staking.Adapters} {address : Hash → Nat}
-    (canonical : CanonicalRegistration adapters address) {config : L2Staking.Config}
+/-- Through calls at heights from `decided` to `bound`, bond `id` of a reachable ledger keeps its
+key and an exit at or after `decided`, and it is withdrawn only `delay` blocks or more after that
+exit. -/
+private theorem run_tracks {adapters : L2Staking.Adapters} {config : L2Staking.Config}
     {id decided bound : Nat} {key : Key} :
-    ∀ (calls : List (Nat × StakingCall)) (s : L2Staking.State),
+    ∀ (calls : List (Nat × L2Staking.Call)) (s : L2Staking.State),
       (∀ call ∈ calls, decided ≤ call.1 ∧ call.1 ≤ bound) →
-      Sound address s → s.config = config →
-      (∃ held : Bond, s.bonds[id]? = some held ∧ held.key = key ∧ decided ≤ held.exitHeight ∧
+      L2Staking.Reachable adapters s → s.config = config →
+      (∃ held : Bond, L2Staking.bondAt s id = some held ∧ held.key = key ∧
+        decided ≤ held.exitHeight ∧
         (held.withdrawn = true → held.exitHeight + config.withdrawalDelay ≤ bound)) →
-      Sound address (runCalls adapters s calls) ∧ (runCalls adapters s calls).config = config ∧
-        ∃ held : Bond, (runCalls adapters s calls).bonds[id]? = some held ∧ held.key = key ∧
-          decided ≤ held.exitHeight ∧
+      L2Staking.Reachable adapters (runCalls adapters s calls) ∧
+        (runCalls adapters s calls).config = config ∧
+        ∃ held : Bond, L2Staking.bondAt (runCalls adapters s calls) id = some held ∧
+          held.key = key ∧ decided ≤ held.exitHeight ∧
           (held.withdrawn = true → held.exitHeight + config.withdrawalDelay ≤ bound)
-  | [], _, _, sound, configIs, tracked => ⟨sound, configIs, tracked⟩
-  | call :: rest, s, inRange, sound, configIs, ⟨held, heldAt, heldKey, after, withdrawnLate⟩ => by
-    obtain ⟨nextSound, nextConfig, moved⟩ := applyCall_sound canonical sound call
+  | [], _, _, reachable, configIs, tracked => ⟨reachable, configIs, tracked⟩
+  | call :: rest, s, inRange, reachable, configIs,
+      ⟨held, heldAt, heldKey, after, withdrawnLate⟩ => by
+    obtain ⟨nextConfig, moved⟩ := L2Staking.reachable_call_bond_step reachable call
     obtain ⟨lower, upper⟩ := inRange call List.mem_cons_self
-    obtain ⟨new, newAt, newKey, change⟩ := moved id held heldAt
-    refine run_tracks canonical rest (applyCall adapters s call)
-      (fun other listed ↦ inRange other (List.mem_cons_of_mem _ listed)) nextSound
-      (nextConfig.trans configIs) ⟨new, newAt, newKey.trans heldKey, ?_, fun withdrawn ↦ ?_⟩
-    · rcases change with ⟨sameExit, -⟩ | ⟨-, -, later⟩ | ⟨-, -, sameExit, -⟩
-      · omega
-      · have := Nat.le_min.mpr ⟨after, lower⟩
-        omega
-      · omega
-    · rcases change with ⟨sameExit, sameWithdrawn⟩ | ⟨-, stays, -⟩ | ⟨-, -, sameExit, late⟩
-      · rw [sameExit]
-        exact withdrawnLate (sameWithdrawn ▸ withdrawn)
-      · rw [stays] at withdrawn
-        cases withdrawn
+    obtain ⟨new, newAt, newKey, exit, -, -, -, withdrawnWhen⟩ := moved id held heldAt
+    have lowered := Nat.min_le_left held.exitHeight call.1
+    refine run_tracks rest (L2Staking.applyCall adapters s call)
+      (fun other listed ↦ inRange other (List.mem_cons_of_mem _ listed))
+      (reachable_step reachable call) (nextConfig.trans configIs)
+      ⟨new, newAt, newKey.trans heldKey, ?_, fun withdrawn ↦ ?_⟩
+    · have := Nat.le_min.mpr ⟨after, lower⟩
+      rcases exit with same | moved <;> omega
+    · rcases withdrawnWhen withdrawn with was | ⟨sameExit, late⟩
+      · have := withdrawnLate was
+        rcases exit with same | moved <;> omega
       · rw [configIs] at late
         omega
 
@@ -1110,7 +552,7 @@ earlier than `decided`. The window rests on the deployment bound
 `unsettled + 2 + evidenceWindow ≤ withdrawalDelay` of `Config.valid` and on nothing else. The
 premises: registration accepts only canonical keys whose ckAddr is `address` of the key
 (STAKE-4.1-4), token payments of held principal succeed, and the ledger is reachable from its
-empty state. -/
+empty state through `L2Staking.Reachable`. -/
 theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address : Hash → Nat}
     {rules : Rules} {origin : GenerationOrigin} {originKeys : List Hash}
     {inputAt : Nat → Option DecisionInput} {unsettled evidenceWindow : Nat}
@@ -1118,7 +560,7 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
     {decided generation missBitmap : Nat} {anchor : Anchor} {fallbackKeys : List Hash}
     {members : List Member}
     (canonical : CanonicalRegistration adapters address) (paysOut : PaysOut adapters)
-    (reachable : StakingReachable adapters parent)
+    (reachable : L2Staking.Reachable adapters parent)
     (deployed : parent.config.valid unsettled evidenceWindow = true)
     (blockStart : L2Staking.blockStartTransition parent decided L2Staking.systemCaller generation
       missBitmap true = some started)
@@ -1137,7 +579,7 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
         L2Staking.bondInSeat started.state seat = some id ∧
         L2Staking.bondAt started.state id = some bond ∧
         member.power = bond.effStake / started.state.config.vpUnit ∧
-        ∀ (calls : List (Nat × StakingCall)) (report : L2Staking.Context),
+        ∀ (calls : List (Nat × L2Staking.Call)) (report : L2Staking.Context),
           (∀ call ∈ calls, decided ≤ call.1 ∧ call.1 ≤ report.height) →
           report.height < decided + 2 + unsettled + evidenceWindow → report.entered = false →
           ∃ held, L2Staking.bondAt (runCalls adapters started.state calls) id = some held ∧
@@ -1150,9 +592,16 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
                   (.slashDoubleSign id a b sigA sigB) = some result ∧
                 (L2Staking.bondAt result.state id).map Bond.effStake = some 0 ∧
                 paidOut result.transfers = held.effStake) := by
-  have parentSound := reachable_sound canonical reachable
-  obtain ⟨startedSound, startedConfig, -, recordedAt, decidedFits⟩ :=
-    blockStart_sound parentSound blockStart
+  have startedIs : L2Staking.applyCall adapters parent
+      (decided, .blockStart generation missBitmap true) = started.state := by
+    simp only [L2Staking.applyCall, L2Staking.callResult, blockStart, Option.getD_some]
+  have startedReachable : L2Staking.Reachable adapters started.state := by
+    rw [← startedIs]
+    exact reachable_step reachable _
+  have startedConfig : started.state.config = parent.config := by
+    rw [← startedIs]
+    exact (L2Staking.reachable_call_bond_step reachable _).1
+  obtain ⟨-, -, recordedAt, decidedFits⟩ := L2Staking.successful_block_start_snapshot blockStart
   have bounds := deployed
   simp only [L2Staking.Config.valid, decide_eq_true_eq] at bounds
   refine ⟨?_, ?_, fun member listed ↦ ?_⟩
@@ -1171,17 +620,24 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
     simp only [bne_iff_ne, ne_eq] at own
     exact own.1
   rw [recordedAt] at candidate
-  obtain ⟨seat, id, bond, inSeat, found, keyIs, powerIs⟩ :=
-    candidate_member startedSound candidate listed
-  obtain ⟨-, addressIs, ownIndex⟩ := startedSound.2 id bond.key (by simp [found])
-  obtain ⟨occupant, live, occupantIs⟩ := Option.map_eq_some_iff.mp inSeat
-  obtain ⟨-, open', unwithdrawn⟩ := held_seat startedSound.1 found live occupantIs
+  have small : ∀ id bond, L2Staking.bondAt started.state id = some bond →
+      bond.key.ckPrefix < 2^8 := by
+    intro id bond found
+    obtain ⟨⟨caller, pop, accepted⟩, -⟩ :=
+      L2Staking.reachable_keys_registered startedReachable found
+    exact (canonical caller bond.key pop accepted).1
+  obtain ⟨seat, id, bond, inSeat, found, keyIs, powerIs⟩ := candidate_member small candidate listed
+  obtain ⟨⟨caller, pop, accepted⟩, ownIndex⟩ :=
+    L2Staking.reachable_keys_registered startedReachable found
+  have addressIs := (canonical caller bond.key pop accepted).2
+  obtain ⟨unwithdrawn, open', -⟩ := L2Staking.reachable_seated_eligible startedReachable
+    (((L2Staking.reachable_seat_bijection startedReachable).1 seat id).mp inSeat) found
   refine ⟨Nat.pos_of_ne_zero positive, id, seat, bond, ?_, inSeat, found, powerIs,
     fun calls report inRange early notEntered ↦ ?_⟩
-  · rw [bondForKey_keys, keyIs, ← addressIs]
+  · rw [keyIs, ← addressIs]
     exact ownIndex
-  obtain ⟨finalSound, finalConfig, held, heldAt, heldKey, after, withdrawnLate⟩ :=
-    run_tracks canonical (key := bond.key) calls started.state inRange startedSound
+  obtain ⟨finalReachable, finalConfig, held, heldAt, heldKey, after, withdrawnLate⟩ :=
+    run_tracks (key := bond.key) calls started.state inRange startedReachable
       startedConfig ⟨bond, found, rfl, by rw [open']; simp only [L2Staking.noExit]; omega,
         fun withdrawn ↦ by rw [unwithdrawn] at withdrawn; cases withdrawn⟩
   have notWithdrawn : held.withdrawn = false := by
@@ -1189,11 +645,11 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
     · rfl
     · have := withdrawnLate withdrawn
       omega
-  obtain ⟨-, -, finalIndex⟩ := finalSound.2 id held.key (by simp [heldAt])
+  have finalIndex := (L2Staking.reachable_keys_registered finalReachable heldAt).2
   refine ⟨held, heldAt, notWithdrawn, ?_, fun staked a b sigA sigB evidence ↦
     slash_succeeds paysOut notEntered (by rw [finalConfig]; omega) heldAt notWithdrawn staked
       evidence⟩
-  rw [bondForKey_keys, keyIs, ← addressIs, ← heldKey]
+  rw [keyIs, ← addressIs, ← heldKey]
   exact finalIndex
 
 /-- A guest double sign is evidence `slashDoubleSign` accepts (STAKE-4.1-31, STAKE-4.1-32). Two
@@ -1278,7 +734,7 @@ theorem fallback_double_sign_unslashable :
     ∃ (rules : Rules) (verify : VerifyVote) (chainId : String) (adapters : L2Staking.Adapters)
       (address : Hash → Nat) (staking : L2Staking.State) (anchor : Anchor)
       (fallbackKeys : List Hash) (members : List Member) (first second : Commit),
-      StakingReachable adapters staking ∧ CanonicalRegistration adapters address ∧
+      L2Staking.Reachable adapters staking ∧ CanonicalRegistration adapters address ∧
       staking.snapshot.height = 2 ∧ L2Staking.bondInSeat staking 0 = some 0 ∧
       usableCandidate rules 2 anchor.minTotalStake
         (L2StakingProtocol.snapshotWords staking.snapshot) = none ∧

@@ -38,7 +38,8 @@
     "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings, nonce invalidation and forced-inclusion enqueue. Upgrades, including the settlement rollback after verifier failure (RECOV-8-27), are outside them.",
     "accountable_finality": "The validator-set hash is injective on valid sets and a terminal block’s post-state opening returns its executed post-state, the premises of landed_run_covered; vote verification is an adapter. Agreement also takes Byzantine power below a third in every signing set and honest members that never precommit two blocks that conflict at one height. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
     "candidate_slashing": "The ledger is reachable from its empty state, registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-4), token payments of held principal succeed, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23).",
-    "forced_inclusion": "Canonical EIP-2718 parsing and signatures, the raw bytes’ hash, transaction 0 of the execution block, the storage proof of the witness’s entry under the block’s anchor and the given-list build result are adapter outputs. Each block’s anchor timestamp and queue tail are inputs, and one origin record, the generation’s, judges every block of a run. Certified landings are not tied to the run."
+    "forced_inclusion": "Canonical EIP-2718 parsing and signatures, the raw bytes’ hash, transaction 0 of the execution block, the storage proof of the witness’s entry under the block’s anchor and the given-list build result are adapter outputs. Each block’s anchor timestamp and queue tail are inputs, and one origin record, the generation’s, judges every block of a run. Certified landings are not tied to the run.",
+    "staking_ledger": "The ledger is reachable from its empty state through modeled staking calls and block starts, whose heights and timestamps are inputs that need not increase. Registration checks, vote recovery and token transfers are adapters, and a rejected token transfer reverts its call. Forfeiture ends the seat only for calls below height 2^48 − 1. Snapshot powers are not linked to the supply check of validMembers (total power, distinct keys, key validity), the uint256 bound of snapshotTotalStake is not shown, and tokens sent to the contract outside the modeled calls are not counted. The verifier-failure rollback and governance recovery are not modeled."
   },
   "design_pending": [],
   "claims": [
@@ -130,6 +131,29 @@
           "Etna.Design.Forced.run_cursor_steps"
         ],
         "CURRENT_EN-1ee6db9f8ebb8410": ["Etna.Design.Forced.run_serves_due_head"]
+      }
+    },
+    {
+      "id": "ETNA-22425-STAKING-LEDGER",
+      "status": "proved",
+      "scope": "conditional decoded specification property only",
+      "description": "Over any run of modeled staking calls and block starts from the empty ledger, seats and bonds stay in one-to-one agreement below n_max, a seated bond is unwithdrawn, has no exit and holds at least minStake, no occupied seat’s miss count reaches missReleaseLimit after a block start, every snapshot power is at least 1 and fits 64 bits, a bond forfeited below height 2^48 − 1 never holds a seat again, and every token taken in is paid out or held as some bond’s principal.",
+      "assumptions": ["staking_ledger"],
+      "evidence": {
+        "CURRENT_EN-22aae4729f06b4f0": [
+          "Etna.Design.L2Staking.forfeited_never_seated",
+          "Etna.Design.L2Staking.reachable_seat_bijection",
+          "Etna.Design.L2Staking.reachable_seated_eligible"
+        ],
+        "CURRENT_EN-2b1be00e41f255ca": ["Etna.Design.L2Staking.reachable_seat_bijection"],
+        "CURRENT_EN-55c77105b653743e": ["Etna.Design.L2Staking.reachable_snapshot_power"],
+        "CURRENT_EN-c0aaee57a0c3d0b2": ["Etna.Design.L2Staking.run_conserves_principal"],
+        "CURRENT_EN-940f282c2842edb5": [
+          "Etna.Design.L2Staking.block_start_releases_missed",
+          "Etna.Design.L2Staking.run_conserves_principal"
+        ],
+        "CURRENT_EN-4c6772a85c3ff307": ["Etna.Design.L2Staking.forfeited_never_seated"],
+        "CURRENT_EN-1e892ac45fd3c3a7": ["Etna.Design.L2Staking.reachable_snapshot_power"]
       }
     }
   ],
@@ -333,12 +357,31 @@
         "Etna.Design.Forced.step_consumes_head"
       ]
     },
+    "FORF-4.4-11": {
+      "reason": "Along any modeled call from a reachable ledger the forfeiture flag is set only with an exit equal to the lower of the old exit and the call’s height. Over calls below height 2^48 − 1 a forfeited bond has an exit and holds no seat. At height 2^48 − 1 that exit is the no-exit value.",
+      "theorems": [
+        "Etna.Design.L2Staking.forfeited_never_seated",
+        "Etna.Design.L2Staking.reachable_call_bond_step"
+      ]
+    },
+    "FORF-4.4-12": {
+      "reason": "Along any modeled call from a reachable ledger the forfeiture flag is never reset, by withdrawal or otherwise. The verifier-failure rollback and governance recovery are not modeled.",
+      "theorems": ["Etna.Design.L2Staking.reachable_call_bond_step"]
+    },
+    "FORF-4.4-21": {
+      "reason": "Over calls from the empty ledger at heights below 2^48 − 1 a forfeited bond has an exit and never holds a seat again. At height 2^48 − 1 the exit min(no exit, height) is the no-exit value, and a regression reseats the forfeited bond with a top-up in that block. Recovery is not modeled.",
+      "theorems": ["Etna.Design.L2Staking.forfeited_never_seated"]
+    },
     "FORF-4.4-7": {
       "reason": "Decoded forfeiture arithmetic rounds the product up and stays within principal for a rate at most 10000 basis points.",
       "theorems": [
         "Etna.Design.L2Staking.rounded_penalty_ceiling",
         "Etna.Design.L2Staking.rounded_penalty_bounded"
       ]
+    },
+    "FORF-4.4-9": {
+      "reason": "Over a run from the empty ledger of a validated deployment the forfeiture penalty is paid out in full: the transfers in equal the transfers out plus the principal held. That it goes to slashSink is shown by regressions.",
+      "theorems": ["Etna.Design.L2Staking.run_conserves_principal"]
     },
     "LAND-6.1-1": {
       "reason": "land takes no caller and no value, and land_spec states its acceptance over the Inbox, the input, the leaves, the proof and the L1 environment alone. Calldata decoding and ETH transfer are not modeled.",
@@ -572,9 +615,58 @@
         "Etna.Design.Land.recovery_lands_again"
       ]
     },
+    "STAKE-4.1-13a": {
+      "reason": "Along any modeled call from a reachable ledger every issued bond stays at its id with its key, and every bond was created by an accepted registration. That a call on an unissued id reverts is shown by regressions only.",
+      "theorems": [
+        "Etna.Design.L2Staking.reachable_call_bond_step",
+        "Etna.Design.L2Staking.reachable_keys_registered"
+      ]
+    },
+    "STAKE-4.1-13b": {
+      "reason": "In a reachable ledger a bond that holds a seat is unwithdrawn, has no exit and holds at least minStake, the seat lookups agree, every held seat is below n_max and no bond holds two seats. Over calls below height 2^48 − 1 a forfeited bond holds no seat. Which calls give a seat is shown by regressions.",
+      "theorems": [
+        "Etna.Design.L2Staking.forfeited_never_seated",
+        "Etna.Design.L2Staking.reachable_seat_bijection",
+        "Etna.Design.L2Staking.reachable_seated_eligible"
+      ]
+    },
+    "STAKE-4.1-14c": {
+      "reason": "A seated bond of a reachable ledger holds at least minStake, so a penalty that leaves it below minStake has released its seat. The top-up that seats it again is shown by regressions.",
+      "theorems": ["Etna.Design.L2Staking.reachable_seated_eligible"]
+    },
+    "STAKE-4.1-14d": {
+      "reason": "In a reachable ledger bondInSeat and seatOfBond agree in both directions, every held seat is below n_max and no bond holds two seats. The (false, 0) results are regressions.",
+      "theorems": ["Etna.Design.L2Staking.reachable_seat_bijection"]
+    },
+    "STAKE-4.1-14e": {
+      "reason": "Under Config.valid every member of a reachable ledger’s snapshot has power at least 1, since it held at least minStake ≥ vp_unit when the snapshot was taken. CometBFT’s total power limit is not shown.",
+      "theorems": ["Etna.Design.L2Staking.reachable_snapshot_power"]
+    },
+    "STAKE-4.1-16": {
+      "reason": "Over calls from the empty ledger of a validated deployment, every token taken in, top-ups included, is paid out or held as some bond’s principal. That a top-up adds its amount to effStake and seats the bond is shown by regressions.",
+      "theorems": ["Etna.Design.L2Staking.run_conserves_principal"]
+    },
     "STAKE-4.1-21": {
       "reason": "From a reachable ledger, a candidate member’s bond stays registered to its key and unwithdrawn through every modeled call up to a report below d + 2 + U + EW, and while it holds principal, slashDoubleSign with evidence that passes doubleSign takes all of its effStake, later top-ups included. That missed-signature penalties and forfeiture draw on the same principal is not part of this result.",
       "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
+    },
+    "STAKE-4.1-24": {
+      "reason": "Along any modeled call from a reachable ledger a bond’s exit stays or becomes the lower of the old exit and the call’s height, so it never moves later.",
+      "theorems": ["Etna.Design.L2Staking.reachable_call_bond_step"]
+    },
+    "STAKE-4.1-27": {
+      "reason": "A withdrawal along a modeled call from a reachable ledger keeps the exit and comes withdrawalDelay or more blocks after it. Over a run from the empty ledger the principal it releases is paid out. The owner check is shown by regressions.",
+      "theorems": [
+        "Etna.Design.L2Staking.reachable_call_bond_step",
+        "Etna.Design.L2Staking.run_conserves_principal"
+      ]
+    },
+    "STAKE-4.1-28": {
+      "reason": "A withdrawn bond of a run from the empty ledger holds no principal. Along any modeled call its key and forfeiture flag stay, the withdrawal is never undone and the exit never moves later.",
+      "theorems": [
+        "Etna.Design.L2Staking.reachable_call_bond_step",
+        "Etna.Design.L2Staking.run_conserves_principal"
+      ]
     },
     "STAKE-4.1-28a": {
       "reason": "Trace level: let decision at d choose the snapshot recorded by d’s block start, so its members sign d + 2. Through any modeled calls at heights from d up to a report below d + 2 + U + EW, each member’s bond stays unwithdrawn: only withdraw sets withdrawn, at exit + withdrawalDelay or later, every exit set from d on is at or above d, and Config.valid gives withdrawalDelay ≥ U + 2 + EW. Under back-pressure the block at d + 2 is landed before L2 passes d + 2 + U. The verifier-failure rollback is not modeled, and a fallback key’s signature is not covered (COMM-4.3-8c).",
@@ -596,24 +688,37 @@
       ]
     },
     "STAKE-4.1-34": {
-      "reason": "For an unwithdrawn bond with positive effStake and evidence that passes doubleSign, slashDoubleSign succeeds, leaves effStake 0 and pays out exactly the old effStake. A regression checks the bounty to the caller and the rest to slashSink at the last admissible height.",
-      "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
+      "reason": "For an unwithdrawn bond with positive effStake and evidence that passes doubleSign, slashDoubleSign succeeds, leaves effStake 0 and pays out exactly the old effStake. Over a run from the empty ledger of a validated deployment the slashed principal is paid out in full. A regression checks the bounty to the caller and the rest to slashSink at the last admissible height.",
+      "theorems": [
+        "Etna.Design.Accountability.candidate_double_sign_slashable",
+        "Etna.Design.L2Staking.run_conserves_principal"
+      ]
+    },
+    "STAKE-4.1-4": {
+      "reason": "Every bond of a reachable ledger was created by a registration the adapter accepted, and the lookup by its ckAddr returns its own id, withdrawn bonds included, so no two bonds share a ckAddr. Regressions reject a second registration of a used key.",
+      "theorems": ["Etna.Design.L2Staking.reachable_keys_registered"]
     },
     "STAKE-4.2-4": {
       "reason": "An applied decoded staking call receives the generation and miss bitmap decoded from the block’s extraData. The caller check and the call’s three steps are not part of this result.",
       "theorems": ["Etna.Design.L2StakingProtocol.blockStart_reads_header"]
     },
     "STAKE-4.2-6": {
-      "reason": "Decoded miss penalties round up and stay within principal. Accepted deployment parameters order the positive penalty interval and release limit and bound the penalty rate. Regressions exercise when the penalty is applied.",
+      "reason": "Decoded miss penalties round up and stay within principal. Accepted deployment parameters order the positive penalty interval and release limit and bound the penalty rate. Over a run from the empty ledger the deducted penalties are paid out in full. Regressions exercise when the penalty is applied.",
       "theorems": [
         "Etna.Design.L2Staking.rounded_penalty_ceiling",
         "Etna.Design.L2Staking.rounded_penalty_bounded",
+        "Etna.Design.L2Staking.run_conserves_principal",
         "Etna.Design.L2Staking.valid_miss_parameters"
       ]
     },
+    "STAKE-4.2-6a": {
+      "reason": "After a successful block start on a reachable ledger no occupied seat’s miss count reaches missReleaseLimit. That a release sets no exit and deducts nothing is shown by regressions.",
+      "theorems": ["Etna.Design.L2Staking.block_start_releases_missed"]
+    },
     "STAKE-4.2-7": {
-      "reason": "A successful block start writes the current height and 128 records. Successful decoded transactions leave that snapshot unchanged. When a stake change enters the snapshot is not shown.",
+      "reason": "A successful block start writes the current height and 128 records, the snapshot of the state it leaves. Successful decoded transactions leave that snapshot unchanged. In a reachable ledger of a validated deployment every recorded member has power at least 1 and below 2^64. snapshotTotalStake’s uint256 bound is not shown.",
       "theorems": [
+        "Etna.Design.L2Staking.reachable_snapshot_power",
         "Etna.Design.L2Staking.successful_block_start_snapshot",
         "Etna.Design.L2Staking.transaction_preserves_snapshot"
       ]
@@ -628,6 +733,14 @@
     "START-10-5b": {
       "reason": "The start write leaves S’s slot 285 record with the start’s hash, Comet hash 0, FI head 0, generation 0 and parent S, and under VerifierSound every record and saved checkpoint of every reachable state ends a chain of certified landings from that record. The start’s stateRoot, its SignalService checkpoint and the authenticity of S and the hash are not modeled.",
       "theorems": ["Etna.Design.Funds.reachable_checkpoints_certified"]
+    },
+    "STOR-B-24": {
+      "reason": "Every power a reachable ledger’s snapshot records is below 2^64. The other fields’ widths are not shown.",
+      "theorems": ["Etna.Design.L2Staking.reachable_snapshot_power"]
+    },
+    "STOR-B-25": {
+      "reason": "A block start that would record a power of 2^64 or more fails, so the parent ledger stays; regressions show the failure and the widest power that fits. The other fields are not checked.",
+      "theorems": ["Etna.Design.L2Staking.reachable_snapshot_power"]
     }
   }
 }

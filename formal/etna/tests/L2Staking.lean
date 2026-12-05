@@ -213,7 +213,70 @@ example : (execute forfeited auth (atBlock 24 9) (.forfeit 0 200 124)).isSome = 
   by decide +kernel
 example : balance (after forfeited (atBlock 25 7) (.slashDoubleSign 1 voteA voteB 102 102)) 1 =
     some 0 := by decide +kernel
+-- A later slash keeps the earlier exit: the exit only moves earlier.
+example : (bondAt (after forfeited (atBlock 25 7) (.slashDoubleSign 1 voteA voteB 102 102)) 1).map
+    Bond.exitHeight = some 21 := by decide +kernel
 example : ((bondAt (after forfeited (atBlock 26 2) (.withdraw 1 4)) 1).map Bond.forfeited) =
     some true := by decide +kernel
+
+-- One run of calls through `runCalls`: two registrations, misses until seat 1 is released, then
+-- a top-up that seats bond 1 again, in the vacant seat 0, with no misses. It matches the
+-- step-by-step states above.
+def cycle : List (Nat × Call) :=
+  [(18, .transaction 118 1 (.register keyA 11 1)), (18, .transaction 118 2 (.register keyB 27 2)),
+   (20, .blockStart 2 (2^127 + 3) true), (21, .blockStart 2 3 true), (22, .blockStart 2 2 true),
+   (23, .blockStart 2 2 true), (24, .blockStart 2 2 true), (24, .transaction 124 2 (.topUp 1 1))]
+def cycled : State := runCalls auth vacant cycle
+
+example : runCalls auth vacant (cycle.take 7) = released := by decide +kernel
+example : cycled = releasedTopUp := by decide +kernel
+example : (seatOfBond cycled 1, misses cycled 0, misses cycled 1) = (some 0, some 0, none) :=
+  by decide +kernel
+
+-- Every token taken in is paid out or held as principal: 39 in, penalties 9 and 5 out, and 8
+-- plus 17 held. After bond 0 exits and withdraws, its 8 leave and it holds nothing.
+def drained : List (Nat × Call) :=
+  cycle ++ [(24, .transaction 124 1 (.requestExit 0)), (29, .transaction 129 1 (.withdraw 0 1))]
+
+example : (paidIn (runTransfers auth vacant cycle), paidOut (runTransfers auth vacant cycle),
+    principal cycled) = (39, 14, 25) := by decide +kernel
+example : (paidIn (runTransfers auth vacant drained), paidOut (runTransfers auth vacant drained),
+    principal (runCalls auth vacant drained), balance (runCalls auth vacant drained) 0,
+    (bondAt (runCalls auth vacant drained) 0).map Bond.withdrawn) =
+    (39, 22, 17, some 0, some true) := by decide +kernel
+
+-- A forfeited bond has an exit, so a top-up is rejected and no block start seats it again.
+def forfeitTrace : List (Nat × Call) :=
+  [(18, .transaction 118 1 (.register keyA 11 1)), (18, .transaction 118 2 (.register keyB 27 2)),
+   (19, .transaction 119 9 (.forfeit 1 200 124)), (19, .transaction 119 2 (.topUp 1 5)),
+   (20, .blockStart 2 0 true)]
+def forfeitRun : State := runCalls auth vacant forfeitTrace
+
+example : execute (runCalls auth vacant (forfeitTrace.take 3)) auth (atBlock 19 2) (.topUp 1 5) =
+    none := by decide +kernel
+example : ((bondAt forfeitRun 1).map Bond.forfeited, (bondAt forfeitRun 1).map Bond.exitHeight,
+    balance forfeitRun 1, seatOfBond forfeitRun 1, forfeitRun.snapshot.members) =
+    (some true, some 19, some 20, none, [(0, ⟨2, 1001, 3⟩)]) := by decide +kernel
+
+-- At height 2^48 - 1 a forfeiture sets no exit, because it keeps the lower of the old exit and
+-- the height. A top-up in that block then seats the forfeited bond again.
+def lateForfeit : List (Nat × Call) :=
+  [(18, .transaction 118 1 (.register keyA 11 1)), (18, .transaction 118 2 (.register keyB 27 2)),
+   (noExit, .transaction 119 9 (.forfeit 1 200 124)), (noExit, .transaction 119 2 (.topUp 1 5))]
+def lateRun : State := runCalls auth vacant lateForfeit
+
+example : ((bondAt lateRun 1).map Bond.forfeited, (bondAt lateRun 1).map Bond.exitHeight,
+    seatOfBond lateRun 1) = (some true, some noExit, some 1) := by decide +kernel
+
+-- A power wider than its 64-bit field fails the block start. One unit less fits.
+def wide (amount : Nat) : State := after vacant (atBlock 18 1) (.register keyA amount 1)
+
+example : blockStartTransition (wide (3 * 2^64)) 20 systemCaller 2 0 true = none := by
+  decide +kernel
+example : onBlockStart (wide (3 * 2^64)) 20 systemCaller 2 0 true = wide (3 * 2^64) := by
+  decide +kernel
+example : (blockStartTransition (wide (3 * 2^64 - 1)) 20 systemCaller 2 0 true).map
+    (fun result ↦ result.state.snapshot.members) = some [(0, ⟨2, 1001, 2^64 - 1⟩)] := by
+  decide +kernel
 
 end L2StakingTests

@@ -71,6 +71,13 @@ structure Snapshot where
 def Snapshot.members (s : Snapshot) : List (Nat × SeatMember) :=
   s.seats.zipIdx.filterMap fun (record, index) ↦ record.map fun member ↦ (index, member)
 
+/-- The width of a snapshot seat record's power field (appendix B). -/
+def powerLimit : Nat := 2^64
+
+/-- Every recorded power fits its field. Writing a wider one reverts (appendix B). -/
+def Snapshot.fits (s : Snapshot) : Bool :=
+  s.seats.all fun record ↦ record.all fun member ↦ decide (member.power < powerLimit)
+
 structure State where
   config : Config
   /-- IDs are array indices. Withdrawal updates a bond in place and never removes its index. -/
@@ -319,8 +326,9 @@ def buildSnapshot (s : State) (height : Nat) : Snapshot :=
   { height, totalStake, seats := records ++ List.replicate (seatLimit - count) none }
 
 /-- The decoded system call over the parent's live seats. Count first, apply sink-only
-penalties and release seats, then record the snapshot at this height. `systemSucceeded`
-means the EL committed the staking code's changes, including token calls and storage writes. -/
+penalties and release seats, then record the snapshot at this height. A power wider than its
+field fails the call. `systemSucceeded` means the EL committed the staking code's changes,
+including token calls and storage writes. -/
 def blockStartTransition (s : State) (height caller generation missBitmap : Nat)
     (systemSucceeded : Bool) : Option Result :=
   if systemSucceeded && decide (caller = systemCaller ∧ height < limit48 ∧
@@ -329,9 +337,10 @@ def blockStartTransition (s : State) (height caller generation missBitmap : Nat)
     let counted := seats.foldl (countMiss missBitmap) { s with generation }
     let (penalized, transfers) := seats.foldl penalize (counted, [])
     let released := seats.foldl releaseMissedSeat penalized
-    some {
-      state := { released with snapshot := buildSnapshot released height }
-      transfers := transfers.reverse }
+    let snapshot := buildSnapshot released height
+    if snapshot.fits then
+      some { state := { released with snapshot }, transfers := transfers.reverse }
+    else none
   else none
 
 /-- EL block-start failure is a no-op. The unchanged snapshot height is available to committee
@@ -340,5 +349,50 @@ def onBlockStart (s : State) (height caller generation missBitmap : Nat)
     (systemSucceeded : Bool) : State :=
   let transition := blockStartTransition s height caller generation missBitmap systemSucceeded
   (transition.map Result.state).getD s
+
+/-- One call to the staking contract at an L2 height: the block start, or a transaction. -/
+inductive Call where
+  | blockStart (generation missBitmap : Nat) (systemSucceeded : Bool)
+  | transaction (timestamp caller : Nat) (action : Action)
+  deriving DecidableEq, Repr
+
+/-- One call's effects. A call that reverts leaves the state as it was and moves no tokens. -/
+def callResult (adapters : Adapters) (s : State) : Nat × Call → Result
+  | (height, .blockStart generation missBitmap systemSucceeded) =>
+    (blockStartTransition s height systemCaller generation missBitmap systemSucceeded).getD
+      { state := s }
+  | (height, .transaction timestamp caller action) =>
+    (execute s adapters ⟨height, timestamp, caller, false⟩ action).getD { state := s }
+
+def applyCall (adapters : Adapters) (s : State) (call : Nat × Call) : State :=
+  (callResult adapters s call).state
+
+def runCalls (adapters : Adapters) (s : State) (calls : List (Nat × Call)) : State :=
+  calls.foldl (applyCall adapters) s
+
+/-- The token transfers of a run of calls, in order. -/
+def runTransfers (adapters : Adapters) : State → List (Nat × Call) → List Transfer
+  | _, [] => []
+  | s, call :: rest =>
+    (callResult adapters s call).transfers ++ runTransfers adapters (applyCall adapters s call) rest
+
+/-- The states the staking contract reaches from its empty ledger, by calls at any heights. -/
+def Reachable (adapters : Adapters) (s : State) : Prop :=
+  ∃ config calls, s = runCalls adapters (State.empty config) calls
+
+/-- The tokens a list of transfers takes in. -/
+def paidIn : List Transfer → Nat
+  | [] => 0
+  | .receive _ amount :: rest => amount + paidIn rest
+  | .pay _ _ :: rest => paidIn rest
+
+/-- The tokens a list of transfers pays out. -/
+def paidOut : List Transfer → Nat
+  | [] => 0
+  | .pay _ amount :: rest => amount + paidOut rest
+  | .receive _ _ :: rest => paidOut rest
+
+/-- The principal of every issued bond. -/
+def principal (s : State) : Nat := (s.bonds.toList.map Bond.effStake).sum
 
 end Etna.Design.L2Staking

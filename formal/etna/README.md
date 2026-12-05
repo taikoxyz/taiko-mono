@@ -12,8 +12,9 @@ landings. Under named premises they also cover a governance recovery that lands 
 safety on L1. Fund safety means that every checkpoint the Inbox holds ends a chain of certified
 landings from the start, and that the L1 Bridge accepts proofs only against such checkpoints.
 Forced inclusion is proved for one block and along a run of one generation's blocks, but is not
-tied to landings. Accountability and staking theorems over the complete L2 staking design remain
-open, and so does refinement to the contracts, the client and the guests.
+tied to landings. The L2 staking ledger's invariants hold along every run of modeled calls and
+block starts, but they are not tied to the committee's supply check. Refinement to the
+contracts, the client and the guests remains open.
 
 ## Libraries
 
@@ -32,8 +33,34 @@ open, and so does refinement to the contracts, the client and the guests.
   and without a penalty, as well as a top-up that restores a seat while one is vacant and
   reverts while all seats are held. The deployment check accepts the reference minimum of
   1,000,000 TAIKO without a total-supply admission floor. Decoded vote identities distinguish
-  empty hashes from present zero hashes.
+  empty hashes from present zero hashes. A block start that would record a power of 2^64 or
+  more fails (STOR-B-25).
   Token calls and canonical vote encoding and verification are execution adapters.
+
+  `runCalls` applies block starts and transactions at given heights, `runTransfers` collects
+  their transfers, and `Reachable` is a run from the empty ledger. Over every reachable ledger:
+  - `reachable_seat_bijection` and `reachable_seated_eligible`: the seat lookups agree, every
+    held seat is below n_max and no bond holds two seats. A seated bond is unwithdrawn, has no
+    exit and holds at least minStake.
+  - `reachable_keys_registered`: every bond came from an accepted registration, and the lookup
+    by its ckAddr returns its own id.
+  - `reachable_call_bond_step`: one call keeps every bond at its id with its key. The exit only
+    moves earlier, the forfeiture flag is never reset and is set only with an exit, and a
+    withdrawal is never undone and comes `withdrawalDelay` blocks or more after the exit.
+  - `block_start_releases_missed`: after a block start no occupied seat's miss count reaches
+    `missReleaseLimit`.
+  - `reachable_snapshot_power`: under `Config.valid` every snapshot power is at least 1 and
+    below 2^64.
+  - `forfeited_never_seated`: a bond forfeited along calls below height 2^48 − 1 has an exit
+    and never holds a seat again. At height 2^48 − 1 the exit min(no exit, height) is the
+    no-exit value, and a regression reseats the forfeited bond with a top-up in that block.
+  - `run_conserves_principal`: under `Config.valid` the transfers in equal the transfers out
+    plus the principal of all bonds, and a withdrawn bond holds none.
+
+  Snapshot powers are not linked to the supply check of `validMembers`, and the uint256 bound of
+  `snapshotTotalStake` is not shown. Regressions run one trace through misses, release and
+  reseat, count its transfers, forfeit and top up at both heights, and fail a block start on a
+  power one unit too wide.
 - [`PerBlockCommittee`](EtnaModel/PerBlockCommittee.lean) decodes the 29-byte header field
   and the parent LastCommit miss bitmap. It validates all 128 candidate seat records, reads
   the full snapshot height and selects either the candidate or the L1 fallback. The uint256
@@ -214,7 +241,8 @@ open, and so does refinement to the contracts, the client and the guests.
     resistance of the validator-set hash and the guest's post-state opening discharge them.
   - Byzantine power below a third and the honesty of the other members: section 1's threat
     model. Only `accepted_landings_agree` takes them.
-  - `StakingReachable`: the ledger is a run of modeled calls from its empty state.
+  - `L2Staking.Reachable`: the ledger is a run of modeled calls from its empty state, the
+    premise of the staking ledger theorems that the proof reuses.
   - `CanonicalRegistration`: the registration adapter accepts only canonical keys whose ckAddr
     is the address of the key (STAKE-4.1-4). `PaysOut`: the token pays out held principal.
   - `Config.valid`: the deployment check of `withdrawalDelay` (PARAM-11-11).
@@ -264,20 +292,21 @@ still permit an unbacked token withdrawal through the bridge.
 
 ## Coverage
 
-The clause inventory is **46 partial / 580 deferred** clauses. The rule map has **46 partial /
-34 supporting / 515 deferred** binding rules, 47 deferred assumption and limitation rows and
+The clause inventory is **61 partial / 565 deferred** clauses. The rule map has **65 partial /
+32 supporting / 498 deferred** binding rules, 47 deferred assumption and limitation rows and
 101 retired IDs. A `partial` edge is narrow property or constant evidence, never proof of the
 whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Every theorem
-cites a clause. Seven claims in `current-coverage.json` rest on property theorems: the miss
+cites a clause. Eight claims in `current-coverage.json` rest on property theorems: the miss
 bitmap decoding, the overlap of two commits that pass the guest's check, fund safety,
-checkpoint growth, accountable finality, the slashability of a candidate's double sign and the
-order in which a run of blocks consumes the forced-inclusion queue.
+checkpoint growth, accountable finality, the slashability of a candidate's double sign, the
+order in which a run of blocks consumes the forced-inclusion queue and the staking ledger's
+invariants.
 
 ## Review surface
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
 model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(981 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
+(1004 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

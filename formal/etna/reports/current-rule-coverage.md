@@ -10,7 +10,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 | Type       | Count | partial | supporting | deferred | design-pending | retired |
 | ---------- | ----: | ------: | ---------: | -------: | -------------: | ------: |
-| rule       |   595 |      46 |         34 |      515 |              0 |       0 |
+| rule       |   595 |      65 |         32 |      498 |              0 |       0 |
 | limitation |    36 |       0 |          0 |       36 |              0 |       0 |
 | assumption |    11 |       0 |          0 |       11 |              0 |       0 |
 | retired    |   101 |       0 |          0 |        0 |              0 |     101 |
@@ -24,13 +24,13 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | CONS   |    54 |       2 |          1 |       51 |              0 |       0 |
 | PROOF  |    51 |      10 |          3 |       38 |              0 |       0 |
 | START  |    50 |       1 |          1 |       48 |              0 |       0 |
-| STAKE  |    42 |       4 |          4 |       34 |              0 |       0 |
+| STAKE  |    42 |      17 |          2 |       23 |              0 |       0 |
 | FI     |    31 |       4 |         10 |       17 |              0 |       0 |
 | DATA   |    30 |       0 |          0 |       30 |              0 |       0 |
-| STOR   |    28 |       0 |          0 |       28 |              0 |       0 |
+| STOR   |    28 |       2 |          0 |       26 |              0 |       0 |
 | SYNC   |    28 |       0 |          0 |       28 |              0 |       0 |
 | PARAM  |    23 |       0 |          0 |       23 |              0 |       0 |
-| FORF   |    20 |       0 |          1 |       19 |              0 |       0 |
+| FORF   |    20 |       4 |          1 |       15 |              0 |       0 |
 | COMM   |    17 |      10 |          3 |        4 |              0 |       0 |
 | BACKP  |    14 |       2 |          1 |       11 |              0 |       0 |
 | BATCH  |    14 |       0 |          0 |       14 |              0 |       0 |
@@ -113,7 +113,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STAKE-4.1-1    | rule       | deferred   | CURRENT_EN-b46a9a24d1f8398a |      3 |                                                                                                 |
 | STAKE-4.1-2    | rule       | deferred   | CURRENT_EN-b46a9a24d1f8398a |      3 |                                                                                                 |
 | STAKE-4.1-3    | rule       | deferred   | CURRENT_EN-b46a9a24d1f8398a |      3 |                                                                                                 |
-| STAKE-4.1-4    | rule       | deferred   | CURRENT_EN-25dfa8eb7f9e17db |      2 |                                                                                                 |
+| STAKE-4.1-4    | rule       | partial    | CURRENT_EN-25dfa8eb7f9e17db |      2 | `reachable_keys_registered`                                                                     |
 | STAKE-4.1-5    | rule       | deferred   | CURRENT_EN-25dfa8eb7f9e17db |      2 |                                                                                                 |
 | STAKE-4.1-6    | rule       | deferred   | CURRENT_EN-6609961308fc760e |      2 |                                                                                                 |
 | STAKE-4.1-7    | rule       | deferred   | CURRENT_EN-6609961308fc760e |      2 |                                                                                                 |
@@ -122,35 +122,35 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STAKE-4.1-10   | rule       | deferred   | CURRENT_EN-b2d13e22e7bff45f |      3 |                                                                                                 |
 | STAKE-4.1-11   | rule       | deferred   | CURRENT_EN-b2d13e22e7bff45f |      3 |                                                                                                 |
 | STAKE-4.1-12   | rule       | deferred   | CURRENT_EN-b2d13e22e7bff45f |      3 |                                                                                                 |
-| STAKE-4.1-13a  | rule       | deferred   | CURRENT_EN-88a94547f15c5ecc |      1 |                                                                                                 |
-| STAKE-4.1-13b  | rule       | deferred   | CURRENT_EN-22aae4729f06b4f0 |      1 |                                                                                                 |
+| STAKE-4.1-13a  | rule       | partial    | CURRENT_EN-88a94547f15c5ecc |      1 | `reachable_call_bond_step`, `reachable_keys_registered`                                         |
+| STAKE-4.1-13b  | rule       | partial    | CURRENT_EN-22aae4729f06b4f0 |      1 | `forfeited_never_seated`, `reachable_seat_bijection`, `reachable_seated_eligible`               |
 | STAKE-4.1-14a  | rule       | deferred   | CURRENT_EN-aeefcffa93b33171 |      1 |                                                                                                 |
-| STAKE-4.1-14c  | rule       | deferred   | CURRENT_EN-9e17114620865829 |      1 |                                                                                                 |
-| STAKE-4.1-14d  | rule       | deferred   | CURRENT_EN-2b1be00e41f255ca |      1 |                                                                                                 |
-| STAKE-4.1-14e  | rule       | deferred   | CURRENT_EN-55c77105b653743e |      1 |                                                                                                 |
+| STAKE-4.1-14c  | rule       | partial    | CURRENT_EN-9e17114620865829 |      1 | `reachable_seated_eligible`                                                                     |
+| STAKE-4.1-14d  | rule       | partial    | CURRENT_EN-2b1be00e41f255ca |      1 | `reachable_seat_bijection`                                                                      |
+| STAKE-4.1-14e  | rule       | partial    | CURRENT_EN-55c77105b653743e |      1 | `reachable_snapshot_power`                                                                      |
 | STAKE-4.1-15   | rule       | deferred   | CURRENT_EN-c0aaee57a0c3d0b2 |      2 |                                                                                                 |
-| STAKE-4.1-16   | rule       | deferred   | CURRENT_EN-c0aaee57a0c3d0b2 |      2 |                                                                                                 |
+| STAKE-4.1-16   | rule       | partial    | CURRENT_EN-c0aaee57a0c3d0b2 |      2 | `run_conserves_principal`                                                                       |
 | STAKE-4.1-20   | rule       | deferred   | CURRENT_EN-84a5a30537eb361d |      2 |                                                                                                 |
 | STAKE-4.1-21   | rule       | partial    | CURRENT_EN-84a5a30537eb361d |      2 | `candidate_double_sign_slashable`                                                               |
 | STAKE-4.1-23   | rule       | deferred   | CURRENT_EN-7fe350894cb0f7f3 |      2 |                                                                                                 |
-| STAKE-4.1-24   | rule       | deferred   | CURRENT_EN-7fe350894cb0f7f3 |      2 |                                                                                                 |
-| STAKE-4.1-27   | rule       | deferred   | CURRENT_EN-d29276d93f1badbf |      2 |                                                                                                 |
-| STAKE-4.1-28   | rule       | deferred   | CURRENT_EN-d29276d93f1badbf |      2 |                                                                                                 |
+| STAKE-4.1-24   | rule       | partial    | CURRENT_EN-7fe350894cb0f7f3 |      2 | `reachable_call_bond_step`                                                                      |
+| STAKE-4.1-27   | rule       | partial    | CURRENT_EN-d29276d93f1badbf |      2 | `reachable_call_bond_step`, `run_conserves_principal`                                           |
+| STAKE-4.1-28   | rule       | partial    | CURRENT_EN-d29276d93f1badbf |      2 | `reachable_call_bond_step`, `run_conserves_principal`                                           |
 | STAKE-4.1-28a  | rule       | partial    | CURRENT_EN-b3b6acd273d49472 |      1 | `candidate_double_sign_slashable`, `delay_covers_unsettled_and_evidence`                        |
 | STAKE-4.1-30   | rule       | deferred   | CURRENT_EN-ce666f44289b661d |      1 |                                                                                                 |
 | STAKE-4.1-31   | rule       | supporting | CURRENT_EN-f069bc2542c0c6e6 |      1 | `double_sign_reported`                                                                          |
 | STAKE-4.1-32   | rule       | partial    | CURRENT_EN-0abceb4b653d6fa9 |      1 | `conflicting_landings_implicate_third`, `double_sign_reported`, `same_round_double_sign`        |
 | STAKE-4.1-33   | rule       | deferred   | CURRENT_EN-a319194724fb8c65 |      1 |                                                                                                 |
-| STAKE-4.1-34   | rule       | partial    | CURRENT_EN-ccff0561f3428ef9 |      1 | `candidate_double_sign_slashable`                                                               |
+| STAKE-4.1-34   | rule       | partial    | CURRENT_EN-ccff0561f3428ef9 |      1 | `candidate_double_sign_slashable`, `run_conserves_principal`                                    |
 | STAKE-4.1-35   | rule       | deferred   | CURRENT_EN-5bf61a7c167a9bff |      1 |                                                                                                 |
 | STAKE-4.1-37   | rule       | deferred   | CURRENT_EN-092cbf692055a370 |      1 |                                                                                                 |
 | STAKE-4.1-37a  | rule       | deferred   | CURRENT_EN-f02cd442be90ead3 |      1 |                                                                                                 |
 | STAKE-4.1-40   | rule       | deferred   | CURRENT_EN-bb109736931d771a |      1 |                                                                                                 |
 | STAKE-4.2-4    | rule       | supporting | CURRENT_EN-5c98867428f5164c |      1 | `blockStart_reads_header`                                                                       |
 | STAKE-4.2-5    | rule       | deferred   | CURRENT_EN-d9b8de2ecb2fe183 |      1 |                                                                                                 |
-| STAKE-4.2-6    | rule       | supporting | CURRENT_EN-940f282c2842edb5 |      2 | `rounded_penalty_bounded`, `rounded_penalty_ceiling`, `valid_miss_parameters`                   |
-| STAKE-4.2-6a   | rule       | deferred   | CURRENT_EN-940f282c2842edb5 |      2 |                                                                                                 |
-| STAKE-4.2-7    | rule       | supporting | CURRENT_EN-69655c5419a25333 |      1 | `successful_block_start_snapshot`, `transaction_preserves_snapshot`                             |
+| STAKE-4.2-6    | rule       | partial    | CURRENT_EN-940f282c2842edb5 |      2 | `rounded_penalty_bounded`, `rounded_penalty_ceiling`, `run_conserves_principal` +1              |
+| STAKE-4.2-6a   | rule       | partial    | CURRENT_EN-940f282c2842edb5 |      2 | `block_start_releases_missed`                                                                   |
+| STAKE-4.2-7    | rule       | partial    | CURRENT_EN-69655c5419a25333 |      1 | `reachable_snapshot_power`, `successful_block_start_snapshot`, `transaction_preserves_snapshot` |
 | STAKE-4.2-8    | rule       | deferred   | CURRENT_EN-89be9e92db49fe10 |      1 |                                                                                                 |
 | COMM-4.3-1     | rule       | partial    | CURRENT_EN-d1e53f04c801f945 |      1 | `landed_run_covered`, `node_signs_4_3`, `node_signs_landed`                                     |
 | COMM-4.3-3     | rule       | supporting | CURRENT_EN-100d1945e5ceede0 |      1 | `transaction_preserves_snapshot`                                                                |
@@ -176,10 +176,10 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | FORF-4.4-5     | rule       | deferred   | CURRENT_EN-fa745a95f3d4dd43 |      3 |                                                                                                 |
 | FORF-4.4-6     | rule       | deferred   | CURRENT_EN-fa745a95f3d4dd43 |      3 |                                                                                                 |
 | FORF-4.4-7     | rule       | supporting | CURRENT_EN-b59a863c1347f710 |      3 | `rounded_penalty_bounded`, `rounded_penalty_ceiling`                                            |
-| FORF-4.4-9     | rule       | deferred   | CURRENT_EN-b59a863c1347f710 |      3 |                                                                                                 |
+| FORF-4.4-9     | rule       | partial    | CURRENT_EN-b59a863c1347f710 |      3 | `run_conserves_principal`                                                                       |
 | FORF-4.4-10    | rule       | deferred   | CURRENT_EN-b59a863c1347f710 |      3 |                                                                                                 |
-| FORF-4.4-11    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                 |
-| FORF-4.4-12    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                 |
+| FORF-4.4-11    | rule       | partial    | CURRENT_EN-a61bda8dba9304e3 |      5 | `forfeited_never_seated`, `reachable_call_bond_step`                                            |
+| FORF-4.4-12    | rule       | partial    | CURRENT_EN-a61bda8dba9304e3 |      5 | `reachable_call_bond_step`                                                                      |
 | FORF-4.4-13    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                 |
 | FORF-4.4-14    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                 |
 | FORF-4.4-15    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                 |
@@ -188,7 +188,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | FORF-4.4-18    | rule       | deferred   | CURRENT_EN-1461405da45260d5 |      3 |                                                                                                 |
 | FORF-4.4-19    | rule       | deferred   | CURRENT_EN-acb2032f75952a77 |      2 |                                                                                                 |
 | FORF-4.4-20    | rule       | deferred   | CURRENT_EN-acb2032f75952a77 |      2 |                                                                                                 |
-| FORF-4.4-21    | rule       | deferred   | CURRENT_EN-4c6772a85c3ff307 |      1 |                                                                                                 |
+| FORF-4.4-21    | rule       | partial    | CURRENT_EN-4c6772a85c3ff307 |      1 | `forfeited_never_seated`                                                                        |
 | DATA-5.1-1     | rule       | deferred   | CURRENT_EN-386a90bfecb1f22d |      3 |                                                                                                 |
 | DATA-5.1-2     | rule       | deferred   | CURRENT_EN-386a90bfecb1f22d |      3 |                                                                                                 |
 | DATA-5.1-3     | rule       | deferred   | CURRENT_EN-386a90bfecb1f22d |      3 |                                                                                                 |
@@ -672,8 +672,8 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STOR-B-21b     | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                                                 |
 | STOR-B-22      | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                                                 |
 | STOR-B-23      | rule       | deferred   | CURRENT_EN-1e892ac45fd3c3a7 |      3 |                                                                                                 |
-| STOR-B-24      | rule       | deferred   | CURRENT_EN-1e892ac45fd3c3a7 |      3 |                                                                                                 |
-| STOR-B-25      | rule       | deferred   | CURRENT_EN-1e892ac45fd3c3a7 |      3 |                                                                                                 |
+| STOR-B-24      | rule       | partial    | CURRENT_EN-1e892ac45fd3c3a7 |      3 | `reachable_snapshot_power`                                                                      |
+| STOR-B-25      | rule       | partial    | CURRENT_EN-1e892ac45fd3c3a7 |      3 | `reachable_snapshot_power`                                                                      |
 | COST-C-1       | assumption | deferred   | CURRENT_EN-9664b00f38951b2a |      2 |                                                                                                 |
 | COST-C-2       | assumption | deferred   | CURRENT_EN-9664b00f38951b2a |      2 |                                                                                                 |
 | COST-C-3       | assumption | deferred   | CURRENT_EN-868bf1c7c8ee8568 |      3 |                                                                                                 |
@@ -793,14 +793,25 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **CONS-3.2-13**: An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. In a node’s run whatever the call outcomes, reverted and no-code calls included, the set that signs H + 2 is 4.3’s decision over the post-state the call left, and a regression shows a reverted call handing H + 2 to the fallback key set. Call gas, access lists, receipts and EL execution remain external.
 - **CONS-3.4-5**: An accepted decoded block start requires the uint48 generation decoded from extraData to equal the chain’s generation. Recomputing chain_id from the deployment and comparing with the Inbox’s generation remain external.
 - **CONS-3.4-7a**: Decoded first-block flags are empty and the bitmap is zero. Later bits mark precisely the mapped misses, with every bit at or above seat 128 clear. An accepted block start requires extraData’s decoded bitmap to equal the computed one.
+- **STAKE-4.1-4**: Every bond of a reachable ledger was created by a registration the adapter accepted, and the lookup by its ckAddr returns its own id, withdrawn bonds included, so no two bonds share a ckAddr. Regressions reject a second registration of a used key.
+- **STAKE-4.1-13a**: Along any modeled call from a reachable ledger every issued bond stays at its id with its key, and every bond was created by an accepted registration. That a call on an unissued id reverts is shown by regressions only.
+- **STAKE-4.1-13b**: In a reachable ledger a bond that holds a seat is unwithdrawn, has no exit and holds at least minStake, the seat lookups agree, every held seat is below n_max and no bond holds two seats. Over calls below height 2^48 − 1 a forfeited bond holds no seat. Which calls give a seat is shown by regressions.
+- **STAKE-4.1-14c**: A seated bond of a reachable ledger holds at least minStake, so a penalty that leaves it below minStake has released its seat. The top-up that seats it again is shown by regressions.
+- **STAKE-4.1-14d**: In a reachable ledger bondInSeat and seatOfBond agree in both directions, every held seat is below n_max and no bond holds two seats. The (false, 0) results are regressions.
+- **STAKE-4.1-14e**: Under Config.valid every member of a reachable ledger’s snapshot has power at least 1, since it held at least minStake ≥ vp_unit when the snapshot was taken. CometBFT’s total power limit is not shown.
+- **STAKE-4.1-16**: Over calls from the empty ledger of a validated deployment, every token taken in, top-ups included, is paid out or held as some bond’s principal. That a top-up adds its amount to effStake and seats the bond is shown by regressions.
 - **STAKE-4.1-21**: From a reachable ledger, a candidate member’s bond stays registered to its key and unwithdrawn through every modeled call up to a report below d + 2 + U + EW, and while it holds principal, slashDoubleSign with evidence that passes doubleSign takes all of its effStake, later top-ups included. That missed-signature penalties and forfeiture draw on the same principal is not part of this result.
+- **STAKE-4.1-24**: Along any modeled call from a reachable ledger a bond’s exit stays or becomes the lower of the old exit and the call’s height, so it never moves later.
+- **STAKE-4.1-27**: A withdrawal along a modeled call from a reachable ledger keeps the exit and comes withdrawalDelay or more blocks after it. Over a run from the empty ledger the principal it releases is paid out. The owner check is shown by regressions.
+- **STAKE-4.1-28**: A withdrawn bond of a run from the empty ledger holds no principal. Along any modeled call its key and forfeiture flag stay, the withdrawal is never undone and the exit never moves later.
 - **STAKE-4.1-28a**: Trace level: let decision at d choose the snapshot recorded by d’s block start, so its members sign d + 2. Through any modeled calls at heights from d up to a report below d + 2 + U + EW, each member’s bond stays unwithdrawn: only withdraw sets withdrawn, at exit + withdrawalDelay or later, every exit set from d on is at or above d, and Config.valid gives withdrawalDelay ≥ U + 2 + EW. Under back-pressure the block at d + 2 is landed before L2 passes d + 2 + U. The verifier-failure rollback is not modeled, and a fallback key’s signature is not covered (COMM-4.3-8c).
 - **STAKE-4.1-31**: Two verified guest votes of one key, type, height and round for different blocks, reported with their decoded fields and the generation, pass doubleSign against the bond registered to the key’s address. The vote encoding and signature recovery are adapter premises.
 - **STAKE-4.1-32**: Two commits that pass validCommit for one signing set at one height and round for different block ids give each common signer two counted precommits of one type, height and round for different blocks, and the common signers hold more than a third of the power. Two conflicting runs of accepted landings yield such commits whenever the covering commits share height and round; reported, the pair passes doubleSign, which also requires equal generations.
-- **STAKE-4.1-34**: For an unwithdrawn bond with positive effStake and evidence that passes doubleSign, slashDoubleSign succeeds, leaves effStake 0 and pays out exactly the old effStake. A regression checks the bounty to the caller and the rest to slashSink at the last admissible height.
+- **STAKE-4.1-34**: For an unwithdrawn bond with positive effStake and evidence that passes doubleSign, slashDoubleSign succeeds, leaves effStake 0 and pays out exactly the old effStake. Over a run from the empty ledger of a validated deployment the slashed principal is paid out in full. A regression checks the bounty to the caller and the rest to slashSink at the last admissible height.
 - **STAKE-4.2-4**: An applied decoded staking call receives the generation and miss bitmap decoded from the block’s extraData. The caller check and the call’s three steps are not part of this result.
-- **STAKE-4.2-6**: Decoded miss penalties round up and stay within principal. Accepted deployment parameters order the positive penalty interval and release limit and bound the penalty rate. Regressions exercise when the penalty is applied.
-- **STAKE-4.2-7**: A successful block start writes the current height and 128 records. Successful decoded transactions leave that snapshot unchanged. When a stake change enters the snapshot is not shown.
+- **STAKE-4.2-6**: Decoded miss penalties round up and stay within principal. Accepted deployment parameters order the positive penalty interval and release limit and bound the penalty rate. Over a run from the empty ledger the deducted penalties are paid out in full. Regressions exercise when the penalty is applied.
+- **STAKE-4.2-6a**: After a successful block start on a reachable ledger no occupied seat’s miss count reaches missReleaseLimit. That a release sets no exit and deducts nothing is shown by regressions.
+- **STAKE-4.2-7**: A successful block start writes the current height and 128 records, the snapshot of the state it leaves. Successful decoded transactions leave that snapshot unchanged. In a reachable ledger of a validated deployment every recorded member has power at least 1 and below 2^64. snapshotTotalStake’s uint256 bound is not shown.
 - **COMM-4.3-1**: In a node’s run of one generation the CometBFT set that signs each height is signingSet’s, read over the run’s own post-states: the origin’s fallback keys for o + 1 and o + 2, and the decision at H for H + 2, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Over consecutive accepted decoded landings from the origin the landed sets are signingSet’s over the landed post-states, under the two premises of PROOF-6.2-12, and under execution equivalence they equal the node’s. The results hold for any generation’s origin; the hand-over at a recovery (COMM-4.3-14) is not modeled.
 - **COMM-4.3-3**: Successful decoded staking transactions leave the stored candidate snapshot unchanged. When a stake change reaches the candidate and the signers is not shown.
 - **COMM-4.3-3a**: An accepted candidate matches the full height word, meets the stake threshold and has a valid snapshot. The sentinel selects fallback independently of snapshot fields, and after recoverWithFallback, while every landed anchor proves it, the guest and the node use the fallback key set at every landed height whatever L2 staking state the run starts from.
@@ -815,6 +826,10 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **COMM-4.3-18**: An accepted decoded threshold update requires the configured owner as caller.
 - **COMM-4.3-19**: While every landed block’s anchor proves minTotalStake = 2^256 − 1 with the fallback key hash the Inbox held at recoverWithFallback, every landed height of the new generation is signed by the fallback key set. When an anchor first carries a DAO change and the maxAnchorAge bound are not modeled; the sentinel anchors are a premise.
 - **FORF-4.4-7**: Decoded forfeiture arithmetic rounds the product up and stays within principal for a rate at most 10000 basis points.
+- **FORF-4.4-9**: Over a run from the empty ledger of a validated deployment the forfeiture penalty is paid out in full: the transfers in equal the transfers out plus the principal held. That it goes to slashSink is shown by regressions.
+- **FORF-4.4-11**: Along any modeled call from a reachable ledger the forfeiture flag is set only with an exit equal to the lower of the old exit and the call’s height. Over calls below height 2^48 − 1 a forfeited bond has an exit and holds no seat. At height 2^48 − 1 that exit is the no-exit value.
+- **FORF-4.4-12**: Along any modeled call from a reachable ledger the forfeiture flag is never reset, by withdrawal or otherwise. The verifier-failure rollback and governance recovery are not modeled.
+- **FORF-4.4-21**: Over calls from the empty ledger at heights below 2^48 − 1 a forfeited bond has an exit and never holds a seat again. At height 2^48 − 1 the exit min(no exit, height) is the no-exit value, and a regression reseats the forfeited bond with a top-up in that block. Recovery is not modeled.
 - **LAND-6.1-1**: land takes no caller and no value, and land_spec states its acceptance over the Inbox, the input, the leaves, the proof and the L1 environment alone. Calldata decoding and ETH transfer are not modeled.
 - **LAND-6.1-2**: The statement land verifies binds the generation, all seven input fields from p to h, the record at p, the reference block hash, the blobs hash and cutHash. That an accepted proof covers every block of (p,h] is the verifier premise (VerifierSound), which no theorem here uses.
 - **LAND-6.1-3**: land reads c from the Inbox when it runs, requires p ≤ c < h and writes the checkpoint, FI head, slot 285 record and SignalService checkpoint of h only. From every reachable state no modeled call changes a record at or below c or a saved checkpoint.
@@ -870,3 +885,5 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **RECOV-8.4-13**: The decoded anchor guard requires the anchor block number to be at or above the fixed origin. L1 finality and root authentication remain external.
 - **START-10-5b**: The start write leaves S’s slot 285 record with the start’s hash, Comet hash 0, FI head 0, generation 0 and parent S, and under VerifierSound every record and saved checkpoint of every reachable state ends a chain of certified landings from that record. The start’s stateRoot, its SignalService checkpoint and the authenticity of S and the hash are not modeled.
 - **START-10-13**: The decoded deployment validates the miss limits, rate and withdrawal delay.
+- **STOR-B-24**: Every power a reachable ledger’s snapshot records is below 2^64. The other fields’ widths are not shown.
+- **STOR-B-25**: A block start that would record a power of 2^64 or more fails, so the parent ledger stays; regressions show the failure and the widest power that fits. The other fields are not checked.

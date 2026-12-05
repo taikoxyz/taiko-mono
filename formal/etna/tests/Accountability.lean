@@ -223,13 +223,13 @@ private def adapters : L2Staking.Adapters :=
 private def unit : Nat := 867361738
 private def config : L2Staking.Config := ⟨3, unit, unit, 1, 1, 10000, 7, 1000, 99, 9, 2500⟩
 
-private def registrations : List (Nat × StakingCall) :=
+private def registrations : List (Nat × L2Staking.Call) :=
   [(9, .transaction 109 1 (.register ⟨11, 2, 11⟩ (2 * unit) 0)),
    (9, .transaction 109 2 (.register ⟨12, 3, 12⟩ (3 * unit) 0)),
    (9, .transaction 109 3 (.register ⟨13, 2, 13⟩ unit 0))]
 
 private def parent : L2Staking.State :=
-  runCalls adapters (L2Staking.State.empty config) registrations
+  L2Staking.runCalls adapters (L2Staking.State.empty config) registrations
 private def started : L2Staking.Result :=
   { state := L2Staking.onBlockStart parent 10 L2Staking.systemCaller 0 0 true }
 
@@ -258,8 +258,8 @@ private theorem canonical : CanonicalRegistration adapters address := by
 private theorem paysOut : PaysOut adapters := fun _ _ ↦ rfl
 
 /-- The member with key prefix 2 and x 11 exits at 10. -/
-private def exitCalls : List (Nat × StakingCall) := [(10, .transaction 110 1 (.requestExit 0))]
-private def exited : L2Staking.State := runCalls adapters started.state exitCalls
+private def exitCalls : List (Nat × L2Staking.Call) := [(10, .transaction 110 1 (.requestExit 0))]
+private def exited : L2Staking.State := L2Staking.runCalls adapters started.state exitCalls
 private def report (height : Nat) : L2Staking.Context := ⟨height, 100 + height, 5, false⟩
 private def voteAt (round : Nat) (hash : Hash) : L2Staking.Vote :=
   ⟨2, 12, round, ⟨some hash, 1, some 900⟩, 0, 0, 0⟩
@@ -290,15 +290,15 @@ example : ∃ held, L2Staking.bondAt exited 0 = some held ∧ held.withdrawn = f
 example : (L2Staking.bondAt exited 0).map L2Staking.Bond.exitHeight = some 10 := by
   decide +kernel
 example : (L2Staking.execute exited adapters (report 16) (slash 0)).map (fun result ↦
-      ((L2Staking.bondAt result.state 0).map L2Staking.Bond.effStake, paidOut result.transfers,
-        result.transfers)) =
+      ((L2Staking.bondAt result.state 0).map L2Staking.Bond.effStake,
+        L2Staking.paidOut result.transfers, result.transfers)) =
     some (some 0, 2 * unit, [.pay 5 173472347, .pay 99 1561251129]) := by decide +kernel
 example : L2Staking.execute exited adapters ⟨16, 116, 1, false⟩ (.withdraw 0 1) = none := by
   decide +kernel
 
 -- One block too late: at 17 the owner withdraws first and the report is rejected.
 private def withdrawnAt17 : L2Staking.State :=
-  runCalls adapters exited [(17, .transaction 117 1 (.withdraw 0 1))]
+  L2Staking.runCalls adapters exited [(17, .transaction 117 1 (.withdraw 0 1))]
 example : (L2Staking.bondAt withdrawnAt17 0).map L2Staking.Bond.withdrawn = some true ∧
     L2Staking.execute withdrawnAt17 adapters (report 17) (slash 0) = none := by decide +kernel
 
