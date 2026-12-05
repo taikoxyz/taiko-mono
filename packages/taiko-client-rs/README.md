@@ -402,7 +402,9 @@ still pending from before either lands first, which leaves a batch from the same
 overlapping landing), or is replaced at its nonce by the new one.
 
 A gas estimate that reverts stops the lander while the batch is still current; one whose
-checkpoint moved meanwhile is rebuilt. A landing mined as a revert after its estimate passed (a
+checkpoint moved meanwhile is rebuilt. Estimation runs on the pending block, so an
+`AlreadySettled()` revert is temporary: the batch is kept until the pending landing that covers it
+is mined or dropped. A landing mined as a revert after its estimate passed (a
 competing landing, or a reference that crossed the 256-block `BLOCKHASH` window into EIP-2935)
 is rebuilt with a fresh reference.
 

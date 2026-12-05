@@ -98,10 +98,12 @@ impl TxSender {
 
 #[async_trait]
 impl LandingSender for TxSender {
+    /// The signing key's address.
     fn sender(&self) -> Address {
         self.signer.address()
     }
 
+    /// Sends `land` through base-tx-manager, which estimates gas on the pending block.
     async fn land(&self, batch: &PreparedBatch, proof: &Bytes) -> Result<LandingReceipt> {
         let candidate = TxCandidate {
             tx_data: land_calldata(batch, proof).into(),
