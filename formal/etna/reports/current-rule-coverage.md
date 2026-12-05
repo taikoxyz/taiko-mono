@@ -10,7 +10,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 | Type       | Count | partial | supporting | deferred | design-pending | retired |
 | ---------- | ----: | ------: | ---------: | -------: | -------------: | ------: |
-| rule       |   595 |       5 |         31 |      559 |              0 |       0 |
+| rule       |   595 |       5 |         28 |      562 |              0 |       0 |
 | limitation |    36 |       0 |          0 |       36 |              0 |       0 |
 | assumption |    11 |       0 |          0 |       11 |              0 |       0 |
 | retired    |   101 |       0 |          0 |        0 |              0 |     101 |
@@ -30,8 +30,8 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STOR   |    28 |       0 |          0 |       28 |              0 |       0 |
 | SYNC   |    28 |       0 |          0 |       28 |              0 |       0 |
 | PARAM  |    23 |       0 |          0 |       23 |              0 |       0 |
-| FORF   |    20 |       0 |          2 |       18 |              0 |       0 |
-| COMM   |    17 |       0 |          8 |        9 |              0 |       0 |
+| FORF   |    20 |       0 |          1 |       19 |              0 |       0 |
+| COMM   |    17 |       0 |          6 |       11 |              0 |       0 |
 | BACKP  |    14 |       2 |          1 |       11 |              0 |       0 |
 | BATCH  |    14 |       0 |          0 |       14 |              0 |       0 |
 | LAND   |    14 |       0 |          0 |       14 |              0 |       0 |
@@ -85,7 +85,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | CONS-3.2-10    | rule       | deferred   | CURRENT_EN-2f69f5f6278bd0df |      1 |                                                                                                     |
 | CONS-3.2-11    | rule       | deferred   | CURRENT_EN-7b25749829e10269 |      2 |                                                                                                     |
 | CONS-3.2-12    | rule       | deferred   | CURRENT_EN-7b25749829e10269 |      2 |                                                                                                     |
-| CONS-3.2-13    | rule       | supporting | CURRENT_EN-97808b3fd7e76acb |      1 | `failed_block_start_preserves_state`, `blockStart_reads_header`                                     |
+| CONS-3.2-13    | rule       | supporting | CURRENT_EN-97808b3fd7e76acb |      1 | `blockStart_reads_header`                                                                           |
 | CONS-3.3-1     | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                                                     |
 | CONS-3.3-2     | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                                                     |
 | CONS-3.3-3a    | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                                                     |
@@ -152,7 +152,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STAKE-4.2-6a   | rule       | deferred   | CURRENT_EN-940f282c2842edb5 |      2 |                                                                                                     |
 | STAKE-4.2-7    | rule       | supporting | CURRENT_EN-69655c5419a25333 |      1 | `successful_block_start_snapshot`, `transaction_preserves_snapshot`                                 |
 | STAKE-4.2-8    | rule       | deferred   | CURRENT_EN-89be9e92db49fe10 |      1 |                                                                                                     |
-| COMM-4.3-1     | rule       | supporting | CURRENT_EN-d1e53f04c801f945 |      1 | `signingSet_at_hplus2`, `signingSet_first_two`                                                      |
+| COMM-4.3-1     | rule       | deferred   | CURRENT_EN-d1e53f04c801f945 |      1 |                                                                                                     |
 | COMM-4.3-3     | rule       | supporting | CURRENT_EN-100d1945e5ceede0 |      1 | `transaction_preserves_snapshot`                                                                    |
 | COMM-4.3-3a    | rule       | supporting | CURRENT_EN-45bb80e864aafc05 |      1 | `decision_forceFallback`, `usableCandidate_requirements`                                            |
 | COMM-4.3-4     | rule       | deferred   | CURRENT_EN-4b229ee51c820093 |      1 |                                                                                                     |
@@ -162,7 +162,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | COMM-4.3-8b    | rule       | supporting | CURRENT_EN-8004c4e6a5fc6a31 |      1 | `fallback_unitPower`                                                                                |
 | COMM-4.3-8c    | rule       | deferred   | CURRENT_EN-f92f2ffa08075404 |      1 |                                                                                                     |
 | COMM-4.3-9     | rule       | supporting | CURRENT_EN-5a9ec60d4802ed5e |      1 | `signingSet_first_two`, `boundary_origin`                                                           |
-| COMM-4.3-13    | rule       | supporting | CURRENT_EN-2ccbaebc6cd5620b |      1 | `advance_preserves_next_height`                                                                     |
+| COMM-4.3-13    | rule       | deferred   | CURRENT_EN-2ccbaebc6cd5620b |      1 |                                                                                                     |
 | COMM-4.3-13a   | rule       | deferred   | CURRENT_EN-c3a423f77429eddf |      1 |                                                                                                     |
 | COMM-4.3-14    | rule       | deferred   | CURRENT_EN-94ad87136ec2ee47 |      1 |                                                                                                     |
 | COMM-4.3-16    | rule       | deferred   | CURRENT_EN-b2c4056fb9a90a77 |      1 |                                                                                                     |
@@ -180,7 +180,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | FORF-4.4-10    | rule       | deferred   | CURRENT_EN-b59a863c1347f710 |      3 |                                                                                                     |
 | FORF-4.4-11    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                     |
 | FORF-4.4-12    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                     |
-| FORF-4.4-13    | rule       | supporting | CURRENT_EN-a61bda8dba9304e3 |      5 | `transaction_preserves_snapshot`                                                                    |
+| FORF-4.4-13    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                     |
 | FORF-4.4-14    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                     |
 | FORF-4.4-15    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                     |
 | FORF-4.4-16    | rule       | deferred   | CURRENT_EN-1461405da45260d5 |      3 |                                                                                                     |
@@ -250,7 +250,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | PROOF-6.2-14   | rule       | deferred   | CURRENT_EN-d8115e739dafa920 |      7 |                                                                                                     |
 | PROOF-6.2-15   | rule       | deferred   | CURRENT_EN-d8115e739dafa920 |      7 |                                                                                                     |
 | PROOF-6.2-16   | rule       | supporting | CURRENT_EN-d8115e739dafa920 |      7 | `requiredCommit_qualifies`, `sameSigningSet_iff`                                                    |
-| PROOF-6.2-17   | rule       | partial    | CURRENT_EN-0ba9f1db9d9ab96f |      3 | `strict_quorums_overlap`, `requiredCommit_qualifies`, `sameSigningSet_iff` +2                       |
+| PROOF-6.2-17   | rule       | partial    | CURRENT_EN-0ba9f1db9d9ab96f |      3 | `requiredCommit_qualifies`, `sameSigningSet_iff`, `signingMembers_exact` +2                         |
 | PROOF-6.2-18   | rule       | deferred   | CURRENT_EN-0ba9f1db9d9ab96f |      3 |                                                                                                     |
 | PROOF-6.2-19   | rule       | deferred   | CURRENT_EN-0ba9f1db9d9ab96f |      3 |                                                                                                     |
 | PROOF-6.2-20   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                     |
@@ -790,28 +790,25 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 ## Narrow evidence scopes
 
-- **CONS-3.2-13**: A failed decoded staking transition preserves its input. Regressions distinguish reverts, no-code calls with and without empty-account deletion, and local execution faults. Selection still reads the stored snapshot. EL execution and gas remain external. An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call.
+- **CONS-3.2-13**: An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. Call gas, access lists, receipts and EL execution remain external.
 - **CONS-3.4-5**: An accepted decoded block start requires the uint48 generation decoded from extraData to equal the chain’s generation. Recomputing chain_id from the deployment and comparing with the Inbox’s generation remain external.
 - **CONS-3.4-7a**: Decoded first-block flags are empty and the bitmap is zero. Later bits mark precisely the mapped misses, with every bit at or above seat 128 clear. An accepted block start requires extraData’s decoded bitmap to equal the computed one.
 - **STAKE-4.1-28a**: The accepted delay is at least U + 2 + the evidence window. Checkpoint progress and transaction inclusion remain external.
 - **STAKE-4.2-4**: An applied decoded staking call receives the generation and miss bitmap decoded from the block’s extraData. The caller check and the call’s three steps are not part of this result.
 - **STAKE-4.2-6**: Decoded miss penalties round up and stay within principal. Accepted deployment parameters order the positive penalty interval and release limit and bound the penalty rate. Regressions exercise when the penalty is applied.
-- **STAKE-4.2-7**: A successful block start writes the current height and 128 records. Successful decoded transactions leave that snapshot unchanged.
-- **COMM-4.3-1**: Both initial heights use the origin commitment. Each later signing set comes from the decoded decision input two heights before.
-- **COMM-4.3-3**: Successful decoded staking transactions preserve the already-written candidate snapshot and generation.
+- **STAKE-4.2-7**: A successful block start writes the current height and 128 records. Successful decoded transactions leave that snapshot unchanged. When a stake change enters the snapshot is not shown.
+- **COMM-4.3-3**: Successful decoded staking transactions leave the stored candidate snapshot unchanged. When a stake change reaches the candidate and the signers is not shown.
 - **COMM-4.3-3a**: An accepted candidate matches the full height word, meets the stake threshold and has a valid snapshot. The sentinel selects fallback independently of snapshot fields.
 - **COMM-4.3-8**: Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records.
 - **COMM-4.3-8b**: An accepted decoded fallback opening authenticates the ordered keys against the supplied hash and assigns every key unit power.
 - **COMM-4.3-9**: The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment.
-- **COMM-4.3-13**: An accepted decoded validator advance increments the height and promotes the prior next set unchanged. Stock CometBFT integration remains external.
 - **COMM-4.3-18**: An accepted decoded threshold update requires the configured owner as caller.
 - **FORF-4.4-7**: Decoded forfeiture arithmetic rounds the product up and stays within principal for a rate at most 10000 basis points.
-- **FORF-4.4-13**: A successful decoded transaction, including forfeiture, preserves the already-written staking snapshot.
 - **PROOF-6.2-12a**: The decoded boundary derives p + 1 from the fixed fallback opening at the origin and the next height. After that it checks the supplied members against the opened header’s next validator hash.
 - **PROOF-6.2-12b**: The decoded boundary derives p + 2 from the fixed fallback opening at the origin, or from the committee decision given the parent input opened at the checkpoint EL hash.
 - **PROOF-6.2-12c**: The decoded boundary has no parent set at the origin. At a later checkpoint it checks the supplied parent members against the validator hash of the opened header.
 - **PROOF-6.2-16**: The decoded gate compares key-power membership independently of order and requires a qualifying commit at the terminal height or a set change. Proof execution remains external.
-- **PROOF-6.2-17**: A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two strict quorums on the same set share more than one third of that power. Signature verification and committee authentication are supplied interfaces.
+- **PROOF-6.2-17**: A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two commits that pass that check for one signing set share signing members with more than one third of its power. Signature verification and committee authentication are supplied interfaces.
 - **PROOF-6.2-33a**: The decoded floor applies to the reference block and every supplied ordinary ancestor. Header authentication and the proof-origin anchor exception remain adapter inputs.
 - **PROOF-6.2-47**: The decoded boundary opens the parent snapshot and the two fallback settings of its anchor at the checkpoint EL hash, for p + 2 only. L1 root authentication and inherited-anchor ancestry checks remain external.
 - **BACKP-6.4-1**: A decoded height accepted by the bound check has at most U blocks above the supplied checkpoint. Anchor and checkpoint authentication remain external.

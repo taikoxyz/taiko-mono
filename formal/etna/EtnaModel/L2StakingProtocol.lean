@@ -196,10 +196,4 @@ def advanceValidators (identity : ValidatorIdentity) (validators : ValidatorStat
        priority := 0 } : ValidatorState.Validator)
   ValidatorState.commit validators (ValidatorState.changesFor validators.next.members next)
 
-def votingPower (members : List PerBlockCommittee.Member) (keys : List Hash) : Nat :=
-  ((members.filter (fun member ↦ keys.contains member.key)).map PerBlockCommittee.Member.power).sum
-
-def totalPower (members : List PerBlockCommittee.Member) : Nat :=
-  (members.map PerBlockCommittee.Member.power).sum
-
 end Etna.Design.L2StakingProtocol

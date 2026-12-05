@@ -116,18 +116,6 @@
     },
     {
       "module": "EtnaProofs.L2Staking",
-      "declaration": "Etna.Design.L2Staking.failed_block_start_preserves_state",
-      "type": "∀ {s : Etna.Design.L2Staking.State} {height caller generation missBitmap : Nat} {systemSucceeded : Bool},\n  Etna.Design.L2Staking.blockStartTransition s height caller generation missBitmap systemSucceeded = Option.none →\n    Etna.Design.L2Staking.onBlockStart s height caller generation missBitmap systemSucceeded = s",
-      "assumptions": [
-        "Decoded staking state, EVM token-call results, and signature/PoP adapters where used"
-      ],
-      "bridge_level": "spec-proved",
-      "role": "supporting",
-      "sources": ["CURRENT_EN-97808b3fd7e76acb"],
-      "scope": "A failed decoded system call preserves all staking state."
-    },
-    {
-      "module": "EtnaProofs.L2Staking",
       "declaration": "Etna.Design.L2Staking.successful_block_start_snapshot",
       "type": "∀ {s : Etna.Design.L2Staking.State} {height caller generation missBitmap : Nat} {systemSucceeded : Bool}\n  {result : Etna.Design.L2Staking.Result},\n  Etna.Design.L2Staking.blockStartTransition s height caller generation missBitmap systemSucceeded =\n      Option.some result →\n    result.state.snapshot.height = height ∧ result.state.snapshot.seats.length = Etna.Design.L2Staking.seatLimit",
       "assumptions": [
@@ -147,12 +135,8 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-100d1945e5ceede0",
-        "CURRENT_EN-a61bda8dba9304e3",
-        "CURRENT_EN-69655c5419a25333"
-      ],
-      "scope": "The supported staking transactions preserve both the block-start snapshot and stored generation."
+      "sources": ["CURRENT_EN-100d1945e5ceede0", "CURRENT_EN-69655c5419a25333"],
+      "scope": "The supported staking transactions preserve both the block-start snapshot and stored generation; when a stake change reaches the snapshot is not shown."
     },
     {
       "module": "EtnaProofs.PerBlockCommittee",
@@ -216,7 +200,6 @@
       "bridge_level": "spec-proved",
       "role": "supporting",
       "sources": [
-        "CURRENT_EN-d1e53f04c801f945",
         "CURRENT_EN-b2c4056fb9a90a77",
         "CURRENT_EN-5a9ec60d4802ed5e",
         "CURRENT_EN-d8115e739dafa920"
@@ -232,11 +215,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": [
-        "CURRENT_EN-d1e53f04c801f945",
-        "CURRENT_EN-b2c4056fb9a90a77",
-        "CURRENT_EN-d8115e739dafa920"
-      ],
+      "sources": ["CURRENT_EN-b2c4056fb9a90a77", "CURRENT_EN-d8115e739dafa920"],
       "scope": "A decision at H supplies the set at H plus two."
     },
     {
@@ -368,30 +347,6 @@
       "role": "supporting",
       "sources": ["CURRENT_EN-1e4aa7779269e5a1"],
       "scope": "The origin latches the decoded forced-inclusion delay and maximum anchor age present at the write."
-    },
-    {
-      "module": "EtnaProofs.L2StakingProtocol",
-      "declaration": "Etna.Design.L2StakingProtocol.advance_preserves_next_height",
-      "type": "∀ (identity : Etna.Design.L2StakingProtocol.ValidatorIdentity)\n  (validators next : Etna.Design.ValidatorState.CommitState)\n  (target : List Etna.Design.PerBlockCommittee.Member),\n  Etna.Design.L2StakingProtocol.advanceValidators identity validators target = Option.some next →\n    next.height = validators.height + 1 ∧ next.current = validators.next",
-      "assumptions": [
-        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
-      ],
-      "bridge_level": "spec-proved",
-      "role": "supporting",
-      "sources": ["CURRENT_EN-2ccbaebc6cd5620b"],
-      "scope": "FinalizeBlock leaves the already scheduled next-height set in place."
-    },
-    {
-      "module": "EtnaProofs.L2StakingProtocol",
-      "declaration": "Etna.Design.L2StakingProtocol.strict_quorums_overlap",
-      "type": "∀ (members : List Etna.Design.PerBlockCommittee.Member) (a b : List Etna.Design.Hash),\n  2 * Etna.Design.L2StakingProtocol.totalPower members < 3 * Etna.Design.L2StakingProtocol.votingPower members a →\n    2 * Etna.Design.L2StakingProtocol.totalPower members < 3 * Etna.Design.L2StakingProtocol.votingPower members b →\n      Etna.Design.L2StakingProtocol.totalPower members <\n        3 * Etna.Design.L2StakingProtocol.votingPower members (List.filter b.contains a)",
-      "assumptions": [
-        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": ["CURRENT_EN-0ba9f1db9d9ab96f"],
-      "scope": "Any two strict quorums under the same selected weighted set intersect in over one third of the power."
     },
     {
       "module": "EtnaProofs.L2StakingProtocol",
@@ -529,6 +484,18 @@
       "role": "supporting",
       "sources": ["CURRENT_EN-0ba9f1db9d9ab96f", "CURRENT_EN-d8115e739dafa920"],
       "scope": "A successful boundary check of a required commit supplies an accepted decoded certificate."
+    },
+    {
+      "module": "EtnaProofs.PerBlockGuest",
+      "declaration": "Etna.Design.PerBlockGuest.validCommits_overlap",
+      "type": "∀ {rules : Etna.Design.PerBlockCommittee.Rules} {verify : Etna.Design.PerBlockGuest.VerifyVote}\n  {chainId : String} {firstHeight secondHeight : Nat} {firstHash secondHash : Etna.Design.Hash}\n  {members : List Etna.Design.PerBlockCommittee.Member} {first second : Etna.Design.PerBlockGuest.Commit},\n  Etna.Design.PerBlockGuest.validCommit rules verify chainId firstHeight firstHash members first = Bool.true →\n    Etna.Design.PerBlockGuest.validCommit rules verify chainId secondHeight secondHash members second =\n        Bool.true →\n      Etna.Design.PerBlockGuest.votingPower members <\n        3 *\n          Etna.Design.PerBlockGuest.votingPower\n            (Etna.Design.PerBlockGuest.signingMembers verify chainId\n              (Etna.Design.PerBlockGuest.signingMembers verify chainId members first) second)",
+      "assumptions": [
+        "Authenticated decoded headers, boundary state and signature adapters"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-0ba9f1db9d9ab96f"],
+      "scope": "Two commits that pass the guest’s check for one signing set share signing members with over one third of its power."
     },
     {
       "module": "EtnaProofs.Bridge",

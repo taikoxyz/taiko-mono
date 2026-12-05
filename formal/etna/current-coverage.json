@@ -33,7 +33,7 @@
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
-    "weighted_quorum": "Both quorums use one supplied list of members and their voting powers. Commit validation, signer attribution, committee authentication and stake backing are external."
+    "weighted_quorum": "Both commits are checked against one supplied list of members and their voting powers. Signature verification, committee authentication and stake backing are external."
   },
   "design_pending": [],
   "claims": [
@@ -54,11 +54,11 @@
       "id": "ETNA-22425-QUORUM-INTERSECTION",
       "status": "proved",
       "scope": "conditional decoded specification property only",
-      "description": "Two strict two-thirds quorums over one supplied weighted member list share more than one third of its total voting power.",
+      "description": "Two commits that pass the guest’s commit check for one weighted member list have common signing members holding more than one third of its total voting power.",
       "assumptions": ["weighted_quorum"],
       "evidence": {
         "CURRENT_EN-0ba9f1db9d9ab96f": [
-          "Etna.Design.L2StakingProtocol.strict_quorums_overlap"
+          "Etna.Design.PerBlockGuest.validCommits_overlap"
         ]
       }
     }
@@ -76,25 +76,12 @@
       "reason": "The modeled target U = 151200 passes the range check. Deployment selection and time estimates remain external.",
       "theorems": ["Etna.Design.L2StakingProtocol.target_unsettled_valid"]
     },
-    "COMM-4.3-1": {
-      "reason": "Both initial heights use the origin commitment. Each later signing set comes from the decoded decision input two heights before.",
-      "theorems": [
-        "Etna.Design.PerBlockCommittee.signingSet_first_two",
-        "Etna.Design.PerBlockCommittee.signingSet_at_hplus2"
-      ]
-    },
-    "COMM-4.3-13": {
-      "reason": "An accepted decoded validator advance increments the height and promotes the prior next set unchanged. Stock CometBFT integration remains external.",
-      "theorems": [
-        "Etna.Design.L2StakingProtocol.advance_preserves_next_height"
-      ]
-    },
     "COMM-4.3-18": {
       "reason": "An accepted decoded threshold update requires the configured owner as caller.",
       "theorems": ["Etna.Design.L2StakingProtocol.threshold_requires_owner"]
     },
     "COMM-4.3-3": {
-      "reason": "Successful decoded staking transactions preserve the already-written candidate snapshot and generation.",
+      "reason": "Successful decoded staking transactions leave the stored candidate snapshot unchanged. When a stake change reaches the candidate and the signers is not shown.",
       "theorems": ["Etna.Design.L2Staking.transaction_preserves_snapshot"]
     },
     "COMM-4.3-3a": {
@@ -120,11 +107,8 @@
       ]
     },
     "CONS-3.2-13": {
-      "reason": "A failed decoded staking transition preserves its input. Regressions distinguish reverts, no-code calls with and without empty-account deletion, and local execution faults. Selection still reads the stored snapshot. EL execution and gas remain external. An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call.",
-      "theorems": [
-        "Etna.Design.L2Staking.failed_block_start_preserves_state",
-        "Etna.Design.L2StakingProtocol.blockStart_reads_header"
-      ]
+      "reason": "An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. Call gas, access lists, receipts and EL execution remain external.",
+      "theorems": ["Etna.Design.L2StakingProtocol.blockStart_reads_header"]
     },
     "CONS-3.4-5": {
       "reason": "An accepted decoded block start requires the uint48 generation decoded from extraData to equal the chain’s generation. Recomputing chain_id from the deployment and comparing with the Inbox’s generation remain external.",
@@ -138,10 +122,6 @@
         "Etna.Design.PerBlockCommittee.missBitmap_first",
         "Etna.Design.PerBlockCommittee.missBitmap_high_bits_clear"
       ]
-    },
-    "FORF-4.4-13": {
-      "reason": "A successful decoded transaction, including forfeiture, preserves the already-written staking snapshot.",
-      "theorems": ["Etna.Design.L2Staking.transaction_preserves_snapshot"]
     },
     "FORF-4.4-7": {
       "reason": "Decoded forfeiture arithmetic rounds the product up and stays within principal for a rate at most 10000 basis points.",
@@ -181,13 +161,13 @@
       ]
     },
     "PROOF-6.2-17": {
-      "reason": "A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two strict quorums on the same set share more than one third of that power. Signature verification and committee authentication are supplied interfaces.",
+      "reason": "A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two commits that pass that check for one signing set share signing members with more than one third of its power. Signature verification and committee authentication are supplied interfaces.",
       "theorems": [
-        "Etna.Design.L2StakingProtocol.strict_quorums_overlap",
         "Etna.Design.PerBlockGuest.requiredCommit_qualifies",
         "Etna.Design.PerBlockGuest.sameSigningSet_iff",
         "Etna.Design.PerBlockGuest.signingMembers_exact",
-        "Etna.Design.PerBlockGuest.validCommit_quorum"
+        "Etna.Design.PerBlockGuest.validCommit_quorum",
+        "Etna.Design.PerBlockGuest.validCommits_overlap"
       ]
     },
     "PROOF-6.2-33a": {
@@ -259,7 +239,7 @@
       ]
     },
     "STAKE-4.2-7": {
-      "reason": "A successful block start writes the current height and 128 records. Successful decoded transactions leave that snapshot unchanged.",
+      "reason": "A successful block start writes the current height and 128 records. Successful decoded transactions leave that snapshot unchanged. When a stake change enters the snapshot is not shown.",
       "theorems": [
         "Etna.Design.L2Staking.successful_block_start_snapshot",
         "Etna.Design.L2Staking.transaction_preserves_snapshot"

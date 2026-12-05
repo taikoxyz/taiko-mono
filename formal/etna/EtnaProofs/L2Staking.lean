@@ -25,13 +25,6 @@ theorem valid_miss_parameters (config : Config) (unsettled evidenceWindow : Nat)
   simp only [Config.valid, decide_eq_true_eq] at accepted
   omega
 
-/-- Failure preserves the live staking state, evidence generation and stored snapshot. -/
-theorem failed_block_start_preserves_state {s : State} {height caller generation missBitmap : Nat}
-    {systemSucceeded : Bool}
-    (failed : blockStartTransition s height caller generation missBitmap systemSucceeded = none) :
-    onBlockStart s height caller generation missBitmap systemSucceeded = s := by
-  simp [onBlockStart, failed]
-
 /-- A successful block-start writes a snapshot for this height with one record per seat. -/
 theorem successful_block_start_snapshot {s : State} {height caller generation missBitmap : Nat}
     {systemSucceeded : Bool} {result : Result}

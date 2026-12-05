@@ -65,39 +65,6 @@ theorem recorded_origin_uses_timing (inbox next : Inbox)
     simp [Inbox.originAt]
   · contradiction
 
-theorem advance_preserves_next_height (identity : ValidatorIdentity)
-    (validators next : ValidatorState.CommitState)
-    (target : List PerBlockCommittee.Member)
-    (advanced : advanceValidators identity validators target = some next) :
-    next.height = validators.height + 1 ∧ next.current = validators.next := by
-  unfold advanceValidators ValidatorState.commit at advanced
-  obtain ⟨_, _, advanced⟩ := Option.bind_eq_some_iff.mp advanced
-  obtain ⟨_, _, advanced⟩ := Option.bind_eq_some_iff.mp advanced
-  cases Option.some.inj advanced
-  exact ⟨rfl, rfl⟩
-
-private theorem overlap_bound (members : List PerBlockCommittee.Member) (a b : List Hash) :
-    votingPower members a + votingPower members b ≤
-      totalPower members + votingPower members (a.filter b.contains) := by
-  induction members with
-  | nil => simp [votingPower, totalPower]
-  | cons member rest ih =>
-    simp only [votingPower, totalPower, List.filter_cons, List.map_cons, List.sum_cons] at *
-    have both : (List.filter b.contains a).contains member.key =
-        (a.contains member.key && b.contains member.key) := by
-      simp
-    rw [both]
-    cases a.contains member.key <;> cases b.contains member.key <;> simp_all <;> omega
-
-/-- Quorum intersection over the selected set. Fallback key power contributes without
-implying that the key has slashable collateral. -/
-theorem strict_quorums_overlap (members : List PerBlockCommittee.Member) (a b : List Hash)
-    (quorumA : 2 * totalPower members < 3 * votingPower members a)
-    (quorumB : 2 * totalPower members < 3 * votingPower members b) :
-    totalPower members < 3 * votingPower members (a.filter b.contains) := by
-  have bound := overlap_bound members a b
-  omega
-
 /-- An accepted recovery is the owner's, names the current generation, checkpoint c and nonce,
 and executes no later than its expiry. -/
 theorem recover_checks_current_state {inbox next : Inbox} {caller l1Block timestamp : Nat}

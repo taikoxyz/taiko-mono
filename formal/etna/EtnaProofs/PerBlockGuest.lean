@@ -85,6 +85,36 @@ theorem validCommit_quorum {rules : Rules} {verify : VerifyVote} {chainId : Stri
     List.filter_sublist
   exact ⟨heightAt, hashAt, (subset.map Member.key).nodup distinct, quorum⟩
 
+private theorem filter_power_overlap (members : List Member) (first second : Member → Bool) :
+    votingPower (members.filter first) + votingPower (members.filter second) ≤
+      votingPower members + votingPower ((members.filter first).filter second) := by
+  induction members with
+  | nil => simp [votingPower]
+  | cons member rest ih =>
+    simp only [votingPower] at *
+    cases isFirst : first member <;> cases isSecond : second member <;>
+      simp only [List.filter_cons, isFirst, isSecond, List.map_cons, List.sum_cons, ite_true,
+        ite_false, Bool.false_eq_true] <;> omega
+
+/-- Two commits that pass the guest's check for one signing set share signing members that
+hold more than a third of its voting power. Fallback key power carries no guarantee of
+slashable collateral. -/
+theorem validCommits_overlap {rules : Rules} {verify : VerifyVote} {chainId : String}
+    {firstHeight secondHeight : Nat} {firstHash secondHash : Hash} {members : List Member}
+    {first second : Commit}
+    (firstAccepted : validCommit rules verify chainId firstHeight firstHash members first = true)
+    (secondAccepted :
+      validCommit rules verify chainId secondHeight secondHash members second = true) :
+    votingPower members < 3 * votingPower
+      (signingMembers verify chainId (signingMembers verify chainId members first) second) := by
+  have firstQuorum := (validCommit_quorum firstAccepted).2.2.2
+  have secondQuorum := (validCommit_quorum secondAccepted).2.2.2
+  have bound := filter_power_overlap members
+    (fun member ↦ first.votes.any (fun vote ↦ vote.key == member.key && counts verify chainId first vote))
+    (fun member ↦ second.votes.any (fun vote ↦ vote.key == member.key && counts verify chainId second vote))
+  simp only [signingMembers] at firstQuorum secondQuorum ⊢
+  omega
+
 /-- A change in order alone leaves the same signing set. -/
 theorem sameSigningSet_iff (current next : List Member) : sameSigningSet current next = true ↔
     ∀ member : Member, member ∈ current ↔ member ∈ next := by

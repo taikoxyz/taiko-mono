@@ -223,7 +223,7 @@ class ManifestTypeTests(unittest.TestCase):
         self.audit(self.real(PROPERTY))
         self.audit(self.real('Etna.Design.ValidatorState.commit_pipeline'))
         self.audit(self.real(CONSTANT))
-        self.audit(self.real('Etna.Design.L2StakingProtocol.strict_quorums_overlap'))
+        self.audit(self.real('Etna.Design.PerBlockGuest.validCommits_overlap'))
 
     def test_rule_p_vacuous_binders_cannot_launder_closed_facts(self):
         # Each statement quantifies over something, yet its content is the closed fact C
