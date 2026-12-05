@@ -29,11 +29,6 @@ SYNC-9-5a, the L2 `SignalService` proxy's EIP-1967 implementation slot at S and 
 time equals the EtnaInbox's `etnaForkTime()`; it checks the `EtnaStaking` proxy's slot at S the
 same way.
 
-## SGX-first internal devnets
-
-For the dedicated SGX-only devnet composition and registration order, see
-[the DevnetAnyVerifier deployment guide](DEVNET_VERIFIER.md).
-
 ## Inputs and deployment order
 
 Use the same L1 RPC and `L1_CHAIN_ID` for every L1 step. `PRIVATE_KEY` selects the deployer;

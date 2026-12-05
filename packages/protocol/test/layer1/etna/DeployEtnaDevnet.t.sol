@@ -6,15 +6,10 @@ import { EtnaInboxTestBase } from "./EtnaInboxTestBase.sol";
 import { LibEtnaLandStatement } from "./LibEtnaLandStatement.sol";
 import { VmSafe } from "forge-std/src/Vm.sol";
 import { DeployEtnaDevnet } from "script/layer1/etna/DeployEtnaDevnet.s.sol";
-import { DeployEtnaDevnetVerifier } from "script/layer1/etna/DeployEtnaDevnetVerifier.s.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { EtnaInboxBootstrap } from "src/layer1/etna/impl/EtnaInboxBootstrap.sol";
 import { IProofVerifier } from "src/layer1/verifiers/IProofVerifier.sol";
-import { LibPublicInput } from "src/layer1/verifiers/LibPublicInput.sol";
-import { SecureSgxVerifier } from "src/layer1/verifiers/SecureSgxVerifier.sol";
-import { SgxVerifier } from "src/layer1/verifiers/SgxVerifier.sol";
-import { ComposeVerifier } from "src/layer1/verifiers/compose/ComposeVerifier.sol";
 import { LibL2HoodiAddrs } from "src/layer2/hoodi/LibL2HoodiAddrs.sol";
 import { LibL2Addrs } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
@@ -57,8 +52,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         switching.run();
         _deploysTheBootstrapProxyFirst();
         _ownerInitializesAndLandsBlockSix();
-        _dedicatedVerifierInitializesAndLands();
-        _initializedInboxChangesOnlyVerifier();
         _nonOwnerDeployerLeavesInitToTheOwner();
         _RevertWhen_EtnaStakingIsNotTheGeneratorAddress();
         _RevertWhen_L1ChainIdMismatch();
@@ -160,118 +153,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         _assertImmutables(inbox, signals);
         _assertGenesis(inbox, SignalService(signals));
         _landBlockSix(inbox, SignalService(signals));
-    }
-
-    function _dedicatedVerifierInitializesAndLands() private withEnvironment {
-        SecureSgxVerifier sgx = _deployDedicatedVerifier();
-        address proxy = _deployProxy();
-        SignalService signals = SignalService(vm.envAddress("SIGNAL_SERVICE"));
-        vm.roll(block.number + 1);
-        _deployment.deployInbox();
-        EtnaInbox inbox = EtnaInbox(proxy);
-        assertTrue(inbox.isInitialized());
-        assertEq(inbox.proofVerifier(), vm.envAddress("ETNA_PROOF_VERIFIER"));
-        _assertGenesis(inbox, signals);
-        uint256 key = 0xe7ab;
-        address[] memory instances = new address[](1);
-        instances[0] = vm.addr(key);
-        vm.prank(_scriptDeployer);
-        uint32 id = uint32(sgx.addInstances(instances)[0]);
-        _landBlockSixWithSgx(inbox, signals, sgx, id, key);
-    }
-
-    function _initializedInboxChangesOnlyVerifier() private withEnvironment {
-        address proxy = _deployProxy();
-        SignalService signals = SignalService(vm.envAddress("SIGNAL_SERVICE"));
-        vm.roll(block.number + 1);
-        _deployment.deployInbox();
-        EtnaInbox inbox = EtnaInbox(proxy);
-        _landBlockSix(inbox, signals);
-        inbox.saveForcedInclusion{
-            value: uint256(inbox.getCurrentForcedInclusionFee()) * 1 gwei
-        }(hex"c0");
-        bytes32 beforeState = _persistentStateHash(inbox);
-        address oldImplementation = _implementation(proxy);
-        _deployDedicatedVerifier();
-        IEtnaInbox.Config memory config = IEtnaInbox.Config({
-            proofVerifier: vm.envAddress("ETNA_PROOF_VERIFIER"),
-            signalService: inbox.signalService(),
-            etnaStaking: inbox.etnaStaking(),
-            l2ChainId: inbox.l2ChainId(),
-            maxBatchBlocks: inbox.maxBatchBlocks(),
-            forcedInclusionFeeInGwei: inbox.forcedInclusionFeeInGwei(),
-            forcedInclusionFeeDoubleThreshold: inbox.forcedInclusionFeeDoubleThreshold(),
-            protocolFeeRecipient: inbox.protocolFeeRecipient(),
-            unzenInbox: inbox.unzenInbox(),
-            etnaForkTime: inbox.etnaForkTime(),
-            originMultisig: inbox.originMultisig(),
-            unsettledLimit: inbox.unsettledLimit()
-        });
-        EtnaInbox next = new EtnaInbox(config);
-        vm.prank(_scriptDeployer);
-        vm.expectRevert("Initializable: contract is already initialized");
-        inbox.upgradeToAndCall(
-            address(next), abi.encodeCall(EtnaInbox.init, (_defaultInitParams()))
-        );
-        assertEq(_implementation(proxy), oldImplementation, "failed re-init rolls back upgrade");
-        assertEq(_persistentStateHash(inbox), beforeState);
-        vm.prank(_scriptDeployer);
-        inbox.upgradeTo(address(next));
-        assertEq(_implementation(proxy), address(next));
-        assertEq(inbox.proofVerifier(), config.proofVerifier);
-        assertEq(inbox.signalService(), config.signalService);
-        assertEq(inbox.etnaStaking(), config.etnaStaking);
-        assertEq(inbox.l2ChainId(), config.l2ChainId);
-        assertEq(inbox.maxBatchBlocks(), config.maxBatchBlocks);
-        assertEq(inbox.forcedInclusionFeeInGwei(), config.forcedInclusionFeeInGwei);
-        assertEq(
-            inbox.forcedInclusionFeeDoubleThreshold(), config.forcedInclusionFeeDoubleThreshold
-        );
-        assertEq(inbox.protocolFeeRecipient(), config.protocolFeeRecipient);
-        assertEq(inbox.unzenInbox(), config.unzenInbox);
-        assertEq(inbox.etnaForkTime(), config.etnaForkTime);
-        assertEq(inbox.originMultisig(), config.originMultisig);
-        assertEq(inbox.unsettledLimit(), config.unsettledLimit);
-        assertTrue(inbox.isInitialized());
-        assertEq(_persistentStateHash(inbox), beforeState, "upgrade preserves nonempty state");
-        (uint48 head, uint48 tail) = inbox.getForcedInclusionState();
-        assertEq(head, 0);
-        assertEq(tail, 1, "pending FI entry remains");
-        assertEq(signals.getCheckpoint(6).stateRoot, keccak256("Etna L2 state 6"));
-    }
-
-    /// @return sgx_ The dedicated SGX sub-verifier.
-    function _deployDedicatedVerifier() private returns (SecureSgxVerifier sgx_) {
-        vm.setEnv("PRIVATE_KEY", vm.toString(_DEPLOYER_PK));
-        vm.setEnv("CONTRACT_OWNER", vm.toString(_scriptDeployer));
-        vm.setEnv("DCAP_ATTESTATION", vm.toString(address(landVerifier)));
-        vm.setEnv("SGX_REGISTRAR", vm.toString(Alice));
-        vm.setEnv("SGX_INSTANCE_VALIDITY_DELAY", vm.toString(uint256(1 hours)));
-        DeployEtnaDevnetVerifier.VerifierAddresses memory verifiers =
-            new DeployEtnaDevnetVerifier().run();
-        vm.setEnv("ETNA_PROOF_VERIFIER", vm.toString(verifiers.proofVerifier));
-        sgx_ = SecureSgxVerifier(verifiers.sgxReth);
-    }
-
-    /// @param _inbox The initialized Inbox.
-    /// @return The hash of its generation, landing and FI state.
-    function _persistentStateHash(EtnaInbox _inbox) private view returns (bytes32) {
-        (uint48 head, uint48 tail) = _inbox.getForcedInclusionState();
-        return keccak256(
-            abi.encode(
-                _inbox.lastCheckpoint(),
-                _inbox.origins(0),
-                _inbox.landings(6),
-                _inbox.genesis(),
-                _inbox.getForcedInclusion(0),
-                _inbox.configHash(),
-                head,
-                tail,
-                _inbox.forcedInclusionDelay(),
-                _inbox.maxAnchorAge(),
-                _inbox.recoveryGeneration()
-            )
-        );
     }
 
     function _nonOwnerDeployerLeavesInitToTheOwner() private withEnvironment {
@@ -548,23 +429,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
 
     /// @dev Carol lands (0, 6] with five zero cut leaves and one blob.
     function _landBlockSix(EtnaInbox _inbox, SignalService _signals) private {
-        _landBlockSixWithSgx(_inbox, _signals, SecureSgxVerifier(address(0)), 0, 0);
-    }
-
-    /// @param _inbox The initialized Inbox.
-    /// @param _signals Its checkpoint store.
-    /// @param _sgx The SGX verifier, or zero to use the mock verifier.
-    /// @param _id The registered instance ID.
-    /// @param _key The instance signing key; ignored with the mock verifier.
-    function _landBlockSixWithSgx(
-        EtnaInbox _inbox,
-        SignalService _signals,
-        SecureSgxVerifier _sgx,
-        uint32 _id,
-        uint256 _key
-    )
-        private
-    {
         IEtnaInbox.LandInput memory input = IEtnaInbox.LandInput({
             parentHeight: 0,
             lastHeight: 6,
@@ -578,35 +442,13 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         blobs[0] = bytes32((uint256(1) << 248) | 6);
         bytes32 statement = _statement(_inbox, input, blobs);
 
-        bytes memory proof = _PROOF;
-        if (address(_sgx) != address(0)) {
-            bytes32 digest = LibPublicInput.hashPublicInputs(
-                statement, address(_sgx), vm.addr(_key), L2_CHAIN_ID
-            );
-            (uint8 v, bytes32 r, bytes32 sigS) = vm.sign(_key, digest);
-            ComposeVerifier.SubProof[] memory proofs = new ComposeVerifier.SubProof[](1);
-            proofs[0] = ComposeVerifier.SubProof({
-                verifierId: ComposeVerifier.VerifierType.SGX_RETH,
-                proof: abi.encodePacked(_id, vm.addr(_key), r, sigS, v)
-            });
-            proof = abi.encode(proofs);
-        }
         vm.blobhashes(blobs);
-        if (address(_sgx) != address(0)) {
-            bytes32 originalRoot = input.lastStateRoot;
-            input.lastStateRoot = bytes32(uint256(originalRoot) ^ 1);
-            vm.prank(Carol);
-            vm.expectRevert(SgxVerifier.SGX_INVALID_PROOF.selector);
-            _inbox.land(input, new bytes32[](5), proof);
-            assertEq(_inbox.lastCheckpoint().height, 0, "invalid proof cannot advance Inbox");
-            input.lastStateRoot = originalRoot;
-        }
         vm.expectCall(
-            _inbox.proofVerifier(),
-            abi.encodeCall(IProofVerifier.verifyProof, (0, statement, proof))
+            address(landVerifier),
+            abi.encodeCall(IProofVerifier.verifyProof, (0, statement, _PROOF))
         );
         vm.prank(Carol);
-        _inbox.land(input, new bytes32[](5), proof);
+        _inbox.land(input, new bytes32[](5), _PROOF);
 
         IEtnaInbox.LandedCheckpoint memory landed = _inbox.lastCheckpoint();
         assertEq(landed.height, 6, "block six landed");

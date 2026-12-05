@@ -698,8 +698,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(h - p <= maxBatchBlocks, BatchTooLarge());
 
         origin_ = _landings[p];
-        // A written record never has a zero EL hash: the start write and the SignalService
-        // reject one.
+        // The start write refuses a zero EL hash and `land` writes the proven one, so zero means
+        // no record.
         require(origin_.elHash != 0, MissingOrigin());
         require(origin_.generation == _generation || p == startHeight, ForeignGeneration());
     }
