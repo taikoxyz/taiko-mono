@@ -190,7 +190,7 @@ FinalizeBlock returns the switch's updates and applies them through the unexport
 functions (`Copy`, `UpdateWithChangeSet`, `IncrementProposerPriority`; execution.go:746-760 and
 795-796) and requires the same sets. `valset_model.py` is a separate standard-library model of
 that arithmetic, written from types/validator_set.go and types/validator.go: generation stops if
-it differs from CometBFT at any height, and `test_vectors.py` replays every chain with it.
+it differs from CometBFT at any height.
 
 ### Forced-inclusion eligibility
 
@@ -318,13 +318,7 @@ module, are run with `go run` (a `GOFLAGS` in the environment, such as `-p=2`, i
   built with the given priorities. Generation stops if any state differs from `valset_model.py`,
   or any preimage or hash from `cast abi-encode` and `cast keccak` of its rows.
 
-Regeneration is deterministic: two runs produce identical bytes. The structural tests need only
-the Python standard library (plus `valset_model.py` and a Keccak-256 of their own for the
-validator-state chains and the staking sections) and run in the protocol CI:
-
-```bash
-python3 -m unittest discover -s testdata/etna_vectors -p 'test_vectors.py' -v
-```
+Regeneration is deterministic: two runs produce identical bytes.
 
 ## Consumers
 

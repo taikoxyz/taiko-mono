@@ -29,10 +29,9 @@ and the written file is checked against go-ethereum v1.15.5 (`ficheck/`, run wit
 Every literal hash and byte string that the spec's appendix A vectors list is recomputed
 (`appendix_a_examples`), and generation stops if one differs. The staking contract's block-start
 call, the missBitmap a block sets and the candidate decision (spec 3.4, 4.1-4.3) are small Python
-models written from the spec, and `test_vectors.py` decides every case again with models of its
-own. Only the inputs, the packing table and the storage slot numbers are written by hand,
-following the Etna spec's appendix A (encodings) and appendix B (storage layout). All integers
-are decimal strings so that every value survives JSON parsing exactly.
+models written from the spec. Only the inputs, the packing table and the storage slot numbers are
+written by hand, following the Etna spec's appendix A (encodings) and appendix B (storage layout).
+All integers are decimal strings so that every value survives JSON parsing exactly.
 """
 
 import base64

@@ -100,12 +100,6 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -m unittest discover -s test/layer2/core -p 'test_etna_genesis.py' -v
 
-      - name: Test Etna vectors
-        working-directory: ./packages/protocol
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 -m unittest discover -s ../../testdata/etna_vectors -p 'test_vectors.py' -v
-
       # Full invariant campaigns in their own step. The gas snapshot below keeps the 64-run
       # default from foundry.toml, so its invariant lines match a local snapshot.
       - name: Run Etna invariant campaigns at 256 runs

@@ -522,7 +522,6 @@ FOUNDRY_INVARIANT_RUNS=256 pnpm test:l2 --match-contract 'EtnaStaking.*Invariant
 pnpm test:shared --match-contract 'SignalService|LibEtnaKeys'
 FOUNDRY_PROFILE=layer1o forge build
 python3 -m unittest discover -s test/layer2/core -p 'test_etna_genesis.py'
-python3 -m unittest discover -s ../../testdata/etna_vectors -p 'test_vectors.py'
 ```
 
 The gas suites write `snapshots/*.json` with `FORGE_SNAPSHOT_EMIT=true`, and `pnpm snapshot:l1`

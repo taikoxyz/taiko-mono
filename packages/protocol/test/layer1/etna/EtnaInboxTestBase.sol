@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-import { EtnaTestConstants } from "./EtnaTestConstants.sol";
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
@@ -51,7 +50,7 @@ contract MockLandProofVerifier is IProofVerifier {
 /// implementation, which the owner then upgrades to and initializes in one transaction.
 /// @dev `setUp` initializes the Inbox unless a suite overrides `_initializeOnSetUp`. The test
 /// contract owns both proxies.
-abstract contract EtnaInboxTestBase is CommonTest, EtnaTestConstants {
+abstract contract EtnaInboxTestBase is CommonTest {
     // ---------------------------------------------------------------
     // Inbox storage slots (spec appendix B)
     // ---------------------------------------------------------------
@@ -83,9 +82,15 @@ abstract contract EtnaInboxTestBase is CommonTest, EtnaTestConstants {
     uint256 internal constant RULES_SCHEDULE_SLOT = 293;
 
     // ---------------------------------------------------------------
-    // Deployment parameters (the shared ones are in `EtnaTestConstants`)
+    // Deployment parameters
     // ---------------------------------------------------------------
 
+    uint64 internal constant L2_CHAIN_ID = 167_001;
+    /// @dev The L2 `EtnaStaking` proxy the genesis generator assigns to `L2_CHAIN_ID`:
+    /// `getConstantAddress(167001, 10003)`.
+    address internal constant ETNA_STAKING = 0x1670010000000000000000000000000000010003;
+    /// @dev `U`, the maximum number of unsettled L2 blocks: the target deployment's 151,200.
+    uint64 internal constant UNSETTLED_LIMIT = 151_200;
     uint64 internal constant MAX_BATCH_BLOCKS = 1000;
     /// @dev The Inbox's upper bound on `maxBatchBlocks` (PARAM-11-6).
     uint64 internal constant MAX_BATCH_BLOCKS_CAP = 12_952;
