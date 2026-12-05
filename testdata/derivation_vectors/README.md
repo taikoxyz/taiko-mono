@@ -172,7 +172,7 @@ bash script/test_derivation_vectors.sh
 Run Lean and fixture checks from `packages/formal/derivation` with `bash scripts/gate.sh`.
 The formal workflow runs all three adapters on draft PRs and watches client code and dependency
 changes as well as the model, specification and corpora. These native conformance jobs need no
-Docker or live chains; the driver/engine verification below remains a separate execution test.
+Docker or live chains.
 
 ### Both sides of the fork selector
 
@@ -200,21 +200,5 @@ These written vectors cover the [block-count and default-source rules](../../pac
 
 ## Local driver/engine verification
 
-From packages/taiko-client-rs, run:
-
-    bash script/test_derivation_parity.sh
-
-This builds the Go driver and uses the existing Docker harness's two reth nodes.
-Both drivers consume the same L1 proposals and sidecars. The test compares pinned
-block hashes, ordered transaction bytes and successful anchor receipts, then submits
-a subsequent normal proposal. Proposal metadata is generated from the current test
-chain before inserting malformed encodings so metadata fallback cannot mask the bug.
-
-The explicitly selected test fails if its Go binary is unavailable. Ordinary Rust
-test runs leave it ignored because it additionally needs Go. The script refuses to
-reuse running harness containers. TAIKO_GO_DRIVER_BIN and DERIVATION_PARITY_CASES
-can select an existing binary and a comma-separated case sequence for failure controls.
-The signed control and forced-source counterexample share a nonce-zero transaction.
-Run `signed_control` at most once and after every `forced_type2_parity_2` case;
-invalid custom ordering is rejected before either driver starts.
-Use only local disposable test chains.
+None remains. The script that ran the Go and Rust drivers over the same Docker harness was
+removed with the Rust Shasta test harness and proposer.
