@@ -9,11 +9,11 @@ import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { IProofVerifier } from "src/layer1/verifiers/IProofVerifier.sol";
 
 /// @title EtnaLandTestBase
-/// @notice Lands batches on an Inbox set up like the Lean example chain
-/// (`Etna.Design.Examples`): genesis hash `bytes32(100)`, initialized at L1 block 1, three forced
-/// inclusions saved, and L1 at block 11 with reference block 10 hashing to `bytes32(999)`.
-/// @dev The committed chain extends the Lean `cutAt` table to every height. A suite that lands
-/// beyond height 18 must save enough forced inclusions or lower the input's head.
+/// @notice Lands batches on an Inbox with genesis hash `bytes32(100)`, initialized at L1 block 1,
+/// with three forced inclusions saved and L1 at block 11, whose reference block 10 hashes to
+/// `bytes32(999)`.
+/// @dev A suite that lands beyond height 18 must save enough forced inclusions or lower the
+/// input's head.
 abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     /// @dev The committed chain consumes one forced inclusion every `K` blocks.
     uint256 internal constant K = 6;
@@ -41,7 +41,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         _setBlobCount(2);
     }
 
-    /// @dev `setUp` initializes the Inbox itself, with the Lean genesis hash.
+    /// @dev `setUp` initializes the Inbox itself, with its own genesis hash.
     function _initializeOnSetUp() internal pure virtual override returns (bool) {
         return false;
     }

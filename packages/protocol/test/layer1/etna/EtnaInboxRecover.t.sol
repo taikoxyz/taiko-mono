@@ -10,8 +10,8 @@ import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 
 /// @title EtnaInboxRecoverTest
 /// @notice Governance recovery (spec 8 steps 1-4, 8.3, 8.4) and landing across generations.
-/// @dev Mirrors the Lean recovery examples (`Etna.Design.Examples`): `world` is the state after
-/// `setUp` (c = 0, queue [0, 3)) and `origin` is R = 11 at timestamp 61.
+/// @dev `setUp` leaves c = 0 and the queue at [0, 3); the recovery origin is R = 11 at timestamp
+/// 61.
 contract EtnaInboxRecoverTest is EtnaLandTestBase {
     /// @dev keccak256(""), the txHash of a blanked forced inclusion.
     bytes32 private constant _BLANK_TX_HASH =
@@ -48,7 +48,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     // The transition
     // ---------------------------------------------------------------
 
-    /// @dev Lean `recovery_fixes_origin`.
     function test_recover_IncrementsGenerationAndWritesOrigin() external {
         _land(0, 6);
         _land(6, 12);
@@ -74,7 +73,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertOrigin(2, 0, 0, 0, 0, 0);
     }
 
-    /// @dev Lean `recovery_preserves_settled_prefix`.
     function test_recover_PreservesSettledState() external {
         _land(0, 6);
         _land(6, 12);
@@ -118,8 +116,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     // Authorization and replay
     // ---------------------------------------------------------------
 
-    /// @dev Lean `recover_needs_owner_and_expected_values` (owner = false); checked before the
-    /// arguments.
+    /// @dev The caller is checked before the arguments.
     function test_recover_RevertWhen_NotOwner() external {
         bytes memory notOwner =
             abi.encodeWithSignature("Error(string)", "Ownable: caller is not the owner");
@@ -140,8 +137,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         assertEq(_inbox().recoveryGeneration(), 1, "Carol recovered");
     }
 
-    /// @dev Lean `recover_needs_owner_and_expected_values` (generation 1 on generation 0); checked
-    /// before the checkpoint.
+    /// @dev Generation 1 on generation 0; checked before the checkpoint.
     function test_recover_RevertWhen_ExpectedGenerationStale() external {
         uint256[] memory noIndices = _noIndices();
         bytes4 mismatch = IEtnaInbox.GenerationMismatch.selector;
@@ -155,7 +151,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _expectRecoverRevert(2, 0, noIndices, mismatch);
     }
 
-    /// @dev Lean `landing_voids_old_authorization`; the checkpoint is checked before the list.
+    /// @dev The checkpoint is checked before the list.
     function test_recover_RevertWhen_LandingMovedCheckpoint() external {
         uint256[] memory noIndices = _noIndices();
         bytes4 mismatch = IEtnaInbox.CheckpointMismatch.selector;
@@ -180,7 +176,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertLanding(8, _record(7, 1, 1, 8));
     }
 
-    /// @dev Lean `repeated_recovery_at_same_c_needs_new_generation`.
     function test_recover_ReplayNeedsNewGeneration() external {
         uint256[] memory noIndices = _noIndices();
 
@@ -436,8 +431,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertLanding(12, _record(6, 0, 2, 12));
     }
 
-    /// @dev Lean `foreign_generation_proof_rejected`; the range check rejects these before any
-    /// proof.
+    /// @dev The range check rejects these before any proof.
     function test_land_AfterRecoveryRejectsOlderOrigins() external {
         _land(0, 6);
         _land(6, 12);

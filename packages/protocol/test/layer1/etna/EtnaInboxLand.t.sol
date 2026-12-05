@@ -322,7 +322,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _land(0, 6);
     }
 
-    /// @dev Lean `protocol_fee_is_preserved_by_landing`.
+    /// @dev With four entries saved, landing (0, 6] consumes one and moves no ETH.
     function test_land_DoesNotMoveFees() external {
         uint256 fees = inboxProxy.balance;
         fees += _saveForcedInclusions(1);

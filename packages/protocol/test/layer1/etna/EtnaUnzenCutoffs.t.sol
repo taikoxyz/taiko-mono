@@ -9,7 +9,7 @@ import { InboxTestBase } from "test/layer1/core/inbox/InboxTestBase.sol";
 
 /// @title EtnaUnzenCutoffsTest
 /// @notice The real Unzen Inbox upgraded to `InboxWithEtnaCutoffs` (START-10-5d, vectors
-/// 5d.a-5d.d).
+/// 5d.a-5d.d of rules/vectors/10.md).
 contract EtnaUnzenCutoffsTest is InboxTestBase {
     uint48 private constant _FORK_TIME = 1_000_000;
     uint48 private constant _PROPOSE_MARGIN = 12;

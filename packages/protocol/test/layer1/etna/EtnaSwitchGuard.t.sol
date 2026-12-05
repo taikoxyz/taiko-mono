@@ -12,7 +12,8 @@ import { InboxTestBase } from "test/layer1/core/inbox/InboxTestBase.sol";
 
 /// @title EtnaSwitchGuardTest
 /// @notice Each `EtnaSwitchGuard` check at its boundary and one unit past it, over the real Unzen
-/// Inbox with cutoffs and a switching `EtnaInbox` (SWITCH.md sections 3 and 7).
+/// Inbox with cutoffs and a switching `EtnaInbox` (SWITCH.md sections 3 and 7); vector numbers are
+/// those of rules/vectors/10.md.
 contract EtnaSwitchGuardTest is InboxTestBase {
     uint48 private constant _FORK_TIME = 1_000_000;
     uint48 private constant _PROPOSE_MARGIN = 12;

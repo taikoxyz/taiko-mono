@@ -270,8 +270,7 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         );
     }
 
-    /// @dev Lean `fi_backlog_example_cost`: sum_{k < 900} 10^7 * (50 + k) / 50 Gwei
-    /// = 8991 * 10^16 wei.
+    /// @dev sum_{k < 900} 10^7 * (50 + k) / 50 Gwei = 8991 * 10^16 wei.
     function test_saveForcedInclusion_backlogExampleCostsExactly() external {
         uint256 aliceBefore = Alice.balance;
         for (uint256 k; k < 900; ++k) {
@@ -345,7 +344,6 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         assertEq(tail, 1, "tail after init");
     }
 
-    /// @dev Lean `fi_admission_refund_failure_atomic`.
     function test_saveForcedInclusion_revertsWhenRefundFails() external {
         EtherRejectingAccount sender = new EtherRejectingAccount();
         uint256 fee = _currentFeeWei();
@@ -415,7 +413,6 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
     // sweepProtocolFees
     // ---------------------------------------------------------------
 
-    /// @dev Lean `sweep_whole_balance`.
     function test_sweepProtocolFees_sendsWholeBalanceIncludingForcedEther() external {
         uint256 fees = _saveForcedInclusion(hex"c0");
         fees += _saveForcedInclusion(hex"c1");
