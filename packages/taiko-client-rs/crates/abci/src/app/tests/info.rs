@@ -506,7 +506,6 @@ async fn app_new_rejects_a_changed_authenticated_unsettled_limit() {
     let dir = tempfile::tempdir().unwrap();
     drop(initialized(&fx, dir.path()).await);
 
-    // L = 20 is too short once the unsettled limit grows to 18.
     let params = ChainParams { unsettled_limit: 18, ..fx.params.clone() };
     let err = App::new(
         fx.l1(),

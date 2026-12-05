@@ -320,8 +320,9 @@ func firstBlockGenesis(home string) (*types.GenesisDoc, *types.ValidatorSet, err
 }
 
 // requireStockStores refuses a home whose config keeps its stores anywhere but goleveldb in
-// <home>/data. Keys are matched case-insensitively as Viper reads them; CMT_* overrides are
-// checked by the supervisor and the full-node launcher.
+// <home>/data; a home without config.toml has the stock defaults. Keys are matched
+// case-insensitively as Viper reads them; CMT_* overrides are checked by the supervisor and the
+// full-node launcher.
 func requireStockStores(home string) error {
 	path := filepath.Join(home, "config", "config.toml")
 	raw, err := os.ReadFile(path)

@@ -1,5 +1,5 @@
 // Differential wire fixtures from unmodified stock CometBFT v0.40.0.
-// Run: GOCACHE=/private/tmp/etna-comet-wire-cache go run . > ../comet-wire.json
+// Run: GOCACHE=/tmp/etna-comet-wire-cache go run . > ../comet-wire.json
 package main
 
 import (

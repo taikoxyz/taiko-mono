@@ -1,5 +1,5 @@
 //! Canonical V6 blob construction and decoding in Unzen's blob encoding (DATA-5.2-2), through
-//! `protocol::shasta::BlobCoder`. Compression is checked by `codec::decode`.
+//! `protocol::shasta::BlobCoder`.
 use alloy_eips::eip7594::BlobTransactionSidecarVariant;
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};

@@ -1,10 +1,11 @@
 //! Etna client conformance: the client's block rules and signing-set decisions against the
 //! vector files in `tests/fixtures/etna_conformance/` (schema `etna-client-conformance-1`).
 //!
-//! `forced_step`, `block_rules` and `block_size` come from the formal model; `miss_bitmap` and
-//! `candidate` transcribe the spec's accept/reject vectors. Every family judges a whole envelope
-//! with [`validate_block`]; a rejection for a reason the vector does not vary is a harness fault.
-//! A vector in [`known_divergences`] must keep differing from the file, or the suite fails.
+//! `forced_step`, `block_rules` and `block_size` are regressions from an archived formal model,
+//! adapted by hand (see the fixture README); `miss_bitmap` and `candidate` transcribe the spec's
+//! accept/reject vectors. Every family judges a whole envelope with [`validate_block`]; a
+//! rejection for a reason the vector does not vary is a harness fault. A vector in
+//! [`known_divergences`] must keep differing from the file, or the suite fails.
 
 use std::{collections::BTreeMap, ops::RangeInclusive, sync::OnceLock};
 

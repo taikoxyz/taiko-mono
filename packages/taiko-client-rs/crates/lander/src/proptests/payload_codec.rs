@@ -49,7 +49,7 @@ fn published(blocks: &[CertifiedBlock]) -> Vec<PublishedBlock> {
     blocks.iter().map(|pair| PublishedBlock::try_from(pair).unwrap()).collect()
 }
 
-/// The published items of `blocks`: each header's canonical protobuf and its execution block.
+/// The published items of `blocks`: each execution block's RLP.
 fn items(blocks: &[PublishedBlock]) -> Vec<Vec<u8>> {
     blocks.iter().map(|block| alloy_rlp::encode(&block.block)).collect()
 }
@@ -94,7 +94,7 @@ enum Edit {
     Insert(Index, u8),
     /// Removes the byte at a position.
     Remove(Index),
-    /// Appends undefined varint field 15, which only the canonical-encoding check refuses.
+    /// Appends the two bytes `[0x78, value]`.
     UnknownField(u8),
 }
 

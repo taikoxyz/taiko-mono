@@ -47,7 +47,7 @@ pub const STATE_SCHEMA_VERSION: u32 = 23;
 pub struct AppState {
     /// Always [`STATE_SCHEMA_VERSION`].
     pub schema_version: u32,
-    /// Mandatory consensus format marker; old saved state has no implicit migration.
+    /// Mandatory consensus format marker.
     pub app_version: u64,
     /// The 48-byte CometBFT deployment-domain chain ID.
     pub chain_id: String,

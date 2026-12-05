@@ -195,9 +195,8 @@ mod tests {
         assert_eq!(args.l1_http_endpoint.as_str(), "http://localhost:8545/");
     }
 
-    /// The client reads no fork times (the app follows the genesis record on L1, and
-    /// alethia-reth owns its fork schedule), so it defines no devnet fork-time flags and passing
-    /// one fails startup instead of being silently ignored.
+    /// `CommonArgs` defines no devnet fork-time flags, so passing one fails startup instead of
+    /// being silently ignored.
     #[test]
     fn rejects_removed_devnet_fork_time_flags() {
         let _lock = ENV_LOCK.lock().expect("env lock poisoned");

@@ -112,7 +112,7 @@ paths = [
   '''^packages/taiko-client-rs/docs/governance-recovery\.md$''',
   # Removed from HEAD, but repo--secret-scan.yml scans every PR commit where it still exists.
   '''^packages/taiko-client-rs/crates/abci/testdata/comet-wire\.json$''',
-  # etna-core's byte-identical copy of the abci wire vectors (#22398).
+  # The CometBFT wire vectors.
   '''^packages/taiko-client-rs/crates/etna-core/testdata/comet-wire\.json$''',
   # Removed from HEAD, but repo--secret-scan.yml scans every PR commit where it still exists.
   '''^packages/taiko-client-rs/crates/abci/testdata/v1-vectors\.json$''',

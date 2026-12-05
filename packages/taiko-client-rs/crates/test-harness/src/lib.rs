@@ -1,27 +1,16 @@
 //! Docker devnet harness for the Etna PoS `abci` app.
 //!
-//! [`Devnet::start`] boots one throw-away devnet per test: an anvil L1, one alethia-reth EL and
-//! one CometBFT node per validator (docker containers on a private network, host ports chosen by
-//! docker), and one in-process `abci` app per validator that its CometBFT node reaches through
-//! `host.docker.internal`; each app runs on its own OS thread and tokio runtime, so a test can
-//! stop it completely and start it again ([`Devnet::app_stop`], [`Devnet::app_start`]). Controlled
-//! shutdown uses [`Devnet::node_stop`]: Comet first, then the app, with bounded forced reaping.
-//! An app-only crash does not guarantee that CometBFT's shutdown finishes. Before
-//! the apps start it plants an initialized Inbox, with the origin fallback key list and a
-//! `minTotalStake` of 2^256 − 1, into anvil with [`Planter`] and builds the CometBFT genesis from
-//! that L1 state with `abci::build_genesis`. A background fake lander advances only
-//! `lastCheckpoint` behind the chain; the signing sets need no publication, while paused
-//! settlement still exercises back-pressure.
-//! Scenarios plant calldata forced inclusion entries with their admission events
-//! ([`Planter::plant_forced_transaction`]), plant a lower `minTotalStake`, and register, top up
-//! or exit bonds on the L2 `EtnaStaking` predeploy from the stakers the genesis premints
-//! ([`Staking`], [`Devnet::staking`]).
+//! [`Devnet::start`] boots one throw-away devnet per test: an anvil L1 with a planted Inbox whose
+//! `minTotalStake` is 2^256 − 1 ([`Planter`]), and per validator one alethia-reth EL and one
+//! CometBFT node (docker containers on a private network) plus one in-process `abci` app on its
+//! own OS thread and tokio runtime, so a test can stop and restart it ([`Devnet::app_stop`],
+//! [`Devnet::app_start`], [`Devnet::node_stop`]). A background fake lander advances only
+//! `lastCheckpoint`; scenarios plant forced inclusion entries
+//! ([`Planter::plant_forced_transaction`]) and stake through [`Staking`].
 //!
-//! Awaiting [`Devnet::stop`] stops each Comet/app pair before removing every container. Dropping
-//! a [`Devnet`] force-cleans the owned resources. Both remove the containers and network and
-//! delete the temporary directories. Dropping it without a successful
-//! [`Devnet::stop`] (a scenario that panics or returns an error) first prints each app's halt
-//! reason and the tail of every container's log, as does a failed [`Devnet::wait_for_height`].
+//! [`Devnet::stop`] and dropping a [`Devnet`] remove the containers, the network and the
+//! temporary directories. A drop without a successful stop first prints each app's halt reason
+//! and the tail of every container's log, as does a failed [`Devnet::wait_for_height`].
 
 mod anvil;
 mod app;

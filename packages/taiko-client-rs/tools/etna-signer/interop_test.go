@@ -99,7 +99,7 @@ func TestGuardedFilePVMatchesCanonicalVoteVectors(t *testing.T) {
 				return v
 			}
 			vote := &tm.Vote{Type: tm.SignedMsgType(number("voteType")), Height: number("height"), Round: int32(number("round")), Timestamp: time.Unix(number("timestampSeconds"), number("timestampNanos"))}
-			// Schema 7 uses "0x" for absence; 32 zero bytes remain present protobuf bytes.
+			// "0x" means absence; 32 zero bytes remain present protobuf bytes.
 			vote.BlockID = tm.BlockID{
 				Hash: fromHex(t, c.Vote["blockHash"]),
 				PartSetHeader: tm.PartSetHeader{

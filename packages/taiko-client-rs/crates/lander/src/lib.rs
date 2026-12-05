@@ -8,7 +8,7 @@ pub mod blob;
 pub mod codec;
 /// zlib helpers of the V6 landing payload.
 pub mod compression;
-/// Hand-written bindings of the Etna Inbox interface the lander calls.
+/// Bindings of the Etna Inbox interface the lander calls, generated from the pinned artifact.
 pub mod contracts;
 /// Classified errors shared by the lander's components.
 pub mod error;
@@ -18,7 +18,7 @@ pub mod proof;
 pub mod raiko2;
 /// Exact V1 public statement encoding and hashing.
 pub mod statement;
-/// Immutable contexts shared by collectors, proof providers and persistence.
+/// Immutable contexts shared by collectors and proof providers.
 pub mod types;
 
 pub use error::{LanderError, Result};

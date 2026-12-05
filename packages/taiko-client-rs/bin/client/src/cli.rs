@@ -90,8 +90,7 @@ impl Cli {
         result
     }
 
-    /// Run an output-producing command, reporting interruption as failure rather than
-    /// successful completion with a missing genesis file.
+    /// Run a one-shot command; a shutdown signal before it finishes is a failure.
     fn run_one_shot<F>(fut: F) -> Result<()>
     where
         F: Future<Output = Result<()>>,

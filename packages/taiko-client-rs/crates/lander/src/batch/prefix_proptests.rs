@@ -116,7 +116,7 @@ fn unbounded() -> Limits {
     }
 }
 
-/// One to four decided blocks from height 1 with payloads up to 150 kB.
+/// Six to twelve decided blocks from height 1 with payloads up to 150 kB.
 fn decided_chain() -> impl Strategy<Value = Vec<CertifiedBlock>> {
     let sized = prop_oneof![payload(150_000), payload(75_000), payload(37_500)];
     vec((envelope_with(vec(bytes(100), 1..=2)), sized), 6..=12).prop_map(|blocks| {

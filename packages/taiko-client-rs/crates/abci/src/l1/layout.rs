@@ -11,7 +11,7 @@ pub use etna_core::staking;
 pub mod inbox {
     use alloy_primitives::{B256, U256};
 
-    /// Inbox initialization status: `uint8`, bits 0–7 (`migrationState()`).
+    /// Inbox initialization status (`_initStatus`): `uint8`, bits 0–7.
     pub const STATUS: u64 = 258;
     /// `recoveryGeneration`: `uint48`, bits 0–47.
     pub const RECOVERY_GENERATION: u64 = 268;
