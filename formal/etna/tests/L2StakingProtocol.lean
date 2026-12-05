@@ -225,7 +225,7 @@ example : finalizeSecond false = some (([3], [3]), some 0) := by decide +kernel
 example : finalizeSecond true candidateKey = some (([3], [3]), none) := by decide +kernel
 
 private def penaltyUpdates (stake : Nat) (previousCallApplied : Bool := true) :
-    Option (Nat × List PerBlockCommittee.Member) := do
+    Option (Nat × List ValidatorState.Change) := do
   let config := { stakeConfig with missLimit := 1 }
   let registered ← L2Staking.execute (L2Staking.State.empty config) adapters
     ⟨99, 199, 1, false⟩ (.register ⟨3, 2, candidateKey % limit256⟩ stake 0)
@@ -237,17 +237,18 @@ private def penaltyUpdates (stake : Nat) (previousCallApplied : Bool := true) :
     settings.anchor settings.keys
   let target ← PerBlockCommittee.decision rules 102 (snapshotWords after.snapshot)
     settings.anchor settings.keys
-  return (after.snapshot.totalStake, PerBlockCommittee.validatorUpdates next target)
+  return (after.snapshot.totalStake,
+    ValidatorState.changesFor (identity.validators next) (identity.validators target))
 
 -- Hold the anchor settings fixed and keep the candidate usable on both heights.
 -- A penalty changes the snapshot total even if both snapshots yield the same voting power.
 example : penaltyUpdates (5 * stakeFloor / 4) = some (9 * stakeFloor / 8, []) ∧
-    penaltyUpdates (2 * stakeFloor) = some (9 * stakeFloor / 5, [⟨candidateKey, 1⟩]) := by
+    penaltyUpdates (2 * stakeFloor) = some (9 * stakeFloor / 5, [⟨3, 3, 1⟩]) := by
   decide +kernel
 
 -- After a reverted H-1 call, unchanged candidate power still allows a switch from fallback.
 example : penaltyUpdates (5 * stakeFloor / 4) false =
-    some (9 * stakeFloor / 8, [⟨candidateKey, 1⟩, ⟨laterKey, 0⟩]) := by decide +kernel
+    some (9 * stakeFloor / 8, [⟨3, 3, 1⟩, ⟨2, 2, 0⟩]) := by decide +kernel
 
 private def fallbackMissCounts (childCall : StakingCallOutcome) :
     Option (List (List Nat) × List (Option Nat)) := do

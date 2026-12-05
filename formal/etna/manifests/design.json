@@ -542,6 +542,72 @@
       "scope": "Across consecutive accepted landings from the generation origin, every landed block is covered as in accepted_landing_covered, with PerBlockCommittee.signingSet read from the landed blocks’ own post-states as the set function."
     },
     {
+      "module": "EtnaProofs.NodeRun",
+      "declaration": "Etna.Design.NodeRun.node_genesis_accepted",
+      "type": "∀ {rules : Etna.Design.PerBlockCommittee.Rules} {identity : Etna.Design.L2StakingProtocol.ValidatorIdentity}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {members : List Etna.Design.PerBlockCommittee.Member},\n  Etna.Design.NodeRun.lossless rules identity →\n    Etna.Design.PerBlockCommittee.fallback rules origin.fallbackKeysHash originKeys = Option.some members →\n      ∃ genesis,\n        Etna.Design.L2StakingProtocol.genesisValidators rules identity origin originKeys = Option.some genesis ∧\n          genesis.height = origin.height ∧\n            (Etna.Design.NodeRun.cometWeights genesis.current).Perm (Etna.Design.NodeRun.weights identity members) ∧\n              (Etna.Design.NodeRun.cometWeights genesis.next).Perm (Etna.Design.NodeRun.weights identity members)",
+      "assumptions": [
+        "Decoded block-start inputs; the EL execution of transactions, the ABCI transport and consensus are outside the model",
+        "Stated premise: on valid keys the adapter’s key labels and addresses are injective and fit CometBFT’s widths (address injectivity is cryptographic)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-5a9ec60d4802ed5e"],
+      "scope": "Stock CometBFT accepts the generation’s genesis, and its sets for o + 1 and o + 2 hold exactly the origin fallback keys at power 1."
+    },
+    {
+      "module": "EtnaProofs.NodeRun",
+      "declaration": "Etna.Design.NodeRun.node_update_accepted",
+      "type": "∀ {rules : Etna.Design.PerBlockCommittee.Rules} {identity : Etna.Design.L2StakingProtocol.ValidatorIdentity}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash} {chainGeneration : Nat}\n  {staking : Etna.Design.L2Staking.State} {genesis validators : Etna.Design.ValidatorState.CommitState}\n  {blocks : List Etna.Design.L2StakingProtocol.BlockStartInput} {trace : List Etna.Design.NodeRun.NodeBlock}\n  {target : List Etna.Design.PerBlockCommittee.Member},\n  Etna.Design.NodeRun.lossless rules identity →\n    Etna.Design.L2StakingProtocol.genesisValidators rules identity origin originKeys = Option.some genesis →\n      Etna.Design.NodeRun.nodeRun rules identity origin chainGeneration staking genesis blocks = Option.some trace →\n        validators ∈ genesis :: List.map Etna.Design.NodeRun.NodeBlock.validators trace →\n          Etna.Design.PerBlockCommittee.validMembers rules target = Bool.true →\n            ∃ next,\n              Etna.Design.L2StakingProtocol.advanceValidators identity validators target = Option.some next ∧\n                next.height = validators.height + 1 ∧\n                  next.current = validators.next ∧\n                    (Etna.Design.NodeRun.cometWeights next.next).Perm (Etna.Design.NodeRun.weights identity target)",
+      "assumptions": [
+        "Decoded block-start inputs; the EL execution of transactions, the ABCI transport and consensus are outside the model",
+        "Stated premise: on valid keys the adapter’s key labels and addresses are injective and fit CometBFT’s widths (address injectivity is cryptographic)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-3ae51e6da7b0077e",
+        "CURRENT_EN-2ccbaebc6cd5620b",
+        "CURRENT_EN-c3a423f77429eddf",
+        "CURRENT_EN-b2c4056fb9a90a77"
+      ],
+      "scope": "At every validator state a node’s run reaches, stock CometBFT accepts the update list for a target that passes validMembers, so the node does not halt, and the set it schedules for H + 2 holds exactly the target’s keys and powers, including when the target shares no key with the set for H + 1."
+    },
+    {
+      "module": "EtnaProofs.NodeRun",
+      "declaration": "Etna.Design.NodeRun.node_signs_4_3",
+      "type": "∀ {rules : Etna.Design.PerBlockCommittee.Rules} {identity : Etna.Design.L2StakingProtocol.ValidatorIdentity}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash} {chainGeneration : Nat}\n  {staking : Etna.Design.L2Staking.State} {genesis : Etna.Design.ValidatorState.CommitState}\n  {blocks : List Etna.Design.L2StakingProtocol.BlockStartInput} {trace : List Etna.Design.NodeRun.NodeBlock},\n  Etna.Design.NodeRun.lossless rules identity →\n    Etna.Design.L2StakingProtocol.genesisValidators rules identity origin originKeys = Option.some genesis →\n      Etna.Design.NodeRun.nodeRun rules identity origin chainGeneration staking genesis blocks = Option.some trace →\n        List.map Etna.Design.ValidatorState.CommitState.height\n              (genesis :: List.map Etna.Design.NodeRun.NodeBlock.validators trace) =\n            List.range' origin.height (trace.length + 1) ∧\n          ∀ (height : Nat),\n            origin.height < height →\n              height ≤ origin.height + trace.length + 1 →\n                ∃ s,\n                  s ∈ genesis :: List.map Etna.Design.NodeRun.NodeBlock.validators trace ∧\n                    s.height + 1 = height ∧\n                      ∃ members,\n                        Etna.Design.PerBlockCommittee.signingSet rules origin originKeys\n                              (Etna.Design.NodeRun.nodeInput trace) height =\n                            Option.some members ∧\n                          (Etna.Design.NodeRun.cometWeights s.current).Perm\n                            (Etna.Design.NodeRun.weights identity members)",
+      "assumptions": [
+        "Decoded block-start inputs; the EL execution of transactions, the ABCI transport and consensus are outside the model",
+        "Stated premise: on valid keys the adapter’s key labels and addresses are injective and fit CometBFT’s widths (address injectivity is cryptographic)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-97808b3fd7e76acb",
+        "CURRENT_EN-d1e53f04c801f945",
+        "CURRENT_EN-5a9ec60d4802ed5e",
+        "CURRENT_EN-2ccbaebc6cd5620b",
+        "CURRENT_EN-c3a423f77429eddf",
+        "CURRENT_EN-b2c4056fb9a90a77"
+      ],
+      "scope": "In a node’s run of one generation, whatever the block-start call outcomes, the CometBFT set that signs each height H from o + 1 to the last block + 1 holds exactly the keys and powers of signingSet at H, read over the run’s own post-state decision words."
+    },
+    {
+      "module": "EtnaProofs.NodeRun",
+      "declaration": "Etna.Design.NodeRun.node_signs_landed",
+      "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules} {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {identity : Etna.Design.L2StakingProtocol.ValidatorIdentity} {origin : Etna.Design.PerBlockCommittee.GenerationOrigin}\n  {originKeys : List Etna.Design.Hash} {chainGeneration : Nat} {staking : Etna.Design.L2Staking.State}\n  {genesis : Etna.Design.ValidatorState.CommitState} {blocks : List Etna.Design.L2StakingProtocol.BlockStartInput}\n  {trace : List Etna.Design.NodeRun.NodeBlock} {start : Etna.Design.LandingSegment.Segment}\n  {run : List Etna.Design.LandingSegment.Segment},\n  Etna.Design.NodeRun.lossless rules.committee identity →\n    Etna.Design.L2StakingProtocol.genesisValidators rules.committee identity origin originKeys = Option.some genesis →\n      Etna.Design.NodeRun.nodeRun rules.committee identity origin chainGeneration staking genesis blocks =\n          Option.some trace →\n        (∀ (members others : List Etna.Design.PerBlockCommittee.Member),\n            Etna.Design.PerBlockCommittee.validMembers rules.committee members = Bool.true →\n              Etna.Design.PerBlockCommittee.validMembers rules.committee others = Bool.true →\n                rules.hashValidatorSet members = rules.hashValidatorSet others → members = others) →\n          (∀ (seg : Etna.Design.LandingSegment.Segment),\n              seg ∈ start :: run →\n                ∀ (last : Etna.Design.LandingSegment.SegmentBlock),\n                  last ∈ seg.blocks.getLast? →\n                    rules.openParentDecision last.header.height last.elHash = Option.some last.input) →\n            start.checkpoint.height = origin.height →\n              Etna.Design.LandingSegment.consecutive (start :: run) = Bool.true →\n                (∀ (seg : Etna.Design.LandingSegment.Segment),\n                    seg ∈ start :: run →\n                      Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys seg = Bool.true) →\n                  (∀ (b : Etna.Design.LandingSegment.SegmentBlock),\n                      b ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                        Etna.Design.NodeRun.nodeInput trace b.header.height = Option.some b.input) →\n                    ∀ {blk : Etna.Design.LandingSegment.SegmentBlock},\n                      blk ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                        ∃ members,\n                          Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                                (Etna.Design.LandingSegment.landedInput\n                                  (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run)))\n                                blk.header.height =\n                              Option.some members ∧\n                            Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                                  (Etna.Design.NodeRun.nodeInput trace) blk.header.height =\n                                Option.some members ∧\n                              ∃ s,\n                                s ∈ genesis :: List.map Etna.Design.NodeRun.NodeBlock.validators trace ∧\n                                  s.height + 1 = blk.header.height ∧\n                                    (Etna.Design.NodeRun.cometWeights s.current).Perm\n                                      (Etna.Design.NodeRun.weights identity members)",
+      "assumptions": [
+        "Decoded block-start inputs; the EL execution of transactions, the ABCI transport and consensus are outside the model",
+        "Stated premise: on valid keys the adapter’s key labels and addresses are injective and fit CometBFT’s widths (address injectivity is cryptographic)",
+        "Decoded landing blocks with the premises of landed_run_covered: an injective validator-set hash and terminal post-state openings",
+        "Stated premise: execution equivalence, each landed block carries the decision words of the node’s post-state at its height"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-d1e53f04c801f945", "CURRENT_EN-b2c4056fb9a90a77"],
+      "scope": "Under execution equivalence, at every landed height the set the guest checks equals the node’s 4.3 set, and the node signed that height with a CometBFT set of exactly its keys and powers."
+    },
+    {
       "module": "EtnaProofs.Bridge",
       "declaration": "Etna.Design.Bridge.consumed_message_was_verified",
       "type": "∀ (adapters : Etna.Design.Bridge.Adapters) (s : Etna.Design.Bridge.Contracts)\n  (calls : List Etna.Design.Bridge.Call) (message : Etna.Design.Hash),\n  s.status message = Etna.Design.Bridge.Status.new →\n    (Etna.Design.Bridge.run adapters s calls).status message = Etna.Design.Bridge.Status.retriable ∨\n        (Etna.Design.Bridge.run adapters s calls).status message = Etna.Design.Bridge.Status.done →\n      ∃ before proof invoked after,\n        calls = before ++ Etna.Design.Bridge.Call.processMessage message proof invoked :: after ∧\n          (Etna.Design.Bridge.run adapters s before).status message = Etna.Design.Bridge.Status.new ∧\n            Etna.Design.SignalService.verifySignalReceived\n                (Etna.Design.Bridge.Contracts.resolveRoot adapters (Etna.Design.Bridge.run adapters s before))\n                adapters.verifyMerkle (adapters.signalSlot message) proof =\n              Except.ok ()",

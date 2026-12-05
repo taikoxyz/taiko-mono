@@ -6,5 +6,6 @@ import EtnaProofs.LandingSegment
 import EtnaProofs.ValidatorState
 import EtnaProofs.L2StakingProtocol
 import EtnaProofs.Bridge
+import EtnaProofs.NodeRun
 
 /-! Etna proofs: the theorems about `EtnaModel`. -/

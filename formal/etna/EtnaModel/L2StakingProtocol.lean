@@ -134,11 +134,15 @@ structure ValidatorIdentity where
   keyId : Hash → Hash
   address : Hash → Nat
 
+/-- The CometBFT validators for a 4.3 set, each with its power and a zero priority. -/
+def ValidatorIdentity.validators (identity : ValidatorIdentity)
+    (members : List PerBlockCommittee.Member) : List ValidatorState.Validator :=
+  members.map fun m ↦ ⟨identity.keyId m.key, identity.address m.key, m.power, 0⟩
+
 def genesisValidators (rules : Rules) (identity : ValidatorIdentity)
     (origin : GenerationOrigin) (originKeys : List Hash) : Option ValidatorState.CommitState := do
   let members ← PerBlockCommittee.fallback rules origin.fallbackKeysHash originKeys
-  ValidatorState.genesis origin.height
-    (members.map fun m ↦ ⟨identity.keyId m.key, identity.address m.key, m.power, 0⟩)
+  ValidatorState.genesis origin.height (identity.validators members)
 
 /-- Outcomes supplied by the EL adapter for the block-start staking message call.
 `reverted` includes exceptional halts such as out of gas. A no-code call can delete a
@@ -191,9 +195,7 @@ def blockStart (rules : Rules) (staking : L2Staking.State) (origin : GenerationO
 in NextValidators for H+2 and retains the old NextValidators for H+1. -/
 def advanceValidators (identity : ValidatorIdentity) (validators : ValidatorState.CommitState)
     (target : List PerBlockCommittee.Member) : Option ValidatorState.CommitState :=
-  let next := target.map fun m ↦
-    ({ key := identity.keyId m.key, address := identity.address m.key, power := m.power,
-       priority := 0 } : ValidatorState.Validator)
-  ValidatorState.commit validators (ValidatorState.changesFor validators.next.members next)
+  ValidatorState.commit validators
+    (ValidatorState.changesFor validators.next.members (identity.validators target))
 
 end Etna.Design.L2StakingProtocol

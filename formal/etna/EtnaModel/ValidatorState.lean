@@ -147,6 +147,8 @@ def replay (s : CommitState) : List (List Change) → Option CommitState
   | [] => some s
   | changes :: rest => (commit s changes).bind fun t => replay t rest
 
+/-- The ABCI update list from `old` to `target`: each target validator whose key, address and
+power `old` does not already hold, and power 0 for each old address `target` drops. -/
 def changesFor (old target : List Validator) : List Change :=
   (target.filter fun v => !old.any (fun previous =>
     previous.address == v.address && previous.key == v.key && previous.power == v.power)).map

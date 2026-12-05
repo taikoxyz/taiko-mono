@@ -121,11 +121,6 @@ def signingSet (rules : Rules) (origin : GenerationOrigin) (originKeys : List Ha
     let input ← inputAt (height - 2)
     decision rules (height - 2) input.snapshot input.anchor input.fallbackKeys
 
-/-- FinalizeBlock emits this delta against the set signing H+1, as required by stock ABCI. -/
-def validatorUpdates (next target : List Member) : List Member :=
-  target.filter (fun m ↦ !next.contains m) ++
-    (next.filter (fun m ↦ !target.any (·.key == m.key))).map (fun m ↦ { m with power := 0 })
-
 /-- The parent post-state word packs holdsSeat in its first byte and seat in its second. -/
 def liveSeat (word : Nat) : Option Nat :=
   let seat := word / 2^8

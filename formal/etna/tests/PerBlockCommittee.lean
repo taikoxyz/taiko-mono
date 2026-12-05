@@ -78,11 +78,6 @@ example : signingSet rules origin [keyA] inputAt 41 = some [⟨keyA, 1⟩] ∧
     signingSet rules origin [keyA] inputAt 45 = none ∧
     signingSet rules origin [keyC] inputAt 41 = none := by decide +kernel
 
-example :
-    validatorUpdates [⟨keyA, 1⟩, ⟨keyB, 2⟩, ⟨keyC, 3⟩] [⟨keyB, 4⟩, ⟨keyA, 1⟩] =
-    [⟨keyB, 4⟩, ⟨keyC, 0⟩] ∧
-    validatorUpdates [⟨keyA, 1⟩, ⟨keyB, 2⟩] [⟨keyB, 2⟩, ⟨keyA, 1⟩] = [] := by decide
-
 private def liveWord : Nat → Nat
   | 7 => 1
   | 8 => 1

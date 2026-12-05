@@ -10,7 +10,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 | Type       | Count | partial | supporting | deferred | design-pending | retired |
 | ---------- | ----: | ------: | ---------: | -------: | -------------: | ------: |
-| rule       |   595 |      14 |         24 |      557 |              0 |       0 |
+| rule       |   595 |      18 |         22 |      555 |              0 |       0 |
 | limitation |    36 |       0 |          0 |       36 |              0 |       0 |
 | assumption |    11 |       0 |          0 |       11 |              0 |       0 |
 | retired    |   101 |       0 |          0 |        0 |              0 |     101 |
@@ -21,7 +21,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | ------ | ----: | ------: | ---------: | -------: | -------------: | ------: |
 | RECOV  |   105 |       1 |          7 |       97 |              0 |       0 |
 | ENC    |    60 |       0 |          0 |       60 |              0 |       0 |
-| CONS   |    54 |       1 |          2 |       51 |              0 |       0 |
+| CONS   |    54 |       2 |          1 |       51 |              0 |       0 |
 | PROOF  |    51 |       7 |          3 |       41 |              0 |       0 |
 | START  |    50 |       0 |          1 |       49 |              0 |       0 |
 | STAKE  |    42 |       0 |          4 |       38 |              0 |       0 |
@@ -31,7 +31,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | SYNC   |    28 |       0 |          0 |       28 |              0 |       0 |
 | PARAM  |    23 |       0 |          0 |       23 |              0 |       0 |
 | FORF   |    20 |       0 |          1 |       19 |              0 |       0 |
-| COMM   |    17 |       3 |          5 |        9 |              0 |       0 |
+| COMM   |    17 |       6 |          4 |        7 |              0 |       0 |
 | BACKP  |    14 |       2 |          1 |       11 |              0 |       0 |
 | BATCH  |    14 |       0 |          0 |       14 |              0 |       0 |
 | LAND   |    14 |       0 |          0 |       14 |              0 |       0 |
@@ -85,7 +85,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | CONS-3.2-10    | rule       | deferred   | CURRENT_EN-2f69f5f6278bd0df |      1 |                                                                                                     |
 | CONS-3.2-11    | rule       | deferred   | CURRENT_EN-7b25749829e10269 |      2 |                                                                                                     |
 | CONS-3.2-12    | rule       | deferred   | CURRENT_EN-7b25749829e10269 |      2 |                                                                                                     |
-| CONS-3.2-13    | rule       | supporting | CURRENT_EN-97808b3fd7e76acb |      1 | `blockStart_reads_header`                                                                           |
+| CONS-3.2-13    | rule       | partial    | CURRENT_EN-97808b3fd7e76acb |      1 | `blockStart_reads_header`, `node_signs_4_3`                                                         |
 | CONS-3.3-1     | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                                                     |
 | CONS-3.3-2     | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                                                     |
 | CONS-3.3-3a    | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                                                     |
@@ -152,20 +152,20 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STAKE-4.2-6a   | rule       | deferred   | CURRENT_EN-940f282c2842edb5 |      2 |                                                                                                     |
 | STAKE-4.2-7    | rule       | supporting | CURRENT_EN-69655c5419a25333 |      1 | `successful_block_start_snapshot`, `transaction_preserves_snapshot`                                 |
 | STAKE-4.2-8    | rule       | deferred   | CURRENT_EN-89be9e92db49fe10 |      1 |                                                                                                     |
-| COMM-4.3-1     | rule       | partial    | CURRENT_EN-d1e53f04c801f945 |      1 | `landed_run_covered`                                                                                |
+| COMM-4.3-1     | rule       | partial    | CURRENT_EN-d1e53f04c801f945 |      1 | `landed_run_covered`, `node_signs_4_3`, `node_signs_landed`                                         |
 | COMM-4.3-3     | rule       | supporting | CURRENT_EN-100d1945e5ceede0 |      1 | `transaction_preserves_snapshot`                                                                    |
 | COMM-4.3-3a    | rule       | supporting | CURRENT_EN-45bb80e864aafc05 |      1 | `decision_forceFallback`, `usableCandidate_requirements`                                            |
 | COMM-4.3-4     | rule       | deferred   | CURRENT_EN-4b229ee51c820093 |      1 |                                                                                                     |
 | COMM-4.3-7     | rule       | deferred   | CURRENT_EN-cb313595f75c4dbb |      1 |                                                                                                     |
-| COMM-4.3-8     | rule       | supporting | CURRENT_EN-3ae51e6da7b0077e |      1 | `candidateMembers_valid`                                                                            |
+| COMM-4.3-8     | rule       | partial    | CURRENT_EN-3ae51e6da7b0077e |      1 | `node_update_accepted`, `candidateMembers_valid`                                                    |
 | COMM-4.3-8a    | rule       | deferred   | CURRENT_EN-270f245220a74b28 |      1 |                                                                                                     |
 | COMM-4.3-8b    | rule       | supporting | CURRENT_EN-8004c4e6a5fc6a31 |      1 | `fallback_unitPower`                                                                                |
 | COMM-4.3-8c    | rule       | deferred   | CURRENT_EN-f92f2ffa08075404 |      1 |                                                                                                     |
-| COMM-4.3-9     | rule       | partial    | CURRENT_EN-5a9ec60d4802ed5e |      1 | `landed_run_covered`, `signingSet_first_two`, `boundary_origin`                                     |
-| COMM-4.3-13    | rule       | deferred   | CURRENT_EN-2ccbaebc6cd5620b |      1 |                                                                                                     |
-| COMM-4.3-13a   | rule       | partial    | CURRENT_EN-c3a423f77429eddf |      1 | `landed_run_covered`                                                                                |
+| COMM-4.3-9     | rule       | partial    | CURRENT_EN-5a9ec60d4802ed5e |      1 | `landed_run_covered`, `node_genesis_accepted`, `node_signs_4_3` +2                                  |
+| COMM-4.3-13    | rule       | partial    | CURRENT_EN-2ccbaebc6cd5620b |      1 | `node_signs_4_3`, `node_update_accepted`                                                            |
+| COMM-4.3-13a   | rule       | partial    | CURRENT_EN-c3a423f77429eddf |      1 | `landed_run_covered`, `node_signs_4_3`, `node_update_accepted`                                      |
 | COMM-4.3-14    | rule       | deferred   | CURRENT_EN-94ad87136ec2ee47 |      1 |                                                                                                     |
-| COMM-4.3-16    | rule       | deferred   | CURRENT_EN-b2c4056fb9a90a77 |      1 |                                                                                                     |
+| COMM-4.3-16    | rule       | partial    | CURRENT_EN-b2c4056fb9a90a77 |      1 | `node_signs_4_3`, `node_signs_landed`, `node_update_accepted`                                       |
 | COMM-4.3-18    | rule       | supporting | CURRENT_EN-eb67157fb297257f |      1 | `threshold_requires_owner`                                                                          |
 | COMM-4.3-19    | rule       | deferred   | CURRENT_EN-1bccbea1a61b1c32 |      1 |                                                                                                     |
 | COMM-4.3-20    | rule       | deferred   | CURRENT_EN-e67ccfb273d88c71 |      1 |                                                                                                     |
@@ -790,20 +790,22 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 ## Narrow evidence scopes
 
-- **CONS-3.2-13**: An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. Call gas, access lists, receipts and EL execution remain external.
+- **CONS-3.2-13**: An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. In a node’s run whatever the call outcomes, reverted and no-code calls included, the set that signs H + 2 is 4.3’s decision over the post-state the call left, and a regression shows a reverted call handing H + 2 to the fallback key set. Call gas, access lists, receipts and EL execution remain external.
 - **CONS-3.4-5**: An accepted decoded block start requires the uint48 generation decoded from extraData to equal the chain’s generation. Recomputing chain_id from the deployment and comparing with the Inbox’s generation remain external.
 - **CONS-3.4-7a**: Decoded first-block flags are empty and the bitmap is zero. Later bits mark precisely the mapped misses, with every bit at or above seat 128 clear. An accepted block start requires extraData’s decoded bitmap to equal the computed one.
 - **STAKE-4.1-28a**: The accepted delay is at least U + 2 + the evidence window. Checkpoint progress and transaction inclusion remain external.
 - **STAKE-4.2-4**: An applied decoded staking call receives the generation and miss bitmap decoded from the block’s extraData. The caller check and the call’s three steps are not part of this result.
 - **STAKE-4.2-6**: Decoded miss penalties round up and stay within principal. Accepted deployment parameters order the positive penalty interval and release limit and bound the penalty rate. Regressions exercise when the penalty is applied.
 - **STAKE-4.2-7**: A successful block start writes the current height and 128 records. Successful decoded transactions leave that snapshot unchanged. When a stake change enters the snapshot is not shown.
-- **COMM-4.3-1**: Over consecutive accepted decoded landings from the origin, the sets that sign each landed block and its successor are signingSet’s: the origin’s fallback keys for o + 1 and o + 2, and the decision at H from H’s landed post-state for H + 2, under the two premises of PROOF-6.2-12. The node-side derivation is not part of this result.
+- **COMM-4.3-1**: In a node’s run of one generation the CometBFT set that signs each height is signingSet’s, read over the run’s own post-states: the origin’s fallback keys for o + 1 and o + 2, and the decision at H for H + 2, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Over consecutive accepted decoded landings from the origin the landed sets are signingSet’s over the landed post-states, under the two premises of PROOF-6.2-12, and under execution equivalence they equal the node’s. The results hold for any generation’s origin; the hand-over at a recovery (COMM-4.3-14) is not modeled.
 - **COMM-4.3-3**: Successful decoded staking transactions leave the stored candidate snapshot unchanged. When a stake change reaches the candidate and the signers is not shown.
 - **COMM-4.3-3a**: An accepted candidate matches the full height word, meets the stake threshold and has a valid snapshot. The sentinel selects fallback independently of snapshot fields.
-- **COMM-4.3-8**: Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records.
+- **COMM-4.3-8**: Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records. At every state of a node’s run, stock CometBFT accepts the update to any target that passes the predicate, so the node does not halt, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Regressions show the predicate rejecting a repeated key, a zero power, a 129th member and a sum above MAX, the decision falling back for such a candidate, and CometBFT halting on the first, second and fourth.
 - **COMM-4.3-8b**: An accepted decoded fallback opening authenticates the ordered keys against the supplied hash and assigns every key unit power.
-- **COMM-4.3-9**: The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment. Across accepted landings from the origin, the headers of o + 1 and o + 2 commit that set.
-- **COMM-4.3-13a**: Over consecutive accepted decoded landings, the set that signs each H + 2 is the whole 4.3 decision at H, candidate or fallback, and the header of H + 1 commits it, so a switch replaces the set at once; a commit by the outgoing set is required where the set changes. The ABCI update list is not part of this result.
+- **COMM-4.3-9**: The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment. Across accepted landings from the origin, the headers of o + 1 and o + 2 commit that set. Stock CometBFT accepts the node’s genesis with those keys at power 1 as the sets for o + 1 and o + 2, and in the node’s run they sign o + 1 and o + 2, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths.
+- **COMM-4.3-13**: FinalizeBlock(H) returns changesFor from the set for H + 1 to the 4.3 target: each target key whose address, key and power that set does not already hold, at its power, and power 0 for each address the target drops; regressions check each case and the empty list for an unchanged set. At every state of a node’s run stock CometBFT applies the list to a valid target and schedules exactly the target’s keys and powers for H + 2, and over the run each height is signed by signingSet’s set, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths.
+- **COMM-4.3-13a**: Over consecutive accepted decoded landings, the set that signs each H + 2 is the whole 4.3 decision at H, candidate or fallback, and the header of H + 1 commits it; a commit by the outgoing set is required where the set changes. In a node’s run one update list moves CometBFT to the whole decided set at H + 2, a target sharing no key with the set for H + 1 included, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. A regression switches to the fallback key set and back.
+- **COMM-4.3-16**: In a node’s run the set that signs each H + 2 is signingSet’s, a function of the origin record for o + 1 and o + 2 and of H’s post-state decision words and anchor after that, re-decided at every block with no dependence on earlier sets; stock CometBFT accepts any valid target whatever its power change, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Under execution equivalence the guest derives the same set at every landed height.
 - **COMM-4.3-18**: An accepted decoded threshold update requires the configured owner as caller.
 - **FORF-4.4-7**: Decoded forfeiture arithmetic rounds the product up and stays within principal for a rate at most 10000 basis points.
 - **PROOF-6.2-12**: Over consecutive accepted decoded landings from the generation origin, every landed block’s validator hashes commit the sets signingSet gives it and its successor, each decision read from the landed blocks’ own post-states, and a later landing’s boundary sets equal the earlier landing’s. Both rest on two stated premises: the validator-set hash is injective on valid sets, and the opening at a terminal block’s height and EL hash returns its executed post-state. Anchor, state and header authentication remain adapters.

@@ -78,6 +78,22 @@ complete L2 staking design remains open.
   The fallback regression tracks misses across both switches. The first fallback block uses
   its candidate-signed parent, and the first block back on the candidate still uses its
   fallback-signed parent. Processing the zero bit resets the count only when the call applies.
+- [`NodeRun`](EtnaModel/NodeRun.lean) models a node's run of one generation: the CometBFT genesis
+  at the origin o, whose sets for o + 1 and o + 2 are the origin's fallback keys at power 1, then
+  for each block H its block start on the parent's post-state and the update list
+  FinalizeBlock(H) returns, `changesFor` from the set for H + 1 to the 4.3 target. A stated
+  premise says the adapter's key labels and addresses are injective on valid keys and fit
+  CometBFT's widths; address injectivity is cryptographic, like the set hash's. Under it, stock
+  CometBFT accepts every target that passes `validMembers`, and the set that signs each height
+  the run reaches holds exactly the keys and powers `signingSet` gives over the run's own
+  post-states. The node and guest agree under a second premise, execution equivalence: each
+  landed block carries the decision words of the node's post-state at its height. Then at every
+  landed height the set the guest checks is the node's 4.3 set, and the node signed that height
+  with a CometBFT set of exactly its keys and powers. Regressions run six blocks that switch to
+  the fallback key set and back, and build an accepted landing from the node's blocks. CometBFT
+  halts on a repeated key, a zero power or a sum above MAX and accepts 129 members; 4.3's
+  valid-set check rejects all four. EL execution of transactions, the ABCI transport, consensus
+  and the hand-over at a recovery are outside the model.
 - [`SignalService`](EtnaModel/SignalService.lean) models the shared read path with a decoded
   root resolver and Merkle verifier. Both entry points require a proof, bind it to the
   resolved root and write no received-signal cache. Regressions exercise checkpoint
@@ -100,8 +116,8 @@ still permit an unbacked token withdrawal through the bridge.
 
 ## Coverage
 
-The clause inventory is **11 partial / 615 deferred** clauses. The rule map has **14 partial /
-24 supporting / 557 deferred** binding rules, 47 deferred assumption and limitation rows and
+The clause inventory is **15 partial / 611 deferred** clauses. The rule map has **18 partial /
+22 supporting / 555 deferred** binding rules, 47 deferred assumption and limitation rows and
 101 retired IDs. A `partial` edge is narrow property or constant evidence, never proof of the
 whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Two claims in
 `current-coverage.json` rest on property theorems: the miss bitmap decoding and the overlap of
@@ -111,7 +127,7 @@ two commits that pass the guest's check.
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
 model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(750 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
+(771 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

@@ -77,12 +77,35 @@
       "theorems": ["Etna.Design.L2StakingProtocol.target_unsettled_valid"]
     },
     "COMM-4.3-1": {
-      "reason": "Over consecutive accepted decoded landings from the origin, the sets that sign each landed block and its successor are signingSet’s: the origin’s fallback keys for o + 1 and o + 2, and the decision at H from H’s landed post-state for H + 2, under the two premises of PROOF-6.2-12. The node-side derivation is not part of this result.",
-      "theorems": ["Etna.Design.LandingSegment.landed_run_covered"]
+      "reason": "In a node’s run of one generation the CometBFT set that signs each height is signingSet’s, read over the run’s own post-states: the origin’s fallback keys for o + 1 and o + 2, and the decision at H for H + 2, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Over consecutive accepted decoded landings from the origin the landed sets are signingSet’s over the landed post-states, under the two premises of PROOF-6.2-12, and under execution equivalence they equal the node’s. The results hold for any generation’s origin; the hand-over at a recovery (COMM-4.3-14) is not modeled.",
+      "theorems": [
+        "Etna.Design.LandingSegment.landed_run_covered",
+        "Etna.Design.NodeRun.node_signs_4_3",
+        "Etna.Design.NodeRun.node_signs_landed"
+      ]
+    },
+    "COMM-4.3-13": {
+      "reason": "FinalizeBlock(H) returns changesFor from the set for H + 1 to the 4.3 target: each target key whose address, key and power that set does not already hold, at its power, and power 0 for each address the target drops; regressions check each case and the empty list for an unchanged set. At every state of a node’s run stock CometBFT applies the list to a valid target and schedules exactly the target’s keys and powers for H + 2, and over the run each height is signed by signingSet’s set, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths.",
+      "theorems": [
+        "Etna.Design.NodeRun.node_signs_4_3",
+        "Etna.Design.NodeRun.node_update_accepted"
+      ]
     },
     "COMM-4.3-13a": {
-      "reason": "Over consecutive accepted decoded landings, the set that signs each H + 2 is the whole 4.3 decision at H, candidate or fallback, and the header of H + 1 commits it, so a switch replaces the set at once; a commit by the outgoing set is required where the set changes. The ABCI update list is not part of this result.",
-      "theorems": ["Etna.Design.LandingSegment.landed_run_covered"]
+      "reason": "Over consecutive accepted decoded landings, the set that signs each H + 2 is the whole 4.3 decision at H, candidate or fallback, and the header of H + 1 commits it; a commit by the outgoing set is required where the set changes. In a node’s run one update list moves CometBFT to the whole decided set at H + 2, a target sharing no key with the set for H + 1 included, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. A regression switches to the fallback key set and back.",
+      "theorems": [
+        "Etna.Design.LandingSegment.landed_run_covered",
+        "Etna.Design.NodeRun.node_signs_4_3",
+        "Etna.Design.NodeRun.node_update_accepted"
+      ]
+    },
+    "COMM-4.3-16": {
+      "reason": "In a node’s run the set that signs each H + 2 is signingSet’s, a function of the origin record for o + 1 and o + 2 and of H’s post-state decision words and anchor after that, re-decided at every block with no dependence on earlier sets; stock CometBFT accepts any valid target whatever its power change, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Under execution equivalence the guest derives the same set at every landed height.",
+      "theorems": [
+        "Etna.Design.NodeRun.node_signs_4_3",
+        "Etna.Design.NodeRun.node_signs_landed",
+        "Etna.Design.NodeRun.node_update_accepted"
+      ]
     },
     "COMM-4.3-18": {
       "reason": "An accepted decoded threshold update requires the configured owner as caller.",
@@ -100,24 +123,32 @@
       ]
     },
     "COMM-4.3-8": {
-      "reason": "Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records.",
-      "theorems": ["Etna.Design.PerBlockCommittee.candidateMembers_valid"]
+      "reason": "Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records. At every state of a node’s run, stock CometBFT accepts the update to any target that passes the predicate, so the node does not halt, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Regressions show the predicate rejecting a repeated key, a zero power, a 129th member and a sum above MAX, the decision falling back for such a candidate, and CometBFT halting on the first, second and fourth.",
+      "theorems": [
+        "Etna.Design.NodeRun.node_update_accepted",
+        "Etna.Design.PerBlockCommittee.candidateMembers_valid"
+      ]
     },
     "COMM-4.3-8b": {
       "reason": "An accepted decoded fallback opening authenticates the ordered keys against the supplied hash and assigns every key unit power.",
       "theorems": ["Etna.Design.PerBlockCommittee.fallback_unitPower"]
     },
     "COMM-4.3-9": {
-      "reason": "The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment. Across accepted landings from the origin, the headers of o + 1 and o + 2 commit that set.",
+      "reason": "The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment. Across accepted landings from the origin, the headers of o + 1 and o + 2 commit that set. Stock CometBFT accepts the node’s genesis with those keys at power 1 as the sets for o + 1 and o + 2, and in the node’s run they sign o + 1 and o + 2, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths.",
       "theorems": [
         "Etna.Design.LandingSegment.landed_run_covered",
+        "Etna.Design.NodeRun.node_genesis_accepted",
+        "Etna.Design.NodeRun.node_signs_4_3",
         "Etna.Design.PerBlockCommittee.signingSet_first_two",
         "Etna.Design.PerBlockGuest.boundary_origin"
       ]
     },
     "CONS-3.2-13": {
-      "reason": "An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. Call gas, access lists, receipts and EL execution remain external.",
-      "theorems": ["Etna.Design.L2StakingProtocol.blockStart_reads_header"]
+      "reason": "An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. In a node’s run whatever the call outcomes, reverted and no-code calls included, the set that signs H + 2 is 4.3’s decision over the post-state the call left, and a regression shows a reverted call handing H + 2 to the fallback key set. Call gas, access lists, receipts and EL execution remain external.",
+      "theorems": [
+        "Etna.Design.L2StakingProtocol.blockStart_reads_header",
+        "Etna.Design.NodeRun.node_signs_4_3"
+      ]
     },
     "CONS-3.4-5": {
       "reason": "An accepted decoded block start requires the uint48 generation decoded from extraData to equal the chain’s generation. Recomputing chain_id from the deployment and comparing with the Inbox’s generation remain external.",
