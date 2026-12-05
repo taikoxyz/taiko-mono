@@ -10,7 +10,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 | Type       | Count | partial | supporting | deferred | design-pending | retired |
 | ---------- | ----: | ------: | ---------: | -------: | -------------: | ------: |
-| rule       |   595 |      77 |         31 |      487 |              0 |       0 |
+| rule       |   595 |      80 |         31 |      484 |              0 |       0 |
 | limitation |    36 |       0 |          0 |       36 |              0 |       0 |
 | assumption |    11 |       0 |          0 |       11 |              0 |       0 |
 | retired    |   101 |       0 |          0 |        0 |              0 |     101 |
@@ -22,7 +22,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | RECOV  |   105 |      10 |          4 |       91 |              0 |       0 |
 | ENC    |    60 |       5 |          0 |       55 |              0 |       0 |
 | CONS   |    54 |       6 |          0 |       48 |              0 |       0 |
-| PROOF  |    51 |      10 |          3 |       38 |              0 |       0 |
+| PROOF  |    51 |      11 |          3 |       37 |              0 |       0 |
 | START  |    50 |       1 |          1 |       48 |              0 |       0 |
 | STAKE  |    42 |      17 |          2 |       23 |              0 |       0 |
 | FI     |    31 |       4 |         10 |       17 |              0 |       0 |
@@ -33,8 +33,8 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | FORF   |    20 |       4 |          1 |       15 |              0 |       0 |
 | COMM   |    17 |      11 |          2 |        4 |              0 |       0 |
 | BACKP  |    14 |       2 |          1 |       11 |              0 |       0 |
-| BATCH  |    14 |       0 |          0 |       14 |              0 |       0 |
-| LAND   |    14 |       3 |          6 |        5 |              0 |       0 |
+| BATCH  |    14 |       1 |          0 |       13 |              0 |       0 |
+| LAND   |    14 |       4 |          6 |        4 |              0 |       0 |
 | COMP   |     9 |       0 |          0 |        9 |              0 |       0 |
 | MODEL  |     3 |       0 |          0 |        3 |              0 |       0 |
 | COST   |     1 |       0 |          0 |        1 |              0 |       0 |
@@ -222,12 +222,12 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | LAND-6.1-1     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                     |
 | LAND-6.1-2     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                     |
 | LAND-6.1-3     | rule       | partial    | CURRENT_EN-b016de76dbc0a211 |      9 | `checkpoints_only_grow`, `land_spec`                                                            |
-| LAND-6.1-4     | rule       | deferred   | CURRENT_EN-b016de76dbc0a211 |      9 |                                                                                                 |
+| LAND-6.1-4     | rule       | partial    | CURRENT_EN-b016de76dbc0a211 |      9 | `overlap_settles_suffix`, `land_reuses_proof_at_cut`                                            |
 | LAND-6.1-5     | rule       | partial    | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`, `recovery_lands_again`                                                             |
 | LAND-6.1-6     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                     |
 | LAND-6.1-7     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                     |
 | LAND-6.1-8     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                     |
-| LAND-6.1-9     | rule       | partial    | CURRENT_EN-b016de76dbc0a211 |      9 | `checkpoints_only_grow`, `reachable_checkpoints_certified`, `land_spec` +1                      |
+| LAND-6.1-9     | rule       | partial    | CURRENT_EN-b016de76dbc0a211 |      9 | `checkpoints_only_grow`, `overlap_settles_suffix`, `reachable_checkpoints_certified` +3         |
 | LAND-6.1-10    | rule       | deferred   | CURRENT_EN-8b8d537df0bc273e |      4 |                                                                                                 |
 | LAND-6.1-11    | rule       | supporting | CURRENT_EN-8b8d537df0bc273e |      4 | `land_spec`                                                                                     |
 | LAND-6.1-12    | rule       | deferred   | CURRENT_EN-8b8d537df0bc273e |      4 |                                                                                                 |
@@ -274,7 +274,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | PROOF-6.2-38   | rule       | deferred   | CURRENT_EN-befb3dec4185b927 |      1 |                                                                                                 |
 | PROOF-6.2-39   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
 | PROOF-6.2-40   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
-| PROOF-6.2-41   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
+| PROOF-6.2-41   | rule       | partial    | CURRENT_EN-bdb26df368637106 |     11 | `overlap_settles_suffix`                                                                        |
 | PROOF-6.2-42   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
 | PROOF-6.2-43   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
 | PROOF-6.2-44   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
@@ -292,7 +292,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | BATCH-6.3-7    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                 |
 | BATCH-6.3-8    | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
 | BATCH-6.3-9    | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
-| BATCH-6.3-10   | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
+| BATCH-6.3-10   | rule       | partial    | CURRENT_EN-8d4e69da306a2092 |      7 | `overlap_settles_suffix`, `land_reuses_proof_at_cut`                                            |
 | BATCH-6.3-11   | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
 | BATCH-6.3-12a  | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
 | BATCH-6.3-13   | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
@@ -324,7 +324,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | FI-7.1-11      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                 |
 | FI-7.1-12      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                 |
 | FI-7.1-13      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                 |
-| FI-7.2-1       | rule       | partial    | CURRENT_EN-2e7fa6e510a4d3cb |      1 | `run_consumes_in_order`, `run_cursor_steps`, `step_consumes_head`                               |
+| FI-7.2-1       | rule       | partial    | CURRENT_EN-2e7fa6e510a4d3cb |      1 | `run_consumes_in_order`, `run_cursor_steps`, `run_drop` +2                                      |
 | FI-7.2-2       | rule       | supporting | CURRENT_EN-136c3f345da4a399 |      1 | `step_witness_matches_queue`                                                                    |
 | FI-7.2-3       | rule       | supporting | CURRENT_EN-9adaec7c6321dfed |      1 | `due_at_block_time`, `step_due_head_moves`                                                      |
 | FI-7.2-4       | rule       | deferred   | CURRENT_EN-7b9c76b4ef6a5f1a |      1 |                                                                                                 |
@@ -836,11 +836,12 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **LAND-6.1-1**: land takes no caller and no value, and land_spec states its acceptance over the Inbox, the input, the leaves, the proof and the L1 environment alone. Calldata decoding and ETH transfer are not modeled.
 - **LAND-6.1-2**: The statement land verifies binds the generation, all seven input fields from p to h, the record at p, the reference block hash, the blobs hash and cutHash. That an accepted proof covers every block of (p,h] is the verifier premise (VerifierSound), which no theorem here uses.
 - **LAND-6.1-3**: land reads c from the Inbox when it runs, requires p ≤ c < h and writes the checkpoint, FI head, slot 285 record and SignalService checkpoint of h only. From every reachable state no modeled call changes a record at or below c or a saved checkpoint.
+- **LAND-6.1-4**: Reuse the original input, leaves, blobs and proof after the frontier advances to c strictly between p and h, with unchanged generation, origin and reference and a matching cut. The successful call records only the suffix above c.
 - **LAND-6.1-5**: land accepts any h with c < h < 2^48 and h − p at most maxBatchBlocks, and requires exactly h − p − 1 leaves. After either recovery, the one-block landing (c, c + 1] with no leaves is accepted under the stated premises.
 - **LAND-6.1-6**: land_spec lists the checks in the reference order: range and origin record, leaves, FI head, reference block and blobs, then statement verification. In the model no check writes state, so the order does not change the outcome.
 - **LAND-6.1-7**: land requires exactly h − p − 1 leaves. That each is the leaf of its height is bound by cutHash in the verified statement, an adapter.
 - **LAND-6.1-8**: When p < c, land requires the leaf at index c − p − 1 to equal cutLeaf of c’s record (height, EL hash, Comet hash, FI cursor); when p = c that record is the origin. Skipping the check breaks land_spec and a regression.
-- **LAND-6.1-9**: An accepted land returns one state that sets lastCheckpoint to (h, lastBlockHash), the FI head to the input head, adds h’s slot 285 record with parent c and h’s SignalService checkpoint, and changes nothing else; a rejected call returns no state. After either recovery, the landing (c, c + 1] moves c to c + 1 in the new generation. Under VerifierSound the record and the checkpoint a landing writes end a chain of certified landings from the start record, and no later modeled call changes them.
+- **LAND-6.1-9**: An accepted land atomically updates the checkpoint and FI head, adds the slot 285 record with actual parent c and writes the new SignalService root. If the write fails, the entire pre-call state stays in place. An overlapping successful call preserves prior records and roots.
 - **LAND-6.1-11**: land evaluates every check on the state it was called with and returns either no state or the one updated state, so a failed check leaves the Inbox unchanged. Reentrancy is not modeled.
 - **PROOF-6.2-9**: Under VerifierSound, the one statement land verifies, cutHash included, certifies the landing: a segment the guest accepts from p’s record, whose interior leaves hash to cutHash, with valid execution. Every retained record and saved checkpoint ends a chain of such landings. That each sub-proof authenticates the whole statement is the verifier premise, not proved.
 - **PROOF-6.2-10**: A landing whose proof origin p is below c is certified from p’s retained record, which a chain of certified landings from the start record already reaches, and land writes h’s record with parent c; so every record and checkpoint stays at the end of such a chain whichever p ≤ c land accepts.
@@ -854,11 +855,13 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **PROOF-6.2-17**: A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two commits that pass that check for one signing set share signing members with more than one third of its power. Every block of an accepted landing, and of consecutive accepted landings from the origin with the 4.3 sets, is an ancestor through last-block hashes of a block whose commit passes that check for its own set, which signs every height between. Signature verification and committee authentication are supplied interfaces.
 - **PROOF-6.2-18**: In an accepted decoded landing, each block’s validators_hash and next_validators_hash are the set hashes of the sets the landing derives for it and its successor. Across consecutive accepted landings from the origin these are the sets signingSet gives, including o + 1, o + 2 and switches between the candidate and the fallback key set. The set hash is an adapter.
 - **PROOF-6.2-33a**: The decoded floor applies to the reference block and every supplied ordinary ancestor. Header authentication and the proof-origin anchor exception remain adapter inputs.
+- **PROOF-6.2-41**: In an overlapping landing the authenticated interior cut at actual c matches that record’s EL hash, Comet hash and FI cursor. The suffix reuses this cursor and advances according to Forced.run under ExecutionChecksFI and cut binding.
 - **PROOF-6.2-47**: The decoded boundary opens the parent snapshot and the two fallback settings of its anchor at the checkpoint EL hash, for p + 2 only. L1 root authentication and inherited-anchor ancestry checks remain external.
+- **BATCH-6.3-10**: The same submitted input, leaves, blobs and proof succeed at an eligible overlapping frontier and the execution settles only the new suffix. The result assumes the reference remains readable, the cut matches, and the FI and checkpoint write checks pass.
 - **BACKP-6.4-1**: A decoded height accepted by the bound check has at most U blocks above the supplied checkpoint. Anchor and checkpoint authentication remain external.
 - **BACKP-6.4-2**: The target constant satisfies the decoded range for U. Encoding and config-hash binding remain external.
 - **BACKP-6.4-4**: The modeled target U = 151200 passes the range check. Deployment selection and time estimates remain external.
-- **FI-7.2-1**: An accepted block leaves c or moves it to c + 1, the latter only with c below the tail and entry c’s authenticated witness. Along a run of one generation’s blocks the cursor moves by 0 or 1 per block, and the witness indexes of the blocks that move it are exactly the entries from the first cursor up to the last, each once and in queue order. That the Inbox’s head equals c at the checkpoint after a landing is not covered: certified per-block cursors are not tied to such a run.
+- **FI-7.2-1**: A decoded block advances by zero or one and consumes only the authenticated queue head. An overlapping accepted land resumes its certified FI trace at the actual onchain head, consumes each entry in the interval once and in order, and records the terminal cursor as the new onchain head. The guest must satisfy ExecutionChecksFI.
 - **FI-7.2-2**: With c at or above the tail under the block’s anchor, an accepted block carries no witness and keeps c; otherwise it carries entry c’s witness. The storage proof under A’s stateRoot is the storageAuthenticated adapter.
 - **FI-7.2-3**: Due is one definition, which reads forcedInclusionDelay from the origin record step receives for the block’s generation, in natural-number arithmetic. With c below the tail and entry c due under that record no block keeps c, and the block-time bound takes forcedInclusionDelay and maxAnchorAge from the same record. Regressions show one entry and anchor due under one generation’s record and not under another’s. That the record is the block’s generation’s is an input.
 - **FI-7.2-5**: With c below the tail and a witness of entry c that passes the storage and raw-byte checks, an entry that is transaction 0 (the stored hash, canonical, at most 8,192 bytes) moves c to c + 1 before or after due and whatever the build returns. Reading transaction 0 of the final body, including reverts and zk aborts, is the adapter’s.

@@ -26,10 +26,10 @@ private def landRules (accept : Statement → Bool) : LandRules :=
 
 private def anyStatement : LandRules := landRules fun _ ↦ true
 
-private def env : L1Env := ⟨1000, fun n ↦ if n < 1000 then 5000 + n else 0, [7]⟩
+private def env : L1Env := ⟨1000, fun n ↦ if n < 1000 then 5000 + n else 0, [7], true⟩
 
 /-- Block x has EL hash 600 + x and Comet hash 700 + x. -/
-private def landInput (p h head : Nat) : LandInput := ⟨p, h, 600 + h, 700 + h, 0, 20, head⟩
+private def landInput (p h head : Nat) : LandInput := ⟨p, h, 600 + h, 700 + h, 400 + h, 20, head⟩
 
 private def leaf (x head : Nat) : Hash := leafOf x (600 + x) (700 + x) head
 
@@ -43,6 +43,18 @@ private def started : Option Inbox := do
 private def afterA : Option Inbox := do
   let inbox ← started
   land anyStatement env inbox (landInput 100 102 1) [leaf 101 0] [1]
+
+-- The verifier and all preceding checks pass, but SignalService rejects the zero root.
+example : (started.bind fun inbox ↦
+    land anyStatement env inbox { landInput 100 102 1 with lastStateRoot := 0 }
+      [leaf 101 0] [1]) = none := by decide
+
+-- The committed state keeps the old checkpoint, FI head, landing records and signals.
+example : ∀ inbox ∈ afterA,
+    (land anyStatement { env with signalServiceWriteOK := false } inbox (landInput 100 104 2)
+      [leaf 101 0, leaf 102 1, leaf 103 1] [1]).getD inbox = inbox := by
+  intro inbox _
+  exact land_checkpoint_write_reverts (Or.inr rfl)
 
 private def afterB : Option Inbox := do
   let inbox ← afterA
@@ -60,7 +72,7 @@ example : started.map (·.checkpoint) = some 100 ∧ started.map (·.checkpointH
     afterB.map (fun inbox ↦ (inbox.checkpoint, inbox.checkpointHash, inbox.fiHead)) =
       some ((104, 704, 2) : Nat × Nat × Nat) ∧
     afterB.map (·.landingAt 104) = some (some ⟨104, 704, 804, 2, 0, 102⟩) ∧
-    afterB.map (·.signals) = some [⟨104, 704, 0⟩, ⟨102, 702, 0⟩] := by
+    afterB.map (·.signals) = some [⟨104, 704, 504⟩, ⟨102, 702, 502⟩] := by
   decide
 
 -- Rejected: c ≥ h, a wrong leaf at c, a FI head past the tail or advancing more than h − c,
@@ -166,7 +178,7 @@ private def block101 : SegmentBlock :=
   ⟨801, 701, ⟨101, none, setHash fallbackSet, setHash fallbackSet⟩,
     ⟨captured 101, ⟨1, 10⟩, [keyA]⟩, some (commitBy keyA 101)⟩
 
-private def next101 : NextBlock := ⟨block101, 0, 0, 20⟩
+private def next101 : NextBlock := ⟨block101, 501, 0, 20⟩
 
 private def certifiedStatement : Statement :=
   ⟨1, next101.input 100, ⟨100, 900, 0, 0, 0, 100⟩, 5020, 7, cutOf 1 100 101 []⟩
@@ -214,7 +226,7 @@ private theorem signs : FallbackSigns guest recoveredAt100 1 [keyA] next101.bloc
     by decide, rfl, rfl, by decide +kernel⟩
 
 private theorem executes : ExecutionLive strictRules valid env recoveredAt100 1 next101 :=
-  ⟨⟨100, 900, 0, 0, 0, 100⟩, by decide, by decide, by decide, by decide, rfl⟩
+  ⟨⟨100, 900, 0, 0, 0, 100⟩, by decide, by decide, by decide, by decide, rfl, by decide⟩
 
 private theorem live : L1Live guest env recoveredAt100 1 next101.reference := by
   unfold L1Live

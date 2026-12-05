@@ -756,6 +756,21 @@
     },
     {
       "module": "EtnaProofs.LandingSegment",
+      "declaration": "Etna.Design.LandingSegment.accepted_segment_block_at",
+      "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules}\n  {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {seg : Etna.Design.LandingSegment.Segment},\n  Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys seg = Bool.true →\n    ∀ {index : Nat} (within : index < seg.blocks.length),\n      seg.blocks[index].header.height = seg.checkpoint.height + 1 + index ∧\n        ∀ (next : index + 1 < seg.blocks.length),\n          seg.blocks[index + 1].header.lastBlockHash = Option.some seg.blocks[index].cometHash",
+      "assumptions": [
+        "An accepted decoded segment with authenticated Comet header openings"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-d8115e739dafa920",
+        "CURRENT_EN-bdb26df368637106"
+      ],
+      "scope": "Each index has height p + 1 + index and the next block, when present, links to this block’s Comet hash."
+    },
+    {
+      "module": "EtnaProofs.LandingSegment",
       "declaration": "Etna.Design.LandingSegment.landed_run_covered",
       "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules} {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {start : Etna.Design.LandingSegment.Segment} {run : List Etna.Design.LandingSegment.Segment},\n  (∀ (members others : List Etna.Design.PerBlockCommittee.Member),\n      Etna.Design.PerBlockCommittee.validMembers rules.committee members = Bool.true →\n        Etna.Design.PerBlockCommittee.validMembers rules.committee others = Bool.true →\n          rules.hashValidatorSet members = rules.hashValidatorSet others → members = others) →\n    (∀ (seg : Etna.Design.LandingSegment.Segment),\n        seg ∈ start :: run →\n          ∀ (last : Etna.Design.LandingSegment.SegmentBlock),\n            last ∈ seg.blocks.getLast? →\n              rules.openParentDecision last.header.height last.elHash = Option.some last.input) →\n      start.checkpoint.height = origin.height →\n        Etna.Design.LandingSegment.consecutive (start :: run) = Bool.true →\n          (∀ (seg : Etna.Design.LandingSegment.Segment),\n              seg ∈ start :: run →\n                Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys seg = Bool.true) →\n            ∀ {blk : Etna.Design.LandingSegment.SegmentBlock},\n              blk ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                Etna.Design.LandingSegment.coveredByCommit rules verify chainId\n                  (Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                    (Etna.Design.LandingSegment.landedInput\n                      (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run))))\n                  (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run)) blk",
       "assumptions": [
@@ -842,14 +857,50 @@
     {
       "module": "EtnaProofs.Land",
       "declaration": "Etna.Design.Land.land_spec",
-      "type": "∀ {rules : Etna.Design.Land.LandRules} {env : Etna.Design.Land.L1Env} {inbox next : Etna.Design.L2StakingProtocol.Inbox}\n  {input : Etna.Design.Land.LandInput} {leaves : List Etna.Design.Hash} {proof : List UInt8},\n  Etna.Design.Land.land rules env inbox input leaves proof = Option.some next ↔\n    ∃ generation start origin current,\n      inbox.generation = Option.some generation ∧\n        inbox.generationStartHeight = Option.some start ∧\n          inbox.landingAt input.parentHeight = Option.some origin ∧\n            inbox.landingAt inbox.checkpoint = Option.some current ∧\n              (start ≤ input.parentHeight ∧\n                  input.parentHeight ≤ inbox.checkpoint ∧\n                    inbox.checkpoint < input.lastHeight ∧\n                      input.lastHeight < Etna.Design.limit48 ∧\n                        input.lastHeight - input.parentHeight ≤ rules.maxBatchBlocks ∧\n                          origin.elHash ≠ 0 ∧\n                            (origin.generation = generation ∨ input.parentHeight = start) ∧\n                              leaves.length = input.lastHeight - input.parentHeight - 1 ∧\n                                current.cursor = inbox.fiHead ∧\n                                  (inbox.checkpoint ≤ input.parentHeight ∨\n                                      leaves[inbox.checkpoint - input.parentHeight - 1]? =\n                                        Option.some\n                                          (rules.cutLeaf inbox.checkpoint current.elHash current.cometHash\n                                            current.cursor)) ∧\n                                    inbox.fiHead ≤ input.forcedInclusionHead ∧\n                                      input.forcedInclusionHead ≤ inbox.fiTail ∧\n                                        input.forcedInclusionHead - inbox.fiHead ≤ input.lastHeight - inbox.checkpoint ∧\n                                          input.l1ReferenceBlockNumber < env.blockNumber ∧\n                                            env.blockHash input.l1ReferenceBlockNumber ≠ 0 ∧\n                                              1 ≤ env.blobs.length ∧\n                                                env.blobs.length ≤ 6 ∧\n                                                  rules.verifyProof\n                                                      (rules.statementHash\n                                                        (Etna.Design.Land.statement rules env generation input origin\n                                                          leaves))\n                                                      proof =\n                                                    Bool.true) ∧\n                next =\n                  { owner := inbox.owner, settings := inbox.settings, timing := inbox.timing,\n                    generation := inbox.generation, checkpoint := input.lastHeight,\n                    recoveryNonce := inbox.recoveryNonce, origins := inbox.origins,\n                    checkpointHash := input.lastBlockHash,\n                    landings :=\n                      { height := input.lastHeight, elHash := input.lastBlockHash, cometHash := input.lastCometHash,\n                          cursor := input.forcedInclusionHead, generation := generation, parent := inbox.checkpoint } ::\n                        inbox.landings,\n                    fiHead := input.forcedInclusionHead, fiTail := inbox.fiTail,\n                    signals :=\n                      { height := input.lastHeight, hash := input.lastBlockHash, stateRoot := input.lastStateRoot } ::\n                        inbox.signals }",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {env : Etna.Design.Land.L1Env}\n  {inbox next : Etna.Design.L2StakingProtocol.Inbox} {input : Etna.Design.Land.LandInput}\n  {leaves : List Etna.Design.Hash} {proof : List UInt8},\n  Etna.Design.Land.land rules env inbox input leaves proof = Option.some next ↔\n    ∃ generation start origin current,\n      inbox.generation = Option.some generation ∧\n        inbox.generationStartHeight = Option.some start ∧\n          inbox.landingAt input.parentHeight = Option.some origin ∧\n            inbox.landingAt inbox.checkpoint = Option.some current ∧\n              (start ≤ input.parentHeight ∧\n                  input.parentHeight ≤ inbox.checkpoint ∧\n                    inbox.checkpoint < input.lastHeight ∧\n                      input.lastHeight < Etna.Design.limit48 ∧\n                        input.lastHeight - input.parentHeight ≤ rules.maxBatchBlocks ∧\n                          origin.elHash ≠ 0 ∧\n                            (origin.generation = generation ∨ input.parentHeight = start) ∧\n                              leaves.length = input.lastHeight - input.parentHeight - 1 ∧\n                                current.cursor = inbox.fiHead ∧\n                                  (inbox.checkpoint ≤ input.parentHeight ∨\n                                      leaves[inbox.checkpoint - input.parentHeight - 1]? =\n                                        Option.some\n                                          (rules.cutLeaf inbox.checkpoint current.elHash current.cometHash\n                                            current.cursor)) ∧\n                                    inbox.fiHead ≤ input.forcedInclusionHead ∧\n                                      input.forcedInclusionHead ≤ inbox.fiTail ∧\n                                        input.forcedInclusionHead - inbox.fiHead ≤ input.lastHeight - inbox.checkpoint ∧\n                                          input.l1ReferenceBlockNumber < env.blockNumber ∧\n                                            env.blockHash input.l1ReferenceBlockNumber ≠ 0 ∧\n                                              1 ≤ env.blobs.length ∧\n                                                env.blobs.length ≤ 6 ∧\n                                                  rules.verifyProof\n                                                        (rules.statementHash\n                                                          (Etna.Design.Land.statement rules env generation input origin\n                                                            leaves))\n                                                        proof =\n                                                      Bool.true ∧\n                                                    input.lastStateRoot ≠ 0 ∧ env.signalServiceWriteOK = Bool.true) ∧\n                next =\n                  { owner := inbox.owner, settings := inbox.settings, timing := inbox.timing,\n                    generation := inbox.generation, checkpoint := input.lastHeight,\n                    recoveryNonce := inbox.recoveryNonce, origins := inbox.origins,\n                    checkpointHash := input.lastBlockHash,\n                    landings :=\n                      { height := input.lastHeight, elHash := input.lastBlockHash, cometHash := input.lastCometHash,\n                          cursor := input.forcedInclusionHead, generation := generation, parent := inbox.checkpoint } ::\n                        inbox.landings,\n                    fiHead := input.forcedInclusionHead, fiTail := inbox.fiTail,\n                    signals :=\n                      { height := input.lastHeight, hash := input.lastBlockHash, stateRoot := input.lastStateRoot } ::\n                        inbox.signals }",
       "assumptions": [
-        "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters"
+        "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters",
+        "The SignalService write permission is an L1 environment input"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-b016de76dbc0a211", "CURRENT_EN-8b8d537df0bc273e"],
-      "scope": "land accepts exactly when the generation, its start height and the records at p and c exist and every check of steps 1 to 6 passes in the reference order; it then makes only step 7’s update: lastCheckpoint, the FI head, h’s slot 285 record with parent c and h’s SignalService checkpoint."
+      "sources": [
+        "CURRENT_EN-b016de76dbc0a211",
+        "CURRENT_EN-8b8d537df0bc273e"
+      ],
+      "scope": "land accepts when the generation, start and records at p and c exist, the checks of steps 1 to 6 pass and SignalService accepts the checkpoint. Step 7 commits lastCheckpoint, the FI head, h’s slot 285 record with parent c and h’s SignalService checkpoint atomically."
+    },
+    {
+      "module": "EtnaProofs.Land",
+      "declaration": "Etna.Design.Land.land_checkpoint_write_reverts",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {env : Etna.Design.Land.L1Env}\n  {inbox : Etna.Design.L2StakingProtocol.Inbox} {input : Etna.Design.Land.LandInput} {leaves : List Etna.Design.Hash}\n  {proof : List UInt8},\n  input.lastStateRoot = 0 ∨ env.signalServiceWriteOK = Bool.false →\n    (Etna.Design.Land.land rules env inbox input leaves proof).getD inbox = inbox",
+      "assumptions": [
+        "The modeled SignalService write rejects a zero state root or a denied write"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-b016de76dbc0a211",
+        "CURRENT_EN-8b8d537df0bc273e"
+      ],
+      "scope": "A failed SignalService write leaves the entire pre-call Inbox state, including the checkpoint, landing records, FI head and SignalService store."
+    },
+    {
+      "module": "EtnaProofs.Land",
+      "declaration": "Etna.Design.Land.land_reuses_proof_at_cut",
+      "type": "∀ {rules : Etna.Design.Land.LandRules}\n  {preparedEnv env : Etna.Design.Land.L1Env} {base prepared inbox : Etna.Design.L2StakingProtocol.Inbox}\n  {input : Etna.Design.Land.LandInput} {leaves : List Etna.Design.Hash} {proof : List UInt8}\n  {tip : Etna.Design.Checkpoint},\n  Etna.Design.Land.land rules preparedEnv base input leaves proof = Option.some prepared →\n    inbox.generation = base.generation →\n      inbox.generationStartHeight = base.generationStartHeight →\n        inbox.landingAt input.parentHeight = base.landingAt input.parentHeight →\n          env.blockHash input.l1ReferenceBlockNumber = preparedEnv.blockHash input.l1ReferenceBlockNumber →\n            env.blobs = preparedEnv.blobs →\n              input.l1ReferenceBlockNumber < env.blockNumber →\n                env.signalServiceWriteOK = Bool.true →\n                  Etna.Design.Land.MatchesLandingCut rules inbox input leaves tip →\n                    ∃ next, Etna.Design.Land.land rules env inbox input leaves proof = Option.some next",
+      "assumptions": [
+        "The same generation, start and proof-origin record remain readable",
+        "The reference hash and blob list are unchanged; the reference remains in the past and the SignalService write is permitted",
+        "MatchesLandingCut gives actual p < c < h, the matching cut at c and the FI bounds"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-b016de76dbc0a211",
+        "CURRENT_EN-8d4e69da306a2092"
+      ],
+      "scope": "The already accepted input, leaves and proof are accepted unchanged at the eligible overlapping frontier."
     },
     {
       "module": "EtnaProofs.Land",
@@ -975,6 +1026,28 @@
         "CURRENT_EN-343bb2508ac3f3a9"
       ],
       "scope": "From every reachable Inbox state, every modeled call keeps or raises c, leaves the slot 285 record at every height at or below c unchanged and keeps every saved SignalService checkpoint readable with the same values. Upgrades, including the rollback after verifier failure, are outside the modeled calls."
+    },
+    {
+      "module": "EtnaProofs.Funds",
+      "declaration": "Etna.Design.Funds.overlap_settles_suffix",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules}\n  {valid : Etna.Design.Land.ExecutionValid}\n  {forcedInput : Etna.Design.Land.Statement → Etna.Design.LandingSegment.SegmentBlock → Etna.Design.Forced.Block}\n  {config : Etna.Design.SignalService.L2Config} {beacon : Nat → Option Etna.Design.Hash} {genesisHeight startHash : Nat}\n  {inbox next : Etna.Design.L2StakingProtocol.Inbox}\n  {calls : List ((Nat → Option Etna.Design.Hash) × Etna.Design.Bridge.Call)} {env : Etna.Design.Land.L1Env}\n  {input : Etna.Design.Land.LandInput} {leaves : List Etna.Design.Hash} {proof : List UInt8} {generation : Nat}\n  {tip : Etna.Design.Checkpoint},\n  Etna.Design.Land.VerifierSound rules guest valid →\n    Etna.Design.Land.ExecutionChecksFI guest valid forcedInput →\n      Etna.Design.Funds.Run rules config beacon genesisHeight startHash inbox calls →\n        inbox.generation = Option.some generation →\n          inbox.landingAt inbox.checkpoint = Option.some tip →\n            input.parentHeight < inbox.checkpoint →\n              Etna.Design.Land.LandingCutBinding rules generation input inbox.checkpoint leaves tip →\n                Etna.Design.Land.land rules env inbox input leaves proof = Option.some next →\n                  have count := inbox.checkpoint - input.parentHeight;\n                  ∃ record origin keys segment cursors,\n                    inbox.landingAt input.parentHeight = Option.some record ∧\n                      have st := Etna.Design.Land.statement rules env generation input record leaves;\n                      guest.openOrigin st.referenceHash st.generation = Option.some origin ∧\n                        Etna.Design.Land.CertifiesSegment rules guest valid origin st keys segment cursors ∧\n                          (∃ cut,\n                              segment.blocks[count - 1]? = Option.some cut ∧\n                                cut.header.height = inbox.checkpoint ∧\n                                  cut.elHash = tip.elHash ∧\n                                    cut.cometHash = tip.cometHash ∧ cursors[count - 1]? = Option.some inbox.fiHead) ∧\n                            (List.drop count segment.blocks).length = input.lastHeight - inbox.checkpoint ∧\n                              Option.map (fun x => x.header.lastBlockHash) (List.drop count segment.blocks).head? =\n                                  Option.some (Option.some tip.cometHash) ∧\n                                Etna.Design.Forced.run origin inbox.fiHead\n                                      (List.drop count (List.map (forcedInput st) segment.blocks)) =\n                                    Option.some (List.drop count cursors) ∧\n                                  Etna.Design.Forced.consumed inbox.fiHead\n                                        (List.drop count (List.map (forcedInput st) segment.blocks))\n                                        (List.drop count cursors) =\n                                      List.range' inbox.fiHead (next.fiHead - inbox.fiHead) ∧\n                                    next.checkpoint = input.lastHeight ∧\n                                      next.fiHead = input.forcedInclusionHead ∧\n                                        next.landings =\n                                            Etna.Design.Funds.landedRecord st inbox.checkpoint :: inbox.landings ∧\n                                          (∀ (height : Nat),\n                                              height ≤ inbox.checkpoint →\n                                                next.landingAt height = inbox.landingAt height) ∧\n                                            (∀ (height : Nat) (signal : Etna.Design.Signal),\n                                                inbox.signalAt height = Option.some signal →\n                                                  next.signalAt height = Option.some signal) ∧\n                                              Etna.Design.SignalService.stateRoot config beacon\n                                                    (Etna.Design.Funds.checkpointStore next) input.lastHeight =\n                                                  Option.some input.lastStateRoot ∧\n                                                Etna.Design.Funds.Run rules config beacon genesisHeight startHash next\n                                                  calls",
+      "assumptions": [
+        "VerifierSound and the same joint Inbox and Bridge run",
+        "LandingCutBinding for the actual submitted vector and frontier leaf",
+        "ExecutionChecksFI links the guest-certified cursor trace to Forced.run on its blocks",
+        "A successful land with p < c and the frontier record; land supplies c < h, the cut check and the FI bounds"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-b016de76dbc0a211",
+        "CURRENT_EN-8b8d537df0bc273e",
+        "CURRENT_EN-8d4e69da306a2092",
+        "CURRENT_EN-2e7fa6e510a4d3cb",
+        "CURRENT_EN-d8115e739dafa920",
+        "CURRENT_EN-bdb26df368637106"
+      ],
+      "scope": "At actual c the guest cut has the saved EL hash, Comet hash and FI cursor. The remaining h − c blocks link to c, the FI run resumes at the actual head and consumes exactly the interval to the new head. The joint run preserves the previous records and SignalService checkpoints and makes the new root readable by the Bridge."
     },
     {
       "module": "EtnaProofs.Funds",
@@ -1330,6 +1403,20 @@
         "CURRENT_EN-2e7fa6e510a4d3cb"
       ],
       "scope": "The witness indexes of the blocks that move the cursor along such a run are exactly c₀, c₀ + 1, …, up to its last cursor: each entry once, in queue order."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.run_drop",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {cursor : Nat}\n  {blocks : List Etna.Design.Forced.Block} {cursors : List Nat},\n  Etna.Design.Forced.run origin cursor blocks = Option.some cursors →\n    ∀ {count after : Nat},\n      (cursor :: cursors)[count]? = Option.some after →\n        Etna.Design.Forced.run origin after (List.drop count blocks) = Option.some (List.drop count cursors)",
+      "assumptions": [
+        "A successful decoded Forced.run supplies the cursor at the cut"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-2e7fa6e510a4d3cb"
+      ],
+      "scope": "Resuming the FI run at the cut’s cursor processes exactly the remaining blocks and returns exactly the remaining cursors."
     },
     {
       "module": "EtnaProofs.Forced",

@@ -7,8 +7,8 @@ namespace Etna.Design.Land
 open PerBlockCommittee PerBlockGuest LandingSegment L2StakingProtocol
 
 /-- `land` accepts exactly when the current generation, its start height and the records at p
-and c exist and every check of steps 1 to 6 passes, in the reference order. It then makes
-step 7's update and nothing else: lastCheckpoint, the FI head, h's record with parent c, and
+and c exist, every check of steps 1 to 6 passes and SignalService accepts the checkpoint.
+It then makes step 7's update and nothing else: lastCheckpoint, the FI head, h's record with parent c, and
 h's SignalService checkpoint. The call takes no caller or value. -/
 theorem land_spec {rules : LandRules} {env : L1Env} {inbox next : Inbox} {input : LandInput}
     {leaves : List Hash} {proof : List UInt8} :
@@ -33,7 +33,7 @@ theorem land_spec {rules : LandRules} {env : L1Env} {inbox next : Inbox} {input 
           1 ≤ env.blobs.length ∧ env.blobs.length ≤ 6 ∧
           rules.verifyProof
             (rules.statementHash (statement rules env generation input origin leaves)) proof =
-              true) ∧
+              true ∧ input.lastStateRoot ≠ 0 ∧ env.signalServiceWriteOK = true) ∧
         next = { inbox with
           checkpoint := input.lastHeight, checkpointHash := input.lastBlockHash,
           fiHead := input.forcedInclusionHead,
@@ -57,6 +57,54 @@ theorem land_spec {rules : LandRules} {env : L1Env} {inbox next : Inbox} {input 
     rw [hGen, hStart, hOrigin, hCurrent]
     dsimp only
     exact ite_eq_left checks
+
+/-- A failed checkpoint write reverts the entire landing, including its Inbox updates. -/
+theorem land_checkpoint_write_reverts {rules : LandRules} {env : L1Env} {inbox : Inbox}
+    {input : LandInput} {leaves : List Hash} {proof : List UInt8}
+    (failed : input.lastStateRoot = 0 ∨ env.signalServiceWriteOK = false) :
+    (land rules env inbox input leaves proof).getD inbox = inbox := by
+  cases result : land rules env inbox input leaves proof with
+  | none => rfl
+  | some next =>
+    obtain ⟨_, _, _, _, _, _, _, _, checks, _⟩ := land_spec.mp result
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, root, writer⟩ := checks
+    rcases failed with zero | denied
+    · exact (root zero).elim
+    · rw [denied] at writer
+      contradiction
+
+/-- An accepted transaction can use the same input, cuts, blobs and proof after a competing
+landing, provided its reference and origin remain valid and the new frontier matches its cut. -/
+theorem land_reuses_proof_at_cut {rules : LandRules} {preparedEnv env : L1Env}
+    {base prepared inbox : Inbox} {input : LandInput} {leaves : List Hash} {proof : List UInt8}
+    {tip : Checkpoint}
+    (preparedOK : land rules preparedEnv base input leaves proof = some prepared)
+    (sameGeneration : inbox.generation = base.generation)
+    (sameStart : inbox.generationStartHeight = base.generationStartHeight)
+    (sameOrigin : inbox.landingAt input.parentHeight = base.landingAt input.parentHeight)
+    (sameReference : env.blockHash input.l1ReferenceBlockNumber =
+      preparedEnv.blockHash input.l1ReferenceBlockNumber)
+    (sameBlobs : env.blobs = preparedEnv.blobs)
+    (past : input.l1ReferenceBlockNumber < env.blockNumber)
+    (writer : env.signalServiceWriteOK = true)
+    (frontier : MatchesLandingCut rules inbox input leaves tip) :
+    ∃ next, land rules env inbox input leaves proof = some next := by
+  obtain ⟨generation, start, origin, _, hGen, hStart, hOrigin, _, checks, _⟩ :=
+    land_spec.mp preparedOK
+  obtain ⟨startLe, -, -, bounded, batch, elNonzero, originGen, length, -, -, -, -, -, -, readable,
+    blobsLow, blobsHigh, verified, rootNonzero, -⟩ := checks
+  obtain ⟨atTip, overlap, beforeEnd, tipCursor, cut, headLow, headHigh, headDelta⟩ := frontier
+  have sameStatement : statement rules env generation input origin leaves =
+      statement rules preparedEnv generation input origin leaves := by
+    simp only [statement, sameReference, sameBlobs]
+  have accepted : rules.verifyProof
+      (rules.statementHash (statement rules env generation input origin leaves)) proof = true := by
+    simpa only [sameStatement] using verified
+  refine ⟨_, land_spec.mpr ⟨generation, start, origin, tip, sameGeneration.trans hGen,
+    sameStart.trans hStart, sameOrigin.trans hOrigin, atTip, ?_, rfl⟩⟩
+  exact ⟨startLe, Nat.le_of_lt overlap, beforeEnd, bounded, batch, elNonzero, originGen, length,
+    tipCursor, Or.inr cut, headLow, headHigh, headDelta, past, by simpa only [sameReference] using readable,
+    by simpa only [sameBlobs] using blobsLow, by simpa only [sameBlobs] using blobsHigh, accepted, rootNonzero, writer⟩
 
 private theorem landingAt_height {inbox : Inbox} {height : Nat} {record : Checkpoint}
     (found : inbox.landingAt height = some record) : record.height = height := by
@@ -97,7 +145,7 @@ private theorem land_invariant {strict : Prop} {rules : LandRules} {env : L1Env}
     (hashes : strict → LandedHashNonzero rules) (inv : Invariant strict inbox)
     (accepted : land rules env inbox input leaves proof = some next) : Invariant strict next := by
   obtain ⟨generation, _, origin, _, hGen, -, -, -, checks, rfl⟩ := land_spec.mp accepted
-  obtain ⟨-, -, -, bound, -, -, -, -, -, -, -, headTail, -, -, -, -, -, verified⟩ := checks
+  obtain ⟨-, -, -, bound, -, -, -, -, -, -, -, headTail, -, -, -, -, -, verified, -, -⟩ := checks
   obtain ⟨g, _, hg, origins, fits, -, -, -, -, -⟩ := inv
   exact ⟨g, ⟨input.lastHeight, input.lastBlockHash, input.lastCometHash,
     input.forcedInclusionHead, generation, inbox.checkpoint⟩, hg, origins, fits, bound,
@@ -331,10 +379,10 @@ theorem recovery_lands_again {rules : LandRules} {guest : GuestRules} {valid : E
     signs
   rw [recOrigin] at origin'At
   cases origin'At
-  obtain ⟨record', record'At, low, high, step, executed⟩ := executes
+  obtain ⟨record', record'At, low, high, step, executed, nonzeroRoot⟩ := executes
   rw [recordAt'] at record'At
   cases record'At
-  obtain ⟨past, readable, holds, blobsLow, blobsHigh⟩ := l1
+  obtain ⟨past, readable, holds, blobsLow, blobsHigh, writer⟩ := l1
   rw [recOrigin] at holds
   rw [recC] at executed
   rw [originHeight] at quorum
@@ -364,7 +412,7 @@ theorem recovery_lands_again {rules : LandRules} {guest : GuestRules} {valid : E
     show 0 = inbox.checkpoint + 1 - inbox.checkpoint - 1 by omega, cursor,
     Or.inl (Nat.le_refl _), low, high,
     show next.cursor - inbox.fiHead ≤ inbox.checkpoint + 1 - inbox.checkpoint by omega,
-    past, readable, blobsLow, blobsHigh, verified⟩
+    past, readable, blobsLow, blobsHigh, verified, nonzeroRoot, writer⟩
 
 private theorem landedInput_some {blocks : List SegmentBlock} {height : Nat}
     {input : DecisionInput} (read : landedInput blocks height = some input) :

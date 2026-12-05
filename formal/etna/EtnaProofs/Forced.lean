@@ -201,6 +201,24 @@ theorem run_consumes_in_order {origin : GenerationOrigin} {c : Nat} {blocks : Li
       rw [this, List.range'_succ]
       simp [hw, index]
 
+/-- A validated FI trace can resume after any cut, using the cursor at that cut. -/
+theorem run_drop {origin : GenerationOrigin} {cursor : Nat} {blocks : List Block}
+    {cursors : List Nat} (ok : run origin cursor blocks = some cursors)
+    {count after : Nat} (atCut : (cursor :: cursors)[count]? = some after) :
+    run origin after (blocks.drop count) = some (cursors.drop count) := by
+  induction count generalizing cursor blocks cursors with
+  | zero =>
+    have same : cursor = after := by simpa using atCut
+    simpa [same] using ok
+  | succ count ih =>
+    cases blocks with
+    | nil =>
+      have empty : cursors = [] := by simpa [run] using ok.symm
+      simp [empty] at atCut
+    | cons b rest =>
+      obtain ⟨next, tail, _, restOK, rfl⟩ := run_cons ok
+      simpa only [List.drop_succ_cons] using ih restOK (by simpa using atCut)
+
 /-- Every block of a run whose anchor shows the head entry due under the generation's origin
 record, with the head below the tail, consumes that entry (FI-7.3-1, FI-7.2-10). -/
 theorem run_serves_due_head {origin : GenerationOrigin} {c : Nat} {blocks : List Block}

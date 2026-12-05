@@ -1,5 +1,7 @@
 import EtnaModel.Funds
 import EtnaProofs.Land
+import EtnaProofs.Forced
+import EtnaProofs.LandingSegment
 import EtnaProofs.Bridge
 
 namespace Etna.Design.Funds
@@ -97,7 +99,7 @@ theorem reachable_checkpoints_certified {rules : LandRules} {guest : GuestRules}
     obtain ⟨records, signals⟩ := ih
     rcases step_cases step with ⟨env, input, leaves, proof, accepted⟩ | ⟨-, same, sameSignals⟩
     · obtain ⟨generation, _, origin, _, -, -, originAt, -, checks, rfl⟩ := land_spec.mp accepted
-      obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, verified⟩ := checks
+      obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, verified, -, -⟩ := checks
       have chained := records origin (List.mem_of_find?_eq_some originAt)
       have certified := sound _ _ verified
       refine ⟨fun record listed ↦ ?_, fun signal listed ↦ ?_⟩
@@ -173,6 +175,132 @@ private theorem run_reachable {rules : LandRules} {config : L2Config}
   | start reachable => exact reachable
   | inboxCall _ step ih => exact .step ih step
   | bridgeCall _ _ ih => exact ih
+
+/-- An overlapping `land` appends just the suffix above actual c. The guest's cut binds c's
+EL and Comet hashes and FI cursor. The suffix starts at that cursor, consumes exactly the
+remaining interval up to the new head, and leaves the new checkpoint readable by Bridge. -/
+theorem overlap_settles_suffix {rules : LandRules} {guest : GuestRules}
+    {valid : ExecutionValid} {forcedInput : Statement → LandingSegment.SegmentBlock → Forced.Block}
+    {config : L2Config} {beacon : Nat → Option Hash} {genesisHeight startHash : Nat}
+    {inbox next : Inbox} {calls : List ((Nat → Option Hash) × Bridge.Call)}
+    {env : L1Env} {input : LandInput} {leaves : List Hash} {proof : List UInt8}
+    {generation : Nat} {tip : Checkpoint}
+    (sound : VerifierSound rules guest valid) (checksFI : ExecutionChecksFI guest valid forcedInput)
+    (run : Run rules config beacon genesisHeight startHash inbox calls)
+    (gen : inbox.generation = some generation)
+    (atTip : inbox.landingAt inbox.checkpoint = some tip)
+    (pBelow : input.parentHeight < inbox.checkpoint)
+    (binding : LandingCutBinding rules generation input inbox.checkpoint leaves tip)
+    (accepted : land rules env inbox input leaves proof = some next) :
+    let count := inbox.checkpoint - input.parentHeight
+    ∃ (record : Checkpoint) (origin : PerBlockCommittee.GenerationOrigin) (keys : List Hash)
+      (segment : LandingSegment.Segment) (cursors : List Nat),
+      inbox.landingAt input.parentHeight = some record ∧
+      let st := statement rules env generation input record leaves
+      guest.openOrigin st.referenceHash st.generation = some origin ∧
+      CertifiesSegment rules guest valid origin st keys segment cursors ∧
+      (∃ cut : LandingSegment.SegmentBlock,
+        segment.blocks[count - 1]? = some cut ∧ cut.header.height = inbox.checkpoint ∧
+        cut.elHash = tip.elHash ∧ cut.cometHash = tip.cometHash ∧
+        cursors[count - 1]? = some inbox.fiHead) ∧
+      (segment.blocks.drop count).length = input.lastHeight - inbox.checkpoint ∧
+      ((segment.blocks.drop count).head?.map (·.header.lastBlockHash)) = some (some tip.cometHash) ∧
+      Forced.run origin inbox.fiHead ((segment.blocks.map (forcedInput st)).drop count) =
+        some (cursors.drop count) ∧
+      Forced.consumed inbox.fiHead ((segment.blocks.map (forcedInput st)).drop count)
+        (cursors.drop count) = List.range' inbox.fiHead (next.fiHead - inbox.fiHead) ∧
+      next.checkpoint = input.lastHeight ∧ next.fiHead = input.forcedInclusionHead ∧
+      next.landings = landedRecord st inbox.checkpoint :: inbox.landings ∧
+      (∀ height ≤ inbox.checkpoint, next.landingAt height = inbox.landingAt height) ∧
+      (∀ height signal, inbox.signalAt height = some signal → next.signalAt height = some signal) ∧
+      stateRoot config beacon (checkpointStore next) input.lastHeight = some input.lastStateRoot ∧
+      Run rules config beacon genesisHeight startHash next calls := by
+  obtain ⟨g, _, record, current, hGen, _, atOrigin, atCurrent, checks, nextState⟩ :=
+    land_spec.mp accepted
+  have sameGen : g = generation := Option.some.inj (hGen.symm.trans gen)
+  subst g
+  have sameTip : current = tip := Option.some.inj (atCurrent.symm.trans atTip)
+  subst current
+  obtain ⟨-, -, cBelow, heightBound, -, -, -, leafCount, tipCursor, checkCut, -, -, -, -, -, -, -,
+    verified, rootNonzero, -⟩ := checks
+  have actualLeaf := checkCut.resolve_left (by omega)
+  let st := statement rules env generation input record leaves
+  obtain ⟨origin, opened, certified⟩ := sound st proof verified
+  obtain ⟨keys, segment, cursors, certifiedSegment⟩ := certified
+  have ⟨segOK, start, _, cursorsLen, terminalCursor, cutHash, executed⟩ := certifiedSegment
+  let count := inbox.checkpoint - input.parentHeight
+  let index := count - 1
+  have countEq : count = index + 1 := by dsimp [index, count]; omega
+  have leafInRange : index < leaves.length := by dsimp [index, count]; omega
+  have leavesEq : leaves = interiorLeaves rules segment cursors := binding.1 _ cutHash
+  have inZip : index < (segment.blocks.zip cursors).dropLast.length := by
+    simpa only [leavesEq, interiorLeaves, List.length_map] using leafInRange
+  have nextWithin : index + 1 < segment.blocks.length := by
+    rw [List.length_dropLast, List.length_zip, cursorsLen, Nat.min_self] at inZip
+    omega
+  have segmentLength : segment.blocks.length = input.lastHeight - input.parentHeight := by
+    have lengths := congrArg List.length leavesEq
+    simp only [interiorLeaves, List.length_map, List.length_dropLast, List.length_zip,
+      cursorsLen, Nat.min_self] at lengths
+    omega
+  have suffixLength : (segment.blocks.drop count).length = input.lastHeight - inbox.checkpoint := by
+    rw [List.length_drop, segmentLength]
+    dsimp [count]
+    omega
+  have blockWithin : index < segment.blocks.length := by omega
+  have cursorWithin : index < cursors.length := by omega
+  have startHeight : segment.checkpoint.height = input.parentHeight :=
+    congrArg PerBlockGuest.ProofCheckpoint.height start
+  have atBlock := LandingSegment.accepted_segment_block_at segOK blockWithin
+  have heightAtCut : segment.blocks[index].header.height = inbox.checkpoint := by
+    rw [atBlock.1, startHeight]
+    dsimp [index, count]
+    omega
+  have openedLeaf : (interiorLeaves rules segment cursors)[index]? =
+      some (rules.cutLeaf inbox.checkpoint segment.blocks[index].elHash
+        segment.blocks[index].cometHash cursors[index]) := by
+    rw [List.getElem?_eq_getElem (by simpa only [interiorLeaves, List.length_map] using inZip)]
+    simp only [interiorLeaves, List.getElem_map, List.getElem_dropLast, List.getElem_zip,
+      heightAtCut]
+  have leafEq : rules.cutLeaf inbox.checkpoint tip.elHash tip.cometHash tip.cursor =
+      rules.cutLeaf inbox.checkpoint segment.blocks[index].elHash segment.blocks[index].cometHash
+        cursors[index] := by
+    rw [← leavesEq] at openedLeaf
+    exact Option.some.inj (actualLeaf.symm.trans openedLeaf)
+  obtain ⟨el, comet, cursor⟩ := binding.2 _ _ _ leafEq
+  have firstLinks : ((segment.blocks.drop count).head?.map (·.header.lastBlockHash)) =
+      some (some tip.cometHash) := by
+    rw [List.head?_eq_getElem?, List.getElem?_drop, Nat.add_zero, countEq,
+      List.getElem?_eq_getElem nextWithin]
+    simp only [Option.map_some, atBlock.2 nextWithin, comet]
+  have cursorAtCut : (record.cursor :: cursors)[count]? = some inbox.fiHead := by
+    rw [countEq, List.getElem?_cons_succ, List.getElem?_eq_getElem cursorWithin, cursor, tipCursor]
+  have fiOK := checksFI st segment cursors origin opened executed
+  have fiSuffix := Forced.run_drop fiOK cursorAtCut
+  have suffixLast : (cursors.drop count).getLast? = some input.forcedInclusionHead := by
+    rw [List.getLast?_eq_getElem?, List.length_drop, List.getElem?_drop]
+    have lastIndex : count + (cursors.length - count - 1) = cursors.length - 1 := by omega
+    rw [lastIndex, ← List.getLast?_eq_getElem?]
+    exact terminalCursor
+  have settles := Forced.run_consumes_in_order fiSuffix
+  simp only [List.getLastD_eq_getLast?, suffixLast, Option.getD_some] at settles
+  have step : Step rules inbox next := .landed accepted
+  obtain ⟨_, priorLandings, priorSignals⟩ := checkpoints_only_grow (run_reachable run) step
+  have readable : stateRoot config beacon (checkpointStore next) input.lastHeight =
+      some input.lastStateRoot := by
+    rw [nextState]
+    simp [stateRoot, checkpointStateRoot, checkpointStore, heightBound, rootNonzero]
+  have resulting := Run.inboxCall run step
+  refine ⟨record, origin, keys, segment, cursors, atOrigin, opened, certifiedSegment, ?_,
+    suffixLength, firstLinks, fiSuffix, ?_, ?_, ?_, ?_, priorLandings, priorSignals, readable,
+    resulting⟩
+  · exact ⟨segment.blocks[index], List.getElem?_eq_getElem blockWithin, heightAtCut, el, comet,
+      by rw [List.getElem?_eq_getElem cursorWithin, cursor, tipCursor]⟩
+  · simpa only [nextState] using settles
+  · rw [nextState]
+  · rw [nextState]
+  · rw [nextState]
+    rfl
 
 /-- Each Bridge call of a run read the checkpoint store of an earlier Inbox state, every
 checkpoint of which the Inbox still holds with the same values. -/

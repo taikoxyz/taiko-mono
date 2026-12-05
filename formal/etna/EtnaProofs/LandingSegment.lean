@@ -402,6 +402,19 @@ private theorem acceptSegment_walk {rules : BoundaryRules} {verify : VerifyVote}
   simp only [Bool.and_eq_true] at accepted
   exact accepted.2
 
+/-- An accepted segment fixes each block's height and binds its successor to its Comet hash. -/
+theorem accepted_segment_block_at {rules : BoundaryRules} {verify : VerifyVote}
+    {chainId : String} {origin : GenerationOrigin} {originKeys : List Hash} {seg : Segment}
+    (accepted : acceptSegment rules verify chainId origin originKeys seg = true)
+    {index : Nat} (within : index < seg.blocks.length) :
+    seg.blocks[index].header.height = seg.checkpoint.height + 1 + index ∧
+      ∀ (next : index + 1 < seg.blocks.length),
+        seg.blocks[index + 1].header.lastBlockHash = some seg.blocks[index].cometHash := by
+  have walk := acceptSegment_walk accepted
+  have originLe := (acceptSegment_first accepted).1
+  exact ⟨acceptBlocks_height walk index within,
+    (acceptBlocks_links (by omega) walk index within).2⟩
+
 /-- Composition across landings. Let landing B start at the checkpoint that accepted landing A
 leaves at its terminal block p. Then B's boundary sets for p, p + 1 and p + 2 are the ones A's
 set function gives there, and A and B join into one accepted landing over (p0,h].

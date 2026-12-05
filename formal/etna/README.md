@@ -11,9 +11,10 @@ transitions, their local properties, and the landing proof's committee chain ove
 landings. Under named premises they also cover a governance recovery that lands again and fund
 safety on L1. Fund safety means that every checkpoint the Inbox holds ends a chain of certified
 landings from the start, and that the L1 Bridge accepts proofs only against such checkpoints.
-Forced inclusion is proved for one block and along a run of one generation's blocks, but is not
-tied to landings. The L2 staking ledger's invariants hold along every run of modeled calls and
-block starts, but they are not tied to the committee's supply check. Refinement to the
+An overlapping landing's authenticated cut ties the actual L1 frontier to the guest's FI
+trace and the Bridge's readable checkpoint under the stated adapter obligations. The L2
+staking ledger's invariants hold along every run of modeled calls and block starts, but they
+are not tied to the committee's supply check. Refinement to the
 contracts, the client and the guests remains open.
 
 ## Libraries
@@ -149,8 +150,11 @@ contracts, the client and the guests remains open.
   hash, the slot 285 landing records, the forced-inclusion head and tail and the SignalService
   checkpoints. `land` makes the reference Solidity's checks in order, all before any write:
   range and origin record, leaves, FI head, reference block and blobs, then one verifier call on
-  the statement hash. Hashing, the statement encoding and the verifier are adapters. `Step` is
-  one modeled Inbox call after the start write, and `Reachable` is the start write at S with the
+  the statement hash. The update commits only if the SignalService write succeeds.
+  `land_checkpoint_write_reverts` proves that a zero state root or a failed write leaves the
+  entire pre-call state in place. Hashing, the statement encoding, the verifier and the
+  SignalService write permission are adapters. `Step` is one modeled Inbox call after the start
+  write, and `Reachable` is the start write at S with the
   start's hash followed by any sequence of steps. From every reachable Inbox state, the owner's
   `recoverWithFallback` succeeds while the generation, the nonce and R's words fit, and so does
   `setFallbackKeys` with valid keys followed by `recover`. Either writes the next origin at c
@@ -171,8 +175,8 @@ contracts, the client and the guests remains open.
     those keys, running stock CometBFT from the generation's genesis, discharge it.
   - `ExecutionLive`: a valid block c + 1 exists that consumes at most the next queued FI entry.
     The L2 execution layer and proposers discharge it.
-  - `L1Live`: the reference block is past, readable and holds the origin record, and the
-    transaction carries 1 to 6 blobs. L1 and the lander discharge it.
+  - `L1Live`: the reference block is past, readable and holds the origin record, the transaction
+    carries 1 to 6 blobs, and the SignalService write is permitted. L1 and the lander discharge it.
 
   No premise is about the old generation's staking state, validator set or pending updates.
   After `recoverWithFallback`, while the landed anchors prove the sentinel, the guest and the
@@ -209,6 +213,18 @@ contracts, the client and the guests remains open.
     It was processed with a proof whose Merkle check passes against the state root of a
     certified checkpoint that the Inbox still holds. The proof composes
     `consumed_message_was_verified` with the custody theorem.
+
+  `land_reuses_proof_at_cut` shows that an initially accepted input, leaf vector, blob list
+  and proof can be used unchanged at a competing frontier c with p < c < h. It requires the
+  authenticated origin, generation, reference and transaction data to remain valid and the
+  actual frontier checks to pass. `overlap_settles_suffix` proves in the joint Inbox
+  and Bridge run that the guest cut at c matches both EL and Comet hashes and the FI cursor of
+  c's record, the first new header links to that Comet hash, and only (c,h] extends the stored
+  frontier. The FI trace resumes at the actual L1 head, consumes exactly the remaining interval,
+  and ends at the new L1 head. The new state root is readable by Bridge and the previous records
+  and roots remain available. This uses `VerifierSound`, transaction-local cut and leaf binding,
+  and `ExecutionChecksFI`, which the guest/EL adapter must discharge by matching the certified
+  cursor trace to `Forced.run` on the same blocks.
 
   The premises are few, and none is about consensus. No theorem assumes an honest majority, a
   signer count or stake, so each holds whatever the committee or the fallback key set signs:
@@ -300,8 +316,8 @@ contracts, the client and the guests remains open.
   due consumes it. Canonical parsing and signatures, the raw bytes' hash, transaction 0, the
   storage proof and the given-list build are adapter outputs. Regressions show one entry and
   anchor due under one generation's record and not under another's, and run four blocks under
-  both records. Certified landings are not tied to a run, so the Inbox head after a landing
-  (FI-7.2-1) stays open, and so do admission and sweeping (7.1).
+  both records. `overlap_settles_suffix` uses `run_drop` to bind overlapping landings to
+  the cursor trace under `ExecutionChecksFI`. Admission and sweeping (7.1) stay open.
 
 Cryptographic authentication, block-start gas and receipts, and refinement to the contracts,
 client or proof guests remain external. Bridge fees, quotas, recall and rollback, the switching

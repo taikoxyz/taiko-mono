@@ -49,23 +49,23 @@ private def guest : GuestRules :=
     fun hash generation ↦ if hash = 5020 then [origin0, origin1][generation]? else none⟩
 
 private def leafOf (height : Nat) (elHash cometHash : Hash) (head : Nat) : Hash :=
-  height + 1000 * elHash + 1000000 * cometHash + 1000000000 * head
+  if height = 101 ∧ elHash = 701 ∧ cometHash = 801 ∧ head = 1 then 1 else 0
 
-private def cutOf (generation p h : Nat) (leaves : List Hash) : Hash :=
-  generation + 3 * p + 5 * h + 7 * leaves.sum
+private def cutOf (_generation _p _h : Nat) (leaves : List Hash) : Hash :=
+  if leaves = [1] then 1 else 0
 
-private def env : L1Env := ⟨1000, fun n ↦ if n < 1000 then 5000 + n else 0, [7]⟩
+private def env : L1Env := ⟨1000, fun n ↦ if n < 1000 then 5000 + n else 0, [7], true⟩
 
 private def startRec : Checkpoint := startRecord 100 900
-private def recordA : Checkpoint := ⟨101, 701, 801, 0, 0, 100⟩
-private def leaf101 : Hash := leafOf 101 701 801 0
+private def recordA : Checkpoint := ⟨101, 701, 801, 1, 0, 100⟩
+private def leaf101 : Hash := leafOf 101 701 801 1
 
 /-- Block x of generation 0 has state root 400 + x; generation 1's block 102 has 512. -/
-private def stA : Statement := ⟨0, ⟨100, 101, 701, 801, 501, 20, 0⟩, startRec, 5020, 7,
+private def stA : Statement := ⟨0, ⟨100, 101, 701, 801, 501, 20, 1⟩, startRec, 5020, 7,
   cutOf 0 100 101 []⟩
-private def stB : Statement := ⟨0, ⟨100, 102, 702, 802, 502, 20, 0⟩, startRec, 5020, 7,
+private def stB : Statement := ⟨0, ⟨100, 102, 702, 802, 502, 20, 2⟩, startRec, 5020, 7,
   cutOf 0 100 102 [leaf101]⟩
-private def stC : Statement := ⟨1, ⟨101, 102, 712, 812, 512, 20, 0⟩, recordA, 5020, 7,
+private def stC : Statement := ⟨1, ⟨101, 102, 712, 812, 512, 20, 2⟩, recordA, 5020, 7,
   cutOf 1 101 102 []⟩
 
 private def certified : List Statement := [stA, stB, stC]
@@ -75,7 +75,32 @@ private def rules : LandRules :=
   ⟨leafOf, cutOf, List.sum, fun st ↦ if st ∈ certified then 1 else 0,
     fun hash proof ↦ hash == 1 && proof == [1], 8⟩
 
-private def valid : ExecutionValid := fun st _ _ ↦ st ∈ certified
+private def valid : ExecutionValid := fun st segment cursors ↦
+  (st = stA ∧ segment.blocks = [b101] ∧ cursors = [1]) ∨
+  (st = stB ∧ segment.blocks = [b101, b102] ∧ cursors = [1, 2]) ∨
+  (st = stC ∧ segment.blocks = [r102] ∧ cursors = [2])
+
+private def forcedInput (_ : Statement) (b : SegmentBlock) : Forced.Block :=
+  let index := b.header.height - 101
+  let hash := 30 + index
+  ⟨200, 2, some ⟨index, ⟨hash, 10, 5⟩, true, hash, 1, true, some hash, true, 1⟩,
+    .completedRetained⟩
+
+private theorem checksFI : ExecutionChecksFI guest valid forcedInput := by
+  intro st segment cursors origin opened executed
+  rcases executed with ⟨rfl, blocks, trace⟩ | ⟨rfl, blocks, trace⟩ | ⟨rfl, blocks, trace⟩
+  · change some origin0 = some origin at opened
+    cases Option.some.inj opened
+    rw [blocks, trace]
+    decide
+  · change some origin0 = some origin at opened
+    cases Option.some.inj opened
+    rw [blocks, trace]
+    decide
+  · change some origin1 = some origin at opened
+    cases Option.some.inj opened
+    rw [blocks, trace]
+    decide
 
 private theorem only_certified {st : Statement} {proof : List UInt8}
     (accepted : rules.verifyProof (rules.statementHash st) proof = true) : st ∈ certified := by
@@ -86,22 +111,25 @@ private theorem only_certified {st : Statement} {proof : List UInt8}
 private theorem sound : VerifierSound rules guest valid := by
   intro st proof accepted
   rcases List.mem_cons.mp (only_certified accepted) with rfl | listed
-  · exact ⟨origin0, by decide, [keyA], ⟨⟨100, 900, 0⟩, ⟨[], []⟩, [b101]⟩, [0],
-      by decide +kernel, rfl, by decide, rfl, rfl, rfl, show stA ∈ certified by decide⟩
+  · exact ⟨origin0, by decide, [keyA], ⟨⟨100, 900, 0⟩, ⟨[], []⟩, [b101]⟩, [1],
+      by decide +kernel, rfl, by decide, rfl, rfl, rfl, by unfold valid; decide⟩
   rcases List.mem_cons.mp listed with rfl | listed
-  · exact ⟨origin0, by decide, [keyA], ⟨⟨100, 900, 0⟩, ⟨[], []⟩, [b101, b102]⟩, [0, 0],
-      by decide +kernel, rfl, by decide, rfl, rfl, rfl, show stB ∈ certified by decide⟩
+  · exact ⟨origin0, by decide, [keyA], ⟨⟨100, 900, 0⟩, ⟨[], []⟩, [b101, b102]⟩, [1, 2],
+      by decide +kernel, rfl, by decide, rfl, rfl, rfl, by unfold valid; decide⟩
   rcases List.mem_cons.mp listed with rfl | listed
-  · exact ⟨origin1, by decide, [keyA], ⟨⟨101, 701, 801⟩, ⟨[], []⟩, [r102]⟩, [0],
-      by decide +kernel, rfl, by decide, rfl, rfl, rfl, show stC ∈ certified by decide⟩
+  · exact ⟨origin1, by decide, [keyA], ⟨⟨101, 701, 801⟩, ⟨[], []⟩, [r102]⟩, [2],
+      by decide +kernel, rfl, by decide, rfl, rfl, rfl, by unfold valid; decide⟩
   exact absurd listed List.not_mem_nil
 
 /-! The runs. Each state is the call's result. -/
 
 private def inbox0 : Inbox := { owner := 20, settings := ⟨[keyA], 10, 1⟩, timing := ⟨60, 1152⟩ }
 private def started : Inbox := (start inbox0 100 20 200 900).getD inbox0
-private def landedA : Inbox := (land rules env started stA.input [] [1]).getD started
-private def landedB : Inbox := (land rules env landedA stB.input [leaf101] [1]).getD landedA
+private def queuedOnce : Inbox := (saveForcedInclusion started).getD started
+private def queued : Inbox := (saveForcedInclusion queuedOnce).getD queuedOnce
+private def laterEnv : L1Env := { env with blockNumber := 1001 }
+private def landedA : Inbox := (land rules env queued stA.input [] [1]).getD queued
+private def landedB : Inbox := (land rules laterEnv landedA stB.input [leaf101] [1]).getD landedA
 private def sentinelSet : Inbox := { landedA with settings := ⟨[keyA], 10, forceFallback⟩ }
 private def recovered : Inbox :=
   (recover sentinelSet 20 30 300 ⟨0, 101, 0, 400⟩).getD sentinelSet
@@ -111,12 +139,17 @@ private theorem reachedStart : Reachable rules 100 900 started :=
   .start (owner := 20) (settings := ⟨[keyA], 10, 1⟩) (timing := ⟨60, 1152⟩) (nonce := 0)
     (l1Block := 20) (timestamp := 200) (by decide)
 
+private theorem reachedQueued : Reachable rules 100 900 queued := by
+  have once : Reachable rules 100 900 queuedOnce :=
+    .step reachedStart (.saveForcedInclusion (by decide))
+  exact .step once (.saveForcedInclusion (by decide))
+
 private theorem reachedA : Reachable rules 100 900 landedA :=
-  .step reachedStart (.landed (env := env) (input := stA.input) (leaves := []) (proof := [1])
+  .step reachedQueued (.landed (env := env) (input := stA.input) (leaves := []) (proof := [1])
     (by decide))
 
 private theorem reachedB : Reachable rules 100 900 landedB :=
-  .step reachedA (.landed (env := env) (input := stB.input) (leaves := [leaf101]) (proof := [1])
+  .step reachedA (.landed (env := laterEnv) (input := stB.input) (leaves := [leaf101]) (proof := [1])
     (by decide))
 
 private theorem reachedSentinel : Reachable rules 100 900 sentinelSet :=
@@ -133,7 +166,7 @@ private theorem reachedC : Reachable rules 100 900 landedC :=
 
 -- Two landings from p = 100: the second names actual parent c = 101. Both saved checkpoints
 -- are certified, each at the end of a chain from the start record.
-example : landedB.landings = [⟨102, 702, 802, 0, 0, 101⟩, recordA, startRec] ∧
+example : landedB.landings = [⟨102, 702, 802, 2, 0, 101⟩, recordA, startRec] ∧
     landedB.signals = [⟨102, 702, 502⟩, ⟨101, 701, 501⟩] := by decide
 
 example : ∀ signal ∈ landedB.signals, CertifiedCheckpoint rules guest valid startRec signal :=
@@ -143,10 +176,10 @@ example : ∀ signal ∈ landedB.signals, CertifiedCheckpoint rules guest valid 
 -- origin is generation 0's record there, so its chain runs through landing (100, 101] to the
 -- start record.
 example : recovered.generationStartHeight = some 101 ∧ recovered.checkpoint = 101 ∧
-    landedC.landings = [⟨102, 712, 812, 0, 1, 101⟩, recordA, startRec] ∧
+    landedC.landings = [⟨102, 712, 812, 2, 1, 101⟩, recordA, startRec] ∧
     landedC.signals = [⟨102, 712, 512⟩, ⟨101, 701, 501⟩] := by decide
 
-example : CertifiedChain rules guest valid startRec ⟨102, 712, 812, 0, 1, 101⟩ :=
+example : CertifiedChain rules guest valid startRec ⟨102, 712, 812, 2, 1, 101⟩ :=
   .landed (st := stC) (.landed (st := stA) .root (sound stA [1] (by decide)))
     (sound stC [1] (by decide))
 
@@ -162,6 +195,43 @@ private def adapters : Bridge.Adapters := ⟨fun root slot proof ↦ slot < 10 &
 private def fresh : Bridge.Contracts := ⟨fun _ ↦ .new⟩
 private def resolveB : Nat → Option Hash := stateRoot l1 beacon (checkpointStore landedB)
 
+private theorem matchesCut : MatchesLandingCut rules landedA stB.input [leaf101] recordA := by
+  unfold MatchesLandingCut
+  decide
+
+private theorem bindsCut : LandingCutBinding rules 0 stB.input landedA.checkpoint [leaf101] recordA := by
+  constructor
+  · intro other sameHash
+    by_cases equal : other = [1]
+    · simp [leaf101, leafOf, equal]
+    · change cutOf 0 100 102 [1] = cutOf 0 100 102 other at sameHash
+      simp [cutOf, equal] at sameHash
+  · intro elHash cometHash cursor sameHash
+    change leafOf 101 701 801 1 = leafOf 101 elHash cometHash cursor at sameHash
+    simpa [leafOf, recordA] using sameHash
+
+-- The exact same input, leaf vector and proof can land from p before the competitor or above
+-- c after it. The competitor already consumed entry 0, so the overlapping landing consumes entry 1.
+private def prepared : Inbox := (land rules env queued stB.input [leaf101] [1]).getD queued
+
+private theorem replayed : land rules laterEnv landedA stB.input [leaf101] [1] = some landedB := by
+  obtain ⟨next, result⟩ := land_reuses_proof_at_cut (base := queued) (preparedEnv := env)
+    (env := laterEnv) (proof := [1])
+    (prepared := prepared) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) rfl matchesCut
+  simp only [landedB, result, Option.getD_some]
+
+private theorem stitched :
+    landedB.fiHead = 2 ∧ landedB.landingAt 101 = some recordA ∧ resolveB 102 = some 502 ∧
+      Run rules l1 beacon 100 900 landedB [] := by
+  have result := overlap_settles_suffix (forcedInput := forcedInput)
+    (config := l1) (beacon := beacon) (tip := recordA) (generation := 0) (next := landedB)
+    (input := stB.input) (leaves := [leaf101]) (proof := [1]) sound checksFI
+    (Run.inboxCall (Run.start reachedQueued) (.landed (env := env) (input := stA.input)
+      (leaves := []) (proof := [1]) (by decide))) (by decide) (by decide) (by decide) bindsCut replayed
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, -, head, -, keeps, -, root, run⟩ := result
+  exact ⟨head, (keeps 101 (by decide)).trans (by decide), root, run⟩
+
 /-- Message 7 is proven against checkpoint 102's state root 502; message 8 against the root 77
 at block id 103, where the Inbox saved no checkpoint. -/
 private def calls : List ((Nat → Option Hash) × Bridge.Call) :=
@@ -170,7 +240,7 @@ private def calls : List ((Nat → Option Hash) × Bridge.Call) :=
 
 private theorem joint : Run rules l1 beacon 100 900 landedB calls :=
   .bridgeCall (.processMessage 8 (some ⟨103, 77, 77⟩) true)
-    (.bridgeCall (.processMessage 7 (some ⟨102, 502, 502⟩) true) (.start reachedB))
+    (.bridgeCall (.processMessage 7 (some ⟨102, 502, 502⟩) true) stitched.2.2.2)
 
 -- Message 7 is processed. Message 8 reverts and stays NEW: its root is no saved checkpoint, and
 -- only an L2 configuration would read the EIP-4788 root.

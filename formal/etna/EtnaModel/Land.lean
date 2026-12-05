@@ -1,5 +1,6 @@
 import EtnaModel.L2StakingProtocol
 import EtnaModel.LandingSegment
+import EtnaModel.Forced
 
 /-! The L1 `land` transition (6.1) on the Inbox slice of `L2StakingProtocol`, the calls that
 reach an Inbox state from the start write, and the premises that say what a verified landing
@@ -51,6 +52,8 @@ structure L1Env where
   blockHash : Nat → Hash
   /-- The transaction's blob versioned hashes in index order. -/
   blobs : List Hash
+  /-- Whether the configured SignalService permits the checkpoint write. -/
+  signalServiceWriteOK : Bool
 
 /-- Step 6's statement for a landing of `generation` from p's record `origin`. -/
 def statement (rules : LandRules) (env : L1Env) (generation : Nat) (input : LandInput)
@@ -87,8 +90,10 @@ def land (rules : LandRules) (env : L1Env) (inbox : Inbox) (input : LandInput)
         1 ≤ env.blobs.length ∧ env.blobs.length ≤ 6 ∧
         -- 6. Both proofs verify the statement.
         rules.verifyProof (rules.statementHash (statement rules env generation input origin leaves))
-          proof = true then
-      -- 7. The atomic update. The record's parent is c, never p.
+          proof = true ∧
+        -- 7. SignalService.saveCheckpoint must succeed for the atomic update to commit.
+        input.lastStateRoot ≠ 0 ∧ env.signalServiceWriteOK = true then
+      -- The record's parent is c, never p.
       some { inbox with
         checkpoint := h, checkpointHash := input.lastBlockHash, fiHead := headAfter,
         landings := ⟨h, input.lastBlockHash, input.lastCometHash, headAfter, generation, c⟩ ::
@@ -145,6 +150,17 @@ inductive Recovery (committee : Rules) (inbox : Inbox) (l1Block timestamp : Nat)
       recover { inbox with settings } inbox.owner l1Block timestamp authorization = some next →
       Recovery committee inbox l1Block timestamp authorization next
 
+/-- The checks against the actual frontier that can change while the same proof is in flight. -/
+def MatchesLandingCut (rules : LandRules) (inbox : Inbox) (input : LandInput)
+    (leaves : List Hash) (tip : Checkpoint) : Prop :=
+  inbox.landingAt inbox.checkpoint = some tip ∧
+  input.parentHeight < inbox.checkpoint ∧ inbox.checkpoint < input.lastHeight ∧
+  tip.cursor = inbox.fiHead ∧
+  leaves[inbox.checkpoint - input.parentHeight - 1]? =
+    some (rules.cutLeaf inbox.checkpoint tip.elHash tip.cometHash tip.cursor) ∧
+  inbox.fiHead ≤ input.forcedInclusionHead ∧ input.forcedInclusionHead ≤ inbox.fiTail ∧
+  input.forcedInclusionHead - inbox.fiHead ≤ input.lastHeight - inbox.checkpoint
+
 /-! ### What a verified statement means -/
 
 /-- The guest's adapters: the landing segment's, the generation's chain_id (appendix A;
@@ -162,26 +178,50 @@ zk gas, anchors under the reference block, FI consumption from headBefore and th
 binding (PROOF-6.2-20 to PROOF-6.2-45). -/
 abbrev ExecutionValid := Statement → Segment → List Nat → Prop
 
+/-- The FI refinement obligation on the execution adapter. The decoder supplies each certified
+block's queue witness, anchor and singleton result. The cursor trace must come from `Forced.run`
+starting at the proof-origin record's FI cursor. -/
+def ExecutionChecksFI (guest : GuestRules) (valid : ExecutionValid)
+    (forcedInput : Statement → SegmentBlock → Forced.Block) : Prop :=
+  ∀ st segment cursors origin, guest.openOrigin st.referenceHash st.generation = some origin →
+    valid st segment cursors →
+    Forced.run origin st.origin.cursor (segment.blocks.map (forcedInput st)) = some cursors
+
+/-- Binding for this transaction's cut vector and the actual frontier leaf. These are the two
+Keccak/encoding assumptions needed to recover the corresponding decoded fields. -/
+def LandingCutBinding (rules : LandRules) (generation : Nat) (input : LandInput)
+    (c : Nat) (leaves : List Hash) (tip : Checkpoint) : Prop :=
+  (∀ other, rules.cutHash generation input.parentHeight input.lastHeight leaves =
+      rules.cutHash generation input.parentHeight input.lastHeight other → leaves = other) ∧
+  (∀ elHash cometHash cursor, rules.cutLeaf c tip.elHash tip.cometHash tip.cursor =
+      rules.cutLeaf c elHash cometHash cursor →
+      elHash = tip.elHash ∧ cometHash = tip.cometHash ∧ cursor = tip.cursor)
+
 /-- The cut leaves of the heights strictly inside (p,h): every block's but the last. -/
 def interiorLeaves (rules : LandRules) (seg : Segment) (cursors : List Nat) : List Hash :=
   ((seg.blocks.zip cursors).dropLast).map fun (blk, cursor) ↦
     rules.cutLeaf blk.header.height blk.elHash blk.cometHash cursor
+
+/-- A particular segment and FI trace satisfy the guest's certified statement. -/
+def CertifiesSegment (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid)
+    (origin : GenerationOrigin) (st : Statement) (originKeys : List Hash)
+    (seg : Segment) (cursors : List Nat) : Prop :=
+  acceptSegment guest.boundary guest.verifyVote (guest.chainId st.generation) origin originKeys
+    seg = true ∧
+  seg.checkpoint = ⟨st.input.parentHeight, st.origin.elHash, st.origin.cometHash⟩ ∧
+  terminalCheckpoint seg =
+    some ⟨st.input.lastHeight, st.input.lastBlockHash, st.input.lastCometHash⟩ ∧
+  cursors.length = seg.blocks.length ∧ cursors.getLast? = some st.input.forcedInclusionHead ∧
+  st.cutHash = rules.cutHash st.generation st.input.parentHeight st.input.lastHeight
+    (interiorLeaves rules seg cursors) ∧
+  valid st seg cursors
 
 /-- A certified statement: some segment that `acceptSegment` accepts under the generation's
 origin leads from p's record to (h, lastBlockHash, lastCometHash), with one FI cursor per block
 ending at forcedInclusionHead, interior leaves that hash to cutHash, and valid execution. -/
 def Certified (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid)
     (origin : GenerationOrigin) (st : Statement) : Prop :=
-  ∃ originKeys seg cursors,
-    acceptSegment guest.boundary guest.verifyVote (guest.chainId st.generation) origin originKeys
-      seg = true ∧
-    seg.checkpoint = ⟨st.input.parentHeight, st.origin.elHash, st.origin.cometHash⟩ ∧
-    terminalCheckpoint seg =
-      some ⟨st.input.lastHeight, st.input.lastBlockHash, st.input.lastCometHash⟩ ∧
-    cursors.length = seg.blocks.length ∧ cursors.getLast? = some st.input.forcedInclusionHead ∧
-    st.cutHash = rules.cutHash st.generation st.input.parentHeight st.input.lastHeight
-      (interiorLeaves rules seg cursors) ∧
-    valid st seg cursors
+  ∃ originKeys seg cursors, CertifiesSegment rules guest valid origin st originKeys seg cursors
 
 /-- A certified landing: the statement is `Certified` under the generation origin record its
 reference block holds. -/
@@ -250,7 +290,7 @@ def ExecutionLive (rules : LandRules) (valid : ExecutionValid) (env : L1Env) (in
   ∃ record, inbox.landingAt inbox.checkpoint = some record ∧
     inbox.fiHead ≤ next.cursor ∧ next.cursor ≤ inbox.fiTail ∧ next.cursor ≤ inbox.fiHead + 1 ∧
     valid (statement rules env generation (next.input inbox.checkpoint) record [])
-      (next.segment record) [next.cursor]
+      (next.segment record) [next.cursor] ∧ next.stateRoot ≠ 0
 
 /-- L1 liveness, discharged by L1 and the lander: the reference block is past and readable,
 its state holds the generation's origin record, and the transaction carries 1 to 6 blobs. -/
@@ -258,6 +298,6 @@ def L1Live (guest : GuestRules) (env : L1Env) (inbox : Inbox) (generation refere
     Prop :=
   reference < env.blockNumber ∧ env.blockHash reference ≠ 0 ∧
     guest.openOrigin (env.blockHash reference) generation = inbox.originAt generation ∧
-    1 ≤ env.blobs.length ∧ env.blobs.length ≤ 6
+    1 ≤ env.blobs.length ∧ env.blobs.length ≤ 6 ∧ env.signalServiceWriteOK = true
 
 end Etna.Design.Land

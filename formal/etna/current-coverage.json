@@ -335,11 +335,20 @@
       ]
     },
     "FI-7.2-1": {
-      "reason": "An accepted block leaves c or moves it to c + 1, the latter only with c below the tail and entry c’s authenticated witness. Along a run of one generation’s blocks the cursor moves by 0 or 1 per block, and the witness indexes of the blocks that move it are exactly the entries from the first cursor up to the last, each once and in queue order. That the Inbox’s head equals c at the checkpoint after a landing is not covered: certified per-block cursors are not tied to such a run.",
+      "reason": "A decoded block advances by zero or one and consumes only the authenticated queue head. An overlapping accepted land resumes its certified FI trace at the actual onchain head, consumes each entry in the interval once and in order, and records the terminal cursor as the new onchain head. The guest must satisfy ExecutionChecksFI.",
       "theorems": [
         "Etna.Design.Forced.run_consumes_in_order",
         "Etna.Design.Forced.run_cursor_steps",
-        "Etna.Design.Forced.step_consumes_head"
+        "Etna.Design.Forced.run_drop",
+        "Etna.Design.Forced.step_consumes_head",
+        "Etna.Design.Funds.overlap_settles_suffix"
+      ]
+    },
+    "BATCH-6.3-10": {
+      "reason": "The same submitted input, leaves, blobs and proof succeed at an eligible overlapping frontier and the execution settles only the new suffix. The result assumes the reference remains readable, the cut matches, and the FI and checkpoint write checks pass.",
+      "theorems": [
+        "Etna.Design.Funds.overlap_settles_suffix",
+        "Etna.Design.Land.land_reuses_proof_at_cut"
       ]
     },
     "FI-7.2-10": {
@@ -461,6 +470,13 @@
         "Etna.Design.Land.land_spec"
       ]
     },
+    "LAND-6.1-4": {
+      "reason": "Reuse the original input, leaves, blobs and proof after the frontier advances to c strictly between p and h, with unchanged generation, origin and reference and a matching cut. The successful call records only the suffix above c.",
+      "theorems": [
+        "Etna.Design.Funds.overlap_settles_suffix",
+        "Etna.Design.Land.land_reuses_proof_at_cut"
+      ]
+    },
     "LAND-6.1-5": {
       "reason": "land accepts any h with c < h < 2^48 and h − p at most maxBatchBlocks, and requires exactly h − p − 1 leaves. After either recovery, the one-block landing (c, c + 1] with no leaves is accepted under the stated premises.",
       "theorems": [
@@ -481,10 +497,12 @@
       "theorems": ["Etna.Design.Land.land_spec"]
     },
     "LAND-6.1-9": {
-      "reason": "An accepted land returns one state that sets lastCheckpoint to (h, lastBlockHash), the FI head to the input head, adds h’s slot 285 record with parent c and h’s SignalService checkpoint, and changes nothing else; a rejected call returns no state. After either recovery, the landing (c, c + 1] moves c to c + 1 in the new generation. Under VerifierSound the record and the checkpoint a landing writes end a chain of certified landings from the start record, and no later modeled call changes them.",
+      "reason": "An accepted land atomically updates the checkpoint and FI head, adds the slot 285 record with actual parent c and writes the new SignalService root. If the write fails, the entire pre-call state stays in place. An overlapping successful call preserves prior records and roots.",
       "theorems": [
         "Etna.Design.Funds.checkpoints_only_grow",
+        "Etna.Design.Funds.overlap_settles_suffix",
         "Etna.Design.Funds.reachable_checkpoints_certified",
+        "Etna.Design.Land.land_checkpoint_write_reverts",
         "Etna.Design.Land.land_spec",
         "Etna.Design.Land.recovery_lands_again"
       ]
@@ -568,6 +586,12 @@
       "reason": "The decoded floor applies to the reference block and every supplied ordinary ancestor. Header authentication and the proof-origin anchor exception remain adapter inputs.",
       "theorems": [
         "Etna.Design.PerBlockGuest.accepted_ordinary_header_at_or_after_origin"
+      ]
+    },
+    "PROOF-6.2-41": {
+      "reason": "In an overlapping landing the authenticated interior cut at actual c matches that record’s EL hash, Comet hash and FI cursor. The suffix reuses this cursor and advances according to Forced.run under ExecutionChecksFI and cut binding.",
+      "theorems": [
+        "Etna.Design.Funds.overlap_settles_suffix"
       ]
     },
     "PROOF-6.2-47": {
