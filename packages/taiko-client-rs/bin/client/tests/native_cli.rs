@@ -271,12 +271,7 @@ async fn recovery_app_refuses_external_owner_before_rpc() {
         .read(true)
         .write(true)
         .mode(0o600)
-        .open(
-            abci::ownership::ComponentPaths::new(abci::ownership::ComponentRole::App, &directory)
-                .unwrap()
-                .lock_path()
-                .unwrap(),
-        )
+        .open(abci::ownership::ComponentPaths::new(&directory).unwrap().lock_path().unwrap())
         .unwrap();
     file.try_lock().unwrap();
     let output = run(&[
@@ -301,12 +296,12 @@ async fn recovery_app_refuses_external_owner_before_rpc() {
 
 #[tokio::test]
 async fn engine_control_excludes_same_domain_and_allows_independent_engine() {
-    use abci::ownership::{ComponentLease, ComponentRole};
+    use abci::ownership::ComponentLease;
     let root = tempfile::tempdir().unwrap();
     let shared = root.path().join("shared-engine");
     let independent = root.path().join("independent-engine");
     let endpoint = rpc("0x100028c59").await;
-    let owner = ComponentLease::standalone(ComponentRole::App, &shared.join("writer")).unwrap();
+    let owner = ComponentLease::standalone(&shared.join("writer")).unwrap();
     let args = |control: &std::path::Path| {
         vec![
             "abci".to_owned(),
