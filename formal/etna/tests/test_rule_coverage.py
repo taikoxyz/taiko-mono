@@ -51,13 +51,6 @@ class RuleCoverageTests(unittest.TestCase):
         self.assertTrue(rows)
         self.assertTrue(all(r['status']=='deferred' and not r['theorems'] for r in rows))
 
-    def test_unsourced_theorem_is_plumbing(self):
-        name = next(iter(coverage.UNSOURCED))
-        def edit(config):
-            config['evidence'][RULE]['theorems'] = [name]
-        with self.assertRaisesRegex(ValueError, f'{name} is plumbing'):
-            self.rows(edit_config=edit)
-
     def test_unrelated_theorem_is_rejected(self):
         rows = self.rows()
         name = CONFIG['evidence'][RULE]['theorems'][0]

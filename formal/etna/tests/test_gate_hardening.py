@@ -27,8 +27,7 @@ LINT = load('gate_lint', 'scripts/lint_sources.py')
 COVERAGE = load('gate_coverage', 'scripts/check_spec_coverage.py')
 MANIFEST = json.loads((ROOT/'manifests/design.json').read_text())
 ENTRIES = {e['declaration']: e for e in MANIFEST['theorems']}
-# The first manifest entry that cites a clause (UNSOURCED entries cite none).
-SOURCED = next(e for e in MANIFEST['theorems'] if e['sources'])
+SOURCED = MANIFEST['theorems'][0]
 # A derived (induction) property and a closed constant.
 PROPERTY = 'Etna.Design.ValidatorState.replay_height'
 CONSTANT = 'Etna.Design.L2StakingProtocol.target_unsettled_valid'

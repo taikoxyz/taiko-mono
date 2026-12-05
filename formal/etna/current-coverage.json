@@ -37,7 +37,8 @@
     "fund_safety": "VerifierSound is a premise: both proof systems, their guests and the statement encoding are sound. No premise is about consensus. The root is the start write’s (S, hash), which the DAO’s initialization (START-10-5) or setOrigin’s reads of the Unzen Inbox (LAND-6.1-8a) authenticate. Hashing, the verifier, Merkle checks, EL execution and L1 reads are adapters, and the L1 SignalService holds exactly the checkpoints the Inbox saved, with usesBeaconRoots false.",
     "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings, nonce invalidation and forced-inclusion enqueue. Upgrades, including the settlement rollback after verifier failure (RECOV-8-27), are outside them.",
     "accountable_finality": "The validator-set hash is injective on valid sets and a terminal block’s post-state opening returns its executed post-state, the premises of landed_run_covered; vote verification is an adapter. Agreement also takes Byzantine power below a third in every signing set and honest members that never precommit two blocks that conflict at one height. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
-    "candidate_slashing": "The ledger is reachable from its empty state, registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-4), token payments of held principal succeed, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23)."
+    "candidate_slashing": "The ledger is reachable from its empty state, registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-4), token payments of held principal succeed, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23).",
+    "forced_inclusion": "Canonical EIP-2718 parsing and signatures, the raw bytes’ hash, transaction 0 of the execution block, the storage proof of the witness’s entry under the block’s anchor and the given-list build result are adapter outputs. Each block’s anchor timestamp and queue tail are inputs, and one origin record, the generation’s, judges every block of a run. Certified landings are not tied to the run."
   },
   "design_pending": [],
   "claims": [
@@ -115,6 +116,20 @@
           "Etna.Design.Accountability.candidate_double_sign_slashable",
           "Etna.Design.Accountability.same_round_double_sign"
         ]
+      }
+    },
+    {
+      "id": "ETNA-22425-FI-QUEUE-ORDER",
+      "status": "proved",
+      "scope": "conditional decoded specification property only",
+      "description": "Along a run of one generation’s blocks that no block waits on or rejects, the forced-inclusion cursor moves by 0 or 1 per block, the run consumes exactly the entries from its first cursor up to its last, each once and in queue order, and every block whose anchor shows the head entry due under the generation’s origin record consumes it.",
+      "assumptions": ["forced_inclusion"],
+      "evidence": {
+        "CURRENT_EN-2e7fa6e510a4d3cb": [
+          "Etna.Design.Forced.run_consumes_in_order",
+          "Etna.Design.Forced.run_cursor_steps"
+        ],
+        "CURRENT_EN-1ee6db9f8ebb8410": ["Etna.Design.Forced.run_serves_due_head"]
       }
     }
   ],
@@ -234,6 +249,88 @@
         "Etna.Design.PerBlockCommittee.missBitmap_bit_iff",
         "Etna.Design.PerBlockCommittee.missBitmap_first",
         "Etna.Design.PerBlockCommittee.missBitmap_high_bits_clear"
+      ]
+    },
+    "FI-7.2-1": {
+      "reason": "An accepted block leaves c or moves it to c + 1, the latter only with c below the tail and entry c’s authenticated witness. Along a run of one generation’s blocks the cursor moves by 0 or 1 per block, and the witness indexes of the blocks that move it are exactly the entries from the first cursor up to the last, each once and in queue order. That the Inbox’s head equals c at the checkpoint after a landing is not covered: certified per-block cursors are not tied to such a run.",
+      "theorems": [
+        "Etna.Design.Forced.run_consumes_in_order",
+        "Etna.Design.Forced.run_cursor_steps",
+        "Etna.Design.Forced.step_consumes_head"
+      ]
+    },
+    "FI-7.2-10": {
+      "reason": "With c below the tail and entry c due under the origin record no block keeps c, and along a run every block whose anchor shows the head due consumes it. Inclusion counts only as transaction 0 of the execution block, which an adapter reads.",
+      "theorems": [
+        "Etna.Design.Forced.run_serves_due_head",
+        "Etna.Design.Forced.step_due_head_moves"
+      ]
+    },
+    "FI-7.2-11": {
+      "reason": "A skip requires raw bytes whose hash equals the stored hash. Empty raw bytes skip only an entry whose stored hash the raw-hash adapter gives for the empty string; regressions reject nonempty raw bytes of another hash and empty raw bytes for a nonempty submission.",
+      "theorems": ["Etna.Design.Forced.step_skip_requires"]
+    },
+    "FI-7.2-13": {
+      "reason": "An entry whose stored hash is the empty string’s, with empty and ineligible raw bytes of that hash, is skipped once due whatever the build returns, and only once due. That it can never be transaction 0 rests on the hash adapter, not on the model. Regressions run a blanked entry before and after due.",
+      "theorems": [
+        "Etna.Design.Forced.step_ineligible_due_skipped",
+        "Etna.Design.Forced.step_skip_requires"
+      ]
+    },
+    "FI-7.2-2": {
+      "reason": "With c at or above the tail under the block’s anchor, an accepted block carries no witness and keeps c; otherwise it carries entry c’s witness. The storage proof under A’s stateRoot is the storageAuthenticated adapter.",
+      "theorems": ["Etna.Design.Forced.step_witness_matches_queue"]
+    },
+    "FI-7.2-3": {
+      "reason": "Due is one definition, which reads forcedInclusionDelay from the origin record step receives for the block’s generation, in natural-number arithmetic. With c below the tail and entry c due under that record no block keeps c, and the block-time bound takes forcedInclusionDelay and maxAnchorAge from the same record. Regressions show one entry and anchor due under one generation’s record and not under another’s. That the record is the block’s generation’s is an input.",
+      "theorems": [
+        "Etna.Design.Forced.due_at_block_time",
+        "Etna.Design.Forced.step_due_head_moves"
+      ]
+    },
+    "FI-7.2-5": {
+      "reason": "With c below the tail and a witness of entry c that passes the storage and raw-byte checks, an entry that is transaction 0 (the stored hash, canonical, at most 8,192 bytes) moves c to c + 1 before or after due and whatever the build returns. Reading transaction 0 of the final body, including reverts and zk aborts, is the adapter’s.",
+      "theorems": ["Etna.Design.Forced.step_inclusion_advances"]
+    },
+    "FI-7.2-6": {
+      "reason": "A block that moves c to c + 1 while entry c is not due has the entry as transaction 0, so a block that does not include an entry that is not yet due does not consume it.",
+      "theorems": ["Etna.Design.Forced.step_advance_before_due"]
+    },
+    "FI-7.2-7": {
+      "reason": "A skip without inclusion requires entry c due and raw bytes of the stored hash with at most 8,192 bytes. When those raw bytes are ineligible the block skips to c + 1 whatever the build returns, so no EL is consulted. Canonical parsing is an adapter.",
+      "theorems": [
+        "Etna.Design.Forced.step_ineligible_due_skipped",
+        "Etna.Design.Forced.step_skip_requires"
+      ]
+    },
+    "FI-7.2-8": {
+      "reason": "A skip of an eligible due entry requires the given-list build to have completed empty; a completed build that keeps the transaction, or an inconsistent one, rejects the block. The build, its attributes and the block-start staking call are adapter outputs.",
+      "theorems": ["Etna.Design.Forced.step_skip_requires"]
+    },
+    "FI-7.2-9": {
+      "reason": "A block waits exactly when the build is unavailable and entry c is below the tail, due, not included and eligible, with a witness that passes the checks. Otherwise an unavailable build gives the result every completed build gives, so a transient failure never rejects or skips. The retries in ProcessProposal and FinalizeBlock, the halt on a definitive build failure and the build budgets are outside the model.",
+      "theorems": [
+        "Etna.Design.Forced.step_unavailable_never_decides",
+        "Etna.Design.Forced.step_waiting_iff"
+      ]
+    },
+    "FI-7.3-1": {
+      "reason": "With the head below the tail and due, no block keeps it, and a block that moves past it without including it meets the skip conditions of 7.2, so age alone never removes an entry. Along a run, every block whose anchor shows the head due consumes it.",
+      "theorems": [
+        "Etna.Design.Forced.run_serves_due_head",
+        "Etna.Design.Forced.step_due_head_moves",
+        "Etna.Design.Forced.step_skip_requires"
+      ]
+    },
+    "FI-7.3-2": {
+      "reason": "Under an anchor fresh for the origin record’s maxAnchorAge, block time at least entry.timestamp + forcedInclusionDelay + maxAnchorAge, both from that record, makes the entry due at that anchor, in natural-number arithmetic. A block-time bound only; anchor freshness is a premise.",
+      "theorems": ["Etna.Design.Forced.due_at_block_time"]
+    },
+    "FI-7.3-4": {
+      "reason": "Each accepted block moves the cursor by at most one, and along a run of one generation the cursor moves by 0 or 1 per block. The fee’s linear rise with queue length is not part of these theorems.",
+      "theorems": [
+        "Etna.Design.Forced.run_cursor_steps",
+        "Etna.Design.Forced.step_consumes_head"
       ]
     },
     "FORF-4.4-7": {
@@ -453,8 +550,9 @@
       ]
     },
     "RECOV-8.4-3": {
-      "reason": "A successful decoded origin write copies the Inbox fallback hash and the two timing fields present at that write. An accepted recovery records (c, the L1 block, its timestamp, that hash, that word) for the next generation, with c read from the Inbox. Regressions check that freshness, forced-inclusion due time and post-start scheduling use the latched values. Landings of the new generation start at the record retained at c, through which every later record’s chain of certified landings reaches the start record.",
+      "reason": "A successful decoded origin write copies the Inbox fallback hash and the two timing fields present at that write. An accepted recovery records (c, the L1 block, its timestamp, that hash, that word) for the next generation, with c read from the Inbox. Regressions check that freshness, forced-inclusion due time and post-start scheduling use the latched values. Landings of the new generation start at the record retained at c, through which every later record’s chain of certified landings reaches the start record. The forced-inclusion block-time bound takes forcedInclusionDelay and maxAnchorAge from one origin record.",
       "theorems": [
+        "Etna.Design.Forced.due_at_block_time",
         "Etna.Design.Funds.reachable_checkpoints_certified",
         "Etna.Design.L2StakingProtocol.recorded_origin_uses_fallback_hash",
         "Etna.Design.L2StakingProtocol.recorded_origin_uses_timing",

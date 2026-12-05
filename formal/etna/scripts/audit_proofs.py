@@ -93,8 +93,7 @@ def validate_entries(entries):
             raise ValueError('named proof boundaries required: '+name)
         if entry['bridge_level'] != 'spec-proved':
             raise ValueError('the design model claims specification proofs only: '+name)
-        unsourced = isinstance(entry['sources'],list) and not entry['sources'] and name in COVERAGE.UNSOURCED
-        if entry['role'] not in ROLES or not (entry['sources'] or unsourced) or not entry['scope'].strip():
+        if entry['role'] not in ROLES or not entry['sources'] or not entry['scope'].strip():
             raise ValueError('theorem evidence role/source/scope required: '+name)
 
 
@@ -102,10 +101,6 @@ def validate_contract(manifest, root=ROOT):
     if manifest.get('schema_version') != 2 or manifest.get('spec_version') != 1:
         raise ValueError('design manifest schema/version required')
     validate_entries(manifest['theorems'])
-    names = {e['declaration'] for e in manifest['theorems']}
-    for name in COVERAGE.UNSOURCED:
-        if name not in names:
-            raise ValueError('missing manifest entry: '+name)
 
 
 def load_shadow_allowlist(root=ROOT):

@@ -1,4 +1,5 @@
 import EtnaProofs.L2StakingProtocol
+import EtnaModel.Forced
 
 namespace Etna.Design.L2StakingProtocol.Tests
 
@@ -58,8 +59,7 @@ example : (do
     return ((initialInbox.scheduleMaxAnchorAge, updated.scheduleMaxAnchorAge,
       inbox.scheduleMaxAnchorAge),
       (anchorFresh old 1252 100, anchorFresh old 1253 100, anchorFresh new 1253 100),
-      (forcedInclusionDue old 160 100, forcedInclusionDue new 160 100,
-        forcedInclusionDue new 220 100))) =
+      (Forced.due old 160 100, Forced.due new 160 100, Forced.due new 220 100))) =
     some ((some 1152, some 1152, some 1800), (true, false, true), (true, false, true)) :=
   by decide
 

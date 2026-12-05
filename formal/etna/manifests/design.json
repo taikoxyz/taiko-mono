@@ -3,36 +3,6 @@
   "spec_version": 1,
   "theorems": [
     {
-      "module": "EtnaProofs.Forced",
-      "declaration": "Etna.Design.Forced.step_one_or_zero",
-      "type": "∀ {c tail anchor delay next : Nat} {w : Option Witness} {x : Singleton}\n    (ok : step c tail anchor delay w x = .accepted next), next = c ∨ next = c+1",
-      "assumptions": [
-        "canonical EIP-2718 parser/signatures",
-        "MPT authentication",
-        "completed singleton execution/context",
-        "journaled external transfers"
-      ],
-      "bridge_level": "spec-proved",
-      "role": "supporting",
-      "sources": [],
-      "scope": "Transcription (supporting, not property evidence): evaluate: every accepted branch of step returns c or c+1. Only the exact decoded FI step/mandatory-witness/due/build/blanking consequence in the theorem; raw bytes, storage proofs and execution bindings remain external."
-    },
-    {
-      "module": "EtnaProofs.Forced",
-      "declaration": "Etna.Design.Forced.overdue_from_block_time",
-      "type": "∀ (blockTime anchorTime submitted delay maxAge : Nat)\n    (age : blockTime-anchorTime ≤ maxAge) (anchorBefore : anchorTime ≤ blockTime)\n    (late : submitted+delay+maxAge ≤ blockTime), submitted+delay ≤ anchorTime",
-      "assumptions": [
-        "canonical EIP-2718 parser/signatures",
-        "MPT authentication",
-        "completed singleton execution/context",
-        "journaled external transfers"
-      ],
-      "bridge_level": "spec-proved",
-      "role": "supporting",
-      "sources": [],
-      "scope": "Not derived (supporting): the proof uses no induction and no derived Etna theorem. Due/freshness arithmetic in committed block time; no wall-clock progress."
-    },
-    {
       "module": "EtnaProofs.ValidatorState",
       "declaration": "Etna.Design.ValidatorState.commit_pipeline",
       "type": "∀ {s t : CommitState} {changes : List Change}\n    (ok : commit s changes = some t), t.height = s.height+1 ∧ t.current = s.next ∧ t.last = s.current ∧\n      ∃ updated, update s.next changes = some updated ∧ increment updated 1 = some t.next",
@@ -894,6 +864,228 @@
         "CURRENT_EN-75284aea975b2543"
       ],
       "scope": "A witness: a ledger reached from its empty state holds one seated bond below the anchor’s threshold, so decision opens the fallback keys. They sign two valid commits for different blocks at one height and round, none has a registered bond, and slashDoubleSign reverts against every bond for evidence recovered to a fallback key’s address."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.step_consumes_head",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {c tail anchor next : Nat}\n  {w : Option Etna.Design.Forced.Witness} {x : Etna.Design.Forced.Singleton},\n  Etna.Design.Forced.step origin c tail anchor w x = Etna.Design.Forced.Result.accepted next →\n    next = c ∨\n      next = c + 1 ∧ c < tail ∧ ∃ wit, w = Option.some wit ∧ wit.index = c ∧ wit.storageAuthenticated = Bool.true",
+      "assumptions": [
+        "Decoded witness and block: canonical EIP-2718 parsing and signatures, the raw bytes' hash and transaction 0 of the execution block are adapter outputs",
+        "The witness's entry is the queue entry under the block's anchor only through the storage-proof adapter (storageAuthenticated)",
+        "The given-list build result is an adapter output"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-2e7fa6e510a4d3cb",
+        "CURRENT_EN-332fe10acb3ea4eb"
+      ],
+      "scope": "An accepted block leaves the cursor at c or moves it to c + 1, and only with c below the tail and the authenticated witness of entry c."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.step_witness_matches_queue",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {c tail anchor next : Nat}\n  {w : Option Etna.Design.Forced.Witness} {x : Etna.Design.Forced.Singleton},\n  Etna.Design.Forced.step origin c tail anchor w x = Etna.Design.Forced.Result.accepted next →\n    tail ≤ c ∧ w = Option.none ∧ next = c ∨\n      c < tail ∧ ∃ wit, w = Option.some wit ∧ wit.index = c ∧ wit.storageAuthenticated = Bool.true",
+      "assumptions": [
+        "Decoded witness and block: canonical EIP-2718 parsing and signatures, the raw bytes' hash and transaction 0 of the execution block are adapter outputs",
+        "The witness's entry is the queue entry under the block's anchor only through the storage-proof adapter (storageAuthenticated)",
+        "The given-list build result is an adapter output"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-136c3f345da4a399"
+      ],
+      "scope": "An accepted block carries no witness and keeps c when c is at or above the tail under its anchor, and otherwise carries entry c's authenticated witness."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.step_inclusion_advances",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {c tail anchor : Nat} {wit : Etna.Design.Forced.Witness}\n  {x : Etna.Design.Forced.Singleton},\n  c < tail →\n    wit.index = c →\n      wit.storageAuthenticated = Bool.true →\n        wit.rawBytes ≤ 8192 →\n          wit.rawBytes = 0 ∨ wit.rawHash = wit.stored.txHash →\n            Etna.Design.Forced.included wit = Bool.true →\n              Etna.Design.Forced.step origin c tail anchor (Option.some wit) x =\n                Etna.Design.Forced.Result.accepted (c + 1)",
+      "assumptions": [
+        "Decoded witness and block: canonical EIP-2718 parsing and signatures, the raw bytes' hash and transaction 0 of the execution block are adapter outputs",
+        "The witness's entry is the queue entry under the block's anchor only through the storage-proof adapter (storageAuthenticated)",
+        "The given-list build result is an adapter output"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-a0d7e057533c65e9"
+      ],
+      "scope": "With c below the tail, a witness of entry c that passes the storage and raw-byte checks and an entry that is transaction 0, the block moves the cursor to c + 1 whether or not the entry is due and whatever the build returns."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.step_advance_before_due",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {c tail anchor : Nat} {wit : Etna.Design.Forced.Witness}\n  {x : Etna.Design.Forced.Singleton},\n  Etna.Design.Forced.step origin c tail anchor (Option.some wit) x = Etna.Design.Forced.Result.accepted (c + 1) →\n    Etna.Design.Forced.due origin anchor wit.stored.timestamp = Bool.false →\n      wit.firstHash = Option.some wit.stored.txHash ∧ wit.firstCanonical = Bool.true ∧ wit.firstBytes ≤ 8192",
+      "assumptions": [
+        "Decoded witness and block: canonical EIP-2718 parsing and signatures, the raw bytes' hash and transaction 0 of the execution block are adapter outputs",
+        "The witness's entry is the queue entry under the block's anchor only through the storage-proof adapter (storageAuthenticated)",
+        "The given-list build result is an adapter output"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-7412e58b89f2e1dd"
+      ],
+      "scope": "A block that moves the cursor to c + 1 while entry c is not due under the origin record has the entry as transaction 0: same hash, canonical, at most 8,192 bytes."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.step_due_head_moves",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {c tail anchor : Nat} {wit : Etna.Design.Forced.Witness}\n  {x : Etna.Design.Forced.Singleton},\n  c < tail →\n    Etna.Design.Forced.due origin anchor wit.stored.timestamp = Bool.true →\n      Etna.Design.Forced.step origin c tail anchor (Option.some wit) x ≠ Etna.Design.Forced.Result.accepted c",
+      "assumptions": [
+        "Decoded witness and block: canonical EIP-2718 parsing and signatures, the raw bytes' hash and transaction 0 of the execution block are adapter outputs",
+        "The witness's entry is the queue entry under the block's anchor only through the storage-proof adapter (storageAuthenticated)",
+        "The given-list build result is an adapter output"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-9adaec7c6321dfed",
+        "CURRENT_EN-7fdd2e21c46727ee",
+        "CURRENT_EN-1ee6db9f8ebb8410"
+      ],
+      "scope": "With c below the tail and entry c due under the origin record, no block is accepted with the cursor left at c."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.step_skip_requires",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {c tail anchor : Nat} {wit : Etna.Design.Forced.Witness}\n  {x : Etna.Design.Forced.Singleton},\n  Etna.Design.Forced.step origin c tail anchor (Option.some wit) x = Etna.Design.Forced.Result.accepted (c + 1) →\n    Etna.Design.Forced.included wit = Bool.false →\n      Etna.Design.Forced.due origin anchor wit.stored.timestamp = Bool.true ∧\n        wit.rawHash = wit.stored.txHash ∧\n          wit.rawBytes ≤ 8192 ∧ (wit.canonical = Bool.false ∨ x = Etna.Design.Forced.Singleton.completedEmpty)",
+      "assumptions": [
+        "Decoded witness and block: canonical EIP-2718 parsing and signatures, the raw bytes' hash and transaction 0 of the execution block are adapter outputs",
+        "The witness's entry is the queue entry under the block's anchor only through the storage-proof adapter (storageAuthenticated)",
+        "The given-list build result is an adapter output"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-ece14be2916f0686",
+        "CURRENT_EN-0dbe44e54f42d144",
+        "CURRENT_EN-3a4063c2936a95e5",
+        "CURRENT_EN-b69a24b78429ebe4",
+        "CURRENT_EN-1ee6db9f8ebb8410"
+      ],
+      "scope": "A block that moves the cursor without including entry c does so only when entry c is due, the witness's raw-byte hash equals the stored hash with at most 8,192 bytes, and the raw bytes are ineligible or the given-list build completed empty."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.step_ineligible_due_skipped",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {c tail anchor : Nat} {wit : Etna.Design.Forced.Witness}\n  {x : Etna.Design.Forced.Singleton},\n  c < tail →\n    wit.index = c →\n      wit.storageAuthenticated = Bool.true →\n        wit.rawBytes ≤ 8192 →\n          wit.rawHash = wit.stored.txHash →\n            Etna.Design.Forced.included wit = Bool.false →\n              Etna.Design.Forced.due origin anchor wit.stored.timestamp = Bool.true →\n                wit.canonical = Bool.false →\n                  Etna.Design.Forced.step origin c tail anchor (Option.some wit) x =\n                    Etna.Design.Forced.Result.accepted (c + 1)",
+      "assumptions": [
+        "Decoded witness and block: canonical EIP-2718 parsing and signatures, the raw bytes' hash and transaction 0 of the execution block are adapter outputs",
+        "The witness's entry is the queue entry under the block's anchor only through the storage-proof adapter (storageAuthenticated)",
+        "The given-list build result is an adapter output"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-ece14be2916f0686",
+        "CURRENT_EN-b69a24b78429ebe4"
+      ],
+      "scope": "A due entry c whose witness passes the storage checks and carries raw bytes of the stored hash that are ineligible is skipped to c + 1 whatever the build returns."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.step_waiting_iff",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {c tail anchor : Nat}\n  {w : Option Etna.Design.Forced.Witness} {x : Etna.Design.Forced.Singleton},\n  Etna.Design.Forced.step origin c tail anchor w x = Etna.Design.Forced.Result.waiting ↔\n    x = Etna.Design.Forced.Singleton.unavailable ∧\n      c < tail ∧\n        ∃ wit,\n          w = Option.some wit ∧\n            wit.index = c ∧\n              wit.storageAuthenticated = Bool.true ∧\n                wit.rawBytes ≤ 8192 ∧\n                  wit.rawHash = wit.stored.txHash ∧\n                    Etna.Design.Forced.included wit = Bool.false ∧\n                      Etna.Design.Forced.due origin anchor wit.stored.timestamp = Bool.true ∧ wit.canonical = Bool.true",
+      "assumptions": [
+        "Decoded witness and block: canonical EIP-2718 parsing and signatures, the raw bytes' hash and transaction 0 of the execution block are adapter outputs",
+        "The witness's entry is the queue entry under the block's anchor only through the storage-proof adapter (storageAuthenticated)",
+        "The given-list build result is an adapter output"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-993cfbfb83f01331"
+      ],
+      "scope": "A block waits exactly when the build is unavailable and entry c is below the tail, due, not included and eligible, with a witness that passes the storage and raw-byte checks."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.step_unavailable_never_decides",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {c tail anchor : Nat}\n  {w : Option Etna.Design.Forced.Witness},\n  Etna.Design.Forced.step origin c tail anchor w Etna.Design.Forced.Singleton.unavailable =\n      Etna.Design.Forced.Result.waiting ∨\n    ∀ (y : Etna.Design.Forced.Singleton),\n      Etna.Design.Forced.step origin c tail anchor w y =\n        Etna.Design.Forced.step origin c tail anchor w Etna.Design.Forced.Singleton.unavailable",
+      "assumptions": [
+        "Decoded witness and block: canonical EIP-2718 parsing and signatures, the raw bytes' hash and transaction 0 of the execution block are adapter outputs",
+        "The witness's entry is the queue entry under the block's anchor only through the storage-proof adapter (storageAuthenticated)",
+        "The given-list build result is an adapter output"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-993cfbfb83f01331"
+      ],
+      "scope": "With the build unavailable a block either waits or gets the same result as under every completed build, so a transient failure never rejects or skips."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.due_at_block_time",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {blockTime anchorTime submittedAt : Nat},\n  Etna.Design.L2StakingProtocol.anchorFresh origin blockTime anchorTime = Bool.true →\n    submittedAt + origin.timing.forcedInclusionDelay + origin.timing.maxAnchorAge ≤ blockTime →\n      Etna.Design.Forced.due origin anchorTime submittedAt = Bool.true",
+      "assumptions": [
+        "Decoded block and anchor timestamps; anchor authentication is an adapter",
+        "The origin record is the one of the block's generation, an input"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-9adaec7c6321dfed",
+        "CURRENT_EN-1ee6db9f8ebb8410",
+        "CURRENT_EN-1e4aa7779269e5a1"
+      ],
+      "scope": "With an anchor fresh under the origin record's maxAnchorAge and block time at least the entry's timestamp plus the same record's forcedInclusionDelay and maxAnchorAge, the entry is due at that anchor. A block-time bound, not a wall-clock one."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.run_cursor_steps",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {c : Nat} {blocks : List Etna.Design.Forced.Block}\n  {cursors : List Nat},\n  Etna.Design.Forced.run origin c blocks = Option.some cursors →\n    cursors.length = blocks.length ∧\n      ∀ (i before after : Nat),\n        (c :: cursors)[i]? = Option.some before → cursors[i]? = Option.some after → after = before ∨ after = before + 1",
+      "assumptions": [
+        "Decoded witness and block: canonical EIP-2718 parsing and signatures, the raw bytes' hash and transaction 0 of the execution block are adapter outputs",
+        "The witness's entry is the queue entry under the block's anchor only through the storage-proof adapter (storageAuthenticated)",
+        "The given-list build result is an adapter output",
+        "Each block's anchor timestamp and queue tail are inputs, and one origin record judges every block of the run"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-2e7fa6e510a4d3cb",
+        "CURRENT_EN-332fe10acb3ea4eb"
+      ],
+      "scope": "A run of one generation's blocks that no block waits on or rejects gives one cursor per block, each equal to the one before it or one more."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.run_consumes_in_order",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {c : Nat} {blocks : List Etna.Design.Forced.Block}\n  {cursors : List Nat},\n  Etna.Design.Forced.run origin c blocks = Option.some cursors →\n    Etna.Design.Forced.consumed c blocks cursors = List.range' c (cursors.getLastD c - c)",
+      "assumptions": [
+        "Decoded witness and block: canonical EIP-2718 parsing and signatures, the raw bytes' hash and transaction 0 of the execution block are adapter outputs",
+        "The witness's entry is the queue entry under the block's anchor only through the storage-proof adapter (storageAuthenticated)",
+        "The given-list build result is an adapter output",
+        "Each block's anchor timestamp and queue tail are inputs, and one origin record judges every block of the run"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-2e7fa6e510a4d3cb"
+      ],
+      "scope": "The witness indexes of the blocks that move the cursor along such a run are exactly c₀, c₀ + 1, …, up to its last cursor: each entry once, in queue order."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.run_serves_due_head",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {c : Nat} {blocks : List Etna.Design.Forced.Block}\n  {cursors : List Nat},\n  Etna.Design.Forced.run origin c blocks = Option.some cursors →\n    ∀ (i : Nat) (b : Etna.Design.Forced.Block) (before : Nat) (wit : Etna.Design.Forced.Witness),\n      blocks[i]? = Option.some b →\n        (c :: cursors)[i]? = Option.some before →\n          before < b.tail →\n            b.witness = Option.some wit →\n              Etna.Design.Forced.due origin b.anchorTime wit.stored.timestamp = Bool.true →\n                cursors[i]? = Option.some (before + 1)",
+      "assumptions": [
+        "Decoded witness and block: canonical EIP-2718 parsing and signatures, the raw bytes' hash and transaction 0 of the execution block are adapter outputs",
+        "The witness's entry is the queue entry under the block's anchor only through the storage-proof adapter (storageAuthenticated)",
+        "The given-list build result is an adapter output",
+        "Each block's anchor timestamp and queue tail are inputs, and one origin record judges every block of the run"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-7fdd2e21c46727ee",
+        "CURRENT_EN-1ee6db9f8ebb8410"
+      ],
+      "scope": "Along such a run, every block whose anchor shows the head entry due under the origin record, with the head below the tail, moves the cursor past it."
     }
   ]
 }

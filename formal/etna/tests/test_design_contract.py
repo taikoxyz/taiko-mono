@@ -30,8 +30,7 @@ def combined_source(stem):
 class ContractTests(unittest.TestCase):
     def setUp(self):
         self.manifest = json.loads((ROOT/'manifests/design.json').read_text())
-        # The first entry that cites a clause (UNSOURCED entries cite none).
-        self.sourced = next(e for e in self.manifest['theorems'] if e['sources'])
+        self.sourced = self.manifest['theorems'][0]
 
     def check(self):
         AUDIT.validate_contract(self.manifest)
@@ -92,14 +91,7 @@ class ContractTests(unittest.TestCase):
                                         'theorems live in EtnaProofs '):
                 self.check()
 
-    def test_unsourced_entries_required(self):
-        for name in AUDIT.COVERAGE.UNSOURCED:
-            manifest = copy.deepcopy(self.manifest)
-            manifest['theorems'] = [e for e in manifest['theorems'] if e['declaration'] != name]
-            with self.assertRaisesRegex(ValueError,'missing manifest entry: '+name):
-                AUDIT.validate_contract(manifest)
-
-    def test_only_unsourced_entries_may_cite_no_clause(self):
+    def test_every_entry_cites_a_clause(self):
         self.sourced['sources'] = []
         with self.assertRaisesRegex(ValueError,'role/source/scope required: '+self.sourced['declaration']):
             self.check()

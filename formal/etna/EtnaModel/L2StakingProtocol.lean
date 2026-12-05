@@ -153,9 +153,6 @@ def anchorFitsOrigin (origin : GenerationOrigin) (height anchorNumber : Nat)
 def anchorFresh (origin : GenerationOrigin) (blockTime anchorTime : Nat) : Bool :=
   decide (anchorTime ≤ blockTime ∧ blockTime - anchorTime ≤ origin.timing.maxAnchorAge)
 
-def forcedInclusionDue (origin : GenerationOrigin) (anchorTime submittedAt : Nat) : Bool :=
-  decide (submittedAt + origin.timing.forcedInclusionDelay ≤ anchorTime)
-
 /-- Storage words written by the decoded staking implementation. The committee decoder also
 accepts arbitrary authenticated words when checking externally supplied state. -/
 def snapshotWords (snapshot : L2Staking.Snapshot) : PerBlockCommittee.Snapshot where

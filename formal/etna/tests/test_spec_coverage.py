@@ -15,8 +15,7 @@ spec.loader.exec_module(coverage)
 
 
 ENTRIES = json.loads((ROOT/'manifests/design.json').read_text())['theorems']
-# The first manifest entry that cites a clause (UNSOURCED entries cite none).
-SOURCED = next(e for e in ENTRIES if e['sources'])
+SOURCED = ENTRIES[0]
 PROPERTY = next(e for e in ENTRIES if e['role']=='property' and e['sources'])
 # Every pinned file: (config key, error label).
 PINS = [(key, label) for key, label, _, _ in coverage.SOURCE_INPUTS]+[('index_source', 'index')]
@@ -147,20 +146,9 @@ class SpecCoverageTests(unittest.TestCase):
     def test_unknown_source_rejected(self):
         self.rejected(self.sourced(lambda e:e.update(sources=['CURRENT_EN-missing'])),'theorem source')
 
-    def test_only_unsourced_entries_may_cite_no_clause(self):
+    def test_every_entry_cites_a_clause(self):
         self.rejected(self.sourced(lambda e:e.update(sources=[])),
                       'empty or duplicate theorem source list: '+SOURCED['declaration'])
-
-    def test_unsourced_entry_cannot_cite_clauses(self):
-        source = SOURCED['sources'][0]
-        for name in coverage.UNSOURCED:
-            def cite(x):
-                entry = next(e for e in x['theorems'] if e['declaration']==name)
-                self.assertEqual(entry['sources'],[])
-                entry['sources'] = [source]
-            with self.subTest(name=name):
-                self.rejected(lambda r:self.edit(r,'manifests/design.json',cite),
-                              f'{name} is listed in UNSOURCED (backs no clause) but cites {source}')
 
     def test_spec_bytes_are_pinned(self):
         self.rejected(lambda r:(r.parents[1]/coverage.SPEC_PATH).write_text('changed'),'spec digest mismatch')
@@ -195,7 +183,7 @@ class SpecCoverageTests(unittest.TestCase):
                 for e in x['theorems']:
                     e['sources'] = [s for s in e['sources'] if s != source]
                     if e['declaration']==name: e.update(role='regression', sources=[source])
-                x['theorems'] = [e for e in x['theorems'] if e['sources'] or e['declaration'] in coverage.UNSOURCED]
+                x['theorems'] = [e for e in x['theorems'] if e['sources']]
             self.edit(root,'manifests/design.json',edit_manifest)
             self.edit(root,coverage.CONFIG,lambda x:x['claims'][0].update(evidence={source:[name]}))
         self.rejected(mutate,'deferred/design-pending')

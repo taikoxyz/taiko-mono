@@ -10,7 +10,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 | Type       | Count | partial | supporting | deferred | design-pending | retired |
 | ---------- | ----: | ------: | ---------: | -------: | -------------: | ------: |
-| rule       |   595 |      42 |         24 |      529 |              0 |       0 |
+| rule       |   595 |      46 |         34 |      515 |              0 |       0 |
 | limitation |    36 |       0 |          0 |       36 |              0 |       0 |
 | assumption |    11 |       0 |          0 |       11 |              0 |       0 |
 | retired    |   101 |       0 |          0 |        0 |              0 |     101 |
@@ -25,7 +25,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | PROOF  |    51 |      10 |          3 |       38 |              0 |       0 |
 | START  |    50 |       1 |          1 |       48 |              0 |       0 |
 | STAKE  |    42 |       4 |          4 |       34 |              0 |       0 |
-| FI     |    31 |       0 |          0 |       31 |              0 |       0 |
+| FI     |    31 |       4 |         10 |       17 |              0 |       0 |
 | DATA   |    30 |       0 |          0 |       30 |              0 |       0 |
 | STOR   |    28 |       0 |          0 |       28 |              0 |       0 |
 | SYNC   |    28 |       0 |          0 |       28 |              0 |       0 |
@@ -42,751 +42,751 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 ## Every ID
 
-| ID             | Type       | Status     | Clause                      | Shared | Theorems                                                                                                  |
-| -------------- | ---------- | ---------- | --------------------------- | -----: | --------------------------------------------------------------------------------------------------------- |
-| MODEL-1-1      | rule       | deferred   | CURRENT_EN-6e409c77f73f2a7b |      3 |                                                                                                           |
-| MODEL-1-2      | rule       | deferred   | CURRENT_EN-6e409c77f73f2a7b |      3 |                                                                                                           |
-| MODEL-1-3      | rule       | deferred   | CURRENT_EN-6e409c77f73f2a7b |      3 |                                                                                                           |
-| COMP-2-1       | rule       | deferred   | CURRENT_EN-3b84831b6beaf98f |      1 |                                                                                                           |
-| COMP-2-1a      | rule       | deferred   | CURRENT_EN-fb9ce9655bc368c7 |      1 |                                                                                                           |
-| COMP-2-2a      | rule       | deferred   | CURRENT_EN-02bfa50e094f9134 |      1 |                                                                                                           |
-| COMP-2-2b      | rule       | deferred   | CURRENT_EN-c5c0c424bc89c25f |      1 |                                                                                                           |
-| COMP-2-3       | rule       | deferred   | CURRENT_EN-5f06b696d532262b |      1 |                                                                                                           |
-| COMP-2-4       | rule       | deferred   | CURRENT_EN-993e52fe033155d5 |      1 |                                                                                                           |
-| COMP-2-5       | rule       | deferred   | CURRENT_EN-a999b8c38419c84f |      1 |                                                                                                           |
-| COMP-2-6       | rule       | deferred   | CURRENT_EN-217344f402ed7d9d |      1 |                                                                                                           |
-| COMP-2-7       | rule       | deferred   | CURRENT_EN-c1831eaf3bbc4088 |      1 |                                                                                                           |
-| CONS-3.1-1     | rule       | deferred   | CURRENT_EN-32946874dd008c19 |      2 |                                                                                                           |
-| CONS-3.1-2     | rule       | deferred   | CURRENT_EN-32946874dd008c19 |      2 |                                                                                                           |
-| CONS-3.1-3     | rule       | deferred   | CURRENT_EN-c2be97c5ba79b37b |      1 |                                                                                                           |
-| CONS-3.1-4     | rule       | deferred   | CURRENT_EN-4d69b61b601ac061 |      2 |                                                                                                           |
-| CONS-3.1-5     | rule       | deferred   | CURRENT_EN-4d69b61b601ac061 |      2 |                                                                                                           |
-| CONS-3.1-6     | rule       | deferred   | CURRENT_EN-f6983b147003fc2f |      1 |                                                                                                           |
-| CONS-3.1-7     | rule       | deferred   | CURRENT_EN-e7a36563c348bef7 |      1 |                                                                                                           |
-| CONS-3.1-8     | rule       | deferred   | CURRENT_EN-b6ae634d0481049a |      2 |                                                                                                           |
-| CONS-3.1-9     | rule       | deferred   | CURRENT_EN-b6ae634d0481049a |      2 |                                                                                                           |
-| CONS-3.1-10    | rule       | deferred   | CURRENT_EN-019e6d9869b63852 |      1 |                                                                                                           |
-| CONS-3.1-11    | rule       | deferred   | CURRENT_EN-cceab2e54481b049 |      1 |                                                                                                           |
-| CONS-3.1-12    | rule       | deferred   | CURRENT_EN-61790ab942b83f34 |      1 |                                                                                                           |
-| CONS-3.1-13    | rule       | deferred   | CURRENT_EN-ce76cfbd09942349 |      5 |                                                                                                           |
-| CONS-3.1-14    | rule       | deferred   | CURRENT_EN-ce76cfbd09942349 |      5 |                                                                                                           |
-| CONS-3.1-15    | rule       | deferred   | CURRENT_EN-ce76cfbd09942349 |      5 |                                                                                                           |
-| CONS-3.1-16    | rule       | deferred   | CURRENT_EN-ce76cfbd09942349 |      5 |                                                                                                           |
-| CONS-3.1-17    | rule       | deferred   | CURRENT_EN-ce76cfbd09942349 |      5 |                                                                                                           |
-| CONS-3.2-1     | rule       | deferred   | CURRENT_EN-0445ab24726c4ed6 |      1 |                                                                                                           |
-| CONS-3.2-2     | rule       | deferred   | CURRENT_EN-66df2264f7aa82a1 |      1 |                                                                                                           |
-| CONS-3.2-3     | rule       | deferred   | CURRENT_EN-f5b810144f31f649 |      1 |                                                                                                           |
-| CONS-3.2-4     | rule       | deferred   | CURRENT_EN-4d1c581f8980cdc9 |      1 |                                                                                                           |
-| CONS-3.2-5     | rule       | deferred   | CURRENT_EN-d0d30d5fb26d0f06 |      1 |                                                                                                           |
-| CONS-3.2-6     | rule       | deferred   | CURRENT_EN-c8ae3732c0a10efe |      1 |                                                                                                           |
-| CONS-3.2-7     | rule       | deferred   | CURRENT_EN-8afb2bd8b838dec2 |      1 |                                                                                                           |
-| CONS-3.2-8     | rule       | deferred   | CURRENT_EN-d794fbdb42671c91 |      1 |                                                                                                           |
-| CONS-3.2-9     | rule       | deferred   | CURRENT_EN-d632a26216849dc2 |      1 |                                                                                                           |
-| CONS-3.2-10    | rule       | deferred   | CURRENT_EN-2f69f5f6278bd0df |      1 |                                                                                                           |
-| CONS-3.2-11    | rule       | deferred   | CURRENT_EN-7b25749829e10269 |      2 |                                                                                                           |
-| CONS-3.2-12    | rule       | deferred   | CURRENT_EN-7b25749829e10269 |      2 |                                                                                                           |
-| CONS-3.2-13    | rule       | partial    | CURRENT_EN-97808b3fd7e76acb |      1 | `blockStart_reads_header`, `node_signs_4_3`                                                               |
-| CONS-3.3-1     | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                                                           |
-| CONS-3.3-2     | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                                                           |
-| CONS-3.3-3a    | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                                                           |
-| CONS-3.3-4     | rule       | deferred   | CURRENT_EN-c179c377a4117b95 |      2 |                                                                                                           |
-| CONS-3.3-5     | rule       | deferred   | CURRENT_EN-c179c377a4117b95 |      2 |                                                                                                           |
-| CONS-3.3-6     | rule       | deferred   | CURRENT_EN-fa12824fa0c1755a |      2 |                                                                                                           |
-| CONS-3.3-7     | rule       | deferred   | CURRENT_EN-fa12824fa0c1755a |      2 |                                                                                                           |
-| CONS-3.4-1     | rule       | deferred   | CURRENT_EN-c156c1876a96a126 |      1 |                                                                                                           |
-| CONS-3.4-2     | rule       | deferred   | CURRENT_EN-a80aee38ffc500c7 |      1 |                                                                                                           |
-| CONS-3.4-3     | rule       | deferred   | CURRENT_EN-d362a17243658f1b |      1 |                                                                                                           |
-| CONS-3.4-4     | rule       | deferred   | CURRENT_EN-ece0c98a6dac43c2 |      1 |                                                                                                           |
-| CONS-3.4-5     | rule       | supporting | CURRENT_EN-50be5a3336c584b6 |      1 | `blockStart_reads_header`                                                                                 |
-| CONS-3.4-6     | rule       | deferred   | CURRENT_EN-8d1801078c3862d8 |      1 |                                                                                                           |
-| CONS-3.4-7a    | rule       | partial    | CURRENT_EN-55689b4d3597ab32 |      1 | `blockStart_reads_header`, `missBitmap_bit_iff`, `missBitmap_first` +1                                    |
-| CONS-3.4-8     | rule       | deferred   | CURRENT_EN-4af3b6672df1825f |      1 |                                                                                                           |
-| CONS-3.4-9     | rule       | deferred   | CURRENT_EN-f33ce83257cb2c96 |      1 |                                                                                                           |
-| CONS-3.4-10    | rule       | deferred   | CURRENT_EN-c11a64536e05aa27 |      2 |                                                                                                           |
-| CONS-3.4-11    | rule       | deferred   | CURRENT_EN-c11a64536e05aa27 |      2 |                                                                                                           |
-| CONS-3.4-11a   | rule       | deferred   | CURRENT_EN-7bc8d5003506136e |      1 |                                                                                                           |
-| CONS-3.4-12    | rule       | deferred   | CURRENT_EN-1b57a0bf0b71bae8 |      1 |                                                                                                           |
-| CONS-3.4-13    | rule       | deferred   | CURRENT_EN-772881e1556cd4ec |      2 |                                                                                                           |
-| CONS-3.4-14    | rule       | deferred   | CURRENT_EN-772881e1556cd4ec |      2 |                                                                                                           |
-| CONS-3.4-15    | rule       | deferred   | CURRENT_EN-f9b988bcce12a63d |      1 |                                                                                                           |
-| CONS-3.4-16    | rule       | deferred   | CURRENT_EN-70177fe59ce4f1d4 |      1 |                                                                                                           |
-| STAKE-4.1-1    | rule       | deferred   | CURRENT_EN-b46a9a24d1f8398a |      3 |                                                                                                           |
-| STAKE-4.1-2    | rule       | deferred   | CURRENT_EN-b46a9a24d1f8398a |      3 |                                                                                                           |
-| STAKE-4.1-3    | rule       | deferred   | CURRENT_EN-b46a9a24d1f8398a |      3 |                                                                                                           |
-| STAKE-4.1-4    | rule       | deferred   | CURRENT_EN-25dfa8eb7f9e17db |      2 |                                                                                                           |
-| STAKE-4.1-5    | rule       | deferred   | CURRENT_EN-25dfa8eb7f9e17db |      2 |                                                                                                           |
-| STAKE-4.1-6    | rule       | deferred   | CURRENT_EN-6609961308fc760e |      2 |                                                                                                           |
-| STAKE-4.1-7    | rule       | deferred   | CURRENT_EN-6609961308fc760e |      2 |                                                                                                           |
-| STAKE-4.1-8    | rule       | deferred   | CURRENT_EN-50719063cfa07e36 |      2 |                                                                                                           |
-| STAKE-4.1-9    | rule       | deferred   | CURRENT_EN-50719063cfa07e36 |      2 |                                                                                                           |
-| STAKE-4.1-10   | rule       | deferred   | CURRENT_EN-b2d13e22e7bff45f |      3 |                                                                                                           |
-| STAKE-4.1-11   | rule       | deferred   | CURRENT_EN-b2d13e22e7bff45f |      3 |                                                                                                           |
-| STAKE-4.1-12   | rule       | deferred   | CURRENT_EN-b2d13e22e7bff45f |      3 |                                                                                                           |
-| STAKE-4.1-13a  | rule       | deferred   | CURRENT_EN-88a94547f15c5ecc |      1 |                                                                                                           |
-| STAKE-4.1-13b  | rule       | deferred   | CURRENT_EN-22aae4729f06b4f0 |      1 |                                                                                                           |
-| STAKE-4.1-14a  | rule       | deferred   | CURRENT_EN-aeefcffa93b33171 |      1 |                                                                                                           |
-| STAKE-4.1-14c  | rule       | deferred   | CURRENT_EN-9e17114620865829 |      1 |                                                                                                           |
-| STAKE-4.1-14d  | rule       | deferred   | CURRENT_EN-2b1be00e41f255ca |      1 |                                                                                                           |
-| STAKE-4.1-14e  | rule       | deferred   | CURRENT_EN-55c77105b653743e |      1 |                                                                                                           |
-| STAKE-4.1-15   | rule       | deferred   | CURRENT_EN-c0aaee57a0c3d0b2 |      2 |                                                                                                           |
-| STAKE-4.1-16   | rule       | deferred   | CURRENT_EN-c0aaee57a0c3d0b2 |      2 |                                                                                                           |
-| STAKE-4.1-20   | rule       | deferred   | CURRENT_EN-84a5a30537eb361d |      2 |                                                                                                           |
-| STAKE-4.1-21   | rule       | partial    | CURRENT_EN-84a5a30537eb361d |      2 | `candidate_double_sign_slashable`                                                                         |
-| STAKE-4.1-23   | rule       | deferred   | CURRENT_EN-7fe350894cb0f7f3 |      2 |                                                                                                           |
-| STAKE-4.1-24   | rule       | deferred   | CURRENT_EN-7fe350894cb0f7f3 |      2 |                                                                                                           |
-| STAKE-4.1-27   | rule       | deferred   | CURRENT_EN-d29276d93f1badbf |      2 |                                                                                                           |
-| STAKE-4.1-28   | rule       | deferred   | CURRENT_EN-d29276d93f1badbf |      2 |                                                                                                           |
-| STAKE-4.1-28a  | rule       | partial    | CURRENT_EN-b3b6acd273d49472 |      1 | `candidate_double_sign_slashable`, `delay_covers_unsettled_and_evidence`                                  |
-| STAKE-4.1-30   | rule       | deferred   | CURRENT_EN-ce666f44289b661d |      1 |                                                                                                           |
-| STAKE-4.1-31   | rule       | supporting | CURRENT_EN-f069bc2542c0c6e6 |      1 | `double_sign_reported`                                                                                    |
-| STAKE-4.1-32   | rule       | partial    | CURRENT_EN-0abceb4b653d6fa9 |      1 | `conflicting_landings_implicate_third`, `double_sign_reported`, `same_round_double_sign`                  |
-| STAKE-4.1-33   | rule       | deferred   | CURRENT_EN-a319194724fb8c65 |      1 |                                                                                                           |
-| STAKE-4.1-34   | rule       | partial    | CURRENT_EN-ccff0561f3428ef9 |      1 | `candidate_double_sign_slashable`                                                                         |
-| STAKE-4.1-35   | rule       | deferred   | CURRENT_EN-5bf61a7c167a9bff |      1 |                                                                                                           |
-| STAKE-4.1-37   | rule       | deferred   | CURRENT_EN-092cbf692055a370 |      1 |                                                                                                           |
-| STAKE-4.1-37a  | rule       | deferred   | CURRENT_EN-f02cd442be90ead3 |      1 |                                                                                                           |
-| STAKE-4.1-40   | rule       | deferred   | CURRENT_EN-bb109736931d771a |      1 |                                                                                                           |
-| STAKE-4.2-4    | rule       | supporting | CURRENT_EN-5c98867428f5164c |      1 | `blockStart_reads_header`                                                                                 |
-| STAKE-4.2-5    | rule       | deferred   | CURRENT_EN-d9b8de2ecb2fe183 |      1 |                                                                                                           |
-| STAKE-4.2-6    | rule       | supporting | CURRENT_EN-940f282c2842edb5 |      2 | `rounded_penalty_bounded`, `rounded_penalty_ceiling`, `valid_miss_parameters`                             |
-| STAKE-4.2-6a   | rule       | deferred   | CURRENT_EN-940f282c2842edb5 |      2 |                                                                                                           |
-| STAKE-4.2-7    | rule       | supporting | CURRENT_EN-69655c5419a25333 |      1 | `successful_block_start_snapshot`, `transaction_preserves_snapshot`                                       |
-| STAKE-4.2-8    | rule       | deferred   | CURRENT_EN-89be9e92db49fe10 |      1 |                                                                                                           |
-| COMM-4.3-1     | rule       | partial    | CURRENT_EN-d1e53f04c801f945 |      1 | `landed_run_covered`, `node_signs_4_3`, `node_signs_landed`                                               |
-| COMM-4.3-3     | rule       | supporting | CURRENT_EN-100d1945e5ceede0 |      1 | `transaction_preserves_snapshot`                                                                          |
-| COMM-4.3-3a    | rule       | partial    | CURRENT_EN-45bb80e864aafc05 |      1 | `recovered_run_signed_by_fallback`, `decision_forceFallback`, `usableCandidate_requirements`              |
-| COMM-4.3-4     | rule       | deferred   | CURRENT_EN-4b229ee51c820093 |      1 |                                                                                                           |
-| COMM-4.3-7     | rule       | partial    | CURRENT_EN-cb313595f75c4dbb |      1 | `candidate_double_sign_slashable`                                                                         |
-| COMM-4.3-8     | rule       | partial    | CURRENT_EN-3ae51e6da7b0077e |      1 | `node_update_accepted`, `candidateMembers_valid`                                                          |
-| COMM-4.3-8a    | rule       | deferred   | CURRENT_EN-270f245220a74b28 |      1 |                                                                                                           |
-| COMM-4.3-8b    | rule       | supporting | CURRENT_EN-8004c4e6a5fc6a31 |      1 | `fallback_unitPower`                                                                                      |
-| COMM-4.3-8c    | rule       | partial    | CURRENT_EN-f92f2ffa08075404 |      1 | `fallback_double_sign_unslashable`, `unbonded_double_sign_reverts`                                        |
-| COMM-4.3-9     | rule       | partial    | CURRENT_EN-5a9ec60d4802ed5e |      1 | `recovered_run_signed_by_fallback`, `recovery_lands_again`, `landed_run_covered` +4                       |
-| COMM-4.3-13    | rule       | partial    | CURRENT_EN-2ccbaebc6cd5620b |      1 | `node_signs_4_3`, `node_update_accepted`                                                                  |
-| COMM-4.3-13a   | rule       | partial    | CURRENT_EN-c3a423f77429eddf |      1 | `landed_run_covered`, `node_signs_4_3`, `node_update_accepted`                                            |
-| COMM-4.3-14    | rule       | deferred   | CURRENT_EN-94ad87136ec2ee47 |      1 |                                                                                                           |
-| COMM-4.3-16    | rule       | partial    | CURRENT_EN-b2c4056fb9a90a77 |      1 | `node_signs_4_3`, `node_signs_landed`, `node_update_accepted`                                             |
-| COMM-4.3-18    | rule       | supporting | CURRENT_EN-eb67157fb297257f |      1 | `threshold_requires_owner`                                                                                |
-| COMM-4.3-19    | rule       | partial    | CURRENT_EN-1bccbea1a61b1c32 |      1 | `recovered_run_signed_by_fallback`                                                                        |
-| COMM-4.3-20    | rule       | deferred   | CURRENT_EN-e67ccfb273d88c71 |      1 |                                                                                                           |
-| FORF-4.4-1     | rule       | deferred   | CURRENT_EN-a88d4042a9bc8db8 |      3 |                                                                                                           |
-| FORF-4.4-2     | rule       | deferred   | CURRENT_EN-a88d4042a9bc8db8 |      3 |                                                                                                           |
-| FORF-4.4-3     | rule       | deferred   | CURRENT_EN-a88d4042a9bc8db8 |      3 |                                                                                                           |
-| FORF-4.4-4     | rule       | deferred   | CURRENT_EN-fa745a95f3d4dd43 |      3 |                                                                                                           |
-| FORF-4.4-5     | rule       | deferred   | CURRENT_EN-fa745a95f3d4dd43 |      3 |                                                                                                           |
-| FORF-4.4-6     | rule       | deferred   | CURRENT_EN-fa745a95f3d4dd43 |      3 |                                                                                                           |
-| FORF-4.4-7     | rule       | supporting | CURRENT_EN-b59a863c1347f710 |      3 | `rounded_penalty_bounded`, `rounded_penalty_ceiling`                                                      |
-| FORF-4.4-9     | rule       | deferred   | CURRENT_EN-b59a863c1347f710 |      3 |                                                                                                           |
-| FORF-4.4-10    | rule       | deferred   | CURRENT_EN-b59a863c1347f710 |      3 |                                                                                                           |
-| FORF-4.4-11    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                           |
-| FORF-4.4-12    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                           |
-| FORF-4.4-13    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                           |
-| FORF-4.4-14    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                           |
-| FORF-4.4-15    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                           |
-| FORF-4.4-16    | rule       | deferred   | CURRENT_EN-1461405da45260d5 |      3 |                                                                                                           |
-| FORF-4.4-17    | rule       | deferred   | CURRENT_EN-1461405da45260d5 |      3 |                                                                                                           |
-| FORF-4.4-18    | rule       | deferred   | CURRENT_EN-1461405da45260d5 |      3 |                                                                                                           |
-| FORF-4.4-19    | rule       | deferred   | CURRENT_EN-acb2032f75952a77 |      2 |                                                                                                           |
-| FORF-4.4-20    | rule       | deferred   | CURRENT_EN-acb2032f75952a77 |      2 |                                                                                                           |
-| FORF-4.4-21    | rule       | deferred   | CURRENT_EN-4c6772a85c3ff307 |      1 |                                                                                                           |
-| DATA-5.1-1     | rule       | deferred   | CURRENT_EN-386a90bfecb1f22d |      3 |                                                                                                           |
-| DATA-5.1-2     | rule       | deferred   | CURRENT_EN-386a90bfecb1f22d |      3 |                                                                                                           |
-| DATA-5.1-3     | rule       | deferred   | CURRENT_EN-386a90bfecb1f22d |      3 |                                                                                                           |
-| DATA-5.2-1     | rule       | deferred   | CURRENT_EN-6019e02cb5f3a312 |      2 |                                                                                                           |
-| DATA-5.2-2     | rule       | deferred   | CURRENT_EN-6019e02cb5f3a312 |      2 |                                                                                                           |
-| DATA-5.2-3     | rule       | deferred   | CURRENT_EN-247a5aa84970fb1c |      2 |                                                                                                           |
-| DATA-5.2-4     | rule       | deferred   | CURRENT_EN-247a5aa84970fb1c |      2 |                                                                                                           |
-| DATA-5.2-5     | rule       | deferred   | CURRENT_EN-2798e89fb2da72e0 |      1 |                                                                                                           |
-| DATA-5.2-6     | rule       | deferred   | CURRENT_EN-1b987826bb5e0de4 |      1 |                                                                                                           |
-| DATA-5.2-7     | rule       | deferred   | CURRENT_EN-be2a860da03d44e4 |      1 |                                                                                                           |
-| DATA-5.2-8     | rule       | deferred   | CURRENT_EN-7ee0cf194f5c8a41 |      1 |                                                                                                           |
-| DATA-5.2-9     | rule       | deferred   | CURRENT_EN-da7985670c04c5db |      1 |                                                                                                           |
-| DATA-5.3-1a    | rule       | deferred   | CURRENT_EN-3fa4164d48aa6b00 |      2 |                                                                                                           |
-| DATA-5.3-2a    | rule       | deferred   | CURRENT_EN-3fa4164d48aa6b00 |      2 |                                                                                                           |
-| DATA-5.3-3     | rule       | deferred   | CURRENT_EN-c40a3e2dad21ae95 |      3 |                                                                                                           |
-| DATA-5.3-3a    | rule       | deferred   | CURRENT_EN-c40a3e2dad21ae95 |      3 |                                                                                                           |
-| DATA-5.3-4     | rule       | deferred   | CURRENT_EN-c40a3e2dad21ae95 |      3 |                                                                                                           |
-| DATA-5.3-5     | rule       | deferred   | CURRENT_EN-976ae77cb4ddbb2d |      4 |                                                                                                           |
-| DATA-5.3-6     | rule       | deferred   | CURRENT_EN-976ae77cb4ddbb2d |      4 |                                                                                                           |
-| DATA-5.3-7     | rule       | deferred   | CURRENT_EN-976ae77cb4ddbb2d |      4 |                                                                                                           |
-| DATA-5.3-8     | rule       | deferred   | CURRENT_EN-976ae77cb4ddbb2d |      4 |                                                                                                           |
-| DATA-5.3-9a    | rule       | deferred   | CURRENT_EN-41687ba3d3f9aff8 |      1 |                                                                                                           |
-| DATA-5.4-1     | rule       | deferred   | CURRENT_EN-8943613d8a93c4ca |      1 |                                                                                                           |
-| DATA-5.4-2     | rule       | deferred   | CURRENT_EN-8fe8a2ce50ab1a4d |      1 |                                                                                                           |
-| DATA-5.4-3     | rule       | deferred   | CURRENT_EN-7a5a368e12b8cb31 |      1 |                                                                                                           |
-| DATA-5.4-4     | rule       | deferred   | CURRENT_EN-750fd76f2ff683e4 |      1 |                                                                                                           |
-| DATA-5.4-5     | rule       | deferred   | CURRENT_EN-5f7ca7b8fff0e405 |      1 |                                                                                                           |
-| DATA-5.4-6     | rule       | deferred   | CURRENT_EN-fe834f657244aa21 |      1 |                                                                                                           |
-| DATA-5.4-7     | rule       | deferred   | CURRENT_EN-5d60b65a2114db37 |      1 |                                                                                                           |
-| DATA-5.4-8     | rule       | deferred   | CURRENT_EN-e8853f87a4325641 |      1 |                                                                                                           |
-| LAND-6.1-1     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                               |
-| LAND-6.1-2     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                               |
-| LAND-6.1-3     | rule       | partial    | CURRENT_EN-b016de76dbc0a211 |      9 | `checkpoints_only_grow`, `land_spec`                                                                      |
-| LAND-6.1-4     | rule       | deferred   | CURRENT_EN-b016de76dbc0a211 |      9 |                                                                                                           |
-| LAND-6.1-5     | rule       | partial    | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`, `recovery_lands_again`                                                                       |
-| LAND-6.1-6     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                               |
-| LAND-6.1-7     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                               |
-| LAND-6.1-8     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                               |
-| LAND-6.1-9     | rule       | partial    | CURRENT_EN-b016de76dbc0a211 |      9 | `checkpoints_only_grow`, `reachable_checkpoints_certified`, `land_spec` +1                                |
-| LAND-6.1-10    | rule       | deferred   | CURRENT_EN-8b8d537df0bc273e |      4 |                                                                                                           |
-| LAND-6.1-11    | rule       | supporting | CURRENT_EN-8b8d537df0bc273e |      4 | `land_spec`                                                                                               |
-| LAND-6.1-12    | rule       | deferred   | CURRENT_EN-8b8d537df0bc273e |      4 |                                                                                                           |
-| LAND-6.1-13    | rule       | deferred   | CURRENT_EN-8b8d537df0bc273e |      4 |                                                                                                           |
-| PROOF-6.2-1    | rule       | deferred   | CURRENT_EN-d0662ecc3dd9107a |      6 |                                                                                                           |
-| PROOF-6.2-2    | rule       | deferred   | CURRENT_EN-d0662ecc3dd9107a |      6 |                                                                                                           |
-| PROOF-6.2-3    | rule       | deferred   | CURRENT_EN-d0662ecc3dd9107a |      6 |                                                                                                           |
-| PROOF-6.2-4    | rule       | deferred   | CURRENT_EN-d0662ecc3dd9107a |      6 |                                                                                                           |
-| PROOF-6.2-5    | rule       | deferred   | CURRENT_EN-d0662ecc3dd9107a |      6 |                                                                                                           |
-| PROOF-6.2-6    | rule       | deferred   | CURRENT_EN-d0662ecc3dd9107a |      6 |                                                                                                           |
-| PROOF-6.2-7    | rule       | deferred   | CURRENT_EN-46ab93807fe14cda |      1 |                                                                                                           |
-| PROOF-6.2-8    | rule       | deferred   | CURRENT_EN-9e082fe4b4d911e8 |      3 |                                                                                                           |
-| PROOF-6.2-9    | rule       | partial    | CURRENT_EN-9e082fe4b4d911e8 |      3 | `reachable_checkpoints_certified`                                                                         |
-| PROOF-6.2-10   | rule       | partial    | CURRENT_EN-9e082fe4b4d911e8 |      3 | `reachable_checkpoints_certified`                                                                         |
-| PROOF-6.2-11   | rule       | deferred   | CURRENT_EN-7003aeada608f603 |      1 |                                                                                                           |
-| PROOF-6.2-12   | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landings_join`, `landed_run_covered`                                                            |
-| PROOF-6.2-12a  | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landings_join`, `boundary_after_origin`, `boundary_origin` +1                                   |
-| PROOF-6.2-12b  | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landings_join`, `boundary_after_origin`, `boundary_origin`                                      |
-| PROOF-6.2-12c  | rule       | supporting | CURRENT_EN-d8115e739dafa920 |      7 | `boundary_after_origin`, `boundary_origin`, `openValidators_checked`                                      |
-| PROOF-6.2-14   | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `reachable_checkpoints_certified`                                                                         |
-| PROOF-6.2-15   | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landing_covered`, `accepted_landings_join`, `landed_run_covered`                                |
-| PROOF-6.2-16   | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landing_covered`, `requiredCommit_qualifies`, `sameSigningSet_iff`                              |
-| PROOF-6.2-17   | rule       | partial    | CURRENT_EN-0ba9f1db9d9ab96f |      3 | `accepted_landing_covered`, `landed_run_covered`, `requiredCommit_qualifies` +4                           |
-| PROOF-6.2-18   | rule       | partial    | CURRENT_EN-0ba9f1db9d9ab96f |      3 | `accepted_landing_covered`, `landed_run_covered`                                                          |
-| PROOF-6.2-19   | rule       | deferred   | CURRENT_EN-0ba9f1db9d9ab96f |      3 |                                                                                                           |
-| PROOF-6.2-20   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                           |
-| PROOF-6.2-21   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                           |
-| PROOF-6.2-22   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                           |
-| PROOF-6.2-23   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                           |
-| PROOF-6.2-24   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                           |
-| PROOF-6.2-25   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                           |
-| PROOF-6.2-26   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                           |
-| PROOF-6.2-27   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                           |
-| PROOF-6.2-28   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                           |
-| PROOF-6.2-29   | rule       | deferred   | CURRENT_EN-ec88c406997bc27f |      1 |                                                                                                           |
-| PROOF-6.2-29a  | rule       | deferred   | CURRENT_EN-28b86ed44a0bac77 |      1 |                                                                                                           |
-| PROOF-6.2-33   | rule       | deferred   | CURRENT_EN-856ca8c049fd8c4a |      4 |                                                                                                           |
-| PROOF-6.2-33a  | rule       | supporting | CURRENT_EN-856ca8c049fd8c4a |      4 | `accepted_ordinary_header_at_or_after_origin`                                                             |
-| PROOF-6.2-34   | rule       | deferred   | CURRENT_EN-856ca8c049fd8c4a |      4 |                                                                                                           |
-| PROOF-6.2-34a  | rule       | deferred   | CURRENT_EN-856ca8c049fd8c4a |      4 |                                                                                                           |
-| PROOF-6.2-35   | rule       | deferred   | CURRENT_EN-c7be000835ab6d0c |      2 |                                                                                                           |
-| PROOF-6.2-36   | rule       | deferred   | CURRENT_EN-c7be000835ab6d0c |      2 |                                                                                                           |
-| PROOF-6.2-37   | rule       | deferred   | CURRENT_EN-faaad7571196382a |      1 |                                                                                                           |
-| PROOF-6.2-38   | rule       | deferred   | CURRENT_EN-befb3dec4185b927 |      1 |                                                                                                           |
-| PROOF-6.2-39   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                           |
-| PROOF-6.2-40   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                           |
-| PROOF-6.2-41   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                           |
-| PROOF-6.2-42   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                           |
-| PROOF-6.2-43   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                           |
-| PROOF-6.2-44   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                           |
-| PROOF-6.2-45   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                           |
-| PROOF-6.2-45a  | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                           |
-| PROOF-6.2-46   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                           |
-| PROOF-6.2-46a  | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                           |
-| PROOF-6.2-47   | rule       | supporting | CURRENT_EN-bdb26df368637106 |     11 | `boundary_after_origin`                                                                                   |
-| BATCH-6.3-1    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                           |
-| BATCH-6.3-2    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                           |
-| BATCH-6.3-3    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                           |
-| BATCH-6.3-4    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                           |
-| BATCH-6.3-5    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                           |
-| BATCH-6.3-6    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                           |
-| BATCH-6.3-7    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                           |
-| BATCH-6.3-8    | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                           |
-| BATCH-6.3-9    | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                           |
-| BATCH-6.3-10   | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                           |
-| BATCH-6.3-11   | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                           |
-| BATCH-6.3-12a  | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                           |
-| BATCH-6.3-13   | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                           |
-| BATCH-6.3-14   | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                           |
-| BACKP-6.4-1    | rule       | supporting | CURRENT_EN-476075ce4ddce439 |      7 | `bound_caps_unsettled`                                                                                    |
-| BACKP-6.4-2    | rule       | partial    | CURRENT_EN-476075ce4ddce439 |      7 | `target_unsettled_valid`                                                                                  |
-| BACKP-6.4-3    | rule       | deferred   | CURRENT_EN-476075ce4ddce439 |      7 |                                                                                                           |
-| BACKP-6.4-4    | rule       | partial    | CURRENT_EN-476075ce4ddce439 |      7 | `target_unsettled_valid`                                                                                  |
-| BACKP-6.4-5    | rule       | deferred   | CURRENT_EN-476075ce4ddce439 |      7 |                                                                                                           |
-| BACKP-6.4-7    | rule       | deferred   | CURRENT_EN-476075ce4ddce439 |      7 |                                                                                                           |
-| BACKP-6.4-8    | rule       | deferred   | CURRENT_EN-476075ce4ddce439 |      7 |                                                                                                           |
-| BACKP-6.4-9    | rule       | deferred   | CURRENT_EN-b44ff6d6b65ba2bd |      5 |                                                                                                           |
-| BACKP-6.4-10   | rule       | deferred   | CURRENT_EN-b44ff6d6b65ba2bd |      5 |                                                                                                           |
-| BACKP-6.4-11   | rule       | deferred   | CURRENT_EN-b44ff6d6b65ba2bd |      5 |                                                                                                           |
-| BACKP-6.4-12   | rule       | deferred   | CURRENT_EN-b44ff6d6b65ba2bd |      5 |                                                                                                           |
-| BACKP-6.4-13   | rule       | deferred   | CURRENT_EN-b44ff6d6b65ba2bd |      5 |                                                                                                           |
-| BACKP-6.4-15   | rule       | deferred   | CURRENT_EN-cbbdfbb2b889af8b |      2 |                                                                                                           |
-| BACKP-6.4-16   | rule       | deferred   | CURRENT_EN-cbbdfbb2b889af8b |      2 |                                                                                                           |
-| FI-7.1-1       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                           |
-| FI-7.1-2       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                           |
-| FI-7.1-3       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                           |
-| FI-7.1-4       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                           |
-| FI-7.1-5       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                           |
-| FI-7.1-6       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                           |
-| FI-7.1-7       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                           |
-| FI-7.1-8       | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                           |
-| FI-7.1-9       | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                           |
-| FI-7.1-10      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                           |
-| FI-7.1-11      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                           |
-| FI-7.1-12      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                           |
-| FI-7.1-13      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                           |
-| FI-7.2-1       | rule       | deferred   | CURRENT_EN-2e7fa6e510a4d3cb |      1 |                                                                                                           |
-| FI-7.2-2       | rule       | deferred   | CURRENT_EN-136c3f345da4a399 |      1 |                                                                                                           |
-| FI-7.2-3       | rule       | deferred   | CURRENT_EN-9adaec7c6321dfed |      1 |                                                                                                           |
-| FI-7.2-4       | rule       | deferred   | CURRENT_EN-7b9c76b4ef6a5f1a |      1 |                                                                                                           |
-| FI-7.2-5       | rule       | deferred   | CURRENT_EN-a0d7e057533c65e9 |      1 |                                                                                                           |
-| FI-7.2-6       | rule       | deferred   | CURRENT_EN-7412e58b89f2e1dd |      1 |                                                                                                           |
-| FI-7.2-7       | rule       | deferred   | CURRENT_EN-ece14be2916f0686 |      1 |                                                                                                           |
-| FI-7.2-8       | rule       | deferred   | CURRENT_EN-0dbe44e54f42d144 |      1 |                                                                                                           |
-| FI-7.2-9       | rule       | deferred   | CURRENT_EN-993cfbfb83f01331 |      1 |                                                                                                           |
-| FI-7.2-10      | rule       | deferred   | CURRENT_EN-7fdd2e21c46727ee |      1 |                                                                                                           |
-| FI-7.2-11      | rule       | deferred   | CURRENT_EN-3a4063c2936a95e5 |      1 |                                                                                                           |
-| FI-7.2-12      | rule       | deferred   | CURRENT_EN-6f578cc8820e9ad2 |      1 |                                                                                                           |
-| FI-7.2-13      | rule       | deferred   | CURRENT_EN-b69a24b78429ebe4 |      1 |                                                                                                           |
-| FI-7.3-1       | rule       | deferred   | CURRENT_EN-1ee6db9f8ebb8410 |      2 |                                                                                                           |
-| FI-7.3-2       | rule       | deferred   | CURRENT_EN-1ee6db9f8ebb8410 |      2 |                                                                                                           |
-| FI-7.3-3       | rule       | deferred   | CURRENT_EN-332fe10acb3ea4eb |      2 |                                                                                                           |
-| FI-7.3-4       | rule       | deferred   | CURRENT_EN-332fe10acb3ea4eb |      2 |                                                                                                           |
-| FI-7.3-5       | rule       | deferred   | CURRENT_EN-8a1777585a369a1c |      1 |                                                                                                           |
-| RECOV-8-1      | rule       | deferred   | CURRENT_EN-516008ef31ac5963 |      2 |                                                                                                           |
-| RECOV-8-2      | rule       | deferred   | CURRENT_EN-516008ef31ac5963 |      2 |                                                                                                           |
-| RECOV-8-3      | rule       | deferred   | CURRENT_EN-30d113c31f270e20 |      4 |                                                                                                           |
-| RECOV-8-4      | rule       | deferred   | CURRENT_EN-30d113c31f270e20 |      4 |                                                                                                           |
-| RECOV-8-5      | rule       | deferred   | CURRENT_EN-30d113c31f270e20 |      4 |                                                                                                           |
-| RECOV-8-6      | rule       | deferred   | CURRENT_EN-30d113c31f270e20 |      4 |                                                                                                           |
-| RECOV-8-7      | rule       | deferred   | CURRENT_EN-46a9131898bf1c38 |      5 |                                                                                                           |
-| RECOV-8-8      | rule       | deferred   | CURRENT_EN-46a9131898bf1c38 |      5 |                                                                                                           |
-| RECOV-8-9      | rule       | deferred   | CURRENT_EN-46a9131898bf1c38 |      5 |                                                                                                           |
-| RECOV-8-10     | rule       | deferred   | CURRENT_EN-46a9131898bf1c38 |      5 |                                                                                                           |
-| RECOV-8-11     | rule       | deferred   | CURRENT_EN-46a9131898bf1c38 |      5 |                                                                                                           |
-| RECOV-8-12     | rule       | deferred   | CURRENT_EN-a2406d42db0822e2 |      2 |                                                                                                           |
-| RECOV-8-13     | rule       | deferred   | CURRENT_EN-a2406d42db0822e2 |      2 |                                                                                                           |
-| RECOV-8-14     | rule       | deferred   | CURRENT_EN-b2ebe5074ec6cc07 |      3 |                                                                                                           |
-| RECOV-8-15     | rule       | deferred   | CURRENT_EN-b2ebe5074ec6cc07 |      3 |                                                                                                           |
-| RECOV-8-16     | rule       | deferred   | CURRENT_EN-b2ebe5074ec6cc07 |      3 |                                                                                                           |
-| RECOV-8-20     | rule       | deferred   | CURRENT_EN-a7c799ddad49fcfd |      1 |                                                                                                           |
-| RECOV-8-20a    | rule       | deferred   | CURRENT_EN-6387d8343ff6494e |      1 |                                                                                                           |
-| RECOV-8-21     | rule       | partial    | CURRENT_EN-6bba3311027e1b3b |      1 | `reachable_recoverWithFallback`, `recovered_run_signed_by_fallback`, `recovery_lands_again`               |
-| RECOV-8-22     | rule       | partial    | CURRENT_EN-52d518c836e2f6a0 |      1 | `reachable_setFallbackKeys_recover`, `recovery_lands_again`                                               |
-| RECOV-8-23     | rule       | deferred   | CURRENT_EN-73955e550a82715b |      1 |                                                                                                           |
-| RECOV-8-23a    | rule       | deferred   | CURRENT_EN-6c0f8b206341edd0 |      1 |                                                                                                           |
-| RECOV-8-24     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                           |
-| RECOV-8-25     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                           |
-| RECOV-8-26     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                           |
-| RECOV-8-27     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                           |
-| RECOV-8-27a    | rule       | partial    | CURRENT_EN-cb59735af4c1c760 |     12 | `consumed_message_was_verified`, `consumed_message_proven_against_certified_checkpoint`                   |
-| RECOV-8-28     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                           |
-| RECOV-8-31     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                           |
-| RECOV-8-32     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                           |
-| RECOV-8-33     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                           |
-| RECOV-8-34     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                           |
-| RECOV-8-35     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                           |
-| RECOV-8-36     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                           |
-| RECOV-8-37a    | rule       | deferred   | CURRENT_EN-e422ba08e82667e7 |      2 |                                                                                                           |
-| RECOV-8-38     | rule       | deferred   | CURRENT_EN-e422ba08e82667e7 |      2 |                                                                                                           |
-| RECOV-8-39     | rule       | deferred   | CURRENT_EN-f82044f63d738f98 |      1 |                                                                                                           |
-| RECOV-8-42     | rule       | deferred   | CURRENT_EN-b852003ac0361a93 |      1 |                                                                                                           |
-| RECOV-8-43     | rule       | deferred   | CURRENT_EN-e83bfb4c2586fe1b |      4 |                                                                                                           |
-| RECOV-8-44     | rule       | deferred   | CURRENT_EN-e83bfb4c2586fe1b |      4 |                                                                                                           |
-| RECOV-8-45     | rule       | deferred   | CURRENT_EN-e83bfb4c2586fe1b |      4 |                                                                                                           |
-| RECOV-8-46     | rule       | deferred   | CURRENT_EN-e83bfb4c2586fe1b |      4 |                                                                                                           |
-| RECOV-8-47     | rule       | partial    | CURRENT_EN-e042e2bf7dc371b3 |      3 | `reachable_recoverWithFallback`, `reachable_setFallbackKeys_recover`                                      |
-| RECOV-8-47a    | rule       | deferred   | CURRENT_EN-e042e2bf7dc371b3 |      3 |                                                                                                           |
-| RECOV-8-48     | rule       | deferred   | CURRENT_EN-e042e2bf7dc371b3 |      3 |                                                                                                           |
-| RECOV-8-51     | rule       | partial    | CURRENT_EN-13e399a96c58ab8c |      4 | `recovered_run_signed_by_fallback`, `recovery_lands_again`                                                |
-| RECOV-8-53     | rule       | deferred   | CURRENT_EN-13e399a96c58ab8c |      4 |                                                                                                           |
-| RECOV-8-54     | rule       | deferred   | CURRENT_EN-13e399a96c58ab8c |      4 |                                                                                                           |
-| RECOV-8-55     | rule       | partial    | CURRENT_EN-13e399a96c58ab8c |      4 | `recovered_run_signed_by_fallback`, `recovery_lands_again`                                                |
-| RECOV-8-56     | rule       | deferred   | CURRENT_EN-ac784aa0083f99ca |      4 |                                                                                                           |
-| RECOV-8-57     | rule       | deferred   | CURRENT_EN-ac784aa0083f99ca |      4 |                                                                                                           |
-| RECOV-8-58     | rule       | deferred   | CURRENT_EN-ac784aa0083f99ca |      4 |                                                                                                           |
-| RECOV-8-59     | rule       | deferred   | CURRENT_EN-ac784aa0083f99ca |      4 |                                                                                                           |
-| RECOV-8.1-1    | rule       | deferred   | CURRENT_EN-925256f3719827c1 |      2 |                                                                                                           |
-| RECOV-8.1-2    | rule       | deferred   | CURRENT_EN-925256f3719827c1 |      2 |                                                                                                           |
-| RECOV-8.1-3    | rule       | deferred   | CURRENT_EN-e76599337cc74910 |      3 |                                                                                                           |
-| RECOV-8.1-4    | rule       | deferred   | CURRENT_EN-e76599337cc74910 |      3 |                                                                                                           |
-| RECOV-8.1-5    | rule       | deferred   | CURRENT_EN-e76599337cc74910 |      3 |                                                                                                           |
-| RECOV-8.1-6    | rule       | deferred   | CURRENT_EN-8d1ca9c7f26a93a2 |      3 |                                                                                                           |
-| RECOV-8.1-7    | rule       | deferred   | CURRENT_EN-8d1ca9c7f26a93a2 |      3 |                                                                                                           |
-| RECOV-8.1-8    | rule       | deferred   | CURRENT_EN-8d1ca9c7f26a93a2 |      3 |                                                                                                           |
-| RECOV-8.1-9    | rule       | deferred   | CURRENT_EN-12d55e1f3b091a6a |      4 |                                                                                                           |
-| RECOV-8.1-10   | rule       | deferred   | CURRENT_EN-12d55e1f3b091a6a |      4 |                                                                                                           |
-| RECOV-8.1-11   | rule       | deferred   | CURRENT_EN-12d55e1f3b091a6a |      4 |                                                                                                           |
-| RECOV-8.1-12   | rule       | deferred   | CURRENT_EN-12d55e1f3b091a6a |      4 |                                                                                                           |
-| RECOV-8.2-1    | rule       | deferred   | CURRENT_EN-4b3f61f0cfae3c1f |      3 |                                                                                                           |
-| RECOV-8.2-2    | rule       | deferred   | CURRENT_EN-4b3f61f0cfae3c1f |      3 |                                                                                                           |
-| RECOV-8.2-3    | rule       | deferred   | CURRENT_EN-4b3f61f0cfae3c1f |      3 |                                                                                                           |
-| RECOV-8.2-4    | rule       | deferred   | CURRENT_EN-cedf6f705c139550 |      3 |                                                                                                           |
-| RECOV-8.2-5    | rule       | deferred   | CURRENT_EN-cedf6f705c139550 |      3 |                                                                                                           |
-| RECOV-8.2-6    | rule       | deferred   | CURRENT_EN-cedf6f705c139550 |      3 |                                                                                                           |
-| RECOV-8.3-1    | rule       | supporting | CURRENT_EN-f7e2b71973efaba8 |      7 | `recover_checks_current_state`                                                                            |
-| RECOV-8.3-2    | rule       | deferred   | CURRENT_EN-f7e2b71973efaba8 |      7 |                                                                                                           |
-| RECOV-8.3-3    | rule       | supporting | CURRENT_EN-f7e2b71973efaba8 |      7 | `recover_checks_current_state`                                                                            |
-| RECOV-8.3-4    | rule       | deferred   | CURRENT_EN-f7e2b71973efaba8 |      7 |                                                                                                           |
-| RECOV-8.3-5    | rule       | deferred   | CURRENT_EN-f7e2b71973efaba8 |      7 |                                                                                                           |
-| RECOV-8.3-6    | rule       | deferred   | CURRENT_EN-f7e2b71973efaba8 |      7 |                                                                                                           |
-| RECOV-8.3-7    | rule       | deferred   | CURRENT_EN-f7e2b71973efaba8 |      7 |                                                                                                           |
-| RECOV-8.3-8    | rule       | partial    | CURRENT_EN-343bb2508ac3f3a9 |      8 | `recover_origin_at_checkpoint`, `reachable_recoverWithFallback`                                           |
-| RECOV-8.3-9    | rule       | deferred   | CURRENT_EN-343bb2508ac3f3a9 |      8 |                                                                                                           |
-| RECOV-8.3-10   | rule       | deferred   | CURRENT_EN-343bb2508ac3f3a9 |      8 |                                                                                                           |
-| RECOV-8.3-11   | rule       | deferred   | CURRENT_EN-343bb2508ac3f3a9 |      8 |                                                                                                           |
-| RECOV-8.3-12   | rule       | partial    | CURRENT_EN-343bb2508ac3f3a9 |      8 | `checkpoints_only_grow`, `recover_origin_at_checkpoint`, `reachable_recoverWithFallback` +1               |
-| RECOV-8.3-13   | rule       | deferred   | CURRENT_EN-343bb2508ac3f3a9 |      8 |                                                                                                           |
-| RECOV-8.3-14   | rule       | deferred   | CURRENT_EN-343bb2508ac3f3a9 |      8 |                                                                                                           |
-| RECOV-8.3-15   | rule       | deferred   | CURRENT_EN-343bb2508ac3f3a9 |      8 |                                                                                                           |
-| RECOV-8.3-16   | rule       | deferred   | CURRENT_EN-49bd931409672eb2 |      4 |                                                                                                           |
-| RECOV-8.3-17   | rule       | deferred   | CURRENT_EN-49bd931409672eb2 |      4 |                                                                                                           |
-| RECOV-8.3-18   | rule       | deferred   | CURRENT_EN-49bd931409672eb2 |      4 |                                                                                                           |
-| RECOV-8.3-19   | rule       | deferred   | CURRENT_EN-49bd931409672eb2 |      4 |                                                                                                           |
-| RECOV-8.4-1    | rule       | deferred   | CURRENT_EN-814719191f797a7f |      2 |                                                                                                           |
-| RECOV-8.4-2    | rule       | deferred   | CURRENT_EN-814719191f797a7f |      2 |                                                                                                           |
-| RECOV-8.4-3    | rule       | partial    | CURRENT_EN-1e4aa7779269e5a1 |      4 | `reachable_checkpoints_certified`, `recorded_origin_uses_fallback_hash`, `recorded_origin_uses_timing` +1 |
-| RECOV-8.4-4    | rule       | supporting | CURRENT_EN-1e4aa7779269e5a1 |      4 | `recorded_origin_keeps_earlier`                                                                           |
-| RECOV-8.4-5    | rule       | deferred   | CURRENT_EN-1e4aa7779269e5a1 |      4 |                                                                                                           |
-| RECOV-8.4-6    | rule       | deferred   | CURRENT_EN-1e4aa7779269e5a1 |      4 |                                                                                                           |
-| RECOV-8.4-7    | rule       | deferred   | CURRENT_EN-7f2fb0362cc5d6fa |      3 |                                                                                                           |
-| RECOV-8.4-8    | rule       | deferred   | CURRENT_EN-7f2fb0362cc5d6fa |      3 |                                                                                                           |
-| RECOV-8.4-9    | rule       | partial    | CURRENT_EN-7f2fb0362cc5d6fa |      3 | `recovered_run_signed_by_fallback`, `recovery_lands_again`                                                |
-| RECOV-8.4-10   | rule       | deferred   | CURRENT_EN-7887c7e5d61a34f4 |      4 |                                                                                                           |
-| RECOV-8.4-11   | rule       | deferred   | CURRENT_EN-7887c7e5d61a34f4 |      4 |                                                                                                           |
-| RECOV-8.4-12   | rule       | deferred   | CURRENT_EN-7887c7e5d61a34f4 |      4 |                                                                                                           |
-| RECOV-8.4-13   | rule       | supporting | CURRENT_EN-7887c7e5d61a34f4 |      4 | `accepted_anchor_at_or_after_origin`                                                                      |
-| RECOV-8.4-14a  | rule       | deferred   | CURRENT_EN-654ba5063664c0a0 |      2 |                                                                                                           |
-| RECOV-8.4-15   | rule       | deferred   | CURRENT_EN-654ba5063664c0a0 |      2 |                                                                                                           |
-| SYNC-9-1       | rule       | deferred   | CURRENT_EN-9a03b957332fc15a |      2 |                                                                                                           |
-| SYNC-9-2       | rule       | deferred   | CURRENT_EN-9a03b957332fc15a |      2 |                                                                                                           |
-| SYNC-9-3       | rule       | deferred   | CURRENT_EN-7912891c4e55a8f5 |      1 |                                                                                                           |
-| SYNC-9-4       | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                           |
-| SYNC-9-5       | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                           |
-| SYNC-9-5a      | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                           |
-| SYNC-9-5c      | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                           |
-| SYNC-9-6       | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                           |
-| SYNC-9-6a      | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                           |
-| SYNC-9-7       | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                           |
-| SYNC-9-8       | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                           |
-| SYNC-9-9       | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                           |
-| SYNC-9-10      | rule       | deferred   | CURRENT_EN-cbcbb8c8a46f7720 |      6 |                                                                                                           |
-| SYNC-9-11      | rule       | deferred   | CURRENT_EN-cbcbb8c8a46f7720 |      6 |                                                                                                           |
-| SYNC-9-12      | rule       | deferred   | CURRENT_EN-cbcbb8c8a46f7720 |      6 |                                                                                                           |
-| SYNC-9-13      | rule       | deferred   | CURRENT_EN-cbcbb8c8a46f7720 |      6 |                                                                                                           |
-| SYNC-9-14      | rule       | deferred   | CURRENT_EN-cbcbb8c8a46f7720 |      6 |                                                                                                           |
-| SYNC-9-15      | rule       | deferred   | CURRENT_EN-cbcbb8c8a46f7720 |      6 |                                                                                                           |
-| SYNC-9-16      | rule       | deferred   | CURRENT_EN-0971e6307d14ae8a |      1 |                                                                                                           |
-| SYNC-9.1-1     | rule       | deferred   | CURRENT_EN-a3e83aba06888aee |      3 |                                                                                                           |
-| SYNC-9.1-2     | rule       | deferred   | CURRENT_EN-a3e83aba06888aee |      3 |                                                                                                           |
-| SYNC-9.1-3     | rule       | deferred   | CURRENT_EN-a3e83aba06888aee |      3 |                                                                                                           |
-| SYNC-9.1-4     | rule       | deferred   | CURRENT_EN-a2bdd7b9c378bd29 |      3 |                                                                                                           |
-| SYNC-9.1-5     | rule       | deferred   | CURRENT_EN-a2bdd7b9c378bd29 |      3 |                                                                                                           |
-| SYNC-9.1-6     | rule       | deferred   | CURRENT_EN-a2bdd7b9c378bd29 |      3 |                                                                                                           |
-| SYNC-9.1-7     | rule       | deferred   | CURRENT_EN-56e4cf037e7268e7 |      4 |                                                                                                           |
-| SYNC-9.1-8     | rule       | deferred   | CURRENT_EN-56e4cf037e7268e7 |      4 |                                                                                                           |
-| SYNC-9.1-9     | limitation | deferred   | CURRENT_EN-56e4cf037e7268e7 |      4 |                                                                                                           |
-| SYNC-9.1-10    | rule       | deferred   | CURRENT_EN-56e4cf037e7268e7 |      4 |                                                                                                           |
-| START-10-1     | rule       | deferred   | CURRENT_EN-3a48e4b921a5393e |      1 |                                                                                                           |
-| START-10-3     | rule       | deferred   | CURRENT_EN-f684efbfce1a91b5 |      1 |                                                                                                           |
-| START-10-4     | rule       | deferred   | CURRENT_EN-c37c97d7369d7995 |      1 |                                                                                                           |
-| START-10-5     | rule       | deferred   | CURRENT_EN-30fb6c583960aaed |      1 |                                                                                                           |
-| START-10-5a    | rule       | deferred   | CURRENT_EN-8a87d0f2c2b91f1f |      1 |                                                                                                           |
-| LAND-6.1-8a    | rule       | deferred   | CURRENT_EN-e3bf94f6daecaed8 |      1 |                                                                                                           |
-| START-10-5b    | rule       | partial    | CURRENT_EN-fc6a5f5283a5129b |      1 | `reachable_checkpoints_certified`                                                                         |
-| START-10-5c    | rule       | deferred   | CURRENT_EN-5bb4b7770ad2139a |      1 |                                                                                                           |
-| START-10-5d    | rule       | deferred   | CURRENT_EN-9da18656d2e2892b |      1 |                                                                                                           |
-| START-10-6     | rule       | deferred   | CURRENT_EN-120618015f0ed66e |      1 |                                                                                                           |
-| START-10-9     | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                           |
-| START-10-10    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                           |
-| START-10-11    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                           |
-| START-10-12    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                           |
-| START-10-13    | rule       | supporting | CURRENT_EN-1dc70c64bb0cd711 |      9 | `valid_miss_parameters`, `delay_covers_unsettled_and_evidence`                                            |
-| START-10-14    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                           |
-| START-10-15    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                           |
-| START-10-16a   | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                           |
-| START-10-17    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                           |
-| START-10-18    | rule       | deferred   | CURRENT_EN-81251cdf430ebb0f |      2 |                                                                                                           |
-| START-10-19    | rule       | deferred   | CURRENT_EN-81251cdf430ebb0f |      2 |                                                                                                           |
-| START-10-20    | rule       | deferred   | CURRENT_EN-2da8b0fcd4c85893 |      5 |                                                                                                           |
-| START-10-21    | rule       | deferred   | CURRENT_EN-2da8b0fcd4c85893 |      5 |                                                                                                           |
-| START-10-22    | rule       | deferred   | CURRENT_EN-2da8b0fcd4c85893 |      5 |                                                                                                           |
-| START-10-23    | rule       | deferred   | CURRENT_EN-2da8b0fcd4c85893 |      5 |                                                                                                           |
-| START-10-24    | rule       | deferred   | CURRENT_EN-2da8b0fcd4c85893 |      5 |                                                                                                           |
-| START-10.1-2   | rule       | deferred   | CURRENT_EN-fccf69c65a747f62 |      3 |                                                                                                           |
-| START-10.1-2a  | rule       | deferred   | CURRENT_EN-fccf69c65a747f62 |      3 |                                                                                                           |
-| START-10.1-2b  | rule       | deferred   | CURRENT_EN-fccf69c65a747f62 |      3 |                                                                                                           |
-| START-10.1-3a  | rule       | deferred   | CURRENT_EN-9919a1cd0c1998e9 |      4 |                                                                                                           |
-| START-10.1-3b  | rule       | deferred   | CURRENT_EN-9919a1cd0c1998e9 |      4 |                                                                                                           |
-| START-10.1-3c  | rule       | deferred   | CURRENT_EN-9919a1cd0c1998e9 |      4 |                                                                                                           |
-| START-10.1-3d  | rule       | deferred   | CURRENT_EN-9919a1cd0c1998e9 |      4 |                                                                                                           |
-| START-10.1-3e  | rule       | deferred   | CURRENT_EN-26cb6376b7f9a9e2 |      2 |                                                                                                           |
-| START-10.1-3f  | rule       | deferred   | CURRENT_EN-26cb6376b7f9a9e2 |      2 |                                                                                                           |
-| START-10.1-3g  | rule       | deferred   | CURRENT_EN-5c81a7b105b50423 |      4 |                                                                                                           |
-| START-10.1-5a  | rule       | deferred   | CURRENT_EN-5c81a7b105b50423 |      4 |                                                                                                           |
-| START-10.1-5b  | rule       | deferred   | CURRENT_EN-5c81a7b105b50423 |      4 |                                                                                                           |
-| START-10.1-5c  | rule       | deferred   | CURRENT_EN-5c81a7b105b50423 |      4 |                                                                                                           |
-| START-10.1-6   | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                                                           |
-| START-10.1-6a  | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                                                           |
-| START-10.1-6b  | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                                                           |
-| START-10.1-6c  | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                                                           |
-| START-10.1-14  | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                                                           |
-| START-10.1-14a | rule       | deferred   | CURRENT_EN-71b43a2d26750e05 |      3 |                                                                                                           |
-| START-10.1-14b | rule       | deferred   | CURRENT_EN-71b43a2d26750e05 |      3 |                                                                                                           |
-| START-10.1-14c | rule       | deferred   | CURRENT_EN-71b43a2d26750e05 |      3 |                                                                                                           |
-| START-10.1-14d | rule       | deferred   | CURRENT_EN-ec5a3a17fa029bfd |      2 |                                                                                                           |
-| START-10.1-14e | rule       | deferred   | CURRENT_EN-ec5a3a17fa029bfd |      2 |                                                                                                           |
-| START-10.1-14f | rule       | deferred   | CURRENT_EN-60771b8390603829 |      2 |                                                                                                           |
-| START-10.1-14g | rule       | deferred   | CURRENT_EN-60771b8390603829 |      2 |                                                                                                           |
-| PARAM-11-1     | rule       | deferred   | CURRENT_EN-b3c4d194076fa843 |      1 |                                                                                                           |
-| PARAM-11-2     | rule       | deferred   | CURRENT_EN-4698ca5396c12f0d |      2 |                                                                                                           |
-| PARAM-11-3     | rule       | deferred   | CURRENT_EN-4698ca5396c12f0d |      2 |                                                                                                           |
-| PARAM-11-5     | rule       | deferred   | CURRENT_EN-43fe17e13af93691 |      1 |                                                                                                           |
-| PARAM-11-6     | rule       | deferred   | CURRENT_EN-842e18453b765b7a |      1 |                                                                                                           |
-| PARAM-11-6a    | rule       | deferred   | CURRENT_EN-bdfb438edfd1e87b |      1 |                                                                                                           |
-| PARAM-11-6b    | rule       | deferred   | CURRENT_EN-949c1ee91efeab3e |      1 |                                                                                                           |
-| PARAM-11-7     | rule       | deferred   | CURRENT_EN-6e03c3159928bbe0 |      1 |                                                                                                           |
-| PARAM-11-7a    | rule       | deferred   | CURRENT_EN-85bc9607af9f05d0 |      1 |                                                                                                           |
-| PARAM-11-7b    | rule       | deferred   | CURRENT_EN-bf685c6f295908b7 |      1 |                                                                                                           |
-| PARAM-11-7c    | rule       | deferred   | CURRENT_EN-f6733f7faa8cee10 |      1 |                                                                                                           |
-| PARAM-11-8     | rule       | deferred   | CURRENT_EN-75482b40b7bf64ad |      1 |                                                                                                           |
-| PARAM-11-10a   | rule       | deferred   | CURRENT_EN-b65946896862274f |      1 |                                                                                                           |
-| PARAM-11-10b   | rule       | deferred   | CURRENT_EN-290a71be75e5ffb6 |      1 |                                                                                                           |
-| PARAM-11-11    | rule       | deferred   | CURRENT_EN-639f887c2e87dc0c |      1 |                                                                                                           |
-| PARAM-11-11a   | rule       | deferred   | CURRENT_EN-49ff1aaabe52d594 |      1 |                                                                                                           |
-| PARAM-11-12    | rule       | deferred   | CURRENT_EN-44bd0955c60c283c |      1 |                                                                                                           |
-| PARAM-11-12a   | rule       | deferred   | CURRENT_EN-2c496310090d4617 |      1 |                                                                                                           |
-| PARAM-11-12b   | rule       | deferred   | CURRENT_EN-86f43cc067faba9e |      1 |                                                                                                           |
-| PARAM-11-13    | rule       | deferred   | CURRENT_EN-d70d11b321d17b2d |      4 |                                                                                                           |
-| PARAM-11-14    | rule       | deferred   | CURRENT_EN-d70d11b321d17b2d |      4 |                                                                                                           |
-| PARAM-11-15    | rule       | deferred   | CURRENT_EN-d70d11b321d17b2d |      4 |                                                                                                           |
-| PARAM-11-16    | rule       | deferred   | CURRENT_EN-d70d11b321d17b2d |      4 |                                                                                                           |
-| LIMIT-12-1     | limitation | deferred   | CURRENT_EN-9f60c3c131ea4913 |      1 |                                                                                                           |
-| LIMIT-12-2     | limitation | deferred   | CURRENT_EN-99bfdd0a316579ba |      1 |                                                                                                           |
-| LIMIT-12-3     | limitation | deferred   | CURRENT_EN-e9fc2e158ab8c848 |      1 |                                                                                                           |
-| LIMIT-12-4     | limitation | deferred   | CURRENT_EN-07c70a7355ce2ace |      1 |                                                                                                           |
-| LIMIT-12-5     | limitation | deferred   | CURRENT_EN-b79b739450ad9a30 |      1 |                                                                                                           |
-| LIMIT-12-5a    | limitation | deferred   | CURRENT_EN-3efc0981b20cb987 |      1 |                                                                                                           |
-| LIMIT-12-7     | limitation | deferred   | CURRENT_EN-71912475f6a4739c |      1 |                                                                                                           |
-| LIMIT-12-8     | limitation | deferred   | CURRENT_EN-d82f688659911db8 |      1 |                                                                                                           |
-| LIMIT-12-9     | limitation | deferred   | CURRENT_EN-ec99b4536f966f00 |      1 |                                                                                                           |
-| LIMIT-12-10a   | rule       | deferred   | CURRENT_EN-24dbae8f9a3c1934 |      1 |                                                                                                           |
-| LIMIT-12-11    | limitation | deferred   | CURRENT_EN-febe4664072d12ad |      1 |                                                                                                           |
-| LIMIT-12-11a   | limitation | deferred   | CURRENT_EN-94783a331e8a38bd |      1 |                                                                                                           |
-| LIMIT-12-13    | limitation | deferred   | CURRENT_EN-e54a420de127a913 |      1 |                                                                                                           |
-| LIMIT-12-14    | limitation | deferred   | CURRENT_EN-1353ef67768dc14b |      1 |                                                                                                           |
-| LIMIT-12-15    | limitation | deferred   | CURRENT_EN-49acabffcdb5f6ae |      1 |                                                                                                           |
-| LIMIT-12-16    | limitation | deferred   | CURRENT_EN-ed66d7f443fff95a |      1 |                                                                                                           |
-| LIMIT-12-17    | limitation | deferred   | CURRENT_EN-11dc61ffbcc8add3 |      1 |                                                                                                           |
-| LIMIT-12-18    | limitation | deferred   | CURRENT_EN-174172271ecbd427 |      1 |                                                                                                           |
-| LIMIT-12-19    | limitation | deferred   | CURRENT_EN-7a479bf3986b1a55 |      1 |                                                                                                           |
-| LIMIT-12-20    | limitation | deferred   | CURRENT_EN-0b7dc528f6439e82 |      1 |                                                                                                           |
-| LIMIT-12-21    | limitation | deferred   | CURRENT_EN-063ec5a24df24095 |      1 |                                                                                                           |
-| LIMIT-12-22    | limitation | deferred   | CURRENT_EN-03444c06e63ddc19 |      1 |                                                                                                           |
-| LIMIT-12-23    | limitation | deferred   | CURRENT_EN-9f10d4133140f442 |      1 |                                                                                                           |
-| LIMIT-12-24    | limitation | deferred   | CURRENT_EN-bb6e6c903a6ebee0 |      1 |                                                                                                           |
-| LIMIT-12-25    | limitation | deferred   | CURRENT_EN-b9e62a0e3f32ea22 |      1 |                                                                                                           |
-| LIMIT-12-26    | limitation | deferred   | CURRENT_EN-bf0771c2b351ec34 |      1 |                                                                                                           |
-| LIMIT-12-27    | limitation | deferred   | CURRENT_EN-6c99f6d642db9c2e |      1 |                                                                                                           |
-| LIMIT-12-28    | limitation | deferred   | CURRENT_EN-b5345e15b6865c19 |      1 |                                                                                                           |
-| LIMIT-12-29    | limitation | deferred   | CURRENT_EN-3ce54f6d180f3cf8 |      1 |                                                                                                           |
-| LIMIT-12-30    | limitation | deferred   | CURRENT_EN-d7de0c918f37da37 |      1 |                                                                                                           |
-| LIMIT-12-31    | limitation | deferred   | CURRENT_EN-dfa8c95570b9bfd7 |      1 |                                                                                                           |
-| LIMIT-12-32    | limitation | deferred   | CURRENT_EN-d7dad6c43c3880f3 |      1 |                                                                                                           |
-| LIMIT-12-33    | limitation | deferred   | CURRENT_EN-a058c2e4a6ef923c |      1 |                                                                                                           |
-| LIMIT-12-34    | limitation | deferred   | CURRENT_EN-f675009e6888943f |      1 |                                                                                                           |
-| LIMIT-12-35    | limitation | deferred   | CURRENT_EN-af1ebd6a0dcc96ab |      1 |                                                                                                           |
-| LIMIT-12-36    | limitation | deferred   | CURRENT_EN-e02d7c710bfa2c8a |      1 |                                                                                                           |
-| ENC-A-1        | rule       | deferred   | CURRENT_EN-e5ad4eef3239cbdf |      4 |                                                                                                           |
-| ENC-A-2        | rule       | deferred   | CURRENT_EN-e5ad4eef3239cbdf |      4 |                                                                                                           |
-| ENC-A-3        | rule       | deferred   | CURRENT_EN-e5ad4eef3239cbdf |      4 |                                                                                                           |
-| ENC-A-4a       | rule       | deferred   | CURRENT_EN-e5ad4eef3239cbdf |      4 |                                                                                                           |
-| ENC-A-5        | rule       | deferred   | CURRENT_EN-19be1f2e1a89f82b |      1 |                                                                                                           |
-| ENC-A-6        | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-7        | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-8        | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-9        | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-10       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-10a      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-10b      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-10c      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-10d      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-11       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-12       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-13       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-15       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-16       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-17       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-18       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-19       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-20       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-21       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-23       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-23a      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-23b      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-23c      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-23d      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-24       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-25a      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-26a      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                           |
-| ENC-A-29       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                           |
-| ENC-A-29a      | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                           |
-| ENC-A-29b      | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                           |
-| ENC-A-30       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                           |
-| ENC-A-31       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                           |
-| ENC-A-32       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                           |
-| ENC-A-33       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                           |
-| ENC-A-34       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                           |
-| ENC-A-35       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                           |
-| ENC-A-36       | rule       | deferred   | CURRENT_EN-88888401505802c7 |      6 |                                                                                                           |
-| ENC-A-36a      | rule       | deferred   | CURRENT_EN-88888401505802c7 |      6 |                                                                                                           |
-| ENC-A-36b      | rule       | deferred   | CURRENT_EN-88888401505802c7 |      6 |                                                                                                           |
-| ENC-A-36c      | rule       | deferred   | CURRENT_EN-88888401505802c7 |      6 |                                                                                                           |
-| ENC-A-36d      | rule       | deferred   | CURRENT_EN-88888401505802c7 |      6 |                                                                                                           |
-| ENC-A-36e      | rule       | deferred   | CURRENT_EN-88888401505802c7 |      6 |                                                                                                           |
-| ENC-A-43       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| ENC-A-44       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| ENC-A-45       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| ENC-A-46       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| ENC-A-47       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| ENC-A-48       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| ENC-A-49       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| ENC-A-49a      | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| ENC-A-50       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| ENC-A-52       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| ENC-A-53       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| ENC-A-54       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| ENC-A-55       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                           |
-| STOR-B-1       | rule       | deferred   | CURRENT_EN-90a27d0709d38487 |      1 |                                                                                                           |
-| STOR-B-2       | rule       | deferred   | CURRENT_EN-e06e145382b56091 |      1 |                                                                                                           |
-| STOR-B-3       | rule       | deferred   | CURRENT_EN-7db723aa208beb35 |      1 |                                                                                                           |
-| STOR-B-4       | rule       | deferred   | CURRENT_EN-62d98908867478cf |      1 |                                                                                                           |
-| STOR-B-5       | rule       | deferred   | CURRENT_EN-8836322021353f28 |      1 |                                                                                                           |
-| STOR-B-6       | rule       | deferred   | CURRENT_EN-d1d8ec26a57f41da |      1 |                                                                                                           |
-| STOR-B-7       | rule       | deferred   | CURRENT_EN-2ec0960d261d3aad |      1 |                                                                                                           |
-| STOR-B-8       | rule       | deferred   | CURRENT_EN-a06691219e0a665a |      1 |                                                                                                           |
-| STOR-B-9       | rule       | deferred   | CURRENT_EN-42f81ce93153c339 |      1 |                                                                                                           |
-| STOR-B-10      | rule       | deferred   | CURRENT_EN-2064925ebfbfc264 |      1 |                                                                                                           |
-| STOR-B-11      | rule       | deferred   | CURRENT_EN-f1bf7a7d193593b7 |      1 |                                                                                                           |
-| STOR-B-12      | rule       | deferred   | CURRENT_EN-b798bcf3bd3e6a70 |      1 |                                                                                                           |
-| STOR-B-13      | rule       | deferred   | CURRENT_EN-5cc89c5417f6a8a9 |      1 |                                                                                                           |
-| STOR-B-14      | rule       | deferred   | CURRENT_EN-15a5d607655bdc6e |      1 |                                                                                                           |
-| STOR-B-15      | rule       | deferred   | CURRENT_EN-44857e25ba7be0e8 |      1 |                                                                                                           |
-| STOR-B-15a     | rule       | deferred   | CURRENT_EN-314298538ba89072 |      1 |                                                                                                           |
-| STOR-B-16      | rule       | deferred   | CURRENT_EN-b1cb5334fc6bc385 |      2 |                                                                                                           |
-| STOR-B-17      | rule       | deferred   | CURRENT_EN-b1cb5334fc6bc385 |      2 |                                                                                                           |
-| STOR-B-18      | rule       | deferred   | CURRENT_EN-f96adbc74145a69e |      2 |                                                                                                           |
-| STOR-B-19      | rule       | deferred   | CURRENT_EN-f96adbc74145a69e |      2 |                                                                                                           |
-| STOR-B-20      | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                                                           |
-| STOR-B-21      | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                                                           |
-| STOR-B-21a     | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                                                           |
-| STOR-B-21b     | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                                                           |
-| STOR-B-22      | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                                                           |
-| STOR-B-23      | rule       | deferred   | CURRENT_EN-1e892ac45fd3c3a7 |      3 |                                                                                                           |
-| STOR-B-24      | rule       | deferred   | CURRENT_EN-1e892ac45fd3c3a7 |      3 |                                                                                                           |
-| STOR-B-25      | rule       | deferred   | CURRENT_EN-1e892ac45fd3c3a7 |      3 |                                                                                                           |
-| COST-C-1       | assumption | deferred   | CURRENT_EN-9664b00f38951b2a |      2 |                                                                                                           |
-| COST-C-2       | assumption | deferred   | CURRENT_EN-9664b00f38951b2a |      2 |                                                                                                           |
-| COST-C-3       | assumption | deferred   | CURRENT_EN-868bf1c7c8ee8568 |      3 |                                                                                                           |
-| COST-C-4       | assumption | deferred   | CURRENT_EN-868bf1c7c8ee8568 |      3 |                                                                                                           |
-| COST-C-5       | rule       | deferred   | CURRENT_EN-868bf1c7c8ee8568 |      3 |                                                                                                           |
-| COST-C-6       | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                           |
-| COST-C-7       | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                           |
-| COST-C-8       | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                           |
-| COST-C-9       | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                           |
-| COST-C-10      | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                           |
-| COST-C-11      | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                           |
-| COST-C-12      | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                           |
-| COMP-2-2       | retired    | retired    |                             |      0 |                                                                                                           |
-| CONS-3.3-3     | retired    | retired    |                             |      0 |                                                                                                           |
-| CONS-3.4-7     | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-13   | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-14   | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-14b  | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-17   | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-18   | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-19   | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-22   | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-25   | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-26   | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-29   | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-36   | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-38   | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.1-39   | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.2-1    | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.2-2    | retired    | retired    |                             |      0 |                                                                                                           |
-| STAKE-4.2-3    | retired    | retired    |                             |      0 |                                                                                                           |
-| COMM-4.3-2     | retired    | retired    |                             |      0 |                                                                                                           |
-| COMM-4.3-5     | retired    | retired    |                             |      0 |                                                                                                           |
-| COMM-4.3-6     | retired    | retired    |                             |      0 |                                                                                                           |
-| COMM-4.3-10    | retired    | retired    |                             |      0 |                                                                                                           |
-| COMM-4.3-11    | retired    | retired    |                             |      0 |                                                                                                           |
-| COMM-4.3-12    | retired    | retired    |                             |      0 |                                                                                                           |
-| COMM-4.3-15    | retired    | retired    |                             |      0 |                                                                                                           |
-| COMM-4.3-17    | retired    | retired    |                             |      0 |                                                                                                           |
-| FORF-4.4-8     | retired    | retired    |                             |      0 |                                                                                                           |
-| DATA-5.3-1     | retired    | retired    |                             |      0 |                                                                                                           |
-| DATA-5.3-2     | retired    | retired    |                             |      0 |                                                                                                           |
-| DATA-5.3-9     | retired    | retired    |                             |      0 |                                                                                                           |
-| PROOF-6.2-13   | retired    | retired    |                             |      0 |                                                                                                           |
-| PROOF-6.2-30   | retired    | retired    |                             |      0 |                                                                                                           |
-| PROOF-6.2-31   | retired    | retired    |                             |      0 |                                                                                                           |
-| PROOF-6.2-32   | retired    | retired    |                             |      0 |                                                                                                           |
-| PROOF-6.2-41a  | retired    | retired    |                             |      0 |                                                                                                           |
-| BATCH-6.3-12   | retired    | retired    |                             |      0 |                                                                                                           |
-| BACKP-6.4-6    | retired    | retired    |                             |      0 |                                                                                                           |
-| BACKP-6.4-14   | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8-17     | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8-18     | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8-19     | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8-29     | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8-30     | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8-37     | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8-40     | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8-40a    | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8-41     | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8-49     | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8-50     | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8-52     | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8.3-3a   | retired    | retired    |                             |      0 |                                                                                                           |
-| RECOV-8.4-14   | retired    | retired    |                             |      0 |                                                                                                           |
-| SYNC-9-5b      | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10-2     | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10-7     | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10-8     | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10-16    | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10.1-1   | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10.1-3   | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10.1-4   | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10.1-5   | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10.1-7   | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10.1-8   | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10.1-9   | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10.1-10  | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10.1-11  | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10.1-12  | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10.1-13  | retired    | retired    |                             |      0 |                                                                                                           |
-| START-10.1-15  | retired    | retired    |                             |      0 |                                                                                                           |
-| PARAM-11-4     | retired    | retired    |                             |      0 |                                                                                                           |
-| PARAM-11-9     | retired    | retired    |                             |      0 |                                                                                                           |
-| PARAM-11-10    | retired    | retired    |                             |      0 |                                                                                                           |
-| LIMIT-12-6     | retired    | retired    |                             |      0 |                                                                                                           |
-| LIMIT-12-10    | retired    | retired    |                             |      0 |                                                                                                           |
-| LIMIT-12-12    | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-4        | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-14       | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-22       | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-25       | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-26       | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-27       | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-28       | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-37       | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-38       | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-39       | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-39a      | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-40       | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-41       | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-42       | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-42a      | retired    | retired    |                             |      0 |                                                                                                           |
-| ENC-A-51       | retired    | retired    |                             |      0 |                                                                                                           |
-| STOR-B-26      | retired    | retired    |                             |      0 |                                                                                                           |
-| STOR-B-27      | retired    | retired    |                             |      0 |                                                                                                           |
-| STOR-B-28      | retired    | retired    |                             |      0 |                                                                                                           |
-| STOR-B-29      | retired    | retired    |                             |      0 |                                                                                                           |
-| STOR-B-30      | retired    | retired    |                             |      0 |                                                                                                           |
-| STOR-B-31      | retired    | retired    |                             |      0 |                                                                                                           |
-| STOR-B-32      | retired    | retired    |                             |      0 |                                                                                                           |
-| STOR-B-33      | retired    | retired    |                             |      0 |                                                                                                           |
-| STOR-B-34      | retired    | retired    |                             |      0 |                                                                                                           |
+| ID             | Type       | Status     | Clause                      | Shared | Theorems                                                                                        |
+| -------------- | ---------- | ---------- | --------------------------- | -----: | ----------------------------------------------------------------------------------------------- |
+| MODEL-1-1      | rule       | deferred   | CURRENT_EN-6e409c77f73f2a7b |      3 |                                                                                                 |
+| MODEL-1-2      | rule       | deferred   | CURRENT_EN-6e409c77f73f2a7b |      3 |                                                                                                 |
+| MODEL-1-3      | rule       | deferred   | CURRENT_EN-6e409c77f73f2a7b |      3 |                                                                                                 |
+| COMP-2-1       | rule       | deferred   | CURRENT_EN-3b84831b6beaf98f |      1 |                                                                                                 |
+| COMP-2-1a      | rule       | deferred   | CURRENT_EN-fb9ce9655bc368c7 |      1 |                                                                                                 |
+| COMP-2-2a      | rule       | deferred   | CURRENT_EN-02bfa50e094f9134 |      1 |                                                                                                 |
+| COMP-2-2b      | rule       | deferred   | CURRENT_EN-c5c0c424bc89c25f |      1 |                                                                                                 |
+| COMP-2-3       | rule       | deferred   | CURRENT_EN-5f06b696d532262b |      1 |                                                                                                 |
+| COMP-2-4       | rule       | deferred   | CURRENT_EN-993e52fe033155d5 |      1 |                                                                                                 |
+| COMP-2-5       | rule       | deferred   | CURRENT_EN-a999b8c38419c84f |      1 |                                                                                                 |
+| COMP-2-6       | rule       | deferred   | CURRENT_EN-217344f402ed7d9d |      1 |                                                                                                 |
+| COMP-2-7       | rule       | deferred   | CURRENT_EN-c1831eaf3bbc4088 |      1 |                                                                                                 |
+| CONS-3.1-1     | rule       | deferred   | CURRENT_EN-32946874dd008c19 |      2 |                                                                                                 |
+| CONS-3.1-2     | rule       | deferred   | CURRENT_EN-32946874dd008c19 |      2 |                                                                                                 |
+| CONS-3.1-3     | rule       | deferred   | CURRENT_EN-c2be97c5ba79b37b |      1 |                                                                                                 |
+| CONS-3.1-4     | rule       | deferred   | CURRENT_EN-4d69b61b601ac061 |      2 |                                                                                                 |
+| CONS-3.1-5     | rule       | deferred   | CURRENT_EN-4d69b61b601ac061 |      2 |                                                                                                 |
+| CONS-3.1-6     | rule       | deferred   | CURRENT_EN-f6983b147003fc2f |      1 |                                                                                                 |
+| CONS-3.1-7     | rule       | deferred   | CURRENT_EN-e7a36563c348bef7 |      1 |                                                                                                 |
+| CONS-3.1-8     | rule       | deferred   | CURRENT_EN-b6ae634d0481049a |      2 |                                                                                                 |
+| CONS-3.1-9     | rule       | deferred   | CURRENT_EN-b6ae634d0481049a |      2 |                                                                                                 |
+| CONS-3.1-10    | rule       | deferred   | CURRENT_EN-019e6d9869b63852 |      1 |                                                                                                 |
+| CONS-3.1-11    | rule       | deferred   | CURRENT_EN-cceab2e54481b049 |      1 |                                                                                                 |
+| CONS-3.1-12    | rule       | deferred   | CURRENT_EN-61790ab942b83f34 |      1 |                                                                                                 |
+| CONS-3.1-13    | rule       | deferred   | CURRENT_EN-ce76cfbd09942349 |      5 |                                                                                                 |
+| CONS-3.1-14    | rule       | deferred   | CURRENT_EN-ce76cfbd09942349 |      5 |                                                                                                 |
+| CONS-3.1-15    | rule       | deferred   | CURRENT_EN-ce76cfbd09942349 |      5 |                                                                                                 |
+| CONS-3.1-16    | rule       | deferred   | CURRENT_EN-ce76cfbd09942349 |      5 |                                                                                                 |
+| CONS-3.1-17    | rule       | deferred   | CURRENT_EN-ce76cfbd09942349 |      5 |                                                                                                 |
+| CONS-3.2-1     | rule       | deferred   | CURRENT_EN-0445ab24726c4ed6 |      1 |                                                                                                 |
+| CONS-3.2-2     | rule       | deferred   | CURRENT_EN-66df2264f7aa82a1 |      1 |                                                                                                 |
+| CONS-3.2-3     | rule       | deferred   | CURRENT_EN-f5b810144f31f649 |      1 |                                                                                                 |
+| CONS-3.2-4     | rule       | deferred   | CURRENT_EN-4d1c581f8980cdc9 |      1 |                                                                                                 |
+| CONS-3.2-5     | rule       | deferred   | CURRENT_EN-d0d30d5fb26d0f06 |      1 |                                                                                                 |
+| CONS-3.2-6     | rule       | deferred   | CURRENT_EN-c8ae3732c0a10efe |      1 |                                                                                                 |
+| CONS-3.2-7     | rule       | deferred   | CURRENT_EN-8afb2bd8b838dec2 |      1 |                                                                                                 |
+| CONS-3.2-8     | rule       | deferred   | CURRENT_EN-d794fbdb42671c91 |      1 |                                                                                                 |
+| CONS-3.2-9     | rule       | deferred   | CURRENT_EN-d632a26216849dc2 |      1 |                                                                                                 |
+| CONS-3.2-10    | rule       | deferred   | CURRENT_EN-2f69f5f6278bd0df |      1 |                                                                                                 |
+| CONS-3.2-11    | rule       | deferred   | CURRENT_EN-7b25749829e10269 |      2 |                                                                                                 |
+| CONS-3.2-12    | rule       | deferred   | CURRENT_EN-7b25749829e10269 |      2 |                                                                                                 |
+| CONS-3.2-13    | rule       | partial    | CURRENT_EN-97808b3fd7e76acb |      1 | `blockStart_reads_header`, `node_signs_4_3`                                                     |
+| CONS-3.3-1     | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                                                 |
+| CONS-3.3-2     | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                                                 |
+| CONS-3.3-3a    | rule       | deferred   | CURRENT_EN-974f53d8db679158 |      3 |                                                                                                 |
+| CONS-3.3-4     | rule       | deferred   | CURRENT_EN-c179c377a4117b95 |      2 |                                                                                                 |
+| CONS-3.3-5     | rule       | deferred   | CURRENT_EN-c179c377a4117b95 |      2 |                                                                                                 |
+| CONS-3.3-6     | rule       | deferred   | CURRENT_EN-fa12824fa0c1755a |      2 |                                                                                                 |
+| CONS-3.3-7     | rule       | deferred   | CURRENT_EN-fa12824fa0c1755a |      2 |                                                                                                 |
+| CONS-3.4-1     | rule       | deferred   | CURRENT_EN-c156c1876a96a126 |      1 |                                                                                                 |
+| CONS-3.4-2     | rule       | deferred   | CURRENT_EN-a80aee38ffc500c7 |      1 |                                                                                                 |
+| CONS-3.4-3     | rule       | deferred   | CURRENT_EN-d362a17243658f1b |      1 |                                                                                                 |
+| CONS-3.4-4     | rule       | deferred   | CURRENT_EN-ece0c98a6dac43c2 |      1 |                                                                                                 |
+| CONS-3.4-5     | rule       | supporting | CURRENT_EN-50be5a3336c584b6 |      1 | `blockStart_reads_header`                                                                       |
+| CONS-3.4-6     | rule       | deferred   | CURRENT_EN-8d1801078c3862d8 |      1 |                                                                                                 |
+| CONS-3.4-7a    | rule       | partial    | CURRENT_EN-55689b4d3597ab32 |      1 | `blockStart_reads_header`, `missBitmap_bit_iff`, `missBitmap_first` +1                          |
+| CONS-3.4-8     | rule       | deferred   | CURRENT_EN-4af3b6672df1825f |      1 |                                                                                                 |
+| CONS-3.4-9     | rule       | deferred   | CURRENT_EN-f33ce83257cb2c96 |      1 |                                                                                                 |
+| CONS-3.4-10    | rule       | deferred   | CURRENT_EN-c11a64536e05aa27 |      2 |                                                                                                 |
+| CONS-3.4-11    | rule       | deferred   | CURRENT_EN-c11a64536e05aa27 |      2 |                                                                                                 |
+| CONS-3.4-11a   | rule       | deferred   | CURRENT_EN-7bc8d5003506136e |      1 |                                                                                                 |
+| CONS-3.4-12    | rule       | deferred   | CURRENT_EN-1b57a0bf0b71bae8 |      1 |                                                                                                 |
+| CONS-3.4-13    | rule       | deferred   | CURRENT_EN-772881e1556cd4ec |      2 |                                                                                                 |
+| CONS-3.4-14    | rule       | deferred   | CURRENT_EN-772881e1556cd4ec |      2 |                                                                                                 |
+| CONS-3.4-15    | rule       | deferred   | CURRENT_EN-f9b988bcce12a63d |      1 |                                                                                                 |
+| CONS-3.4-16    | rule       | deferred   | CURRENT_EN-70177fe59ce4f1d4 |      1 |                                                                                                 |
+| STAKE-4.1-1    | rule       | deferred   | CURRENT_EN-b46a9a24d1f8398a |      3 |                                                                                                 |
+| STAKE-4.1-2    | rule       | deferred   | CURRENT_EN-b46a9a24d1f8398a |      3 |                                                                                                 |
+| STAKE-4.1-3    | rule       | deferred   | CURRENT_EN-b46a9a24d1f8398a |      3 |                                                                                                 |
+| STAKE-4.1-4    | rule       | deferred   | CURRENT_EN-25dfa8eb7f9e17db |      2 |                                                                                                 |
+| STAKE-4.1-5    | rule       | deferred   | CURRENT_EN-25dfa8eb7f9e17db |      2 |                                                                                                 |
+| STAKE-4.1-6    | rule       | deferred   | CURRENT_EN-6609961308fc760e |      2 |                                                                                                 |
+| STAKE-4.1-7    | rule       | deferred   | CURRENT_EN-6609961308fc760e |      2 |                                                                                                 |
+| STAKE-4.1-8    | rule       | deferred   | CURRENT_EN-50719063cfa07e36 |      2 |                                                                                                 |
+| STAKE-4.1-9    | rule       | deferred   | CURRENT_EN-50719063cfa07e36 |      2 |                                                                                                 |
+| STAKE-4.1-10   | rule       | deferred   | CURRENT_EN-b2d13e22e7bff45f |      3 |                                                                                                 |
+| STAKE-4.1-11   | rule       | deferred   | CURRENT_EN-b2d13e22e7bff45f |      3 |                                                                                                 |
+| STAKE-4.1-12   | rule       | deferred   | CURRENT_EN-b2d13e22e7bff45f |      3 |                                                                                                 |
+| STAKE-4.1-13a  | rule       | deferred   | CURRENT_EN-88a94547f15c5ecc |      1 |                                                                                                 |
+| STAKE-4.1-13b  | rule       | deferred   | CURRENT_EN-22aae4729f06b4f0 |      1 |                                                                                                 |
+| STAKE-4.1-14a  | rule       | deferred   | CURRENT_EN-aeefcffa93b33171 |      1 |                                                                                                 |
+| STAKE-4.1-14c  | rule       | deferred   | CURRENT_EN-9e17114620865829 |      1 |                                                                                                 |
+| STAKE-4.1-14d  | rule       | deferred   | CURRENT_EN-2b1be00e41f255ca |      1 |                                                                                                 |
+| STAKE-4.1-14e  | rule       | deferred   | CURRENT_EN-55c77105b653743e |      1 |                                                                                                 |
+| STAKE-4.1-15   | rule       | deferred   | CURRENT_EN-c0aaee57a0c3d0b2 |      2 |                                                                                                 |
+| STAKE-4.1-16   | rule       | deferred   | CURRENT_EN-c0aaee57a0c3d0b2 |      2 |                                                                                                 |
+| STAKE-4.1-20   | rule       | deferred   | CURRENT_EN-84a5a30537eb361d |      2 |                                                                                                 |
+| STAKE-4.1-21   | rule       | partial    | CURRENT_EN-84a5a30537eb361d |      2 | `candidate_double_sign_slashable`                                                               |
+| STAKE-4.1-23   | rule       | deferred   | CURRENT_EN-7fe350894cb0f7f3 |      2 |                                                                                                 |
+| STAKE-4.1-24   | rule       | deferred   | CURRENT_EN-7fe350894cb0f7f3 |      2 |                                                                                                 |
+| STAKE-4.1-27   | rule       | deferred   | CURRENT_EN-d29276d93f1badbf |      2 |                                                                                                 |
+| STAKE-4.1-28   | rule       | deferred   | CURRENT_EN-d29276d93f1badbf |      2 |                                                                                                 |
+| STAKE-4.1-28a  | rule       | partial    | CURRENT_EN-b3b6acd273d49472 |      1 | `candidate_double_sign_slashable`, `delay_covers_unsettled_and_evidence`                        |
+| STAKE-4.1-30   | rule       | deferred   | CURRENT_EN-ce666f44289b661d |      1 |                                                                                                 |
+| STAKE-4.1-31   | rule       | supporting | CURRENT_EN-f069bc2542c0c6e6 |      1 | `double_sign_reported`                                                                          |
+| STAKE-4.1-32   | rule       | partial    | CURRENT_EN-0abceb4b653d6fa9 |      1 | `conflicting_landings_implicate_third`, `double_sign_reported`, `same_round_double_sign`        |
+| STAKE-4.1-33   | rule       | deferred   | CURRENT_EN-a319194724fb8c65 |      1 |                                                                                                 |
+| STAKE-4.1-34   | rule       | partial    | CURRENT_EN-ccff0561f3428ef9 |      1 | `candidate_double_sign_slashable`                                                               |
+| STAKE-4.1-35   | rule       | deferred   | CURRENT_EN-5bf61a7c167a9bff |      1 |                                                                                                 |
+| STAKE-4.1-37   | rule       | deferred   | CURRENT_EN-092cbf692055a370 |      1 |                                                                                                 |
+| STAKE-4.1-37a  | rule       | deferred   | CURRENT_EN-f02cd442be90ead3 |      1 |                                                                                                 |
+| STAKE-4.1-40   | rule       | deferred   | CURRENT_EN-bb109736931d771a |      1 |                                                                                                 |
+| STAKE-4.2-4    | rule       | supporting | CURRENT_EN-5c98867428f5164c |      1 | `blockStart_reads_header`                                                                       |
+| STAKE-4.2-5    | rule       | deferred   | CURRENT_EN-d9b8de2ecb2fe183 |      1 |                                                                                                 |
+| STAKE-4.2-6    | rule       | supporting | CURRENT_EN-940f282c2842edb5 |      2 | `rounded_penalty_bounded`, `rounded_penalty_ceiling`, `valid_miss_parameters`                   |
+| STAKE-4.2-6a   | rule       | deferred   | CURRENT_EN-940f282c2842edb5 |      2 |                                                                                                 |
+| STAKE-4.2-7    | rule       | supporting | CURRENT_EN-69655c5419a25333 |      1 | `successful_block_start_snapshot`, `transaction_preserves_snapshot`                             |
+| STAKE-4.2-8    | rule       | deferred   | CURRENT_EN-89be9e92db49fe10 |      1 |                                                                                                 |
+| COMM-4.3-1     | rule       | partial    | CURRENT_EN-d1e53f04c801f945 |      1 | `landed_run_covered`, `node_signs_4_3`, `node_signs_landed`                                     |
+| COMM-4.3-3     | rule       | supporting | CURRENT_EN-100d1945e5ceede0 |      1 | `transaction_preserves_snapshot`                                                                |
+| COMM-4.3-3a    | rule       | partial    | CURRENT_EN-45bb80e864aafc05 |      1 | `recovered_run_signed_by_fallback`, `decision_forceFallback`, `usableCandidate_requirements`    |
+| COMM-4.3-4     | rule       | deferred   | CURRENT_EN-4b229ee51c820093 |      1 |                                                                                                 |
+| COMM-4.3-7     | rule       | partial    | CURRENT_EN-cb313595f75c4dbb |      1 | `candidate_double_sign_slashable`                                                               |
+| COMM-4.3-8     | rule       | partial    | CURRENT_EN-3ae51e6da7b0077e |      1 | `node_update_accepted`, `candidateMembers_valid`                                                |
+| COMM-4.3-8a    | rule       | deferred   | CURRENT_EN-270f245220a74b28 |      1 |                                                                                                 |
+| COMM-4.3-8b    | rule       | supporting | CURRENT_EN-8004c4e6a5fc6a31 |      1 | `fallback_unitPower`                                                                            |
+| COMM-4.3-8c    | rule       | partial    | CURRENT_EN-f92f2ffa08075404 |      1 | `fallback_double_sign_unslashable`, `unbonded_double_sign_reverts`                              |
+| COMM-4.3-9     | rule       | partial    | CURRENT_EN-5a9ec60d4802ed5e |      1 | `recovered_run_signed_by_fallback`, `recovery_lands_again`, `landed_run_covered` +4             |
+| COMM-4.3-13    | rule       | partial    | CURRENT_EN-2ccbaebc6cd5620b |      1 | `node_signs_4_3`, `node_update_accepted`                                                        |
+| COMM-4.3-13a   | rule       | partial    | CURRENT_EN-c3a423f77429eddf |      1 | `landed_run_covered`, `node_signs_4_3`, `node_update_accepted`                                  |
+| COMM-4.3-14    | rule       | deferred   | CURRENT_EN-94ad87136ec2ee47 |      1 |                                                                                                 |
+| COMM-4.3-16    | rule       | partial    | CURRENT_EN-b2c4056fb9a90a77 |      1 | `node_signs_4_3`, `node_signs_landed`, `node_update_accepted`                                   |
+| COMM-4.3-18    | rule       | supporting | CURRENT_EN-eb67157fb297257f |      1 | `threshold_requires_owner`                                                                      |
+| COMM-4.3-19    | rule       | partial    | CURRENT_EN-1bccbea1a61b1c32 |      1 | `recovered_run_signed_by_fallback`                                                              |
+| COMM-4.3-20    | rule       | deferred   | CURRENT_EN-e67ccfb273d88c71 |      1 |                                                                                                 |
+| FORF-4.4-1     | rule       | deferred   | CURRENT_EN-a88d4042a9bc8db8 |      3 |                                                                                                 |
+| FORF-4.4-2     | rule       | deferred   | CURRENT_EN-a88d4042a9bc8db8 |      3 |                                                                                                 |
+| FORF-4.4-3     | rule       | deferred   | CURRENT_EN-a88d4042a9bc8db8 |      3 |                                                                                                 |
+| FORF-4.4-4     | rule       | deferred   | CURRENT_EN-fa745a95f3d4dd43 |      3 |                                                                                                 |
+| FORF-4.4-5     | rule       | deferred   | CURRENT_EN-fa745a95f3d4dd43 |      3 |                                                                                                 |
+| FORF-4.4-6     | rule       | deferred   | CURRENT_EN-fa745a95f3d4dd43 |      3 |                                                                                                 |
+| FORF-4.4-7     | rule       | supporting | CURRENT_EN-b59a863c1347f710 |      3 | `rounded_penalty_bounded`, `rounded_penalty_ceiling`                                            |
+| FORF-4.4-9     | rule       | deferred   | CURRENT_EN-b59a863c1347f710 |      3 |                                                                                                 |
+| FORF-4.4-10    | rule       | deferred   | CURRENT_EN-b59a863c1347f710 |      3 |                                                                                                 |
+| FORF-4.4-11    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                 |
+| FORF-4.4-12    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                 |
+| FORF-4.4-13    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                 |
+| FORF-4.4-14    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                 |
+| FORF-4.4-15    | rule       | deferred   | CURRENT_EN-a61bda8dba9304e3 |      5 |                                                                                                 |
+| FORF-4.4-16    | rule       | deferred   | CURRENT_EN-1461405da45260d5 |      3 |                                                                                                 |
+| FORF-4.4-17    | rule       | deferred   | CURRENT_EN-1461405da45260d5 |      3 |                                                                                                 |
+| FORF-4.4-18    | rule       | deferred   | CURRENT_EN-1461405da45260d5 |      3 |                                                                                                 |
+| FORF-4.4-19    | rule       | deferred   | CURRENT_EN-acb2032f75952a77 |      2 |                                                                                                 |
+| FORF-4.4-20    | rule       | deferred   | CURRENT_EN-acb2032f75952a77 |      2 |                                                                                                 |
+| FORF-4.4-21    | rule       | deferred   | CURRENT_EN-4c6772a85c3ff307 |      1 |                                                                                                 |
+| DATA-5.1-1     | rule       | deferred   | CURRENT_EN-386a90bfecb1f22d |      3 |                                                                                                 |
+| DATA-5.1-2     | rule       | deferred   | CURRENT_EN-386a90bfecb1f22d |      3 |                                                                                                 |
+| DATA-5.1-3     | rule       | deferred   | CURRENT_EN-386a90bfecb1f22d |      3 |                                                                                                 |
+| DATA-5.2-1     | rule       | deferred   | CURRENT_EN-6019e02cb5f3a312 |      2 |                                                                                                 |
+| DATA-5.2-2     | rule       | deferred   | CURRENT_EN-6019e02cb5f3a312 |      2 |                                                                                                 |
+| DATA-5.2-3     | rule       | deferred   | CURRENT_EN-247a5aa84970fb1c |      2 |                                                                                                 |
+| DATA-5.2-4     | rule       | deferred   | CURRENT_EN-247a5aa84970fb1c |      2 |                                                                                                 |
+| DATA-5.2-5     | rule       | deferred   | CURRENT_EN-2798e89fb2da72e0 |      1 |                                                                                                 |
+| DATA-5.2-6     | rule       | deferred   | CURRENT_EN-1b987826bb5e0de4 |      1 |                                                                                                 |
+| DATA-5.2-7     | rule       | deferred   | CURRENT_EN-be2a860da03d44e4 |      1 |                                                                                                 |
+| DATA-5.2-8     | rule       | deferred   | CURRENT_EN-7ee0cf194f5c8a41 |      1 |                                                                                                 |
+| DATA-5.2-9     | rule       | deferred   | CURRENT_EN-da7985670c04c5db |      1 |                                                                                                 |
+| DATA-5.3-1a    | rule       | deferred   | CURRENT_EN-3fa4164d48aa6b00 |      2 |                                                                                                 |
+| DATA-5.3-2a    | rule       | deferred   | CURRENT_EN-3fa4164d48aa6b00 |      2 |                                                                                                 |
+| DATA-5.3-3     | rule       | deferred   | CURRENT_EN-c40a3e2dad21ae95 |      3 |                                                                                                 |
+| DATA-5.3-3a    | rule       | deferred   | CURRENT_EN-c40a3e2dad21ae95 |      3 |                                                                                                 |
+| DATA-5.3-4     | rule       | deferred   | CURRENT_EN-c40a3e2dad21ae95 |      3 |                                                                                                 |
+| DATA-5.3-5     | rule       | deferred   | CURRENT_EN-976ae77cb4ddbb2d |      4 |                                                                                                 |
+| DATA-5.3-6     | rule       | deferred   | CURRENT_EN-976ae77cb4ddbb2d |      4 |                                                                                                 |
+| DATA-5.3-7     | rule       | deferred   | CURRENT_EN-976ae77cb4ddbb2d |      4 |                                                                                                 |
+| DATA-5.3-8     | rule       | deferred   | CURRENT_EN-976ae77cb4ddbb2d |      4 |                                                                                                 |
+| DATA-5.3-9a    | rule       | deferred   | CURRENT_EN-41687ba3d3f9aff8 |      1 |                                                                                                 |
+| DATA-5.4-1     | rule       | deferred   | CURRENT_EN-8943613d8a93c4ca |      1 |                                                                                                 |
+| DATA-5.4-2     | rule       | deferred   | CURRENT_EN-8fe8a2ce50ab1a4d |      1 |                                                                                                 |
+| DATA-5.4-3     | rule       | deferred   | CURRENT_EN-7a5a368e12b8cb31 |      1 |                                                                                                 |
+| DATA-5.4-4     | rule       | deferred   | CURRENT_EN-750fd76f2ff683e4 |      1 |                                                                                                 |
+| DATA-5.4-5     | rule       | deferred   | CURRENT_EN-5f7ca7b8fff0e405 |      1 |                                                                                                 |
+| DATA-5.4-6     | rule       | deferred   | CURRENT_EN-fe834f657244aa21 |      1 |                                                                                                 |
+| DATA-5.4-7     | rule       | deferred   | CURRENT_EN-5d60b65a2114db37 |      1 |                                                                                                 |
+| DATA-5.4-8     | rule       | deferred   | CURRENT_EN-e8853f87a4325641 |      1 |                                                                                                 |
+| LAND-6.1-1     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                     |
+| LAND-6.1-2     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                     |
+| LAND-6.1-3     | rule       | partial    | CURRENT_EN-b016de76dbc0a211 |      9 | `checkpoints_only_grow`, `land_spec`                                                            |
+| LAND-6.1-4     | rule       | deferred   | CURRENT_EN-b016de76dbc0a211 |      9 |                                                                                                 |
+| LAND-6.1-5     | rule       | partial    | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`, `recovery_lands_again`                                                             |
+| LAND-6.1-6     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                     |
+| LAND-6.1-7     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                     |
+| LAND-6.1-8     | rule       | supporting | CURRENT_EN-b016de76dbc0a211 |      9 | `land_spec`                                                                                     |
+| LAND-6.1-9     | rule       | partial    | CURRENT_EN-b016de76dbc0a211 |      9 | `checkpoints_only_grow`, `reachable_checkpoints_certified`, `land_spec` +1                      |
+| LAND-6.1-10    | rule       | deferred   | CURRENT_EN-8b8d537df0bc273e |      4 |                                                                                                 |
+| LAND-6.1-11    | rule       | supporting | CURRENT_EN-8b8d537df0bc273e |      4 | `land_spec`                                                                                     |
+| LAND-6.1-12    | rule       | deferred   | CURRENT_EN-8b8d537df0bc273e |      4 |                                                                                                 |
+| LAND-6.1-13    | rule       | deferred   | CURRENT_EN-8b8d537df0bc273e |      4 |                                                                                                 |
+| PROOF-6.2-1    | rule       | deferred   | CURRENT_EN-d0662ecc3dd9107a |      6 |                                                                                                 |
+| PROOF-6.2-2    | rule       | deferred   | CURRENT_EN-d0662ecc3dd9107a |      6 |                                                                                                 |
+| PROOF-6.2-3    | rule       | deferred   | CURRENT_EN-d0662ecc3dd9107a |      6 |                                                                                                 |
+| PROOF-6.2-4    | rule       | deferred   | CURRENT_EN-d0662ecc3dd9107a |      6 |                                                                                                 |
+| PROOF-6.2-5    | rule       | deferred   | CURRENT_EN-d0662ecc3dd9107a |      6 |                                                                                                 |
+| PROOF-6.2-6    | rule       | deferred   | CURRENT_EN-d0662ecc3dd9107a |      6 |                                                                                                 |
+| PROOF-6.2-7    | rule       | deferred   | CURRENT_EN-46ab93807fe14cda |      1 |                                                                                                 |
+| PROOF-6.2-8    | rule       | deferred   | CURRENT_EN-9e082fe4b4d911e8 |      3 |                                                                                                 |
+| PROOF-6.2-9    | rule       | partial    | CURRENT_EN-9e082fe4b4d911e8 |      3 | `reachable_checkpoints_certified`                                                               |
+| PROOF-6.2-10   | rule       | partial    | CURRENT_EN-9e082fe4b4d911e8 |      3 | `reachable_checkpoints_certified`                                                               |
+| PROOF-6.2-11   | rule       | deferred   | CURRENT_EN-7003aeada608f603 |      1 |                                                                                                 |
+| PROOF-6.2-12   | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landings_join`, `landed_run_covered`                                                  |
+| PROOF-6.2-12a  | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landings_join`, `boundary_after_origin`, `boundary_origin` +1                         |
+| PROOF-6.2-12b  | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landings_join`, `boundary_after_origin`, `boundary_origin`                            |
+| PROOF-6.2-12c  | rule       | supporting | CURRENT_EN-d8115e739dafa920 |      7 | `boundary_after_origin`, `boundary_origin`, `openValidators_checked`                            |
+| PROOF-6.2-14   | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `reachable_checkpoints_certified`                                                               |
+| PROOF-6.2-15   | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landing_covered`, `accepted_landings_join`, `landed_run_covered`                      |
+| PROOF-6.2-16   | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landing_covered`, `requiredCommit_qualifies`, `sameSigningSet_iff`                    |
+| PROOF-6.2-17   | rule       | partial    | CURRENT_EN-0ba9f1db9d9ab96f |      3 | `accepted_landing_covered`, `landed_run_covered`, `requiredCommit_qualifies` +4                 |
+| PROOF-6.2-18   | rule       | partial    | CURRENT_EN-0ba9f1db9d9ab96f |      3 | `accepted_landing_covered`, `landed_run_covered`                                                |
+| PROOF-6.2-19   | rule       | deferred   | CURRENT_EN-0ba9f1db9d9ab96f |      3 |                                                                                                 |
+| PROOF-6.2-20   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                 |
+| PROOF-6.2-21   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                 |
+| PROOF-6.2-22   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                 |
+| PROOF-6.2-23   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                 |
+| PROOF-6.2-24   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                 |
+| PROOF-6.2-25   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                 |
+| PROOF-6.2-26   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                 |
+| PROOF-6.2-27   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                 |
+| PROOF-6.2-28   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                 |
+| PROOF-6.2-29   | rule       | deferred   | CURRENT_EN-ec88c406997bc27f |      1 |                                                                                                 |
+| PROOF-6.2-29a  | rule       | deferred   | CURRENT_EN-28b86ed44a0bac77 |      1 |                                                                                                 |
+| PROOF-6.2-33   | rule       | deferred   | CURRENT_EN-856ca8c049fd8c4a |      4 |                                                                                                 |
+| PROOF-6.2-33a  | rule       | supporting | CURRENT_EN-856ca8c049fd8c4a |      4 | `accepted_ordinary_header_at_or_after_origin`                                                   |
+| PROOF-6.2-34   | rule       | deferred   | CURRENT_EN-856ca8c049fd8c4a |      4 |                                                                                                 |
+| PROOF-6.2-34a  | rule       | deferred   | CURRENT_EN-856ca8c049fd8c4a |      4 |                                                                                                 |
+| PROOF-6.2-35   | rule       | deferred   | CURRENT_EN-c7be000835ab6d0c |      2 |                                                                                                 |
+| PROOF-6.2-36   | rule       | deferred   | CURRENT_EN-c7be000835ab6d0c |      2 |                                                                                                 |
+| PROOF-6.2-37   | rule       | deferred   | CURRENT_EN-faaad7571196382a |      1 |                                                                                                 |
+| PROOF-6.2-38   | rule       | deferred   | CURRENT_EN-befb3dec4185b927 |      1 |                                                                                                 |
+| PROOF-6.2-39   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
+| PROOF-6.2-40   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
+| PROOF-6.2-41   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
+| PROOF-6.2-42   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
+| PROOF-6.2-43   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
+| PROOF-6.2-44   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
+| PROOF-6.2-45   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
+| PROOF-6.2-45a  | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
+| PROOF-6.2-46   | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
+| PROOF-6.2-46a  | rule       | deferred   | CURRENT_EN-bdb26df368637106 |     11 |                                                                                                 |
+| PROOF-6.2-47   | rule       | supporting | CURRENT_EN-bdb26df368637106 |     11 | `boundary_after_origin`                                                                         |
+| BATCH-6.3-1    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                 |
+| BATCH-6.3-2    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                 |
+| BATCH-6.3-3    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                 |
+| BATCH-6.3-4    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                 |
+| BATCH-6.3-5    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                 |
+| BATCH-6.3-6    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                 |
+| BATCH-6.3-7    | rule       | deferred   | CURRENT_EN-f4e51f2a3e5b8b40 |      7 |                                                                                                 |
+| BATCH-6.3-8    | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
+| BATCH-6.3-9    | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
+| BATCH-6.3-10   | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
+| BATCH-6.3-11   | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
+| BATCH-6.3-12a  | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
+| BATCH-6.3-13   | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
+| BATCH-6.3-14   | rule       | deferred   | CURRENT_EN-8d4e69da306a2092 |      7 |                                                                                                 |
+| BACKP-6.4-1    | rule       | supporting | CURRENT_EN-476075ce4ddce439 |      7 | `bound_caps_unsettled`                                                                          |
+| BACKP-6.4-2    | rule       | partial    | CURRENT_EN-476075ce4ddce439 |      7 | `target_unsettled_valid`                                                                        |
+| BACKP-6.4-3    | rule       | deferred   | CURRENT_EN-476075ce4ddce439 |      7 |                                                                                                 |
+| BACKP-6.4-4    | rule       | partial    | CURRENT_EN-476075ce4ddce439 |      7 | `target_unsettled_valid`                                                                        |
+| BACKP-6.4-5    | rule       | deferred   | CURRENT_EN-476075ce4ddce439 |      7 |                                                                                                 |
+| BACKP-6.4-7    | rule       | deferred   | CURRENT_EN-476075ce4ddce439 |      7 |                                                                                                 |
+| BACKP-6.4-8    | rule       | deferred   | CURRENT_EN-476075ce4ddce439 |      7 |                                                                                                 |
+| BACKP-6.4-9    | rule       | deferred   | CURRENT_EN-b44ff6d6b65ba2bd |      5 |                                                                                                 |
+| BACKP-6.4-10   | rule       | deferred   | CURRENT_EN-b44ff6d6b65ba2bd |      5 |                                                                                                 |
+| BACKP-6.4-11   | rule       | deferred   | CURRENT_EN-b44ff6d6b65ba2bd |      5 |                                                                                                 |
+| BACKP-6.4-12   | rule       | deferred   | CURRENT_EN-b44ff6d6b65ba2bd |      5 |                                                                                                 |
+| BACKP-6.4-13   | rule       | deferred   | CURRENT_EN-b44ff6d6b65ba2bd |      5 |                                                                                                 |
+| BACKP-6.4-15   | rule       | deferred   | CURRENT_EN-cbbdfbb2b889af8b |      2 |                                                                                                 |
+| BACKP-6.4-16   | rule       | deferred   | CURRENT_EN-cbbdfbb2b889af8b |      2 |                                                                                                 |
+| FI-7.1-1       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                 |
+| FI-7.1-2       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                 |
+| FI-7.1-3       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                 |
+| FI-7.1-4       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                 |
+| FI-7.1-5       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                 |
+| FI-7.1-6       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                 |
+| FI-7.1-7       | rule       | deferred   | CURRENT_EN-9a631b0ede20a8dd |      7 |                                                                                                 |
+| FI-7.1-8       | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                 |
+| FI-7.1-9       | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                 |
+| FI-7.1-10      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                 |
+| FI-7.1-11      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                 |
+| FI-7.1-12      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                 |
+| FI-7.1-13      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                 |
+| FI-7.2-1       | rule       | partial    | CURRENT_EN-2e7fa6e510a4d3cb |      1 | `run_consumes_in_order`, `run_cursor_steps`, `step_consumes_head`                               |
+| FI-7.2-2       | rule       | supporting | CURRENT_EN-136c3f345da4a399 |      1 | `step_witness_matches_queue`                                                                    |
+| FI-7.2-3       | rule       | supporting | CURRENT_EN-9adaec7c6321dfed |      1 | `due_at_block_time`, `step_due_head_moves`                                                      |
+| FI-7.2-4       | rule       | deferred   | CURRENT_EN-7b9c76b4ef6a5f1a |      1 |                                                                                                 |
+| FI-7.2-5       | rule       | supporting | CURRENT_EN-a0d7e057533c65e9 |      1 | `step_inclusion_advances`                                                                       |
+| FI-7.2-6       | rule       | supporting | CURRENT_EN-7412e58b89f2e1dd |      1 | `step_advance_before_due`                                                                       |
+| FI-7.2-7       | rule       | supporting | CURRENT_EN-ece14be2916f0686 |      1 | `step_ineligible_due_skipped`, `step_skip_requires`                                             |
+| FI-7.2-8       | rule       | supporting | CURRENT_EN-0dbe44e54f42d144 |      1 | `step_skip_requires`                                                                            |
+| FI-7.2-9       | rule       | supporting | CURRENT_EN-993cfbfb83f01331 |      1 | `step_unavailable_never_decides`, `step_waiting_iff`                                            |
+| FI-7.2-10      | rule       | partial    | CURRENT_EN-7fdd2e21c46727ee |      1 | `run_serves_due_head`, `step_due_head_moves`                                                    |
+| FI-7.2-11      | rule       | supporting | CURRENT_EN-3a4063c2936a95e5 |      1 | `step_skip_requires`                                                                            |
+| FI-7.2-12      | rule       | deferred   | CURRENT_EN-6f578cc8820e9ad2 |      1 |                                                                                                 |
+| FI-7.2-13      | rule       | supporting | CURRENT_EN-b69a24b78429ebe4 |      1 | `step_ineligible_due_skipped`, `step_skip_requires`                                             |
+| FI-7.3-1       | rule       | partial    | CURRENT_EN-1ee6db9f8ebb8410 |      2 | `run_serves_due_head`, `step_due_head_moves`, `step_skip_requires`                              |
+| FI-7.3-2       | rule       | supporting | CURRENT_EN-1ee6db9f8ebb8410 |      2 | `due_at_block_time`                                                                             |
+| FI-7.3-3       | rule       | deferred   | CURRENT_EN-332fe10acb3ea4eb |      2 |                                                                                                 |
+| FI-7.3-4       | rule       | partial    | CURRENT_EN-332fe10acb3ea4eb |      2 | `run_cursor_steps`, `step_consumes_head`                                                        |
+| FI-7.3-5       | rule       | deferred   | CURRENT_EN-8a1777585a369a1c |      1 |                                                                                                 |
+| RECOV-8-1      | rule       | deferred   | CURRENT_EN-516008ef31ac5963 |      2 |                                                                                                 |
+| RECOV-8-2      | rule       | deferred   | CURRENT_EN-516008ef31ac5963 |      2 |                                                                                                 |
+| RECOV-8-3      | rule       | deferred   | CURRENT_EN-30d113c31f270e20 |      4 |                                                                                                 |
+| RECOV-8-4      | rule       | deferred   | CURRENT_EN-30d113c31f270e20 |      4 |                                                                                                 |
+| RECOV-8-5      | rule       | deferred   | CURRENT_EN-30d113c31f270e20 |      4 |                                                                                                 |
+| RECOV-8-6      | rule       | deferred   | CURRENT_EN-30d113c31f270e20 |      4 |                                                                                                 |
+| RECOV-8-7      | rule       | deferred   | CURRENT_EN-46a9131898bf1c38 |      5 |                                                                                                 |
+| RECOV-8-8      | rule       | deferred   | CURRENT_EN-46a9131898bf1c38 |      5 |                                                                                                 |
+| RECOV-8-9      | rule       | deferred   | CURRENT_EN-46a9131898bf1c38 |      5 |                                                                                                 |
+| RECOV-8-10     | rule       | deferred   | CURRENT_EN-46a9131898bf1c38 |      5 |                                                                                                 |
+| RECOV-8-11     | rule       | deferred   | CURRENT_EN-46a9131898bf1c38 |      5 |                                                                                                 |
+| RECOV-8-12     | rule       | deferred   | CURRENT_EN-a2406d42db0822e2 |      2 |                                                                                                 |
+| RECOV-8-13     | rule       | deferred   | CURRENT_EN-a2406d42db0822e2 |      2 |                                                                                                 |
+| RECOV-8-14     | rule       | deferred   | CURRENT_EN-b2ebe5074ec6cc07 |      3 |                                                                                                 |
+| RECOV-8-15     | rule       | deferred   | CURRENT_EN-b2ebe5074ec6cc07 |      3 |                                                                                                 |
+| RECOV-8-16     | rule       | deferred   | CURRENT_EN-b2ebe5074ec6cc07 |      3 |                                                                                                 |
+| RECOV-8-20     | rule       | deferred   | CURRENT_EN-a7c799ddad49fcfd |      1 |                                                                                                 |
+| RECOV-8-20a    | rule       | deferred   | CURRENT_EN-6387d8343ff6494e |      1 |                                                                                                 |
+| RECOV-8-21     | rule       | partial    | CURRENT_EN-6bba3311027e1b3b |      1 | `reachable_recoverWithFallback`, `recovered_run_signed_by_fallback`, `recovery_lands_again`     |
+| RECOV-8-22     | rule       | partial    | CURRENT_EN-52d518c836e2f6a0 |      1 | `reachable_setFallbackKeys_recover`, `recovery_lands_again`                                     |
+| RECOV-8-23     | rule       | deferred   | CURRENT_EN-73955e550a82715b |      1 |                                                                                                 |
+| RECOV-8-23a    | rule       | deferred   | CURRENT_EN-6c0f8b206341edd0 |      1 |                                                                                                 |
+| RECOV-8-24     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                 |
+| RECOV-8-25     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                 |
+| RECOV-8-26     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                 |
+| RECOV-8-27     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                 |
+| RECOV-8-27a    | rule       | partial    | CURRENT_EN-cb59735af4c1c760 |     12 | `consumed_message_was_verified`, `consumed_message_proven_against_certified_checkpoint`         |
+| RECOV-8-28     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                 |
+| RECOV-8-31     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                 |
+| RECOV-8-32     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                 |
+| RECOV-8-33     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                 |
+| RECOV-8-34     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                 |
+| RECOV-8-35     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                 |
+| RECOV-8-36     | rule       | deferred   | CURRENT_EN-cb59735af4c1c760 |     12 |                                                                                                 |
+| RECOV-8-37a    | rule       | deferred   | CURRENT_EN-e422ba08e82667e7 |      2 |                                                                                                 |
+| RECOV-8-38     | rule       | deferred   | CURRENT_EN-e422ba08e82667e7 |      2 |                                                                                                 |
+| RECOV-8-39     | rule       | deferred   | CURRENT_EN-f82044f63d738f98 |      1 |                                                                                                 |
+| RECOV-8-42     | rule       | deferred   | CURRENT_EN-b852003ac0361a93 |      1 |                                                                                                 |
+| RECOV-8-43     | rule       | deferred   | CURRENT_EN-e83bfb4c2586fe1b |      4 |                                                                                                 |
+| RECOV-8-44     | rule       | deferred   | CURRENT_EN-e83bfb4c2586fe1b |      4 |                                                                                                 |
+| RECOV-8-45     | rule       | deferred   | CURRENT_EN-e83bfb4c2586fe1b |      4 |                                                                                                 |
+| RECOV-8-46     | rule       | deferred   | CURRENT_EN-e83bfb4c2586fe1b |      4 |                                                                                                 |
+| RECOV-8-47     | rule       | partial    | CURRENT_EN-e042e2bf7dc371b3 |      3 | `reachable_recoverWithFallback`, `reachable_setFallbackKeys_recover`                            |
+| RECOV-8-47a    | rule       | deferred   | CURRENT_EN-e042e2bf7dc371b3 |      3 |                                                                                                 |
+| RECOV-8-48     | rule       | deferred   | CURRENT_EN-e042e2bf7dc371b3 |      3 |                                                                                                 |
+| RECOV-8-51     | rule       | partial    | CURRENT_EN-13e399a96c58ab8c |      4 | `recovered_run_signed_by_fallback`, `recovery_lands_again`                                      |
+| RECOV-8-53     | rule       | deferred   | CURRENT_EN-13e399a96c58ab8c |      4 |                                                                                                 |
+| RECOV-8-54     | rule       | deferred   | CURRENT_EN-13e399a96c58ab8c |      4 |                                                                                                 |
+| RECOV-8-55     | rule       | partial    | CURRENT_EN-13e399a96c58ab8c |      4 | `recovered_run_signed_by_fallback`, `recovery_lands_again`                                      |
+| RECOV-8-56     | rule       | deferred   | CURRENT_EN-ac784aa0083f99ca |      4 |                                                                                                 |
+| RECOV-8-57     | rule       | deferred   | CURRENT_EN-ac784aa0083f99ca |      4 |                                                                                                 |
+| RECOV-8-58     | rule       | deferred   | CURRENT_EN-ac784aa0083f99ca |      4 |                                                                                                 |
+| RECOV-8-59     | rule       | deferred   | CURRENT_EN-ac784aa0083f99ca |      4 |                                                                                                 |
+| RECOV-8.1-1    | rule       | deferred   | CURRENT_EN-925256f3719827c1 |      2 |                                                                                                 |
+| RECOV-8.1-2    | rule       | deferred   | CURRENT_EN-925256f3719827c1 |      2 |                                                                                                 |
+| RECOV-8.1-3    | rule       | deferred   | CURRENT_EN-e76599337cc74910 |      3 |                                                                                                 |
+| RECOV-8.1-4    | rule       | deferred   | CURRENT_EN-e76599337cc74910 |      3 |                                                                                                 |
+| RECOV-8.1-5    | rule       | deferred   | CURRENT_EN-e76599337cc74910 |      3 |                                                                                                 |
+| RECOV-8.1-6    | rule       | deferred   | CURRENT_EN-8d1ca9c7f26a93a2 |      3 |                                                                                                 |
+| RECOV-8.1-7    | rule       | deferred   | CURRENT_EN-8d1ca9c7f26a93a2 |      3 |                                                                                                 |
+| RECOV-8.1-8    | rule       | deferred   | CURRENT_EN-8d1ca9c7f26a93a2 |      3 |                                                                                                 |
+| RECOV-8.1-9    | rule       | deferred   | CURRENT_EN-12d55e1f3b091a6a |      4 |                                                                                                 |
+| RECOV-8.1-10   | rule       | deferred   | CURRENT_EN-12d55e1f3b091a6a |      4 |                                                                                                 |
+| RECOV-8.1-11   | rule       | deferred   | CURRENT_EN-12d55e1f3b091a6a |      4 |                                                                                                 |
+| RECOV-8.1-12   | rule       | deferred   | CURRENT_EN-12d55e1f3b091a6a |      4 |                                                                                                 |
+| RECOV-8.2-1    | rule       | deferred   | CURRENT_EN-4b3f61f0cfae3c1f |      3 |                                                                                                 |
+| RECOV-8.2-2    | rule       | deferred   | CURRENT_EN-4b3f61f0cfae3c1f |      3 |                                                                                                 |
+| RECOV-8.2-3    | rule       | deferred   | CURRENT_EN-4b3f61f0cfae3c1f |      3 |                                                                                                 |
+| RECOV-8.2-4    | rule       | deferred   | CURRENT_EN-cedf6f705c139550 |      3 |                                                                                                 |
+| RECOV-8.2-5    | rule       | deferred   | CURRENT_EN-cedf6f705c139550 |      3 |                                                                                                 |
+| RECOV-8.2-6    | rule       | deferred   | CURRENT_EN-cedf6f705c139550 |      3 |                                                                                                 |
+| RECOV-8.3-1    | rule       | supporting | CURRENT_EN-f7e2b71973efaba8 |      7 | `recover_checks_current_state`                                                                  |
+| RECOV-8.3-2    | rule       | deferred   | CURRENT_EN-f7e2b71973efaba8 |      7 |                                                                                                 |
+| RECOV-8.3-3    | rule       | supporting | CURRENT_EN-f7e2b71973efaba8 |      7 | `recover_checks_current_state`                                                                  |
+| RECOV-8.3-4    | rule       | deferred   | CURRENT_EN-f7e2b71973efaba8 |      7 |                                                                                                 |
+| RECOV-8.3-5    | rule       | deferred   | CURRENT_EN-f7e2b71973efaba8 |      7 |                                                                                                 |
+| RECOV-8.3-6    | rule       | deferred   | CURRENT_EN-f7e2b71973efaba8 |      7 |                                                                                                 |
+| RECOV-8.3-7    | rule       | deferred   | CURRENT_EN-f7e2b71973efaba8 |      7 |                                                                                                 |
+| RECOV-8.3-8    | rule       | partial    | CURRENT_EN-343bb2508ac3f3a9 |      8 | `recover_origin_at_checkpoint`, `reachable_recoverWithFallback`                                 |
+| RECOV-8.3-9    | rule       | deferred   | CURRENT_EN-343bb2508ac3f3a9 |      8 |                                                                                                 |
+| RECOV-8.3-10   | rule       | deferred   | CURRENT_EN-343bb2508ac3f3a9 |      8 |                                                                                                 |
+| RECOV-8.3-11   | rule       | deferred   | CURRENT_EN-343bb2508ac3f3a9 |      8 |                                                                                                 |
+| RECOV-8.3-12   | rule       | partial    | CURRENT_EN-343bb2508ac3f3a9 |      8 | `checkpoints_only_grow`, `recover_origin_at_checkpoint`, `reachable_recoverWithFallback` +1     |
+| RECOV-8.3-13   | rule       | deferred   | CURRENT_EN-343bb2508ac3f3a9 |      8 |                                                                                                 |
+| RECOV-8.3-14   | rule       | deferred   | CURRENT_EN-343bb2508ac3f3a9 |      8 |                                                                                                 |
+| RECOV-8.3-15   | rule       | deferred   | CURRENT_EN-343bb2508ac3f3a9 |      8 |                                                                                                 |
+| RECOV-8.3-16   | rule       | deferred   | CURRENT_EN-49bd931409672eb2 |      4 |                                                                                                 |
+| RECOV-8.3-17   | rule       | deferred   | CURRENT_EN-49bd931409672eb2 |      4 |                                                                                                 |
+| RECOV-8.3-18   | rule       | deferred   | CURRENT_EN-49bd931409672eb2 |      4 |                                                                                                 |
+| RECOV-8.3-19   | rule       | deferred   | CURRENT_EN-49bd931409672eb2 |      4 |                                                                                                 |
+| RECOV-8.4-1    | rule       | deferred   | CURRENT_EN-814719191f797a7f |      2 |                                                                                                 |
+| RECOV-8.4-2    | rule       | deferred   | CURRENT_EN-814719191f797a7f |      2 |                                                                                                 |
+| RECOV-8.4-3    | rule       | partial    | CURRENT_EN-1e4aa7779269e5a1 |      4 | `due_at_block_time`, `reachable_checkpoints_certified`, `recorded_origin_uses_fallback_hash` +2 |
+| RECOV-8.4-4    | rule       | supporting | CURRENT_EN-1e4aa7779269e5a1 |      4 | `recorded_origin_keeps_earlier`                                                                 |
+| RECOV-8.4-5    | rule       | deferred   | CURRENT_EN-1e4aa7779269e5a1 |      4 |                                                                                                 |
+| RECOV-8.4-6    | rule       | deferred   | CURRENT_EN-1e4aa7779269e5a1 |      4 |                                                                                                 |
+| RECOV-8.4-7    | rule       | deferred   | CURRENT_EN-7f2fb0362cc5d6fa |      3 |                                                                                                 |
+| RECOV-8.4-8    | rule       | deferred   | CURRENT_EN-7f2fb0362cc5d6fa |      3 |                                                                                                 |
+| RECOV-8.4-9    | rule       | partial    | CURRENT_EN-7f2fb0362cc5d6fa |      3 | `recovered_run_signed_by_fallback`, `recovery_lands_again`                                      |
+| RECOV-8.4-10   | rule       | deferred   | CURRENT_EN-7887c7e5d61a34f4 |      4 |                                                                                                 |
+| RECOV-8.4-11   | rule       | deferred   | CURRENT_EN-7887c7e5d61a34f4 |      4 |                                                                                                 |
+| RECOV-8.4-12   | rule       | deferred   | CURRENT_EN-7887c7e5d61a34f4 |      4 |                                                                                                 |
+| RECOV-8.4-13   | rule       | supporting | CURRENT_EN-7887c7e5d61a34f4 |      4 | `accepted_anchor_at_or_after_origin`                                                            |
+| RECOV-8.4-14a  | rule       | deferred   | CURRENT_EN-654ba5063664c0a0 |      2 |                                                                                                 |
+| RECOV-8.4-15   | rule       | deferred   | CURRENT_EN-654ba5063664c0a0 |      2 |                                                                                                 |
+| SYNC-9-1       | rule       | deferred   | CURRENT_EN-9a03b957332fc15a |      2 |                                                                                                 |
+| SYNC-9-2       | rule       | deferred   | CURRENT_EN-9a03b957332fc15a |      2 |                                                                                                 |
+| SYNC-9-3       | rule       | deferred   | CURRENT_EN-7912891c4e55a8f5 |      1 |                                                                                                 |
+| SYNC-9-4       | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                 |
+| SYNC-9-5       | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                 |
+| SYNC-9-5a      | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                 |
+| SYNC-9-5c      | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                 |
+| SYNC-9-6       | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                 |
+| SYNC-9-6a      | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                 |
+| SYNC-9-7       | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                 |
+| SYNC-9-8       | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                 |
+| SYNC-9-9       | rule       | deferred   | CURRENT_EN-b367efd3ad226ecc |      9 |                                                                                                 |
+| SYNC-9-10      | rule       | deferred   | CURRENT_EN-cbcbb8c8a46f7720 |      6 |                                                                                                 |
+| SYNC-9-11      | rule       | deferred   | CURRENT_EN-cbcbb8c8a46f7720 |      6 |                                                                                                 |
+| SYNC-9-12      | rule       | deferred   | CURRENT_EN-cbcbb8c8a46f7720 |      6 |                                                                                                 |
+| SYNC-9-13      | rule       | deferred   | CURRENT_EN-cbcbb8c8a46f7720 |      6 |                                                                                                 |
+| SYNC-9-14      | rule       | deferred   | CURRENT_EN-cbcbb8c8a46f7720 |      6 |                                                                                                 |
+| SYNC-9-15      | rule       | deferred   | CURRENT_EN-cbcbb8c8a46f7720 |      6 |                                                                                                 |
+| SYNC-9-16      | rule       | deferred   | CURRENT_EN-0971e6307d14ae8a |      1 |                                                                                                 |
+| SYNC-9.1-1     | rule       | deferred   | CURRENT_EN-a3e83aba06888aee |      3 |                                                                                                 |
+| SYNC-9.1-2     | rule       | deferred   | CURRENT_EN-a3e83aba06888aee |      3 |                                                                                                 |
+| SYNC-9.1-3     | rule       | deferred   | CURRENT_EN-a3e83aba06888aee |      3 |                                                                                                 |
+| SYNC-9.1-4     | rule       | deferred   | CURRENT_EN-a2bdd7b9c378bd29 |      3 |                                                                                                 |
+| SYNC-9.1-5     | rule       | deferred   | CURRENT_EN-a2bdd7b9c378bd29 |      3 |                                                                                                 |
+| SYNC-9.1-6     | rule       | deferred   | CURRENT_EN-a2bdd7b9c378bd29 |      3 |                                                                                                 |
+| SYNC-9.1-7     | rule       | deferred   | CURRENT_EN-56e4cf037e7268e7 |      4 |                                                                                                 |
+| SYNC-9.1-8     | rule       | deferred   | CURRENT_EN-56e4cf037e7268e7 |      4 |                                                                                                 |
+| SYNC-9.1-9     | limitation | deferred   | CURRENT_EN-56e4cf037e7268e7 |      4 |                                                                                                 |
+| SYNC-9.1-10    | rule       | deferred   | CURRENT_EN-56e4cf037e7268e7 |      4 |                                                                                                 |
+| START-10-1     | rule       | deferred   | CURRENT_EN-3a48e4b921a5393e |      1 |                                                                                                 |
+| START-10-3     | rule       | deferred   | CURRENT_EN-f684efbfce1a91b5 |      1 |                                                                                                 |
+| START-10-4     | rule       | deferred   | CURRENT_EN-c37c97d7369d7995 |      1 |                                                                                                 |
+| START-10-5     | rule       | deferred   | CURRENT_EN-30fb6c583960aaed |      1 |                                                                                                 |
+| START-10-5a    | rule       | deferred   | CURRENT_EN-8a87d0f2c2b91f1f |      1 |                                                                                                 |
+| LAND-6.1-8a    | rule       | deferred   | CURRENT_EN-e3bf94f6daecaed8 |      1 |                                                                                                 |
+| START-10-5b    | rule       | partial    | CURRENT_EN-fc6a5f5283a5129b |      1 | `reachable_checkpoints_certified`                                                               |
+| START-10-5c    | rule       | deferred   | CURRENT_EN-5bb4b7770ad2139a |      1 |                                                                                                 |
+| START-10-5d    | rule       | deferred   | CURRENT_EN-9da18656d2e2892b |      1 |                                                                                                 |
+| START-10-6     | rule       | deferred   | CURRENT_EN-120618015f0ed66e |      1 |                                                                                                 |
+| START-10-9     | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                 |
+| START-10-10    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                 |
+| START-10-11    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                 |
+| START-10-12    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                 |
+| START-10-13    | rule       | supporting | CURRENT_EN-1dc70c64bb0cd711 |      9 | `valid_miss_parameters`, `delay_covers_unsettled_and_evidence`                                  |
+| START-10-14    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                 |
+| START-10-15    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                 |
+| START-10-16a   | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                 |
+| START-10-17    | rule       | deferred   | CURRENT_EN-1dc70c64bb0cd711 |      9 |                                                                                                 |
+| START-10-18    | rule       | deferred   | CURRENT_EN-81251cdf430ebb0f |      2 |                                                                                                 |
+| START-10-19    | rule       | deferred   | CURRENT_EN-81251cdf430ebb0f |      2 |                                                                                                 |
+| START-10-20    | rule       | deferred   | CURRENT_EN-2da8b0fcd4c85893 |      5 |                                                                                                 |
+| START-10-21    | rule       | deferred   | CURRENT_EN-2da8b0fcd4c85893 |      5 |                                                                                                 |
+| START-10-22    | rule       | deferred   | CURRENT_EN-2da8b0fcd4c85893 |      5 |                                                                                                 |
+| START-10-23    | rule       | deferred   | CURRENT_EN-2da8b0fcd4c85893 |      5 |                                                                                                 |
+| START-10-24    | rule       | deferred   | CURRENT_EN-2da8b0fcd4c85893 |      5 |                                                                                                 |
+| START-10.1-2   | rule       | deferred   | CURRENT_EN-fccf69c65a747f62 |      3 |                                                                                                 |
+| START-10.1-2a  | rule       | deferred   | CURRENT_EN-fccf69c65a747f62 |      3 |                                                                                                 |
+| START-10.1-2b  | rule       | deferred   | CURRENT_EN-fccf69c65a747f62 |      3 |                                                                                                 |
+| START-10.1-3a  | rule       | deferred   | CURRENT_EN-9919a1cd0c1998e9 |      4 |                                                                                                 |
+| START-10.1-3b  | rule       | deferred   | CURRENT_EN-9919a1cd0c1998e9 |      4 |                                                                                                 |
+| START-10.1-3c  | rule       | deferred   | CURRENT_EN-9919a1cd0c1998e9 |      4 |                                                                                                 |
+| START-10.1-3d  | rule       | deferred   | CURRENT_EN-9919a1cd0c1998e9 |      4 |                                                                                                 |
+| START-10.1-3e  | rule       | deferred   | CURRENT_EN-26cb6376b7f9a9e2 |      2 |                                                                                                 |
+| START-10.1-3f  | rule       | deferred   | CURRENT_EN-26cb6376b7f9a9e2 |      2 |                                                                                                 |
+| START-10.1-3g  | rule       | deferred   | CURRENT_EN-5c81a7b105b50423 |      4 |                                                                                                 |
+| START-10.1-5a  | rule       | deferred   | CURRENT_EN-5c81a7b105b50423 |      4 |                                                                                                 |
+| START-10.1-5b  | rule       | deferred   | CURRENT_EN-5c81a7b105b50423 |      4 |                                                                                                 |
+| START-10.1-5c  | rule       | deferred   | CURRENT_EN-5c81a7b105b50423 |      4 |                                                                                                 |
+| START-10.1-6   | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                                                 |
+| START-10.1-6a  | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                                                 |
+| START-10.1-6b  | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                                                 |
+| START-10.1-6c  | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                                                 |
+| START-10.1-14  | rule       | deferred   | CURRENT_EN-184e98d059f7f4cd |      5 |                                                                                                 |
+| START-10.1-14a | rule       | deferred   | CURRENT_EN-71b43a2d26750e05 |      3 |                                                                                                 |
+| START-10.1-14b | rule       | deferred   | CURRENT_EN-71b43a2d26750e05 |      3 |                                                                                                 |
+| START-10.1-14c | rule       | deferred   | CURRENT_EN-71b43a2d26750e05 |      3 |                                                                                                 |
+| START-10.1-14d | rule       | deferred   | CURRENT_EN-ec5a3a17fa029bfd |      2 |                                                                                                 |
+| START-10.1-14e | rule       | deferred   | CURRENT_EN-ec5a3a17fa029bfd |      2 |                                                                                                 |
+| START-10.1-14f | rule       | deferred   | CURRENT_EN-60771b8390603829 |      2 |                                                                                                 |
+| START-10.1-14g | rule       | deferred   | CURRENT_EN-60771b8390603829 |      2 |                                                                                                 |
+| PARAM-11-1     | rule       | deferred   | CURRENT_EN-b3c4d194076fa843 |      1 |                                                                                                 |
+| PARAM-11-2     | rule       | deferred   | CURRENT_EN-4698ca5396c12f0d |      2 |                                                                                                 |
+| PARAM-11-3     | rule       | deferred   | CURRENT_EN-4698ca5396c12f0d |      2 |                                                                                                 |
+| PARAM-11-5     | rule       | deferred   | CURRENT_EN-43fe17e13af93691 |      1 |                                                                                                 |
+| PARAM-11-6     | rule       | deferred   | CURRENT_EN-842e18453b765b7a |      1 |                                                                                                 |
+| PARAM-11-6a    | rule       | deferred   | CURRENT_EN-bdfb438edfd1e87b |      1 |                                                                                                 |
+| PARAM-11-6b    | rule       | deferred   | CURRENT_EN-949c1ee91efeab3e |      1 |                                                                                                 |
+| PARAM-11-7     | rule       | deferred   | CURRENT_EN-6e03c3159928bbe0 |      1 |                                                                                                 |
+| PARAM-11-7a    | rule       | deferred   | CURRENT_EN-85bc9607af9f05d0 |      1 |                                                                                                 |
+| PARAM-11-7b    | rule       | deferred   | CURRENT_EN-bf685c6f295908b7 |      1 |                                                                                                 |
+| PARAM-11-7c    | rule       | deferred   | CURRENT_EN-f6733f7faa8cee10 |      1 |                                                                                                 |
+| PARAM-11-8     | rule       | deferred   | CURRENT_EN-75482b40b7bf64ad |      1 |                                                                                                 |
+| PARAM-11-10a   | rule       | deferred   | CURRENT_EN-b65946896862274f |      1 |                                                                                                 |
+| PARAM-11-10b   | rule       | deferred   | CURRENT_EN-290a71be75e5ffb6 |      1 |                                                                                                 |
+| PARAM-11-11    | rule       | deferred   | CURRENT_EN-639f887c2e87dc0c |      1 |                                                                                                 |
+| PARAM-11-11a   | rule       | deferred   | CURRENT_EN-49ff1aaabe52d594 |      1 |                                                                                                 |
+| PARAM-11-12    | rule       | deferred   | CURRENT_EN-44bd0955c60c283c |      1 |                                                                                                 |
+| PARAM-11-12a   | rule       | deferred   | CURRENT_EN-2c496310090d4617 |      1 |                                                                                                 |
+| PARAM-11-12b   | rule       | deferred   | CURRENT_EN-86f43cc067faba9e |      1 |                                                                                                 |
+| PARAM-11-13    | rule       | deferred   | CURRENT_EN-d70d11b321d17b2d |      4 |                                                                                                 |
+| PARAM-11-14    | rule       | deferred   | CURRENT_EN-d70d11b321d17b2d |      4 |                                                                                                 |
+| PARAM-11-15    | rule       | deferred   | CURRENT_EN-d70d11b321d17b2d |      4 |                                                                                                 |
+| PARAM-11-16    | rule       | deferred   | CURRENT_EN-d70d11b321d17b2d |      4 |                                                                                                 |
+| LIMIT-12-1     | limitation | deferred   | CURRENT_EN-9f60c3c131ea4913 |      1 |                                                                                                 |
+| LIMIT-12-2     | limitation | deferred   | CURRENT_EN-99bfdd0a316579ba |      1 |                                                                                                 |
+| LIMIT-12-3     | limitation | deferred   | CURRENT_EN-e9fc2e158ab8c848 |      1 |                                                                                                 |
+| LIMIT-12-4     | limitation | deferred   | CURRENT_EN-07c70a7355ce2ace |      1 |                                                                                                 |
+| LIMIT-12-5     | limitation | deferred   | CURRENT_EN-b79b739450ad9a30 |      1 |                                                                                                 |
+| LIMIT-12-5a    | limitation | deferred   | CURRENT_EN-3efc0981b20cb987 |      1 |                                                                                                 |
+| LIMIT-12-7     | limitation | deferred   | CURRENT_EN-71912475f6a4739c |      1 |                                                                                                 |
+| LIMIT-12-8     | limitation | deferred   | CURRENT_EN-d82f688659911db8 |      1 |                                                                                                 |
+| LIMIT-12-9     | limitation | deferred   | CURRENT_EN-ec99b4536f966f00 |      1 |                                                                                                 |
+| LIMIT-12-10a   | rule       | deferred   | CURRENT_EN-24dbae8f9a3c1934 |      1 |                                                                                                 |
+| LIMIT-12-11    | limitation | deferred   | CURRENT_EN-febe4664072d12ad |      1 |                                                                                                 |
+| LIMIT-12-11a   | limitation | deferred   | CURRENT_EN-94783a331e8a38bd |      1 |                                                                                                 |
+| LIMIT-12-13    | limitation | deferred   | CURRENT_EN-e54a420de127a913 |      1 |                                                                                                 |
+| LIMIT-12-14    | limitation | deferred   | CURRENT_EN-1353ef67768dc14b |      1 |                                                                                                 |
+| LIMIT-12-15    | limitation | deferred   | CURRENT_EN-49acabffcdb5f6ae |      1 |                                                                                                 |
+| LIMIT-12-16    | limitation | deferred   | CURRENT_EN-ed66d7f443fff95a |      1 |                                                                                                 |
+| LIMIT-12-17    | limitation | deferred   | CURRENT_EN-11dc61ffbcc8add3 |      1 |                                                                                                 |
+| LIMIT-12-18    | limitation | deferred   | CURRENT_EN-174172271ecbd427 |      1 |                                                                                                 |
+| LIMIT-12-19    | limitation | deferred   | CURRENT_EN-7a479bf3986b1a55 |      1 |                                                                                                 |
+| LIMIT-12-20    | limitation | deferred   | CURRENT_EN-0b7dc528f6439e82 |      1 |                                                                                                 |
+| LIMIT-12-21    | limitation | deferred   | CURRENT_EN-063ec5a24df24095 |      1 |                                                                                                 |
+| LIMIT-12-22    | limitation | deferred   | CURRENT_EN-03444c06e63ddc19 |      1 |                                                                                                 |
+| LIMIT-12-23    | limitation | deferred   | CURRENT_EN-9f10d4133140f442 |      1 |                                                                                                 |
+| LIMIT-12-24    | limitation | deferred   | CURRENT_EN-bb6e6c903a6ebee0 |      1 |                                                                                                 |
+| LIMIT-12-25    | limitation | deferred   | CURRENT_EN-b9e62a0e3f32ea22 |      1 |                                                                                                 |
+| LIMIT-12-26    | limitation | deferred   | CURRENT_EN-bf0771c2b351ec34 |      1 |                                                                                                 |
+| LIMIT-12-27    | limitation | deferred   | CURRENT_EN-6c99f6d642db9c2e |      1 |                                                                                                 |
+| LIMIT-12-28    | limitation | deferred   | CURRENT_EN-b5345e15b6865c19 |      1 |                                                                                                 |
+| LIMIT-12-29    | limitation | deferred   | CURRENT_EN-3ce54f6d180f3cf8 |      1 |                                                                                                 |
+| LIMIT-12-30    | limitation | deferred   | CURRENT_EN-d7de0c918f37da37 |      1 |                                                                                                 |
+| LIMIT-12-31    | limitation | deferred   | CURRENT_EN-dfa8c95570b9bfd7 |      1 |                                                                                                 |
+| LIMIT-12-32    | limitation | deferred   | CURRENT_EN-d7dad6c43c3880f3 |      1 |                                                                                                 |
+| LIMIT-12-33    | limitation | deferred   | CURRENT_EN-a058c2e4a6ef923c |      1 |                                                                                                 |
+| LIMIT-12-34    | limitation | deferred   | CURRENT_EN-f675009e6888943f |      1 |                                                                                                 |
+| LIMIT-12-35    | limitation | deferred   | CURRENT_EN-af1ebd6a0dcc96ab |      1 |                                                                                                 |
+| LIMIT-12-36    | limitation | deferred   | CURRENT_EN-e02d7c710bfa2c8a |      1 |                                                                                                 |
+| ENC-A-1        | rule       | deferred   | CURRENT_EN-e5ad4eef3239cbdf |      4 |                                                                                                 |
+| ENC-A-2        | rule       | deferred   | CURRENT_EN-e5ad4eef3239cbdf |      4 |                                                                                                 |
+| ENC-A-3        | rule       | deferred   | CURRENT_EN-e5ad4eef3239cbdf |      4 |                                                                                                 |
+| ENC-A-4a       | rule       | deferred   | CURRENT_EN-e5ad4eef3239cbdf |      4 |                                                                                                 |
+| ENC-A-5        | rule       | deferred   | CURRENT_EN-19be1f2e1a89f82b |      1 |                                                                                                 |
+| ENC-A-6        | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-7        | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-8        | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-9        | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-10       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-10a      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-10b      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-10c      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-10d      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-11       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-12       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-13       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-15       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-16       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-17       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-18       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-19       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-20       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-21       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-23       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-23a      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-23b      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-23c      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-23d      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-24       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-25a      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-26a      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
+| ENC-A-29       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
+| ENC-A-29a      | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
+| ENC-A-29b      | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
+| ENC-A-30       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
+| ENC-A-31       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
+| ENC-A-32       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
+| ENC-A-33       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
+| ENC-A-34       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
+| ENC-A-35       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
+| ENC-A-36       | rule       | deferred   | CURRENT_EN-88888401505802c7 |      6 |                                                                                                 |
+| ENC-A-36a      | rule       | deferred   | CURRENT_EN-88888401505802c7 |      6 |                                                                                                 |
+| ENC-A-36b      | rule       | deferred   | CURRENT_EN-88888401505802c7 |      6 |                                                                                                 |
+| ENC-A-36c      | rule       | deferred   | CURRENT_EN-88888401505802c7 |      6 |                                                                                                 |
+| ENC-A-36d      | rule       | deferred   | CURRENT_EN-88888401505802c7 |      6 |                                                                                                 |
+| ENC-A-36e      | rule       | deferred   | CURRENT_EN-88888401505802c7 |      6 |                                                                                                 |
+| ENC-A-43       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| ENC-A-44       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| ENC-A-45       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| ENC-A-46       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| ENC-A-47       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| ENC-A-48       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| ENC-A-49       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| ENC-A-49a      | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| ENC-A-50       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| ENC-A-52       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| ENC-A-53       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| ENC-A-54       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| ENC-A-55       | rule       | deferred   | CURRENT_EN-f8d4300367776678 |     13 |                                                                                                 |
+| STOR-B-1       | rule       | deferred   | CURRENT_EN-90a27d0709d38487 |      1 |                                                                                                 |
+| STOR-B-2       | rule       | deferred   | CURRENT_EN-e06e145382b56091 |      1 |                                                                                                 |
+| STOR-B-3       | rule       | deferred   | CURRENT_EN-7db723aa208beb35 |      1 |                                                                                                 |
+| STOR-B-4       | rule       | deferred   | CURRENT_EN-62d98908867478cf |      1 |                                                                                                 |
+| STOR-B-5       | rule       | deferred   | CURRENT_EN-8836322021353f28 |      1 |                                                                                                 |
+| STOR-B-6       | rule       | deferred   | CURRENT_EN-d1d8ec26a57f41da |      1 |                                                                                                 |
+| STOR-B-7       | rule       | deferred   | CURRENT_EN-2ec0960d261d3aad |      1 |                                                                                                 |
+| STOR-B-8       | rule       | deferred   | CURRENT_EN-a06691219e0a665a |      1 |                                                                                                 |
+| STOR-B-9       | rule       | deferred   | CURRENT_EN-42f81ce93153c339 |      1 |                                                                                                 |
+| STOR-B-10      | rule       | deferred   | CURRENT_EN-2064925ebfbfc264 |      1 |                                                                                                 |
+| STOR-B-11      | rule       | deferred   | CURRENT_EN-f1bf7a7d193593b7 |      1 |                                                                                                 |
+| STOR-B-12      | rule       | deferred   | CURRENT_EN-b798bcf3bd3e6a70 |      1 |                                                                                                 |
+| STOR-B-13      | rule       | deferred   | CURRENT_EN-5cc89c5417f6a8a9 |      1 |                                                                                                 |
+| STOR-B-14      | rule       | deferred   | CURRENT_EN-15a5d607655bdc6e |      1 |                                                                                                 |
+| STOR-B-15      | rule       | deferred   | CURRENT_EN-44857e25ba7be0e8 |      1 |                                                                                                 |
+| STOR-B-15a     | rule       | deferred   | CURRENT_EN-314298538ba89072 |      1 |                                                                                                 |
+| STOR-B-16      | rule       | deferred   | CURRENT_EN-b1cb5334fc6bc385 |      2 |                                                                                                 |
+| STOR-B-17      | rule       | deferred   | CURRENT_EN-b1cb5334fc6bc385 |      2 |                                                                                                 |
+| STOR-B-18      | rule       | deferred   | CURRENT_EN-f96adbc74145a69e |      2 |                                                                                                 |
+| STOR-B-19      | rule       | deferred   | CURRENT_EN-f96adbc74145a69e |      2 |                                                                                                 |
+| STOR-B-20      | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                                                 |
+| STOR-B-21      | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                                                 |
+| STOR-B-21a     | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                                                 |
+| STOR-B-21b     | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                                                 |
+| STOR-B-22      | rule       | deferred   | CURRENT_EN-47ef0f1447abc31f |      5 |                                                                                                 |
+| STOR-B-23      | rule       | deferred   | CURRENT_EN-1e892ac45fd3c3a7 |      3 |                                                                                                 |
+| STOR-B-24      | rule       | deferred   | CURRENT_EN-1e892ac45fd3c3a7 |      3 |                                                                                                 |
+| STOR-B-25      | rule       | deferred   | CURRENT_EN-1e892ac45fd3c3a7 |      3 |                                                                                                 |
+| COST-C-1       | assumption | deferred   | CURRENT_EN-9664b00f38951b2a |      2 |                                                                                                 |
+| COST-C-2       | assumption | deferred   | CURRENT_EN-9664b00f38951b2a |      2 |                                                                                                 |
+| COST-C-3       | assumption | deferred   | CURRENT_EN-868bf1c7c8ee8568 |      3 |                                                                                                 |
+| COST-C-4       | assumption | deferred   | CURRENT_EN-868bf1c7c8ee8568 |      3 |                                                                                                 |
+| COST-C-5       | rule       | deferred   | CURRENT_EN-868bf1c7c8ee8568 |      3 |                                                                                                 |
+| COST-C-6       | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                 |
+| COST-C-7       | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                 |
+| COST-C-8       | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                 |
+| COST-C-9       | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                 |
+| COST-C-10      | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                 |
+| COST-C-11      | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                 |
+| COST-C-12      | assumption | deferred   | CURRENT_EN-a1a85b92e17ca1c4 |      7 |                                                                                                 |
+| COMP-2-2       | retired    | retired    |                             |      0 |                                                                                                 |
+| CONS-3.3-3     | retired    | retired    |                             |      0 |                                                                                                 |
+| CONS-3.4-7     | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-13   | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-14   | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-14b  | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-17   | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-18   | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-19   | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-22   | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-25   | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-26   | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-29   | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-36   | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-38   | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.1-39   | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.2-1    | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.2-2    | retired    | retired    |                             |      0 |                                                                                                 |
+| STAKE-4.2-3    | retired    | retired    |                             |      0 |                                                                                                 |
+| COMM-4.3-2     | retired    | retired    |                             |      0 |                                                                                                 |
+| COMM-4.3-5     | retired    | retired    |                             |      0 |                                                                                                 |
+| COMM-4.3-6     | retired    | retired    |                             |      0 |                                                                                                 |
+| COMM-4.3-10    | retired    | retired    |                             |      0 |                                                                                                 |
+| COMM-4.3-11    | retired    | retired    |                             |      0 |                                                                                                 |
+| COMM-4.3-12    | retired    | retired    |                             |      0 |                                                                                                 |
+| COMM-4.3-15    | retired    | retired    |                             |      0 |                                                                                                 |
+| COMM-4.3-17    | retired    | retired    |                             |      0 |                                                                                                 |
+| FORF-4.4-8     | retired    | retired    |                             |      0 |                                                                                                 |
+| DATA-5.3-1     | retired    | retired    |                             |      0 |                                                                                                 |
+| DATA-5.3-2     | retired    | retired    |                             |      0 |                                                                                                 |
+| DATA-5.3-9     | retired    | retired    |                             |      0 |                                                                                                 |
+| PROOF-6.2-13   | retired    | retired    |                             |      0 |                                                                                                 |
+| PROOF-6.2-30   | retired    | retired    |                             |      0 |                                                                                                 |
+| PROOF-6.2-31   | retired    | retired    |                             |      0 |                                                                                                 |
+| PROOF-6.2-32   | retired    | retired    |                             |      0 |                                                                                                 |
+| PROOF-6.2-41a  | retired    | retired    |                             |      0 |                                                                                                 |
+| BATCH-6.3-12   | retired    | retired    |                             |      0 |                                                                                                 |
+| BACKP-6.4-6    | retired    | retired    |                             |      0 |                                                                                                 |
+| BACKP-6.4-14   | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8-17     | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8-18     | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8-19     | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8-29     | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8-30     | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8-37     | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8-40     | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8-40a    | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8-41     | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8-49     | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8-50     | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8-52     | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8.3-3a   | retired    | retired    |                             |      0 |                                                                                                 |
+| RECOV-8.4-14   | retired    | retired    |                             |      0 |                                                                                                 |
+| SYNC-9-5b      | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10-2     | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10-7     | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10-8     | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10-16    | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10.1-1   | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10.1-3   | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10.1-4   | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10.1-5   | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10.1-7   | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10.1-8   | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10.1-9   | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10.1-10  | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10.1-11  | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10.1-12  | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10.1-13  | retired    | retired    |                             |      0 |                                                                                                 |
+| START-10.1-15  | retired    | retired    |                             |      0 |                                                                                                 |
+| PARAM-11-4     | retired    | retired    |                             |      0 |                                                                                                 |
+| PARAM-11-9     | retired    | retired    |                             |      0 |                                                                                                 |
+| PARAM-11-10    | retired    | retired    |                             |      0 |                                                                                                 |
+| LIMIT-12-6     | retired    | retired    |                             |      0 |                                                                                                 |
+| LIMIT-12-10    | retired    | retired    |                             |      0 |                                                                                                 |
+| LIMIT-12-12    | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-4        | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-14       | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-22       | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-25       | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-26       | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-27       | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-28       | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-37       | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-38       | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-39       | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-39a      | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-40       | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-41       | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-42       | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-42a      | retired    | retired    |                             |      0 |                                                                                                 |
+| ENC-A-51       | retired    | retired    |                             |      0 |                                                                                                 |
+| STOR-B-26      | retired    | retired    |                             |      0 |                                                                                                 |
+| STOR-B-27      | retired    | retired    |                             |      0 |                                                                                                 |
+| STOR-B-28      | retired    | retired    |                             |      0 |                                                                                                 |
+| STOR-B-29      | retired    | retired    |                             |      0 |                                                                                                 |
+| STOR-B-30      | retired    | retired    |                             |      0 |                                                                                                 |
+| STOR-B-31      | retired    | retired    |                             |      0 |                                                                                                 |
+| STOR-B-32      | retired    | retired    |                             |      0 |                                                                                                 |
+| STOR-B-33      | retired    | retired    |                             |      0 |                                                                                                 |
+| STOR-B-34      | retired    | retired    |                             |      0 |                                                                                                 |
 
 ## Narrow evidence scopes
 
@@ -840,6 +840,20 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **BACKP-6.4-1**: A decoded height accepted by the bound check has at most U blocks above the supplied checkpoint. Anchor and checkpoint authentication remain external.
 - **BACKP-6.4-2**: The target constant satisfies the decoded range for U. Encoding and config-hash binding remain external.
 - **BACKP-6.4-4**: The modeled target U = 151200 passes the range check. Deployment selection and time estimates remain external.
+- **FI-7.2-1**: An accepted block leaves c or moves it to c + 1, the latter only with c below the tail and entry c’s authenticated witness. Along a run of one generation’s blocks the cursor moves by 0 or 1 per block, and the witness indexes of the blocks that move it are exactly the entries from the first cursor up to the last, each once and in queue order. That the Inbox’s head equals c at the checkpoint after a landing is not covered: certified per-block cursors are not tied to such a run.
+- **FI-7.2-2**: With c at or above the tail under the block’s anchor, an accepted block carries no witness and keeps c; otherwise it carries entry c’s witness. The storage proof under A’s stateRoot is the storageAuthenticated adapter.
+- **FI-7.2-3**: Due is one definition, which reads forcedInclusionDelay from the origin record step receives for the block’s generation, in natural-number arithmetic. With c below the tail and entry c due under that record no block keeps c, and the block-time bound takes forcedInclusionDelay and maxAnchorAge from the same record. Regressions show one entry and anchor due under one generation’s record and not under another’s. That the record is the block’s generation’s is an input.
+- **FI-7.2-5**: With c below the tail and a witness of entry c that passes the storage and raw-byte checks, an entry that is transaction 0 (the stored hash, canonical, at most 8,192 bytes) moves c to c + 1 before or after due and whatever the build returns. Reading transaction 0 of the final body, including reverts and zk aborts, is the adapter’s.
+- **FI-7.2-6**: A block that moves c to c + 1 while entry c is not due has the entry as transaction 0, so a block that does not include an entry that is not yet due does not consume it.
+- **FI-7.2-7**: A skip without inclusion requires entry c due and raw bytes of the stored hash with at most 8,192 bytes. When those raw bytes are ineligible the block skips to c + 1 whatever the build returns, so no EL is consulted. Canonical parsing is an adapter.
+- **FI-7.2-8**: A skip of an eligible due entry requires the given-list build to have completed empty; a completed build that keeps the transaction, or an inconsistent one, rejects the block. The build, its attributes and the block-start staking call are adapter outputs.
+- **FI-7.2-9**: A block waits exactly when the build is unavailable and entry c is below the tail, due, not included and eligible, with a witness that passes the checks. Otherwise an unavailable build gives the result every completed build gives, so a transient failure never rejects or skips. The retries in ProcessProposal and FinalizeBlock, the halt on a definitive build failure and the build budgets are outside the model.
+- **FI-7.2-10**: With c below the tail and entry c due under the origin record no block keeps c, and along a run every block whose anchor shows the head due consumes it. Inclusion counts only as transaction 0 of the execution block, which an adapter reads.
+- **FI-7.2-11**: A skip requires raw bytes whose hash equals the stored hash. Empty raw bytes skip only an entry whose stored hash the raw-hash adapter gives for the empty string; regressions reject nonempty raw bytes of another hash and empty raw bytes for a nonempty submission.
+- **FI-7.2-13**: An entry whose stored hash is the empty string’s, with empty and ineligible raw bytes of that hash, is skipped once due whatever the build returns, and only once due. That it can never be transaction 0 rests on the hash adapter, not on the model. Regressions run a blanked entry before and after due.
+- **FI-7.3-1**: With the head below the tail and due, no block keeps it, and a block that moves past it without including it meets the skip conditions of 7.2, so age alone never removes an entry. Along a run, every block whose anchor shows the head due consumes it.
+- **FI-7.3-2**: Under an anchor fresh for the origin record’s maxAnchorAge, block time at least entry.timestamp + forcedInclusionDelay + maxAnchorAge, both from that record, makes the entry due at that anchor, in natural-number arithmetic. A block-time bound only; anchor freshness is a premise.
+- **FI-7.3-4**: Each accepted block moves the cursor by at most one, and along a run of one generation the cursor moves by 0 or 1 per block. The fee’s linear rise with queue length is not part of these theorems.
 - **RECOV-8-21**: From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While the landed anchors prove the sentinel, every landed height of the new generation is signed by that fallback key set, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. That the anchors carry the sentinel is a premise; forfeit and lowering minTotalStake again are not modeled.
 - **RECOV-8-22**: From every reachable Inbox state, the owner’s setFallbackKeys with valid keys then recover succeeds while the counters fit; the new origin at c holds the new keys’ hash, which opens to exactly those keys at power 1. With more than 2/3 of them signing c + 1 and the other stated premises, the landing (c, c + 1] is accepted. Later blocks the fallback key set signs are not covered here.
 - **RECOV-8-27a**: Over every decoded call sequence, a message the Bridge leaves RETRIABLE or DONE was processed with a proof that verifySignalReceived accepted against the root resolution that call ran under; a retry takes no proof. Run with the Inbox on L1, that root is the state root of a checkpoint the Inbox saved and still holds, which a certified landing at the end of a chain from the start record wrote. The rollback, its revocation of RETRIABLE messages, fees and quotas remain outside the model.
@@ -850,7 +864,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **RECOV-8.3-3**: An accepted decoded recovery names the Inbox’s current generation, checkpoint c and recovery nonce, and its timestamp is at most validUntil.
 - **RECOV-8.3-8**: An accepted decoded recovery increments recoveryNonce by one, and from every reachable state the owner’s recoverWithFallback authorized with the current nonce succeeds and consumes it.
 - **RECOV-8.3-12**: An accepted decoded recovery raises the generation by one and leaves c unchanged, and from every reachable state the owner’s recovery does so. After recovery, the landing (c, c + 1] moves c to c + 1 and keeps the generation. From every reachable state no modeled call lowers c; rollback upgrades are not modeled.
-- **RECOV-8.4-3**: A successful decoded origin write copies the Inbox fallback hash and the two timing fields present at that write. An accepted recovery records (c, the L1 block, its timestamp, that hash, that word) for the next generation, with c read from the Inbox. Regressions check that freshness, forced-inclusion due time and post-start scheduling use the latched values. Landings of the new generation start at the record retained at c, through which every later record’s chain of certified landings reaches the start record.
+- **RECOV-8.4-3**: A successful decoded origin write copies the Inbox fallback hash and the two timing fields present at that write. An accepted recovery records (c, the L1 block, its timestamp, that hash, that word) for the next generation, with c read from the Inbox. Regressions check that freshness, forced-inclusion due time and post-start scheduling use the latched values. Landings of the new generation start at the record retained at c, through which every later record’s chain of certified landings reaches the start record. The forced-inclusion block-time bound takes forcedInclusionDelay and maxAnchorAge from one origin record.
 - **RECOV-8.4-4**: A successful decoded origin write preserves the lookup for every other generation.
 - **RECOV-8.4-9**: After recoverWithFallback, while the landed anchors prove the sentinel, the node’s set at every landed height of the new generation holds exactly the keys of the fallback key set whose hash the origin records, at power 1. After either recovery, the guest accepts c + 1 whose header commits that set for c + 1 and c + 2.
 - **RECOV-8.4-13**: The decoded anchor guard requires the anchor block number to be at or above the fixed origin. L1 finality and root authentication remain external.

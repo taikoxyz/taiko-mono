@@ -1,6 +1,14 @@
 import EtnaModel.Common
+import EtnaModel.PerBlockCommittee
 
+/-! Forced inclusion (section 7): the rule each block applies to the queue head, runs of
+blocks of one generation, admission and fee sweeping. Canonical EIP-2718 parsing and
+signatures, the storage proof of the witness's entry under the block's anchor, the hash of the
+raw bytes and the given-list EL build are adapters: a witness and a build result carry what
+they decoded. -/
 namespace Etna.Design.Forced
+
+open PerBlockCommittee (GenerationOrigin)
 
 structure Entry where
   txHash : Hash
@@ -25,10 +33,24 @@ inductive Singleton | unavailable | completedRetained | completedEmpty | inconsi
 inductive Result | accepted (cursor : Nat) | waiting | rejected
   deriving DecidableEq, Repr
 
-/-- Canonical parsing/signatures, storage authentication, and singleton context matching
-are adapter boundaries. A transient failure is not a completed-empty result. Eligibility
-ignores fees: a low-fee transaction simply builds an empty singleton block. -/
-def step (cursor tail anchor delay : Nat) (w : Option Witness) (execution : Singleton) : Result :=
+/-- Due (FI-7.2-3): the anchor's timestamp is at least the entry's L1 timestamp plus the
+`forcedInclusionDelay` in the origin record of the block's generation (RECOV-8.4-3), never the
+Inbox's slot 282. Natural-number arithmetic does not overflow. -/
+def due (origin : GenerationOrigin) (anchorTime submittedAt : Nat) : Bool :=
+  decide (submittedAt + origin.timing.forcedInclusionDelay ≤ anchorTime)
+
+/-- Transaction 0 of the execution block is the entry: canonical, at most 8,192 bytes and of
+the stored hash (FI-7.2-5). The guest reads it from the block body. -/
+def included (w : Witness) : Bool :=
+  decide (w.firstHash = some w.stored.txHash) && w.firstCanonical && decide (w.firstBytes ≤ 8192)
+
+/-- One block's forced-inclusion rule from cursor `cursor`, where `tail` is the queue tail and
+`anchor` the timestamp of the block's anchor, under the origin record of the block's
+generation. Canonical parsing and signatures, storage authentication and singleton context
+matching are adapter boundaries. A transient failure is not a completed-empty result.
+Eligibility ignores fees: a low-fee transaction simply builds an empty singleton block. -/
+def step (origin : GenerationOrigin) (cursor tail anchor : Nat) (w : Option Witness)
+    (execution : Singleton) : Result :=
   if cursor ≥ tail then
     if w.isNone then .accepted cursor else .rejected
   else match w with
@@ -36,15 +58,40 @@ def step (cursor tail anchor delay : Nat) (w : Option Witness) (execution : Sing
   | some w =>
     if w.index ≠ cursor ∨ !w.storageAuthenticated ∨ w.rawBytes > 8192 ∨
       (w.rawBytes ≠ 0 ∧ w.rawHash ≠ w.stored.txHash) then .rejected
-    else if w.firstHash = some w.stored.txHash ∧ w.firstCanonical = true ∧ w.firstBytes ≤ 8192 then
-      .accepted (cursor+1)
-    else if anchor < w.stored.timestamp+delay then .accepted cursor
-    else if w.rawHash ≠ w.stored.txHash ∨ w.rawBytes > 8192 then .rejected
+    else if included w then .accepted (cursor+1)
+    else if !due origin anchor w.stored.timestamp then .accepted cursor
+    else if w.rawHash ≠ w.stored.txHash then .rejected
     else if w.canonical = false then .accepted (cursor+1)
     else match execution with
       | .unavailable => .waiting
       | .completedRetained | .inconsistent => .rejected
       | .completedEmpty => .accepted (cursor+1)
+
+/-- One block of a generation as the forced-inclusion rule reads it: its anchor's timestamp,
+the queue tail under that anchor, its forced witness and the given-list build result. -/
+structure Block where
+  anchorTime : Nat
+  tail : Nat
+  witness : Option Witness
+  execution : Singleton
+  deriving DecidableEq, Repr
+
+/-- The cursor after each block of a run of one generation from `cursor`, or none when a block
+waits or is rejected. Every block is judged under the same origin record (RECOV-8.4-3). -/
+def run (origin : GenerationOrigin) : Nat → List Block → Option (List Nat)
+  | _, [] => some []
+  | cursor, b :: blocks =>
+    match step origin cursor b.tail b.anchorTime b.witness b.execution with
+    | .accepted next => (run origin next blocks).map (next :: ·)
+    | _ => none
+
+/-- The entry indexes a run consumed, in block order, given the cursors `run` returned: the
+witness index of each block that moved the cursor. -/
+def consumed : Nat → List Block → List Nat → List Nat
+  | cursor, b :: blocks, next :: cursors =>
+    (if next = cursor then [] else b.witness.toList.map Witness.index) ++
+      consumed next blocks cursors
+  | _, _, _ => []
 
 /-- Admission formula is in gwei; actual accounting uses wei. -/
 def admissionFee (base threshold pending : Nat) : Nat := base*(threshold+pending)/threshold*1000000000

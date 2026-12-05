@@ -11,7 +11,8 @@ transitions, their local properties, and the landing proof's committee chain ove
 landings. Under named premises they also cover a governance recovery that lands again and fund
 safety on L1. Fund safety means that every checkpoint the Inbox holds ends a chain of certified
 landings from the start, and that the L1 Bridge accepts proofs only against such checkpoints.
-Forced-inclusion, accountability and staking theorems over the complete L2 staking design remain
+Forced inclusion is proved for one block and along a run of one generation's blocks, but is not
+tied to landings. Accountability and staking theorems over the complete L2 staking design remain
 open, and so does refinement to the contracts, the client and the guests.
 
 ## Libraries
@@ -228,8 +229,32 @@ open, and so does refinement to the contracts, the client and the guests.
 
 - [`ValidatorState`](EtnaModel/ValidatorState.lean) is the CometBFT v0.40.0 validator-state
   arithmetic the app commits in `app_hash`; see [the validator-state report](reports/validator-state.md).
-- [`Forced`](EtnaModel/Forced.lean) is a forced-inclusion queue step. Its two lemmas cite no
-  clause (`UNSOURCED` in `scripts/check_spec_coverage.py`).
+- [`Forced`](EtnaModel/Forced.lean) models the rule each block applies to the forced-inclusion
+  queue head (7.2) and runs of one generation's blocks. `step` takes the origin record of the
+  block's generation, and `due`, the only due-time definition, reads `forcedInclusionDelay` from
+  it (FI-7.2-3, RECOV-8.4-3). For one block:
+  - `step_consumes_head` and `step_witness_matches_queue`: an accepted block keeps c, or moves it
+    to c + 1 only with c below the tail and entry c's authenticated witness. With c at or above
+    the tail it carries no witness.
+  - `step_inclusion_advances` and `step_advance_before_due`: an entry that is transaction 0
+    moves c before or after due, and before due nothing else moves it.
+  - `step_due_head_moves`, `step_skip_requires` and `step_ineligible_due_skipped`: a due head
+    below the tail never stays. A skip needs the entry due, raw bytes of its hash within 8,192
+    bytes, and ineligible bytes or a completed-empty build. Ineligible bytes skip without the EL.
+  - `step_waiting_iff` and `step_unavailable_never_decides`: a block waits exactly when a due,
+    eligible entry that is not included meets an unavailable build. Otherwise an unavailable
+    build gives the result every completed build gives.
+  - `due_at_block_time`: under a fresh anchor, block time at least the entry's time plus
+    `forcedInclusionDelay` and `maxAnchorAge` from one origin record makes the head due.
+
+  Along a `run` (`run_cursor_steps`, `run_consumes_in_order`, `run_serves_due_head`), the cursor
+  moves by 0 or 1 per block. The blocks that move it consume exactly the entries from the first
+  cursor to the last, each once and in queue order, and every block whose anchor shows the head
+  due consumes it. Canonical parsing and signatures, the raw bytes' hash, transaction 0, the
+  storage proof and the given-list build are adapter outputs. Regressions show one entry and
+  anchor due under one generation's record and not under another's, and run four blocks under
+  both records. Certified landings are not tied to a run, so the Inbox head after a landing
+  (FI-7.2-1) stays open, and so do admission and sweeping (7.1).
 
 Cryptographic authentication, block-start gas and receipts, and refinement to the contracts,
 client or proof guests remain external. Bridge fees, quotas, recall and rollback, the switching
@@ -239,19 +264,20 @@ still permit an unbacked token withdrawal through the bridge.
 
 ## Coverage
 
-The clause inventory is **42 partial / 584 deferred** clauses. The rule map has **42 partial /
-24 supporting / 529 deferred** binding rules, 47 deferred assumption and limitation rows and
+The clause inventory is **46 partial / 580 deferred** clauses. The rule map has **46 partial /
+34 supporting / 515 deferred** binding rules, 47 deferred assumption and limitation rows and
 101 retired IDs. A `partial` edge is narrow property or constant evidence, never proof of the
-whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Six claims in
-`current-coverage.json` rest on property theorems: the miss bitmap decoding, the overlap of two
-commits that pass the guest's check, fund safety, checkpoint growth, accountable finality and
-the slashability of a candidate's double sign.
+whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Every theorem
+cites a clause. Seven claims in `current-coverage.json` rest on property theorems: the miss
+bitmap decoding, the overlap of two commits that pass the guest's check, fund safety,
+checkpoint growth, accountable finality, the slashability of a candidate's double sign and the
+order in which a run of blocks consumes the forced-inclusion queue.
 
 ## Review surface
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
 model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(916 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
+(981 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

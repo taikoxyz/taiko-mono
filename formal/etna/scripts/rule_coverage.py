@@ -116,8 +116,6 @@ def rule_rows(root=ROOT, repo=REPO):
                 theorem = entries.get(name)
                 if theorem is None:
                     raise ValueError(f'unknown theorem {name} for {rule}')
-                if name in coverage.UNSOURCED:
-                    raise ValueError(f'{name} is plumbing, not protocol evidence for {rule}')
                 if target['id'] not in theorem['sources']:
                     raise ValueError(f'{name} does not cite {target["id"]} for {rule}')
                 if theorem['role'] not in {'property','constant','supporting'}:

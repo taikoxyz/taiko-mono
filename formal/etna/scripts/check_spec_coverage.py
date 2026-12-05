@@ -13,9 +13,7 @@ The role text is not trusted: the proof audit (scripts/EtnaAudit.lean, checkCont
 checks each `property`/`supporting` role both ways against the kernel type and proof term.
 
 The authorities in current-coverage.json (PR #22425, merged as CURRENT_COMMIT) are checked
-byte for byte in the working tree. Every theorem cites at least one of their clauses, except
-the reviewed exceptions in UNSOURCED, which cite none: they are audited like any theorem but
-are the obligation of no clause.
+byte for byte in the working tree. Every theorem cites at least one of their clauses.
 """
 import argparse
 from collections import Counter
@@ -43,13 +41,6 @@ SOURCE_INPUTS = (('source', 'spec', SPEC_PATH, 'current_en'),
 ROLES = {'property', 'constant', 'supporting', 'regression'}
 PARTIAL_ROLES = {'property', 'constant'}
 SCOPE = 'conditional decoded specification property only'
-# Theorems that back no clause (each must cite none), with the reviewed reason.
-FORCED_REASON = ('Forced-inclusion queue lemma over the EtnaModel.Forced step; no clause of the '
-                 'pinned authorities is linked to that model')
-UNSOURCED = {
-    'Etna.Design.Forced.step_one_or_zero': FORCED_REASON,
-    'Etna.Design.Forced.overdue_from_block_time': FORCED_REASON,
-}
 
 
 def digest(data):
@@ -184,11 +175,8 @@ def inventory(root=ROOT, repo=REPO):
         name, role, sources = entry['declaration'], entry['role'], entry['sources']
         if role not in ROLES:
             raise ValueError(f'unknown theorem role {role!r}: {name}')
-        if len(sources) != len(set(sources)) or (not sources and name not in UNSOURCED):
+        if len(sources) != len(set(sources)) or not sources:
             raise ValueError(f'empty or duplicate theorem source list: {name}')
-        if sources and name in UNSOURCED:
-            raise ValueError(f'{name} is listed in UNSOURCED (backs no clause) but cites {sources[0]}; '
-                             'drop its sources or its UNSOURCED entry')
         for source in sources:
             if source not in ids:
                 raise ValueError(f'unknown theorem source {source}: {name}')

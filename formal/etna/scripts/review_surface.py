@@ -52,7 +52,7 @@ MODEL_ROOTS = (
     'Etna.Design.L2StakingProtocol.setFallbackKeys',
     'Etna.Design.L2StakingProtocol.Inbox.scheduleMaxAnchorAge',
     'Etna.Design.L2StakingProtocol.anchorFresh',
-    'Etna.Design.L2StakingProtocol.forcedInclusionDue',
+    'Etna.Design.Forced.run',
     'Etna.Design.PerBlockGuest.boundarySets',
     'Etna.Design.PerBlockGuest.checkRequiredCommit',
     'Etna.Design.LandingSegment.acceptSegment',
