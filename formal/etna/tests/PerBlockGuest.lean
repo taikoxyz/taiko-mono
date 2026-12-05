@@ -22,8 +22,8 @@ private def at43 : List Member := [⟨b, 3⟩]
 private def at44 : List Member := [⟨d, 5⟩]
 
 private def openHeader : Hash → Option CometHeader
-  | 741 => some ⟨41, 101, 101⟩
-  | 742 => some ⟨42, 101, 102⟩
+  | 741 => some ⟨41, none, 101, 101⟩
+  | 742 => some ⟨42, some 741, 101, 102⟩
   | _ => none
 
 private def openDecision (height : Nat) (hash : Hash) : Option DecisionInput := do

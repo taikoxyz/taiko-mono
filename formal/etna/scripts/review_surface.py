@@ -55,6 +55,7 @@ MODEL_ROOTS = (
     'Etna.Design.L2StakingProtocol.forcedInclusionDue',
     'Etna.Design.PerBlockGuest.boundarySets',
     'Etna.Design.PerBlockGuest.checkRequiredCommit',
+    'Etna.Design.LandingSegment.acceptSegment',
     'Etna.Design.SignalService.proveSignalReceived',
     'Etna.Design.Bridge.run',
 )

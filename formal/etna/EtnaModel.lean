@@ -3,6 +3,7 @@ import EtnaModel.Forced
 import EtnaModel.L2Staking
 import EtnaModel.PerBlockCommittee
 import EtnaModel.PerBlockGuest
+import EtnaModel.LandingSegment
 import EtnaModel.ValidatorState
 import EtnaModel.L2StakingProtocol
 import EtnaModel.SignalService

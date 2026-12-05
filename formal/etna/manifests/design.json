@@ -498,6 +498,50 @@
       "scope": "Two commits that pass the guest’s check for one signing set share signing members with over one third of its power."
     },
     {
+      "module": "EtnaProofs.LandingSegment",
+      "declaration": "Etna.Design.LandingSegment.accepted_landing_covered",
+      "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules} {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {seg : Etna.Design.LandingSegment.Segment},\n  Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys seg = Bool.true →\n    ∀ {blk : Etna.Design.LandingSegment.SegmentBlock},\n      blk ∈ seg.blocks →\n        Etna.Design.LandingSegment.coveredByCommit rules verify chainId\n          (Etna.Design.LandingSegment.segmentSet rules origin originKeys seg) seg.blocks blk",
+      "assumptions": [
+        "Decoded landing blocks; header opening, validator-set hashing, vote verification and post-state reads are adapters"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-d8115e739dafa920", "CURRENT_EN-0ba9f1db9d9ab96f"],
+      "scope": "In an accepted landing over (p,h], every block’s validator hashes commit the sets the landing derives for it and its successor. Each block is an ancestor, through last-block hashes, of a block at or above it whose commit passes validCommit for that block’s set, which signs every height between."
+    },
+    {
+      "module": "EtnaProofs.LandingSegment",
+      "declaration": "Etna.Design.LandingSegment.accepted_landings_join",
+      "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules} {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {first second : Etna.Design.LandingSegment.Segment},\n  (∀ (members others : List Etna.Design.PerBlockCommittee.Member),\n      Etna.Design.PerBlockCommittee.validMembers rules.committee members = Bool.true →\n        Etna.Design.PerBlockCommittee.validMembers rules.committee others = Bool.true →\n          rules.hashValidatorSet members = rules.hashValidatorSet others → members = others) →\n    (∀ (last : Etna.Design.LandingSegment.SegmentBlock),\n        last ∈ first.blocks.getLast? →\n          rules.openParentDecision last.header.height last.elHash = Option.some last.input) →\n      Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys first = Bool.true →\n        Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys second = Bool.true →\n          Etna.Design.LandingSegment.terminalCheckpoint first = Option.some second.checkpoint →\n            ∃ sets,\n              Etna.Design.PerBlockGuest.boundarySets rules origin originKeys second.checkpoint second.openings =\n                  Option.some sets ∧\n                sets.parent =\n                    Etna.Design.LandingSegment.segmentSet rules origin originKeys first second.checkpoint.height ∧\n                  Etna.Design.LandingSegment.segmentSet rules origin originKeys first (second.checkpoint.height + 1) =\n                      Option.some sets.first ∧\n                    Etna.Design.LandingSegment.segmentSet rules origin originKeys first (second.checkpoint.height + 2) =\n                        Option.some sets.second ∧\n                      Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys\n                          { checkpoint := first.checkpoint, openings := first.openings,\n                            blocks := first.blocks ++ second.blocks } =\n                        Bool.true",
+      "assumptions": [
+        "Decoded landing blocks; header opening, validator-set hashing, vote verification and post-state reads are adapters",
+        "Stated premises: the validator-set hash is injective on valid sets (cryptographic), and the opening at a terminal block’s height and EL hash returns its executed post-state (execution)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-d8115e739dafa920"],
+      "scope": "A landing that starts at the checkpoint an accepted landing leaves gets the earlier landing’s sets for p, p + 1 and p + 2, and the two join into one accepted landing."
+    },
+    {
+      "module": "EtnaProofs.LandingSegment",
+      "declaration": "Etna.Design.LandingSegment.landed_run_covered",
+      "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules} {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {start : Etna.Design.LandingSegment.Segment} {run : List Etna.Design.LandingSegment.Segment},\n  (∀ (members others : List Etna.Design.PerBlockCommittee.Member),\n      Etna.Design.PerBlockCommittee.validMembers rules.committee members = Bool.true →\n        Etna.Design.PerBlockCommittee.validMembers rules.committee others = Bool.true →\n          rules.hashValidatorSet members = rules.hashValidatorSet others → members = others) →\n    (∀ (seg : Etna.Design.LandingSegment.Segment),\n        seg ∈ start :: run →\n          ∀ (last : Etna.Design.LandingSegment.SegmentBlock),\n            last ∈ seg.blocks.getLast? →\n              rules.openParentDecision last.header.height last.elHash = Option.some last.input) →\n      start.checkpoint.height = origin.height →\n        Etna.Design.LandingSegment.consecutive (start :: run) = Bool.true →\n          (∀ (seg : Etna.Design.LandingSegment.Segment),\n              seg ∈ start :: run →\n                Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys seg = Bool.true) →\n            ∀ {blk : Etna.Design.LandingSegment.SegmentBlock},\n              blk ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                Etna.Design.LandingSegment.coveredByCommit rules verify chainId\n                  (Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                    (Etna.Design.LandingSegment.landedInput\n                      (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run))))\n                  (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run)) blk",
+      "assumptions": [
+        "Decoded landing blocks; header opening, validator-set hashing, vote verification and post-state reads are adapters",
+        "Stated premises: the validator-set hash is injective on valid sets (cryptographic), and the opening at a terminal block’s height and EL hash returns its executed post-state (execution)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-d1e53f04c801f945",
+        "CURRENT_EN-5a9ec60d4802ed5e",
+        "CURRENT_EN-c3a423f77429eddf",
+        "CURRENT_EN-d8115e739dafa920",
+        "CURRENT_EN-0ba9f1db9d9ab96f"
+      ],
+      "scope": "Across consecutive accepted landings from the generation origin, every landed block is covered as in accepted_landing_covered, with PerBlockCommittee.signingSet read from the landed blocks’ own post-states as the set function."
+    },
+    {
       "module": "EtnaProofs.Bridge",
       "declaration": "Etna.Design.Bridge.consumed_message_was_verified",
       "type": "∀ (adapters : Etna.Design.Bridge.Adapters) (s : Etna.Design.Bridge.Contracts)\n  (calls : List Etna.Design.Bridge.Call) (message : Etna.Design.Hash),\n  s.status message = Etna.Design.Bridge.Status.new →\n    (Etna.Design.Bridge.run adapters s calls).status message = Etna.Design.Bridge.Status.retriable ∨\n        (Etna.Design.Bridge.run adapters s calls).status message = Etna.Design.Bridge.Status.done →\n      ∃ before proof invoked after,\n        calls = before ++ Etna.Design.Bridge.Call.processMessage message proof invoked :: after ∧\n          (Etna.Design.Bridge.run adapters s before).status message = Etna.Design.Bridge.Status.new ∧\n            Etna.Design.SignalService.verifySignalReceived\n                (Etna.Design.Bridge.Contracts.resolveRoot adapters (Etna.Design.Bridge.run adapters s before))\n                adapters.verifyMerkle (adapters.signalSlot message) proof =\n              Except.ok ()",

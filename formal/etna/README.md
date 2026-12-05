@@ -7,8 +7,9 @@ Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACC
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
 **No end-to-end theorem for the current design exists yet.** The proofs cover decoded
-transitions and their local properties. An end-to-end landing, forced-inclusion, checkpoint or
-recoverability theorem over the complete L2 staking design remains open.
+transitions, their local properties and the landing proof's committee chain over consecutive
+landings. An end-to-end landing, forced-inclusion, checkpoint or recoverability theorem over the
+complete L2 staking design remains open.
 
 ## Libraries
 
@@ -44,6 +45,19 @@ recoverability theorem over the complete L2 staking design remains open.
   history links and the reference-header budget, is an adapter boundary, as is EL and Comet
   header authentication. The proposal
   policy for moving the anchor at multiples of 1,024 is outside the model's validity checks.
+- [`LandingSegment`](EtnaModel/LandingSegment.lean) models a landing's blocks (p,h]. Each block
+  carries its Comet header with the last_block_id hash, the hash that opens the header, its EL
+  hash, the 4.3 decision words of its post-state and an optional commit. `acceptSegment` checks
+  consecutive heights and the last_block_id links, which are empty only for the generation's
+  first block. It checks both validator hashes of every block against the sets from
+  `boundarySets` and `decision`, and requires a commit at h and wherever the next block's signing
+  set differs. In an accepted landing every block is an ancestor, through last_block_id links, of
+  a block whose commit passes `validCommit` for its own set, which signs every height between.
+  Consecutive accepted landings join into one, and a run of them from the origin gets the sets
+  `signingSet` gives from the landed post-states. The joins rest on two stated premises: the
+  validator-set hash is injective on valid sets, and the opening at a terminal block's height and
+  EL hash returns its executed post-state. Regressions cover a candidate-to-fallback switch, its
+  missing commit, a trigger shifted by one block and the generation's first header.
 - [`L2StakingProtocol`](EtnaModel/L2StakingProtocol.lean) connects the parent staking state and
   block-start transition to validator updates. Reverted calls preserve staking state, and a
   no-code call can clear the storage of a touched empty genesis account. The committee
@@ -86,8 +100,8 @@ still permit an unbacked token withdrawal through the bridge.
 
 ## Coverage
 
-The clause inventory is **7 partial / 619 deferred** clauses. The rule map has **5 partial /
-28 supporting / 562 deferred** binding rules, 47 deferred assumption and limitation rows and
+The clause inventory is **11 partial / 615 deferred** clauses. The rule map has **14 partial /
+24 supporting / 557 deferred** binding rules, 47 deferred assumption and limitation rows and
 101 retired IDs. A `partial` edge is narrow property or constant evidence, never proof of the
 whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Two claims in
 `current-coverage.json` rest on property theorems: the miss bitmap decoding and the overlap of
@@ -97,7 +111,7 @@ two commits that pass the guest's check.
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
 model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(693 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
+(750 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

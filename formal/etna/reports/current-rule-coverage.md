@@ -10,7 +10,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 | Type       | Count | partial | supporting | deferred | design-pending | retired |
 | ---------- | ----: | ------: | ---------: | -------: | -------------: | ------: |
-| rule       |   595 |       5 |         28 |      562 |              0 |       0 |
+| rule       |   595 |      14 |         24 |      557 |              0 |       0 |
 | limitation |    36 |       0 |          0 |       36 |              0 |       0 |
 | assumption |    11 |       0 |          0 |       11 |              0 |       0 |
 | retired    |   101 |       0 |          0 |        0 |              0 |     101 |
@@ -22,7 +22,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | RECOV  |   105 |       1 |          7 |       97 |              0 |       0 |
 | ENC    |    60 |       0 |          0 |       60 |              0 |       0 |
 | CONS   |    54 |       1 |          2 |       51 |              0 |       0 |
-| PROOF  |    51 |       1 |          6 |       44 |              0 |       0 |
+| PROOF  |    51 |       7 |          3 |       41 |              0 |       0 |
 | START  |    50 |       0 |          1 |       49 |              0 |       0 |
 | STAKE  |    42 |       0 |          4 |       38 |              0 |       0 |
 | FI     |    31 |       0 |          0 |       31 |              0 |       0 |
@@ -31,7 +31,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | SYNC   |    28 |       0 |          0 |       28 |              0 |       0 |
 | PARAM  |    23 |       0 |          0 |       23 |              0 |       0 |
 | FORF   |    20 |       0 |          1 |       19 |              0 |       0 |
-| COMM   |    17 |       0 |          6 |       11 |              0 |       0 |
+| COMM   |    17 |       3 |          5 |        9 |              0 |       0 |
 | BACKP  |    14 |       2 |          1 |       11 |              0 |       0 |
 | BATCH  |    14 |       0 |          0 |       14 |              0 |       0 |
 | LAND   |    14 |       0 |          0 |       14 |              0 |       0 |
@@ -152,7 +152,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STAKE-4.2-6a   | rule       | deferred   | CURRENT_EN-940f282c2842edb5 |      2 |                                                                                                     |
 | STAKE-4.2-7    | rule       | supporting | CURRENT_EN-69655c5419a25333 |      1 | `successful_block_start_snapshot`, `transaction_preserves_snapshot`                                 |
 | STAKE-4.2-8    | rule       | deferred   | CURRENT_EN-89be9e92db49fe10 |      1 |                                                                                                     |
-| COMM-4.3-1     | rule       | deferred   | CURRENT_EN-d1e53f04c801f945 |      1 |                                                                                                     |
+| COMM-4.3-1     | rule       | partial    | CURRENT_EN-d1e53f04c801f945 |      1 | `landed_run_covered`                                                                                |
 | COMM-4.3-3     | rule       | supporting | CURRENT_EN-100d1945e5ceede0 |      1 | `transaction_preserves_snapshot`                                                                    |
 | COMM-4.3-3a    | rule       | supporting | CURRENT_EN-45bb80e864aafc05 |      1 | `decision_forceFallback`, `usableCandidate_requirements`                                            |
 | COMM-4.3-4     | rule       | deferred   | CURRENT_EN-4b229ee51c820093 |      1 |                                                                                                     |
@@ -161,9 +161,9 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | COMM-4.3-8a    | rule       | deferred   | CURRENT_EN-270f245220a74b28 |      1 |                                                                                                     |
 | COMM-4.3-8b    | rule       | supporting | CURRENT_EN-8004c4e6a5fc6a31 |      1 | `fallback_unitPower`                                                                                |
 | COMM-4.3-8c    | rule       | deferred   | CURRENT_EN-f92f2ffa08075404 |      1 |                                                                                                     |
-| COMM-4.3-9     | rule       | supporting | CURRENT_EN-5a9ec60d4802ed5e |      1 | `signingSet_first_two`, `boundary_origin`                                                           |
+| COMM-4.3-9     | rule       | partial    | CURRENT_EN-5a9ec60d4802ed5e |      1 | `landed_run_covered`, `signingSet_first_two`, `boundary_origin`                                     |
 | COMM-4.3-13    | rule       | deferred   | CURRENT_EN-2ccbaebc6cd5620b |      1 |                                                                                                     |
-| COMM-4.3-13a   | rule       | deferred   | CURRENT_EN-c3a423f77429eddf |      1 |                                                                                                     |
+| COMM-4.3-13a   | rule       | partial    | CURRENT_EN-c3a423f77429eddf |      1 | `landed_run_covered`                                                                                |
 | COMM-4.3-14    | rule       | deferred   | CURRENT_EN-94ad87136ec2ee47 |      1 |                                                                                                     |
 | COMM-4.3-16    | rule       | deferred   | CURRENT_EN-b2c4056fb9a90a77 |      1 |                                                                                                     |
 | COMM-4.3-18    | rule       | supporting | CURRENT_EN-eb67157fb297257f |      1 | `threshold_requires_owner`                                                                          |
@@ -243,15 +243,15 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | PROOF-6.2-9    | rule       | deferred   | CURRENT_EN-9e082fe4b4d911e8 |      3 |                                                                                                     |
 | PROOF-6.2-10   | rule       | deferred   | CURRENT_EN-9e082fe4b4d911e8 |      3 |                                                                                                     |
 | PROOF-6.2-11   | rule       | deferred   | CURRENT_EN-7003aeada608f603 |      1 |                                                                                                     |
-| PROOF-6.2-12   | rule       | deferred   | CURRENT_EN-d8115e739dafa920 |      7 |                                                                                                     |
-| PROOF-6.2-12a  | rule       | supporting | CURRENT_EN-d8115e739dafa920 |      7 | `boundary_after_origin`, `boundary_origin`, `openValidators_checked`                                |
-| PROOF-6.2-12b  | rule       | supporting | CURRENT_EN-d8115e739dafa920 |      7 | `boundary_after_origin`, `boundary_origin`                                                          |
+| PROOF-6.2-12   | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landings_join`, `landed_run_covered`                                                      |
+| PROOF-6.2-12a  | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landings_join`, `boundary_after_origin`, `boundary_origin` +1                             |
+| PROOF-6.2-12b  | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landings_join`, `boundary_after_origin`, `boundary_origin`                                |
 | PROOF-6.2-12c  | rule       | supporting | CURRENT_EN-d8115e739dafa920 |      7 | `boundary_after_origin`, `boundary_origin`, `openValidators_checked`                                |
 | PROOF-6.2-14   | rule       | deferred   | CURRENT_EN-d8115e739dafa920 |      7 |                                                                                                     |
-| PROOF-6.2-15   | rule       | deferred   | CURRENT_EN-d8115e739dafa920 |      7 |                                                                                                     |
-| PROOF-6.2-16   | rule       | supporting | CURRENT_EN-d8115e739dafa920 |      7 | `requiredCommit_qualifies`, `sameSigningSet_iff`                                                    |
-| PROOF-6.2-17   | rule       | partial    | CURRENT_EN-0ba9f1db9d9ab96f |      3 | `requiredCommit_qualifies`, `sameSigningSet_iff`, `signingMembers_exact` +2                         |
-| PROOF-6.2-18   | rule       | deferred   | CURRENT_EN-0ba9f1db9d9ab96f |      3 |                                                                                                     |
+| PROOF-6.2-15   | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landing_covered`, `accepted_landings_join`, `landed_run_covered`                          |
+| PROOF-6.2-16   | rule       | partial    | CURRENT_EN-d8115e739dafa920 |      7 | `accepted_landing_covered`, `requiredCommit_qualifies`, `sameSigningSet_iff`                        |
+| PROOF-6.2-17   | rule       | partial    | CURRENT_EN-0ba9f1db9d9ab96f |      3 | `accepted_landing_covered`, `landed_run_covered`, `requiredCommit_qualifies` +4                     |
+| PROOF-6.2-18   | rule       | partial    | CURRENT_EN-0ba9f1db9d9ab96f |      3 | `accepted_landing_covered`, `landed_run_covered`                                                    |
 | PROOF-6.2-19   | rule       | deferred   | CURRENT_EN-0ba9f1db9d9ab96f |      3 |                                                                                                     |
 | PROOF-6.2-20   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                     |
 | PROOF-6.2-21   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                     |
@@ -797,18 +797,23 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **STAKE-4.2-4**: An applied decoded staking call receives the generation and miss bitmap decoded from the block’s extraData. The caller check and the call’s three steps are not part of this result.
 - **STAKE-4.2-6**: Decoded miss penalties round up and stay within principal. Accepted deployment parameters order the positive penalty interval and release limit and bound the penalty rate. Regressions exercise when the penalty is applied.
 - **STAKE-4.2-7**: A successful block start writes the current height and 128 records. Successful decoded transactions leave that snapshot unchanged. When a stake change enters the snapshot is not shown.
+- **COMM-4.3-1**: Over consecutive accepted decoded landings from the origin, the sets that sign each landed block and its successor are signingSet’s: the origin’s fallback keys for o + 1 and o + 2, and the decision at H from H’s landed post-state for H + 2, under the two premises of PROOF-6.2-12. The node-side derivation is not part of this result.
 - **COMM-4.3-3**: Successful decoded staking transactions leave the stored candidate snapshot unchanged. When a stake change reaches the candidate and the signers is not shown.
 - **COMM-4.3-3a**: An accepted candidate matches the full height word, meets the stake threshold and has a valid snapshot. The sentinel selects fallback independently of snapshot fields.
 - **COMM-4.3-8**: Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records.
 - **COMM-4.3-8b**: An accepted decoded fallback opening authenticates the ordered keys against the supplied hash and assigns every key unit power.
-- **COMM-4.3-9**: The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment.
+- **COMM-4.3-9**: The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment. Across accepted landings from the origin, the headers of o + 1 and o + 2 commit that set.
+- **COMM-4.3-13a**: Over consecutive accepted decoded landings, the set that signs each H + 2 is the whole 4.3 decision at H, candidate or fallback, and the header of H + 1 commits it, so a switch replaces the set at once; a commit by the outgoing set is required where the set changes. The ABCI update list is not part of this result.
 - **COMM-4.3-18**: An accepted decoded threshold update requires the configured owner as caller.
 - **FORF-4.4-7**: Decoded forfeiture arithmetic rounds the product up and stays within principal for a rate at most 10000 basis points.
-- **PROOF-6.2-12a**: The decoded boundary derives p + 1 from the fixed fallback opening at the origin and the next height. After that it checks the supplied members against the opened header’s next validator hash.
-- **PROOF-6.2-12b**: The decoded boundary derives p + 2 from the fixed fallback opening at the origin, or from the committee decision given the parent input opened at the checkpoint EL hash.
+- **PROOF-6.2-12**: Over consecutive accepted decoded landings from the generation origin, every landed block’s validator hashes commit the sets signingSet gives it and its successor, each decision read from the landed blocks’ own post-states, and a later landing’s boundary sets equal the earlier landing’s. Both rest on two stated premises: the validator-set hash is injective on valid sets, and the opening at a terminal block’s height and EL hash returns its executed post-state. Anchor, state and header authentication remain adapters.
+- **PROOF-6.2-12a**: The decoded boundary derives p + 1 from the fixed fallback opening at the origin and the next height. After that it checks the supplied members against the opened header’s next validator hash. A landing that starts where an accepted landing ends gets for p + 1 the set the earlier landing gives p + 1, under the two premises of PROOF-6.2-12.
+- **PROOF-6.2-12b**: The decoded boundary derives p + 2 from the fixed fallback opening at the origin, or from the committee decision given the parent input opened at the checkpoint EL hash. A landing that starts where an accepted landing ends gets for p + 2 the set the earlier landing gives p + 2, under the two premises of PROOF-6.2-12.
 - **PROOF-6.2-12c**: The decoded boundary has no parent set at the origin. At a later checkpoint it checks the supplied parent members against the validator hash of the opened header.
-- **PROOF-6.2-16**: The decoded gate compares key-power membership independently of order and requires a qualifying commit at the terminal height or a set change. Proof execution remains external.
-- **PROOF-6.2-17**: A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two commits that pass that check for one signing set share signing members with more than one third of its power. Signature verification and committee authentication are supplied interfaces.
+- **PROOF-6.2-15**: In an accepted decoded landing, every block’s header is reached from a later landed header by following last-block hashes, each opened by the header adapter. Consecutive accepted landings join into one accepted landing whose first block after the checkpoint links to its Comet hash, so the chain of links crosses landings. The empty last_block_id of the generation’s first header is checked by regressions only.
+- **PROOF-6.2-16**: The decoded gate compares key-power membership independently of order and requires a qualifying commit at the terminal height or a set change. In an accepted landing every block is an ancestor of a block at or above it whose commit passes that check for its own set, the same set signing every height between. Proof execution remains external.
+- **PROOF-6.2-17**: A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two commits that pass that check for one signing set share signing members with more than one third of its power. Every block of an accepted landing, and of consecutive accepted landings from the origin with the 4.3 sets, is an ancestor through last-block hashes of a block whose commit passes that check for its own set, which signs every height between. Signature verification and committee authentication are supplied interfaces.
+- **PROOF-6.2-18**: In an accepted decoded landing, each block’s validators_hash and next_validators_hash are the set hashes of the sets the landing derives for it and its successor. Across consecutive accepted landings from the origin these are the sets signingSet gives, including o + 1, o + 2 and switches between the candidate and the fallback key set. The set hash is an adapter.
 - **PROOF-6.2-33a**: The decoded floor applies to the reference block and every supplied ordinary ancestor. Header authentication and the proof-origin anchor exception remain adapter inputs.
 - **PROOF-6.2-47**: The decoded boundary opens the parent snapshot and the two fallback settings of its anchor at the checkpoint EL hash, for p + 2 only. L1 root authentication and inherited-anchor ancestry checks remain external.
 - **BACKP-6.4-1**: A decoded height accepted by the bound check has at most U blocks above the supplied checkpoint. Anchor and checkpoint authentication remain external.

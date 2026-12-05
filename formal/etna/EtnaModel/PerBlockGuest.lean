@@ -20,6 +20,8 @@ structure ProofCheckpoint where
 
 structure CometHeader where
   height : Nat
+  /-- The hash in `last_block_id`; empty only for a generation's first block. -/
+  lastBlockHash : Option Hash
   validatorsHash : Hash
   nextValidatorsHash : Hash
   deriving DecidableEq, Repr

@@ -76,6 +76,14 @@
       "reason": "The modeled target U = 151200 passes the range check. Deployment selection and time estimates remain external.",
       "theorems": ["Etna.Design.L2StakingProtocol.target_unsettled_valid"]
     },
+    "COMM-4.3-1": {
+      "reason": "Over consecutive accepted decoded landings from the origin, the sets that sign each landed block and its successor are signingSet’s: the origin’s fallback keys for o + 1 and o + 2, and the decision at H from H’s landed post-state for H + 2, under the two premises of PROOF-6.2-12. The node-side derivation is not part of this result.",
+      "theorems": ["Etna.Design.LandingSegment.landed_run_covered"]
+    },
+    "COMM-4.3-13a": {
+      "reason": "Over consecutive accepted decoded landings, the set that signs each H + 2 is the whole 4.3 decision at H, candidate or fallback, and the header of H + 1 commits it, so a switch replaces the set at once; a commit by the outgoing set is required where the set changes. The ABCI update list is not part of this result.",
+      "theorems": ["Etna.Design.LandingSegment.landed_run_covered"]
+    },
     "COMM-4.3-18": {
       "reason": "An accepted decoded threshold update requires the configured owner as caller.",
       "theorems": ["Etna.Design.L2StakingProtocol.threshold_requires_owner"]
@@ -100,8 +108,9 @@
       "theorems": ["Etna.Design.PerBlockCommittee.fallback_unitPower"]
     },
     "COMM-4.3-9": {
-      "reason": "The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment.",
+      "reason": "The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment. Across accepted landings from the origin, the headers of o + 1 and o + 2 commit that set.",
       "theorems": [
+        "Etna.Design.LandingSegment.landed_run_covered",
         "Etna.Design.PerBlockCommittee.signingSet_first_two",
         "Etna.Design.PerBlockGuest.boundary_origin"
       ]
@@ -130,17 +139,26 @@
         "Etna.Design.L2Staking.rounded_penalty_bounded"
       ]
     },
-    "PROOF-6.2-12a": {
-      "reason": "The decoded boundary derives p + 1 from the fixed fallback opening at the origin and the next height. After that it checks the supplied members against the opened header’s next validator hash.",
+    "PROOF-6.2-12": {
+      "reason": "Over consecutive accepted decoded landings from the generation origin, every landed block’s validator hashes commit the sets signingSet gives it and its successor, each decision read from the landed blocks’ own post-states, and a later landing’s boundary sets equal the earlier landing’s. Both rest on two stated premises: the validator-set hash is injective on valid sets, and the opening at a terminal block’s height and EL hash returns its executed post-state. Anchor, state and header authentication remain adapters.",
       "theorems": [
+        "Etna.Design.LandingSegment.accepted_landings_join",
+        "Etna.Design.LandingSegment.landed_run_covered"
+      ]
+    },
+    "PROOF-6.2-12a": {
+      "reason": "The decoded boundary derives p + 1 from the fixed fallback opening at the origin and the next height. After that it checks the supplied members against the opened header’s next validator hash. A landing that starts where an accepted landing ends gets for p + 1 the set the earlier landing gives p + 1, under the two premises of PROOF-6.2-12.",
+      "theorems": [
+        "Etna.Design.LandingSegment.accepted_landings_join",
         "Etna.Design.PerBlockGuest.boundary_after_origin",
         "Etna.Design.PerBlockGuest.boundary_origin",
         "Etna.Design.PerBlockGuest.openValidators_checked"
       ]
     },
     "PROOF-6.2-12b": {
-      "reason": "The decoded boundary derives p + 2 from the fixed fallback opening at the origin, or from the committee decision given the parent input opened at the checkpoint EL hash.",
+      "reason": "The decoded boundary derives p + 2 from the fixed fallback opening at the origin, or from the committee decision given the parent input opened at the checkpoint EL hash. A landing that starts where an accepted landing ends gets for p + 2 the set the earlier landing gives p + 2, under the two premises of PROOF-6.2-12.",
       "theorems": [
+        "Etna.Design.LandingSegment.accepted_landings_join",
         "Etna.Design.PerBlockGuest.boundary_after_origin",
         "Etna.Design.PerBlockGuest.boundary_origin"
       ]
@@ -153,21 +171,39 @@
         "Etna.Design.PerBlockGuest.openValidators_checked"
       ]
     },
-    "PROOF-6.2-16": {
-      "reason": "The decoded gate compares key-power membership independently of order and requires a qualifying commit at the terminal height or a set change. Proof execution remains external.",
+    "PROOF-6.2-15": {
+      "reason": "In an accepted decoded landing, every block’s header is reached from a later landed header by following last-block hashes, each opened by the header adapter. Consecutive accepted landings join into one accepted landing whose first block after the checkpoint links to its Comet hash, so the chain of links crosses landings. The empty last_block_id of the generation’s first header is checked by regressions only.",
       "theorems": [
+        "Etna.Design.LandingSegment.accepted_landing_covered",
+        "Etna.Design.LandingSegment.accepted_landings_join",
+        "Etna.Design.LandingSegment.landed_run_covered"
+      ]
+    },
+    "PROOF-6.2-16": {
+      "reason": "The decoded gate compares key-power membership independently of order and requires a qualifying commit at the terminal height or a set change. In an accepted landing every block is an ancestor of a block at or above it whose commit passes that check for its own set, the same set signing every height between. Proof execution remains external.",
+      "theorems": [
+        "Etna.Design.LandingSegment.accepted_landing_covered",
         "Etna.Design.PerBlockGuest.requiredCommit_qualifies",
         "Etna.Design.PerBlockGuest.sameSigningSet_iff"
       ]
     },
     "PROOF-6.2-17": {
-      "reason": "A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two commits that pass that check for one signing set share signing members with more than one third of its power. Signature verification and committee authentication are supplied interfaces.",
+      "reason": "A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two commits that pass that check for one signing set share signing members with more than one third of its power. Every block of an accepted landing, and of consecutive accepted landings from the origin with the 4.3 sets, is an ancestor through last-block hashes of a block whose commit passes that check for its own set, which signs every height between. Signature verification and committee authentication are supplied interfaces.",
       "theorems": [
+        "Etna.Design.LandingSegment.accepted_landing_covered",
+        "Etna.Design.LandingSegment.landed_run_covered",
         "Etna.Design.PerBlockGuest.requiredCommit_qualifies",
         "Etna.Design.PerBlockGuest.sameSigningSet_iff",
         "Etna.Design.PerBlockGuest.signingMembers_exact",
         "Etna.Design.PerBlockGuest.validCommit_quorum",
         "Etna.Design.PerBlockGuest.validCommits_overlap"
+      ]
+    },
+    "PROOF-6.2-18": {
+      "reason": "In an accepted decoded landing, each block’s validators_hash and next_validators_hash are the set hashes of the sets the landing derives for it and its successor. Across consecutive accepted landings from the origin these are the sets signingSet gives, including o + 1, o + 2 and switches between the candidate and the fallback key set. The set hash is an adapter.",
+      "theorems": [
+        "Etna.Design.LandingSegment.accepted_landing_covered",
+        "Etna.Design.LandingSegment.landed_run_covered"
       ]
     },
     "PROOF-6.2-33a": {
