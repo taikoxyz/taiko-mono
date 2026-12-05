@@ -67,9 +67,6 @@ L2 and shared, under `contracts/`:
 - `layer2/etna/iface/IEtnaStaking.sol`, `layer2/etna/EtnaStaking.sol`: bonds, seats, the
   block-start call `onBlockStart`, double-sign slashing and DAO forfeiture (4.1, 4.2, 4.4) and the
   staking storage of appendix B. The interface has no imports, so clients can copy it.
-- `layer2/etna/EtnaStakingDeployer.sol`: a constructor-only contract whose creation through a CREATE2
-  factory deploys the `EtnaStaking` implementation and its initialized proxy in one transaction (10
-  step 1).
 - `layer2/etna/libs/LibCometVote.sol`: `chainDomain`, the 48-byte CometBFT `chain_id` and the
   CometBFT v0.40.0 vote sign bytes that double-sign evidence is checked against (3.1, 4.1,
   appendix A).
@@ -253,8 +250,7 @@ address, which would make every slash, forfeiture and penalty revert.
   are `0x1670010000000000000000000000000000010003`, `0x0167001000000000000000000000000000010003`,
   `0x1670010000000000000000000000000000000007` and `0x0167001000000000000000000000000000000007`.
   The EL, the nodes and both guests build in the staking proxy address for the L2 chain id, and the
-  Inbox's config hash commits it. A switching network deploys `EtnaStaking` with `DeployEtnaStaking`
-  instead (below).
+  Inbox's config hash commits it. A switching network deploys `EtnaStaking` instead (below).
 - The bridged TAIKO predeploy is `BridgedTaikoToken`, which the L2 ERC20Vault maps to the L1 TAIKO
   token given to the genesis builder. Its `canonical()` is a constant that reports mainnet TAIKO
   (`0x10dea67478c5F8C5E2D90e5E9B26dBe60c54d800` on chain 1) on every chain, devnets included; on a
@@ -287,8 +283,8 @@ address, which would make every slash, forfeiture and penalty revert.
 - `onBlockStart` adds up the penalties of one call and sends them to `slashSink` in one transfer,
   made last. A failing transfer reverts the whole call, which is the spec's failure path.
 - `withdrawalDelay ≥ U + 2 + the evidence window` is a deployment bound that no contract checks,
-  since no single contract sees both U and the delay: `DeployEtnaStaking`, the readiness builder and
-  the genesis generator and builder check it, from U and an explicit evidence window in L2 blocks.
+  since no single contract sees both U and the delay: the genesis generator and builder check it,
+  from U and an explicit evidence window in L2 blocks.
 - Evidence votes have type 1 or 2, a height in [1, 2^63), a round below 2^31 and a 65-byte low-s
   signature with V in {0, 1}. Their timestamp seconds are an int64 and their nanoseconds an int32,
   each with any value and no range check, so double-sign evidence is accepted even at a timestamp
@@ -373,8 +369,8 @@ The example uses the reference values `minStake` 1,000,000 TAIKO (10^24 base uni
 and `nMax` 128, `slashBountyBps` and `forfeitBps` 1,000, U 151,200, a 151,200-block evidence
 window and `withdrawalDelay` 302,402 L2 blocks, U + 2 + the window. Its `missLimit` 3,600,
 `missSlashBps` 1,000 and `missReleaseLimit` 10,800, which the shared vectors also use, are not the
-specification's references, 21,600 (about one day at 4 s blocks), 100 and 64,800 (about three days);
-`DeployEtnaStaking` defaults to those. The generator refuses a `withdrawalDelay` below
+specification's references, 21,600 (about one day at 4 s blocks), 100 and 64,800 (about three days).
+The generator refuses a `withdrawalDelay` below
 `unsettledLimit + 2 + evidenceWindowBlocks` and everything the `EtnaStaking` constructor would
 refuse. Then run `GENESIS_CONFIG=<config> pnpm genesis:gen` and build the genesis from the base
 JSON:
@@ -451,20 +447,6 @@ frequency and responsible owner, from which the DAO chooses `minTotalStake`. The
 acceptance checks, not a price oracle or a consensus or signing gate; see SPEC 4.3, 4.4 and 11 and
 ACCEPTANCE 4.
 
-### Switching network
-
-On a network that switches from Unzen, `script/layer2/etna/DeployEtnaStaking.s.sol` deploys
-`EtnaStaking` on L2 before `ETNA_FORK_TIME`, in one transaction to the CREATE2 factory: it creates
-an `EtnaStakingDeployer`, whose constructor creates the implementation and the proxy and initializes
-the proxy with CONTRACT_OWNER, the DAO's execution address on L2, so no one else can initialize it.
-`predict` gives the three addresses in advance. The EL, the nodes and both guests build in the proxy
-and implementation addresses, so take them from the build that is released: any byte change to
-`EtnaStakingDeployer`, `EtnaStaking` or `ERC1967Proxy`, metadata included, moves both. The script
-reads the configuration through `LibEtnaStakingEnv`, defaults `minStake` to 1,000,000 TAIKO and
-refuses a `withdrawalDelay` below U + 2 + EVIDENCE_WINDOW_BLOCKS.
-[The switch scripts](#switching-from-unzen) list its inputs and the readiness builder's checks of
-the deployment.
-
 ## Anchorless L2 contracts
 
 These implement [ANCHORLESS.md][anchorless] sections 4 and 8.
@@ -502,13 +484,6 @@ These implement [ANCHORLESS.md][anchorless] sections 4 and 8.
   the current timestamp. `checkAfterUpgrade(proxy, expectedImpl)` requires the expected
   `EtnaSignalService` implementation and `usesBeaconRoots()` true. Each check reverts rather than
   returning false, because the `DelegateController` checks only call success.
-- `script/layer2/DeployShastaL2Contracts.s.sol` (with the mainnet and Hoodi entry points) deploys,
-  without upgrading the proxy, the switching L2 `EtnaSignalService` implementation (syncer the
-  `Anchor` proxy, `usesBeaconRoots` true, the existing pauser) and the guard. It takes no fork time.
-- `script/layer2/etna/BuildEtnaReadinessL2Message.s.sol`: `LibEtnaReadinessL2Message.buildActions`
-  returns `[guard.checkBeforeUpgrade, signalService.upgradeTo(etnaImpl), guard.checkAfterUpgrade]`.
-  There is no deadline or fork time; use execution ID 0. A failed check reverts the batch and leaves
-  the message retriable with the proxy unchanged.
 
 ## Tests
 
@@ -517,7 +492,7 @@ Run from `packages/protocol`:
 ```bash
 pnpm test:l1 --match-contract 'Etna'
 FOUNDRY_INVARIANT_RUNS=256 pnpm test:l1 --match-contract 'Etna.*Invariant'
-pnpm test:l2 --match-contract 'Etna|LibCometVote|DeployShastaL2Config'
+pnpm test:l2 --match-contract 'Etna|LibCometVote'
 FOUNDRY_INVARIANT_RUNS=256 pnpm test:l2 --match-contract 'EtnaStaking.*Invariant'
 pnpm test:shared --match-contract 'SignalService|LibEtnaKeys'
 FOUNDRY_PROFILE=layer1o forge build
@@ -548,11 +523,9 @@ L1_FORK_URL=<l1 archive rpc> FOUNDRY_PROFILE=layer1 \
 
 ## Switching from Unzen
 
-[The switch preparation scripts](../../../script/layer1/etna/README.md) retain the existing L1
-SignalService and deploy the Etna bootstrap, `EtnaStaking` on L2, dedicated verifier instances and
-replacement implementations without upgrading live proxies, and emit the action lists of the
-readiness and scheduling proposals and of a postponement, around reverting guard calls (SWITCH.md
-sections 3 and 7). `InboxWithEtnaCutoffs` preserves Unzen's configuration and storage while applying
+The readiness and scheduling proposals and a postponement are action lists around reverting
+[guard calls](../../../script/layer1/etna/README.md#etnaswitchguard) (SWITCH.md sections 3 and 7).
+`InboxWithEtnaCutoffs` preserves Unzen's configuration and storage while applying
 immutable proposal and FI cutoffs and exposes `proposeCutoff()`, the timestamp from which its
 `propose` reverts; its `signalService` names the Etna Inbox proxy, so Unzen `prove` saves its
 checkpoints through `EtnaInbox.saveCheckpoint` until the start write closes it. The L1 SignalService
@@ -572,8 +545,8 @@ real six-word Unzen CoreState ABI, and the scheduling batch's final guard check 
   landing is unusable until its signal is proven again against a checkpoint the SignalService holds
   after the rollback (RECOV-8-27a). The SignalService needs no such step: it keeps no cache, so
   every proof is checked against a root it holds.
-- DAO proposal submission: the scripts emit the actions and the guards revert on chain, but
-  assembling, authorizing and executing the proposals is governance tooling.
+- DAO proposal submission: the guards revert on chain, but building, assembling, authorizing and
+  executing the proposals is governance tooling.
 - Snapshot verification and checkpoint import are client work. Missing-data retry rules, R₀
   finality and the checks of S's timestamp and L2 SignalService implementation (SYNC-9-5a,
   PROOF-6.2-46a) belong to clients and guests; the contract enforces its observable gates. Switch

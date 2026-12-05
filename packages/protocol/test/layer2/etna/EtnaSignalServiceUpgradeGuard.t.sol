@@ -2,16 +2,8 @@
 pragma solidity ^0.8.26;
 
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
-import {
-    BuildEtnaReadinessL2Message,
-    LibEtnaReadinessL2Message
-} from "script/layer2/etna/BuildEtnaReadinessL2Message.s.sol";
-import { DeployEtnaStaking } from "script/layer2/etna/DeployEtnaStaking.s.sol";
-import { LibEtnaStakingEnv } from "script/layer2/etna/LibEtnaStakingEnv.sol";
 import { Anchor } from "src/layer2/core/Anchor.sol";
 import { EtnaSignalServiceUpgradeGuard } from "src/layer2/etna/EtnaSignalServiceUpgradeGuard.sol";
-import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
-import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { DelegateController } from "src/layer2/governance/DelegateController.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge } from "src/shared/bridge/IBridge.sol";
@@ -25,12 +17,10 @@ import { Layer2Test } from "test/layer2/Layer2Test.sol";
 import { LegacySignalService } from "test/shared/signal/LegacySignalService.sol";
 
 /// @dev The readiness proposal's L2 message (Etna SWITCH.md section 3, ANCHORLESS.md section 8,
-/// step 3), built by `LibEtnaReadinessL2Message` and relayed through the real L2 Bridge to the real
-/// `DelegateController`. It upgrades a real `SignalService` proxy on the pre-Etna (flat layout)
-/// implementation, whose syncer is a real `Anchor` proxy, with the canonical EIP-4788 contract
-/// etched. Every failed check reverts the whole batch: the message stays retriable and the proxy
-/// keeps its implementation. The checking builder also verifies an `EtnaStaking` deployment that
-/// `DeployEtnaStaking` makes through the CREATE2 factory, owned by the `DelegateController`.
+/// step 3), relayed through the real L2 Bridge to the real `DelegateController`. It upgrades a
+/// real `SignalService` proxy on the pre-Etna (flat layout) implementation, whose syncer is a real
+/// `Anchor` proxy, with the canonical EIP-4788 contract etched. Every failed check reverts the
+/// whole batch: the message stays retriable and the proxy keeps its implementation.
 contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
     uint64 private constant UNZEN_TIME = 1_800_000_000;
     uint64 private constant ETNA_TIME = 1_800_000_012;
@@ -45,23 +35,9 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
     /// @dev Answers every call with 32 zero bytes: a nonzero, non-canonical runtime whose read
     /// alone would pass.
     bytes private constant ZERO_ROOT_CODE = hex"5f5f5260205ff3";
-    /// @dev The runtime code of the CREATE2 factory at `CREATE2_FACTORY`
-    /// (0x4e59b44847b379578588920cA78FbF26c0B4956C), through which `DeployEtnaStaking` deploys.
-    bytes private constant CREATE2_FACTORY_CODE =
-        hex"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
-    /// @dev The ERC-1967 implementation slot.
-    bytes32 private constant IMPLEMENTATION_SLOT =
-        0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
-    /// @dev U, the Inbox's maximum number of unsettled L2 blocks, and the double-sign evidence
-    /// window, in L2 blocks. The staking withdrawal delay, 302,402, is exactly U + 2 + the window.
-    uint256 private constant UNSETTLED_LIMIT = 151_200;
-    uint256 private constant EVIDENCE_WINDOW = 151_200;
 
     address private daoController = randAddress();
     address private l1SignalService = randAddress();
-    address private etnaInbox = randAddress();
-    address private stakingToken = randAddress();
-    address private slashSink = randAddress();
 
     Bridge private tBridge;
     DelegateController private tDelegateController;
@@ -70,8 +46,6 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
     address private preEtnaImpl;
     address private etnaImpl;
     EtnaSignalServiceUpgradeGuard private guard;
-    address private tEtnaStaking;
-    address private etnaStakingImpl;
     uint64 private messageId;
 
     function setUpOnEthereum() internal override {
@@ -99,216 +73,12 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
             address(new EtnaSignalService(address(tAnchor), l1SignalService, address(0), true));
         guard = new EtnaSignalServiceUpgradeGuard();
         vm.etch(BEACON_ROOTS, BEACON_ROOTS_CODE);
-        vm.etch(CREATE2_FACTORY, CREATE2_FACTORY_CODE);
-        (etnaStakingImpl, tEtnaStaking) = new DeployEtnaStaking()
-            .deploy(
-                _etnaStakingConfig(),
-                address(tDelegateController),
-                bytes32(0),
-                UNSETTLED_LIMIT,
-                EVIDENCE_WINDOW
-            );
         vm.chainId(ethereumChainId);
     }
 
     // ---------------------------------------------------------------
-    // Builder and guard constants
+    // Guard constants
     // ---------------------------------------------------------------
-
-    function test_buildActions_ChecksUpgradesAndChecksInThatOrder() external view {
-        Controller.Action[] memory actions = _actions(preEtnaImpl, etnaImpl);
-
-        assertEq(actions.length, 3);
-        for (uint256 i; i < actions.length; ++i) {
-            assertEq(actions[i].value, 0);
-        }
-        assertEq(actions[0].target, address(guard));
-        assertEq(
-            actions[0].data,
-            abi.encodeCall(
-                EtnaSignalServiceUpgradeGuard.checkBeforeUpgrade, (tSignalService, preEtnaImpl)
-            )
-        );
-        assertEq(actions[1].target, tSignalService);
-        assertEq(actions[1].data, abi.encodeWithSignature("upgradeTo(address)", etnaImpl));
-        assertEq(actions[2].target, address(guard));
-        assertEq(
-            actions[2].data,
-            abi.encodeCall(
-                EtnaSignalServiceUpgradeGuard.checkAfterUpgrade,
-                (tSignalService, etnaImpl, etnaImpl.codehash)
-            )
-        );
-    }
-
-    // ---------------------------------------------------------------
-    // The checking builder
-    // ---------------------------------------------------------------
-
-    /// @dev The builder accepts the implementation `DeployShastaL2Contracts` deploys and the
-    /// `EtnaStaking` deployment `DeployEtnaStaking` makes, and returns `buildActions` with the
-    /// implementation's code hash: checking `EtnaStaking` adds no action.
-    function test_buildChecked_ReturnsTheMessageWithAVerifiedEtnaStaking() external {
-        Controller.Action[] memory actions =
-            new BuildEtnaReadinessL2Message().buildChecked(_inputs());
-        assertEq(
-            keccak256(abi.encode(actions)), keccak256(abi.encode(_actions(preEtnaImpl, etnaImpl)))
-        );
-    }
-
-    /// @dev The syncer and remote have no getter; the builder compares the implementation's code
-    /// with one rebuilt from the expected arguments, so each wrong immutable is refused.
-    function test_buildChecked_RevertWhen_TheImplementationHasAnotherSyncer() external {
-        _expectImplementationRefused(
-            address(new EtnaSignalService(Bob, l1SignalService, address(0), true))
-        );
-    }
-
-    function test_buildChecked_RevertWhen_TheImplementationHasAnotherRemote() external {
-        _expectImplementationRefused(
-            address(new EtnaSignalService(address(tAnchor), Bob, address(0), true))
-        );
-    }
-
-    function test_buildChecked_RevertWhen_TheImplementationHasAnotherPauser() external {
-        _expectImplementationRefused(
-            address(new EtnaSignalService(address(tAnchor), l1SignalService, Bob, true))
-        );
-    }
-
-    function test_buildChecked_RevertWhen_TheImplementationDoesNotUseBeaconRoots() external {
-        _expectImplementationRefused(
-            address(new EtnaSignalService(address(tAnchor), l1SignalService, address(0), false))
-        );
-    }
-
-    /// @dev The Unzen `SignalService`, which stores block hashes, is not the Etna implementation.
-    function test_buildChecked_RevertWhen_TheImplementationIsNotTheEtnaSignalService() external {
-        _expectImplementationRefused(
-            address(new SignalService(address(tAnchor), l1SignalService, address(0)))
-        );
-    }
-
-    function test_buildChecked_RevertWhen_TheGuardIsNotThisBuildsGuard() external {
-        BuildEtnaReadinessL2Message.Inputs memory inputs = _inputs();
-        inputs.guard = preEtnaImpl;
-        BuildEtnaReadinessL2Message builder = new BuildEtnaReadinessL2Message();
-        vm.expectRevert(BuildEtnaReadinessL2Message.UpgradeGuardMismatch.selector);
-        builder.buildChecked(inputs);
-    }
-
-    function test_buildChecked_RevertWhen_TheProxyUsesAnotherImplementation() external {
-        BuildEtnaReadinessL2Message.Inputs memory inputs = _inputs();
-        inputs.preEtnaImpl = etnaImpl;
-        BuildEtnaReadinessL2Message builder = new BuildEtnaReadinessL2Message();
-        vm.expectRevert(BuildEtnaReadinessL2Message.PreEtnaImplementationMismatch.selector);
-        builder.buildChecked(inputs);
-    }
-
-    function test_buildChecked_RevertWhen_TheAnchorSavesElsewhere() external {
-        BuildEtnaReadinessL2Message.Inputs memory inputs = _inputs();
-        inputs.anchor = address(guard);
-        BuildEtnaReadinessL2Message builder = new BuildEtnaReadinessL2Message();
-        vm.expectRevert(BuildEtnaReadinessL2Message.AnchorMismatch.selector);
-        builder.buildChecked(inputs);
-    }
-
-    /// @dev The `EtnaStaking` address holds no code, or code other than the stock
-    /// `ERC1967Proxy`: here the implementation's, as if the implementation were named as the
-    /// proxy.
-    function test_buildChecked_RevertWhen_EtnaStakingProxyCodeIsNotTheProxy() external {
-        BuildEtnaReadinessL2Message.Inputs memory inputs = _inputs();
-        inputs.etnaStaking = Bob;
-        _expectBuilderRevert(inputs, BuildEtnaReadinessL2Message.EtnaStakingProxyMismatch.selector);
-
-        vm.etch(tEtnaStaking, etnaStakingImpl.code);
-        _expectBuilderRevert(
-            _inputs(), BuildEtnaReadinessL2Message.EtnaStakingProxyMismatch.selector
-        );
-    }
-
-    /// @dev The proxy's EIP-1967 slot does not hold the expected implementation, although both
-    /// implementations hold this build's code with the expected configuration.
-    function test_buildChecked_RevertWhen_EtnaStakingImplementationSlotDiffers() external {
-        address sameBuild = address(new EtnaStaking(_etnaStakingConfig()));
-        BuildEtnaReadinessL2Message.Inputs memory inputs = _inputs();
-        inputs.etnaStakingImpl = sameBuild;
-        _expectBuilderRevert(
-            inputs, BuildEtnaReadinessL2Message.EtnaStakingImplementationMismatch.selector
-        );
-
-        vm.store(tEtnaStaking, IMPLEMENTATION_SLOT, bytes32(uint256(uint160(sameBuild))));
-        _expectBuilderRevert(
-            _inputs(), BuildEtnaReadinessL2Message.EtnaStakingImplementationMismatch.selector
-        );
-    }
-
-    /// @dev The proxy uses an implementation built with another Inbox. The builder compares the
-    /// implementation's code with one rebuilt from the expected configuration, so each wrong
-    /// immutable is refused. One immutable per test: each check rebuilds two implementations
-    /// from their artifacts, and three in one test exceed the block gas limit.
-    function test_buildChecked_RevertWhen_EtnaStakingInboxDiffers() external {
-        IEtnaStaking.Config memory config = _etnaStakingConfig();
-        config.inbox = Bob;
-        _expectEtnaStakingImplementationRefused(config);
-    }
-
-    /// @dev The proxy uses an implementation built with another withdrawal delay.
-    function test_buildChecked_RevertWhen_EtnaStakingWithdrawalDelayDiffers() external {
-        IEtnaStaking.Config memory config = _etnaStakingConfig();
-        config.withdrawalDelay += 1;
-        _expectEtnaStakingImplementationRefused(config);
-    }
-
-    /// @dev The proxy uses an implementation built with another miss release limit.
-    function test_buildChecked_RevertWhen_EtnaStakingMissReleaseLimitDiffers() external {
-        IEtnaStaking.Config memory config = _etnaStakingConfig();
-        config.missReleaseLimit += 1;
-        _expectEtnaStakingImplementationRefused(config);
-    }
-
-    /// @dev The proxy has another owner, has an ownership transfer pending, or was never
-    /// initialized while the expected owner is zero.
-    function test_buildChecked_RevertWhen_EtnaStakingOwnerDiffersOrPending() external {
-        BuildEtnaReadinessL2Message.Inputs memory inputs = _inputs();
-        inputs.etnaStakingOwner = Bob;
-        _expectBuilderRevert(inputs, BuildEtnaReadinessL2Message.EtnaStakingOwnerMismatch.selector);
-
-        inputs = _inputs();
-        inputs.etnaStaking = address(new ERC1967Proxy(etnaStakingImpl, ""));
-        inputs.etnaStakingOwner = address(0);
-        _expectBuilderRevert(inputs, BuildEtnaReadinessL2Message.EtnaStakingOwnerMismatch.selector);
-
-        vm.prank(address(tDelegateController));
-        EtnaStaking(tEtnaStaking).transferOwnership(Bob);
-        assertEq(EtnaStaking(tEtnaStaking).owner(), address(tDelegateController));
-        _expectBuilderRevert(
-            _inputs(), BuildEtnaReadinessL2Message.EtnaStakingOwnerMismatch.selector
-        );
-    }
-
-    /// @dev The implementation's withdrawal delay, 302,402, is exactly U + 2 + the evidence
-    /// window with both 151,200, so one block more of either is refused, and so are a U outside
-    /// [1, 262,144] and a zero evidence window.
-    function test_buildChecked_RevertWhen_EtnaStakingWithdrawalDelayIsBelowTheBound() external {
-        BuildEtnaReadinessL2Message.Inputs memory inputs = _inputs();
-        inputs.unsettledLimit = UNSETTLED_LIMIT + 1;
-        _expectBuilderRevert(inputs, LibEtnaStakingEnv.WithdrawalDelayTooShort.selector);
-
-        inputs = _inputs();
-        inputs.evidenceWindowBlocks = EVIDENCE_WINDOW + 1;
-        _expectBuilderRevert(inputs, LibEtnaStakingEnv.WithdrawalDelayTooShort.selector);
-
-        inputs = _inputs();
-        inputs.unsettledLimit = 0;
-        _expectBuilderRevert(inputs, LibEtnaStakingEnv.InvalidUnsettledLimit.selector);
-        inputs.unsettledLimit = 262_145;
-        _expectBuilderRevert(inputs, LibEtnaStakingEnv.InvalidUnsettledLimit.selector);
-
-        inputs = _inputs();
-        inputs.evidenceWindowBlocks = 0;
-        _expectBuilderRevert(inputs, LibEtnaStakingEnv.ZeroEvidenceWindow.selector);
-    }
 
     function test_beaconRootsCodeHash_IsTheCanonicalEip4788RuntimeHash() external view {
         assertEq(guard.BEACON_ROOTS(), BEACON_ROOTS);
@@ -463,8 +233,10 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
     {
         _unzenBlock(UNZEN_TIME);
         address otherSyncer = address(new EtnaSignalService(Bob, l1SignalService, address(0), true));
-        Controller.Action[] memory actions = LibEtnaReadinessL2Message.buildActions(
-            address(guard), tSignalService, preEtnaImpl, etnaImpl, otherSyncer.codehash
+        Controller.Action[] memory actions = _actions(preEtnaImpl, etnaImpl);
+        actions[2].data = abi.encodeCall(
+            EtnaSignalServiceUpgradeGuard.checkAfterUpgrade,
+            (tSignalService, etnaImpl, otherSyncer.codehash)
         );
         _expectRetriable(actions, EtnaSignalServiceUpgradeGuard.UnexpectedCodeHash.selector);
     }
@@ -510,82 +282,29 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
     )
         private
         view
-        returns (Controller.Action[] memory)
+        returns (Controller.Action[] memory actions_)
     {
-        return LibEtnaReadinessL2Message.buildActions(
-            address(guard), tSignalService, _preEtnaImpl, _etnaImpl, _etnaImpl.codehash
-        );
-    }
-
-    /// @dev The builder's inputs for this deployment.
-    function _inputs() private view returns (BuildEtnaReadinessL2Message.Inputs memory) {
-        return BuildEtnaReadinessL2Message.Inputs({
-            guard: address(guard),
-            signalService: tSignalService,
-            preEtnaImpl: preEtnaImpl,
-            etnaImpl: etnaImpl,
-            anchor: address(tAnchor),
-            l1SignalService: l1SignalService,
-            etnaStaking: tEtnaStaking,
-            etnaStakingImpl: etnaStakingImpl,
-            etnaStakingOwner: address(tDelegateController),
-            etnaStakingConfig: _etnaStakingConfig(),
-            unsettledLimit: UNSETTLED_LIMIT,
-            evidenceWindowBlocks: EVIDENCE_WINDOW
+        actions_ = new Controller.Action[](3);
+        actions_[0] = Controller.Action({
+            target: address(guard),
+            value: 0,
+            data: abi.encodeCall(
+                EtnaSignalServiceUpgradeGuard.checkBeforeUpgrade, (tSignalService, _preEtnaImpl)
+            )
         });
-    }
-
-    /// @dev The `EtnaStaking` configuration of this deployment: the reference parameters, a
-    /// stand-in address for the bridged TAIKO token and an Etna Inbox proxy on L1.
-    function _etnaStakingConfig() private view returns (IEtnaStaking.Config memory) {
-        return IEtnaStaking.Config({
-            token: stakingToken,
-            l1ChainId: ethereumChainId,
-            inbox: etnaInbox,
-            minStake: 1_000_000 ether,
-            vpUnit: 1e9,
-            nMax: 128,
-            missLimit: 3600,
-            missSlashBps: 1000,
-            missReleaseLimit: 10_800,
-            withdrawalDelay: 302_402,
-            slashBountyBps: 1000,
-            slashSink: slashSink,
-            forfeitBps: 1000
+        actions_[1] = Controller.Action({
+            target: tSignalService,
+            value: 0,
+            data: abi.encodeWithSignature("upgradeTo(address)", _etnaImpl)
         });
-    }
-
-    /// @dev The builder refuses `_impl` as the Etna implementation.
-    function _expectImplementationRefused(address _impl) private {
-        BuildEtnaReadinessL2Message.Inputs memory inputs = _inputs();
-        inputs.etnaImpl = _impl;
-        BuildEtnaReadinessL2Message builder = new BuildEtnaReadinessL2Message();
-        vm.expectRevert(BuildEtnaReadinessL2Message.SignalServiceImplementationMismatch.selector);
-        builder.buildChecked(inputs);
-    }
-
-    /// @dev Points the `EtnaStaking` proxy at an implementation built with `_config`; the builder,
-    /// given that implementation and this deployment's configuration, refuses it.
-    function _expectEtnaStakingImplementationRefused(IEtnaStaking.Config memory _config) private {
-        address impl = address(new EtnaStaking(_config));
-        vm.store(tEtnaStaking, IMPLEMENTATION_SLOT, bytes32(uint256(uint160(impl))));
-        BuildEtnaReadinessL2Message.Inputs memory inputs = _inputs();
-        inputs.etnaStakingImpl = impl;
-        _expectBuilderRevert(
-            inputs, BuildEtnaReadinessL2Message.EtnaStakingImplementationMismatch.selector
-        );
-    }
-
-    /// @dev The builder refuses `_inputs_` with `_error`.
-    function _expectBuilderRevert(
-        BuildEtnaReadinessL2Message.Inputs memory _inputs_,
-        bytes4 _error
-    )
-        private
-    {
-        BuildEtnaReadinessL2Message builder = new BuildEtnaReadinessL2Message();
-        vm.expectRevert(_error);
-        builder.buildChecked(_inputs_);
+        actions_[2] = Controller.Action({
+            target: address(guard),
+            value: 0,
+            data: abi.encodeCall(
+                EtnaSignalServiceUpgradeGuard.checkAfterUpgrade,
+                (tSignalService, _etnaImpl, _etnaImpl.codehash)
+            )
+        });
     }
 
     /// @dev Expects the batch to revert with `_error`, through the `DelegateController`'s own

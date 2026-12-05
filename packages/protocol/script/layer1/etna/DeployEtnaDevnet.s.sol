@@ -15,8 +15,7 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 /// @notice Deploys a new Etna chain starting from L2 block 0 in the owner-initialized order (spec
 /// 10 steps 1 and 5), so the Inbox proxy address exists before the L2 `EtnaStaking` proxy that
 /// fixes it. It supports only a new network: the Inbox's Unzen Inbox, fork time and origin
-/// multisig are zero, so `init` writes the Etna start at block 0 itself; a switch from Unzen is
-/// `DeployEtnaSwitch`. The steps:
+/// multisig are zero, so `init` writes the Etna start at block 0 itself. The steps:
 /// 1. `deployInboxProxy()`: the Inbox proxy on `EtnaInboxBootstrap`, which only sets the owner,
 ///    then the L1 SignalService, an `EtnaSignalService` with `usesBeaconRoots` false, authorizing
 ///    it. Export them as INBOX_PROXY and SIGNAL_SERVICE.
@@ -49,10 +48,7 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 /// FORCED_INCLUSION_DELAY (seconds, non-zero); MAX_ANCHOR_AGE (seconds, at least 1152); and the
 /// optional ETNA_UNSETTLED_LIMIT (U, in [1, 262,144]), which defaults to
 /// `DEFAULT_UNSETTLED_LIMIT` (151,200) if unset, empty or zero. ETNA_STAKING and U are the config
-/// hash's third and fourth words, so the L2 genesis must use the same values. The other scripts
-/// that read ETNA_UNSETTLED_LIMIT treat zero differently: `DeployEtnaStaking` defaults only an
-/// unset or empty value and refuses zero, and `BuildEtnaReadinessL2Message` requires a nonzero
-/// value. Set it explicitly, to the same nonzero value, for every script of one deployment.
+/// hash's third and fourth words, so the L2 genesis must use the same values.
 /// The script checks only SIGNAL_SERVICE's and ETNA_PROOF_VERIFIER's code, L1_CHAIN_ID,
 /// REMOTE_SIGNAL_SERVICE, ETNA_STAKING and the length of each ETNA_FALLBACK_KEYS entry itself;
 /// the constructors and `init` check the other bounds listed above, so a logged owner call is
