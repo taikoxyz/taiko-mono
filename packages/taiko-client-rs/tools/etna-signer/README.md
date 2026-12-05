@@ -63,9 +63,8 @@ The signer state is schema 3: stock FilePV's HRS fields (`height`, `round`, `ste
 signed, `signature` and `signbytes`, encoded as stock FilePV encodes them) and, in the same file,
 `schema`, `chain_id`, the bound `store_instance`, the height `floor` and the `replay` binding of
 the last signature (Store binding and the height floor). Every change rewrites the whole file
-atomically. The stock FilePV state of earlier signers has no `schema` and is refused without
-migration, like every other schema (exit 3), including the schema-2 state of earlier releases,
-which has the same fields; a state that never signed may be removed and created again with
+atomically. Every other schema, including stock FilePV state, which has no `schema`, is refused
+without migration (exit 3); a state that never signed may be removed and created again with
 `init-state`, a signed one never.
 
 If `init-state` is interrupted after creating the state and before the log line, an unlogged
@@ -158,9 +157,8 @@ neither side could authenticate the other.
   `{"peerId": "<signer-peer-id>"}` for Comet's `priv_validator_laddr`. It is a transport identity
   only, never the consensus key.
 
-Comet's first GetPubKey runs before its retry client is installed, with a 3 s accept timeout and
-a 5 s read/write timeout, so the signer connects promptly, with retries every 250 ms, and begins
-the connection's trust session before it answers. If Comet exits before the signer connected,
+The signer connects promptly, with retries every 250 ms, and begins the connection's trust
+session before it answers Comet's first GetPubKey. If Comet exits before the signer connected,
 the supervisor starts the pair again with the same signer state and no latch.
 
 Before serving, the signer checks, in this order: the chain ID, the state's `<chain_id>.json`
@@ -188,12 +186,14 @@ read-only key directory, such as a Kubernetes Secret volume, fails startup with 
 
 ### Refusal matrix and exit codes
 
-| Code  | Meaning                                                                                                                                           | Supervisor action                            |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| 0     | Signal stop                                                                                                                                       | —                                            |
-| 1     | Configuration, transport or lock error (a missing flag or key, a wrong state name, the log in the state directory, another signer holding a lock) | Restart; the fifth exit within 600 s latches |
-| 2     | Go panic, for example a failed stock FilePV state write; no signature was released                                                                | Restart; counts toward the same limit        |
-| **3** | Signing state lost or uncertain (RECOV-8.2-3)                                                                                                     | Halt (latch), never restarted                |
+| Code  | Meaning                                                                                                                                           |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | Signal stop                                                                                                                                       |
+| 1     | Configuration, transport or lock error (a missing flag or key, a wrong state name, the log in the state directory, another signer holding a lock) |
+| 2     | Go panic, for example a failed stock FilePV state write; no signature was released                                                                |
+| **3** | Signing state lost or uncertain (RECOV-8.2-3)                                                                                                     |
+
+The supervisor's action on each exit is in Supervisor restarts and latches.
 
 Exit 3 covers every case where the state cannot be trusted, and nothing is created, repaired or
 reset:
@@ -206,7 +206,7 @@ reset:
 | Chain ID not in the log                   | `init-state` never ran for it, or was interrupted before its log line                              |
 | Chain ID logged, state missing            | the state file or the state volume is lost                                                         |
 | HRS ambiguous                             | a hard-linked state, a state that resolves to another chain's file, unknown or duplicate fields    |
-| Old or other schema                       | the stock FilePV state of earlier signers (no `schema`), or a schema other than 3                  |
+| Other schema                              | stock FilePV state (no `schema`), or a schema other than 3                                         |
 | Inconsistent continuity                   | another `chain_id`, an invalid store instance, a signed but unbound state, a floor above H + 1     |
 | HRS unauthentic                           | a signed state without a valid signature by the signer's key over this chain ID                    |
 | Retained fence                            | `<state>.uncertain` exists                                                                         |
@@ -276,24 +276,18 @@ refuses any other build (CONS-3.1-1), and it deletes Comet's pending-evidence st
 refuses a validator whose effective CometBFT configuration, config.toml with every `CMT_*`
 override and Comet argv flag, moves a pinned setting; see the package README's Run a validator.
 
-Every transport connection opens a fresh closed trust session (SYNC-9-4), which lasts for that
-connection only. Every signature, including a cached same-HRS retry, checks that private session
-again over its own bounded connection (SYNC-9-10). PubKey (for the served chain ID) and Ping
-remain available while closed. Private trust control has one schema, 2, and the signer reads
+Every transport connection opens a fresh closed trust session (SYNC-9-4). Every signature,
+including a cached same-HRS retry, checks that private session again over its own bounded
+connection (SYNC-9-10). Private trust control has one schema, 2, and the signer reads
 only `schema_version`, `session_id`, `chain_id`, `phase` and `eligible_height` from it: it signs
 only when the reply is for the transport's current session, names the served chain ID, reports
-phase `ready` and names the request's height as `eligible_height`. That height is the only one
-the app admits: the one after its durable committed boundary, the generation's `initial_height`
-before its first commit, or s + 1 right after a 5.4 import at s. Every other height, for
-proposals, votes and nil votes alike, is refused before the HRS is checked, so it stays
-unchanged. Keys match exactly, so a case variant such as `Phase` is just another field. Every
-other field, known or unknown, is ignored; the app reports `ready` only after its own checkpoint
-target and InitChain checks (SYNC-9-5, RECOV-8.2-4). A reply for another session begins a fresh
+phase `ready` and names the request's height as `eligible_height`; every other height is refused
+before the HRS is checked. Keys match exactly, so a case variant such as `Phase` is just another
+field. Every other field, known or unknown, is ignored. A reply for another session begins a fresh
 session. A missing, null or empty session, a missing or null phase, a null, empty or other chain
 ID, a ready reply without a positive `eligible_height`, another schema, a malformed, oversize or
-duplicate-key reply, an absent app and a timeout all deny (SYNC-9-11). Denial never reaches the
-HRS. After trust, each session must pass its continuity admission (Store binding and the height
-floor) before any signature.
+duplicate-key reply, an absent app and a timeout all deny (SYNC-9-11). After trust, each session
+must pass its continuity admission (Store binding and the height floor) before any signature.
 
 The trust decision for one signing request takes at most 3.5 s. While it is pending (no session
 yet, a session just begun, a closed phase or an unavailable app) the signer asks the app again
@@ -312,10 +306,7 @@ It is a private atomic observation, not signing state or authorization: sequence
 publishes the session a new connection began, or an empty session while the app could not begin
 one, which tells the supervisor that the transport connected; positive sequence increments
 capture every signing refusal, including a local-control timeout while the app remains Ready.
-Stock Comet never retries a refused request: it gives up at once on a request the signer answered
-with an error. It retries any other failure: no answer within its fixed 5 s signer read timeout,
-a dropped connection or a malformed answer. So the signer always refuses explicitly and in time.
-Only a restarted Comet's WAL replay asks for the refused step again (SYNC-9-12). The supervisor
+The signer always refuses explicitly and in time (SYNC-9-11, SYNC-9-12). The supervisor
 uses nonmutating `observe`, waits for exact private Ready, then reaps Comet and the signer with
 unchanged HRS/WAL/history and starts the pair again together: the new signer connects promptly,
 begins a fresh closed session that the app checks while Comet's handshake runs, and holds the
@@ -336,9 +327,7 @@ denial file; it never opens a fixed temporary name.
 
 ### Store binding and the height floor
 
-RECOV-8.2-2 binds the key's last signing decision in each signing domain to the consensus store
-instance it was made on, and fences signing through that height whenever continuity with it is
-not established. Every Comet home carries a store instance ID in `data/etna-store-instance`: 32
+Every Comet home carries a store instance ID in `data/etna-store-instance`: 32
 lowercase hex characters (128 random bits) and a newline, mode 0600. Every path that creates,
 imports, restores or rebuilds the stores writes a fresh one: the supervisor before the first
 start of a home without one (an empty home, or stores whose ID is gone, which count as rebuilt),
@@ -375,24 +364,16 @@ supervisor's home holds, authenticates the process. An unavailable channel or no
 pending; a mismatch is refused. The first signing request of each connection then binds or
 fences the state, durably, before anything is signed:
 
-- A key that has never signed in this domain binds to the reported store instance and keeps no
-  floor.
 - For a key whose last signature is at height H, a changed or absent binding raises the
   persisted `floor` to at least H + 1 and binds the reported instance.
 - A Comet process other than the one this signer last admitted, on the bound instance, as after
   every restart of the pair, enters a same-height replay session when the supervisor's startup
   check verified the saved replay binding (Same-height replay); otherwise it raises the floor the
   same way.
-- A reconnect to the same live process on the same instance keeps the state (SYNC-9-4); it
-  clears a replay confirmation, which the next request must earn again.
 
-The floor never decreases and covers every request below it, proposals, nil votes, later rounds
-and identical retries included; they are refused with an explicit error before the HRS is
-checked, and are not published as trust refusals, so they never trigger the supervisor's restart.
-Together with the eligible height, which the app names only once it has committed H, the floor
-means the signer signs above H only once its node has verified a committed chain covering H.
-Failing to make a floor or binding durable is uncertain state (Fence on fsync failure). Import,
-recovery install and restore therefore never reset or lower the signer's state (DATA-5.4-7).
+Requests below the floor are refused with an explicit error before the HRS is checked, and are
+not published as trust refusals, so they never trigger the supervisor's restart. Failing to make
+a floor or binding durable is uncertain state (Fence on fsync failure).
 
 ### Stop on a precommit for a planned upgrade
 
@@ -419,9 +400,7 @@ can bind to its last decision; this signer implements the confirmation by the sa
 Every fresh signature records, in the same atomic write, its replay binding: the predecessor's
 end-height marker M (`#ENDHEIGHT H−1`, or `#ENDHEIGHT 0` at the generation's initial height), the
 predecessor block's hash (none at the initial height) and the length and SHA-256 of the WAL bytes
-after the marker. Comet flushes and syncs its WAL before it asks for a vote or a proposal and
-writes nothing more while it waits, so those bytes run through the input record that triggered
-the request and the round-state records written while handling it. The supervisor computes them
+after the marker. The supervisor computes them
 on the `wal` op, and the predecessor's hash from the stopped stores at startup or from Comet's
 `finalizing commit of block` record. When the marker or the hash is unknown, the binding is
 `null`: same-height replay of that signature is unavailable, and a restart fences H.
@@ -464,14 +443,10 @@ before every Comet start; any other configuration is reported at that start
 (`etna_supervisor_log_observer_disabled: ...`, naming the failed setting) and keeps the observer
 off for it: that restart fences H and the stop on a precommit is refused (START-10-6).
 
-**Admission.** In a replay session at H, inside the open attempt for H:
+**Admission.** In a replay session at H, inside the open attempt for H, confirmation by the saved
+vote and the signatures after it follow RECOV-8.2-2; after `Replay: Done` the confirmed session
+continues live, with live bindings.
 
-- The request that repeats the saved HRS with identical canonical sign bytes, or with only
-  another timestamp (stock's retry, SYNC-9-13), gets the saved signature and timestamp. For a
-  vote it confirms the last decision for that attempt; a proposal only marks progress to the
-  propose step. Conflicting sign bytes, a changed BlockID or POLRound included, are refused.
-- After confirmation, higher HRS at H are signed, each persisted with the pinned startup prefix
-  before the reply; after `Replay: Done` the confirmed session continues live, with live bindings.
 - Before confirmation, fresh signing at H stays closed. This signer does not implement the
   independent confirmation of a restored round and lock that RECOV-8.2-2 permits, so after a
   proposal, or a replay that never repeats the saved vote, fresh signing at H stays closed.
@@ -558,7 +533,7 @@ is reported once, so on the same boot a restarted signer's fsync can succeed ove
 never reached disk, and the HRS rolls back after a host crash or a page eviction (SYNC-9-13).
 So before the state is written, each signing step writes `<state>.inflight` with the kernel
 boot ID (`/proc/sys/kernel/random/boot_id`) and fsyncs it and then its directory; it removes
-the marker, without an fsync, once the state is durable. A step costs four fsyncs. The marker's
+the marker, without an fsync, once the state is durable. The marker's
 evidence does not depend on an unsynced page cache: its fsync either put it on disk or failed,
 and a failed one refuses the step with the HRS unchanged and latches like any failed fsync. A
 marker that cannot be created or written panics before any fsync, like a failed state write
@@ -625,14 +600,10 @@ the state directory, its fsync, a rename over the state and the directory's fsyn
 same-HRS retry writes nothing but fsyncs the state file and then its directory before the
 transport receives the signature (SYNC-9-13). Before either, it makes `<state>.inflight` durable
 with two more fsyncs (see Supervisor restarts and latches), so a step costs four. A crash,
-SIGKILL or write panic (exit 2) writes no fence. Between signing steps it needs none: no
-signature is released before the state is durable, and the disk holds either the old or the new
-state, so a restart continues from it. At equal HRS it returns the saved signature for identical
-sign bytes and, for a stock timestamp-only retry, restores the original timestamp with that
-signature; it refuses any other conflict and every HRS regression (SYNC-9-13,
-`TestPersistedSignatureAndRetrySemantics`). A death during a step leaves the inflight marker,
-which refuses a restart on the same boot; a write panic removes it first, as the state is
-unchanged.
+SIGKILL or write panic (exit 2) writes no fence. At equal HRS it returns the saved signature for
+identical sign bytes and, for a stock timestamp-only retry, restores the original timestamp with
+that signature; it refuses any other conflict and every HRS regression (SYNC-9-13,
+`TestPersistedSignatureAndRetrySemantics`).
 
 A failed state or directory fsync makes the latest state uncertain (RECOV-8.2-3). The signer
 withholds the signature and latches in memory, refusing every later request, cached retries
@@ -654,13 +625,8 @@ to resume the identity.
 ## Governance recovery
 
 Use the [governance recovery runbook](../../docs/governance-recovery.md) for the
-`abci-recover prepare`, `install` and `status` commands. The operator stops the old app,
-supervisor, lander and their restart controllers, installs fresh stores, runs `init-state` for
-the new generation's `chain_id` with the same key, state directory and log, then restarts the
-EL and app, the supervisor and the lander in that order. Every older chain's HRS stays in the
-state directory, unchanged and never served again. A superseded generation leaves the app's
-generic fatal evidence in its old app store, which `install` never reuses; leave those bytes in
-place. The supervisor adds its plain-text latch there only when it observes the app's halted
+`abci-recover prepare`, `install` and `status` commands. The supervisor adds its plain-text latch
+to a superseded generation's old app store only when it observes the app's halted
 phase. When the app exits on a safety halt instead, observation fails and nothing is latched;
 signing stays refused all the same, because trust control is unavailable.
 

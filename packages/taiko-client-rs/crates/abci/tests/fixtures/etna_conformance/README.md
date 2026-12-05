@@ -3,22 +3,21 @@
 Five vector families follow the Etna specification at
 [`e740a4f64`](https://github.com/taikoxyz/taiko-mono/tree/e740a4f64ca7d30d7119142cc520184440537470/packages/protocol/docs/etna),
 each file's `provenance.specCommit`. `../../etna_conformance.rs` runs every vector through the
-client's validation, its `missBitmap` derivation and its signing-set decision, as that harness
-describes.
+client's validation, its `missBitmap` derivation and its signing-set decision.
 
 ## Regressions from the formal model
 
 `forced_step.json` (151 vectors), `block_rules.json` (92) and `block_size.json` (14) were
-generated from [formal PR #22292 at `4f38cfcc8`](https://github.com/taikoxyz/taiko-mono/tree/4f38cfcc8cbcfad10ec159110f5a8f74ca3e7ea5/formal/etna),
+generated from [the formal model at `4f38cfcc8`](https://github.com/taikoxyz/taiko-mono/tree/4f38cfcc8cbcfad10ec159110f5a8f74ca3e7ea5/formal/etna),
 their `provenance.formalCommit`. They are **historical model regressions**, as the formal
 source's
 [vector documentation](https://github.com/taikoxyz/taiko-mono/blob/4f38cfcc8cbcfad10ec159110f5a8f74ca3e7ea5/testdata/etna_conformance/README.md)
 explains: their authority is the archived pre-2026-11-03 decoded machine, and they establish no
-conformance to the current specification. They stay until #22292 generates current families.
+conformance to the current specification.
 
 They are adapted by hand for the current specification:
 
-- the files add `provenance.specCommit`, and the block rules vectors no longer carry the
+- the files add `provenance.specCommit`, and the block rules vectors drop the model's
   `epochLen` input, since the client has no epochs, committees or registry;
 - the harness gives every block the 29-byte `extraData`, a parent LastCommit in which every
   signer committed (so the derived `missBitmap` is 0), and the fallback keys `F1` to `F4` as the
@@ -29,7 +28,7 @@ Their inputs and expected decisions are otherwise the model's. The harness lists
 it. The suite requires that recorded divergence to continue differing until deliberately
 resolved.
 
-When #22292 generates current families, copy them byte for byte in place of these, generated
+When the formal model generates current families, copy them byte for byte in place of these, generated
 twice to check reproducibility:
 
 ```sh

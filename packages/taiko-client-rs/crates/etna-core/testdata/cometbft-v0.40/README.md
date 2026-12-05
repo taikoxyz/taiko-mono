@@ -7,7 +7,7 @@ Never edit the generated JSON or signatures by hand.
 
 The fixed test scalars are 32 repetitions of a nonzero seed byte, producing full compressed
 33-byte keys, Ethereum addresses, and low-S 65-byte `R || S || V` signatures. The chain ID is
-schema-4 `chain_domains[0]` (L1 1, L2 167001, Inbox `0x1111…1111`, generation 0). Headers use
+`chain_domains[0]` (L1 1, L2 167001, Inbox `0x1111…1111`, generation 0). Headers use
 APP_VERSION 1, except the explicitly named `app_version_7` wire-preservation case. That case
 checks lossless transport only; it does not authorize another Etna application version.
 
