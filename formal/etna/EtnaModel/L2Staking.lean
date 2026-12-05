@@ -104,13 +104,13 @@ def bondInSeat (s : State) (seat : Nat) : Option Nat := (liveSeat s seat).map Li
 def eligible (c : Config) (bond : Bond) : Bool :=
   decide (bond.withdrawn = false ∧ bond.exitHeight = noExit ∧ c.minStake ≤ bond.effStake)
 
-private def writeBond (s : State) (id : Nat) (bond : Bond) : State :=
+def writeBond (s : State) (id : Nat) (bond : Bond) : State :=
   { s with bonds := s.bonds.setIfInBounds id bond }
 
-private def writeSeat (s : State) (seat : Nat) (occupant : Option LiveSeat) : State :=
+def writeSeat (s : State) (seat : Nat) (occupant : Option LiveSeat) : State :=
   { s with seats := s.seats.setIfInBounds seat occupant }
 
-private def releaseSeat (s : State) (id : Nat) (bond : Bond) : State :=
+def releaseSeat (s : State) (id : Nat) (bond : Bond) : State :=
   let updated := writeBond s id { bond with seat := none }
   match bond.seat with
   | none => updated
@@ -118,7 +118,7 @@ private def releaseSeat (s : State) (id : Nat) (bond : Bond) : State :=
 
 /-- The lowest vacancy receives a new occupant with zero misses. An existing occupant keeps
 its own seat and counter. A full table fails the operation that needs a new seat. -/
-private def seatEligibleBond (s : State) (id : Nat) (bond : Bond) : Option State := do
+def seatEligibleBond (s : State) (id : Nat) (bond : Bond) : Option State := do
   if eligible s.config bond && bond.seat.isNone then
     let seat ← s.seats.findIdx? Option.isNone
     let updated := writeBond s id { bond with seat := some seat }
@@ -202,7 +202,7 @@ def doubleSign (s : State) (adapters : Adapters) (id : Nat) (a b : Vote)
   | some x, some y => decide (x ≠ 0 ∧ x = y ∧ bondForKey s x = some id)
   | _, _ => false
 
-private def transact (s : State) (adapters : Adapters) (ctx : Context) : Action → Option Result
+def transact (s : State) (adapters : Adapters) (ctx : Context) : Action → Option Result
   | .register key amount pop => do
       let id := s.bonds.size
       if amount < s.config.minStake || limit256 ≤ amount || limit256 ≤ id ||
@@ -274,14 +274,14 @@ def execute (s : State) (adapters : Adapters) (ctx : Context)
       pure { result with state := updated }
     else none
 
-private def countMiss (bitmap : Nat) (s : State) (seat : Nat) : State :=
+def countMiss (bitmap : Nat) (s : State) (seat : Nat) : State :=
   match liveSeat s seat with
   | none => s
   | some occupant =>
       let misses := if bitmap.testBit seat then occupant.misses + 1 else 0
       writeSeat s seat (some { occupant with misses })
 
-private def penalize (prior : State × List Transfer) (seat : Nat) : State × List Transfer :=
+def penalize (prior : State × List Transfer) (seat : Nat) : State × List Transfer :=
   let (s, transfers) := prior
   match liveSeat s seat with
   | none => prior
@@ -298,7 +298,7 @@ private def penalize (prior : State × List Transfer) (seat : Nat) : State × Li
             else releaseSeat s occupant.bondId bond
             (updated, .pay s.config.slashSink penalty :: transfers)
 
-private def releaseMissedSeat (s : State) (seat : Nat) : State :=
+def releaseMissedSeat (s : State) (seat : Nat) : State :=
   match liveSeat s seat with
   | some occupant =>
       if s.config.missReleaseLimit ≤ occupant.misses then

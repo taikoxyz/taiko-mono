@@ -239,6 +239,36 @@ private theorem acceptBlocks_height {rules : BoundaryRules} {verify : VerifyVote
       simp only [List.getElem_cons_succ]
       omega
 
+/-- In an accepted walk above the origin, each block's header opens at its hash, and each later
+block links to the hash of the block before it. -/
+private theorem acceptBlocks_links {rules : BoundaryRules} {verify : VerifyVote}
+    {chainId : String} {origin : GenerationOrigin} {set : Nat → Option (List Member)} :
+    ∀ {blocks : List SegmentBlock} {height : Nat} {previous : Hash},
+      origin.height < height →
+      acceptBlocks rules verify chainId origin set height previous blocks = true →
+      ∀ (index : Nat) (inRange : index < blocks.length),
+        rules.openCometHeader blocks[index].cometHash = some blocks[index].header ∧
+        ∀ (next : index + 1 < blocks.length),
+          blocks[index + 1].header.lastBlockHash = some blocks[index].cometHash
+  | [], _, _, _, _, _, inRange => absurd inRange (Nat.not_lt_zero _)
+  | head :: rest, height, previous, later, accepted, index, inRange => by
+    simp only [acceptBlocks, Bool.and_eq_true, beq_iff_eq] at accepted
+    obtain ⟨⟨atHeight, headOk⟩, restOk⟩ := accepted
+    cases index with
+    | zero =>
+      refine ⟨(acceptBlock_iff.mp headOk).1, fun next ↦ ?_⟩
+      cases rest with
+      | nil => simp at next
+      | cons second more =>
+        simp only [acceptBlocks, Bool.and_eq_true, beq_iff_eq] at restOk
+        obtain ⟨⟨secondAt, secondOk⟩, -⟩ := restOk
+        have link := (acceptBlock_iff.mp secondOk).2.1
+        rw [secondAt, ite_eq_right (by omega)] at link
+        exact link
+    | succ index =>
+      have := acceptBlocks_links (Nat.lt_succ_of_lt later) restOk index (by simpa using inRange)
+      simpa using this
+
 private theorem acceptBlocks_mem {rules : BoundaryRules} {verify : VerifyVote}
     {chainId : String} {origin : GenerationOrigin} {set : Nat → Option (List Member)} :
     ∀ {blocks : List SegmentBlock} {height : Nat} {previous : Hash},
@@ -616,5 +646,33 @@ theorem landed_run_covered {rules : BoundaryRules} {verify : VerifyVote} {chainI
   exact coveredByCommit_congr (fun k after within ↦
       (segmentSet_from_origin joined fromOrigin k after (by omega)).symm)
     heights landed (accepted_landing_covered joined landed)
+
+/-- Across consecutive accepted landings from the generation origin o, the landed blocks form one
+hash chain: the block at index i is at height o + 1 + i, its Comet header opens at its hash, and
+the next block's last_block_id holds that hash. The premises are those of
+`accepted_landings_join`. -/
+theorem landed_run_chain {rules : BoundaryRules} {verify : VerifyVote} {chainId : String}
+    {origin : GenerationOrigin} {originKeys : List Hash} {start : Segment} {run : List Segment}
+    (setHashInjective : ∀ members others, validMembers rules.committee members = true →
+      validMembers rules.committee others = true →
+      rules.hashValidatorSet members = rules.hashValidatorSet others → members = others)
+    (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
+      rules.openParentDecision last.header.height last.elHash = some last.input)
+    (fromOrigin : start.checkpoint.height = origin.height)
+    (chained : consecutive (start :: run) = true)
+    (accepted : ∀ seg ∈ start :: run, acceptSegment rules verify chainId origin originKeys seg = true) :
+    ∀ (index : Nat) (inRange : index < ((start :: run).flatMap Segment.blocks).length),
+      ((start :: run).flatMap Segment.blocks)[index].header.height = origin.height + 1 + index ∧
+      rules.openCometHeader ((start :: run).flatMap Segment.blocks)[index].cometHash =
+        some ((start :: run).flatMap Segment.blocks)[index].header ∧
+      ∀ (next : index + 1 < ((start :: run).flatMap Segment.blocks).length),
+        ((start :: run).flatMap Segment.blocks)[index + 1].header.lastBlockHash =
+          some ((start :: run).flatMap Segment.blocks)[index].cometHash := by
+  intro index inRange
+  have walk := acceptSegment_walk (run_joins setHashInjective postStateOpening chained accepted)
+  dsimp only at walk
+  rw [fromOrigin] at walk
+  have heights := acceptBlocks_height walk index inRange
+  exact ⟨by omega, acceptBlocks_links (by omega) walk index inRange⟩
 
 end Etna.Design.LandingSegment

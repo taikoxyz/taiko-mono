@@ -35,7 +35,9 @@
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
     "weighted_quorum": "Both commits are checked against one supplied list of members and their voting powers. Signature verification, committee authentication and stake backing are external.",
     "fund_safety": "VerifierSound is a premise: both proof systems, their guests and the statement encoding are sound. No premise is about consensus. The root is the start write’s (S, hash), which the DAO’s initialization (START-10-5) or setOrigin’s reads of the Unzen Inbox (LAND-6.1-8a) authenticate. Hashing, the verifier, Merkle checks, EL execution and L1 reads are adapters, and the L1 SignalService holds exactly the checkpoints the Inbox saved, with usesBeaconRoots false.",
-    "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings, nonce invalidation and forced-inclusion enqueue. Upgrades, including the settlement rollback after verifier failure (RECOV-8-27), are outside them."
+    "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings, nonce invalidation and forced-inclusion enqueue. Upgrades, including the settlement rollback after verifier failure (RECOV-8-27), are outside them.",
+    "accountable_finality": "The validator-set hash is injective on valid sets and a terminal block’s post-state opening returns its executed post-state, the premises of landed_run_covered; vote verification is an adapter. Agreement also takes Byzantine power below a third in every signing set and honest members that never precommit two blocks that conflict at one height. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
+    "candidate_slashing": "The ledger is reachable from its empty state, registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-4), token payments of held principal succeed, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23)."
   },
   "design_pending": [],
   "claims": [
@@ -86,6 +88,32 @@
       "evidence": {
         "CURRENT_EN-1317186b0c6d9769": [
           "Etna.Design.Funds.checkpoints_only_grow"
+        ]
+      }
+    },
+    {
+      "id": "ETNA-22425-ACCOUNTABLE-FINALITY",
+      "status": "proved",
+      "scope": "conditional decoded specification property only",
+      "description": "Two runs of accepted landings that land different blocks at one height implicate members with more than a third of one signing set’s power, each signing both covering commits; with Byzantine power below a third and honest members that never precommit conflicting blocks, accepted landings never conflict.",
+      "assumptions": ["accountable_finality"],
+      "evidence": {
+        "CURRENT_EN-1317186b0c6d9769": [
+          "Etna.Design.Accountability.conflicting_landings_implicate_third",
+          "Etna.Design.Accountability.accepted_landings_agree"
+        ]
+      }
+    },
+    {
+      "id": "ETNA-22425-CANDIDATE-SLASHABLE",
+      "status": "proved",
+      "scope": "conditional decoded specification property only",
+      "description": "A same-round double sign by a candidate member is slashable in time: its bond stays unwithdrawn until U + 2 + the evidence window after the decision that seated it, and slashDoubleSign then takes all remaining principal.",
+      "assumptions": ["candidate_slashing"],
+      "evidence": {
+        "CURRENT_EN-75284aea975b2543": [
+          "Etna.Design.Accountability.candidate_double_sign_slashable",
+          "Etna.Design.Accountability.same_round_double_sign"
         ]
       }
     }
@@ -154,6 +182,10 @@
         "Etna.Design.PerBlockCommittee.usableCandidate_requirements"
       ]
     },
+    "COMM-4.3-7": {
+      "reason": "Each member decoded from a candidate snapshot that a reachable ledger’s block start recorded is the key of a bond in a live seat with power floor(effStake / vp_unit) of that bond.",
+      "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
+    },
     "COMM-4.3-8": {
       "reason": "Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records. At every state of a node’s run, stock CometBFT accepts the update to any target that passes the predicate, so the node does not halt, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Regressions show the predicate rejecting a repeated key, a zero power, a 129th member and a sum above MAX, the decision falling back for such a candidate, and CometBFT halting on the first, second and fourth.",
       "theorems": [
@@ -164,6 +196,13 @@
     "COMM-4.3-8b": {
       "reason": "An accepted decoded fallback opening authenticates the ordered keys against the supplied hash and assigns every key unit power.",
       "theorems": ["Etna.Design.PerBlockCommittee.fallback_unitPower"]
+    },
+    "COMM-4.3-8c": {
+      "reason": "A witness: the fallback key set double signs at one height and round, no fallback key has a registered bond, and slashDoubleSign reverts against every bond for evidence recovered to a fallback key’s address. For any ledger, slashDoubleSign reverts when the recovered signer has no registered bond.",
+      "theorems": [
+        "Etna.Design.Accountability.fallback_double_sign_unslashable",
+        "Etna.Design.Accountability.unbonded_double_sign_reverts"
+      ]
     },
     "COMM-4.3-9": {
       "reason": "The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment. Across accepted landings from the origin, the headers of o + 1 and o + 2 commit that set. Stock CometBFT accepts the node’s genesis with those keys at power 1 as the sets for o + 1 and o + 2, and in the node’s run they sign o + 1 and o + 2, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. After either recovery, the landing of c + 1 committed and signed by the new origin’s fallback keys is accepted.",
@@ -435,11 +474,32 @@
         "Etna.Design.Land.recovery_lands_again"
       ]
     },
+    "STAKE-4.1-21": {
+      "reason": "From a reachable ledger, a candidate member’s bond stays registered to its key and unwithdrawn through every modeled call up to a report below d + 2 + U + EW, and while it holds principal, slashDoubleSign with evidence that passes doubleSign takes all of its effStake, later top-ups included. That missed-signature penalties and forfeiture draw on the same principal is not part of this result.",
+      "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
+    },
     "STAKE-4.1-28a": {
-      "reason": "The accepted delay is at least U + 2 + the evidence window. Checkpoint progress and transaction inclusion remain external.",
+      "reason": "Trace level: let decision at d choose the snapshot recorded by d’s block start, so its members sign d + 2. Through any modeled calls at heights from d up to a report below d + 2 + U + EW, each member’s bond stays unwithdrawn: only withdraw sets withdrawn, at exit + withdrawalDelay or later, every exit set from d on is at or above d, and Config.valid gives withdrawalDelay ≥ U + 2 + EW. Under back-pressure the block at d + 2 is landed before L2 passes d + 2 + U. The verifier-failure rollback is not modeled, and a fallback key’s signature is not covered (COMM-4.3-8c).",
       "theorems": [
+        "Etna.Design.Accountability.candidate_double_sign_slashable",
         "Etna.Design.L2StakingProtocol.delay_covers_unsettled_and_evidence"
       ]
+    },
+    "STAKE-4.1-31": {
+      "reason": "Two verified guest votes of one key, type, height and round for different blocks, reported with their decoded fields and the generation, pass doubleSign against the bond registered to the key’s address. The vote encoding and signature recovery are adapter premises.",
+      "theorems": ["Etna.Design.Accountability.double_sign_reported"]
+    },
+    "STAKE-4.1-32": {
+      "reason": "Two commits that pass validCommit for one signing set at one height and round for different block ids give each common signer two counted precommits of one type, height and round for different blocks, and the common signers hold more than a third of the power. Two conflicting runs of accepted landings yield such commits whenever the covering commits share height and round; reported, the pair passes doubleSign, which also requires equal generations.",
+      "theorems": [
+        "Etna.Design.Accountability.conflicting_landings_implicate_third",
+        "Etna.Design.Accountability.double_sign_reported",
+        "Etna.Design.Accountability.same_round_double_sign"
+      ]
+    },
+    "STAKE-4.1-34": {
+      "reason": "For an unwithdrawn bond with positive effStake and evidence that passes doubleSign, slashDoubleSign succeeds, leaves effStake 0 and pays out exactly the old effStake. A regression checks the bounty to the caller and the rest to slashSink at the last admissible height.",
+      "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
     },
     "STAKE-4.2-4": {
       "reason": "An applied decoded staking call receives the generation and miss bitmap decoded from the block’s extraData. The caller check and the call’s three steps are not part of this result.",

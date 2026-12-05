@@ -182,6 +182,49 @@ open, and so does refinement to the contracts, the client and the guests.
   S, recover between two landings, and process one Bridge message against a saved checkpoint.
   They also reject a message whose root is no saved checkpoint, and they show every premise
   satisfiable on one fixture.
+- [`Accountability`](EtnaModel/Accountability.lean) states accountable finality (H2', section 1
+  "Finality" and "Slashing scope"). Who answers for a conflict depends on who signs:
+  - `same_round_double_sign`: two commits that pass `validCommit` for one member list at one
+    height and round, for different block ids, share signers with more than a third of the
+    power. Each common signer has two counted precommits that form STAKE-4.1-32's vote pair.
+  - `conflicting_landings_implicate_third`: two runs of accepted landings from the generation
+    origin that land different blocks at one height agree on the signing set at the lowest such
+    height. The commits that cover the two blocks there share signers with more than a third of
+    that set's power. When those commits share height and round, each common signer double
+    signed in one round. Otherwise the case is cross-height or cross-round: the signers are
+    attributable, but STAKE-4.1-32 does not slash them. The corollary `accepted_landings_agree`
+    adds Byzantine power below a third in every signing set and honest members that never
+    precommit two blocks that conflict at one height, and concludes that the runs never conflict.
+  - `candidate_double_sign_slashable`: when decision at d chooses the candidate snapshot that
+    d's block start recorded, that set signs d + 2, and each member is a seated bond with power
+    floor(effStake / vp_unit). Through any staking calls at heights from d up to a report below
+    d + 2 + U + EW, the bond stays registered and unwithdrawn, and while it holds principal,
+    `slashDoubleSign` takes all of it. The proof rests on `withdrawalDelay ≥ U + 2 + EW` from
+    `Config.valid`. Under back-pressure, every height at or above d + 2 + U has a checkpoint at or
+    above d + 2. `double_sign_reported` carries the guest's vote pair to the contract's
+    `doubleSign`.
+  - `fallback_double_sign_unslashable`: a witness. A ledger reached from its empty state holds
+    one seated bond below the anchor's threshold, so the fallback key set signs. Its keys double
+    sign at one height and round, none has a registered bond, and `slashDoubleSign` reverts for
+    evidence recovered to their addresses (COMM-4.3-8c, LIMIT-12-23).
+
+  The premises are named definitions or hypotheses:
+  - `setHashInjective` and `postStateOpening`, the premises of `landed_run_covered`: collision
+    resistance of the validator-set hash and the guest's post-state opening discharge them.
+  - Byzantine power below a third and the honesty of the other members: section 1's threat
+    model. Only `accepted_landings_agree` takes them.
+  - `StakingReachable`: the ledger is a run of modeled calls from its empty state.
+  - `CanonicalRegistration`: the registration adapter accepts only canonical keys whose ckAddr
+    is the address of the key (STAKE-4.1-4). `PaysOut`: the token pays out held principal.
+  - `Config.valid`: the deployment check of `withdrawalDelay` (PARAM-11-11).
+  - `ReportsVotes`, a nonzero address and a generation not past the ledger's: the reporter,
+    appendix A's encoding and `ecrecover` discharge them. Only `double_sign_reported` takes them.
+
+  The verifier-failure rollback (section 8) is outside the model, and the evidence window is a
+  parameter, not a mechanism. At exit + `withdrawalDelay` the owner's withdraw can come before a
+  report in the same block, so the window is half-open. Regressions run one fixture per case.
+  They slash at the last admissible block, reject a report one block later after the withdraw,
+  reject a cross-round pair and show every premise satisfiable.
 
 - [`ValidatorState`](EtnaModel/ValidatorState.lean) is the CometBFT v0.40.0 validator-state
   arithmetic the app commits in `app_hash`; see [the validator-state report](reports/validator-state.md).
@@ -196,18 +239,19 @@ still permit an unbacked token withdrawal through the bridge.
 
 ## Coverage
 
-The clause inventory is **33 partial / 593 deferred** clauses. The rule map has **36 partial /
-24 supporting / 535 deferred** binding rules, 47 deferred assumption and limitation rows and
+The clause inventory is **42 partial / 584 deferred** clauses. The rule map has **42 partial /
+24 supporting / 529 deferred** binding rules, 47 deferred assumption and limitation rows and
 101 retired IDs. A `partial` edge is narrow property or constant evidence, never proof of the
-whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Four claims in
+whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Six claims in
 `current-coverage.json` rest on property theorems: the miss bitmap decoding, the overlap of two
-commits that pass the guest's check, fund safety and checkpoint growth.
+commits that pass the guest's check, fund safety, checkpoint growth, accountable finality and
+the slashability of a candidate's double sign.
 
 ## Review surface
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
 model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(880 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
+(916 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

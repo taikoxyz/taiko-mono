@@ -9,5 +9,6 @@ import EtnaProofs.Bridge
 import EtnaProofs.NodeRun
 import EtnaProofs.Land
 import EtnaProofs.Funds
+import EtnaProofs.Accountability
 
 /-! Etna proofs: the theorems about `EtnaModel`. -/
