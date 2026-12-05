@@ -21,7 +21,7 @@ class ValidatorStateTests(unittest.TestCase):
         self.assertEqual(result.stdout + result.stderr, '')
 
     def test_vectors_are_fresh(self):
-        self.assertEqual(vectors.check(), 1)
+        self.assertEqual(vectors.check(), 6)
 
     def test_validator_state_observables(self):
         data = json.loads((vectors.DIRECTORY/'validator_state.json').read_text())

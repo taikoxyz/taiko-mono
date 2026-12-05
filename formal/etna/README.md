@@ -22,7 +22,11 @@ contracts, the client and the guests remains open.
 - `EtnaProofs`: theorems about the model, each listed in
   [`manifests/design.json`](manifests/design.json) with its exact type, role and clause edges.
 - `EtnaVectors`: `lake exe etna-vectors` writes the conformance vectors in
-  `testdata/etna_current_conformance`.
+  `testdata/etna_current_conformance`: CometBFT validator state and the appendix A encodings
+  (extraData, snapshot seat records, miss bitmap, fallback-key preimage, chain_id). Every
+  expectation is computed by the model; the generator also checks each verdict against its own
+  reading of the rule and writes nothing on a mismatch. `tests/test_encoding_vectors.py`
+  recomputes the encoding vectors from the specification's text.
 
 ## Models
 
@@ -61,11 +65,26 @@ contracts, the client and the guests remains open.
   `snapshotTotalStake` is not shown. Regressions run one trace through misses, release and
   reseat, count its transfers, forfeit and top up at both heights, and fail a block start on a
   power one unit too wide.
+- [`Encoding`](EtnaModel/Encoding.lean) defines appendix A's big-endian integers and ABI words,
+  the chainDomain preimage (ENC-A-6) and the CometBFT chain_id (ENC-A-7, ENC-A-8). keccak256 is
+  not modeled: `ChainIdsFrom` states that a chain_id adapter, such as `Land.GuestRules.chainId`,
+  applies it to the preimage. Big-endian fields round-trip (`readBE_bytesBE`,
+  `bytesBE_readBE`). Every chain_id is 48 ASCII characters (`cometChainId_ascii`) that keep all
+  256 digest bits (`cometChainId_injective`), and with keccak256 collision-free a chain_id
+  binds its chain ids, Inbox address and generation (`cometChainId_binds_domain`,
+  `chainIds_separate_generations`).
 - [`PerBlockCommittee`](EtnaModel/PerBlockCommittee.lean) decodes the 29-byte header field
   and the parent LastCommit miss bitmap. It validates all 128 candidate seat records, reads
   the full snapshot height and selects either the candidate or the L1 fallback. The uint256
   maximum forces fallback independently of L2 stake. The origin's fallback signs the first two
-  blocks, and block H determines the signers of H+2.
+  blocks, and block H determines the signers of H+2. It also defines the header field's
+  encoding, the block-start calldata (ENC-A-10d), the fallback-key preimage (ENC-A-36a) and
+  ENC-A-48's curve check, which the vectors use for the `validPoint` adapter. Decoding is
+  strict and inverts encoding (`decodeExtraData_iff`), and seat s is bit s mod 8 of byte
+  28 − s/8 (`encodeExtraData_missBit`). Seat records pack and decode back (`decodeSeat_pack`,
+  `decodeSeat_canonical`), and a record wider than its fields makes the candidate unusable
+  (`candidateMembers_wide_record`). With the fallback hash keccak256 over the preimage and
+  collision-free, a fallbackKeysHash opens to one key list (`fallback_opening_unique`).
 - [`PerBlockGuest`](EtnaModel/PerBlockGuest.lean) models the decoded validator openings at a
   landing's proof origin and checks the required commits at the terminal height and at
   signing-set changes. Two commits that pass that check for one signing set share signers
@@ -292,8 +311,8 @@ still permit an unbacked token withdrawal through the bridge.
 
 ## Coverage
 
-The clause inventory is **61 partial / 565 deferred** clauses. The rule map has **65 partial /
-32 supporting / 498 deferred** binding rules, 47 deferred assumption and limitation rows and
+The clause inventory is **68 partial / 558 deferred** clauses. The rule map has **77 partial /
+31 supporting / 487 deferred** binding rules, 47 deferred assumption and limitation rows and
 101 retired IDs. A `partial` edge is narrow property or constant evidence, never proof of the
 whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Every theorem
 cites a clause. Eight claims in `current-coverage.json` rest on property theorems: the miss
@@ -306,7 +325,7 @@ invariants.
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
 model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(1004 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
+(1040 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

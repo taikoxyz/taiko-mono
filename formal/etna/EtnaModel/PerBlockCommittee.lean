@@ -1,8 +1,9 @@
-import EtnaModel.Common
+import EtnaModel.Encoding
 
 /-! Per-block validator selection and header miss accounting. The inputs are openings of
 authenticated L1 and L2 state and of CometBFT's LastCommit. SEC1 point validation and the
-ABI/Keccak fallback commitment are explicit adapters. -/
+Keccak fallback commitment are explicit adapters; the ABI preimage that commitment hashes, the
+header field's encoding and the curve check the vectors use are defined here. -/
 namespace Etna.Design.PerBlockCommittee
 
 def seatCount : Nat := 128
@@ -20,6 +21,21 @@ structure Rules where
 def validKey (rules : Rules) (key : Hash) : Bool :=
   let ckPrefix := key / limit256
   (ckPrefix == 2 || ckPrefix == 3) && key % limit256 < fieldPrime && rules.validPoint key
+
+/-- ENC-A-48's curve check on `ckPrefix ‖ ckX`, which `Rules.validPoint` abstracts: with
+a = (ckX³ + 7) mod p, y0 = a^((p+1)/4) mod p must satisfy y0² ≡ a (mod p). Either parity then
+recompresses exactly. The conformance vectors instantiate the adapter with it. -/
+def decompresses (key : Hash) : Bool :=
+  let a := ((key % limit256) ^ 3 + 7) % fieldPrime
+  let y := Encoding.powMod a ((fieldPrime + 1) / 4) fieldPrime
+  y * y % fieldPrime == a
+
+/-- ENC-A-36a's preimage, `abi.encode(bytes32("ETNA_FALLBACK_KEYS_V1"), keys)` for a
+`FallbackKey[]`: the tag, the array's offset 0x40, its length, then for each key its `ckPrefix`
+and `ckX` words. -/
+def fallbackKeysPreimage (keys : List Hash) : List UInt8 :=
+  Encoding.tagWord "ETNA_FALLBACK_KEYS_V1" ++ Encoding.word 64 ++ Encoding.word keys.length ++
+    keys.flatMap fun key ↦ Encoding.word (key / limit256) ++ Encoding.word key
 
 structure Member where
   key : Hash
@@ -72,6 +88,10 @@ def fallback (rules : Rules) (expectedHash : Hash) (keys : List Hash) : Option (
       validFallbackKeys rules keys then
     some (keys.map (fun key ↦ ⟨key, 1⟩))
   else none
+
+/-- The adapter is appendix A's fallbackKeysHash: `keccak` applied to the ENC-A-36a preimage. -/
+def Rules.HashesFallbackPreimage (rules : Rules) (keccak : List UInt8 → Hash) : Prop :=
+  ∀ keys, rules.hashFallbackKeys keys = keccak (fallbackKeysPreimage keys)
 
 /-- The only two words of the authenticated anchor used in validator derivation. -/
 structure Anchor where
@@ -153,15 +173,28 @@ structure ExtraData where
   missBitmap : Nat
   deriving DecidableEq, Repr
 
-private def readBE (bytes : List UInt8) : Nat :=
-  bytes.foldl (fun n byte ↦ n * 256 + byte.toNat) 0
+/-- The fields fit uint48, uint48 and uint128 (ENC-A-10). -/
+def ExtraData.fits (x : ExtraData) : Bool :=
+  decide (x.generation < 2^48 ∧ x.anchorNumber < 2^48 ∧ x.missBitmap < 2^128)
+
+/-- ENC-A-10: `0x64 || uint48_be(generation) || uint48_be(anchorNumber) ||
+uint128_be(missBitmap)`, so bit s of missBitmap is bit s mod 8 of byte 28 − s / 8 (ENC-A-10c). -/
+def encodeExtraData (x : ExtraData) : List UInt8 :=
+  100 :: Encoding.bytesBE 6 x.generation ++ Encoding.bytesBE 6 x.anchorNumber ++
+    Encoding.bytesBE 16 x.missBitmap
 
 /-- The 29-byte execution header field in ENC-A-10, with the base-fee share fixed at 100. -/
 def decodeExtraData : List UInt8 → Option ExtraData
   | 100 :: fields =>
     if fields.length = 28 then
-      some ⟨readBE (fields.take 6), readBE ((fields.drop 6).take 6), readBE (fields.drop 12)⟩
+      some ⟨Encoding.readBE (fields.take 6), Encoding.readBE ((fields.drop 6).take 6),
+        Encoding.readBE (fields.drop 12)⟩
     else none
   | _ => none
+
+/-- ENC-A-10d: `0xea987592 || abi.encode(uint48(generation), uint128(missBitmap))`, the
+block-start call's 68 bytes of calldata, from the block's own header fields. -/
+def onBlockStartCalldata (x : ExtraData) : List UInt8 :=
+  [0xea, 0x98, 0x75, 0x92] ++ Encoding.word x.generation ++ Encoding.word x.missBitmap
 
 end Etna.Design.PerBlockCommittee

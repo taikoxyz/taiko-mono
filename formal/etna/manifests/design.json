@@ -330,6 +330,163 @@
       "scope": "Every miss bit at or above seat 128 is clear."
     },
     {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.Encoding.readBE_bytesBE",
+      "type": "∀ (width n : Nat), Etna.Design.Encoding.readBE (Etna.Design.Encoding.bytesBE width n) = n % 256 ^ width",
+      "assumptions": [
+        "Byte strings and integers as the model defines them; no adapter is used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-1cba0cb8eab6ca24"],
+      "scope": "Reading width big-endian bytes back gives the value modulo 256^width, so a field that fits its width round-trips."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.Encoding.bytesBE_readBE",
+      "type": "∀ (bytes : List UInt8), Etna.Design.Encoding.bytesBE bytes.length (Etna.Design.Encoding.readBE bytes) = bytes",
+      "assumptions": [
+        "Byte strings and integers as the model defines them; no adapter is used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-1cba0cb8eab6ca24"],
+      "scope": "Every byte string is the big-endian encoding, at its own length, of the value it reads as."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.Encoding.cometChainId_ascii",
+      "type": "∀ (chainDomain : Etna.Design.Hash),\n  (Etna.Design.Encoding.cometChainId chainDomain).length = 48 ∧\n    ∀ (c : Char), c ∈ (Etna.Design.Encoding.cometChainId chainDomain).toList → c.toNat < 128",
+      "assumptions": [
+        "Byte strings and integers as the model defines them; no adapter is used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-1cba0cb8eab6ca24", "CURRENT_EN-4d69b61b601ac061"],
+      "scope": "Every chain_id is exactly 48 characters, all ASCII. The RFC 4648 alphabet itself is checked by the conformance vectors, not proved."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.Encoding.cometChainId_injective",
+      "type": "∀ {a b : Etna.Design.Hash},\n  Etna.Design.Encoding.cometChainId a = Etna.Design.Encoding.cometChainId b →\n    a % Etna.Design.limit256 = b % Etna.Design.limit256",
+      "assumptions": [
+        "Byte strings and integers as the model defines them; no adapter is used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-1cba0cb8eab6ca24", "CURRENT_EN-4d69b61b601ac061"],
+      "scope": "Two digests with the same chain_id are equal in all 256 bits: the string drops no digest bit."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.Encoding.cometChainId_binds_domain",
+      "type": "∀ {keccak : List UInt8 → Etna.Design.Hash},\n  (∀ (x y : List UInt8), keccak x = keccak y → x = y) →\n    (∀ (x : List UInt8), keccak x < Etna.Design.limit256) →\n      ∀ {l1 l2 inbox generation l1' l2' inbox' generation' : Nat},\n        l1 < Etna.Design.limit256 ∧\n            l2 < Etna.Design.limit256 ∧ inbox < Etna.Design.limit256 ∧ generation < Etna.Design.limit256 →\n          l1' < Etna.Design.limit256 ∧\n              l2' < Etna.Design.limit256 ∧ inbox' < Etna.Design.limit256 ∧ generation' < Etna.Design.limit256 →\n            Etna.Design.Encoding.cometChainId\n                  (keccak (Etna.Design.Encoding.chainDomainPreimage l1 l2 inbox generation)) =\n                Etna.Design.Encoding.cometChainId\n                  (keccak (Etna.Design.Encoding.chainDomainPreimage l1' l2' inbox' generation')) →\n              l1 = l1' ∧ l2 = l2' ∧ inbox = inbox' ∧ generation = generation'",
+      "assumptions": [
+        "Stated premises: keccak256 is collision-free on the preimages it hashes and returns a 256-bit digest (cryptographic)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-1cba0cb8eab6ca24", "CURRENT_EN-4d69b61b601ac061"],
+      "scope": "Equal chain_ids come from equal L1 chain ids, L2 chain ids, Inbox addresses and generations. That votes over different chain_ids are distinct is not shown."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.Encoding.chainIds_separate_generations",
+      "type": "∀ {chainId : Nat → String} {keccak : List UInt8 → Etna.Design.Hash} {l1 l2 inbox : Nat},\n  Etna.Design.Encoding.ChainIdsFrom chainId keccak l1 l2 inbox →\n    (∀ (x y : List UInt8), keccak x = keccak y → x = y) →\n      (∀ (x : List UInt8), keccak x < Etna.Design.limit256) →\n        l1 < Etna.Design.limit256 ∧ l2 < Etna.Design.limit256 ∧ inbox < Etna.Design.limit256 →\n          ∀ {generation generation' : Nat},\n            generation < Etna.Design.limit48 →\n              generation' < Etna.Design.limit48 → chainId generation = chainId generation' → generation = generation'",
+      "assumptions": [
+        "Stated premise: the chain_id adapter computes appendix A’s derivation for one deployment (Encoding.ChainIdsFrom)",
+        "Stated premises: keccak256 is collision-free on the preimages it hashes and returns a 256-bit digest (cryptographic)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-1cba0cb8eab6ca24", "CURRENT_EN-4d69b61b601ac061", "CURRENT_EN-50be5a3336c584b6"],
+      "scope": "Within one deployment, two generations below 2^48 with the same chain_id are the same generation, so a matching chain_id pins the header’s generation."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.PerBlockCommittee.decodeExtraData_iff",
+      "type": "∀ {bytes : List UInt8} {x : Etna.Design.PerBlockCommittee.ExtraData},\n  Etna.Design.PerBlockCommittee.decodeExtraData bytes = Option.some x ↔\n    x.fits = Bool.true ∧ Etna.Design.PerBlockCommittee.encodeExtraData x = bytes",
+      "assumptions": [
+        "Byte strings and integers as the model defines them; no adapter is used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-1cba0cb8eab6ca24", "CURRENT_EN-d0d30d5fb26d0f06"],
+      "scope": "extraData decodes to fields exactly when the fields fit uint48, uint48 and uint128 and encode to those 29 bytes, so decoding is strict and encoding is its inverse."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.PerBlockCommittee.encodeExtraData_missBit",
+      "type": "∀ (x : Etna.Design.PerBlockCommittee.ExtraData) {seat : Nat},\n  seat < 128 →\n    Option.map (fun byte => byte.toNat.testBit (seat % 8))\n        (Etna.Design.PerBlockCommittee.encodeExtraData x)[28 - seat / 8]? =\n      Option.some (x.missBitmap.testBit seat)",
+      "assumptions": [
+        "Byte strings and integers as the model defines them; no adapter is used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-1cba0cb8eab6ca24"],
+      "scope": "Bit seat % 8 of byte 28 − seat / 8 of the encoding is bit seat of missBitmap, for every seat below 128."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.PerBlockCommittee.decodeSeat_pack",
+      "type": "∀ {ckPrefix x power : Nat},\n  ckPrefix < 2 ^ 8 →\n    x < Etna.Design.limit256 →\n      power < 2 ^ 64 →\n        Etna.Design.PerBlockCommittee.decodeSeat (Etna.Design.PerBlockCommittee.packSnapshotSeat ckPrefix x power) =\n          Option.some { key := Etna.Design.PerBlockCommittee.compressedKey ckPrefix x, power := power }",
+      "assumptions": [
+        "Authenticated decoded L1 and L2 words, stock LastCommit ordering, and key/hash adapters where used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-47ef0f1447abc31f", "CURRENT_EN-1e892ac45fd3c3a7"],
+      "scope": "Fields that fit 8, 256 and 64 bits pack into the record’s two words and decode back to the same key and power."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.PerBlockCommittee.decodeSeat_canonical",
+      "type": "∀ {seat : Etna.Design.PerBlockCommittee.SnapshotSeat} {member : Etna.Design.PerBlockCommittee.Member},\n  Etna.Design.PerBlockCommittee.decodeSeat seat = Option.some member →\n    member.key / Etna.Design.limit256 < 2 ^ 8 ∧\n      member.power < 2 ^ 64 ∧\n        Etna.Design.PerBlockCommittee.packSnapshotSeat (member.key / Etna.Design.limit256)\n            (member.key % Etna.Design.limit256) member.power =\n          seat",
+      "assumptions": [
+        "Authenticated decoded L1 and L2 words, stock LastCommit ordering, and key/hash adapters where used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-47ef0f1447abc31f", "CURRENT_EN-1e892ac45fd3c3a7"],
+      "scope": "A decoded record has a prefix below 2^8 and a power below 2^64, and is the packing of them, so it has no bit outside its fields."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.PerBlockCommittee.candidateMembers_wide_record",
+      "type": "∀ {rules : Etna.Design.PerBlockCommittee.Rules} {seats : List Etna.Design.PerBlockCommittee.SnapshotSeat}\n  {seat : Etna.Design.PerBlockCommittee.SnapshotSeat},\n  seat ∈ seats → 2 ^ 72 ≤ seat.packed → Etna.Design.PerBlockCommittee.candidateMembers rules seats = Option.none",
+      "assumptions": [
+        "Authenticated decoded L1 and L2 words, stock LastCommit ordering, and key/hash adapters where used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-47ef0f1447abc31f", "CURRENT_EN-3ae51e6da7b0077e"],
+      "scope": "A record whose second word has a bit at or above bit 72 makes the candidate unusable, wherever it lies among the records."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.PerBlockCommittee.fallbackKeysPreimage_length",
+      "type": "∀ (keys : List Etna.Design.Hash),\n  (Etna.Design.PerBlockCommittee.fallbackKeysPreimage keys).length = 32 * (3 + 2 * keys.length)",
+      "assumptions": [
+        "Byte strings and integers as the model defines them; no adapter is used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-88888401505802c7"],
+      "scope": "The fallback-key preimage of n keys is 3 + 2n words."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.PerBlockCommittee.fallback_opening_unique",
+      "type": "∀ {rules : Etna.Design.PerBlockCommittee.Rules} {keccak : List UInt8 → Etna.Design.Hash}\n  {expectedHash : Etna.Design.Hash} {first second : List Etna.Design.Hash}\n  {firstMembers secondMembers : List Etna.Design.PerBlockCommittee.Member},\n  rules.HashesFallbackPreimage keccak →\n    (∀ (x y : List UInt8), keccak x = keccak y → x = y) →\n      Etna.Design.PerBlockCommittee.fallback rules expectedHash first = Option.some firstMembers →\n        Etna.Design.PerBlockCommittee.fallback rules expectedHash second = Option.some secondMembers → first = second",
+      "assumptions": [
+        "Stated premises: the fallback hash adapter is keccak256 over the ENC-A-36a preimage (HashesFallbackPreimage), and keccak256 is collision-free on those preimages (cryptographic)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-88888401505802c7", "CURRENT_EN-eb67157fb297257f"],
+      "scope": "Two key lists accepted under the same fallbackKeysHash are equal."
+    },
+    {
       "module": "EtnaProofs.L2StakingProtocol",
       "declaration": "Etna.Design.L2StakingProtocol.bound_caps_unsettled",
       "type": "∀ (unsettled checkpoint height : Nat),\n  Etna.Design.L2StakingProtocol.withinUnsettled unsettled checkpoint height = Bool.true →\n    height - checkpoint ≤ unsettled",

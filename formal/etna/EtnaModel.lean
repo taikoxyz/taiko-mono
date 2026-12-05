@@ -1,4 +1,5 @@
 import EtnaModel.Common
+import EtnaModel.Encoding
 import EtnaModel.Forced
 import EtnaModel.L2Staking
 import EtnaModel.PerBlockCommittee

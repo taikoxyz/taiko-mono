@@ -1,18 +1,40 @@
 import EtnaVectors.ValidatorState
+import EtnaVectors.ExtraData
+import EtnaVectors.SnapshotSeats
+import EtnaVectors.MissBitmap
+import EtnaVectors.FallbackKeys
+import EtnaVectors.ChainId
 
-/-! `lake exe etna-vectors --write <dir>` writes the conformance vectors
-(`validator_state.json`). The output depends only on the model and this generator, so two
-runs are byte-identical. -/
+/-! `lake exe etna-vectors --write <dir>` writes the conformance vectors: `validator_state.json`,
+`extra_data.json`, `snapshot_seats.json`, `miss_bitmap.json`, `fallback_keys.json` and
+`chain_id.json`. The output depends only on the model and this generator, so two runs are
+byte-identical. When the model disagrees with a generator check, nothing is written. -/
 namespace Etna.Vectors
 
 def usage : String := "usage: etna-vectors --write <dir>"
 
+/-- Every file's name and contents, or the first generator check that failed. -/
+def outputs : Except String (List (String × String)) := do
+  pure [
+    ("validator_state.json", ValidatorState.file),
+    ("extra_data.json", ← ExtraData.file),
+    ("snapshot_seats.json", ← SnapshotSeats.file),
+    ("miss_bitmap.json", ← MissBitmap.file),
+    ("fallback_keys.json", ← FallbackKeys.file),
+    ("chain_id.json", ← ChainId.file)]
+
 def run : List String → IO UInt32
-  | ["--write", dir] => do
-    IO.FS.createDirAll dir
-    IO.FS.writeFile (System.FilePath.mk dir / "validator_state.json") ValidatorState.file
-    IO.println ("etna-vectors: wrote validator-state vectors to " ++ dir)
-    return 0
+  | ["--write", dir] =>
+    match outputs with
+    | .error message => do
+      IO.eprintln ("etna-vectors: " ++ message)
+      return 1
+    | .ok files => do
+      IO.FS.createDirAll dir
+      for (name, text) in files do
+        IO.FS.writeFile (System.FilePath.mk dir / name) text
+      IO.println ("etna-vectors: wrote " ++ toString files.length ++ " vector files to " ++ dir)
+      return 0
   | _ => do
     IO.eprintln usage
     return 2

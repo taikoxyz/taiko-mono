@@ -147,9 +147,9 @@ inductive Recovery (committee : Rules) (inbox : Inbox) (l1Block timestamp : Nat)
 
 /-! ### What a verified statement means -/
 
-/-- The guest's adapters: the landing segment's, the generation's chain_id (appendix A) and
-the slot 290 origin record of a generation under the L1 block with a given hash
-(PROOF-6.2-11, PROOF-6.2-14). -/
+/-- The guest's adapters: the landing segment's, the generation's chain_id (appendix A;
+`Encoding.ChainIdsFrom` states its derivation) and the slot 290 origin record of a generation
+under the L1 block with a given hash (PROOF-6.2-11, PROOF-6.2-14). -/
 structure GuestRules where
   boundary : BoundaryRules
   verifyVote : VerifyVote

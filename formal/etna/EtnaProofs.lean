@@ -1,6 +1,7 @@
 import EtnaProofs.Forced
 import EtnaProofs.L2Staking
 import EtnaProofs.PerBlockCommittee
+import EtnaProofs.Encoding
 import EtnaProofs.PerBlockGuest
 import EtnaProofs.LandingSegment
 import EtnaProofs.ValidatorState

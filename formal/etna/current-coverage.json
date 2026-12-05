@@ -202,8 +202,11 @@
       ]
     },
     "COMM-4.3-18": {
-      "reason": "An accepted decoded threshold update requires the configured owner as caller.",
-      "theorems": ["Etna.Design.L2StakingProtocol.threshold_requires_owner"]
+      "reason": "An accepted decoded threshold update requires the configured owner as caller. With fallbackKeysHash keccak256 over the ENC-A-36a preimage and keccak256 collision-free, an accepted key list is the only one under its hash.",
+      "theorems": [
+        "Etna.Design.L2StakingProtocol.threshold_requires_owner",
+        "Etna.Design.PerBlockCommittee.fallback_opening_unique"
+      ]
     },
     "COMM-4.3-19": {
       "reason": "While every landed block’s anchor proves minTotalStake = 2^256 − 1 with the fallback key hash the Inbox held at recoverWithFallback, every landed height of the new generation is signed by the fallback key set. When an anchor first carries a DAO change and the maxAnchorAge bound are not modeled; the sentinel anchors are a premise.",
@@ -226,10 +229,11 @@
       "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
     },
     "COMM-4.3-8": {
-      "reason": "Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records. At every state of a node’s run, stock CometBFT accepts the update to any target that passes the predicate, so the node does not halt, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Regressions show the predicate rejecting a repeated key, a zero power, a 129th member and a sum above MAX, the decision falling back for such a candidate, and CometBFT halting on the first, second and fourth.",
+      "reason": "Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records, and a record with a bit of word 2 outside ckPrefix and power makes the candidate unusable. At every state of a node’s run, stock CometBFT accepts the update to any target that passes the predicate, so the node does not halt, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Regressions show the predicate rejecting a repeated key, a zero power, a 129th member and a sum above MAX, the decision falling back for such a candidate, and CometBFT halting on the first, second and fourth.",
       "theorems": [
         "Etna.Design.NodeRun.node_update_accepted",
-        "Etna.Design.PerBlockCommittee.candidateMembers_valid"
+        "Etna.Design.PerBlockCommittee.candidateMembers_valid",
+        "Etna.Design.PerBlockCommittee.candidateMembers_wide_record"
       ]
     },
     "COMM-4.3-8b": {
@@ -255,6 +259,21 @@
         "Etna.Design.PerBlockGuest.boundary_origin"
       ]
     },
+    "CONS-3.1-4": {
+      "reason": "Every chain_id is exactly 48 ASCII characters and keeps all 256 bits of the digest. With keccak256 collision-free, equal chain_ids come from equal L1 and L2 chain ids, Inbox addresses and generations. That nodes, signers, guests and the staking contract recompute the same value is not modeled; the RFC 4648 alphabet is checked by the conformance vectors.",
+      "theorems": [
+        "Etna.Design.Encoding.cometChainId_ascii",
+        "Etna.Design.Encoding.cometChainId_binds_domain",
+        "Etna.Design.Encoding.cometChainId_injective"
+      ]
+    },
+    "CONS-3.1-5": {
+      "reason": "With keccak256 collision-free, two deployments, or two generations below 2^48 of one deployment, never share a chain_id. That votes signed under different chain_ids cannot authorize each other’s commits or slashing rests on stock VoteSignBytes and is not shown.",
+      "theorems": [
+        "Etna.Design.Encoding.chainIds_separate_generations",
+        "Etna.Design.Encoding.cometChainId_binds_domain"
+      ]
+    },
     "CONS-3.2-13": {
       "reason": "An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. In a node’s run whatever the call outcomes, reverted and no-code calls included, the set that signs H + 2 is 4.3’s decision over the post-state the call left, and a regression shows a reverted call handing H + 2 to the fallback key set. Call gas, access lists, receipts and EL execution remain external.",
       "theorems": [
@@ -262,9 +281,16 @@
         "Etna.Design.NodeRun.node_signs_4_3"
       ]
     },
+    "CONS-3.2-5": {
+      "reason": "extraData decodes exactly when it is 0x64 followed by big-endian uint48, uint48 and uint128 fields, and the decoded fields re-encode to the same 29 bytes. That missBitmap is the value CONS-3.4-7a gives is evidenced under that rule.",
+      "theorems": ["Etna.Design.PerBlockCommittee.decodeExtraData_iff"]
+    },
     "CONS-3.4-5": {
-      "reason": "An accepted decoded block start requires the uint48 generation decoded from extraData to equal the chain’s generation. Recomputing chain_id from the deployment and comparing with the Inbox’s generation remain external.",
-      "theorems": ["Etna.Design.L2StakingProtocol.blockStart_reads_header"]
+      "reason": "An accepted decoded block start requires the uint48 generation decoded from extraData to equal the chain’s generation. Within one deployment, with keccak256 collision-free, a chain_id derived per appendix A determines the generation below 2^48 it came from; that the node derives it so is the stated premise ChainIdsFrom. Comparing with the Inbox’s generation remains external.",
+      "theorems": [
+        "Etna.Design.Encoding.chainIds_separate_generations",
+        "Etna.Design.L2StakingProtocol.blockStart_reads_header"
+      ]
     },
     "CONS-3.4-7a": {
       "reason": "Decoded first-block flags are empty and the bitmap is zero. Later bits mark precisely the mapped misses, with every bit at or above seat 128 clear. An accepted block start requires extraData’s decoded bitmap to equal the computed one.",
@@ -273,6 +299,39 @@
         "Etna.Design.PerBlockCommittee.missBitmap_bit_iff",
         "Etna.Design.PerBlockCommittee.missBitmap_first",
         "Etna.Design.PerBlockCommittee.missBitmap_high_bits_clear"
+      ]
+    },
+    "ENC-A-10": {
+      "reason": "The decoder accepts exactly the 29-byte encodings, first byte 0x64, of fields that fit uint48, uint48 and uint128, and big-endian fields round-trip. Rejections by length and first byte are pinned by the conformance vectors.",
+      "theorems": [
+        "Etna.Design.Encoding.bytesBE_readBE",
+        "Etna.Design.Encoding.readBE_bytesBE",
+        "Etna.Design.PerBlockCommittee.decodeExtraData_iff"
+      ]
+    },
+    "ENC-A-10c": {
+      "reason": "Bit s of missBitmap is bit s mod 8 of extraData byte 28 − s/8 for every seat s below 128.",
+      "theorems": ["Etna.Design.PerBlockCommittee.encodeExtraData_missBit"]
+    },
+    "ENC-A-36a": {
+      "reason": "The preimage of n keys is 3 + 2n words, and with fallbackKeysHash keccak256 over it and keccak256 collision-free, two accepted key lists under one hash are equal. The exact bytes are pinned by the conformance vectors.",
+      "theorems": [
+        "Etna.Design.PerBlockCommittee.fallbackKeysPreimage_length",
+        "Etna.Design.PerBlockCommittee.fallback_opening_unique"
+      ]
+    },
+    "ENC-A-6": {
+      "reason": "The five-word preimage determines chain_id: with keccak256 collision-free, equal chain_ids have equal L1 and L2 chain ids, Inbox address and generation, and one deployment’s generations below 2^48 get distinct chain_ids. The preimage bytes are pinned by the conformance vectors.",
+      "theorems": [
+        "Etna.Design.Encoding.chainIds_separate_generations",
+        "Etna.Design.Encoding.cometChainId_binds_domain"
+      ]
+    },
+    "ENC-A-7": {
+      "reason": "chain_id is \"etna-\" and 43 base64url digits, 48 ASCII characters, and distinct 256-bit digests give distinct strings. The digits are checked against RFC 4648 by the conformance vectors.",
+      "theorems": [
+        "Etna.Design.Encoding.cometChainId_ascii",
+        "Etna.Design.Encoding.cometChainId_injective"
       ]
     },
     "FI-7.2-1": {
@@ -734,9 +793,31 @@
       "reason": "The start write leaves S’s slot 285 record with the start’s hash, Comet hash 0, FI head 0, generation 0 and parent S, and under VerifierSound every record and saved checkpoint of every reachable state ends a chain of certified landings from that record. The start’s stateRoot, its SignalService checkpoint and the authenticity of S and the hash are not modeled.",
       "theorems": ["Etna.Design.Funds.reachable_checkpoints_certified"]
     },
+    "STOR-B-21": {
+      "reason": "A snapshot record’s word 1 is ckX and word 2 packs ckPrefix and power; fields that fit decode back, a decoded record has no bit outside its fields, and a record with a bit at or above bit 72 makes the candidate unusable. The other words this rule lists are not covered here.",
+      "theorems": [
+        "Etna.Design.PerBlockCommittee.candidateMembers_wide_record",
+        "Etna.Design.PerBlockCommittee.decodeSeat_canonical",
+        "Etna.Design.PerBlockCommittee.decodeSeat_pack"
+      ]
+    },
+    "STOR-B-21a": {
+      "reason": "A record with a nonzero bit of word 2 at or above bit 72 makes the candidate unusable wherever it lies. That a both-zero record is an empty seat is pinned by the conformance vectors.",
+      "theorems": ["Etna.Design.PerBlockCommittee.candidateMembers_wide_record"]
+    },
+    "STOR-B-23": {
+      "reason": "A snapshot record’s word 2 lays out ckPrefix, then power, from the least-significant bit, and packing and decoding are inverse. The other packed words this rule lists are not covered.",
+      "theorems": [
+        "Etna.Design.PerBlockCommittee.decodeSeat_canonical",
+        "Etna.Design.PerBlockCommittee.decodeSeat_pack"
+      ]
+    },
     "STOR-B-24": {
-      "reason": "Every power a reachable ledger’s snapshot records is below 2^64. The other fields’ widths are not shown.",
-      "theorems": ["Etna.Design.L2Staking.reachable_snapshot_power"]
+      "reason": "Every power a reachable ledger’s snapshot records is below 2^64, and a decoded snapshot record has a ckPrefix below 2^8 and a power below 2^64. The widths of holdsSeat, seat and the 48-bit fields are not shown.",
+      "theorems": [
+        "Etna.Design.L2Staking.reachable_snapshot_power",
+        "Etna.Design.PerBlockCommittee.decodeSeat_canonical"
+      ]
     },
     "STOR-B-25": {
       "reason": "A block start that would record a power of 2^64 or more fails, so the parent ledger stays; regressions show the failure and the widest power that fits. The other fields are not checked.",
