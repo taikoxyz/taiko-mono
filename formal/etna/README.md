@@ -7,10 +7,12 @@ Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACC
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
 **No end-to-end theorem for the current design exists yet.** The proofs cover decoded
-transitions, their local properties, the landing proof's committee chain over consecutive
-landings and, under named premises, a governance recovery that lands again. An end-to-end
-landing, forced-inclusion, checkpoint or fund-safety theorem over the complete L2 staking design
-remains open.
+transitions, their local properties, and the landing proof's committee chain over consecutive
+landings. Under named premises they also cover a governance recovery that lands again and fund
+safety on L1. Fund safety means that every checkpoint the Inbox holds ends a chain of certified
+landings from the start, and that the L1 Bridge accepts proofs only against such checkpoints.
+Forced-inclusion, accountability and staking theorems over the complete L2 staking design remain
+open, and so does refinement to the contracts, the client and the guests.
 
 ## Libraries
 
@@ -100,8 +102,9 @@ remains open.
   hash, the slot 285 landing records, the forced-inclusion head and tail and the SignalService
   checkpoints. `land` makes the reference Solidity's checks in order, all before any write:
   range and origin record, leaves, FI head, reference block and blobs, then one verifier call on
-  the statement hash. Hashing, the statement encoding and the verifier are adapters. From every
-  Inbox state that the start write and the modeled calls reach, the owner's
+  the statement hash. Hashing, the statement encoding and the verifier are adapters. `Step` is
+  one modeled Inbox call after the start write, and `Reachable` is the start write at S with the
+  start's hash followed by any sequence of steps. From every reachable Inbox state, the owner's
   `recoverWithFallback` succeeds while the generation, the nonce and R's words fit, and so does
   `setFallbackKeys` with valid keys followed by `recover`. Either writes the next origin at c
   with the fallback key hash the Inbox then holds. After either path the landing (c, c + 1] is
@@ -116,7 +119,7 @@ remains open.
   - `VerifierSound`: a statement both proofs verify is certified, meaning `acceptSegment` accepts
     a segment from p's record to (h, lastBlockHash, lastCometHash) under the origin record the
     reference block holds, and its execution is valid. The soundness of both proof systems and
-    their guests discharges it. It is stated for the fund-safety phase; no theorem uses it yet.
+    their guests discharges it. The fund-safety theorems in `Funds` use it.
   - `FallbackSigns`: more than 2/3 of the origin's fallback keys sign c + 1. The holders of
     those keys, running stock CometBFT from the generation's genesis, discharge it.
   - `ExecutionLive`: a valid block c + 1 exists that consumes at most the next queued FI entry.
@@ -137,8 +140,48 @@ remains open.
   precedence and the L2 beacon-root fallback.
 - [`Bridge`](EtnaModel/Bridge.lean) puts the L1 Bridge on that read path. `processMessage`
   verifies and consumes a signal in one call, and a retry of a `RETRIABLE` message takes no
-  proof. Over every call sequence, a message left `RETRIABLE` or `DONE` was verified against
-  the root resolved when it was processed, so voiding a checkpoint later does not revoke it.
+  proof. Each call runs under the SignalService's root resolution at that moment. Over every
+  call sequence, a message left `RETRIABLE` or `DONE` was verified against the resolution of the
+  call that processed it, so voiding a checkpoint later does not revoke it.
+- [`Funds`](EtnaModel/Funds.lean) states fund safety (H1', section 1 "Funds") and the
+  checkpoint half of "Finality". `CertifiedChain` is a chain of certified landings from a root
+  record. Each link is a `CertifiedLanding`, which is what `VerifierSound` concludes: a segment
+  that the guest accepts from the link's proof-origin record, with valid execution to the
+  terminal block. `Run` runs the Inbox and the L1 Bridge together. The SignalService that the
+  Bridge reads holds exactly the checkpoints that the Inbox saved. Three theorems hold:
+  - `reachable_checkpoints_certified`: in every reachable Inbox state, every retained slot 285
+    record ends a chain of certified landings from the start write's record at S. So does every
+    saved SignalService checkpoint, with its landing's height, EL hash and state root. A
+    recovery generation's first landing starts at the record retained at c, so a recovery adds
+    no root.
+  - `checkpoints_only_grow`: from every reachable state, each modeled call keeps or raises c.
+    It leaves the record at every height at or below c as it was, and it keeps every saved
+    checkpoint readable with the same values.
+  - `consumed_message_proven_against_certified_checkpoint`: in a joint run with
+    `usesBeaconRoots` false, consider a message that the Bridge leaves `RETRIABLE` or `DONE`.
+    It was processed with a proof whose Merkle check passes against the state root of a
+    certified checkpoint that the Inbox still holds. The proof composes
+    `consumed_message_was_verified` with the custody theorem.
+
+  The premises are few, and none is about consensus. No theorem assumes an honest majority, a
+  signer count or stake, so each holds whatever the committee or the fallback key set signs:
+  - `VerifierSound`: the soundness of both proof systems, their guests and the statement
+    encoding discharges it.
+  - The start write: `Reachable` and `Run` are indexed by its S and hash, which are the root of
+    every chain. On a new network the DAO's initialization writes the genesis hash
+    (START-10-5). On a switching network `setOrigin` takes the Unzen Inbox's last finalized
+    hash at the height that the multisig names (LAND-6.1-8a). The Unzen proofs authenticate
+    that hash.
+  - `usesBeaconRoots = false` (Bridge theorem only): the L1 SignalService's configuration
+    (START-10-5).
+
+  The modeled calls include no upgrade. The single exception to "Finality" in the
+  specification is the settlement rollback that a DAO upgrade executes after verifier failure
+  (RECOV-8-27), so it is outside these theorems. The start's own SignalService checkpoint and
+  the Unzen checkpoints at or below S are not in the modeled store. Regressions land twice from
+  S, recover between two landings, and process one Bridge message against a saved checkpoint.
+  They also reject a message whose root is no saved checkpoint, and they show every premise
+  satisfiable on one fixture.
 
 - [`ValidatorState`](EtnaModel/ValidatorState.lean) is the CometBFT v0.40.0 validator-state
   arithmetic the app commits in `app_hash`; see [the validator-state report](reports/validator-state.md).
@@ -153,18 +196,18 @@ still permit an unbacked token withdrawal through the bridge.
 
 ## Coverage
 
-The clause inventory is **24 partial / 602 deferred** clauses. The rule map has **30 partial /
-26 supporting / 539 deferred** binding rules, 47 deferred assumption and limitation rows and
+The clause inventory is **33 partial / 593 deferred** clauses. The rule map has **36 partial /
+24 supporting / 535 deferred** binding rules, 47 deferred assumption and limitation rows and
 101 retired IDs. A `partial` edge is narrow property or constant evidence, never proof of the
-whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Two claims in
-`current-coverage.json` rest on property theorems: the miss bitmap decoding and the overlap of
-two commits that pass the guest's check.
+whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Four claims in
+`current-coverage.json` rest on property theorems: the miss bitmap decoding, the overlap of two
+commits that pass the guest's check, fund safety and checkpoint growth.
 
 ## Review surface
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
 model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(771 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
+(880 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

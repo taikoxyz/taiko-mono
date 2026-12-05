@@ -73,6 +73,10 @@ def Inbox.generationStartHeight (inbox : Inbox) : Option Nat := do
 def Inbox.landingAt (inbox : Inbox) (height : Nat) : Option Checkpoint :=
   inbox.landings.find? (·.height == height)
 
+/-- The SignalService checkpoint the Inbox saved at a height; `none` if it saved none. -/
+def Inbox.signalAt (inbox : Inbox) (height : Nat) : Option Signal :=
+  inbox.signals.find? (·.height == height)
+
 /-- The schedule calls use slot 282 until the start is written. Thereafter they use the
 current generation's fixed origin. -/
 def Inbox.scheduleMaxAnchorAge (inbox : Inbox) : Option Nat :=

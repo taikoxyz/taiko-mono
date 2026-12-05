@@ -10,6 +10,7 @@ import EtnaModel.SignalService
 import EtnaModel.Bridge
 import EtnaModel.NodeRun
 import EtnaModel.Land
+import EtnaModel.Funds
 
 /-! Etna model: the definitions, structures and transitions the proofs are stated over. It
 holds no theorems except those listed in `scripts/check_imports.py`. -/

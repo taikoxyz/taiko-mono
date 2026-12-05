@@ -8,5 +8,6 @@ import EtnaProofs.L2StakingProtocol
 import EtnaProofs.Bridge
 import EtnaProofs.NodeRun
 import EtnaProofs.Land
+import EtnaProofs.Funds
 
 /-! Etna proofs: the theorems about `EtnaModel`. -/

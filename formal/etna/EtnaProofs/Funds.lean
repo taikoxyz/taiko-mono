@@ -1,0 +1,284 @@
+import EtnaModel.Funds
+import EtnaProofs.Land
+import EtnaProofs.Bridge
+
+namespace Etna.Design.Funds
+open Land L2StakingProtocol SignalService
+
+/-- The start write leaves c = S, S's record alone and no SignalService checkpoint. -/
+private theorem start_storage {owner : Nat} {settings : FallbackSettings}
+    {timing : PerBlockCommittee.GenerationTiming} {nonce genesisHeight l1Block timestamp startHash : Nat}
+    {inbox : Inbox}
+    (started : start { owner, settings, timing, recoveryNonce := nonce } genesisHeight l1Block
+      timestamp startHash = some inbox) :
+    inbox.checkpoint = genesisHeight ∧ inbox.landings = [startRecord genesisHeight startHash] ∧
+      inbox.signals = [] := by
+  unfold start at started
+  split at started
+  next =>
+    obtain ⟨next, recorded, rfl⟩ := Option.map_eq_some_iff.mp started
+    unfold recordOrigin at recorded
+    split at recorded
+    next =>
+      cases Option.some.inj recorded
+      exact ⟨rfl, rfl, rfl⟩
+    next => contradiction
+  next => contradiction
+
+/-- A modeled call is a `land`, or keeps c, the slot 285 records and the SignalService
+checkpoints. -/
+private theorem step_cases {rules : LandRules} {inbox next : Inbox} (step : Step rules inbox next) :
+    (∃ env input leaves proof, land rules env inbox input leaves proof = some next) ∨
+      (next.checkpoint = inbox.checkpoint ∧ next.landings = inbox.landings ∧
+        next.signals = inbox.signals) := by
+  cases step with
+  | landed accepted => exact Or.inl ⟨_, _, _, _, accepted⟩
+  | recover accepted =>
+    right
+    unfold recover at accepted
+    obtain ⟨generation, _, rest⟩ := Option.bind_eq_some_iff.mp accepted
+    split at rest
+    next =>
+      obtain ⟨recorded, written, equal⟩ := Option.bind_eq_some_iff.mp rest
+      cases Option.some.inj equal
+      unfold recordOrigin at written
+      split at written
+      next =>
+        cases Option.some.inj written
+        exact ⟨rfl, rfl, rfl⟩
+      next => contradiction
+    next => contradiction
+  | setMinTotalStake _ => exact Or.inr ⟨rfl, rfl, rfl⟩
+  | setFallbackKeys _ => exact Or.inr ⟨rfl, rfl, rfl⟩
+  | invalidateRecoveryNonce accepted =>
+    right
+    unfold invalidateRecoveryNonce at accepted
+    split at accepted
+    · cases Option.some.inj accepted
+      exact ⟨rfl, rfl, rfl⟩
+    · contradiction
+  | saveForcedInclusion accepted =>
+    right
+    unfold saveForcedInclusion at accepted
+    split at accepted
+    · cases Option.some.inj accepted
+      exact ⟨rfl, rfl, rfl⟩
+    · contradiction
+
+/-- Custody (H1'). In every reachable Inbox state, every retained slot 285 record ends a chain
+of certified landings from the record the start write left at S with the start's hash, and so
+does every SignalService checkpoint the Inbox saved, at its landing's terminal height, EL hash
+and state root. A recovery generation's first landing starts at the record retained at c, which
+the chain already reaches, so a recovery adds no root.
+
+The premises are `VerifierSound` and the start write `reachable` begins with. None is about
+consensus: no honest majority, signer count or stake, so the chain holds whatever the committee
+or the fallback key set signs. That (S, the start's hash) is the block the chain continues is
+the start write's own authenticity: on a new network the DAO's initialization writes the
+genesis hash (START-10-5); on a switching network `setOrigin` takes the Unzen Inbox's last
+finalized hash, which the Unzen proofs authenticate, at the height the multisig names
+(LAND-6.1-8a). -/
+theorem reachable_checkpoints_certified {rules : LandRules} {guest : GuestRules}
+    {valid : ExecutionValid} {genesisHeight startHash : Nat} {inbox : Inbox}
+    (sound : VerifierSound rules guest valid)
+    (reachable : Reachable rules genesisHeight startHash inbox) :
+    (∀ record ∈ inbox.landings,
+      CertifiedChain rules guest valid (startRecord genesisHeight startHash) record) ∧
+    (∀ signal ∈ inbox.signals,
+      CertifiedCheckpoint rules guest valid (startRecord genesisHeight startHash) signal) := by
+  induction reachable with
+  | start started =>
+    obtain ⟨-, records, signals⟩ := start_storage started
+    rw [records, signals]
+    refine ⟨fun record listed ↦ ?_, fun _ listed ↦ absurd listed List.not_mem_nil⟩
+    rw [List.mem_singleton.mp listed]
+    exact .root
+  | step _ step ih =>
+    obtain ⟨records, signals⟩ := ih
+    rcases step_cases step with ⟨env, input, leaves, proof, accepted⟩ | ⟨-, same, sameSignals⟩
+    · obtain ⟨generation, _, origin, _, -, -, originAt, -, checks, rfl⟩ := land_spec.mp accepted
+      obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, verified⟩ := checks
+      have chained := records origin (List.mem_of_find?_eq_some originAt)
+      have certified := sound _ _ verified
+      refine ⟨fun record listed ↦ ?_, fun signal listed ↦ ?_⟩
+      · rcases List.mem_cons.mp listed with rfl | old
+        · exact CertifiedChain.landed (st := statement rules env generation input origin leaves)
+            chained certified
+        · exact records record old
+      · rcases List.mem_cons.mp listed with rfl | old
+        · exact ⟨_, chained, certified, rfl⟩
+        · exact signals signal old
+    · rw [same, sameSignals]
+      exact ⟨records, signals⟩
+
+/-- Every SignalService checkpoint a reachable Inbox saved is at or below c. -/
+private theorem signals_at_or_below {rules : LandRules} {genesisHeight startHash : Nat}
+    {inbox : Inbox} (reachable : Reachable rules genesisHeight startHash inbox) :
+    ∀ signal ∈ inbox.signals, signal.height ≤ inbox.checkpoint := by
+  induction reachable with
+  | start started =>
+    rw [(start_storage started).2.2]
+    exact fun _ listed ↦ absurd listed List.not_mem_nil
+  | step _ step ih =>
+    rcases step_cases step with ⟨env, input, leaves, proof, accepted⟩ | ⟨sameC, -, sameSignals⟩
+    · obtain ⟨_, _, _, _, -, -, -, -, checks, rfl⟩ := land_spec.mp accepted
+      intro signal listed
+      rcases List.mem_cons.mp listed with rfl | old
+      · exact Nat.le_refl _
+      · exact Nat.le_trans (ih signal old) (Nat.le_of_lt checks.2.2.1)
+    · rw [sameC, sameSignals]
+      exact ih
+
+/-- Checkpoints only grow. From every reachable Inbox state, each modeled call keeps or raises c,
+leaves the slot 285 record at every height at or below c as it was (none is overwritten,
+removed or added there), and keeps every SignalService checkpoint the Inbox saved readable with
+the same height, hash and state root. The modeled calls include no rollback: the spec's single
+exception, the settlement rollback a DAO upgrade executes after verifier failure (RECOV-8-27),
+is outside them. -/
+theorem checkpoints_only_grow {rules : LandRules} {genesisHeight startHash : Nat}
+    {inbox next : Inbox} (reachable : Reachable rules genesisHeight startHash inbox)
+    (step : Step rules inbox next) :
+    inbox.checkpoint ≤ next.checkpoint ∧
+    (∀ height ≤ inbox.checkpoint, next.landingAt height = inbox.landingAt height) ∧
+    (∀ height signal, inbox.signalAt height = some signal → next.signalAt height = some signal) := by
+  rcases step_cases step with ⟨env, input, leaves, proof, accepted⟩ |
+    ⟨sameC, same, sameSignals⟩
+  · have below := signals_at_or_below reachable
+    obtain ⟨_, _, _, _, -, -, -, -, checks, rfl⟩ := land_spec.mp accepted
+    have above : inbox.checkpoint < input.lastHeight := checks.2.2.1
+    refine ⟨Nat.le_of_lt above, fun height low ↦ ?_, fun height signal saved ↦ ?_⟩
+    · have : (input.lastHeight == height) = false := by
+        simp only [beq_eq_false_iff_ne]
+        omega
+      simp [Inbox.landingAt, this]
+    · have listed := List.mem_of_find?_eq_some saved
+      have atHeight : signal.height = height := by
+        simpa using List.find?_some saved
+      have : (input.lastHeight == height) = false := by
+        have := below signal listed
+        simp only [beq_eq_false_iff_ne]
+        omega
+      simp only [Inbox.signalAt, List.find?_cons, this]
+      exact saved
+  · refine ⟨Nat.le_of_eq sameC.symm, fun height _ ↦ ?_, fun height signal saved ↦ ?_⟩
+    · simp [Inbox.landingAt, same]
+    · simpa [Inbox.signalAt, sameSignals] using saved
+
+private theorem run_reachable {rules : LandRules} {config : L2Config}
+    {beacon : Nat → Option Hash} {genesisHeight startHash : Nat} {inbox : Inbox}
+    {calls : List ((Nat → Option Hash) × Bridge.Call)}
+    (run : Run rules config beacon genesisHeight startHash inbox calls) :
+    Reachable rules genesisHeight startHash inbox := by
+  induction run with
+  | start reachable => exact reachable
+  | inboxCall _ step ih => exact .step ih step
+  | bridgeCall _ _ ih => exact ih
+
+/-- Each Bridge call of a run read the checkpoint store of an earlier Inbox state, every
+checkpoint of which the Inbox still holds with the same values. -/
+private theorem run_roots {rules : LandRules} {config : L2Config} {beacon : Nat → Option Hash}
+    {genesisHeight startHash : Nat} {inbox : Inbox}
+    {calls : List ((Nat → Option Hash) × Bridge.Call)}
+    (run : Run rules config beacon genesisHeight startHash inbox calls) :
+    ∀ entry ∈ calls, ∃ earlier : Inbox,
+      entry.1 = stateRoot config beacon (checkpointStore earlier) ∧
+      ∀ height signal, earlier.signalAt height = some signal →
+        inbox.signalAt height = some signal := by
+  induction run with
+  | start _ => exact fun _ listed ↦ absurd listed List.not_mem_nil
+  | inboxCall before step ih =>
+    intro entry listed
+    obtain ⟨earlier, resolved, kept⟩ := ih entry listed
+    exact ⟨earlier, resolved, fun height signal saved ↦
+      (checkpoints_only_grow (run_reachable before) step).2.2 height signal
+        (kept height signal saved)⟩
+  | @bridgeCall inbox _ call _ ih =>
+    intro entry listed
+    rcases List.mem_append.mp listed with old | new
+    · exact ih entry old
+    · rw [List.mem_singleton.mp new]
+      exact ⟨inbox, rfl, fun _ _ saved ↦ saved⟩
+
+/-- A root the L1 store answers is the state root of a checkpoint the Inbox saved there. -/
+private theorem store_root {inbox : Inbox} {blockId : Nat} {root : Hash}
+    (read : checkpointStateRoot (checkpointStore inbox) blockId = some root) :
+    ∃ signal, inbox.signalAt blockId = some signal ∧ signal.stateRoot = root := by
+  unfold checkpointStateRoot at read
+  split at read
+  next =>
+    simp only [checkpointStore, List.find?_map, Option.map_map] at read
+    obtain ⟨found, filtered⟩ := Option.filter_eq_some_iff.mp read
+    obtain ⟨signal, atId, rfl⟩ := Option.map_eq_some_iff.mp found
+    exact ⟨signal, by simpa [Inbox.signalAt, Function.comp_def] using atId, rfl⟩
+  next => contradiction
+
+/-- An accepted proof names a hop whose root the resolution returns and whose Merkle proof
+checks against it. -/
+private theorem verified_hop {resolveRoot : Nat → Option Hash}
+    {verifyMerkle : Hash → Hash → Hash → Bool} {slot : Hash} {proof : Option HopProof}
+    (verified : verifySignalReceived resolveRoot verifyMerkle slot proof = .ok ()) :
+    ∃ hop, proof = some hop ∧ resolveRoot hop.blockId = some hop.rootHash ∧
+      verifyMerkle hop.rootHash slot hop.merkleProof = true := by
+  cases proof with
+  | none => simp [verifySignalReceived] at verified
+  | some hop =>
+    refine ⟨hop, rfl, ?_⟩
+    cases resolved : resolveRoot hop.blockId with
+    | none => simp [verifySignalReceived, resolved] at verified
+    | some root =>
+      by_cases zero : root = 0
+      · simp [verifySignalReceived, resolved, zero] at verified
+      · have kept : Option.filter (· != 0) (some root) = some root := by simp [zero]
+        simp only [verifySignalReceived, resolved, kept] at verified
+        split at verified
+        next checks =>
+          simp only [Bool.and_eq_true, beq_iff_eq] at checks
+          rw [← checks.1]
+          exact ⟨rfl, checks.2⟩
+        next => exact absurd verified (by simp [throw, throwThe, MonadExceptOf.throw])
+
+/-- Bridge funds. Run the Inbox and the L1 Bridge together, the Bridge reading the SignalService
+that holds exactly the checkpoints the Inbox saved, with `usesBeaconRoots` false as on L1
+(START-10-5). Each message that was NEW when the run began and that the Bridge leaves
+RETRIABLE or DONE was processed by a call whose proof names a checkpoint the Inbox still holds
+and whose Merkle proof checks against that checkpoint's state root. That checkpoint is certified
+as in `reachable_checkpoints_certified`: a certified landing at the end of a chain from the start
+write's record saved it.
+
+The premises are `VerifierSound`, the start write the run begins with and the L1 flag; none is
+about consensus, so this holds whatever the committee or the fallback key set signs. The
+Bridge part is `Bridge.consumed_message_was_verified`. -/
+theorem consumed_message_proven_against_certified_checkpoint {rules : LandRules}
+    {guest : GuestRules} {valid : ExecutionValid} {config : L2Config}
+    {beacon : Nat → Option Hash} {genesisHeight startHash : Nat} {inbox : Inbox}
+    {calls : List ((Nat → Option Hash) × Bridge.Call)} {adapters : Bridge.Adapters}
+    {s : Bridge.Contracts} {message : Hash}
+    (sound : VerifierSound rules guest valid) (l1 : config.usesBeaconRoots = false)
+    (run : Run rules config beacon genesisHeight startHash inbox calls)
+    (fresh : s.status message = .new)
+    (consumed : (Bridge.run adapters s calls).status message = .retriable ∨
+      (Bridge.run adapters s calls).status message = .done) :
+    ∃ before resolveRoot hop invoked after signal,
+      calls = before ++ (resolveRoot, Bridge.Call.processMessage message (some hop) invoked) ::
+        after ∧
+      inbox.signalAt hop.blockId = some signal ∧
+      adapters.verifyMerkle signal.stateRoot (adapters.signalSlot message) hop.merkleProof =
+        true ∧
+      CertifiedCheckpoint rules guest valid (startRecord genesisHeight startHash) signal := by
+  obtain ⟨before, resolveRoot, proof, invoked, after, split, -, verified⟩ :=
+    Bridge.consumed_message_was_verified adapters s calls message fresh consumed
+  obtain ⟨hop, rfl, resolved, merkle⟩ := verified_hop verified
+  obtain ⟨earlier, isResolution, kept⟩ :=
+    run_roots run _ (by rw [split]; exact List.mem_append_right _ List.mem_cons_self)
+  simp only at isResolution
+  rw [isResolution] at resolved
+  have read : checkpointStateRoot (checkpointStore earlier) hop.blockId = some hop.rootHash := by
+    simpa [stateRoot, l1] using resolved
+  obtain ⟨signal, savedThen, root⟩ := store_root read
+  have savedNow := kept _ _ savedThen
+  refine ⟨before, resolveRoot, hop, invoked, after, signal, split, savedNow, by rw [root]; exact merkle,
+    ?_⟩
+  exact (reachable_checkpoints_certified sound (run_reachable run)).2 signal
+    (List.mem_of_find?_eq_some savedNow)
+
+end Etna.Design.Funds

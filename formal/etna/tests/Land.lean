@@ -202,9 +202,9 @@ private theorem sound : VerifierSound strictRules guest valid := by
   exact ⟨⟨100, 30, 300, 10, ⟨60, 1152⟩⟩, by decide, [keyA], next101.segment ⟨100, 900, 0, 0, 0, 100⟩,
     [0], by decide +kernel, rfl, by decide, rfl, rfl, rfl, rfl⟩
 
-private theorem reachable : Reachable strictRules startedAt100 :=
+private theorem reachable : Reachable strictRules 100 900 startedAt100 :=
   .start (owner := 20) (settings := ⟨[keyA], 10, 1⟩) (timing := ⟨60, 1152⟩) (nonce := 0)
-    (height := 100) (l1Block := 20) (timestamp := 200) (hash := 900) (by decide)
+    (l1Block := 20) (timestamp := 200) (by decide)
 
 private theorem recovery : Recovery committee startedAt100 30 300 ⟨0, 100, 0, 400⟩ recoveredAt100 :=
   .withFallback (by decide)

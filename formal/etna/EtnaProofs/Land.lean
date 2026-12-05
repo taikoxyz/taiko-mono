@@ -149,17 +149,19 @@ private theorem save_invariant {strict : Prop} {inbox next : Inbox} (inv : Invar
       Nat.le_succ_of_le headTail⟩
   · contradiction
 
-private theorem reachable_invariant {rules : LandRules} {strict : Prop} {inbox : Inbox}
-    (hashes : strict → LandedHashNonzero rules) (reachable : Reachable rules inbox) :
-    Invariant strict inbox := by
+private theorem reachable_invariant {rules : LandRules} {strict : Prop}
+    {genesisHeight startHash : Nat} {inbox : Inbox} (hashes : strict → LandedHashNonzero rules)
+    (reachable : Reachable rules genesisHeight startHash inbox) : Invariant strict inbox := by
   induction reachable with
   | start started => exact start_invariant started
-  | landed _ accepted ih => exact land_invariant hashes ih accepted
-  | recover _ accepted ih => exact recover_invariant ih accepted
-  | setMinTotalStake _ _ ih => exact ih
-  | setFallbackKeys _ _ ih => exact ih
-  | invalidateRecoveryNonce _ accepted ih => exact invalidate_invariant ih accepted
-  | saveForcedInclusion _ accepted ih => exact save_invariant ih accepted
+  | step _ step ih =>
+    cases step with
+    | landed accepted => exact land_invariant hashes ih accepted
+    | recover accepted => exact recover_invariant ih accepted
+    | setMinTotalStake _ => exact ih
+    | setFallbackKeys _ => exact ih
+    | invalidateRecoveryNonce accepted => exact invalidate_invariant ih accepted
+    | saveForcedInclusion accepted => exact save_invariant ih accepted
 
 /-- With every recorded generation at most the current one, recovery records the next. -/
 private theorem recover_succeeds {inbox : Inbox} {settings : FallbackSettings}
@@ -190,8 +192,8 @@ private theorem recover_succeeds {inbox : Inbox} {settings : FallbackSettings}
 `validUntil`, succeeds while the generation, the nonce and R's number and timestamp fit their
 words. It records the next generation's origin at c with the fallback key hash the Inbox holds,
 sets `minTotalStake` to the sentinel, keeps c and consumes the nonce. -/
-theorem reachable_recoverWithFallback {rules : LandRules} {inbox : Inbox}
-    (reachable : Reachable rules inbox) :
+theorem reachable_recoverWithFallback {rules : LandRules} {genesisHeight startHash : Nat}
+    {inbox : Inbox} (reachable : Reachable rules genesisHeight startHash inbox) :
     ∃ generation, inbox.generation = some generation ∧
       ∀ l1Block timestamp validUntil, generation + 1 < limit48 →
         inbox.recoveryNonce + 1 < limit256 → l1Block < limit48 → timestamp < limit48 →
@@ -218,8 +220,8 @@ theorem reachable_recoverWithFallback {rules : LandRules} {inbox : Inbox}
 `setFallbackKeys(keys)` with valid keys followed by `recover`, authorized as above, succeeds
 under the same bounds. The new origin record at c holds the new keys' hash, which opens to
 exactly those keys at power 1. -/
-theorem reachable_setFallbackKeys_recover {rules : LandRules} {inbox : Inbox}
-    (reachable : Reachable rules inbox) :
+theorem reachable_setFallbackKeys_recover {rules : LandRules} {genesisHeight startHash : Nat}
+    {inbox : Inbox} (reachable : Reachable rules genesisHeight startHash inbox) :
     ∃ generation, inbox.generation = some generation ∧
       ∀ (committee : Rules) (keys : List Hash) l1Block timestamp validUntil,
         validFallbackKeys committee keys = true → committee.hashFallbackKeys keys < limit256 →
@@ -304,10 +306,11 @@ live (`l1`); c + 1 fits uint48 and `maxBatchBlocks` is at least 1. None is about
 generation: the statement takes no L2 staking state, validator set or pending update, the
 landing opens no set at its origin, and c + 1's post-state words `next.block.input` are free. -/
 theorem recovery_lands_again {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
-    {inbox recovered : Inbox} {l1Block timestamp : Nat} {authorization : RecoveryAuthorization}
-    {env : L1Env} {originKeys : List Hash} {next : NextBlock}
+    {genesisHeight startHash : Nat} {inbox recovered : Inbox} {l1Block timestamp : Nat}
+    {authorization : RecoveryAuthorization} {env : L1Env} {originKeys : List Hash}
+    {next : NextBlock}
     (hashes : LandedHashNonzero rules) (complete : ProofComplete rules guest valid)
-    (reachable : Reachable rules inbox)
+    (reachable : Reachable rules genesisHeight startHash inbox)
     (recovery : Recovery guest.boundary.committee inbox l1Block timestamp authorization recovered)
     (signs : FallbackSigns guest recovered (authorization.generation + 1) originKeys next.block)
     (executes : ExecutionLive rules valid env recovered (authorization.generation + 1) next)

@@ -97,35 +97,41 @@ def land (rules : LandRules) (env : L1Env) (inbox : Inbox) (input : LandInput)
     else none
   | _, _, _, _ => none
 
-/-- The Inbox states that the start write and the modeled calls reach. `rules` is the
-deployment's; every other input is arbitrary. Before the start only owner settings, slot 282
-and the nonce can change, so the start applies to an Inbox whose other storage is empty. -/
-inductive Reachable (rules : LandRules) : Inbox → Prop
-  | start {owner : Nat} {settings : FallbackSettings} {timing : GenerationTiming}
-      {nonce height l1Block timestamp hash : Nat} {inbox : Inbox} :
-      L2StakingProtocol.start { owner, settings, timing, recoveryNonce := nonce }
-        height l1Block timestamp hash = some inbox → Reachable rules inbox
+/-- One modeled Inbox call after the start write. `rules` is the deployment's; every other
+input is arbitrary. -/
+inductive Step (rules : LandRules) : Inbox → Inbox → Prop
   | landed {inbox next : Inbox} {env : L1Env} {input : LandInput} {leaves : List Hash}
-      {proof : List UInt8} : Reachable rules inbox →
-      Land.land rules env inbox input leaves proof = some next → Reachable rules next
+      {proof : List UInt8} :
+      Land.land rules env inbox input leaves proof = some next → Step rules inbox next
   | recover {inbox next : Inbox} {caller l1Block timestamp : Nat}
-      {authorization : RecoveryAuthorization} : Reachable rules inbox →
+      {authorization : RecoveryAuthorization} :
       L2StakingProtocol.recover inbox caller l1Block timestamp authorization = some next →
-      Reachable rules next
+      Step rules inbox next
   | setMinTotalStake {inbox : Inbox} {settings : FallbackSettings} {caller value : Nat} :
-      Reachable rules inbox →
       L2StakingProtocol.setMinTotalStake inbox.owner caller inbox.settings value = some settings →
-      Reachable rules { inbox with settings }
+      Step rules inbox { inbox with settings }
   | setFallbackKeys {inbox : Inbox} {settings : FallbackSettings} {committee : Rules}
-      {caller : Nat} {keys : List Hash} : Reachable rules inbox →
+      {caller : Nat} {keys : List Hash} :
       L2StakingProtocol.setFallbackKeys committee inbox.owner caller inbox.settings keys =
-        some settings → Reachable rules { inbox with settings }
+        some settings → Step rules inbox { inbox with settings }
   | invalidateRecoveryNonce {inbox next : Inbox} {caller expected : Nat} :
-      Reachable rules inbox →
       L2StakingProtocol.invalidateRecoveryNonce inbox caller expected = some next →
-      Reachable rules next
-  | saveForcedInclusion {inbox next : Inbox} : Reachable rules inbox →
-      L2StakingProtocol.saveForcedInclusion inbox = some next → Reachable rules next
+      Step rules inbox next
+  | saveForcedInclusion {inbox next : Inbox} :
+      L2StakingProtocol.saveForcedInclusion inbox = some next → Step rules inbox next
+
+/-- The Inbox states that the start write at S = `genesisHeight` with the start's hash
+`startHash`, then any sequence of modeled calls, reach. Before the start only owner settings,
+slot 282 and the nonce can change, so the start applies to an Inbox whose other storage is
+empty. -/
+inductive Reachable (rules : LandRules) (genesisHeight startHash : Nat) : Inbox → Prop
+  | start {owner : Nat} {settings : FallbackSettings} {timing : GenerationTiming}
+      {nonce l1Block timestamp : Nat} {inbox : Inbox} :
+      L2StakingProtocol.start { owner, settings, timing, recoveryNonce := nonce }
+        genesisHeight l1Block timestamp startHash = some inbox →
+      Reachable rules genesisHeight startHash inbox
+  | step {inbox next : Inbox} : Reachable rules genesisHeight startHash inbox →
+      Step rules inbox next → Reachable rules genesisHeight startHash next
 
 /-- The DAO's two recovery paths: `setMinTotalStake(2^256 − 1)` then `recover` (RECOV-8-21),
 or `setFallbackKeys(keys)` then `recover` (RECOV-8-22), by the owner. -/
@@ -177,13 +183,19 @@ def Certified (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid)
       (interiorLeaves rules seg cursors) ∧
     valid st seg cursors
 
+/-- A certified landing: the statement is `Certified` under the generation origin record its
+reference block holds. -/
+def CertifiedLanding (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid)
+    (st : Statement) : Prop :=
+  ∃ origin, guest.openOrigin st.referenceHash st.generation = some origin ∧
+    Certified rules guest valid origin st
+
 /-- Verifier soundness, discharged by the soundness of both proof systems and their guests and
-the collision resistance of the statement encoding: a statement both proofs verify is certified
-under the origin record its reference block holds. No theorem in this phase uses it. -/
+the collision resistance of the statement encoding: a statement both proofs verify is a
+certified landing. -/
 def VerifierSound (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid) : Prop :=
   ∀ st proof, rules.verifyProof (rules.statementHash st) proof = true →
-    ∃ origin, guest.openOrigin st.referenceHash st.generation = some origin ∧
-      Certified rules guest valid origin st
+    CertifiedLanding rules guest valid st
 
 /-- Proof completeness (MODEL-1-1, MODEL-1-2), discharged by the guests, the provers and the
 pinned verifier: every certified statement has a proof that both sub-verifiers accept. -/

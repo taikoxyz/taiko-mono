@@ -33,7 +33,9 @@
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
-    "weighted_quorum": "Both commits are checked against one supplied list of members and their voting powers. Signature verification, committee authentication and stake backing are external."
+    "weighted_quorum": "Both commits are checked against one supplied list of members and their voting powers. Signature verification, committee authentication and stake backing are external.",
+    "fund_safety": "VerifierSound is a premise: both proof systems, their guests and the statement encoding are sound. No premise is about consensus. The root is the start write’s (S, hash), which the DAO’s initialization (START-10-5) or setOrigin’s reads of the Unzen Inbox (LAND-6.1-8a) authenticate. Hashing, the verifier, Merkle checks, EL execution and L1 reads are adapters, and the L1 SignalService holds exactly the checkpoints the Inbox saved, with usesBeaconRoots false.",
+    "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings, nonce invalidation and forced-inclusion enqueue. Upgrades, including the settlement rollback after verifier failure (RECOV-8-27), are outside them."
   },
   "design_pending": [],
   "claims": [
@@ -59,6 +61,31 @@
       "evidence": {
         "CURRENT_EN-0ba9f1db9d9ab96f": [
           "Etna.Design.PerBlockGuest.validCommits_overlap"
+        ]
+      }
+    },
+    {
+      "id": "ETNA-22425-FUNDS",
+      "status": "proved",
+      "scope": "conditional decoded specification property only",
+      "description": "Every slot 285 record and SignalService checkpoint the Inbox holds ends a chain of certified landings from the start write’s record, and every message the L1 Bridge leaves RETRIABLE or DONE was proven against the state root of such a checkpoint, whatever the committee or the fallback key set signs.",
+      "assumptions": ["fund_safety"],
+      "evidence": {
+        "CURRENT_EN-14d34de087a6d392": [
+          "Etna.Design.Funds.reachable_checkpoints_certified",
+          "Etna.Design.Funds.consumed_message_proven_against_certified_checkpoint"
+        ]
+      }
+    },
+    {
+      "id": "ETNA-22425-CHECKPOINT-GROWTH",
+      "status": "proved",
+      "scope": "conditional decoded specification property only",
+      "description": "No modeled Inbox call lowers c, changes a slot 285 record at or below c or changes a saved SignalService checkpoint.",
+      "assumptions": ["checkpoint_growth"],
+      "evidence": {
+        "CURRENT_EN-1317186b0c6d9769": [
+          "Etna.Design.Funds.checkpoints_only_grow"
         ]
       }
     }
@@ -190,8 +217,11 @@
       "theorems": ["Etna.Design.Land.land_spec"]
     },
     "LAND-6.1-3": {
-      "reason": "land reads c from the Inbox when it runs, requires p ≤ c < h and writes the checkpoint, FI head, slot 285 record and SignalService checkpoint of h only; records at or below c are kept.",
-      "theorems": ["Etna.Design.Land.land_spec"]
+      "reason": "land reads c from the Inbox when it runs, requires p ≤ c < h and writes the checkpoint, FI head, slot 285 record and SignalService checkpoint of h only. From every reachable state no modeled call changes a record at or below c or a saved checkpoint.",
+      "theorems": [
+        "Etna.Design.Funds.checkpoints_only_grow",
+        "Etna.Design.Land.land_spec"
+      ]
     },
     "LAND-6.1-5": {
       "reason": "land accepts any h with c < h < 2^48 and h − p at most maxBatchBlocks, and requires exactly h − p − 1 leaves. After either recovery, the one-block landing (c, c + 1] with no leaves is accepted under the stated premises.",
@@ -213,11 +243,17 @@
       "theorems": ["Etna.Design.Land.land_spec"]
     },
     "LAND-6.1-9": {
-      "reason": "An accepted land returns one state that sets lastCheckpoint to (h, lastBlockHash), the FI head to the input head, adds h’s slot 285 record with parent c and h’s SignalService checkpoint, and changes nothing else; a rejected call returns no state. After either recovery, the landing (c, c + 1] moves c to c + 1 in the new generation.",
+      "reason": "An accepted land returns one state that sets lastCheckpoint to (h, lastBlockHash), the FI head to the input head, adds h’s slot 285 record with parent c and h’s SignalService checkpoint, and changes nothing else; a rejected call returns no state. After either recovery, the landing (c, c + 1] moves c to c + 1 in the new generation. Under VerifierSound the record and the checkpoint a landing writes end a chain of certified landings from the start record, and no later modeled call changes them.",
       "theorems": [
+        "Etna.Design.Funds.checkpoints_only_grow",
+        "Etna.Design.Funds.reachable_checkpoints_certified",
         "Etna.Design.Land.land_spec",
         "Etna.Design.Land.recovery_lands_again"
       ]
+    },
+    "PROOF-6.2-10": {
+      "reason": "A landing whose proof origin p is below c is certified from p’s retained record, which a chain of certified landings from the start record already reaches, and land writes h’s record with parent c; so every record and checkpoint stays at the end of such a chain whichever p ≤ c land accepts.",
+      "theorems": ["Etna.Design.Funds.reachable_checkpoints_certified"]
     },
     "PROOF-6.2-12": {
       "reason": "Over consecutive accepted decoded landings from the generation origin, every landed block’s validator hashes commit the sets signingSet gives it and its successor, each decision read from the landed blocks’ own post-states, and a later landing’s boundary sets equal the earlier landing’s. Both rest on two stated premises: the validator-set hash is injective on valid sets, and the opening at a terminal block’s height and EL hash returns its executed post-state. Anchor, state and header authentication remain adapters.",
@@ -250,6 +286,10 @@
         "Etna.Design.PerBlockGuest.boundary_origin",
         "Etna.Design.PerBlockGuest.openValidators_checked"
       ]
+    },
+    "PROOF-6.2-14": {
+      "reason": "A recovery generation’s landings start at the record retained at c, its origin height. Under VerifierSound each is certified under the origin record its reference block holds, and the chain through c’s record reaches the start record. That the proof authenticates the origin record and c is the verifier premise, not proved.",
+      "theorems": ["Etna.Design.Funds.reachable_checkpoints_certified"]
     },
     "PROOF-6.2-15": {
       "reason": "In an accepted decoded landing, every block’s header is reached from a later landed header by following last-block hashes, each opened by the header adapter. Consecutive accepted landings join into one accepted landing whose first block after the checkpoint links to its Comet hash, so the chain of links crosses landings. The empty last_block_id of the generation’s first header is checked by regressions only.",
@@ -296,6 +336,10 @@
       "reason": "The decoded boundary opens the parent snapshot and the two fallback settings of its anchor at the checkpoint EL hash, for p + 2 only. L1 root authentication and inherited-anchor ancestry checks remain external.",
       "theorems": ["Etna.Design.PerBlockGuest.boundary_after_origin"]
     },
+    "PROOF-6.2-9": {
+      "reason": "Under VerifierSound, the one statement land verifies, cutHash included, certifies the landing: a segment the guest accepts from p’s record, whose interior leaves hash to cutHash, with valid execution. Every retained record and saved checkpoint ends a chain of such landings. That each sub-proof authenticates the whole statement is the verifier premise, not proved.",
+      "theorems": ["Etna.Design.Funds.reachable_checkpoints_certified"]
+    },
     "RECOV-8-21": {
       "reason": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While the landed anchors prove the sentinel, every landed height of the new generation is signed by that fallback key set, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. That the anchors carry the sentinel is a premise; forfeit and lowering minTotalStake again are not modeled.",
       "theorems": [
@@ -312,8 +356,11 @@
       ]
     },
     "RECOV-8-27a": {
-      "reason": "Over every decoded call sequence, a message the Bridge leaves RETRIABLE or DONE was processed with a proof that verifySignalReceived accepted against the root resolved at that call; a retry takes no proof. The rollback, its revocation of RETRIABLE messages, fees and quotas remain outside the model.",
-      "theorems": ["Etna.Design.Bridge.consumed_message_was_verified"]
+      "reason": "Over every decoded call sequence, a message the Bridge leaves RETRIABLE or DONE was processed with a proof that verifySignalReceived accepted against the root resolution that call ran under; a retry takes no proof. Run with the Inbox on L1, that root is the state root of a checkpoint the Inbox saved and still holds, which a certified landing at the end of a chain from the start record wrote. The rollback, its revocation of RETRIABLE messages, fees and quotas remain outside the model.",
+      "theorems": [
+        "Etna.Design.Bridge.consumed_message_was_verified",
+        "Etna.Design.Funds.consumed_message_proven_against_certified_checkpoint"
+      ]
     },
     "RECOV-8-47": {
       "reason": "From every reachable state either recovery path raises the generation by one and writes the origin at c whose fourth word is the fallback key hash the Inbox holds at that moment, the new keys’ hash after setFallbackKeys, and whose fifth is the Inbox’s timing word. generation + 1 fitting uint48 is a premise; events and the fiToClear list are not modeled.",
@@ -341,8 +388,9 @@
       "theorems": ["Etna.Design.L2StakingProtocol.recover_checks_current_state"]
     },
     "RECOV-8.3-12": {
-      "reason": "An accepted decoded recovery raises the generation by one and leaves c unchanged, and from every reachable state the owner’s recovery does so. After recovery, the landing (c, c + 1] moves c to c + 1 and keeps the generation. That c never decreases over every reachable run is not proved; rollback upgrades are not modeled.",
+      "reason": "An accepted decoded recovery raises the generation by one and leaves c unchanged, and from every reachable state the owner’s recovery does so. After recovery, the landing (c, c + 1] moves c to c + 1 and keeps the generation. From every reachable state no modeled call lowers c; rollback upgrades are not modeled.",
       "theorems": [
+        "Etna.Design.Funds.checkpoints_only_grow",
         "Etna.Design.L2StakingProtocol.recover_origin_at_checkpoint",
         "Etna.Design.Land.reachable_recoverWithFallback",
         "Etna.Design.Land.recovery_lands_again"
@@ -366,8 +414,9 @@
       ]
     },
     "RECOV-8.4-3": {
-      "reason": "A successful decoded origin write copies the Inbox fallback hash and the two timing fields present at that write. An accepted recovery records (c, the L1 block, its timestamp, that hash, that word) for the next generation, with c read from the Inbox. Regressions check that freshness, forced-inclusion due time and post-start scheduling use the latched values.",
+      "reason": "A successful decoded origin write copies the Inbox fallback hash and the two timing fields present at that write. An accepted recovery records (c, the L1 block, its timestamp, that hash, that word) for the next generation, with c read from the Inbox. Regressions check that freshness, forced-inclusion due time and post-start scheduling use the latched values. Landings of the new generation start at the record retained at c, through which every later record’s chain of certified landings reaches the start record.",
       "theorems": [
+        "Etna.Design.Funds.reachable_checkpoints_certified",
         "Etna.Design.L2StakingProtocol.recorded_origin_uses_fallback_hash",
         "Etna.Design.L2StakingProtocol.recorded_origin_uses_timing",
         "Etna.Design.L2StakingProtocol.recover_origin_at_checkpoint"
@@ -417,6 +466,10 @@
         "Etna.Design.L2Staking.valid_miss_parameters",
         "Etna.Design.L2StakingProtocol.delay_covers_unsettled_and_evidence"
       ]
+    },
+    "START-10-5b": {
+      "reason": "The start write leaves S’s slot 285 record with the start’s hash, Comet hash 0, FI head 0, generation 0 and parent S, and under VerifierSound every record and saved checkpoint of every reachable state ends a chain of certified landings from that record. The start’s stateRoot, its SignalService checkpoint and the authenticity of S and the hash are not modeled.",
+      "theorems": ["Etna.Design.Funds.reachable_checkpoints_certified"]
     }
   }
 }
