@@ -394,6 +394,47 @@
       "scope": "Any two strict quorums under the same selected weighted set intersect in over one third of the power."
     },
     {
+      "module": "EtnaProofs.L2StakingProtocol",
+      "declaration": "Etna.Design.L2StakingProtocol.recover_checks_current_state",
+      "type": "∀ {inbox next : Etna.Design.L2StakingProtocol.Inbox} {caller l1Block timestamp : Nat}\n  {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization},\n  Etna.Design.L2StakingProtocol.recover inbox caller l1Block timestamp authorization = Option.some next →\n    caller = inbox.owner ∧ inbox.generation = Option.some authorization.generation ∧\n      authorization.checkpoint = inbox.checkpoint ∧ authorization.nonce = inbox.recoveryNonce ∧\n        timestamp ≤ authorization.validUntil",
+      "assumptions": [
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-f7e2b71973efaba8"],
+      "scope": "An accepted recovery is the owner’s and names the Inbox’s current generation, checkpoint c and nonce before its expiry."
+    },
+    {
+      "module": "EtnaProofs.L2StakingProtocol",
+      "declaration": "Etna.Design.L2StakingProtocol.recover_origin_at_checkpoint",
+      "type": "∀ {inbox next : Etna.Design.L2StakingProtocol.Inbox} {caller l1Block timestamp : Nat}\n  {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization},\n  Etna.Design.L2StakingProtocol.recover inbox caller l1Block timestamp authorization = Option.some next →\n    next.generation = Option.some (authorization.generation + 1) ∧\n      next.originAt (authorization.generation + 1) =\n        Option.some ⟨inbox.checkpoint, l1Block, timestamp, inbox.settings.keysHash, inbox.timing⟩ ∧\n      next.checkpoint = inbox.checkpoint ∧ next.recoveryNonce = inbox.recoveryNonce + 1",
+      "assumptions": [
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-1e4aa7779269e5a1", "CURRENT_EN-343bb2508ac3f3a9"],
+      "scope": "An accepted recovery records the next generation’s origin at the Inbox’s checkpoint c, keeps c and consumes the nonce."
+    },
+    {
+      "module": "EtnaProofs.L2StakingProtocol",
+      "declaration": "Etna.Design.L2StakingProtocol.blockStart_reads_header",
+      "type": "∀ {rules : Etna.Design.PerBlockCommittee.Rules} {staking : Etna.Design.L2Staking.State}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {validators : Etna.Design.ValidatorState.CommitState}\n  {chainGeneration : Nat} {input : Etna.Design.L2StakingProtocol.BlockStartInput}\n  {result : Etna.Design.L2StakingProtocol.BlockStartResult},\n  Etna.Design.L2StakingProtocol.blockStart rules staking origin validators chainGeneration input = Option.some result →\n    ∃ header,\n      Etna.Design.PerBlockCommittee.decodeExtraData input.extraData = Option.some header ∧\n        header.generation = chainGeneration ∧\n          Etna.Design.PerBlockCommittee.missBitmap (validators.height + 1 == origin.height + 1)\n              (List.map Etna.Design.ValidatorState.Validator.address validators.last.members)\n              input.parentCommitFlags (Etna.Design.L2StakingProtocol.liveSeatWord staking) =\n            Option.some header.missBitmap ∧\n          (input.stakingCall = Etna.Design.L2StakingProtocol.StakingCallOutcome.applied →\n            result.staking =\n              Etna.Design.L2Staking.onBlockStart staking (validators.height + 1)\n                Etna.Design.L2Staking.systemCaller chainGeneration header.missBitmap Bool.true)",
+      "assumptions": [
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-50be5a3336c584b6",
+        "CURRENT_EN-97808b3fd7e76acb",
+        "CURRENT_EN-55689b4d3597ab32",
+        "CURRENT_EN-5c98867428f5164c"
+      ],
+      "scope": "An accepted block start decodes extraData, matches its generation to the chain’s and its bitmap to LastCommit, and passes both to an applied staking call."
+    },
+    {
       "module": "EtnaProofs.PerBlockGuest",
       "declaration": "Etna.Design.PerBlockGuest.accepted_ordinary_header_at_or_after_origin",
       "type": "∀ (origin : Etna.Design.PerBlockCommittee.GenerationOrigin)\n  (referenceBlock : Nat) (ancestors : List Nat) (number : Nat),\n    Etna.Design.PerBlockGuest.ordinaryHeadersFitOrigin origin referenceBlock ancestors = Bool.true →\n      number ∈ referenceBlock :: ancestors → origin.l1Block ≤ number",
@@ -488,6 +529,21 @@
       "role": "supporting",
       "sources": ["CURRENT_EN-0ba9f1db9d9ab96f", "CURRENT_EN-d8115e739dafa920"],
       "scope": "A successful boundary check of a required commit supplies an accepted decoded certificate."
+    },
+    {
+      "module": "EtnaProofs.Bridge",
+      "declaration": "Etna.Design.Bridge.consumed_message_was_verified",
+      "type": "∀ (adapters : Etna.Design.Bridge.Adapters) (s : Etna.Design.Bridge.Contracts)\n  (calls : List Etna.Design.Bridge.Call) (message : Etna.Design.Hash),\n  s.status message = Etna.Design.Bridge.Status.new →\n    (Etna.Design.Bridge.run adapters s calls).status message = Etna.Design.Bridge.Status.retriable ∨\n        (Etna.Design.Bridge.run adapters s calls).status message = Etna.Design.Bridge.Status.done →\n      ∃ before proof invoked after,\n        calls = before ++ Etna.Design.Bridge.Call.processMessage message proof invoked :: after ∧\n          (Etna.Design.Bridge.run adapters s before).status message = Etna.Design.Bridge.Status.new ∧\n            Etna.Design.SignalService.verifySignalReceived\n                (Etna.Design.Bridge.Contracts.resolveRoot adapters (Etna.Design.Bridge.run adapters s before))\n                adapters.verifyMerkle (adapters.signalSlot message) proof =\n              Except.ok ()",
+      "assumptions": [
+        "Decoded Merkle verification, signal-slot derivation and EIP-4788 reads; message invocation results are inputs"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-cb59735af4c1c760",
+        "CURRENT_ANCHORLESS-0c83492d6b11ae8e"
+      ],
+      "scope": "Over every call sequence, a message left RETRIABLE or DONE was processed with a proof verified against the root resolved at that call."
     }
   ]
 }

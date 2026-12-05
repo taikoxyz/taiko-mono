@@ -120,14 +120,22 @@
       ]
     },
     "CONS-3.2-13": {
-      "reason": "A failed decoded staking transition preserves its input. Regressions distinguish reverts, no-code calls with and without empty-account deletion, and local execution faults. Selection still reads the stored snapshot. EL execution and gas remain external.",
-      "theorems": ["Etna.Design.L2Staking.failed_block_start_preserves_state"]
+      "reason": "A failed decoded staking transition preserves its input. Regressions distinguish reverts, no-code calls with and without empty-account deletion, and local execution faults. Selection still reads the stored snapshot. EL execution and gas remain external. An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call.",
+      "theorems": [
+        "Etna.Design.L2Staking.failed_block_start_preserves_state",
+        "Etna.Design.L2StakingProtocol.blockStart_reads_header"
+      ]
+    },
+    "CONS-3.4-5": {
+      "reason": "An accepted decoded block start requires the uint48 generation decoded from extraData to equal the chain’s generation. Recomputing chain_id from the deployment and comparing with the Inbox’s generation remain external.",
+      "theorems": ["Etna.Design.L2StakingProtocol.blockStart_reads_header"]
     },
     "CONS-3.4-7a": {
-      "reason": "Decoded first-block flags are empty and the bitmap is zero. Later bits mark precisely the mapped misses, with every bit at or above seat 128 clear.",
+      "reason": "Decoded first-block flags are empty and the bitmap is zero. Later bits mark precisely the mapped misses, with every bit at or above seat 128 clear. An accepted block start requires extraData’s decoded bitmap to equal the computed one.",
       "theorems": [
-        "Etna.Design.PerBlockCommittee.missBitmap_first",
+        "Etna.Design.L2StakingProtocol.blockStart_reads_header",
         "Etna.Design.PerBlockCommittee.missBitmap_bit_iff",
+        "Etna.Design.PerBlockCommittee.missBitmap_first",
         "Etna.Design.PerBlockCommittee.missBitmap_high_bits_clear"
       ]
     },
@@ -192,6 +200,26 @@
       "reason": "The decoded boundary opens the parent snapshot and the two fallback settings of its anchor at the checkpoint EL hash, for p + 2 only. L1 root authentication and inherited-anchor ancestry checks remain external.",
       "theorems": ["Etna.Design.PerBlockGuest.boundary_after_origin"]
     },
+    "RECOV-8-27a": {
+      "reason": "Over every decoded call sequence, a message the Bridge leaves RETRIABLE or DONE was processed with a proof that verifySignalReceived accepted against the root resolved at that call; a retry takes no proof. The rollback, its revocation of RETRIABLE messages, fees and quotas remain outside the model.",
+      "theorems": ["Etna.Design.Bridge.consumed_message_was_verified"]
+    },
+    "RECOV-8.3-1": {
+      "reason": "An accepted decoded recovery requires the Inbox owner as caller.",
+      "theorems": ["Etna.Design.L2StakingProtocol.recover_checks_current_state"]
+    },
+    "RECOV-8.3-12": {
+      "reason": "An accepted decoded recovery raises the generation by one and leaves c unchanged. Landing, which changes c, is outside the modeled slice.",
+      "theorems": ["Etna.Design.L2StakingProtocol.recover_origin_at_checkpoint"]
+    },
+    "RECOV-8.3-3": {
+      "reason": "An accepted decoded recovery names the Inbox’s current generation, checkpoint c and recovery nonce, and its timestamp is at most validUntil.",
+      "theorems": ["Etna.Design.L2StakingProtocol.recover_checks_current_state"]
+    },
+    "RECOV-8.3-8": {
+      "reason": "An accepted decoded recovery increments recoveryNonce by one.",
+      "theorems": ["Etna.Design.L2StakingProtocol.recover_origin_at_checkpoint"]
+    },
     "RECOV-8.4-13": {
       "reason": "The decoded anchor guard requires the anchor block number to be at or above the fixed origin. L1 finality and root authentication remain external.",
       "theorems": [
@@ -199,10 +227,11 @@
       ]
     },
     "RECOV-8.4-3": {
-      "reason": "A successful decoded origin write copies the Inbox fallback hash and the two timing fields present at that write. Regressions check that freshness, forced-inclusion due time and post-start scheduling use the latched values.",
+      "reason": "A successful decoded origin write copies the Inbox fallback hash and the two timing fields present at that write. An accepted recovery records (c, the L1 block, its timestamp, that hash, that word) for the next generation, with c read from the Inbox. Regressions check that freshness, forced-inclusion due time and post-start scheduling use the latched values.",
       "theorems": [
         "Etna.Design.L2StakingProtocol.recorded_origin_uses_fallback_hash",
-        "Etna.Design.L2StakingProtocol.recorded_origin_uses_timing"
+        "Etna.Design.L2StakingProtocol.recorded_origin_uses_timing",
+        "Etna.Design.L2StakingProtocol.recover_origin_at_checkpoint"
       ]
     },
     "RECOV-8.4-4": {
@@ -216,6 +245,10 @@
       "theorems": [
         "Etna.Design.L2StakingProtocol.delay_covers_unsettled_and_evidence"
       ]
+    },
+    "STAKE-4.2-4": {
+      "reason": "An applied decoded staking call receives the generation and miss bitmap decoded from the block’s extraData. The caller check and the call’s three steps are not part of this result.",
+      "theorems": ["Etna.Design.L2StakingProtocol.blockStart_reads_header"]
     },
     "STAKE-4.2-6": {
       "reason": "Decoded miss penalties round up and stay within principal. Accepted deployment parameters order the positive penalty interval and release limit and bound the penalty rate. Regressions exercise when the penalty is applied.",

@@ -46,13 +46,16 @@ recoverability theorem over the complete L2 staking design remains open.
   block-start transition to validator updates. Reverted calls preserve staking state, and a
   no-code call can clear the storage of a touched empty genesis account. The committee
   decision reads the stored post-state snapshot even after a revert. A local EL execution
-  fault prevents the transition. The start and plain recovery write the fixed fallback hash,
-  forced-inclusion delay and maximum anchor age into the generation origin. Decoded
-  freshness, due-time and post-start schedule lookups use those fixed values. The model
-  also covers the U range (1 to 262,144, target 151,200), the withdrawal-delay
-  bound and strict quorum overlap. A regression checks that a release can select fallback
-  for H+2 by taking the released bond's entire stake out of H's snapshot, even if the key
-  still signs through fallback. With unchanged candidate voting power, the regressions check
+  fault prevents the transition. Block start decodes the 29-byte `extraData` field, rejects a
+  generation other than the chain's and passes the decoded generation and miss bitmap to the
+  staking call. The Inbox slice holds the checkpoint height c, which the start write sets to S.
+  A recovery must name the current generation, c and nonce, and starts the next generation at c.
+  The start and plain recovery write the fixed fallback hash, forced-inclusion delay and
+  maximum anchor age into the generation origin. Decoded freshness, due-time and post-start
+  schedule lookups use those fixed values. The model also covers the U range (1 to 262,144,
+  target 151,200), the withdrawal-delay bound and strict quorum overlap. A regression checks
+  that a release can select fallback for H+2 by taking the released bond's entire stake out of H's snapshot, even
+  if the key still signs through fallback. With unchanged candidate voting power, the regressions check
   consecutive heights signed by the candidate and a switch back from fallback. Recovery regressions
   cover the first staking call applying, reverting or finding no code. A new occupant starts
   with zero misses even when it takes the seat before the first call that applies.
@@ -65,6 +68,10 @@ recoverability theorem over the complete L2 staking design remains open.
   root resolver and Merkle verifier. Both entry points require a proof, bind it to the
   resolved root and write no received-signal cache. Regressions exercise checkpoint
   precedence and the L2 beacon-root fallback.
+- [`Bridge`](EtnaModel/Bridge.lean) puts the L1 Bridge on that read path. `processMessage`
+  verifies and consumes a signal in one call, and a retry of a `RETRIABLE` message takes no
+  proof. Over every call sequence, a message left `RETRIABLE` or `DONE` was verified against
+  the root resolved when it was processed, so voiding a checkpoint later does not revoke it.
 
 - [`ValidatorState`](EtnaModel/ValidatorState.lean) is the CometBFT v0.40.0 validator-state
   arithmetic the app commits in `app_hash`; see [the validator-state report](reports/validator-state.md).
@@ -72,15 +79,15 @@ recoverability theorem over the complete L2 staking design remains open.
   clause (`UNSOURCED` in `scripts/check_spec_coverage.py`).
 
 Cryptographic authentication, block-start gas and receipts, and refinement to the contracts,
-client or proof guests remain external. Bridge retry and rollback, the switching multisig's
-origin latch and its subsequent node and guest checks are outside the models. The current
+client or proof guests remain external. Bridge fees, quotas, recall and rollback, the switching
+multisig's origin latch and its subsequent node and guest checks are outside the models. The current
 specification treats unbacked L2 TAIKO and false landings separately. An accepted landing can
 still permit an unbacked token withdrawal through the bridge.
 
 ## Coverage
 
-The clause inventory is **5 partial / 621 deferred** clauses. The rule map has **4 partial /
-25 supporting / 566 deferred** binding rules, 47 deferred assumption and limitation rows and
+The clause inventory is **7 partial / 619 deferred** clauses. The rule map has **5 partial /
+31 supporting / 559 deferred** binding rules, 47 deferred assumption and limitation rows and
 101 retired IDs. A `partial` edge is narrow property or constant evidence, never proof of the
 whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Two claims in
 `current-coverage.json` rest on property theorems: the miss bitmap decoding and strict quorum
@@ -90,7 +97,7 @@ overlap.
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
 model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(645 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
+(699 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

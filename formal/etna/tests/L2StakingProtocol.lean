@@ -24,12 +24,22 @@ private def switchKey (inbox : Inbox) : Option Inbox := do
   let settings ← setFallbackKeys rules inbox.owner inbox.owner inbox.settings [laterKey]
   return { inbox with settings }
 
-private def restarted : Option Inbox := do
+-- A landing outside this slice advances c from S = 100 to 111.
+private def landed : Option Inbox := do
   let started ← start initialInbox 100 20 200
   let changed ← switchKey started
-  recoverWithFallback { changed with timing := ⟨120, 1800⟩ } 20 111 27 270 ⟨0, 111, 0, 280⟩
+  return { changed with timing := ⟨120, 1800⟩, checkpoint := 111 }
 
--- Recovery latches the fallback hash in the new origin and keeps the old origin.
+private def restarted : Option Inbox := do
+  let inbox ← landed
+  recoverWithFallback inbox 20 27 270 ⟨0, 111, 0, 280⟩
+
+-- The start write sets c to S. An authorization naming an earlier c fails after the landing.
+example : ((start initialInbox 100 20 200).map Inbox.checkpoint,
+    (do let inbox ← landed; recoverWithFallback inbox 20 27 270 ⟨0, 100, 0, 280⟩)) =
+    (some 100, none) := by decide
+
+-- Recovery latches the fallback hash in the new origin at c and keeps the old origin.
 example : (do
     let inbox ← restarted
     let startOrigin ← inbox.originAt 0
@@ -58,7 +68,7 @@ example : start { initialInbox with timing := ⟨limit48, 1152⟩ } 100 20 200 =
 
 example : (do
     let inbox ← restarted
-    recoverWithFallback inbox 20 111 28 271 ⟨0, 111, 0, 280⟩) = none := by decide
+    recoverWithFallback inbox 20 28 271 ⟨0, 111, 0, 280⟩) = none := by decide
 
 example : (do
     let inbox ← restarted
@@ -75,6 +85,13 @@ private def stakeConfig : L2Staking.Config :=
 private def adapters : L2Staking.Adapters :=
   ⟨fun _ _ _ ↦ true, fun _ _ ↦ none, fun _ ↦ true⟩
 
+private def bytesBE (width value : Nat) : List UInt8 :=
+  (List.range width).reverse.map fun i ↦ UInt8.ofNat (value / 256 ^ i)
+
+/-- The 29-byte header field of ENC-A-10, with anchor number 20. -/
+private def extraData (generation missBitmap : Nat) : List UInt8 :=
+  100 :: bytesBE 6 generation ++ bytesBE 6 20 ++ bytesBE 16 missBitmap
+
 private def register : Option L2Staking.State := do
   let r ← L2Staking.execute (L2Staking.State.empty stakeConfig) adapters ⟨100, 200, 1, false⟩
     (.register ⟨3, 2, candidateKey % limit256⟩ stakeFloor 0)
@@ -86,8 +103,8 @@ private def finalizeFirst (stakingCall : StakingCallOutcome) (bitmap : Nat) : Op
   let origin ← inbox.originAt 0
   let validators ← genesisValidators rules identity origin [initialKey]
   let staking ← register
-  let result ← blockStart rules staking origin validators
-    ⟨0, inbox.settings.anchor, inbox.settings.keys, [], bitmap, stakingCall⟩
+  let result ← blockStart rules staking origin validators 0
+    ⟨extraData 0 bitmap, inbox.settings.anchor, inbox.settings.keys, [], stakingCall⟩
   advanceValidators identity validators result.target
 
 private def setKeys (validators : CommitState) : List Nat × List Nat :=
@@ -101,6 +118,20 @@ example : (finalizeFirst .noCode 0).map setKeys = some ([1], [2]) := by decide +
 example : (finalizeFirst .executionFault 0).isNone = true := by decide +kernel
 example : (finalizeFirst .applied 1).isNone = true := by decide +kernel
 
+private def firstStart (chainGeneration : Nat) (header : List UInt8) : Option Nat := do
+  let inbox ← start initialInbox 100 20 200
+  let origin ← inbox.originAt 0
+  let validators ← genesisValidators rules identity origin [initialKey]
+  let staking ← register
+  let result ← blockStart rules staking origin validators chainGeneration
+    ⟨header, inbox.settings.anchor, inbox.settings.keys, [], .applied⟩
+  return result.staking.generation
+
+-- The header's generation must equal the chain's, and the field must decode.
+example : firstStart 3 (extraData 3 0) = some 3 ∧ firstStart 2 (extraData 3 0) = none ∧
+    firstStart 3 ((extraData 3 0).take 28) = none ∧
+    firstStart 3 (99 :: (extraData 3 0).drop 1) = none := by decide +kernel
+
 -- A failed call can leave a candidate written outside onBlockStart by upgraded code.
 -- A no-code call that deletes touched genesis storage removes that opening instead.
 private def blockStartWithPrewrittenSnapshot (outcome : StakingCallOutcome) :
@@ -110,8 +141,8 @@ private def blockStartWithPrewrittenSnapshot (outcome : StakingCallOutcome) :
   let validators ← genesisValidators rules identity origin [initialKey]
   let staking ← register
   let staking := L2Staking.onBlockStart staking 101 L2Staking.systemCaller 0 0 true
-  let result ← blockStart rules staking origin validators
-    ⟨0, inbox.settings.anchor, inbox.settings.keys, [], 0, outcome⟩
+  let result ← blockStart rules staking origin validators 0
+    ⟨extraData 0 0, inbox.settings.anchor, inbox.settings.keys, [], outcome⟩
   return (result.staking.snapshot.height, result.target.map (·.key))
 
 example : blockStartWithPrewrittenSnapshot .reverted = some (101, [candidateKey]) ∧
@@ -136,13 +167,13 @@ private def recoveryMissCounts (firstCall : StakingCallOutcome) (miss : Bool) :
   let settings : FallbackSettings := ⟨keys, rules.hashFallbackKeys keys, stakeFloor⟩
   let validators ← genesisValidators rules identity origin keys
   let checkpoint ← checkpointWithMiss
-  let first ← blockStart rules checkpoint origin validators
-    ⟨1, settings.anchor, keys, [], 0, firstCall⟩
+  let first ← blockStart rules checkpoint origin validators 1
+    ⟨extraData 1 0, settings.anchor, keys, [], firstCall⟩
   let validators ← advanceValidators identity validators first.target
   let flags := validators.last.members.map fun member ↦
     if miss && member.key == 3 then 1 else PerBlockCommittee.commitFlag
-  let second ← blockStart rules first.staking origin validators
-    ⟨1, settings.anchor, keys, flags, if miss then 1 else 0, .applied⟩
+  let second ← blockStart rules first.staking origin validators 1
+    ⟨extraData 1 (if miss then 1 else 0), settings.anchor, keys, flags, .applied⟩
   return (seatZeroMisses first.staking, seatZeroMisses second.staking,
     decide (first.staking = checkpoint))
 
@@ -176,13 +207,13 @@ private def finalizeSecond (miss : Bool) (fallbackKey : Hash := laterKey) :
   let config := { stakeConfig with missLimit := 1, missReleaseLimit := 1 }
   let registered ← L2Staking.execute (L2Staking.State.empty config) adapters ⟨100, 200, 1, false⟩
     (.register ⟨3, 2, candidateKey % limit256⟩ (2 * stakeFloor) 0)
-  let first ← blockStart rules registered.state origin validators
-    ⟨0, settings.anchor, settings.keys, [], 0, .applied⟩
+  let first ← blockStart rules registered.state origin validators 0
+    ⟨extraData 0 0, settings.anchor, settings.keys, [], .applied⟩
   let validators ← advanceValidators identity validators first.target
   let flags := validators.last.members.map fun member ↦
     if miss && member.key == 3 then 1 else PerBlockCommittee.commitFlag
-  let second ← blockStart rules first.staking origin validators
-    ⟨0, settings.anchor, settings.keys, flags, if miss then 1 else 0, .applied⟩
+  let second ← blockStart rules first.staking origin validators 0
+    ⟨extraData 0 (if miss then 1 else 0), settings.anchor, settings.keys, flags, .applied⟩
   let advanced ← advanceValidators identity validators second.target
   return (setKeys advanced, L2Staking.seatForKey second.staking 3)
 
@@ -237,8 +268,8 @@ private def fallbackMissCounts (childCall : StakingCallOutcome) :
     let flags := if validators.height = origin.height then [] else
       validators.last.members.map fun member ↦
         if bitmap = 1 && member.key == 3 then 1 else PerBlockCommittee.commitFlag
-    let result ← blockStart rules staking origin validators
-      ⟨0, settings.anchor, settings.keys, flags, bitmap, call⟩
+    let result ← blockStart rules staking origin validators 0
+      ⟨extraData 0 bitmap, settings.anchor, settings.keys, flags, call⟩
     let advanced ← advanceValidators identity validators result.target
     return (result.staking, advanced)
   let h101 ← step (registered, start) .applied 0

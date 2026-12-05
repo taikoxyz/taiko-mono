@@ -56,6 +56,7 @@ MODEL_ROOTS = (
     'Etna.Design.PerBlockGuest.boundarySets',
     'Etna.Design.PerBlockGuest.checkRequiredCommit',
     'Etna.Design.SignalService.proveSignalReceived',
+    'Etna.Design.Bridge.run',
 )
 SCOPE = ('Kernel terms and Etna dependencies of the decoded model and of the audited theorem '
          'statements that cite a specification clause. Theorem proofs are excluded.')

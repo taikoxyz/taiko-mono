@@ -6,6 +6,7 @@ import EtnaModel.PerBlockGuest
 import EtnaModel.ValidatorState
 import EtnaModel.L2StakingProtocol
 import EtnaModel.SignalService
+import EtnaModel.Bridge
 
 /-! Etna model: the definitions, structures and transitions the proofs are stated over. It
 holds no theorems except those listed in `scripts/check_imports.py`. -/

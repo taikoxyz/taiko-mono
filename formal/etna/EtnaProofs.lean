@@ -4,5 +4,6 @@ import EtnaProofs.PerBlockCommittee
 import EtnaProofs.PerBlockGuest
 import EtnaProofs.ValidatorState
 import EtnaProofs.L2StakingProtocol
+import EtnaProofs.Bridge
 
 /-! Etna proofs: the theorems about `EtnaModel`. -/
