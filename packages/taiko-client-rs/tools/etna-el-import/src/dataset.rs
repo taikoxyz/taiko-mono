@@ -40,7 +40,7 @@ use tempfile::TempDir;
 use crate::{ElTrust, HeaderManifest, ImportError, StateCounts, VerifiedHeaders, install_headers};
 
 /// Pinned alethia-reth revision.
-const ALETHIA_REVISION: &str = "aa89a01aad2f127e342e39fd069352b2e4ebcf86";
+const ALETHIA_REVISION: &str = "ab832105677ee3f594c600ea5838d793aec2a0c5";
 /// Pinned reth revision.
 const RETH_REVISION: &str = "ed91041f36b973eda3521ff90b3a25165087c133";
 /// Items written per write transaction.
