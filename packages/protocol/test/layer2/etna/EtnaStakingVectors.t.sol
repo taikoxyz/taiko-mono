@@ -13,47 +13,33 @@ import { LibEtnaVectorAbi } from "test/shared/etna/LibEtnaVectorAbi.sol";
 import { EtnaVectorReader, LibEtnaVectors } from "test/shared/etna/LibEtnaVectors.sol";
 
 /// @title EtnaStakingVectorsTest
-/// @notice Pins the staking contract's storage (spec appendix B), block-start call, registration
-/// digest, vote encodings, forfeiture rounding and ABI to `testdata/etna_vectors/vectors.json`,
-/// the file the Etna node and guests read.
-/// @dev The tests that need the vector address etch the implementation at chain 167001's genesis
-/// implementation address and the proxy at the vector staking address, which every vector proof
-/// of possession and digest binds; the others use a proxy at another address, since nothing they
-/// compare depends on it. Each test loads the file into memory (`j`).
+/// @notice Pins the staking contract to `testdata/etna_vectors/vectors.json`.
+/// @dev Tests that compare digests or proofs of possession etch the proxy at the vector address.
 contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
-    /// @dev The staking implementation of chain 167001's genesis: getConstantAddress("0167001",
-    /// 10003).
+    /// @dev getConstantAddress("0167001", 10003).
     address private constant _VECTOR_IMPL = 0x0167001000000000000000000000000000010003;
 
-    /// @dev The EIP-1967 implementation slot.
     bytes32 private constant _IMPLEMENTATION_SLOT =
         0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
 
-    /// @dev The X of K1 and K2, the compressed keys of private keys 1 and 2 (prefix 0x02).
+    /// @dev X of the compressed keys of private keys 1 and 2 (prefix 0x02).
     bytes32 private constant _K1_X =
         0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798;
     bytes32 private constant _K2_X =
         0xc6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5;
 
-    /// @dev The incident id and deadline the vector forfeiture carries.
     bytes32 private constant _INCIDENT_ID = bytes32(uint256(42));
     uint256 private constant _VALID_UNTIL = 1_700_000_123;
 
-    /// @dev The vectors' minStake, the reference 1,000,000 TAIKO, which every vector deployment
-    /// uses instead of the base's larger `MIN_STAKE`.
+    /// @dev The vectors' minStake, smaller than the base's `MIN_STAKE`.
     uint256 private constant _MIN_STAKE = 1_000_000 ether;
 
-    /// @dev The owner the vector proofs of possession of `register_digests` item 0 are bound to.
     address private constant _OWNER_AA = 0xaAaAaAaaAaAaAaaAaAAAAAAAAaaaAaAaAaaAaaAa;
 
     // ---------------------------------------------------------------
     // Registration digest and proof of possession
     // ---------------------------------------------------------------
 
-    /// @dev At the vector address on chain 167001, `registerDigest(owner)` is each case's digest:
-    /// the EIP-712 hash of `Register(address owner)` under the domain EtnaStaking, version 1, the
-    /// L2 chain id and the staking proxy. The cases run key by key, both owners each, and each
-    /// proof of possession recovers to its key's address.
     function test_registerDigest_MatchesAtTheVectorAddress() external {
         string memory j = LibEtnaVectors.load();
         _etchVectorStaking(j);
@@ -96,9 +82,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev Every `register_digests` proof of possession registers its key for its owner at the
-    /// vector staking contract, each case from the same fresh state: bond 0 in seat 0, with the
-    /// key's prefix and X.
     function test_register_AcceptsVectorPop() external {
         string memory j = LibEtnaVectors.load();
         _etchVectorStaking(j);
@@ -126,10 +109,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev Every `pop_rejections` case reverts with `InvalidSignature` at the vector staking
-    /// contract, the one domain where the case's original proof of possession is valid, and
-    /// issues no bond; the control, `register_digests` item 0 (key a1 for owner 0xaaaa…aa),
-    /// registers there afterwards.
+    /// @dev The control registration afterwards shows the rejections are not a domain mismatch.
     function test_register_RevertWhen_VectorPopInvalid() external {
         string memory j = LibEtnaVectors.load();
         _etchVectorStaking(j);
@@ -160,11 +140,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     // Storage layout
     // ---------------------------------------------------------------
 
-    /// @dev The namespace base T, the snapshot words, the key-to-seat mapping, the record slots,
-    /// the EIP-1967 slot and the no-exit value are the contract's; the key-to-seat words decode
-    /// to a seat exactly as the vectors say (null for none). Live, keys a1-a5 register in seats
-    /// 0-4 with their vector proofs and K1 then takes seat 5: the words at the vector key slots
-    /// and, after a block-start call, the snapshot words are what `vm.load` reads.
+    /// @dev Keys a1-a5 take seats 0-4 and K1 seat 5, the state the vector words describe.
     function test_stakingLayout_SlotsAndWordsMatchContractStorage() external {
         string memory j = LibEtnaVectors.load();
         string memory s = ".staking_layout.";
@@ -187,7 +163,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         _assertKeySeatWords(j, s);
         _assertRecordWords(j, s);
 
-        // Keys a1-a5 in seats 0-4, then K1 in seat 5.
         for (uint256 k; k < 5; ++k) {
             string memory p = _at(".register_digests", 2 * k);
             assertEq(_bytes(j, p, "key"), _bytes(j, _at(".keys", k), "public_key"), "key order");
@@ -245,14 +220,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     // The block-start call
     // ---------------------------------------------------------------
 
-    /// @dev Every `on_block_start` case on a fresh staking contract with the case's overrides:
-    /// the registrations at block 1000 - k - 1, the k prior calls in the blocks before 1000 and
-    /// the call at 1000 (the block numbers are this suite's; nothing expected depends on them).
-    /// Every expected field is compared: every seat's miss count, every bond's effStake and seat,
-    /// the penalty the call sends to slashSink, all 128 records, the snapshot words and the
-    /// generation. Gas
-    /// metering is paused: the cases deploy a contract each, beyond the block gas limit a test runs
-    /// under, and nothing compared depends on gas.
+    /// @dev Gas metering is paused: one deployment per case exceeds the test block gas limit.
     function test_onBlockStart_ReplaysEveryVectorCase() external {
         vm.pauseGasMetering();
         string memory j = LibEtnaVectors.load();
@@ -276,9 +244,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev Every `extra_data` row's block-start calldata is `onBlockStart` of the row's
-    /// generation and missBitmap, which are bytes 1-6 and 13-28 of its extraData, and stores
-    /// that generation; the spec's calldata and selector examples are Solidity's.
     function test_onBlockStart_CalldataEqualsTheExtraDataRows() external {
         string memory j = LibEtnaVectors.load();
         string memory a = ".appendix_a_examples.";
@@ -327,13 +292,8 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     // Votes and chain domains
     // ---------------------------------------------------------------
 
-    /// @dev Every vote case's CometBFT sign bytes are `LibCometVote.signBytes` of the vote under
-    /// its chain id, and its signature recovers to the vector key. At the vector staking contract,
-    /// with that key registered as bond 0 and each pair's generation stored by a block-start
-    /// call, every double-sign pair slashes the whole stake and every other pair reverts with
-    /// the error of its reason. Gas metering is paused: each read copies the whole document into
-    /// the cheatcode call, and the reads of 29 votes and 20 pairs come near the block gas limit a
-    /// test runs under; nothing compared depends on gas.
+    /// @dev Gas metering is paused: each JSON read copies the whole document, and the reads come
+    /// near the test block gas limit.
     function test_votes_SignBytesAndFailuresMatch() external {
         vm.pauseGasMetering();
         string memory j = LibEtnaVectors.load();
@@ -373,9 +333,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         assertEq(slashed, 12, "double-sign pairs");
     }
 
-    /// @dev Every chain domain is keccak256 of its five-word preimage and `LibCometVote`'s
-    /// `chainDomain` of its inputs, and its CometBFT chain id is the 48-byte "etna-" encoding;
-    /// the vote chain ids are those of the vector deployment's domains.
     function test_chainDomains_Match() external view {
         string memory j = LibEtnaVectors.load();
         assertEq(staking.l1ChainId(), _uint(j, ".deployment.", "l1_chain_id"), "L1 chain");
@@ -418,11 +375,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     // Forfeiture
     // ---------------------------------------------------------------
 
-    /// @dev Every `forfeitures` row on a contract with the row's forfeitBps: a bond whose
-    /// principal is the row's eff_stake (planted in its record, with the contract holding at least
-    /// that much) loses ceil(eff_stake * forfeitBps / 10,000), which is the row's penalty and goes
-    /// to slashSink, and keeps the row's eff_stake_after. The first row's `Forfeited` log is the
-    /// `governance_events` entry.
     function test_forfeitures_RoundingAndSink() external {
         string memory j = LibEtnaVectors.load();
         uint256 n = LibEtnaVectors.lengthAt(j, ".forfeitures");
@@ -472,9 +424,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     // ABI
     // ---------------------------------------------------------------
 
-    /// @dev The `governance_abi`, `view_abi` and `governance_events` entries labelled `staking`
-    /// match the Solidity selectors, calldata and declared events; every entry of the three
-    /// families carries a label this suite or the L1 Inbox suite reads.
     function test_vectors_StakingSelectorsEventsMatchSolidityAbi() external {
         string memory j = LibEtnaVectors.load();
         (, uint256 labelled,) = LibEtnaVectorAbi.labelCounts(j, ".governance_abi");
@@ -622,12 +571,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         );
     }
 
-    /// @dev The staking views at the vector address return `view_abi`'s data: absence for an
-    /// unused key, an unissued bond and an empty seat, the empty snapshot, the deployment's
-    /// minStake and the owner 0xaa digest; once key a1 registers as bond 0 in seat 0, its lookups
-    /// name bond 0 and seat 0, and once forfeited its flag is set. Separately, bonds of 10^14 in
-    /// seat 0 (K1) and 2.5 * 10^14 in seat 2 (K2), seat 1 empty, give the two-seat snapshot at
-    /// block 10.
+    /// @dev `two_seats` is K1 in seat 0 and K2 in seat 2 with seat 1 empty, at block 10.
     function test_views_ReturnTheVectorEncodings() external {
         string memory j = LibEtnaVectors.load();
         _etchVectorStaking(j);
@@ -684,18 +628,14 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     // Helpers: deployment
     // ---------------------------------------------------------------
 
-    /// @dev The base's configuration with the vectors' minStake, so every staking contract this
-    /// suite deploys, the one `setUp` deploys included, has the vector deployment's parameters.
+    /// @dev The base's configuration with the vectors' minStake, `setUp`'s deployment included.
     function _config() internal view override returns (IEtnaStaking.Config memory cfg_) {
         cfg_ = super._config();
         cfg_.minStake = _MIN_STAKE;
     }
 
-    /// @dev Checks that the vector deployment is the base's configuration with the vectors'
-    /// minStake on this L2 chain, then etches the staking implementation at `_VECTOR_IMPL` and an
-    /// EIP-1967 proxy to it at the vector staking address, initializes the proxy to
-    /// `STAKING_OWNER` and makes it `staking`. The token stays this suite's stand-in: no vector
-    /// binds the token address.
+    /// @dev Etches the implementation and a proxy at the vector addresses and makes it `staking`.
+    /// The token stays this suite's stand-in: no vector binds the token address.
     function _etchVectorStaking(string memory _j) private {
         string memory d = ".deployment.";
         assertEq(_uint(_j, d, "l2_chain_id"), block.chainid, "L2 chain");
@@ -721,8 +661,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         assertEq(staking.owner(), STAKING_OWNER, "owner");
     }
 
-    /// @dev Plants `_effStake` as bond `_bondId`'s principal, word 2 of its record at
-    /// keccak256(abi.encode(bondId, T + 260)).
+    /// @dev Plants `_effStake` in word 2 of the bond record at keccak256(abi.encode(id, T + 260)).
     function _setEffStake(uint256 _bondId, uint256 _effStake) private {
         bytes32 slot = bytes32(uint256(keccak256(abi.encode(_bondId, uint256(T) + 260))) + 2);
         vm.store(address(staking), slot, bytes32(_effStake));
@@ -745,9 +684,8 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev Each key's word sits at keccak256(abi.encode(ckAddr, T + 2)). A word gives seat s only
-    /// when holdsSeat (bits 0-7) is 1, seat (bits 8-15) is below 128 and every higher bit is 0;
-    /// every other word gives no seat, which the file writes as null, never as 0.
+    /// @dev A word holds a seat only when bits 0-7 are 1, bits 8-15 are below 128 and higher bits
+    /// are 0; the file writes every other word's seat as null, never 0.
     function _assertKeySeatWords(string memory _j, string memory _s) private view {
         string memory slots = string.concat(_s, "key_seat_slots");
         for (uint256 i; i < LibEtnaVectors.lengthAt(_j, slots); ++i) {
@@ -787,8 +725,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev A record's second word packs ckPrefix (8 bits) then power (64 bits) from the
-    /// least-significant bit, every higher bit zero.
     function _assertRecordWords(string memory _j, string memory _s) private pure {
         string memory rows = string.concat(_s, "record_word2");
         for (uint256 i; i < 2; ++i) {
@@ -806,9 +742,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     // Helpers: block-start cases
     // ---------------------------------------------------------------
 
-    /// @dev Replays the `on_block_start` case at `_p` on a fresh staking contract. The prior calls
-    /// may take penalties but release no seat, so the call's penalty is what slashSink receives
-    /// in the call.
+    /// @dev Prior calls may take penalties but release no seat, so the sink delta is the call's.
     function _replayOnBlockStart(string memory _j, string memory _p) private {
         string memory name = _string(_j, _p, "name");
         staking = _deploy(_caseConfig(_j, _p, name));
@@ -851,8 +785,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         _assertCaseExpect(_j, _p, registered, sinkBefore, name);
     }
 
-    /// @dev The reference configuration with the case's overrides, each one of the six parameters
-    /// of `on_block_start.deployment`.
     function _caseConfig(
         string memory _j,
         string memory _p,
@@ -896,8 +828,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         );
     }
 
-    /// @dev Registers the case's bonds, bond i with the key of its private key and its amount,
-    /// each taking its listed seat; returns their number.
     function _caseRegistrations(
         string memory _j,
         string memory _p,
@@ -918,8 +848,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev Compares the state the case's call left with its `expect`; `_sinkBefore` is
-    /// slashSink's balance before the call.
     function _assertCaseExpect(
         string memory _j,
         string memory _p,
@@ -949,7 +877,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         assertEq(staking.lastGeneration(), _uint(_j, e, "last_generation"), _name);
     }
 
-    /// @dev Every seat's miss count: the listed ones, and zero for every other seat.
     function _assertCaseMissCounts(
         string memory _j,
         string memory _e,
@@ -970,7 +897,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev Every bond's effStake, and its seat unless the call released it.
     function _assertCaseBonds(
         string memory _j,
         string memory _p,
@@ -1008,7 +934,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev All 128 snapshot records: the listed ones, and zero for every other seat.
     function _assertCaseRecords(
         string memory _j,
         string memory _e,
@@ -1045,9 +970,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     // Helpers: votes
     // ---------------------------------------------------------------
 
-    /// @dev Stores the pair's `current_generation` through a block-start call and submits its
-    /// votes as Bob: a double-sign pair must slash the whole stake, any other must revert with the
-    /// error of its reason. Returns whether the pair is a double sign.
+    /// @dev Returns whether the pair is a double sign.
     function _checkPair(
         string memory _j,
         string[] memory _names,
@@ -1077,7 +1000,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         assertEq(token.balanceOf(SLASH_SINK), _MIN_STAKE - bounty, name);
     }
 
-    /// @dev The error a pair that is not a double sign reverts with, by its reason.
     function _errorFor(string memory _reason) private pure returns (bytes4) {
         bytes32 r = keccak256(bytes(_reason));
         if (
@@ -1090,7 +1012,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         revert(string.concat("unknown pair reason ", _reason));
     }
 
-    /// @dev The names of the `votes.cases` items, in order.
     function _voteNames(string memory _j) private view returns (string[] memory names_) {
         names_ = new string[](LibEtnaVectors.lengthAt(_j, ".votes.cases"));
         for (uint256 i; i < names_.length; ++i) {
@@ -1098,7 +1019,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev The vote of the `votes.cases` item named `_name`, with its vector signature.
     function _vectorVote(
         string memory _j,
         string[] memory _names,
@@ -1121,7 +1041,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         v_.blockHash = _bytes(_j, q, "blockHash");
         v_.partsTotal = uint32(_uint(_j, q, "partsTotal"));
         v_.partsHash = _bytes(_j, q, "partsHash");
-        // The staking contract takes the int64 seconds as their two's-complement pattern.
+        // int64 seconds as their two's-complement pattern.
         v_.timestampSeconds = uint64(_uint(_j, q, "timestampSecondsU64"));
         v_.timestampNanos = uint32(_uint(_j, q, "timestampNanos"));
         v_.generation = uint48(_uint(_j, q, "generation"));
@@ -1132,7 +1052,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     // Helpers: encodings
     // ---------------------------------------------------------------
 
-    /// @dev The big-endian integer of `_length` bytes of `_data` from `_offset`.
     function _bigEndian(
         bytes memory _data,
         uint256 _offset,

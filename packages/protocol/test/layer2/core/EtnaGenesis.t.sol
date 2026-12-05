@@ -5,9 +5,8 @@ import { Test } from "forge-std/src/Test.sol";
 import { EtnaSignalService } from "src/shared/signal/EtnaSignalService.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 
-/// @dev Tests the alloc-only Etna genesis builder and its canonical system bytecode in a local
-/// EVM. Execution-client fork activation and block-0 commitments require separate integration
-/// tests.
+/// @dev The Etna genesis builder and its system bytecode in a local EVM; fork activation and
+/// block-0 commitments need integration tests.
 contract EtnaGenesisTest is Test {
     address private constant _ROOTS = 0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02;
     address private constant _HISTORY = 0x0000F90827F1C53a10cb7A02335B175320002935;
@@ -63,11 +62,8 @@ contract EtnaGenesisTest is Test {
         assertFalse(ok, "overwritten timestamp expires");
     }
 
-    /// @dev Vector 5.aa: on a new network the genesis block makes no EIP-4788 call and every later
-    /// block is an Etna block, whose call records its anchor's state root. The L2 SignalService is
-    /// the `EtnaSignalService` with `usesBeaconRoots` true, so with the installed EIP-4788 contract
-    /// it accepts a checkpoint in none of them, and fails closed in a block whose engine skipped
-    /// the write.
+    /// @dev Vector 5.aa: with `usesBeaconRoots` true the SignalService accepts no checkpoint after
+    /// genesis and fails closed in a block whose engine skipped the EIP-4788 write.
     function test_systemContracts_CloseTheSignalServiceCheckpointsAfterGenesis() external {
         _build();
         address anchor = makeAddr("anchor");
@@ -92,8 +88,7 @@ contract EtnaGenesisTest is Test {
         signalService.saveCheckpoint(checkpoint);
     }
 
-    /// @dev Runs the builder CLI through FFI on an empty-alloc base and the stand-in predeploys and
-    /// artifacts of `etna_genesis_fixture.py`, then installs its system contracts.
+    /// @dev Runs the builder CLI through FFI on `etna_genesis_fixture.py` and installs the result.
     /// @return genesis_ The generated genesis JSON.
     function _build() private returns (string memory genesis_) {
         string[] memory command = new string[](4);
@@ -107,14 +102,14 @@ contract EtnaGenesisTest is Test {
         _install(genesis_, _HISTORY);
     }
 
-    /// @dev Returns a per-test file path; Foundry runs tests concurrently.
+    /// @dev A per-test file path; Foundry runs tests concurrently.
     /// @param _kind The file kind, used as a suffix.
     /// @return The path within Foundry's permitted deployments directory.
     function _path(string memory _kind) private pure returns (string memory) {
         return string.concat("deployments/etna-test-", vm.toString(msg.sig), "-", _kind, ".json");
     }
 
-    /// @dev Returns the JSON path of an account's alloc entry.
+    /// @dev The JSON path of an account's alloc entry.
     /// @param _address The account.
     /// @return The JSON path, keyed by the lowercase address.
     function _allocKey(address _address) private pure returns (string memory) {

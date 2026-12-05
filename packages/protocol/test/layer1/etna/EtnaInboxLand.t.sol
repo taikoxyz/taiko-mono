@@ -38,18 +38,15 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         hex"14604657602036036042575f35600143038111"
         hex"604257611fff81430311604257611fff9006545f5260205ff35b5f5ffd5b5f35611fff60014303065500";
 
-    /// @dev The L1 block of the reference block tests.
     uint256 internal constant L1_HEAD = 20_000;
 
-    /// @dev 2^48, the first height a landing record cannot hold.
+    /// @dev The first height a landing record cannot hold.
     uint256 private constant _TWO_POW_48 = 2 ** 48;
 
     // ---------------------------------------------------------------
     // Any height, one leaf per height
     // ---------------------------------------------------------------
 
-    /// @dev A one-block landing (h = p + 1) carries no leaves, its cutHash hashes the empty list
-    /// as keccak256(""), and landings[h] holds three words.
     function test_land_singleBlock_noLeaves() external {
         IEtnaInbox.LandInput memory input = _input(0, 1);
         bytes32[] memory none = _leaves(0, 1);
@@ -75,15 +72,12 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertEq(_inboxWord(slot + 3), 0, "no fourth word");
         assertEq(signalService.getCheckpoint(1).stateRoot, bytes32(uint256(301)), "state root");
 
-        // The next block lands on its own from the new checkpoint.
         _land(1, 2);
         _assertCheckpoint(2, bytes32(uint256(102)));
         assertEq(_inboxWord(_landingSlot(2)), _landingWord1(1, 0, 0), "parent 1");
     }
 
-    /// @dev A competitor settles p + 1 first, a height that was never a grid point. The original
-    /// transaction proving (p, p + 3] still lands unchanged: its leaf at index c - p - 1 = 0 is
-    /// cutLeaf(p + 1) over the competitor's record, and the verifier accepts only its statement.
+    /// @dev A competitor settles p + 1 first; the original (p, p + 3] still lands unchanged.
     function test_land_overlapAtPPlusOne() external {
         uint256 p = 2;
         _land(0, p);
@@ -107,8 +101,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertEq(_inboxWord(_landingSlot(p + 3)), _landingWord1(p + 1, 0, 0), "parent is c");
     }
 
-    /// @dev One proven batch (p, h] lands unchanged from every checkpoint c in [p, h - 1]: its
-    /// statement binds only landings[p], and its leaf at index c - p - 1 matches c's record.
     function test_land_sameBatchFromEveryCheckpoint() external {
         uint256 p = 2;
         uint256 h = 9;
@@ -128,7 +120,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         }
     }
 
-    /// @dev `leaves.length` must be exactly h - p - 1.
     function test_land_revertsOnWrongLeafCount() external {
         _expectLandRevert(_input(0, 3), new bytes32[](1), IEtnaInbox.LeafCountMismatch.selector);
         _expectLandRevert(_input(0, 3), new bytes32[](3), IEtnaInbox.LeafCountMismatch.selector);
@@ -138,9 +129,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _expectLandRevert(_input(0, 7), _leaves(2, 7), IEtnaInbox.LeafCountMismatch.selector);
     }
 
-    /// @dev With c = 4 and p = 2 the leaf at index c - p - 1 = 1 must match c's record; altering
-    /// it reverts before the proof is verified, while altering another index leaves the decision
-    /// to the proof.
+    /// @dev With c = 4 and p = 2 only index c - p - 1 = 1 is checked, before the proof.
     function test_land_revertsOnLeafMismatchAtC() external {
         _land(0, 2);
         _land(2, 4);
@@ -163,10 +152,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _assertCheckpoint(7, bytes32(uint256(107)));
     }
 
-    /// @dev The statement preimage is the 19 static ABI words of appendix A in order, 608 bytes:
-    /// tag, L1 chain id, L2 chain id, Inbox, generation, p, parentHash, parentCometHash, config
-    /// hash, h, lastBlockHash, lastCometHash, lastStateRoot, reference number and hash, blob hashes
-    /// hash, headBefore, headAfter and cutHash. The Inbox verifies exactly its keccak256.
+    /// @dev The statement preimage is the 19 static ABI words of appendix A.
     function test_statement_is608Bytes() external {
         IEtnaInbox.LandInput memory input = _input(0, 3);
         bytes32[] memory leaves = _leaves(0, 3);
@@ -203,7 +189,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertEq(_land(input, leaves), keccak256(preimage), "the Inbox verifies this statement");
     }
 
-    /// @dev `land` takes the seven-field `LandInput` tuple.
     function test_land_SelectorIsTheSevenFieldTuple() external pure {
         assertEq(IEtnaInbox.land.selector, bytes4(0x5185fd7a), "selector");
         assertEq(
@@ -217,8 +202,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         );
     }
 
-    /// @dev `Landed(uint256,uint256,uint256,bytes32,uint8)` is the Inbox's only log of a landing:
-    /// topics p, c and h, and data the cut hash and the statement version.
     function test_land_EmitsLandedWithoutSnapshot() external {
         _land(0, 6);
         IEtnaInbox.LandInput memory input = _input(6, 12);
@@ -251,8 +234,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertEq(count, 1, "one Inbox log");
     }
 
-    /// @dev `cutLeaf(x) = keccak256(abi.encode(x, blockHash, cometHash, forcedHead))`, four words,
-    /// and the Inbox accepts exactly that leaf at c.
     function test_cutLeaf_fourWords() external {
         uint256 x = 5;
         bytes32 bh = keccak256("block hash");
@@ -278,7 +259,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     // Landing and its writes
     // ---------------------------------------------------------------
 
-    /// @dev A downstream checkpoint failure rolls back the record already written by land.
     function test_land_RollbackAfterCheckpointFailure() external {
         vm.mockCallRevert(
             address(signalService),
@@ -296,14 +276,12 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _assertQueue(0, LEAN_FORCED_INCLUSIONS);
     }
 
-    /// @dev The first batch writes the terminal record and retains the start record.
     function test_land_LandsFirstBatch() external {
         IEtnaInbox.LandInput memory input = _input(0, 6);
         bytes32[] memory leaves = _leaves(0, 6);
         assertEq(leaves.length, 5, "the leaves of 1 to 5");
         assertEq(_inbox().l2ChainId(), L2_CHAIN_ID, "statement L2 chain id");
 
-        // `_land` expects `Landed(0, 0, 6, cutHash, 1)` and one verifier call.
         _land(input, leaves);
 
         _assertCheckpoint(6, bytes32(uint256(106)));
@@ -317,8 +295,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertEq(saved.stateRoot, bytes32(uint256(306)), "signal state root");
     }
 
-    /// @dev Proving (0, 12] after (0, 6] landed: parentHash, parentCometHash and headBefore come
-    /// from `landings(0)`, not from the checkpoint at 6; the new record's parent is the actual c.
     function test_land_StatementBindsOriginNotCheckpoint() external {
         _land(0, 6);
         IEtnaInbox.LandInput memory input = _input(0, 12);
@@ -346,8 +322,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _land(0, 6);
     }
 
-    /// @dev Lean `protocol_fee_is_preserved_by_landing`: with four entries saved, landing (0, 6]
-    /// consumes one and moves no ETH.
+    /// @dev Lean `protocol_fee_is_preserved_by_landing`.
     function test_land_DoesNotMoveFees() external {
         uint256 fees = inboxProxy.balance;
         fees += _saveForcedInclusions(1);
@@ -388,23 +363,18 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     function test_land_RevertWhen_ParentOutsideGenerationStartAndCheckpoint() external {
         bytes32[] memory none = new bytes32[](0);
         _land(0, 6);
-        // p above c.
         _expectLandRevert(_input(12, 18), none, IEtnaInbox.InvalidRange.selector);
 
-        // Generation 1 starts at c = 6, as a recovery there would leave it.
         _plantGeneration(1, 6);
         assertEq(_inbox().generationStartHeight(), 6, "start height");
         _expectLandRevert(_input(0, 12), _leaves(0, 12), IEtnaInbox.InvalidRange.selector);
 
-        // The start height is a valid origin; the statement and record carry generation 1.
         _land(6, 12);
         _assertLanding(12, _record(6, 1, 2, 12));
         _expectLandRevert(_input(0, 18), _leaves(0, 18), IEtnaInbox.InvalidRange.selector);
     }
 
-    /// @dev `h < 2^48` is part of the range check: 2^48 is rejected by the range check before the
-    /// batch size check, even at the largest allowed batch size, and from a checkpoint just below
-    /// the limit 2^48 - 1 lands.
+    /// @dev `h < 2^48` is checked before the batch size.
     function test_land_RevertWhen_HeightReaches2Pow48() external {
         bytes32[] memory none = new bytes32[](0);
         uint256 h = _TWO_POW_48;
@@ -447,8 +417,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         );
     }
 
-    /// @dev `h - p <= maxBatchBlocks`, inclusive: with the minimum of one block (0, 1] lands and
-    /// (0, 2] does not; with 1000, 1000 lands and 1001 does not.
     function test_land_RevertWhen_BatchTooLarge() external {
         assertEq(MAX_BATCH_BLOCKS, 1000, "maxBatchBlocks");
         _expectLandRevert(_input(0, 1001), _leaves(0, 1001), IEtnaInbox.BatchTooLarge.selector);
@@ -469,12 +437,8 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _assertCheckpoint(1000, bytes32(uint256(1100)));
     }
 
-    /// @dev A landing at the cap of 12,952 blocks, with 12,951 leaves, six blobs and a
-    /// 4 KiB proof, fits one transaction under the EIP-7825 cap of 2^24 gas. Counting every
-    /// calldata byte as non-zero, standard pricing (16 gas per byte) plus the measured execution
-    /// stays below the EIP-7623 floor (40 gas per byte), so the floor sets the transaction's gas
-    /// and `test_maxBatchBlocksLimit_FitsOneTransaction` derives the cap from it. The mock verifier
-    /// costs almost nothing; the logged margin is what a real verifier may use.
+    /// @dev Six blobs and a 4 KiB proof at the cap. Counting every calldata byte as non-zero, the
+    /// EIP-7623 floor sets the gas; the logged margin is what a real verifier may use.
     function test_land_AtTheBatchCapFitsOneTransaction() external {
         uint256 h = MAX_BATCH_BLOCKS_CAP;
         _upgradeWithMaxBatchBlocks(MAX_BATCH_BLOCKS_CAP);
@@ -513,9 +477,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _expectLandRevert(_input(6, 18), _leaves(6, 18), IEtnaInbox.MissingOrigin.selector);
     }
 
-    /// @dev Unreachable through `land` and `recover`: records above a generation's start height
-    /// are all its own. The state is planted: generation 1 starting at 6 while c = 12 holds a
-    /// generation-0 record. Only the start height itself is exempt.
+    /// @dev Unreachable through `land` and `recover`, so the state is planted.
     function test_land_RevertWhen_ForeignGeneration() external {
         _land(0, 6);
         _land(6, 12);
@@ -538,8 +500,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _expectLandRevert(_input(0, 18), _leaves(0, 12), IEtnaInbox.LeafCountMismatch.selector);
     }
 
-    /// @dev Unreachable through `land` and `recover`: c's recorded head always equals the queue
-    /// head. The queue head is planted on either side of it.
+    /// @dev Unreachable through `land` and `recover`, so the queue head is planted.
     function test_land_RevertWhen_ForcedInclusionHeadMismatch() external {
         _land(0, 6);
         _plantQueue(0, LEAN_FORCED_INCLUSIONS);
@@ -552,8 +513,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         );
     }
 
-    /// @dev The leaf at c must match c's record in all four words; it is checked while the
-    /// verifier rejects everything, so the leaf check runs before the proof.
+    /// @dev The verifier rejects everything, so the leaf check must run before the proof.
     function test_land_RevertWhen_FrontierLeafDiffers() external {
         _land(0, 6);
         landVerifier.setRejects(true);
@@ -571,12 +531,10 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         leaves[5] = _leafOf(6, el, comet, head + 1);
         _expectLandRevert(input, leaves, IEtnaInbox.FrontierLeafMismatch.selector);
 
-        // With the honest leaf only the proof fails.
         leaves[5] = _leaf(6);
         _expectLandRevert(input, leaves, MockLandProofVerifier.ProofRejected.selector);
     }
 
-    /// @dev Only the leaf at c is checked; the other leaves only feed cutHash.
     function test_land_ChecksOnlyTheLeafAtTheCheckpoint() external {
         bytes32 garbage = keccak256("not a cut leaf");
         uint256 fresh = vm.snapshotState();
@@ -615,7 +573,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         input.forcedInclusionHead = LEAN_FORCED_INCLUSIONS + 1;
         _expectLandRevert(input, leaves, IEtnaInbox.InvalidForcedInclusionHead.selector);
 
-        // Both ends are inclusive: no advance, and an advance to the tail.
         uint256 beforeLanding = vm.snapshotState();
         input.forcedInclusionHead = 1;
         _land(input, leaves);
@@ -626,7 +583,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _assertQueue(LEAN_FORCED_INCLUSIONS, LEAN_FORCED_INCLUSIONS);
         vm.revertToState(beforeLanding);
 
-        // An advance beyond h - c = 6 with enough entries queued.
+        // Beyond h - c = 6 with enough entries queued.
         _saveForcedInclusions(5);
         input.forcedInclusionHead = 8;
         _expectLandRevert(input, leaves, IEtnaInbox.InvalidForcedInclusionHead.selector);
@@ -635,8 +592,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _assertQueue(7, 8);
     }
 
-    /// @dev c = 6 with head 0, h = 12 and tail 10, proved from p = 0: the advance is bounded by
-    /// h - c = 6, not h - p = 12.
+    /// @dev Proved from p = 0 with c = 6: bounded by h - c = 6, not h - p = 12.
     function test_land_HeadAdvanceIsBoundedByHMinusC() external {
         _saveForcedInclusions(7);
         IEtnaInbox.LandInput memory first = _input(0, 6);
@@ -720,8 +676,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         );
     }
 
-    /// @dev `l1ReferenceBlockNumber` is a full word: a value whose low 64 bits name a recent block
-    /// with a hash is still not in the past.
+    /// @dev The low 64 bits name a recent block; the full word must still be rejected.
     function test_land_RevertWhen_ReferenceNumberIsAtLeast2Pow64() external {
         uint256 recent = block.number - 1;
         vm.setBlockhash(recent, keccak256("recent"));
@@ -769,8 +724,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _land(6, 12);
     }
 
-    /// @dev The statement binds every blob hash in index order: a reordered or shorter list is a
-    /// different statement.
     function test_land_BindsEveryBlobHashInOrder() external {
         bytes32[] memory leaves = _leaves(0, 6);
         IEtnaInbox.LandInput memory input = _input(0, 6);
@@ -813,8 +766,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         signalService.getCheckpoint(6);
     }
 
-    /// @dev Before `init` the proxy on the `EtnaInbox` implementation rejects `land` and nothing
-    /// is written: c = 0 forces p = 0, and landings[0] is unwritten.
+    /// @dev c = 0 forces p = 0, and landings[0] is unwritten before `init`.
     function test_land_RevertWhen_NotInitialized() external {
         _deployFreshInbox(false);
         _inbox().upgradeTo(address(inboxImpl));
@@ -835,8 +787,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         signalService.getCheckpoint(6);
     }
 
-    /// @dev `land` holds the reentrancy lock it shares with `recover` until it returns: a
-    /// SignalService stand-in sees it held and its re-entry fails.
     function test_land_HoldsTheReentrancyLock() external {
         LockProbeSignalService probe = new LockProbeSignalService();
         IEtnaInbox.Config memory config = _defaultConfig();
@@ -859,9 +809,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertFalse(_inbox().inNonReentrant(), "released after the landing");
     }
 
-    /// @dev `land` calls nothing but the verifier (static), the EIP-2935 history contract
-    /// (static, only for a reference 257-8191 blocks back) and the SignalService, and sends no
-    /// ETH.
+    /// @dev The history contract is called only for a reference 257-8191 blocks back.
     function test_land_CallsOnlyTheVerifierHistoryAndSignalService() external {
         vm.roll(L1_HEAD);
         _setReference(L1_HEAD - 257, keccak256("history 257"));
@@ -912,7 +860,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         vm.store(HISTORY_STORAGE, bytes32(_number % 8191), _hash);
     }
 
-    /// @dev Word `_i` of `_data`.
     function _word(bytes memory _data, uint256 _i) private pure returns (bytes32 word_) {
         assembly {
             word_ := mload(add(_data, add(32, mul(_i, 32))))

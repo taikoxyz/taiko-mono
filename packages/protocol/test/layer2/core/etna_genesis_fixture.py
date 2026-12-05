@@ -40,7 +40,7 @@ ADDRESSES = {
     "EtnaStaking": "0x1670010000000000000000000000000000010003",
     "EtnaStakingImpl": "0x0167001000000000000000000000000000010003",
 }
-# The example devnet's EtnaStaking parameters, as the configuration writes them: decimal strings.
+# The example devnet's EtnaStaking parameters.
 STAKING = {
     "minStake": "1000000000000000000000000",
     "vpUnit": "1000000000",
@@ -52,34 +52,27 @@ STAKING = {
     "slashBountyBps": "1000",
     "forfeitBps": "1000",
 }
-# The devnet premint: one minStake to each of two accounts, with the account's `_balances` slot,
-# `cast index address <account> 301`.
+# (account, amount, `_balances` slot from `cast index address <account> 301`).
 PREMINT = (
     ("0x00000000000000000000000000000000000b0b01", 10**24,
      "0xb43779fb31257a5e2eabd4e39d4171a06a27f87597d295849362041ab97313a9"),
     ("0x00000000000000000000000000000000000b0b02", 10**24,
      "0xa383dce1425d05d1db447f980875e8c15a802f482b633fa02175ff234984440f"),
 )
-# An account outside the premint, and its `_balances` slot.
 OTHER_ACCOUNT = "0x00000000000000000000000000000000000ca401"
 OTHER_BALANCE_SLOT = "0x153c7b7ea981f9e6ff544915013566ee8cd7a62195cf037e75c92d7894b13dcd"
 # `cast keccak` of slot 456: the token's first total-supply checkpoint.
 CHECKPOINT_SLOT = "0x8cdee82cb3ac6d59f1f417405a3eecf497b31f3d06d4c506f96deb67789f61e9"
-# The ERC20Vault's `bridgedToCanonical[bridged TAIKO]` struct, `cast index address <token> 301`,
-# and `canonicalToBridged[L1_CHAIN_ID][L1_TAIKO_TOKEN]`, the address index into
-# `cast index uint256 3151908 302`.
+# The vault's `bridgedToCanonical[token]` and `canonicalToBridged[L1_CHAIN_ID][L1_TAIKO_TOKEN]`.
 CANONICAL_SLOT = "0x2828bdcf09ddee99ec7f9f6aa10bdcd0a1ff5817f60a46ad8fc4f04a713816ad"
 BRIDGED_SLOT = "0x43598beea7f739cd835268351273b0b7718e965243455a90bd5f7ee089a46ad4"
-# Solidity's storage words of the short strings "Taiko Token", "TAIKO" and "1": the bytes
-# left-aligned and twice the length in the lowest byte.
+# Solidity short-string storage words of "Taiko Token", "TAIKO" and "1".
 TAIKO_TOKEN_WORD = "0x5461696b6f20546f6b656e000000000000000000000000000000000000000016"
 TAIKO_WORD = "0x5441494b4f00000000000000000000000000000000000000000000000000000a"
 VERSION_WORD = "0x3100000000000000000000000000000000000000000000000000000000000002"
 # The EtnaStaking namespace's first word, its snapshot height.
 STAKING_NAMESPACE = "0x5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19e00"
-# AST ids of the stand-in immutables, by the contract that declares them: UUPS `__self`,
-# EssentialContract `__resolver`, then each implementation's own. EtnaSignalService declares
-# `usesBeaconRoots` and inherits the other SignalService immutables.
+# AST ids of the stand-in immutables, by the contract that declares them.
 IDS = {
     "UUPSUpgradeable": {"__self": 13},
     "EssentialContract": {"__resolver": 14},
@@ -244,7 +237,6 @@ def predeploys(staking=None, token=None, premint=PREMINT, **overrides):
         "_authorizedSyncer": address_word(ADDRESSES["TaikoAnchor"]),
         "_remoteSignalService": address_word(L1_SIGNAL_SERVICE),
         "pauser": word(0),
-        # A `bool` immutable is a 32-byte word: 1 for true.
         "usesBeaconRoots": word(1),
     }
     anchor = dict(shared, __self=address_word(ADDRESSES["TaikoAnchorImpl"]), __resolver=word(0))
@@ -269,10 +261,9 @@ def predeploys(staking=None, token=None, premint=PREMINT, **overrides):
     }
     token_values.update(token or {})
     stand_ins = artifacts()
-    # An implementation's constructor leaves `_initialized` 255, so it can never be initialized.
     disabled = {word(0): word(255)}
     return {
-        # The generator also writes the Anchor's `_blockState` (slots 256 and 257) as zeros.
+        # The generator also writes zeros to the Anchor's `_blockState`.
         ADDRESSES["TaikoAnchor"]: proxy(ADDRESSES["TaikoAnchorImpl"],
                                         extra={word(256): word(0), word(257): word(0)}),
         ADDRESSES["TaikoAnchorImpl"]: {
@@ -280,7 +271,7 @@ def predeploys(staking=None, token=None, premint=PREMINT, **overrides):
         ADDRESSES["SignalService"]: proxy(ADDRESSES["SignalServiceImpl"]),
         ADDRESSES["SignalServiceImpl"]: {
             "balance": "0x0", "code": runtime(stand_ins["EtnaSignalService"], signal)},
-        # `init` writes only `__paused` (1, not paused) in slot 201 of the two Etna proxies.
+        # `init` writes only `__paused` (1, not paused) in the Etna proxies' slot 201.
         ADDRESSES["EtnaStaking"]: proxy(ADDRESSES["EtnaStakingImpl"], owner=STAKING_OWNER,
                                         flags=0x0100),
         ADDRESSES["EtnaStakingImpl"]: {
@@ -291,7 +282,6 @@ def predeploys(staking=None, token=None, premint=PREMINT, **overrides):
         ADDRESSES["BridgedTaikoTokenImpl"]: {
             "balance": "0x0", "code": runtime(stand_ins["BridgedTaikoToken"], token_values),
             "storage": dict(disabled)},
-        # A paused vault, as the generator writes it, holding the TAIKO mapping.
         ADDRESSES["ERC20Vault"]: proxy(ERC20_VAULT_IMPL, flags=0x0201, extra=vault_mapping()),
     }
 

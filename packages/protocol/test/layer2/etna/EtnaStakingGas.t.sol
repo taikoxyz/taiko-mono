@@ -8,19 +8,13 @@ import { LibCometVote } from "src/layer2/etna/libs/LibCometVote.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 /// @title EtnaStakingOnBlockStartGasBase
-/// @notice Gas snapshots of the block-start call with all 128 seats occupied, every bit set and
-/// every seated bond's count reaching a multiple of missLimit, missReleaseLimit or both in the same
-/// call; each must stay below the 30,000,000 gas of the call's frame.
-/// @dev `setUp` registers the bonds and makes any earlier call, and the measured test is a
-/// separate transaction. The measured call therefore finds the staking and token storage cold
-/// and pays for each write against the storage `setUp` committed, as a block's call does. A test
-/// reads no staking or token storage before the measured call, since a read would warm it.
+/// @notice Gas snapshots of the block-start call with all 128 seats occupied and every bit set;
+/// each must stay below the call's 30,000,000 gas frame.
+/// @dev The measured test is a separate transaction from `setUp`, so it finds storage cold; a
+/// test reads no staking or token storage before the measured call.
 abstract contract EtnaStakingOnBlockStartGasBase is EtnaStakingTestBase {
-    /// @dev The gas the execution layer gives the call's frame.
     uint256 internal constant FRAME_GAS = 30_000_000;
 
-    /// @dev Deploys a staking contract with `_missLimit` and `_missReleaseLimit` and seats 128
-    /// bonds of `_stake` each.
     function _seatEveryBond(
         uint256 _missLimit,
         uint256 _missReleaseLimit,
@@ -37,8 +31,7 @@ abstract contract EtnaStakingOnBlockStartGasBase is EtnaStakingTestBase {
         }
     }
 
-    /// @dev Measures, as `_label`, the next block's call with every bit set, which must succeed
-    /// below the frame gas and penalize every one of the 128 bonds of `_stake`.
+    /// @dev Measures the next block's call with every bit set; all 128 bonds must be penalized.
     function _measure(string memory _label, uint256 _stake) internal {
         bytes memory data =
             abi.encodeCall(IEtnaStaking.onBlockStart, (uint48(1), type(uint128).max));
@@ -54,22 +47,17 @@ abstract contract EtnaStakingOnBlockStartGasBase is EtnaStakingTestBase {
         assertEq(token.balanceOf(SLASH_SINK), N_MAX * (_stake / 10), "every bond penalized");
     }
 
-    /// @dev Returns the word at T + `_offset`.
     function _word(uint256 _offset) internal view returns (uint256) {
         return uint256(vm.load(address(staking), bytes32(uint256(T) + _offset)));
     }
 }
 
 /// @title EtnaStakingOnBlockStartWorstCaseGasTest
-/// @notice The worst case. missLimit is 1 and no call has run since the 128 registrations, so the
-/// measured call penalizes every bond, each bond of 2m keeps its seat, and every one of the 256
-/// snapshot record words, slashSink's balance and the 8 miss-count words go from zero to nonzero,
-/// since a penalty leaves its count as it is.
+/// @notice The worst case: missLimit 1, so every bond is penalized and keeps its seat, and the
+/// 256 record words, slashSink's balance and the 8 miss-count words all go zero to nonzero.
 contract EtnaStakingOnBlockStartWorstCaseGasTest is EtnaStakingOnBlockStartGasBase {
-    /// @dev The EIP-170 contract size limit in bytes.
     uint256 private constant _EIP170_LIMIT = 24_576;
 
-    /// @dev The EIP-1967 implementation slot.
     bytes32 private constant _IMPLEMENTATION_SLOT =
         bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1);
 
@@ -97,7 +85,6 @@ contract EtnaStakingOnBlockStartWorstCaseGasTest is EtnaStakingOnBlockStartGasBa
         );
     }
 
-    /// @dev The implementation stays deployable under EIP-170.
     function test_size_EtnaStakingBelowEip170() external {
         address impl = address(uint160(uint256(vm.load(address(staking), _IMPLEMENTATION_SLOT))));
         assertGt(impl.code.length, 0, "the proxy's implementation");
@@ -107,9 +94,8 @@ contract EtnaStakingOnBlockStartWorstCaseGasTest is EtnaStakingOnBlockStartGasBa
 }
 
 /// @title EtnaStakingOnBlockStartReleaseSeatsGasTest
-/// @notice Every bond of m loses 10% and releases its seat, one key decompression each. missLimit
-/// is 2 and `setUp` makes a call with every bit set first, so the measured call clears 256
-/// nonzero snapshot record words.
+/// @notice Every bond of m loses 10% and releases its seat; the measured call clears 256 nonzero
+/// snapshot record words.
 contract EtnaStakingOnBlockStartReleaseSeatsGasTest is EtnaStakingOnBlockStartGasBase {
     function setUp() public override {
         super.setUp();
@@ -133,9 +119,8 @@ contract EtnaStakingOnBlockStartReleaseSeatsGasTest is EtnaStakingOnBlockStartGa
 }
 
 /// @title EtnaStakingOnBlockStartReleaseLimitGasTest
-/// @notice Every bond of 2m reaches missLimit and missReleaseLimit, both 2, in the same call: each
-/// loses 10%, stays above m and then releases its seat, one key decompression each. `setUp` makes
-/// a call with every bit set first, so the measured call clears 256 nonzero snapshot record words.
+/// @notice Every bond of 2m reaches missLimit and missReleaseLimit (both 2) in the same call,
+/// stays above m and releases its seat; the measured call clears 256 nonzero record words.
 contract EtnaStakingOnBlockStartReleaseLimitGasTest is EtnaStakingOnBlockStartGasBase {
     function setUp() public override {
         super.setUp();
@@ -162,7 +147,6 @@ contract EtnaStakingOnBlockStartReleaseLimitGasTest is EtnaStakingOnBlockStartGa
     }
 }
 
-/// @dev The snapshot groups of the six staking transactions, one file each.
 string constant REGISTER_GAS = "EtnaStakingRegisterGasTest";
 string constant TOP_UP_GAS = "EtnaStakingTopUpGasTest";
 string constant REQUEST_EXIT_GAS = "EtnaStakingRequestExitGasTest";
@@ -171,36 +155,24 @@ string constant SLASH_GAS = "EtnaStakingSlashGasTest";
 string constant FORFEIT_GAS = "EtnaStakingForfeitGasTest";
 
 /// @title EtnaStakingOperationGasBase
-/// @notice Gas snapshots of the six staking transactions with cold storage and every one of the
-/// 128 seats occupied, seats 0 to 127 by bonds 0 to 127 of m each, all owned by Bob. Each
-/// operation is measured on the seats as setUp leaves them and again after another operation
-/// changed them.
-/// @dev `setUp` seats the bonds, makes every earlier operation and builds any calldata that reads
-/// the staking contract, such as a registration's proof of possession. The measured test is a
-/// separate transaction that touches no contract before the measured call, so that call finds
-/// the implementation, the token and every slot cold and pays for each write against the storage
-/// setUp committed. Cooling would not do instead: the `cool` cheatcode marks an account's storage
-/// cold but not the account. A snapshot is the gas of the call's frame, before refunds, as
-/// `vm.snapshotGasLastCall` records it; it leaves out the transaction's intrinsic and calldata
-/// gas. Token transfers are those of the stand-in ERC-20.
+/// @notice Gas snapshots of the six staking transactions with cold storage and all 128 seats held
+/// by bonds 0 to 127 of m each, all owned by Bob.
+/// @dev The measured test is a separate transaction that touches no contract before the call
+/// (`cool` would leave the account warm). A snapshot is the frame's gas before refunds, without
+/// intrinsic and calldata gas.
 abstract contract EtnaStakingOperationGasBase is EtnaStakingTestBase {
-    /// @dev The highest seat.
     uint8 internal constant LAST_SEAT = 127;
 
-    /// @dev The consensus keys of two newcomers; bond i has key i + 1.
+    /// @dev Bond i has key i + 1.
     uint256 internal constant NEW_KEY = 129;
     uint256 internal constant NEXT_KEY = 130;
 
-    /// @dev A withdrawal recipient that holds no token.
     address internal constant RECIPIENT = address(0xBEEF);
 
-    /// @dev The incident id the DAO publishes.
     bytes32 internal constant INCIDENT = keccak256("incident");
 
-    /// @dev The measured registration's calldata, built in setUp.
     bytes internal registerData;
 
-    /// @dev Deploys a staking contract with `_missLimit` and seats bonds 0 to 127 of m each.
     function _seatEveryBond(uint256 _missLimit) internal {
         IEtnaStaking.Config memory cfg = _config();
         cfg.missLimit = _missLimit;
@@ -210,23 +182,19 @@ abstract contract EtnaStakingOperationGasBase is EtnaStakingTestBase {
         }
     }
 
-    /// @dev Mints `_amount` to `_staker`, who approves exactly that for `staking`, so the
-    /// measured transfer also spends the allowance.
+    /// @dev Approves exactly `_amount`, so the measured transfer also spends the allowance.
     function _fundExact(address _staker, uint256 _amount) internal {
         token.mint(_staker, _amount);
         vm.prank(_staker);
         token.approve(address(staking), _amount);
     }
 
-    /// @dev The call by which `_owner` registers the consensus key of `_pk` with m. It reads the
-    /// staking contract, so only setUp builds it.
+    /// @dev Reads the staking contract, so only setUp builds it.
     function _registerCall(uint256 _pk, address _owner) internal returns (bytes memory) {
         bytes memory pop = EtnaVoteKeys.popSig(_pk, staking, _owner);
         return abi.encodeCall(IEtnaStaking.register, (EtnaTestKeys.publicKey(_pk), MIN_STAKE, pop));
     }
 
-    /// @dev Two generation-0 precommits for different blocks at the same height and round,
-    /// signed by `_pk` under the chain id of the base's deployment.
     function _conflictingVotes(uint256 _pk)
         internal
         pure
@@ -238,21 +206,17 @@ abstract contract EtnaStakingOperationGasBase is EtnaStakingTestBase {
         b_ = EtnaVoteKeys.signVote(_pk, _precommit(keccak256("block b")), chainId);
     }
 
-    /// @dev Bob reports the double sign of bond `_bondId`.
     function _slash(uint256 _bondId) internal {
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflictingVotes(_bondId + 1);
         vm.prank(Bob);
         staking.slashDoubleSign(_bondId, a, b);
     }
 
-    /// @dev The staking owner forfeits bond `_bondId`.
     function _forfeit(uint256 _bondId) internal {
         vm.prank(STAKING_OWNER);
         staking.forfeit(_bondId, INCIDENT, block.timestamp);
     }
 
-    /// @dev Measures, as `_name` in `_group`, the call `_data` from `_caller` against cold
-    /// storage, which must succeed.
     function _measure(
         string memory _group,
         string memory _name,
@@ -265,8 +229,6 @@ abstract contract EtnaStakingOperationGasBase is EtnaStakingTestBase {
         assertTrue(ok, _name);
     }
 
-    /// @dev Measures, as `_name` in `_group`, the call `_data` from `_caller` against cold
-    /// storage, which must revert with `_error`.
     function _measureRevert(
         string memory _group,
         string memory _name,
@@ -281,7 +243,6 @@ abstract contract EtnaStakingOperationGasBase is EtnaStakingTestBase {
         assertEq(returnData, abi.encodeWithSelector(_error), _name);
     }
 
-    /// @dev Makes the call and snapshots its gas.
     function _measureCall(
         string memory _group,
         string memory _name,
@@ -298,8 +259,6 @@ abstract contract EtnaStakingOperationGasBase is EtnaStakingTestBase {
         emit log_named_uint(_name, gasUsed);
     }
 
-    /// @dev An unsigned precommit at height 1000, round 3 and generation 0, timestamped
-    /// 1,700,000,000.000000123, for `_blockHash` with a one-part part set header.
     function _precommit(bytes32 _blockHash) private pure returns (IEtnaStaking.Vote memory v_) {
         v_.voteType = 2;
         v_.height = 1000;
@@ -318,8 +277,7 @@ abstract contract EtnaStakingOperationGasBase is EtnaStakingTestBase {
 // ---------------------------------------------------------------
 
 /// @title EtnaStakingRegisterGasTest
-/// @notice Carol registers a new key with m into seat 127, the last empty seat, which bond 127's
-/// exit freed.
+/// @notice Carol registers into seat 127, the last empty seat.
 contract EtnaStakingRegisterGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
@@ -338,7 +296,6 @@ contract EtnaStakingRegisterGasTest is EtnaStakingOperationGasBase {
 }
 
 /// @title EtnaStakingRegisterNoEmptySeatGasTest
-/// @notice Carol's registration reverts `NoEmptySeat` with every seat held.
 contract EtnaStakingRegisterNoEmptySeatGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
@@ -362,8 +319,7 @@ contract EtnaStakingRegisterNoEmptySeatGasTest is EtnaStakingOperationGasBase {
 }
 
 /// @title EtnaStakingRegisterAfterSeatChangesGasTest
-/// @notice After bond 127's exit, Carol's bond 128 taking seat 127 and a double-sign slash of
-/// bond 0 releasing seat 0, David registers into seat 0.
+/// @notice David registers into seat 0 after seats 127 and 0 changed hands.
 contract EtnaStakingRegisterAfterSeatChangesGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
@@ -388,8 +344,7 @@ contract EtnaStakingRegisterAfterSeatChangesGasTest is EtnaStakingOperationGasBa
 // ---------------------------------------------------------------
 
 /// @title EtnaStakingTopUpGasTest
-/// @notice missLimit is 1, and a block-start call with bit 127 set took m / 10 from bond 127,
-/// which released seat 127 below m. Bob tops it up by m / 10, which gives it seat 127 again.
+/// @notice Bob tops up bond 127, which a penalty left below m, back into seat 127.
 contract EtnaStakingTopUpGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
@@ -409,8 +364,7 @@ contract EtnaStakingTopUpGasTest is EtnaStakingOperationGasBase {
 }
 
 /// @title EtnaStakingTopUpAfterSeatChangesGasTest
-/// @notice As `EtnaStakingTopUpGasTest`, and bond 0's exit then released seat 0, so the top-up
-/// gives bond 127 seat 0.
+/// @notice As `EtnaStakingTopUpGasTest`, but bond 0's exit freed seat 0, so bond 127 takes it.
 contract EtnaStakingTopUpAfterSeatChangesGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
@@ -434,7 +388,6 @@ contract EtnaStakingTopUpAfterSeatChangesGasTest is EtnaStakingOperationGasBase 
 // ---------------------------------------------------------------
 
 /// @title EtnaStakingRequestExitGasTest
-/// @notice Bob requests the exit of the bond in seat 0 and, separately, of the bond in seat 127.
 contract EtnaStakingRequestExitGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
@@ -463,8 +416,7 @@ contract EtnaStakingRequestExitGasTest is EtnaStakingOperationGasBase {
 }
 
 /// @title EtnaStakingRequestExitAfterSeatChangesGasTest
-/// @notice After a forfeiture of bond 0 released seat 0 and Carol's bond 128 took it, Carol
-/// requests the exit of bond 128.
+/// @notice Carol requests the exit of bond 128, which took seat 0 after bond 0's forfeiture.
 contract EtnaStakingRequestExitAfterSeatChangesGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
@@ -489,8 +441,7 @@ contract EtnaStakingRequestExitAfterSeatChangesGasTest is EtnaStakingOperationGa
 // ---------------------------------------------------------------
 
 /// @title EtnaStakingSlashGasTest
-/// @notice David, holding no token, reports the double sign of the bond in seat 0 and,
-/// separately, of the bond in seat 127; slashSink holds no token before.
+/// @notice The reporter and slashSink hold no token before the slash.
 contract EtnaStakingSlashGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
@@ -518,8 +469,7 @@ contract EtnaStakingSlashGasTest is EtnaStakingOperationGasBase {
 }
 
 /// @title EtnaStakingSlashAfterSeatChangesGasTest
-/// @notice After bond 127's exit and Carol's bond 128 taking seat 127, David reports the double
-/// sign of bond 128.
+/// @notice David reports bond 128, which took seat 127 after bond 127's exit.
 contract EtnaStakingSlashAfterSeatChangesGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
@@ -545,12 +495,8 @@ contract EtnaStakingSlashAfterSeatChangesGasTest is EtnaStakingOperationGasBase 
 // ---------------------------------------------------------------
 
 /// @title EtnaStakingForfeitGasTest
-/// @notice The staking owner forfeits the bond in seat 0 and, separately, the bond in seat 127;
-/// slashSink holds no token before.
-/// @dev The forfeiture reaches the staking contract through an L1 -> L2 governance message,
-/// whose L2 leg is the owner, `DelegateController`, executing the bridged call. The snapshot is
-/// that call alone, from the owner; it leaves out the message's L1 leg, the L2 bridge's message
-/// processing and the controller's dispatch.
+/// @notice The snapshot is the owner's call alone, without the L1 leg, the L2 bridge's message
+/// processing and the `DelegateController` dispatch.
 contract EtnaStakingForfeitGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
@@ -580,9 +526,7 @@ contract EtnaStakingForfeitGasTest is EtnaStakingOperationGasBase {
 }
 
 /// @title EtnaStakingForfeitAfterSeatChangesGasTest
-/// @notice After a double-sign slash of bond 127 released seat 127 and Carol's bond 128 took it,
-/// the staking owner forfeits bond 128.
-/// @dev Measured as `EtnaStakingForfeitGasTest` is: the owner's call alone.
+/// @notice The staking owner forfeits bond 128, which took seat 127 after bond 127's slash.
 contract EtnaStakingForfeitAfterSeatChangesGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
@@ -607,8 +551,7 @@ contract EtnaStakingForfeitAfterSeatChangesGasTest is EtnaStakingOperationGasBas
 // ---------------------------------------------------------------
 
 /// @title EtnaStakingWithdrawGasTest
-/// @notice Bond 0's exit released seat 0 `withdrawalDelay` blocks ago; Bob withdraws its whole
-/// balance, m, to a recipient that holds no token.
+/// @notice Bob withdraws bond 0's whole balance, m, to a recipient that holds no token.
 contract EtnaStakingWithdrawGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
@@ -629,8 +572,7 @@ contract EtnaStakingWithdrawGasTest is EtnaStakingOperationGasBase {
 }
 
 /// @title EtnaStakingWithdrawAfterSeatChangesGasTest
-/// @notice A forfeiture of bond 127 released seat 127 and Carol's bond 128 took it;
-/// `withdrawalDelay` blocks later Bob withdraws bond 127's remaining 9m / 10.
+/// @notice Bob withdraws bond 127's remaining 9m / 10 after its forfeiture.
 contract EtnaStakingWithdrawAfterSeatChangesGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();

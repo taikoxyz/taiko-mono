@@ -47,9 +47,7 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         assertEq(new EtnaStaking(cfg).nMax(), 128, "128 seats");
     }
 
-    /// @dev minStake has no bound tied to TAIKO's 10^27 supply (STAKE-4.1-14a, START-10-12,
-    /// PARAM-11-7): the reference 1,000,000 TAIKO with 128 seats deploys, as does minStake equal
-    /// to vpUnit, while one base unit below vpUnit still reverts.
+    /// @dev minStake has no bound tied to TAIKO's supply (STAKE-4.1-14a, START-10-12, PARAM-11-7).
     function test_constructor_AcceptsMinStakeOfAnySizeFromVpUnit() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.nMax = 128;
@@ -75,8 +73,7 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         assertEq(new EtnaStaking(cfg).vpUnit(), 867_361_738, "at the bound");
     }
 
-    /// @dev 12.g: vpUnit and minStake both at the vpUnit bound, 867,361,738 base units, deploy;
-    /// both bounds are inclusive. One base unit less of minStake reverts.
+    /// @dev Vector 12.g: both bounds are inclusive.
     function test_constructor_AcceptsVpUnitAndMinStakeBothAtTheBound() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.vpUnit = 867_361_738;
@@ -190,9 +187,7 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         _assertInvalidConfig(cfg, "l1 chain id");
     }
 
-    /// @dev A bridged token may refuse transfers to its own address, which would make every
-    /// slash, forfeiture and penalty transfer revert, and with it every block-start call that
-    /// penalizes a bond.
+    /// @dev A token refusing transfers to itself would make every slash and penalty revert.
     function test_constructor_RevertWhen_SlashSinkIsToken() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.slashSink = cfg.token;

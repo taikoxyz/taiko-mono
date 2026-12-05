@@ -4,17 +4,12 @@ pragma solidity ^0.8.26;
 import { Vm } from "forge-std/src/Vm.sol";
 
 /// @title LibEtnaVectors
-/// @notice Reads `testdata/etna_vectors/vectors.json`, the Etna vectors the contracts share with
-/// the Etna node and guests; that directory's README says what each section pins and how the
-/// file is generated.
-/// @dev Integers are decimal strings in the file; `parseJsonUint` reads them exactly. Keys are
-/// forge JSON paths, e.g. `.layout.inbox.slots.landings` or `.keys[0].ck_x`.
+/// @notice Reads `testdata/etna_vectors/vectors.json`, shared with the Etna node and guests.
+/// @dev Integers are decimal strings in the file; `parseJsonUint` reads them exactly.
 library LibEtnaVectors {
-    /// @dev The forge cheatcode address.
     Vm private constant _VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    /// @dev The vectors file, relative to the protocol package root. `foundry.toml` grants read
-    /// access to its directory.
+    /// @dev Relative to the protocol package root; `foundry.toml` grants read access.
     string private constant _PATH = "/../../testdata/etna_vectors/vectors.json";
 
     /// @dev Returns the vectors file.
@@ -114,10 +109,8 @@ library LibEtnaVectors {
         return _VM.parseJsonBytes32Array(_json, _key);
     }
 
-    /// @dev Returns whether the value at `_key` is JSON null. Forge reads a null without error, as
-    /// the string "null" and as a single zero word, so a reader that may meet one asks here first.
-    /// Every number in the file is a decimal string, so no other value of a nullable field reads
-    /// as both.
+    /// @dev Returns whether the value at `_key` is JSON null. Forge reads null without error, as
+    /// "null" and as a zero word; no decimal-string value reads as both.
     /// @param _json The vectors document.
     /// @param _key The JSON path.
     /// @return Whether the value is null.
@@ -127,8 +120,7 @@ library LibEtnaVectors {
             && keccak256(bytes(_VM.parseJsonString(_json, _key))) == keccak256("null");
     }
 
-    /// @dev Returns the number of entries of the object at `_family`, such as `.governance_abi`,
-    /// whose `contract` label is `_contract`.
+    /// @dev Returns the number of entries of `_family` whose `contract` label is `_contract`.
     /// @param _json The vectors document.
     /// @param _family The JSON path of the object.
     /// @param _contract The label: `inbox`, `staking` or `unzen_inbox`.
@@ -192,7 +184,7 @@ library LibEtnaVectors {
         }
     }
 
-    /// @dev Returns `"<_array>[<_index>]."`, the path prefix of an array item's fields.
+    /// @dev Returns `"<_array>[<_index>]."`.
     /// @param _array The JSON path of the array.
     /// @param _index The item's index.
     /// @return The item's path prefix.
@@ -209,22 +201,17 @@ library LibEtnaVectors {
 }
 
 /// @title EtnaVectorReader
-/// @notice The field readers of the suites that walk `vectors.json` item by item: `_at` names an
-/// array item and the others read field `_field` of the item whose path prefix is `_p`.
-/// @dev Every read returns fresh memory that is never reclaimed, and memory expansion costs gas
-/// quadratically, so a loop over many items releases what an iteration allocated: it takes
-/// `_freeMemory()` before the iteration and passes it to `_releaseMemory` after it, once nothing
-/// the iteration allocated is used again.
+/// @notice Field readers for suites that walk `vectors.json` item by item.
+/// @dev Memory expansion costs gas quadratically, so long loops release each iteration's memory
+/// with `_freeMemory` / `_releaseMemory`.
 abstract contract EtnaVectorReader {
-    /// @dev Returns the free memory pointer.
     function _freeMemory() internal pure returns (uint256 pointer_) {
         assembly ("memory-safe") {
             pointer_ := mload(0x40)
         }
     }
 
-    /// @dev Releases the memory allocated since `_pointer`, which `_freeMemory` returned; nothing
-    /// allocated after it may be used again.
+    /// @dev Nothing allocated after `_pointer` may be used again.
     function _releaseMemory(uint256 _pointer) internal pure {
         assembly {
             mstore(0x40, _pointer)

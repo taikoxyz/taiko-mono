@@ -9,8 +9,7 @@ import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { LibAddress } from "src/shared/libs/LibAddress.sol";
 
-/// @notice Runs the Shasta library, linked by forge, on its own queue as the reference that the
-/// Etna store must reproduce.
+/// @notice The Shasta library as the reference the Etna store must reproduce.
 contract LibForcedInclusionReference {
     LibForcedInclusion.Storage private _queue;
 
@@ -46,9 +45,8 @@ contract LibForcedInclusionReference {
     }
 }
 
-/// @notice Re-enters `saveForcedInclusion` from the refund of its own call, paying the exact fee
-/// so that an unguarded re-entry would succeed without a further refund. It also records the queue
-/// tail and the Inbox balance seen from inside the refund.
+/// @notice Re-enters `saveForcedInclusion` from its refund, paying the exact fee so an unguarded
+/// re-entry would succeed.
 contract ReentrantForcedInclusionCaller {
     EtnaInbox private immutable _inbox;
     bool private _catchReentry;
@@ -80,16 +78,14 @@ contract ReentrantForcedInclusionCaller {
     }
 }
 
-/// @notice A contract without `receive` or `fallback`: every ETH transfer to it fails. It serves
-/// as a forced inclusion sender that cannot take a refund and as a treasury that rejects a sweep.
+/// @notice A contract without `receive` or `fallback`: every ETH transfer to it fails.
 contract EtherRejectingAccount {
     function save(EtnaInbox _inbox, bytes calldata _tx) external payable {
         _inbox.saveForcedInclusion{ value: msg.value }(_tx);
     }
 }
 
-/// @notice A treasury that tries to re-enter the Inbox from the sweep's transfer and records why
-/// each re-entry failed.
+/// @notice A treasury that tries to re-enter the Inbox from the sweep's transfer.
 contract ReentrantTreasury {
     EtnaInbox public inbox;
     bytes public saveError;
@@ -113,7 +109,6 @@ contract ReentrantTreasury {
 }
 
 contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
-    /// @dev 2^48, the first value a 48-bit field cannot hold.
     uint256 private constant _TWO_POW_48 = 2 ** 48;
 
     function setUp() public override {
@@ -125,8 +120,7 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
     // saveForcedInclusion
     // ---------------------------------------------------------------
 
-    /// @dev Appendix B: an entry is two words, `keccak256(tx)` then `timestamp | l1Block << 48`
-    /// with every bit from 96 zero. No fee is stored.
+    /// @dev Appendix B entry layout.
     function test_saveForcedInclusion_storesHashTimestampAndBlockOnly() external {
         _saveForcedInclusion(hex"c0");
         vm.roll(0x12345678);
@@ -198,9 +192,6 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         assertEq(inboxProxy.balance, fee, "the fee stays in the Inbox");
     }
 
-    /// @dev Saves the same entries in the Etna store and the Shasta library: every fee and refund
-    /// matches, and so does the saturated fee for the same queue length under a base fee of
-    /// `type(uint64).max`.
     function test_currentFee_matchesLibForcedInclusion(uint8 _pending) external {
         vm.blobhashes(_blobHashes(1));
         LibForcedInclusionReference shasta = new LibForcedInclusionReference();
@@ -245,7 +236,6 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         assertEq(saturated.getCurrentForcedInclusionFee(), type(uint64).max, "uint64 cap");
     }
 
-    /// @dev The fee formula over the whole parameter and queue space, set through slot 281.
     function test_currentFee_matchesLibForcedInclusionForAnyQueue(
         uint64 _baseFeeInGwei,
         uint64 _feeDoubleThreshold,
@@ -280,9 +270,8 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         );
     }
 
-    /// @dev Lean `fi_backlog_example_cost`: with no landing, 900 saves at a base fee of 10^7 Gwei
-    /// and threshold 50 charge sum_{k < 900} 10^7 * (50 + k) / 50 Gwei = 8991 * 10^16 wei. Each
-    /// save overpays by 1 wei, which is refunded and so never counts as charged.
+    /// @dev Lean `fi_backlog_example_cost`: sum_{k < 900} 10^7 * (50 + k) / 50 Gwei
+    /// = 8991 * 10^16 wei.
     function test_saveForcedInclusion_backlogExampleCostsExactly() external {
         uint256 aliceBefore = Alice.balance;
         for (uint256 k; k < 900; ++k) {
@@ -306,7 +295,7 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         assertEq(_inbox().getForcedInclusions(0, 1)[0].txHash, keccak256(txBytes));
     }
 
-    /// @dev Admission publishes even invalid input; L2 consumption determines its validity.
+    /// @dev L2 consumption, not admission, decides validity.
     function test_saveForcedInclusion_acceptsEmptyInput() external {
         vm.expectEmit(inboxProxy);
         emit IEtnaInbox.ForcedInclusionSaved(0, hex"", _currentFeeWei());
@@ -338,8 +327,7 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
     }
 
     /// @dev The queue opens with the start write (spec 10 step 5b), which a new network's `init`
-    /// performs, so a save while the proxy runs `EtnaInbox` but `init` has not run must neither
-    /// enqueue nor charge.
+    /// performs.
     function test_saveForcedInclusion_revertsBeforeStartWrite() external {
         _deployFreshInbox(false);
         EssentialContract(inboxProxy).upgradeTo(address(inboxImpl));
@@ -350,7 +338,6 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         _inbox().saveForcedInclusion{ value: fee }(hex"c0");
         _assertQueueAndBalanceUntouched();
 
-        // `init` then starts from the empty queue.
         _inbox().init(_defaultInitParams());
         _saveForcedInclusion(hex"c0");
         (uint48 head, uint48 tail) = _inbox().getForcedInclusionState();
@@ -358,8 +345,7 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         assertEq(tail, 1, "tail after init");
     }
 
-    /// @dev Lean `fi_admission_refund_failure_atomic`: a refund that cannot be delivered reverts
-    /// the whole save, so nothing is enqueued or charged.
+    /// @dev Lean `fi_admission_refund_failure_atomic`.
     function test_saveForcedInclusion_revertsWhenRefundFails() external {
         EtherRejectingAccount sender = new EtherRejectingAccount();
         uint256 fee = _currentFeeWei();
@@ -368,7 +354,7 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         sender.save{ value: fee + 1 }(_inbox(), hex"c0");
         _assertQueueAndBalanceUntouched();
 
-        // An exact payment needs no refund, so the same sender can enqueue.
+        // An exact payment needs no refund.
         sender.save{ value: fee }(_inbox(), hex"c0");
         (, uint48 tail) = _inbox().getForcedInclusionState();
         assertEq(tail, 1, "exact payment enqueues");
@@ -401,8 +387,7 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         assertEq(_inbox().getForcedInclusion(0).l1Block, _TWO_POW_48 - 1, "largest L1 block");
     }
 
-    /// @dev The refund is the last step: from inside it the entry is already enqueued and only the
-    /// fee is left in the Inbox, and re-entering the Inbox is rejected.
+    /// @dev The refund is the last step.
     function test_saveForcedInclusion_isNonReentrant() external {
         ReentrantForcedInclusionCaller caller = new ReentrantForcedInclusionCaller(_inbox());
         vm.deal(address(caller), 10 ether);
@@ -430,8 +415,7 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
     // sweepProtocolFees
     // ---------------------------------------------------------------
 
-    /// @dev Lean `sweep_whole_balance`: the sweep sends the whole balance, including ETH forced
-    /// into the Inbox without a call.
+    /// @dev Lean `sweep_whole_balance`.
     function test_sweepProtocolFees_sendsWholeBalanceIncludingForcedEther() external {
         uint256 fees = _saveForcedInclusion(hex"c0");
         fees += _saveForcedInclusion(hex"c1");
@@ -469,7 +453,6 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         }
         assertEq(_inbox().getCurrentForcedInclusionFee(), feeBefore, "next fee");
 
-        // An empty balance sweeps nothing and still succeeds.
         vm.expectEmit(inboxProxy);
         emit IEtnaInbox.ProtocolFeesSwept(0);
         vm.prank(Carol);
@@ -487,7 +470,6 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         _inbox().sweepProtocolFees();
         assertEq(inboxProxy.balance, fees, "fees kept");
 
-        // A rejecting treasury affects only the sweep.
         _saveForcedInclusion(hex"c1");
         (, uint48 tail) = _inbox().getForcedInclusionState();
         assertEq(tail, 2, "submissions continue");
@@ -515,11 +497,8 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
     // ETH rejection
     // ---------------------------------------------------------------
 
-    /// @dev Only `saveForcedInclusion` accepts ETH (spec 7.1). `land`, `recover`, `setOrigin`,
-    /// `scheduleRules`, `scheduleStop` and `sweepProtocolFees` are nonpayable, so the dispatcher
-    /// rejects value with empty revert data before any modifier or body runs; the implementation
-    /// has no `receive` or `fallback`.
-    /// `upgradeToAndCall` must stay payable as an override, so it checks `msg.value` itself.
+    /// @dev Spec 7.1. `upgradeToAndCall` must stay payable as an override, so it checks
+    /// `msg.value` itself.
     function test_inbox_rejectsEtherOutsideForcedInclusion() external {
         IEtnaInbox.LandInput memory input;
         _assertRejectsEther(abi.encodeCall(IEtnaInbox.land, (input, new bytes32[](0), "")), "land");
@@ -541,7 +520,6 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         assertEq(EssentialContract(inboxProxy).impl(), address(inboxImpl), "implementation kept");
         assertEq(inboxProxy.balance, 0, "no ETH kept");
 
-        // Without ETH the owner's upgrade still goes through.
         EssentialContract(inboxProxy).upgradeToAndCall(address(newImpl), call);
         assertEq(EssentialContract(inboxProxy).impl(), address(newImpl), "upgraded");
     }
@@ -588,7 +566,7 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         _inbox().saveForcedInclusion{ value: feeWei_ }(_tx);
     }
 
-    /// @dev Expects a call with 1 wei and `_data` to revert with empty data, the nonpayable check.
+    /// @dev Empty revert data is the dispatcher's nonpayable check.
     function _assertRejectsEther(bytes memory _data, string memory _entryPoint) private {
         (bool ok, bytes memory reason) = inboxProxy.call{ value: 1 }(_data);
         assertFalse(ok, _entryPoint);
@@ -596,8 +574,6 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         assertEq(inboxProxy.balance, 0, string.concat(_entryPoint, ": no ETH kept"));
     }
 
-    /// @dev The queue is still empty: slot 281, both words of entry 0 and the Inbox balance are
-    /// zero.
     function _assertQueueAndBalanceUntouched() private view {
         assertEq(_load(FORCED_INCLUSION_HEAD_TAIL_SLOT), 0, "281: head and tail");
         assertEq(_load(_entrySlot(0)), 0, "entry 0: word 0");
@@ -605,7 +581,6 @@ contract EtnaInboxForcedInclusionTest is EtnaInboxTestBase {
         assertEq(inboxProxy.balance, 0, "no ETH kept");
     }
 
-    /// @dev Slot 281 and both words of entries 0 and 1.
     function _queueWords() private view returns (uint256[5] memory words_) {
         words_[0] = _load(FORCED_INCLUSION_HEAD_TAIL_SLOT);
         words_[1] = _load(_entrySlot(0));

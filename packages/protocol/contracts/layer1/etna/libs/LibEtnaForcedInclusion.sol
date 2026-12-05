@@ -15,8 +15,7 @@ library LibEtnaForcedInclusion {
     // Structs
     // ---------------------------------------------------------------
 
-    /// @dev Inbox slots 280-281 (spec appendix B): the entries, retained after consumption,
-    /// then `head` and `tail` packed into one word from the least-significant bit.
+    /// @dev Inbox slots 280-281; `head` and `tail` pack one word from the least-significant bit.
     struct Storage {
         mapping(uint256 index => IEtnaInbox.ForcedInclusion entry) queue;
         uint48 head;
@@ -28,11 +27,9 @@ library LibEtnaForcedInclusion {
     // ---------------------------------------------------------------
 
     /// @dev Returns `baseFee * (threshold + pending) / threshold`, capped at `type(uint64).max`.
-    /// Reproduces `LibForcedInclusion.getCurrentForcedInclusionFee` for a non-zero threshold.
     /// @param $ The forced inclusion queue.
     /// @param _baseFeeInGwei The fee in Gwei with an empty queue.
-    /// @param _feeDoubleThreshold The number of pending entries at which the fee doubles; non-zero
-    /// (the Inbox constructor rejects zero).
+    /// @param _feeDoubleThreshold The number of pending entries at which the fee doubles; non-zero.
     /// @return feeInGwei_ The fee in Gwei for the next entry.
     function currentFee(
         Storage storage $,
@@ -51,7 +48,7 @@ library LibEtnaForcedInclusion {
         feeInGwei_ = uint64((multipliedFee / _feeDoubleThreshold).min(type(uint64).max));
     }
 
-    /// @dev Reads pending entries with the same bounds as the original queue getters.
+    /// @dev Reads pending entries.
     /// @param $ The forced inclusion queue.
     /// @param _start The first queue index; must be in [head, tail).
     /// @param _maxCount The maximum number of entries to return.

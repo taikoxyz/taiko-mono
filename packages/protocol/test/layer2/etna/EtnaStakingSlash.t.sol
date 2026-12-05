@@ -11,47 +11,37 @@ import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 import { LibEtnaVectors } from "test/shared/etna/LibEtnaVectors.sol";
 
-/// @dev Double-sign slashing. Every test starts at L2 block 30 with bond 0 registered by Alice
-/// with `MIN_STAKE` in seat 0 and no exit, before any block-start call, so `lastGeneration()` is
-/// 0. Bob reports unless a test says otherwise. Votes are signed under the chain id of the base's
-/// deployment: L1 chain 1, L2 chain 167001 and the Inbox at `INBOX`.
+/// @dev Double-sign slashing. Alice registers bond 0 (`MIN_STAKE`, seat 0) at block 30 and no
+/// block-start call has run; Bob reports.
 contract EtnaStakingSlashTest is EtnaStakingTestBase {
-    /// @dev Consensus private keys.
     uint256 private constant _CK_A = 0xC0A;
     uint256 private constant _CK_B = 0xC0B;
-    /// @dev A consensus key no bond registers.
     uint256 private constant _CK_UNREGISTERED = 0xC0F;
-    /// @dev The keys that fill seats are `_FILLER_KEYS + i`.
     uint256 private constant _FILLER_KEYS = 0x1000;
 
-    /// @dev Bond 0's registration block.
     uint256 private constant _REGISTERED_AT = 30;
 
-    /// @dev 1000 bps of `MIN_STAKE` (7,812,500 ether) to the reporter, the rest to the sink.
+    /// @dev 10% of `MIN_STAKE` (7,812,500 ether) to the reporter, the rest to the sink.
     uint256 private constant _BOUNTY = 781_250 ether;
     uint256 private constant _TO_SINK = 7_031_250 ether;
 
-    /// @dev The height and round of the votes `_vote` builds.
     uint64 private constant _HEIGHT = 1000;
     uint32 private constant _ROUND = 3;
 
-    /// @dev Two block hashes; `_vote` gives each a one-part part set header.
     bytes32 private constant _BLOCK_A = keccak256("block a");
     bytes32 private constant _BLOCK_B = keccak256("block b");
 
-    /// @dev The block hash and part set hash of the independently encoded stock votes.
+    /// @dev Hashes of the independently encoded stock votes.
     bytes32 private constant _STOCK_BLOCK_HASH =
         0x1111111111111111111111111111111111111111111111111111111111111111;
     bytes32 private constant _STOCK_PARTS_HASH =
         0x2222222222222222222222222222222222222222222222222222222222222222;
 
-    /// @dev 0001-01-01T00:00:00Z and 10000-01-01T00:00:00Z: CometBFT's Timestamp range is
-    /// [_MIN_SECONDS, _END_SECONDS), negative seconds included. The staking contract accepts
-    /// seconds outside it too.
+    /// @dev CometBFT's Timestamp range in seconds, [year 1, year 10000); the contract also accepts
+    /// seconds outside it.
     int64 private constant _MIN_SECONDS = -62_135_596_800;
     int64 private constant _END_SECONDS = 253_402_300_800;
 
-    /// @dev The vote fields `_withField` sets.
     uint256 private constant _FIELD_TYPE = 0;
     uint256 private constant _FIELD_HEIGHT = 1;
     uint256 private constant _FIELD_ROUND = 2;
@@ -68,11 +58,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
     // Slashing
     // ---------------------------------------------------------------
 
-    /// @dev Bob reports at block 50. Bond 0 in seat 0 and bond 127 in seat 127, which stakes
-    /// 3m + 7 so that its bounty rounds down, each lose their whole stake, get an exit at block
-    /// 50 and release their seats. Bond 1, whose exit at block 40 already released seat 1, keeps
-    /// that earlier exit. Each time Bob receives floor(stake * 1000 / 10,000) and slashSink the
-    /// rest.
+    /// @dev Bond 127 stakes 3m + 7 so its bounty rounds down; bond 1 keeps its earlier exit (40).
     function test_slash_TakesAllPrincipalReleasesSeatAndSplitsBounty() external {
         for (uint256 i = 1; i < 127; ++i) {
             _register(_FILLER_KEYS + i, Carol, MIN_STAKE);
@@ -90,36 +76,29 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondCount(), 128, "no bond issued or removed");
     }
 
-    /// @dev An owner reporting its own signer receives only the bounty, calculated over the
-    /// whole stake, the top-up included.
+    /// @dev The bounty is computed over the whole stake, the top-up included.
     function test_slashDoubleSign_OwnerMaySelfReport() external {
         _assertSlashPayout(MIN_STAKE, MIN_STAKE / 4, 1000, Alice, MIN_STAKE / 8, MIN_STAKE * 9 / 8);
     }
 
-    /// @dev The signer may also report, independently of the bond's owner.
     function test_slashDoubleSign_SignerMaySelfReport() external {
         _assertSlashPayout(
             MIN_STAKE, MIN_STAKE / 4, 1000, vm.addr(_CK_B), MIN_STAKE / 8, MIN_STAKE * 9 / 8
         );
     }
 
-    /// @dev The fractional bounty goes to the sink instead of rounding up.
     function test_slashDoubleSign_RoundsBountyDown() external {
         _assertSlashPayout(MIN_STAKE + 1, 0, 1000, Bob, MIN_STAKE / 10, MIN_STAKE * 9 / 10 + 1);
     }
 
-    /// @dev Even the highest allowed bounty rate leaves a one-unit slash at the sink.
     function test_slashDoubleSign_OneUnitPaysNoBounty() external {
         _assertSlashPayout(1, 0, 9999, Bob, 0, 1);
     }
 
-    /// @dev A zero bounty rate sends all principal to the sink.
     function test_slashDoubleSign_ZeroBountyPaysAllPrincipalToSink() external {
         _assertSlashPayout(MIN_STAKE + 1, 0, 0, Bob, 0, MIN_STAKE + 1);
     }
 
-    /// @dev A nil precommit and a precommit for a block in the same round have different block
-    /// ids, so together they are a double sign, in either order.
     function test_slashDoubleSign_NilAgainstNonNilIsDoubleSign() external {
         IEtnaStaking.Vote memory forBlock = _signed(_CK_A, _vote(_BLOCK_A, 0));
         IEtnaStaking.Vote memory nil = _signed(_CK_A, _vote(0, 0));
@@ -135,9 +114,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).effStake, 0, "nil, block");
     }
 
-    /// @dev A block id is its hash and its part set header, so two votes for the same hash with
-    /// a different part set total or part set hash conflict (CometBFT compares the whole block
-    /// id).
+    /// @dev CometBFT compares the whole block id, the part set header included.
     function test_slashDoubleSign_SameHashWithOtherPartSetHeaderIsDoubleSign() external {
         IEtnaStaking.Vote memory a = _signed(_CK_A, _vote(_BLOCK_A, 0));
 
@@ -154,10 +131,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).effStake, 0, "other part set hash");
     }
 
-    /// @dev Vote timestamps are not range-checked: a double sign whose two votes carry seconds
-    /// 2^63 - 1, long past CometBFT's year 9999, and nanos 2^32 - 1, the int32 -1, which stock
-    /// CometBFT would not sign, slashes the whole stake like any other, since only the key
-    /// holder can have signed it.
+    /// @dev Timestamps are not range-checked: only the key holder can have signed them.
     function test_slashDoubleSign_AcceptsTimestampsOutsideCometBftRange() external {
         IEtnaStaking.Vote memory a = _vote(_BLOCK_A, 0);
         IEtnaStaking.Vote memory b = _vote(_BLOCK_B, 0);
@@ -182,10 +156,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(address(staking)), 0, "staking empty");
     }
 
-    /// @dev After block-start calls stored generation 2, evidence from generations 0 and 1, each
-    /// signed under its own generation's chain id, still slashes. The chain id comes from the
-    /// votes' generation, not the stored one: generation-0 votes signed under generation 2's
-    /// chain id do not verify.
+    /// @dev The chain id comes from the votes' generation, not the stored one.
     function test_slashDoubleSign_AcceptsHistoricalGeneration() external {
         _blockStart(1, 0);
         _blockStart(2, 0);
@@ -207,11 +178,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         _assertSlashReverts(0, a, b, LibEtnaKeys.InvalidSignature.selector, "other id");
     }
 
-    /// @dev Two precommits for height 6 whose part set hashes are 0x2222…2222 and 32 zero bytes,
-    /// each signed by the bond's key over sign bytes encoded independently of the library, as
-    /// stock CometBFT encodes them: a present 32-byte hash is written even when all zero. The
-    /// library's sign bytes of the first equal the stock bytes, and another caller's slash
-    /// succeeds.
+    /// @dev Stock CometBFT writes a present 32-byte parts hash even when it is all zero.
     function test_slashDoubleSign_AcceptsStockSignedZeroPartsHash() external {
         bytes memory chainId = LibCometVote.chainId(
             LibCometVote.chainDomain(staking.l1ChainId(), L2_CHAIN_ID, staking.inbox(), 0)
@@ -228,9 +195,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(SLASH_SINK), _TO_SINK, "rest to the sink");
     }
 
-    /// @dev A bond that a missed-signature penalty left below minStake holds no seat and has no
-    /// exit. A slash still takes the rest of its stake and sets its exit at the current block, and
-    /// it releases no seat, so it emits no `SeatReleased` and leaves the seat table as it was.
+    /// @dev The bond holds no seat, so the only staking event is `DoubleSignSlashed`.
     function test_slashDoubleSign_SlashesSeatlessBondBelowMinStake() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.missLimit = 1;
@@ -258,9 +223,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(Bob), rest / 10, "bounty on the rest");
     }
 
-    /// @dev A bond released at missReleaseLimit keeps a stake of at least minStake, no exit and no
-    /// seat. A slash takes the whole stake and sets its exit at the current block as for any
-    /// unwithdrawn bond, and releases no seat.
     function test_slashDoubleSign_SlashesBondReleasedAtMissReleaseLimit() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.missLimit = 2;
@@ -290,8 +252,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(Bob), rest / 10, "bounty on the rest");
     }
 
-    /// @dev The staking contract reads no Inbox state: nothing is deployed at the Inbox address,
-    /// so votes signed before the Inbox was initialized slash like any others.
+    /// @dev The staking contract reads no Inbox state; nothing is deployed at `INBOX`.
     function test_slash_NeedsNoInboxState() external {
         assertEq(INBOX.code.length, 0, "no code at the Inbox");
         assertEq(staking.inbox(), INBOX, "the bound Inbox");
@@ -301,11 +262,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(Bob), _BOUNTY, "bounty");
     }
 
-    /// @dev The vector deployment (L1 chain 1, L2 chain 167001, Inbox 0x1111…) with the vector key
-    /// registered as bond 0, the block-start call storing each pair's `current_generation`, and
-    /// the vector signatures used as given. Every `votes.pairs` item with `double_sign` slashes
-    /// the whole stake; every other pair reverts with the error of its reason. A bond is slashed
-    /// once and a key registers once, so each pair runs from the same snapshot.
+    /// @dev A bond is slashed once and a key registers once, so each pair runs from one snapshot.
     function test_slashDoubleSign_MatchesCometBftVectorPairs() external {
         string memory j = LibEtnaVectors.load();
         assertEq(LibEtnaVectors.uintAt(j, ".deployment.l1_chain_id"), L1_CHAIN_ID, "L1 chain");
@@ -330,8 +287,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(slashed, 12, "double-sign pairs");
     }
 
-    /// @dev The shared ABI fixture includes the dynamic hash fields and a stock-signed conflict
-    /// with a present zero parts hash, so external evidence builders agree with the contract.
     function test_slashDoubleSign_MatchesSharedAbiFixture() external view {
         string memory j = LibEtnaVectors.load();
         string[] memory names = _caseNames(j);
@@ -354,10 +309,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         );
     }
 
-    /// @dev A slash at block 50 leaves bond 0 with no stake and its exit at block 50. One block
-    /// before the delay has passed, the withdrawal is still early. Then Carol, a stranger, withdraws
-    /// it to the zero address: nothing is paid, so no TAIKO moves, the event names the zero
-    /// address, and the bond is withdrawn with its owner cleared.
     function test_withdraw_ZeroBalanceByAnyoneAfterSlash() external {
         vm.roll(50);
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_CK_A);
@@ -389,10 +340,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         _assertBondForKey(EtnaTestKeys.ckAddr(_CK_A), true, 0, "key registration kept");
     }
 
-    /// @dev A zero-balance withdrawal names the zero address, not the recipient the caller passes,
-    /// and pays nothing. Carol, a stranger, and Alice, the owner, each withdraw the slashed bond
-    /// to themselves from the same state: the only log is `Withdrawn(0, address(0), 0)` and no
-    /// `Transfer` is emitted.
     function test_withdraw_ZeroBalanceNamesNoRecipientWhateverTheCallerPasses() external {
         vm.roll(50);
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_CK_A);
@@ -434,9 +381,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
     // Rejected evidence
     // ---------------------------------------------------------------
 
-    /// @dev Two signatures for the same block id are not a double sign, whatever their
-    /// timestamps (CometBFT re-signs a vote with a later timestamp); nor are two nil votes or one
-    /// vote submitted twice.
+    /// @dev CometBFT re-signs a vote with a later timestamp, so that is no double sign.
     function test_slashDoubleSign_RevertWhen_SameBlockId() external {
         bytes4 notDoubleSign = IEtnaStaking.NotDoubleSign.selector;
         IEtnaStaking.Vote memory a = _signed(_CK_A, _vote(_BLOCK_A, 0));
@@ -455,11 +400,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).effStake, MIN_STAKE, "not slashed");
     }
 
-    /// @dev Conflicting block ids in different rounds, types, heights or generations are not a
-    /// same-round double sign. Each vote is signed by the bond's key under its own generation's
-    /// chain id, and the stored generation (1) covers both. The check precedes the generation,
-    /// bond and signature checks: a pair with one vote in a future generation, and an unsigned
-    /// pair for an unknown bond, still revert `NotDoubleSign`.
+    /// @dev The pair check precedes the generation, bond and signature checks.
     function test_slashDoubleSign_RevertWhen_DifferentRoundTypeHeightOrGeneration() external {
         bytes4 notDoubleSign = IEtnaStaking.NotDoubleSign.selector;
         _blockStart(1, 0);
@@ -488,10 +429,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).effStake, MIN_STAKE, "not slashed");
     }
 
-    /// @dev With no block-start call yet the stored generation is 0, so generation-1 evidence is
-    /// in the future, checked before the bond and the signatures, and so is generation 2^48 - 1.
-    /// Once the block-start call stores generation 3, generation-3 evidence slashes in the same
-    /// block.
+    /// @dev The generation check precedes the bond and signature checks.
     function test_slash_RevertWhen_GenerationAboveLastStored() external {
         bytes4 futureGeneration = IEtnaStaking.FutureGeneration.selector;
         assertEq(staking.lastGeneration(), 0, "no call yet");
@@ -522,12 +460,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).effStake, 0, "the stored generation slashes in its block");
     }
 
-    /// @dev The staking contract derives the chain id from its own L1 chain id, the L2 chain id
-    /// (block.chainid) and its Inbox. Votes the bond's key signed for another Inbox, another L2
-    /// chain or another L1 chain are not evidence here, even when only one of the two is foreign.
-    /// Each foreign pair is valid evidence at the deployment it was signed for: a staking contract
-    /// bound to the other Inbox, this one on the other L2 chain, and a staking contract bound to
-    /// the other L1 chain.
+    /// @dev Each foreign pair does slash at the deployment it was signed for.
     function test_slashDoubleSign_RevertWhen_SignedForAnotherDeployment() external {
         bytes4 invalidSignature = LibEtnaKeys.InvalidSignature.selector;
         address otherInbox = address(0x2222222222222222222222222222222222222222);
@@ -569,9 +502,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         _assertForeignPairSlashes(foreignIds[2], labels[2]);
     }
 
-    /// @dev The domain puts the L1 chain id first and the L2 chain id second. Votes signed under
-    /// the domain with the two swapped, (167001, 1), do not verify; the same votes signed under
-    /// (1, 167001) slash.
+    /// @dev The domain puts the L1 chain id first.
     function test_slash_RevertWhen_VotesSignedWithChainIdsSwapped() external {
         for (uint48 generation; generation < 2; ++generation) {
             if (generation != 0) _blockStart(generation, 0);
@@ -595,9 +526,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).effStake, 0, "the L1-first domain slashes");
     }
 
-    /// @dev Evidence must be signed by the bond's own key. Another validator's double sign does
-    /// not slash bond 0, nor does a pair with one vote from each key; that validator's evidence
-    /// slashes its own bond only.
     function test_slashDoubleSign_RevertWhen_SignerIsAnotherKey() external {
         bytes4 invalidSignature = LibEtnaKeys.InvalidSignature.selector;
         assertEq(_register(_CK_B, Bob, MIN_STAKE), 1, "bond 1");
@@ -614,8 +542,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).effStake, MIN_STAKE, "bond 0 untouched");
     }
 
-    /// @dev A double sign by a key registered to no bond slashes nothing, whichever bond it
-    /// names.
     function test_slashDoubleSign_RevertWhen_SignerKeyIsUnregistered() external {
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_CK_UNREGISTERED);
         _assertBondForKey(EtnaTestKeys.ckAddr(_CK_UNREGISTERED), false, 0, "unused key");
@@ -623,9 +549,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).effStake, MIN_STAKE, "bond 0 untouched");
     }
 
-    /// @dev After bond 0 is withdrawn and bond 1 takes seat 0, evidence signed by bond 0's key
-    /// resolves to bond 0, never to the seat's new holder: naming bond 1 fails the key lookup and
-    /// naming bond 0 fails because it is withdrawn.
+    /// @dev A key resolves to its own bond for life, never to the seat's next holder.
     function test_slashDoubleSign_RevertWhen_OldKeyNamesTheSeatsNewHolder() external {
         _withdrawBond(0);
         assertEq(_register(_CK_B, Bob, MIN_STAKE), 1, "bond 1");
@@ -638,9 +562,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(1).effStake, MIN_STAKE, "bond 1 untouched");
     }
 
-    /// @dev The lifetime key lookup written at registration decides, and the stored key is not
-    /// decompressed again, not even to release the seat. With bond 0's stored X overwritten, its
-    /// own key's evidence still slashes it and clears that key's key-to-seat word.
+    /// @dev The stored key is never decompressed again, not even to release the seat.
     function test_slashDoubleSign_UsesTheLifetimeKeyLookupNotTheStoredKey() external {
         bytes32 ckXWord = _bondWord(0, 1);
         assertEq(vm.load(address(staking), ckXWord), staking.bondAt(0).ckX, "ckX word");
@@ -656,9 +578,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         _assertBondInSeat(0, false, 0, "seat 0 released");
     }
 
-    /// @dev A 65-byte signature passes the range check; a V outside {0, 1} or a high S is then
-    /// rejected by signature recovery (`InvalidSignature`), in either vote. The high-S form is
-    /// the same signature's other half, which `ecrecover` alone accepts; the low-S form slashes.
+    /// @dev `ecrecover` alone accepts the high-S form of a valid signature.
     function test_slashDoubleSign_RevertWhen_SignatureHasBadVOrHighS() external {
         bytes4 invalidSignature = LibEtnaKeys.InvalidSignature.selector;
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_CK_A);
@@ -685,9 +605,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).effStake, 0, "low S slashes");
     }
 
-    /// @dev A bond is slashed once: the same evidence again, or new evidence, finds no stake. A
-    /// withdrawn bond cannot be slashed, and an id never issued names no bond. Each check
-    /// precedes the signatures, so unsigned votes revert with the same error.
+    /// @dev Each check precedes the signatures, so unsigned votes revert the same way.
     function test_slash_RevertWhen_NothingLeftWithdrawnOrUnissued() external {
         bytes4 nothingToSlash = IEtnaStaking.NothingToSlash.selector;
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_CK_A);
@@ -722,12 +640,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondCount(), 2, "no bond issued");
     }
 
-    /// @dev Each vote field bound, applied to both votes of a signed conflicting pair: an accepted
-    /// value slashes and a rejected one reverts `InvalidVote` when either vote carries it, before
-    /// the pair checks. Timestamps have no bound: seconds (an int64 two's-complement pattern) and
-    /// nanos slash on either side of CometBFT's Timestamp range. The signature must be exactly
-    /// 65 bytes; its V and S are left to recovery
-    /// (`test_slashDoubleSign_RevertWhen_SignatureHasBadVOrHighS`).
+    /// @dev Timestamps have no bound; V and S are left to recovery (see the bad-V/high-S test).
     function test_slashDoubleSign_RevertWhen_VoteOutOfRange() external {
         _assertBound(_FIELD_TYPE, 0, false, "type 0");
         _assertBound(_FIELD_TYPE, 1, true, "prevote");
@@ -767,8 +680,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         }
     }
 
-    /// @dev A hash is empty or exactly 32 bytes; any other length is rejected before the
-    /// signatures are checked, whichever vote carries the malformed field.
+    /// @dev Checked before the signatures, in either vote.
     function test_slashDoubleSign_RevertWhen_HashLengthIsInvalid() external {
         uint256[4] memory lengths = [uint256(1), 31, 33, 64];
         for (uint256 i; i < lengths.length; ++i) {
@@ -800,9 +712,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev An unsigned precommit at `_HEIGHT`, `_ROUND` and `_generation`, timestamped
-    /// 1,700,000,000.000000123, for block `_blockHash` with a one-part part set header, or nil
-    /// when `_blockHash` is zero. Its signature is 65 zero bytes, in range but invalid.
+    /// @dev An unsigned precommit at `_HEIGHT` and `_ROUND`, nil when `_blockHash` is zero.
     function _vote(
         bytes32 _blockHash,
         uint48 _generation
@@ -825,8 +735,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         v_.signature = new bytes(65);
     }
 
-    /// @dev Two generation-0 precommits for different blocks at the same height and round,
-    /// signed by `_pk` for the base's deployment.
+    /// @dev Two conflicting generation-0 precommits signed by `_pk`.
     function _conflict(uint256 _pk)
         private
         pure
@@ -836,8 +745,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         b_ = _signed(_pk, _vote(_BLOCK_B, 0));
     }
 
-    /// @dev Signs `_v` with `_pk` under the chain id of the base's deployment for the vote's
-    /// generation.
+    /// @dev Signs `_v` for the base's deployment at the vote's generation.
     function _signed(
         uint256 _pk,
         IEtnaStaking.Vote memory _v
@@ -849,8 +757,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         return EtnaVoteKeys.signVote(_pk, _v, _deploymentChainId(_v.generation));
     }
 
-    /// @dev The chain id of the base's deployment (L1 chain 1, L2 chain 167001, `INBOX`) for
-    /// `_generation`.
     function _deploymentChainId(uint48 _generation) private pure returns (bytes memory) {
         return _chainIdOf(L1_CHAIN_ID, L2_CHAIN_ID, INBOX, _generation);
     }
@@ -870,8 +776,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         );
     }
 
-    /// @dev Bob reports a conflicting pair `_CK_A` signed under `_cometChainId` against bond 0 of
-    /// the current staking contract, which must slash it.
     function _assertForeignPairSlashes(
         bytes memory _cometChainId,
         string memory _label
@@ -886,10 +790,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).effStake, 0, string.concat(_label, ": slashed there"));
     }
 
-    /// @dev Bob reports a conflicting pair of `_pk` against bond `_bondId`, which stakes
-    /// `_stake`: `DoubleSignSlashed` is emitted, then `SeatReleased` if the bond held a seat, Bob
-    /// receives `_bounty` and slashSink the rest. The bond keeps its owner and key registration,
-    /// with no stake, exit height `_exit`, no seat and a zero key-to-seat word.
+    /// @dev Bob slashes bond `_bondId`: `_bounty` to Bob, the rest of `_stake` to the sink.
     function _assertSlashTakesAll(
         uint256 _bondId,
         uint256 _pk,
@@ -938,7 +839,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         _assertSlashedBond(_bondId, _pk, _exit, seated, seat, label);
     }
 
-    /// @dev Asserts the state of a bond that a slash took everything from.
     function _assertSlashedBond(
         uint256 _bondId,
         uint256 _pk,
@@ -962,9 +862,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         _assertBondForKey(ckAddr, true, _bondId, _label);
     }
 
-    /// @dev Deploys a staking contract with bounty rate `_bps`, gives bond 0 (key `_CK_B`, owner
-    /// Alice) a stake of `_stake` and a top-up of `_topUp`, and checks that `_reporter`'s slash
-    /// pays it `_bounty` and slashSink `_remainder` in real transfers and leaves the bond empty.
+    /// @dev Deploys with bounty rate `_bps`, funds bond 0 (key `_CK_B`) and checks the payout.
     function _assertSlashPayout(
         uint256 _stake,
         uint256 _topUp,
@@ -981,8 +879,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         if (_stake >= MIN_STAKE) {
             _register(_CK_B, Alice, _stake);
         } else {
-            // No registration stakes less than minStake: register the minimum, then plant
-            // `_stake` as bond 0's effStake and leave the staking contract holding exactly that.
+            // No registration stakes below minStake: plant `_stake` as bond 0's effStake.
             _register(_CK_B, Alice, MIN_STAKE);
             vm.store(address(staking), _bondWord(0, 2), bytes32(_stake));
             deal(address(token), address(staking), _stake);
@@ -1013,7 +910,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).effStake, 0, "principal slashed");
     }
 
-    /// @dev Bob reports `_a` and `_b` against `_bondId`.
     function _slash(
         uint256 _bondId,
         IEtnaStaking.Vote memory _a,
@@ -1042,9 +938,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         }
     }
 
-    /// @dev Sets field `_field` (a `_FIELD_*` constant) of both votes of a conflicting pair to
-    /// `_value` and signs them. An accepted value must slash (from a snapshot); a rejected one
-    /// must revert `InvalidVote` when either vote carries it.
+    /// @dev Accepted values must slash; rejected ones must revert `InvalidVote` in either vote.
     function _assertBound(
         uint256 _field,
         uint256 _value,
@@ -1086,10 +980,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         return _v;
     }
 
-    /// @dev A precommit for height 6, round 0, block `_STOCK_BLOCK_HASH` with a one-part part set
-    /// header of hash `_partsHash`, timestamped 1,700,000,000 with zero nanos, at generation 0:
-    /// the fields CometBFT v0.40.0's Vote.ValidateBasic and evidence.VerifyDuplicateVote check.
-    /// It is signed by bond 0's key over `_stockSignBytes`, and the signature recovers that key.
+    /// @dev A height-6 precommit signed by bond 0's key over `_stockSignBytes`.
     function _stockSignedVote(
         bytes32 _partsHash,
         bytes memory _chainId
@@ -1109,8 +1000,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(LibEtnaKeys.recoverSigner(digest, vote_.signature), vm.addr(_CK_A), "signer");
     }
 
-    /// @dev The literal stock VoteSignBytes prefix and suffix for height 6, round 0, total 1 and
-    /// timestamp 1700000000; the deployment's 48-byte chain id is the only variable-length input.
+    /// @dev Literal stock VoteSignBytes; the 48-byte chain id is the only variable input.
     function _stockSignBytes(
         bytes32 _partsHash,
         bytes memory _chainId
@@ -1130,9 +1020,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         );
     }
 
-    /// @dev Stores the `current_generation` of `votes.pairs` item `_i` through a block-start call
-    /// and submits its votes: a `double_sign` pair must slash the whole stake, any other must
-    /// revert with the error of its reason.
+    /// @dev Runs `votes.pairs` item `_i` at its `current_generation`.
     /// @return slashed_ Whether the pair is a double sign.
     function _checkVectorPair(
         string memory _j,
@@ -1177,7 +1065,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         revert(string.concat("unknown pair reason ", _reason));
     }
 
-    /// @dev The string field `_field` of the `votes.pairs` item at `_p`.
     function _pairField(
         string memory _j,
         string memory _p,
@@ -1190,7 +1077,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         return LibEtnaVectors.stringAt(_j, string.concat(_p, _field));
     }
 
-    /// @dev The names of the `votes.cases` items, in order.
     function _caseNames(string memory _j) private view returns (string[] memory names_) {
         names_ = new string[](LibEtnaVectors.lengthAt(_j, ".votes.cases"));
         for (uint256 i; i < names_.length; ++i) {
@@ -1200,7 +1086,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         }
     }
 
-    /// @dev The vote of the `votes.cases` item named `_name`, with its vector signature.
     function _vectorVote(
         string memory _j,
         string[] memory _names,
@@ -1231,8 +1116,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         v_.signature = LibEtnaVectors.bytesAt(_j, string.concat(p, "signature"));
     }
 
-    /// @dev Requests the exit of bond `_bondId`, waits out the withdrawal delay and withdraws it
-    /// to its owner.
     function _withdrawBond(uint256 _bondId) private {
         address owner = staking.bondAt(_bondId).owner;
         _requestExit(_bondId);
@@ -1241,13 +1124,11 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         staking.withdraw(_bondId, owner);
     }
 
-    /// @dev The slot of word `_word` (0 to 2) of bond `_bondId`'s record, at
-    /// keccak256(abi.encode(bondId, T + 260)) + word.
+    /// @dev The slot of word `_word` of bond `_bondId`'s record (mapping at T + 260).
     function _bondWord(uint256 _bondId, uint256 _word) private pure returns (bytes32) {
         return bytes32(uint256(keccak256(abi.encode(_bondId, uint256(T) + 260))) + _word);
     }
 
-    /// @dev Splits a 65-byte signature into R, S and V.
     function _split(bytes memory _sig) private pure returns (bytes32 r_, bytes32 s_, uint8 v_) {
         assembly {
             r_ := mload(add(_sig, 0x20))
@@ -1256,7 +1137,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         }
     }
 
-    /// @dev The first `_n` bytes of `_b`.
     function _prefix(bytes memory _b, uint256 _n) private pure returns (bytes memory out_) {
         out_ = new bytes(_n);
         for (uint256 i; i < _n; ++i) {
@@ -1264,7 +1144,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         }
     }
 
-    /// @dev Counts the logs `_emitter` emitted.
     function _logsFrom(
         Vm.Log[] memory _logs,
         address _emitter

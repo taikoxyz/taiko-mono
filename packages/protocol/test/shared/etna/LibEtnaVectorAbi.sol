@@ -5,18 +5,13 @@ import { LibEtnaVectors } from "./LibEtnaVectors.sol";
 import { Vm } from "forge-std/src/Vm.sol";
 
 /// @title LibEtnaVectorAbi
-/// @notice Checks the contract-labelled ABI families of `testdata/etna_vectors/vectors.json`:
-/// `governance_abi` (calls), `view_abi` (views and their results) and `governance_events`.
-/// @dev Shared by the L1 Inbox suites and the L2 staking suite. Every entry carries one of the
-/// labels `inbox`, `staking` and `unzen_inbox`, which `labelCounts` requires, so between them the
-/// suites read every entry. The checks are forge's assertion cheatcodes, so a caller needs no
-/// particular test base.
+/// @notice Checks the `governance_abi`, `view_abi` and `governance_events` vector families.
+/// @dev `labelCounts` requires a known label on every entry, so between them the L1 Inbox and L2
+/// staking suites read every entry.
 library LibEtnaVectorAbi {
-    /// @dev The forge cheatcode address.
     Vm private constant _VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    /// @dev Requires every entry of the object at `_family` to carry a known label and returns how
-    /// many carry each.
+    /// @dev Requires a known label on every entry of `_family` and counts each.
     /// @param _json The vectors document.
     /// @param _family The JSON path of the family, e.g. `.governance_abi`.
     /// @return inbox_ The entries labelled `inbox`.
@@ -40,8 +35,7 @@ library LibEtnaVectorAbi {
         );
     }
 
-    /// @dev Checks a call entry: it is labelled `_contract`, its signature hashes to its selector,
-    /// which is Solidity's `_selector`, and its calldata is `_calldata`.
+    /// @dev Checks a call entry's label, selector and calldata.
     /// @param _json The vectors document.
     /// @param _entry The JSON path of the entry, e.g. `.governance_abi.recover`.
     /// @param _contract The expected label.
@@ -73,9 +67,8 @@ library LibEtnaVectorAbi {
         );
     }
 
-    /// @dev Checks a view against a deployed contract: `view_abi.<_view>` is labelled `_contract`,
-    /// and a static call to `_target` with its calldata succeeds and returns the data of its
-    /// result named `_result`.
+    /// @dev Checks that a static call to `_target` returns the data of `view_abi.<_view>`'s
+    /// result `_result`.
     /// @param _json The vectors document.
     /// @param _view The view's key in `view_abi`, e.g. `config_hash`.
     /// @param _contract The expected label.
@@ -102,9 +95,7 @@ library LibEtnaVectorAbi {
         _VM.assertEq(data, expected, string.concat(_view, ": ", _result));
     }
 
-    /// @dev Checks a log against `governance_events.<_event>`: the entry is labelled `_contract`
-    /// and its signature hashes to its topic0, and the log carries that topic0, the entry's
-    /// indexed topics and its data.
+    /// @dev Checks a log against `governance_events.<_event>`.
     /// @param _json The vectors document.
     /// @param _event The event's key in `governance_events`, e.g. `landed`.
     /// @param _contract The expected label.
@@ -142,7 +133,7 @@ library LibEtnaVectorAbi {
         _VM.assertEq(_log.data, LibEtnaVectors.bytesAt(_json, string.concat(e, "data")), _event);
     }
 
-    /// @dev Returns the first log of `_logs` whose topic0 is `_topic0`; reverts if there is none.
+    /// @dev Returns the first log with `_topic0`; reverts if there is none.
     /// @param _logs The recorded logs.
     /// @param _topic0 The event's topic0.
     /// @return The log.
@@ -160,8 +151,7 @@ library LibEtnaVectorAbi {
         revert("no log with that topic0");
     }
 
-    /// @dev Returns the path prefix of the result named `_result` of the `view_abi` entry at `_v`;
-    /// reverts if there is none.
+    /// @dev Returns the path prefix of result `_result` of the entry at `_v`; reverts if none.
     /// @param _json The vectors document.
     /// @param _v The entry's path prefix, e.g. `.view_abi.config_hash.`.
     /// @param _view The view's key, for the revert message.

@@ -5,10 +5,7 @@ import { ComposeVerifier } from "../verifiers/compose/ComposeVerifier.sol";
 
 /// @title DevnetAnyVerifier
 /// @notice Etna devnet composition that requires at least one configured subproof to verify.
-/// @dev MUST NOT be used on mainnet or public testnets. Production uses ZkRequiredVerifier.
-///
-/// @dev ComposeVerifier requires strictly increasing verifier IDs and successful verification of
-/// every supplied subproof. A zero address disables its verifier type.
+/// @dev MUST NOT be used on mainnet or public testnets. A zero address disables its verifier type.
 /// @custom:security-contact security@taiko.xyz
 contract DevnetAnyVerifier is ComposeVerifier {
     /// @notice Sets the sub-verifier addresses for this devnet composition.
@@ -36,7 +33,7 @@ contract DevnetAnyVerifier is ComposeVerifier {
         )
     { }
 
-    /// @dev Requires at least one verified subproof after ComposeVerifier completes verification.
+    /// @dev Requires at least one verified subproof.
     /// @param _verifiers The verifiers that successfully checked their supplied subproofs.
     /// @return sufficient_ Whether the verified set is nonempty.
     function areVerifiersSufficient(address[] memory _verifiers)

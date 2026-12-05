@@ -11,10 +11,8 @@ import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
 
 /// @title EtnaInboxSwitchTest
-/// @notice The Etna start on a switching network (spec 10 steps 5-5c, SWITCH.md): `init` without a
-/// start, the origin multisig's `setOrigin(S)` latch over the live Unzen Inbox (START-10-5a,
-/// LAND-6.1-8a), the Unzen checkpoint forwarder (START-10-5) and landings at any height above S
-/// (6.1), with the vector numbers of rules/vectors/10.md.
+/// @notice The Etna start on a switching network (spec 10 steps 5-5c, SWITCH.md); vector numbers
+/// are those of rules/vectors/10.md.
 contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     uint256 private constant _TWO_POW_48 = 2 ** 48;
 
@@ -22,11 +20,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     // init (START-10-5, vector 5.k)
     // ---------------------------------------------------------------
 
-    /// @dev `init` stores the config hash and the forced inclusion parameters but no start:
-    /// slots 270-274, landings(0) and origins(0) stay zero, and no SignalService
-    /// checkpoint is saved. Before the start write forced inclusion (5b.b), `land` and `recover`
-    /// (RECOV-8.3-2) revert, and so do the views of the missing generation 0 origin (8.4 5.b);
-    /// invalidating the recovery nonce and scheduling work.
+    /// @dev 5b.b, RECOV-8.3-2, 8.4 5.b.
     function test_init_SwitchingNetworkWritesNoStart() external {
         assertTrue(_inbox().isInitialized(), "initialized");
         assertEq(_inboxWord(GENESIS_PACKED_SLOT), 0, "272");
@@ -58,8 +52,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertEq(_inbox().recoveryNonce(), 1, "nonce invalidated");
     }
 
-    /// @dev A switching network's `init` takes no genesis hash or state root, and a new network's
-    /// needs both.
     function test_init_RevertWhen_GenesisDoesNotMatchTheNetwork() external {
         _deployFreshInbox(_switchConfig(), _switchInitParams(), false);
         IEtnaInbox.InitParams memory params = _switchInitParams();
@@ -76,8 +68,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _upgradeAndInit(inboxImpl, _switchInitParams());
     }
 
-    /// @dev PARAM-11-12a: the Unzen Inbox, the fork time and the origin multisig are all set or
-    /// all zero, and the Unzen Inbox has code.
+    /// @dev PARAM-11-12a.
     function test_constructor_RevertWhen_SwitchConfigIsMixed() external {
         IEtnaInbox.Config memory config = _switchConfig();
         config.etnaForkTime = 0;
@@ -89,7 +80,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
         new EtnaInbox(config);
 
-        // A switching network needs the origin multisig, and a new network takes none.
         config = _switchConfig();
         config.originMultisig = address(0);
         vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
@@ -113,13 +103,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     // setOrigin (START-10-5a, LAND-6.1-8a, START-10-5b, START-10-5c)
     // ---------------------------------------------------------------
 
-    /// @dev 5a.a, 8a.a, 5b.a, 5b.e, 5c.a: with the proposal set closed and fully proven (next ID
-    /// 8, last finalized 7, tip H) and the SignalService checkpoint at S returning a zero hash and
-    /// root R, the origin multisig latches S at exactly `FORK_TIME` in L1 block B. The start write
-    /// takes H from the Unzen Inbox and R from the checkpoint and writes slot 272 = (1000, B),
-    /// slots 273/274, origins(0) = (1000, B, FORK_TIME, slot 278), the checkpoint (1000, H) and
-    /// landings(1000) = (1000, 0, 0, H, 0); it leaves the SignalService checkpoint untouched and
-    /// opens the forced inclusion queue at head 0.
+    /// @dev 5a.a, 8a.a, 5b.a, 5b.e, 5c.a.
     function test_setOrigin_LatchesTheFinalizedUnzenTip() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
@@ -160,9 +144,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertQueue(0, 1);
     }
 
-    /// @dev 5a.f: an unrelated caller supplying the correct S after every other gate passes is
-    /// refused without writing the start. The caller is checked first, so it is refused before
-    /// the fork time and on an uninitialized Inbox too; the multisig then writes the start.
+    /// @dev 5a.f; the caller is checked first, before the fork time and initialization.
     function test_setOrigin_RevertWhen_CallerIsNotTheOriginMultisig() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
@@ -182,8 +164,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _expectSetOriginRevertFrom(Carol, S, IEtnaInbox.NotOriginMultisig.selector);
     }
 
-    /// @dev The origin record's fourth word is slot 278 at the start write, not at `init`: keys
-    /// the owner sets between the two are the ones generation 0's record holds.
+    /// @dev Slot 278 is read at the start write, not at `init`.
     function test_setOrigin_RecordsTheFallbackKeysHashAtTheStartWrite() external {
         IEtnaInbox.FallbackKey[] memory keys = _sortedKeys(3);
         _inbox().setFallbackKeys(keys);
@@ -196,10 +177,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertEq(_inboxWord(_originSlot(0) + 3), keysHash, "origin word 4");
     }
 
-    /// @dev 5b.i, 5b.j, 16a.f, 8.4 3.b, 3.d: an Inbox upgrade that rewrites slot 282 between
-    /// `init` and the start write reaches generation 0 through its record: the start write copies
-    /// the word slot 282 holds then, not the one `init` stored, and no block is checked with the
-    /// earlier value.
+    /// @dev 5b.i, 5b.j, 16a.f, 8.4 3.b, 3.d: slot 282 is copied at the start write, not at `init`.
     function test_setOrigin_RecordsTheSlot282WordAtTheStartWrite() external {
         _rewriteSlot282(2 * FORCED_INCLUSION_DELAY, 3 * MAX_ANCHOR_AGE);
         bytes32 word = _inboxWord(FORCED_INCLUSION_CONFIG_SLOT);
@@ -213,9 +191,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertEq(_inboxWord(_originSlot(0) + 4), word, "origin word 5");
     }
 
-    /// @dev 10.1 5c.k, 5c.l: on a switching network before the start write no origin record
-    /// exists, so both calls read maxAnchorAge from slot 282, a rewrite included; once the start
-    /// is written they read generation 0's record, whatever slot 282 holds since.
+    /// @dev 10.1 5c.k, 5c.l: before the start write no origin record exists to read.
     function test_schedule_ReadsSlot282OnlyWhileTheStartIsUnwritten() external {
         uint256 m = MAX_ANCHOR_AGE;
         _assertStopLead(block.timestamp + m);
@@ -231,16 +207,14 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertRulesLead(FORK_TIME + 3 * m);
     }
 
-    /// @dev 5a.b: one second before the fork the call reverts, even with the tip proven.
+    /// @dev 5a.b.
     function test_setOrigin_RevertWhen_BeforeTheForkTime() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME - 1);
         _expectSetOriginRevert(S, IEtnaInbox.BeforeEtnaForkTime.selector);
     }
 
-    /// @dev 5a.b: a `proposeCutoff()` that reverts, returns zero or returns a future timestamp
-    /// rejects the call, even with the current tip proven: an open proposal set cannot supply a
-    /// start.
+    /// @dev 5a.b.
     function test_setOrigin_RevertWhen_ProposalsAreNotClosed() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
@@ -256,7 +230,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _expectSetOriginRevert(S, IEtnaInbox.ProposalsNotClosed.selector);
     }
 
-    /// @dev 5a.e: a cutoff equal to the current timestamp passes the cutoff predicate.
+    /// @dev 5a.e.
     function test_setOrigin_CutoffReachedExactly() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME + 100);
@@ -266,7 +240,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertStart(S, _startHash());
     }
 
-    /// @dev 5a.c: a repeated call, an uninitialized Inbox and a new network all revert.
+    /// @dev 5a.c.
     function test_setOrigin_RevertWhen_RepeatedUninitializedOrNotSwitching() external {
         _writeStart();
         _expectSetOriginRevert(S, IEtnaInbox.StartAlreadyWritten.selector);
@@ -276,9 +250,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         vm.warp(FORK_TIME);
         _expectSetOriginRevert(S, IEtnaInbox.NotInitialized.selector);
 
-        // A new network has no origin multisig, so every caller is refused. Even the zero address,
-        // which no transaction is sent from, finds the latch closed: `init` wrote the start at
-        // block 0, and with slot 273 cleared its zero Unzen Inbox and fork time reject the call.
+        // A new network has no origin multisig; even the zero address finds the latch closed.
         _deployFreshInbox(true);
         _expectSetOriginRevert(S, IEtnaInbox.NotOriginMultisig.selector);
         _expectSetOriginRevertFrom(address(0), S, IEtnaInbox.StartAlreadyWritten.selector);
@@ -287,8 +259,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _expectSetOriginRevertFrom(address(0), S, IEtnaInbox.NotSwitching.selector);
     }
 
-    /// @dev 5a.d: of S = 0, 2^48 - 1 and 2^48, only 2^48 - 1 passes the height check; 2^48 does
-    /// not decode as a `uint48`.
+    /// @dev 5a.d.
     function test_setOrigin_HeightBoundaries() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
@@ -306,8 +277,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertStart(_TWO_POW_48 - 1, tip);
     }
 
-    /// @dev 8a.b: an unfinalized proposal (next ID 9, last finalized 7) rejects the call without
-    /// writing state; once the final proof finalizes it, the multisig retries with its height.
+    /// @dev 8a.b.
     function test_setOrigin_RevertWhen_UnzenIsNotFinalized() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
@@ -322,10 +292,8 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertStart(S + 3, tip);
     }
 
-    /// @dev 8a.c: the multisig supplies an earlier checkpointed height with a nonzero root. Every
-    /// on-chain gate passes, because L1 does not tie the finalized hash to a height, so the write
-    /// succeeds with that height, the finalized hash H and the earlier root; nodes and guests
-    /// reject the mismatch later. A second write, even with the right height, reverts.
+    /// @dev 8a.c: L1 does not tie the finalized hash to a height, so a wrong S latches; nodes and
+    /// guests reject the mismatch later.
     function test_setOrigin_LatchesAnEarlierCheckpointedHeightOnce() external {
         _finalizeUnzen();
         bytes32 earlierRoot = _stateRoot(S - 1);
@@ -344,9 +312,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _expectSetOriginRevert(S - 1, IEtnaInbox.StartAlreadyWritten.selector);
     }
 
-    /// @dev 8a.d: a height without a checkpoint, a zero Unzen finalized hash and a zero
-    /// checkpoint state root all revert, and Etna forced inclusion stays closed. The checkpoint's
-    /// hash field is not compared: the finalized hash needs only to be nonzero.
+    /// @dev 8a.d.
     function test_setOrigin_RevertWhen_TheCheckpointOrTheFinalizedHashIsMissing() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
@@ -355,8 +321,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         unzen.setCoreState(8, 7, 0);
         _expectSetOriginRevert(S, IEtnaInbox.UnzenTipHashZero.selector);
 
-        // The SignalService rejects a zero state root, so a zero one can only be read back from a
-        // store that holds it.
+        // The SignalService rejects saving a zero state root, so it is mocked.
         unzen.setCoreState(8, 7, _startHash());
         vm.mockCall(
             address(signalService),
@@ -378,8 +343,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     // The Unzen checkpoint forwarder (START-10-5, vectors 5.n-5.r)
     // ---------------------------------------------------------------
 
-    /// @dev 5.p: before the start write the Inbox forwards an Unzen checkpoint at any height,
-    /// unchanged.
+    /// @dev 5.p.
     function test_saveCheckpoint_ForwardsAnyHeightBeforeTheStart() external {
         _forwardUnzenCheckpoint(S + 600, bytes32(uint256(1)), bytes32(uint256(2)));
         _forwardUnzenCheckpoint(1, bytes32(uint256(3)), bytes32(uint256(4)));
@@ -388,8 +352,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertSignalCheckpoint(1, bytes32(uint256(4)));
     }
 
-    /// @dev 5.n, 5.o: once the start is written the forwarder reverts at every height, below, at
-    /// and above S, and the stored checkpoints stay unchanged.
+    /// @dev 5.n, 5.o.
     function test_saveCheckpoint_ClosedAtEveryHeightOnceTheStartIsWritten() external {
         _writeStart();
         uint256[3] memory heights = [S - 1, S, S + 1];
@@ -404,8 +367,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         signalService.getCheckpoint(uint48(S + 1));
     }
 
-    /// @dev 5.r: only the Unzen Inbox may call it; the Inbox's owner and others may not, and on a
-    /// new network nobody may.
+    /// @dev 5.r.
     function test_saveCheckpoint_RevertWhen_CallerIsNotTheUnzenInbox() external {
         ICheckpointStore.Checkpoint memory checkpoint = ICheckpointStore.Checkpoint({
             blockNumber: uint48(S), blockHash: bytes32(uint256(1)), stateRoot: bytes32(uint256(2))
@@ -422,21 +384,18 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         EtnaInbox(inboxProxy).saveCheckpoint(checkpoint);
     }
 
-    /// @dev 5.q: it reverts for no reason besides its own checks and the SignalService's: not
-    /// while paused or before `init`.
+    /// @dev 5.q.
     function test_saveCheckpoint_IgnoresPauseAndInitialization() external {
         EssentialContract(inboxProxy).pause();
         _forwardUnzenCheckpoint(S, _startHash(), _startStateRoot());
         _assertSignalCheckpoint(S, _startStateRoot());
 
-        // A fresh proxy upgraded to the switching implementation but not yet initialized.
         _deployFreshInbox(_switchConfig(), _switchInitParams(), false);
         EssentialContract(inboxProxy).upgradeTo(address(inboxImpl));
         assertFalse(_inbox().isInitialized(), "uninitialized");
         _forwardUnzenCheckpoint(S, _startHash(), _startStateRoot());
         _assertSignalCheckpoint(S, _startStateRoot());
 
-        // The SignalService's own checks still apply.
         vm.expectRevert(SignalService.SS_INVALID_CHECKPOINT.selector);
         _forwardUnzenCheckpoint(S, _startHash(), 0);
     }
@@ -445,7 +404,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     // Landing from S (LAND-6.1-5, vector 8a.e)
     // ---------------------------------------------------------------
 
-    /// @dev With S = 1000, landings end at any height above the checkpoint: 1002 and 1008 land.
     function test_land_AnyHeightFromTheStart() external {
         _writeStart();
         _land(S, S + 2);
@@ -454,8 +412,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertLanding(S + 18, _record(S + 8, 0, 0, S + 18));
     }
 
-    /// @dev 8a.e: after the start write the first landing from S uses S's recorded origin and
-    /// reads nothing from the Unzen Inbox, even once its state no longer shows the tip.
+    /// @dev 8a.e.
     function test_land_FirstLandingReadsNoUnzenState() external {
         _writeStart();
         unzen.setCoreState(9, 7, bytes32(uint256(1)));
@@ -465,8 +422,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertCheckpoint(S + 6, bytes32(100 + S + 6));
     }
 
-    /// @dev 5c.b: neither a landing nor a governance recovery at c = S rewrites the start, and the
-    /// recovery generation lands from S without an Unzen read.
+    /// @dev 5c.b.
     function test_start_SurvivesRecoveryAtTheStart() external {
         _writeStart();
         bytes32[3] memory start = [
@@ -491,8 +447,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev Expects the origin multisig's `setOrigin(_s)` to revert with `_selector`, writing no
-    /// start.
     function _expectSetOriginRevert(uint256 _s, bytes4 _selector) private {
         _expectSetOriginRevertFrom(ORIGIN_MULTISIG, _s, _selector);
     }
@@ -520,8 +474,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertEq(_inboxWord(_originSlot(0) + 1), before[3], "origins(0) unchanged");
     }
 
-    /// @dev Checks the root-only SignalService checkpoint at `_height`: `_stateRoot` and a zero
-    /// hash.
+    /// @dev Checks a root-only SignalService checkpoint.
     function _assertSignalCheckpoint(uint256 _height, bytes32 _stateRoot) private view {
         ICheckpointStore.Checkpoint memory checkpoint = signalService.getCheckpoint(uint48(_height));
         assertEq(checkpoint.blockHash, 0, "checkpoint hash");
@@ -529,7 +482,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertEq(signalService.getStateRoot(uint64(_height)), _stateRoot, "getStateRoot");
     }
 
-    /// @dev Checks `etnaStart()` and slot 273.
     function _assertStart(uint256 _height, bytes32 _blockHash) private view {
         (uint48 height, bytes32 blockHash) = _inbox().etnaStart();
         assertEq(height, _height, "etnaStart height");
@@ -537,9 +489,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), _blockHash, "273");
     }
 
-    /// @dev Checks that `scheduleRules` for generation 0 refuses ruleset 1 at `_earliest - 1`
-    /// and schedules it at `_earliest`, then undoes the schedule, which could no longer be
-    /// changed.
+    /// @dev Checks the earliest rules time, then reverts the schedule, which could not be changed.
     function _assertRulesLead(uint256 _earliest) private {
         vm.expectRevert(IEtnaInbox.InvalidScheduleTime.selector);
         _inbox().scheduleRules(0, 1, uint48(_earliest - 1));
@@ -551,8 +501,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertTrue(vm.revertToState(snapshot), "schedule undone");
     }
 
-    /// @dev Checks that `scheduleStop` for generation 0 refuses `_earliest - 1` and accepts
-    /// `_earliest`, then undoes the accepted stop, which could no longer be cancelled.
+    /// @dev Checks the earliest stop time, then reverts the stop, which could not be cancelled.
     function _assertStopLead(uint256 _earliest) private {
         vm.expectRevert(IEtnaInbox.InvalidStop.selector);
         _inbox().scheduleStop(0, uint48(_earliest - 1));

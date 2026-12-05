@@ -12,15 +12,9 @@ import { TestERC20 } from "test/mocks/TestERC20.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 /// @title EtnaStakingHandler
-/// @notice Drives an EtnaStaking deployment through registrations, top-ups, exits, withdrawals,
-/// double-sign slashes, forfeitures, block-start calls and L2 blocks, and keeps ghost sums of the
-/// stake that entered and left it.
-/// @dev Each action predicts its outcome from the state before it, success or the exact error,
-/// and records a violation when the contract disagrees, so the campaign runs with
-/// `fail_on_revert`. After every action it records each bond's exit height and forfeiture flag,
-/// so a later action that moves an exit later or clears a flag is a violation. Right after each
-/// block-start call it captures the snapshot words the call wrote and the words the seat table
-/// it left implies.
+/// @notice Drives an EtnaStaking deployment and keeps ghost sums of the stake in and out.
+/// @dev Each action predicts success or the exact error and records a violation on mismatch, so
+/// the campaign runs with `fail_on_revert`.
 contract EtnaStakingHandler is CommonBase, StdUtils {
     // ---------------------------------------------------------------
     // Constants
@@ -29,21 +23,17 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
     /// @dev Consensus keys are the private keys 1 to `KEY_COUNT`.
     uint256 public constant KEY_COUNT = 40;
 
-    /// @dev The snapshot words, in order: T (`snapshotHeight`), T + 1 (`snapshotTotalStake`) and
-    /// the 256 words of the 128 records at T + 3 to T + 258.
+    /// @dev T, T + 1 and the 256 record words at T + 3 to T + 258.
     uint256 public constant SNAPSHOT_WORDS = 258;
 
-    /// @dev The `exitHeight` of a bond with no exit set.
     uint48 internal constant NO_EXIT = type(uint48).max;
 
-    /// @dev The only caller of `onBlockStart`.
     address internal constant SYSTEM_CALLER = 0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE;
 
-    /// @dev The ERC-7201 base slot T of `taiko.etna.staking`.
+    /// @dev ERC-7201 base of `taiko.etna.staking`.
     bytes32 internal constant T =
         0x5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19e00;
 
-    /// @dev The basis points of a whole stake.
     uint256 internal constant BPS = 10_000;
 
     // ---------------------------------------------------------------
@@ -52,7 +42,6 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
 
     EtnaStaking public immutable staking;
     TestERC20 public immutable token;
-    /// @dev The staking owner, the DAO's execution address on L2.
     address public immutable stakingOwner;
     uint256 public immutable minStake;
     uint256 public immutable vpUnit;
@@ -65,7 +54,6 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
     address public immutable slashSink;
     uint256 public immutable forfeitBps;
 
-    /// @dev The bond owners registrations draw from.
     address[] internal _owners;
     /// @dev The reporters, withdrawal recipients and callers of zero-balance withdrawals.
     address[] internal _others;
@@ -74,34 +62,24 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
     // Ghost state
     // ---------------------------------------------------------------
 
-    /// @dev Stake pulled in by registrations and top-ups.
     uint256 public ghostDeposited;
-    /// @dev Stake paid out by withdrawals.
     uint256 public ghostWithdrawn;
-    /// @dev Principal taken by double-sign slashes, the bounties included.
+    /// @dev Bounties included.
     uint256 public ghostSlashed;
     /// @dev The part of `ghostSlashed` paid to reporters.
     uint256 public ghostBounties;
-    /// @dev Penalties of forfeitures.
     uint256 public ghostForfeitPenalties;
-    /// @dev Penalties of missed signatures.
     uint256 public ghostMissPenalties;
 
-    /// @dev The private key and the owner of each bond, by bond id.
     uint256[] internal _keyOfBond;
     address[] internal _ownerOfBond;
     /// @dev Bond id + 1 of each private key a registration used; 0 if unused.
     mapping(uint256 pk => uint256 bondIdPlusOne) internal _bondOfKey;
 
-    /// @dev Each bond's exit height after the last action, and whether a forfeiture of it
-    /// succeeded.
     mapping(uint256 bondId => uint48 exitHeight) public seenExitHeight;
     mapping(uint256 bondId => bool forfeited) public ghostForfeited;
-    /// @dev Whether a block-start call released the bond's seat and no top-up has seated it since.
     mapping(uint256 bondId => bool released) public releasedByBlockStart;
 
-    /// @dev Whether a block-start call has run, and the snapshot words the last one wrote and
-    /// those the seat table it left implies.
     bool public captured;
     bytes32[] internal _capturedWords;
     bytes32[] internal _expectedWords;
@@ -157,11 +135,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
     // Fuzzed actions
     // ---------------------------------------------------------------
 
-    /// @notice A burst of one to four registrations, so the seat table fills: each by one of
-    /// three owners, of key 1 to 40, with a stake in [m, 3m] of which one in four is below
-    /// 10m / 9, which a single missed-signature penalty takes below m. A used key reverts
-    /// `KeyAlreadyUsed` and, failing that, a full seat table `NoEmptySeat`; otherwise the next
-    /// bond id takes the lowest empty seat.
+    /// @notice Registers one to four bonds, so the seat table fills.
     function register(uint256 _keySeed, uint256 _amountSeed, uint256 _ownerSeed) external {
         uint256 burst = 1 + (_ownerSeed >> 8) % 4;
         for (uint256 i; i < burst; ++i) {
@@ -174,11 +148,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         _afterAction();
     }
 
-    /// @notice The owner of an issued bond tops it up by 1 to m; for an even seed the bond is,
-    /// while one exists, the lowest bond that a block-start call left without a seat and no exit.
-    /// A withdrawn bond reverts `BondWithdrawn` and one with an exit `ExitAlreadySet`; a top-up
-    /// that leaves a seatless bond at m or more, whatever it adds, takes the lowest empty seat, or
-    /// reverts `NoEmptySeat` when every seat is held.
+    /// @notice Tops up a bond by 1 to m, preferring for an even seed a bond a release unseated.
     function topUp(uint256 _bondSeed, uint256 _amountSeed) external {
         if (_keyOfBond.length == 0) return;
         uint256 bondId = _topUpTarget(_bondSeed);
@@ -215,9 +185,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         _afterAction();
     }
 
-    /// @notice The owner of an issued bond requests its exit. A withdrawn bond reverts
-    /// `BondWithdrawn` and one with an exit `ExitAlreadySet`; otherwise the exit is the current
-    /// block and the bond holds no seat.
+    /// @notice Requests the exit of a bond.
     function requestExit(uint256 _bondSeed) external {
         if (_keyOfBond.length == 0) return;
         uint256 bondId = _bondSeed % _keyOfBond.length;
@@ -241,9 +209,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         _afterAction();
     }
 
-    /// @notice Rolls `withdrawalDelay` blocks, then withdraws an issued bond: the owner pays its
-    /// whole balance to one of three recipients, or anyone closes a bond without balance. A
-    /// withdrawn bond reverts `BondWithdrawn` and one without an exit `ExitNotSet`.
+    /// @notice Rolls `withdrawalDelay` blocks, then withdraws a bond; anyone closes an empty one.
     function withdraw(uint256 _bondSeed, uint256 _toSeed) external {
         if (_keyOfBond.length == 0) return;
         vm.roll(block.number + withdrawalDelay);
@@ -275,10 +241,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         _afterAction();
     }
 
-    /// @notice One of three reporters submits two conflicting precommits or prevotes that the
-    /// bond's key signed for the generation `onBlockStart` last stored. A withdrawn bond reverts
-    /// `BondWithdrawn` and an empty one `NothingToSlash`; otherwise the whole principal goes,
-    /// the bounty to the reporter and the rest to slashSink.
+    /// @notice Reports a double sign by a bond's key for the last stored generation.
     function slashDoubleSign(uint256 _bondSeed, uint256 _voteSeed) external {
         if (_keyOfBond.length == 0) return;
         uint256 bondId = _bondSeed % _keyOfBond.length;
@@ -315,10 +278,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         _afterAction();
     }
 
-    /// @notice The staking owner forfeits forfeitBps of an issued bond, valid until the current
-    /// time. A withdrawn bond reverts `BondWithdrawn`, a forfeited one `AlreadyForfeited` and an
-    /// empty one `NothingToForfeit`; otherwise the penalty goes to slashSink, the bond is flagged,
-    /// gets an exit and holds no seat.
+    /// @notice The staking owner forfeits a bond.
     function forfeit(uint256 _bondSeed) external {
         if (_keyOfBond.length == 0) return;
         uint256 bondId = _bondSeed % _keyOfBond.length;
@@ -353,12 +313,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         _afterAction();
     }
 
-    /// @notice Rolls one block and makes its block-start call with `_generation` and
-    /// `_missBitmap`, which always succeeds. Each occupied seat's count rises on a set bit and
-    /// resets otherwise; a seat whose count is a positive multiple of missLimit loses
-    /// ceil(effStake * missSlashBps / 10,000) to slashSink and keeps its count; then a seat whose
-    /// bond is below m or whose count reached missReleaseLimit is released, its count discarded.
-    /// The handler then captures the snapshot.
+    /// @notice Rolls one block and makes its block-start call, which must never revert.
     function blockStart(uint48 _generation, uint128 _missBitmap) external {
         vm.roll(block.number + 1);
         uint256[] memory seated = new uint256[](nMax);
@@ -444,8 +399,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         return ghostSlashed - ghostBounties + ghostForfeitPenalties + ghostMissPenalties;
     }
 
-    /// @notice The snapshot words the last block-start call wrote, read right after it, and those
-    /// the seat table it left implies.
+    /// @notice The snapshot words the last block-start call wrote and those its seat table implies.
     function capturedSnapshot()
         external
         view
@@ -463,7 +417,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
     // Internal functions
     // ---------------------------------------------------------------
 
-    /// @dev One registration of the burst `register` makes.
+    /// @dev One in four stakes is below 10m / 9, which a single miss penalty takes below m.
     function _register(uint256 _keySeed, uint256 _amountSeed, uint256 _ownerSeed) internal {
         uint256 pk = _bound(_keySeed, 1, KEY_COUNT);
         uint256 amount = _amountSeed % 4 == 0
@@ -497,14 +451,12 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         }
     }
 
-    /// @dev Mints `_amount` to `_owner`, which approves exactly that for the staking contract.
     function _fund(address _owner, uint256 _amount) internal {
         token.mint(_owner, _amount);
         vm.prank(_owner);
         token.approve(address(staking), _amount);
     }
 
-    /// @dev Whether every seat is held and, if not, the lowest empty seat.
     function _lowestEmptySeat() internal view returns (bool full_, uint8 seat_) {
         for (uint256 seat; seat < nMax; ++seat) {
             (bool occupied,) = staking.bondInSeat(uint8(seat));
@@ -513,8 +465,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         return (true, 0);
     }
 
-    /// @dev Bond `_seed / 2` modulo the bonds, or, for an even seed while one exists, the lowest
-    /// unwithdrawn bond with no exit and no seat, which only a block-start release leaves.
+    /// @dev An unwithdrawn bond with no exit and no seat is one only a block-start release leaves.
     function _topUpTarget(uint256 _seed) internal view returns (uint256) {
         if (_seed % 2 == 0) {
             for (uint256 bondId; bondId < _keyOfBond.length; ++bondId) {
@@ -527,13 +478,10 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         return (_seed >> 1) % _keyOfBond.length;
     }
 
-    /// @dev `BondWithdrawn` for a withdrawn bond, else no error.
     function _expectUnwithdrawn(IEtnaStaking.Bond memory _bond) internal pure returns (bytes4) {
         return _bond.withdrawn ? IEtnaStaking.BondWithdrawn.selector : bytes4(0);
     }
 
-    /// @dev Two conflicting votes of the same type, height and round for the generation
-    /// `onBlockStart` last stored, both signed by `_pk` under this deployment's chain id.
     function _doubleSign(
         uint256 _pk,
         uint256 _seed
@@ -552,8 +500,6 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         b_ = EtnaVoteKeys.signVote(_pk, _vote(_seed, "b", generation), chainId);
     }
 
-    /// @dev An unsigned vote for a block named by `_seed` and `_block`, typed, placed and
-    /// timestamped by `_seed`.
     function _vote(
         uint256 _seed,
         string memory _block,
@@ -575,7 +521,6 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         v_.signature = new bytes(65);
     }
 
-    /// @dev Checks a bond's seat through `seatOfBond` and, if it holds one, `bondInSeat`.
     function _checkSeat(
         uint256 _bondId,
         bool _holdsSeat,
@@ -593,9 +538,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         if (!occupied || bondId != _bondId) _violate(string.concat(_action, ": seat not taken"));
     }
 
-    /// @dev Checks the seats, stakes and miss counts a block-start call left against those it
-    /// predicted: a released bond holds no seat and has no exit, and its seat is empty with count
-    /// 0; every other seated bond keeps its seat with the predicted stake and miss count.
+    /// @dev Checks the seats, stakes and miss counts a block-start call left against the model.
     /// @param _seated Bond id + 1 of the bond in each seat before the call; 0 if empty.
     /// @param _counts The predicted miss counts.
     /// @param _stakes The predicted stakes.
@@ -630,9 +573,6 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         }
     }
 
-    /// @dev Captures the snapshot words the block-start call just wrote and those implied by the
-    /// seat table it left: record s holds the key and power of the bond in seat s, or zero; the
-    /// total is the seated bonds' effStake; the height is this block.
     function _capture() internal {
         bytes32[] memory expected = new bytes32[](SNAPSHOT_WORDS);
         expected[0] = bytes32(block.number);
@@ -657,8 +597,6 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         captured = true;
     }
 
-    /// @dev Records each bond's exit height and forfeiture flag, as a violation if the exit moved
-    /// later or the flag was cleared.
     function _afterAction() internal {
         for (uint256 bondId; bondId < _keyOfBond.length; ++bondId) {
             uint48 exitHeight = staking.bondAt(bondId).exitHeight;
@@ -670,14 +608,12 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         }
     }
 
-    /// @dev Records a violation if a call the model rejects succeeded.
     function _checkAccepted(string memory _action, bytes4 _expected) internal {
         if (_expected != 0) {
             _violate(string.concat(_action, ": accepted a call the model rejects"));
         }
     }
 
-    /// @dev Records a violation unless the call reverted with exactly the predicted error.
     function _checkRejected(
         string memory _action,
         bytes4 _expected,
@@ -693,12 +629,10 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         }
     }
 
-    /// @dev A pseudo-random word derived from `_seed` and `_index`.
     function _rand(uint256 _seed, uint256 _index) internal pure returns (uint256) {
         return uint256(keccak256(abi.encode(_seed, _index)));
     }
 
-    /// @dev Counts a violation, keeping the first one's reason.
     function _violate(string memory _reason) internal {
         if (violations++ == 0) firstViolation = _reason;
     }

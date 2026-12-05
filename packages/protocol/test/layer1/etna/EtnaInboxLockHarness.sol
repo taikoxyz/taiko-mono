@@ -4,10 +4,8 @@ pragma solidity ^0.8.26;
 import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 
 /// @title EtnaInboxLockHarness
-/// @notice An `EtnaInbox` implementation that can make any call while holding the Inbox's
-/// reentrancy lock, the lock `land` and `recover` share (spec 8.3).
-/// @dev Adds no storage, so a proxy upgraded to it keeps the appendix B layout. `lockedCall` has
-/// no access control: it exists only for tests.
+/// @notice An `EtnaInbox` that can make any call while holding the Inbox's reentrancy lock.
+/// @dev Adds no storage. `lockedCall` has no access control: tests only.
 contract EtnaInboxLockHarness is EtnaInbox {
     constructor(Config memory _config) EtnaInbox(_config) { }
 

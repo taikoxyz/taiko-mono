@@ -11,10 +11,8 @@ import { EtnaSignalService } from "src/shared/signal/EtnaSignalService.sol";
 import { InboxTestBase } from "test/layer1/core/inbox/InboxTestBase.sol";
 
 /// @title EtnaSwitchGuardTest
-/// @notice Each `EtnaSwitchGuard` check over the real Unzen Inbox upgraded to
-/// `InboxWithEtnaCutoffs` and a real switching `EtnaInbox` implementation, whose unwritten start
-/// reads as zero: it passes at its boundary and reverts one second or one unit past it, and every
-/// failure reverts with its own error (SWITCH.md sections 3 and 7, vectors 5d.j and 5d.k).
+/// @notice Each `EtnaSwitchGuard` check at its boundary and one unit past it, over the real Unzen
+/// Inbox with cutoffs and a switching `EtnaInbox` (SWITCH.md sections 3 and 7).
 contract EtnaSwitchGuardTest is InboxTestBase {
     uint48 private constant _FORK_TIME = 1_000_000;
     uint48 private constant _PROPOSE_MARGIN = 12;
@@ -25,12 +23,11 @@ contract EtnaSwitchGuardTest is InboxTestBase {
     uint48 private constant _NEW_FORK_TIME = 1_005_000;
     /// @dev The new lead is exactly available one second before B.
     uint48 private constant _NEW_LEAD = _NEW_FORK_TIME - (_DEADLINE - 1);
-    /// @dev The EIP-1967 implementation slot.
+    /// @dev EIP-1967.
     bytes32 private constant _IMPLEMENTATION_SLOT =
         0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
-    /// @dev The designated multisig the EtnaInbox names for `setOrigin`.
     address private constant _ORIGIN_MULTISIG = address(0x5AFE);
-    /// @dev Slot 273: the start block hash, zero until the start write.
+    /// @dev Zero until the start write.
     bytes32 private constant _START_HASH_SLOT = bytes32(uint256(273));
 
     EtnaSwitchGuard private _guard;
@@ -63,10 +60,7 @@ contract EtnaSwitchGuardTest is InboxTestBase {
         _guard.checkDeadline(_LEAD, _LEAD + 1, _FI_MARGIN);
     }
 
-    /// @dev Vector 5d.f: the batch cannot execute at or after `ETNA_FORK_TIME - FI_MARGIN`, the
-    /// forced-inclusion cutoff its Unzen Inbox upgrade installs. The smallest accepted lead,
-    /// `FI_MARGIN + 1`, is on time one second before the cutoff and late at it; a lead of
-    /// `FI_MARGIN`, which would be on time at the cutoff, is refused at any time.
+    /// @dev Vector 5d.f: a lead of `FI_MARGIN`, which would be on time at the cutoff, is refused.
     function test_checkDeadline_RevertWhen_AtOrAfterTheForcedInclusionCutoff() external {
         uint48 cutoff = _FORK_TIME - _FI_MARGIN;
         vm.warp(cutoff - 1);
@@ -101,8 +95,6 @@ contract EtnaSwitchGuardTest is InboxTestBase {
         _guard.checkL1SignalService(address(signalService), address(_etna), impl.codehash);
     }
 
-    /// @dev The installed implementation is the expected address, but its code is not the one the
-    /// builder rebuilt: here, another syncer.
     function test_checkL1SignalService_RevertWhen_UnexpectedCodeHash() external {
         address impl = _installL1EtnaSignalService();
         address otherSyncer =
@@ -119,8 +111,7 @@ contract EtnaSwitchGuardTest is InboxTestBase {
         _guard.checkL1SignalService(address(signalService), impl, impl.codehash);
     }
 
-    /// @dev The Unzen implementation, which stores block hashes, has no `usesBeaconRoots()`, so a
-    /// batch that left it installed reverts even with its own address and code hash.
+    /// @dev The Unzen implementation has no `usesBeaconRoots()`.
     function test_checkL1SignalService_RevertWhen_NotTheEtnaSignalService() external {
         address impl = signalService.impl();
         vm.expectRevert();
@@ -191,8 +182,7 @@ contract EtnaSwitchGuardTest is InboxTestBase {
         _checkPostponement(_schedule(), _NEW_FORK_TIME, _NEW_LEAD, _DEADLINE);
     }
 
-    /// @dev An upgrade of either proxy after the batch was built, even one keeping the schedule,
-    /// makes the batch revert instead of rolling it back.
+    /// @dev Even an upgrade that keeps the schedule must make the batch revert.
     function test_checkPostponement_RevertWhen_AProxyUsesAnotherImplementation() external {
         vm.warp(_DEADLINE - 1);
         EtnaSwitchGuard.Schedule memory next = _schedule();
@@ -230,8 +220,7 @@ contract EtnaSwitchGuardTest is InboxTestBase {
         );
     }
 
-    /// @dev Vector 5d.f for the replacement cutoffs: the new lead must exceed the new FI margin,
-    /// so the batch also executes before the new forced-inclusion cutoff.
+    /// @dev Vector 5d.f for the replacement cutoffs.
     function test_checkPostponement_RevertWhen_NewLeadNotAboveTheNewFiMargin() external {
         uint48 cutoff = _FORK_TIME - _FI_MARGIN;
         vm.warp(cutoff - 1);
@@ -247,7 +236,7 @@ contract EtnaSwitchGuardTest is InboxTestBase {
         _checkPostponement(_schedule(), _NEW_FORK_TIME, _NEW_LEAD - 1, _DEADLINE);
     }
 
-    /// @dev 5d.k: after the start write.
+    /// @dev 5d.k.
     function test_checkPostponement_RevertWhen_StartWritten() external {
         vm.store(address(_etna), _START_HASH_SLOT, bytes32(uint256(1)));
         (, bytes32 startHash) = _etna.etnaStart();
@@ -257,7 +246,7 @@ contract EtnaSwitchGuardTest is InboxTestBase {
         _checkPostponement(_schedule(), _NEW_FORK_TIME, _NEW_LEAD, _DEADLINE);
     }
 
-    /// @dev 5d.k: the batch names a different old schedule.
+    /// @dev 5d.k.
     function test_checkPostponement_RevertWhen_OldScheduleDiffers() external {
         vm.warp(_DEADLINE - 1);
         EtnaSwitchGuard.Schedule memory old = _schedule();
@@ -286,7 +275,7 @@ contract EtnaSwitchGuardTest is InboxTestBase {
         _checkPostponement(_schedule(), _FORK_TIME, 1, _DEADLINE);
     }
 
-    /// @dev 5d.k: the new schedule lacks its lead.
+    /// @dev 5d.k.
     function test_checkPostponement_RevertWhen_NewLeadMissed() external {
         vm.warp(_DEADLINE - 1);
         vm.expectRevert(EtnaSwitchGuard.ProposalLeadMissed.selector);
@@ -320,8 +309,7 @@ contract EtnaSwitchGuardTest is InboxTestBase {
         );
     }
 
-    /// @dev Reads the EIP-1967 implementation slot with a cheatcode, so a pending `expectRevert`
-    /// still applies to the guard call.
+    /// @dev A cheatcode read, so a pending `expectRevert` still applies to the guard call.
     function _implementationOf(address _proxy) private view returns (address) {
         return address(uint160(uint256(vm.load(_proxy, _IMPLEMENTATION_SLOT))));
     }
@@ -332,7 +320,6 @@ contract EtnaSwitchGuardTest is InboxTestBase {
         });
     }
 
-    /// @dev Upgrades the L1 SignalService to the `EtnaSignalService` in its L1 configuration.
     function _installL1EtnaSignalService() private returns (address impl_) {
         impl_ = address(
             new EtnaSignalService(address(_etna), REMOTE_SIGNAL_SERVICE, address(0), false)
@@ -340,8 +327,7 @@ contract EtnaSwitchGuardTest is InboxTestBase {
         signalService.upgradeTo(impl_);
     }
 
-    /// @dev Upgrades the Unzen Inbox to cutoffs for `_forkTime` whose `prove` saves its
-    /// checkpoints in `_checkpointStore`.
+    /// @dev `prove` saves its checkpoints in `_checkpointStore`.
     function _installCutoffs(uint48 _forkTime, address _checkpointStore) private {
         IInbox.Config memory cutoffConfig = config;
         cutoffConfig.signalService = _checkpointStore;

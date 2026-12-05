@@ -8,10 +8,8 @@ import { LibBlobs } from "src/layer1/core/libs/LibBlobs.sol";
 import { InboxTestBase } from "test/layer1/core/inbox/InboxTestBase.sol";
 
 /// @title EtnaUnzenCutoffsTest
-/// @notice The real Unzen Inbox upgraded to `InboxWithEtnaCutoffs` (START-10-5d, vectors 5d.a-5d.d):
-/// the `proposeCutoff()` that `EtnaInbox.setOrigin` reads is the time from which `propose` reverts,
-/// `FI_CUTOFF` the time from which `saveForcedInclusion` reverts, and neither stops `prove` or a
-/// bond withdrawal.
+/// @notice The real Unzen Inbox upgraded to `InboxWithEtnaCutoffs` (START-10-5d, vectors
+/// 5d.a-5d.d).
 contract EtnaUnzenCutoffsTest is InboxTestBase {
     uint48 private constant _FORK_TIME = 1_000_000;
     uint48 private constant _PROPOSE_MARGIN = 12;
@@ -32,13 +30,13 @@ contract EtnaUnzenCutoffsTest is InboxTestBase {
         assertEq(cutoff, _FORK_TIME - _PROPOSE_MARGIN, "cutoff");
         assertEq(cutoff, _cutoffs.PROPOSE_CUTOFF(), "getter");
 
-        // 5d.a: a proposal one second before the cutoff is accepted.
+        // 5d.a
         _warpTo(cutoff - 1);
         uint48 next = inbox.getCoreState().nextProposalId;
         _proposeOne();
         assertEq(inbox.getCoreState().nextProposalId, next + 1, "accepted");
 
-        // 5d.b: a proposal at the cutoff reverts.
+        // 5d.b
         _warpTo(cutoff);
         _setBlobHashes(3);
         bytes memory input = codec.encodeProposeInput(_defaultProposeInput());
@@ -60,7 +58,7 @@ contract EtnaUnzenCutoffsTest is InboxTestBase {
         vm.prank(proposer);
         inbox.saveForcedInclusion{ value: fee }(ref);
 
-        // 5d.c: a forced inclusion at the cutoff reverts.
+        // 5d.c
         _warpTo(cutoff);
         _setBlobHashes(2);
         fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
@@ -69,8 +67,7 @@ contract EtnaUnzenCutoffsTest is InboxTestBase {
         inbox.saveForcedInclusion{ value: fee }(ref);
     }
 
-    /// @dev 5d.d: after both cutoffs, a proposal made before them is still proven and a bond is
-    /// still withdrawn.
+    /// @dev 5d.d.
     function test_prove_AndBondWithdrawalWorkAfterTheCutoffs() external {
         IInbox.ProveInput memory input = _buildBatchInput(1);
         _warpTo(_FORK_TIME);

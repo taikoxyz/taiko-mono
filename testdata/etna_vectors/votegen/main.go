@@ -1,14 +1,8 @@
 // Command votegen signs Etna vote vectors with stock CometBFT v0.40.0.
 //
 // It reads {"key": hex32, "votes": [{"name", "chain_id", "vote": {...}}]} on stdin and writes
-// {"public_key", "signer", "cases": [{"name", "sign_bytes", "signature"}]} on stdout. Sign bytes
-// come from types.VoteSignBytes and signatures from the secp256k1eth key type, so the vectors
-// reflect what a CometBFT validator signs. Vote integers are decimal strings; a hash is either
-// empty ("0x") or exactly 32 bytes, including all-zero bytes. timestampSeconds is a signed
-// int64 (negative before 1970) and timestampSecondsU64 its 64-bit two's-complement pattern; the
-// two must agree.
-//
-// generate.py runs it with `go run .` from this directory; no other module imports it.
+// {"public_key", "signer", "cases": [{"name", "sign_bytes", "signature"}]} on stdout, using
+// types.VoteSignBytes and the secp256k1eth key type. Vote integers are decimal strings.
 package main
 
 import (

@@ -10,11 +10,8 @@ import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 
 /// @title EtnaInboxFallbackKeysTest
-/// @notice The Inbox's DAO fallback key set and `minTotalStake` (spec 4.3, appendix A and B):
-/// the two owner setters, their checks and events, the values `init` writes, and the fallback key
-/// hash that the start write and every recovery copy into the origin record.
-/// @dev `setUp` initializes a new network with `_defaultInitParams()`: [K1] and
-/// `MIN_TOTAL_STAKE`. K_i is the compressed key of private key i.
+/// @notice The Inbox's DAO fallback key set and `minTotalStake` (spec 4.3, appendix A and B).
+/// @dev K_i is the compressed key of private key i; `setUp` stores [K1].
 contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     /// @dev keccak256("FallbackKeysUpdated(bytes32,(uint8,bytes32)[])").
     bytes32 private constant _FALLBACK_KEYS_UPDATED =
@@ -28,7 +25,7 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     bytes32 private constant _RECOVERED =
         0x2fa5000c19d2065a9cdcfe817f524045106390f8c8e86dd3621fb190e273b16a;
 
-    /// @dev The fallback key hashes the specification lists: [K1], [K1, K2] and [K3, K9].
+    /// @dev The spec's literal hashes.
     bytes32 private constant _HASH_K1 =
         0x9dd1f7298a08cbe8d9579af09f0c713fc35137e6c534a74f8c439b63252f046f;
     bytes32 private constant _HASH_K1_K2 =
@@ -36,25 +33,23 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     bytes32 private constant _HASH_K3_K9 =
         0x5890fcdf8ee020d53fbf91c780a078701c0cecd248bbf4322f5feccf57bc333b;
 
-    /// @dev keccak256(abi.encode(0, 290)): the first word of generation 0's origin record.
+    /// @dev keccak256(abi.encode(0, 290)).
     bytes32 private constant _ORIGIN_0_BASE =
         0x67c2238b85f1221355128cce4fe559243be9c53682cf7b4c8b4cb08961267650;
 
-    /// @dev The secp256k1 field prime, an X that is never below p.
+    /// @dev The secp256k1 field prime.
     uint256 private constant _P =
         0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F;
 
-    /// @dev The smallest X of at least 1 with no curve point: x^3 + 7 has no square root mod p.
+    /// @dev The smallest X with no curve point: x^3 + 7 has no square root mod p.
     uint256 private constant _OFF_CURVE_X = 5;
 
-    /// @dev The EIP-170 contract size limit in bytes.
     uint256 private constant _EIP170_LIMIT = 24_576;
 
     // ---------------------------------------------------------------
     // The key values the tests rely on
     // ---------------------------------------------------------------
 
-    /// @dev K1, K2, K3 and K9 are the specification's points, and K9 is the only odd-Y one.
     function test_keys_MatchTheSpecPoints() external {
         _assertKey(_key(1), 0x02, K1_X);
         _assertKey(
@@ -74,8 +69,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     // setFallbackKeys
     // ---------------------------------------------------------------
 
-    /// @dev The owner's list is stored as given: its length in slot 275, its hash in slot 278 and
-    /// `FallbackKeysUpdated(hash, keys)` with the list as data.
     function test_setFallbackKeys_StoresListHashAndEmits() external {
         IEtnaInbox.FallbackKey[] memory keys = _list(1, 2, 3);
         bytes32 hash = keccak256(abi.encode(bytes32("ETNA_FALLBACK_KEYS_V1"), keys));
@@ -96,7 +89,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(vm.load(inboxProxy, bytes32(uint256(275))), bytes32(uint256(3)), "slot 275");
     }
 
-    /// @dev The hashes of [K1] and [K1, K2] are the specification's literals.
     function test_fallbackKeysHash_MatchesTheSpecLiterals() external {
         _inbox().setFallbackKeys(_list(1));
         assertEq(_inbox().fallbackKeysHash(), _HASH_K1, "[K1]");
@@ -105,8 +97,7 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(_fallbackKeysHash(_list(1, 2)), _HASH_K1_K2, "the test helper agrees");
     }
 
-    /// @dev The order is that of the 33-byte value `ckPrefix ‖ ckX`, prefix first: K3 (prefix
-    /// 0x02) precedes K9 (prefix 0x03) although K9's X is smaller.
+    /// @dev K3 (prefix 0x02) precedes K9 (prefix 0x03) although K9's X is smaller.
     function test_setFallbackKeys_OrdersByPrefixThenX() external {
         IEtnaInbox.FallbackKey[] memory keys = _list(3, 9);
         assertLt(uint256(keys[1].ckX), uint256(keys[0].ckX), "K9's X is below K3's");
@@ -115,12 +106,11 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         _assertStoredList(keys);
     }
 
-    /// @dev [K9, K3] is ascending by X alone but not by the 33-byte value.
+    /// @dev [K9, K3] is ascending by X alone but not by `ckPrefix ‖ ckX`.
     function test_setFallbackKeys_RevertWhen_OrderedByXAlone() external {
         _expectSetFallbackKeysRevert(_list(9, 3), IEtnaInbox.InvalidFallbackKeys.selector);
     }
 
-    /// @dev A list needs 1 to 128 keys: the empty list and 129 sorted keys revert.
     function test_setFallbackKeys_RevertWhen_CountOutOfRange() external {
         _expectSetFallbackKeysRevert(
             new IEtnaInbox.FallbackKey[](0), IEtnaInbox.InvalidFallbackKeys.selector
@@ -128,8 +118,7 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         _expectSetFallbackKeysRevert(_sortedKeys(129), IEtnaInbox.InvalidFallbackKeys.selector);
     }
 
-    /// @dev 128 sorted keys, the most a list holds, are stored, and the event data is the offset,
-    /// the length and two words per key: 258 words.
+    /// @dev Event data: offset, length and two words per key = 258 words.
     function test_setFallbackKeys_Accepts128Keys() external {
         IEtnaInbox.FallbackKey[] memory keys = _sortedKeys(128);
 
@@ -146,16 +135,12 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         _assertStoredList(keys);
     }
 
-    /// @dev A key that repeats or descends reverts.
     function test_setFallbackKeys_RevertWhen_NotStrictlyAscending() external {
         _expectSetFallbackKeysRevert(_list(2, 1), IEtnaInbox.InvalidFallbackKeys.selector);
         _expectSetFallbackKeysRevert(_list(1, 1), IEtnaInbox.InvalidFallbackKeys.selector);
-        // Order is checked at every position, not only the first.
         _expectSetFallbackKeysRevert(_list(1, 3, 2), IEtnaInbox.InvalidFallbackKeys.selector);
     }
 
-    /// @dev A key with prefix 0x04, an X of p or an X with no curve point reverts with the key
-    /// library's error, also behind a valid key, and slot 278 keeps its value.
     function test_setFallbackKeys_RevertWhen_KeyInvalid() external {
         IEtnaInbox.FallbackKey[3] memory invalid = [
             IEtnaInbox.FallbackKey({ ckPrefix: 0x04, ckX: K1_X }),
@@ -178,8 +163,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     // setMinTotalStake
     // ---------------------------------------------------------------
 
-    /// @dev Any uint256 is stored, the largest included, and announced with one topic and the
-    /// value as the one data word.
     function test_setMinTotalStake_StoresAnyValueAndEmits() external {
         _assertSetMinTotalStake(type(uint256).max);
         _assertSetMinTotalStake(0);
@@ -201,8 +184,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         _assertDefaultsKept();
     }
 
-    /// @dev The owner of a proxy upgraded from the bootstrap but not initialized cannot set
-    /// either value.
     function test_setters_RevertWhen_NotInitialized() external {
         _deployFreshInbox(false);
         EssentialContract(inboxProxy).upgradeTo(address(inboxImpl));
@@ -236,7 +217,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         _assertDefaultsKept();
     }
 
-    /// @dev Pausing the Inbox does not stop either setter.
     function test_setters_IgnorePause() external {
         EssentialContract(inboxProxy).pause();
         assertTrue(EssentialContract(inboxProxy).paused(), "paused");
@@ -246,8 +226,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(_inbox().minTotalStake(), 7, "minTotalStake set");
     }
 
-    /// @dev Neither setter accepts ETH: with 1 wei each reverts without data, and the same calls
-    /// without ETH then succeed.
     function test_setters_RevertWhen_EtherSent() external {
         vm.deal(address(this), 2);
         bytes[2] memory calls = [
@@ -269,8 +247,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(_inbox().minTotalStake(), 1, "set without ETH");
     }
 
-    /// @dev Each setter takes only its value, no generation, and its write is in place when the
-    /// call returns, in the same L1 block; neither touches the generation or the rules schedule.
     function test_setters_ApplyAtOnceWithNoGeneration() external {
         assertEq(IEtnaInbox.setFallbackKeys.selector, bytes4(0xc358c1bb), "setFallbackKeys");
         assertEq(IEtnaInbox.setMinTotalStake.selector, bytes4(0x166d62e7), "setMinTotalStake");
@@ -301,7 +277,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     // init
     // ---------------------------------------------------------------
 
-    /// @dev `init` checks the list as `setFallbackKeys` does.
     function test_init_RevertWhen_FallbackKeysInvalid() external {
         _deployFreshInbox(false);
         IEtnaInbox.InitParams memory params = _defaultInitParams();
@@ -318,8 +293,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertTrue(_inbox().isInitialized(), "the valid list initializes");
     }
 
-    /// @dev On a new network `init` announces the list and the threshold with the setters'
-    /// events, in the setters' order, before `EtnaInitialized` and the start write.
     function test_init_EmitsBothEventsInSetterOrder() external {
         _deployFreshInbox(false);
         IEtnaInbox.InitParams memory params = _defaultInitParams();
@@ -361,7 +334,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         );
     }
 
-    /// @dev `init` stores a full list of 128 keys, and the start write records its hash.
     function test_init_Stores128Keys() external {
         _deployFreshInbox(false);
         IEtnaInbox.InitParams memory params = _defaultInitParams();
@@ -378,7 +350,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     // The origin record's fourth word
     // ---------------------------------------------------------------
 
-    /// @dev The start write copies slot 278 into the fourth word of generation 0's origin record.
     function test_writeStart_RecordsSlot278InOriginWord4() external view {
         assertEq(keccak256(abi.encode(uint256(0), uint256(290))), _ORIGIN_0_BASE, "origins(0) base");
         bytes32 hash = _inbox().fallbackKeysHash();
@@ -387,8 +358,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(vm.load(inboxProxy, bytes32(uint256(_ORIGIN_0_BASE) + 3)), hash, "fourth word");
     }
 
-    /// @dev A recovery copies the hash in slot 278 at its execution into the new origin record
-    /// and announces it in `Recovered`; generation 0's record keeps the earlier hash.
     function test_recover_RecordsTheFallbackKeysHashAtExecution() external {
         bytes32 hash = _recoverAfterSettingK2();
 
@@ -402,7 +371,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(_inbox().origins(0).fallbackKeysHash, _HASH_K1, "origins(0) keeps [K1]");
     }
 
-    /// @dev A later key change leaves every written origin record as it was.
     function test_origin_UnchangedByLaterSetFallbackKeys() external {
         _recoverAfterSettingK2();
         bytes32[8] memory before;
@@ -425,7 +393,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     // Code size
     // ---------------------------------------------------------------
 
-    /// @dev The implementation stays deployable under EIP-170.
     function test_size_EtnaInboxBelowEip170() external {
         uint256 size = address(new EtnaInbox(_defaultConfig())).code.length;
         emit log_named_uint("EtnaInbox runtime bytes", size);
@@ -436,8 +403,7 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev The owner sets [K2] and then recovers at c = 0 with an empty list, expecting
-    /// `Recovered` to carry the hash of [K2], which it returns.
+    /// @dev Sets [K2], then recovers at c = 0; returns the hash of [K2].
     function _recoverAfterSettingK2() private returns (bytes32 hash_) {
         _inbox().setFallbackKeys(_list(2));
         hash_ = _inbox().fallbackKeysHash();
@@ -451,8 +417,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(logs[0].topics[0], _RECOVERED, "Recovered topic0");
     }
 
-    /// @dev Expects the owner's `setFallbackKeys(_keys)` to revert with `_selector`, leaving
-    /// slots 275 and 278 and the stored list as they were.
     function _expectSetFallbackKeysRevert(
         IEtnaInbox.FallbackKey[] memory _keys,
         bytes4 _selector
@@ -469,8 +433,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(abi.encode(_inbox().getFallbackKeys()), abi.encode(stored), "list unchanged");
     }
 
-    /// @dev Expects the owner's upgrade to `inboxImpl` with `init(_params)` to revert with
-    /// `_revertData`, leaving the proxy uninitialized.
     function _expectInitRevert(
         IEtnaInbox.InitParams memory _params,
         bytes memory _revertData
@@ -483,8 +445,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_HASH_SLOT)), 0, "slot 278");
     }
 
-    /// @dev The owner sets `minTotalStake` to `_value`; checks slot 279, the view and the one
-    /// `MinTotalStakeUpdated` log.
     function _assertSetMinTotalStake(uint256 _value) private {
         vm.recordLogs();
         _inbox().setMinTotalStake(_value);
@@ -499,8 +459,7 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(logs[0].data, abi.encodePacked(_value), "data is the value");
     }
 
-    /// @dev Checks that `getFallbackKeys()`, slot 275 and the list's storage words, two per key
-    /// from keccak256(275), hold `_keys`.
+    /// @dev Checks the getter and the raw words: two per key from keccak256(275).
     function _assertStoredList(IEtnaInbox.FallbackKey[] memory _keys) private view {
         IEtnaInbox.FallbackKey[] memory stored = _inbox().getFallbackKeys();
         assertEq(stored.length, _keys.length, "getFallbackKeys() length");
@@ -520,7 +479,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         }
     }
 
-    /// @dev The values `setUp` initialized stay: [K1] and `MIN_TOTAL_STAKE`.
     function _assertDefaultsKept() private view {
         assertEq(_inbox().fallbackKeysHash(), _HASH_K1, "fallback keys kept");
         _assertStoredList(_defaultFallbackKeys());
@@ -539,7 +497,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(_actual.ckX, _x, "X");
     }
 
-    /// @dev Word `_word` of `origins[_generation]` (slot 290).
     function _originWord(uint256 _generation, uint256 _word) private view returns (bytes32) {
         return vm.load(
             inboxProxy, bytes32(uint256(keccak256(abi.encode(_generation, ORIGINS_SLOT))) + _word)

@@ -4,14 +4,10 @@ pragma solidity ^0.8.26;
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 
 /// @title LibEtnaLandStatement
-/// @notice Rebuilds the appendix A landing hashes, the cut leaf, the cut hash and the 19-word
-/// landing statement, with flat `abi.encode` and independently of `EtnaInbox`.
-/// @dev Shared by `EtnaLandTestBase` and the invariant handler. The caller supplies every value the
-/// Inbox reads from storage or its immutables, so it decides whether they come from the Inbox's
-/// getters or from a model.
+/// @notice Rebuilds the appendix A landing hashes independently of `EtnaInbox`.
+/// @dev The caller supplies every stored or immutable value, from the Inbox's getters or a model.
 library LibEtnaLandStatement {
-    /// @dev The statement words that are deployment constants or stored Inbox values; the L1 chain
-    /// id is `block.chainid`.
+    /// @dev The L1 chain id is `block.chainid`.
     struct Context {
         uint256 l2ChainId;
         address inbox;
@@ -19,8 +15,6 @@ library LibEtnaLandStatement {
         bytes32 configHash;
     }
 
-    /// @dev `cutLeaf(x) = keccak256(abi.encode(uint256(x), blockHash(x), cometHash(x),
-    /// forcedHead(x)))`: four words.
     function cutLeaf(
         uint256 _x,
         bytes32 _blockHash,
@@ -34,8 +28,6 @@ library LibEtnaLandStatement {
         return keccak256(abi.encode(_x, _blockHash, _cometHash, _forcedHead));
     }
 
-    /// @dev `cutHash = keccak256(abi.encode(bytes32("ETNA_LAND_CUTS_V1"), generation, p, h,
-    /// keccak256(abi.encodePacked(leaves))))`.
     function cutHash(
         uint256 _generation,
         uint256 _p,
@@ -57,9 +49,7 @@ library LibEtnaLandStatement {
         );
     }
 
-    /// @dev The 608-byte statement preimage: the 19 appendix A words, with parentHash,
-    /// parentCometHash and headBefore from `_origin`, the reference block hash `_referenceHash`
-    /// and the hash of `_blobHashes`.
+    /// @dev The 19-word (608-byte) preimage; parent hashes and headBefore come from `_origin`.
     function statement(
         Context memory _ctx,
         IEtnaInbox.LandInput memory _in,
@@ -79,7 +69,6 @@ library LibEtnaLandStatement {
         );
     }
 
-    /// @dev Statement words 0-5: tag, L1 chain id, L2 chain id, Inbox, generation, p.
     function _words0To5(
         Context memory _ctx,
         IEtnaInbox.LandInput memory _in
@@ -98,8 +87,6 @@ library LibEtnaLandStatement {
         );
     }
 
-    /// @dev Statement words 6-12: parentHash, parentCometHash, configHash, h, lastBlockHash,
-    /// lastCometHash, lastStateRoot.
     function _words6To12(
         Context memory _ctx,
         IEtnaInbox.LandInput memory _in,
@@ -120,8 +107,6 @@ library LibEtnaLandStatement {
         );
     }
 
-    /// @dev Statement words 13-18: reference number and hash, blob hashes hash, headBefore,
-    /// headAfter, cutHash.
     function _words13To18(
         IEtnaInbox.LandInput memory _in,
         IEtnaInbox.Landing memory _origin,

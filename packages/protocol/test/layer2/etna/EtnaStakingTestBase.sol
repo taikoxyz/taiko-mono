@@ -12,18 +12,15 @@ import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 /// @title EtnaStakingTestBase
 /// @notice Deploys a staking proxy on chain 167001 with the reference parameters, staking a
 /// mintable stand-in for the bridged TAIKO token.
-/// @dev `_fund` mints, so a test may stake more than TAIKO's fixed 10^27 supply. That is test
-/// scaffolding, not a reachable state.
+/// @dev `_fund` mints, so a test may stake more than TAIKO's 10^27 supply.
 abstract contract EtnaStakingTestBase is CommonTest {
     /// @dev The ERC-7201 base slot T of `taiko.etna.staking`.
     bytes32 internal constant T =
         0x5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19e00;
 
-    /// @dev The L2 chain id the base runs on.
     uint256 internal constant L2_CHAIN_ID = 167_001;
 
-    /// @dev The base's parameters. MIN_STAKE is a valid minStake above the reference 1,000,000
-    /// TAIKO, kept so that the tests' fixtures and stakes stay as they were.
+    /// @dev The base's parameters; MIN_STAKE is above the reference 1,000,000 TAIKO.
     uint256 internal constant L1_CHAIN_ID = 1;
     address internal constant INBOX = 0x1111111111111111111111111111111111111111;
     uint256 internal constant MIN_STAKE = 7_812_500 ether;
@@ -43,7 +40,6 @@ abstract contract EtnaStakingTestBase is CommonTest {
     /// @dev The `exitHeight` of a bond with no exit set.
     uint48 internal constant NO_EXIT = type(uint48).max;
 
-    /// @dev The only caller of `onBlockStart`.
     address internal constant SYSTEM_CALLER = 0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE;
 
     TestERC20 internal token;
@@ -56,7 +52,6 @@ abstract contract EtnaStakingTestBase is CommonTest {
         staking = _deploy(_config());
     }
 
-    /// @dev The base's configuration, staking `token`.
     function _config() internal view virtual returns (IEtnaStaking.Config memory) {
         return IEtnaStaking.Config({
             token: address(token),
@@ -75,8 +70,7 @@ abstract contract EtnaStakingTestBase is CommonTest {
         });
     }
 
-    /// @dev Deploys a staking implementation with `_cfg` behind a proxy initialized to
-    /// `STAKING_OWNER`.
+    /// @dev Deploys `_cfg` behind a proxy owned by `STAKING_OWNER`.
     function _deploy(IEtnaStaking.Config memory _cfg) internal returns (EtnaStaking) {
         return EtnaStaking(
             address(
@@ -95,8 +89,7 @@ abstract contract EtnaStakingTestBase is CommonTest {
         token.approve(address(staking), type(uint256).max);
     }
 
-    /// @dev Funds `_owner` with `_amount`, which then registers the consensus key of `_pk` at
-    /// `staking`, staking it.
+    /// @dev Funds `_owner` and registers the key of `_pk` with `_amount`.
     function _register(
         uint256 _pk,
         address _owner,
@@ -117,7 +110,6 @@ abstract contract EtnaStakingTestBase is CommonTest {
         return vm.load(address(staking), keccak256(abi.encode(_ckAddr, uint256(T) + 2)));
     }
 
-    /// @dev Requests the exit of bond `_bondId` as its owner.
     function _requestExit(uint256 _bondId) internal {
         vm.prank(staking.bondAt(_bondId).owner);
         staking.requestExit(_bondId);
@@ -137,7 +129,6 @@ abstract contract EtnaStakingTestBase is CommonTest {
                 & ~bytes32(uint256(0xff));
     }
 
-    /// @dev Asserts `seatOfBond(_bondId)`.
     function _assertSeatOfBond(
         uint256 _bondId,
         bool _holdsSeat,
@@ -152,7 +143,6 @@ abstract contract EtnaStakingTestBase is CommonTest {
         assertEq(seat, _seat, string.concat(_label, ": seat"));
     }
 
-    /// @dev Asserts `bondInSeat(_seat)`.
     function _assertBondInSeat(
         uint8 _seat,
         bool _occupied,
@@ -167,7 +157,6 @@ abstract contract EtnaStakingTestBase is CommonTest {
         assertEq(bondId, _bondId, string.concat(_label, ": bond id"));
     }
 
-    /// @dev Asserts `bondForKey(_ckAddr)`.
     function _assertBondForKey(
         address _ckAddr,
         bool _registered,

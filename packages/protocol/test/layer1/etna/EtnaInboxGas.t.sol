@@ -14,33 +14,22 @@ import { Controller } from "src/shared/governance/Controller.sol";
 
 /// @title EtnaInboxGasBase
 /// @notice Gas snapshots of the Inbox's entry points on the `EtnaLandTestBase` chain.
-/// @dev Every snapshot in this file is the gas of the called contract's frame before refunds, as
-/// `vm.snapshotGasLastCall` records it: the Inbox proxy's, or for the DAO's recovery the
-/// controller's. It leaves out the transaction's intrinsic cost and the test's own work for the
-/// call, such as encoding the arguments. `setUp` and the measured test are separate transactions,
-/// so every contract's storage starts cold in the test, and no test touches the Inbox before the
-/// measured call. Every landing suite lands (0, 6] in `setUp` first, so the measured landing starts
-/// from non-zero checkpoint slots. Landings carry two blobs and use the mock verifier, bound in
-/// `setUp` to the measured landing's honest statement.
+/// @dev Snapshots are frame gas before refunds, without intrinsic cost. `setUp` is a separate
+/// transaction, so storage starts cold; landing suites land (0, 6] first so the measured landing
+/// starts from non-zero checkpoint slots.
 abstract contract EtnaInboxGasBase is EtnaLandTestBase {
-    /// @dev The most frame gas a measured call may use, except the calls that store 128 fallback
-    /// keys. Those are bounded by transaction gas instead, which `EtnaTxGasCapBase` checks
-    /// against the per-transaction gas cap on the DAO path.
+    /// @dev Frame gas bound, except for 128-key calls, which `EtnaTxGasCapBase` bounds instead.
     uint256 internal constant GAS_LIMIT = 3_000_000;
 
     /// @dev The checkpoint height when `setUp` bound the measured landing's statement.
     uint256 internal checkpointBefore;
 
-    /// @dev Records the frame gas of the last call as `_label`, logs it and checks it against
-    /// `GAS_LIMIT`.
     function _snapshotLastCall(string memory _label) internal returns (uint256 gasUsed_) {
         gasUsed_ = vm.snapshotGasLastCall(_label);
         emit log_named_uint(_label, gasUsed_);
         assertLt(gasUsed_, GAS_LIMIT, _label);
     }
 
-    /// @dev Bob lands the committed chain's `(_p, _h]` with its honest leaves, first saving the
-    /// forced inclusions its queue head needs.
     function _landHonestly(uint256 _p, uint256 _h) internal {
         _bindStatement(_p, _h);
         vm.blobhashes(blobHashes);
@@ -49,8 +38,7 @@ abstract contract EtnaInboxGasBase is EtnaLandTestBase {
         _assertCheckpoint(_h, bytes32(100 + _h));
     }
 
-    /// @dev Saves the forced inclusions the landing of `(_p, _h]` needs, makes the verifier
-    /// accept only its honest statement over the current state and records the checkpoint height.
+    /// @dev Saves the forced inclusions `(_p, _h]` needs and binds the verifier to its statement.
     function _bindStatement(uint256 _p, uint256 _h) internal {
         (, uint48 tail) = _inbox().getForcedInclusionState();
         if (tail < _h / K) _saveForcedInclusions(_h / K - tail);
@@ -61,8 +49,7 @@ abstract contract EtnaInboxGasBase is EtnaLandTestBase {
         checkpointBefore = _inbox().lastCheckpoint().height;
     }
 
-    /// @dev Measures Bob's landing of the committed chain's `(_p, _h]` as `_label`; `setUp` must
-    /// have bound its statement.
+    /// @dev `setUp` must have bound the statement with `_bindStatement`.
     function _measureLand(string memory _label, uint256 _p, uint256 _h) internal {
         EtnaInbox target = EtnaInbox(inboxProxy);
         IEtnaInbox.LandInput memory input = _input(_p, _h);
@@ -109,8 +96,8 @@ contract EtnaInboxLand300BlocksGasTest is EtnaInboxGasBase {
 }
 
 /// @title EtnaInboxLand300FrontierGasTest
-/// @notice A 300-block landing from 6 to 306 whose checkpoint c = 156 is 150 blocks past p, so
-/// the leaf at c is checked against c's landing record.
+/// @notice A 300-block landing from 6 to 306 with c = 156, so the leaf at c is checked against
+/// c's landing record.
 contract EtnaInboxLand300FrontierGasTest is EtnaInboxGasBase {
     function setUp() public override {
         super.setUp();
@@ -125,8 +112,7 @@ contract EtnaInboxLand300FrontierGasTest is EtnaInboxGasBase {
 }
 
 /// @title EtnaInboxLand3600BlocksGasTest
-/// @notice A 3,600-block landing with 3,599 leaves, from the checkpoint at 6 to 3,606, on an
-/// implementation with `maxBatchBlocks = 3600`.
+/// @notice A 3,600-block landing from 6 to 3,606 with `maxBatchBlocks = 3600`.
 contract EtnaInboxLand3600BlocksGasTest is EtnaInboxGasBase {
     function setUp() public override {
         super.setUp();
@@ -143,7 +129,6 @@ contract EtnaInboxLand3600BlocksGasTest is EtnaInboxGasBase {
 /// @title EtnaInboxRecoverGasTest
 /// @notice The owner's recovery at c = 6 blanking queued forced inclusion 2.
 contract EtnaInboxRecoverGasTest is EtnaInboxGasBase {
-    /// @dev The forced inclusions the recovery blanks.
     uint256[] internal fiToClear;
 
     function setUp() public override {
@@ -168,40 +153,25 @@ contract EtnaInboxRecoverGasTest is EtnaInboxGasBase {
 }
 
 /// @title EtnaTxGasCapBase
-/// @notice Checks an owner transaction of the Inbox against EIP-7825's per-transaction gas cap as
-/// the DAO sends it. The DAO reaches its controller only through its Aragon plugins, whose frames,
-/// storage and calldata add at most `DAO_PATH_EXTRA` to the controller-only transaction, so that
-/// transaction must fit the cap with `DAO_PATH_EXTRA` to spare.
-/// @dev A transaction fits when it succeeds with a 2^24 gas limit. A measured call gets exactly the
-/// execution gas such a limit leaves after the intrinsic cost (21,000 plus 4 gas per calldata
-/// token), so it also fails if a frame above the Inbox has to hold back too much of what it
-/// forwards (EIP-150's 63/64 rule). Its gas before refunds is that intrinsic cost plus the gas of
-/// the call's frame, or EIP-7623's floor of 21,000 plus 10 gas per token if that is higher. The
-/// mainnet-fork tests in `EtnaRecoveryDaoPathGas.t.sol` measure each DAO path step against the
-/// controller-only transaction and require the difference to stay within `DAO_PATH_EXTRA`. They
-/// run only by hand, with `L1_FORK_URL` set, so re-run them whenever the recovery payload, the
-/// fork block or the DAO stack changes.
+/// @notice Checks an owner transaction of the Inbox against EIP-7825's 2^24 gas cap, with
+/// `DAO_PATH_EXTRA` to spare for the Aragon plugins on the DAO path.
+/// @dev `EtnaRecoveryDaoPathGas.t.sol` measures `DAO_PATH_EXTRA` on a mainnet fork; it runs only by
+/// hand with `L1_FORK_URL`; re-run it when the recovery payload, fork block or DAO stack changes.
 abstract contract EtnaTxGasCapBase is Test {
-    /// @dev EIP-7825's per-transaction gas cap. It bounds a transaction's gas before refunds, as
-    /// `_txGas` computes it from the frame gas of the transaction's call, not the frame gas alone.
     uint256 internal constant TX_GAS_CAP = 2 ** 24;
 
-    /// @dev The most transaction gas before refunds that a DAO path step adds to the
-    /// controller-only transaction, rounded up from the costliest step measured on the mainnet
-    /// fork at block 26,460,000: the Emergency Multisig's `execute` of the recovery with 16 blanks
-    /// needs 14,334,289 gas, 7,158,116 more than the live controller-only transaction's 7,176,173
-    /// and 7,163,187 more than the local one's 7,171,102.
+    /// @dev Rounded up from the costliest DAO path step on a mainnet fork at block 26,460,000: the
+    /// Emergency Multisig's 16-blank recovery adds 7,163,187 to the controller-only transaction.
     uint256 internal constant DAO_PATH_EXTRA = 7_250_000;
 
-    /// @dev The execution gas a 2^24 gas limit leaves a transaction with calldata `_data`.
+    /// @dev Execution gas left by a 2^24 limit after the intrinsic cost (21,000 + 4 per token).
     function _executionBudget(bytes memory _data) internal pure returns (uint256) {
         uint256 tokens = _tokens(_data);
         require(21_000 + 10 * tokens <= TX_GAS_CAP, "calldata floor above 2^24");
         return TX_GAS_CAP - 21_000 - 4 * tokens;
     }
 
-    /// @dev The gas before refunds of the transaction with calldata `_data` whose call used
-    /// `_execution` gas in its frame.
+    /// @dev Transaction gas before refunds, or EIP-7623's floor (21,000 + 10 per token) if higher.
     function _txGas(bytes memory _data, uint256 _execution) internal pure returns (uint256) {
         uint256 tokens = _tokens(_data);
         uint256 standard = 21_000 + 4 * tokens + _execution;
@@ -209,8 +179,6 @@ abstract contract EtnaTxGasCapBase is Test {
         return standard > floor ? standard : floor;
     }
 
-    /// @dev Requires the transaction with calldata `_data`, whose call used `_execution` gas in its
-    /// frame, to fit 2^24 before refunds, and logs its gas and the headroom as `_label`.
     /// @return txGas_ The transaction's gas before refunds.
     function _assertFitsTxGasCap(
         string memory _label,
@@ -226,9 +194,6 @@ abstract contract EtnaTxGasCapBase is Test {
         emit log_named_uint(string.concat(_label, "_headroom"), TX_GAS_CAP - txGas_);
     }
 
-    /// @dev Requires the controller-only transaction with calldata `_data`, whose call used
-    /// `_execution` gas in its frame, to fit 2^24 before refunds with `DAO_PATH_EXTRA` added, and
-    /// logs its gas and the headroom left on the DAO path as `_label`.
     function _assertFitsTxGasCapThroughTheDao(
         string memory _label,
         bytes memory _data,
@@ -253,16 +218,9 @@ abstract contract EtnaTxGasCapBase is Test {
 }
 
 /// @title EtnaFallbackRecoveryGasBase
-/// @notice The DAO's recovery that first replaces the fallback key set, shared by
-/// `EtnaInboxFallbackRecoveryGasTest` below and the mainnet-fork DAO path tests in
-/// `EtnaRecoveryDaoPathGas.t.sol`: one call of `MainnetDAOController.execute` whose first action
-/// sets 128 fallback keys over the [K1] that `init` stored, the most a list holds, and whose second
-/// recovers at c = 6, blanking either none or all of the `FI_TO_CLEAR_MEASURED` forced inclusions
-/// queued, the longest list measured. The complete transaction, with its calldata, call
-/// forwarding, key writes, blanking, origin write and events, must fit the per-transaction gas
-/// cap with either list, on every DAO path.
-/// @dev The queue and every calldata that reads the Inbox are built in `setUp`, so the measured
-/// call, a separate transaction, finds every account and slot cold.
+/// @notice The DAO recovery that sets 128 fallback keys (the most a list holds), then recovers at
+/// c = 6 blanking none or all `FI_TO_CLEAR_MEASURED` queued forced inclusions. Shared with
+/// `EtnaRecoveryDaoPathGas.t.sol`.
 abstract contract EtnaFallbackRecoveryGasBase is EtnaInboxGasBase, EtnaTxGasCapBase {
     /// @dev The longest blank list measured, and the number of forced inclusions queued.
     uint256 internal constant FI_TO_CLEAR_MEASURED = 16;
@@ -275,10 +233,7 @@ abstract contract EtnaFallbackRecoveryGasBase is EtnaInboxGasBase, EtnaTxGasCapB
         _assertQueue(head, head + FI_TO_CLEAR_MEASURED);
     }
 
-    /// @dev The controller actions of the recovery that blanks the first `_blanks` queued forced
-    /// inclusions: `setFallbackKeys` with the keys of private keys 1 to 128, then `recover` at the
-    /// current generation, checkpoint and nonce, valid until 2^256 - 1, with ruleset 0. It reads
-    /// the Inbox, so only `setUp` calls it.
+    /// @dev Reads the Inbox, so only `setUp` calls it (the measured call must find slots cold).
     function _recoveryActions(uint256 _blanks)
         internal
         returns (Controller.Action[] memory actions_)
@@ -312,9 +267,6 @@ abstract contract EtnaFallbackRecoveryGasBase is EtnaInboxGasBase, EtnaTxGasCapB
         });
     }
 
-    /// @dev Checks the recovery that blanked the first `_blanks` queued forced inclusions: the new
-    /// generation, the 128 keys stored, the new origin recording their hash, and exactly the
-    /// listed queue entries blanked.
     function _assertRecovered(uint256 _blanks) internal {
         bytes32 keysHash = _fallbackKeysHash(_sortedKeys(128));
         EtnaInbox inbox = _inbox();
@@ -335,18 +287,10 @@ abstract contract EtnaFallbackRecoveryGasBase is EtnaInboxGasBase, EtnaTxGasCapB
 
 /// @title EtnaInboxFallbackRecoveryGasTest
 /// @notice The recovery of `EtnaFallbackRecoveryGasBase` sent straight to a `MainnetDAOController`
-/// that owns the Inbox, with no blank and with `FI_TO_CLEAR_MEASURED`: a fast regression without a
-/// fork. The controller-only transaction must fit 2^24 with `DAO_PATH_EXTRA` added, the most the
-/// Aragon plugins' frames, storage and calldata add on any DAO path, which
-/// `EtnaRecoveryDaoPathGas.t.sol` measures on a mainnet fork. A snapshot is the gas of the
-/// controller's frame, as `vm.snapshotGasLastCall` records it; the logged transaction gas adds the
-/// intrinsic cost.
+/// owning the Inbox: a fast regression without a fork.
 contract EtnaInboxFallbackRecoveryGasTest is EtnaFallbackRecoveryGasBase {
-    /// @dev The DAO executor that owns the Inbox.
     MainnetDAOController internal controller;
 
-    /// @dev The measured calls of the controller's `execute`, built in `setUp`: the recovery with
-    /// no blank and the one with `FI_TO_CLEAR_MEASURED` blanks.
     bytes internal noBlankData;
     bytes internal sixteenBlanksData;
 
@@ -380,14 +324,10 @@ contract EtnaInboxFallbackRecoveryGasTest is EtnaFallbackRecoveryGasBase {
         );
     }
 
-    /// @dev The controller call of the recovery that blanks `_blanks` forced inclusions.
     function _executeCall(uint256 _blanks) private returns (bytes memory) {
         return abi.encodeCall(MainnetDAOController.execute, (abi.encode(_recoveryActions(_blanks))));
     }
 
-    /// @dev Measures, as `_label`, the DAO's controller call `_data` with the execution gas of a
-    /// 2^24 gas limit, which must succeed and fit 2^24 on the DAO path, and checks the recovery
-    /// blanked `_blanks`.
     function _measureRecovery(
         string memory _label,
         bytes memory _data,
@@ -414,11 +354,8 @@ contract EtnaInboxForcedInclusionGasTest is EtnaInboxGasBase {
     /// @dev About the size of a signed EIP-1559 ETH transfer.
     uint256 private constant _FORCED_TX_BYTES = 120;
 
-    /// @dev The forced transaction the test saves and its exact fee in wei.
     bytes internal forcedTx;
     uint256 internal forcedInclusionFee;
-
-    /// @dev The Inbox's balance after `setUp`: the three queued fees.
     uint256 internal feesWei;
 
     function setUp() public override {
@@ -458,8 +395,7 @@ contract EtnaInboxForcedInclusionGasTest is EtnaInboxGasBase {
 }
 
 /// @title EtnaInboxLandFromStartGasTest
-/// @notice The first landing (0, 6] on a new network, where c is the start S = 0; the queue head
-/// stays 0, as in `EtnaInboxLandFromUnzenStartGasTest`.
+/// @notice The first landing (0, 6] on a new network, with queue head 0 throughout.
 contract EtnaInboxLandFromStartGasTest is EtnaInboxGasBase {
     function setUp() public override {
         super.setUp();
@@ -469,7 +405,6 @@ contract EtnaInboxLandFromStartGasTest is EtnaInboxGasBase {
         );
     }
 
-    /// @dev The committed chain with queue head 0 throughout.
     function _cut(uint256 _x) internal pure override returns (bytes32, bytes32, uint256) {
         return (bytes32(100 + _x), _x == 0 ? bytes32(0) : bytes32(200 + _x), 0);
     }
@@ -488,8 +423,7 @@ contract EtnaInboxLandFromStartGasTest is EtnaInboxGasBase {
 }
 
 /// @title EtnaInboxLandFromUnzenStartGasTest
-/// @notice The first landing (S, S + 6] on a switching network. `setOrigin` checked the Unzen tip,
-/// so the landing reads no Unzen state and costs what a landing from S = 0 does.
+/// @notice The first landing (S, S + 6] on a switching network; it reads no Unzen state.
 contract EtnaInboxLandFromUnzenStartGasTest is EtnaInboxSwitchTestBase {
     function setUp() public override {
         super.setUp();
@@ -515,8 +449,7 @@ contract EtnaInboxLandFromUnzenStartGasTest is EtnaInboxSwitchTestBase {
 }
 
 /// @title EtnaInboxSetOriginGasTest
-/// @notice The origin multisig's start write on a switching network, with the Unzen proposals
-/// closed and finalized up to S and its checkpoint forwarded.
+/// @notice The origin multisig's start write, with Unzen finalized up to S.
 contract EtnaInboxSetOriginGasTest is EtnaInboxSwitchTestBase {
     function setUp() public override {
         super.setUp();
@@ -548,12 +481,8 @@ contract EtnaInboxScheduleRulesGasTest is EtnaInboxGasBase {
 }
 
 /// @title EtnaInboxFallbackKeysGasTest
-/// @notice The owner replacing the fallback key list [K1] that `init` stored, with the single key
-/// [K2] and with the 128 keys of private keys 1 to 128, the most a list holds, which writes 127
-/// entries from zero. A snapshot is the gas of the Inbox's frame, as `vm.snapshotGasLastCall`
-/// records it.
+/// @notice The owner replacing [K1] with [K2], and with 128 keys (the most a list holds).
 contract EtnaInboxFallbackKeysGasTest is EtnaInboxGasBase {
-    /// @dev The measured calls, built in `setUp`, and the hashes of their lists.
     bytes internal oneKeyData;
     bytes32 internal oneKeyHash;
     bytes internal keys128Data;
@@ -582,8 +511,6 @@ contract EtnaInboxFallbackKeysGasTest is EtnaInboxGasBase {
         _measureSetFallbackKeys("set_fallback_keys_128", keys128Data, keys128Hash);
     }
 
-    /// @dev Measures, as `_label`, the owner's call `_data`, which must store the list of hash
-    /// `_hash`.
     function _measureSetFallbackKeys(
         string memory _label,
         bytes memory _data,
@@ -603,8 +530,7 @@ contract EtnaInboxFallbackKeysGasTest is EtnaInboxGasBase {
 }
 
 /// @title EtnaInboxSetMinTotalStakeGasTest
-/// @notice The owner doubling the `minTotalStake` that `init` stored. A snapshot is the gas of the
-/// Inbox's frame, as `vm.snapshotGasLastCall` records it.
+/// @notice The owner doubling the `minTotalStake` that `init` stored.
 contract EtnaInboxSetMinTotalStakeGasTest is EtnaInboxGasBase {
     function test_gas_SetMinTotalStake() external {
         EtnaInbox target = EtnaInbox(inboxProxy);
@@ -619,15 +545,9 @@ contract EtnaInboxSetMinTotalStakeGasTest is EtnaInboxGasBase {
 }
 
 /// @title EtnaInboxInit128KeysGasTest
-/// @notice The owner's transaction that upgrades a new network's Inbox proxy from the bootstrap
-/// implementation to `EtnaInbox` and calls `init` with the 128 keys of private keys 1 to 128, the
-/// longest fallback key list; `init` also performs the start write and saves the block-0
-/// SignalService checkpoint. Sent alone through the DAO, this call must fit 2^24 with
-/// `DAO_PATH_EXTRA` added; the switch proposal, which carries it with its other actions in one
-/// controller call, is not measured here. A snapshot is the gas of the proxy's frame, as
-/// `vm.snapshotGasLastCall` records it.
+/// @notice The upgrade from the bootstrap implementation that calls `init` with 128 keys, sent
+/// alone through the DAO. The switch proposal carrying it with other actions is not measured.
 contract EtnaInboxInit128KeysGasTest is EtnaInboxTestBase, EtnaTxGasCapBase {
-    /// @dev The measured call, built in `setUp`, and the hash of its key list.
     bytes internal initData;
     bytes32 internal keysHash;
 
@@ -642,7 +562,6 @@ contract EtnaInboxInit128KeysGasTest is EtnaInboxTestBase, EtnaTxGasCapBase {
         );
     }
 
-    /// @dev The proxy stays on the bootstrap implementation until the measured call.
     function _initializeOnSetUp() internal pure override returns (bool) {
         return false;
     }

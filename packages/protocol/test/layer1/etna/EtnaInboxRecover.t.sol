@@ -10,24 +10,19 @@ import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 
 /// @title EtnaInboxRecoverTest
 /// @notice Governance recovery (spec 8 steps 1-4, 8.3, 8.4) and landing across generations.
-/// @dev The Lean recovery examples (`Etna.Design.Examples`) run on this suite's state: `world`
-/// is the state after `setUp` (c = 0, queue head 0 and tail 3) and `origin` is R = 11 at
-/// timestamp 61, the L1 block and time `setUp` ends at. Landings follow the base's committed
-/// chain up to the recovery origin 12; above it the chain is the one generation 1 rebuilds, whose
-/// blocks differ from the generation-0 suffix the recovery discards.
+/// @dev Mirrors the Lean recovery examples (`Etna.Design.Examples`): `world` is the state after
+/// `setUp` (c = 0, queue [0, 3)) and `origin` is R = 11 at timestamp 61.
 contract EtnaInboxRecoverTest is EtnaLandTestBase {
     /// @dev keccak256(""), the txHash of a blanked forced inclusion.
     bytes32 private constant _BLANK_TX_HASH =
         0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470;
 
-    /// @dev The Lean recovery origin: R = 11 at timestamp 61, then R = 12 at 62 for a second
-    /// recovery at the same c.
+    /// @dev R2 is for a second recovery at the same c.
     uint256 private constant _LEAN_R = 11;
     uint256 private constant _LEAN_R_TIMESTAMP = 61;
     uint256 private constant _LEAN_R2 = 12;
     uint256 private constant _LEAN_R2_TIMESTAMP = 62;
 
-    /// @dev The checkpoint the landing-after-recovery tests recover at.
     uint256 private constant _RECOVERY_C = 12;
 
     uint256 private constant _TWO_POW_48 = 2 ** 48;
@@ -38,8 +33,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         vm.warp(_LEAN_R_TIMESTAMP);
     }
 
-    /// @dev Up to the recovery origin the base's committed chain; above it the chain generation 1
-    /// rebuilds: EL hash 1100 + x and Comet hash 1200 + x instead of 100 + x and 200 + x.
+    /// @dev Above the recovery origin generation 1 rebuilds a different chain (1100 + x, 1200 + x).
     function _cut(uint256 _x)
         internal
         pure
@@ -54,9 +48,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     // The transition
     // ---------------------------------------------------------------
 
-    /// @dev Lean `recovery_fixes_origin`: recovery at c = 12, R = 50 and timestamp 1000 writes
-    /// origins(1) = (12, 50, 1000, slot 278, slot 282) and moves the generation to 1; both views
-    /// read the new origin and generation 0's origin is kept.
+    /// @dev Lean `recovery_fixes_origin`.
     function test_recover_IncrementsGenerationAndWritesOrigin() external {
         _land(0, 6);
         _land(6, 12);
@@ -64,7 +56,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         vm.roll(50);
         vm.warp(1000);
 
-        // `_recover` expects `Recovered(1, 12, 50, 1000, [])`.
         _recover(0, 12, _noIndices());
 
         assertEq(_inbox().recoveryGeneration(), 1, "generation");
@@ -83,11 +74,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertOrigin(2, 0, 0, 0, 0, 0);
     }
 
-    /// @dev Lean `recovery_preserves_settled_prefix`: with a blanking, recovery keeps the
-    /// checkpoint, every landing record, the queue pointers, the SignalService checkpoints, the
-    /// genesis words, the fallback key state and the Inbox's ETH. The only Inbox slots it writes
-    /// are 268, the nonce, the five words of origins(1), the blanked entry's txHash and the rules
-    /// schedule.
+    /// @dev Lean `recovery_preserves_settled_prefix`.
     function test_recover_PreservesSettledState() external {
         _land(0, 6);
         _land(6, 12);
@@ -131,9 +118,8 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     // Authorization and replay
     // ---------------------------------------------------------------
 
-    /// @dev Lean `recover_needs_owner_and_expected_values` (owner = false): only the owner, checked
-    /// before the arguments. A pending owner cannot call until it accepts, and then the previous
-    /// owner cannot.
+    /// @dev Lean `recover_needs_owner_and_expected_values` (owner = false); checked before the
+    /// arguments.
     function test_recover_RevertWhen_NotOwner() external {
         bytes memory notOwner =
             abi.encodeWithSignature("Error(string)", "Ownable: caller is not the owner");
@@ -150,14 +136,12 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _inbox().acceptOwnership();
         _expectRecoverRevert(address(this), 0, 0, noIndices, notOwner);
 
-        // `_recover` calls as the current owner, Carol.
         _recover(0, 0, noIndices);
         assertEq(_inbox().recoveryGeneration(), 1, "Carol recovered");
     }
 
-    /// @dev Lean `recover_needs_owner_and_expected_values` (generation 1 on generation 0): the
-    /// expected generation must equal the current one, below or above it, and is checked before
-    /// the checkpoint.
+    /// @dev Lean `recover_needs_owner_and_expected_values` (generation 1 on generation 0); checked
+    /// before the checkpoint.
     function test_recover_RevertWhen_ExpectedGenerationStale() external {
         uint256[] memory noIndices = _noIndices();
         bytes4 mismatch = IEtnaInbox.GenerationMismatch.selector;
@@ -171,9 +155,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _expectRecoverRevert(2, 0, noIndices, mismatch);
     }
 
-    /// @dev Lean `landing_voids_old_authorization`: a recovery authorized at c = 0 cannot execute
-    /// once a landing moves c to 6, nor can one naming a c above it; the checkpoint is checked
-    /// before the list. An authorization at the new c executes.
+    /// @dev Lean `landing_voids_old_authorization`; the checkpoint is checked before the list.
     function test_recover_RevertWhen_LandingMovedCheckpoint() external {
         uint256[] memory noIndices = _noIndices();
         bytes4 mismatch = IEtnaInbox.CheckpointMismatch.selector;
@@ -187,8 +169,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertDefaultOrigin(1, 6, _LEAN_R, _LEAN_R_TIMESTAMP);
     }
 
-    /// @dev RECOV-8.3-3: expectedC need only equal the current c, at any height; generation 1
-    /// then lands from it.
+    /// @dev RECOV-8.3-3: c need not be a multiple of K.
     function test_recover_acceptsAnyExpectedC() external {
         _land(0, 7);
         _recover(0, 7, _noIndices());
@@ -199,9 +180,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertLanding(8, _record(7, 1, 1, 8));
     }
 
-    /// @dev Lean `repeated_recovery_at_same_c_needs_new_generation`: replaying an executed
-    /// recovery fails on its stale generation; one authorized for generation 1 at the same c
-    /// writes origins(2) and keeps origins(1).
+    /// @dev Lean `repeated_recovery_at_same_c_needs_new_generation`.
     function test_recover_ReplayNeedsNewGeneration() external {
         uint256[] memory noIndices = _noIndices();
 
@@ -223,8 +202,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     // The forced inclusions to blank
     // ---------------------------------------------------------------
 
-    /// @dev The index list must be strictly increasing: equal or descending neighbours, anywhere
-    /// in the list, revert, and the order is checked before the range.
+    /// @dev The order is checked before the range.
     function test_recover_RevertWhen_ListNotStrictlySorted() external {
         bytes4 indicesNotSorted = IEtnaInbox.FiToClearNotSorted.selector;
         _expectRecoverRevert(0, 0, _indices(1, 1), indicesNotSorted);
@@ -233,9 +211,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _expectRecoverRevert(0, 0, _indices(5, 3), indicesNotSorted);
     }
 
-    /// @dev Every index to blank must be pending, in [head, tail): the tail itself, indices far
-    /// beyond it and, once a landing consumed entry 0, that entry are rejected. [head, tail - 1]
-    /// is accepted.
     function test_recover_RevertWhen_FiIndexOutsideHeadTail() external {
         bytes4 outOfRange = IEtnaInbox.FiIndexOutOfRange.selector;
         _assertQueue(0, 3);
@@ -261,8 +236,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     // 48-bit limits and the written origin
     // ---------------------------------------------------------------
 
-    /// @dev The new generation must fit 48 bits: from 2^48 - 2 recovery reaches 2^48 - 1 and
-    /// writes its origin; from there it reverts, a blanking included, with nothing written.
     function test_recover_RevertWhen_GenerationWouldOverflow() external {
         uint48 last = type(uint48).max;
         _storeInboxWord(RECOVERY_GENERATION_SLOT, bytes32(uint256(last - 1)));
@@ -277,9 +250,8 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertOrigin(_TWO_POW_48, 0, 0, 0, 0, 0);
     }
 
-    /// @dev RECOV-8.4-4: an origin record is written once. If an upgrade wrote the next
-    /// generation's record without advancing the generation, recovery reverts with nothing
-    /// written, including the blanking it lists, and the record stays.
+    /// @dev RECOV-8.4-4: simulates an upgrade that wrote the next origin without advancing the
+    /// generation.
     function test_recover_RevertWhen_NextOriginAlreadyWritten() external {
         uint256 slot = _originSlot(1);
         _storeInboxWord(slot, bytes32(uint256(6)));
@@ -293,8 +265,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertOrigin(1, 6, 7, 8, bytes32(uint256(9)), 10);
     }
 
-    /// @dev Origin timestamps must fit 48 bits: at 2^48 recovery reverts with nothing written,
-    /// including the blanking it lists; at 2^48 - 1 it executes.
     function test_recover_RevertWhen_TimestampOverflows48Bits() external {
         vm.warp(_TWO_POW_48);
         _expectRecoverRevert(0, 0, _indices(0), IEtnaInbox.ValueOverflow.selector);
@@ -304,8 +274,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertDefaultOrigin(1, 0, _LEAN_R, _TWO_POW_48 - 1);
     }
 
-    /// @dev R must fit 48 bits: at block 2^48 recovery reverts with nothing written; at
-    /// 2^48 - 1 it executes.
     function test_recover_RevertWhen_L1BlockOverflows48Bits() external {
         vm.roll(_TWO_POW_48);
         _expectRecoverRevert(0, 0, _indices(0), IEtnaInbox.ValueOverflow.selector);
@@ -315,8 +283,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertDefaultOrigin(1, 0, _TWO_POW_48 - 1, _LEAN_R_TIMESTAMP);
     }
 
-    /// @dev Before `init` the proxy on the `EtnaInbox` implementation rejects the owner's
-    /// recovery, a blanking included, and nothing is written.
     function test_recover_RevertWhen_NotInitialized() external {
         _deployFreshInbox(false);
         _inbox().upgradeTo(address(inboxImpl));
@@ -345,8 +311,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     // Calls, selector and reserved storage
     // ---------------------------------------------------------------
 
-    /// @dev `recover` calls nothing: every call or creation the recording sees is the owner's call
-    /// into the Inbox proxy or the proxy's delegation to its implementation, and no ETH moves.
     function test_recover_MakesNoExternalCall() external {
         _land(0, 6);
         uint256 nonce = _inbox().recoveryNonce();
@@ -376,8 +340,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         assertEq(_inbox().recoveryGeneration(), 1, "recovered");
     }
 
-    /// @dev `recover` takes six arguments: the generation, checkpoint and nonce it was authorized
-    /// for, the deadline, the forced inclusions to blank and the ruleset.
     function test_recover_SelectorHasSixArguments() external pure {
         assertEq(IEtnaInbox.recover.selector, bytes4(0x95e4b1e5), "selector");
         assertEq(
@@ -387,7 +349,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         );
     }
 
-    /// @dev Slot 284 is reserved: `init`, a landing and a recovery all leave it zero.
     function test_reservedSlot284_StaysZeroAfterInitLandAndRecover() external {
         assertEq(vm.load(inboxProxy, bytes32(uint256(284))), 0, "after init");
         _land(0, 6);
@@ -400,9 +361,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     // Landing across generations
     // ---------------------------------------------------------------
 
-    /// @dev After recovery at c = 12, (12, 18] proved from the generation's start height lands:
-    /// its cut hash and statement are under generation 1, the origin is `landings(12)` from
-    /// generation 0, and the new record carries generation 1.
     function test_land_AfterRecoveryStartsAtTheGenerationOrigin() external {
         _land(0, 6);
         _land(6, 12);
@@ -432,7 +390,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         assertNotEq(statement, generation0Statement, "generation-1 statement");
         landVerifier.setExpectedStatementHash(statement);
 
-        // `_land` expects `Landed(12, 12, 18, cutHash, 4, 1)`.
         assertEq(_land(input, leaves), statement, "statement over landings(12)");
         _assertLanding(18, _record(12, 1, 3, 18));
         _assertCheckpoint(18, bytes32(uint256(1118)));
@@ -442,10 +399,8 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         assertEq(saved.stateRoot, bytes32(uint256(318)), "signal state root");
     }
 
-    /// @dev With c = 18 landed in generation 1 above the origin 12, whose record is from
-    /// generation 0, (12, 24] proved from 12 lands. The leaf at c is checked against the
-    /// generation-1 record, so the discarded generation-0 suffix's leaf at 18 is rejected, and
-    /// every origin below 12 is rejected although its record exists.
+    /// @dev The leaf at c = 18 is checked against the generation-1 record, so the discarded
+    /// generation-0 leaf is rejected.
     function test_land_AfterRecoveryOverlapsFromTheGenerationOrigin() external {
         _land(0, 6);
         _land(6, 12);
@@ -475,17 +430,14 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _expectLandRevert(_input(0, 24), _leaves(0, 24), IEtnaInbox.InvalidRange.selector);
 
         landVerifier.setExpectedStatementHash(_statement(input, origin, _cutHash(input, leaves)));
-        // `_land` expects `Landed(12, 18, 24, ...)` and a statement over `landings(12)`.
         _land(input, leaves);
         _assertLanding(24, _record(18, 1, 4, 24));
         _assertCheckpoint(24, bytes32(uint256(1124)));
         _assertLanding(12, _record(6, 0, 2, 12));
     }
 
-    /// @dev Lean `foreign_generation_proof_rejected`: the (0, 18] inputs prepared before recovery
-    /// at c = 12 fail after it because origin 0 is below the new generation's start height, and so
-    /// do the inputs from origin 6; origin 12 lands. `LandInput` carries no generation (the
-    /// statement binds it), so these rejections come from the range check, before any proof.
+    /// @dev Lean `foreign_generation_proof_rejected`; the range check rejects these before any
+    /// proof.
     function test_land_AfterRecoveryRejectsOlderOrigins() external {
         _land(0, 6);
         _land(6, 12);
@@ -500,9 +452,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertCheckpoint(18, bytes32(uint256(1118)));
     }
 
-    /// @dev A proof of (12, 18] made for generation 0 does not verify after recovery: a verifier
-    /// accepting only the generation-0 statement rejects the landing, and the generation-1
-    /// statement lands.
     function test_land_AfterRecoveryOldGenerationProofFails() external {
         _land(0, 6);
         _land(6, 12);
@@ -523,8 +472,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         assertEq(_land(input, leaves), generation1Statement, "generation-1 proof");
     }
 
-    /// @dev The recovery origin's record stays as generation 0 wrote it, with its Comet hash, through
-    /// the recovery and the landings above it, and so does its SignalService checkpoint.
     function test_land_RecoveryOriginRecordIsUntouched() external {
         _land(0, 6);
         _land(6, 12);
@@ -548,9 +495,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev The owner recovers with `_generation` and `_c` expected, expecting
-    /// `Recovered(_generation + 1, _c, block.number, block.timestamp, fallbackKeysHash(),
-    /// _fiToClear)`.
+    /// @dev The owner recovers, expecting the `Recovered` event.
     function _recover(uint48 _generation, uint256 _c, uint256[] memory _fiToClear) private {
         bytes32 keysHash = _inbox().fallbackKeysHash();
         vm.expectEmit(inboxProxy);
@@ -583,9 +528,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         );
     }
 
-    /// @dev Expects `_caller`'s recovery to revert with `_revertData`, leaving the generation,
-    /// nonce, rules schedule, checkpoint, queue, the current and next origins, the checkpoint's
-    /// record and every queue entry's txHash unchanged.
+    /// @dev Expects `_caller`'s recovery to revert with `_revertData`, writing nothing.
     function _expectRecoverRevert(
         address _caller,
         uint48 _generation,
@@ -637,8 +580,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         }
     }
 
-    /// @dev The settled state with the chain landed to 12: slots 258-284 except the generation,
-    /// landings 0, 6 and 12, origins(0) and the SignalService checkpoints at 0, 6 and 12.
+    /// @dev Slots 258-284 except the generation, landings and checkpoints at 0, 6, 12, origins(0).
     function _settledWords() private view returns (bytes32[] memory words_) {
         words_ = new bytes32[](26 + 9 + 9 + 5);
         uint256 n;
@@ -687,8 +629,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         );
     }
 
-    /// @dev Checks `origins(_generation)` through the getter and its five raw slot 290 words, the
-    /// fifth `_configWord`, packed as slot 282 is.
+    /// @dev Checks the getter and the five raw slot 290 words; `_configWord` is packed as slot 282.
     function _assertOrigin(
         uint256 _generation,
         uint256 _startHeight,

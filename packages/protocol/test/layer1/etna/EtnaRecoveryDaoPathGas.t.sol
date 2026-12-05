@@ -112,47 +112,25 @@ interface IEtnaGasSignerList {
 }
 
 /// @title EtnaRecoveryDaoPathGasBase
-/// @notice The recovery of `EtnaFallbackRecoveryGasBase`, which sets 128 fallback keys and then
-/// recovers in one controller call, on the deployed DAO stack: the Etna Inbox is owned by the live
-/// `MainnetDAOController`, and the recovery is proposed and executed through the live Aragon DAO,
-/// its optimistic token voting plugin and the Standard and Emergency Multisigs on a mainnet fork.
-/// Each test sends one top-level transaction of a path, prepared by `setUp`, so it starts cold,
-/// and requires it to fit the per-transaction gas cap. A Standard create or approval is sent from
-/// the multisig member's own address; a member that is a Safe would wrap it in
-/// `Safe.execTransaction`, which repeats the payload in calldata and is not measured. Each test
-/// also measures, first and from cold, the controller-only transaction the DAO itself would send,
-/// and requires the step to need at most `DAO_PATH_EXTRA` more: the value the local tests add to
-/// their controller-only transactions.
-/// The DAO can execute a recovery along two paths:
-/// - Standard: `Multisig.createProposal` stores the actions; the approval that reaches the
-///   threshold forwards them to the plugin, which stores them again; after the veto period and the
-///   timelock, anyone calls `plugin.execute`, which reads them back from storage, and the DAO
-///   calls the controller.
-/// - Emergency: `EmergencyMultisig.createProposal` stores only the actions' hash; once approved,
-///   anyone calls `EmergencyMultisig.execute` with the actions in calldata, which creates a plugin
-///   proposal with no veto period (storing the actions) and executes it in the same transaction.
-/// The emergency `execute` is the costliest transaction of either path, so it is measured with no
-/// blank and with `FI_TO_CLEAR_MEASURED` blanks, and each Standard step with the longer list. The
-/// proposal carries a metadata URI of 128 bytes, the longest a recovery proposal may use: each
-/// further 32 bytes of URI costs about 23,000 gas more.
-/// @dev Skipped unless `L1_FORK_URL` is set, because CI configures no RPC endpoints. Run with:
+/// @notice The 128-key fallback recovery of `EtnaFallbackRecoveryGasBase`, sent through the live
+/// DAO stack on a mainnet fork: each step of the Standard and Emergency paths must fit the
+/// per-transaction gas cap and need at most `DAO_PATH_EXTRA` over the controller-only transaction.
+/// @dev Safe wrapping of a member's transaction is not measured. Each further 32 bytes of metadata
+/// URI costs about 23,000 gas. Skipped unless `L1_FORK_URL` is set (CI has no RPC). Run with:
 ///
 ///   L1_FORK_URL=<l1 archive rpc> FOUNDRY_PROFILE=layer1 \
 ///     forge test --match-path test/layer1/etna/EtnaRecoveryDaoPathGas.t.sol -vv
 ///
-/// The fork is at `L1_FORK_BLOCK`, by default the recorded block below. The Etna fixtures run from
-/// block 1 and timestamp 1, as in the local suites; the DAO steps then run one block after the
-/// fork block on mainnet's clock, so the census and voting snapshots exist.
+/// The DAO steps run one block after the fork block so the census and voting snapshots exist.
 abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
     /// @dev A mainnet block after Proposal0020 set the five-seat council.
     uint256 private constant _DEFAULT_L1_FORK_BLOCK = 26_460_000;
 
-    /// @dev The proposal's public metadata URI at the longest length a recovery proposal may use,
-    /// 128 bytes: a 66-byte CIDv1 IPFS URI with a file name. A bare CIDv0 URI has 53.
+    /// @dev 128 bytes, the longest a recovery proposal may use.
     bytes internal constant METADATA_URI = "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi"
         "/etna-quorum-recovery-proposal-metadata-for-the-taiko-dao.json";
 
-    /// @dev The council seats `LibL1Addrs` names, current and removed.
+    /// @dev Current and removed seats.
     address[11] private _seats = [
         L1.SC_TAIKO_LABS,
         L1.SC_L2BEAT,
@@ -167,14 +145,11 @@ abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
         L1.SC_GATTACA
     ];
 
-    /// @dev Whether `setUp` forked mainnet.
     bool internal forked;
 
-    /// @dev The DAO's actions: one call of the controller's `execute` with the recovery.
     Action[] internal daoActions;
 
-    /// @dev The voting accounts of the listed seats at the census block, each seat's appointed
-    /// agent or the seat itself.
+    /// @dev Each listed seat's appointed agent, or the seat itself.
     address[] internal voters;
 
     /// @dev The measured transaction.
@@ -182,7 +157,6 @@ abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
     address internal txTo;
     bytes internal txData;
 
-    /// @dev Skips a test when `setUp` did not fork.
     modifier whenForked() {
         if (!forked) {
             vm.skip(true, "L1_FORK_URL is not set");
@@ -191,10 +165,8 @@ abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
         _;
     }
 
-    /// @notice Calls `_to` with `_data` and exactly `_gas` as `_from`, then reverts with whether
-    /// the call succeeded and the gas of its frame.
-    /// @dev Called by this contract only. The revert undoes the call's state changes and the
-    /// accounts and slots it warmed, so the transaction measured after it still starts cold.
+    /// @notice Calls `_to` as `_from`, then reverts with (success, gas used).
+    /// @dev The revert also undoes warming, so the transaction measured after it starts cold.
     function probeCall(
         address _from,
         address _to,
@@ -249,12 +221,9 @@ abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
     /// @dev The number of queued forced inclusions the measured recovery blanks.
     function _blanks() internal pure virtual returns (uint256);
 
-    /// @dev Prepares the path up to the measured transaction and sets `txFrom`, `txTo` and
-    /// `txData`.
+    /// @dev Prepares the path up to the measured transaction.
     function _prepare() internal virtual;
 
-    /// @dev Creates the Standard Multisig proposal of `daoActions` as the first voter, who
-    /// approves it.
     /// @return id_ The multisig proposal id.
     function _createStandardProposal() internal returns (uint256 id_) {
         Action[] memory actions = daoActions;
@@ -263,13 +232,11 @@ abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
             .createProposal(METADATA_URI, actions, L1.DAO_OPTIMISTIC_TOKEN_VOTING_PLUGIN, true);
     }
 
-    /// @dev The Standard Multisig's approval threshold.
     function _standardMinApprovals() internal view returns (uint256 min_) {
         (, min_,,,) = IEtnaGasStandardMultisig(L1.DAO_STANDARD_MULTISIG).multisigSettings();
     }
 
-    /// @dev Approves Standard Multisig proposal `_id` as voters 1 up to, excluding, `_end`,
-    /// without trying execution.
+    /// @dev Approves as voters 1 up to, excluding, `_end`.
     function _approveStandard(uint256 _id, uint256 _end) internal {
         for (uint256 i = 1; i < _end; ++i) {
             vm.prank(voters[i]);
@@ -277,23 +244,19 @@ abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
         }
     }
 
-    /// @dev The id of the plugin's latest proposal.
     function _latestPluginProposal() internal view returns (uint256) {
         IEtnaGasOptimisticPlugin plugin =
             IEtnaGasOptimisticPlugin(L1.DAO_OPTIMISTIC_TOKEN_VOTING_PLUGIN);
         return plugin.proposalIds(plugin.proposalCount() - 1);
     }
 
-    /// @dev Sends the measured transaction, requires it to fit 2^24 and checks the recovery.
     function _assertRecoveryFits(string memory _label) internal {
         _assertStepFits(_label);
         _assertRecovered(_blanks());
     }
 
-    /// @dev Sends the measured transaction once, with exactly the execution gas a 2^24 gas limit
-    /// leaves after its intrinsic cost, and requires it to succeed and fit 2^24 before refunds.
-    /// It must need at most `DAO_PATH_EXTRA` more gas than the controller-only transaction,
-    /// measured first and undone.
+    /// @dev Sends the measured transaction with the execution gas a 2^24 limit leaves after its
+    /// intrinsic cost; the controller-only probe runs first and is undone.
     function _assertStepFits(string memory _label) internal {
         uint256 controllerTxGas = _controllerOnlyTxGas();
         (address from, address to, bytes memory data) = (txFrom, txTo, txData);
@@ -310,8 +273,7 @@ abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
         assertLe(extra, DAO_PATH_EXTRA, "the DAO path adds at most DAO_PATH_EXTRA");
     }
 
-    /// @dev The gas before refunds of the DAO's own controller-only transaction of `daoActions`,
-    /// sent with a 2^24 gas limit inside a probe that undoes it, which must succeed.
+    /// @dev Gas before refunds of the DAO's own controller-only transaction, probed and undone.
     function _controllerOnlyTxGas() private returns (uint256 txGas_) {
         bytes memory data = daoActions[0].data;
         try this.probeCall(L1.DAO, L1.DAO_CONTROLLER, data, _executionBudget(data)) {
@@ -324,8 +286,7 @@ abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
         }
     }
 
-    /// @dev Collects the voting account of every seat listed at the census block, the block
-    /// before the proposals are created.
+    /// @dev The census block is the block before the proposals are created.
     function _resolveVoters() private {
         IEtnaGasSignerList signerList = IEtnaGasSignerList(L1.DAO_SIGNER_LIST);
         uint256 census = block.number - 1;
@@ -339,9 +300,8 @@ abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
 }
 
 /// @title EtnaRecoveryEmergencyPathGasBase
-/// @notice The Emergency Multisig's `execute` of an approved recovery proposal: the one
-/// transaction that carries the actions in calldata, stores them in a new plugin proposal and
-/// executes it.
+/// @notice The Emergency Multisig's `execute`: the costliest step of either path, carrying the
+/// actions in calldata, storing them in a plugin proposal and executing it.
 abstract contract EtnaRecoveryEmergencyPathGasBase is EtnaRecoveryDaoPathGasBase {
     function _prepare() internal override {
         IEtnaGasEmergencyMultisig emergency = IEtnaGasEmergencyMultisig(L1.DAO_EMERGENCY_MULTISIG);
@@ -367,8 +327,7 @@ abstract contract EtnaRecoveryEmergencyPathGasBase is EtnaRecoveryDaoPathGasBase
 }
 
 /// @title EtnaRecoveryEmergencyNoBlankGasTest
-/// @notice The Emergency Multisig's execution of the recovery that sets 128 fallback keys and
-/// blanks no forced inclusion fits 2^24.
+/// @notice Emergency execute with no blank.
 contract EtnaRecoveryEmergencyNoBlankGasTest is EtnaRecoveryEmergencyPathGasBase {
     function _blanks() internal pure override returns (uint256) {
         return 0;
@@ -383,8 +342,7 @@ contract EtnaRecoveryEmergencyNoBlankGasTest is EtnaRecoveryEmergencyPathGasBase
 }
 
 /// @title EtnaRecoveryEmergencySixteenBlanksGasTest
-/// @notice The Emergency Multisig's execution of the recovery that sets 128 fallback keys and
-/// blanks `FI_TO_CLEAR_MEASURED` forced inclusions fits 2^24: the costliest transaction measured.
+/// @notice Emergency execute with `FI_TO_CLEAR_MEASURED` blanks: the costliest transaction.
 contract EtnaRecoveryEmergencySixteenBlanksGasTest is EtnaRecoveryEmergencyPathGasBase {
     function _blanks() internal pure override returns (uint256) {
         return FI_TO_CLEAR_MEASURED;
@@ -399,9 +357,7 @@ contract EtnaRecoveryEmergencySixteenBlanksGasTest is EtnaRecoveryEmergencyPathG
 }
 
 /// @title EtnaRecoveryStandardCreateGasTest
-/// @notice The Standard Multisig's `createProposal` of the recovery that sets 128 fallback keys and
-/// blanks `FI_TO_CLEAR_MEASURED` forced inclusions, approved by its creator, fits 2^24: it stores
-/// the actions.
+/// @notice Standard `createProposal`, approved by its creator; it stores the actions.
 contract EtnaRecoveryStandardCreateGasTest is EtnaRecoveryDaoPathGasBase {
     function _blanks() internal pure override returns (uint256) {
         return FI_TO_CLEAR_MEASURED;
@@ -425,12 +381,9 @@ contract EtnaRecoveryStandardCreateGasTest is EtnaRecoveryDaoPathGasBase {
 }
 
 /// @title EtnaRecoveryStandardForwardGasTest
-/// @notice The approval that reaches the Standard Multisig's threshold, with execution, fits 2^24:
-/// it reads the stored actions of the recovery that sets 128 fallback keys and blanks
-/// `FI_TO_CLEAR_MEASURED` forced inclusions, and creates the plugin proposal, which stores them
-/// again.
+/// @notice The Standard approval that reaches the threshold and forwards the stored actions to a
+/// new plugin proposal, which stores them again.
 contract EtnaRecoveryStandardForwardGasTest is EtnaRecoveryDaoPathGasBase {
-    /// @dev The plugin's proposal count before the forward.
     uint256 internal pluginProposalsBefore;
 
     function _blanks() internal pure override returns (uint256) {
@@ -462,8 +415,7 @@ contract EtnaRecoveryStandardForwardGasTest is EtnaRecoveryDaoPathGasBase {
 }
 
 /// @title EtnaRecoveryStandardExecuteGasTest
-/// @notice The plugin's `execute` of the forwarded recovery that sets 128 fallback keys and blanks
-/// `FI_TO_CLEAR_MEASURED` forced inclusions, after the veto period and the timelock, fits 2^24.
+/// @notice The plugin's `execute` of the forwarded recovery after the veto period and timelock.
 contract EtnaRecoveryStandardExecuteGasTest is EtnaRecoveryDaoPathGasBase {
     function _blanks() internal pure override returns (uint256) {
         return FI_TO_CLEAR_MEASURED;

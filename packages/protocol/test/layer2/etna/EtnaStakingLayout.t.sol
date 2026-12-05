@@ -8,15 +8,14 @@ import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 /// @dev Pins the staking storage that appendix B fixes, and the bond records and seat table that
 /// follow it in the namespace, to their raw slots.
 contract EtnaStakingLayoutTest is EtnaStakingTestBase {
-    /// @dev Consensus private keys: K_i is the key of private key i.
+    /// @dev K_i is the key of private key i.
     uint256 private constant _K1 = 1;
 
     function test_layout_NamespaceBaseIsT() external pure {
         assertEq(_erc7201("taiko.etna.staking"), T, "T");
     }
 
-    /// @dev K1 in seat 5 maps, at keccak256(abi.encode(ckAddr(K1), T + 2)), to holdsSeat = 1 and
-    /// seat = 5 packed from the least-significant bit, and to the zero word once it leaves.
+    /// @dev holdsSeat and seat pack from the least-significant bit.
     function test_layout_KeySeatWordAtTheSpecSlot() external {
         for (uint256 pk = 11; pk < 16; ++pk) {
             _register(pk, Bob, MIN_STAKE);
@@ -35,8 +34,6 @@ contract EtnaStakingLayoutTest is EtnaStakingTestBase {
         assertEq(vm.load(address(staking), slot), bytes32(0), "zero after the exit");
     }
 
-    /// @dev No transaction writes `snapshotHeight` (T), `snapshotTotalStake` (T + 1) or a snapshot
-    /// seat record (T + 3 to T + 258): only the block-start call writes them.
     function test_layout_TransactionsNeverWriteSnapshotWords() external {
         vm.record();
         uint256 bondId = _register(_K1, Bob, MIN_STAKE);
@@ -63,11 +60,8 @@ contract EtnaStakingLayoutTest is EtnaStakingTestBase {
         }
     }
 
-    /// @dev A bond's three words sit at keccak256(abi.encode(id, T + 260)) + 0..2, word 0 packing
-    /// [owner (160 bits), ckPrefix, withdrawn, holdsSeat, seat (8 bits each), exitHeight
-    /// (48 bits)] from the least-significant bit; `seatBond[s]` (bond id + 1) sits at
-    /// T + 262 + s, the key lookup (bond id + 1) at T + 259, the bond count at T + 261 and the
-    /// occupancy bitmap at T + 398.
+    /// @dev Bond words at keccak256(abi.encode(id, T + 260)) + 0..2; `seatBond` (id + 1) at
+    /// T + 262 + s, key lookup at T + 259, bond count at T + 261, occupancy bitmap at T + 398.
     function test_layout_BondsAndSeatTableAtTheirSlots() external {
         _register(_K1, Bob, MIN_STAKE);
         _register(2, Bob, MIN_STAKE);

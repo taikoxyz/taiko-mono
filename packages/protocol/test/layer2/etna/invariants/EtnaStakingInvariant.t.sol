@@ -7,16 +7,9 @@ import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 /// @title EtnaStakingInvariantTest
-/// @notice The stake balance, the seat conditions, the seat views and key-to-seat words, the
-/// snapshot records, exit heights, forfeiture flags and key registrations under random sequences
-/// of registrations, top-ups, exits, withdrawals, double-sign slashes, forfeitures, block-start
-/// calls and L2 blocks.
-/// @dev The deployment has 8 seats, missLimit 2, missReleaseLimit 4 and minStake 1.25 * 10^26.
-/// minStake does not limit how many bonds can meet the seat conditions, and the stand-in token
-/// mints freely, so more bonds than seats reach m and every seat can be held at once; the handler
-/// then expects `NoEmptySeat`. A run of misses is penalized at counts 2 and 4 and released at 4.
-/// Foundry runs a separate campaign per invariant function and asserts only that function in it,
-/// so every invariant also asserts that the handler saw no violation of any kind.
+/// @notice Staking invariants under random sequences of the handler's actions.
+/// @dev 8 seats and a freely minting token, so every seat can be held at once. Foundry asserts
+/// only one invariant per campaign, so each also asserts the handler saw no violation.
 /// forge-config: default.invariant.depth = 50
 /// forge-config: default.invariant.fail_on_revert = true
 contract EtnaStakingInvariantTest is EtnaStakingTestBase {
@@ -25,10 +18,9 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
     uint256 internal constant INVARIANT_MISS_RELEASE_LIMIT = 4;
     uint256 internal constant INVARIANT_MIN_STAKE = 1.25e26;
 
-    /// @dev The number of snapshot records.
     uint256 internal constant MAX_RECORDS = 128;
 
-    /// @dev Slot T + 398, whose low 128 bits are the occupancy bitmap.
+    /// @dev Low 128 bits of slot T + 398 are the occupancy bitmap.
     uint256 internal constant OCCUPANCY_OFFSET = 398;
 
     EtnaStakingHandler internal handler;
@@ -56,9 +48,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         targetSelector(FuzzSelector({ addr: address(handler), selectors: selectors }));
     }
 
-    /// @notice The contract's token balance is the effStake of its unwithdrawn bonds, a withdrawn
-    /// bond keeps none, and both equal the stake pulled in minus the stake paid out; slashSink
-    /// holds every penalty and the slashed principal less the bounties.
+    /// @notice Token balances match the ghost deposits and payouts.
     function invariant_tokenBalanceEqualsUnwithdrawnStake() external view {
         _assertNoViolation();
         uint256 total;
@@ -72,9 +62,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(SLASH_SINK), handler.ghostToSink(), "slashSink's share");
     }
 
-    /// @notice A bond holds a seat exactly while it is issued, unwithdrawn, has no exit and has
-    /// effStake >= m, unless a block-start call released its seat and no top-up has seated it
-    /// since; an unissued id holds none.
+    /// @notice A bond holds a seat exactly when the seat conditions hold and no release is pending.
     function invariant_seatHeldIffConditionsHoldAndNoReleaseSinceTopUp() external view {
         _assertNoViolation();
         uint256 count = staking.bondCount();
@@ -92,10 +80,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         }
     }
 
-    /// @notice `bondInSeat`, `seatOfBond`, the occupancy bitmap and the key-to-seat word of every
-    /// key agree: an occupied seat below nMax names a bond holding that seat, whose key's word is
-    /// [holdsSeat = 1, seat]; every seat at or above nMax reads empty; and the word of a key whose
-    /// bond holds no seat, or that no bond registered, is 0.
+    /// @notice The seat views, the occupancy bitmap and the key-to-seat words agree.
     function invariant_seatViewsAndKeySeatWordsAgree() external view {
         _assertNoViolation();
         uint256 occupancy;
@@ -144,8 +129,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         }
     }
 
-    /// @notice Between calls every occupied seat's miss count is below missReleaseLimit and every
-    /// empty seat's is zero.
+    /// @notice Miss counts stay below missReleaseLimit, and zero for empty seats.
     function invariant_missCountsBelowReleaseLimit() external view {
         _assertNoViolation();
         for (uint256 seat; seat < INVARIANT_N_MAX; ++seat) {
@@ -156,8 +140,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         }
     }
 
-    /// @notice The snapshot records, seat table entries and miss counts of seats at or above
-    /// nMax stay zero.
+    /// @notice Seats at or above nMax stay zero.
     function invariant_recordsAtOrAboveNMaxAreZero() external view {
         _assertNoViolation();
         for (uint256 seat = INVARIANT_N_MAX; seat < MAX_RECORDS; ++seat) {
@@ -168,10 +151,8 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         }
     }
 
-    /// @notice Right after each block-start call, the height is that block, the total the seated
-    /// bonds' effStake and record s the key and power floor(effStake / vpUnit) of the bond in
-    /// seat s, or zero; no later call changes those words, and before the first call they are
-    /// zero. `snapshot()` returns the same words.
+    /// @notice The snapshot is what the seat table implied at the last block-start call, and only
+    /// a block-start call changes it.
     function invariant_snapshotMatchesSeatTableAfterEachBlockStart() external view {
         _assertNoViolation();
         if (!handler.captured()) {
@@ -203,8 +184,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         assertEq(members.length, m, "snapshot(): the occupied records");
     }
 
-    /// @notice A bond's exit height starts at 2^48 - 1 and only moves earlier, never past the
-    /// current block once set.
+    /// @notice Exit heights only move earlier, never past the current block once set.
     function invariant_exitHeightOnlyDecreases() external view {
         _assertNoViolation();
         for (uint256 bondId; bondId < staking.bondCount(); ++bondId) {
@@ -214,8 +194,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         }
     }
 
-    /// @notice A bond's forfeiture flag is set exactly once a forfeiture succeeded and stays set,
-    /// withdrawn or not; a forfeited bond has an exit and holds no seat.
+    /// @notice Forfeiture flags are set once and stay set; a forfeited bond holds no seat.
     function invariant_forfeitedNeverCleared() external view {
         _assertNoViolation();
         uint256 count = staking.bondCount();
@@ -230,8 +209,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         assertFalse(staking.forfeited(count), "an unissued id is not forfeited");
     }
 
-    /// @notice Every key a registration used maps to its bond for good, withdrawn or not, and
-    /// every other key maps to nothing.
+    /// @notice A used key maps to its bond for good; an unused key maps to nothing.
     function invariant_keyBondNeverReleased() external view {
         _assertNoViolation();
         for (uint256 pk = 1; pk <= handler.KEY_COUNT(); ++pk) {
@@ -241,17 +219,14 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         }
     }
 
-    /// @dev Asserts that the handler recorded no violation.
     function _assertNoViolation() internal view {
         assertEq(handler.violations(), 0, handler.firstViolation());
     }
 
-    /// @dev Returns the word at T + `_offset`.
     function _word(uint256 _offset) internal view returns (uint256) {
         return uint256(vm.load(address(staking), bytes32(uint256(T) + _offset)));
     }
 
-    /// @dev Returns snapshot word `_index` as the handler numbers them.
     function _snapshotWord(uint256 _index) internal view returns (bytes32) {
         return vm.load(address(staking), handler.snapshotSlot(_index));
     }

@@ -4,8 +4,7 @@ pragma solidity ^0.8.26;
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { CommonTest } from "test/shared/CommonTest.sol";
 
-/// @dev Pins the staking contract's ABI to the selectors, event topics and block-start calldata
-/// that the spec's appendix A gives, which the execution layer, the nodes and the guests build in.
+/// @dev Pins the staking ABI to spec appendix A, which the execution layer and nodes build in.
 contract IEtnaStakingAbiTest is CommonTest {
     function test_selectors_MatchTheSpecAbi() external pure {
         assertEq(IEtnaStaking.register.selector, bytes4(0x864274b0), "register");
@@ -35,8 +34,6 @@ contract IEtnaStakingAbiTest is CommonTest {
         );
     }
 
-    /// @dev The block-start calldata is the selector followed by the two arguments' standard ABI
-    /// words, 68 bytes in all.
     function test_onBlockStartCalldata_IsTheStandardEncoding() external pure {
         bytes memory data =
             abi.encodeCall(IEtnaStaking.onBlockStart, (uint48(1), uint128(2 ** 127 + 1)));

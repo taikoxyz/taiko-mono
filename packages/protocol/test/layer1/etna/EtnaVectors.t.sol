@@ -14,11 +14,7 @@ import { EtnaVectorReader, LibEtnaVectors } from "test/shared/etna/LibEtnaVector
 /// @title EtnaVectorsTest
 /// @notice Pins the Etna Inbox storage layout (spec appendix B) and encodings (appendix A) to
 /// `testdata/etna_vectors/vectors.json`, the file the Etna node and guests read.
-/// @dev Layout tests write raw words at the vector's slots with `vm.store` and read them back
-/// through the views of the Inbox proxy (upgraded to `EtnaInbox`, not initialized), so a view
-/// that reads another slot, offset or width fails. Encoding tests rebuild every preimage with
-/// Solidity's `abi.encode` and compare bytes and hashes. Each test loads the file into memory
-/// (`j`); it is too large to keep in storage.
+/// @dev Each test loads the file into memory (`j`); it is too large to keep in storage.
 contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     struct ValEntry {
         uint8 ckPrefix;
@@ -30,14 +26,12 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     /// @dev The cut model's FI cursor advances once every `_FI_STEP` heights.
     uint256 private constant _FI_STEP = 6;
 
-    /// @dev The tag of the config hash (appendix A).
     bytes32 private constant _CONFIG_TAG = bytes32("ETNA_CONFIG_V1");
 
     /// @dev The X of K2, the compressed key of private key 2.
     bytes32 private constant _K2_X =
         0xc6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5;
 
-    /// @dev The Inbox proxy on the `EtnaInbox` implementation.
     IEtnaInbox internal inbox;
 
     function setUp() public override {
@@ -51,10 +45,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         return false;
     }
 
-    /// @dev Schema 12 gives each origin record a fifth word, the slot 282 word when the record is
-    /// written; schema 11 added the staking contract's `miss_release_limit` to the deployment and
-    /// to the block-start cases; schema 10 moved staking to the L2 `EtnaStaking` contract and gave
-    /// the Inbox the DAO fallback key set and `minTotalStake`.
     function test_schema_IsVersionTwelve() external view {
         assertEq(LibEtnaVectors.stringAt(LibEtnaVectors.load(), ".schema_version"), "12");
     }
@@ -63,7 +53,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     // Validator state and app hash
     // ---------------------------------------------------------------
 
-    /// @dev The published encoding-only example pins signed priorities and both stored proposers.
     function test_validatorState_PublishedEncoding() external view {
         string memory j = LibEtnaVectors.load();
         string memory p = ".validator_states[0].";
@@ -100,8 +89,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         );
     }
 
-    /// @dev The published app hash: appHash(6) of EL hash 0x11..11 and the validator-state hash
-    /// above, three words; no landing record, cut leaf or statement holds either hash.
+    /// @dev No landing record, cut leaf or statement holds the app hash.
     function test_appHash_PublishedThreeWordEncoding() external view {
         string memory j = LibEtnaVectors.load();
         string memory p = ".app_hashes[0].";
@@ -143,8 +131,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(_inboxSlot(j, "min_total_stake"), MIN_TOTAL_STAKE_SLOT);
         assertEq(_inboxSlot(j, "recovery_nonce"), RECOVERY_NONCE_SLOT);
 
-        // Every probe is written before any view is read, so a view that reads another of these
-        // slots returns that slot's probe instead. The 48-bit fields get values that fit them.
+        // All probes go in before any read, so a view reading the wrong slot sees another probe.
         _storeInbox(j, "recovery_generation", bytes32(_probe48("recovery_generation")));
         _storeInbox(j, "config_hash", _probe("config_hash"));
         _storeInbox(j, "last_checkpoint_height", bytes32(_probe48("last_checkpoint_height")));
@@ -171,7 +158,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(_inboxSlot(j, "forced_inclusion_head_tail"), FORCED_INCLUSION_HEAD_TAIL_SLOT);
         assertEq(_inboxSlot(j, "forced_inclusion_config"), FORCED_INCLUSION_CONFIG_SLOT);
         assertEq(_inboxSlot(j, "rules_schedule"), RULES_SCHEDULE_SLOT);
-        // An ordinary item and an all-max item of each kind.
         assertEq(LibEtnaVectors.lengthAt(j, ".packed_words.inbox_281"), 2);
         assertEq(LibEtnaVectors.lengthAt(j, ".packed_words.inbox_282"), 2);
         assertEq(LibEtnaVectors.lengthAt(j, ".packed_words.inbox_293"), 2);
@@ -193,8 +179,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev Slot 272 packs the Etna start S and L1_0, 48 bits each from the least-significant
-    /// bit, with every bit from 96 up zero; `init` on a new network writes (0, block.number).
     function test_layout_Slot272PacksStartAndL1Block() external {
         string memory j = LibEtnaVectors.load();
         assertEq(_inboxSlot(j, "genesis_packed"), GENESIS_PACKED_SLOT);
@@ -243,7 +227,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             string memory p = _at(landings, k);
             uint256 height = _uint(j, p, "height");
             bytes32 first = _mappingSlots(j, p, height, LANDINGS_SLOT, 3);
-            // Word 1 alternates between the ordinary and the all-max packed item.
             string memory w = _at(".packed_words.inbox_285_word1", k % 2);
             assertEq(
                 uint256(_bytes32(j, w, "word")),
@@ -264,18 +247,13 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev An origin record is five words at keccak256(abi.encode(generation, 290)): the start
-    /// height, the L1 block number and timestamp and the fallback key hash that slot 278 held when
-    /// the record was written, each a full word, and the slot 282 word as it was then, packed as
-    /// slot 282 is: forcedInclusionDelay in bits 0-47 and maxAnchorAge in bits 48-95.
     function test_layout_OriginMappingHasFiveWords() external {
         string memory j = LibEtnaVectors.load();
         assertEq(_inboxSlot(j, "origins"), ORIGINS_SLOT);
         string memory origins = ".layout.inbox.origin_slots";
         assertEq(LibEtnaVectors.lengthAt(j, origins), 2);
         assertEq(LibEtnaVectors.lengthAt(j, ".origin_words"), 2);
-        // The start is written whenever an origin record exists, which the start-height view
-        // requires.
+        // The start-height view requires the start, which exists whenever an origin does.
         _storeInbox(j, "genesis_block_hash", bytes32(uint256(100)));
         for (uint256 k; k < 2; ++k) {
             string memory p = _at(origins, k);
@@ -314,7 +292,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             _storeInbox(j, "recovery_generation", bytes32(generation));
             assertEq(inbox.generationStartHeight(), origin.startHeight, "generationStartHeight");
         }
-        // The fourth words are the hashes of the lists [K1] and [K1, K2].
         assertEq(
             _bytes32(j, ".origin_words[0].", "fallback_keys_hash"),
             _bytes32(j, ".fallback_keys.accepted[0].", "hash"),
@@ -349,7 +326,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             if (index + 1 > tail) tail = index + 1;
         }
 
-        // The pending-range view reads the same entries once slot 281 covers them (head 0).
         string memory lanes = ".layout.inbox.packing.forced_inclusion_head_tail.";
         _storeInbox(
             j, "forced_inclusion_head_tail", bytes32(tail << _uint(j, lanes, "tail.offset"))
@@ -381,8 +357,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertTrue(inbox.isInitialized(), "status");
     }
 
-    /// @dev Slots 283, 284, 286-289 and 291 are reserved: they stay zero through `init`, a
-    /// landing and a recovery, which between them write every other word the vectors name.
+    /// @dev `init`, a landing and a recovery together write every other word the vectors name.
     function test_layout_ReservedSlotsStayZero() external {
         string memory j = LibEtnaVectors.load();
         string memory list = ".layout.inbox.reserved_slots";
@@ -421,9 +396,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         _assertZero(reserved, "after recover");
     }
 
-    /// @dev The anchor witness proves exactly these slots, in this order: the generation, the
-    /// checkpoint, the fallback key hash, `minTotalStake`, the queue pointers and the rules
-    /// schedule.
     function test_layout_AnchorSlotsInWitnessOrder() external {
         string memory j = LibEtnaVectors.load();
         string memory anchor = ".layout.inbox.anchor_slots";
@@ -467,8 +439,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         _assertRulesSchedule(j, rules);
     }
 
-    /// @dev `etnaStart()` returns slots 272 (height) and 273 (hash) as `view_abi` encodes them:
-    /// (0, 0) before the start write, and the planted start after it.
     function test_etnaStart_ReturnsTheVectorEncodingOfSlots272And273() external {
         string memory j = LibEtnaVectors.load();
         string memory v = ".view_abi.etna_start.";
@@ -507,11 +477,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(keccak256(preimage), _bytes32(j, ".config.", "hash"));
     }
 
-    /// @dev `init` with the default configuration, whose L2 chain id, staking proxy and U are the
-    /// vector deployment's, stores the vector `config.hash` in slot 269, and the three views of
-    /// the config hash's inputs return `view_abi`'s data. With the initial list [K1] and
-    /// minTotalStake 2^256 - 1, it emits `FallbackKeysUpdated`, `MinTotalStakeUpdated` and
-    /// `EtnaInitialized` in that order, each as `governance_events` encodes it.
+    /// @dev The default init params match the vector deployment's chain id, staking proxy and U.
     function test_init_StoresTheVectorConfigHash() external {
         string memory j = LibEtnaVectors.load();
         string memory p = ".config.inputs.";
@@ -614,7 +580,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
 
         assertEq(LibEtnaVectors.stringAt(j, string.concat(a, "statement")), "nonzero");
         IEtnaInbox.LandInput memory input = _landInput(j, ".land_statements[1].inputs.");
-        // The leaves are the cut leaves of every height strictly between p and h.
         bytes32[] memory leaves = _bytes32Array(j, a, "leaves");
         assertEq(leaves.length, input.lastHeight - input.parentHeight - 1);
         for (uint256 i; i < leaves.length; ++i) {
@@ -626,9 +591,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         );
     }
 
-    /// @dev `land` itself hashes the genesis statement vector: an Inbox at the vector address,
-    /// planted through the vector slots with landings(0) = (0, 0, 0, bytes32(100), 0), generation
-    /// 0 from height 0, head 0 and tail 3, lands (0, 18] with the leaves at 1 to 17.
+    /// @dev Lands (0, 18] on an Inbox etched at the vector address, planted via the vector slots.
     function test_land_HashesTheGenesisStatementVector() external {
         string memory j = LibEtnaVectors.load();
         string memory s = ".land_statements[0].";
@@ -669,9 +632,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         _assertVectorLanding(j, at, input, 0);
     }
 
-    /// @dev `land` hashes the nonzero statement vector from its exact ABI calldata: generation 1
-    /// starts at 6, whose generation-0 record (0, 0, 1, bytes32(106), bytes32(206)) is also the
-    /// checkpoint; head 1 and tail 3.
+    /// @dev Generation 1 starts at 6, whose record is still generation 0's.
     function test_land_HashesTheNonzeroStatementVector() external {
         string memory j = LibEtnaVectors.load();
         string memory s = ".land_statements[1].";
@@ -686,8 +647,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(generation, 1, "generation");
         assertEq(p, 6, "origin");
         vm.store(at, bytes32(_inboxSlot(j, "recovery_generation")), bytes32(generation));
-        // The start (slot 273) is written whenever an origin exists: the cut model's EL hash of
-        // height 0, 100 + 0.
+        // The start exists whenever an origin does: the cut model's EL hash of height 0.
         vm.store(at, bytes32(_inboxSlot(j, "genesis_block_hash")), bytes32(uint256(100)));
         _plantVectorOrigin(j, at, 1, p);
         _plantVectorLanding(
@@ -724,12 +684,8 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         _assertVectorLanding(j, at, input, p);
     }
 
-    /// @dev The genesis statement vector's (0, 18] transaction lands with the checkpoint above its
-    /// origin, so `land` checks the leaf at c against c's record on `.cuts.table` data: c = 6 is
-    /// planted through the vector's height-6 landing slots from `.cuts.table[6]`, and c = 12 is
-    /// written by landing (6, 12] with `.cuts.table[12]`. From both the verifier receives the
-    /// vector statement hash, which binds p and not c, and the record at 18 has parent c; the
-    /// list with the leaves at 6 and 12 swapped fails the leaf check at either c.
+    /// @dev The genesis vector lands with checkpoint c above its origin (c = 6 planted, c = 12
+    /// landed); the statement binds p, not c, so only the leaf check at c catches a swap.
     function test_land_ChecksTheCutTableLeafAboveTheOrigin() external {
         string memory j = LibEtnaVectors.load();
         string memory input = ".land_statements[0].inputs.";
@@ -795,8 +751,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     // extraData
     // ---------------------------------------------------------------
 
-    /// @dev Every `extra_data` row is the 29 bytes 0x64 ‖ uint48(generation) ‖ uint48(anchor
-    /// number) ‖ uint128(missBitmap), big-endian.
     function test_extraData_TwentyNineBytes() external view {
         string memory j = LibEtnaVectors.load();
         uint256 n = LibEtnaVectors.lengthAt(j, ".extra_data");
@@ -821,11 +775,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     // Fallback keys
     // ---------------------------------------------------------------
 
-    /// @dev Every accepted list hashes to its vector over the 3 + 2n word preimage, and
-    /// `setFallbackKeys` with it stores the hash and the list and emits `FallbackKeysUpdated`
-    /// with the vector's topics and data. Each key signs as the secp256k1eth address of its
-    /// decompressed point, at power 1. For the two_keys list, `getFallbackKeys()` and
-    /// `fallbackKeysHash()` return `view_abi`'s data.
     function test_fallbackKeys_AcceptedListsHashAndEmitTheVectorEvent() external {
         string memory j = LibEtnaVectors.load();
         assertEq(
@@ -876,10 +825,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertTrue(sawViewList, "the view_abi list is accepted");
     }
 
-    /// @dev Every rejected list reverts, in `init` on an uninitialized Inbox and in
-    /// `setFallbackKeys` afterwards: a count outside 1 to 128 or keys not strictly ascending by
-    /// `ckPrefix ‖ ckX` with `InvalidFallbackKeys`, an invalid key with the key library's
-    /// `InvalidPublicKey`.
     function test_fallbackKeys_RejectedListsRevertForTheirReason() external {
         string memory j = LibEtnaVectors.load();
         string memory list = ".fallback_keys.rejected";
@@ -925,10 +870,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     // Appendix A literals
     // ---------------------------------------------------------------
 
-    /// @dev The appendix A literals of the encodings the contracts share: extraData, the
-    /// missBitmap bit order, the block-start calldata, the config hash and the fallback key hash,
-    /// each rebuilt with Solidity, compared with the literal copied from the spec and with the
-    /// vector file; the dynamic-string twins hash differently.
+    /// @dev Each literal is rebuilt in Solidity and compared with the spec and the vector file.
     function test_appendixA_LiteralsReproduce() external view {
         string memory j = LibEtnaVectors.load();
         string memory a = ".appendix_a_examples.";
@@ -945,8 +887,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         );
         assertEq(one, _bytes(j, string.concat(a, "enc_a_10_h."), "extra_data"), "file, gen 1");
 
-        // Seat s is bit s of missBitmap: seat 0 is the low bit of byte 28, seat 127 the high bit
-        // of byte 13.
+        // Seat 0 is the low bit of byte 28, seat 127 the high bit of byte 13.
         bytes memory seats02 = _bytes(j, string.concat(a, "enc_a_10c_a."), "extra_data");
         assertEq(seats02, abi.encodePacked(uint8(0x64), uint48(5), uint48(7), uint128(5)));
         assertEq(uint8(seats02[28]), 0x05, "byte 28 of missBitmap 5");
@@ -973,8 +914,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         _assertFallbackKeyLiterals(j, a);
     }
 
-    /// @dev A protocol hash whose domain tag is encoded as a dynamic string is a different hash for
-    /// every tag, so no contract accepts it in place of the static word.
     function test_appendixA_DynamicTagRejectsDiffer() external view {
         string memory j = LibEtnaVectors.load();
         string memory list = ".appendix_a_examples.dynamic_tag_rejects";
@@ -993,9 +932,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     // Helpers: layout
     // ---------------------------------------------------------------
 
-    /// @dev `rulesSchedule()` decodes the slot 293 word planted from the packed-word item `_p`.
     function _assertRulesSchedule(string memory _j, string memory _p) private view {
-        // Four 48-bit fields leave every bit from 192 up zero.
         assertEq(uint256(_bytes32(_j, _p, "word")) >> 192, 0, "slot 293 high bits");
         IEtnaInbox.RulesSchedule memory rules = inbox.rulesSchedule();
         assertEq(rules.activeRules, _uint(_j, _p, "active_rules"), "activeRules");
@@ -1004,7 +941,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(rules.stopTime, _uint(_j, _p, "stop_time"), "stopTime");
     }
 
-    /// @dev Every slot of `_slots` holds zero on the Inbox proxy.
     function _assertZero(uint256[] memory _slots, string memory _label) private view {
         for (uint256 i; i < _slots.length; ++i) {
             assertEq(
@@ -1019,8 +955,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     // Helpers: encodings
     // ---------------------------------------------------------------
 
-    /// @dev The config hash of L2 chain id 167000, staking `0x1111…11` and U = 151,200: its
-    /// 128-byte preimage and the spec literal, and its 192-byte dynamic-string twin.
     function _assertConfigLiterals(
         string memory _j,
         string memory _accepted,
@@ -1056,8 +990,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(keccak256(dynamicTag), _bytes32(_j, _rejected, "hash"), "dynamic config hash");
     }
 
-    /// @dev The fallback key hashes of [K1] and [K1, K2] with their spec literals and preimage
-    /// sizes, and the dynamic-string twin of the first.
     function _assertFallbackKeyLiterals(string memory _j, string memory _a) private view {
         IEtnaInbox.FallbackKey[] memory one = _defaultFallbackKeys();
         IEtnaInbox.FallbackKey[] memory two = new IEtnaInbox.FallbackKey[](2);
@@ -1092,8 +1024,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertNotEq(keccak256(dynamicTag), DEFAULT_FALLBACK_KEYS_HASH, "differs from [K1]");
     }
 
-    /// @dev The example at `_p` has missBitmap `_bitmap`, and its `seats` are exactly the set bits
-    /// of `_bitmap`, bit s for seat s.
     function _assertSeatBits(
         string memory _j,
         string memory _p,
@@ -1113,8 +1043,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(rebuilt, _bitmap, "the listed seats are the set bits");
     }
 
-    /// @dev Each key of the accepted list at `_p` signs as the secp256k1eth address of its
-    /// decompressed point, at power 1, in list order.
     function _assertSigners(
         string memory _j,
         string memory _p,
@@ -1134,8 +1062,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         }
     }
 
-    /// @dev Checks one cut hash case, rebuilding its leaves from the cut model; returns whether
-    /// its leaf list is empty.
+    /// @dev Returns whether the case's leaf list is empty.
     function _assertCutHash(
         string memory _j,
         string memory _p
@@ -1168,13 +1095,10 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(keccak256(preimage), _bytes32(_j, _p, "cut_hash"), "cutHash");
     }
 
-    /// @dev The cut model at height `_x`: EL hash 100 + x, Comet hash 200 + x (0 at x = 0) and FI
-    /// cursor x / 6; `cutLeaf` is the keccak256 of these four words.
     function _cutLeafPreimage(uint256 _x) private pure returns (bytes memory) {
         return abi.encode(_x, _cutBlockHash(_x), _cutCometHash(_x), _x / _FI_STEP);
     }
 
-    /// @dev The `.cuts.table` leaves of the heights strictly between `_p` and `_h`.
     function _tableLeaves(
         string memory _j,
         uint256 _p,
@@ -1200,7 +1124,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         return _x == 0 ? bytes32(0) : bytes32(200 + _x);
     }
 
-    /// @dev Statement words 0-5: tag, chain ids, Inbox, generation and p.
     function _statementWords0To5(
         string memory _j,
         string memory _in
@@ -1220,8 +1143,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         );
     }
 
-    /// @dev Statement words 6-12: the origin hashes, the config hash and the terminal height,
-    /// hashes and state root.
     function _statementWords6To12(
         string memory _j,
         string memory _in
@@ -1242,8 +1163,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         );
     }
 
-    /// @dev Statement words 13-18: the reference block, the blob hashes hash, the queue heads and
-    /// the cut hash.
     function _statementWords13To18(
         string memory _j,
         string memory _in,
@@ -1263,7 +1182,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         );
     }
 
-    /// @dev The statement inputs at `_in` as `land`'s seven public inputs.
     function _landInput(
         string memory _j,
         string memory _in
@@ -1283,7 +1201,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         });
     }
 
-    /// @dev The fallback key list at `_list`, an array of `{ck_prefix, ck_x}` items.
     function _vectorKeys(
         string memory _j,
         string memory _list
@@ -1305,11 +1222,8 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     // Helpers: vectors and storage
     // ---------------------------------------------------------------
 
-    /// @dev Etches `EtnaInbox` code at the vector Inbox address with the statement's L2 chain id,
-    /// the vector staking proxy and U, this suite's verifier and a fresh SignalService accepting
-    /// that address; switches to the statement's L1 chain id, rolls to the block after its
-    /// reference block, whose hash it sets, attaches its blobs and plants slot 258 = 3 and the
-    /// vector config hash.
+    /// @dev Etches an initialized `EtnaInbox` at the vector address with the statement's chain,
+    /// reference block, blobs and config hash.
     function _etchVectorInbox(
         string memory _j,
         string memory _in
@@ -1343,8 +1257,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         vm.store(at_, bytes32(_inboxSlot(_j, "config_hash")), configHash);
     }
 
-    /// @dev Writes the record (0, 0, `_head`, `_el`, `_comet`) at the vector's landing slots item
-    /// `_index`.
     function _plantVectorLanding(
         string memory _j,
         address _target,
@@ -1362,8 +1274,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         vm.store(_target, slots[2], _comet);
     }
 
-    /// @dev Writes origin (`_startHeight`, 18,990,000, 1,700,000,000, the hash of [K1], the
-    /// ordinary slot 282 word) for `_generation` at the vector's five origin slots.
     function _plantVectorOrigin(
         string memory _j,
         address _target,
@@ -1383,9 +1293,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         vm.store(_target, slots[4], _bytes32(_j, _at(".packed_words.inbox_282", 0), "word"));
     }
 
-    /// @dev Checks the writes of a vector landing ending at 18 that settled on `_c`: the record
-    /// at the vector's height-18 slots, the checkpoint, the queue head and the SignalService
-    /// checkpoint.
+    /// @dev Checks the writes of a vector landing ending at 18 that settled on `_c`.
     function _assertVectorLanding(
         string memory _j,
         address _target,
@@ -1430,9 +1338,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         );
     }
 
-    /// @dev Lands the genesis statement vector's (0, 18] inputs with `_leaves` on the vector Inbox
-    /// `_target` from checkpoint `_c`, with a verifier accepting only the vector statement hash and
-    /// expecting `Landed(0, _c, 18, cutHash, 1)`, then checks the writes.
+    /// @dev Lands the genesis vector's (0, 18] from checkpoint `_c` and checks the writes.
     function _landGenesisVectorFrom(
         string memory _j,
         address _target,
@@ -1460,8 +1366,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         _assertVectorLanding(_j, _target, input, _c);
     }
 
-    /// @dev Expects the genesis statement vector's (0, 18] inputs with `_leaves` to revert with
-    /// `FrontierLeafMismatch` on the vector Inbox `_target`.
     function _expectVectorFrontierLeafMismatch(
         string memory _j,
         address _target,
@@ -1475,18 +1379,15 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         IEtnaInbox(_target).land(_landInput(_j, input), _leaves, _bytes(_j, ".land_abi.", "proof"));
     }
 
-    /// @dev The vector's plain Inbox slot `_name`.
     function _inboxSlot(string memory _j, string memory _name) private pure returns (uint256) {
         return _uint(_j, ".layout.inbox.slots.", _name);
     }
 
-    /// @dev Writes `_word` at the vector's Inbox slot `_name`.
     function _storeInbox(string memory _j, string memory _name, bytes32 _word) private {
         vm.store(inboxProxy, bytes32(_inboxSlot(_j, _name)), _word);
     }
 
-    /// @dev Checks that item `_p`'s `slots` are `_count` consecutive words from the mapping slot
-    /// `keccak256(abi.encode(_key, _slot))`, and returns the first.
+    /// @dev Checks `_p`'s slots are `_count` consecutive mapping words; returns the first.
     function _mappingSlots(
         string memory _j,
         string memory _p,
@@ -1510,12 +1411,10 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         return bytes32(uint256(_slot) + _offset);
     }
 
-    /// @dev A distinct full-word probe for `_label`.
     function _probe(string memory _label) private pure returns (bytes32) {
         return keccak256(abi.encode("probe", _label));
     }
 
-    /// @dev A distinct probe for `_label` that fits a 48-bit field.
     function _probe48(string memory _label) private pure returns (uint256) {
         return uint256(_probe(_label)) & type(uint48).max;
     }

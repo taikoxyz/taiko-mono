@@ -50,8 +50,7 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
                                   l1_taiko_token=self.l1_taiko_token, artifacts=self.artifacts)
 
     def _assert_refused(self, diagnostic):
-        """Require the build to fail with a one-line diagnostic matching `diagnostic`, both when
-        called and through the CLI, which then leaves no output file."""
+        """Require the build and the CLI to fail with a one-line `diagnostic` and no output."""
         with self.assertRaisesRegex(ValueError, diagnostic) as caught:
             self._build()
         self.assertNotIn("\n", str(caught.exception))
@@ -120,13 +119,11 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         self.assertEqual(alloc[anchor], self.predeploys[anchor])
 
     def test_rejects_a_signal_service_without_beacon_roots(self):
-        # Vector 5.v: without `usesBeaconRoots` the checkpoint store never closes, though every
-        # block after genesis is an Etna block (5.aa).
+        # Vector 5.v.
         self.config["usesBeaconRoots"] = False
         with self.assertRaisesRegex(ValueError, "usesBeaconRoots must be true on a new Etna "
                                     "network, .*genesis_config_etna.js"):
             self._build()
-        # Only a JSON boolean: not a number, a string or the former fork-time field.
         for value in (1, 0, "true", "0x1", "", None):
             self.config["usesBeaconRoots"] = value
             with self.assertRaisesRegex(ValueError, "usesBeaconRoots must be a JSON boolean"):
@@ -137,8 +134,7 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             self._build()
 
     def test_accepts_any_base_genesis_timestamp(self):
-        # Vector 5.ab: no L2 contract holds the fork time, so the genesis timestamp plays no part
-        # and passes through unchanged.
+        # Vector 5.ab: no L2 contract holds the fork time.
         for value in ("0x0", "0x64", 100):
             self.base["timestamp"] = value
             self.assertEqual(self._build()["timestamp"], value)
@@ -188,7 +184,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             ({"balance": "0x0", "code": "0x60", "storage": {"0x" + "00" * 33: "0x1"}},
              "at most 32 bytes"),
             ({"balance": "0x0", "code": "0x60", "storage": {"0x1": 1}}, "at most 32 bytes"),
-            # Code clients cannot parse: an odd digit count, whitespace, no prefix, not a string.
             ({"balance": "0x0", "code": "0x6"}, "code must be 0x-prefixed hex bytes"),
             ({"balance": "0x0", "code": "0x60 00"}, "code must be 0x-prefixed hex bytes"),
             ({"balance": "0x0", "code": "6000"}, "code must be 0x-prefixed hex bytes"),
@@ -231,7 +226,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         self.predeploys = self.fixture.predeploys(usesBeaconRoots=zero)
         with self.assertRaisesRegex(ValueError, "SignalServiceImpl usesBeaconRoots is " + zero):
             self._build()
-        # A `bool` immutable holds exactly 0 or 1.
         two = self.fixture.word(2)
         self.predeploys = self.fixture.predeploys(usesBeaconRoots=two)
         with self.assertRaisesRegex(ValueError, "SignalServiceImpl usesBeaconRoots is " + two):
@@ -239,8 +233,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
 
     def test_rejects_wrong_root_path_immutables(self):
         other = self.fixture.address_word("0x" + "cc" * 20)
-        # Every immutable of both implementations is pinned: a zero `__self` makes the genesis
-        # proxy unupgradeable and a non-zero `pauser` adds a pause authority over bridging.
         for immutable, name in (("__self", "TaikoAnchorImpl"),
                                 ("__resolver", "TaikoAnchorImpl"),
                                 ("checkpointStore", "TaikoAnchorImpl"),
@@ -253,8 +245,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, name + " " + immutable + " is " + other
                                         + ".*rerun `pnpm genesis:gen`"):
                 self._build()
-        # Each implementation's `__self` is its own address, and only the SignalService has a
-        # resolver.
         anchor_self = self.fixture.address_word(self.addresses["TaikoAnchorImpl"])
         self.predeploys = self.fixture.predeploys(__self=anchor_self, __resolver=self.fixture.word(0))
         with self.assertRaisesRegex(ValueError, "SignalServiceImpl __self is " + anchor_self):
@@ -273,15 +263,11 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
     def test_rejects_proxy_storage_the_generator_does_not_write(self):
         word = self.fixture.word
         cases = (
-            # A seeded received signal or checkpoint in SignalService's mappings (slots 253, 254).
             ("SignalService", "0x" + "ab" * 32, word(1)),
-            # Paused (`__paused` = 2), uninitialized, or another owner.
             ("SignalService", word(201), word(0x0201)),
-            # The generator writes `__reentry` 1 into these proxies, unlike the Etna ones.
             ("TaikoAnchor", word(201), word(0x0100)),
             ("TaikoAnchor", word(0), word(0)),
             ("TaikoAnchor", word(51), self.fixture.address_word("0x" + "cc" * 20)),
-            # A non-zero `_blockState`.
             ("TaikoAnchor", word(256), word(7)),
         )
         for proxy, slot, value in cases:
@@ -296,8 +282,7 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             self._build()
 
     def test_rejects_reserved_and_confused_addresses(self):
-        # A root-path contract at a precompile would not run its code: at 0x02 SHA-256 answers
-        # every call with 32 bytes.
+        # A root-path contract at a precompile would not run its code.
         for name in self.builder.REQUIRED_PREDEPLOYS:
             for reserved in ("0x" + "00" * 19 + "02", "0x" + "00" * 18 + "ffff",
                              self.builder.ROOTS, self.builder.HISTORY):
@@ -306,14 +291,12 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, name + " " + reserved.lower()
                                             + " is a precompile or system contract"):
                     self._build(config=config)
-        # The L1 SignalService flag: not reserved, and not an L2 predeploy.
         for l1, diagnostic in (("0x" + "00" * 19 + "02", "is a precompile"),
                                (self.addresses["SignalService"], "is an L2 predeploy address")):
             self.l1_signal_service = l1
             self.config["remoteSignalService"] = l1
             with self.assertRaisesRegex(ValueError, "--l1-signal-service .*" + diagnostic):
                 self._build()
-        # The same for the L1 Inbox and L1 TAIKO flags.
         for flag, attribute, field in (("--l1-inbox", "l1_inbox", "inbox"),
                                        ("--l1-taiko-token", "l1_taiko_token", "l1TaikoToken")):
             for l1, diagnostic in (("0x" + "00" * 19 + "02", "is a precompile"),
@@ -349,15 +332,13 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             self._build(config=config)
 
     def test_rejects_an_immutable_with_two_values(self):
-        # The stand-in EtnaSignalService reads usesBeaconRoots at bytes 34 and 133; change only
-        # the second.
+        # The stand-in reads usesBeaconRoots at bytes 34 and 133; change only the second.
         self._set_code_byte("SignalServiceImpl", 140, 1)
         with self.assertRaisesRegex(ValueError, "usesBeaconRoots differs between its offsets"):
             self._build()
 
     def test_rejects_proxy_code_that_is_not_the_compiled_proxy(self):
-        # Calls land at the proxy: a SignalService runtime there with an open checkpoint store,
-        # still pointing at a checked implementation, would accept forged checkpoints.
+        # An open-store SignalService runtime at the proxy would accept forged checkpoints.
         open_store = self.fixture.predeploys(usesBeaconRoots=self.fixture.word(0))
         self.predeploys[self.addresses["SignalService"]]["code"] = (
             open_store[self.addresses["SignalServiceImpl"]]["code"])
@@ -376,7 +357,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         self._set_code_byte("SignalService", 3, 0xFE)
         with self.assertRaisesRegex(ValueError, "SignalService is not the compiled ERC1967Proxy"):
             self._build()
-        # The block-start call and every stake transfer land at the two Etna proxies.
         for proxy in ("EtnaStaking", "BridgedTaikoToken"):
             self.setUp()
             self.predeploys[self.addresses[proxy]]["code"] = (
@@ -408,13 +388,10 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
                                        ("BridgedTaikoTokenImpl", "BridgedTaikoToken", 0)):
             self.setUp()
             self._set_code_byte(name, offset, 0xFE)
-            # The message names the artifacts directory and how to point at the right one.
             with self.assertRaisesRegex(ValueError, name + " is not the compiled " + contract
                                         + " runtime in " + re.escape(str(self.artifacts))
                                         + ".*--artifacts"):
                 self._build()
-        # A trailing byte, the Anchor's runtime in place of the SignalService's, and the Unzen
-        # SignalService, which stores block hashes and never closes its checkpoint store.
         self.setUp()
         account = self.predeploys[self.addresses["TaikoAnchorImpl"]]
         account["code"] += "00"
@@ -472,8 +449,7 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         self.fixture.write_artifacts(self.artifacts, {"Anchor": anchor})
         with self.assertRaisesRegex(ValueError, "Anchor declares no immutable l1ChainId"):
             self._build()
-        # An immutable the runtime never reads cannot carry the checked value. Its bytes are then
-        # ordinary code, zero in the artifact.
+        # An immutable the runtime never reads cannot carry the checked value.
         signal = json.loads(json.dumps(contracts["EtnaSignalService"]))
         del signal["deployedBytecode"]["immutableReferences"]["22"]
         self.fixture.write_artifacts(self.artifacts, {"Anchor": contracts["Anchor"],
@@ -483,7 +459,7 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             self._build()
 
     def test_keccak256_matches_known_digests(self):
-        # Digests from `cast keccak`, around the 136-byte rate and over two blocks.
+        # Digests from `cast keccak`, around the 136-byte rate.
         keccak = self.builder.keccak256
         for data, digest in (
             (b"", "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"),
@@ -494,7 +470,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             (b"\xef" * 300, "f652d094525280bbd999630fb005505638d319191564aadda1260adbc12df8d1"),
         ):
             self.assertEqual(keccak(data).hex(), digest)
-        # The ERC-1967 implementation slot is keccak256("eip1967.proxy.implementation") - 1.
         self.assertEqual("0x" + format(int.from_bytes(keccak(b"eip1967.proxy.implementation"),
                                                       "big") - 1, "064x"),
                          self.builder.IMPLEMENTATION_SLOT)
@@ -509,8 +484,7 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             self._assert_refused("predeploy config: etna must be an object")
 
     def test_refuses_etna_predeploys_off_their_constant_addresses(self):
-        # The EL, the nodes and both guests build in getConstantAddress(chainId, 10003); a
-        # predeploy generated elsewhere, here on chain 167's addresses, is never called.
+        # Clients build in getConstantAddress(chainId, ...); a predeploy elsewhere is never called.
         for name, expected in (("EtnaStaking", "0x1670010000000000000000000000000000010003"),
                                ("EtnaStakingImpl", "0x0167001000000000000000000000000000010003"),
                                ("BridgedTaikoToken", "0x1670010000000000000000000000000000000007"),
@@ -525,7 +499,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
 
     def test_refuses_staking_inbox_other_than_l1_inbox(self):
         other = "0x00000000000000000000000000000000000100dd"
-        # The configuration must name the Inbox passed as --l1-inbox.
         self.l1_inbox = other
         self._assert_refused("predeploy config: etna.inbox must be the L1 Inbox " + other)
         # Both name another Inbox, but the alloc was generated for the old one.
@@ -533,7 +506,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         self._assert_refused("EtnaStakingImpl inbox is "
                              + self.fixture.address_word(self.fixture.L1_INBOX) + ", not "
                              + self.fixture.address_word(other))
-        # Or the alloc alone binds another Inbox, at both of the immutable's offsets.
         self.setUp()
         self.predeploys = self.fixture.predeploys(
             staking={"inbox": self.fixture.address_word(other)})
@@ -556,12 +528,10 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         bound = r"is below etna.unsettledLimit \+ 2 \+ etna.evidenceWindowBlocks = 302402"
         self._etna(withdrawalDelay="302401")
         self._assert_refused("predeploy config: etna.withdrawalDelay 302401 " + bound)
-        # An alloc generated with a shorter delay than the configuration states.
         self.setUp()
         self.predeploys = self.fixture.predeploys(
             staking={"withdrawalDelay": self.fixture.word(302401)})
         self._assert_refused("predeploys: EtnaStakingImpl withdrawalDelay 302401 " + bound)
-        # The bound moves with either input.
         for field in ("unsettledLimit", "evidenceWindowBlocks"):
             self.setUp()
             self._etna(**{field: "151201"})
@@ -575,20 +545,17 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             self._assert_refused("predeploy config: " + diagnostic)
 
     def test_accepts_withdrawal_delay_at_the_bound(self):
-        # The example devnet's 302,402 is exactly 151,200 + 2 + 151,200.
         self.assertEqual(self.config["etna"]["withdrawalDelay"], "302402")
         alloc = self._build()["alloc"]
         implementation = self.addresses["EtnaStakingImpl"]
         self.assertEqual(alloc[implementation], self.predeploys[implementation])
-        # A window one block shorter allows a delay one block shorter, again exactly the bound.
         self._etna(evidenceWindowBlocks="151199", withdrawalDelay="302401")
         self.predeploys = self.fixture.predeploys(
             staking={"withdrawalDelay": self.fixture.word(302401)})
         self._build()
 
     def test_accepts_min_stake_of_any_size_from_vp_unit(self):
-        # The reference minStake, 10^24 base units with 128 seats, is the configuration's own, and
-        # nothing ties minStake to TAIKO's supply: minStake equal to vpUnit is accepted too.
+        # Nothing ties minStake to TAIKO's supply.
         self.assertEqual(self.config["etna"]["minStake"], str(10**24))
         self.assertEqual(self.config["etna"]["nMax"], "128")
         self._build()
@@ -597,8 +564,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         self._build()
 
     def test_refuses_each_constructor_bound(self):
-        # Each bound EtnaStaking's constructor enforces, refused in the configuration and,
-        # with the configuration intact, in the immutables of the generated alloc.
         cases = (
             ("nMax", 0, r"nMax 0 is not in \[1, 128\]"),
             ("nMax", 129, r"nMax 129 is not in \[1, 128\]"),
@@ -630,7 +595,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
                 self.setUp()
                 self.predeploys = self.fixture.predeploys(staking={field: self.fixture.word(value)})
                 self._assert_refused("predeploys: EtnaStakingImpl " + diagnostic)
-        # A zero slash sink, which the constructor also refuses.
         self.setUp()
         self._etna(slashSink="0x" + "00" * 20)
         self._assert_refused("predeploy config: etna.slashSink must be a non-zero address")
@@ -638,7 +602,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         self.predeploys = self.fixture.predeploys(staking={"slashSink": self.fixture.word(0)})
         self._assert_refused("EtnaStakingImpl slashSink is " + self.fixture.word(0) + ", not "
                              + self.fixture.address_word(self.fixture.SLASH_SINK))
-        # A slash sink that is the staking token, which the constructor also refuses.
         token = self.addresses["BridgedTaikoToken"]
         self.setUp()
         self._etna(slashSink=token)
@@ -651,8 +614,7 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
                              + ", not " + self.fixture.address_word(self.fixture.SLASH_SINK))
 
     def test_refuses_etna_immutables_other_than_the_configuration(self):
-        # Every immutable of both Etna implementations is pinned, also to values the constructor
-        # would accept.
+        # Immutables are pinned even to values the constructor would accept.
         word, address_word = self.fixture.word, self.fixture.address_word
         other = address_word("0x" + "cc" * 20)
         for staking, token, label, value in (
@@ -689,8 +651,7 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
                                  + self.fixture.address_word(other) + ", not " + vault)
 
     def test_refuses_owner_without_code_unless_devnet(self):
-        # The staking owner is the DAO's execution address on L2, a contract. Only a devnet may
-        # give it to a key, as the example devnet configuration does.
+        # The staking owner is a DAO contract; only a devnet may give it to a key.
         owner = self.fixture.STAKING_OWNER
         self._build()
         self._etna(devnet=False, premint=[])
@@ -725,7 +686,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
     def test_refuses_malformed_etna_values(self):
         first = self.fixture.PREMINT[0][0]
         cases = (
-            # Numbers are decimal strings, so no amount passes through a lossy JSON number.
             ({"nMax": 128}, "etna.nMax must be a decimal string"),
             ({"minStake": "0xd3c21bcecceda1000000"}, "etna.minStake must be a decimal string"),
             ({"vpUnit": "01000000000"}, "etna.vpUnit must be a decimal string"),
@@ -754,7 +714,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
 
     def test_refuses_vault_mapping_to_another_l1_token(self):
         other = "0x00000000000000000000000000000000000100dd"
-        # The configuration must name the L1 TAIKO passed as --l1-taiko-token.
         self.l1_taiko_token = other
         self._assert_refused("predeploy config: etna.l1TaikoToken must be the L1 TAIKO token "
                              + other)
@@ -763,7 +722,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         self._assert_refused("the ERC20Vault must map the bridged TAIKO predeploy to the L1 "
                              "TAIKO token " + other + " on chain 3151908, but its storage slot "
                              + self.fixture.CANONICAL_SLOT + " is ")
-        # Or the vault's storage alone maps it elsewhere, either way round.
         word = self.fixture.word
         for slot, value in (
                 (self.fixture.CANONICAL_SLOT,
@@ -783,7 +741,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         total = sum(entry[1] for entry in self.fixture.PREMINT)
         checkpoint = int(self.fixture.CHECKPOINT_SLOT, 16)
         cases = (
-            # The bridged TAIKO proxy holds exactly what `init` and the premint's mints write.
             ("BridgedTaikoToken", self.fixture.OTHER_BALANCE_SLOT, word(1)),
             ("BridgedTaikoToken", balance_slot, word(amount + 1)),
             ("BridgedTaikoToken", word(303), word(total - 1)),
@@ -794,17 +751,13 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             ("BridgedTaikoToken", word(456), word(2)),
             ("BridgedTaikoToken", self.fixture.CHECKPOINT_SLOT, word(total << 32 | 1)),
             ("BridgedTaikoToken", word(checkpoint + 1), word(1)),
-            # The EIP-712 hashed name, an allowance root, and the votes delegation mapping.
             ("BridgedTaikoToken", word(351), word(1)),
             ("BridgedTaikoToken", word(302), word(1)),
             ("BridgedTaikoToken", "0x" + "ab" * 32, word(1)),
-            # The deprecated `__reentry` byte, which `init` never writes, and a paused token.
             ("BridgedTaikoToken", word(201), word(0x0101)),
             ("BridgedTaikoToken", word(201), word(0x0200)),
             ("BridgedTaikoToken", word(51), address_word(self.fixture.STAKING_OWNER)),
             ("BridgedTaikoToken", word(0), word(255)),
-            # EtnaStaking holds nothing beyond initialized, owner, flags and implementation: no
-            # snapshot height, seat, bond or record in its namespace.
             ("EtnaStaking", self.fixture.STAKING_NAMESPACE, word(1)),
             ("EtnaStaking", word(int(self.fixture.STAKING_NAMESPACE, 16) + 3), word(1)),
             ("EtnaStaking", word(1), word(1)),
@@ -819,18 +772,15 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
                 self.predeploys[self.addresses[proxy]]["storage"][slot] = value
                 self._assert_refused("the " + proxy + " proxy's storage slot " + slot + " is "
                                      + value + ", not ")
-        # A premint account without its balance.
         self.setUp()
         del self.predeploys[self.addresses["BridgedTaikoToken"]]["storage"][balance_slot]
         self._assert_refused("the BridgedTaikoToken proxy's storage slot " + balance_slot
                              + " is " + word(0) + ", not " + word(amount))
-        # Without a premint, the token has no balance, supply or checkpoint.
         self.setUp()
         self._etna(premint=[])
         self._assert_refused("the BridgedTaikoToken proxy's storage slot ")
         self.predeploys = self.fixture.predeploys(premint=())
         self._build()
-        # The implementations hold only the `_initialized` 255 their constructors leave.
         for implementation, slot, value in (("EtnaStakingImpl", word(0), word(1)),
                                             ("BridgedTaikoTokenImpl", word(51),
                                              address_word(self.fixture.OWNER))):
@@ -865,7 +815,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         self._assert_cli_rejected(json.dumps(self.base), "SignalServiceImpl usesBeaconRoots is")
 
     def test_cli_failure_prints_one_line_and_removes_old_output(self):
-        # A failed run leaves no genesis behind, not even the one an earlier run wrote.
         self.config["usesBeaconRoots"] = False
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "genesis.json"

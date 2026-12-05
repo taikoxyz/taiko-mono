@@ -11,18 +11,16 @@ import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
 
 contract EtnaInboxGenesisTest is EtnaInboxTestBase {
-    /// @dev 2^48, the first value a 48-bit field cannot hold.
     uint256 private constant _TWO_POW_48 = 2 ** 48;
 
     /// @dev The largest `U` an implementation accepts.
     uint64 private constant _MAX_UNSETTLED_LIMIT = 262_144;
 
-    /// @dev `keccak256(abi.encode(bytes32("ETNA_CONFIG_V1"), uint256(167_001), ETNA_STAKING,
-    /// uint256(151_200)))`: the config hash of the default deployment.
+    /// @dev The config hash of the default deployment.
     bytes32 private constant _DEFAULT_CONFIG_HASH =
         0xce98efd6a337c78d7b268a407f9cd0dbfeee0e8724f07bc924087437497b4650;
 
-    /// @dev The proxy stays on its bootstrap implementation; each test initializes it itself.
+    /// @dev Each test initializes the proxy itself.
     function _initializeOnSetUp() internal pure override returns (bool) {
         return false;
     }
@@ -51,9 +49,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(impl.unsettledLimit(), UNSETTLED_LIMIT, "U");
     }
 
-    /// @dev PARAM-11-12a: the three switching immutables, the Unzen Inbox, the fork time and the
-    /// origin multisig, are all zero (a new network) or all non-zero (a switching network), and the
-    /// Unzen Inbox must have code (vector 11 12a).
+    /// @dev PARAM-11-12a, vector 11 12a.
     function test_constructor_RevertWhen_SwitchConfigIsMixed() external {
         address unzen = address(landVerifier); // any contract
         IEtnaInbox.Config memory cfg = _defaultConfig();
@@ -85,8 +81,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         _newInboxImpl(cfg);
     }
 
-    /// @dev U, the maximum number of unsettled L2 blocks, is an implementation immutable that
-    /// accepts both ends of [1, 262,144].
     function test_constructor_AcceptsU1And262144() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.unsettledLimit = 1;
@@ -95,7 +89,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(_newInboxImpl(cfg).unsettledLimit(), _MAX_UNSETTLED_LIMIT, "U = 262,144");
     }
 
-    /// @dev U = 0 and U = 262,145 are outside [1, 262,144], and so is the widest value.
     function test_constructor_RevertWhen_UIs0Or262145() external {
         uint64[3] memory rejected = [uint64(0), _MAX_UNSETTLED_LIMIT + 1, type(uint64).max];
         for (uint256 i; i < rejected.length; ++i) {
@@ -135,7 +128,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         _newInboxImpl(cfg);
     }
 
-    /// @dev START-10-18: maxBatchBlocks >= 1, and a one-block batch is allowed.
+    /// @dev START-10-18.
     function test_init_rejectsMaxBatchBlocks0() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.maxBatchBlocks = 0;
@@ -162,11 +155,8 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(_newInboxImpl(cfg).maxBatchBlocks(), MAX_BATCH_BLOCKS_CAP);
     }
 
-    /// @dev PARAM-11-6: a landing of B blocks carries B - 1 leaves. With a 4 KiB proof (generous
-    /// for the two sub-proofs) and every calldata byte priced as non-zero at the EIP-7623 floor,
-    /// the cap B = 12,952 (12,951 leaves, 418,884 bytes, 16,776,360 gas) stays below the EIP-7825
-    /// cap of 2^24 gas, and B + 1 (32 more bytes) does not. `EtnaInboxLandTest` measures `land`
-    /// at the cap and shows that this floor, not execution, sets the transaction's gas.
+    /// @dev PARAM-11-6: with a 4 KiB proof and every byte at the EIP-7623 floor, B = 12,952 fits
+    /// 2^24 and B + 1 does not. `EtnaInboxLandTest` shows the floor, not execution, sets the gas.
     function test_maxBatchBlocksLimit_FitsOneTransaction() external pure {
         assertEq(_landFloorGas(MAX_BATCH_BLOCKS_CAP - 1), 16_776_360, "floor at the cap");
         assertLt(_landFloorGas(MAX_BATCH_BLOCKS_CAP - 1), 2 ** 24, "the cap fits");
@@ -215,8 +205,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     // init
     // ---------------------------------------------------------------
 
-    /// @dev `init` writes the config hash over the four words tag, L2 chain id, EtnaStaking proxy
-    /// and U (slot 269) and announces it with both immutables.
     function test_init_WritesTheFourWordConfigHash() external {
         assertEq(
             keccak256(
@@ -236,8 +224,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(IEtnaInbox(inboxProxy).configHash(), _DEFAULT_CONFIG_HASH, "configHash()");
     }
 
-    /// @dev The config hash of an Inbox for L2 chain 167000 with EtnaStaking at 0x1111..1111 and
-    /// U = 151,200 is the specification's literal.
     function test_configHash_MatchesTheSpecLiteral() external {
         bytes32 literal = 0x78f4b267763e0c4b58a0606e29530287b1761bf4155630c82e79d3e1215fe3b6;
         IEtnaInbox.Config memory cfg = _defaultConfig();
@@ -282,8 +268,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(_load(FORCED_INCLUSION_HEAD_TAIL_SLOT), 0, "281");
         assertEq(_load(FORCED_INCLUSION_CONFIG_SLOT), 3600 | 7200 << 48, "282");
         assertEq(_load(RESERVED_SLOT_284), 0, "284");
-        // Every other slot from 251 on stays zero, the reserved ones and the rules schedule
-        // (slot 293) included.
         for (uint256 slot = 251; slot < 301; ++slot) {
             if (slot == INITIALIZATION_STATUS_SLOT || slot == CONFIG_HASH_SLOT) continue;
             if (slot >= LAST_CHECKPOINT_HASH_SLOT && slot <= FALLBACK_KEYS_SLOT) continue;
@@ -386,8 +370,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(bytes32(_load(LAST_CHECKPOINT_HASH_SLOT)), GENESIS_BLOCK_HASH, "genesis kept");
     }
 
-    /// @dev Each seeded field survives init today; upgrading an unrelated proxy must not make
-    /// its old generation, authorization, queue, schedule or start look like fresh Etna state.
+    /// @dev An upgraded unrelated proxy's leftovers must not look like fresh Etna state.
     function test_init_RevertWhen_ReliedOnInitialStorageIsDirty() external {
         uint256[12] memory slots =
             [uint256(258), 268, 269, 270, 271, 272, 273, 274, 281, 282, 292, 293];
@@ -401,8 +384,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         }
     }
 
-    /// @dev Any nonzero bit in any of the five words of origins(0) or origins(1) rejects the
-    /// initialization, including a bit of the fifth word above its two 48-bit fields.
     function test_init_RevertWhen_InitialOriginIsDirty() external {
         for (uint256 generation; generation < 2; ++generation) {
             uint256 originSlot = uint256(keccak256(abi.encode(generation, ORIGINS_SLOT)));
@@ -419,8 +400,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         }
     }
 
-    /// @dev The whole slot 272 word must be zero, not only its two 48-bit fields: a stale bit above
-    /// them, which the start write would not clear, rejects the initialization.
+    /// @dev The start write would not clear a stale bit above slot 272's two 48-bit fields.
     function test_init_RevertWhen_StartWordPaddingIsDirty() external {
         uint256[3] memory bits = [uint256(96), 200, 255];
         for (uint256 i; i < bits.length; ++i) {
@@ -433,8 +413,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(_load(GENESIS_PACKED_SLOT) >> 96, 0, "272: every bit from 96 up is zero");
     }
 
-    /// @dev A nonzero fallback key list length (slot 275), fallback key hash (slot 278) or
-    /// `minTotalStake` (slot 279) before `init` is not fresh Etna state.
     function test_init_RevertWhen_InitialFallbackStateIsDirty() external {
         uint256[3] memory slots =
             [FALLBACK_KEYS_SLOT, FALLBACK_KEYS_HASH_SLOT, MIN_TOTAL_STAKE_SLOT];
@@ -523,13 +501,11 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(IEtnaInbox(inboxProxy).origins(0).l1BlockNumber, 0, "origins(0)");
         assertEq(uint8(_load(0)), 1, "initializer version");
 
-        // The owner can still initialize with a SignalService that authorizes the proxy.
         _upgradeAndInit(inboxImpl, _defaultInitParams());
         assertTrue(IEtnaInbox(inboxProxy).isInitialized(), "initialized after the fix");
     }
 
-    /// @dev `init` is nonpayable, so ETH sent along the owner's `upgradeToAndCall` reverts the
-    /// whole upgrade; only `saveForcedInclusion` accepts ETH (spec 7.1).
+    /// @dev Spec 7.1.
     function test_init_RevertWhen_EtherSent() external {
         address bootstrap = EssentialContract(inboxProxy).impl();
         bytes memory initCall = abi.encodeCall(EtnaInbox.init, (_defaultInitParams()));
@@ -550,8 +526,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev 21,000 intrinsic gas plus the EIP-7623 floor of 40 gas per byte, counting every byte
-    /// as non-zero, for the calldata of `land` with `_leafCount` leaves and a 4 KiB proof.
+    /// @dev The EIP-7623 floor of `land` calldata, counting every byte as non-zero.
     function _landFloorGas(uint256 _leafCount) private pure returns (uint256) {
         IEtnaInbox.LandInput memory input;
         bytes memory data =
@@ -559,8 +534,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         return 21_000 + 40 * data.length;
     }
 
-    /// @dev Expects `init(_params)` through the owner's upgrade to `inboxImpl` to revert with
-    /// `_selector`.
     function _assertInitRejects(
         IEtnaInbox.InitParams memory _params,
         bytes4 _selector
@@ -571,8 +544,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         _upgradeAndInit(inboxImpl, _params);
     }
 
-    /// @dev Initializes through `inboxImpl` with `_params`, checks the stored parameters, then
-    /// restores the uninitialized state.
+    /// @dev Initializes, checks the stored parameters, then restores the uninitialized state.
     function _assertInitAccepts(IEtnaInbox.InitParams memory _params) private {
         uint256 fresh = vm.snapshotState();
         _upgradeAndInit(inboxImpl, _params);

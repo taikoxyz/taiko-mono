@@ -7,24 +7,17 @@ import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { ISignalService } from "src/shared/signal/ISignalService.sol";
 
 /// @title SignalService
-/// @notice See the documentation in {ISignalService} for more details.
-/// @dev Labeled in address resolver as "signal_service".
-/// This contract will be initially deployed behind the fork router, which uses 151 slots [0..150].
-/// The storage layout of this contract is compatible and aligned with both the Pacaya version and the fork router.
-/// (e.g. the owner slot is in the same position).
+/// @notice Test fixture: the SignalService with the flat storage layout, before VERSION
+/// namespacing; only its name and import paths differ from that implementation.
 /// @custom:security-contact security@taiko.xyz
-// Test fixture copied from fd88b22c4, before VERSION namespacing was introduced.
-// Only its contract name and import paths differ from that implementation.
 contract LegacySignalService is EssentialContract, ISignalService {
     // ---------------------------------------------------------------
     // Structs
     // ---------------------------------------------------------------
 
-    /// @notice Storage-optimized checkpoint record with only persisted fields
+    /// @notice The persisted fields of a checkpoint.
     struct CheckpointRecord {
-        /// @notice The block hash for the end (last) block in this proposal.
         bytes32 blockHash;
-        /// @notice The state root for the end (last) block in this proposal.
         bytes32 stateRoot;
     }
 
@@ -32,29 +25,22 @@ contract LegacySignalService is EssentialContract, ISignalService {
     // Immutable Variables
     // ---------------------------------------------------------------
 
-    /// @dev Address that can save checkpoints to this contract.
-    /// @dev This is the `inbox` on L1 and the `anchor` on L2.
+    /// @dev The `inbox` on L1 and the `anchor` on L2.
     address internal immutable _authorizedSyncer;
 
-    /// @dev Address of the remote signal service.
     address internal immutable _remoteSignalService;
 
     // ---------------------------------------------------------------
     // Storage variables
     // ---------------------------------------------------------------
 
-    /// @dev Slots used by the Pacaya signal service.
     // slot1: topBlockId
     // slot2: isAuthorized
     uint256[2] private _slotsUsedByPacaya;
 
-    /// @dev Cache for received signals.
-    /// @dev Once written, subsequent verifications can skip the merkle proof validation.
-    /// Does NOT reuse the pacaya slot.
+    /// @dev Received-signal cache; does not reuse the Pacaya slot.
     mapping(bytes32 signalSlot => bool received) internal _receivedSignals;
 
-    /// @notice Storage for checkpoints persisted via the SignalService.
-    /// @dev Maps block number to checkpoint data
     mapping(uint48 blockNumber => CheckpointRecord checkpoint) private _checkpoints;
 
     uint256[46] private __gap;
@@ -88,7 +74,6 @@ contract LegacySignalService is EssentialContract, ISignalService {
     }
 
     /// @inheritdoc ISignalService
-    /// @dev This function may revert.
     function proveSignalReceived(
         uint64 _chainId,
         address _app,
@@ -106,7 +91,6 @@ contract LegacySignalService is EssentialContract, ISignalService {
     }
 
     /// @inheritdoc ISignalService
-    /// @dev This function may revert.
     function verifySignalReceived(
         uint64 _chainId,
         address _app,
@@ -176,7 +160,7 @@ contract LegacySignalService is EssentialContract, ISignalService {
     // Internal Functions
     // ---------------------------------------------------------------
 
-    /// @dev Gets a checkpoint by block number
+    /// @dev Reverts when no checkpoint is stored.
     /// @param _blockNumber The block number of the checkpoint
     /// @return checkpoint_ The checkpoint
     function _getCheckpoint(uint48 _blockNumber)

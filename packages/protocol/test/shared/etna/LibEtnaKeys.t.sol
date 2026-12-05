@@ -41,17 +41,13 @@ contract LibEtnaKeysHarness {
 }
 
 contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
-    /// @dev The secp256k1 field prime.
     uint256 private constant _P = LibEtnaKeys.P;
 
-    /// @dev The secp256k1 group order.
     uint256 private constant _N = LibEtnaKeys.N;
 
-    /// @dev The largest low s, floor(n / 2).
     uint256 private constant _HALF_N = LibEtnaKeys.N / 2;
 
-    /// @dev An X with x^3 + 7 = 1 (mod p), the cube root of -6: the points (x, 1) and (x, p - 1)
-    /// are on the curve.
+    /// @dev The cube root of -6, so x^3 + 7 = 1 (mod p) and (x, 1), (x, p - 1) are on the curve.
     bytes32 private constant _X_OF_Y_ONE =
         0x1fe1e5ef3fceb5c135ab7741333ce5a6e80d68167653f6b2b24bcbcfaaaff507;
 
@@ -77,8 +73,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
     // parsePublicKey and decompress
     // ---------------------------------------------------------------
 
-    /// @dev Every valid `key_decompression` case, each key under its own prefix and the other
-    /// one, decodes to the vector's Y and `ckAddr` and recompresses to the input.
     function test_parsePublicKey_AcceptsEveryVectorKey() external view {
         string memory j = LibEtnaVectors.load();
         uint256 n = LibEtnaVectors.lengthAt(j, ".key_decompression");
@@ -98,7 +92,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         assertEq(accepted, 12, "six keys under both prefixes");
     }
 
-    /// @dev Every invalid `key_decompression` case reverts with `InvalidPublicKey`.
     function test_parsePublicKey_RejectsEveryVectorRejection() external view {
         string memory j = LibEtnaVectors.load();
         uint256 n = LibEtnaVectors.lengthAt(j, ".key_decompression");
@@ -114,8 +107,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         assertEq(rejected, 15, "rejection count");
     }
 
-    /// @dev A key whose X has a zero top byte keeps it: the 33-byte encoding decodes, and the
-    /// 32-byte form without the zero byte is rejected.
     function test_decompress_LeadingZeroX() external view {
         string memory j = LibEtnaVectors.load();
         string memory p = _keyNamed(j, "leading_zero_x");
@@ -142,8 +133,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         );
     }
 
-    /// @dev The other prefix decodes to the negated point (y' = p - y, opposite parity), which
-    /// has a different `ckAddr`.
     function test_decompress_ParityFlipGivesNegatedPoint() external view {
         string memory j = LibEtnaVectors.load();
         uint256 n = LibEtnaVectors.lengthAt(j, ".keys");
@@ -178,7 +167,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         _assertDecompressReverts(2, bytes32(type(uint256).max), "x = 2^256 - 1");
     }
 
-    /// @dev X is never reduced mod p: `x + p` is rejected although `x` is on the curve.
     function test_decompress_RevertWhen_XIsAnUnreducedAlias() external view {
         uint256 x = 1;
         while (!_onCurve(x)) {
@@ -200,7 +188,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
     function test_decompress_RevertWhen_ModexpCallFails() external {
         bytes32 x = _a1X();
         bytes32 root = keys.decompress(3, x);
-        // A failed call is rejected even when its 32 bytes of output hold a root.
         vm.mockCallRevert(address(0x05), bytes(""), abi.encode(root));
         _assertDecompressReverts(3, x, "modexp fails with a root");
         vm.mockCallRevert(address(0x05), bytes(""), bytes(""));
@@ -215,7 +202,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
     function test_decompress_RevertWhen_ModexpReturnsMoreThan32Bytes() external {
         bytes32 x = _a1X();
         bytes32 root = keys.decompress(3, x);
-        // Right root, but the precompile must return exactly the modulus length.
         vm.mockCall(address(0x05), bytes(""), abi.encodePacked(root, uint8(0)));
         _assertDecompressReverts(3, x, "33-byte output");
     }
@@ -228,23 +214,19 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         _assertDecompressReverts(3, x, "p");
     }
 
-    /// @dev The points (x, 1) and (x, p - 1) decode at both ends of the field.
     function test_decompress_YAtTheFieldBounds() external view {
         assertEq(_rhs(uint256(_X_OF_Y_ONE)), 1, "x^3 + 7 = 1");
         assertEq(uint256(keys.decompress(3, _X_OF_Y_ONE)), 1);
         assertEq(uint256(keys.decompress(2, _X_OF_Y_ONE)), _P - 1);
     }
 
-    /// @dev A root returned unreduced (1 + p squares to the same value as 1) is rejected, not
-    /// reduced or wrapped.
+    /// @dev 1 + p squares to the same value as 1, but must be rejected, not reduced.
     function test_decompress_RevertWhen_ModexpReturnsAnUnreducedRoot() external {
         vm.mockCall(address(0x05), bytes(""), abi.encode(_P + 1));
         _assertDecompressReverts(2, _X_OF_Y_ONE, "1 + p, prefix 2");
         _assertDecompressReverts(3, _X_OF_Y_ONE, "1 + p, prefix 3");
     }
 
-    /// @dev Decompression accepts exactly the X below p with x^3 + 7 a square mod p (Euler's
-    /// criterion), and returns the root of the requested parity.
     function testFuzz_decompress_AcceptsExactlyTheCurvePoints(
         bool _odd,
         bytes32 _x
@@ -267,8 +249,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         }
     }
 
-    /// @dev The compressed public key of any private key decodes to its full public key, whose
-    /// `ckAddr` is the key's Ethereum address.
     function testFuzz_parsePublicKey_RoundTripsCreatedWallets(uint256 _privateKey) external {
         _privateKey = bound(_privateKey, 1, _N - 1);
         Vm.Wallet memory wallet = vm.createWallet(_privateKey);
@@ -287,7 +267,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
     // ckAddr
     // ---------------------------------------------------------------
 
-    /// @dev `ckAddr` hashes the two 32-byte coordinates, not the compressed encoding.
     function test_ckAddr_MatchesVectors() external view {
         string memory j = LibEtnaVectors.load();
         uint256 n = LibEtnaVectors.lengthAt(j, ".keys");
@@ -306,7 +285,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
     // recoverSigner
     // ---------------------------------------------------------------
 
-    /// @dev Every vector proof of possession recovers to its key's `ckAddr`.
     function test_recoverSigner_AcceptsVectorPops() external view {
         string memory j = LibEtnaVectors.load();
         uint256 n = LibEtnaVectors.lengthAt(j, ".register_digests");
@@ -322,14 +300,9 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         }
     }
 
-    /// @dev Every `pop_rejections` case fails registration's PoP check: a signature that is
-    /// malformed, out of range or unrecoverable reverts with `InvalidSignature`; a well-formed
-    /// one bound to another owner, key, chain, verifying contract or parity recovers to a nonzero
-    /// address other than the key's `ckAddr`.
+    /// @dev Malformed cases revert; misbound ones recover to an address other than the key's.
     function test_recoverSigner_RejectsEveryPopRejection() external view {
         string memory j = LibEtnaVectors.load();
-        // Every case is checked at the deployment's staking proxy on L2 chain 167001, the domain of
-        // the `register_digests` cases.
         bytes32 domainSeparator = _bytes32(j, ".register_digests[0].", "domain_separator");
         uint256 n = LibEtnaVectors.lengthAt(j, ".pop_rejections");
         uint256 reverted;
@@ -500,7 +473,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         }
     }
 
-    /// @dev The `pop_rejections` reasons whose signature `recoverSigner` rejects by itself.
     function _isMalformedPopReason(string memory _reason) private pure returns (bool) {
         string[9] memory reasons = [
             "v_27",
@@ -519,8 +491,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         return false;
     }
 
-    /// @dev The `pop_rejections` reasons of well-formed signatures over another message or by
-    /// another key; registration rejects them by comparing the signer with `ckAddr`.
     function _isMisboundPopReason(string memory _reason) private pure returns (bool) {
         string[5] memory reasons =
             ["wrong_owner", "wrong_key", "wrong_chain", "wrong_registry", "parity_flip"];
@@ -530,7 +500,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         return false;
     }
 
-    /// @dev The EIP-712 `Register(address owner)` digest (appendix A).
     function _registerDigest(
         bytes32 _domainSeparator,
         address _owner
@@ -543,23 +512,20 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         return keccak256(abi.encodePacked(hex"1901", _domainSeparator, structHash));
     }
 
-    /// @dev A 65-byte `R ‖ S ‖ V` signature.
     function _signature(uint256 _r, uint256 _s, uint8 _v) private pure returns (bytes memory) {
         return abi.encodePacked(bytes32(_r), bytes32(_s), _v);
     }
 
-    /// @dev `x^3 + 7 mod p`.
     function _rhs(uint256 _x) private pure returns (uint256) {
         return addmod(mulmod(mulmod(_x, _x, _P), _x, _P), 7, _P);
     }
 
-    /// @dev Whether `x^3 + 7` is a square mod p (Euler's criterion; zero is a square).
+    /// @dev Euler's criterion; zero is a square.
     function _onCurve(uint256 _x) private view returns (bool) {
         uint256 a = _rhs(_x);
         return a == 0 || _powmod(a, (_P - 1) / 2) == 1;
     }
 
-    /// @dev `_base ^ _exponent mod p` through the modexp precompile.
     function _powmod(uint256 _base, uint256 _exponent) private view returns (uint256) {
         (bool ok, bytes memory out) =
             address(0x05).staticcall(abi.encode(32, 32, 32, _base, _exponent, _P));
@@ -567,12 +533,10 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         return abi.decode(out, (uint256));
     }
 
-    /// @dev The X coordinate of vector key a1.
     function _a1X() private view returns (bytes32) {
         return LibEtnaVectors.bytes32At(LibEtnaVectors.load(), ".keys[0].ck_x");
     }
 
-    /// @dev The JSON path prefix of the `keys` entry named `_name`.
     function _keyNamed(
         string memory _j,
         string memory _name
@@ -589,7 +553,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         revert(string.concat("no key named ", _name));
     }
 
-    /// @dev The JSON path prefix of the `keys` entry whose compressed key is `_publicKey`.
     function _keyWithPublicKey(
         string memory _j,
         bytes memory _publicKey

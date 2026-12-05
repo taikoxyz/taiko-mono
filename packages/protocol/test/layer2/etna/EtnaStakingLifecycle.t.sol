@@ -11,7 +11,7 @@ import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
-    /// @dev Consensus private keys: K_i is the key of private key i.
+    /// @dev K_i is the key of private key i.
     uint256 private constant _K1 = 1;
     uint256 private constant _K2 = 2;
 
@@ -19,8 +19,6 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
     // topUp
     // ---------------------------------------------------------------
 
-    /// @dev A top-up of a seated bond adds to effStake in the call and emits only
-    /// `TopUpDeposited`: the bond keeps its seat, owner and key.
     function test_topUp_AddsAtOnceAndEmits() external {
         uint256 bondId = _register(_K1, Bob, MIN_STAKE);
         IEtnaStaking.Bond memory before = staking.bondAt(bondId);
@@ -205,8 +203,6 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
     // Reentrancy
     // ---------------------------------------------------------------
 
-    /// @dev A token that re-enters `register`, `topUp` or `withdraw` from its transfer hits the
-    /// staking contract's lock, and the outer call changes nothing.
     function test_entryPoints_RevertWhen_Reentered() external {
         ReentrantERC20 reentrant = new ReentrantERC20();
         IEtnaStaking.Config memory cfg = _config();
@@ -252,7 +248,6 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev Counts the logs `_emitter` emitted.
     function _logsFrom(
         Vm.Log[] memory _logs,
         address _emitter

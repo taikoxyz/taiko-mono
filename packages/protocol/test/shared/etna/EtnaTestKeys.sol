@@ -8,10 +8,9 @@ import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 /// @notice Builds Etna consensus keys and their signatures from test private keys.
 /// @dev Signatures are the 65-byte `R ‖ S ‖ V` form with V in {0, 1} and a low S.
 library EtnaTestKeys {
-    /// @dev The forge cheatcode address.
     Vm private constant _VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    /// @dev Returns the 33-byte compressed public key of `_pk`: `0x02 | (y & 1)` followed by X.
+    /// @dev Returns the 33-byte compressed public key of `_pk`.
     /// @param _pk The private key, in [1, n).
     /// @return The compressed key.
     function publicKey(uint256 _pk) internal returns (bytes memory) {
@@ -19,7 +18,7 @@ library EtnaTestKeys {
         return abi.encodePacked(ckPrefix, ckX);
     }
 
-    /// @dev Returns the key of `_pk` as its SEC1 prefix and X, the fields of an Inbox fallback key.
+    /// @dev Returns the key of `_pk` as an Inbox fallback key.
     /// @param _pk The private key, in [1, n).
     /// @return ckPrefix_ The SEC1 prefix, `0x02 | (y & 1)`.
     /// @return ckX_ The X coordinate.
@@ -29,8 +28,7 @@ library EtnaTestKeys {
         ckX_ = bytes32(wallet.publicKeyX);
     }
 
-    /// @dev Returns the key address of `_pk`, keccak256(X ‖ Y)[12:], which is its Ethereum
-    /// address.
+    /// @dev Returns the key address of `_pk`, which is its Ethereum address.
     /// @param _pk The private key, in [1, n).
     /// @return The key address.
     function ckAddr(uint256 _pk) internal pure returns (address) {

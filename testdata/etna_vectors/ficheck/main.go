@@ -2,25 +2,9 @@
 //
 // Usage: go run . ../vectors.json
 //
-// For each case in fi_eligibility it decodes the raw bytes with types.Transaction.UnmarshalBinary
-// and enforces what go-ethereum can confirm about the case's rule (Etna spec 7.2):
-//
-//   - eligible: decodes, re-encodes to the same bytes, is type 0, 1, 2 or 4, has a typed chain id
-//     equal to l2_chain_id, a sender under LatestSignerForChainID(l2_chain_id) and gas at most
-//     l2_block_gas_limit;
-//   - noncanonical: fails to decode, or re-encodes to different bytes;
-//   - type: fails to decode, or is type 3 and otherwise eligible;
-//   - chain_id: decodes and re-encodes to the same bytes, has no sender under l2_chain_id but one
-//     under its own chain id, and gas within the limit;
-//   - signature: fails to decode or has no sender; a decoded case re-encodes to the same bytes and
-//     has the L2 chain id and gas within the limit;
-//   - gas_limit: decodes, re-encodes to the same bytes and is eligible apart from its gas;
-//   - width: no constraint (go-ethereum reads some fields into unbounded big integers).
-//
-// For every ineligible case a note records go-ethereum's verdict: rejected at decoding, or decoded
-// with or without a sender under l2_chain_id. It prints every violation and exits 1 if there is
-// any; otherwise it prints the notes. generate.py runs it from this directory after writing
-// vectors.json; no other module imports it.
+// For each fi_eligibility case it checks what go-ethereum can confirm about the case's rule
+// (spec 7.2), prints every violation and exits 1 if there is any; otherwise it prints a note on
+// go-ethereum's verdict for each ineligible case.
 package main
 
 import (
@@ -125,15 +109,13 @@ func run(path string) (int, []string, []string, error) {
 	return len(v.FI.Cases), violations, notes, nil
 }
 
-// problems collects the violations of one case.
 type problems []string
 
 func (p *problems) add(format string, args ...any) {
 	*p = append(*p, fmt.Sprintf(format, args...))
 }
 
-// check returns the ways go-ethereum's view of a case contradicts the case's rule, and for an
-// ineligible case a note on how go-ethereum treats it.
+// check returns where go-ethereum contradicts the case's rule, and a verdict note if ineligible.
 func (c checker) check(tc fiCase) (problems, string) {
 	var p problems
 	raw, err := decodeHex(tc.Raw)
@@ -210,8 +192,6 @@ func (c checker) check(tc fiCase) (problems, string) {
 	return p, verdict(c.signer, tx, raw, decodeErr)
 }
 
-// verdict says whether go-ethereum rejects a case at decoding or decodes it, and whether it then
-// recovers a sender under the L2 chain id.
 func verdict(signer types.Signer, tx *types.Transaction, raw []byte, decodeErr error) string {
 	if decodeErr != nil {
 		return fmt.Sprintf("go-ethereum rejects it at decoding: %v", decodeErr)
@@ -224,7 +204,6 @@ func verdict(signer types.Signer, tx *types.Transaction, raw []byte, decodeErr e
 	return fmt.Sprintf("go-ethereum decodes it (re-encodes: %t) with sender %s", same, from.Hex())
 }
 
-// decodes reports whether the transaction decoded and re-encodes to exactly raw.
 func (c checker) decodes(p *problems, tx *types.Transaction, raw []byte, decodeErr error) bool {
 	if decodeErr != nil {
 		p.add("does not decode: %v", decodeErr)
@@ -275,7 +254,6 @@ func decodeHex(s string) ([]byte, error) {
 	return hex.DecodeString(s[2:])
 }
 
-// gethVersion names the go-ethereum module this binary was built with.
 func gethVersion() string {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, dep := range info.Deps {

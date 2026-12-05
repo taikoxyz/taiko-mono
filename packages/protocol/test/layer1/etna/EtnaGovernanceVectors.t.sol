@@ -9,11 +9,9 @@ import { LibEtnaVectorAbi } from "test/shared/etna/LibEtnaVectorAbi.sol";
 import { LibEtnaVectors } from "test/shared/etna/LibEtnaVectors.sol";
 
 /// @title EtnaGovernanceVectorsTest
-/// @notice Pins the Inbox's governance calldata, view calldata and event encodings to the
-/// `governance_abi`, `view_abi` and `governance_events` entries labelled `inbox` (and the Unzen
-/// Inbox's cutoff view, labelled `unzen_inbox`) of `testdata/etna_vectors/vectors.json`.
-/// @dev The staking contract's entries are read by `EtnaStakingVectors.t.sol` on L2. Every entry
-/// carries one of the three labels, so between them the two suites read every entry.
+/// @notice Pins the Inbox's calldata and event encodings to the `inbox` and `unzen_inbox` entries
+/// of `testdata/etna_vectors/vectors.json`.
+/// @dev `EtnaStakingVectors.t.sol` reads the staking entries, so the two suites cover every entry.
 contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
     /// @dev The X of K2, the compressed key of private key 2.
     bytes32 private constant _K2_X =
@@ -23,10 +21,8 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
     bytes32 private constant _TWO_KEYS_HASH =
         0x2bc20cdc8e87ed785fc8f8012165afba944fd223ecf8973e165e41f4cddf0cea;
 
-    /// @dev The deadline the vector authorizations carry.
     uint256 private constant _VALID_UNTIL = 1_700_000_123;
 
-    /// @dev The forced transaction and fee of the vector forced-inclusion entries.
     bytes private constant _FI_TX = hex"c0";
     uint256 private constant _FI_FEE_WEI = 1_000_000_000;
 
@@ -112,7 +108,7 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         _assertView(j, "min_total_stake", "inbox", IEtnaInbox.minTotalStake.selector);
         _assertView(j, "etna_start", "inbox", IEtnaInbox.etnaStart.selector);
         _assertView(j, "propose_cutoff", "unzen_inbox", IUnzenProposeCutoff.proposeCutoff.selector);
-        // The Unzen cutoff the start write reads is one uint48 word: the installed cutoff, or 0.
+        // The Unzen cutoff is one uint48 word: the installed cutoff, or 0.
         string memory cutoff = ".view_abi.propose_cutoff.results";
         assertEq(LibEtnaVectors.lengthAt(j, cutoff), 2, "cutoff results");
         for (uint256 i; i < 2; ++i) {
@@ -169,10 +165,6 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         }
     }
 
-    /// @dev The `setFallbackKeys` and `setMinTotalStake` calldata of `governance_abi`, sent to the
-    /// initialized Inbox by its owner, emit the vector events: the two_keys list's
-    /// `FallbackKeysUpdated` and `min_total_stake_updated`. The views then return `view_abi`'s
-    /// two_keys and fallback_only data, and `setMinTotalStake(0)` its zero data.
     function test_vectors_InboxSetterCalldataEmitsTheVectorEventsAndViewData() external {
         string memory j = LibEtnaVectors.load();
         string memory list = ".fallback_keys.accepted[1].";
@@ -211,8 +203,7 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev The no-argument view `view_abi.<_name>` matches `_selector` and is called with the
-    /// selector alone.
+    /// @dev A no-argument view is called with the selector alone.
     function _assertView(
         string memory _j,
         string memory _name,
@@ -231,20 +222,17 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         );
     }
 
-    /// @dev Sends `_calldata` to the Inbox proxy as its owner and requires success.
     function _call(bytes memory _calldata) private {
         (bool ok, bytes memory reason) = inboxProxy.call(_calldata);
         assertTrue(ok, string(reason));
     }
 
-    /// @dev The forced inclusion indices the vector recovery clears, strictly increasing.
     function _fiToClear() private pure returns (uint256[] memory list_) {
         list_ = new uint256[](2);
         (list_[0], list_[1]) = (3, 5);
     }
 
-    /// @dev The fallback key list [K1, K2], ascending because both prefixes are 0x02 and K1's X is
-    /// smaller.
+    /// @dev [K1, K2]: both prefixes are 0x02 and K1's X is smaller.
     function _twoKeys() private pure returns (IEtnaInbox.FallbackKey[] memory keys_) {
         keys_ = new IEtnaInbox.FallbackKey[](2);
         keys_[0] = IEtnaInbox.FallbackKey({ ckPrefix: K1_PREFIX, ckX: K1_X });

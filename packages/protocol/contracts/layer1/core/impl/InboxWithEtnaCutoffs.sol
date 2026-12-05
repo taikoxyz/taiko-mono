@@ -6,26 +6,21 @@ import { IUnzenProposeCutoff } from "src/layer1/etna/iface/IUnzenProposeCutoff.s
 
 /// @title InboxWithEtnaCutoffs
 /// @notice Stops Unzen proposals and forced inclusion submissions before the Etna fork.
-/// @dev Upgrade the live Unzen Inbox proxy to this implementation using its existing configuration,
-/// except that `signalService` names the Etna Inbox proxy: `prove` then saves its checkpoints
-/// through the Etna Inbox, which forwards them to the L1 SignalService, and `getConfig()` reports
-/// the Etna Inbox. All switch parameters are immutable, so the inherited storage layout, proof
-/// verification, bond accounting and core-state numbering are unchanged (START-10-5d). It exposes
-/// the propose cutoff through `proposeCutoff()`, which `EtnaInbox.setOrigin` reads.
+/// @dev Deploy with the live configuration except `signalService` = the Etna Inbox proxy, which
+/// forwards checkpoints to the L1 SignalService. Storage layout is unchanged (START-10-5d).
 /// @custom:security-contact security@taiko.xyz
 contract InboxWithEtnaCutoffs is Inbox, IUnzenProposeCutoff {
     // ---------------------------------------------------------------
     // Immutable Variables
     // ---------------------------------------------------------------
 
-    /// @notice Canonical Etna fork timestamp, shared with the Etna Inbox's `etnaForkTime()`. No L2
-    /// contract holds it.
+    /// @notice The Etna fork timestamp; equals the Etna Inbox's `etnaForkTime()`.
     uint48 public immutable ETNA_FORK_TIME;
 
     /// @notice Time before the fork at which Unzen proposals stop being accepted.
     uint48 public immutable PROPOSE_MARGIN;
 
-    /// @notice Time before the fork at which Unzen forced inclusion submissions stop being accepted.
+    /// @notice Time before the fork at which Unzen forced inclusion submissions stop.
     uint48 public immutable FI_MARGIN;
 
     /// @notice First L1 timestamp at which Unzen proposals revert.
@@ -39,10 +34,8 @@ contract InboxWithEtnaCutoffs is Inbox, IUnzenProposeCutoff {
     // ---------------------------------------------------------------
 
     /// @notice Configures an upgrade-compatible Unzen Inbox implementation for the Etna switch.
-    /// @dev The propose margin is at least 12 seconds (PARAM-11-12b). Networks with shorter L1
-    /// slots need a larger margin that covers the accumulated L2 timestamp lead. The FI margin
-    /// includes the forced inclusion delay and a nonzero buffer; deployment must choose a buffer
-    /// at least as long as the longest expected gap between proposals.
+    /// @dev PARAM-11-12b. Deployment must choose an FI margin buffer at least as long as the
+    /// longest expected gap between proposals.
     /// @param _config The live Unzen Inbox's configuration with `signalService` set to the Etna
     /// Inbox proxy.
     /// @param _etnaForkTime The canonical Etna fork timestamp.
@@ -85,13 +78,12 @@ contract InboxWithEtnaCutoffs is Inbox, IUnzenProposeCutoff {
     // Internal Functions
     // ---------------------------------------------------------------
 
-    /// @dev Rejects proposals from the proposal cutoff onward, including the cutoff timestamp.
+    /// @dev Rejects proposals from the cutoff on.
     function _checkProposeAllowed() internal view override {
         require(block.timestamp < PROPOSE_CUTOFF, ProposalsClosed());
     }
 
-    /// @dev Rejects forced inclusion submissions from their cutoff onward, including the cutoff
-    /// timestamp. Previously queued entries and their fees stay in the inherited store.
+    /// @dev Rejects forced inclusion submissions from the cutoff on; queued entries stay.
     function _checkForcedInclusionAllowed() internal view override {
         require(block.timestamp < FI_CUTOFF, ForcedInclusionsClosed());
     }

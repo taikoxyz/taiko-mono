@@ -8,25 +8,19 @@ import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 
 /// @title EtnaInboxInvariantTest
-/// @notice Landings, landing records, recovery generations, the fee balance, the forced
-/// inclusion queue, the fallback key state and the reserved slots under random sequences of
-/// saves, landings, recoveries, fallback key and `minTotalStake` changes, sweeps, force-sent ETH
-/// and L1 time.
-/// @dev Foundry runs a separate campaign per invariant function and asserts only that function
-/// in it, so every invariant also asserts that the handler saw no violation of any kind.
-/// The Inbox lands at most 64 blocks per batch, so landings reach back over several checkpoints.
+/// @notice Etna Inbox invariants under random sequences of `EtnaInboxHandler` actions.
+/// @dev Foundry asserts only one invariant per campaign, so every invariant also asserts that the
+/// handler saw no violation of any kind.
 /// forge-config: default.invariant.depth = 50
 /// forge-config: default.invariant.fail_on_revert = true
 contract EtnaInboxInvariantTest is EtnaInboxTestBase {
-    /// @dev The step between the heights the handler lands: 1, since a landing may end at any
-    /// height above the checkpoint.
+    /// @dev Height step; 1 since a landing may end at any height above the checkpoint.
     uint256 internal constant K = 1;
 
-    /// @dev The L1 head the Inbox is initialized at, so EIP-2935 references of up to 8191 blocks
-    /// exist.
+    /// @dev High enough that EIP-2935 references of up to 8191 blocks exist.
     uint256 internal constant L1_HEAD = 20_000;
 
-    /// @dev `maxBatchBlocks` of the campaign's Inbox.
+    /// @dev Small, so landings reach back over several checkpoints.
     uint64 internal constant BATCH_LIMIT = 64;
 
     bytes32 internal constant BLANK_TX_HASH = keccak256("");
@@ -44,8 +38,7 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         _upgradeAndInit(_newInboxImpl(config), _defaultInitParams());
         inbox = EtnaInbox(inboxProxy);
 
-        // The config hash rebuilt from the implementation's parameters (appendix A), not read
-        // back.
+        // Rebuilt, not read back.
         bytes32 configHash = keccak256(
             abi.encode(
                 bytes32("ETNA_CONFIG_V1"),
@@ -90,19 +83,15 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         selectors[9] = EtnaInboxHandler.rewriteForcedInclusionConfig.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector({ addr: address(handler), selectors: selectors }));
-        // Foundry refunds a call's unused gas to its sender, so a fuzzed sender that happened to
-        // be the Inbox or a tracked account would receive ETH outside the handler's accounting.
+        // Foundry refunds unused gas to the sender; a fuzzed sender could be a tracked account.
         targetSender(makeAddr("invariant sender"));
     }
 
-    /// @dev The test contract initializes the Inbox itself, with `BATCH_LIMIT`.
     function _initializeOnSetUp() internal pure override returns (bool) {
         return false;
     }
 
-    /// @notice 1. The checkpoint c is the last landed height; landed heights strictly increase,
-    /// one per successful landing; slots 270-271 hold c; the SignalService holds the state root of
-    /// every landed height, genesis included, and returns a zero hash for each.
+    /// @notice 1. c is the last landed height; the SignalService holds every landed state root.
     function invariant_checkpointOnlyForward() external view {
         _assertModelHeld();
         uint256 count = handler.checkpointCount();
@@ -124,10 +113,8 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         }
     }
 
-    /// @notice 2. Following `parentHeight` from c reaches block 0 through every landed height in
-    /// reverse order: each record's parent is below it and its fields (actual parent c,
-    /// generation, queue head, EL and Comet hashes) the model's, through the getter and the three
-    /// slot 285 words. No other height up to c + 64 has a record.
+    /// @notice 2. Following `parentHeight` from c visits every landed height down to 0; no other
+    /// height up to c + 64 has a record.
     function invariant_landingRecordsFormTheActualChain() external view {
         _assertModelHeld();
         uint256 remaining = handler.checkpointCount();
@@ -152,9 +139,7 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         }
     }
 
-    /// @notice 3. The generation counts the successful recoveries (slot 268); origins(g) is the
-    /// model's for every g up to it and origins(generation + 1) is unwritten (slot 290 words);
-    /// `generationStartHeight` reads the current origin, whose start height is at most c.
+    /// @notice 3. One generation per recovery; origins are written once and start at most at c.
     function invariant_generationsAndOriginsAreWriteOnce() external view {
         _assertModelHeld();
         uint48 generation = inbox.recoveryGeneration();
@@ -172,8 +157,7 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertLe(inbox.generationStartHeight(), inbox.lastCheckpoint().height, "start <= c");
     }
 
-    /// @notice 4. The Inbox holds the fees charged by successful saves plus the force-sent ETH
-    /// minus every sweep, and the treasury holds exactly what was swept.
+    /// @notice 4. Balance = fees + forced ETH - swept; the treasury holds exactly what was swept.
     function invariant_balanceIsFeesPlusForcedMinusSwept() external view {
         _assertModelHeld();
         assertEq(
@@ -184,11 +168,8 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(PROTOCOL_FEE_RECIPIENT.balance, handler.swept(), "the treasury got every sweep");
     }
 
-    /// @notice 5. `head <= tail`; the tail counts the successful saves and the head moves only
-    /// with landings, matching c's record; slot 281 packs both. Every entry, consumed or pending,
-    /// keeps its saved hash, or keccak256("") once recovery blanked it, and its saved timestamp
-    /// and L1 block (slot 280 words); nothing is stored at the tail. The fee follows the pending
-    /// count.
+    /// @notice 5. The queue pointers and every entry match the model; blanked entries hold
+    /// keccak256(""); nothing is stored at the tail.
     function invariant_forcedInclusionQueueFollowsSavesLandingsAndBlanking() external view {
         _assertModelHeld();
         (uint48 head, uint48 tail) = inbox.getForcedInclusionState();
@@ -226,8 +207,7 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(inbox.getCurrentForcedInclusionFee(), fee, "fee follows the pending count");
     }
 
-    /// @notice 6. The unused and reserved slots 251-257, 259-267, 276, 277, 283, 284, 286-289 and
-    /// 291 stay zero.
+    /// @notice 6. The unused and reserved slots stay zero.
     function invariant_reservedSlotsStayZero() external view {
         _assertModelHeld();
         _assertZero(251, 257);
@@ -238,9 +218,7 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         _assertZero(RESERVED_SLOT_291, RESERVED_SLOT_291);
     }
 
-    /// @notice 7. Slot 278 is the hash (appendix A) of the list `getFallbackKeys()` returns, which
-    /// is the model's last list with its length in slot 275; slot 279 is the model's last
-    /// `minTotalStake`.
+    /// @notice 7. Slot 278 hashes the stored list; the list and `minTotalStake` match the model.
     function invariant_slot278IsTheHashOfTheStoredList() external view {
         _assertModelHeld();
         IEtnaInbox.FallbackKey[] memory stored = inbox.getFallbackKeys();
@@ -254,9 +232,8 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(inbox.minTotalStake(), handler.ghostMinTotalStake(), "minTotalStake()");
     }
 
-    /// @notice 8. Every written origin record keeps, in its fourth and fifth words, the fallback
-    /// key hash and the slot 282 word of the moment it was written, whatever lists the owner set
-    /// and whatever Inbox upgrades wrote to slot 282 since; slot 282 holds the latest such write.
+    /// @notice 8. Each origin keeps the fallback key hash and slot 282 word of its write time,
+    /// whatever key changes and slot 282 rewrites follow.
     function invariant_originsKeepTheirFallbackKeysHashAndSlot282Word() external view {
         _assertModelHeld();
         IEtnaInbox.ForcedInclusionConfig memory current = handler.ghostForcedInclusionConfig();
@@ -291,8 +268,6 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(_word(RESERVED_SLOT_284), bytes32(0), "slot 284");
     }
 
-    /// @dev Asserts that the handler recorded no broken property and no call whose outcome
-    /// (success or revert data) differed from the model's prediction.
     function _assertModelHeld() internal view {
         assertEq(inbox.recoveryNonce(), handler.ghostRecoveryNonce(), "modelled recovery nonce");
         assertEq(uint256(_word(292)), handler.ghostRecoveryNonce(), "slot 292 nonce");
@@ -302,7 +277,6 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         }
     }
 
-    /// @dev Checks a landing record through the getter and its three slot 285 words.
     function _assertRecord(
         uint256 _height,
         IEtnaInbox.Landing memory _record,
@@ -328,7 +302,6 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(_word(slot + 3), 0, "no slot 285 word 4");
     }
 
-    /// @dev Checks a generation's origin through the getter and its five slot 290 words.
     function _assertOrigin(
         uint256 _generation,
         IEtnaInbox.Origin memory _expected
@@ -358,7 +331,6 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         );
     }
 
-    /// @dev The slot 282 word of `_config`: the delay in bits 0-47, the maximum anchor age next.
     function _configWord(IEtnaInbox.ForcedInclusionConfig memory _config)
         internal
         pure
@@ -367,7 +339,6 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         return uint256(_config.forcedInclusionDelay) | (uint256(_config.maxAnchorAge) << 48);
     }
 
-    /// @dev Asserts that Inbox slots `_first` through `_last` hold zero.
     function _assertZero(uint256 _first, uint256 _last) internal view {
         for (uint256 slot = _first; slot <= _last; ++slot) {
             assertEq(_word(slot), bytes32(0), "reserved slot is zero");

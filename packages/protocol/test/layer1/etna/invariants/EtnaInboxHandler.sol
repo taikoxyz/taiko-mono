@@ -9,16 +9,10 @@ import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
 
 /// @title EtnaInboxHandler
-/// @notice Drives the Etna Inbox through forced inclusion saves, landings, governance
-/// recoveries, fallback key and `minTotalStake` changes, Inbox upgrades that rewrite slot 282, fee
-/// sweeps, force-sent ETH and L1 time, and keeps an independent model of the state each action
-/// must leave behind.
-/// @dev Every landing and recovery is valid or broken in exactly one named way. The handler
-/// predicts the outcome, success or the exact revert data, and records a violation when the Inbox
-/// disagrees. It checks only what an action changes outside the model (the saver's refund, the
-/// lander's balance, the SignalService at a rejected height); the invariants compare the Inbox's
-/// storage with the model after every call. The honest chain is a ghost cut table: a landing
-/// attempt draws the cuts of its new heights and the table keeps them once it lands.
+/// @notice Drives the Etna Inbox with fuzzed actions and keeps an independent model of the state
+/// each action must leave behind.
+/// @dev Each landing and recovery is valid or broken in exactly one way; the handler predicts the
+/// exact outcome and records a violation on disagreement. The honest chain is a ghost cut table.
 contract EtnaInboxHandler is CommonBase {
     // ---------------------------------------------------------------
     // Types
@@ -34,8 +28,6 @@ contract EtnaInboxHandler is CommonBase {
         FallbackKeys
     }
 
-    /// @dev The deployment the handler drives and the model parameters it derives the expected
-    /// state from.
     struct Deployment {
         EtnaInbox inbox;
         SignalService signalService;
@@ -48,17 +40,14 @@ contract EtnaInboxHandler is CommonBase {
         bytes32 configHash;
         bytes32 genesisBlockHash;
         bytes32 genesisStateRoot;
-        /// @dev The list and threshold `init` stored.
         IEtnaInbox.FallbackKey[] fallbackKeys;
         uint256 minTotalStake;
-        /// @dev The slot 282 word `init` stored.
         IEtnaInbox.ForcedInclusionConfig forcedInclusionConfig;
         /// @dev The keys `setFallbackKeys` draws from, sorted as the Inbox requires.
         IEtnaInbox.FallbackKey[] keyPool;
     }
 
-    /// @dev The honest chain at a height: EL hash, Comet hash, forced inclusion cursor and state
-    /// root.
+    /// @dev The honest chain at a height.
     struct Cut {
         bytes32 elHash;
         bytes32 cometHash;
@@ -66,7 +55,6 @@ contract EtnaInboxHandler is CommonBase {
         bytes32 stateRoot;
     }
 
-    /// @dev A saved forced inclusion as the model expects the queue to hold it.
     struct SavedInclusion {
         bytes32 txHash;
         uint48 timestamp;
@@ -74,7 +62,6 @@ contract EtnaInboxHandler is CommonBase {
         bool blanked;
     }
 
-    /// @dev One landing attempt and the state it starts from.
     struct LandAttempt {
         uint256 defect;
         uint256 c;
@@ -90,7 +77,6 @@ contract EtnaInboxHandler is CommonBase {
         bytes expectedError;
     }
 
-    /// @dev One recovery attempt.
     struct RecoveryAttempt {
         uint256 defect;
         address caller;
@@ -106,11 +92,10 @@ contract EtnaInboxHandler is CommonBase {
     // Constants
     // ---------------------------------------------------------------
 
-    /// @dev The step between the heights the handler lands and records: 1, since a landing may
-    /// end at any height above the checkpoint.
+    /// @dev Height step; 1 since a landing may end at any height above the checkpoint.
     uint256 internal constant K = 1;
 
-    /// @dev The landing defects: valid, or broken in exactly one way.
+    /// @dev Landing defects.
     uint256 internal constant VALID = 0;
     uint256 internal constant ALREADY_SETTLED = 1;
     uint256 internal constant OUT_OF_RANGE = 2;
@@ -126,7 +111,7 @@ contract EtnaInboxHandler is CommonBase {
     uint256 internal constant REJECTED_PROOF = 12;
     uint256 internal constant LAND_MODES = 13;
 
-    /// @dev The recovery defects: valid, or broken in exactly one way.
+    /// @dev Recovery defects.
     uint256 internal constant NOT_OWNER = 1;
     uint256 internal constant GENERATION_MISMATCH = 2;
     uint256 internal constant CHECKPOINT_MISMATCH = 3;
@@ -162,7 +147,7 @@ contract EtnaInboxHandler is CommonBase {
     uint64 public immutable forcedInclusionFeeInGwei;
     uint64 public immutable forcedInclusionFeeDoubleThreshold;
     bytes32 public immutable configHash;
-    /// @dev The longest `h - p`, `maxBatchBlocks`.
+    /// @dev The longest `h - p`.
     uint256 public immutable maxSpan;
 
     address[] internal _senders;
@@ -182,8 +167,6 @@ contract EtnaInboxHandler is CommonBase {
 
     uint48 public ghostGeneration;
     uint256 public ghostRecoveryNonce;
-    /// @dev Every written origin record, its fourth word the fallback key hash and its fifth the
-    /// slot 282 word when it was written.
     mapping(uint256 generation => IEtnaInbox.Origin) internal _origins;
     /// @dev Slot 282, which only an Inbox upgrade rewrites.
     IEtnaInbox.ForcedInclusionConfig internal _forcedInclusionConfig;
@@ -196,7 +179,7 @@ contract EtnaInboxHandler is CommonBase {
     uint48 public ghostTail;
     mapping(uint256 index => SavedInclusion) internal _saved;
 
-    /// @dev Wei charged by successful saves, force-sent into the Inbox and swept to the treasury.
+    /// @dev In wei.
     uint256 public feesCharged;
     uint256 public forcedEther;
     uint256 public swept;
@@ -213,8 +196,7 @@ contract EtnaInboxHandler is CommonBase {
     uint256 public landings;
     uint256 public landingsBelowCheckpoint;
     uint256 public landingsFromForeignOrigin;
-    /// @dev Landings from a generation origin whose record an earlier generation wrote, with a
-    /// checkpoint of the current generation above it.
+    /// @dev Landings from an origin an earlier generation wrote, below a current checkpoint.
     uint256 public overlapsFromForeignOrigin;
     uint256 public consumed;
     mapping(uint256 defect => uint256) public rejectedLandings;
@@ -279,10 +261,8 @@ contract EtnaInboxHandler is CommonBase {
     // Fuzzed actions
     // ---------------------------------------------------------------
 
-    /// @notice Saves a burst of one to four forced transactions, each from one of three senders:
-    /// empty, short, up to 8192 bytes or exactly 8192, rarely over the limit; paying the exact
-    /// fee, overpaying, or about one save in eight underpaying. Bursts let the queue hold more
-    /// pending entries than one landing may consume.
+    /// @notice Saves one to four forced transactions; bursts let the queue hold more pending
+    /// entries than one landing may consume.
     function saveForcedInclusion(uint256 _seed) external {
         uint256 burst = 1 + _rand(_seed, "burst") % 4;
         for (uint256 i; i < burst; ++i) {
@@ -290,10 +270,8 @@ contract EtnaInboxHandler is CommonBase {
         }
     }
 
-    /// @notice Lands the honest chain from an origin p of the current generation (its start
-    /// height or a later checkpoint) to a later height h within `maxBatchBlocks`, consuming
-    /// a legal number of pending forced inclusions, with a planted reference block and one to six
-    /// blobs. About one call in three is broken in exactly one way instead.
+    /// @notice Lands the honest chain from an origin of the current generation; about one call
+    /// in three is broken in exactly one way instead.
     function land(uint256 _seed) external {
         LandAttempt memory attempt;
         attempt.c = _checkpoints[_checkpoints.length - 1];
@@ -311,8 +289,7 @@ contract EtnaInboxHandler is CommonBase {
             _breakLanding(attempt, _rand(_seed, "break"));
         }
 
-        // The mock accepts only the honest statement, so a valid landing whose statement the
-        // Inbox builds differently fails.
+        // The mock accepts only the honest statement.
         verifier.setExpectedStatementHash(statement);
         verifier.setRejects(attempt.defect == REJECTED_PROOF);
         _submitLanding(attempt);
@@ -320,9 +297,8 @@ contract EtnaInboxHandler is CommonBase {
         verifier.setExpectedStatementHash(0);
     }
 
-    /// @notice The owner recovers at the current generation and checkpoint, blanking a few pending
-    /// forced inclusions. About two calls in three are broken in exactly one way instead, which keeps generations long enough for
-    /// landings to reach back over several checkpoints.
+    /// @notice The owner recovers, blanking a few pending forced inclusions. About two calls in
+    /// three are broken instead, so generations last long enough to span several checkpoints.
     function recover(uint256 _seed) external {
         RecoveryAttempt memory attempt;
         attempt.caller = owner;
@@ -380,8 +356,7 @@ contract EtnaInboxHandler is CommonBase {
         }
     }
 
-    /// @notice The owner replaces the fallback key list with a nonempty subset of the key pool, one
-    /// to eight keys in pool order, which is sorted.
+    /// @notice The owner sets a nonempty subset of the sorted key pool as the fallback keys.
     function setFallbackKeys(uint256 _seed) external {
         uint256 mask = 1 + _seed % (2 ** _keyPool.length - 1);
         uint256 count;
@@ -414,8 +389,7 @@ contract EtnaInboxHandler is CommonBase {
         }
     }
 
-    /// @notice An Inbox upgrade rewrites slot 282 with a forced inclusion delay and a maximum
-    /// anchor age that `init` would accept; no Inbox function writes the slot.
+    /// @notice Models an Inbox upgrade rewriting slot 282 with values `init` would accept.
     function rewriteForcedInclusionConfig(uint256 _seed) external {
         IEtnaInbox.ForcedInclusionConfig memory config = IEtnaInbox.ForcedInclusionConfig({
             forcedInclusionDelay: uint48(1 + _seed % type(uint48).max),
@@ -450,8 +424,7 @@ contract EtnaInboxHandler is CommonBase {
         ++forcedTransfers;
     }
 
-    /// @notice Advances the L1 block and time: not at all, by one block, by up to a dozen, or
-    /// by up to 400.
+    /// @notice Advances the L1 block and time.
     function advanceBlocks(uint256 _seed) external {
         uint256 mode = _seed % 4;
         uint256 blocks;
@@ -506,7 +479,6 @@ contract EtnaInboxHandler is CommonBase {
     // Saves
     // ---------------------------------------------------------------
 
-    /// @dev One save with its predicted outcome; a success appends the model's entry.
     function _save(uint256 _seed) internal {
         address sender = _senders[_rand(_seed, "sender") % _senders.length];
         bytes memory txBytes = _txBytes(_rand(_seed, "length"));
@@ -555,7 +527,6 @@ contract EtnaInboxHandler is CommonBase {
         }
     }
 
-    /// @dev `baseFee * (threshold + pending) / threshold`, capped at `type(uint64).max`.
     function _expectedFee() internal view returns (uint64) {
         uint256 pending = uint256(ghostTail) - ghostHead;
         uint256 fee = uint256(forcedInclusionFeeInGwei)
@@ -564,8 +535,6 @@ contract EtnaInboxHandler is CommonBase {
         return fee > type(uint64).max ? type(uint64).max : uint64(fee);
     }
 
-    /// @dev Transaction bytes: empty, short, up to 8192 bytes, exactly 8192, or rarely over the
-    /// limit; filled with a hash chain and zero past their length.
     function _txBytes(uint256 _seed) internal pure returns (bytes memory txBytes_) {
         uint256 mode = _seed % 8;
         uint256 length;
@@ -589,12 +558,11 @@ contract EtnaInboxHandler is CommonBase {
     // Landings
     // ---------------------------------------------------------------
 
-    /// @dev Draws the honest landing: origin, terminal height, new queue head, the cuts of the
-    /// new heights (c, h], the leaves of (p, h), a planted reference block and the blobs.
+    /// @dev Draws the honest landing.
     function _shapeLanding(LandAttempt memory _attempt, uint256 _seed) internal {
         uint256 c = _attempt.c;
-        // A frontier leaf exists only below c; the head bound h - c differs from h - p only
-        // there, and a one-segment batch leaves the most pending entries above it.
+        // A frontier leaf exists, and the head bound h - c differs from h - p, only with p < c;
+        // a one-step batch leaves the most pending entries above the bound.
         bool headBound = _attempt.defect == HEAD_BOUND;
         uint256 p = _pickOrigin(
             _rand(_seed, "origin"),
@@ -635,9 +603,7 @@ contract EtnaInboxHandler is CommonBase {
         _attempt.blobHashes = _blobHashes(1 + _rand(_seed, "blobs") % MAX_BLOBS, _seed);
     }
 
-    /// @dev An origin of the current generation within `maxSpan` of `c + K`: about one call in
-    /// four the generation's start height when in reach, otherwise any reachable checkpoint
-    /// from the start height on, below c if `_belowC` and one is in reach. Every checkpoint at
+    /// @dev An origin of the current generation within `maxSpan` of `c + K`. Every checkpoint at
     /// or above the start height is the origin or was landed in the current generation.
     function _pickOrigin(
         uint256 _seed,
@@ -663,8 +629,7 @@ contract EtnaInboxHandler is CommonBase {
         return _checkpoints[n - 1 - (_seed >> 2) % reachable];
     }
 
-    /// @dev The generation's honest cut at the new height `_x` in (c, h]: hashes that differ
-    /// per generation, and a cursor that advances at most once per block towards `_headAfter`.
+    /// @dev Hashes differ per generation; the cursor advances at most once per block.
     function _newCut(
         uint256 _x,
         uint256 _c,
@@ -683,8 +648,7 @@ contract EtnaInboxHandler is CommonBase {
         });
     }
 
-    /// @dev A copy of the honest cut at height `_x`: settled at or below c, drawn by this
-    /// attempt above it.
+    /// @dev A copy of the honest cut at `_x`: settled at or below c, drawn by this attempt above.
     function _cutAt(
         LandAttempt memory _attempt,
         uint256 _x
@@ -703,8 +667,7 @@ contract EtnaInboxHandler is CommonBase {
         });
     }
 
-    /// @dev The statement the honest landing proves, built from the model: the ghost generation,
-    /// the ghost record at p and the independently derived config hash.
+    /// @dev The statement the honest landing proves, built from the model only.
     function _honestStatement(LandAttempt memory _attempt) internal returns (bytes32) {
         IEtnaInbox.LandInput memory input = _attempt.input;
         bytes memory preimage = LibEtnaLandStatement.statement(
@@ -726,9 +689,8 @@ contract EtnaInboxHandler is CommonBase {
         return keccak256(preimage);
     }
 
-    /// @dev Breaks the landing in the way its defect names and sets the predicted revert data;
-    /// returns false if the state cannot express the defect. Every break leaves the checks before
-    /// the broken one passing, so the predicted error is the first one the Inbox raises.
+    /// @dev Returns false if the state cannot express the defect. Each break leaves the earlier
+    /// checks passing, so the predicted error is the first one the Inbox raises.
     function _breakLanding(
         LandAttempt memory _attempt,
         uint256 _seed
@@ -783,12 +745,10 @@ contract EtnaInboxHandler is CommonBase {
         return true;
     }
 
-    /// @dev p above c, p a checkpoint below the generation's start height, or h at 2^48 or above.
     function _breakRange(LandAttempt memory _attempt, uint256 _seed) internal view {
         IEtnaInbox.LandInput memory input = _attempt.input;
         uint256 mode = _seed % 3;
         if (mode == 1 && _attempt.startHeight != 0) {
-            // Checkpoints below the start height belong to earlier generations.
             uint256 below;
             while (_checkpoints[below] < _attempt.startHeight) {
                 ++below;
@@ -801,8 +761,7 @@ contract EtnaInboxHandler is CommonBase {
         }
     }
 
-    /// @dev Moves p to a height of the current generation in reach of h that has no landing
-    /// record; false if there is none.
+    /// @dev Moves p to a reachable current-generation height with no record; false if none.
     function _breakOrigin(
         LandAttempt memory _attempt,
         uint256 _seed
@@ -831,7 +790,6 @@ contract EtnaInboxHandler is CommonBase {
         return false;
     }
 
-    /// @dev One leaf more, or one fewer when there is one.
     function _breakLeafCount(LandAttempt memory _attempt, uint256 _seed) internal pure {
         bytes32[] memory leaves = _attempt.leaves;
         uint256 length = leaves.length;
@@ -849,8 +807,6 @@ contract EtnaInboxHandler is CommonBase {
         _attempt.leaves = longer;
     }
 
-    /// @dev Replaces leaf `_index` with the leaf of a wrong height, EL hash, Comet hash or
-    /// cursor at the same height.
     function _breakLeaf(
         LandAttempt memory _attempt,
         uint256 _index,
@@ -870,7 +826,7 @@ contract EtnaInboxHandler is CommonBase {
             LibEtnaLandStatement.cutLeaf(x, cut.elHash, cut.cometHash, cut.head);
     }
 
-    /// @dev Breaks a leaf other than the one at c; false if there is none.
+    /// @dev Breaks a leaf other than the one at c (which the Inbox checks); false if none.
     function _breakInteriorLeaf(
         LandAttempt memory _attempt,
         uint256 _seed
@@ -889,7 +845,6 @@ contract EtnaInboxHandler is CommonBase {
         return true;
     }
 
-    /// @dev A new queue head past the tail, behind the head, or more than h - c past the head.
     function _breakHead(LandAttempt memory _attempt, uint256 _seed) internal pure {
         uint256 head = _attempt.head;
         uint256 tail = _attempt.tail;
@@ -899,7 +854,6 @@ contract EtnaInboxHandler is CommonBase {
         if (mode == 1 && head != 0) {
             headAfter = (_seed >> 2) % head;
         } else if (mode == 2 && tail - head > blocks) {
-            // Half the time exactly one entry more than h - c allows.
             headAfter = head + blocks + 1;
             if ((_seed >> 2) % 2 == 0) headAfter += (_seed >> 3) % (tail - head - blocks);
         } else {
@@ -908,8 +862,6 @@ contract EtnaInboxHandler is CommonBase {
         _attempt.input.forcedInclusionHead = headAfter;
     }
 
-    /// @dev An L1 block that is not in the past, older than the EIP-2935 window, or within a
-    /// window but with a zero hash.
     function _breakReference(uint256 _seed) internal returns (uint256 number_) {
         uint256 mode = _seed % 4;
         if (mode == 0) {
@@ -926,7 +878,6 @@ contract EtnaInboxHandler is CommonBase {
         }
     }
 
-    /// @dev A public input other than the proven one: the state root or the Comet hash.
     function _breakInput(IEtnaInbox.LandInput memory _input, uint256 _seed) internal pure {
         if (_seed % 2 == 0) _input.lastStateRoot = keccak256(abi.encode(_input.lastStateRoot));
         else _input.lastCometHash = keccak256(abi.encode(_input.lastCometHash));
@@ -951,8 +902,6 @@ contract EtnaInboxHandler is CommonBase {
         }
     }
 
-    /// @dev Keeps the landed cuts and the record at h, and moves the checkpoint and queue head as
-    /// the landing did.
     function _recordLanding(LandAttempt memory _attempt) internal {
         IEtnaInbox.LandInput memory input = _attempt.input;
         uint256 p = input.parentHeight;
@@ -978,8 +927,7 @@ contract EtnaInboxHandler is CommonBase {
         ++landings;
     }
 
-    /// @dev After a rejected landing the SignalService holds nothing at an unsettled h; the
-    /// invariants check every other slot.
+    /// @dev The invariants check every other slot.
     function _checkNothingSaved(LandAttempt memory _attempt) internal {
         ++rejectedLandings[_attempt.defect];
         uint256 h = _attempt.input.lastHeight;
@@ -989,8 +937,7 @@ contract EtnaInboxHandler is CommonBase {
         } catch { }
     }
 
-    /// @dev Plants a non-zero hash for a past L1 block: through `blockhash` for the last 256
-    /// blocks, or about one call in four through the EIP-2935 contract for up to 8191 blocks.
+    /// @dev Plants a non-zero hash for a past L1 block via `blockhash` or EIP-2935.
     function _plantReference(uint256 _seed) internal returns (uint256 number_, bytes32 hash_) {
         bool history = _seed % 4 == 0;
         uint256 age =
@@ -1005,7 +952,6 @@ contract EtnaInboxHandler is CommonBase {
         }
     }
 
-    /// @dev `_count` distinct versioned (0x01-prefixed) blob hashes.
     function _blobHashes(
         uint256 _count,
         uint256 _seed
@@ -1026,7 +972,6 @@ contract EtnaInboxHandler is CommonBase {
     // Recoveries
     // ---------------------------------------------------------------
 
-    /// @dev Up to three strictly increasing pending queue indices; none about one call in four.
     function _validFiToClear(uint256 _seed) internal view returns (uint256[] memory list_) {
         uint256 pending = ghostTail - ghostHead;
         if (pending == 0 || _seed % 4 == 0) return new uint256[](0);
@@ -1043,8 +988,7 @@ contract EtnaInboxHandler is CommonBase {
         }
     }
 
-    /// @dev Breaks the recovery in the way its defect names and sets the predicted revert data;
-    /// returns false if the queue cannot express the defect.
+    /// @dev Returns false if the queue cannot express the defect.
     function _breakRecovery(
         RecoveryAttempt memory _attempt,
         uint256 _seed
@@ -1083,7 +1027,7 @@ contract EtnaInboxHandler is CommonBase {
             _unsortIndices(_attempt, _seed);
             selector = IEtnaInbox.FiToClearNotSorted.selector;
         } else {
-            // FI_OUT_OF_RANGE, the last defect.
+            // FI_OUT_OF_RANGE
             _attempt.fiToClear = _seed % 2 == 0 && ghostHead != 0
                 ? _prepend(_attempt.fiToClear, (_seed >> 1) % ghostHead)
                 : _append(_attempt.fiToClear, ghostTail + (_seed >> 1) % 3);
@@ -1093,7 +1037,6 @@ contract EtnaInboxHandler is CommonBase {
         return true;
     }
 
-    /// @dev Swaps the first two indices, or lists one pending index twice.
     function _unsortIndices(RecoveryAttempt memory _attempt, uint256 _seed) internal view {
         uint256[] memory list = _attempt.fiToClear;
         if (list.length >= 2) {
@@ -1105,8 +1048,6 @@ contract EtnaInboxHandler is CommonBase {
         (_attempt.fiToClear[0], _attempt.fiToClear[1]) = (index, index);
     }
 
-    /// @dev Starts the next generation at c with origin (c, R, R's timestamp, the current fallback
-    /// key hash, the current slot 282 word) and blanks the listed entries.
     function _recordRecovery(RecoveryAttempt memory _attempt) internal {
         uint48 generation = ghostGeneration + 1;
         _origins[generation] = IEtnaInbox.Origin({
@@ -1129,7 +1070,6 @@ contract EtnaInboxHandler is CommonBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev Replaces the model's fallback key list and its hash (appendix A).
     function _storeGhostFallbackKeys(IEtnaInbox.FallbackKey[] memory _keys) internal {
         delete _fallbackKeys;
         for (uint256 i; i < _keys.length; ++i) {

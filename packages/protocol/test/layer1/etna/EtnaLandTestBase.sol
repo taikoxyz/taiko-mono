@@ -12,31 +12,23 @@ import { IProofVerifier } from "src/layer1/verifiers/IProofVerifier.sol";
 /// @notice Lands batches on an Inbox set up like the Lean example chain
 /// (`Etna.Design.Examples`): genesis hash `bytes32(100)`, initialized at L1 block 1, three forced
 /// inclusions saved, and L1 at block 11 with reference block 10 hashing to `bytes32(999)`.
-/// @dev The committed chain is the Lean `cutAt` table extended to every height: EL hash 100 + x,
-/// Comet hash 200 + x (0 at x = 0), forced inclusion cursor x / 6 and state root 300 + x. A suite
-/// that lands beyond height 18 must save enough forced inclusions or lower the input's head.
-/// `_statement` and `_cutHash` rebuild appendix A with `LibEtnaLandStatement`, independently of
-/// the contract; they read only the stored generation and config hash and the immutable L2 chain
-/// id through the Inbox getters.
+/// @dev The committed chain extends the Lean `cutAt` table to every height. A suite that lands
+/// beyond height 18 must save enough forced inclusions or lower the input's head.
 abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     /// @dev The committed chain consumes one forced inclusion every `K` blocks.
     uint256 internal constant K = 6;
 
-    /// @dev The proof bytes of every landing; the mock verifier ignores them.
+    /// @dev The mock verifier ignores the proof bytes.
     bytes internal constant PROOF = "etna proof";
 
-    /// @dev The Lean example's forced inclusions saved before landing.
     uint256 internal constant LEAN_FORCED_INCLUSIONS = 3;
 
-    /// @dev The Lean example's reference block and its hash.
     uint256 internal constant LEAN_REFERENCE_BLOCK = 10;
     bytes32 internal constant LEAN_REFERENCE_HASH = bytes32(uint256(999));
 
-    /// @dev The reference block of the inputs `_input` builds, and the hash `_statement` binds.
     uint256 internal l1ReferenceBlockNumber;
     bytes32 internal l1ReferenceBlockHash;
 
-    /// @dev The versioned blob hashes attached to every landing, in index order.
     bytes32[] internal blobHashes;
 
     function setUp() public virtual override {
@@ -58,7 +50,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     // The committed chain
     // ---------------------------------------------------------------
 
-    /// @dev The cut at height `_x`: EL hash, Comet hash and forced inclusion cursor.
+    /// @dev EL hash 100 + x, Comet hash 200 + x (0 at x = 0), forced inclusion cursor x / 6.
     function _cut(uint256 _x)
         internal
         pure
@@ -68,12 +60,10 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         return (bytes32(100 + _x), _x == 0 ? bytes32(0) : bytes32(200 + _x), _x / K);
     }
 
-    /// @dev The EL state root at height `_x`.
     function _stateRoot(uint256 _x) internal pure virtual returns (bytes32) {
         return bytes32(300 + _x);
     }
 
-    /// @dev `cutLeaf(x) = keccak256(abi.encode(x, blockHash, cometHash, forcedHead))`.
     function _leafOf(
         uint256 _x,
         bytes32 _el,
@@ -87,13 +77,12 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         return LibEtnaLandStatement.cutLeaf(_x, _el, _comet, _head);
     }
 
-    /// @dev The cut leaf of the committed chain at height `_x`.
     function _leaf(uint256 _x) internal pure returns (bytes32) {
         (bytes32 el, bytes32 comet, uint256 head) = _cut(_x);
         return _leafOf(_x, el, comet, head);
     }
 
-    /// @dev The committed chain's leaves at every height strictly between `_p` and `_h`.
+    /// @dev The leaves strictly between `_p` and `_h`.
     function _leaves(uint256 _p, uint256 _h) internal pure returns (bytes32[] memory leaves_) {
         leaves_ = new bytes32[](_h - _p - 1);
         for (uint256 i; i < leaves_.length; ++i) {
@@ -101,7 +90,6 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         }
     }
 
-    /// @dev The inputs landing the committed chain's `(_p, _h]` with the current reference block.
     function _input(
         uint256 _p,
         uint256 _h
@@ -122,8 +110,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         });
     }
 
-    /// @dev The record `(_parent, _generation, _head)` holding the committed chain's hashes at
-    /// `_x`.
+    /// @dev The record `(_parent, _generation, _head)` with the committed hashes at `_x`.
     function _record(
         uint256 _parent,
         uint256 _generation,
@@ -148,8 +135,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     // Appendix A, rebuilt
     // ---------------------------------------------------------------
 
-    /// @dev `cutHash = keccak256(abi.encode(bytes32("ETNA_LAND_CUTS_V1"), generation, p, h,
-    /// keccak256(abi.encodePacked(leaves))))` under the stored generation.
+    /// @dev Under the stored generation.
     function _cutHash(
         IEtnaInbox.LandInput memory _in,
         bytes32[] memory _leafList
@@ -163,8 +149,6 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         );
     }
 
-    /// @dev The landing statement: keccak256 of the 19 appendix A words (608 bytes) that
-    /// `_statementPreimage` returns.
     function _statement(
         IEtnaInbox.LandInput memory _in,
         IEtnaInbox.Landing memory _origin,
@@ -179,8 +163,8 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         return keccak256(preimage);
     }
 
-    /// @dev The 19 appendix A statement words, with parentHash, parentCometHash and headBefore
-    /// from `_origin`, the reference hash `l1ReferenceBlockHash` and the hash of `blobHashes`.
+    /// @dev Rebuilt independently of the contract; reads only the Inbox's generation, config hash
+    /// and L2 chain id.
     function _statementPreimage(
         IEtnaInbox.LandInput memory _in,
         IEtnaInbox.Landing memory _origin,
@@ -209,7 +193,6 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     // Landing
     // ---------------------------------------------------------------
 
-    /// @dev Bob lands the committed chain's `(_p, _h]` with its honest leaves.
     function _land(
         uint256 _p,
         uint256 _h
@@ -221,10 +204,8 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         _land(input_, _leaves(_p, _h));
     }
 
-    /// @dev Bob lands `_in` with `_leafList`, expecting `verifyProof(0, statement, PROOF)` with
-    /// the statement over `landings(p)` and `Landed(p, c, h, cutHash, 1)` with `c` the
-    /// checkpoint height before the call. The call expectation is not counted, so a suite may land
-    /// the same transaction again after `vm.revertToState`.
+    /// @dev The call expectation is not counted, so a suite may land the same transaction again
+    /// after `vm.revertToState`.
     function _land(
         IEtnaInbox.LandInput memory _in,
         bytes32[] memory _leafList
@@ -247,8 +228,6 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         _inbox().land(_in, _leafList, PROOF);
     }
 
-    /// @dev Expects Bob's landing of `_in` with `_leafList` to revert with `_selector`, leaving
-    /// the generation, config hash, checkpoint, queue pointers and `landings(h)` unchanged.
     function _expectLandRevert(
         IEtnaInbox.LandInput memory _in,
         bytes32[] memory _leafList,
@@ -271,19 +250,16 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     // Setup helpers
     // ---------------------------------------------------------------
 
-    /// @dev The default genesis inputs with the committed chain's block-0 hash.
     function _leanInitParams() internal pure returns (IEtnaInbox.InitParams memory params_) {
         params_ = _defaultInitParams();
         (params_.genesisBlockHash,,) = _cut(0);
     }
 
-    /// @dev Uses L1 block `_number`, whose `blockhash` becomes `_hash`, as the reference block.
     function _setReference(uint256 _number, bytes32 _hash) internal {
         (l1ReferenceBlockNumber, l1ReferenceBlockHash) = (_number, _hash);
         if (_number < block.number) vm.setBlockhash(_number, _hash);
     }
 
-    /// @dev Attaches `_count` distinct versioned blob hashes to every later landing.
     function _setBlobCount(uint256 _count) internal {
         delete blobHashes;
         for (uint256 i; i < _count; ++i) {
@@ -291,12 +267,10 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         }
     }
 
-    /// @dev A versioned (0x01-prefixed) blob hash for index `_i`.
     function _blobHash(uint256 _i) internal pure returns (bytes32) {
         return bytes32((uint256(1) << 248) | (uint256(keccak256(abi.encode("etna blob", _i))) >> 8));
     }
 
-    /// @dev Alice saves `_count` forced inclusions, paying exactly the current fee for each.
     function _saveForcedInclusions(uint256 _count) internal returns (uint256 feesWei_) {
         for (uint256 i; i < _count; ++i) {
             uint256 fee = uint256(_inbox().getCurrentForcedInclusionFee()) * 1 gwei;
@@ -307,15 +281,12 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         }
     }
 
-    /// @dev Upgrades the Inbox proxy to a fresh implementation with `maxBatchBlocks` set to
-    /// `_maxBatchBlocks` and the other immutables unchanged.
     function _upgradeWithMaxBatchBlocks(uint64 _maxBatchBlocks) internal {
         IEtnaInbox.Config memory config = _defaultConfig();
         config.maxBatchBlocks = _maxBatchBlocks;
         _inbox().upgradeTo(address(_newInboxImpl(config)));
     }
 
-    /// @dev Whether a recorded account access is a call or a create.
     function _isCall(VmSafe.AccountAccessKind _kind) internal pure returns (bool) {
         return _kind == VmSafe.AccountAccessKind.Call
             || _kind == VmSafe.AccountAccessKind.DelegateCall
@@ -350,8 +321,6 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         return uint256(keccak256(abi.encode(_generation, ORIGINS_SLOT)));
     }
 
-    /// @dev Word 1 of a landing record: parentHeight, generation and head, 48 bits each from the
-    /// least-significant bit.
     function _landingWord1(
         uint256 _parentHeight,
         uint256 _generation,
@@ -364,7 +333,6 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         return bytes32(_parentHeight | (_generation << 48) | (_head << 96));
     }
 
-    /// @dev Writes `landings[_height]` directly.
     function _plantLanding(uint256 _height, IEtnaInbox.Landing memory _landing) internal {
         uint256 slot = _landingSlot(_height);
         _storeInboxWord(
@@ -374,9 +342,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         _storeInboxWord(slot + 2, _landing.cometHash);
     }
 
-    /// @dev Writes `_generation` as the recovery generation with origin `(_startHeight, block.number,
-    /// block.timestamp, 0, the slot 282 word)`, as a recovery at `_startHeight` would apart from
-    /// the fallback key hash, which no landing reads.
+    /// @dev As a recovery at `_startHeight` would, except the fallback key hash no landing reads.
     function _plantGeneration(uint256 _generation, uint256 _startHeight) internal {
         _storeInboxWord(RECOVERY_GENERATION_SLOT, bytes32(_generation));
         uint256 slot = _originSlot(_generation);
@@ -386,19 +352,15 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         _storeInboxWord(slot + 4, _inboxWord(FORCED_INCLUSION_CONFIG_SLOT));
     }
 
-    /// @dev Rewrites slot 282 with `_delay` in bits 0-47 and `_maxAnchorAge` in bits 48-95, as an
-    /// Inbox implementation upgrade would: no Inbox function writes the slot after `init`.
+    /// @dev As an Inbox upgrade would: no Inbox function writes the slot after `init`.
     function _rewriteSlot282(uint256 _delay, uint256 _maxAnchorAge) internal {
         _storeInboxWord(FORCED_INCLUSION_CONFIG_SLOT, bytes32(_delay | (_maxAnchorAge << 48)));
     }
 
-    /// @dev Writes the forced inclusion queue pointers (slot 281).
     function _plantQueue(uint256 _head, uint256 _tail) internal {
         _storeInboxWord(FORCED_INCLUSION_HEAD_TAIL_SLOT, bytes32(_head | (_tail << 48)));
     }
 
-    /// @dev Checks `landings(_height)` through the getter and its three raw slot 285 words, and
-    /// that the word after them is empty.
     function _assertLanding(
         uint256 _height,
         IEtnaInbox.Landing memory _expected
@@ -423,7 +385,6 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         assertEq(_inboxWord(slot + 3), 0, "no slot 285 word 4");
     }
 
-    /// @dev Checks the checkpoint through the getter and slots 270/271.
     function _assertCheckpoint(uint256 _height, bytes32 _blockHash) internal view {
         IEtnaInbox.LandedCheckpoint memory checkpoint = _inbox().lastCheckpoint();
         assertEq(checkpoint.height, _height, "checkpoint height");
@@ -432,7 +393,6 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         assertEq(_inboxWord(LAST_CHECKPOINT_HASH_SLOT), _blockHash, "slot 271");
     }
 
-    /// @dev Checks the queue pointers through the getter.
     function _assertQueue(uint256 _head, uint256 _tail) internal view {
         (uint48 head, uint48 tail) = _inbox().getForcedInclusionState();
         assertEq(head, _head, "queue head");
@@ -443,7 +403,6 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     // Private helpers
     // ---------------------------------------------------------------
 
-    /// @dev Slots 268-271, 281 and the three words of `landings[_height]`.
     function _landingState(uint256 _height) private view returns (bytes32[8] memory words_) {
         words_[0] = _inboxWord(RECOVERY_GENERATION_SLOT);
         words_[1] = _inboxWord(CONFIG_HASH_SLOT);

@@ -58,18 +58,13 @@ contract LibCometVoteHarness {
 }
 
 contract LibCometVoteTest is CommonTest, EtnaVectorReader {
-    /// @dev The number of `votes.cases` items.
     uint256 private constant _VOTE_CASES = 29;
 
-    /// @dev 2^63: heights are below it. Timestamp seconds have no bound: the uint64 field holds
-    /// an int64 in two's complement, and every value is accepted, since appendix A encodes every
-    /// int64 and int32 without a range check.
     uint64 private constant _TWO_POW_63 = uint64(1) << 63;
 
-    /// @dev 2^31: rounds are below it.
     uint32 private constant _TWO_POW_31 = uint32(1) << 31;
 
-    /// @dev 0001-01-01T00:00:00Z, the first second of CometBFT's (protobuf's) Timestamp range.
+    /// @dev 0001-01-01T00:00:00Z, the first second of protobuf's Timestamp range.
     int64 private constant _MIN_SECONDS = -62_135_596_800;
 
     /// @dev 9999-12-31T23:59:59Z, the last second of that range.
@@ -86,8 +81,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
     // chainDomain and chainId
     // ---------------------------------------------------------------
 
-    /// @dev Every `chain_domains` case, generation 2^48 - 1 and another Inbox included: the
-    /// digest is the vector's and the hash of its preimage, which opens with `DOMAIN_TAG`.
     function test_chainDomain_MatchesVectors() external view {
         string memory j = LibEtnaVectors.load();
         uint256 n = LibEtnaVectors.lengthAt(j, ".chain_domains");
@@ -110,9 +103,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         }
     }
 
-    /// @dev Every `chain_domains` digest maps to its 48-byte `chain_id`: "etna-" and 43
-    /// base64url characters whose last one carries zero pad bits; every `votes.chain_ids` entry
-    /// is the chain id of the deployment's domain for its Inbox and generation.
     function test_chainId_IsFortyEightAsciiBytes() external view {
         string memory j = LibEtnaVectors.load();
         uint256 n = LibEtnaVectors.lengthAt(j, ".chain_domains");
@@ -150,8 +140,7 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
     // signBytes
     // ---------------------------------------------------------------
 
-    /// @dev Every `votes.cases` item, each under the chain id the library derives for its Inbox
-    /// and generation, encodes to the bytes stock CometBFT v0.40.0 signed.
+    /// @dev The vector sign bytes are what stock CometBFT v0.40.0 signed.
     function test_signBytes_MatchesCometBftForEveryVoteVector() external view {
         string memory j = LibEtnaVectors.load();
         uint256 n = LibEtnaVectors.lengthAt(j, ".votes.cases");
@@ -164,9 +153,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         }
     }
 
-    /// @dev A zero round and a nil block id are omitted: the byte after the height field is the
-    /// next field's tag (`0x22` for `precommit_a`, `0x2a` for `precommit_nil`, and `0x19` for the
-    /// round-1 control `prevote_a_r1`), and the top-level tags are exactly the written fields.
     function test_signBytes_OmitsRoundZeroAndNilBlockId() external view {
         string memory j = LibEtnaVectors.load();
 
@@ -183,8 +169,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         assertEq(_topLevelTags(r1), hex"081119222a32", "prevote_a_r1 tags");
     }
 
-    /// @dev A non-nil block id always writes its part set header, even an empty one (`12 00`),
-    /// and omits an absent hash; the timestamp is always written, even a zero one (`2a 00`).
     function test_signBytes_WritesEmptyPartSetHeaderAndZeroTimestamp() external view {
         string memory j = LibEtnaVectors.load();
 
@@ -209,9 +193,7 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         assertEq(_topLevelTags(sb), hex"0811222a32", "zero timestamp tags");
     }
 
-    /// @dev The uvarint length prefix is one byte up to a 127-byte body and two above it:
-    /// `max_values` (163 bytes) opens with `a3 01`, `precommit_nil` (71 bytes) with `47`, and the
-    /// nil vote under 104- and 105-byte chain ids crosses from `7f` to `80 01`.
+    /// @dev The nil vote under 104- and 105-byte chain ids crosses from `7f` to `80 01`.
     function test_signBytes_LengthPrefixTakesTwoBytesAbove127() external view {
         string memory j = LibEtnaVectors.load();
 
@@ -234,8 +216,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         assertEq(uint8(sb[1]), 0x01);
     }
 
-    /// @dev Every vector signature recovers, over keccak256 of the library's sign bytes, to the
-    /// vector key's address.
     function test_signatures_RecoverToVectorSigner() external view {
         string memory j = LibEtnaVectors.load();
         address signer = _address(j, ".votes.key.", "signer");
@@ -254,9 +234,7 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         }
     }
 
-    /// @dev Timestamp seconds are an int64 carried as its 64-bit two's-complement pattern and
-    /// written as protobuf's int64 varint, the uvarint of that pattern: a negative second takes
-    /// ten bytes. Checked at both ends of CometBFT's range and at -1, each decoding back.
+    /// @dev A negative second is the uvarint of its 64-bit pattern, so it takes ten bytes.
     function test_signBytes_EncodesSecondsAsInt64Varints() external view {
         bytes memory id = comet.chainId(bytes32(0));
         IEtnaStaking.Vote memory vote = _baseVote();
@@ -275,7 +253,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
             vote, id, hex"08ff82d1ffaf0710ff93ebdc03", "9999-12-31T23:59:59.999999999Z"
         );
 
-        // CometBFT v0.40.0 wrote the same fields.
         string memory j = LibEtnaVectors.load();
         assertEq(_fieldPayload(_signBytesOf(j, "min_timestamp"), 0x2a), hex"088092b8c398feffffff01");
         assertEq(
@@ -287,11 +264,7 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         );
     }
 
-    /// @dev Timestamp nanos are an int32 carried as its 32-bit two's-complement pattern and
-    /// written as protobuf's int32 varint, the uvarint of the value sign-extended to 64 bits: a
-    /// pattern of 2^31 or more is negative and takes ten bytes, while 10^9 and 2^31 - 1, past
-    /// CometBFT's nanos range but positive, take five, since appendix A encodes every int32
-    /// without a range check. Each decodes back.
+    /// @dev Nanos are sign-extended to 64 bits: a pattern of 2^31 or more takes ten bytes.
     function test_signBytes_SignExtendsNegativeNanos() external view {
         bytes memory id = comet.chainId(bytes32(0));
         IEtnaStaking.Vote memory vote = _baseVote();
@@ -307,7 +280,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         for (uint256 i; i < 4; ++i) {
             vote.timestampNanos = nanos[i];
             bytes memory sb = comet.signBytes(vote, id);
-            // Every payload here is below 128 bytes, so its length prefix is one byte.
             bytes memory payload = _fieldPayload(sb, 0x2a);
             assertEq(
                 bytes.concat(hex"2a", bytes1(uint8(payload.length)), payload),
@@ -318,9 +290,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         }
     }
 
-    /// @dev Any vote with an in-range type, height and round, whatever its timestamp, under any
-    /// chain id decodes back to its fields, with empty byte strings and zero scalars omitted,
-    /// fields in order and a nil block id never written.
     function testFuzz_signBytes_DecodesBackToTheVote(
         IEtnaStaking.Vote memory _vote,
         bytes memory _chainId,
@@ -342,7 +311,7 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
             : abi.encodePacked(_zeroMask & 128 != 0 ? bytes32(0) : keccak256(_vote.partsHash));
         if (_zeroMask & 16 != 0) _vote.timestampSeconds = 0;
         if (_zeroMask & 32 != 0) _vote.timestampNanos = 0;
-        // A chain id is never empty; the fuzzed tail varies its length across 127 bytes.
+        // A chain id is never empty; the fuzzed tail crosses the 127-byte prefix boundary.
         _chainId = bytes.concat("etna-", _chainId);
 
         _assertDecodesTo(comet.signBytes(_vote, _chainId), _vote, _chainId);
@@ -386,8 +355,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         _assertInvalidVote(v, "signature empty");
     }
 
-    /// @dev A present hash has exactly 32 bytes; neither truncated nor overlong hashes can be
-    /// represented by a valid vote.
     function test_checkRanges_RejectsInvalidHashLengths() external view {
         for (uint256 length = 31; length <= 33; length += 2) {
             IEtnaStaking.Vote memory v = _baseVote();
@@ -399,10 +366,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         }
     }
 
-    /// @dev Every vector vote is in range, and so is each bound on its own and all of them at
-    /// once: both vote types, height 1 and 2^63 - 1, round 2^31 - 1 and a nil block id. The
-    /// timestamps here, seconds -62,135,596,800 and 253,402,300,799 (the ends of CometBFT's
-    /// range), -1 (pattern 2^64 - 1) and 0, and nanos 999,999,999, pass like any other.
     function test_checkRanges_AcceptsEveryVectorVoteAndTheBounds() external view {
         string memory j = LibEtnaVectors.load();
         uint256 n = LibEtnaVectors.lengthAt(j, ".votes.cases");
@@ -442,9 +405,7 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         comet.checkRanges(_maxVote());
     }
 
-    /// @dev The timestamp is not range-checked, as appendix A encodes every int64 and int32
-    /// without one: seconds at the int64 maximum and minimum and just outside CometBFT's
-    /// Timestamp range, and nanos of 10^9, 2^31 (the int32 minimum) and 2^32 - 1 (-1), all pass.
+    /// @dev Appendix A encodes every int64 and int32 timestamp without a range check.
     function test_checkRanges_AcceptsAnyTimestamp() external view {
         IEtnaStaking.Vote memory v = _baseVote();
         v.timestampSeconds = uint64(uint256(int256(type(int64).max)));
@@ -469,9 +430,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
     // isNil and sameBlockId
     // ---------------------------------------------------------------
 
-    /// @dev Of the eight combinations of absent and present hash, zero and nonzero total and
-    /// absent and present parts hash, only both absent hashes with zero total are nil, whatever
-    /// the other fields hold.
     function test_isNil_RequiresBothHashesAbsentAndTotalZero() external view {
         for (uint256 mask; mask < 8; ++mask) {
             IEtnaStaking.Vote memory v = _baseVote();
@@ -487,7 +445,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         assertFalse(comet.isNil(_vectorVote(j, _caseNamed(j, "hash_only_block_id"))), "hash only");
     }
 
-    /// @dev A 32-byte zero hash is present, so it cannot turn a non-nil block id into nil.
     function test_isNil_PresentZeroHashesAreNotNil() external view {
         IEtnaStaking.Vote memory vote;
         assertTrue(comet.isNil(vote));
@@ -500,7 +457,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         assertFalse(comet.isNil(vote), "both zero hashes are present");
     }
 
-    /// @dev Hash presence is part of a block id, including when every present byte is zero.
     function test_sameBlockId_DistinguishesAbsentAndPresentZeroHashes() external view {
         IEtnaStaking.Vote memory absent;
         IEtnaStaking.Vote memory present;
@@ -515,8 +471,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         assertTrue(comet.sameBlockId(present, _copy(present)), "same zero parts hash");
     }
 
-    /// @dev Two votes share a block id iff their hash, total and parts hash are all equal; the
-    /// other fields do not matter, and nil differs from every non-nil block id.
     function test_sameBlockId_ComparesHashTotalAndPartsHash() external view {
         IEtnaStaking.Vote memory a = _baseVote();
         assertTrue(comet.sameBlockId(a, _copy(a)), "identical");
@@ -553,7 +507,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
     // Helpers: vectors
     // ---------------------------------------------------------------
 
-    /// @dev The vote of the `votes.cases` item at `_p`, with its signature.
     function _vectorVote(
         string memory _j,
         string memory _p
@@ -569,7 +522,7 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         v_.blockHash = _bytes(_j, q, "blockHash");
         v_.partsTotal = uint32(_uint(_j, q, "partsTotal"));
         v_.partsHash = _bytes(_j, q, "partsHash");
-        // The staking contract takes the int64 seconds as their two's-complement pattern.
+        // int64 seconds as their two's-complement pattern.
         v_.timestampSeconds = uint64(_uint(_j, q, "timestampSecondsU64"));
         assertEq(
             int64(v_.timestampSeconds),
@@ -581,9 +534,7 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         v_.signature = _bytes(_j, _p, "signature");
     }
 
-    /// @dev The chain id the library derives for the case at `_p`: the deployment's domain for the
-    /// `votes.chain_ids` Inbox whose chain id the case was signed under. The entry's generation
-    /// must be the vote's.
+    /// @dev The deployment's chain id for the `votes.chain_ids` entry the case was signed under.
     function _derivedChainId(
         string memory _j,
         string memory _p,
@@ -613,7 +564,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         revert("case signed under an unlisted chain id");
     }
 
-    /// @dev The library's sign bytes for the case named `_name`.
     function _signBytesOf(
         string memory _j,
         string memory _name
@@ -627,7 +577,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         return comet.signBytes(vote, _derivedChainId(_j, p, vote.generation));
     }
 
-    /// @dev The JSON path prefix of the `votes.cases` item named `_name`.
     function _caseNamed(
         string memory _j,
         string memory _name
@@ -662,8 +611,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         v_.signature = new bytes(65);
     }
 
-    /// @dev The vote with its height, round, total and generation at their upper bounds and its
-    /// timestamp at the last nanosecond of CometBFT's range.
     function _maxVote() private pure returns (IEtnaStaking.Vote memory v_) {
         v_ = _baseVote();
         v_.height = _TWO_POW_63 - 1;
@@ -688,8 +635,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         c_.signature = _v.signature;
     }
 
-    /// @dev Asserts `_vote`'s sign bytes carry the timestamp field `2a len ‖ _payload` and decode
-    /// back to `_vote`.
     function _assertTimestampField(
         IEtnaStaking.Vote memory _vote,
         bytes memory _chainId,
@@ -723,16 +668,13 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
     // Helpers: protobuf reading (a minimal decoder independent of the library)
     // ---------------------------------------------------------------
 
-    /// @dev The offset just after the height field: the length prefix, `08 type` and
-    /// `11 int64_le(height)`. Requires a one-byte type.
+    /// @dev The offset after `08 type` and `11 int64_le(height)`; requires a one-byte type.
     function _afterHeight(bytes memory _sb) private pure returns (uint256) {
         (, uint256 o) = _readUvarint(_sb, 0);
         require(uint8(_sb[o]) == 0x08 && uint8(_sb[o + 2]) == 0x11, "type and height lead");
         return o + 2 + 9;
     }
 
-    /// @dev The top-level field tags, in order, after checking the length prefix covers the rest
-    /// exactly.
     function _topLevelTags(bytes memory _sb) private pure returns (bytes memory tags_) {
         (uint256 len, uint256 o) = _readUvarint(_sb, 0);
         assertEq(o + len, _sb.length, "length prefix");
@@ -744,7 +686,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         assertEq(o, _sb.length, "fields end at the end");
     }
 
-    /// @dev The payload of the top-level length-delimited field with tag `_tag`.
     function _fieldPayload(bytes memory _sb, uint8 _tag) private pure returns (bytes memory) {
         (, uint256 o) = _readUvarint(_sb, 0);
         while (o < _sb.length) {
@@ -757,10 +698,8 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         revert("field absent");
     }
 
-    /// @dev Decodes `_sb` as a length-prefixed `CanonicalVote` and checks it holds exactly
-    /// `_v`'s encoded fields and `_chainId`: fields appear once and in order, a present scalar is
-    /// nonzero, the block id appears iff the vote is not nil and always has its part set header,
-    /// and the timestamp and chain id are always present.
+    /// @dev Decodes `_sb` as a length-prefixed `CanonicalVote` and checks it is `_v` under
+    /// `_chainId`.
     function _assertDecodesTo(
         bytes memory _sb,
         IEtnaStaking.Vote memory _v,
@@ -793,8 +732,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         assertEq(chainId, _chainId, "chain id");
     }
 
-    /// @dev Decodes the top-level field whose tag is at `_o` into `_d`, or returns it as the chain
-    /// id; returns the offset after it.
     function _decodeField(
         bytes memory _sb,
         uint256 _o,
@@ -828,8 +765,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         }
     }
 
-    /// @dev Decodes a `CanonicalBlockID` into `_d`: an optional 32-byte hash, then the always
-    /// present part set header with an optional total and an optional 32-byte hash.
     function _decodeBlockId(bytes memory _b, IEtnaStaking.Vote memory _d) private pure {
         uint256 o;
         if (o < _b.length && uint8(_b[o]) == 0x0a) {
@@ -863,9 +798,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         );
     }
 
-    /// @dev Decodes a `Timestamp`: an optional seconds varint, then an optional nanos varint.
-    /// The nanos varint holds the int32 sign-extended to 64 bits; it is truncated back to its
-    /// 32-bit pattern after checking that it is that sign extension.
     function _decodeTime(bytes memory _b) private pure returns (uint64 seconds_, uint32 nanos_) {
         uint256 o;
         uint256 x;
@@ -884,7 +816,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         assertEq(o, _b.length, "timestamp ends");
     }
 
-    /// @dev Skips the field whose tag is at `_o`; returns the offset after it.
     function _skipField(bytes memory _b, uint256 _o) private pure returns (uint256) {
         uint8 wireType = uint8(_b[_o]) & 7;
         if (wireType == 0) {
@@ -897,7 +828,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         return _o;
     }
 
-    /// @dev Reads a minimal uvarint at `_o`; returns it and the offset after it.
     function _readUvarint(
         bytes memory _b,
         uint256 _o
@@ -917,8 +847,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         }
     }
 
-    /// @dev Reads a uvarint length at `_o` and that many bytes after it; returns them and the
-    /// offset after them.
     function _readBytes(
         bytes memory _b,
         uint256 _o
@@ -937,7 +865,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         return (out_, _o + len);
     }
 
-    /// @dev Reads eight little-endian bytes at `_o`.
     function _readFixed64(bytes memory _b, uint256 _o) private pure returns (uint256 x_) {
         for (uint256 i; i < 8; ++i) {
             x_ |= uint256(uint8(_b[_o + i])) << (8 * i);
@@ -956,21 +883,18 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
     }
 }
 
-/// @dev Stock CometBFT's encoding of a present 32-byte zero hash, checked against bytes encoded
-/// independently of the library.
+/// @dev Checks a present 32-byte zero hash against bytes encoded independently of the library.
 contract LibCometVoteZeroHashTest is CommonTest {
     bytes32 private constant _BLOCK_HASH =
         0x1111111111111111111111111111111111111111111111111111111111111111;
 
-    /// @dev Stock CometBFT writes the 32-byte zero hash as a present protobuf bytes field.
     function test_signBytes_PreservesPresentZeroPartsHash() external pure {
         IEtnaStaking.Vote memory vote = _vote(bytes32(0));
         bytes memory chainId = _chainId();
         assertEq(LibCometVote.signBytes(vote, chainId), _stockSignBytes(bytes32(0), chainId));
     }
 
-    /// @dev The vote fields checked by CometBFT v0.40.0's Vote.ValidateBasic and
-    /// evidence.VerifyDuplicateVote in the independent stock encoder fixture.
+    /// @dev A precommit at height 6, round 0, total 1.
     /// @param _partsHash The present, 32-byte part set hash.
     /// @return vote_ The unsigned vote.
     function _vote(bytes32 _partsHash) private pure returns (IEtnaStaking.Vote memory vote_) {
@@ -982,8 +906,7 @@ contract LibCometVoteZeroHashTest is CommonTest {
         vote_.timestampSeconds = 1_700_000_000;
     }
 
-    /// @dev The literal stock VoteSignBytes prefix/suffix for height 6, round 0, total 1 and
-    /// timestamp 1700000000; the deployment's 48-byte chain id is the only variable-length input.
+    /// @dev Literal stock VoteSignBytes for `_vote`; only the 48-byte chain id varies.
     /// @param _partsHash The present, 32-byte part set hash.
     /// @param _deploymentChainId The deployment's chain id.
     /// @return The independently encoded sign bytes.
@@ -1006,8 +929,7 @@ contract LibCometVoteZeroHashTest is CommonTest {
         );
     }
 
-    /// @dev The generation-zero stock CometBFT chain id of a deployment with L1 chain id 1, L2
-    /// chain id 167001 and the Inbox at 0x1111111111111111111111111111111111111111.
+    /// @dev The generation-zero chain id of a test deployment.
     /// @return The chain id.
     function _chainId() private pure returns (bytes memory) {
         return LibCometVote.chainId(

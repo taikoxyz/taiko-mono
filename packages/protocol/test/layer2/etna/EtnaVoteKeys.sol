@@ -6,8 +6,7 @@ import { LibCometVote } from "src/layer2/etna/libs/LibCometVote.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 /// @title EtnaVoteKeys
-/// @notice Signs registration proofs of possession and CometBFT votes for the staking contract
-/// with test consensus keys.
+/// @notice Signs proofs of possession and CometBFT votes with test consensus keys.
 library EtnaVoteKeys {
     /// @dev Signs the registration proof of possession of `_pk` for `_owner` at `_staking`.
     /// @param _pk The consensus private key.
