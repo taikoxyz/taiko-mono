@@ -1376,19 +1376,28 @@ fn assert_ready_at(app: &App<MockL1, MockEngine>, height: u64) {
     assert_eq!(snapshot.target.unwrap().height, height);
 }
 
-/// STOR-B-23/24: reserved bits in word 1, or a nonzero start Comet hash, halt.
+/// STOR-B-23/24: a reserved bit in word 1 of the landing record or in slot 272 halts.
 #[tokio::test]
 async fn landing_record_with_a_reserved_bit_is_invalid() {
     let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
     let height = fx.inbox.last_checkpoint_height;
-    let packed = U256::from(height) | (U256::from(1) << inbox::LandingRecord::RESERVED_BIT);
-    finalize_inbox_with_word(&app, &fx, &fx.inbox, inbox::landing_record_slots(height)[0], packed);
-    let error = app.refresh_trust().await.unwrap_err();
-    assert!(matches!(error, AbciError::SafetyHalt(_)), "{error}");
-    assert!(error.to_string().contains("invalid checkpoint landing record"), "{error}");
-    assert!(!app.trust.snapshot().is_ready());
+    let start = fx.inbox.genesis.as_ref().unwrap();
+    let start_word = U256::from(start.genesis_height) | (U256::from(start.l1_0) << 48);
+    for (slot, word) in [
+        (
+            inbox::landing_record_slots(height)[0],
+            U256::from(height) | (U256::from(1) << inbox::LandingRecord::RESERVED_BIT),
+        ),
+        (inbox::slot(inbox::GENESIS_PACKED), start_word | (U256::from(1) << 96)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = initialized(&fx, dir.path()).await;
+        finalize_inbox_with_word(&app, &fx, &fx.inbox, slot, word);
+        let error = app.refresh_trust().await.unwrap_err();
+        assert!(matches!(error, AbciError::SafetyHalt(_)), "{error}");
+        assert!(error.to_string().contains("invalid checkpoint landing record"), "{error}");
+        assert!(!app.trust.snapshot().is_ready());
+    }
 }
 
 /// A pinned target's landing record cannot change: a different Comet hash halts.

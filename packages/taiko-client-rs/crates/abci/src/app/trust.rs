@@ -938,7 +938,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if el_hash != target.hash ||
             (landing_generation != target.generation && !retained_origin) ||
             forced_head != target.forced_head ||
-            genesis_word >> 144 != alloy_primitives::U256::ZERO ||
+            genesis_word >> 96 != alloy_primitives::U256::ZERO ||
             target.height < start_height ||
             (is_start &&
                 (el_hash != start_hash ||
