@@ -100,10 +100,8 @@ alethia-reth-rpc-types = { git = "https://github.com/taikoxyz/alethia-reth", pac
 alloy-contract = { version = "2.4.2", default-features = false }
 alloy-hardforks = { version = "0.4.8", default-features = false }
 alloy-json-rpc = { version = "2.4.2", default-features = false }
-alloy-network = { version = "2.4.2", default-features = false }
 alloy-node-bindings = { version = "2.4.2" }
 alloy-rpc-client = { version = "2.4.2", default-features = false }
-alloy-rpc-types-eth = { version = "2.4.2", default-features = false }
 alloy-signer = { version = "2.4.2", default-features = false }
 alloy-signer-local = { version = "2.4.2", default-features = false }
 alloy-sol-macro = { version = "1.6.1", default-features = false, features = ["json"] }
