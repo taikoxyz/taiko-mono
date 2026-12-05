@@ -6,7 +6,7 @@ use alloy_primitives::{Address, B256, U256, b256, keccak256};
 /// The ERC-7201 namespace identifier of the staking contract's storage.
 pub const NAMESPACE: &str = "taiko.etna.staking";
 
-/// The ERC-7201 base slot `T` of [`NAMESPACE`], as [`erc7201_base`] computes it.
+/// The ERC-7201 base slot `T` of [`NAMESPACE`].
 pub const BASE: B256 = b256!("5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19e00");
 
 /// The number of snapshot seat records, whatever the contract's seat limit.
@@ -14,14 +14,6 @@ pub const RECORD_COUNT: usize = 128;
 
 /// The number of words in one snapshot read.
 pub const SNAPSHOT_SLOT_COUNT: usize = 2 + 2 * RECORD_COUNT;
-
-/// The ERC-7201 base slot of `namespace`.
-pub fn erc7201_base(namespace: &str) -> B256 {
-    let id = U256::from_be_bytes(keccak256(namespace).0);
-    let mut base = keccak256(B256::from(id.wrapping_sub(U256::from(1))));
-    base.0[31] = 0;
-    base
-}
 
 /// The slot `T + offset`, wrapping in 256 bits.
 fn base_plus(offset: u64) -> B256 {
@@ -117,7 +109,6 @@ mod tests {
         let expected = b256_at("/staking_layout/base");
         assert_eq!(NAMESPACE, str_at("/staking_layout/namespace"));
         assert_eq!(BASE, expected);
-        assert_eq!(erc7201_base(NAMESPACE), expected);
         assert_eq!(snapshot_height_slot(), BASE);
         assert_eq!(snapshot_height_slot(), b256_at("/staking_layout/snapshot_height_slot"));
         assert_eq!(snapshot_total_stake_slot(), at(1));

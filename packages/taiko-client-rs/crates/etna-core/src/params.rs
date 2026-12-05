@@ -75,11 +75,6 @@ pub enum ParamsError {
 }
 
 impl ChainParams {
-    /// Returns the unsettled limit U, in L2 blocks.
-    pub fn unsettled_cap(&self) -> u64 {
-        self.unsettled_limit
-    }
-
     /// This chain's [`config_hash`].
     pub fn config_hash(&self) -> B256 {
         config_hash(self.l2_chain_id, self.staking, self.unsettled_limit)

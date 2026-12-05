@@ -105,11 +105,6 @@ impl ExtraData {
     }
 }
 
-/// Whether `miss_bitmap` marks `seat` missing; seats from 128 up give `false`.
-pub fn seat_bit(miss_bitmap: u128, seat: u8) -> bool {
-    miss_bitmap.checked_shr(u32::from(seat)).is_some_and(|bits| bits & 1 == 1)
-}
-
 /// `value` as a 6-byte big-endian `uint48`, naming `field` when it does not fit.
 fn uint48_be(field: &'static str, value: u64) -> Result<[u8; 6], ExtraDataError> {
     if value > UINT48_MAX {
@@ -192,11 +187,7 @@ mod tests {
         let bytes = extra(0, 0, 5).encode().unwrap();
         assert_eq!(bytes[28], 0x05);
         assert_eq!(bytes[13..28], [0u8; 15]);
-        let decoded = ExtraData::decode(&bytes).unwrap().miss_bitmap;
-        assert!(seat_bit(decoded, 0));
-        assert!(!seat_bit(decoded, 1));
-        assert!(seat_bit(decoded, 2));
-        assert!((3..=u8::MAX).all(|seat| !seat_bit(decoded, seat)));
+        assert_eq!(ExtraData::decode(&bytes).unwrap().miss_bitmap, 5);
     }
 
     #[test]
@@ -204,10 +195,7 @@ mod tests {
         let bytes = extra(0, 0, 1 << 127).encode().unwrap();
         assert_eq!(bytes[13], 0x80);
         assert_eq!(bytes[14..], [0u8; 15]);
-        let decoded = ExtraData::decode(&bytes).unwrap().miss_bitmap;
-        assert!(seat_bit(decoded, 127));
-        assert!((0..127).all(|seat| !seat_bit(decoded, seat)));
-        assert!((128..=u8::MAX).all(|seat| !seat_bit(u128::MAX, seat)));
+        assert_eq!(ExtraData::decode(&bytes).unwrap().miss_bitmap, 1 << 127);
     }
 
     #[test]
