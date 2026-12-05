@@ -1,5 +1,7 @@
 import EtnaModel.Land
 import EtnaProofs.L2StakingProtocol
+import EtnaProofs.Encoding
+import EtnaProofs.Forced
 import EtnaProofs.PerBlockCommittee
 import EtnaProofs.NodeRun
 
@@ -105,6 +107,50 @@ theorem land_reuses_proof_at_cut {rules : LandRules} {preparedEnv env : L1Env}
   exact ⟨startLe, Nat.le_of_lt overlap, beforeEnd, bounded, batch, elNonzero, originGen, length,
     tipCursor, Or.inr cut, headLow, headHigh, headDelta, past, by simpa only [sameReference] using readable,
     by simpa only [sameBlobs] using blobsLow, by simpa only [sameBlobs] using blobsHigh, accepted, rootNonzero, writer⟩
+
+/-- A guest using the real client's two-stage decoded FI checks can discharge `ExecutionChecksFI`
+by supplying the validated block trace from that same execution. -/
+theorem executionChecksFI_of_clientRun {guest : GuestRules} {valid : ExecutionValid}
+    {forcedInput : Statement → SegmentBlock → Forced.Block}
+    (checked : ∀ st segment cursors origin,
+      guest.openOrigin st.referenceHash st.generation = some origin → valid st segment cursors →
+      Forced.clientRun origin st.origin.cursor (segment.blocks.map (forcedInput st)) =
+        some cursors) :
+    ExecutionChecksFI guest valid forcedInput := by
+  intro st segment cursors origin opened accepted
+  exact Forced.clientRun_refines_run (checked st segment cursors origin opened accepted)
+
+/-- The pinned Raiko2 native/SGX acceptance checks are sufficient for the current no-witness path. -/
+theorem executionChecksFI_of_phaseOne {guest : GuestRules} {valid : ExecutionValid}
+    {forcedInput : Statement → SegmentBlock → Forced.Block}
+    (checked : ∀ st segment cursors, valid st segment cursors →
+      Forced.PhaseOneChecks st.origin.cursor (segment.blocks.map (forcedInput st)) cursors) :
+    ExecutionChecksFI guest valid forcedInput := by
+  intro st segment cursors origin _ accepted
+  exact Forced.phaseOne_refines_run (checked st segment cursors accepted)
+
+/-- Derive the overlap binding from the exact ABI and three local Keccak assumptions.
+The commitments being opened are the frontier leaf, the outer cut and its packed inner list. -/
+theorem landingCutBinding_of_keccak {rules : LandRules} {keccak : Encoding.Keccak256}
+    {generation c : Nat} {input : LandInput} {leaves : List Hash} {tip : Checkpoint}
+    (enc : CutEncodingMatches rules keccak)
+    (leavesFit : ∀ leaf ∈ leaves, leaf < limit256)
+    (elFits : tip.elHash < limit256) (cometFits : tip.cometHash < limit256)
+    (cursorFits : tip.cursor < limit256)
+    (binding : CutKeccakBinding keccak generation input c leaves tip) :
+    LandingCutBinding rules generation input c leaves tip := by
+  obtain ⟨leafEncoding, cutEncoding⟩ := enc
+  constructor
+  · intro other otherFits same
+    rw [cutEncoding, Encoding.hashCut, Encoding.hashCut] at same
+    obtain ⟨outerHash, packedHash⟩ := binding.1 other otherFits
+    have outer := outerHash (Fin.ext same)
+    have inner := Encoding.cutHashPreimage_inner (Fin.isLt _) (Fin.isLt _) outer
+    exact Encoding.packedCutLeaves_injective leavesFit otherFits (packedHash (Fin.ext inner))
+  · intro elHash cometHash cursor elFits' cometFits' cursorFits' same
+    rw [leafEncoding, Encoding.hashCutLeaf, Encoding.hashCutLeaf] at same
+    exact Encoding.cutLeafPreimage_fields elFits cometFits cursorFits elFits' cometFits' cursorFits'
+      (binding.2 _ _ _ elFits' cometFits' cursorFits' (Fin.ext same))
 
 private theorem landingAt_height {inbox : Inbox} {height : Nat} {record : Checkpoint}
     (found : inbox.landingAt height = some record) : record.height = height := by

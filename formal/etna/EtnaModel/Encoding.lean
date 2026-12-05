@@ -27,6 +27,32 @@ def word (n : Nat) : List UInt8 := bytesBE 32 n
 def tagWord (tag : String) : List UInt8 :=
   ((tag.toList.map fun c : Char ↦ UInt8.ofNat c.toNat) ++ List.replicate 32 0).take 32
 
+/-- ENC-A-29: Solidity `abi.encode(height, blockHash, cometHash, forcedHead)`. -/
+def cutLeafPreimage (height blockHash cometHash forcedHead : Nat) : List UInt8 :=
+  word height ++ word blockHash ++ word cometHash ++ word forcedHead
+
+/-- ENC-A-30: `abi.encodePacked(bytes32[])`, in order, with no offset or length word. -/
+def packedCutLeaves (leaves : List Hash) : List UInt8 := leaves.flatMap word
+
+/-- ENC-A-30: the five static ABI words in the outer cut commitment. -/
+def cutHashPreimage (generation p h leavesHash : Nat) : List UInt8 :=
+  tagWord "ETNA_LAND_CUTS_V1" ++ word generation ++ word p ++ word h ++ word leavesHash
+
+/-- A Keccak-256 adapter returns a Solidity bytes32 word. -/
+abbrev Keccak256 := List UInt8 → Fin limit256
+
+/-- Binding at one committed preimage for the competitors considered in the theorem. -/
+def KeccakBinds (keccak : Keccak256) (committed candidate : List UInt8) : Prop :=
+  keccak committed = keccak candidate → committed = candidate
+
+/-- Hash of the four words of one Solidity cut leaf. -/
+def hashCutLeaf (keccak : Keccak256) (height blockHash cometHash forcedHead : Nat) : Hash :=
+  keccak (cutLeafPreimage height blockHash cometHash forcedHead)
+
+/-- The outer cut hash over the inner hash of the packed bytes32 array. -/
+def hashCut (keccak : Keccak256) (generation p h : Nat) (leaves : List Hash) : Hash :=
+  keccak (cutHashPreimage generation p h (keccak (packedCutLeaves leaves)))
+
 /-- ENC-A-6's preimage: `abi.encode(bytes32("ETNA_COMET_DOMAIN_V1"), uint256(l1ChainId),
 uint256(l2ChainId), address(inbox), uint48(generation))`, five words. -/
 def chainDomainPreimage (l1ChainId l2ChainId inbox generation : Nat) : List UInt8 :=

@@ -111,6 +111,53 @@ private theorem word_inj {a b : Nat} (same : word a = word b) : a % limit256 = b
   have values := congrArg readBE same
   rwa [word, word, readBE_bytesBE, readBE_bytesBE, word_limit] at values
 
+private theorem word_fits_injective {a b : Nat} (aFits : a < limit256) (bFits : b < limit256)
+    (same : word a = word b) : a = b := by
+  simpa only [Nat.mod_eq_of_lt aFits, Nat.mod_eq_of_lt bFits] using word_inj same
+
+/-- A list of bytes32 cuts is recovered uniquely from its Solidity packed encoding. -/
+theorem packedCutLeaves_injective {left right : List Hash}
+    (leftFits : ∀ leaf ∈ left, leaf < limit256) (rightFits : ∀ leaf ∈ right, leaf < limit256)
+    (same : packedCutLeaves left = packedCutLeaves right) : left = right := by
+  induction left generalizing right with
+  | nil =>
+    cases right with
+    | nil => rfl
+    | cons h t =>
+      have length := congrArg List.length same
+      simp [packedCutLeaves, word_length] at length <;> omega
+  | cons head tail ih =>
+    cases right with
+    | nil =>
+      have length := congrArg List.length same
+      simp [packedCutLeaves, word_length] at length <;> omega
+    | cons other rest =>
+      change word head ++ packedCutLeaves tail = word other ++ packedCutLeaves rest at same
+      obtain ⟨heads, tails⟩ := List.append_inj same (by simp [word_length])
+      rw [word_fits_injective (leftFits _ (by simp)) (rightFits _ (by simp)) heads,
+        ih (fun leaf member ↦ leftFits leaf (by simp [member]))
+          (fun leaf member ↦ rightFits leaf (by simp [member])) tails]
+
+/-- Equality of the four ABI words at a given height binds the EL hash, Comet hash and cursor. -/
+theorem cutLeafPreimage_fields {height el comet cursor el' comet' cursor' : Nat}
+    (elFits : el < limit256) (cometFits : comet < limit256) (cursorFits : cursor < limit256)
+    (elFits' : el' < limit256) (cometFits' : comet' < limit256) (cursorFits' : cursor' < limit256)
+    (same : cutLeafPreimage height el comet cursor = cutLeafPreimage height el' comet' cursor') :
+    el' = el ∧ comet' = comet ∧ cursor' = cursor := by
+  simp only [cutLeafPreimage, List.append_assoc, List.append_right_inj] at same
+  obtain ⟨elEq, tail⟩ := List.append_inj same (by simp [word_length])
+  obtain ⟨cometEq, cursorEq⟩ := List.append_inj tail (by simp [word_length])
+  exact ⟨word_fits_injective elFits' elFits elEq.symm,
+    word_fits_injective cometFits' cometFits cometEq.symm,
+    word_fits_injective cursorFits' cursorFits cursorEq.symm⟩
+
+/-- For fixed generation and range, equality of the outer ABI preimages binds the inner digest. -/
+theorem cutHashPreimage_inner {generation p h inner inner' : Nat}
+    (fits : inner < limit256) (fits' : inner' < limit256)
+    (same : cutHashPreimage generation p h inner = cutHashPreimage generation p h inner') :
+    inner = inner' := by
+  exact word_fits_injective fits fits' ((List.append_right_inj _).mp same)
+
 private theorem ascii_toNat {n : Nat} (ascii : n < 128) : (Char.ofNat n).toNat = n := by
   unfold Char.ofNat
   rw [dite_eq_left_of_eq_true (eq_true (Or.inl (by omega)))]

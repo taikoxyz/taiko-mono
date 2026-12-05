@@ -355,6 +355,48 @@
     },
     {
       "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.Encoding.packedCutLeaves_injective",
+      "type": "∀ {left right : List Etna.Design.Hash},\n  (∀ (leaf : Etna.Design.Hash), leaf ∈ left → leaf < Etna.Design.limit256) →\n    (∀ (leaf : Etna.Design.Hash), leaf ∈ right → leaf < Etna.Design.limit256) →\n      Etna.Design.Encoding.packedCutLeaves left = Etna.Design.Encoding.packedCutLeaves right → left = right",
+      "assumptions": [
+        "Every cut leaf fits one bytes32 word"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-815a7c445c5ef5d3"
+      ],
+      "scope": "The packed bytes encode the ordered cut leaves uniquely without an array offset or length word."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.Encoding.cutLeafPreimage_fields",
+      "type": "∀ {height el comet cursor el' comet' cursor' : Nat},\n  el < Etna.Design.limit256 →\n    comet < Etna.Design.limit256 →\n      cursor < Etna.Design.limit256 →\n        el' < Etna.Design.limit256 →\n          comet' < Etna.Design.limit256 →\n            cursor' < Etna.Design.limit256 →\n              Etna.Design.Encoding.cutLeafPreimage height el comet cursor =\n                  Etna.Design.Encoding.cutLeafPreimage height el' comet' cursor' →\n                el' = el ∧ comet' = comet ∧ cursor' = cursor",
+      "assumptions": [
+        "The EL hash, Comet hash and FI cursor fit their ABI words; both encodings are at the same height"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-815a7c445c5ef5d3"
+      ],
+      "scope": "Equality of the four-word Solidity preimages fixes the EL hash, Comet hash and FI cursor."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.Encoding.cutHashPreimage_inner",
+      "type": "∀ {generation p h inner inner' : Nat},\n  inner < Etna.Design.limit256 →\n    inner' < Etna.Design.limit256 →\n      Etna.Design.Encoding.cutHashPreimage generation p h inner =\n          Etna.Design.Encoding.cutHashPreimage generation p h inner' →\n        inner = inner'",
+      "assumptions": [
+        "Both inner hashes fit bytes32, with the same public generation and range"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-815a7c445c5ef5d3"
+      ],
+      "scope": "Equality of the five-word outer ABI preimages fixes the inner packed digest."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
       "declaration": "Etna.Design.Encoding.cometChainId_ascii",
       "type": "∀ (chainDomain : Etna.Design.Hash),\n  (Etna.Design.Encoding.cometChainId chainDomain).length = 48 ∧\n    ∀ (c : Char), c ∈ (Etna.Design.Encoding.cometChainId chainDomain).toList → c.toNat < 128",
       "assumptions": [
@@ -904,6 +946,53 @@
     },
     {
       "module": "EtnaProofs.Land",
+      "declaration": "Etna.Design.Land.executionChecksFI_of_clientRun",
+      "type": "∀ {guest : Etna.Design.Land.GuestRules}\n  {valid : Etna.Design.Land.ExecutionValid}\n  {forcedInput : Etna.Design.Land.Statement → Etna.Design.LandingSegment.SegmentBlock → Etna.Design.Forced.Block},\n  (∀ (st : Etna.Design.Land.Statement) (segment : Etna.Design.LandingSegment.Segment) (cursors : List Nat)\n      (origin : Etna.Design.PerBlockCommittee.GenerationOrigin),\n      guest.openOrigin st.referenceHash st.generation = Option.some origin →\n        valid st segment cursors →\n          Etna.Design.Forced.clientRun origin st.origin.cursor (List.map (forcedInput st) segment.blocks) =\n            Option.some cursors) →\n    Etna.Design.Land.ExecutionChecksFI guest valid forcedInput",
+      "assumptions": [
+        "Each accepted segment supplies the committed decoded client trace of its own blocks under the authenticated generation origin"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-2e7fa6e510a4d3cb",
+        "CURRENT_EN-043c32870af8d13f"
+      ],
+      "scope": "Derives ExecutionChecksFI from the two-stage decoded client trace, including FI-witness cases. Wiring this trace to a witness-capable guest is a runtime obligation."
+    },
+    {
+      "module": "EtnaProofs.Land",
+      "declaration": "Etna.Design.Land.executionChecksFI_of_phaseOne",
+      "type": "∀ {guest : Etna.Design.Land.GuestRules}\n  {valid : Etna.Design.Land.ExecutionValid}\n  {forcedInput : Etna.Design.Land.Statement → Etna.Design.LandingSegment.SegmentBlock → Etna.Design.Forced.Block},\n  (∀ (st : Etna.Design.Land.Statement) (segment : Etna.Design.LandingSegment.Segment) (cursors : List Nat),\n      valid st segment cursors →\n        Etna.Design.Forced.PhaseOneChecks st.origin.cursor (List.map (forcedInput st) segment.blocks) cursors) →\n    Etna.Design.Land.ExecutionChecksFI guest valid forcedInput",
+      "assumptions": [
+        "Pinned native/SGX Raiko2 acceptance guards and projection, including empty pending queues for inherited anchors"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-2e7fa6e510a4d3cb",
+        "CURRENT_EN-043c32870af8d13f"
+      ],
+      "scope": "Discharges ExecutionChecksFI for the phase-one acceptance fragment: no carried FI witness and a stationary authenticated cursor."
+    },
+    {
+      "module": "EtnaProofs.Land",
+      "declaration": "Etna.Design.Land.landingCutBinding_of_keccak",
+      "type": "∀ {rules : Etna.Design.Land.LandRules}\n  {keccak : Etna.Design.Encoding.Keccak256} {generation c : Nat} {input : Etna.Design.Land.LandInput}\n  {leaves : List Etna.Design.Hash} {tip : Etna.Design.Checkpoint},\n  Etna.Design.Land.CutEncodingMatches rules keccak →\n    (∀ (leaf : Etna.Design.Hash), leaf ∈ leaves → leaf < Etna.Design.limit256) →\n      tip.elHash < Etna.Design.limit256 →\n        tip.cometHash < Etna.Design.limit256 →\n          tip.cursor < Etna.Design.limit256 →\n            Etna.Design.Land.CutKeccakBinding keccak generation input c leaves tip →\n              Etna.Design.Land.LandingCutBinding rules generation input c leaves tip",
+      "assumptions": [
+        "CutEncodingMatches connects the adapter to the exact Solidity ABI bytes",
+        "The submitted leaf array and stored frontier fields fit the Solidity word types",
+        "CutKeccakBinding assumes no collision for the compared frontier leaf, outer commitment and packed inner list preimages"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-815a7c445c5ef5d3",
+        "CURRENT_EN-b016de76dbc0a211"
+      ],
+      "scope": "Derives LandingCutBinding from injective bounded encodings and the separate transaction-local Keccak assumptions."
+    },
+    {
+      "module": "EtnaProofs.Land",
       "declaration": "Etna.Design.Land.reachable_recoverWithFallback",
       "type": "∀ {rules : Etna.Design.Land.LandRules} {genesisHeight startHash : Nat} {inbox : Etna.Design.L2StakingProtocol.Inbox},\n  Etna.Design.Land.Reachable rules genesisHeight startHash inbox →\n    ∃ generation,\n      inbox.generation = Option.some generation ∧\n        ∀ (l1Block timestamp validUntil : Nat),\n          generation + 1 < Etna.Design.limit48 →\n            inbox.recoveryNonce + 1 < Etna.Design.limit256 →\n              l1Block < Etna.Design.limit48 →\n                timestamp < Etna.Design.limit48 →\n                  timestamp ≤ validUntil →\n                    ∃ next,\n                      Etna.Design.L2StakingProtocol.recoverWithFallback inbox inbox.owner l1Block timestamp\n                            { generation := generation, checkpoint := inbox.checkpoint, nonce := inbox.recoveryNonce,\n                              validUntil := validUntil } =\n                          Option.some next ∧\n                        next.generation = Option.some (generation + 1) ∧\n                          next.originAt (generation + 1) =\n                              Option.some\n                                { height := inbox.checkpoint, l1Block := l1Block, timestamp := timestamp,\n                                  fallbackKeysHash := inbox.settings.keysHash, timing := inbox.timing } ∧\n                            next.settings.minTotalStake = Etna.Design.PerBlockCommittee.forceFallback ∧\n                              next.checkpoint = inbox.checkpoint ∧ next.recoveryNonce = inbox.recoveryNonce + 1",
       "assumptions": [
@@ -1030,12 +1119,13 @@
     {
       "module": "EtnaProofs.Funds",
       "declaration": "Etna.Design.Funds.overlap_settles_suffix",
-      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules}\n  {valid : Etna.Design.Land.ExecutionValid}\n  {forcedInput : Etna.Design.Land.Statement → Etna.Design.LandingSegment.SegmentBlock → Etna.Design.Forced.Block}\n  {config : Etna.Design.SignalService.L2Config} {beacon : Nat → Option Etna.Design.Hash} {genesisHeight startHash : Nat}\n  {inbox next : Etna.Design.L2StakingProtocol.Inbox}\n  {calls : List ((Nat → Option Etna.Design.Hash) × Etna.Design.Bridge.Call)} {env : Etna.Design.Land.L1Env}\n  {input : Etna.Design.Land.LandInput} {leaves : List Etna.Design.Hash} {proof : List UInt8} {generation : Nat}\n  {tip : Etna.Design.Checkpoint},\n  Etna.Design.Land.VerifierSound rules guest valid →\n    Etna.Design.Land.ExecutionChecksFI guest valid forcedInput →\n      Etna.Design.Funds.Run rules config beacon genesisHeight startHash inbox calls →\n        inbox.generation = Option.some generation →\n          inbox.landingAt inbox.checkpoint = Option.some tip →\n            input.parentHeight < inbox.checkpoint →\n              Etna.Design.Land.LandingCutBinding rules generation input inbox.checkpoint leaves tip →\n                Etna.Design.Land.land rules env inbox input leaves proof = Option.some next →\n                  have count := inbox.checkpoint - input.parentHeight;\n                  ∃ record origin keys segment cursors,\n                    inbox.landingAt input.parentHeight = Option.some record ∧\n                      have st := Etna.Design.Land.statement rules env generation input record leaves;\n                      guest.openOrigin st.referenceHash st.generation = Option.some origin ∧\n                        Etna.Design.Land.CertifiesSegment rules guest valid origin st keys segment cursors ∧\n                          (∃ cut,\n                              segment.blocks[count - 1]? = Option.some cut ∧\n                                cut.header.height = inbox.checkpoint ∧\n                                  cut.elHash = tip.elHash ∧\n                                    cut.cometHash = tip.cometHash ∧ cursors[count - 1]? = Option.some inbox.fiHead) ∧\n                            (List.drop count segment.blocks).length = input.lastHeight - inbox.checkpoint ∧\n                              Option.map (fun x => x.header.lastBlockHash) (List.drop count segment.blocks).head? =\n                                  Option.some (Option.some tip.cometHash) ∧\n                                Etna.Design.Forced.run origin inbox.fiHead\n                                      (List.drop count (List.map (forcedInput st) segment.blocks)) =\n                                    Option.some (List.drop count cursors) ∧\n                                  Etna.Design.Forced.consumed inbox.fiHead\n                                        (List.drop count (List.map (forcedInput st) segment.blocks))\n                                        (List.drop count cursors) =\n                                      List.range' inbox.fiHead (next.fiHead - inbox.fiHead) ∧\n                                    next.checkpoint = input.lastHeight ∧\n                                      next.fiHead = input.forcedInclusionHead ∧\n                                        next.landings =\n                                            Etna.Design.Funds.landedRecord st inbox.checkpoint :: inbox.landings ∧\n                                          (∀ (height : Nat),\n                                              height ≤ inbox.checkpoint →\n                                                next.landingAt height = inbox.landingAt height) ∧\n                                            (∀ (height : Nat) (signal : Etna.Design.Signal),\n                                                inbox.signalAt height = Option.some signal →\n                                                  next.signalAt height = Option.some signal) ∧\n                                              Etna.Design.SignalService.stateRoot config beacon\n                                                    (Etna.Design.Funds.checkpointStore next) input.lastHeight =\n                                                  Option.some input.lastStateRoot ∧\n                                                Etna.Design.Funds.Run rules config beacon genesisHeight startHash next\n                                                  calls",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules}\n  {valid : Etna.Design.Land.ExecutionValid}\n  {forcedInput : Etna.Design.Land.Statement → Etna.Design.LandingSegment.SegmentBlock → Etna.Design.Forced.Block}\n  {config : Etna.Design.SignalService.L2Config} {beacon : Nat → Option Etna.Design.Hash} {genesisHeight startHash : Nat}\n  {inbox next : Etna.Design.L2StakingProtocol.Inbox}\n  {calls : List ((Nat → Option Etna.Design.Hash) × Etna.Design.Bridge.Call)} {env : Etna.Design.Land.L1Env}\n  {input : Etna.Design.Land.LandInput} {leaves : List Etna.Design.Hash} {proof : List UInt8} {generation : Nat}\n  {tip : Etna.Design.Checkpoint},\n  Etna.Design.Land.VerifierSound rules guest valid →\n    Etna.Design.Land.ExecutionChecksFI guest valid forcedInput →\n      Etna.Design.Funds.Run rules config beacon genesisHeight startHash inbox calls →\n        Etna.Design.Land.GuestCutWidths rules valid →\n          inbox.generation = Option.some generation →\n            inbox.landingAt inbox.checkpoint = Option.some tip →\n              input.parentHeight < inbox.checkpoint →\n                Etna.Design.Land.LandingCutBinding rules generation input inbox.checkpoint leaves tip →\n                  Etna.Design.Land.land rules env inbox input leaves proof = Option.some next →\n                    have count := inbox.checkpoint - input.parentHeight;\n                    ∃ record origin keys segment cursors,\n                      inbox.landingAt input.parentHeight = Option.some record ∧\n                        have st := Etna.Design.Land.statement rules env generation input record leaves;\n                        guest.openOrigin st.referenceHash st.generation = Option.some origin ∧\n                          Etna.Design.Land.CertifiesSegment rules guest valid origin st keys segment cursors ∧\n                            (∃ cut,\n                                segment.blocks[count - 1]? = Option.some cut ∧\n                                  cut.header.height = inbox.checkpoint ∧\n                                    cut.elHash = tip.elHash ∧\n                                      cut.cometHash = tip.cometHash ∧ cursors[count - 1]? = Option.some inbox.fiHead) ∧\n                              (List.drop count segment.blocks).length = input.lastHeight - inbox.checkpoint ∧\n                                Option.map (fun x => x.header.lastBlockHash) (List.drop count segment.blocks).head? =\n                                    Option.some (Option.some tip.cometHash) ∧\n                                  Etna.Design.Forced.run origin inbox.fiHead\n                                        (List.drop count (List.map (forcedInput st) segment.blocks)) =\n                                      Option.some (List.drop count cursors) ∧\n                                    Etna.Design.Forced.consumed inbox.fiHead\n                                          (List.drop count (List.map (forcedInput st) segment.blocks))\n                                          (List.drop count cursors) =\n                                        List.range' inbox.fiHead (next.fiHead - inbox.fiHead) ∧\n                                      next.checkpoint = input.lastHeight ∧\n                                        next.fiHead = input.forcedInclusionHead ∧\n                                          next.landings =\n                                              Etna.Design.Funds.landedRecord st inbox.checkpoint :: inbox.landings ∧\n                                            (∀ (height : Nat),\n                                                height ≤ inbox.checkpoint →\n                                                  next.landingAt height = inbox.landingAt height) ∧\n                                              (∀ (height : Nat) (signal : Etna.Design.Signal),\n                                                  inbox.signalAt height = Option.some signal →\n                                                    next.signalAt height = Option.some signal) ∧\n                                                Etna.Design.SignalService.stateRoot config beacon\n                                                      (Etna.Design.Funds.checkpointStore next) input.lastHeight =\n                                                    Option.some input.lastStateRoot ∧\n                                                  Etna.Design.Funds.Run rules config beacon genesisHeight startHash next\n                                                    calls",
       "assumptions": [
         "VerifierSound and the same joint Inbox and Bridge run",
         "LandingCutBinding for the actual submitted vector and frontier leaf",
         "ExecutionChecksFI links the guest-certified cursor trace to Forced.run on its blocks",
-        "A successful land with p < c and the frontier record; land supplies c < h, the cut check and the FI bounds"
+        "A successful land with p < c and the frontier record; land supplies c < h, the cut check and the FI bounds",
+        "GuestCutWidths records that guest-decoded hashes and cursors fit Solidity words"
       ],
       "bridge_level": "spec-proved",
       "role": "property",
@@ -1417,6 +1507,52 @@
         "CURRENT_EN-2e7fa6e510a4d3cb"
       ],
       "scope": "Resuming the FI run at the cut’s cursor processes exactly the remaining blocks and returns exactly the remaining cursors."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.clientCursor_refines_step",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin}\n  {cursor after : Nat} {block : Etna.Design.Forced.Block},\n  Etna.Design.Forced.clientCursor origin cursor block = Option.some after →\n    Etna.Design.Forced.step origin cursor block.tail block.anchorTime block.witness block.execution =\n      Etna.Design.Forced.Result.accepted after",
+      "assumptions": [
+        "Decoded accepted block transaction zero and an Inbox entry authenticated at the same anchor",
+        "A completed empty singleton represents matching candidate attributes, its committed parent and exactly the verified transaction"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-2e7fa6e510a4d3cb",
+        "CURRENT_EN-0dbe44e54f42d144"
+      ],
+      "scope": "The accepted branch of the decoded Rust classifier and singleton confirmation yields the Forced.step cursor."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.clientRun_refines_run",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {cursor : Nat}\n  {blocks : List Etna.Design.Forced.Block} {cursors : List Nat},\n  Etna.Design.Forced.clientRun origin cursor blocks = Option.some cursors →\n    Etna.Design.Forced.run origin cursor blocks = Option.some cursors",
+      "assumptions": [
+        "A committed trace of the decoded Rust client checks; MPT, EIP-2718 eligibility and matched EL results come from runtime verification"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-2e7fa6e510a4d3cb",
+        "CURRENT_EN-043c32870af8d13f"
+      ],
+      "scope": "Inductively replays validated inclusion and skip decisions and yields exactly the same cursor list as Forced.run."
+    },
+    {
+      "module": "EtnaProofs.Forced",
+      "declaration": "Etna.Design.Forced.phaseOne_refines_run",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {cursor : Nat}\n  {blocks : List Etna.Design.Forced.Block} {cursors : List Nat},\n  Etna.Design.Forced.PhaseOneChecks cursor blocks cursors →\n    Etna.Design.Forced.run origin cursor blocks = Option.some cursors",
+      "assumptions": [
+        "Raiko2 phase-one guards: matched projected blocks, no carried FI witness, no pending entry at each authenticated anchor, cursor steps 0/1 and equal endpoints"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-2e7fa6e510a4d3cb",
+        "CURRENT_EN-043c32870af8d13f"
+      ],
+      "scope": "The committed Raiko2 phase-one cursor list stays at the authenticated start cursor and equals Forced.run for those same blocks."
     },
     {
       "module": "EtnaProofs.Forced",

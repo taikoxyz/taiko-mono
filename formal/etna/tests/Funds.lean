@@ -87,6 +87,7 @@ private def forcedInput (_ : Statement) (b : SegmentBlock) : Forced.Block :=
     .completedRetained⟩
 
 private theorem checksFI : ExecutionChecksFI guest valid forcedInput := by
+  apply executionChecksFI_of_clientRun
   intro st segment cursors origin opened executed
   rcases executed with ⟨rfl, blocks, trace⟩ | ⟨rfl, blocks, trace⟩ | ⟨rfl, blocks, trace⟩
   · change some origin0 = some origin at opened
@@ -101,6 +102,17 @@ private theorem checksFI : ExecutionChecksFI guest valid forcedInput := by
     cases Option.some.inj opened
     rw [blocks, trace]
     decide
+
+private theorem widths : GuestCutWidths rules valid := by
+  constructor
+  · intro height elHash cometHash cursor
+    change leafOf height elHash cometHash cursor < limit256
+    unfold leafOf
+    split <;> decide
+  · intro st segment cursors executed
+    rcases executed with ⟨_, blocks, trace⟩ | ⟨_, blocks, trace⟩ | ⟨_, blocks, trace⟩ <;>
+      rw [blocks, trace] <;>
+      decide
 
 private theorem only_certified {st : Statement} {proof : List UInt8}
     (accepted : rules.verifyProof (rules.statementHash st) proof = true) : st ∈ certified := by
@@ -201,12 +213,12 @@ private theorem matchesCut : MatchesLandingCut rules landedA stB.input [leaf101]
 
 private theorem bindsCut : LandingCutBinding rules 0 stB.input landedA.checkpoint [leaf101] recordA := by
   constructor
-  · intro other sameHash
+  · intro other _ sameHash
     by_cases equal : other = [1]
     · simp [leaf101, leafOf, equal]
     · change cutOf 0 100 102 [1] = cutOf 0 100 102 other at sameHash
       simp [cutOf, equal] at sameHash
-  · intro elHash cometHash cursor sameHash
+  · intro elHash cometHash cursor _ _ _ sameHash
     change leafOf 101 701 801 1 = leafOf 101 elHash cometHash cursor at sameHash
     simpa [leafOf, recordA] using sameHash
 
@@ -228,7 +240,7 @@ private theorem stitched :
     (config := l1) (beacon := beacon) (tip := recordA) (generation := 0) (next := landedB)
     (input := stB.input) (leaves := [leaf101]) (proof := [1]) sound checksFI
     (Run.inboxCall (Run.start reachedQueued) (.landed (env := env) (input := stA.input)
-      (leaves := []) (proof := [1]) (by decide))) (by decide) (by decide) (by decide) bindsCut replayed
+      (leaves := []) (proof := [1]) (by decide))) widths (by decide) (by decide) (by decide) bindsCut replayed
   obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, -, head, -, keeps, -, root, run⟩ := result
   exact ⟨head, (keeps 101 (by decide)).trans (by decide), root, run⟩
 

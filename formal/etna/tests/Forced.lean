@@ -90,4 +90,25 @@ example : run long 0 blocks = none := by decide
 -- A due eligible entry with the build unavailable stops the run.
 example : run short 0 [⟨160, 2, some skip0, .unavailable⟩] = none := by decide
 
+-- The decoded Rust/EL checks reproduce the same mixed cursor trace as the spec.
+example : clientRun short 0 blocks = some [0, 1, 2, 2] := by decide
+example : run short 0 blocks = some [0, 1, 2, 2] :=
+  clientRun_refines_run (by decide : clientRun short 0 blocks = some [0, 1, 2, 2])
+
+-- No committed cursor is emitted for a retained, unavailable or mismatched singleton.
+example : builds.map (fun e ↦ clientCursor short 0 ⟨160, 2, some skip0, e⟩) =
+    [none, none, none, some 1] := by decide
+
+-- A proof may start above zero, if every authenticated anchor has no pending entry.
+private def drained : List Block := [⟨120, 1, none, .unavailable⟩, ⟨160, 2, none, .unavailable⟩]
+
+example : run short 2 drained = some [2, 2] := phaseOne_refines_run (by
+  refine ⟨rfl, ?_, rfl, ?_⟩
+  · exact ⟨Or.inl rfl, Or.inl rfl, trivial⟩
+  · intro block member
+    rcases List.mem_cons.mp member with rfl | singleton
+    · decide
+    · rw [List.mem_singleton.mp singleton]
+      decide)
+
 end Etna.ForcedRegression

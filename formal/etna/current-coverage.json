@@ -309,6 +309,21 @@
         "Etna.Design.PerBlockCommittee.decodeExtraData_iff"
       ]
     },
+    "ENC-A-29": {
+      "reason": "The four decoded ABI words at the cut fix the EL hash, Comet hash and FI cursor when the words fit. The byte regression uses vectors verified by EtnaInbox tests; hash binding uses separate Keccak assumptions.",
+      "theorems": [
+        "Etna.Design.Encoding.cutLeafPreimage_fields",
+        "Etna.Design.Land.landingCutBinding_of_keccak"
+      ]
+    },
+    "ENC-A-30": {
+      "reason": "Equality of the five outer ABI words fixes the inner digest. The ordered packed bytes32 array uniquely fixes the leaves. CutKeccakBinding names the separate assumptions for the outer and inner Keccak comparisons.",
+      "theorems": [
+        "Etna.Design.Encoding.cutHashPreimage_inner",
+        "Etna.Design.Encoding.packedCutLeaves_injective",
+        "Etna.Design.Land.landingCutBinding_of_keccak"
+      ]
+    },
     "ENC-A-10c": {
       "reason": "Bit s of missBitmap is bit s mod 8 of extraData byte 28 − s/8 for every seat s below 128.",
       "theorems": ["Etna.Design.PerBlockCommittee.encodeExtraData_missBit"]
@@ -335,8 +350,10 @@
       ]
     },
     "FI-7.2-1": {
-      "reason": "A decoded block advances by zero or one and consumes only the authenticated queue head. An overlapping accepted land resumes its certified FI trace at the actual onchain head, consumes each entry in the interval once and in order, and records the terminal cursor as the new onchain head. The guest must satisfy ExecutionChecksFI.",
+      "reason": "The decoded ABCI decisions with the EL given-list check produce the same cursor list as Forced.run. Raiko2 phase-one checks require no pending queue entry or witness and preserve the origin cursor. A successful overlapping land resumes its certified trace at the actual onchain head. Witness-capable guest wiring is still an implementation obligation.",
       "theorems": [
+        "Etna.Design.Forced.clientRun_refines_run",
+        "Etna.Design.Forced.phaseOne_refines_run",
         "Etna.Design.Forced.run_consumes_in_order",
         "Etna.Design.Forced.run_cursor_steps",
         "Etna.Design.Forced.run_drop",
@@ -580,6 +597,13 @@
       "theorems": [
         "Etna.Design.LandingSegment.accepted_landing_covered",
         "Etna.Design.LandingSegment.landed_run_covered"
+      ]
+    },
+    "PROOF-6.2-24": {
+      "reason": "A decoded two-stage trace of the certified blocks discharges ExecutionChecksFI under the same authenticated origin and gives the cursor steps used for the consumed interval. The native/SGX guest discharges this for its stationary no-witness fragment. The witness-bearing guest path is pending.",
+      "theorems": [
+        "Etna.Design.Land.executionChecksFI_of_clientRun",
+        "Etna.Design.Land.executionChecksFI_of_phaseOne"
       ]
     },
     "PROOF-6.2-33a": {

@@ -187,7 +187,7 @@ theorem overlap_settles_suffix {rules : LandRules} {guest : GuestRules}
     {generation : Nat} {tip : Checkpoint}
     (sound : VerifierSound rules guest valid) (checksFI : ExecutionChecksFI guest valid forcedInput)
     (run : Run rules config beacon genesisHeight startHash inbox calls)
-    (gen : inbox.generation = some generation)
+    (widths : GuestCutWidths rules valid) (gen : inbox.generation = some generation)
     (atTip : inbox.landingAt inbox.checkpoint = some tip)
     (pBelow : input.parentHeight < inbox.checkpoint)
     (binding : LandingCutBinding rules generation input inbox.checkpoint leaves tip)
@@ -232,7 +232,11 @@ theorem overlap_settles_suffix {rules : LandRules} {guest : GuestRules}
   let index := count - 1
   have countEq : count = index + 1 := by dsimp [index, count]; omega
   have leafInRange : index < leaves.length := by dsimp [index, count]; omega
-  have leavesEq : leaves = interiorLeaves rules segment cursors := binding.1 _ cutHash
+  have validLeaves : ∀ leaf ∈ interiorLeaves rules segment cursors, leaf < limit256 := by
+    intro leaf member
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp member
+    exact widths.1 _ _ _ _
+  have leavesEq : leaves = interiorLeaves rules segment cursors := binding.1 _ validLeaves cutHash
   have inZip : index < (segment.blocks.zip cursors).dropLast.length := by
     simpa only [leavesEq, interiorLeaves, List.length_map] using leafInRange
   have nextWithin : index + 1 < segment.blocks.length := by
@@ -267,7 +271,10 @@ theorem overlap_settles_suffix {rules : LandRules} {guest : GuestRules}
         cursors[index] := by
     rw [← leavesEq] at openedLeaf
     exact Option.some.inj (actualLeaf.symm.trans openedLeaf)
-  obtain ⟨el, comet, cursor⟩ := binding.2 _ _ _ leafEq
+  obtain ⟨blockWidths, cursorWidths⟩ := widths.2 st segment cursors executed
+  obtain ⟨elFits, cometFits⟩ := blockWidths _ (List.getElem_mem blockWithin)
+  obtain ⟨el, comet, cursor⟩ := binding.2 _ _ _ elFits cometFits
+    (cursorWidths _ (List.getElem_mem cursorWithin)) leafEq
   have firstLinks : ((segment.blocks.drop count).head?.map (·.header.lastBlockHash)) =
       some (some tip.cometHash) := by
     rw [List.head?_eq_getElem?, List.getElem?_drop, Nat.add_zero, countEq,

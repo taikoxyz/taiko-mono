@@ -10,7 +10,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 | Type       | Count | partial | supporting | deferred | design-pending | retired |
 | ---------- | ----: | ------: | ---------: | -------: | -------------: | ------: |
-| rule       |   595 |      80 |         31 |      484 |              0 |       0 |
+| rule       |   595 |      83 |         31 |      481 |              0 |       0 |
 | limitation |    36 |       0 |          0 |       36 |              0 |       0 |
 | assumption |    11 |       0 |          0 |       11 |              0 |       0 |
 | retired    |   101 |       0 |          0 |        0 |              0 |     101 |
@@ -20,9 +20,9 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | Family | Rules | partial | supporting | deferred | design-pending | retired |
 | ------ | ----: | ------: | ---------: | -------: | -------------: | ------: |
 | RECOV  |   105 |      10 |          4 |       91 |              0 |       0 |
-| ENC    |    60 |       5 |          0 |       55 |              0 |       0 |
+| ENC    |    60 |       7 |          0 |       53 |              0 |       0 |
 | CONS   |    54 |       6 |          0 |       48 |              0 |       0 |
-| PROOF  |    51 |      11 |          3 |       37 |              0 |       0 |
+| PROOF  |    51 |      12 |          3 |       36 |              0 |       0 |
 | START  |    50 |       1 |          1 |       48 |              0 |       0 |
 | STAKE  |    42 |      17 |          2 |       23 |              0 |       0 |
 | FI     |    31 |       4 |         10 |       17 |              0 |       0 |
@@ -257,7 +257,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | PROOF-6.2-21   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                 |
 | PROOF-6.2-22   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                 |
 | PROOF-6.2-23   | rule       | deferred   | CURRENT_EN-646d0894ab7865a6 |      4 |                                                                                                 |
-| PROOF-6.2-24   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                 |
+| PROOF-6.2-24   | rule       | partial    | CURRENT_EN-043c32870af8d13f |      5 | `executionChecksFI_of_clientRun`, `executionChecksFI_of_phaseOne`                               |
 | PROOF-6.2-25   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                 |
 | PROOF-6.2-26   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                 |
 | PROOF-6.2-27   | rule       | deferred   | CURRENT_EN-043c32870af8d13f |      5 |                                                                                                 |
@@ -324,7 +324,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | FI-7.1-11      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                 |
 | FI-7.1-12      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                 |
 | FI-7.1-13      | rule       | deferred   | CURRENT_EN-f3138a4a28d8137f |      6 |                                                                                                 |
-| FI-7.2-1       | rule       | partial    | CURRENT_EN-2e7fa6e510a4d3cb |      1 | `run_consumes_in_order`, `run_cursor_steps`, `run_drop` +2                                      |
+| FI-7.2-1       | rule       | partial    | CURRENT_EN-2e7fa6e510a4d3cb |      1 | `clientRun_refines_run`, `phaseOne_refines_run`, `run_consumes_in_order` +4                     |
 | FI-7.2-2       | rule       | supporting | CURRENT_EN-136c3f345da4a399 |      1 | `step_witness_matches_queue`                                                                    |
 | FI-7.2-3       | rule       | supporting | CURRENT_EN-9adaec7c6321dfed |      1 | `due_at_block_time`, `step_due_head_moves`                                                      |
 | FI-7.2-4       | rule       | deferred   | CURRENT_EN-7b9c76b4ef6a5f1a |      1 |                                                                                                 |
@@ -618,10 +618,10 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | ENC-A-24       | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
 | ENC-A-25a      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
 | ENC-A-26a      | rule       | deferred   | CURRENT_EN-1cba0cb8eab6ca24 |     27 |                                                                                                 |
-| ENC-A-29       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
+| ENC-A-29       | rule       | partial    | CURRENT_EN-815a7c445c5ef5d3 |      9 | `cutLeafPreimage_fields`, `landingCutBinding_of_keccak`                                         |
 | ENC-A-29a      | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
 | ENC-A-29b      | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
-| ENC-A-30       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
+| ENC-A-30       | rule       | partial    | CURRENT_EN-815a7c445c5ef5d3 |      9 | `cutHashPreimage_inner`, `packedCutLeaves_injective`, `landingCutBinding_of_keccak`             |
 | ENC-A-31       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
 | ENC-A-32       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
 | ENC-A-33       | rule       | deferred   | CURRENT_EN-815a7c445c5ef5d3 |      9 |                                                                                                 |
@@ -854,6 +854,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **PROOF-6.2-16**: The decoded gate compares key-power membership independently of order and requires a qualifying commit at the terminal height or a set change. In an accepted landing every block is an ancestor of a block at or above it whose commit passes that check for its own set, the same set signing every height between. Proof execution remains external.
 - **PROOF-6.2-17**: A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two commits that pass that check for one signing set share signing members with more than one third of its power. Every block of an accepted landing, and of consecutive accepted landings from the origin with the 4.3 sets, is an ancestor through last-block hashes of a block whose commit passes that check for its own set, which signs every height between. Signature verification and committee authentication are supplied interfaces.
 - **PROOF-6.2-18**: In an accepted decoded landing, each block’s validators_hash and next_validators_hash are the set hashes of the sets the landing derives for it and its successor. Across consecutive accepted landings from the origin these are the sets signingSet gives, including o + 1, o + 2 and switches between the candidate and the fallback key set. The set hash is an adapter.
+- **PROOF-6.2-24**: A decoded two-stage trace of the certified blocks discharges ExecutionChecksFI under the same authenticated origin and gives the cursor steps used for the consumed interval. The native/SGX guest discharges this for its stationary no-witness fragment. The witness-bearing guest path is pending.
 - **PROOF-6.2-33a**: The decoded floor applies to the reference block and every supplied ordinary ancestor. Header authentication and the proof-origin anchor exception remain adapter inputs.
 - **PROOF-6.2-41**: In an overlapping landing the authenticated interior cut at actual c matches that record’s EL hash, Comet hash and FI cursor. The suffix reuses this cursor and advances according to Forced.run under ExecutionChecksFI and cut binding.
 - **PROOF-6.2-47**: The decoded boundary opens the parent snapshot and the two fallback settings of its anchor at the checkpoint EL hash, for p + 2 only. L1 root authentication and inherited-anchor ancestry checks remain external.
@@ -861,7 +862,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **BACKP-6.4-1**: A decoded height accepted by the bound check has at most U blocks above the supplied checkpoint. Anchor and checkpoint authentication remain external.
 - **BACKP-6.4-2**: The target constant satisfies the decoded range for U. Encoding and config-hash binding remain external.
 - **BACKP-6.4-4**: The modeled target U = 151200 passes the range check. Deployment selection and time estimates remain external.
-- **FI-7.2-1**: A decoded block advances by zero or one and consumes only the authenticated queue head. An overlapping accepted land resumes its certified FI trace at the actual onchain head, consumes each entry in the interval once and in order, and records the terminal cursor as the new onchain head. The guest must satisfy ExecutionChecksFI.
+- **FI-7.2-1**: The decoded ABCI decisions with the EL given-list check produce the same cursor list as Forced.run. Raiko2 phase-one checks require no pending queue entry or witness and preserve the origin cursor. A successful overlapping land resumes its certified trace at the actual onchain head. Witness-capable guest wiring is still an implementation obligation.
 - **FI-7.2-2**: With c at or above the tail under the block’s anchor, an accepted block carries no witness and keeps c; otherwise it carries entry c’s witness. The storage proof under A’s stateRoot is the storageAuthenticated adapter.
 - **FI-7.2-3**: Due is one definition, which reads forcedInclusionDelay from the origin record step receives for the block’s generation, in natural-number arithmetic. With c below the tail and entry c due under that record no block keeps c, and the block-time bound takes forcedInclusionDelay and maxAnchorAge from the same record. Regressions show one entry and anchor due under one generation’s record and not under another’s. That the record is the block’s generation’s is an input.
 - **FI-7.2-5**: With c below the tail and a witness of entry c that passes the storage and raw-byte checks, an entry that is transaction 0 (the stored hash, canonical, at most 8,192 bytes) moves c to c + 1 before or after due and whatever the build returns. Reading transaction 0 of the final body, including reverts and zk aborts, is the adapter’s.
@@ -895,6 +896,8 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **ENC-A-7**: chain_id is "etna-" and 43 base64url digits, 48 ASCII characters, and distinct 256-bit digests give distinct strings. The digits are checked against RFC 4648 by the conformance vectors.
 - **ENC-A-10**: The decoder accepts exactly the 29-byte encodings, first byte 0x64, of fields that fit uint48, uint48 and uint128, and big-endian fields round-trip. Rejections by length and first byte are pinned by the conformance vectors.
 - **ENC-A-10c**: Bit s of missBitmap is bit s mod 8 of extraData byte 28 − s/8 for every seat s below 128.
+- **ENC-A-29**: The four decoded ABI words at the cut fix the EL hash, Comet hash and FI cursor when the words fit. The byte regression uses vectors verified by EtnaInbox tests; hash binding uses separate Keccak assumptions.
+- **ENC-A-30**: Equality of the five outer ABI words fixes the inner digest. The ordered packed bytes32 array uniquely fixes the leaves. CutKeccakBinding names the separate assumptions for the outer and inner Keccak comparisons.
 - **ENC-A-36a**: The preimage of n keys is 3 + 2n words, and with fallbackKeysHash keccak256 over it and keccak256 collision-free, two accepted key lists under one hash are equal. The exact bytes are pinned by the conformance vectors.
 - **STOR-B-21**: A snapshot record’s word 1 is ckX and word 2 packs ckPrefix and power; fields that fit decode back, a decoded record has no bit outside its fields, and a record with a bit at or above bit 72 makes the candidate unusable. The other words this rule lists are not covered here.
 - **STOR-B-21a**: A record with a nonzero bit of word 2 at or above bit 72 makes the candidate unusable wherever it lies. That a both-zero record is an empty seat is pinned by the conformance vectors.

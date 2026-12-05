@@ -325,6 +325,59 @@ multisig's origin latch and its subsequent node and guest checks are outside the
 specification treats unbacked L2 TAIKO and false landings separately. An accepted landing can
 still permit an unbacked token withdrawal through the bridge.
 
+## Forced inclusion at the implementation boundary
+
+The current native/SGX Raiko2 path binds original execution envelopes to the supplied range,
+strictly replays the matched blocks and checks the digest before signing. It checks the cursor
+count and increments, requires equal origin and terminal cursors, rejects every FI witness and
+opens Inbox slot 281 under every covered anchor, including inherited anchors. The queue check
+requires `tail ≤ originCursor`. These are the inputs of `PhaseOneChecks`.
+`executionChecksFI_of_phaseOne` proves that they imply `Forced.run` on the same blocks and the
+same cursor list, including when the starting cursor is nonzero.
+[Raiko2 acceptance](https://github.com/taikoxyz/raiko2/blob/acac2d949258c34ba454298e991034e21204ab95/crates/guest-common/src/etna/context.rs#L119-L145) ·
+[strict EL replay](https://github.com/taikoxyz/raiko2/blob/acac2d949258c34ba454298e991034e21204ab95/crates/guest-common/src/etna/execution.rs#L55-L88) ·
+[queue check](https://github.com/taikoxyz/raiko2/blob/acac2d949258c34ba454298e991034e21204ab95/crates/protocol-etna/src/anchor.rs#L139-L156) ·
+[SGX entry point](https://github.com/taikoxyz/raiko2/blob/acac2d949258c34ba454298e991034e21204ab95/crates/sgx-runtime/src/etna.rs#L58-L81)
+
+The witness-bearing path models the decoded Rust client's `forced::check` and
+`engine::forced::verify_forced`, followed by the cursor update in `FinalizeBlock`.
+`clientCursor_refines_step` covers the successful outcomes of the real split, and
+`executionChecksFI_of_clientRun` composes them over the exact segment. The source projection
+must supply the authenticated anchor timestamp and queue tail, the Inbox entry proved at the
+cursor, and transaction zero from the accepted execution body. The witness eligibility fields
+reflect `decode_eligible`. A completed empty singleton represents a build with the exact
+committed parent, candidate attributes and witness transaction, under the pinned EVM rules.
+Retained, incomplete and mismatched builds do not justify advancing the cursor. A witness-capable
+guest must wire this trace to its own accepted blocks and public cut cursors. The current
+Raiko2 path rejects that input before attesting to it.
+[ABCI witness classification](https://github.com/taikoxyz/taiko-mono/blob/214cf1f5113260bbeeb8751182f95789a07e2d00/packages/taiko-client-rs/crates/abci/src/forced.rs#L133-L209) ·
+[singleton confirmation](https://github.com/taikoxyz/taiko-mono/blob/214cf1f5113260bbeeb8751182f95789a07e2d00/packages/taiko-client-rs/crates/abci/src/engine/forced.rs#L38-L61) ·
+[cursor update](https://github.com/taikoxyz/taiko-mono/blob/214cf1f5113260bbeeb8751182f95789a07e2d00/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L828-L833) ·
+[pinned Alethia singleton tests](https://github.com/taikoxyz/alethia-reth/blob/aa89a01aad2f127e342e39fd069352b2e4ebcf86/crates/payload/src/builder/execution.rs#L734-L785)
+
+## Cut ABI and Keccak assumptions
+
+`cutLeafPreimage` uses four ABI words in order: height, EL hash, Comet hash and FI cursor.
+`cutHashPreimage` uses the five outer ABI words: the right-padded `ETNA_LAND_CUTS_V1`
+tag, generation, proof origin, terminal height and the Keccak digest of the ordered packed
+`bytes32[]`. Packing adds no offset or length word, and an empty array hashes the empty
+byte string. [EtnaInbox cut comparison](https://github.com/taikoxyz/taiko-mono/blob/d6161b84393dcc18656be1908c829863256f8597/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L721-L738) ·
+[outer commitment](https://github.com/taikoxyz/taiko-mono/blob/d6161b84393dcc18656be1908c829863256f8597/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L354-L372)
+
+Lean proves the bounded encodings are injective for the fields compared during overlap.
+`landingCutBinding_of_keccak` derives the earlier `LandingCutBinding` using
+`CutEncodingMatches` and `CutKeccakBinding`. The latter explicitly assumes that digest equality
+implies byte equality for the compared frontier-leaf preimages, compared outer cut preimages,
+and compared packed arrays. This models the collision-resistance requirement on those protocol
+inputs. Keccak’s implementation and cryptographic security remain external. The Solidity
+width premises prevent truncation when composing the hash and byte encodings.
+
+`tests/CutEncoding.lean` checks byte-for-byte against the pinned contract vectors. At #22286
+head `d6161b843`, Foundry ran `test_cuts_LeavesAndCutHashes`, `test_cutLeaf_fourWords` and
+`test_land_ChecksTheCutTableLeafAboveTheOrigin`. The latter exercises the actual Inbox's
+frontier leaf and statement checks. [Contract vectors](https://github.com/taikoxyz/taiko-mono/blob/d6161b84393dcc18656be1908c829863256f8597/testdata/etna_vectors/vectors.json) ·
+[Foundry range tests](https://github.com/taikoxyz/taiko-mono/blob/d6161b84393dcc18656be1908c829863256f8597/packages/protocol/test/layer1/etna/EtnaVectors.t.sol#L682-L737)
+
 ## Coverage
 
 The clause inventory is **68 partial / 558 deferred** clauses. The rule map has **77 partial /

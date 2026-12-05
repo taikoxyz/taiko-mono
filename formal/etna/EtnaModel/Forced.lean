@@ -85,6 +85,56 @@ def run (origin : GenerationOrigin) : Nat → List Block → Option (List Nat)
     | .accepted next => (run origin next blocks).map (next :: ·)
     | _ => none
 
+/-- Decoded outputs of the Rust client's `forced::check` before the singleton EL call. -/
+inductive ClientDecision | ordinary | includedEntry (index : Nat) | skippedIneligible (index : Nat)
+  | needsSkip (index : Nat)
+  deriving DecidableEq, Repr
+
+/-- The driver's classification of the accepted block body and authenticated queue witness.
+`firstCanonical` and `canonical` mean the client's `decode_eligible` succeeded. -/
+def clientCheck (origin : GenerationOrigin) (cursor : Nat) (block : Block) : Option ClientDecision :=
+  if cursor ≥ block.tail then
+    if block.witness.isNone then some .ordinary else none
+  else match block.witness with
+    | none => none
+    | some w =>
+      if w.index ≠ cursor ∨ !w.storageAuthenticated ∨ w.rawBytes > 8192 ∨
+          (w.rawBytes ≠ 0 ∧ w.rawHash ≠ w.stored.txHash) then none
+      else if included w then some (.includedEntry w.index)
+      else if !due origin block.anchorTime w.stored.timestamp then some .ordinary
+      else if w.rawHash ≠ w.stored.txHash then none
+      else if w.canonical then some (.needsSkip w.index)
+      else some (.skippedIneligible w.index)
+
+/-- A committed cursor from the client after `engine::forced::verify_forced`. A retained,
+unavailable or mismatched singleton produces no committed cursor. Any returned empty result has
+already matched the candidate's header and was built on its parent from the given list `[tx]`. -/
+def clientCursor (origin : GenerationOrigin) (cursor : Nat) (block : Block) : Option Nat :=
+  match clientCheck origin cursor block with
+  | none => none
+  | some .ordinary => some cursor
+  | some (.includedEntry _) | some (.skippedIneligible _) => some (cursor + 1)
+  | some (.needsSkip _) =>
+    if block.execution = .completedEmpty then some (cursor + 1) else none
+
+/-- Replay the committed results of the client's two-stage FI validation, in block order. -/
+def clientRun (origin : GenerationOrigin) : Nat → List Block → Option (List Nat)
+  | _, [] => some []
+  | cursor, block :: rest => (clientCursor origin cursor block).bind fun after ↦
+    (clientRun origin after rest).map (after :: ·)
+
+/-- Cursor bounds checked by Raiko2's range projection, starting with the proof-origin cursor. -/
+def CursorSteps : Nat → List Nat → Prop
+  | _, [] => True
+  | cursor, after :: rest => (after = cursor ∨ after = cursor + 1) ∧ CursorSteps after rest
+
+/-- The successful FI checks of Raiko2's phase-one native/SGX acceptance. Queue tails are opened
+from the same per-block authenticated anchors, and the projections bind original blob/body data.
+This policy accepts a nonzero starting cursor when every anchor's tail has already reached it. -/
+def PhaseOneChecks (cursor : Nat) (blocks : List Block) (cursors : List Nat) : Prop :=
+  cursors.length = blocks.length ∧ CursorSteps cursor cursors ∧ cursors.getLastD cursor = cursor ∧
+  ∀ block ∈ blocks, block.tail ≤ cursor ∧ block.witness = none
+
 /-- The entry indexes a run consumed, in block order, given the cursors `run` returned: the
 witness index of each block that moved the cursor. -/
 def consumed : Nat → List Block → List Nat → List Nat

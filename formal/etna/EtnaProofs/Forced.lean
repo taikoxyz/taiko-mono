@@ -243,4 +243,87 @@ theorem run_serves_due_head {origin : GenerationOrigin} {c : Nat} {blocks : List
     | succ i =>
       exact ih hr i blk before wit (by simpa using hb) (by simpa using hc) nonempty hw isDue
 
+/-- Accepted decoded Rust classification plus the matched singleton result yields the spec cursor. -/
+theorem clientCursor_refines_step {origin : GenerationOrigin} {cursor after : Nat} {block : Block}
+    (accepted : clientCursor origin cursor block = some after) :
+    step origin cursor block.tail block.anchorTime block.witness block.execution = .accepted after := by
+  by_cases empty : block.tail ≤ cursor
+  · by_cases absent : block.witness.isNone = true <;>
+      simp_all [clientCursor, clientCheck, step]
+  · cases opened : block.witness with
+    | none => simp [clientCursor, clientCheck, empty, opened] at accepted
+    | some w =>
+      simp only [clientCursor, clientCheck, step, empty, ite_false, opened] at accepted ⊢
+      by_cases invalid : w.index ≠ cursor ∨ (!w.storageAuthenticated) = true ∨
+          w.rawBytes > 8192 ∨ (w.rawBytes ≠ 0 ∧ w.rawHash ≠ w.stored.txHash)
+      · simp only [invalid, ite_true, reduceCtorEq] at accepted
+      · simp only [invalid, ite_false] at accepted ⊢
+        by_cases retain : included w = true
+        · simp only [retain, ite_true, Option.some.injEq, Result.accepted.injEq] at accepted ⊢
+          exact accepted
+        · rw [ite_eq_right retain] at accepted ⊢
+          by_cases early : (!due origin block.anchorTime w.stored.timestamp) = true
+          · simp only [early, ite_true, Option.some.injEq, Result.accepted.injEq] at accepted ⊢
+            exact accepted
+          · rw [ite_eq_right early] at accepted ⊢
+            by_cases changed : w.rawHash ≠ w.stored.txHash
+            · rw [ite_eq_left changed] at accepted
+              contradiction
+            · simp only [changed, ite_false] at accepted ⊢
+              cases h : w.canonical <;> cases result : block.execution <;> simp_all
+
+/-- A trace of committed client FI decisions yields exactly the specification's cursor trace. -/
+theorem clientRun_refines_run {origin : GenerationOrigin} {cursor : Nat} {blocks : List Block}
+    {cursors : List Nat} (accepted : clientRun origin cursor blocks = some cursors) :
+    run origin cursor blocks = some cursors := by
+  induction blocks generalizing cursor cursors with
+  | nil => simpa only [run, clientRun] using accepted
+  | cons block rest ih =>
+    change (clientCursor origin cursor block).bind (fun after ↦
+      (clientRun origin after rest).map (after :: ·)) = some cursors at accepted
+    obtain ⟨after, checked, result⟩ := Option.bind_eq_some_iff.mp accepted
+    obtain ⟨tail, remaining, rfl⟩ := Option.map_eq_some_iff.mp result
+    simp only [run, clientCursor_refines_step checked, ih remaining, Option.map_some]
+
+private theorem cursorSteps_last_ge {cursor : Nat} {cursors : List Nat}
+    (steps : CursorSteps cursor cursors) : cursor ≤ cursors.getLastD cursor := by
+  induction cursors generalizing cursor with
+  | nil => simp
+  | cons after rest ih =>
+    rw [List.getLastD_cons]
+    exact Nat.le_trans (by rcases steps.1 with h | h <;> omega) (ih steps.2)
+
+private theorem phaseOne_stationary {cursor : Nat} {cursors : List Nat}
+    (steps : CursorSteps cursor cursors) (terminal : cursors.getLastD cursor = cursor) :
+    cursors = List.replicate cursors.length cursor := by
+  induction cursors generalizing cursor with
+  | nil => rfl
+  | cons after rest ih =>
+    have lower := cursorSteps_last_ge steps.2
+    rw [List.getLastD_cons] at terminal
+    have unchanged : after = cursor := by rcases steps.1 with h | h <;> omega
+    subst after
+    rw [List.length_cons, List.replicate_succ]
+    exact congrArg (List.cons cursor) (ih steps.2 terminal)
+
+private theorem run_no_pending {origin : GenerationOrigin} {cursor : Nat} {blocks : List Block}
+    (idle : ∀ block ∈ blocks, block.tail ≤ cursor ∧ block.witness = none) :
+    run origin cursor blocks = some (List.replicate blocks.length cursor) := by
+  induction blocks with
+  | nil => rfl
+  | cons block rest ih =>
+    obtain ⟨bound, absent⟩ := idle block (by simp)
+    rw [run]
+    simp only [step, bound, ite_true, absent, Option.isNone_none]
+    rw [ih (fun b member ↦ idle b (List.mem_cons_of_mem _ member))]
+    rfl
+
+/-- Raiko2's matched block and cursor checks discharge FI for its no-pending-queue fragment. -/
+theorem phaseOne_refines_run {origin : GenerationOrigin} {cursor : Nat} {blocks : List Block}
+    {cursors : List Nat} (checked : PhaseOneChecks cursor blocks cursors) :
+    run origin cursor blocks = some cursors := by
+  obtain ⟨count, steps, terminal, idle⟩ := checked
+  rw [phaseOne_stationary steps terminal, count]
+  exact run_no_pending idle
+
 end Etna.Design.Forced

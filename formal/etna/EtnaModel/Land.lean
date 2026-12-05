@@ -1,6 +1,7 @@
 import EtnaModel.L2StakingProtocol
 import EtnaModel.LandingSegment
 import EtnaModel.Forced
+import EtnaModel.Encoding
 
 /-! The L1 `land` transition (6.1) on the Inbox slice of `L2StakingProtocol`, the calls that
 reach an Inbox state from the start write, and the premises that say what a verified landing
@@ -187,13 +188,41 @@ def ExecutionChecksFI (guest : GuestRules) (valid : ExecutionValid)
     valid st segment cursors →
     Forced.run origin st.origin.cursor (segment.blocks.map (forcedInput st)) = some cursors
 
-/-- Binding for this transaction's cut vector and the actual frontier leaf. These are the two
-Keccak/encoding assumptions needed to recover the corresponding decoded fields. -/
+/-- Correspondence between the cut hash adapters and the Solidity ABI bytes. -/
+def CutEncodingMatches (rules : LandRules) (keccak : Encoding.Keccak256) : Prop :=
+  rules.cutLeaf = Encoding.hashCutLeaf keccak ∧ rules.cutHash = Encoding.hashCut keccak
+
+/-- No collision is used in this transaction's three comparisons: the frontier leaf, the
+outer cut commitment, and the packed inner array. Candidates are ABI encodings of decoded cuts. -/
+def CutKeccakBinding (keccak : Encoding.Keccak256) (generation : Nat) (input : LandInput)
+    (c : Nat) (leaves : List Hash) (tip : Checkpoint) : Prop :=
+  let packed := Encoding.packedCutLeaves leaves
+  let outer := Encoding.cutHashPreimage generation input.parentHeight input.lastHeight
+  (∀ other, (∀ leaf ∈ other, leaf < limit256) →
+    let candidate := Encoding.packedCutLeaves other
+    Encoding.KeccakBinds keccak (outer (keccak packed)) (outer (keccak candidate)) ∧
+    Encoding.KeccakBinds keccak packed candidate) ∧
+  (∀ elHash cometHash cursor, elHash < limit256 → cometHash < limit256 → cursor < limit256 →
+      Encoding.KeccakBinds keccak
+        (Encoding.cutLeafPreimage c tip.elHash tip.cometHash tip.cursor)
+        (Encoding.cutLeafPreimage c elHash cometHash cursor))
+
+/-- Guest decoders supply bytes32 block hashes and uint cursors. The cut hashes also fit bytes32. -/
+def GuestCutWidths (rules : LandRules) (valid : ExecutionValid) : Prop :=
+  (∀ height elHash cometHash cursor, rules.cutLeaf height elHash cometHash cursor < limit256) ∧
+  ∀ st segment cursors, valid st segment cursors →
+    (∀ block ∈ segment.blocks, block.elHash < limit256 ∧ block.cometHash < limit256) ∧
+    (∀ cursor ∈ cursors, cursor < limit256)
+
+/-- Binding for this transaction's decoded cut vector and actual frontier leaf. The candidate
+values come from bytes32 digests and uint fields, so the same bytes cannot be read as wider Nats. -/
 def LandingCutBinding (rules : LandRules) (generation : Nat) (input : LandInput)
     (c : Nat) (leaves : List Hash) (tip : Checkpoint) : Prop :=
-  (∀ other, rules.cutHash generation input.parentHeight input.lastHeight leaves =
+  (∀ other, (∀ leaf ∈ other, leaf < limit256) →
+      rules.cutHash generation input.parentHeight input.lastHeight leaves =
       rules.cutHash generation input.parentHeight input.lastHeight other → leaves = other) ∧
-  (∀ elHash cometHash cursor, rules.cutLeaf c tip.elHash tip.cometHash tip.cursor =
+  (∀ elHash cometHash cursor, elHash < limit256 → cometHash < limit256 → cursor < limit256 →
+      rules.cutLeaf c tip.elHash tip.cometHash tip.cursor =
       rules.cutLeaf c elHash cometHash cursor →
       elHash = tip.elHash ∧ cometHash = tip.cometHash ∧ cursor = tip.cursor)
 
