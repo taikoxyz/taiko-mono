@@ -13,38 +13,6 @@ fields only, both under [Staking and the fallback key set](#staking-and-the-fall
 input exactly: a decoder consumes all of its input and rejects trailing bytes, as the reject cases
 below require.
 
-Schema 12 follows the spec revision that gives each slot-290 origin record a fifth word, the slot
-282 word (`forcedInclusionDelay`, `maxAnchorAge`) as it was when the record was written, which
-nodes, guests and the Inbox's schedule calls read instead of slot 282. Changed in schema 12: each
-`origin_words` item has a `forced_inclusion_config` object (`forced_inclusion_delay`,
-`max_anchor_age` and the packed `word`), and each `layout.inbox.origin_slots` item lists five
-slots. Added in schema 12: `packed_words.inbox_290_word5` and `layout.inbox.packing.origin_word5`,
-which pack exactly as slot 282 does. The reference `min_stake` is now 1,000,000 TAIKO, so the
-values derived from it (the block-start cases, `full_128` and the staking calldata) changed too.
-
-Schema 11 follows the spec revision that releases a seat after `missReleaseLimit` consecutive
-misses and no longer resets the miss count at a penalty. Added in schema 11:
-`deployment.miss_release_limit` and `on_block_start.deployment.miss_release_limit`, which an
-`on_block_start` case's `overrides` may set. Changed: a penalized seat keeps its count in
-`expect.miss_counts`, prior calls may take penalties (never a release), `expect.penalty_total` is
-what the call itself sends, and six cases cover the repeated penalty and the release.
-
-Schema 10 follows the spec revision that moves staking to the L2 `EtnaStaking` contract, which the
-EL calls at the start of every block, and gives the Inbox a fallback key set and a
-`minTotalStake` that the DAO sets. Removed in schema 10: the registry (`registry_entries`,
-`layout.registry`, `deployment.registry` and the registry's packed words), committee selection
-(`committee_sets`), `committee_config` (now `config`: four words over the L2 chain id, the staking
-proxy and U), the delayed top-up activation (`activate_top_up`, `top_up_activated`), recovery
-exclusions, the committee snapshot in statements and `LandInput`, and the Inbox slot names
-`genesis_committee_record_hash` (278), `genesis_cutoff` (279) and `active_committee_snapshot`
-(284). `land_statements[].inputs.committee_config_hash` and
-`layout.inbox.slots.committee_config_hash` are now `config_hash`. Added in schema 10:
-`fallback_keys`, `staking_layout`, `miss_bitmap`, `candidate` and `on_block_start` (see
-[Staking and the fallback key set](#staking-and-the-fallback-key-set)). `val_state_chains` has no
-epochs: FinalizeBlock may return validator updates at any height, so `epoch_length` and the
-updates' `epoch` are gone; two chains start from a genesis of fallback keys at power 1, and
-`max_committee` is 128 members, the most that any set that signs a block has.
-
 `governance_abi` encodes calldata, each entry labelled with its `contract` (`inbox` or `staking`):
 the Inbox's nonce/deadline-bound recovery `recover(expectedGeneration, expectedC,
 expectedRecoveryNonce, validUntil, fiToClear, rules)`, explicit recovery invalidation, the rules
@@ -86,10 +54,6 @@ EL hash `0x1111…11` and that validator-state hash, which hashes to
 `0x381ceb5a317bd34b0b19b9972191a994c384b4873a3694cfd46cb155c7d8b451`. Only the app hash commits
 the validator state: no cut leaf, slot 285 record or statement holds it (ENC-A-29a.m), and L1
 never reads it.
-LandInput has seven fields, slot 285 records have three words, cut leaves have four words, and
-statements have 19 words (608 bytes). A landing carries one leaf for every height strictly
-between p and h, so there is no landing grid.
-The `0x06` envelope is unchanged; extraData is 29 bytes and ends with the block's missBitmap.
 
 ## Sections
 
@@ -177,7 +141,7 @@ FinalizeBlock returns. Its hash enters only the app hash (`app_hashes`); no land
   2^48 + (i mod 64) − 32; member 127 takes the rest of the total, 3969·2^48 + 94, so 63 pairs of
   equal power each order by address. It lists the hash at genesis and one height later, both
   proposers, the first and last three rows of each set and the preimage size (33,024 bytes), not
-  all 512 rows: the hash pins every row, and the family keeps the sampled shape it had before.
+  all 512 rows: the hash pins every row.
   Rebuild the sets from the rules and compare the hash; the rows shown and the proposers locate a
   mismatch.
 
@@ -215,8 +179,7 @@ bytes. A present all-zero hash is encoded unchanged. Only two empty hashes with 
 nil BlockID. The zero-hash cases include complete non-nil BlockIDs and partial BlockIDs with
 total 0, including either or both hashes present. `votegen/` passes these raw fields to stock
 CometBFT without normalization; the independent Python encoder and Solidity tests compare the
-resulting sign bytes and signatures. The 23 earlier sign-byte strings and signatures are
-unchanged; their absent hash inputs now use `"0x"` explicitly.
+resulting sign bytes and signatures.
 
 `votes.slash_abi` pins the staking contract's `slashDoubleSign` signature, selector and
 calldata of the zero-parts-hash conflict; `governance_abi.slash_double_sign` repeats it.
