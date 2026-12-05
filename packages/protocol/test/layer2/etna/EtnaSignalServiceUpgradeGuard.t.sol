@@ -16,11 +16,8 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 import { Layer2Test } from "test/layer2/Layer2Test.sol";
 import { LegacySignalService } from "test/shared/signal/LegacySignalService.sol";
 
-/// @dev The readiness proposal's L2 message (Etna SWITCH.md section 3, ANCHORLESS.md section 8,
-/// step 3), relayed through the real L2 Bridge to the real `DelegateController`. It upgrades a
-/// real `SignalService` proxy on the pre-Etna (flat layout) implementation, whose syncer is a real
-/// `Anchor` proxy, with the canonical EIP-4788 contract etched. Every failed check reverts the
-/// whole batch: the message stays retriable and the proxy keeps its implementation.
+/// @dev The readiness proposal's L2 message (SWITCH.md section 3), relayed through the real L2
+/// Bridge and `DelegateController` to a pre-Etna `SignalService` proxy.
 contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
     uint64 private constant UNZEN_TIME = 1_800_000_000;
     uint64 private constant ETNA_TIME = 1_800_000_012;
@@ -28,12 +25,10 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
     address private constant GOLDEN_TOUCH = 0x0000777735367b36bC9B61C50022d9D0700dB4Ec;
     address private constant BEACON_ROOTS = 0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02;
     address private constant SYSTEM_ADDRESS = 0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE;
-    /// @dev Runtime code of the canonical EIP-4788 contract, as deployed on Ethereum mainnet and
-    /// installed by `script/layer2/build_etna_genesis.py`.
+    /// @dev Canonical EIP-4788 runtime, as on Ethereum mainnet.
     bytes private constant BEACON_ROOTS_CODE =
         hex"3373fffffffffffffffffffffffffffffffffffffffe14604d57602036146024575f5ffd5b5f35801560495762001fff810690815414603c575f5ffd5b62001fff01545f5260205ff35b5f5ffd5b62001fff42064281555f359062001fff015500";
-    /// @dev Answers every call with 32 zero bytes: a nonzero, non-canonical runtime whose read
-    /// alone would pass.
+    /// @dev Non-canonical runtime that answers every call with 32 zero bytes.
     bytes private constant ZERO_ROOT_CODE = hex"5f5f5260205ff3";
 
     address private daoController = randAddress();
@@ -93,8 +88,7 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
     // The message
     // ---------------------------------------------------------------
 
-    /// @dev In a block before Etna the message installs the Etna implementation; the `Anchor`
-    /// keeps saving checkpoints until the fork (vector 5.w) and saves none from then on (5.x).
+    /// @dev Vectors 5.w and 5.x.
     function test_readinessMessage_UpgradesTheSignalServiceInABlockBeforeEtna() external onTaiko {
         _unzenBlock(UNZEN_TIME);
         _assertStatus(_relay(_actions(preEtnaImpl, etnaImpl)), IBridge.Status.DONE);
@@ -113,8 +107,6 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         SignalService(tSignalService).saveCheckpoint(_checkpoint(1001));
     }
 
-    /// @dev A superseded message relayed after its replacement executed finds another
-    /// implementation installed.
     function test_readinessMessage_RevertWhen_TheProxyNoLongerUsesThePreEtnaImplementation()
         external
         onTaiko
@@ -132,9 +124,7 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         assertEq(EssentialContract(tSignalService).impl(), replacementImpl);
     }
 
-    /// @dev Vector 3.h: the upgrade cannot execute while EIP-4788 has no code on L2, or code
-    /// other than the canonical runtime. Once the canonical contract is in place, the same
-    /// message is retried.
+    /// @dev Vector 3.h.
     function test_readinessMessage_RevertWhen_Eip4788CodeIsMissingOrNotCanonical()
         external
         onTaiko
@@ -162,7 +152,6 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         assertEq(EssentialContract(tSignalService).impl(), etnaImpl);
     }
 
-    /// @dev Without the engine's EIP-4788 write for this block, the read reverts.
     function test_readinessMessage_RevertWhen_TheBlockRecordedNoEip4788Root() external onTaiko {
         _unzenBlock(UNZEN_TIME);
         vm.warp(UNZEN_TIME + 1);
@@ -171,8 +160,6 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         );
     }
 
-    /// @dev In an Etna block the upgraded `SignalService` would reject every checkpoint the
-    /// `Anchor` saves, so the precondition requires a zero root for the current timestamp.
     function test_readinessMessage_RevertWhen_ExecutedInAnEtnaBlock() external onTaiko {
         _etnaBlock(ETNA_TIME);
         _expectRetriable(
@@ -180,7 +167,6 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         );
     }
 
-    /// @dev The upgrade installs an implementation other than the one the postcondition expects.
     function test_readinessMessage_RevertWhen_TheUpgradeInstallsAnotherImplementation()
         external
         onTaiko
@@ -193,8 +179,7 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         _expectRetriable(actions, EtnaSignalServiceUpgradeGuard.UnexpectedImplementation.selector);
     }
 
-    /// @dev Vector 5.v: an L2 implementation with `usesBeaconRoots` false, such as the L1
-    /// configuration, never closes its checkpoint store.
+    /// @dev Vector 5.v.
     function test_readinessMessage_RevertWhen_TheNewImplementationDoesNotUseBeaconRoots()
         external
         onTaiko
@@ -208,8 +193,7 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         );
     }
 
-    /// @dev The Unzen `SignalService`, which stores block hashes, has no `usesBeaconRoots()`: the
-    /// postcondition's read reverts, so the message stays retriable and the proxy unchanged.
+    /// @dev The Unzen `SignalService` has no `usesBeaconRoots()`, so the read reverts.
     function test_readinessMessage_RevertWhen_TheNewImplementationIsNotTheEtnaSignalService()
         external
         onTaiko
@@ -225,8 +209,6 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         assertEq(tDelegateController.lastExecutionId(), 0);
     }
 
-    /// @dev The upgrade installs the expected address, but the postcondition pins another code
-    /// hash than the one the implementation holds.
     function test_readinessMessage_RevertWhen_TheImplementationHasAnotherCodeHash()
         external
         onTaiko
@@ -241,7 +223,6 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         _expectRetriable(actions, EtnaSignalServiceUpgradeGuard.UnexpectedCodeHash.selector);
     }
 
-    /// @dev Upgrading before the precondition runs makes the precondition fail.
     function test_readinessMessage_RevertWhen_TheActionsAreReordered() external onTaiko {
         _unzenBlock(UNZEN_TIME);
         Controller.Action[] memory actions = _actions(preEtnaImpl, etnaImpl);
@@ -253,8 +234,7 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev Deploys a real `Anchor` proxy and a real `SignalService` proxy on the pre-Etna
-    /// implementation that name each other, both owned by the `DelegateController`.
+    /// @dev Deploys `Anchor` and pre-Etna `SignalService` proxies that name each other.
     function _deployAnchorAndSignalService() private {
         address signalService =
             vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 3);
@@ -307,9 +287,6 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         });
     }
 
-    /// @dev Expects the batch to revert with `_error`, through the `DelegateController`'s own
-    /// execution, then relays it as a message: the message stays retriable, the proxy keeps the
-    /// pre-Etna implementation and the execution ID does not move.
     function _expectRetriable(Controller.Action[] memory _actions_, bytes4 _error) private {
         _expectBatchReverts(_actions_, _error);
         _assertStatus(_relay(_actions_), IBridge.Status.RETRIABLE);
@@ -339,7 +316,7 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         _assertStatus(tBridge.messageStatus(tBridge.hashMessage(_message_)), status_);
     }
 
-    /// @dev The L1 DAO controller's message with execution ID 0, which has no next-ID dependency.
+    /// @dev Execution ID 0 has no next-ID dependency.
     function _message(Controller.Action[] memory _actions_)
         private
         returns (IBridge.Message memory message_)
@@ -356,17 +333,14 @@ contract EtnaSignalServiceUpgradeGuardTest is Layer2Test {
         );
     }
 
-    /// @dev Starts a block before Etna at `_timestamp`: its EIP-4788 call records a zero root.
     function _unzenBlock(uint64 _timestamp) private {
         _recordBeaconRoot(_timestamp, bytes32(0));
     }
 
-    /// @dev Starts an Etna block at `_timestamp`: its EIP-4788 call records its anchor's root.
     function _etnaBlock(uint64 _timestamp) private {
         _recordBeaconRoot(_timestamp, L1_STATE_ROOT);
     }
 
-    /// @dev Records `_root` for `_timestamp` the way the EIP-4788 system call does.
     function _recordBeaconRoot(uint64 _timestamp, bytes32 _root) private {
         vm.warp(_timestamp);
         vm.prank(SYSTEM_ADDRESS);

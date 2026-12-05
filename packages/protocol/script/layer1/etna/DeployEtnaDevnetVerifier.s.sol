@@ -8,13 +8,9 @@ import { SecureSgxVerifier } from "src/layer1/verifiers/SecureSgxVerifier.sol";
 import { SGX_INSTANCE_EXPIRY } from "src/layer1/verifiers/SgxVerifier.sol";
 
 /// @title DeployEtnaDevnetVerifier
-/// @notice Deploys a dedicated Etna devnet composition configured with only SecureSgxVerifier.
-/// @dev MUST NOT be used on mainnet or public testnets.
-///
-/// @dev Requires PRIVATE_KEY, CONTRACT_OWNER, L1_CHAIN_ID, L2_CHAIN_ID, DCAP_ATTESTATION,
-/// SGX_REGISTRAR and SGX_INSTANCE_VALIDITY_DELAY in seconds. The trusted registrar vouches for
-/// quote freshness. The script leaves the enclave trust policy and instance registry at their
-/// constructor defaults. Inbox configuration is a separate operation.
+/// @notice Deploys an Etna devnet proof verifier with only SecureSgxVerifier enabled.
+/// @dev Devnets only. Requires PRIVATE_KEY, CONTRACT_OWNER, L1_CHAIN_ID, L2_CHAIN_ID,
+/// DCAP_ATTESTATION, SGX_REGISTRAR and SGX_INSTANCE_VALIDITY_DELAY (seconds).
 /// @custom:security-contact security@taiko.xyz
 contract DeployEtnaDevnetVerifier is Script {
     /// @notice Settings for the dedicated SGX sub-verifier.
@@ -56,10 +52,10 @@ contract DeployEtnaDevnetVerifier is Script {
     // Internal Functions
     // ---------------------------------------------------------------
 
-    /// @dev Validates the deployment configuration before broadcasting the two deployments.
-    /// @param _config The connected-chain settings and SGX sub-verifier settings.
+    /// @dev Validates the configuration before broadcasting.
+    /// @param _config The deployment settings.
     /// @param _privateKey The deployer's signing key.
-    /// @return verifiers_ The new SGX sub-verifier and composed verifier addresses.
+    /// @return verifiers_ The deployed addresses.
     function _deploy(
         DeploymentConfig memory _config,
         uint256 _privateKey

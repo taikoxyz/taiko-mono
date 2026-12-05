@@ -22,19 +22,13 @@ import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
 
 /// @title DeployEtnaDevnetTest
-/// @notice Runs `DeployEtnaDevnet` in the owner-initialized order (spec 10 steps 1 and 5): the
-/// Inbox proxy on its bootstrap implementation with the SignalService authorizing it, then the
-/// Inbox implementation, with the proxy owner's upgrade-and-initialize call.
-/// @dev The base stack stays on its bootstrap implementation and is not used.
+/// @notice Runs `DeployEtnaDevnet` in the owner-initialized order (spec 10).
 contract DeployEtnaDevnetTest is EtnaInboxTestBase {
-    /// @dev The script's deployment key.
     uint256 private constant _DEPLOYER_PK = 0xe7aa;
 
-    /// @dev The ERC-1967 implementation slot.
     bytes32 private constant _IMPLEMENTATION_SLOT =
         bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1);
 
-    /// @dev The proof bytes of the landing; the mock verifier ignores them.
     bytes private constant _PROOF = "etna proof";
 
     DeployEtnaDevnet private _deployment;
@@ -51,10 +45,8 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         return false;
     }
 
-    /// @dev Environment variables are process-wide, so these script scenarios run serially in
-    /// one test instead of racing each other in Foundry's parallel test executor. Together they
-    /// deploy the stack about ten times, beyond one test's 80M block gas limit, so gas is not
-    /// metered; the gas suites measure the contracts.
+    /// @dev Environment variables are process-wide, so the scenarios run serially in one test;
+    /// gas is unmetered because ten deployments exceed the 80M block gas limit.
     function test_deployment_OrderAndRejections() external {
         vm.pauseGasMetering();
         _deploysTheBootstrapProxyFirst();
@@ -79,9 +71,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertTrue(vm.revertToState(snapshot));
     }
 
-    /// @dev Sets every variable the script reads. `ETNA_UNSETTLED_LIMIT` is empty, which the
-    /// script reads as unset; `INBOX_PROXY` and `SIGNAL_SERVICE` are zero until a scenario
-    /// deploys the proxy. The fallback keys and `minTotalStake` are `_defaultInitParams()`'s.
     function _setEnvironment() private {
         vm.setEnv("PRIVATE_KEY", vm.toString(_DEPLOYER_PK));
         vm.setEnv("CONTRACT_OWNER", vm.toString(address(0)));
@@ -125,9 +114,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(EssentialContract(proxy).owner(), Bob, "configured owner");
         assertEq(SignalService(signals).owner(), Bob, "SignalService owner");
         assertEq(SignalService(signals).pauser(), address(0), "no pauser besides the owner");
-        // The root-only `EtnaSignalService` in its L1 configuration.
         assertFalse(EtnaSignalService(signals).usesBeaconRoots(), "usesBeaconRoots");
-        // Only the Inbox proxy may save checkpoints, before and after its upgrade.
         ICheckpointStore.Checkpoint memory checkpoint = ICheckpointStore.Checkpoint({
             blockNumber: 1, blockHash: bytes32(uint256(1)), stateRoot: bytes32(uint256(2))
         });
@@ -169,7 +156,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         _landBlockSix(inbox, SignalService(signals));
     }
 
-    /// @dev The documented verifier and Inbox scripts connect without a mock proof gate.
     function _dedicatedVerifierInitializesAndLands() private withEnvironment {
         SecureSgxVerifier sgx = _deployDedicatedVerifier();
         address proxy = _deployProxy();
@@ -188,7 +174,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         _landBlockSixWithSgx(inbox, signals, sgx, id, key);
     }
 
-    /// @dev An existing initialized Inbox needs a bare upgrade, preserving its landed and FI state.
     function _initializedInboxChangesOnlyVerifier() private withEnvironment {
         address proxy = _deployProxy();
         SignalService signals = SignalService(vm.envAddress("SIGNAL_SERVICE"));
@@ -249,8 +234,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(signals.getCheckpoint(6).stateRoot, keccak256("Etna L2 state 6"));
     }
 
-    /// @dev The fixture supplies every verifier script input; no wallet is read from the caller.
-    /// @return sgx_ The dedicated SGX sub-verifier connected to the environment's composition.
+    /// @return sgx_ The dedicated SGX sub-verifier.
     function _deployDedicatedVerifier() private returns (SecureSgxVerifier sgx_) {
         vm.setEnv("PRIVATE_KEY", vm.toString(_DEPLOYER_PK));
         vm.setEnv("CONTRACT_OWNER", vm.toString(_scriptDeployer));
@@ -263,9 +247,8 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         sgx_ = SecureSgxVerifier(verifiers.sgxReth);
     }
 
-    /// @dev Includes nonempty mapping records as well as queue pointers and generation state.
-    /// @param _inbox The initialized Inbox whose persistent state is checked.
-    /// @return The hash of the relevant generation, landing and FI state.
+    /// @param _inbox The initialized Inbox.
+    /// @return The hash of its generation, landing and FI state.
     function _persistentStateHash(EtnaInbox _inbox) private view returns (bytes32) {
         (uint48 head, uint48 tail) = _inbox.getForcedInclusionState();
         return keccak256(
@@ -321,9 +304,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         _assertGenesis(EtnaInbox(proxy), SignalService(signals));
     }
 
-    /// @dev On a new network the EtnaStaking proxy is the genesis predeploy, so ETNA_STAKING must
-    /// be the generator's address for L2_CHAIN_ID: another chain's address, the zero address and
-    /// a changed L2_CHAIN_ID are all rejected before anything is broadcast.
     function _RevertWhen_EtnaStakingIsNotTheGeneratorAddress() private withEnvironment {
         address proxy = _deployProxy();
         bytes4 mismatch = DeployEtnaDevnet.EtnaStakingMismatch.selector;
@@ -343,8 +323,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         _expectRejectedBeforeBroadcast(proxy, DeployEtnaDevnet.L1ChainIdMismatch.selector);
     }
 
-    /// @dev Step 1 fixes the L2 SignalService in the L1 SignalService, so it runs only on the
-    /// configured L1 and only with the generator's SignalService address for L2_CHAIN_ID.
     function _RevertWhen_ProxyStepOnAnotherL1OrRemote() private withEnvironment {
         vm.setEnv("L1_CHAIN_ID", vm.toString(block.chainid + 1));
         vm.expectRevert(DeployEtnaDevnet.L1ChainIdMismatch.selector);
@@ -363,7 +341,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         _deployment.deployInboxProxy();
     }
 
-    /// @dev The derivation matches the generator's addresses and the live networks'.
     function test_l2SignalServiceAddress_MatchesTheGenerator() external {
         assertEq(
             _deployment.l2SignalServiceAddress(L2_CHAIN_ID),
@@ -385,8 +362,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         _deployment.l2SignalServiceAddress(0);
     }
 
-    /// @dev The EtnaStaking proxy address matches the genesis generator's
-    /// `getConstantAddress(chainId, 10003)`.
     function test_l2EtnaStakingAddress_MatchesTheGenerator() external {
         assertEq(
             _deployment.l2EtnaStakingAddress(167_001),
@@ -414,9 +389,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         _expectRejectedBeforeBroadcast(proxy, DeployEtnaDevnet.SignalServiceHasNoCode.selector);
     }
 
-    /// @dev U defaults to 151,200 when ETNA_UNSETTLED_LIMIT is unset, empty or zero, and the
-    /// implementation's constructor rejects a set value above 262,144; then 3,601, which is not a
-    /// multiple of 6, initializes, so the limit was the only fault.
+    /// @dev 3,601 is not a multiple of 6, so its success shows the limit was the only fault.
     function _RevertWhen_UnsettledLimitInvalid() private withEnvironment {
         assertEq(_deployment.DEFAULT_UNSETTLED_LIMIT(), 151_200, "default U");
         address proxy = _deployProxy();
@@ -434,9 +407,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(EtnaInbox(proxy).unsettledLimit(), 3601, "explicit U");
     }
 
-    /// @dev A set but malformed CONTRACT_OWNER or ETNA_UNSETTLED_LIMIT reverts before anything is
-    /// broadcast instead of falling back to the deployer or to the default U; an empty
-    /// CONTRACT_OWNER still means the deployer.
     function _RevertWhen_OptionalVariableMalformed() private withEnvironment {
         vm.setEnv("CONTRACT_OWNER", "0xB0b");
         _expectMalformedRejected(
@@ -454,9 +424,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         );
     }
 
-    /// @dev `init`'s fallback key list comes from ETNA_FALLBACK_KEYS, comma-separated 33-byte
-    /// compressed keys in hex, and its threshold from ETNA_MIN_TOTAL_STAKE; an entry of 32 bytes
-    /// reverts.
     function _initCallReadsFallbackKeysAndMinTotalStake() private withEnvironment {
         uint256[] memory pks = new uint256[](2);
         (pks[0], pks[1]) = (1, 2);
@@ -484,13 +451,11 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev The 33-byte compressed form `ckPrefix ‖ ckX` of `_key` in 0x-prefixed hex.
     function _hexKey(IEtnaInbox.FallbackKey memory _key) private pure returns (string memory) {
         return vm.toString(abi.encodePacked(_key.ckPrefix, _key.ckX));
     }
 
-    /// @dev Runs the first deployment step, the Inbox proxy with its SignalService, and exports
-    /// both addresses.
+    /// @dev Runs step 1 and exports INBOX_PROXY and SIGNAL_SERVICE.
     function _deployProxy() private returns (address proxy_) {
         address signals;
         (proxy_, signals) = _deployment.deployInboxProxy();
@@ -498,7 +463,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         vm.setEnv("SIGNAL_SERVICE", vm.toString(signals));
     }
 
-    /// @dev Expects `deployInbox` to revert with `_error` before broadcasting anything.
     function _expectRejectedBeforeBroadcast(address _proxy, bytes4 _error) private {
         uint64 nonce = vm.getNonce(_scriptDeployer);
         vm.expectRevert(_error);
@@ -509,8 +473,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertFalse(IEtnaInbox(_proxy).isInitialized(), "proxy stays on the bootstrap");
     }
 
-    /// @dev Expects the script call `_call` to revert with a reason naming the malformed variable
-    /// `_name`, before it broadcasts or deploys anything.
     function _expectMalformedRejected(bytes memory _call, string memory _name) private {
         uint64 nonce = vm.getNonce(_scriptDeployer);
         (bool success, bytes memory reason) = address(_deployment).call(_call);
@@ -521,7 +483,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(vm.getNonce(_scriptDeployer), nonce, "nothing deployed");
     }
 
-    /// @dev Decodes a failed cheatcode's `CheatcodeError(string)` revert data into its message.
+    /// @dev Decodes `CheatcodeError(string)` revert data into its message.
     function _revertString(bytes memory _reason) private pure returns (string memory) {
         assertEq(bytes4(_reason), bytes4(keccak256("CheatcodeError(string)")), "a cheatcode error");
         uint256 length = _reason.length;
@@ -532,9 +494,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         return abi.decode(_reason, (string));
     }
 
-    /// @dev Expects `deployInbox`, the implementation's constructor or the owner's
-    /// upgrade-and-initialize call, to revert with `_error`, leaving the proxy on its bootstrap
-    /// implementation.
     function _expectInitRejected(address _proxy, bytes4 _error) private {
         address bootstrap = _implementation(_proxy);
         vm.expectRevert(_error);
@@ -545,7 +504,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(_implementation(_proxy), bootstrap, "bootstrap implementation kept");
     }
 
-    /// @dev Checks the Inbox implementation's immutables against the environment.
     function _assertImmutables(EtnaInbox _inbox, address _signals) private view {
         assertEq(_inbox.proofVerifier(), address(landVerifier), "proof verifier");
         assertEq(_inbox.signalService(), _signals, "SignalService");
@@ -560,14 +518,11 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         );
         assertEq(_inbox.protocolFeeRecipient(), PROTOCOL_FEE_RECIPIENT, "protocol fee recipient");
         assertEq(_inbox.unsettledLimit(), _deployment.DEFAULT_UNSETTLED_LIMIT(), "default U");
-        // A new network: no switch from Unzen.
         assertEq(_inbox.unzenInbox(), address(0), "no Unzen Inbox");
         assertEq(_inbox.etnaForkTime(), 0, "no fork time");
         assertEq(_inbox.originMultisig(), address(0), "no origin multisig");
     }
 
-    /// @dev Checks the initialized genesis state against the environment, with the config hash
-    /// rebuilt from L2_CHAIN_ID, ETNA_STAKING and the default U.
     function _assertGenesis(EtnaInbox _inbox, SignalService _signals) private view {
         IEtnaInbox.GenesisRecord memory record = _inbox.genesis();
         assertEq(record.genesisHeight, 0, "the start is block 0");
@@ -585,18 +540,16 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(checkpoint.stateRoot, GENESIS_STATE_ROOT, "block-0 checkpoint root");
     }
 
-    /// @dev Carol lands (0, 6] with five zero cut leaves and one blob; the mock verifier must
-    /// receive the appendix A statement rebuilt from the environment.
+    /// @dev Carol lands (0, 6] with five zero cut leaves and one blob.
     function _landBlockSix(EtnaInbox _inbox, SignalService _signals) private {
         _landBlockSixWithSgx(_inbox, _signals, SecureSgxVerifier(address(0)), 0, 0);
     }
 
-    /// @dev A zero verifier retains the original mock scenario; otherwise signs the exact Inbox digest.
-    /// @param _inbox The initialized Inbox receiving the landing.
-    /// @param _signals Its authorized checkpoint store.
-    /// @param _sgx The dedicated SGX verifier, or zero for the existing mock scenario.
-    /// @param _id The registered synthetic instance ID.
-    /// @param _key The fixed synthetic signing key, ignored for the mock scenario.
+    /// @param _inbox The initialized Inbox.
+    /// @param _signals Its checkpoint store.
+    /// @param _sgx The SGX verifier, or zero to use the mock verifier.
+    /// @param _id The registered instance ID.
+    /// @param _key The instance signing key; ignored with the mock verifier.
     function _landBlockSixWithSgx(
         EtnaInbox _inbox,
         SignalService _signals,
@@ -658,8 +611,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(saved.stateRoot, input.lastStateRoot, "SignalService accepts the proxy");
     }
 
-    /// @dev The landing statement of `_input` over `landings(0)`, with a reference hash set for
-    /// its block and five zero cut leaves.
     function _statement(
         EtnaInbox _inbox,
         IEtnaInbox.LandInput memory _input,
@@ -687,8 +638,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         );
     }
 
-    /// @dev The config hash over the environment's L2 chain id and EtnaStaking proxy and the
-    /// default U (appendix A).
+    /// @dev The config hash (appendix A) over the environment's values.
     function _configHash() private pure returns (bytes32) {
         return keccak256(
             abi.encode(
@@ -700,7 +650,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         );
     }
 
-    /// @dev The implementation in `_proxy`'s ERC-1967 slot.
     function _implementation(address _proxy) private view returns (address) {
         return address(uint160(uint256(vm.load(_proxy, _IMPLEMENTATION_SLOT))));
     }
