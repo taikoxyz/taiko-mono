@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "scope": "Reviewed Etna declarations that make a name, written inside their namespace, resolve to them instead of an existing outer declaration or alias. The audit fails on any unlisted or stale pair.",
+  "entries": [
+    {
+      "declaration": "Etna.Design.Forced.Singleton",
+      "shadows": "Singleton",
+      "reason": "Forced-inclusion singleton execution outcome type; Forced theorems and manifest types intentionally mean this type, not Init's Singleton class."
+    },
+    {
+      "declaration": "Etna.Design.Signal.hash",
+      "shadows": "hash",
+      "reason": "SignalService checkpoint hash field; Hashable.hash is never meant inside namespace Signal."
+    },
+    {
+      "declaration": "Etna.Design.L2Staking.State",
+      "shadows": "Etna.Design.State",
+      "reason": "The staking ledger has its own state and imports only shared constants."
+    },
+    {
+      "declaration": "Etna.Design.L2Staking.instDecidableEqState",
+      "shadows": "Etna.Design.instDecidableEqState",
+      "reason": "Derived DecidableEq instance for the staking ledger state."
+    },
+    {
+      "declaration": "Etna.Design.L2Staking.instReprState",
+      "shadows": "Etna.Design.instReprState",
+      "reason": "Derived Repr instance for the staking ledger state."
+    },
+    {
+      "declaration": "Etna.Design.PerBlockCommittee.ExtraData.missBitmap",
+      "shadows": "Etna.Design.PerBlockCommittee.missBitmap",
+      "reason": "The extraData field holds the decoded bitmap value. The outer function computes the bitmap from LastCommit."
+    },
+    {
+      "declaration": "Etna.Design.PerBlockGuest.BlockId.hash",
+      "shadows": "hash",
+      "reason": "The block ID field holds the authenticated header hash."
+    }
+  ]
+}

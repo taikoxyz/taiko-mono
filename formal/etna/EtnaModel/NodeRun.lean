@@ -1,0 +1,53 @@
+import EtnaModel.L2StakingProtocol
+
+/-! A node's run of one generation: the CometBFT genesis at the origin o, then for each block H
+from o + 1 on, H's block start on its parent's post-state and the validator update that
+FinalizeBlock(H) returns. EL execution of the block's transactions, the ABCI transport and
+consensus are outside the model. -/
+namespace Etna.Design.NodeRun
+open PerBlockCommittee (DecisionInput GenerationOrigin Member Rules validKey)
+open L2StakingProtocol (BlockStartInput ValidatorIdentity)
+
+/-- On valid keys, the adapter's key labels and addresses are injective and fit CometBFT's
+widths. Address injectivity is a cryptographic premise, as set-hash injectivity is for the
+landing proofs. -/
+def lossless (rules : Rules) (identity : ValidatorIdentity) : Prop :=
+  ∀ key other, validKey rules key = true → validKey rules other = true →
+    identity.keyId key < limit256 ∧ identity.address key < 2^160 ∧
+      (identity.keyId key = identity.keyId other → key = other) ∧
+      (identity.address key = identity.address other → key = other)
+
+/-- The keys and powers of a CometBFT validator set. -/
+def cometWeights (set : ValidatorState.ValSet) : List (Hash × Nat) :=
+  set.members.map fun v ↦ (v.key, v.power)
+
+/-- The keys and powers CometBFT receives for a 4.3 set. -/
+def weights (identity : ValidatorIdentity) (members : List Member) : List (Hash × Nat) :=
+  members.map fun m ↦ (identity.keyId m.key, m.power)
+
+/-- Block H of a node's run: H's post-state staking, the validator state committed at H and the
+4.3 decision words of H's post-state. -/
+structure NodeBlock where
+  staking : L2Staking.State
+  validators : ValidatorState.CommitState
+  input : DecisionInput
+  deriving DecidableEq
+
+/-- The blocks after the committed validator state `validators`. Each runs its block start on its
+parent's post-state and applies the target to the validator state; a failure stops the run. -/
+def nodeRun (rules : Rules) (identity : ValidatorIdentity) (origin : GenerationOrigin)
+    (chainGeneration : Nat) :
+    L2Staking.State → ValidatorState.CommitState → List BlockStartInput → Option (List NodeBlock)
+  | _, _, [] => some []
+  | staking, validators, block :: rest => do
+    let result ← L2StakingProtocol.blockStart rules staking origin validators chainGeneration block
+    let next ← L2StakingProtocol.advanceValidators identity validators result.target
+    let later ← nodeRun rules identity origin chainGeneration result.staking next rest
+    return ⟨result.staking, next, ⟨L2StakingProtocol.snapshotWords result.staking.snapshot,
+      block.anchor, block.fallbackKeys⟩⟩ :: later
+
+/-- The 4.3 decision words of the post-state of the run's block at `height`. -/
+def nodeInput (trace : List NodeBlock) (height : Nat) : Option DecisionInput :=
+  (trace.find? (·.validators.height == height)).map (·.input)
+
+end Etna.Design.NodeRun
