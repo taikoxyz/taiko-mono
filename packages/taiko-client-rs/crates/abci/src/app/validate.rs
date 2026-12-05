@@ -2,8 +2,6 @@
 //! every check except the node-local ones, marked ¹ here, which affect liveness only.
 //! [`validate_block`] reads no L1 and no EL, only a [`ChainContext`].
 
-use std::fmt;
-
 use alloy_consensus::Header;
 use alloy_primitives::B256;
 use protocol::shasta::constants::min_base_fee_for_chain;
@@ -96,22 +94,6 @@ pub struct Validated {
     pub executed: bool,
 }
 
-/// Which optional witness of an envelope a [`Rejection`] concerns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WitnessKind {
-    /// The L1 anchor witness.
-    Anchor,
-}
-
-impl fmt::Display for WitnessKind {
-    /// `anchor`.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Anchor => "anchor",
-        })
-    }
-}
-
 /// Why a proposal is rejected (`ProcessProposal`) or not built (`PrepareProposal`).
 ///
 /// Most are liveness matters. [`Rejection::AnchorOffChain`] and the rejections
@@ -144,12 +126,12 @@ pub enum Rejection {
     /// An earlier proposal proved a later recovery generation, so every proposal is refused.
     #[error("the chain is superseded by a later recovery generation")]
     ChainSuperseded,
-    /// A witness the height requires is absent.
-    #[error("the block lacks its required {0} witness")]
-    MissingWitness(WitnessKind),
-    /// A witness the height must not carry is present.
-    #[error("the block carries an unexpected {0} witness")]
-    UnexpectedWitness(WitnessKind),
+    /// The height requires an anchor witness, and the block has none.
+    #[error("the block lacks its required anchor witness")]
+    MissingAnchorWitness,
+    /// The height must not carry an anchor witness, and the block has one.
+    #[error("the block carries an unexpected anchor witness")]
+    UnexpectedAnchorWitness,
     /// The certified proposer is outside the set that signs the block.
     #[error("unknown certified proposer {0}")]
     ProposerUnknown(tendermint::account::Id),
@@ -269,8 +251,8 @@ impl Rejection {
             Self::Witness(_) => "anchor_witness",
             Self::OwnWitness(_) => "own_l1_witness",
             Self::Superseded { .. } | Self::ChainSuperseded => "superseded",
-            Self::MissingWitness(WitnessKind::Anchor) => "missing_anchor_witness",
-            Self::UnexpectedWitness(WitnessKind::Anchor) => "unexpected_anchor_witness",
+            Self::MissingAnchorWitness => "missing_anchor_witness",
+            Self::UnexpectedAnchorWitness => "unexpected_anchor_witness",
             Self::ProposerUnknown(_) => "proposer_unknown",
             Self::AnchorNotFinal { .. } => "anchor_not_final",
             Self::AnchorOffChain { .. } => "anchor_off_chain",
@@ -507,11 +489,11 @@ fn candidate_anchor(
     let forced = chain.origin_height().checked_add(1) == Some(height);
     match c.anchor {
         None if forced || c.extra_anchor != chain.anchor.number => {
-            Err(Rejection::MissingWitness(WitnessKind::Anchor))
+            Err(Rejection::MissingAnchorWitness)
         }
         None => Ok(chain.anchor.clone()),
         Some(w) if !forced && w.l1_header.number() == chain.anchor.number => {
-            Err(Rejection::UnexpectedWitness(WitnessKind::Anchor))
+            Err(Rejection::UnexpectedAnchorWitness)
         }
         Some(w) => Ok(verify_anchor_witness(w, params.inbox)?),
     }

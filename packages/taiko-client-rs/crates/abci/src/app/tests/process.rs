@@ -14,7 +14,7 @@ use super::{
     *,
 };
 use crate::{
-    app::validate::{Rejection, WitnessKind},
+    app::validate::Rejection,
     engine::{EngineError, PayloadVerdict},
     envelope::{EnvelopeError, EtnaEnvelope},
     forced::ForcedError,
@@ -400,10 +400,7 @@ async fn missing_required_witnesses_are_rejected() {
     let env = propose(&mut app).await;
     let mut bad = env.clone();
     bad.anchor = None;
-    assert_eq!(
-        validate(&app, &bad).map(|_| ()),
-        Err(Rejection::MissingWitness(WitnessKind::Anchor))
-    );
+    assert_eq!(validate(&app, &bad).map(|_| ()), Err(Rejection::MissingAnchorWitness));
     assert_eq!(rejected(&mut app, &bad).await, "missing_anchor_witness");
 
     // A moved anchor (per extraData) requires its witness.
@@ -424,10 +421,7 @@ async fn unexpected_witnesses_are_rejected() {
     // An anchor witness that does not move the anchor, at a height that does not force one.
     let mut bad = env.clone();
     bad.anchor = Some(fx.anchor_witness(app.l1(), fx.genesis.l1_0));
-    assert_eq!(
-        validate(&app, &bad).map(|_| ()),
-        Err(Rejection::UnexpectedWitness(WitnessKind::Anchor))
-    );
+    assert_eq!(validate(&app, &bad).map(|_| ()), Err(Rejection::UnexpectedAnchorWitness));
     assert_eq!(rejected(&mut app, &bad).await, "unexpected_anchor_witness");
 }
 

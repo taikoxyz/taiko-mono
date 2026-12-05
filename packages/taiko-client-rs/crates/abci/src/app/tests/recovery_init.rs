@@ -1002,7 +1002,7 @@ fn stored_state_has_one_schema_and_a_consistent_recovery_origin() {
 
 #[test]
 fn recovery_first_block_requires_a_witness_at_or_after_r() {
-    use crate::app::validate::{self, Rejection, WitnessKind};
+    use crate::app::validate::{self, Rejection};
     let (fx, state) = recovered_state();
     let no_witness = validate::Candidate {
         anchor: None,
@@ -1012,7 +1012,7 @@ fn recovery_first_block_requires_a_witness_at_or_after_r() {
     assert_eq!(
         validate::check_candidate_anchor(&state.chain_context(), &fx.params, 7, &no_witness)
             .unwrap_err(),
-        Rejection::MissingWitness(WitnessKind::Anchor)
+        Rejection::MissingAnchorWitness
     );
     let old_witness = fx.anchor_witness(&fx.l1(), 64);
     let old_anchor = validate::Candidate { anchor: Some(&old_witness), ..no_witness };

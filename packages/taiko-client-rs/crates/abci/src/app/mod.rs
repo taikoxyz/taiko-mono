@@ -65,8 +65,8 @@ pub use info::{CHECK_TX_LOG, CODE_REJECTED};
 pub use last_commit::LastCommitError;
 pub use own_l1::OwnL1;
 pub use validate::{
-    ChainContext, Rejection, Validated, WitnessKind, check_execution_size, select_block_rules,
-    validate_block, validate_selected_block,
+    ChainContext, Rejection, Validated, check_execution_size, select_block_rules, validate_block,
+    validate_selected_block,
 };
 
 /// The application name reported in `Info.data`.
