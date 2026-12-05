@@ -1,6 +1,7 @@
 //! The node's own L1 view behind [`L1Source`], so tests can run against an in-memory L1.
 //!
-//! `FinalizeBlock` and replay read no L1 state except [`own_finality`] of a moved anchor.
+//! `FinalizeBlock` and replay read the own L1 only for a moved anchor's finality
+//! ([`own_finality`] and the finalized header) and for a fallback key list the node lacks.
 
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 

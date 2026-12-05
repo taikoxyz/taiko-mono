@@ -87,8 +87,8 @@ pub(crate) const fn payload_bound(list_len: usize) -> usize {
     list_len.saturating_add(list_len / 256).saturating_add(64)
 }
 
-/// Bound on a batch's private block and commit protobuf bytes: a quarter of the journal bound,
-/// before base64.
+/// Bound on a batch's private block and commit protobuf bytes: a quarter of
+/// [`crate::batch::MAX_JOURNAL_BYTES`], before base64.
 pub(crate) const MAX_PRIVATE_BYTES: usize = crate::batch::MAX_JOURNAL_BYTES as usize / 4;
 
 /// A V6 payload's RLP list, built one validated block at a time so each block is encoded once.

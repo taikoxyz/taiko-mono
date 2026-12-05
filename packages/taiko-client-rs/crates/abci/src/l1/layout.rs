@@ -196,7 +196,8 @@ pub mod inbox {
     }
 
     /// The genesis witness's slots, in this order. Slots 278, 279 and 282 are absent: they
-    /// change after initialization, and the origin record fixes their generation-0 values.
+    /// change after initialization. The origin record fixes 278 and 282 for generation 0, and
+    /// anchors prove 279.
     pub fn genesis_slots() -> Vec<B256> {
         let mut slots = [
             STATUS,

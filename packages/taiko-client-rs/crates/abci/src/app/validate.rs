@@ -114,8 +114,8 @@ impl fmt::Display for WitnessKind {
 
 /// Why a proposal is rejected (`ProcessProposal`) or not built (`PrepareProposal`).
 ///
-/// All are liveness matters except [`Rejection::AnchorOffChain`] and [`Rejection::LastCommit`],
-/// which are safety halts. ¹ marks node-local variants.
+/// Most are liveness matters. [`Rejection::AnchorOffChain`] and the rejections
+/// [`Rejection::requires_dependency_repair`] names are safety halts. ¹ marks node-local variants.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Rejection {
     /// The block's transactions are not exactly one well-formed envelope.

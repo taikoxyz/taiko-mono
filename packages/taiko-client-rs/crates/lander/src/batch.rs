@@ -537,7 +537,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok(status)
     }
 
-    /// Select complete-block boundaries under codec, blob and journal capacity, without
+    /// Select complete-block boundaries under codec, blob and proof-request capacity, without
     /// signature, MPT or KZG work.
     ///
     /// An oversized first block is a capacity error; a later one ends the prefix. With an exact

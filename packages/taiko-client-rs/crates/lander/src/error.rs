@@ -27,7 +27,7 @@ pub enum LanderError {
     /// Data cannot be represented within the explicit configured limits.
     #[error("lander capacity exceeded: {0}")]
     Capacity(String),
-    /// Encoded batch or journal bytes are malformed or noncanonical.
+    /// Comet RPC data is malformed or noncanonical.
     #[error("invalid lander encoding: {0}")]
     Encoding(String),
     /// A newer on-chain checkpoint made unbroadcast work obsolete.
@@ -36,7 +36,7 @@ pub enum LanderError {
     /// A transaction reverted without competing progress.
     #[error("landing transaction reverted: {0}")]
     Reverted(String),
-    /// Durable state could not be read, written, or exclusively locked.
+    /// A prepared job failed its integrity recheck.
     #[error("lander journal failure: {0}")]
     Journal(String),
 }

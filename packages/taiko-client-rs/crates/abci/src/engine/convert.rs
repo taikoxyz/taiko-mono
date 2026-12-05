@@ -77,8 +77,8 @@ pub fn block_from_payload(
 /// Splits an Etna block into its `engine_newPayloadV4` inputs: the payload, the
 /// `headerDifficulty` (zk gas) and the `parentBeaconBlockRoot`.
 ///
-/// Rejects as [`EngineError::NotEtnaShaped`] any header [`block_from_payload`] could not have
-/// produced; the two are inverses.
+/// Rejects any header [`block_from_payload`] could not have produced, except for
+/// `block_access_list_hash` and `slot_number`, which [`crate::rules::check_fixed_fields`] checks.
 pub fn payload_from_block(
     b: &ExecutionBlock,
 ) -> Result<(ExecutionPayloadV3, u64, B256), EngineError> {
