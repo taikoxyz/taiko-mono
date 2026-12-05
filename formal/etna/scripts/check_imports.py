@@ -1,25 +1,22 @@
 #!/usr/bin/env python3
 """Check the Etna library graph before Lean runs.
 
-The package is split so a reviewer reads definitions and claims without proofs:
+The package is split so a reviewer reads definitions without proofs:
 
   EtnaModel       definitions, structures, inductives, instances (no theorems)
-  EtnaStatements  the premise record and headline claims, stated without proofs
-  EtnaProofs      theorems about the model and proofs of the claims
-  EtnaWitnesses   joint-premise realizations (non-vacuity witnesses)
+  EtnaProofs      theorems about the model
   EtnaVectors     the conformance-vector generator (optional; reads only the model)
 
 Each library is one Lake `lean_lib` with root `<Name>.lean` and modules `<Name>/**/*.lean`.
 A module may import Init, Std, its own library and the libraries below it:
-EtnaWitnesses -> EtnaProofs -> EtnaStatements -> EtnaModel, and EtnaVectors -> EtnaModel.
+EtnaProofs -> EtnaModel and EtnaVectors -> EtnaModel.
 This checks the lakefile's library names, every module's imports, that each module is
-reachable from its library root (otherwise Lake would not build it), and that Model and
-Statements sources declare no `theorem` outside ALLOWED_MODEL_THEOREMS. The check is on
-source tokens (scripts/lint_sources.py's Lean lexer), so it fails before Lean runs; the proof
-audit (scripts/EtnaAudit.lean `checkLibraryContents`) checks the built declarations: no
-theorem, axiom, `opaque` constant or proof-valued definition in Model/Statements (apart from
-ALLOWED_MODEL_THEOREMS), no public non-theorem in EtnaProofs, and `Etna.Proofs` only in
-EtnaProofs.Headline.
+reachable from its library root (otherwise Lake would not build it), and that Model
+sources declare no `theorem` outside ALLOWED_MODEL_THEOREMS. The check is on source tokens
+(scripts/lint_sources.py's Lean lexer), so it fails before Lean runs; the proof audit
+(scripts/EtnaAudit.lean `checkLibraryContents`) checks the built declarations: no theorem,
+axiom, `opaque` constant or proof-valued definition in Model (apart from
+ALLOWED_MODEL_THEOREMS) and no public non-theorem in EtnaProofs.
 """
 import argparse
 import importlib.util
@@ -32,13 +29,11 @@ ROOT = Path(__file__).resolve().parents[1]
 # Library -> libraries its modules may import (besides Init and Std), in canonical order.
 LIBRARIES = {
     'EtnaModel': ('EtnaModel',),
-    'EtnaStatements': ('EtnaStatements', 'EtnaModel'),
-    'EtnaProofs': ('EtnaProofs', 'EtnaStatements', 'EtnaModel'),
-    'EtnaWitnesses': ('EtnaWitnesses', 'EtnaProofs', 'EtnaStatements', 'EtnaModel'),
+    'EtnaProofs': ('EtnaProofs', 'EtnaModel'),
     'EtnaVectors': ('EtnaVectors', 'EtnaModel'),
 }
-REQUIRED_LIBRARIES = ('EtnaModel', 'EtnaStatements', 'EtnaProofs', 'EtnaWitnesses')
-THEOREM_FREE_LIBRARIES = ('EtnaModel', 'EtnaStatements')
+REQUIRED_LIBRARIES = ('EtnaModel', 'EtnaProofs')
+THEOREM_FREE_LIBRARIES = ('EtnaModel',)
 STANDARD_ROOTS = ('Init', 'Std')
 
 # Theorems a definition genuinely needs (cited by a definition body, a termination proof or
@@ -143,7 +138,7 @@ def theorems(tokens):
 
 
 def graph_errors(root=ROOT, libraries=None):
-    """Import direction, root reachability and theorem-free Model/Statements sources."""
+    """Import direction, root reachability and theorem-free Model sources."""
     if libraries is None:
         try:
             libraries = [n for n in declared_libraries(root) if n in LIBRARIES]
@@ -179,8 +174,8 @@ def graph_errors(root=ROOT, libraries=None):
                     if name in ALLOWED_MODEL_THEOREMS:
                         seen_allowed.add(name)
                     else:
-                        errors.append(f'{where}:{line}: theorem `{name}` in {library}: Model and Statements hold '
-                                      'no proofs; move it to EtnaProofs or list it in ALLOWED_MODEL_THEOREMS '
+                        errors.append(f'{where}:{line}: theorem `{name}` in {library}: Model holds no proofs; '
+                                      'move it to EtnaProofs or list it in ALLOWED_MODEL_THEOREMS '
                                       '(scripts/check_imports.py) with the definition that needs it')
         reached, todo = set(), [library]
         while todo:
@@ -196,7 +191,7 @@ def graph_errors(root=ROOT, libraries=None):
         if not isinstance(reason, str) or not reason.strip():
             errors.append(f'ALLOWED_MODEL_THEOREMS: {name} needs a reason')
         if name not in seen_allowed:
-            errors.append(f'ALLOWED_MODEL_THEOREMS: stale entry {name} (no such theorem in Model or Statements)')
+            errors.append(f'ALLOWED_MODEL_THEOREMS: stale entry {name} (no such theorem in Model)')
     return errors
 
 

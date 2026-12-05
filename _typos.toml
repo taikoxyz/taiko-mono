@@ -21,7 +21,7 @@ extend-ignore-identifiers-re = [
 ]
 # formal/etna clause identifiers are hex digests
 extend-ignore-re = [
-  "LIVE_EN-[0-9a-f]{16}",
+  "CURRENT_[A-Z]+-[0-9a-f]{16}",
 ]
 
 [files]

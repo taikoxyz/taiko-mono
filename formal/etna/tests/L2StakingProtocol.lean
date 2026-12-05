@@ -3,7 +3,7 @@ import EtnaProofs.L2StakingProtocol
 namespace Etna.Design.L2StakingProtocol.Tests
 
 open PerBlockCommittee (compressedKey forceFallback)
-open Current.ValidatorState (CommitState)
+open ValidatorState (CommitState)
 
 private def initialKey : Hash := compressedKey 2 1
 private def laterKey : Hash := compressedKey 2 2

@@ -1,13 +1,10 @@
-import EtnaModel.CurrentBridge
 import EtnaModel.SignalService
 
 namespace Etna.Design.SignalService.Tests
 
-open Current.Bridge (L2Config Saved stateRoot)
-
 private def l1 : L2Config := ⟨11, false⟩
 private def l2 : L2Config := ⟨11, true⟩
-private def checkpoint : Saved := ⟨40, 50, 11, 0⟩
+private def checkpoint : Saved := ⟨40, 50⟩
 private def beacon (id : Nat) : Option Hash := if id = 40 ∨ id = 41 then some 51 else none
 private def verifyMerkle (root slot proof : Hash) : Bool := slot == 7 && proof == root
 private def check (config : L2Config) (store : List Saved) (proof : Option HopProof) :

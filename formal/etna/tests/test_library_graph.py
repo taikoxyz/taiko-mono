@@ -1,5 +1,5 @@
-"""The library split: Model/Statements hold no proofs and imports only point down the graph
-EtnaWitnesses -> EtnaProofs -> EtnaStatements -> EtnaModel (EtnaVectors -> EtnaModel)."""
+"""The library split: Model holds no proofs and imports only point down the graph
+EtnaProofs -> EtnaModel (EtnaVectors -> EtnaModel)."""
 import importlib.util
 from pathlib import Path
 import re
@@ -45,21 +45,9 @@ class LibraryGraphTests(unittest.TestCase):
             self.assertTrue((ROOT/f'{library}.lean').exists(), library)
 
     def test_model_importing_proofs_rejected(self):
-        errors = self.errors(lambda r: edit(r/'EtnaModel/Common.lean', 'import Std', 'import Std\nimport EtnaProofs.Common'))
+        errors = self.errors(lambda r: edit(r/'EtnaModel/Common.lean', 'import Init', 'import Init\nimport EtnaProofs.Forced'))
         self.assertIn('EtnaModel/Common.lean:2: EtnaModel may import only Init, Std and EtnaModel; '
-                      '`EtnaProofs.Common` is not allowed', errors)
-
-    def test_statements_importing_witnesses_rejected(self):
-        errors = self.errors(lambda r: (r/'EtnaStatements.lean').write_text(
-            'import EtnaWitnesses\n'+(r/'EtnaStatements.lean').read_text()))
-        self.assertIn('`EtnaWitnesses` is not allowed', errors)
-
-    def test_theorem_in_statements_rejected(self):
-        def mutate(root):
-            path = root/'EtnaStatements.lean'
-            path.write_text(path.read_text()+'\nnamespace Etna.Statements\ntheorem sneaky : True := trivial\n'
-                            'end Etna.Statements\n')
-        self.assertIn('theorem `Etna.Statements.sneaky` in EtnaStatements', self.errors(mutate))
+                      '`EtnaProofs.Forced` is not allowed', errors)
 
     def test_theorem_in_model_rejected(self):
         def mutate(root):
@@ -68,7 +56,7 @@ class LibraryGraphTests(unittest.TestCase):
                  'end Etna.Design')
         self.assertIn('theorem `Etna.Design.Inner.hidden` in EtnaModel', self.errors(mutate))
 
-    def test_sixth_library_rejected(self):
+    def test_undeclared_library_rejected(self):
         def mutate(root):
             (root/'lakefile.toml').write_text((root/'lakefile.toml').read_text()+'\n[[lean_lib]]\nname = "EtnaExtra"\n')
             (root/'EtnaExtra.lean').write_text('import EtnaModel\n')
@@ -76,19 +64,19 @@ class LibraryGraphTests(unittest.TestCase):
         self.assertIn("library 'EtnaExtra' is not one of the Etna libraries", self.errors(mutate, LINT.lint))
 
     def test_missing_required_library_rejected(self):
-        errors = self.errors(lambda r: edit(r/'lakefile.toml', '[[lean_lib]]\nname = "EtnaWitnesses"\n', ''))
-        self.assertIn('required library EtnaWitnesses is missing', errors)
-        self.assertIn('EtnaWitnesses.lean: no [[lean_lib]] EtnaWitnesses in lakefile.toml builds it', errors)
+        errors = self.errors(lambda r: edit(r/'lakefile.toml', '[[lean_lib]]\nname = "EtnaProofs"\n', ''))
+        self.assertIn('required library EtnaProofs is missing', errors)
+        self.assertIn('EtnaProofs.lean: no [[lean_lib]] EtnaProofs in lakefile.toml builds it', errors)
 
     def test_vectors_library_may_read_only_the_model(self):
         self.assertIn('EtnaVectors may import only Init, Std and EtnaVectors, EtnaModel; `EtnaProofs` is not allowed',
-                      self.errors(lambda r: edit(r/'EtnaVectors/CurrentRegistry.lean', 'import EtnaVectors.Json\n',
+                      self.errors(lambda r: edit(r/'EtnaVectors/ValidatorState.lean', 'import EtnaVectors.Json\n',
                                                  'import EtnaVectors.Json\nimport EtnaProofs\n')))
 
     def test_nothing_imports_the_vectors_library(self):
-        errors = self.errors(lambda r: edit(r/'EtnaWitnesses.lean', 'import ', 'import EtnaVectors\nimport '))
-        self.assertIn('EtnaWitnesses may import only Init, Std and EtnaWitnesses, EtnaProofs, EtnaStatements, '
-                      'EtnaModel; `EtnaVectors` is not allowed', errors)
+        errors = self.errors(lambda r: edit(r/'EtnaProofs.lean', 'import ', 'import EtnaVectors\nimport '))
+        self.assertIn('EtnaProofs may import only Init, Std and EtnaProofs, EtnaModel; `EtnaVectors` is not allowed',
+                      errors)
 
     def test_lint_accepts_the_vectors_library_and_executable(self):
         self.assertEqual('\n'.join(LINT.lint(ROOT)), '')
@@ -114,9 +102,9 @@ class LibraryGraphTests(unittest.TestCase):
         self.assertIn('EtnaProofs/Orphan.lean: not imported from EtnaProofs.lean', errors)
 
     def test_lint_reports_graph_errors(self):
-        errors = self.errors(lambda r: edit(r/'EtnaModel/Common.lean', 'import Std', 'import Std\nimport EtnaProofs.Common'),
+        errors = self.errors(lambda r: edit(r/'EtnaModel/Common.lean', 'import Init', 'import Init\nimport EtnaProofs.Forced'),
                              LINT.lint)
-        self.assertIn('`EtnaProofs.Common` is not allowed', errors)
+        self.assertIn('`EtnaProofs.Forced` is not allowed', errors)
 
     def test_audit_library_list_matches(self):
         # scripts/EtnaAudit.lean enumerates package modules by these library prefixes, and checks

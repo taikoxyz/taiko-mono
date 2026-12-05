@@ -1,7 +1,7 @@
 {
   "schema": "etna-current-validator-state-1",
   "cometbft": "v0.40.0",
-  "model": "Etna.Design.Current.ValidatorState.genesis, Etna.Design.Current.ValidatorState.commit",
+  "model": "Etna.Design.ValidatorState.genesis, Etna.Design.ValidatorState.commit",
   "keyMeaning": "Distinct valid consensus keys; a consumer assigns key numbers in ascending address order. Members are [key, power, priority]; proposer is a key number.",
   "vectors": [
     {

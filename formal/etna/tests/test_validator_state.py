@@ -1,4 +1,6 @@
-"""Executable validator-state regressions and semantic mutation checks."""
+"""Executable validator-state regressions, the committed vectors and semantic mutation checks."""
+import importlib.util
+import json
 from pathlib import Path
 import os
 import subprocess
@@ -6,20 +8,55 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('validator_vectors', ROOT/'scripts/check_current_vectors.py')
+vectors = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vectors)
 
 
 class ValidatorStateTests(unittest.TestCase):
     def test_pinned_validator_transitions(self):
-        result = subprocess.run(['lake', 'env', 'lean', 'tests/CurrentValidatorState.lean'],
+        result = subprocess.run(['lake', 'env', 'lean', 'tests/ValidatorState.lean'],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout + result.stderr, '')
 
+    def test_vectors_are_fresh(self):
+        self.assertEqual(vectors.check(), 1)
+
+    def test_validator_state_observables(self):
+        data = json.loads((vectors.DIRECTORY/'validator_state.json').read_text())
+        self.assertEqual(data['schema'], 'etna-current-validator-state-1')
+        rows = {v['id']:v['expect'] for v in data['vectors']}
+        self.assertEqual(len(rows), 10)
+        # CometBFT by hand: NewValidatorSet increments once (priorities += power, the highest
+        # proposes and pays the total 60); NextValidators increments once more.
+        genesis = rows['genesis-unequal-rotation']['states'][0]
+        self.assertEqual(genesis['current'], {'members': [[3,30,-30],[2,20,20],[1,10,10]], 'proposer': 3})
+        self.assertEqual(genesis['next'], {'members': [[3,30,0],[2,20,-20],[1,10,20]], 'proposer': 2})
+        # Equal powers order and tie-break by address: 2, 4, 9.
+        tied = rows['equal-power-address-order']['states'][0]['current']
+        self.assertEqual(([m[0] for m in tied['members']], tied['proposer']), ([2,4,9], 2))
+        # H's updates join NextValidators at H+1 and sign from H+2.
+        added = rows['addition-signs-at-h-plus-2']['states']
+        self.assertEqual([[m[0] for m in s['current']['members']] for s in added], [[1,2],[1,2],[1,2,3],[1,2,3]])
+        self.assertEqual([s['height'] for s in added], [5,6,7,8])
+        self.assertEqual([m[0] for m in added[1]['next']['members']], [1,2,3])
+        removed = rows['removal-and-power-change']['states'][2]['current']['members']
+        self.assertEqual([m[:2] for m in removed], [[3,30],[2,25]])
+        for name, index in [('duplicate-update-rejected',2),('unknown-removal-rejected',1),
+                            ('empty-set-rejected',1),('genesis-zero-power-rejected',0),
+                            ('total-power-overflow-rejected',1)]:
+            self.assertEqual(rows[name]['rejectedAt'], index, name)
+            self.assertEqual(len(rows[name]['states']), index, name)
+        for name in ['genesis-unequal-rotation','equal-power-address-order','addition-signs-at-h-plus-2',
+                     'removal-and-power-change','same-power-update']:
+            self.assertIsNone(rows[name]['rejectedAt'], name)
+
     @unittest.skipUnless(os.environ.get('ETNA_FULL_TESTS') == '1', 'slow semantic mutations')
     def test_semantic_mutations_are_rejected(self):
-        model = (ROOT / 'EtnaModel/CurrentValidatorState.lean').read_text()
-        fixture = (ROOT / 'tests/CurrentValidatorState.lean').read_text().replace(
-            'import EtnaModel.CurrentValidatorState', '')
+        model = (ROOT / 'EtnaModel/ValidatorState.lean').read_text()
+        fixture = (ROOT / 'tests/ValidatorState.lean').read_text().replace(
+            'import EtnaModel.ValidatorState', '')
         mutants = [
             ('hplus1', 'return ⟨s.height+1,s.next,next,s.current⟩',
              'return ⟨s.height+1,next,next,s.current⟩'),
@@ -32,8 +69,6 @@ class ValidatorStateTests(unittest.TestCase):
              'priority := v.priority / ratio'),
             ('average_division', '(xs.map Validator.priority).sum / xs.length',
              'truncate (xs.map Validator.priority).sum xs.length'),
-            ('switch_height', 'if (s.height+2) % c.epochLen = 0 then',
-             'if (s.height+1) % c.epochLen = 0 then'),
         ]
         for name, old, new in mutants:
             with self.subTest(name=name):

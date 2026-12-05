@@ -30,7 +30,7 @@ def combined_source(stem):
 class ContractTests(unittest.TestCase):
     def setUp(self):
         self.manifest = json.loads((ROOT/'manifests/design.json').read_text())
-        # The first entry that cites a clause (shared/plumbing entries cite none).
+        # The first entry that cites a clause (UNSOURCED entries cite none).
         self.sourced = next(e for e in self.manifest['theorems'] if e['sources'])
 
     def check(self):
@@ -73,7 +73,7 @@ class ContractTests(unittest.TestCase):
             self.check()
 
     def test_source_module_mapping_cannot_be_relabelled(self):
-        self.manifest['theorems'][0]['module'] = 'EtnaProofs.CurrentEncoding'
+        self.manifest['theorems'][0]['module'] = 'EtnaProofs.L2Staking'
         with self.assertRaisesRegex(ValueError,'manifest module mismatch'):
             self.check_full_manifest()
 
@@ -83,33 +83,23 @@ class ContractTests(unittest.TestCase):
             self.check()
 
     def test_module_outside_the_theorem_libraries_rejected(self):
-        # Manifested theorems live in EtnaProofs or EtnaWitnesses; Model/Statements only for an
-        # ALLOWED_MODEL_THEOREMS entry (none today).
+        # Manifested theorems live in EtnaProofs; Model only for an ALLOWED_MODEL_THEOREMS
+        # entry (none today).
         name = self.manifest['theorems'][0]['declaration']
-        for module in ('EtnaModel.Common', 'EtnaStatements.Current', 'EtnaVectors.Main'):
+        for module in ('EtnaModel.Common', 'EtnaVectors.Main'):
             self.manifest['theorems'][0]['module'] = module
             with self.assertRaisesRegex(ValueError,f'manifest module {module} of {name}: '
-                                        'theorems live in EtnaProofs or EtnaWitnesses'):
+                                        'theorems live in EtnaProofs '):
                 self.check()
 
-    def test_headline_proofs_live_in_headline_modules(self):
-        # The one remaining Etna.Proofs declaration is a shared lemma of the headline layer.
-        entry = next(e for e in self.manifest['theorems'] if e['declaration'] == 'Etna.Proofs.selected_power_le')
-        entry['module'] = 'EtnaProofs.Staking'
-        with self.assertRaisesRegex(ValueError,'Etna.Proofs.selected_power_le: the Etna.Proofs namespace .* lives in '
-                                    'EtnaProofs.Headline'):
-            self.check()
-
-    def test_headline_and_unsourced_entries_required(self):
-        plumbing = json.loads((ROOT/'scripts/current-plumbing.json').read_text())['theorems']
-        for name in (AUDIT.CURRENT_CLAIMS[0], 'Etna.Design.Current.Headlines.fund_safety',
-                     'Etna.Design.Staking.fraction_bounded', next(iter(plumbing))):
+    def test_unsourced_entries_required(self):
+        for name in AUDIT.COVERAGE.UNSOURCED:
             manifest = copy.deepcopy(self.manifest)
             manifest['theorems'] = [e for e in manifest['theorems'] if e['declaration'] != name]
             with self.assertRaisesRegex(ValueError,'missing manifest entry: '+name):
                 AUDIT.validate_contract(manifest)
 
-    def test_only_unsourced_plumbing_may_cite_no_clause(self):
+    def test_only_unsourced_entries_may_cite_no_clause(self):
         self.sourced['sources'] = []
         with self.assertRaisesRegex(ValueError,'role/source/scope required: '+self.sourced['declaration']):
             self.check()
@@ -142,16 +132,21 @@ end Etna.Design.AuditTest"""
         with self.assertRaisesRegex(ValueError, 'leanchecker|kernel'):
             self.kernel(self.entry(typ='False'), forged)
 
-    def test_election_definition_weakening_is_rejected(self):
+    def test_candidate_definition_weakening_is_rejected(self):
         import subprocess
-        source = combined_source('Consensus')
-        source = source.replace('Committee.election c.unit c.minimum r.cutoff c.nMax (c.registry r.cutoff) = some r.members', 'True', 1)
-        source = source.replace('inferInstanceAs (Decidable (_ = _))', 'inferInstanceAs (Decidable True)', 1)
-        with tempfile.NamedTemporaryFile(dir=ROOT, suffix='.lean', mode='w') as file:
-            file.write(source)
-            file.flush()
-            result = subprocess.run(['lake','env','lean',file.name],cwd=ROOT,text=True,capture_output=True)
-        self.assertNotEqual(result.returncode, 0, 'ElectionValid := True must violate an independent semantic contract')
+        def compiles(source):
+            with tempfile.NamedTemporaryFile(dir=ROOT, suffix='.lean', mode='w') as file:
+                file.write(source)
+                file.flush()
+                return subprocess.run(['lake','env','lean',file.name],cwd=ROOT,text=True,capture_output=True)
+        source = combined_source('PerBlockCommittee')
+        intact = compiles(source)
+        self.assertEqual(intact.returncode, 0, intact.stdout+intact.stderr)
+        stake = 'threshold ≤ snapshot.totalStake ∧ snapshot.totalStake < limit256 then'
+        self.assertIn(stake, source)
+        weakened = compiles(source.replace(stake, 'snapshot.totalStake < limit256 then', 1))
+        self.assertNotEqual(weakened.returncode, 0,
+                            'a usable candidate that skips the stake threshold must break usableCandidate_requirements')
 
     def test_forged_axiom_stdout_is_rejected(self):
         source = """namespace Etna.Design.AuditTest
@@ -185,6 +180,16 @@ end Etna.Design.AuditTest"""
     def test_specialized_instance_is_not_universal_theorem(self):
         with self.assertRaisesRegex(ValueError, 'full theorem type mismatch'):
             self.kernel(self.entry(typ='0 = 0'), 'namespace Etna.Design.AuditTest\ntheorem checked (n : Nat) : n = n := rfl\nend Etna.Design.AuditTest')
+
+    def test_polymorphic_type_keeps_its_level_parameters(self):
+        decl = ('namespace Etna.Design.AuditTest\n'
+                'theorem checked {α : Type u_1} (a : α) : a = a := rfl\nend Etna.Design.AuditTest')
+        typ = '∀ {α : Type u_1} (a : α), a = a'
+        self.kernel(self.entry(typ=typ), decl)
+        with self.assertRaisesRegex(ValueError, 'full theorem type mismatch'):
+            self.kernel(self.entry(typ=typ.replace('Type u_1', 'Type')), decl)
+        with self.assertRaisesRegex(ValueError, 'unknown universe level'):
+            self.kernel(self.entry(typ=typ.replace('u_1', 'unreviewed_level')), decl)
 
     def test_missing_axiom_report_fails_closed(self):
         with self.assertRaisesRegex(ValueError, 'missing transitive axiom report'):

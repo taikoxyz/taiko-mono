@@ -1,8 +1,37 @@
 import EtnaModel.Common
 
-/-! The shared Etna SignalService read path. Root resolution and the Merkle check are
-decoded adapters; verifying a proof has no received-signal state. -/
+/-! The shared Etna SignalService read path. A saved checkpoint answers a proof id first
+and, on L2, the EIP-4788 beacon root second (ANCHORLESS sections 4 and 8). The beacon-root
+read and the Merkle check are decoded adapters; verifying a proof has no received-signal
+state. -/
 namespace Etna.Design.SignalService
+
+/-- Its immutables (ANCHORLESS section 4): the authorized syncer and the flag enabling
+EIP-4788 on L2. -/
+structure L2Config where
+  syncer : Nat
+  usesBeaconRoots : Bool
+  deriving DecidableEq, Repr
+
+/-- A saved checkpoint: its L1 block id and state root. -/
+structure Saved where
+  blockId : Nat
+  root : Hash
+  deriving DecidableEq, Repr
+
+/-- The newest checkpoint root for a uint48 block id, if present and nonzero. -/
+def checkpointStateRoot (store : List Saved) (blockId : Nat) : Option Hash :=
+  if blockId < limit48 then
+    ((store.find? (·.blockId == blockId)).map Saved.root).filter (· != 0)
+  else none
+
+/-- `_getStateRoot`: resolve a proof id independently of the current block's timestamp. A
+missing checkpoint can fall back to a nonzero beacon root on L2. A missing or overwritten
+entry reads as none. -/
+def stateRoot (c : L2Config) (beacon : Nat → Option Hash) (store : List Saved)
+    (blockId : Nat) : Option Hash :=
+  (checkpointStateRoot store blockId).orElse fun _ =>
+    if c.usesBeaconRoots then (beacon blockId).filter (· != 0) else none
 
 structure HopProof where
   blockId : Nat

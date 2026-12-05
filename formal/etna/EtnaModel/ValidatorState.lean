@@ -1,10 +1,10 @@
-import EtnaModel.Consensus
+import EtnaModel.Common
 
 /-! Executable validator-state arithmetic from CometBFT v0.40.0:
 types/validator_set.go, types/validator.go, state/state.go and state/execution.go.
 Keys and their authenticated secp256k1eth addresses are decoded inputs. Hashing the
 snapshot is a separate adapter; no Go execution or ABI/Keccak refinement is assumed. -/
-namespace Etna.Design.Current.ValidatorState
+namespace Etna.Design.ValidatorState
 
 def maxInt : Int := 2^63-1
 def minInt : Int := -(2^63)
@@ -147,25 +147,11 @@ def replay (s : CommitState) : List (List Change) → Option CommitState
   | [] => some s
   | changes :: rest => (commit s changes).bind fun t => replay t rest
 
-def selected (c : Consensus.Context) (addressOf : Hash → Nat) (record : Committee.Record) :
-    List Validator := ordered (record.members.map fun e =>
-      ⟨e.key,addressOf e.key,e.stake/c.unit,0⟩)
-
-def genesisFor (c : Consensus.Context) (addressOf : Hash → Nat) : Option CommitState :=
-  genesis c.originHeight (selected c addressOf (Consensus.initial c))
-
 def changesFor (old target : List Validator) : List Change :=
   (target.filter fun v => !old.any (fun previous =>
     previous.address == v.address && previous.key == v.key && previous.power == v.power)).map
       (fun v => ⟨v.key,v.address,v.power⟩) ++
     (old.filter fun v => !target.any (·.address == v.address)).map fun v => ⟨v.key,v.address,0⟩
-
-/-- FinalizeBlock at S(t)=H(t)-2 emits the selected committee's changes. -/
-def scheduled (c : Consensus.Context) (addressOf : Hash → Nat) (s : CommitState) : List Change :=
-  if (s.height+2) % c.epochLen = 0 then
-    changesFor s.next.members
-      (selected c addressOf (Consensus.normal c ((s.height+2)/c.epochLen)))
-  else []
 
 /-- The appendix A payload contains both ordered sets, signed priorities and proposer
 indexes. Key decoding and ABI/Keccak are external; last validators are not committed. -/
@@ -183,4 +169,4 @@ def validSet (s : ValSet) : Bool := validMembers s.members &&
 
 def validState (s : CommitState) : Bool := validSet s.current && validSet s.next
 
-end Etna.Design.Current.ValidatorState
+end Etna.Design.ValidatorState

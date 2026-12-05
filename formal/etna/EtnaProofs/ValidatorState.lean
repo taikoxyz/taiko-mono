@@ -1,6 +1,6 @@
-import EtnaModel.CurrentValidatorState
+import EtnaModel.ValidatorState
 
-namespace Etna.Design.Current.ValidatorState
+namespace Etna.Design.ValidatorState
 
 /-- A commit advances exactly one logical height and shifts the two-set pipeline.
 Neither H's updates nor their proposer arithmetic can change the set signing H+1. -/
@@ -47,4 +47,4 @@ theorem replay_height {s t : CommitState} {steps : List (List Change)}
     simp only [List.length_cons]
     omega
 
-end Etna.Design.Current.ValidatorState
+end Etna.Design.ValidatorState

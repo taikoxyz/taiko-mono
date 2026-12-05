@@ -8,37 +8,37 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 ## Totals
 
-| Type       | Count | partial | partial-via | supporting | deferred | design-pending | retired |
-| ---------- | ----: | ------: | ----------: | ---------: | -------: | -------------: | ------: |
-| rule       |   595 |       4 |           0 |         25 |      566 |              0 |       0 |
-| limitation |    36 |       0 |           0 |          0 |       36 |              0 |       0 |
-| assumption |    11 |       0 |           0 |          0 |       11 |              0 |       0 |
-| retired    |   101 |       0 |           0 |          0 |        0 |              0 |     101 |
+| Type       | Count | partial | supporting | deferred | design-pending | retired |
+| ---------- | ----: | ------: | ---------: | -------: | -------------: | ------: |
+| rule       |   595 |       4 |         25 |      566 |              0 |       0 |
+| limitation |    36 |       0 |          0 |       36 |              0 |       0 |
+| assumption |    11 |       0 |          0 |       11 |              0 |       0 |
+| retired    |   101 |       0 |          0 |        0 |              0 |     101 |
 
 ## Rules by family
 
-| Family | Rules | partial | partial-via | supporting | deferred | design-pending | retired |
-| ------ | ----: | ------: | ----------: | ---------: | -------: | -------------: | ------: |
-| RECOV  |   105 |       0 |           0 |          3 |      102 |              0 |       0 |
-| ENC    |    60 |       0 |           0 |          0 |       60 |              0 |       0 |
-| CONS   |    54 |       1 |           0 |          1 |       52 |              0 |       0 |
-| PROOF  |    51 |       1 |           0 |          6 |       44 |              0 |       0 |
-| START  |    50 |       0 |           0 |          1 |       49 |              0 |       0 |
-| STAKE  |    42 |       0 |           0 |          3 |       39 |              0 |       0 |
-| FI     |    31 |       0 |           0 |          0 |       31 |              0 |       0 |
-| DATA   |    30 |       0 |           0 |          0 |       30 |              0 |       0 |
-| STOR   |    28 |       0 |           0 |          0 |       28 |              0 |       0 |
-| SYNC   |    28 |       0 |           0 |          0 |       28 |              0 |       0 |
-| PARAM  |    23 |       0 |           0 |          0 |       23 |              0 |       0 |
-| FORF   |    20 |       0 |           0 |          2 |       18 |              0 |       0 |
-| COMM   |    17 |       0 |           0 |          8 |        9 |              0 |       0 |
-| BACKP  |    14 |       2 |           0 |          1 |       11 |              0 |       0 |
-| BATCH  |    14 |       0 |           0 |          0 |       14 |              0 |       0 |
-| LAND   |    14 |       0 |           0 |          0 |       14 |              0 |       0 |
-| COMP   |     9 |       0 |           0 |          0 |        9 |              0 |       0 |
-| MODEL  |     3 |       0 |           0 |          0 |        3 |              0 |       0 |
-| COST   |     1 |       0 |           0 |          0 |        1 |              0 |       0 |
-| LIMIT  |     1 |       0 |           0 |          0 |        1 |              0 |       0 |
+| Family | Rules | partial | supporting | deferred | design-pending | retired |
+| ------ | ----: | ------: | ---------: | -------: | -------------: | ------: |
+| RECOV  |   105 |       0 |          3 |      102 |              0 |       0 |
+| ENC    |    60 |       0 |          0 |       60 |              0 |       0 |
+| CONS   |    54 |       1 |          1 |       52 |              0 |       0 |
+| PROOF  |    51 |       1 |          6 |       44 |              0 |       0 |
+| START  |    50 |       0 |          1 |       49 |              0 |       0 |
+| STAKE  |    42 |       0 |          3 |       39 |              0 |       0 |
+| FI     |    31 |       0 |          0 |       31 |              0 |       0 |
+| DATA   |    30 |       0 |          0 |       30 |              0 |       0 |
+| STOR   |    28 |       0 |          0 |       28 |              0 |       0 |
+| SYNC   |    28 |       0 |          0 |       28 |              0 |       0 |
+| PARAM  |    23 |       0 |          0 |       23 |              0 |       0 |
+| FORF   |    20 |       0 |          2 |       18 |              0 |       0 |
+| COMM   |    17 |       0 |          8 |        9 |              0 |       0 |
+| BACKP  |    14 |       2 |          1 |       11 |              0 |       0 |
+| BATCH  |    14 |       0 |          0 |       14 |              0 |       0 |
+| LAND   |    14 |       0 |          0 |       14 |              0 |       0 |
+| COMP   |     9 |       0 |          0 |        9 |              0 |       0 |
+| MODEL  |     3 |       0 |          0 |        3 |              0 |       0 |
+| COST   |     1 |       0 |          0 |        1 |              0 |       0 |
+| LIMIT  |     1 |       0 |          0 |        1 |              0 |       0 |
 
 ## Every ID
 

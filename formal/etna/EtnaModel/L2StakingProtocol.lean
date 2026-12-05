@@ -1,13 +1,12 @@
 import EtnaModel.PerBlockCommittee
 import EtnaModel.L2Staking
-import EtnaModel.CurrentValidatorState
+import EtnaModel.ValidatorState
 
 /-! Decoded generation authority, backlog bound and validator state for Etna with
 L2 staking. Canonical L1 state and ordinary Inbox/EL execution are inputs. -/
 namespace Etna.Design.L2StakingProtocol
 
 open PerBlockCommittee (Anchor GenerationOrigin GenerationTiming Rules)
-open Etna.Design.Current
 
 def maxUnsettled : Nat := 262144
 def targetUnsettled : Nat := 151200

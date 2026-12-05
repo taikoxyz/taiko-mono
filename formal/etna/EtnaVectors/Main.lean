@@ -1,8 +1,7 @@
-import EtnaVectors.CurrentRegistry
-import EtnaVectors.CurrentValidatorState
+import EtnaVectors.ValidatorState
 
-/-! `lake exe etna-vectors --write <dir>` writes the current-model conformance vectors
-(`registry_admission.json`, `validator_state.json`). The output depends only on the model and this generator, so two
+/-! `lake exe etna-vectors --write <dir>` writes the conformance vectors
+(`validator_state.json`). The output depends only on the model and this generator, so two
 runs are byte-identical. -/
 namespace Etna.Vectors
 
@@ -11,9 +10,8 @@ def usage : String := "usage: etna-vectors --write <dir>"
 def run : List String → IO UInt32
   | ["--write", dir] => do
     IO.FS.createDirAll dir
-    IO.FS.writeFile (System.FilePath.mk dir / "registry_admission.json") CurrentRegistry.file
-    IO.FS.writeFile (System.FilePath.mk dir / "validator_state.json") CurrentValidatorState.file
-    IO.println ("etna-vectors: wrote current registry admission and validator-state vectors to " ++ dir)
+    IO.FS.writeFile (System.FilePath.mk dir / "validator_state.json") ValidatorState.file
+    IO.println ("etna-vectors: wrote validator-state vectors to " ++ dir)
     return 0
   | _ => do
     IO.eprintln usage

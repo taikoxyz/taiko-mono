@@ -1,17 +1,21 @@
 import EtnaModel.L2Staking
-import EtnaProofs.Staking
 
 namespace Etna.Design.L2Staking
 
 /-- A miss penalty or forfeiture rounds the exact fixed-rate fraction upwards. -/
 theorem rounded_penalty_ceiling (balance bps : Nat) :
     balance * bps ≤ roundedPenalty balance bps * 10000 ∧
-      roundedPenalty balance bps * 10000 < balance * bps + 10000 :=
-  Staking.forfeit_penalty_ceiling balance bps
+      roundedPenalty balance bps * 10000 < balance * bps + 10000 := by
+  have rem := Nat.mod_lt (balance * bps + 9999) (by decide : 0 < 10000)
+  have div := Nat.mod_add_div (balance * bps + 9999) 10000
+  unfold roundedPenalty
+  omega
 
 theorem rounded_penalty_bounded (balance bps : Nat) (cap : bps ≤ 10000) :
-    roundedPenalty balance bps ≤ balance :=
-  Staking.forfeit_penalty_bounded balance bps cap
+    roundedPenalty balance bps ≤ balance := by
+  have mul := Nat.mul_le_mul_left balance cap
+  have ceiling := rounded_penalty_ceiling balance bps
+  omega
 
 /-- A validated deployment has a positive penalty interval no larger than the release limit. -/
 theorem valid_miss_parameters (config : Config) (unsettled evidenceWindow : Nat)

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Lock the review surface: the headline/witness statements and every definition they mean.
+"""Lock the review surface: the clause-citing theorem statements and every definition they mean.
 
-The review surface starts at the five headline theorems (the conjunction and H1-H4), their three
-deployed-history forms (DEPLOYED_HEADLINES), the eight joint-premise witnesses
-(audit_proofs.CURRENT_*) and the validator-state H+2 theorem. From their kernel types it
+The review surface starts at the model entry points (MODEL_ROOTS) and at every manifest theorem
+that cites a specification clause. From their kernel types it
 follows every Etna constant they use: definitions, inductives, constructors and recursors
 contribute their type and value; theorems contribute their type only, so proofs never enter the
 surface. Init/Std constants are recorded by name (the toolchain is pinned). Each constant's
@@ -37,20 +36,13 @@ LOCK_PATH = 'formal/etna/review-surface.lock.json'
 # Files that define how evidence is judged. Changing one needs the same review as a statement.
 GATE_PATHS = ('formal/etna/scripts', ':(glob)formal/etna/tests/*.py', ':(glob)formal/etna/tests/*.lean',
               ':(glob)formal/etna/*.py', 'formal/etna/manifests/design.json',
-              'formal/etna/manifests/shadowing-allowlist.json', 'formal/etna/spec-coverage.json',
-              'formal/etna/rule-coverage.json', 'formal/etna/current-coverage.json',
+              'formal/etna/manifests/shadowing-allowlist.json', 'formal/etna/current-coverage.json',
               'formal/etna/lakefile.toml',
               'formal/etna/lean-toolchain', 'formal/etna/lake-manifest.json',
               ':(glob).github/workflows/formal--etna*.yml')
 # Without a historical lock, source changes cannot be classified as proof-only.
 SURFACE_PATHS = (LOCK_PATH, ':(glob)formal/etna/*.lean', ':(glob)formal/etna/Etna*/**/*.lean')
-# H1-H4 carried to raw DAO upgrade histories under AuthorizedUpgrades. The README relies on them
-# (section 1 finality for deployments), so their statements are part of what the claims mean.
-DEPLOYED_HEADLINES = ('Etna.Design.Current.Headlines.deployed_claims',
-                      'Etna.Design.Current.Headlines.deployed_rollback_free',
-                      'Etna.Design.Current.Headlines.deployed_recoverability')
-VALIDATOR_STATE_ROOTS = ('Etna.Design.Current.ValidatorState.hplus2',)
-CURRENT_MODEL_ROOTS = (
+MODEL_ROOTS = (
     'Etna.Design.L2Staking.execute',
     'Etna.Design.L2Staking.Config.valid',
     'Etna.Design.PerBlockCommittee.decodeExtraData',
@@ -65,15 +57,12 @@ CURRENT_MODEL_ROOTS = (
     'Etna.Design.PerBlockGuest.checkRequiredCommit',
     'Etna.Design.SignalService.proveSignalReceived',
 )
-SCOPE = ('Kernel terms and Etna dependencies of the historical headlines, witnesses and '
-         'validator-state arithmetic, and of the current decoded model and audited statements. '
-         'Theorem proofs are excluded.')
+SCOPE = ('Kernel terms and Etna dependencies of the decoded model and of the audited theorem '
+         'statements that cite a specification clause. Theorem proofs are excluded.')
 
 PROGRAM = r'''import Lean
 import EtnaModel
-import EtnaStatements
 import EtnaProofs
-import EtnaWitnesses
 open Lean Elab Command
 
 run_cmd do
@@ -113,22 +102,10 @@ run_cmd do
 '''
 
 
-def _audit():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location('etna_audit_proofs', Path(__file__).with_name('audit_proofs.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def roots(root=ROOT):
-    audit = _audit()
     manifest = json.loads((root/'manifests/design.json').read_text())
-    current_proofs = [entry['declaration'] for entry in manifest['theorems']
-                      if any(source.startswith('CURRENT_') for source in entry['sources'])]
-    return [audit.CURRENT_CLAIMS[0], *audit.CURRENT_HEADLINES, *DEPLOYED_HEADLINES,
-            audit.CURRENT_ACCEPTING_WITNESS, *audit.CURRENT_PROFILE_WITNESSES, *VALIDATOR_STATE_ROOTS,
-            *CURRENT_MODEL_ROOTS, *current_proofs]
+    sourced = [entry['declaration'] for entry in manifest['theorems'] if entry['sources']]
+    return [*MODEL_ROOTS, *sourced]
 
 
 def lean_string(text):

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import shutil
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,10 +17,11 @@ spec.loader.exec_module(coverage)
 class EvidencePackageTests(unittest.TestCase):
     def test_claim_pairs_have_reviewed_edges(self):
         rows = coverage.inventory()
-        self.assertEqual(len([r for r in rows if r['language'] in ('live_en', 'live_acceptance')]),395)
-        self.assertEqual(len([r for r in rows if r['language'] == 'live_anchorless']),102)
-        self.assertEqual(len([r for r in rows if r['language'] == 'live_switch']),82)
-        self.assertEqual(len(rows),579)
+        self.assertEqual(len([r for r in rows if r['language'] == 'current_en']),375)
+        self.assertEqual(len([r for r in rows if r['language'] == 'current_acceptance']),68)
+        self.assertEqual(len([r for r in rows if r['language'] == 'current_anchorless']),101)
+        self.assertEqual(len([r for r in rows if r['language'] == 'current_switch']),82)
+        self.assertEqual(len(rows),626)
         # inventory() checks each explicit claim edge and its general-property role.
 
     def test_clause_ids_survive_line_insertion(self):
@@ -59,7 +61,7 @@ class EvidencePackageTests(unittest.TestCase):
     def test_generated_inventory_fingerprints_all_authorities(self):
         import subprocess
         with tempfile.TemporaryDirectory() as tmp:
-            result = subprocess.run(['python3', str(ROOT/'scripts/generate_artifacts.py'), '--out', tmp],
+            result = subprocess.run([sys.executable, str(ROOT/'scripts/generate_artifacts.py'), '--out', tmp],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             hashes = json.loads((Path(tmp)/'coverage.json').read_text())['source_sha256']
@@ -68,14 +70,12 @@ class EvidencePackageTests(unittest.TestCase):
                 with self.subTest(path=path):
                     expected = hashlib.sha256((coverage.REPO/path).read_bytes()).hexdigest()
                     self.assertEqual(hashes[path], expected)
-                    archival = coverage.archive_bytes(coverage.REPO, path, '3602629758beb653423a23608fd1960810efcfac')
-                    self.assertEqual(hashes['historical/'+path], hashlib.sha256(archival).hexdigest())
             self.assertNotIn('packages/protocol/docs/etna/sources/manifest.json', hashes)
 
     def test_generator_detects_stale_outputs(self):
         import subprocess
         with tempfile.TemporaryDirectory() as tmp:
-            command = ['python3',str(ROOT/'scripts/generate_artifacts.py'),'--out',tmp]
+            command = [sys.executable,str(ROOT/'scripts/generate_artifacts.py'),'--out',tmp]
             result = subprocess.run(command,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
             original = (Path(tmp)/'Audit.lean').read_bytes()

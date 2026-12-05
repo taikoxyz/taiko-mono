@@ -17,7 +17,7 @@ def rows (data : String) : List (List Name) :=
 
 /-- The package's Lake libraries (scripts/check_imports.py `LIBRARIES`); every module of the
 package is one of these roots or sits under one. -/
-def packageLibraries : List Name := [`EtnaModel, `EtnaStatements, `EtnaProofs, `EtnaWitnesses, `EtnaVectors]
+def packageLibraries : List Name := [`EtnaModel, `EtnaProofs, `EtnaVectors]
 
 def packageModule (m : Name) : Bool := packageLibraries.any (·.isPrefixOf m)
 
@@ -96,13 +96,9 @@ def shadowing (constants : Array (ConstantInfo × Name)) : CoreM (Array (Name ×
             found := found.push (a, b)
   return found
 
-/-- Libraries that hold definitions and statements only (scripts/check_imports.py
+/-- Libraries that hold definitions only (scripts/check_imports.py
 `THEOREM_FREE_LIBRARIES`). -/
-def definitionLibraries : List Name := [`EtnaModel, `EtnaStatements]
-
-/-- The headline proofs' namespace and the modules that hold it. -/
-def headlineNamespace : Name := `Etna.Proofs
-def headlineModules : Name := `EtnaProofs.Headline
+def definitionLibraries : List Name := [`EtnaModel]
 
 /-- A constant that proves something: a theorem other than a structure projection, an axiom,
 an `opaque` constant, or a definition whose type is a proposition. -/
@@ -122,34 +118,29 @@ def kindName : ConstantInfo → String
 declaration range; the ones Lean generates (equation, injectivity and `sizeOf` lemmas,
 `_proof_N`, matchers, recursors) have none, and the source lint rejects every command that
 could add a declaration by metaprogramming.
-- `Etna.Proofs` (the headline proofs) lives in `EtnaProofs.Headline`.
-- EtnaModel and EtnaStatements hold no proofs: no source theorem (apart from `modelTheorems`,
+- EtnaModel holds no proofs: no source theorem (apart from `modelTheorems`,
   scripts/check_imports.py `ALLOWED_MODEL_THEOREMS`), axiom, `opaque` constant or definition of a
   proof (`proofLike`). `def P : Prop` predicates, inductive predicates and Prop structures with
   their constructors and projections are definitions.
 - EtnaProofs holds theorems: every other source declaration there is private (a proof helper);
-  public definitions belong in EtnaModel or EtnaStatements. -/
+  public definitions belong in EtnaModel. -/
 def checkLibraryContents (constants : Array (ConstantInfo × Name)) (modelTheorems : List Name) :
     CoreM Unit := do
   for (info, owner) in constants do
     let n := info.name
-    let user := userName n
-    if headlineNamespace.isPrefixOf user && !headlineModules.isPrefixOf owner then
-      throwError "{n} in {owner}: the {headlineNamespace} namespace (the headline proofs) lives in \
-        {headlineModules}"
     unless (← findDeclarationRangesCore? n).isSome do continue
     if definitionLibraries.any (·.isPrefixOf owner) then
-      if !modelTheorems.contains user && (← (proofLike info).run') then
-        throwError "{kindName info} {n} in {owner}: EtnaModel and EtnaStatements hold definitions, \
-          not proofs; move it to EtnaProofs, or list a theorem a definition needs in \
-          ALLOWED_MODEL_THEOREMS (scripts/check_imports.py)"
+      if !modelTheorems.contains (userName n) && (← (proofLike info).run') then
+        throwError "{kindName info} {n} in {owner}: EtnaModel holds definitions, not proofs; move \
+          it to EtnaProofs, or list a theorem a definition needs in ALLOWED_MODEL_THEOREMS \
+          (scripts/check_imports.py)"
     else if (`EtnaProofs).isPrefixOf owner && !info.isTheorem && !isPrivateName n then
       throwError "public {kindName info} {n} in {owner}: EtnaProofs holds theorems and private \
-        helpers; public definitions belong in EtnaModel or EtnaStatements"
+        helpers; public definitions belong in EtnaModel"
 
 /-- Package-wide checks. `manifest` rows are `declaration module`; `allowlist` rows are
 `shadower shadowed` reviewed pairs from `manifests/shadowing-allowlist.json`; `modelTheorems`
-lists the theorems EtnaModel/EtnaStatements may hold (`checkLibraryContents`). -/
+lists the theorems EtnaModel may hold (`checkLibraryContents`). -/
 def checkPackage (manifest allowlist modelTheorems : String) : CoreM Unit := do
   let env ← getEnv
   let constants := moduleConstants env packageModule
@@ -232,29 +223,6 @@ partial def ruleView (e : Expr) : Expr :=
   | .letE _ _ value body _ => ruleView (body.instantiate1 value)
   | e => e
 
-/-- The statement layer's namespace and library: the premise record and the headline claims. -/
-def statementNamespace : Name := `Etna.Statements
-def statementLibrary : Name := `EtnaStatements
-
-/-- A statement-layer definition: named under `Etna.Statements` and declared in an
-EtnaStatements module (a definition of that name anywhere else is not one). -/
-def statementDefinition (c : Name) : CoreM Bool := do
-  let env ← getEnv
-  let some idx := env.getModuleIdxFor? c | return false
-  return statementNamespace.isPrefixOf c && statementLibrary.isPrefixOf env.header.moduleNames[idx.toNat]!
-
-/-- `ruleView`, with a statement-layer definition (`statementDefinition`) at the head read as
-its body (unfolded and beta-reduced, repeatedly). A headline theorem is stated as its claim's
-name, so the claim's own binders and conclusion are what Rule P and the `constant` role check;
-the result is the same as writing the body inline. Other definitions stay folded. -/
-partial def statementView (e : Expr) : MetaM Expr := do
-  let e := ruleView e
-  if let .const c us := e.getAppFn then
-    if ← statementDefinition c then
-      if let some (.defnInfo v) := (← getEnv).find? c then
-        return ← statementView ((v.value.instantiateLevelParams v.levelParams us).beta e.getAppArgs)
-  return e
-
 /-- Rule P trivial atoms: `True`, and `a = a`, `a ↔ a`, `HEq a a` with syntactically
 identical sides. -/
 def triviallyTrue (e : Expr) : Bool :=
@@ -267,7 +235,7 @@ def triviallyTrue (e : Expr) : Bool :=
 `body` (`y` is not an outer binder), anything else (including `↔`) is an atom. Every atom
 must mention an outer binder and must not be trivially true. -/
 partial def checkConclusion (decl : Name) (outer : Array FVarId) (e : Expr) : MetaM Unit := do
-  let e ← statementView (← instantiateMVars e)
+  let e := ruleView (← instantiateMVars e)
   match e.getAppFnArgs with
   | (``And, #[a, b]) | (``Or, #[a, b]) =>
     checkConclusion decl outer a
@@ -284,10 +252,9 @@ partial def checkConclusion (decl : Name) (outer : Array FVarId) (e : Expr) : Me
 
 /-- Rule P: strip every leading `∀`/hypothesis arrow (the outer binders), then check the
 conclusion with `checkConclusion`. A statement without leading binders has no atom that
-can use one, so it fails too. Both read statement-layer definitions as their bodies
-(`statementView`). -/
+can use one, so it fails too. -/
 partial def checkProperty (decl : Name) (e : Expr) (outer : Array FVarId := #[]) : MetaM Unit := do
-  match ← statementView e with
+  match ruleView e with
   | .forallE n t body bi =>
     withLocalDecl n bi t fun x => checkProperty decl (body.instantiate1 x) (outer.push x.fvarId!)
   | body => checkConclusion decl outer body
@@ -394,9 +361,8 @@ Roles: `property` iff Rule P (`checkProperty`) holds and the proof is derived
 (`derivation`); a `supporting` entry must fail one of the two, so both labels are
 mechanical in both directions. A `property` entry reports its chain as an info message
 `derivation chain: c -> … -> p`, which the audit records for review. `constant` must have
-no leading binder, read through `statementView` (a theorem stated as a bare claim name is
-judged on the claim's body); `regression` carries no shape requirement. Only `property` backs
-claims. -/
+no leading binder (read through `ruleView`); `regression` carries no shape requirement. Only
+`property` backs claims. -/
 def checkContract (declaration role source : String) : TermElabM Unit := do
   let decl := declaration.toName
   let info ← getConstInfo decl
@@ -440,7 +406,7 @@ def checkContract (declaration role source : String) : TermElabM Unit := do
         throwError "role supporting is wrong for a derived Rule P statement: {decl}: derived via \
           {renderChain chain} and passes Rule P (use property)"
   | "constant" =>
-    if (← statementView info.type).isForall then
+    if (ruleView info.type).isForall then
       throwError "role constant requires a closed statement without leading binders: {decl}"
   | "regression" => pure ()
   | _ => throwError "unknown role {role}: {decl}"
@@ -466,70 +432,6 @@ partial def dependencies (roots : List Name) (todo : List Name) (seen : NameSet 
           else []
         | none => []
       dependencies roots (next ++ rest) (seen.insert c)
-
-/-- The headline layer. Each row `theorem claim` names a theorem whose type is exactly the
-statement-layer claim `claim`, the constant itself (no binder, conjunct or disjunct added or
-dropped, nothing unfolded), and whose axioms are the standard three. -/
-def checkHeadline (headlines : String) : CoreM Unit := do
-  for row in rows headlines do
-    let [thm, claim] := row | throwError "invalid headline row {row}"
-    let some info := (← getEnv).find? thm | throwError "missing headline theorem {thm} : {claim}"
-    unless info.isTheorem do throwError "headline {thm} is not a theorem"
-    unless info.type.isConstOf claim do
-      throwError "headline theorem {thm} must have exactly type {claim}, not {info.type}"
-    checkAxiomsOf thm
-
-/-- The fields of structure `s` (field names `fields`) that term `e` reads, through a projection
-function (`p.field`) or a primitive projection. -/
-def fieldsRead (s : Name) (fields : Array Name) (e : Expr) : Array Name := Id.run do
-  let used := e.getUsedConstants
-  let mut out := #[]
-  for h : i in [0:fields.size] do
-    let read := used.contains (s ++ fields[i]) ||
-      (e.find? fun | .proj t j _ => t == s && j == i | _ => false).isSome
-    if read then out := out.push fields[i]
-  return out
-
-/-- Fields of structure `s` read by the proof of `c` or by an Etna source theorem it uses
-(`sourceTheorem`), every proof read without unused bindings (`liveProof`). Like `derivation`,
-definitions and library lemmas are not entered. A field taken apart by a pattern match
-(`cases`, `obtain ⟨…⟩ := p`) instead of a projection is not counted, so the check errs towards
-reporting a field unused. In the other direction it over-approximates: reads are counted per
-structure, not per hypothesis, so a projection of any value of `s` counts, and so does one that
-appears only in a binder type or in an argument the proof ignores. Memoized in the state. -/
-partial def premiseReads (s : Name) (fields : Array Name) (c : Name) :
-    StateT (NameMap (Array Name)) CoreM (Array Name) := do
-  if let some known := (← get).find? c then return known
-  modify (·.insert c #[])
-  let some (.thmInfo v) := (← getEnv).find? c | return #[]
-  let live := liveProof v.value
-  let mut out := fieldsRead s fields live
-  for d in live.getUsedConstants do
-    if d != c && (← sourceTheorem d) then
-      for f in ← premiseReads s fields d do
-        unless out.contains f do out := out.push f
-  modify (·.insert c out)
-  return out
-
-/-- Every field of the premise structure `premises` is read by the proof of at least one of
-`theorems` (newline-separated), through the Etna source theorems it uses (`premiseReads`):
-a premise no headline proof needs is an assumption the claims do not rest on. Logs one
-`premise use: Structure.field <- theorem …` line per read field, in field order (`Structure` is
-the structure's last name component, so records that share a field name, such as an inherited
-`toFundPremises`, report apart), then fails naming every unread field. -/
-def checkPremiseUse (premises theorems : String) : CoreM Unit := do
-  let s := premises.toName
-  let some info := getStructureInfo? (← getEnv) s | throwError "premise use: {s} is not a structure"
-  let names := (rows theorems).flatten
-  let reads ← (names.mapM fun t => return (t, ← premiseReads s info.fieldNames t)).run' {}
-  let mut unread := #[]
-  for f in info.fieldNames do
-    let readers := reads.filter (·.2.contains f) |>.map (·.1.toString)
-    if readers.isEmpty then unread := unread.push f
-    else logInfo m!"premise use: {s.getString!}.{f} <- {" ".intercalate readers}"
-  unless unread.isEmpty do
-    throwError "premise fields of {s} read by no headline proof (after unused bindings are removed): \
-      {unread.toList}; every premise must be needed by one of {names}"
 
 /-- Kernel-replayed Lean regression modules may use only the standard axioms. -/
 def checkTestModules (pre : String) : CoreM Unit := do

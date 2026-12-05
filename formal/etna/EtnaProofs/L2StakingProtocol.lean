@@ -66,11 +66,11 @@ theorem recorded_origin_uses_timing (inbox next : Inbox)
   · contradiction
 
 theorem advance_preserves_next_height (identity : ValidatorIdentity)
-    (validators next : Current.ValidatorState.CommitState)
+    (validators next : ValidatorState.CommitState)
     (target : List PerBlockCommittee.Member)
     (advanced : advanceValidators identity validators target = some next) :
     next.height = validators.height + 1 ∧ next.current = validators.next := by
-  unfold advanceValidators Current.ValidatorState.commit at advanced
+  unfold advanceValidators ValidatorState.commit at advanced
   obtain ⟨_, _, advanced⟩ := Option.bind_eq_some_iff.mp advanced
   obtain ⟨_, _, advanced⟩ := Option.bind_eq_some_iff.mp advanced
   cases Option.some.inj advanced

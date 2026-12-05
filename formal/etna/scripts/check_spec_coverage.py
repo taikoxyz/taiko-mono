@@ -1,31 +1,21 @@
 #!/usr/bin/env python3
-"""Check both pinned Etna revisions and explicit theorem/claim evidence edges.
+"""Check the pinned Etna authorities and explicit theorem/claim evidence edges.
 
-The proof audit checks verification results. The November 20 headline results are
-the exact H1–H3 composition under `Etna.Statements.Current.Premises` and H4 under
-`Etna.Statements.Current.RecoveryPremises` and `LiveAt` (README). A
-clause marked partial has an edge from some `property` or `constant` theorem; it is not proved.
+The proof audit checks verification results. A clause marked partial has an edge from some
+`property` or `constant` theorem; it is not proved.
 
 Roles: `property` (Rule P: with every leading `∀`/hypothesis binder stripped, each atom of
-the conclusion, split at `∧`/`∨`/`∃`, uses one of those binders and is not trivially true,
-reading `Etna.Statements` definitions as their bodies; and derived: the proof uses an
-induction principle or a derived Etna theorem) and `constant` (closed statement) edges make
-a clause partial; only `property` edges may back proof claims; `supporting` (Rule P fails
-or not derived) and `regression` edges never do.
+the conclusion, split at `∧`/`∨`/`∃`, uses one of those binders and is not trivially true;
+and derived: the proof uses an induction principle or a derived Etna theorem) and `constant`
+(closed statement) edges make a clause partial; only `property` edges may back proof claims;
+`supporting` (Rule P fails or not derived) and `regression` edges never do.
 The role text is not trusted: the proof audit (scripts/EtnaAudit.lean, checkContract)
 checks each `property`/`supporting` role both ways against the kernel type and proof term.
 
-The November 20 authorities in spec-coverage.json are read from their pinned Git revision.
-Their LIVE_* clause IDs and historical proof edges retain their original meaning.
-The current authorities in current-coverage.json are checked byte for byte in the
-working tree. Their CURRENT_* clause IDs can only be cited by the new model namespaces.
-
-Only Etna.Design.Current declarations may cite historical clauses. Every
-theorem cites at least one clause, except the reviewed plumbing in UNSOURCED, which cites
-none: it is audited like any theorem but is the obligation of no clause. UNSOURCED holds
-the current plumbing (scripts/current-plumbing.json) and SHARED: lemmas outside the
-Current namespace that current proofs reuse; their evidence is the Current declarations
-that use them.
+The authorities in current-coverage.json (PR #22425, merged as CURRENT_COMMIT) are checked
+byte for byte in the working tree. Every theorem cites at least one of their clauses, except
+the reviewed exceptions in UNSOURCED, which cite none: they are audited like any theorem but
+are the obligation of no clause.
 """
 import argparse
 from collections import Counter
@@ -33,7 +23,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,77 +33,23 @@ ACCEPTANCE_PATH = SPEC_DIR+'/ACCEPTANCE.md'
 ANCHORLESS_PATH = SPEC_DIR+'/ANCHORLESS.md'
 SWITCH_PATH = SPEC_DIR+'/SWITCH.md'
 INDEX_PATH = SPEC_DIR+'/rules/INDEX.md'
-HISTORICAL_CONFIG = 'spec-coverage.json'
-CURRENT_CONFIG = 'current-coverage.json'
+CONFIG = 'current-coverage.json'
 CURRENT_COMMIT = 'e740a4f64ca7d30d7119142cc520184440537470'
-CURRENT_NAMESPACES = ('Etna.Design.L2Staking.', 'Etna.Design.L2StakingProtocol.',
-                      'Etna.Design.PerBlockCommittee.', 'Etna.Design.PerBlockGuest.',
-                      'Etna.Design.SignalService.')
-SOURCE_INPUTS = (('source', 'spec', SPEC_PATH, 'live_en'),
-                 ('acceptance_source', 'acceptance', ACCEPTANCE_PATH, 'live_acceptance'),
-                 ('anchorless_source', 'anchorless', ANCHORLESS_PATH, 'live_anchorless'),
-                 ('switch_source', 'switch', SWITCH_PATH, 'live_switch'))
+CURRENT_REVISION = '2026-11-30'
+SOURCE_INPUTS = (('source', 'spec', SPEC_PATH, 'current_en'),
+                 ('acceptance_source', 'acceptance', ACCEPTANCE_PATH, 'current_acceptance'),
+                 ('anchorless_source', 'anchorless', ANCHORLESS_PATH, 'current_anchorless'),
+                 ('switch_source', 'switch', SWITCH_PATH, 'current_switch'))
 ROLES = {'property', 'constant', 'supporting', 'regression'}
 PARTIAL_ROLES = {'property', 'constant'}
 SCOPE = 'conditional decoded specification property only'
-# Theorems that back no clause (each must cite none): modelling plumbing, not a spec obligation.
-SHARED_REASON = ('Shared lemma outside the Current namespace, reused by historical proofs; '
-                 'its evidence is the Etna.Design.Current declarations that use it')
-UNSOURCED = {name: SHARED_REASON for name in (
-    'Etna.Design.Consensus.election_valid_iff',
-    'Etna.Design.Contracts.config_ok_eq',
-    'Etna.Design.Contracts.signed_power_eq',
-    'Etna.Design.Contracts.vote_valid_iff',
-    'Etna.Design.Contracts.commit_valid_iff',
-    'Etna.Design.Contracts.dual_ok_eq',
-    'Etna.Design.Contracts.double_sign_eq',
-    'Etna.Design.Contracts.bond_balance_eq',
-    'Etna.Design.Contracts.forfeit_penalty_eq',
-    'Etna.Design.Contracts.ordered_iff',
-    'Etna.Design.Contracts.forced_step_eq',
-    'Etna.Design.Contracts.election_eq',
-    'Etna.Design.Contracts.forced_fee_eq',
-    'Etna.Design.Contracts.committee_schedule_eq',
-    'Etna.Design.innerLeaves_getD',
-    'Etna.Design.Committee.chosen_eligible',
-    'Etna.Design.Staking.fraction_bounded',
-    'Etna.Design.Forced.step_one_or_zero',
-    'Etna.Design.Forced.overdue_from_block_time',
-    'Etna.Design.Consensus.commit_strict_quorum',
-    'Etna.Design.Consensus.signed_power_bounded',
-    'Etna.Design.RegistryHistory.record_head',
-    'Etna.Design.RegistryHistory.record_preserves_order',
-    'Etna.Design.Accountability.overlap_power',
-    'Etna.Design.Accountability.conflicting_commits_overlap',
-    'Etna.Proofs.selected_power_le',
-    'Etna.Design.Staking.forfeit_penalty_bounded',
-    'Etna.Design.Staking.forfeit_penalty_ceiling',
-    'Etna.Design.Locking.polc_unique',
-    'Etna.Design.Locking.commit_has_polc',
-    'Etna.Design.Locking.polc_after_commit',
-    'Etna.Design.Locking.commit_agreement',
-    'Etna.Design.Locking.commitValid_bridge',
-    'Etna.Design.ActualQueue.opened_advance_action',
-)}
-
-
-def _current_plumbing():
-    """Reviewed exact-name policy, not an automatic exemption for a module/prefix."""
-    data = json.loads(Path(__file__).with_name('current-plumbing.json').read_text())
-    if set(data) != {'schema_version','scope','theorems'} or data['schema_version'] != 1:
-        raise ValueError('invalid current plumbing policy')
-    entries = data['theorems']
-    if not isinstance(entries,dict) or not entries or not data['scope'].strip():
-        raise ValueError('current plumbing declarations/reasons required')
-    for name, reason in entries.items():
-        if (not name.startswith('Etna.Design.Current.') or not isinstance(reason,str) or not reason.strip()):
-            raise ValueError('invalid reviewed current plumbing declaration/reason: '+str(name))
-    if set(entries) & set(UNSOURCED):
-        raise ValueError('duplicate current/shared plumbing policy')
-    return entries
-
-
-UNSOURCED.update(_current_plumbing())
+# Theorems that back no clause (each must cite none), with the reviewed reason.
+FORCED_REASON = ('Forced-inclusion queue lemma over the EtnaModel.Forced step; no clause of the '
+                 'pinned authorities is linked to that model')
+UNSOURCED = {
+    'Etna.Design.Forced.step_one_or_zero': FORCED_REASON,
+    'Etna.Design.Forced.overdue_from_block_time': FORCED_REASON,
+}
 
 
 def digest(data):
@@ -127,8 +62,9 @@ def normalized(text):
 
 # Rule-reference markers (packages/protocol/docs/etna/rules/README.md) are citation
 # handles, not clause text: an inline `**[FI-7.2-1]** ` prefix, or a `// [ENC-A-6]` line above
-# a definition-block line. They are removed before the pin is checked and clauses are read,
-# so adding or moving a marker changes neither a clause identity nor a `spec L…` line number.
+# a definition-block line. They are removed before clauses are read, so adding or moving a
+# marker changes neither a clause identity nor a `spec L…` line number. The pin covers the raw
+# bytes, markers included.
 MARKER_ID = r'[A-Z][A-Z0-9]*-[0-9.ABC]+-[0-9]+[a-z]?'
 INLINE_MARKER = re.compile(r'\*\*\['+MARKER_ID+r'\]\*\* ?')
 CODE_MARKER_LINE = re.compile(r'^[ \t]*// \['+MARKER_ID+r'\][ \t]*\n', re.M)
@@ -189,16 +125,7 @@ def content_key(identity):
     return '-'.join(identity.split('-')[:2])
 
 
-def archive_bytes(repo, path, commit):
-    result = subprocess.run(['git', '-C', str(repo), 'show', f'{commit}:{path}'],
-                            capture_output=True)
-    if result.returncode:
-        raise ValueError(f'cannot read historical authority {commit}:{path}; '
-                         'fetch the pinned revision into this Git checkout')
-    return result.stdout
-
-
-def pinned_text(repo, pin, path, label, *, profile, strip_for_pin=False, fixture=None):
+def pinned_text(repo, pin, path, label):
     if not isinstance(pin, dict):
         raise ValueError(f'{label} reviewed source pin required')
     if pin.get('path') != path:
@@ -208,57 +135,42 @@ def pinned_text(repo, pin, path, label, *, profile, strip_for_pin=False, fixture
         raise ValueError(f'the {label} source requires a full Git commit')
     if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', pin.get('revision', '')):
         raise ValueError(f'the {label} source requires an ISO revision date')
-    if profile == 'current':
-        if commit != CURRENT_COMMIT or pin['revision'] != '2026-11-30':
-            raise ValueError(f'{label} source pin must identify the #22425 main merge ({CURRENT_COMMIT})')
-        data = (repo/path).read_bytes()
-    else:
-        data = (fixture/path).read_bytes() if fixture else archive_bytes(repo, path, commit)
-    text = data.decode()
-    if digest(strip_markers(text).encode() if strip_for_pin else data) != pin.get('sha256'):
+    if commit != CURRENT_COMMIT or pin['revision'] != CURRENT_REVISION:
+        raise ValueError(f'{label} source pin must identify the #22425 main merge ({CURRENT_COMMIT})')
+    data = (repo/path).read_bytes()
+    if digest(data) != pin.get('sha256'):
         raise ValueError(f'{label} digest mismatch: {path} differs from the reviewed revision '
                          f'{pin["revision"]} ({commit}); review the source edges and pin')
-    return text
+    return data.decode()
 
 
-def source_documents(root=ROOT, repo=REPO, *, profile='historical', fixture=None):
+def source_documents(root=ROOT, repo=REPO):
     """Return the raw texts of the independently pinned clause authorities."""
-    config = CURRENT_CONFIG if profile == 'current' else HISTORICAL_CONFIG
-    spec = json.loads((root/config).read_text())
+    spec = json.loads((root/CONFIG).read_text())
     result = {}
     for key, label, path, language in SOURCE_INPUTS:
         source = spec.get(key)
-        if profile == 'current':
-            label = 'current '+label
-            language = 'current_'+language.removeprefix('live_')
-        text = pinned_text(repo, source, path, label, profile=profile,
-                           strip_for_pin=profile == 'historical', fixture=fixture)
-        result[path] = (source, language, text)
-    if profile == 'current':
-        pinned_text(repo, spec.get('index_source'), INDEX_PATH, 'current index', profile=profile)
+        result[path] = (source, language, pinned_text(repo, source, path, label))
+    pinned_text(repo, spec.get('index_source'), INDEX_PATH, 'index')
     return result
 
 
-def source_rows(root=ROOT, repo=REPO, *, profile='historical', fixture=None):
+def source_rows(root=ROOT, repo=REPO):
     result = []
-    for path, (source, language, text) in source_documents(root, repo, profile=profile, fixture=fixture).items():
+    for path, (source, language, text) in source_documents(root, repo).items():
         rows = clauses(strip_markers(text), language)
         for row in rows:
-            row.update(path=path, source_commit=source['commit'], profile=profile)
+            row.update(path=path, source_commit=source['commit'])
         result.extend(rows)
     return result
 
 
-def current_theorem(name):
-    return name.startswith(CURRENT_NAMESPACES)
-
-
-def _inventory(root, repo, profile, fixture=None):
-    config = CURRENT_CONFIG if profile == 'current' else HISTORICAL_CONFIG
-    spec = json.loads((root/config).read_text())
+def inventory(root=ROOT, repo=REPO):
+    """Validate the authorities and their claim and theorem edges."""
+    spec = json.loads((root/CONFIG).read_text())
     if spec.get('schema_version') != 4 or spec.get('scope') != SCOPE:
         raise ValueError('unsupported inventory schema/scope')
-    rows = source_rows(root, repo, profile=profile, fixture=fixture)
+    rows = source_rows(root, repo)
     ids = {r['id'] for r in rows}
     if len(ids) != len(rows):
         raise ValueError('duplicate content identity')
@@ -270,11 +182,6 @@ def _inventory(root, repo, profile, fixture=None):
     roles = {}
     for entry in entries:
         name, role, sources = entry['declaration'], entry['role'], entry['sources']
-        if current_theorem(name) != (profile == 'current'):
-            for source in sources:
-                if source in ids:
-                    raise ValueError(f'theorem authority mismatch: {name} cites {source}')
-            continue
         if role not in ROLES:
             raise ValueError(f'unknown theorem role {role!r}: {name}')
         if len(sources) != len(set(sources)) or (not sources and name not in UNSOURCED):
@@ -285,8 +192,6 @@ def _inventory(root, repo, profile, fixture=None):
         for source in sources:
             if source not in ids:
                 raise ValueError(f'unknown theorem source {source}: {name}')
-            if profile == 'historical' and not name.startswith('Etna.Design.Current.'):
-                raise ValueError(f'theorem authority mismatch: {name} cites {source}')
         if not entry['scope'].strip():
             raise ValueError(f'theorem scope required: {name}')
         roles[name] = role
@@ -341,31 +246,15 @@ def _inventory(root, repo, profile, fixture=None):
     return rows
 
 
-def inventory(root=ROOT, repo=REPO, *, fixture=None):
-    """Validate the archived November 20 claims and evidence against their own authorities."""
-    return _inventory(root, repo, 'historical', fixture)
-
-
-def current_inventory(root=ROOT, repo=REPO):
-    """Validate the current authorities and their claim and theorem edges."""
-    return _inventory(root, repo, 'current')
-
-
-def validate(root=ROOT, repo=REPO):
-    return len(inventory(root, repo)) + len(current_inventory(root, repo))
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root',type=Path,default=ROOT)
     parser.add_argument('--repo',type=Path,default=REPO)
-    parser.add_argument('--historical-fixture',type=Path,help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        for label, rows in (('historical #22422', inventory(args.root, args.repo, fixture=args.historical_fixture)),
-                            ('current #22425', current_inventory(args.root, args.repo))):
-            print(f'Validated {len(rows)} {label} clauses (SPEC/ACCEPTANCE/ANCHORLESS/SWITCH): '
-                  +str(dict(Counter(r['status'] for r in rows))))
+        rows = inventory(args.root, args.repo)
+        print(f'Validated {len(rows)} #22425 clauses (SPEC/ACCEPTANCE/ANCHORLESS/SWITCH): '
+              +str(dict(Counter(r['status'] for r in rows))))
         return 0
     except (ValueError,KeyError,OSError,TypeError) as exc:
         print('spec coverage failed: '+str(exc),file=sys.stderr)

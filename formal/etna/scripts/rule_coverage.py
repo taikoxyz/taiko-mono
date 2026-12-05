@@ -1,8 +1,8 @@
-"""Exact reviewed rule-to-theorem traceability for the two pinned revisions.
+"""Exact reviewed rule-to-theorem traceability for the pinned specification.
 
 Each supported rule requires an explicit evidence entry. Clause sharing
-never supplies evidence to another rule. A reviewed edge names the exact theorem and
-source clause. The theorem must cite that clause within the same revision. Mechanical supporting
+never supplies evidence to another rule. A reviewed edge names the exact theorem, which must
+cite the rule's own SPEC clause. Mechanical supporting
 guards remain visible as supporting, never counted as partial property evidence.
 This validates traceability metadata, not semantic adequacy or complete verification.
 """
@@ -16,9 +16,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
-CONFIG = 'rule-coverage.json'
-REPORT = 'reports/rule-coverage.md'
-CURRENT_REPORT = 'reports/current-rule-coverage.md'
+REPORT = 'reports/current-rule-coverage.md'
 SPEC_PATH = 'packages/protocol/docs/etna/SPEC.md'
 INDEX_PATH = 'packages/protocol/docs/etna/rules/INDEX.md'
 RULE_ID = r'[A-Z]+-[0-9A-C.]+-[0-9]+[a-z]?'
@@ -63,28 +61,12 @@ def index_rows(text):
     return rows
 
 
-def rule_rows(root=ROOT, repo=REPO, config=None, *, fixture=None):
-    """Check exact rule evidence at the November 20 revision."""
-    config = config if config is not None else json.loads((root/CONFIG).read_text())
-    if config.get('schema_version') != 2 or 'via' in config or 'narrow' in config:
-        raise ValueError('unsupported rule-coverage schema: schema 2 exact evidence required')
-    spec_text = coverage.pinned_text(repo, config.get('spec'), SPEC_PATH, 'spec',
-                                     profile='historical', fixture=fixture)
-    index = coverage.pinned_text(repo, config.get('index'), INDEX_PATH, 'index',
-                                 profile='historical', fixture=fixture)
-    clauses = coverage.inventory(root, repo, fixture=fixture)
-    return _rule_rows(root, spec_text, index, clauses, config.get('evidence'), 'historical')
-
-
-def current_rule_rows(root=ROOT, repo=REPO):
-    """Check exact rule evidence at the current revision."""
-    config = json.loads((root/coverage.CURRENT_CONFIG).read_text())
-    spec_text = coverage.pinned_text(repo, config.get('source'), SPEC_PATH, 'current spec', profile='current')
-    index = coverage.pinned_text(repo, config.get('index_source'), INDEX_PATH, 'current index', profile='current')
-    return _rule_rows(root, spec_text, index, coverage.current_inventory(root, repo), config.get('evidence'), 'current')
-
-
-def _rule_rows(root, spec_text, index_text, clauses, evidence, profile):
+def rule_rows(root=ROOT, repo=REPO):
+    """Check exact rule evidence against the pinned SPEC and INDEX."""
+    config = json.loads((root/coverage.CONFIG).read_text())
+    spec_text = coverage.pinned_text(repo, config.get('source'), SPEC_PATH, 'spec')
+    index_text = coverage.pinned_text(repo, config.get('index_source'), INDEX_PATH, 'index')
+    clauses, evidence = coverage.inventory(root, repo), config.get('evidence')
     index = index_rows(index_text)
     lines = marker_lines(spec_text)
     live = {rule for rule, row in index.items() if row['type'] != 'retired'}
@@ -114,7 +96,7 @@ def _rule_rows(root, spec_text, index_text, clauses, evidence, profile):
 
     result = []
     for rule in lines:
-        clause, status, route, names, reason = owner[rule], 'deferred', None, [], ''
+        clause, status, names, reason = owner[rule], 'deferred', [], ''
         if rule in evidence:
             edge = evidence[rule]
             if not isinstance(edge, dict) or not isinstance(edge.get('theorems'), list) or not edge['theorems']:
@@ -125,8 +107,8 @@ def _rule_rows(root, spec_text, index_text, clauses, evidence, profile):
             target = by_id.get(edge.get('clause',clause['id']))
             if target is None:
                 raise ValueError(f'evidence for {rule} names unknown live SPEC clause')
-            if profile == 'current' and target['id'] != clause['id']:
-                raise ValueError(f'current evidence for {rule} must cite its own SPEC clause')
+            if target['id'] != clause['id']:
+                raise ValueError(f'evidence for {rule} must cite its own SPEC clause')
             names = edge['theorems']
             if len(names) != len(set(names)):
                 raise ValueError(f'duplicate theorem evidence for {rule}')
@@ -134,27 +116,19 @@ def _rule_rows(root, spec_text, index_text, clauses, evidence, profile):
                 theorem = entries.get(name)
                 if theorem is None:
                     raise ValueError(f'unknown theorem {name} for {rule}')
-                if profile == 'historical' and not name.startswith('Etna.Design.Current.'):
-                    raise ValueError(f'{rule} needs a current theorem, not {name}')
-                if profile == 'current' and not coverage.current_theorem(name):
-                    raise ValueError(f'{rule} needs a #22425 theorem; {name} is historical or shared')
                 if name in coverage.UNSOURCED:
                     raise ValueError(f'{name} is plumbing, not protocol evidence for {rule}')
                 if target['id'] not in theorem['sources']:
                     raise ValueError(f'{name} does not cite {target["id"]} for {rule}')
                 if theorem['role'] not in {'property','constant','supporting'}:
                     raise ValueError(f'{name} has no general supporting/property role for {rule}')
-            route = target if target['id'] != clause['id'] else None
             partial = any(entries[name]['role'] in coverage.PARTIAL_ROLES for name in names)
-            status = ('partial-via' if route else 'partial') if partial else 'supporting'
-        result.append(dict(rule=rule,type=index[rule]['type'],title=index[rule]['title'],profile=profile,
+            status = 'partial' if partial else 'supporting'
+        result.append(dict(rule=rule,type=index[rule]['type'],title=index[rule]['title'],
                            section=index[rule]['section'],status=status,clause=clause['id'],
-                           via=route['id'] if route else None,shared=sharing[clause['id']],
-                           theorems=sorted(names),reason=reason))
-    if profile == 'current':
-        result.extend(dict(rule=rule, **row, profile=profile, status='retired', clause=None, via=None,
-                           shared=0, theorems=[], reason='')
-                      for rule, row in index.items() if row['type'] == 'retired')
+                           shared=sharing[clause['id']],theorems=sorted(names),reason=reason))
+    result.extend(dict(rule=rule, **row, status='retired', clause=None, shared=0, theorems=[], reason='')
+                  for rule, row in index.items() if row['type'] == 'retired')
     return result
 
 
@@ -170,26 +144,20 @@ def table(header, align, body):
     return [cells(header), rule] + [cells(r) for r in body]
 
 
-def render(rows, profile='historical'):
-    revision = 'Current specification (PR #22425)' if profile == 'current' else 'Historical specification (PR #22422)'
-    out = [f'# Exact rule-level traceability · {revision}', '',
+def render(rows):
+    out = ['# Exact rule-level traceability · Current specification (PR #22425)', '',
            'Generated by `scripts/rule_coverage.py` from the pinned authorities and reviewed exact evidence map.',
            'Only an explicit rule-to-theorem edge can make a rule `partial` or `supporting`.',
            'Shared clauses never transfer evidence to neighboring IDs. `partial` is narrow property/constant',
            'evidence, not proof of the whole rule; `supporting` exposes exact guards or projections without',
            'counting them as a derived property. Raw decoder/EL/crypto and acceptance obligations remain separate.', '']
-    if profile == 'historical':
-        out += ['These edges apply to the L1 bond registry design pinned at PR #22422.',
-                'The [PR #22425 inventory](current-rule-coverage.md) records current evidence.', '']
     totals = defaultdict(Counter)
     families = defaultdict(Counter)
     for row in rows:
         totals[row['type']][row['status']] += 1
         if row['type'] == 'rule':
             families[row['rule'].split('-')[0]][row['status']] += 1
-    statuses = ['partial', 'partial-via', 'supporting', 'deferred', 'design-pending']
-    if profile == 'current':
-        statuses += ['retired']
+    statuses = ['partial', 'supporting', 'deferred', 'design-pending', 'retired']
     counts = 'l' + 'r'*(1+len(statuses))
     out += ['## Totals', '']
     out += table(['Type', 'Count'] + statuses, counts,
@@ -201,7 +169,7 @@ def render(rows, profile='historical'):
                   for family, c in sorted(families.items(), key=lambda kv: (-sum(kv[1].values()), kv[0]))])
     body = []
     for row in rows:
-        clause = (row['clause'] or '') + (f' → {row["via"]}' if row['via'] else '')
+        clause = row['clause'] or ''
         names = row['theorems']
         shown = ', '.join('`'+n.rsplit('.', 1)[-1]+'`' for n in names[:3]) + (f' +{len(names)-3}' if len(names) > 3 else '')
         body.append([row['rule'], row['type'], row['status'], clause, str(row['shared']), shown])
@@ -217,22 +185,21 @@ def main():
     parser.add_argument('--check', action='store_true', help='fail unless the committed report is fresh')
     args = parser.parse_args()
     try:
-        reports = ((CURRENT_REPORT, current_rule_rows(), 'current'), (REPORT, rule_rows(), 'historical'))
+        rows = rule_rows()
     except (ValueError, KeyError, OSError, TypeError) as error:
         print(f'rule coverage: {error}', file=sys.stderr)
         return 1
-    for report, rows, profile in reports:
-        text = render(rows, profile)
-        path = ROOT/report
-        if args.check:
-            if not path.exists() or path.read_text() != text:
-                print(f'rule coverage: {report} is stale; run python3 scripts/rule_coverage.py', file=sys.stderr)
-                return 1
-        else:
-            path.write_text(text)
-        counts = Counter((r['type'], r['status']) for r in rows)
-        print(f'Mapped {len(rows)} {profile} rule IDs from {SPEC_PATH}: '
-              + ', '.join(f'{t}/{s} {n}' for (t, s), n in sorted(counts.items())))
+    text = render(rows)
+    path = ROOT/REPORT
+    if args.check:
+        if not path.exists() or path.read_text() != text:
+            print(f'rule coverage: {REPORT} is stale; run python3 scripts/rule_coverage.py', file=sys.stderr)
+            return 1
+    else:
+        path.write_text(text)
+    counts = Counter((r['type'], r['status']) for r in rows)
+    print(f'Mapped {len(rows)} rule IDs from {SPEC_PATH}: '
+          + ', '.join(f'{t}/{s} {n}' for (t, s), n in sorted(counts.items())))
     return 0
 
 
