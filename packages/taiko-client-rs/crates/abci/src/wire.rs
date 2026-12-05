@@ -247,7 +247,7 @@ mod stock_wire_tests {
     use alloy_primitives::Bytes;
     fn fixture(name: &str) -> Bytes {
         let value: serde_json::Value =
-            serde_json::from_str(include_str!("../testdata/comet-wire.json")).unwrap();
+            serde_json::from_str(include_str!("../../etna-core/testdata/comet-wire.json")).unwrap();
         value[name].as_str().unwrap().parse().unwrap()
     }
     #[test]
@@ -290,7 +290,7 @@ mod stock_wire_tests {
     #[test]
     fn emits_exact_stock_finalize_block_validator_updates() {
         let value: serde_json::Value =
-            serde_json::from_str(include_str!("../testdata/comet-wire.json")).unwrap();
+            serde_json::from_str(include_str!("../../etna-core/testdata/comet-wire.json")).unwrap();
         let updates = value["members"]
             .as_array()
             .unwrap()

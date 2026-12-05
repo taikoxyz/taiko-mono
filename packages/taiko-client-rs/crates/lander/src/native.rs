@@ -673,8 +673,8 @@ mod tests {
     #[test]
     fn stock_native_block_protobuf_preserves_nested_evidence_keys() {
         for fixture in [
-            include_str!("../testdata/cometbft-v0.40/vectors.json"),
-            include_str!("../testdata/cometbft-v0.40/differential.json"),
+            include_str!("../../etna-core/testdata/cometbft-v0.40/vectors.json"),
+            include_str!("../../etna-core/testdata/cometbft-v0.40/differential.json"),
         ] {
             let fixture: serde_json::Value = serde_json::from_str(fixture).unwrap();
             for vector in fixture["vectors"].as_array().unwrap() {
@@ -705,8 +705,8 @@ mod tests {
     #[test]
     fn stock_native_rpc_preserves_original_protobufs() {
         for fixture in [
-            include_str!("../testdata/cometbft-v0.40/vectors.json"),
-            include_str!("../testdata/cometbft-v0.40/differential.json"),
+            include_str!("../../etna-core/testdata/cometbft-v0.40/vectors.json"),
+            include_str!("../../etna-core/testdata/cometbft-v0.40/differential.json"),
         ] {
             let fixture: serde_json::Value = serde_json::from_str(fixture).unwrap();
             for vector in fixture["vectors"].as_array().unwrap() {
@@ -729,9 +729,10 @@ mod tests {
 
     #[test]
     fn direct_commit_json_keeps_unix_epoch_votes() {
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../testdata/cometbft-v0.40/differential.json"))
-                .unwrap();
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../etna-core/testdata/cometbft-v0.40/differential.json"
+        ))
+        .unwrap();
         let vector = fixture["vectors"]
             .as_array()
             .unwrap()
@@ -770,9 +771,10 @@ mod tests {
 
     #[test]
     fn rejects_legacy_signature_widths_and_malformed_certificate_metadata() {
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../testdata/cometbft-v0.40/differential.json"))
-                .unwrap();
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../etna-core/testdata/cometbft-v0.40/differential.json"
+        ))
+        .unwrap();
         let bytes = unhex(fixture["vectors"][0]["commit_proto"].as_str().unwrap());
         let valid = RawCommit::decode(bytes.as_slice()).unwrap();
         for width in [0, 32, 64, 66, 96] {
@@ -810,8 +812,10 @@ mod tests {
 
     #[test]
     fn rejects_ambiguous_light_client_json_field_aliases() {
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../testdata/cometbft-v0.40/vectors.json")).unwrap();
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../etna-core/testdata/cometbft-v0.40/vectors.json"
+        ))
+        .unwrap();
         let vector = fixture["vectors"]
             .as_array()
             .unwrap()
@@ -825,8 +829,10 @@ mod tests {
     }
     fn fixture_vector(file: &str, name: &str) -> Value {
         let fixture: Value = serde_json::from_str(match file {
-            "evidence" => include_str!("../testdata/cometbft-v0.40/vectors.json"),
-            "differential" => include_str!("../testdata/cometbft-v0.40/differential.json"),
+            "evidence" => include_str!("../../etna-core/testdata/cometbft-v0.40/vectors.json"),
+            "differential" => {
+                include_str!("../../etna-core/testdata/cometbft-v0.40/differential.json")
+            }
             _ => unreachable!(),
         })
         .unwrap();
