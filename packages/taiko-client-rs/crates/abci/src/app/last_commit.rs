@@ -1,22 +1,9 @@
 //! A block's LastCommit, checked against the validator-state replica, and the `missBitmap` it
 //! gives.
 //!
-//! CometBFT hands each handler the block's LastCommit, its commit for the parent:
-//! `PrepareProposal` its `local_last_commit`, `ProcessProposal` the proposed block's
-//! `proposed_last_commit` and `FinalizeBlock` the decided block's `decided_last_commit`. Each
-//! lists every validator of the set that signs the parent, in CometBFT order, with the address and
-//! power CometBFT stores for it and the block's `block_id_flag` for it. Before an entry's flag is
-//! paired with a validator by its position, the list must name exactly the replica's set that
-//! signs the parent ([`AppState::parent_signers`]) entry by entry: another length, address or
-//! power means CometBFT and the replica disagree about that set, a safety halt
-//! ([`LastCommitError`]). A validator is committed only with `BLOCK_ID_FLAG_COMMIT`; an absent or
-//! nil vote leaves it missing. A generation's first block has an empty LastCommit and no parent
-//! signers.
-//!
-//! The `missBitmap` sets the seat of each missing validator: its live key-to-seat word in the
-//! parent's post-state, read from the own EL at the committed parent's hash, never at the block
-//! being judged. A failed read is a node-local fault the caller waits on or halts for, never a
-//! zero word. The words read are kept by `(parent hash, address)` until `Commit`.
+//! The LastCommit must name the replica's parent signers entry by entry before flags are paired
+//! by position; a disagreement is a safety halt. Seat words are read at the committed parent's
+//! hash, never the judged block's, and a failed read is never a zero word.
 
 use std::collections::BTreeMap;
 
@@ -34,9 +21,8 @@ use crate::{
     valstate::ValEntry,
 };
 
-/// How a LastCommit disagrees with the replica's set that signs the parent
-/// ([`Rejection::LastCommit`]). Each is a safety halt: CometBFT builds the list from its own
-/// stored set, so it never differs from a correct replica.
+/// How a LastCommit disagrees with the replica's parent signers. Each is a safety halt:
+/// CometBFT builds the list from its own stored set, so it never differs from a correct replica.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LastCommitError {
     /// The list has another number of entries than the set has validators.
@@ -67,9 +53,7 @@ pub enum LastCommitError {
     },
 }
 
-/// Whether each validator of `parent_signers`, the set that signs the parent in CometBFT order,
-/// is committed in the LastCommit `votes`: `true` exactly for `BLOCK_ID_FLAG_COMMIT`. The i-th
-/// entry must name the i-th validator with its power ([`LastCommitError`]).
+/// Whether each of `parent_signers` voted `BLOCK_ID_FLAG_COMMIT` in `votes`.
 pub(crate) fn committed_flags(
     parent_signers: &[ValEntry],
     votes: &[VoteInfo],
@@ -77,8 +61,7 @@ pub(crate) fn committed_flags(
     flags(parent_signers, votes.iter().map(|vote| (&vote.validator, vote.sig_info)))
 }
 
-/// [`committed_flags`] of `PrepareProposal`'s LastCommit, whose entries also carry vote
-/// extensions.
+/// [`committed_flags`] of `PrepareProposal`'s extended LastCommit.
 pub(crate) fn extended_committed_flags(
     parent_signers: &[ValEntry],
     votes: &[ExtendedVoteInfo],
@@ -114,18 +97,10 @@ fn flags<'a>(
 }
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// The `missBitmap` of the block on top of `state` whose LastCommit marks `committed`, one
-    /// flag per validator of [`AppState::parent_signers`] ([`committed_flags`]): each missing
-    /// validator's key-to-seat word in the staking contract, read whole in the post-state of the
-    /// committed parent `state.parent.hash` within the engine deadline, sets its seat's bit
-    /// ([`etna_core::miss::miss_bitmap`]). Nobody missing reads nothing; words already read at
-    /// that hash are reused from the preparation cache.
+    /// The `missBitmap` for the `committed` flags, from the missing validators' seat words in
+    /// the committed parent's post-state (cached per parent hash).
     ///
-    /// Flags of another count than the parent signers are [`Rejection::LastCommit`]. A read
-    /// that fails with a retryable engine error, or misses the deadline, is
-    /// [`Rejection::ElState`], naming the parent hash and the cause: it waits in
-    /// `ProcessProposal` and `FinalizeBlock` and proposes a placeholder in `PrepareProposal`.
-    /// Any other failure is the engine's [`Rejection::Engine`]; a malformed reply needs repair.
+    /// A retryable read failure or timeout is [`Rejection::ElState`].
     pub(super) async fn miss_bitmap(
         &self,
         state: &AppState,
@@ -175,8 +150,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             .seat_words
             .extend(read.iter().map(|(&address, &word)| ((parent, address), word)));
         words.extend(read);
-        // Every missing address was cached or just read: `seat_words` answers each address it
-        // is given or fails.
+        // Cannot panic: `seat_words` answers every address it is given or fails.
         Ok(etna_core::miss::miss_bitmap(&missing, |address| words[&address]))
     }
 }
@@ -196,8 +170,6 @@ mod tests {
         comet_order(&fallback_list(&[1, 2, 3]).validator_set()).unwrap()
     }
 
-    /// Only a commit counts as committed, in both request shapes; an absent and a nil vote are
-    /// missing. A signed-or-not bit without its flag is refused.
     #[test]
     fn only_a_commit_counts_and_a_bare_signed_bit_is_refused() {
         let signers = signers();
@@ -225,7 +197,7 @@ mod tests {
         );
     }
 
-    /// The first mismatching entry is reported, the length before any entry.
+    /// The length is checked before any entry.
     #[test]
     fn the_first_disagreement_is_reported() {
         let signers = signers();

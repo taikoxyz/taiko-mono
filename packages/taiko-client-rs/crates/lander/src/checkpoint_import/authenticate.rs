@@ -24,9 +24,8 @@ use alloy_primitives::U256;
 use prost::Message;
 use tendermint_proto::v0_38::types::Commit as RawCommit;
 
-/// Authenticate the exporter's fixed origin and selected landing before it makes any
-/// archival consensus requests. The returned public genesis facts select a bounded scan;
-/// full window verification and a fresh own observation are still required before export.
+/// Authenticate the exporter's fixed origin and selected landing before any archival consensus
+/// request. Full window verification is still required before export.
 pub async fn select_export<L: L1Source + ?Sized>(
     genesis: &GenesisDoc,
     height: u64,
@@ -42,23 +41,17 @@ pub async fn select_export<L: L1Source + ?Sized>(
     if height < origin || height > abci::UINT48_MAX {
         return Err(candidate("invalid export checkpoint selection"))
     }
-    // verify_original_genesis validated the versioned recovery frame and complete original
-    // genesis. authenticate_snapshot requires its inner, untagged canonical witness RLP.
+    // authenticate_snapshot takes the untagged witness RLP.
     let recovery = fixed.recovery.as_ref().map(|_| genesis.app_state.witness.slice(1..));
     own_landing(l1, params, height, &fixed, recovery).await?;
     Ok(fixed)
 }
 
-/// Authenticate the original genesis, current own-finalized generation and retained landing,
-/// then consume exactly one ascending native block window. Missing frames remain unavailable;
-/// no execution engine, prefix source, or successor block is needed or accepted. The future
-/// yields once per frame, even for cache hits; dropping it discards partial reconstruction.
-/// A synchronous iterator read or native check already in progress is not preempted.
+/// Authenticate the original genesis, own-finalized generation and retained landing, then
+/// consume exactly one ascending native block window. Yields once per frame.
 ///
-/// This is the only window authentication (DATA-5.4-2): the stock installer checks nothing again,
-/// so callers must hand it exactly the frames consumed here, and its report must match
-/// `first_height`, `landing` and `block_id`. This result never permits signing: admission must
-/// reacquire the latest own-L1 target.
+/// This is the only window authentication (DATA-5.4-2): callers must hand the stock installer
+/// exactly these frames. The result never permits signing.
 pub async fn authenticate_import<L, I>(
     package: &ImportPackage,
     blocks: I,
@@ -89,8 +82,7 @@ where
     let (recovery_witness, origin_anchor, origin_parent) =
         match (&fixed.recovery, &package.recovery_bootstrap) {
             (None, None) => {
-                // The origin summary is overwritten at s. A suffix starting above o only uses
-                // its own authenticated EL boundary for parent checks.
+                // The origin summary is overwritten at s.
                 let header = package
                     .origin_header
                     .as_ref()
@@ -101,8 +93,8 @@ where
             (Some(_), Some(bootstrap)) => {
                 let abci::recovery::VerifiedBootstrap { witness, anchor, .. } =
                     bootstrap.verify(params).map_err(candidate)?;
-                // The projected origin does not commit R's parent hash. Bind the full duplicate
-                // witness to the already authenticated genesis before checking own-node integrity.
+                // The projected origin does not commit R's parent hash, so bind the full witness
+                // to the authenticated genesis.
                 if abci::genesis::AppStateJson::from(&witness) != package.genesis.app_state ||
                     package.origin_header.as_ref().is_some_and(|h| *h != witness.el_header)
                 {
@@ -139,11 +131,9 @@ where
     let mut state = fixed
         .origin_state(package.genesis.chain_id.clone(), origin_parent, origin_anchor)
         .map_err(candidate)?;
-    // The generation's genesis app_hash, which InitChain returns and header(o + 1) carries: the
-    // origin's EL hash with the validator state CometBFT builds from the genesis.
+    // The genesis app_hash header(o + 1) carries.
     let genesis_app_hash = abci::valstate::app_hash(origin_hash, state.val_state.hash());
-    // Source errors have no authority to assert a protocol contradiction; only checks against
-    // own-finalized L1 and data authenticated by it can produce a terminal Safety classification.
+    // Source errors never assert a contradiction; only authenticated checks yield Safety.
     let mut blocks = blocks
         .map(|frame| {
             frame.map_err(|error| match error {
@@ -194,7 +184,6 @@ where
         .ok_or_else(|| unavailable("missing consensus window"))?
         .as_ref()
         .map_err(Clone::clone)?;
-    // No block exceeds the fixed `block.max_bytes`.
     let max_block_bytes = abci::genesis::BLOCK_MAX_BYTES as usize;
     let (first_height, _) =
         check_header_projection(&first.block, &landing, &package.validator_state, max_block_bytes)?;
@@ -215,20 +204,16 @@ where
     let mut latest_anchor = None;
     let mut anchor_cache = BTreeMap::new();
     let mut terminal = None;
-    // The stateRoot of s's authenticated EL header, under which the package's staking proof
-    // verifies, and the anchor of s - 1, which decided the set that signs s + 1; that anchor is
-    // absent when s is the window's first block.
+    // s's EL stateRoot, and the anchor of s - 1 (absent when s is the window's first block).
     let mut terminal_root = None;
     let mut anchor_below = None;
-    // Header(s)'s app_hash, which must be the genesis app_hash at s = o + 1.
     let mut terminal_app_hash = None;
-    // The validator state after s - 1 that header(s)'s app_hash commits (DATA-5.4-3).
+    // DATA-5.4-3.
     let mut val_state_before = None;
     let fixed_params_hash = abci::genesis::GenesisConsensusParams::etna_hash();
     let mut rejected = None;
     for frame in blocks.by_ref() {
-        // Cached local frames and already-ready L1 futures need not yield themselves. Give the
-        // one-shot controller's cancellation/signal branch a turn between bounded native frames.
+        // Cached frames may never yield; give the controller's cancellation a turn.
         tokio::task::yield_now().await;
         let frame = frame?;
         let (_, before) = check_header_projection(
@@ -238,8 +223,6 @@ where
             max_block_bytes,
         )?;
         val_state_before = before.or(val_state_before);
-        // Every set that signs a block, a candidate or a fallback key list, has at most
-        // `MAX_SET_MEMBERS` members.
         if frame.commit.len() > 2_000_000 || frame.validators.len() > MAX_SET_MEMBERS {
             return Err(candidate("native frame exceeds consensus resource bounds"));
         }
@@ -251,8 +234,8 @@ where
         if pair.block.header.height.value() != h {
             return Err(candidate("requested block height mismatch"));
         }
-        // The hash chain authenticates these header fields. Check them before the commit, whose
-        // own APP_VERSION and chain id checks would call a landed header a bad certificate.
+        // Check fixed header fields before the commit, whose own checks would misclassify a
+        // landed header as a bad certificate.
         if let Some(fault) =
             fixed_header_fault(&pair.block.header, &package.genesis.chain_id, fixed_params_hash)
                 .or_else(|| evidence_fault(&pair.block.header))
@@ -260,8 +243,8 @@ where
             rejected = Some((h, pair.block.header.hash(), fault));
             break;
         }
-        // Check the publisher-supplied commits, sets and links before any block rule: the rules
-        // below then read only content that the native hash chain can authenticate.
+        // Commits, sets and links come before any block rule, so rules read only hash-chained
+        // content.
         let committee = historical_set(&frame.validators)?;
         validate::verify_commit(
             &pair.commit,
@@ -291,9 +274,8 @@ where
             }
         } else {
             verify_boundary(package.boundary_header.as_ref(), &pair, w, origin)?;
-            // Only w + 1's original envelope, which its DataHash fixes, authenticates the
-            // publisher's EL header at w, as its parentHash (DATA-5.4-2). A body that fails its
-            // DataHash or does not decode is left to the checks below.
+            // Only w + 1's envelope authenticates the EL header at w (DATA-5.4-2); a bad body
+            // is left to the checks below.
             let transactions = pair.block.data.iter().cloned().map(Bytes::from).collect::<Vec<_>>();
             if pair.block.header.data_hash == Some(validate::data_hash(&pair.block.data)) &&
                 abci::single_envelope(&transactions)
@@ -380,16 +362,12 @@ where
     }
     let block_id =
         terminal.ok_or_else(|| unavailable("window ended before selected checkpoint"))?;
-    // The terminal frame's projection authenticated the preimage for s - 1.
     let before =
         val_state_before.ok_or_else(|| unavailable("window ended before selected checkpoint"))?;
     let latest_anchor_height =
         latest_anchor_height.ok_or_else(|| unavailable("window omits latest anchor witness"))?;
-    // Header(s)'s next_validators_hash fixed the set that signs s + 1; where it comes from is
-    // read from the origin record or the anchor of s - 1, which decided it.
     let next = next_signers(&fixed, landing.height, anchor_below.as_ref(), &before.next)?;
-    // The set checks compare keys and powers only. At s = o + 1 the whole validator state after o
-    // is the genesis one, so header(s) must carry the genesis app_hash.
+    // Set checks compare keys and powers only; at s = o + 1 the whole state must be genesis'.
     let app_hash = terminal_app_hash.expect("the terminal block has a header");
     if landing.height - 1 == origin && app_hash.as_bytes() != genesis_app_hash.as_slice() {
         return Err(safety("header(o + 1)'s app_hash is not the generation's genesis app_hash"));
@@ -410,8 +388,7 @@ where
     // s + 1's LastCommit lists the set that signs s, the current set after s - 1.
     state.parent_signers = before.current.entries.clone();
     state.anchor = latest_anchor.expect("terminal block has anchor");
-    // The installed EL block at s that startup checks the own EL still serves with its state
-    // (DATA-5.4-4, DATA-5.4-6). An origin import keeps none: InitChain starts that store.
+    // DATA-5.4-4, DATA-5.4-6.
     state.execution_floor =
         Some(abci::ExecutionFloor { number: landing.height, hash: state.parent.hash });
     if state.forced_cursor < state.anchor.inbox.forced_inclusion_head ||
@@ -423,28 +400,24 @@ where
     retained.retain(|h| h.number >= floor.min(fence));
     let fence_hash = state.anchor.inbox.last_checkpoint_hash;
     let first = retained.first().expect("terminal header is retained");
-    // When q = s - U just below the required range, the first retained header's parentHash
-    // authenticates q. Block s+1 must advance the anchor before it can finalize any block.
+    // When q = s - U is just below the range, the first retained header's parentHash
+    // authenticates q.
     let fence_matches = if fence.checked_add(1) == Some(first.number) {
         first.parent_hash == fence_hash
     } else {
         retained.iter().any(|h| h.number == fence && h.hash_slow() == fence_hash)
     };
     if !fence_matches {
-        // Every input here is authenticated: the hash-linked EL ancestry and the own-L1 anchor.
         return Err(safety("inherited anchor checkpoint contradicts authenticated EL ancestry"));
     }
-    // The authenticated comparisons above come first, so the publisher's staking proof and list
-    // cannot hide a contradiction. One step of the per-height validator-state arithmetic follows,
-    // with the updates block s's FinalizeBlock returns: the set that signs s + 2 against the one
-    // that signs s + 1.
+    // After the authenticated comparisons, so the publisher's proof cannot hide a contradiction.
     let root = terminal_root.expect("the terminal block has an EL header");
     let (decided, after, keys) =
         decide_after(package, params, landing.height, root, &state.anchor)?;
     let updates = committee::validator_updates(&before.next.members(), &decided.members);
     state.val_state = before.advance(&updates).map_err(safety)?;
     state.signers = Signers { next, after };
-    // The lists FinalizeBlock(s) keeps: a recovery origin record's and the one s's anchor proves.
+    // Keep the lists FinalizeBlock(s) keeps.
     let origin_list = state.recovery.as_ref().map(|origin| origin.fallback_keys_hash);
     state.fallback_keys.retain(|hash, _| Some(*hash) == origin_list);
     state.fallback_keys.insert(keys.hash(), keys);
@@ -465,8 +438,7 @@ where
     })
 }
 
-/// Read the selected landing under the own-finalized state root that authenticates the latest
-/// one, never a publisher root.
+/// Read the selected landing under the own-finalized state root, never a publisher root.
 async fn own_landing<L: L1Source + ?Sized>(
     l1: &L,
     params: &ChainParams,
@@ -532,8 +504,7 @@ async fn own_landing<L: L1Source + ?Sized>(
     Ok(landing)
 }
 
-/// Authenticate the three words of an individual slot 285 record against the same pinned
-/// finalized root.
+/// Authenticate one slot-285 record's three words against the pinned finalized root.
 async fn read_landing<L: L1Source + ?Sized>(
     l1: &L,
     inbox_address: alloy_primitives::Address,
@@ -560,9 +531,9 @@ async fn read_landing<L: L1Source + ?Sized>(
     })
 }
 
-/// Same-generation verifier rollback increments recoveryNonce but can strand old slot-285 leaves.
-/// Walk only the settled L1 suffix from the authenticated current frontier to the chosen height.
-/// Never fetch a consensus block, an L1 landing preceding s, or any record at a different root.
+/// Walk the settled parent links from the current frontier down to the selected height.
+///
+/// A same-generation rollback can strand old slot-285 records, so only this chain counts.
 async fn verify_settled_suffix<L: L1Source + ?Sized>(
     l1: &L,
     snapshot: &crate::LandingSnapshot,
@@ -603,7 +574,7 @@ async fn verify_settled_suffix<L: L1Source + ?Sized>(
     }
 }
 
-/// Publisher header canonicality is checked against own finalized L1 before using its root.
+/// Check a publisher header is canonical on the own finalized L1.
 async fn canonical<L: L1Source + ?Sized>(
     l1: &L,
     header: &abci::RawL1Header,
@@ -647,7 +618,7 @@ struct PreviousHeight {
     commit: Bytes,
 }
 
-/// Historical sets are authenticated by the native header, not a claimed committee record.
+/// A publisher-supplied historical set; the native header authenticates it later.
 fn historical_set(entries: &[ImportValidator]) -> Result<Validators, ImportError> {
     let mut addresses = std::collections::BTreeSet::new();
     let mut total = 0u64;
@@ -667,7 +638,7 @@ fn historical_set(entries: &[ImportValidator]) -> Result<Validators, ImportError
         .map_err(candidate)
 }
 
-/// Header-only framing never requires w's block, certificate, evidence or validator set.
+/// Check the predecessor header at w; only its header is needed.
 fn verify_boundary(
     boundary: Option<&tendermint::block::Header>,
     first: &CertifiedBlock,
@@ -689,8 +660,7 @@ fn verify_boundary(
     }
 }
 
-/// Authenticate the ascending EL prefix through w, linked later by w+1. Older linked headers
-/// may supply the inherited finality fence outside the next block's required range.
+/// Check the ascending EL prefix through w is linked; w + 1 authenticates it later.
 fn execution_prefix(
     package: &ImportPackage,
     fixed: &abci::genesis::VerifiedGenesis,
@@ -727,16 +697,13 @@ fn execution_prefix(
     Ok(headers)
 }
 
-/// Check a publisher's anchor choice against origin/parent context before it can select an L1
-/// account lookup. Shapes requiring a carried witness never fall back to an own-node proof.
+/// Check a publisher's anchor choice against origin/parent context before any L1 lookup.
 fn check_anchor_selection(
     env: &abci::EtnaEnvelope,
     parent: &Header,
     state: &AppState,
 ) -> Result<u64, ImportError> {
-    // extraData's fee-sharing byte, generation and anchor are deployment core, so only they are
-    // decoded before the ruleset refusal: the decoder refuses a sharing byte other than 100 and
-    // reads nothing after the prefix, which a later ruleset may change.
+    // Only the deployment-core prefix is decoded before the ruleset refusal.
     let rules::ExtraDataPrefix { generation, anchor: number, .. } =
         rules::decode_extra_data_prefix(&env.block.header.extra_data).map_err(candidate)?;
     if generation != state.generation {
@@ -790,7 +757,7 @@ async fn envelope_anchor<L: L1Source + ?Sized>(
     Ok(anchor)
 }
 
-/// Non-execution checks used to reconstruct inherited generation, rules, anchor and parent data.
+/// Inputs of [`check_metadata`].
 struct MetadataContext<'a> {
     /// Hash-linked preceding execution header.
     parent: &'a Header,
@@ -798,11 +765,11 @@ struct MetadataContext<'a> {
     anchor: &'a AnchorState,
     /// Prior retained block's inherited anchor, when available.
     previous_anchor: Option<&'a AnchorState>,
-    /// Immutable deployment and generation facts; no pre-s execution state is consumed.
+    /// Immutable deployment and generation facts.
     state: &'a AppState,
-    /// Authenticated chain rules including the U ancestry fence.
+    /// Authenticated chain rules.
     params: &'a ChainParams,
-    /// Canonical native consensus time, preserving nanoseconds until flooring by the EL rule.
+    /// Native consensus time, with nanoseconds.
     bft_time: tendermint::Time,
 }
 
@@ -841,14 +808,11 @@ fn check_metadata(
         env.block.header.timestamp,
     )
     .map_err(|e| match e {
-        // As in FinalizeBlock, a ruleset this software lacks needs an upgrade, not a new source.
+        // A ruleset this software lacks needs an upgrade, not a new source.
         rules::RuleViolation::UnsupportedRuleset { .. } => ContentFault::Unsupported(e.to_string()),
         _ => ContentFault::Rule(e.to_string()),
     })?;
-    // The checks above are deployment core, as is extraData's prefix, which anchor selection
-    // decoded. The fixed EL header fields and the rest of extraData are ruleset 0's and a later
-    // ruleset may change them, so check them after its refusal, as the live path's
-    // expected-header check does.
+    // Ruleset-0 fields come after the ruleset refusal, as a later ruleset may change them.
     rules::check_fixed_fields(&env.block.header).map_err(candidate)?;
     rules::decode_extra_data(&env.block.header.extra_data).map_err(candidate)?;
     rules::check_anchor_freshness(
@@ -861,26 +825,17 @@ fn check_metadata(
     Ok(())
 }
 
-/// Compare a validator set with independently derived keys and powers, ignoring priority, which
-/// only header(s)'s app_hash authenticates.
+/// Compare a validator set's keys and powers, ignoring priority.
 fn same_powers(set: &abci::valstate::ValSet, powers: &[(abci::key::ConsensusKey, u64)]) -> bool {
     set.entries.iter().map(|e| (e.key, e.power as u64)).collect::<BTreeMap<_, _>>() ==
         powers.iter().copied().collect::<BTreeMap<_, _>>()
 }
 
-/// Where `set`, the set that signs s + 1 at `height` s, comes from. Header(s)'s
-/// `next_validators_hash` fixed its keys and powers.
+/// Where `set`, the set that signs s + 1 at `height` s, comes from (spec 4.3).
 ///
-/// At s = o + 1 it is the origin record's fallback keys, which sign o + 1 and o + 2 whatever
-/// the candidate is. Above, s − 1 decided it from its post-state, which an import does not hold,
-/// and from its anchor `below`, which the window holds: the fallback key list whose hash that
-/// anchor proves, each key at power 1, or else the candidate, whose snapshot height is s − 1
-/// and whose total stake the import cannot know. Under a minimum total stake of 2^256 − 1 the
-/// set is the list, for that reason ([`FallbackReason::MinTotalStakeMax`]); under any other the
-/// list signs for a reason the import cannot know ([`FallbackReason::Imported`]), and a
-/// candidate with exactly the list's keys, each at power 1, is reported as the list. A set
-/// other than the origin keys at o + 2, or other than the list under the maximal minimum,
-/// contradicts 4.3 in authenticated facts.
+/// The import lacks s − 1's post-state, so a set matching the anchor's list is reported as the
+/// list ([`FallbackReason::Imported`] unless the minimum is 2^256 − 1); anything else is a
+/// candidate of unknown total stake.
 fn next_signers(
     fixed: &abci::genesis::VerifiedGenesis,
     height: u64,
@@ -898,7 +853,7 @@ fn next_signers(
     let anchor = below.ok_or_else(|| unavailable("window omits s - 1"))?;
     let (hash, min_total_stake) = (anchor.inbox.fallback_keys_hash, anchor.inbox.min_total_stake);
     let members = set.members();
-    // The set's keys in ascending order, as a list holds them; the set keeps CometBFT's order.
+    // A list holds keys ascending; the set keeps CometBFT's order.
     let mut keys = members.iter().map(|(key, _)| *key).collect::<Vec<_>>();
     keys.sort();
     let list = members
@@ -933,18 +888,10 @@ fn next_signers(
     }
 }
 
-/// The set that signs s + 2, decided at `height` s under 4.3 as FinalizeBlock(s) decides it,
-/// where it comes from, and the fallback key list s's `anchor` proves.
+/// The set that signs s + 2, decided at `height` s as FinalizeBlock(s) does (spec 4.3), its
+/// source, and the fallback key list s's `anchor` proves.
 ///
-/// The candidate is the snapshot in s's post-state that the package's staking proof proves
-/// under `state_root`, the stateRoot of s's authenticated EL header
-/// ([`crate::l1::verify_staking_witness`]; a proven-absent staking account holds zero words). It
-/// signs when it is usable under the minimum total stake `anchor` proves; otherwise the
-/// package's fallback key list signs, each key at power 1, recorded without the snapshot's total
-/// stake under a minimum of `2^256 − 1`, as FinalizeBlock(s) records it. The list must hash to the
-/// anchor's `fallbackKeysHash` whichever source wins. A missing proof or list is missing material;
-/// a proof that does not verify under the root or a list with another hash is the publisher's
-/// fault: an invalid candidate.
+/// A missing proof or list is unavailable; one that does not verify is a bad candidate.
 fn decide_after(
     package: &ImportPackage,
     params: &ChainParams,
@@ -992,7 +939,7 @@ fn decide_after(
     })
 }
 
-/// Contradictory replies obtained from the own source are safety failures, unlike a peer fork.
+/// Check an own-L1 header is canonical; a contradiction from the own source is `Safety`.
 async fn own_canonical<L: L1Source + ?Sized>(
     l1: &L,
     header: &abci::RawL1Header,
@@ -1006,8 +953,7 @@ async fn own_canonical<L: L1Source + ?Sized>(
     }
 }
 
-/// Why window content was refused. Before the native hash chain links the block to s, a
-/// publisher could have forged it, so a rule failure is classified only by [`confirm_landed`].
+/// Why window content was refused; rule failures are classified by [`confirm_landed`].
 #[derive(Debug)]
 enum ContentFault {
     /// A source, own-L1 or byte-authentication result that does not wait for the chain.
@@ -1018,9 +964,8 @@ enum ContentFault {
     Unsupported(String),
 }
 
-/// Native header fields fixed for the whole generation (CONS-3.1-9, START-10-21): block protocol
-/// 11, `APP_VERSION`, the chain id and the fixed consensus params. No ruleset changes them
-/// (START-10.1-3d), so a landed header that breaks one is a contradiction.
+/// Native header fields fixed for the whole generation (CONS-3.1-9, START-10-21,
+/// START-10.1-3d).
 fn fixed_header_fault(
     header: &tendermint::block::Header,
     chain_id: &str,
@@ -1038,9 +983,7 @@ fn fixed_header_fault(
     })
 }
 
-/// Every Comet block has an empty evidence list (CONS-3.1-10, DATA-5.4-2). The header's
-/// EvidenceHash commits the list, so a header naming any other root carries evidence whatever
-/// body a publisher pairs with it: a landed one contradicts the rule and halts (DATA-5.4-5).
+/// Refuse a header whose EvidenceHash is not the empty list's (CONS-3.1-10, DATA-5.4-5).
 fn evidence_fault(header: &tendermint::block::Header) -> Option<ContentFault> {
     let empty = tendermint::Hash::Sha256(tendermint::merkle::simple_hash_from_byte_vectors::<
         tendermint::crypto::default::Sha256,
@@ -1059,8 +1002,7 @@ impl From<ImportError> for ContentFault {
     }
 }
 
-/// Split shared block validation into byte commitments, which only a bad publisher can fail,
-/// and rules over the content those commitments authenticate.
+/// Split block validation errors into commitment faults (publisher) and content rules.
 fn body_fault(error: validate::ValidationError) -> ContentFault {
     match error {
         validate::ValidationError::Commitment(
@@ -1071,9 +1013,8 @@ fn body_fault(error: validate::ValidationError) -> ContentFault {
     }
 }
 
-/// Classify content refused at `height` by reading the remaining native headers. The content
-/// is authenticated only if every later header links back to it and the header at s matches
-/// the finalized landing; a broken link means the publisher forged it.
+/// Classify content refused at `height`: landed only if the remaining headers link it to the
+/// finalized landing at s, otherwise forged.
 async fn confirm_landed(
     fault: ContentFault,
     mut height: u64,
@@ -1128,16 +1069,15 @@ fn native_header(block: &Bytes) -> Result<tendermint::block::Header, ImportError
         .map_err(candidate)
 }
 
-/// Read the bounded header projection before ancillary certificate/validator decoding. Stock
-/// evidence and embedded certificates are checked separately by ordinary native verification.
+/// The header field of a native block protobuf.
 #[derive(prost::Message)]
 struct HeaderProjection {
-    /// Original native header whose canonical hash is authenticated by the finalized landing.
+    /// Original native header.
     #[prost(message, optional, tag = "1")]
     header: Option<tendermint_proto::v0_38::types::Header>,
 }
 
-/// Separate projection so nonterminal header inspection never copies transaction payloads.
+/// The data field, separate so nonterminal headers never copy transaction payloads.
 #[derive(prost::Message)]
 struct DataProjection {
     /// The original transaction array, including the exact envelope bytes.
@@ -1145,11 +1085,9 @@ struct DataProjection {
     data: Option<tendermint_proto::v0_38::types::Data>,
 }
 
-/// Compare terminal facts as soon as the bounded original block can authenticate them, before
-/// decoding an unrelated item commit, applying an ancillary set-size limit or reading ahead.
-/// At s it also authenticates the publisher's `preimage` for s − 1 against header(s)
-/// ([`authenticate_preimage`]) and returns it. A block above the deployment's
-/// `max_block_bytes` (START-10-21) is refused before decoding.
+/// Read a block's height and, at s, check it against the landing before any other decoding,
+/// returning the authenticated `preimage` for s − 1. Oversized blocks (START-10-21) are refused
+/// first.
 fn check_header_projection(
     block: &Bytes,
     landing: &Landing,
@@ -1186,7 +1124,6 @@ fn check_header_projection(
     if envelope.block.header.hash_slow() != landing.el_hash {
         return Err(safety("authenticated terminal envelope execution hash contradicts landing"));
     }
-    // ELHash(s - 1) is the parentHash of s's authenticated EL header.
     let before = authenticate_preimage(preimage, &header, envelope.block.header.parent_hash)?;
     Ok((height, Some(before)))
 }
@@ -1282,8 +1219,7 @@ mod tests {
         assert!(
             matches!(check(&env, &anchor), Err(ContentFault::Unsupported(ref message)) if message.contains("ruleset"))
         );
-        // A later ruleset may allow a nonzero nonce: refuse the ruleset before ruleset 0's
-        // fixed fields, or a landed block under it would safety-halt this node for good.
+        // A later ruleset may allow a nonzero nonce; a safety halt here would be permanent.
         env.block.header.nonce = alloy_primitives::B64::from(1u64);
         assert!(
             matches!(check(&env, &anchor), Err(ContentFault::Unsupported(ref message)) if message.contains("ruleset"))
@@ -1293,8 +1229,7 @@ mod tests {
             matches!(check(&env, &anchor), Err(ContentFault::Rule(ref message)) if message.contains("nonce"))
         );
         env.block.header.nonce = alloy_primitives::B64::ZERO;
-        // So may the bytes of extraData after its 13-byte prefix: anchor selection reads only
-        // the prefix, and ruleset 0's 29-byte layout is checked after the ruleset refusal.
+        // Likewise extraData after its 13-byte prefix.
         let original = env.block.header.extra_data.clone();
         let mut longer = original.to_vec();
         longer.push(0xab);
@@ -1303,7 +1238,6 @@ mod tests {
             check_anchor_selection(&env, &fx.headers[&5], &state).unwrap(),
             fx.anchors[&6].number
         );
-        // The parent's anchor number comes from its prefix too, whatever its ruleset wrote after.
         let mut parent = fx.headers[&5].clone();
         let mut parent_extra = parent.extra_data.to_vec();
         parent_extra.push(0xab);
@@ -1320,8 +1254,7 @@ mod tests {
             check(&env, &anchor)
         );
         env.block.header.extra_data = original;
-        // Unlike the nonce, extraData's fee-sharing byte is deployment core: anchor selection,
-        // which runs before the ruleset is known, refuses a value other than 100.
+        // The fee-sharing byte is deployment core, refused before the ruleset is known.
         assert_eq!(
             check_anchor_selection(&env, &fx.headers[&5], &state).unwrap(),
             fx.anchors[&6].number

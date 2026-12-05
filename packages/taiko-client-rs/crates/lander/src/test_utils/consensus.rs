@@ -49,8 +49,7 @@ impl FixtureCommittee {
         Self { members, validators }
     }
 
-    /// The set of the fallback key list `keys`: each key at power 1, as a generation's origin
-    /// keys sign its first blocks.
+    /// The set of the fallback key list `keys`, each key at power 1.
     pub fn fallback(keys: &FallbackKeys) -> Self {
         Self::new(keys.validator_set())
     }
@@ -81,7 +80,6 @@ pub fn committee(powers: &[u64]) -> (ChainParams, FixtureCommittee, Vec<SigningK
 }
 
 /// Reproduce the fixed one-byte seeds of the checked-in stock-Go differential vectors.
-/// This bounded fixture convention is separate from the general full-width member builder.
 pub fn stock_go_committee(powers: &[u64]) -> (ChainParams, FixtureCommittee, Vec<SigningKey>) {
     assert!(powers.len() <= usize::from(u8::MAX), "stock-Go fixture seed range");
     let keys = (1..=powers.len())
@@ -90,8 +88,7 @@ pub fn stock_go_committee(powers: &[u64]) -> (ChainParams, FixtureCommittee, Vec
     committee_with_keys(powers, keys)
 }
 
-/// Build the same signing set for either deterministic test-key convention: the key of each
-/// power, in key order.
+/// Build the signing set for either test-key convention, in key order.
 fn committee_with_keys(
     powers: &[u64],
     keys: Vec<SigningKey>,
@@ -208,9 +205,7 @@ pub fn timed_pair(
         validators_hash: committee.validators.hash(),
         next_validators_hash: committee.validators.hash(),
         consensus_hash: Hash::Sha256(abci::genesis::GenesisConsensusParams::etna_hash().0),
-        // appHash of the parent's EL hash (CONS-3.1-8), never the bare hash. These blocks carry
-        // no validator-state replica, so its hash is a zero placeholder; fixtures that need the
-        // real one replace it.
+        // Zero validator-state placeholder; fixtures that need the real one replace it.
         app_hash: AppHash::try_from(abci::valstate::app_hash(parent, B256::ZERO).to_vec()).unwrap(),
         last_results_hash,
         evidence_hash: Some(merkle(&[])),

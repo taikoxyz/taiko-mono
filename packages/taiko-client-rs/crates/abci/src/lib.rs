@@ -3,16 +3,8 @@
 //! ABCI++ application for the Etna PoS chain.
 //!
 //! Stock CometBFT orders and finalizes blocks; this crate builds and validates them and drives
-//! the alethia-reth execution layer through the Engine API. Every L1 fact a block consumes travels
-//! inside the block as a raw L1 header plus EIP-1186 proofs, so replay reads no L1 state; it only
-//! confirms that a moved anchor header is final and canonical in the node's own L1.
-//!
-//! The `types`, `config`, `envelope`, `l1::header`, `l1::layout`, `l1::mpt`, `l1::witness`,
-//! `committee`, `forced`, `rules`, `valstate` and `engine::convert` modules and the genesis
-//! `app_state` codec perform no I/O; `l1::source`, `l1::forced_tx`, `engine` and `elsync` hold
-//! the L1 and execution-engine adapters, `fallback` (fallback key lists by hash) and the genesis
-//! builder read L1 through them, `app` answers CometBFT's ABCI requests on top of them, and
-//! `server` serves the app on CometBFT's ABCI socket.
+//! alethia-reth through the Engine API. Every L1 fact a block consumes travels inside it as a raw
+//! L1 header plus EIP-1186 proofs, so replay reads no L1 state beyond anchor finality.
 
 /// The ABCI++ application: request dispatch and the per-method handlers.
 pub mod app;
@@ -30,8 +22,7 @@ pub mod envelope;
 pub mod fallback;
 /// Etna calldata forced inclusion: authenticated entry proofs and per-block classification.
 pub mod forced;
-/// The CometBFT genesis: the `app_state` genesis witness, its codec, and the builder of the
-/// whole `genesis.json` from L1.
+/// The CometBFT genesis witness, its codec, and the `genesis.json` builder.
 pub mod genesis;
 /// L1 storage layout, EIP-1186 proof verification, Inbox witness decoding and the L1 source.
 pub mod l1;
@@ -60,12 +51,10 @@ pub(crate) mod test_utils;
 #[cfg(test)]
 mod proptests;
 
-/// `type(uint48).max`: the largest generation, L2 height and anchor L1 block number the
-/// protocol encodes.
+/// `type(uint48).max`: the largest generation, L2 height and anchor L1 block number.
 pub use etna_core::params::UINT48_MAX;
-/// The deployment signing domain, the validated secp256k1eth consensus identities, the
-/// `missBitmap` rule, the `EtnaStaking` storage layout and the stock CometBFT v0.40.0
-/// validator-state arithmetic, from the portable Etna rules.
+/// Signing domain, consensus keys, `missBitmap`, staking layout and validator state, from
+/// etna-core.
 pub use etna_core::{domain, key, miss, staking, valstate};
 
 pub use app::{AbciError, App, AppHashReport, AppOptions, Status};

@@ -1,11 +1,5 @@
-//! The execution-layer side of the app: the [`Engine`] trait the ABCI handlers drive, its
-//! JSON-RPC implementation [`RpcEngine`], and conversion between Engine API payloads and the
-//! [`ExecutionBlock`] a CometBFT block carries.
-//!
-//! alethia-reth is driven through `engine_forkchoiceUpdatedV3`, `engine_getPayloadV5` and
-//! `engine_newPayloadV4` only. [`convert`] maps a built payload to the full EL header
-//! the envelope carries and back. [`staking`] reads the staking contract's words through
-//! [`Engine::storage_at`], pinned to a block hash.
+//! The execution-layer side of the app: the [`Engine`] trait the ABCI handlers drive and its
+//! JSON-RPC implementation [`RpcEngine`].
 
 use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
 use alloy_consensus::{Header, TxEnvelope};
@@ -30,14 +24,11 @@ pub use rpc_engine::RpcEngine;
 /// The execution engine's verdict on a payload or forkchoice update.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PayloadVerdict {
-    /// `VALID`: executed (or already known) and valid; for a forkchoice update, the head is
-    /// now canonical.
+    /// `VALID`.
     Valid,
-    /// `INVALID`; the value is the engine's `validationError` (or `"INVALID"` when it gave
-    /// none).
+    /// `INVALID` with the engine's `validationError` (or `"INVALID"`).
     Invalid(String),
-    /// `SYNCING` or `ACCEPTED`: the engine could not execute the block yet (missing ancestors,
-    /// side chain, or an active sync).
+    /// `SYNCING` or `ACCEPTED`: the engine could not execute the block yet.
     Syncing,
 }
 
@@ -58,16 +49,14 @@ pub trait Engine: Send + Sync + 'static {
     /// Fails unless the engine serves every Engine API method this client calls.
     async fn check_capabilities(&self) -> Result<(), EngineError>;
 
-    /// Selects an ordered candidate transaction list under the supplied gas, byte and fee bounds.
-    /// Acquisition failures remain local errors and cannot authorize consuming forced input.
+    /// Selects ordered pool transactions within the given bounds. A failure never authorizes
+    /// consuming forced input.
     async fn pool_transactions(
         &self,
         selection: PoolSelection,
     ) -> Result<Vec<TxEnvelope>, EngineError>;
 
-    /// Builds a block on top of `parent_hash` from `attrs` and returns it with its full header.
-    ///
-    /// `attrs` must carry a `parentBeaconBlockRoot` (the anchor's L1 state root).
+    /// Builds a block on `parent_hash`; `attrs` must carry a `parentBeaconBlockRoot`.
     async fn build_block(
         &self,
         parent_hash: B256,
@@ -77,8 +66,7 @@ pub trait Engine: Send + Sync + 'static {
     /// Executes `block` and reports the engine's verdict.
     async fn new_payload(&self, block: &ExecutionBlock) -> Result<PayloadVerdict, EngineError>;
 
-    /// Moves the engine's forkchoice to `head`, `safe` and `finalized` (each `B256::ZERO` for
-    /// "unknown") without starting a build, and reports the engine's verdict on `head`.
+    /// Moves forkchoice without a build (`B256::ZERO` = unknown); returns the verdict on `head`.
     async fn forkchoice(
         &self,
         head: B256,
@@ -86,19 +74,14 @@ pub trait Engine: Send + Sync + 'static {
         finalized: B256,
     ) -> Result<PayloadVerdict, EngineError>;
 
-    /// The engine's canonical header at `number`, or `None` if it has none; checked to hash to
-    /// the block hash the engine reports.
+    /// The engine's canonical header at `number`, hash-checked; `None` if it has none.
     async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError>;
 
-    /// Reads the hash-checked finalized EL header with a bounded deadline; never changes
-    /// forkchoice.
+    /// The hash-checked finalized EL header; never changes forkchoice.
     async fn finalized_header(&self) -> Result<Option<Header>, EngineError>;
 
-    /// Proves `proxy`'s EIP-1967 implementation slot under `state_root` at canonical EL block
-    /// `hash`. The RPC engine reports a proof it cannot serve, such as one past the EL's
-    /// `eth_getProof` window, as a retryable [`EngineError::Transport`]; malformed proofs are
-    /// integrity failures. `None` is no evidence: the default supplies none, keeping
-    /// switching-network trust closed.
+    /// Proves `proxy`'s EIP-1967 implementation slot at EL block `hash`. An unservable proof is
+    /// a retryable [`EngineError::Transport`]. `None` (the default) keeps switch trust closed.
     async fn proxy_implementation(
         &self,
         proxy: Address,
@@ -109,15 +92,9 @@ pub trait Engine: Send + Sync + 'static {
         Ok(None)
     }
 
-    /// The words at `slots` of `address` in the post-state of EL block `hash`, one per slot in
-    /// `slots` order, each the whole 256-bit word (an unset slot reads zero); no slot reads
-    /// nothing.
-    ///
-    /// The read names `hash` and asks for it as canonical, never a tag or a number, so a replay
-    /// reads the same post-state wherever the EL head has moved. Only the node's own EL answers;
-    /// nothing is proven. A block the EL does not hold, or not on its canonical chain, and any
-    /// error the EL answers are node-local faults, a retryable [`EngineError::Transport`] and
-    /// never a value; an answer of another count or shape is [`EngineError::BadReply`].
+    /// The words at `slots` of `address` in the post-state of canonical EL block `hash`, in
+    /// order. Pinned by hash so replays read the same state. Unproven; a missing block is a
+    /// retryable [`EngineError::Transport`], a wrong-shaped answer [`EngineError::BadReply`].
     async fn storage_at(
         &self,
         address: Address,
@@ -125,19 +102,14 @@ pub trait Engine: Send + Sync + 'static {
         hash: B256,
     ) -> Result<Vec<U256>, EngineError>;
 
-    /// Performs a bounded hash-pinned historical state read. A successful read is preliminary
-    /// evidence only, not proof that a stateful build will succeed. RPC failure remains an error.
+    /// Probes whether the EL still holds the state at `hash`; a hint, not a build guarantee.
     async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError>;
 }
 
 /// Why an Engine API exchange or a payload conversion failed.
 ///
-/// [`EngineError::BlockHashMismatch`] through [`EngineError::NotEtnaShaped`] mean the payload or
-/// block itself is malformed for Etna: a block from a peer failing with one of them is invalid,
-/// not a local fault. The remaining variants are local faults (engine endpoint, configuration or
-/// engine behaviour). Whether a retry of the call may succeed is [`EngineError::is_retryable`]:
-/// transport failures and some JSON-RPC error codes are transient, every other failure is the
-/// engine's (or this client's) answer to the call and repeats on a retry.
+/// [`EngineError::BlockHashMismatch`] through [`EngineError::NotEtnaShaped`] mean the block is
+/// malformed (a peer's block is invalid); the rest are local faults.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum EngineError {
     /// The header rebuilt from a payload does not hash to the payload's `blockHash`.
@@ -165,24 +137,16 @@ pub enum EngineError {
     /// The payload's `baseFeePerGas` does not fit in a `u64` header field.
     #[error("base fee {0} does not fit in u64")]
     BaseFeeOverflow(U256),
-    /// The block's zk gas (its header `difficulty`) does not fit in a `u64`, so it cannot be sent
-    /// as `engine_newPayloadV4`'s `headerDifficulty`.
+    /// The zk gas (header `difficulty`) does not fit `newPayloadV4`'s `u64` `headerDifficulty`.
     #[error("difficulty (zk gas) {0} does not fit in u64")]
     DifficultyOverflow(U256),
-    /// A header field has a value alethia-reth never assembles for an Etna block (or does
-    /// not match the block's transactions); the value names the field.
+    /// The named header field is not what alethia-reth assembles for an Etna block.
     #[error("header field `{0}` is not Etna-shaped")]
     NotEtnaShaped(&'static str),
-    /// A JSON-RPC exchange with the engine failed in transport: the endpoint could not be
-    /// reached, the connection broke off, the HTTP layer answered with an error status, or the
-    /// body was not JSON at all (e.g. a proxy's error page). The value names the method and
-    /// endpoint and renders the cause. Transient: the same call may succeed later.
+    /// Transport failure (unreachable, broken connection, HTTP error, non-JSON body); transient.
     #[error("engine RPC transport failed: {0}")]
     Transport(String),
-    /// The engine answered a JSON-RPC call with an error object, e.g. `-38002` (invalid
-    /// forkchoice state) or `-32603` (internal error). The code tells whether the engine refused
-    /// the call itself, which it does again for the same call, or failed transiently
-    /// ([`EngineError::is_retryable`]).
+    /// The engine answered with a JSON-RPC error object ([`EngineError::is_retryable`]).
     #[error("{call} answered JSON-RPC error {code}: {message}")]
     ErrorReply {
         /// The method and the endpoint it was sent to.
@@ -192,18 +156,13 @@ pub enum EngineError {
         /// The JSON-RPC error message.
         message: String,
     },
-    /// The engine answered with JSON this client cannot decode into the expected reply (e.g.
-    /// an unknown payload status or a `null` result), or the request could not be encoded
-    /// locally. The value names the method and endpoint and renders the cause; the same call
-    /// fails the same way again.
+    /// The reply (or the request) could not be decoded (encoded); repeats on retry.
     #[error("engine RPC gave no usable reply: {0}")]
     BadReply(String),
-    /// The engine client cannot be used: an endpoint with an unsupported URL scheme, an
-    /// unreadable JWT secret, or an engine missing required Engine API methods.
+    /// The engine client cannot be used (URL scheme, JWT secret, missing methods).
     #[error("engine setup failed: {0}")]
     Setup(String),
-    /// A forkchoice update did not return a usable payload ID. Retains its verdict so an
-    /// incomplete VALID/SYNCING response cannot be confused with a definitive INVALID.
+    /// A forkchoice update returned no payload ID; keeps the verdict to tell INVALID apart.
     #[error("engine did not start a payload build: {0}")]
     BuildNotStarted(PayloadVerdict),
     /// The engine reported a block hash its own header does not hash to.
@@ -227,8 +186,7 @@ pub enum EngineError {
 }
 
 impl EngineError {
-    /// Whether an incomplete block build can be retried. Unknown payload IDs may expire
-    /// between forkchoice and getPayload; INVALID and pruned parent state remain definitive.
+    /// Whether a build can be retried: payload IDs may expire before `getPayload` (`-38001`).
     pub const fn is_retryable_build(&self) -> bool {
         self.is_retryable() ||
             matches!(
@@ -238,8 +196,7 @@ impl EngineError {
             )
     }
 
-    /// Whether the own EL returned malformed or contradictory RPC data requiring repair.
-    /// Peer-block conversion errors and completed INVALID verdicts are classified separately.
+    /// Whether the own EL returned malformed or contradictory data that needs repair.
     pub const fn is_integrity_failure(&self) -> bool {
         matches!(
             self,
@@ -247,8 +204,7 @@ impl EngineError {
         )
     }
 
-    /// Whether an ordinary EL call may succeed on retry. Finalize retries with backoff and
-    /// halts on other errors; singleton builds additionally use [`Self::is_retryable_build`].
+    /// Whether an ordinary EL call may succeed on retry.
     ///
     /// | Error                                      | Retryable | Meaning                         |
     /// | ------------------------------------------ | --------- | ------------------------------- |
@@ -262,11 +218,7 @@ impl EngineError {
     /// | [`BadReply`](Self::BadReply)               | no        | JSON of the wrong shape         |
     /// | every other variant                        | no        | malformed block, setup, verdict |
     ///
-    /// The Engine API codes are unknown payload, invalid forkchoice state, invalid payload
-    /// attributes, too large request and unsupported fork; the malformed-call codes are parse
-    /// error, invalid request, method not found and invalid params. reth answers `-32603` when
-    /// its engine task has stopped (e.g. during a shutdown) and on provider or database faults;
-    /// a block it judged bad is answered `INVALID` instead.
+    /// reth answers `-32603` on shutdown and provider faults, never for a bad block.
     pub const fn is_retryable(&self) -> bool {
         match self {
             Self::Transport(_) => true,
@@ -282,7 +234,6 @@ impl EngineError {
 mod tests {
     use super::*;
 
-    /// A JSON-RPC error reply with `code`.
     fn reply(code: i64) -> EngineError {
         EngineError::ErrorReply {
             call: "engine_x at http://el.test/".into(),
@@ -291,9 +242,6 @@ mod tests {
         }
     }
 
-    /// The retry classes of `EngineError::is_retryable`'s table: the Engine API's own codes and
-    /// the JSON-RPC codes for a malformed call are the engine's verdict on the call; internal,
-    /// server-range and unknown codes, and transport failures, are transient.
     #[test]
     fn is_retryable_follows_the_error_class_table() {
         for code in [-38001, -38002, -38003, -38004, -38005, -32700, -32600, -32601, -32602] {

@@ -29,8 +29,7 @@ fn limits() -> Limits {
     }
 }
 
-/// A genuinely signed chain of consecutive blocks from height 1, one per envelope, each
-/// envelope's execution header numbered with its block's height.
+/// A signed chain of consecutive blocks from height 1, one per envelope.
 fn chain(envelopes: Vec<EtnaEnvelope>) -> Vec<CertifiedBlock> {
     let (_, committee, keys) = consensus::committee(&[1]);
     let mut blocks: Vec<CertifiedBlock> = Vec::new();
@@ -95,8 +94,7 @@ enum Edit {
     Insert(Index, u8),
     /// Removes the byte at a position.
     Remove(Index),
-    /// Appends a varint field numbered 15, which the CometBFT header message does not define:
-    /// protobuf decoders skip it, so only the codec's canonical-encoding check refuses it.
+    /// Appends undefined varint field 15, which only the canonical-encoding check refuses.
     UnknownField(u8),
 }
 
@@ -129,8 +127,7 @@ fn edited(bytes: &[u8], edits: &[Edit]) -> Vec<u8> {
     bytes
 }
 
-/// Lists of header/execution items: arbitrary byte pairs, or a prefix of a real chain's items,
-/// each with up to three [`Edit`]s.
+/// Arbitrary or real item lists, each item with up to three [`Edit`]s.
 fn item_lists() -> impl Strategy<Value = Vec<Vec<u8>>> {
     prop_oneof![
         vec(bytes(600), 0..=4),
@@ -144,9 +141,7 @@ fn item_lists() -> impl Strategy<Value = Vec<Vec<u8>>> {
     ]
 }
 
-/// Decodes `payload` (which must not panic) and, if it is accepted, checks the block count
-/// against the limits and that the blocks' published items re-encode to exactly the payload's
-/// inflated list: the decoder accepts only the canonical encoding of what it returns.
+/// Decodes `payload` without panicking; an accepted one must re-encode to exactly its list.
 fn assert_canonical_decode(payload: &[u8]) -> Result<(), TestCaseError> {
     let limits = limits();
     if let Ok(blocks) = codec::decode(payload, &limits) {
@@ -174,9 +169,7 @@ proptest! {
         assert_canonical_decode(&frame(&bytes))?;
     }
 
-    /// `0x06 || zlib(rlp([[header, execution], ...]))` never panics the decoder, whether the
-    /// items are arbitrary bytes or a real chain's header protobufs and envelopes with a few
-    /// bytes edited, and any payload it accepts is canonical.
+    /// Arbitrary or edited real item lists never panic the decoder; accepted ones are canonical.
     #[test]
     fn decode_accepts_only_canonical_header_execution_lists(items in item_lists()) {
         assert_canonical_decode(&frame(&list(&items)))?;
@@ -186,8 +179,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
 
-    /// A genuinely signed, consecutive chain of one to four blocks with arbitrary envelopes
-    /// encodes into a payload that decodes to exactly its published blocks.
+    /// A signed chain of one to four blocks round-trips through the codec.
     #[test]
     fn decode_returns_the_published_blocks_an_encoded_chain_carries(
         envelopes in vec(envelope_with(vec(bytes(300), 0..=3)), 1..=4),

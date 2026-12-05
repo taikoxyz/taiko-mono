@@ -1,33 +1,13 @@
 //! The ABCI socket server.
 //!
-//! CometBFT opens four connections to the app's socket (consensus, mempool, info, snapshot).
-//! [`serve`] decodes stock varint-framed protobuf messages with the native key adapter and
-//! forwards them through clones of [`AppService`] into one sequential app worker. Each
-//! connection retains request/response order; the private trust socket remains independent.
-//! No two consensus handlers run concurrently, so the app needs no consensus-state locking.
-//! Every accepted connection bumps the app's [`ConnectionEpoch`], so that the handshake of a
-//! CometBFT that reconnects under the running app reconciles the EL again.
+//! All of CometBFT's connections feed one sequential app worker, so the app needs no
+//! consensus-state locking. Each accepted connection bumps [`ConnectionEpoch`] so a reconnecting
+//! CometBFT's handshake reconciles the EL again.
 //!
-//! The ABCI listener opens only after the handler established the committed boundary it will
-//! report ([`AbciHandler::align_before_serving`]; for the app, [`App::align_startup`]): the EL
-//! serves the app's committed head, missing blocks re-executed from retained inputs. Until then
-//! stock CometBFT, which retries its ABCI dial every 3 s, has not connected, has opened no
-//! signer listener and has not begun its handshake, so it never sees a misaligned app
-//! (CONS-3.1-9). The private trust socket is bound first and reports the closed session and,
-//! while material is missing, the height that lacks it. A safety halt there runs the
-//! [`HaltHook`] like a request's; any other alignment failure is
-//! [`ServerError::Alignment`].
-//!
-//! An [`AbciError::SafetyHalt`] is logged at ERROR and answered as an error; then the
-//! [`HaltHook`] runs (in production [`ExitProcess`], which exits the process with
-//! [`SAFETY_HALT_EXIT_CODE`]: no automatic restart into signing) and the worker stops. Any other
-//! error closes the native connection and CometBFT
-//! attempts to stop on its broken ABCI client. The pinned CometBFT socket client can hang if a
-//! new request races with EOF, so process supervision must bound CometBFT's stop separately.
-//!
-//! A `unix://` socket file outlives the process (exiting skips any cleanup), so [`serve_with`]
-//! removes a stale socket at the path before it binds: one whose probe connection is refused.
-//! Anything else there is refused.
+//! The ABCI listener opens only after [`AbciHandler::align_before_serving`], so CometBFT never
+//! sees a misaligned app (CONS-3.1-9). A safety halt runs the [`HaltHook`] and stops the worker.
+//! The pinned CometBFT socket client can hang if a request races with EOF, so process
+//! supervision must bound CometBFT's stop separately.
 
 use std::{
     future::Future,
@@ -81,9 +61,7 @@ pub enum ServerError {
         /// The listener's error.
         source: BoxError,
     },
-    /// The `unix://` socket path holds something the server must not replace: a file that is
-    /// not a socket (never removed), a socket another process still listens on, or a socket
-    /// whose probe connection failed other than by refusal (so it is not known to be stale).
+    /// The `unix://` socket path holds something not known to be a stale socket.
     #[error("ABCI socket path {}: {reason}", path.display())]
     SocketPath {
         /// The configured socket path.
@@ -94,9 +72,7 @@ pub enum ServerError {
     /// The app worker stopped (a safety halt whose hook returned, or a panic); the value says why.
     #[error("ABCI app worker stopped: {0}")]
     WorkerStopped(String),
-    /// The committed boundary could not be established before the listener opened
-    /// ([`AbciHandler::align_before_serving`]): a safety halt whose hook returned, or another
-    /// failure; the value says why. The ABCI listener never opened.
+    /// [`AbciHandler::align_before_serving`] failed; the ABCI listener never opened.
     #[error("ABCI startup alignment failed: {0}")]
     Alignment(String),
 }
@@ -111,8 +87,7 @@ pub enum ListenAddr {
 }
 
 impl ListenAddr {
-    /// Parses `tcp://<host>:<port>` (non-empty host, `u16` port) or `unix://<path>` (non-empty
-    /// path, e.g. `unix:///run/abci.sock`).
+    /// Parses `tcp://<host>:<port>` or `unix://<path>`.
     pub fn parse(addr: &str) -> Result<Self, ServerError> {
         let invalid = || ServerError::InvalidAddr(addr.to_string());
         if let Some(host_port) = addr.strip_prefix("tcp://") {
@@ -130,8 +105,7 @@ impl ListenAddr {
     }
 }
 
-/// What runs when a request ends in an [`AbciError::SafetyHalt`]: called once, after the
-/// failing request was answered, with the halt's message. The worker stops when it returns.
+/// Runs once after a request ends in an [`AbciError::SafetyHalt`]; the worker then stops.
 pub trait HaltHook: Send + 'static {
     /// Reacts to the safety halt described by `reason`.
     fn halt(&self, reason: &str);
@@ -142,8 +116,7 @@ pub trait HaltHook: Send + 'static {
 pub struct ExitProcess;
 
 impl HaltHook for ExitProcess {
-    /// Exits the process with [`SAFETY_HALT_EXIT_CODE`] (the state is already durable: `Commit`
-    /// persists before it answers).
+    /// Exits the process; state is durable since `Commit` persists before it answers.
     fn halt(&self, _reason: &str) {
         std::process::exit(SAFETY_HALT_EXIT_CODE)
     }
@@ -156,14 +129,10 @@ impl<F: Fn(&str) + Send + 'static> HaltHook for F {
     }
 }
 
-/// The number of ABCI connections the server accepted, shared between the server and the
-/// [`App`]: [`serve_with`] bumps it for every connection it accepts.
+/// The number of ABCI connections the server accepted, shared with the [`App`].
 ///
-/// CometBFT opens a new set of connections every time it starts, and its handshake `Info` runs
-/// on that set. A count that changed since the app last reconciled the EL therefore tells the
-/// app that the next `Info` belongs to a new handshake, even when CometBFT restarted under a
-/// running app (CONS-3.1-9). RPC `/abci_info` calls travel over an existing connection and leave
-/// it unchanged.
+/// A change since the last EL reconciliation tells the app the next `Info` is a new handshake
+/// (CONS-3.1-9); RPC `/abci_info` reuses a connection and does not change it.
 #[derive(Clone, Debug, Default)]
 pub struct ConnectionEpoch(Arc<AtomicU64>);
 
@@ -181,8 +150,7 @@ impl ConnectionEpoch {
 
 /// Something that answers ABCI requests one at a time: the [`App`], or a test double.
 pub trait AbciHandler: Send + 'static {
-    /// The connection count the server bumps for every accepted ABCI connection; test handlers
-    /// need not watch it.
+    /// The connection count the server bumps for every accepted ABCI connection.
     fn connection_epoch(&self) -> Option<ConnectionEpoch> {
         None
     }
@@ -197,9 +165,7 @@ pub trait AbciHandler: Send + 'static {
         async { Ok(()) }
     }
 
-    /// Establishes the boundary the handler reports before the server opens the ABCI listener;
-    /// returns only once it holds, or with a safety halt or another failure. Test handlers need
-    /// none.
+    /// Establishes the committed boundary the handler reports, before the ABCI listener opens.
     fn align_before_serving(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
         async { Ok(()) }
     }
@@ -244,8 +210,7 @@ impl<L: L1Source, E: Engine> AbciHandler for App<L, E> {
 /// One queued request and where its answer goes.
 type Job = (Request, oneshot::Sender<Result<Response, BoxError>>);
 
-/// A cloneable [`Service`] that queues every request for the single app worker and resolves
-/// with its answer; requests run in the order of the [`Service::call`]s.
+/// A cloneable [`Service`] queueing requests for the single app worker, in call order.
 #[derive(Clone, Debug)]
 pub struct AppService {
     /// The worker's request queue.
@@ -253,8 +218,7 @@ pub struct AppService {
 }
 
 impl AppService {
-    /// Spawns the worker task owning `handler` and returns a service feeding it, plus the
-    /// worker's handle, which resolves with why it stopped.
+    /// Spawns the worker owning `handler`; its handle resolves with why it stopped.
     pub fn spawn<H: AbciHandler, K: HaltHook>(handler: H, halt: K) -> (Self, JoinHandle<String>) {
         let (requests, queue) = mpsc::unbounded_channel();
         (Self { requests }, tokio::spawn(run_worker(handler, queue, halt)))
@@ -292,18 +256,14 @@ impl Service<Request> for AppService {
     }
 }
 
-/// Serves `app` on `addr` (`tcp://<host>:<port>` or `unix://<path>`) until the listener fails;
-/// a safety halt exits the process (see the module docs).
+/// Serves `app` on `addr` until the listener fails; a safety halt exits the process.
 pub async fn serve<L: L1Source, E: Engine>(app: App<L, E>, addr: &str) -> Result<(), ServerError> {
     serve_with(app, addr, ExitProcess).await
 }
 
-/// [`serve`] for any [`AbciHandler`], running `halt` on a safety halt. Returns when the listener
-/// fails or the worker stops.
+/// [`serve`] for any [`AbciHandler`], running `halt` on a safety halt.
 ///
-/// A `unix://` address first clears a stale socket file at its path ([`remove_stale_socket`]).
-/// The private trust socket is bound next; the ABCI listener is bound only after
-/// [`AbciHandler::align_before_serving`] succeeded (see the module docs).
+/// Order: clear a stale unix socket, bind the trust socket, align, then bind ABCI.
 pub async fn serve_with<H: AbciHandler, K: HaltHook>(
     mut handler: H,
     addr: &str,
@@ -386,16 +346,10 @@ impl Drop for ServerTasks {
     }
 }
 
-/// Removes a stale unix socket left at `path` (the configured address `addr`) by an earlier
-/// run, so binding does not fail with `AddrInUse`; a missing path is fine.
+/// Removes a stale unix socket an earlier run left at `path`, since exiting skips cleanup.
 ///
-/// Only a socket whose probe connection is refused (`ECONNREFUSED`: nothing listens on it) is
-/// stale and removed. Anything else is [`ServerError::SocketPath`] and left in place: a path that
-/// is not a socket; a socket that accepts the probe or, with a full backlog, cannot take it yet
-/// (`EAGAIN`: the probe never blocks); a probe failing otherwise (e.g. `EACCES`); or no answer
-/// within [`SOCKET_PROBE_TIMEOUT`]. Failing to inspect or remove the path is
-/// [`ServerError::Listen`]. (On macOS a full backlog also refuses connections, so a live
-/// listener with a full backlog looks stale there.)
+/// Only a socket whose probe is refused (`ECONNREFUSED`) is removed; anything else is left in
+/// place. On macOS a live listener with a full backlog also refuses, so it looks stale there.
 async fn remove_stale_socket(addr: &str, path: &Path) -> Result<(), ServerError> {
     use std::{io::ErrorKind, os::unix::fs::FileTypeExt};
 
@@ -433,9 +387,7 @@ async fn remove_stale_socket(addr: &str, path: &Path) -> Result<(), ServerError>
     std::fs::remove_file(path).map_err(listen_error)
 }
 
-/// The app worker: answers `queue` one request at a time with `handler`, in queue order.
-///
-/// Returns why it stopped: a safety halt (after answering it and running `halt`) or a closed queue.
+/// The app worker: answers `queue` one request at a time; returns why it stopped.
 async fn run_worker<H: AbciHandler, K: HaltHook>(
     mut handler: H,
     mut queue: mpsc::UnboundedReceiver<Job>,
@@ -445,10 +397,7 @@ async fn run_worker<H: AbciHandler, K: HaltHook>(
     let mut retry = tokio::time::interval(std::time::Duration::from_secs(1));
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        // A wake-up, such as the session a signer begins as it connects before Comet's handshake
-        // Info, or a newly pending checkpoint target, is checked before the next queued request,
-        // so a target the node already holds is verified before stock replays a refused step
-        // (SYNC-9-12) and a held signing request waits as little as possible (SYNC-9-6a).
+        // Trust wake-ups run before the next queued request (SYNC-9-12, SYNC-9-6a).
         let job = tokio::select! {
             biased;
             _ = async { if let Some(trust) = &control { trust.notified().await; } }, if control.is_some() => {

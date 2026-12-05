@@ -1,7 +1,7 @@
 //! Bounded landed-checkpoint authentication without historical execution.
 //!
-//! The iterator supplies ascending native block frames exactly once. No consensus source or
-//! execution engine is accepted, so verification cannot fetch a prefix or execute old blocks.
+//! No consensus source or execution engine is accepted, so verification cannot fetch or execute
+//! old blocks.
 
 use abci::{ChainParams, GenesisDoc, L1Source, ParentInfo, store::AppState, valstate::ValState};
 use alloy_consensus::Header;
@@ -18,8 +18,7 @@ pub use authenticate::{authenticate_import, select_export};
 pub use window::evidence_expired;
 
 /// Oldest canonical EL header needed for the next block's BLOCKHASH context and DATA-5.4-4's
-/// U ancestry fence. The first retained header's parent hash authenticates a committed anchor
-/// still at s - U when that checkpoint falls just below the range.
+/// U ancestry fence.
 pub fn header_floor(origin: u64, height: u64, unsettled_limit: u64) -> u64 {
     height
         .saturating_sub(255)
@@ -42,10 +41,8 @@ struct ElManifestHead {
     finalized_hash: B256,
 }
 
-/// Write the EL helper's header manifest (`etna-el-import install --manifest`) to `out`, the one
-/// writer of that format: the schema, chain id and the inherited checkpoint q with its hash on
-/// the first line, then each of `headers`, the ascending context ending at s, on its own line.
-/// The helper streams it one bounded line at a time.
+/// Write the EL helper's header manifest (`etna-el-import install --manifest`) to `out`: an
+/// [`ElManifestHead`] line, then one line per ascending header ending at s.
 pub fn write_el_manifest(
     out: impl std::io::Write,
     chain_id: u64,
@@ -81,16 +78,11 @@ pub enum ImportError {
     Safety(String),
 }
 
-/// The only supported [`ImportPackage::schema`]. Version 4 carries a genesis whose witness is the
-/// `L1_0` header and Inbox proof alone, proving five-word origin records and no slot 282, and
-/// whose validators are the origin fallback keys at power 1, a version 3 recovery bootstrap, the
-/// validator-state preimage for s − 1, and the staking proof at s and fallback key list that
-/// decide the set that signs s + 2; versions 1 to 3 are refused, with no migration.
+/// The only supported [`ImportPackage::schema`]; older versions are refused, with no migration.
 pub const IMPORT_SCHEMA: u32 = 4;
 
-/// Version-three package: `package.json` serializes everything but the EL headers, which the
-/// package directory carries one per line in `execution_headers.jsonl`; block payloads are
-/// supplied separately as a streaming iterator.
+/// An import package: `package.json` holds everything but the EL headers
+/// (`execution_headers.jsonl`); block payloads are streamed separately.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportPackage {
@@ -108,23 +100,17 @@ pub struct ImportPackage {
     pub recovery_bootstrap: Option<abci::recovery::RecoveryBootstrap>,
     /// Predecessor header at w, authenticated by the first block's LastBlockID; absent at o.
     pub boundary_header: Option<tendermint::block::Header>,
-    /// Exact appendix-A preimage of valStateHash(s − 1), which with ELHash(s − 1) gives
-    /// header(s)'s app_hash (DATA-5.4-3); empty only for fixed-origin initialization.
+    /// Exact appendix-A preimage of valStateHash(s − 1) (DATA-5.4-3); empty only for
+    /// fixed-origin initialization.
     pub validator_state: Bytes,
-    /// Ascending linked EL prefix from at least min(w, [`header_floor`]) through w. Empty is
-    /// allowed when that range is only the separately supplied origin header. No execution state
-    /// or trusted cache is accepted here. Never part of `package.json`, whose bound a full
-    /// range can exceed: the package directory streams them in `execution_headers.jsonl`.
+    /// Ascending linked EL prefix from at least min(w, [`header_floor`]) through w; empty when
+    /// that range is only the origin header. Streamed in `execution_headers.jsonl`.
     #[serde(skip)]
     pub execution_headers: Vec<Header>,
-    /// The `EtnaStaking` proxy's account proof and its storage proofs of the candidate
-    /// snapshot's words ([`abci::staking::snapshot_slots`]) in s's post-state, under the
-    /// stateRoot of s's EL header, whose hash s's slot-285 record holds. With s's anchor they
-    /// decide the set that signs s + 2. Absent exactly at the fixed origin, whose first two sets
-    /// the origin record fixes.
+    /// The staking proxy's proof of the candidate snapshot in s's post-state, which with s's
+    /// anchor decides the set that signs s + 2. Absent exactly at the fixed origin.
     pub staking_witness: Option<abci::AccountWitness>,
-    /// The fallback key list whose hash the `fallbackKeysHash` of s's anchor holds, the anchor
-    /// the window's latest anchor witness proves. Absent exactly at the fixed origin.
+    /// The fallback key list named by s's anchor. Absent exactly at the fixed origin.
     pub fallback_keys: Option<abci::fallback::FallbackKeys>,
 }
 
@@ -173,8 +159,7 @@ pub struct Landing {
 pub struct VerifiedImport {
     /// Exact post-checkpoint application metadata, with the validator state derived for s.
     state: AppState,
-    /// The validator state after s − 1 that header(s)'s app_hash commits (DATA-5.4-3), absent
-    /// on the fixed-genesis path.
+    /// The validator state after s − 1 (DATA-5.4-3), absent on the fixed-genesis path.
     val_state_before: Option<ValState>,
     /// Original generation genesis, never normalized to s+1.
     genesis: GenesisDoc,
@@ -194,13 +179,11 @@ impl VerifiedImport {
     pub fn state(&self) -> &AppState {
         &self.state
     }
-    /// The authenticated validator state after s − 1, the package's preimage; None means
-    /// fixed-genesis startup.
+    /// The authenticated validator state after s − 1; None means fixed-genesis startup.
     pub fn val_state_before(&self) -> Option<&ValState> {
         self.val_state_before.as_ref()
     }
-    /// The post-s AppHash, which the stock stores install and the app's Info reports
-    /// (DATA-5.4-4, CONS-3.1-8): appHash of ELHash(s) and the validator state derived for s.
+    /// The post-s AppHash the stores install and Info reports (DATA-5.4-4, CONS-3.1-8).
     pub fn app_hash(&self) -> B256 {
         abci::valstate::app_hash(self.state.parent.hash, self.state.val_state.hash())
     }
@@ -238,8 +221,7 @@ fn validate_selected_landing(
     origin: u64,
     latest: u64,
 ) -> Result<(), ImportError> {
-    // An absent future record cannot yet be distinguished from a landing awaiting finality.
-    // A populated historical record above the rolled-back frontier is already disqualified.
+    // An empty record above the frontier may still be a landing awaiting finality.
     if record.height > latest &&
         record.height <= abci::UINT48_MAX &&
         record.parent_height == 0 &&
@@ -266,12 +248,11 @@ fn validate_selected_landing(
     Ok(())
 }
 
-/// Authenticate the publisher's validator-state preimage for s − 1 against header(s)
-/// (DATA-5.4-3, DATA-5.4-5): with `parent_el_hash`, ELHash(s − 1), its hash must give
-/// header(s)'s `app_hash`, else it is an invalid candidate. Once it does, the header commits
-/// it, so a preimage that does not decode, holds a set stock CometBFT refuses, names another
-/// height or whose sets differ from header(s)'s `validators_hash` and `next_validators_hash` is
-/// an authenticated contradiction.
+/// Authenticate the validator-state preimage for s − 1 against header(s)
+/// (DATA-5.4-3, DATA-5.4-5).
+///
+/// An `app_hash` mismatch is a bad candidate; any later fault is `Safety`, since the header
+/// commits the preimage.
 fn authenticate_preimage(
     bytes: &[u8],
     header: &tendermint::block::Header,

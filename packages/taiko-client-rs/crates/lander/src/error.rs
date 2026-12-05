@@ -54,8 +54,7 @@ impl LanderError {
     }
 }
 
-/// Render only stable RPC failure categories and numeric codes; transport errors and response
-/// bodies can contain the configured endpoint's credentials, path tokens, or echoed request data.
+/// Render only RPC failure categories and codes; raw errors can carry endpoint credentials.
 pub(crate) fn sanitized_rpc_error(
     operation: &'static str,
     error: alloy::transports::TransportError,
@@ -76,8 +75,7 @@ pub(crate) fn sanitized_rpc_error(
     LanderError::Temporary(format!("{operation}: {reason}"))
 }
 
-/// Retains stable Engine failure categories, methods and RPC codes without exposing endpoint
-/// credentials or arbitrary upstream messages. Generic failures do not establish state pruning.
+/// Engine failure categories, methods and RPC codes, without credentials or upstream messages.
 pub fn engine_diagnostic(error: &abci::EngineError) -> String {
     use abci::EngineError;
     match error {

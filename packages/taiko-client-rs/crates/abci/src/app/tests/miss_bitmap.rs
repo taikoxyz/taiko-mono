@@ -1,10 +1,7 @@
-//! A block's `missBitmap` against its LastCommit, through `PrepareProposal` (the bitmap the
-//! proposer builds), `ProcessProposal` (accept or reject) and the `FinalizeBlock` of a node that
-//! never judged the block (accept or halt).
+//! Tests of a block's `missBitmap` against its LastCommit in every handler.
 //!
-//! Unless a test says otherwise, the next height is S + 6, its parent is signed by the
-//! fixture's four origin fallback keys at power 1, and each test sets the key-to-seat words of
-//! the staking contract in the parent's post-state, one per parent signer in CometBFT order.
+//! Unless a test says otherwise, the next height is S + 6 and its parent is signed by the four
+//! origin fallback keys; each test sets one key-to-seat word per parent signer.
 
 use std::time::Duration;
 
@@ -40,7 +37,6 @@ const A: BlockIdFlag = BlockIdFlag::Absent;
 /// A nil vote.
 const N: BlockIdFlag = BlockIdFlag::Nil;
 
-/// The four-key fixture every test but the recovery one runs on.
 fn fixture() -> Fixture {
     Fixture::genesis(4)
 }
@@ -50,17 +46,15 @@ fn parent_signers(app: &App<MockL1, MockEngine>) -> Vec<ValEntry> {
     app.state().expect("initialized").parent_signers.clone()
 }
 
-/// The keys and powers of the set that signs the parent of `app`'s next height.
 fn parent_members(app: &App<MockL1, MockEngine>) -> Vec<(crate::key::ConsensusKey, i64)> {
     parent_signers(app).iter().map(|entry| (entry.key, entry.power)).collect()
 }
 
-/// The keys and powers of `set`.
 fn members(set: &[ValEntry]) -> Vec<(crate::key::ConsensusKey, i64)> {
     set.iter().map(|entry| (entry.key, entry.power)).collect()
 }
 
-/// The address of the `i`-th validator that signs the parent of `app`'s next height.
+/// The address of the `i`-th parent signer.
 fn signer(app: &App<MockL1, MockEngine>, i: usize) -> Address {
     parent_signers(app)[i].key.address()
 }
@@ -80,8 +74,7 @@ fn set_seat_word(app: &App<MockL1, MockEngine>, address: Address, word: U256) {
     set_seat_word_at(app, app.state().expect("initialized").parent.hash, address, word);
 }
 
-/// A node at S + 5 whose parent's post-state holds `words[i]` as the key-to-seat word of the
-/// i-th parent signer.
+/// A node at S + 5 whose parent's post-state gives the i-th parent signer `words[i]`.
 async fn node(fx: &Fixture, dir: &std::path::Path, words: &[U256]) -> App<MockL1, MockEngine> {
     let app = mid_epoch(fx, dir, 5).await;
     for (i, word) in words.iter().enumerate() {
@@ -90,7 +83,6 @@ async fn node(fx: &Fixture, dir: &std::path::Path, words: &[U256]) -> App<MockL1
     app
 }
 
-/// `words` as whole words.
 fn words(words: &[u64]) -> Vec<U256> {
     words.iter().copied().map(U256::from).collect()
 }
@@ -100,7 +92,6 @@ fn last_commit(app: &App<MockL1, MockEngine>, flags: &[BlockIdFlag]) -> CommitIn
     commit_info(&parent_signers(app), flags)
 }
 
-/// Prepares the next height of `app` with the LastCommit `commit`; returns the envelope.
 async fn propose_with(app: &mut App<MockL1, MockEngine>, commit: &CommitInfo) -> EtnaEnvelope {
     let mut req = prepare_req(app, next_height(app), bft_time(app));
     req.local_last_commit = Some(extended_commit_info(commit));
@@ -109,7 +100,6 @@ async fn propose_with(app: &mut App<MockL1, MockEngine>, commit: &CommitInfo) ->
     EtnaEnvelope::decode(&txs[0]).expect("the envelope decodes")
 }
 
-/// The `ProcessProposal` request of `env` as `app`'s next height with the LastCommit `commit`.
 fn process_with(
     app: &App<MockL1, MockEngine>,
     env: &EtnaEnvelope,
@@ -120,14 +110,11 @@ fn process_with(
     req
 }
 
-/// The `missBitmap` in `env`'s `extraData`.
 fn bitmap_of(env: &EtnaEnvelope) -> u128 {
     rules::decode_extra_data(&env.block.header.extra_data).expect("Etna extraData").miss_bitmap
 }
 
-/// The storage reads `app`'s EL answered but those of candidate snapshot words, which
-/// `FinalizeBlock` makes at the decided block's own hash once it has executed: the block hash and
-/// the slots of each.
+/// The storage reads `app`'s EL answered, except the candidate snapshot reads.
 fn storage_reads(
     app: &App<MockL1, MockEngine>,
 ) -> Vec<(alloy_primitives::B256, Vec<alloy_primitives::B256>)> {
@@ -146,9 +133,7 @@ fn storage_reads(
         .collect()
 }
 
-/// The `missBitmap` the proposer builds with the parent's words `words` and the LastCommit
-/// `flags`, after checking that a validator accepts that block with the same LastCommit and that
-/// a node which never judged it finalizes it.
+/// The `missBitmap` the proposer builds, after a validator accepts and a cold node finalizes it.
 async fn built(fx: &Fixture, words: &[U256], flags: &[BlockIdFlag]) -> u128 {
     let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
     let mut proposer = node(fx, dirs[0].path(), words).await;
@@ -169,9 +154,7 @@ async fn built(fx: &Fixture, words: &[U256], flags: &[BlockIdFlag]) -> u128 {
     bitmap_of(&env)
 }
 
-/// A block carrying `bitmap` where the parent's words `words` and the LastCommit `flags` give
-/// `expected`: the deterministic check names both, `ProcessProposal` rejects it and a node that
-/// never judged it halts.
+/// Checks that a block carrying `bitmap` instead of `expected` is rejected live and halts cold.
 async fn refused(
     fx: &Fixture,
     words: &[U256],
@@ -210,8 +193,6 @@ async fn refused(
     );
 }
 
-/// An absent vote and a nil vote both leave the validator missing: its seat 3 sets bit 3. Two
-/// missing validators set both their bits, and a LastCommit that misses nobody sets none.
 #[tokio::test]
 async fn absent_and_nil_both_set_the_seat_bit() {
     let fx = fixture();
@@ -222,25 +203,20 @@ async fn absent_and_nil_both_set_the_seat_bit() {
     assert_eq!(built(&fx, &words(&[0x0001, 0x0101, 0x0201, 0x0301]), &[C; 4]).await, 0);
 }
 
-/// A missing fallback key that holds no bond has the zero word: no seat, no bit.
 #[tokio::test]
 async fn missing_fallback_key_without_a_bond_sets_nothing() {
     let fx = fixture();
     assert_eq!(built(&fx, &words(&[0, 0, 0, 0]), &[A, C, C, C]).await, 0);
 }
 
-/// A missing fallback key that is also the key of a bond holding seat 7 sets bit 7.
 #[tokio::test]
 async fn missing_fallback_key_with_a_seated_bond_sets_its_bit() {
     let fx = fixture();
     assert_eq!(built(&fx, &words(&[0x0701, 0, 0, 0]), &[A, C, C, C]).await, 1 << 7);
 }
 
-/// A missing validator whose bond vacated seat 4 in the parent's transactions has the zero word
-/// in the parent's post-state, even though the grandparent's post-state still gave it seat 4 and
-/// the parent's snapshot records are not empty; a key outside the parent's signing set that took
-/// seat 4 there is not considered. Only the missing validator's key-to-seat word is read, at the
-/// parent's hash.
+/// Only the parent's post-state counts: not the grandparent's word, the snapshot records, or a
+/// non-signer that took the seat.
 #[tokio::test]
 async fn seat_vacated_in_the_parent_sets_nothing() {
     let fx = fixture();
@@ -271,13 +247,10 @@ async fn seat_vacated_in_the_parent_sets_nothing() {
     setup(&cold);
     finalize(&mut cold, finalize_req(&req)).await.expect("the cold node finalizes the block");
 
-    // A block that sets bit 4 for the vacated seat is refused.
     refused(&fx, &[], &[A, C, C, C], 1 << 4, 0).await;
 }
 
-/// Words that are not well formed give no seat: a holdsSeat flag of 2, a seat of 128, a nonzero
-/// bit from bit 16 up, and a seat number without the holdsSeat flag. A block that reads the
-/// third masked to its low 16 bits, setting bit 3, is refused.
+/// The third word masked to its low 16 bits would set bit 3; that block is refused.
 #[tokio::test]
 async fn malformed_seat_words_set_nothing() {
     let fx = fixture();
@@ -288,7 +261,6 @@ async fn malformed_seat_words_set_nothing() {
     refused(&fx, &malformed, &[C, C, A, C], 1 << 3, 0).await;
 }
 
-/// A bit set for a seat no missing validator holds is refused.
 #[tokio::test]
 async fn bit_for_an_empty_seat_is_rejected() {
     let fx = fixture();
@@ -297,8 +269,6 @@ async fn bit_for_an_empty_seat_is_rejected() {
     refused(&fx, &none, &[C; 4], 4, 0).await;
 }
 
-/// A bit left clear for a missing validator's seat is refused, as is a bitmap built from
-/// precommits that reached the proposer after its LastCommit was built.
 #[tokio::test]
 async fn cleared_bit_for_a_missing_seat_is_rejected() {
     let fx = fixture();
@@ -307,7 +277,7 @@ async fn cleared_bit_for_a_missing_seat_is_rejected() {
     refused(&fx, &seat_3, &[C, A, C, C], 0, 8).await;
 }
 
-/// Seat 100, above a 64-seat cap, and seat 127, the highest, set their bits.
+/// Seat 100 is above a 64-seat cap; seat 127 is the highest.
 #[tokio::test]
 async fn seat_at_or_above_n_max_sets_its_bit() {
     let fx = fixture();
@@ -315,9 +285,7 @@ async fn seat_at_or_above_n_max_sets_its_bit() {
     assert_eq!(built(&fx, &words(&[0, 0, 0, 0x7f01]), &[C, C, C, N]).await, 1 << 127);
 }
 
-/// After `InitChain` the parent signers are empty: the first block has an empty LastCommit, its
-/// bitmap is 0, nothing is read, and the set that signs it is the one the next LastCommit
-/// lists. A nonempty LastCommit there contradicts the replica.
+/// A nonempty LastCommit on the first block contradicts the replica.
 #[tokio::test]
 async fn first_block_after_init_chain_has_an_empty_commit_and_bitmap_zero() {
     let fx = fixture();
@@ -349,8 +317,6 @@ async fn first_block_after_init_chain_has_an_empty_commit_and_bitmap_zero() {
     assert!(matches!(&err, AbciError::SafetyHalt(m) if *m == expected.to_string()), "{err:?}");
 }
 
-/// A recovery generation starts on its origin fallback keys with no parent signers: c + 1 has
-/// an empty LastCommit and bitmap 0, and the origin keys sign the parent of c + 2.
 #[tokio::test]
 async fn recovery_generation_first_block_has_an_empty_commit_and_bitmap_zero() {
     use super::proposal::decide;
@@ -385,13 +351,8 @@ async fn recovery_generation_first_block_has_an_empty_commit_and_bitmap_zero() {
     assert_eq!(parent_members(&proposer), members(&origin_set));
 }
 
-/// RECOV-8-20a (8.md 20a.b): the candidate signs B − 1 and the fallback key set signs B and
-/// B + 1, its members' bonds staying seated. B's LastCommit lists the candidate, the set that
-/// signs B − 1: the member whose precommit for B − 1 it lacks sets its seat's bit, the members
-/// that committed set none, and a key outside that set, whose bond took a seat in B − 1, sets
-/// none. B + 1's LastCommit lists the fallback key set, which signed B: no bond whose key is not
-/// a fallback key can set a bit, and a missing fallback key without a bond sets none, so B + 1's
-/// bitmap is 0.
+/// RECOV-8-20a (8.md 20a.b): B's LastCommit lists the candidate that signed B − 1; B + 1's
+/// lists the fallback keys, so its bitmap is 0.
 #[tokio::test]
 async fn first_fallback_block_counts_its_candidate_signed_parent() {
     use super::signers::{self, MIN_STAKE, snapshot};
@@ -406,8 +367,7 @@ async fn first_fallback_block_counts_its_candidate_signed_parent() {
     };
     let fallback = sorted(fx.fallback_keys.keys().iter().map(|&key| (key, 1)).collect());
     let h = next_height(&app);
-    // h decides the candidate for h + 2 = B − 1; h + 1's total below the minimum hands h + 3 = B
-    // to the fallback keys.
+    // The candidate signs h + 2 = B − 1; h + 1's low total hands B to the fallback keys.
     signers::step(&mut app, Some(snapshot(h, MIN_STAKE, &bonds))).await;
     signers::step(&mut app, Some(snapshot(h + 1, MIN_STAKE - 1, &bonds))).await;
     signers::step(&mut app, None).await;
@@ -431,7 +391,6 @@ async fn first_fallback_block_counts_its_candidate_signed_parent() {
     finalize(&mut app, finalize_req(&req)).await.expect("finalizes B");
     commit(&mut app).await.expect("commits B");
 
-    // B + 1: the bonds hold their seats in B's post-state, and a fallback key misses B.
     for (seat, (key, _)) in (0..).zip(&bonds) {
         set_seat_word(&app, key.address(), seat_word(seat));
     }
@@ -445,9 +404,7 @@ async fn first_fallback_block_counts_its_candidate_signed_parent() {
     assert_eq!(process(&mut app, req).await, response::ProcessProposal::Accept);
 }
 
-/// A LastCommit that names another address, gives another power, orders the set otherwise or
-/// lists another number of validators contradicts the replica: a safety halt in every handler,
-/// before any entry is paired with a validator.
+/// The halt comes before any entry is paired with a validator.
 #[tokio::test]
 async fn vote_info_that_disagrees_with_the_replica_halts() {
     let fx = fixture();
@@ -505,9 +462,7 @@ async fn vote_info_that_disagrees_with_the_replica_halts() {
     }
 }
 
-/// The proposer builds from the request's `local_last_commit` alone: the same node builds
-/// another bitmap for another LastCommit at the same height, and a word it read once at the
-/// parent's hash is reused.
+/// A word read once at the parent's hash is reused across LastCommits.
 #[tokio::test]
 async fn prepare_uses_local_last_commit() {
     let fx = fixture();
@@ -531,8 +486,6 @@ async fn prepare_uses_local_last_commit() {
     );
 }
 
-/// A node that judged the block live and one that never judged it answer the same
-/// `FinalizeBlock` and derive the same state.
 #[tokio::test]
 async fn cold_finalize_matches_the_live_verdict() {
     let fx = fixture();
@@ -558,9 +511,7 @@ async fn cold_finalize_matches_the_live_verdict() {
     assert_eq!(cold.state(), live.state());
 }
 
-/// A `FinalizeBlock` replayed after a crash before `Commit`, when the EL already executed the
-/// block and its post-state gives the missing validator another seat, reads the words at the
-/// parent's hash again and answers the same.
+/// A replay after a crash before `Commit` ignores the block's own post-state.
 #[tokio::test]
 async fn seat_words_are_read_at_the_parent_hash_after_the_el_moved_past_it() {
     let fx = fixture();
@@ -583,7 +534,7 @@ async fn seat_words_are_read_at_the_parent_hash_after_the_el_moved_past_it() {
     );
     set_seat_word_at(&app, hash, missing, U256::from(0x0501));
 
-    // Crash before Commit: the EL keeps the block and its words, the store the previous height.
+    // Crash before Commit: the EL keeps the block, the store the previous height.
     let engine = app.engine().reopen();
     drop(app);
     let mut app = app_with(fx.l1(), engine, fx.params.clone(), dir.path(), test_options());
@@ -598,10 +549,7 @@ async fn seat_words_are_read_at_the_parent_hash_after_the_el_moved_past_it() {
     );
 }
 
-/// An EL that cannot answer the seat read, in transport or within the deadline, keeps
-/// `ProcessProposal` and `FinalizeBlock` waiting until it answers, and makes `PrepareProposal`
-/// propose nothing, its reason unavailable EL state; the transport error's text, which carries
-/// the JSON-RPC code, names the refusal.
+/// Transport errors and timeouts make process and finalize wait and prepare propose nothing.
 #[tokio::test(start_paused = true)]
 async fn unavailable_el_waits_in_process_and_placeholders_prepare() {
     let fx = fixture();
@@ -639,8 +587,7 @@ async fn unavailable_el_waits_in_process_and_placeholders_prepare() {
     assert_eq!(storage_reads(&cold).len(), 3, "down twice, then answered");
 }
 
-/// A seat read the EL answers with another number of words, or with a malformed reply, needs
-/// repair: a safety halt in every handler, never a zero word.
+/// A wrong word count or malformed reply halts every handler; it is never read as zero.
 #[tokio::test]
 async fn malformed_el_reply_halts() {
     let fx = fixture();
@@ -676,8 +623,7 @@ async fn malformed_el_reply_halts() {
     }
 }
 
-/// A key-to-seat word: well formed, zero, any low 16 bits, well formed but for one high bit,
-/// or any full-width word.
+/// A key-to-seat word: well formed, zero, any low 16 bits, one stray high bit, or any word.
 fn seat_word() -> impl Strategy<Value = U256> {
     prop_oneof![
         3 => (0u64..128).prop_map(|seat| U256::from((seat << 8) | 1)),
@@ -689,14 +635,11 @@ fn seat_word() -> impl Strategy<Value = U256> {
     ]
 }
 
-/// A LastCommit flag.
 fn flag() -> impl Strategy<Value = BlockIdFlag> {
     prop_oneof![Just(C), Just(A), Just(N)]
 }
 
-/// The bitmap the rule gives, written from its text: bit s is 1 exactly when some validator
-/// whose flag is not commit has a word with holdsSeat 1 in bits 0..8, seat s below 128 in bits
-/// 8..16 and nothing from bit 16 up.
+/// The bitmap the rule gives, written independently from its text.
 fn reference_bitmap(flags: &[BlockIdFlag], words: &[U256]) -> u128 {
     let mut bitmap = 0;
     for (flag, &word) in flags.iter().zip(words) {
@@ -716,8 +659,6 @@ fn reference_bitmap(flags: &[BlockIdFlag], words: &[U256]) -> u128 {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
 
-    /// The proposer's bitmap equals the reference model for generated LastCommits and words, and
-    /// a validator with the same words accepts the block.
     #[test]
     fn bitmap_matches_a_reference_model(
         flags in prop::collection::vec(flag(), 4),
@@ -741,8 +682,7 @@ proptest! {
     }
 }
 
-/// Installs, at the next finalized L1 block 66, the Inbox `inbox` whose rules schedule is
-/// `schedule`, with real proofs; returns that block's anchor witness.
+/// Finalizes L1 block 66 with `inbox` and rules `schedule`; returns its anchor witness.
 fn install_schedule_at_66(
     fx: &Fixture,
     app: &App<MockL1, MockEngine>,
@@ -763,7 +703,7 @@ fn install_schedule_at_66(
     anchor_witness_in(&state, fx.params.inbox, header)
 }
 
-/// The key-to-seat reads `app`'s EL was asked for: those of the parent's missing validators.
+/// The number of key-to-seat reads `app`'s EL was asked for.
 fn seat_reads(app: &App<MockL1, MockEngine>) -> usize {
     let snapshot = snapshot_slots();
     app.engine()
@@ -776,12 +716,8 @@ fn seat_reads(app: &App<MockL1, MockEngine>) -> usize {
         .count()
 }
 
-/// A block under a ruleset this node lacks is refused by ProcessProposal at once, and makes a cold
-/// FinalizeBlock wait for an upgrade, before either reads the parent's key-to-seat words, which
-/// only ruleset 0's `missBitmap` needs: an EL that keeps failing that read retryably holds no
-/// verdict up, and one that answers it malformed halts nothing. Under ruleset 0 the same EL
-/// failures keep their effect: ProcessProposal waits on the retryable one and FinalizeBlock halts
-/// on the malformed one.
+/// Under an unknown ruleset no seat word is read, so EL failures on that read have no effect;
+/// under ruleset 0 they still wait or halt.
 #[tokio::test]
 async fn the_ruleset_is_selected_before_the_seat_word_read() {
     let fx = fixture();
@@ -831,10 +767,8 @@ async fn the_ruleset_is_selected_before_the_seat_word_read() {
     }
 }
 
-/// PrepareProposal checks the block's ruleset and stop under the anchor it chose before any EL
-/// read: under a ruleset this node lacks it proposes nothing, even when the EL answers the
-/// checkpoint ancestry read of a moved anchor malformed, and it reads no key-to-seat word. Under
-/// ruleset 0 the same malformed answer halts.
+/// Under an unknown ruleset a malformed checkpoint ancestry answer is never read; under ruleset
+/// 0 it halts.
 #[tokio::test]
 async fn prepare_selects_the_ruleset_before_any_el_read() {
     let fx = fixture();
@@ -844,8 +778,7 @@ async fn prepare_selects_the_ruleset_before_any_el_read() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = node(&fx, dir.path(), &seat_3).await;
         let flags = last_commit(&app, &[C, A, C, C]);
-        // The moved anchor proves a checkpoint at 3, which the node checks against the block its
-        // EL holds there; the EL answers with a header of another number.
+        // The moved anchor proves a checkpoint at 3; the EL answers it with another number.
         install_schedule_at_66(&fx, &app, &fx.inbox_with(3), schedule);
         let wrong = committed_block(4);
         app.engine().state().chain.insert(3, wrong);
@@ -869,10 +802,8 @@ async fn prepare_selects_the_ruleset_before_any_el_read() {
     }
 }
 
-/// PrepareProposal selects the block's ruleset before it asks the EL for the committed parent:
-/// under a ruleset this node lacks it proposes nothing and asks the EL nothing, even when the EL
-/// would answer that parent malformed or with a block that contradicts it. Under ruleset 0 both
-/// answers halt.
+/// Under an unknown ruleset the EL is not asked for the parent; under ruleset 0 a bad parent
+/// answer halts.
 #[tokio::test]
 async fn prepare_selects_the_ruleset_before_the_parent_read() {
     let fx = fixture();

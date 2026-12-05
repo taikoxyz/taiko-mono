@@ -1,19 +1,8 @@
-//! The CometBFT genesis of the Etna PoS chain: the genesis witness carried in `app_state`, and the
+//! The CometBFT genesis of the Etna PoS chain: the witness carried in `app_state`, and the
 //! `abci-genesis` builder that reads it from L1.
 //!
-//! `genesis.json`'s `app_state` is the JSON object `{"witness": "0x<hex>"}`, where the hex string
-//! is the RLP of a [`GenesisWitness`]: the raw `L1_0` header and the Inbox proofs of the genesis
-//! slots, generation 0's origin record among them. `InitChain` decodes it with
-//! [`decode_bootstrap_state`] and re-verifies every fact against the node's own L1; nothing in it
-//! is trusted. The genesis validators are the keys of the fallback key list whose hash the origin
-//! record's fourth word holds, each at power 1; the list is accepted only under that hash.
-//!
-//! [`build_genesis`] reads the Ethereum-final genesis record from the node's own L1, checks it
-//! as `InitChain` will, obtains the origin fallback key list by its hash, and assembles the whole
-//! CometBFT v0.40 [`GenesisDoc`]. The codec here performs no I/O; the builder reads L1 through
-//! [`L1Source`].
-//!
-//! [`L1Source`]: crate::l1::L1Source
+//! `InitChain` re-verifies every fact of the witness against the node's own L1; nothing in it is
+//! trusted. The genesis validators are the origin fallback keys, each at power 1.
 
 use alloy_primitives::{B256, Bytes};
 use alloy_rlp::{Decodable, RlpDecodable, RlpEncodable};
@@ -44,19 +33,16 @@ pub use doc::{
 
 /// Everything `InitChain` verifies to start the chain, carried in the genesis `app_state`.
 ///
-/// RLP: `[l1_header, inbox]`, where `l1_header` is a byte string holding the raw header RLP (as
-/// in the envelope's anchor witness).
+/// RLP: `[l1_header, inbox]`; `l1_header` is a byte string holding the raw header RLP.
 #[derive(Clone, Debug, PartialEq, Eq, RlpEncodable, RlpDecodable)]
 pub struct GenesisWitness {
-    /// The raw L1 header of block `L1_0`; its `stateRoot` is the root of the proof.
+    /// The raw L1 header of block `L1_0`.
     pub l1_header: RawL1Header,
-    /// EIP-1186 proof of the Inbox account and `layout::inbox::genesis_slots()`, in slot order.
+    /// EIP-1186 proof of the Inbox's `genesis_slots()`, in order.
     pub inbox: AccountWitness,
 }
 
-/// Disjoint initialization evidence for the deployment or a governance-created generation.
-/// This startup-only public API carries the two witness types directly; it is never cached per
-/// block.
+/// Initialization evidence for the deployment or a governance-created generation.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BootstrapWitness {
@@ -66,8 +52,7 @@ pub enum BootstrapWitness {
     Recovery(crate::recovery::RecoveryWitness),
 }
 
-/// Decodes the shared JSON wrapper, rejecting unknown versions and trailing bytes.
-/// This verifies encoding only; InitChain authenticates the evidence independently.
+/// Decodes the `app_state` JSON, rejecting unknown versions and trailing bytes. Encoding only.
 pub fn decode_bootstrap_state(bytes: &[u8]) -> Result<BootstrapWitness, GenesisError> {
     let json: AppStateJson = serde_json::from_slice(bytes).map_err(GenesisError::Json)?;
     let mut buf = json.witness.as_ref();
@@ -88,7 +73,7 @@ pub fn decode_bootstrap_state(bytes: &[u8]) -> Result<BootstrapWitness, GenesisE
 }
 
 impl From<&crate::recovery::RecoveryWitness> for AppStateJson {
-    /// Encodes the disjoint recovery discriminator followed by the unchanged witness RLP.
+    /// `0x01 || rlp(w)`.
     fn from(w: &crate::recovery::RecoveryWitness) -> Self {
         let mut bytes = vec![1];
         bytes.extend(alloy_rlp::encode(w));
@@ -100,24 +85,17 @@ impl From<&crate::recovery::RecoveryWitness> for AppStateJson {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppStateJson {
-    /// Generation-zero witness RLP or `0x01 || rlp(RecoveryWitness)`, encoded as a `0x`-prefixed
-    /// hex string.
+    /// `rlp(GenesisWitness)` or `0x01 || rlp(RecoveryWitness)`, as `0x`-prefixed hex.
     pub witness: Bytes,
 }
 
 /// Why the genesis `app_state` could not be decoded, or a genesis could not be built.
-///
-/// [`decode_bootstrap_state`] yields only [`GenesisError::Json`], [`GenesisError::Rlp`],
-/// [`GenesisError::TrailingBytes`] and, for an unsupported recovery witness version,
-/// [`GenesisError::UnsupportedRecovery`]; the other variants come from building or verifying a
-/// genesis.
 #[derive(Debug, thiserror::Error)]
 pub enum GenesisError {
     /// Unsupported bootstrap encoding, or recovery evidence passed to the generation-zero path.
     #[error("unsupported recovery: {0}")]
     UnsupportedRecovery(String),
-    /// The built-in L2 chain id, staking proxy and U do not open the configuration hash the
-    /// Inbox holds in slot 269.
+    /// The built-in chain parameters do not open the Inbox's configuration hash (slot 269).
     #[error("configuration hash {local} differs from the authenticated {proven}")]
     ConfigMismatch {
         /// [`ChainParams::config_hash`](crate::ChainParams::config_hash) of the local values.
@@ -125,8 +103,7 @@ pub enum GenesisError {
         /// Configuration hash proven under the genesis header.
         proven: B256,
     },
-    /// The bytes are not the JSON object `{"witness": "0x<hex>"}` (malformed JSON, a missing or
-    /// unknown field, or a malformed hex string).
+    /// The bytes are not the JSON object `{"witness": "0x<hex>"}`.
     #[error("genesis app_state is not {{\"witness\": \"0x<hex>\"}}: {0}")]
     Json(#[source] serde_json::Error),
     /// The witness bytes are not a well-formed RLP [`GenesisWitness`].
@@ -138,8 +115,7 @@ pub enum GenesisError {
     /// An L1 read failed.
     #[error(transparent)]
     L1(#[from] L1Error),
-    /// The Inbox at the L1 `finalized` block is not in `ETNA_ACTIVE`; the value is its
-    /// `migrationState`.
+    /// The Inbox at the L1 `finalized` block is not in `ETNA_ACTIVE`.
     #[error(
         "inbox status at the finalized L1 block is {0}, expected ETNA_ACTIVE ({active})",
         active = inbox::ETNA_ACTIVE
@@ -153,8 +129,7 @@ pub enum GenesisError {
         /// The L1 node's `finalized` block number.
         finalized: u64,
     },
-    /// The Inbox proofs at `L1_0` do not verify, or do not show a valid genesis (boxed, as the
-    /// witness error is large).
+    /// The Inbox proofs at `L1_0` do not show a valid genesis.
     #[error("genesis inbox witness rejected: {0}")]
     Witness(Box<WitnessError>),
     /// The proven genesis record names an initialization L1 block different from its header.
@@ -168,12 +143,10 @@ pub enum GenesisError {
     /// The `L1_0` timestamp (Unix seconds) is not a valid CometBFT genesis time.
     #[error("L1_0 timestamp {0} is not a valid genesis time")]
     GenesisTime(u64),
-    /// The initial set is not a set CometBFT accepts, so it has no genesis validator state for
-    /// the genesis `app_hash` to commit.
+    /// The initial set is not a validator set CometBFT accepts.
     #[error("the genesis validators are not a CometBFT validator set: {0}")]
     ValidatorSet(#[from] ValStateError),
-    /// A generation's fallback key list hashes to another value than the `fallbackKeysHash` of
-    /// its origin record.
+    /// A fallback key list does not hash to its origin record's `fallbackKeysHash`.
     #[error("fallback key list hashes to {got}, the origin record holds {expected}")]
     FallbackKeysMismatch {
         /// The supplied list's hash.
@@ -181,8 +154,7 @@ pub enum GenesisError {
         /// The origin record's `fallbackKeysHash`.
         expected: B256,
     },
-    /// The own L1 gave no fallback key list with this hash, the one generation zero's origin
-    /// record holds; the reason says what was tried.
+    /// The own L1 gave no fallback key list with generation zero's origin hash.
     #[error("the origin fallback key list {hash} is unavailable: {reason}")]
     FallbackKeysUnavailable {
         /// The origin record's `fallbackKeysHash`.
@@ -190,8 +162,7 @@ pub enum GenesisError {
         /// What the own L1 answered.
         reason: String,
     },
-    /// Recovery bootstrap evidence is unavailable, superseded or invalid; it keeps its own
-    /// class, so `InitChain` retries or halts on it as on any recovery evidence.
+    /// Recovery bootstrap evidence failed; it keeps its retry-or-halt class.
     #[error(transparent)]
     Recovery(#[from] crate::recovery::RecoveryError),
 }
@@ -274,7 +245,6 @@ mod tests {
         assert_eq!(hex[2..], alloy_primitives::hex::encode(alloy_rlp::encode(&w)));
     }
 
-    /// The RLP list of `items`, each already encoded.
     fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
         let payload = items.concat();
         let mut list = Vec::new();
@@ -283,8 +253,6 @@ mod tests {
         list
     }
 
-    /// The genesis witness is the RLP list of exactly two items, the `L1_0` header and the Inbox
-    /// proof; a list with a third item, as the witness carried a committee before, is refused.
     #[test]
     fn genesis_witness_has_two_items() {
         let w = witness();
@@ -295,8 +263,7 @@ mod tests {
         assert!(matches!(decode_bootstrap_state(&json), Err(GenesisError::Rlp(_))));
     }
 
-    /// The `L1_0` header travels as one RLP byte string of its raw bytes, so a header of an L1
-    /// fork newer than this client (two unknown trailing fields here) round-trips unchanged.
+    /// A header with fields newer than this client round-trips unchanged.
     #[test]
     fn the_l1_header_is_carried_as_its_raw_bytes() {
         let raw = raw_with_future_fields(&l1_header(64, 1_000));

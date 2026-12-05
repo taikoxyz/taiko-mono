@@ -35,7 +35,7 @@ pub(crate) fn request() -> ProofRequest {
     request.batch.input.lastCometHash =
         alloy_primitives::B256::from_slice(last.block.header.hash().as_bytes());
     request.batch.leaves = leaves(&blocks);
-    // One committee signs every block, so the terminal height is the only commit height.
+    // One committee signs every block, so only the terminal height is a commit height.
     request.batch.commit_heights = vec![12];
     request.batch.anchors = vec![request.batch.parent_anchor.clone(); blocks.len()];
     request.batch.blocks = blocks;
@@ -46,8 +46,7 @@ pub(crate) fn request() -> ProofRequest {
     request
 }
 
-/// The cut leaves of `blocks`, a batch with no forced inclusion: one for every block but the
-/// terminal one, from its EL hash, Comet hash and cursor 0.
+/// The cut leaves of every block but the last, with forced inclusion cursor 0.
 pub(crate) fn leaves(blocks: &[CertifiedBlock]) -> Vec<alloy_primitives::B256> {
     blocks[..blocks.len() - 1]
         .iter()
@@ -63,7 +62,7 @@ pub(crate) fn leaves(blocks: &[CertifiedBlock]) -> Vec<alloy_primitives::B256> {
         .collect()
 }
 
-/// Limits fitting [`request`]'s two blocks.
+/// Limits fitting [`request`]'s blocks.
 pub(crate) fn limits() -> Limits {
     Limits {
         max_blocks: 12,

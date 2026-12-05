@@ -1,6 +1,4 @@
-//! File-backed synthetic native evidence windows. Only the bounded source fixture creates frames.
-//! The authenticator receives the original genesis, one EL and Comet boundary header and the
-//! ascending immutable frame stream. Its only online source serves proven L1 facts.
+//! File-backed synthetic evidence windows for measuring checkpoint import.
 use super::*;
 use crate::{
     checkpoint_import::{
@@ -20,13 +18,11 @@ use std::{
 
 /// The unsettled limits U the profiles measure: the devnet's, and the largest U allows.
 const UNSETTLED_LIMITS: [u64; 2] = [151_200, 262_144];
-/// The checkpoints s each U is measured at: two settled prefix lengths below the window.
+/// The checkpoints s each U is measured at.
 const HEIGHTS: [u64; 2] = [400_008, 800_016];
 
-/// The frame count s − w of the shortest window the import allows here, with block `h` at
-/// `100 + period · h` s. Block s − U + 1 carries the latest anchor witness, so the window
-/// reaches it and w = s − U. The stock evidence limits (16 blocks, 3 min) reach back less far:
-/// the newest expired height is s − 46 at 4 s per block and s − 181 at 1 s.
+/// The frame count s − w of the shortest window, U, as the latest anchor witness (at s − U + 1)
+/// reaches further back than the evidence limits.
 fn window(s: u64, period: u64, u: u64) -> u64 {
     let time =
         |h: u64| tendermint::Time::from_unix_timestamp((100 + period * h) as i64, 0).unwrap();
@@ -35,7 +31,6 @@ fn window(s: u64, period: u64, u: u64) -> u64 {
     u
 }
 
-/// The deployment parameters of a profile at unsettled limit `u`.
 fn profile_parameters(u: u64) -> ChainParams {
     ChainParams { unsettled_limit: u, ..parameters() }
 }
@@ -99,7 +94,6 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> T {
     serde_json::from_reader(BufReader::new(File::open(path).unwrap())).unwrap()
 }
 
-/// Append each of `values` to `out` as one JSON line.
 fn write_lines<T: Serialize>(out: &mut impl Write, values: impl IntoIterator<Item = T>) {
     for value in values {
         serde_json::to_writer(&mut *out, &value).unwrap();
@@ -107,7 +101,6 @@ fn write_lines<T: Serialize>(out: &mut impl Write, values: impl IntoIterator<Ite
     }
 }
 
-/// The package in `dir`: `package.json` and its streamed `execution_headers.jsonl`.
 fn read_package(dir: &Path) -> ImportPackage {
     let mut package: ImportPackage = read_json(&dir.join("package.json"));
     package.execution_headers =
@@ -118,7 +111,7 @@ fn read_package(dir: &Path) -> ImportPackage {
     package
 }
 
-// Build one real MPT observation and connect its header to the preceding observation.
+// One real MPT observation, linked to the preceding one.
 fn observe(fx: &mut Fixture, n: u64, time: u64, endpoint: (u64, B256, B256)) -> AnchorState {
     let queue = Queue { head: 0, tail: 0, entries: vec![] };
     let state = state_with_queue(
@@ -128,8 +121,7 @@ fn observe(fx: &mut Fixture, n: u64, time: u64, endpoint: (u64, B256, B256)) -> 
         (&fx.snapshot.genesis, fx.timing),
         &queue,
     );
-    // Include a prior landing in the slot-285 record. Its history is represented
-    // by the own-finalized MPT observation, outside this bounded consensus fixture.
+    // A prior landing in the slot-285 record.
     let mut accounts =
         state.accounts.into_iter().map(|(a, (slots, _))| (a, slots)).collect::<BTreeMap<_, _>>();
     accounts.get_mut(&fx.params.inbox).unwrap().insert(
@@ -161,11 +153,9 @@ async fn generate(dir: &Path, s: u64, period: u64, u: u64) {
     let w = s - window(s, period, u);
     let q0 = w - 1;
     let terminal_q = s - u;
-    // One origin fallback key, seed 1, signs every block of the generation.
     let mut fx = Fixture::with_origin_keys(0, 0, 1);
     fx.params.unsettled_limit = u;
-    // This synthetic window binds a locally materializable terminal account state. It measures
-    // actual MDBX verification and sparse indexes without executing the source prefix.
+    // A real terminal state measures MDBX verification without executing the prefix.
     let original = test_harness::EtnaGenesis::build().unwrap();
     std::fs::write(dir.join("el-genesis.json"), &original.json).unwrap();
     fx.headers.insert(0, original.header.clone());
@@ -183,19 +173,17 @@ async fn generate(dir: &Path, s: u64, period: u64, u: u64) {
     let mut vs = fx.val_states[&0].clone();
     assert_eq!(vs.current, vs.next);
     assert_eq!(vs.current.entries.len(), 1);
-    // The prefix is settled and its checkpoint is proved on L1. No historical EL or Comet
-    // acquisition API is provided for it.
+    // The prefix is settled; no EL or Comet history is served for it.
     let prefix_comet = |h: u64| keccak256([b"comet:".as_slice(), &h.to_be_bytes()].concat());
     let mut a = observe(&mut fx, 11, time(q0), (q0, keccak256(q0.to_be_bytes()), prefix_comet(q0)));
     vs.height = s;
     fx.val_states.insert(s, vs.clone());
-    // The package carries the state after s - 1 (DATA-5.4-3); no switch changes it here.
+    // The package carries the state after s - 1 (DATA-5.4-3).
     let mut before = vs.clone();
     before.height = s - 1;
     fx.val_states.insert(s - 1, before);
     let mut pkg = import_package(&fx, s).await;
-    // The set that signs s + 2 is decided from the staking proxy in s's post-state, block zero's
-    // materialized state here, and from the origin list every anchor proves.
+    // s's post-state is block zero's materialized state here.
     pkg.staking_witness =
         Some(original.account_witness(fx.params.staking, &crate::l1::staking_slots(&[])).unwrap());
     pkg.fallback_keys = Some(fx.origin_keys.clone());
@@ -208,9 +196,7 @@ async fn generate(dir: &Path, s: u64, period: u64, u: u64) {
         .collect::<Vec<_>>();
 
     let native_time = |h| tendermint::Time::from_unix_timestamp(time(h) as i64, 0).unwrap();
-    // The unopened prefix is represented by an opaque full BlockID. In particular header(w)
-    // at a nonzero height carries a real last block ID/commit hash. Only header(w) is handed
-    // to the verifier. Neither a prefix block nor its part bytes are read or written.
+    // The unopened prefix is an opaque BlockID; no prefix block or part is read or written.
     let predecessor_hash = keccak256((w - 1).to_be_bytes());
     let mut prior = crate::native::Commit {
         height: (w - 1).try_into().unwrap(),
@@ -358,8 +344,7 @@ async fn verify(dir: &Path, s: u64, period: u64, u: u64) {
     let w = s - window(s, period, u);
     assert_eq!(pkg.execution_headers.len(), 1);
     assert_eq!(pkg.execution_headers[0].number, w);
-    // As `abci-import import` does, the one authentication pass writes the stock dir's frames
-    // from exactly the frames it verifies; the stock install reads only the stock dir.
+    // As `abci-import import`, the stock dir gets exactly the frames verified.
     let stock = dir.join("stock");
     std::fs::create_dir(&stock).unwrap();
     let mut copy = BufWriter::new(File::create_new(stock.join("blocks.jsonl")).unwrap());
@@ -393,9 +378,7 @@ async fn verify(dir: &Path, s: u64, period: u64, u: u64) {
     assert_eq!(v.state().val_state.height, s);
     let calls = own.calls.lock().unwrap();
     write_json(&dir.join("l1-requests.json"), &*calls);
-    // Block w + 1 carries the latest anchor witness, of L1 12, in its envelope, so own L1 only
-    // confirms that header's canonical hash. No window block inherits the anchor of w (L1 11),
-    // so nothing below the window is read.
+    // Own L1 only confirms the window's anchor (L1 12); nothing below the window (L1 11) is read.
     assert!(calls.iter().any(|(tag, n, _)| tag == "canonical" && *n == 12));
     assert!(!calls.iter().any(|(_, n, _)| *n == 11));
     crate::checkpoint_import::write_el_manifest(
@@ -450,8 +433,7 @@ async fn boundary_failures(dir: &Path, u: u64) {
         Err(ImportError::Unavailable(message)) if message.contains("predecessor header")));
     let mut wrong = pkg;
     wrong.execution_headers[0].state_root = B256::ZERO;
-    // The prefix hash can be rejected before the ordinary AppHash check. Its
-    // category and bounded read are the contract, rather than diagnostic wording.
+    // Only the error category and the bounded read are asserted, not the wording.
     let result = authenticate_import(&wrong, input(), &params, &own).await;
     assert!(matches!(result, Err(ImportError::Candidate(_))), "{result:?}");
 }
@@ -472,10 +454,7 @@ async fn signed_checkpoint_resource_phase() {
     }
 }
 
-/// The resource window's s holds block zero's materialized state, so its package proves the
-/// staking proxy there: the devnet alloc predeploys the proxy with an empty staking namespace, so
-/// the proof gives zero words. A proof of another account the alloc holds verifies under the same
-/// root.
+/// The devnet alloc predeploys the staking proxy with empty storage, so the proof gives zeros.
 #[test]
 fn genesis_staking_proof_verifies_under_block_zero() {
     let original = test_harness::EtnaGenesis::build().unwrap();

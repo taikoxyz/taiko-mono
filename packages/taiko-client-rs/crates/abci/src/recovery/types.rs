@@ -6,14 +6,11 @@ use alloy_primitives::B256;
 use alloy_rlp::{RlpDecodable, RlpEncodable};
 use serde::{Deserialize, Serialize};
 
-/// The one [`RecoveryWitness`] encoding version; any other is refused. Version 3 proves
-/// five-word origin records and no slot 282.
+/// The one [`RecoveryWitness`] encoding version; any other is refused.
 pub const RECOVERY_WITNESS_VERSION: u64 = 3;
 
 /// Complete recovery evidence; headers require independent own-L1 canonicality/finality.
-///
-/// It proves the origin record's `fallbackKeysHash` and no key list: the keys that sign c + 1
-/// and c + 2 are the list with that hash, obtained by it from the own L1.
+/// It proves only the origin's `fallbackKeysHash`, not the key list.
 #[derive(Clone, Debug, PartialEq, Eq, RlpEncodable, RlpDecodable)]
 pub struct RecoveryWitness {
     /// Encoding version; only [`RECOVERY_WITNESS_VERSION`] is supported.
@@ -56,13 +53,9 @@ pub struct RecoveryOrigin {
     pub comet_hash: B256,
     /// FI queue cursor from the retained landing at c.
     pub forced_cursor: u64,
-    /// The `fallbackKeysHash` of the generation's origin record (its fourth word), slot 278 as
-    /// `recover` wrote the record: the keys of the list with this hash sign c + 1 and c + 2,
-    /// each at power 1, whatever the Inbox's list is later. Never zero.
+    /// The origin record's `fallbackKeysHash`, whose list signs c + 1 and c + 2. Never zero.
     pub fallback_keys_hash: B256,
-    /// The forced inclusion delay and maximum anchor age of the generation's origin record (its
-    /// fifth word), slot 282 as `recover` wrote the record: every block of the generation is
-    /// checked with them, whatever slot 282 holds later.
+    /// The origin record's forced inclusion timing, used for every block of the generation.
     pub timing: GenerationTiming,
 }
 
@@ -72,9 +65,8 @@ pub enum RecoveryError {
     /// Missing history, nonfinal inputs or failed acquisition; grants no authority.
     #[error("recovery input unavailable: {0}")]
     Unavailable(String),
-    /// The own EL holds another block at c, or none: it has not taken the settled block of the
-    /// retained landing in place of its own (RECOV-8.1-7). Unavailable input, as
-    /// [`RecoveryError::Unavailable`], never a contradiction of the authenticated landing.
+    /// The own EL does not hold the landing's settled block at c (RECOV-8.1-7). Unavailable
+    /// input, never a contradiction.
     #[error(
         "recovery input unavailable: the execution engine does not serve the settled block {el_hash} at recovery origin {height}"
     )]

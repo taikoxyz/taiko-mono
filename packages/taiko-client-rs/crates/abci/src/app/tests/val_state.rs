@@ -1,8 +1,5 @@
-//! The CometBFT validator-state replica: the genesis state `InitChain` builds, its advance by
-//! exactly the updates `FinalizeBlock` returns, its persistence across restarts, the records
-//! `InitChain` and `Commit` write (the origin's and every snapshot height's full state, every
-//! committed height's update record), retention from the newest snapshot below the checkpoint,
-//! the recompute between snapshots, and the `/val_state/<height>` query.
+//! The CometBFT validator-state replica: genesis, advance, persistence, records, retention,
+//! recompute and the `/val_state/<height>` query.
 
 use std::collections::BTreeMap;
 
@@ -26,8 +23,7 @@ use crate::{
     valstate::ValState,
 };
 
-/// A fresh app in `dir`, initialized like `source`, whose own L1 holds `source`'s chain, so it
-/// finalizes `source`'s decided blocks cold, as a restarted or block-syncing node does.
+/// A fresh app in `dir` initialized like `source`, finalizing `source`'s blocks cold.
 async fn replica(
     fx: &Fixture,
     source: &App<MockL1, MockEngine>,
@@ -38,8 +34,7 @@ async fn replica(
     app
 }
 
-/// InitChain starts the replica from CometBFT's genesis state of the validators it matched, the
-/// origin fallback keys, at the origin (the Etna start S), and persists it with the state.
+/// InitChain starts the replica from the origin fallback keys at the origin and persists it.
 #[tokio::test]
 async fn init_chain_sets_the_genesis_validator_state() {
     let fx = Fixture::genesis(3);
@@ -53,8 +48,7 @@ async fn init_chain_sets_the_genesis_validator_state() {
     assert_eq!(saved.val_state, expected);
 }
 
-/// A decided header must commit the replica's next signing set even when its execution verdict
-/// is cached. Missing or contradictory native hashes halt before any further EL work.
+/// A decided header must commit the next signing set even with a cached verdict.
 #[tokio::test]
 async fn finalize_block_checks_the_decided_next_validator_hash_before_execution() {
     for cached in [false, true] {
@@ -89,9 +83,7 @@ async fn finalize_block_checks_the_decided_next_validator_hash_before_execution(
     }
 }
 
-/// Across a multi-height run every FinalizeBlock advances the replica by exactly the validator
-/// updates it returns, the empty list: at every height it equals a reference replay of the
-/// responses, and the set it holds as signing the next height is still the genesis set.
+/// Every FinalizeBlock advances the replica by exactly the (empty) updates it returns.
 #[tokio::test]
 async fn finalize_block_advances_with_the_returned_updates() {
     let fx = short_limit();
@@ -128,13 +120,8 @@ async fn finalize_block_advances_with_the_returned_updates() {
     assert_eq!(source.state().unwrap().val_state, reference, "the proposer agrees");
 }
 
-/// The replica is part of the persisted state: a restarted app resumes from the committed one
-/// and keeps advancing it. Every committed height's state is recomputed from the origin's
-/// snapshot, and a snapshot is immutable: saving the same state again (a replay
-/// after a crash before the state was saved) succeeds and another state conflicts. Commit
-/// writes a snapshot only at a height divisible by [`SEGMENT_HEIGHTS`]: one that meets a corrupt
-/// snapshot there supersedes it (a corrupt record is missing data), while one that
-/// meets a well-formed snapshot of another state fails before it persists its state.
+/// The replica persists across restarts. Snapshots are immutable: an identical re-save
+/// succeeds; a corrupt one is superseded; a well-formed different one fails Commit.
 #[tokio::test]
 async fn val_state_survives_restart_and_snapshots_are_immutable() {
     const HEAD: u64 = 5;
@@ -170,9 +157,7 @@ async fn val_state_survives_restart_and_snapshots_are_immutable() {
     assert!(matches!(app.store.save_val_state(&other), Err(StoreError::ValStateConflict(HEAD))));
     assert_eq!(app.store.load_val_state(HEAD).unwrap(), recorded);
 
-    // At the first snapshot height of a run, three heights after its start: a corrupt snapshot
-    // is superseded; a well-formed one of another state stops the Commit before the state is
-    // saved.
+    // The first snapshot height of a run, three heights after its start.
     const PLANTED: u64 = SEGMENT_HEIGHTS;
     let fx = started_at(PLANTED - 3, GenesisSpec::new(2));
     for corrupt in [true, false] {
@@ -217,14 +202,10 @@ async fn val_state_survives_restart_and_snapshots_are_immutable() {
     }
 }
 
-/// The records a node keeps, as [`records_are_kept_from_the_newest_snapshot_below_the_checkpoint`]
-/// tracks them: every committed height's validator state, InitChain's origin state included,
-/// and the updates every committed height returned.
+/// The records a node keeps: validator states and returned updates by height.
 #[derive(Default)]
 struct Written {
-    /// The validator states by height.
     states: BTreeMap<u64, ValState>,
-    /// The returned validator updates by height.
     updates: BTreeMap<u64, Vec<(ConsensusKey, u64)>>,
 }
 
@@ -234,12 +215,8 @@ fn kept(height: u64, floor: u64) -> bool {
 }
 
 impl Written {
-    /// Asserts that `app` keeps exactly the records retention leaves,
-    /// a segment at a time: the snapshots (the origin's and those of the heights divisible by
-    /// [`SEGMENT_HEIGHTS`]) from the newest one below the checkpoint s, the base, on, the update
-    /// records above the base, and the Comet block IDs and execution blocks from s on. Every
-    /// height from s − 1 (from the origin while s is the origin) through `last_height`
-    /// recomputes to the state committed there.
+    /// Asserts `app` keeps exactly what retention leaves: snapshots from the newest one below the
+    /// checkpoint s, updates above it, Comet IDs and blocks from s on; s − 1 onward recomputes.
     fn assert_retained(&self, app: &App<MockL1, MockEngine>) {
         let state = app.state().unwrap();
         let (last, checkpoint, origin) =
@@ -277,13 +254,8 @@ impl Written {
     }
 }
 
-/// InitChain records the origin's snapshot and Commit the updates of every committed height,
-/// an empty list included, and the snapshot of every height divisible by [`SEGMENT_HEIGHTS`].
-/// Over a run that crosses a segment boundary, on a replaying node and on the proposer alike,
-/// retention keeps after every commit exactly the records [`Written::assert_retained`] names:
-/// from the newest snapshot below the checkpoint s on, the base the state at s − 1 (the preimage
-/// an import package at s carries, 5.4) and later ones are recomputed from,
-/// and the Comet block IDs and execution blocks from s's segment on.
+/// Over a run crossing a segment boundary, retention keeps after every commit exactly the
+/// records [`Written::assert_retained`] names, on a replaying node and on the proposer.
 #[tokio::test]
 async fn records_are_kept_from_the_newest_snapshot_below_the_checkpoint() {
     let origin = SEGMENT_HEIGHTS - 8;
@@ -317,9 +289,7 @@ async fn records_are_kept_from_the_newest_snapshot_below_the_checkpoint() {
     written.assert_retained(&source);
 }
 
-/// A crash after Commit wrote a height's records but before it saved the state makes CometBFT
-/// replay that height: FinalizeBlock and Commit over the reopened store derive the same
-/// records, whose re-save succeeds and leaves their bytes unchanged.
+/// A crash between writing records and saving state replays the height with identical records.
 #[tokio::test]
 async fn replayed_commit_rewrites_identical_update_records() {
     let fx = short_limit();
@@ -345,7 +315,6 @@ async fn replayed_commit_rewrites_identical_update_records() {
         let expected = Record::Valid(updates_of(response));
         assert_eq!(app.store.load_val_updates(height).unwrap(), expected, "height {height}");
 
-        // The crash: the records stay, the state file holds the previous height.
         std::fs::write(&state_file, saved).unwrap();
         let engine = app.engine().reopen();
         drop(app);
@@ -367,12 +336,8 @@ async fn replayed_commit_rewrites_identical_update_records() {
     }
 }
 
-/// `/val_state/<height>` answers the raw preimage at every retained height, from the head
-/// state or recomputed from a snapshot: every height from the checkpoint's s − 1 (the preimage
-/// an import package at s carries, 5.4) through the head, and the origin
-/// while the checkpoint is the origin. It rejects a height below s − 1, though the store can
-/// still recompute it, one above the head, though a valid snapshot is planted there, and a
-/// malformed number.
+/// `/val_state/<height>` serves every height from s − 1 (or the origin) to the head, and
+/// refuses lower, higher and malformed heights even when the store could answer.
 #[tokio::test]
 async fn val_state_query_serves_any_retained_height() {
     let fx = short_limit();
@@ -389,7 +354,6 @@ async fn val_state_query_serves_any_retained_height() {
         let state = app.state().unwrap().clone();
         states.insert(state.last_height, state.val_state.clone());
         if state.last_height == 1 {
-            // The checkpoint is still the origin, whose state InitChain recorded: it is served.
             assert_eq!(state.comet_history_floor(), 0);
             let answer = query(&mut app, "/val_state/0").await;
             assert_eq!(answer.code, Code::Ok, "{}", answer.log);
@@ -412,8 +376,6 @@ async fn val_state_query_serves_any_retained_height() {
         assert_eq!(app.val_state_preimage(height), Ok(answer.value.to_vec()));
     }
 
-    // Valid states outside the retained range are still refused: one below s − 1, which the
-    // store still recomputes, and a planted snapshot of a future height.
     let below = checkpoint - 2;
     assert_eq!(app.store.load_val_state(below).unwrap(), Record::Valid(states[&below].clone()));
     let future = states[&HEAD].advance(&[]).unwrap();
@@ -441,8 +403,7 @@ async fn val_state_query_serves_any_retained_height() {
     }
 }
 
-/// After a checkpoint import the snapshot at s is the installed preimage, the base
-/// the later states are recomputed from with the update records Commit writes above it.
+/// After an import the snapshot at s is the installed preimage and the recompute base.
 #[test]
 fn an_installed_import_record_is_the_recompute_base() {
     let fx = Fixture::genesis(1);
@@ -457,8 +418,7 @@ fn an_installed_import_record_is_the_recompute_base() {
     assert_eq!(store.load_val_state(18).unwrap(), Record::Valid(expected));
 }
 
-/// A store holding `ValState::genesis` of three keys at `base` as its snapshot, and empty update
-/// records for every height in `updates`.
+/// A store with a three-key genesis snapshot at `base` and empty updates at `updates`.
 fn recompute_store(
     base: u64,
     updates: std::ops::RangeInclusive<u64>,
@@ -474,8 +434,7 @@ fn recompute_store(
     (dir, store, start)
 }
 
-/// Without a snapshot at or below the height there is nothing to recompute from: missing data.
-/// A snapshot at the height itself is its state.
+/// With no snapshot at or below the height the state is missing data.
 #[test]
 fn recompute_without_a_snapshot_at_or_below_is_missing() {
     let dir = tempfile::tempdir().unwrap();
@@ -488,8 +447,7 @@ fn recompute_without_a_snapshot_at_or_below_is_missing() {
     assert_eq!(store.load_val_state(6).unwrap(), Record::Valid(start.advance(&[]).unwrap()));
 }
 
-/// A corrupt snapshot is no base; the newest valid one below it is, and the recompute advances
-/// from there through the corrupt height.
+/// A corrupt snapshot is skipped for the newest valid one below it.
 #[test]
 fn recompute_skips_a_corrupt_newer_snapshot_for_an_older_valid_one() {
     let (_dir, store, start) = recompute_store(10, 11..=14);
@@ -501,8 +459,6 @@ fn recompute_skips_a_corrupt_newer_snapshot_for_an_older_valid_one() {
     assert_eq!(store.load_val_state(14).unwrap(), Record::Valid(expected));
 }
 
-/// The update record of each height is applied at that height, a non-empty one
-/// changing the set: here one key leaves and another joins at 12.
 #[test]
 fn recompute_applies_a_non_empty_update_list_at_its_height() {
     let (_dir, store, start) = recompute_store(10, 11..=13);
@@ -516,25 +472,20 @@ fn recompute_applies_a_non_empty_update_list_at_its_height() {
     assert!(next.contains(&test_key(4)) && !next.contains(&test_key(1)), "{next:?}");
 }
 
-/// Every height records its validator updates, so a missing record at any height
-/// between the snapshot and the target is missing data, not "no change", until it is back.
+/// A missing update record is missing data, not "no change".
 #[test]
 fn recompute_needs_a_record_at_every_height() {
     let (_dir, store, start) = recompute_store(10, 11..=14);
     store.val_updates().remove(12);
     let Record::Corrupt(reason) = store.load_val_state(14).unwrap() else { panic!() };
     assert!(reason.contains("the validator-update record of height 12 is missing"), "{reason}");
-    // The heights below the gap still recompute.
     assert_eq!(store.load_val_state(11).unwrap(), Record::Valid(start.advance(&[]).unwrap()));
     store.save_val_updates(12, &[]).unwrap();
     let expected = (11..=14).try_fold(start, |state, _| state.advance(&[])).unwrap();
     assert_eq!(store.load_val_state(14).unwrap(), Record::Valid(expected));
 }
 
-/// A retained height between snapshots answers the state recomputed from the base
-/// snapshot and the update records since. Without an input it needs, an update record on the
-/// way or a valid base, the state is missing data: refused naming the cause, and nothing is
-/// recorded, until the input is back.
+/// A height between snapshots recomputes from the base; a missing input refuses, records nothing.
 #[tokio::test]
 async fn val_state_query_recomputes_between_snapshots_and_waits_without_their_inputs() {
     let fx = short_limit();
@@ -542,7 +493,6 @@ async fn val_state_query_recomputes_between_snapshots_and_waits_without_their_in
     let (source, decided) = multi_height_run(&fx, source_dir.path()).await;
     let dir = tempfile::tempdir().unwrap();
     let mut app = replica(&fx, &source, dir.path()).await;
-    // The queried height is 11, between the base and the head.
     let (lost, head) = (11, 12);
     for (req, _) in decided.iter().take_while(|(req, _)| req.height.value() <= head) {
         finalize(&mut app, req.clone()).await.unwrap();

@@ -1,9 +1,5 @@
-//! In-memory [`L1Source`], [`Engine`] implementations for tests.
-//!
-//! All record every call ([`L1Call`], [`EngineCall`], [`BlobCall`]) so tests can assert which I/O
-//! a handler performed (e.g. that `FinalizeBlock` reads the staking words only at the executed
-//! block's hash), and expose their state behind a mutex ([`MockL1::state`],
-//! [`MockEngine::state`]) for scripting.
+//! In-memory [`L1Source`], [`Engine`] implementations for tests, recording every call and
+//! exposing their state behind a mutex for scripting.
 
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -45,8 +41,7 @@ pub(crate) enum L1Call {
     FinalizedUnzenHash { inbox: Address, hash: B256 },
 }
 
-/// One log a [`MockL1`] serves to `inbox_logs`: the emitting contract, its first two topics and
-/// its data, in L1 block `block`.
+/// One log a [`MockL1`] serves to `inbox_logs`.
 #[derive(Debug)]
 pub(crate) struct MockLog {
     pub(crate) block: u64,
@@ -66,11 +61,9 @@ pub(crate) struct MockL1State {
     pub(crate) forced_transaction_delay: Option<Duration>,
     /// Failure limited to admission-byte acquisition.
     pub(crate) forced_transaction_fail: Option<L1Error>,
-    /// Scripted `finalized_number` answers, popped one per call before falling back to
-    /// `finalized`.
+    /// Scripted `finalized_number` answers, popped before falling back to `finalized`.
     pub(crate) finalized_script: VecDeque<Result<u64, L1Error>>,
-    /// Canonical raw headers by number (`header` and `canonical_hash` fail with
-    /// `BlockNotFound` for others).
+    /// Canonical raw headers by number.
     pub(crate) headers: BTreeMap<u64, RawL1Header>,
     /// Typed adapter failure specifically returned by the raw-header reader.
     pub(crate) header_fail: Option<L1Error>,
@@ -80,44 +73,36 @@ pub(crate) struct MockL1State {
     pub(crate) states: BTreeMap<u64, TestState>,
     /// When set, every call fails with this error.
     pub(crate) fail: Option<L1Error>,
-    /// When set, every call first sleeps this long (tokio time), to exercise timeouts.
+    /// When set, every call first sleeps this long (tokio time).
     pub(crate) delay: Option<Duration>,
-    /// Extra delay of proof reads only, for proposal cancellation between RPC stages.
+    /// Extra delay of proof reads only.
     pub(crate) proof_delay: Option<Duration>,
-    /// Extra delay of state reads (`account_witness`, `storage_at`) at one L1 block, as an
-    /// archive serving old state more slowly than recent state.
+    /// Extra delay of state reads at one L1 block.
     pub(crate) block_delay: Option<(u64, Duration)>,
-    /// When set, every proof read (`account_witness`) fails with this error, as an L1 node
-    /// refusing or rate-limiting `eth_getProof` answers.
+    /// When set, every proof read fails with this error.
     pub(crate) proof_fail: Option<L1Error>,
     /// Overrides a proof response to exercise wrong-account and wrong-slot validation.
     pub(crate) proof_override: Option<AccountWitness>,
-    /// Answers every proof read for the requested account and slots, but with a balance its
-    /// account proof does not commit to, as an L1 node whose proofs fail under its own headers.
+    /// Serves proofs with a balance the account proof does not commit to.
     pub(crate) proof_tamper: bool,
-    /// Like `proof_tamper`, for proof reads of this one account at this one L1 block only.
+    /// Like `proof_tamper`, for one account at one L1 block only.
     pub(crate) proof_tamper_at: Option<(Address, u64)>,
-    /// `(inbox, value)`: what the EtnaInbox `inbox` answers to `etnaForkTime()` at any
-    /// canonical hash (`call_at`); any other call is unavailable.
+    /// `(inbox, value)`: the EtnaInbox's `etnaForkTime()` answer.
     pub(crate) etna_fork_time: Option<(Address, u64)>,
-    /// `(inbox, hash)`: the Unzen Inbox `inbox` has every proposal finalized, with `hash` as its
-    /// `lastFinalizedBlockHash`, at any canonical hash; any other Unzen Inbox, or none, has an
-    /// unfinalized proposal.
+    /// `(inbox, hash)`: the Unzen Inbox with every proposal finalized and its
+    /// `lastFinalizedBlockHash`; any other has an unfinalized proposal.
     pub(crate) unzen_finalized_hash: Option<(Address, B256)>,
-    /// `(contract, calldata) -> return data`: further `call_at` answers at any canonical hash.
+    /// `(contract, calldata) -> return data`: further `call_at` answers.
     pub(crate) call_answers: BTreeMap<(Address, Bytes), Bytes>,
-    /// When set, every `call_at` fails with this error, as an L1 node that no longer holds the
-    /// state at the requested hash.
+    /// When set, every `call_at` fails with this error.
     pub(crate) call_fail: Option<L1Error>,
-    /// The logs `inbox_logs` filters, in any order; it answers them in block order.
+    /// The logs `inbox_logs` filters; answered in block order.
     pub(crate) logs: Vec<MockLog>,
     /// When set, every `inbox_logs` query fails with this error.
     pub(crate) log_fail: Option<L1Error>,
-    /// Extra delay of every `inbox_logs` query, as an L1 node answering each bounded log range
-    /// slowly.
+    /// Extra delay of every `inbox_logs` query.
     pub(crate) log_delay: Option<Duration>,
-    /// When set, every proof read whose slots include this slot fails with this error, as an
-    /// L1 node that serves the anchor slots but not yet the slot 285 landing record.
+    /// Fails every proof read whose slots include this slot.
     pub(crate) proof_fail_slot: Option<(B256, L1Error)>,
     /// Every call, in order.
     pub(crate) calls: Vec<L1Call>,
@@ -145,8 +130,7 @@ impl Drop for InFlight<'_> {
     }
 }
 
-/// An in-memory L1 node: canonical headers, per-block [`TestState`]s with real proofs, and a
-/// settable `finalized` number.
+/// An in-memory L1 node serving per-block [`TestState`]s with real proofs.
 #[derive(Debug, Default)]
 pub(crate) struct MockL1 {
     state: Mutex<MockL1State>,
@@ -170,8 +154,7 @@ impl MockL1 {
         self.state().headers.insert(header.number(), header);
     }
 
-    /// Makes `header` (with its `state_root` set to `state`'s root) canonical at its number and
-    /// serves `state` at that block; returns the stored raw header.
+    /// Makes `header`, rooted at `state`, canonical and serves `state` there.
     pub(crate) fn insert_block(&self, mut header: Header, state: TestState) -> RawL1Header {
         header.state_root = state.state_root();
         let raw = RawL1Header::from(&header);
@@ -437,10 +420,7 @@ pub(crate) enum EngineCall {
     ProxyImplementation { proxy: Address, hash: B256, state_root: B256 },
 }
 
-/// The scriptable state of a [`MockEngine`].
-///
-/// Scripted queues are consumed first; when a queue is empty the mock behaves like a simple EL
-/// (see each method on the [`Engine`] impl).
+/// The scriptable state of a [`MockEngine`]: scripted queues first, then a simple EL.
 #[derive(Debug, Default)]
 pub(crate) struct MockEngineState {
     /// Configured pool transactions, returned unchanged when no scripted result remains.
@@ -465,14 +445,11 @@ pub(crate) struct MockEngineState {
     pub(crate) chain: BTreeMap<u64, Header>,
     /// Every block the EL holds, canonical or not, by hash.
     pub(crate) known: HashMap<B256, Header>,
-    /// Canonical blocks the EL lost (e.g. its tail) and backfills, all at once, when an
-    /// unscripted `forkchoice` names a head it does not hold.
+    /// Blocks backfilled at once when an unscripted `forkchoice` names an unknown head.
     pub(crate) backfill: BTreeMap<u64, Header>,
-    /// Each proxy's proven EIP-1967 implementation, or the error its proof read answers; a
-    /// proxy not listed has no proof (`None`).
+    /// Each proxy's proven EIP-1967 implementation or error; unlisted proxies have none.
     pub(crate) proxy_implementations: BTreeMap<Address, Result<Address, EngineError>>,
-    /// Storage words by block hash, then account and slot, served by `storage_at` for a block
-    /// listed here or on the canonical `chain`; a slot not listed reads zero.
+    /// Storage words by block hash, then account and slot; unlisted slots read zero.
     pub(crate) storage: BTreeMap<B256, BTreeMap<(Address, B256), U256>>,
     /// Scripted `storage_at` answers (before falling back to `storage`).
     pub(crate) storage_script: VecDeque<Result<Vec<U256>, EngineError>>,
@@ -490,19 +467,16 @@ pub(crate) struct MockEngineState {
     pub(crate) forkchoice_script: VecDeque<Result<PayloadVerdict, EngineError>>,
     /// What `check_capabilities` returns.
     pub(crate) capabilities: Option<EngineError>,
-    /// When set, every call first sleeps this long (tokio time), to exercise timeouts.
+    /// When set, every call first sleeps this long (tokio time).
     pub(crate) delay: Option<Duration>,
-    /// Scripted per-call sleeps (tokio time), one popped per call before falling back to
-    /// `delay`.
+    /// Scripted per-call sleeps, popped before falling back to `delay`.
     pub(crate) delay_script: VecDeque<Duration>,
     /// Every call, in order.
     pub(crate) calls: Vec<EngineCall>,
 }
 
-/// The block a simple EL builds on `parent_hash` from `attrs`: every attribute-derived field as
-/// alethia-reth assembles it (Etna body commitments included), the transactions of an
-/// explicit `tx_list` ([`provided_transactions`]) or else none, and deterministic execution
-/// results.
+/// The block a simple EL builds on `parent_hash` from `attrs`, with deterministic execution
+/// results and only the transactions of an explicit `tx_list`.
 pub(crate) fn simple_block(parent_hash: B256, attrs: &TaikoPayloadAttributes) -> ExecutionBlock {
     let eth = &attrs.payload_attributes;
     let number = attrs.l1_origin.block_id.to::<u64>();
@@ -534,8 +508,7 @@ pub(crate) fn simple_block(parent_hash: B256, attrs: &TaikoPayloadAttributes) ->
     ExecutionBlock { header, transactions }
 }
 
-/// The EIP-2718 bytes of the transactions in `tx_list`, an RLP list of network-encoded
-/// transactions; a list that does not decode exactly builds none.
+/// The EIP-2718 bytes of the transactions in `tx_list`; none if it does not decode exactly.
 fn provided_transactions(tx_list: &Bytes) -> Vec<Bytes> {
     alloy_rlp::decode_exact::<Vec<TxEnvelope>>(tx_list)
         .map(|txs| txs.iter().map(|tx| tx.encoded_2718().into()).collect())
@@ -543,8 +516,7 @@ fn provided_transactions(tx_list: &Bytes) -> Vec<Bytes> {
 }
 
 impl MockEngineState {
-    /// Makes the known block `head` canonical: sets it and its known ancestors in `chain` and
-    /// drops every canonical block above it.
+    /// Makes the known block `head` and its known ancestors canonical, dropping blocks above.
     fn canonicalize(&mut self, head: &Header) {
         self.chain.retain(|number, _| *number <= head.number);
         let mut cursor = Some(head.clone());
@@ -583,8 +555,7 @@ impl MockEngine {
         engine
     }
 
-    /// The same EL after a process restart: its database (canonical chain and known blocks)
-    /// survives; scripts, delay and the call log do not.
+    /// The same EL after a restart: only its database survives.
     pub(crate) fn reopen(&self) -> Self {
         let engine = Self::new();
         {
@@ -602,10 +573,7 @@ impl MockEngine {
         self.state().storage.entry(hash).or_default().insert((address, slot), value);
     }
 
-    /// Sets the candidate snapshot `words` of the staking contract `staking` in the post-state
-    /// of block `hash`: `snapshotHeight`, `snapshotTotalStake` and all 128 seat records, at
-    /// their slots. The words hold whether the block has been executed or not, and executing it
-    /// leaves them as they are.
+    /// Sets the candidate snapshot `words` of `staking` in the post-state of block `hash`.
     pub(crate) fn set_staking_words(&self, hash: B256, staking: Address, words: &StakingWords) {
         let values = [words.snapshot_height, words.total_stake]
             .into_iter()
@@ -632,8 +600,7 @@ impl MockEngine {
         self.state().calls.clone()
     }
 
-    /// Sleeps for the next `delay_script` entry or else the scripted `delay`, if any (the lock
-    /// is not held while sleeping).
+    /// Sleeps for the next `delay_script` entry or else `delay`, without holding the lock.
     async fn pause(&self) {
         let delay = {
             let mut state = self.state();
@@ -731,9 +698,8 @@ impl Engine for MockEngine {
         Ok(verdict)
     }
 
-    /// Pops `forkchoice_script`; when empty, a known `head` becomes canonical (`Valid`) and an
-    /// unknown one answers `Syncing`, after which the `backfill` blocks are canonical and known
-    /// again. A scripted `Valid` for a known head also canonicalizes it.
+    /// Pops `forkchoice_script`; else a known `head` becomes canonical and an unknown one answers
+    /// `Syncing` and applies `backfill`.
     async fn forkchoice(
         &self,
         head: B256,
@@ -783,9 +749,8 @@ impl Engine for MockEngine {
         Ok(state.historical_state.contains(&hash))
     }
 
-    /// Pops `storage_script`; when empty, a block listed in `storage` or canonical in `chain`
-    /// answers its words, and any other block, known off the canonical chain or not at all, is
-    /// unavailable, as for the hash-pinned canonical read of a real EL.
+    /// Pops `storage_script`; else only a block in `storage` or canonical answers, like a real
+    /// EL's hash-pinned canonical read.
     async fn storage_at(
         &self,
         address: Address,
@@ -835,9 +800,6 @@ mod tests {
         test_utils::{l1_header, sample_transactions},
     };
 
-    /// An explicit `tx_list` becomes the block's transactions (as EIP-2718 bytes) and their
-    /// transactions root; nothing else of the block changes. A list that does not decode builds
-    /// an empty block.
     #[test]
     fn simple_block_builds_an_explicit_tx_list() {
         let e = ExpectedHeader {

@@ -1,7 +1,6 @@
 //! Private single-owner leases on writer storage. A lease confers no signing authority.
 //!
-//! A lock is never explicitly unlocked: it is held until its open-file description closes, so a
-//! second writer for the same storage is refused until the first one has exited.
+//! A lock is held until its open-file description closes, so a second writer waits for exit.
 
 use std::{
     fs::{File, OpenOptions},
@@ -117,8 +116,7 @@ impl ComponentLease {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // A concurrent fork briefly inherits every thread's CLOEXEC files until exec. Use the
-    // existing isolated-test helper so immediate drop/reacquire checks observe only our holders.
+    // A concurrent fork briefly inherits CLOEXEC files until exec, hence the isolated helper.
     #[test]
     fn recovery_lock_alias_and_unsafe_parent_are_busy_without_touching_evidence() {
         if !crate::test_utils::in_own_process(

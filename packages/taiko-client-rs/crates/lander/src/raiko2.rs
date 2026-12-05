@@ -1,6 +1,5 @@
-//! Raiko2 SGX proofs: one compact range job per prepared batch, submitted to the main Raiko2
-//! service and polled to completion. Raiko2 fetches every witness and checks the batch natively
-//! before signing; this side only projects the batch and checks the returned signature.
+//! Raiko2 SGX proofs: one compact range job per batch, submitted and polled to completion.
+//! Raiko2 fetches the witnesses itself; this side checks only the returned signature.
 
 use std::time::Duration;
 
@@ -20,8 +19,7 @@ use crate::{
 /// The compact job schema of `POST /v4/proof/etna`.
 const SCHEMA: &str = "raiko2-etna-host-request-v1";
 
-/// Length of a raw SGX proof: a 4-byte instance id, the 20-byte instance address and a 65-byte
-/// signature.
+/// Raw SGX proof length: 4-byte instance id, 20-byte address, 65-byte signature.
 const SGX_PROOF_BYTES: usize = 89;
 
 /// `ComposeVerifier.VerifierType.SGX_RETH`.
@@ -60,8 +58,7 @@ pub struct Raiko2ProofProvider {
 }
 
 impl Raiko2ProofProvider {
-    /// Build the HTTP client. Routes resolve below the URL's path, with or without its trailing
-    /// slash.
+    /// Build the HTTP client; routes resolve below the URL's path, trailing slash or not.
     pub fn new(mut config: Raiko2Config) -> crate::Result<Self> {
         if !config.url.path().ends_with('/') {
             let path = format!("{}/", config.url.path());
@@ -111,8 +108,7 @@ impl Raiko2ProofProvider {
             .map(|e| format!(": {} {}", e.error.unwrap_or_default(), e.message.unwrap_or_default()))
             .unwrap_or_default();
         let message = format!("Raiko2 {path}: HTTP {status}{detail}");
-        // An admission refusal is final for this job; a lost task (a restarted in-memory
-        // service) or an overloaded service is not.
+        // An admission refusal is final; a lost task or an overloaded service is not.
         let final_refusal = method == Method::POST &&
             status.is_client_error() &&
             status != StatusCode::REQUEST_TIMEOUT &&
@@ -127,9 +123,8 @@ impl Raiko2ProofProvider {
 
 #[async_trait]
 impl ProofProvider for Raiko2ProofProvider {
-    /// Submit (an identical repost reattaches to the same task) and poll until the task ends;
-    /// the runner's proof deadline bounds the whole call. A failed task is retried: Raiko2 also
-    /// fails a task on an RPC or witness outage, and its error does not say which.
+    /// Submit (a repost reattaches to the same task) and poll until the task ends. A failed task
+    /// is retried: Raiko2 also fails tasks on outages, indistinguishably.
     async fn prove(&self, request: &ProofRequest) -> Result<Bytes, ProofError> {
         let batch = &request.batch;
         check_profile(batch)?;
@@ -252,10 +247,8 @@ struct Input {
     forced_inclusion_head: U256,
 }
 
-/// Refuse a batch outside Raiko2's current SGX profile, which would fail as a task on every
-/// attempt with an error that does not tell it from an outage. The profile proves no forced
-/// inclusion: the range consumes none, and no anchor it covers queues an entry past its cursor.
-/// It has no switching profile for a first batch from a nonzero start S.
+/// Refuse a batch outside Raiko2's SGX profile (no forced inclusion, no switching first batch),
+/// which would otherwise fail as a task indistinguishable from an outage.
 fn check_profile(batch: &PreparedBatch) -> Result<(), ProofError> {
     let cursor = batch.snapshot.forced_inclusion_head;
     let refuse =
@@ -309,9 +302,8 @@ fn host_request(batch: &PreparedBatch) -> Result<HostRequest<'_>, ProofError> {
     })
 }
 
-/// Check that the completed task signs this batch's digest in `sgx_verifier`'s domain, as
-/// `SgxVerifier.verifyProof` does, and wrap it as a one-element `SubProof[]`. Whether the instance
-/// is registered is left to L1, where gas estimation runs the real verifier.
+/// Check the task signs this batch's digest in `sgx_verifier`'s domain and wrap it as a
+/// one-element `SubProof[]`. Instance registration is left to L1 gas estimation.
 fn verify(batch: &PreparedBatch, sgx_verifier: Address, task: Task) -> Result<Bytes, ProofError> {
     let reject =
         |reason: &str| ProofError::Rejected(format!("Raiko2 task {}: {reason}", task.task_id));
@@ -452,8 +444,7 @@ mod tests {
         );
     }
 
-    /// A Raiko2 stand-in: `respond(method, path)` gives each reply's status and JSON body. It
-    /// records every request's method, path, `x-api-key` and body.
+    /// A recording Raiko2 stand-in answering via `respond(method, path)`.
     async fn serve(
         respond: impl Fn(&str, &str) -> (u16, serde_json::Value) + Send + Sync + 'static,
     ) -> (Url, Arc<Mutex<Vec<(String, String, Option<String>, Vec<u8>)>>>) {

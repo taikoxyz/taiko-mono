@@ -30,7 +30,7 @@ mod signers;
 mod startup_alignment;
 mod val_state;
 
-/// A fresh app over the given parts and a blob source serving no blob, with a store in `dir`.
+/// A fresh app over the given parts, with a store in `dir`.
 fn app_with(
     l1: MockL1,
     engine: MockEngine,
@@ -80,7 +80,6 @@ async fn query(app: &mut App<MockL1, MockEngine>, path: &str) -> response::Query
     }
 }
 
-/// Initializes a fixture app in `dir` and returns it.
 async fn initialized(fx: &Fixture, dir: &Path) -> App<MockL1, MockEngine> {
     let mut app = fx.app(dir);
     init_chain(&mut app, fx.request.clone()).await.expect("InitChain succeeds");

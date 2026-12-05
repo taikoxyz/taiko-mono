@@ -1,7 +1,6 @@
 //! Private local session control, independent of the sequential ABCI worker.
 //!
-//! The control socket lives inside the private app store directory, has mode 0600, and
-//! never forwards reset operations through public ABCI Query. Checks only read a short mutex.
+//! The socket lives in the private store directory with mode 0600; checks only read a mutex.
 use std::{io, path::Path, time::Duration};
 
 use serde::Deserialize;
@@ -21,9 +20,8 @@ const IO_TIMEOUT: Duration = Duration::from_secs(2);
 /// Maximum concurrently served local control connections.
 const MAX_CONNECTIONS: usize = 32;
 
-/// Strict versioned operations; unknown operations and extra fields fail closed. Every
-/// request names [`CONTROL_SCHEMA_VERSION`]; any other version closes the connection. Every
-/// response is the full snapshot, including `recovery_origin` (null for generation zero).
+/// Strict versioned operations; unknown operations, extra fields and other versions fail closed.
+/// Every response is the full snapshot.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
@@ -86,8 +84,7 @@ pub(super) async fn run(listener: UnixListener, trust: TrustHandle) -> io::Resul
     }
 }
 
-/// Serves one peer with strict framing, bounded reads and bounded writes. Parse failures close
-/// the transport; no malformed request can produce an authorization response.
+/// Serves one peer with strict framing and bounded I/O; any parse failure closes it.
 async fn connection(stream: UnixStream, trust: TrustHandle) -> io::Result<()> {
     let (read, mut write) = stream.into_split();
     let mut read = BufReader::new(read);
@@ -186,7 +183,6 @@ mod tests {
         task.abort();
     }
 
-    /// Sends one request and returns the raw JSON answer, so its exact key set is visible.
     async fn exchange_wire(path: &Path, request: &[u8]) -> serde_json::Value {
         let mut stream = UnixStream::connect(path).await.unwrap();
         stream.write_all(request).await.unwrap();
@@ -195,7 +191,7 @@ mod tests {
         serde_json::from_slice(&line).unwrap()
     }
 
-    /// Readiness is the phase alone (SYNC-9-10/9-15): no second flag can disagree with it.
+    /// SYNC-9-10/9-15: readiness is the phase alone.
     #[tokio::test]
     async fn snapshot_wire_has_only_phase_readiness() {
         let dir = tempfile::Builder::new().prefix("etna-t-").tempdir_in("/tmp").unwrap();
@@ -249,15 +245,12 @@ mod tests {
         BufReader::new(stream).read_until(b'\n', &mut line).await.unwrap();
         let wire: serde_json::Value = serde_json::from_slice(&line).unwrap();
         assert_eq!(wire["schema_version"], CONTROL_SCHEMA_VERSION);
-        // Generation zero carries the key too: `null`, never an omitted field.
         assert!(wire.as_object().unwrap().contains_key("recovery_origin"));
         assert!(wire["recovery_origin"].is_null());
         assert!(exchange(&path, b"{\"schema_version\":3,\"op\":\"observe\"}\n").await.is_err());
         task.abort();
     }
 
-    /// The wire is version 2, whose recovery origin carries `fallback_keys_hash`: every request
-    /// naming version 1, whose origin carried a committee hash, is refused without an answer.
     #[tokio::test]
     async fn control_version_1_is_refused() {
         let dir = tempfile::Builder::new().prefix("etna-t-").tempdir_in("/tmp").unwrap();

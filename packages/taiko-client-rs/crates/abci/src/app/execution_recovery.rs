@@ -49,9 +49,8 @@ impl ExecutionRepairKey {
 pub(super) enum SuffixRestore {
     /// The EL serves the committed head again, or already did.
     Restored,
-    /// Re-executing needs material at this height that is unavailable: the retained execution
-    /// body of a committed block above the generation origin or import floor, or the EL's own
-    /// block and state at that origin or floor, which no retained body recreates.
+    /// Re-executing needs material at this height that is unavailable (a retained body, or the
+    /// EL's own block and state at the origin or import floor).
     Missing(u64),
     /// The EL answered `SYNCING` to the committed payload at this height.
     Syncing(u64),
@@ -82,8 +81,7 @@ pub(super) struct OwnedExecutionRepair {
 }
 
 impl OwnedExecutionRepair {
-    /// Harvests an already-delivered typed error before retirement; incomplete work remains
-    /// safe to abort. Successful completion is retained without polling its receiver again.
+    /// Harvests an already-delivered error; a success is retained in `ready`.
     fn delivered_error(&mut self) -> Option<AbciError> {
         if self.ready.is_some() {
             return None
@@ -100,8 +98,7 @@ impl OwnedExecutionRepair {
 }
 
 impl Drop for OwnedExecutionRepair {
-    /// Aborts incomplete work and preserves a delivered fatal failure even on App drop,
-    /// where no request remains to carry it through the ordinary handler error barrier.
+    /// Aborts incomplete work and records a delivered fatal failure, which no request carries.
     fn drop(&mut self) {
         self.result.close();
         self.task.abort();
@@ -122,8 +119,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.execution_repair.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Retires preparation work before another handler changes context, returning any
-    /// already-delivered original error instead of dropping its completion channel.
+    /// Retires the preparation flight, returning any already-delivered error.
     pub(super) fn clear_execution_repair(&self) -> Result<(), AbciError> {
         let Some(mut flight) = self.execution_repair().take() else { return Ok(()) };
         flight.result.close();
@@ -134,8 +130,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// Checks or repairs an execution parent synchronously for Process/Finalize retries.
-    /// Transient evidence remains unavailable; contradictory evidence halts without building.
+    /// Checks or synchronously repairs the execution parent for Process/Finalize retries.
     pub(super) async fn execution_parent_ready(&self, state: &AppState) -> Result<bool, AbciError> {
         let repair = async {
             self.clear_execution_repair()?;
@@ -144,8 +139,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         parent_repair_result(repair.await, state.last_height)
     }
 
-    /// Lets an owned, context-bound payload replay survive this Prepare request's deadline.
-    /// The waiting handler alone sends FCU after replay completes; the task imports no candidate.
+    /// Lets an owned payload replay survive this Prepare request's deadline. Only the waiting
+    /// handler sends FCU; the task imports no candidate.
     pub(super) async fn preparation_execution_parent_ready(
         &self,
         state: &AppState,
@@ -214,8 +209,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             };
             if let Some(completed) = completed {
                 completed?;
-                // A prior waiter may have completed FCU but timed out on its confirming read.
-                // Check that completion first so the same FCU/read pair cannot starve forever.
+                // Skip an FCU a timed-out waiter already sent, so the pair cannot starve.
                 let pointed = self
                     .execution_repair()
                     .as_ref()
@@ -247,8 +241,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         committed_parent_present(self.engine(), state, self.opts.engine_timeout).await
     }
 
-    /// Authenticates and re-feeds the committed suffix without changing forkchoice. Other
-    /// handlers supersede any Prepare-only flight before doing their own synchronous repair.
+    /// Re-feeds the committed suffix without changing forkchoice, superseding any Prepare flight.
     pub(super) async fn restore_committed_execution(
         &self,
         state: &AppState,
@@ -289,10 +282,8 @@ async fn committed_parent_present<E: Engine>(
     }
 }
 
-/// Authenticates backward from the committed head to an existing stateful origin/import
-/// ancestor, then re-reads one body at a time forward. No payload at/below the floor is replayed;
-/// absent/corrupt auxiliary data is unavailable, reported with the first height that lacks it.
-/// This function never changes forkchoice.
+/// Authenticates backward from the committed head to a stateful ancestor, then re-feeds bodies
+/// forward. Nothing at or below the floor is replayed; forkchoice never changes.
 async fn restore_execution_suffix<E: Engine>(
     engine: &E,
     store: &Store,
@@ -343,8 +334,7 @@ async fn restore_execution_suffix<E: Engine>(
         to = state.last_height,
         "restoring committed execution suffix from durable local payloads"
     );
-    // Reread one body at a time after authenticating the whole backward chain. This keeps
-    // recovery memory bounded even when a long generation has lost its execution history.
+    // Re-read one body at a time to keep memory bounded.
     let mut parent = expected;
     for height in number + 1..=state.last_height {
         let Some(block) = execution_recovery_body(store, height)? else {
@@ -375,8 +365,8 @@ async fn restore_execution_suffix<E: Engine>(
     Ok(SuffixRestore::Restored)
 }
 
-/// Checks one checksum-framed execution body in either traversal before any EL use.
-/// Coherent invalid commitments halt; checksum/decode failures remain unavailable data.
+/// Loads and checks one execution body; invalid content halts, a missing or corrupt record is
+/// unavailable.
 fn execution_recovery_body(
     store: &Store,
     height: u64,

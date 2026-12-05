@@ -12,8 +12,7 @@ use super::{
 };
 use crate::forced::{ForcedWitness, MAX_FORCED_TX_BYTES, decode_canonical};
 
-/// Arbitrary bytes, a transaction type byte (0 to 5, the first and last undefined) before an
-/// arbitrary RLP item, or a mutated encoding of an arbitrary signed transaction.
+/// Arbitrary bytes, a type byte (0 to 5) before an RLP item, or a mutated signed transaction.
 fn transaction_bytes() -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![
         vec(any::<u8>(), 0..=600),
@@ -29,8 +28,6 @@ fn transaction_bytes() -> impl Strategy<Value = Vec<u8>> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 4096, ..ProptestConfig::default() })]
 
-    /// `decode_canonical` never panics, and returns a transaction only for the bytes it encodes
-    /// to.
     #[test]
     fn decode_canonical_returns_only_exact_encodings(bytes in transaction_bytes()) {
         if let Some(tx) = decode_canonical(&bytes) {
@@ -42,9 +39,6 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
 
-    /// Every signed transaction type (legacy with and without an EIP-155 chain id, EIP-2930,
-    /// EIP-1559, EIP-4844 without a sidecar and EIP-7702) decodes from its EIP-2718 encoding, and
-    /// no longer once a byte trails it or once a typed one is wrapped as an RLP string.
     #[test]
     fn every_transaction_type_round_trips_through_decode_canonical(
         tx in signed_transaction(),
@@ -58,9 +52,6 @@ proptest! {
         }
     }
 
-    /// The forced inclusion witness decodes a transaction of at most `MAX_FORCED_TX_BYTES` and
-    /// refuses a longer one; mutated encodings never panic its decoder, and any it accepts is
-    /// canonical with a transaction within the limit.
     #[test]
     fn forced_witness_bounds_its_transaction_and_round_trips(
         index in uint(),

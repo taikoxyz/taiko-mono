@@ -1,14 +1,6 @@
 //! Header derivation and block-validity predicates. No I/O.
 //!
-//! [`expected_header`] derives every consensus-chosen field of the L2 block at height `H` from
-//! the committed parent, the block's L1 anchor, the BFT time, the recovery generation, the
-//! block's `missBitmap` and the chain constants. `PrepareProposal` builds with
-//! [`payload_attributes`] of that header; `ProcessProposal` and `FinalizeBlock` recompute it and
-//! compare with [`check_header`]. The remaining predicates cover anchor progress, anchor freshness,
-//! back-pressure, checkpoint ancestry, the generation triple and the CometBFT `chain_id`.
-//!
-//! Execution results (state root, receipts root, transactions root, gas used and the zk gas in
-//! `difficulty`) are not checked here: `engine_newPayload` validates them.
+//! Execution results are not checked here: `engine_newPayload` validates them.
 
 use std::{
     cmp::Ordering,
@@ -20,9 +12,7 @@ use alloy_consensus::{EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH, Header};
 use alloy_eips::eip7685::EMPTY_REQUESTS_HASH;
 use alloy_primitives::{Address, B64, B256, Bytes, U256};
 use etna_core::extra_data::ExtraDataError;
-/// The 29-byte block `extraData` codec of the portable Etna rules: [`encode_extra_data`],
-/// [`decode_extra_data_prefix`] and [`decode_extra_data`] wrap it with this module's
-/// violations.
+/// The 29-byte block `extraData` codec of the portable Etna rules.
 pub use etna_core::extra_data::{
     BASEFEE_SHARING_PCTG, EXTRA_DATA_LEN, EXTRA_DATA_PREFIX_LEN, ExtraData, ExtraDataPrefix,
 };
@@ -47,8 +37,7 @@ pub const MAX_CHAIN_ID_LEN: usize = 50;
 /// Everything [`expected_header`] derives the header of height `height` from.
 #[derive(Clone, Copy, Debug)]
 pub struct HeaderInputs<'a> {
-    /// CometBFT height `H` of the block, which is also its L2 block number (the genesis
-    /// `initial_height` is `S + 1`, S being the Etna start).
+    /// CometBFT height `H`, which is also the L2 block number.
     pub height: u64,
     /// The committed parent block (`H - 1`).
     pub parent: &'a ParentInfo,
@@ -58,15 +47,13 @@ pub struct HeaderInputs<'a> {
     pub bft_time_secs: u64,
     /// Recovery generation bound into the deployment chain-id digest.
     pub generation: u64,
-    /// The block's `missBitmap`: bit `s` set for each seat `s` of a parent signer that the
-    /// block's LastCommit marks missing; 0 for a generation's first block, which has none.
+    /// The block's `missBitmap`; 0 for a generation's first block.
     pub miss_bitmap: u128,
     /// Locally chosen beneficiary; validators accept the certified block's beneficiary.
     pub beneficiary: Address,
     /// Chain constants (block gas limit).
     pub params: &'a ChainParams,
-    /// EIP-4396 minimum base fee clamp of the L2 chain, in wei
-    /// (`protocol::shasta::constants::min_base_fee_for_chain`).
+    /// EIP-4396 minimum base fee clamp of the L2 chain, in wei.
     pub min_base_fee: u64,
 }
 
@@ -86,19 +73,15 @@ pub struct ExpectedHeader {
     pub extra_data: Bytes,
     /// The anchor's L1 state root.
     pub parent_beacon_block_root: B256,
-    /// `L2_BLOCK_GAS_LIMIT`, in gas: a chain constant (alethia-reth has no parent-delta
-    /// gas-limit rule).
+    /// `L2_BLOCK_GAS_LIMIT`, in gas: a chain constant.
     pub gas_limit: u64,
     /// EIP-4396 base fee per gas, in wei.
     pub base_fee: u64,
-    /// `mixHash` (`prevRandao`): computed from the parent's `difficulty` and the height with the
-    /// Unzen formula (CONS-3.2-9; the shared `calculate_shasta_mix_hash`).
+    /// `mixHash` from the parent's `difficulty` and the height (CONS-3.2-9).
     pub mix_hash: B256,
 }
 
-/// Outcome of [`check_generation`] when the block's own generation fields agree.
-///
-/// It must be acted on (`#[must_use]`): dropping it would let a superseded chain go unnoticed.
+/// Outcome of [`check_generation`]; dropping it would let a superseded chain go unnoticed.
 ///
 /// ```compile_fail
 /// #![deny(unused_must_use)]
@@ -115,13 +98,11 @@ pub struct ExpectedHeader {
 pub enum GenerationCheck {
     /// The chain, the block and the Inbox all carry the same generation.
     Ok,
-    /// The Inbox has moved to a later generation: this chain is superseded. The caller sets the
-    /// `superseded` status and rejects every proposal from then on.
+    /// The Inbox has moved to a later generation: this chain is superseded.
     Superseded,
 }
 
-/// The longest `Debug` rendering, in characters, that a [`RuleViolation::HeaderField`] keeps of
-/// a value (see [`RuleViolation::header_field`]).
+/// The longest `Debug` rendering, in characters, a [`RuleViolation::HeaderField`] keeps.
 pub const HEADER_FIELD_DEBUG_MAX: usize = 256;
 
 /// Why a block, header or `chain_id` breaks a consensus rule.
@@ -147,17 +128,14 @@ pub enum RuleViolation {
         /// The committed parent's block number.
         parent: u64,
     },
-    /// A header field differs from its derived value; the first differing field is reported.
-    /// Built by [`RuleViolation::header_field`], which bounds both renderings.
+    /// The first header field that differs from its derived value.
     #[error("header field {field} is {got}, expected {expected}")]
     HeaderField {
         /// The `alloy_consensus::Header` field name.
         field: &'static str,
-        /// The derived value, `Debug`-formatted, at most [`HEADER_FIELD_DEBUG_MAX`] characters
-        /// plus `…`.
+        /// The derived value, bounded `Debug`.
         expected: String,
-        /// The header's value, `Debug`-formatted, at most [`HEADER_FIELD_DEBUG_MAX`] characters
-        /// plus `…`.
+        /// The header's value, bounded `Debug`.
         got: String,
     },
     /// A number does not fit its 6-byte `uint48` `extraData` slot.
@@ -174,8 +152,7 @@ pub enum RuleViolation {
         /// The rejected length, in bytes.
         len: usize,
     },
-    /// The `extraData` is shorter than the [`EXTRA_DATA_PREFIX_LEN`]-byte prefix every ruleset
-    /// keeps, so no ruleset can be selected for it.
+    /// The `extraData` is shorter than the [`EXTRA_DATA_PREFIX_LEN`]-byte prefix.
     #[error("extraData is {len} bytes, shorter than its {EXTRA_DATA_PREFIX_LEN}-byte prefix")]
     ExtraDataTooShort {
         /// The rejected length, in bytes.
@@ -195,8 +172,7 @@ pub enum RuleViolation {
         /// The block's anchor L1 block number.
         anchor: u64,
     },
-    /// The anchor L1 block precedes the current generation's L1 origin: `L1_0` for generation 0,
-    /// R after a governance recovery (spec 3.4 rule 3).
+    /// The anchor L1 block precedes the current generation's L1 origin (spec 3.4 rule 3).
     #[error("anchor {anchor} is below the generation's L1 origin {origin}")]
     AnchorBeforeActivation {
         /// The block's anchor L1 block number.
@@ -236,9 +212,7 @@ pub enum RuleViolation {
         /// The Inbox `recoveryGeneration` proven at the anchor.
         inbox: u64,
     },
-    /// The `extraData` `missBitmap` differs from the one the block's LastCommit gives: bit `s`
-    /// set exactly for each seat `s` that a validator missing from it holds in the parent's
-    /// post-state.
+    /// The `extraData` `missBitmap` differs from the one the block's LastCommit gives.
     #[error("extraData missBitmap is {got:#x}, expected {expected:#x}")]
     MissBitmap {
         /// The bitmap the block's LastCommit and the parent's key-to-seat words give.
@@ -254,8 +228,7 @@ pub enum RuleViolation {
         /// The L2 EVM chain id it must name.
         l2_chain_id: u64,
     },
-    /// The anchor proves a `lastCheckpoint` above the committed parent: L1 settled a height this
-    /// chain has not decided, so the anchored history is not this chain's.
+    /// The anchor proves a `lastCheckpoint` above the committed parent.
     #[error("anchored lastCheckpoint height {checkpoint} is above the parent height {parent}")]
     CheckpointAboveParent {
         /// `lastCheckpoint.height` proven by the anchor.
@@ -263,8 +236,7 @@ pub enum RuleViolation {
         /// The committed parent's height.
         parent: u64,
     },
-    /// The anchor proves a `lastCheckpoint` hash that differs from the local chain's block at
-    /// that height: L1 settled another history.
+    /// The anchor proves a `lastCheckpoint` hash other than the local block at that height.
     #[error(
         "anchored lastCheckpoint {proven} at height {height} differs from the local block {local}"
     )]
@@ -279,8 +251,7 @@ pub enum RuleViolation {
 }
 
 impl From<ExtraDataError> for RuleViolation {
-    /// [`RuleViolation::ExtraDataLength`], [`RuleViolation::ExtraDataTooShort`] or
-    /// [`RuleViolation::ExtraDataOverflow`].
+    /// Maps each codec error to its `ExtraData*` violation.
     fn from(error: ExtraDataError) -> Self {
         match error {
             ExtraDataError::Length(len) => Self::ExtraDataLength { len },
@@ -291,10 +262,8 @@ impl From<ExtraDataError> for RuleViolation {
 }
 
 impl RuleViolation {
-    /// A [`RuleViolation::HeaderField`] for `field`, rendering `expected` and `got` with
-    /// `Debug` but keeping at most [`HEADER_FIELD_DEBUG_MAX`] characters of each (a longer
-    /// rendering is cut and ends in `…`): proposer-controlled fields such as `extraData` can be
-    /// as large as a block, and must not become equally large error strings or log lines.
+    /// A [`RuleViolation::HeaderField`] with each `Debug` rendering cut to
+    /// [`HEADER_FIELD_DEBUG_MAX`] characters: proposer-controlled fields can be block-sized.
     pub fn header_field(field: &'static str, expected: &dyn Debug, got: &dyn Debug) -> Self {
         Self::HeaderField { field, expected: bounded_debug(expected), got: bounded_debug(got) }
     }
@@ -323,8 +292,7 @@ impl RuleViolation {
         }
     }
 
-    /// Whether the anchor's proven `lastCheckpoint` contradicts the local chain
-    /// ([`check_checkpoint`]): an alert, since L1 then records a history other than this one.
+    /// Whether the anchor's proven `lastCheckpoint` contradicts the local chain: an alert.
     pub fn is_checkpoint_conflict(&self) -> bool {
         matches!(self, Self::CheckpointAboveParent { .. } | Self::CheckpointConflict { .. })
     }
@@ -332,34 +300,20 @@ impl RuleViolation {
 
 /// The block timestamp `max(parent_ts + 1, bft_secs, anchor_ts)`, all in seconds.
 ///
-/// The parent bound keeps timestamps strictly increasing even when `floor(time_H)` does not
-/// advance past the parent (strict equality with BFT time could deadlock a height). Saturates at
-/// `u64::MAX`.
+/// Not strict BFT-time equality, which could deadlock a height. Saturates at `u64::MAX`.
 pub fn block_timestamp(parent_ts: u64, bft_secs: u64, anchor_ts: u64) -> u64 {
     parent_ts.saturating_add(1).max(bft_secs).max(anchor_ts)
 }
 
 /// Encodes the 29-byte Etna `extraData`
-/// `[basefeeSharingPctg | generation u48 BE | anchor u48 BE | missBitmap u128 BE]`: the slot that
-/// held the proposal id before Etna carries the recovery generation, so the EL block hash an L1
-/// checkpoint pins commits to it, and the block-start staking call takes its generation and
-/// `missBitmap` arguments from it.
-///
-/// Fails with [`RuleViolation::ExtraDataOverflow`] when `generation` or `anchor` exceeds
-/// `uint48`.
+/// `[basefeeSharingPctg | generation u48 BE | anchor u48 BE | missBitmap u128 BE]`.
 pub fn encode_extra_data(extra: &ExtraData) -> Result<Bytes, RuleViolation> {
     Ok(Bytes::copy_from_slice(&extra.encode()?))
 }
 
-/// Decodes the deployment-core prefix of an Etna `extraData`, its first
-/// [`EXTRA_DATA_PREFIX_LEN`] bytes: the sharing byte, the generation and the anchor number,
-/// which every ruleset keeps. Every path that needs only the generation or the anchor, or that
-/// has yet to select the block's ruleset, decodes this and nothing after it.
-///
-/// Fails with [`RuleViolation::ExtraDataTooShort`] when the bytes are shorter than the prefix, and
-/// with a [`RuleViolation::HeaderField`] of `extra_data` (expected and found sharing byte) when
-/// the first byte is not [`BASEFEE_SHARING_PCTG`]: every Etna block carries 100 there, so no
-/// other value is an Etna `extraData`.
+/// Decodes the ruleset-independent prefix of an Etna `extraData` (sharing byte, generation,
+/// anchor), for paths that need nothing more or have yet to select the block's ruleset. The
+/// sharing byte must be [`BASEFEE_SHARING_PCTG`].
 pub fn decode_extra_data_prefix(bytes: &[u8]) -> Result<ExtraDataPrefix, RuleViolation> {
     let prefix = ExtraDataPrefix::decode(bytes)?;
     if prefix.basefee_sharing_pctg != BASEFEE_SHARING_PCTG {
@@ -372,14 +326,8 @@ pub fn decode_extra_data_prefix(bytes: &[u8]) -> Result<ExtraDataPrefix, RuleVio
     Ok(prefix)
 }
 
-/// Decodes an Etna `extraData` under ruleset 0, whose layout fixes the bytes after the
-/// deployment-core prefix: the 16-byte `missBitmap` and a total of [`EXTRA_DATA_LEN`] bytes.
-/// Callers apply it only to a block they know runs ruleset 0, after its ruleset is selected
-/// ([`decode_extra_data_prefix`] serves before).
-///
-/// Fails with [`RuleViolation::ExtraDataLength`] unless the bytes are exactly
-/// [`EXTRA_DATA_LEN`] long, and as [`decode_extra_data_prefix`] on a sharing byte other than
-/// [`BASEFEE_SHARING_PCTG`].
+/// Decodes a full ruleset 0 `extraData` of exactly [`EXTRA_DATA_LEN`] bytes; use only once the
+/// block's ruleset is known to be 0.
 pub fn decode_extra_data(bytes: &[u8]) -> Result<ExtraData, RuleViolation> {
     let extra = ExtraData::decode(bytes)?;
     decode_extra_data_prefix(bytes)?;
@@ -395,9 +343,6 @@ pub fn is_validator(
 }
 
 /// Derives the consensus-chosen header fields of height `i.height`.
-///
-/// Fails when the height does not follow the parent ([`RuleViolation::HeightMismatch`]), when the
-/// generation or anchor number exceeds `uint48`, or when the base fee cannot be derived.
 pub fn expected_header(i: &HeaderInputs<'_>) -> Result<ExpectedHeader, RuleViolation> {
     let parent = i.parent;
     if parent.number.checked_add(1) != Some(i.height) {
@@ -434,10 +379,7 @@ pub fn expected_header(i: &HeaderInputs<'_>) -> Result<ExpectedHeader, RuleViola
     })
 }
 
-/// Checks a proposed header against its derived fields and the Etna body commitments.
-///
-/// Compares, in order, the nine [`ExpectedHeader`] fields, then the fixed fields of
-/// [`check_fixed_fields`], and reports the first mismatch as [`RuleViolation::HeaderField`].
+/// Checks a proposed header against its derived and fixed fields; reports the first mismatch.
 /// Execution results are left to the EL.
 pub fn check_header(h: &Header, e: &ExpectedHeader) -> Result<(), RuleViolation> {
     field_eq("number", e.number, h.number)?;
@@ -456,11 +398,7 @@ pub fn check_header(h: &Header, e: &ExpectedHeader) -> Result<(), RuleViolation>
     check_fixed_fields(h)
 }
 
-/// Checks the header fields every Etna block carries with the same value, in order:
-/// `withdrawals_root == EMPTY_ROOT_HASH`, `blob_gas_used == 0`, `excess_blob_gas == 0`,
-/// `requests_hash == EMPTY_REQUESTS_HASH`, `ommers_hash == EMPTY_OMMER_ROOT_HASH`, no
-/// `block_access_list_hash`, no `slot_number` and `nonce == 0`. Reports the first mismatch as
-/// [`RuleViolation::HeaderField`].
+/// Checks the header fields every Etna block carries with the same value.
 pub fn check_fixed_fields(h: &Header) -> Result<(), RuleViolation> {
     field_eq("withdrawals_root", Some(EMPTY_ROOT_HASH), h.withdrawals_root)?;
     field_eq("blob_gas_used", Some(0), h.blob_gas_used)?;
@@ -472,8 +410,7 @@ pub fn check_fixed_fields(h: &Header) -> Result<(), RuleViolation> {
     field_eq("nonce", B64::ZERO, h.nonce)
 }
 
-/// `Ok` iff `expected == got`, else a [`RuleViolation::HeaderField`] naming `field`
-/// ([`RuleViolation::header_field`]).
+/// `Ok` iff `expected == got`, else a [`RuleViolation::HeaderField`] naming `field`.
 fn field_eq<T: PartialEq + Debug>(
     field: &'static str,
     expected: T,
@@ -485,8 +422,8 @@ fn field_eq<T: PartialEq + Debug>(
     Err(RuleViolation::header_field(field, &expected, &got))
 }
 
-/// `value`'s `Debug` rendering cut to [`HEADER_FIELD_DEBUG_MAX`] characters plus `…` when
-/// longer; formatting stops at the bound, so a huge value is never rendered in full.
+/// `value`'s `Debug` rendering cut to [`HEADER_FIELD_DEBUG_MAX`] characters plus `…`;
+/// formatting stops at the bound.
 fn bounded_debug(value: &dyn Debug) -> String {
     let mut out = Bounded { text: String::new(), chars: 0, cut: false };
     // `Bounded` fails the write once full, which ends the formatting early.
@@ -525,16 +462,8 @@ impl fmt::Write for Bounded {
 
 /// Builds the `engine_forkchoiceUpdated` payload attributes for `e`.
 ///
-/// `tx_list` is the explicit transaction list of a forced inclusion block (an RLP list of
-/// transactions, which the EL builds the block from alone, skipping the ones it cannot include)
-/// or `None` for an ordinary block, which the EL builds from its own txpool (user transactions
-/// travel over EL devp2p). Withdrawals are present but empty; the L1 origin records the anchor
-/// number (from `e.extra_data`) and `anchor_hash`, is forced exactly when `tx_list` is given and
-/// carries a zero signature. The payload id is stamped from `e.parent_hash` (and `tx_list`).
-///
-/// # Panics
-///
-/// If `e.extra_data` is not a 29-byte Etna `extraData`, which [`expected_header`] guarantees.
+/// `tx_list` is a forced inclusion block's RLP transaction list, or `None` for a block the EL
+/// builds from its txpool.
 pub fn payload_attributes(
     e: &ExpectedHeader,
     anchor_hash: B256,
@@ -560,9 +489,7 @@ pub fn payload_attributes(
         parent_beacon_block_root: Some(e.parent_beacon_block_root),
         anchor_transaction: None,
     });
-    // The EL enforces the consensus block size bound while it selects transactions, measuring
-    // the block as `check_execution_size` does: every transaction, legacy included, counts as
-    // an RLP byte string of its EIP-2718 bytes, like the envelope.
+    // The EL enforces the block size bound measured as `check_execution_size` does.
     attrs.max_block_bytes = Some(124_000);
     attrs.l1_origin.build_payload_args_id =
         alethia_reth_primitives::payload::builder::payload_id_taiko(
@@ -575,12 +502,8 @@ pub fn payload_attributes(
     attrs
 }
 
-/// Checks a block's anchor L1 block number.
-///
-/// In order: `anchor >= parent_anchor` ([`RuleViolation::AnchorRegressed`]) and `anchor >=
-/// origin`, the current generation's L1 origin (`L1_0`, or R after a recovery;
-/// [`RuleViolation::AnchorBeforeActivation`]). Nothing else floors the anchor: how far it lags
-/// the block's time is bounded by [`check_anchor_freshness`] instead.
+/// Checks `anchor >= parent_anchor` and `anchor >= origin`, the generation's L1 origin. Lag is
+/// bounded by [`check_anchor_freshness`].
 pub fn check_anchor_progress(
     parent_anchor: u64,
     anchor: u64,
@@ -595,15 +518,8 @@ pub fn check_anchor_progress(
     Ok(())
 }
 
-/// Anchor freshness: `block_timestamp - anchor_timestamp <= max_anchor_age`, all in seconds,
-/// with the age saturating at 0 when the anchor is not older than the block.
-///
-/// `block_timestamp` is the derived [`block_timestamp`] of the block and `max_anchor_age` the
-/// `maxAnchorAge` of the origin record of the block's generation. Anchor progress alone does not
-/// bound how old an anchor gets; this rule does, so the L1 state a block reads (such as the
-/// forced inclusion queue) lags its timestamp by at most `maxAnchorAge`. The inputs are fixed by
-/// the proposal and its committed parent; advancing a validator's local finalized head cannot
-/// change this age. This bounds block time, not elapsed wall-clock inclusion time.
+/// Anchor freshness: `block_timestamp - anchor_timestamp <= max_anchor_age`, in seconds, the age
+/// saturating at 0. Bounds block time, not wall-clock inclusion time.
 pub fn check_anchor_freshness(
     block_timestamp: u64,
     anchor_timestamp: u64,
@@ -645,10 +561,8 @@ pub fn check_checkpoint_height(
     Ok(())
 }
 
-/// Checkpoint ancestry, applied whenever a block carries an anchor witness: the anchor's proven
-/// `lastCheckpoint` is at most the committed parent's height
-/// ([`RuleViolation::CheckpointAboveParent`]) and its hash is `local_hash`, the EL block hash at
-/// that height on the local authenticated chain ([`RuleViolation::CheckpointConflict`]).
+/// Checkpoint ancestry: the proven `lastCheckpoint` is at most the parent's height and its hash
+/// is `local_hash`, the local EL block hash at that height.
 pub fn check_checkpoint(
     parent_height: u64,
     checkpoint_height: u64,
@@ -666,12 +580,8 @@ pub fn check_checkpoint(
     Ok(())
 }
 
-/// Checks the generation triple of a block.
-///
-/// `chain` is the `chain_id` suffix, `extra` the block's `extraData` generation and `inbox` the
-/// Inbox `recoveryGeneration` proven at the anchor. `chain != extra` is a
-/// [`RuleViolation::GenerationMismatch`]; otherwise an Inbox ahead of the chain yields
-/// [`GenerationCheck::Superseded`] and an Inbox behind it a [`RuleViolation::GenerationAhead`].
+/// Checks the generation triple: the `chain_id`'s, the `extraData`'s and the Inbox's proven at
+/// the anchor.
 pub fn check_generation(
     chain: u64,
     extra: u64,

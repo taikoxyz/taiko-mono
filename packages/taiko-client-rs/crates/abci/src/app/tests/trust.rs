@@ -17,13 +17,11 @@ use crate::{
 };
 use alloy_primitives::{Address, B256, U256};
 
-/// A landed checkpoint height the scenarios commit up to. Any height can be landed; 6 only
-/// keeps a few blocks between the origin and the first checkpoint.
+/// A landed checkpoint height a few blocks above the origin.
 const LANDED: u64 = 6;
 
-/// Provides real proofs at the exact finalized snapshot. A committed `height` lands with the
-/// app's own Comet hash, the next height with the one [`next_envelope`] decides, and any other
-/// height with a placeholder.
+/// Provides real proofs at the finalized snapshot; a committed `height` lands with the app's
+/// own Comet hash, the next with [`next_envelope`]'s, any other with a placeholder.
 fn target(app: &App<MockL1, MockEngine>, fx: &Fixture, height: u64, hash: B256) {
     let next = || height == next_height(app);
     let inbox = InboxStorage {
@@ -49,8 +47,7 @@ fn target(app: &App<MockL1, MockEngine>, fx: &Fixture, height: u64, hash: B256) 
     app.l1().set_finalized(100);
 }
 
-/// The envelope the tests decide at the next height: the first block after genesis carries the
-/// genesis anchor's witness, later ones inherit the committed anchor.
+/// The envelope decided at the next height; the first block carries the genesis anchor.
 fn next_envelope(app: &App<MockL1, MockEngine>, fx: &Fixture) -> EtnaEnvelope {
     let first = app.state().expect("initialized").last_height == 0;
     hand_envelope(app, first.then(|| fx.anchor_witness(app.l1(), fx.genesis.l1_0)))
@@ -74,7 +71,6 @@ async fn trust_query_is_closed_and_available_before_init() {
     let value: serde_json::Value = serde_json::from_slice(&response.value).unwrap();
     assert_eq!(value["schema_version"], 2);
     assert_eq!(value["phase"], "acquiring");
-    // The phase is the only readiness field: no second flag can disagree with it.
     let keys = value.as_object().unwrap().keys().map(String::as_str).collect();
     assert_eq!(
         std::collections::BTreeSet::from([
@@ -303,7 +299,6 @@ async fn missing_ancestry_retries_and_sessions_revoke_ready_without_stale_reuse(
     assert!(!app.trust.check_session(&old.session_id).is_ready());
     app.refresh_trust().await.unwrap();
     assert!(app.trust.check_session(&new.session_id).is_ready());
-    // A stale answer reports acquiring in its own copy and never closes the current session.
     let stale = app.trust.check_session(&old.session_id);
     assert_eq!(stale.phase, TrustPhase::Acquiring);
     assert!(stale.trusted_consensus_head.is_none());
@@ -382,13 +377,11 @@ async fn failed_commit_never_authorizes_and_keeps_original_durable_head() {
     assert_eq!(saved.last_height, 0);
 }
 
-/// The names in the app store `dir`.
 fn store_files(dir: &std::path::Path) -> std::collections::BTreeSet<String> {
     std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect()
 }
 
-/// A superseded generation adds only the generic fatal record to its store, and that record
-/// makes the next start refuse (RECOV-8-16).
+/// RECOV-8-16: a superseded generation adds only the fatal record, which refuses restart.
 fn assert_superseded_store(
     fx: &Fixture,
     dir: &std::path::Path,
@@ -406,9 +399,7 @@ fn assert_superseded_store(
     assert!(matches!(restart, Err(AbciError::SafetyHalt(_))));
 }
 
-/// RECOV-8-15: a proposal whose final anchor shows a later generation is rejected and trust is
-/// revoked while the process keeps running. The generic fatal record only makes a restart
-/// refuse (RECOV-8-16), and the halted session cannot be reopened by a signer reconnect.
+/// RECOV-8-15: a later generation in a proposal's anchor revokes trust; the process runs on.
 #[tokio::test]
 async fn higher_generation_proposal_revokes_even_without_finalize_error() {
     let fx = Fixture::genesis(1);
@@ -433,8 +424,7 @@ async fn higher_generation_proposal_revokes_even_without_finalize_error() {
     assert_eq!(app.trust.begin_session().phase, TrustPhase::Halted);
 }
 
-/// RECOV-8-16: a startup trust check that finds a later Inbox generation is a safety halt. It
-/// keeps the AppState bytes, records the generic fatal evidence and makes the restart refuse.
+/// RECOV-8-16: a later Inbox generation at startup halts and keeps the AppState bytes.
 #[tokio::test]
 async fn generation_zero_startup_supersession_records_generic_fatal() {
     let fx = Fixture::genesis(1);
@@ -522,11 +512,7 @@ async fn reconnect_never_forgets_an_authenticated_unreached_checkpoint() {
     );
 }
 
-/// An own L1 whose finalized block precedes L1_0, as when it lags or after a failover to a node
-/// that is behind, reads an Inbox that holds no checkpoint yet: every word is zero. That is
-/// missing data, not a contradiction (SYNC-9-7): trust stays closed with the reason, before
-/// InitChain and after it, and no fatal evidence is written. Once the own L1 finalizes past L1_0,
-/// trust becomes ready.
+/// SYNC-9-7: an own L1 before L1_0 sees an empty Inbox: missing data, not a contradiction.
 #[tokio::test]
 async fn own_finality_before_the_inbox_genesis_waits_instead_of_halting() {
     let fx = Fixture::genesis(1);
@@ -582,8 +568,7 @@ async fn own_finality_before_the_inbox_genesis_waits_instead_of_halting() {
     app.refresh_trust().await.unwrap();
     assert!(app.trust.snapshot().is_ready(), "{:?}", app.trust.snapshot());
 
-    // An empty Inbox at or past L1_0, where it already held the genesis checkpoint, is a
-    // contradiction: it halts with fatal evidence.
+    // At or past L1_0 an empty Inbox is a contradiction.
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
     target(&app, &fx, 0, fx.genesis_hash());
@@ -634,11 +619,7 @@ async fn closed_reconnect_recovers_only_committed_head_without_jumping_to_future
         EngineCall::Forkchoice { head, .. } if *head == B256::repeat_byte(8))));
 }
 
-/// SYNC-9-6a 6a.a/6a.h: a ready node follows the Inbox's latest checkpoint in its own finalized
-/// L1 view although no proposal adopted it: a newer checkpoint it holds is compared (EL hash,
-/// then the slot 285 record read once at that L1 block) and trust stays ready. A finalized
-/// block it read already costs one finalized-number read. Ready sessions label valid
-/// candidates safe and name the durable boundary plus one as the eligible height (SYNC-9-10).
+/// SYNC-9-6a 6a.a/6a.h, SYNC-9-10: a ready node follows newer checkpoints without a proposal.
 #[tokio::test]
 async fn ready_session_follows_newer_finalized_checkpoints_and_labels_candidates_safe() {
     let fx = Fixture::genesis(1);
@@ -678,8 +659,7 @@ async fn ready_session_follows_newer_finalized_checkpoints_and_labels_candidates
     assert_eq!(snapshot.eligible_height, Some(2 * LANDED + 1));
 }
 
-/// SYNC-9-10 10.g: at a generation's start, before its first commit, the only eligible height
-/// is its `initial_height`, the origin plus one, while `Info` reports height 0.
+/// SYNC-9-10 10.g: before a generation's first commit the eligible height is origin + 1.
 #[tokio::test]
 async fn the_first_eligible_height_is_the_generation_initial_height() {
     let fx = Fixture::genesis(1);
@@ -692,10 +672,7 @@ async fn the_first_eligible_height_is_the_generation_initial_height() {
     assert_eq!(app.trust.snapshot().eligible_height, Some(fx.genesis.genesis_height + 1));
 }
 
-/// SYNC-9-6a 6a.f/6a.k, CONS-3.4-16 16.h: a newer checkpoint above the committed head makes a
-/// ready node untrusted, with no eligible height, whether or not its slot 285 record is
-/// available. A failed read never clears it. Once the chain reaches it and both hashes match,
-/// trust returns without an operator.
+/// SYNC-9-6a 6a.f/6a.k, CONS-3.4-16 16.h: a checkpoint above the head closes trust until met.
 #[tokio::test]
 async fn a_newer_checkpoint_above_the_head_closes_signing_until_reached_and_matched() {
     let fx = Fixture::genesis(1);
@@ -736,8 +713,7 @@ async fn a_newer_checkpoint_above_the_head_closes_signing_until_reached_and_matc
     assert!(app.store.fatal_evidence().unwrap().is_none());
 }
 
-/// SYNC-9-6a 6a.r: with the EL hash matching, a temporarily unavailable slot 285 record keeps
-/// the target pending and is read again at the same pinned L1 block, not at a newer one.
+/// SYNC-9-6a 6a.r: an unavailable slot 285 record is reread at the same pinned L1 block.
 #[tokio::test]
 async fn an_unavailable_record_is_retried_at_the_pinned_l1_block() {
     let fx = Fixture::genesis(1);
@@ -753,7 +729,6 @@ async fn an_unavailable_record_is_retried_at_the_pinned_l1_block() {
     let snapshot = app.trust.snapshot();
     assert_eq!(snapshot.phase, TrustPhase::CatchingUp);
     assert!(snapshot.reason.unwrap().contains("slot 285 record at L1 block 66"));
-    // A newer finalized block with the same checkpoint does not move the pinned read.
     fx.plant_l1_block(app.l1(), 67, &landed(&app, &fx, 2 * LANDED));
     app.l1().state().proof_fail_slot = None;
     app.refresh_trust().await.unwrap();
@@ -763,11 +738,7 @@ async fn an_unavailable_record_is_retried_at_the_pinned_l1_block() {
     }));
 }
 
-/// SYNC-9-6a 6a.b/6a.c/6a.d/6a.q, RECOV-8-15: once trusted, a newer checkpoint in the own
-/// finalized L1 view whose EL hash conflicts with the node's block at that height (even while
-/// its slot 285 record is unavailable), or whose Comet hash does, revokes trust although no
-/// proposal adopted it. The node reports halted with no eligible height, a reconnect cannot
-/// reopen it and the process keeps running; the fatal record makes a restart refuse (6a.e).
+/// SYNC-9-6a 6a.b/6a.c/6a.d/6a.q/6a.e, RECOV-8-15: a conflicting newer checkpoint revokes.
 #[tokio::test]
 async fn a_conflicting_newer_checkpoint_revokes_trust_while_the_process_keeps_running() {
     for el_conflict in [true, false] {
@@ -807,9 +778,7 @@ async fn a_conflicting_newer_checkpoint_revokes_trust_while_the_process_keeps_ru
     }
 }
 
-/// SYNC-9-6a, SYNC-9-7: at startup the node compares the authenticated lastCheckpoint EL hash as
-/// soon as it holds the target height, and a mismatch halts for safety even while the slot 285
-/// read is pending.
+/// SYNC-9-6a, SYNC-9-7: at startup an EL hash mismatch halts even before the slot 285 read.
 #[tokio::test]
 async fn a_startup_el_mismatch_halts_while_the_record_is_unavailable() {
     let fx = Fixture::genesis(1);
@@ -828,10 +797,7 @@ async fn a_startup_el_mismatch_halts_while_the_record_is_unavailable() {
     assert!(app.store.fatal_evidence().unwrap().is_some());
 }
 
-/// SYNC-9-6a 6a.l/6a.m, RECOV-8-14/8-15 15.d, RECOV-8.2-5: a running ready node revokes its
-/// checkpoint trust as soon as its own finalized L1 view shows a larger `recoveryGeneration`,
-/// with no proposal or signer reconnect, refuses old-generation signing from then on and keeps
-/// running.
+/// SYNC-9-6a 6a.l/6a.m, RECOV-8-14/8-15: a larger own-L1 generation revokes a ready node.
 #[tokio::test]
 async fn a_larger_generation_in_the_finalized_view_revokes_a_ready_node() {
     let fx = Fixture::genesis(1);
@@ -853,9 +819,7 @@ async fn a_larger_generation_in_the_finalized_view_revokes_a_ready_node() {
     assert_eq!(app.trust.begin_session().phase, TrustPhase::Halted);
 }
 
-/// SYNC-9-6a 6a.g, RECOV-8-5: a ready node whose own L1 cannot answer the latest-checkpoint read
-/// keeps its matched result, and pauses those reads instead of spending the worker's time on
-/// them every tick.
+/// SYNC-9-6a 6a.g, RECOV-8-5: an unavailable read keeps the match and backs off.
 #[tokio::test(start_paused = true)]
 async fn an_unavailable_latest_checkpoint_keeps_the_matched_result() {
     let fx = Fixture::genesis(1);
@@ -879,11 +843,8 @@ async fn an_unavailable_latest_checkpoint_keeps_the_matched_result() {
     assert!(app.trust.snapshot().is_ready());
 }
 
-/// CONS-3.4-16 16.b/16.h/16.i: a ready node rejects a proposal whose own-finalized anchor proves
-/// a checkpoint above the parent, alerts, and signs nothing until its chain has reached that
-/// height and compared; the match then restores signing without an operator. 16.c/16.d/16.g:
-/// a proposal whose anchor proves another hash at a height the node holds is rejected and
-/// revokes its trust while the process keeps running.
+/// CONS-3.4-16 16.b–16.i: anchor-proven checkpoints above the parent pause signing; conflicts
+/// revoke.
 #[tokio::test]
 async fn proposal_checkpoints_above_the_parent_pend_and_conflicting_ones_revoke() {
     let fx = Fixture::genesis(1);
@@ -921,10 +882,7 @@ async fn proposal_checkpoints_above_the_parent_pend_and_conflicting_ones_revoke(
     assert_eq!(app.trust.begin_session().phase, TrustPhase::Halted);
 }
 
-/// SYNC-9-5a 5a.d/5a.k: on a switching network every trust grant checks the node's own fork
-/// time against the switching EtnaInbox's immutable `etnaForkTime()`, read at the target's own
-/// finalized L1 block, not only while the checkpoint is S: an unavailable read keeps trust
-/// closed, another value halts.
+/// SYNC-9-5a 5a.d/5a.k: every grant checks the fork time at the target's L1 block.
 #[tokio::test]
 async fn switching_trust_checks_the_fork_time_at_a_later_checkpoint() {
     let mut fx = Fixture::genesis(1);
@@ -964,9 +922,7 @@ async fn switching_trust_checks_the_fork_time_at_a_later_checkpoint() {
     assert!(!restarted.trust.snapshot().is_ready());
 }
 
-/// While the latest checkpoint is a nonzero Etna start S, trust also needs the `EtnaStaking`
-/// proxy's implementation proven in S's state. No proof, or one the EL cannot serve yet, keeps
-/// trust closed without halting, and the node becomes ready once the proof arrives.
+/// At a nonzero start S trust also needs the `EtnaStaking` implementation proven; none waits.
 #[tokio::test]
 async fn missing_staking_proof_keeps_trust_closed() {
     const S: u64 = 1;
@@ -989,7 +945,6 @@ async fn missing_staking_proof_keeps_trust_closed() {
     });
     init_chain(&mut app, fx.request.clone()).await.unwrap();
     app.l1().state().etna_fork_time = Some((fx.params.inbox, fork_timestamp));
-    // The start write's landing record at S names S itself as its parent.
     let record = inbox::landing_record_slots(S)[0];
     finalize_inbox_with_word(&app, &fx, &fx.inbox_with(S), record, U256::from(S));
     let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
@@ -1190,8 +1145,7 @@ async fn stale_adapter_integrity_failure_does_not_stop_new_session_recovery() {
     let l1 = app.l1.clone();
     let handle = app.trust_handle();
     let (result, current) = tokio::join!(app.refresh_trust(), async {
-        // Wait until the old verification has definitely started, then allocate the new session
-        // while that acquisition is suspended in its own-L1 call.
+        // Allocate the new session while the old acquisition is suspended in its L1 call.
         while l1.state().in_flight == 0 {
             tokio::task::yield_now().await;
         }
@@ -1296,8 +1250,7 @@ async fn decided_comet_hash_mismatch_halts_before_settle_even_when_el_matches() 
     assert_eq!(app.engine().calls().len(), calls);
 }
 
-/// Commits the next block, anchored at L1 block `anchor` when given (else inheriting the
-/// committed anchor); returns its Comet block ID.
+/// Commits the next block, optionally anchored at L1 `anchor`; returns its Comet block ID.
 async fn commit_next(app: &mut App<MockL1, MockEngine>, fx: &Fixture, anchor: Option<u64>) -> B256 {
     let witness = anchor.map(|number| fx.anchor_witness(app.l1(), number));
     let env = hand_envelope(app, witness);
@@ -1307,8 +1260,7 @@ async fn commit_next(app: &mut App<MockL1, MockEngine>, fx: &Fixture, anchor: Op
     B256::from_slice(req.hash.as_bytes())
 }
 
-/// The Inbox storage landing the committed `height` with the app's own EL and Comet hashes
-/// there.
+/// The Inbox storage landing the committed `height` with the app's own hashes.
 fn landed(app: &App<MockL1, MockEngine>, fx: &Fixture, height: u64) -> InboxStorage {
     InboxStorage {
         last_checkpoint_comet_hash: app.store.load_comet_hash(height).unwrap().expect("committed"),
@@ -1316,15 +1268,12 @@ fn landed(app: &App<MockL1, MockEngine>, fx: &Fixture, height: u64) -> InboxStor
     }
 }
 
-/// Plants L1 block `number` landing the committed `height` (see [`landed`]), and makes it
-/// final.
+/// Plants and finalizes L1 block `number` landing the committed `height` ([`landed`]).
 fn finalize_landing(app: &App<MockL1, MockEngine>, fx: &Fixture, number: u64, height: u64) {
     fx.advance_l1(app.l1(), number, &landed(app, fx, height));
 }
 
-/// A checkpoint below the committed anchor's names Comet history that trust never reads, since
-/// commits prune it, whether or not its segment is still on disk: while own finality lags
-/// there, trust stays closed, and it opens once finality reaches the committed anchor.
+/// A checkpoint in pruned Comet history keeps trust closed until finality reaches the anchor.
 #[tokio::test]
 async fn lagging_own_finality_waits_for_a_checkpoint_with_retained_comet_history() {
     let fx = Fixture::genesis(1);
@@ -1347,9 +1296,7 @@ async fn lagging_own_finality_waits_for_a_checkpoint_with_retained_comet_history
     assert_eq!(snapshot.target.unwrap().height, 2 * LANDED);
 }
 
-/// A session target pinned before the committed anchor moved past it names Comet history that
-/// trust never reads, since commits prune it: the next attempt acquires a current checkpoint
-/// instead of stalling on it.
+/// A pinned target that fell into pruned Comet history is replaced, not waited on.
 #[tokio::test]
 async fn pinned_target_below_the_comet_history_floor_is_reacquired() {
     let fx = Fixture::genesis(1);
@@ -1379,8 +1326,7 @@ async fn pinned_target_below_the_comet_history_floor_is_reacquired() {
     assert_eq!(snapshot.target.unwrap().height, 2 * LANDED);
 }
 
-/// Plants L1 block 100 holding `inbox` with its Inbox storage word at `slot` set to `word`
-/// afterwards, and makes it final.
+/// Plants and finalizes L1 block 100 holding `inbox` with storage `slot` set to `word`.
 fn finalize_inbox_with_word(
     app: &App<MockL1, MockEngine>,
     fx: &Fixture,
@@ -1396,9 +1342,7 @@ fn finalize_inbox_with_word(
     app.l1().set_finalized(100);
 }
 
-/// SYNC-9-5 5.h: trust needs only the EL and Comet hashes of the three-word slot 285 record
-/// (STOR-B-9). It compares no validator state, at a checkpoint below the head that was never a
-/// grid point or at the head, and it reads no fourth word, as an older record kept one.
+/// SYNC-9-5 5.h: trust reads only the three-word slot 285 record, no validator state.
 #[tokio::test]
 async fn trust_is_ready_on_a_three_word_record_without_a_validator_state_comparison() {
     for (checkpoint, fourth_word) in [(7, U256::ZERO), (8, U256::from_be_bytes([0x5a; 32]))] {
@@ -1426,15 +1370,13 @@ async fn trust_is_ready_on_a_three_word_record_without_a_validator_state_compari
     }
 }
 
-/// Asserts that `app`'s trust is ready at the target `height`.
 fn assert_ready_at(app: &App<MockL1, MockEngine>, height: u64) {
     let snapshot = app.trust.snapshot();
     assert!(snapshot.is_ready(), "{:?}", snapshot.reason);
     assert_eq!(snapshot.target.unwrap().height, height);
 }
 
-/// STOR-B-23/24: a slot 285 record whose word 1 sets a reserved bit, from bit 144 up, is
-/// malformed L1 data and halts, as a nonzero Comet hash in the start record does.
+/// STOR-B-23/24: reserved bits in word 1, or a nonzero start Comet hash, halt.
 #[tokio::test]
 async fn landing_record_with_a_reserved_bit_is_invalid() {
     let fx = Fixture::genesis(1);
@@ -1449,9 +1391,7 @@ async fn landing_record_with_a_reserved_bit_is_invalid() {
     assert!(!app.trust.snapshot().is_ready());
 }
 
-/// A pinned target's landing record cannot change: a later proof of the same height whose
-/// only difference is the Comet hash halts against the retained floor, whether the session
-/// reads it again at the newer L1 block or a reconnect does.
+/// A pinned target's landing record cannot change: a different Comet hash halts.
 #[tokio::test]
 async fn pinned_target_changing_only_the_comet_hash_is_rejected() {
     for reconnect in [false, true] {
@@ -1482,8 +1422,7 @@ async fn pinned_target_changing_only_the_comet_hash_is_rejected() {
     }
 }
 
-/// Restarts `app` in place as a process over its store that a checkpoint import installed at
-/// the committed head: the state gains that execution floor and the EL is not yet reconciled.
+/// Restarts `app` as if a checkpoint import installed its store: the EL is not reconciled.
 fn restart_as_imported(app: &mut App<MockL1, MockEngine>) -> crate::store::ExecutionFloor {
     let state = app.state.as_mut().expect("initialized");
     let floor = crate::store::ExecutionFloor { number: state.last_height, hash: state.parent.hash };
@@ -1492,9 +1431,7 @@ fn restart_as_imported(app: &mut App<MockL1, MockEngine>) -> crate::store::Execu
     floor
 }
 
-/// SYNC-9-7: an imported node stays untrusted until the app checked its execution floor at the
-/// current CometBFT handshake (on the current set of ABCI connections), however well the
-/// checkpoint matches; the handshake `Info` check then lets trust proceed.
+/// SYNC-9-7: an imported node stays untrusted until the handshake checks its execution floor.
 #[tokio::test]
 async fn trust_stays_closed_until_the_execution_floor_is_checked() {
     let fx = Fixture::genesis(1);
@@ -1517,9 +1454,7 @@ async fn trust_stays_closed_until_the_execution_floor_is_checked() {
     assert_eq!(app.trust.snapshot().eligible_height, Some(LANDED + 1));
 }
 
-/// A `FinalizeBlock` reaching an imported store before any `Info` still runs the startup
-/// execution floor check first: an EL serving another block there halts before the block is
-/// judged or executed (SYNC-9-7), and a matching EL lets it finalize.
+/// SYNC-9-7: `FinalizeBlock` before any `Info` still checks the import's execution floor.
 #[tokio::test]
 async fn finalize_block_first_checks_the_execution_floor() {
     for matching in [false, true] {

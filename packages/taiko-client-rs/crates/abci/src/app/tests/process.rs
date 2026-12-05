@@ -26,8 +26,7 @@ use crate::{
 /// One in-place header mutation.
 type Mutation = dyn Fn(&mut Header);
 
-/// Prove the scheduled word through a real account/storage trie; changing its value must
-/// change proposal admission even when every ruleset-0 header field is otherwise valid.
+/// The schedule word is proven through a real trie; it alone decides admission.
 #[tokio::test]
 async fn authenticated_rules_schedule_controls_proposal_admission() {
     use crate::test_utils::{
@@ -103,8 +102,7 @@ async fn transaction_count_and_garbage_are_rejected() {
     );
 }
 
-/// A paused proposer proposes no block; rejecting that placeholder proposal must not mask
-/// the reason this node recorded at the height, which `/status` reports.
+/// Rejecting a placeholder must not mask the reason `/status` reports for the height.
 #[tokio::test]
 async fn placeholder_proposal_keeps_the_recorded_halt_reason() {
     let fx = Fixture::genesis(1);
@@ -113,13 +111,10 @@ async fn placeholder_proposal_keeps_the_recorded_halt_reason() {
     let (h, t) = (next_height(&app), bft_time(&app));
     let reject = response::ProcessProposal::Reject;
 
-    // Nothing recorded yet: the placeholder proposal itself is the reason.
     let req = process_req(&app, h, t, vec![]);
     assert_eq!(process(&mut app, req).await, reject);
     assert_eq!(app.status().unwrap().halt_reason.as_deref(), Some("placeholder_proposal"));
 
-    // The node's own build fails, so it proposes nothing; judging that placeholder proposal
-    // keeps the build's reason.
     app.l1().state().fail = Some(L1Error::Rpc("down".into()));
     let req = prepare_req(&app, h, t);
     assert!(prepare(&mut app, req).await.is_empty());
@@ -128,7 +123,6 @@ async fn placeholder_proposal_keeps_the_recorded_halt_reason() {
     assert_eq!(process(&mut app, req).await, reject);
     assert_eq!(app.status().unwrap().halt_reason.as_deref(), Some("l1_error"));
 
-    // A malformed, non-empty proposal is news and replaces it.
     let garbage = vec![Bytes::from_static(&[0x01, 0xff, 0x00])];
     let req = process_req(&app, h, t, garbage);
     assert_eq!(process(&mut app, req).await, reject);
@@ -141,7 +135,6 @@ async fn wrong_height_number_and_parent_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, env) = plain(&fx, dir.path()).await;
 
-    // The request names another height than the committed head's successor.
     let req = process_req(&app, next_height(&app) + 1, bft_time(&app), vec![env.encode()]);
     assert_eq!(process(&mut app, req).await, response::ProcessProposal::Reject);
     assert_eq!(app.halt.as_deref(), Some("height_mismatch"));
@@ -231,8 +224,8 @@ async fn anchor_not_final_is_rejected() {
     assert_eq!(rejected(&mut app, &env).await, "anchor_not_final");
 }
 
-/// `0x06 || rlp([block, [[raw]], [], []])`: an envelope whose anchor item starts with `raw`,
-/// bytes no `RawL1Header` accepts, and whose block claims `anchor` in its `extraData`.
+/// `0x06 || rlp([block, [[raw]], [], []])`: an unparseable anchor item, with the block claiming
+/// `anchor` in its `extraData`.
 fn unparseable_anchor_envelope(env: &EtnaEnvelope, anchor: u64) -> Bytes {
     let mut block = env.block.clone();
     block.header.extra_data = crate::test_utils::extra_data(0, anchor);
@@ -252,10 +245,7 @@ fn unparseable_anchor_envelope(env: &EtnaEnvelope, anchor: u64) -> Bytes {
     tx.into()
 }
 
-/// ProcessProposal rejects every unparseable anchor whatever the own L1 answers (RECOV-8-6), so
-/// it never waits on a number the proposer chose: one above the own finalized head is not final
-/// (CONS-3.3-5), and one the own L1 cannot serve (here block 1, as on a history-pruned node)
-/// rejects as a malformed envelope. FinalizeBlock of such a decided block still waits for L1.
+/// RECOV-8-6, CONS-3.3-5: never waits on a number the proposer chose; FinalizeBlock still waits.
 #[tokio::test(start_paused = true)]
 async fn unparseable_anchor_the_own_l1_cannot_confirm_is_rejected_without_waiting() {
     let fx = Fixture::genesis(1);
@@ -280,8 +270,6 @@ async fn unparseable_anchor_the_own_l1_cannot_confirm_is_rejected_without_waitin
     }
 }
 
-/// An own-L1 integrity failure while classifying an unparseable anchor still halts
-/// ProcessProposal for repair rather than being folded into an ordinary rejection.
 #[tokio::test]
 async fn unparseable_anchor_with_an_own_l1_integrity_failure_halts() {
     let fx = Fixture::genesis(1);
@@ -310,7 +298,6 @@ async fn wrong_inbox_proof_is_rejected() {
     assert!(matches!(validate(&app, &bad), Err(Rejection::Witness(_))));
     assert_eq!(rejected(&mut app, &bad).await, "anchor_witness");
 
-    // A witness of another account.
     let mut bad = env.clone();
     bad.anchor.as_mut().unwrap().inbox.address = Address::repeat_byte(0x22);
     assert_eq!(rejected(&mut app, &bad).await, "anchor_witness");
@@ -327,8 +314,7 @@ fn header_reads_since(app: &App<MockL1, MockEngine>, from: usize) -> Vec<u64> {
         .collect()
 }
 
-/// A moved anchor's proven `lastCheckpoint` names the local chain's block at its height: the
-/// genesis and parent hashes come from the committed state, a height between them from the EL.
+/// Genesis and parent hashes come from the committed state, a height between them from the EL.
 #[tokio::test]
 async fn anchored_checkpoint_on_the_local_chain_is_accepted() {
     let fx = Fixture::genesis(1);
@@ -347,9 +333,7 @@ async fn anchored_checkpoint_on_the_local_chain_is_accepted() {
     }
 }
 
-/// A moved anchor whose proven `lastCheckpoint` is above the committed parent, or names another
-/// block than the local chain's at its height, is rejected under its own label before the EL
-/// executes it, although it is deterministically valid.
+/// Rejected before the EL executes it, although deterministically valid.
 #[tokio::test]
 async fn anchored_checkpoint_conflicting_with_the_local_chain_is_rejected() {
     let fx = Fixture::genesis(1);
@@ -380,8 +364,7 @@ async fn anchored_checkpoint_conflicting_with_the_local_chain_is_rejected() {
     assert!(app.verdicts.is_empty());
 }
 
-/// An EL that does not serve the checkpoint's block yet, fails in transport or misses its
-/// deadline keeps the proposal pending; it is accepted once the EL answers.
+/// A missing block, a transport error and a timeout all wait.
 #[tokio::test(start_paused = true)]
 async fn checkpoint_lookup_failures_wait_without_a_false_rejection() {
     let fx = Fixture::genesis(1);
@@ -448,9 +431,7 @@ async fn unexpected_witnesses_are_rejected() {
     assert_eq!(rejected(&mut app, &bad).await, "unexpected_anchor_witness");
 }
 
-/// The certified proposer is looked up in the validator-state replica's current set, the set
-/// that signs the block: a key outside it is unknown, and the same key is accepted once the
-/// replica's current set holds it.
+/// The proposer is looked up in the replica's current set, the set that signs the block.
 #[tokio::test]
 async fn proposer_outside_the_replica_set_is_unknown() {
     let fx = Fixture::genesis(2);
@@ -501,14 +482,13 @@ async fn back_pressure_boundary() {
     let limit = fx.params.unsettled_limit;
     let dir = tempfile::tempdir().unwrap();
 
-    // Depth exactly the limit (the anchored last checkpoint is the Etna start S).
+    // Depth exactly the limit; the anchored last checkpoint is S.
     let mut app = mid_epoch(&fx, dir.path(), limit - 1).await;
     assert_eq!(next_height(&app) - fx.genesis.genesis_height, limit);
     let env = propose(&mut app).await;
     let (resp, _) = super::proposal::judge(&mut app, &env).await;
     assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
 
-    // One more is over the limit.
     let other_dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, other_dir.path(), limit).await;
     let env = hand_envelope(&app, None);
@@ -519,8 +499,7 @@ async fn back_pressure_boundary() {
     assert_eq!(rejected(&mut app, &env).await, "back_pressure");
 }
 
-/// Anchor freshness, inclusive: the derived timestamp is at most `maxAnchorAge` after the
-/// anchor's.
+/// Anchor freshness is inclusive of `maxAnchorAge`.
 #[tokio::test]
 async fn stale_anchor_proposal_is_rejected() {
     let fx = Fixture::genesis(1);
@@ -528,13 +507,11 @@ async fn stale_anchor_proposal_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
 
-    // Exactly the maximum age.
     set_anchor_age(&mut app, max);
     let env = hand_envelope(&app, None);
     let (resp, _) = judge(&mut app, &env).await;
     assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
 
-    // One second older: every header field is derived, but the anchor is stale.
     set_anchor_age(&mut app, max + 1);
     let env = hand_envelope(&app, None);
     assert_eq!(
@@ -549,9 +526,7 @@ async fn stale_anchor_proposal_is_rejected() {
     assert_eq!(app.halt.as_deref(), Some("anchor_too_old"));
 }
 
-/// The freshness bound is the `maxAnchorAge` of the origin record of the block's generation,
-/// never slot 282's, which an Inbox upgrade rewrote after the start write: under a record of
-/// 7200 s and a slot 282 of 1152 s, an anchor 7200 s old serves and one 7201 s old does not.
+/// An Inbox upgrade may rewrite slot 282 after the start write; the origin record still rules.
 #[tokio::test]
 async fn anchor_freshness_uses_the_origin_records_max_anchor_age_not_slot_282() {
     let slot_282 =
@@ -573,10 +548,6 @@ async fn anchor_freshness_uses_the_origin_records_max_anchor_age_not_slot_282() 
     );
 }
 
-/// Due-ness uses the forced inclusion delay of the origin record of the block's generation,
-/// never slot 282's: under a record of 1 h and a slot 282 of 5 s, an entry submitted 5 s before
-/// the anchor is not due, so a block that carries its raw bytes without including it is an
-/// ordinary block and the cursor stays, while the same entry submitted 1 h before is due.
 #[tokio::test]
 async fn due_ness_uses_the_origin_records_delay_not_slot_282() {
     let slot_282 =
@@ -618,9 +589,7 @@ async fn due_ness_uses_the_origin_records_delay_not_slot_282() {
     ));
 }
 
-/// A dynamic finalized-head freshness guard would make a retained proposal expire. Both an
-/// inherited anchor and a newly witnessed anchor stay valid for the same parent and BFT time,
-/// including on a validator that first receives the proposal after finality advances.
+/// Validity must not depend on the finalized head, or a retained proposal would expire.
 #[tokio::test]
 async fn finalized_head_advance_does_not_expire_proposal_or_require_cached_acceptance() {
     let fx = Fixture::genesis(1);
@@ -636,8 +605,7 @@ async fn finalized_head_advance_does_not_expire_proposal_or_require_cached_accep
         let req = process_req(&hot, next_height(&hot), bft_time(&hot), vec![env.encode()]);
         assert_eq!(process(&mut hot, req.clone()).await, response::ProcessProposal::Accept);
 
-        // Keep the entire request, parent and anchor fixed while finalized L1 advances by
-        // 10,000 blocks (120,000 seconds), far beyond the origin record's maxAnchorAge of 7,200 s.
+        // 10,000 blocks (120,000 s) is far beyond the maxAnchorAge of 7,200 s.
         fx.advance_l1(hot.l1(), 10_066, &fx.inbox);
         assert_eq!(process(&mut hot, req.clone()).await, response::ProcessProposal::Accept);
         assert_eq!(hot.state(), Some(&parent), "processing never commits a new parent");
@@ -655,9 +623,7 @@ async fn finalized_head_advance_does_not_expire_proposal_or_require_cached_accep
     }
 }
 
-/// A due canonical entry requires a witness. If absent from position zero, its authenticated
-/// bytes require a singleton skip check; this fixture's Engine retains the transaction, so that
-/// skip is rejected as `forced_skip_invalid`. Including the exact transaction is accepted.
+/// The fixture's EL retains the transaction, so the singleton skip check fails.
 #[tokio::test]
 async fn ordinary_block_skipping_a_due_entry_is_rejected() {
     let fx = Fixture::genesis(1);
@@ -727,8 +693,7 @@ async fn due_low_fee_cap_skip_requires_a_completed_singleton() {
     ));
 }
 
-/// A mid-epoch app whose own L1 finalized block 66 holding one due entry, and the forced block
-/// an honest proposer builds consuming it, anchored at 66.
+/// A mid-epoch app with one due entry at L1 block 66, and an honest block consuming it.
 async fn forced_block(fx: &Fixture, dir: &Path) -> (App<MockL1, MockEngine>, EtnaEnvelope) {
     let app = mid_epoch(fx, dir, 5).await;
     let blob = plant_due_entry(fx, app.l1(), 66, fx.inbox.clone());
@@ -738,9 +703,6 @@ async fn forced_block(fx: &Fixture, dir: &Path) -> (App<MockL1, MockEngine>, Etn
     (app, env)
 }
 
-/// The EL rebuilds a forced inclusion block on the committed parent from the consumed entry's
-/// transaction list, with the derived header's attributes; a proposed block equal to the rebuild
-/// is then executed and accepted.
 #[tokio::test]
 async fn process_accepts_a_forced_block_equal_to_the_rebuild() {
     let fx = Fixture::genesis(1);
@@ -775,10 +737,7 @@ async fn process_accepts_a_forced_block_with_an_extra_transaction() {
     assert!(matches!(&app.engine().calls()[before..], [EngineCall::NewPayload(_)]));
 }
 
-/// A pending entry requires its authenticated proof and exact admission bytes even before it is
-/// due. This fixture queues empty invalid input, so carrying its witness leaves the cursor
-/// unchanged and omitting it is rejected. A canonical transaction at position zero may instead
-/// consume its entry early.
+/// A pending entry needs its witness even before it is due.
 #[tokio::test]
 async fn pending_entry_is_peeked_by_ordinary_blocks() {
     let fx = Fixture::genesis(1);
@@ -803,8 +762,7 @@ async fn pending_entry_is_peeked_by_ordinary_blocks() {
     assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
 }
 
-/// A block whose compressed envelope cannot fit one landing is refused before L1 and the EL are
-/// asked; it is a liveness guard only, so the same block, once decided, still commits.
+/// The block is refused before L1 and the EL are asked.
 #[tokio::test]
 async fn process_rejects_a_block_that_cannot_fit_one_landing() {
     use alloy_rlp::Encodable;
@@ -824,7 +782,6 @@ async fn process_rejects_a_block_that_cannot_fit_one_landing() {
     ));
 }
 
-/// 5 MB of zero calldata is far beyond one landing uncompressed, but compresses under the bound.
 #[tokio::test]
 async fn process_accepts_a_zero_heavy_block() {
     use alloy_rlp::Encodable;
@@ -859,7 +816,6 @@ async fn superseded_generation_rejects_every_proposal() {
     assert!(status.superseded);
     assert_eq!(status.halt_reason.as_deref(), Some("superseded"));
 
-    // From now on even a valid block is refused, without any I/O.
     app.l1().state().calls.clear();
     let engine_calls = app.engine().calls().len();
     assert_eq!(rejected(&mut app, &valid).await, "superseded");
@@ -908,9 +864,7 @@ async fn engine_timeout_waits_without_a_false_rejection() {
     assert!(tokio::time::timeout(Duration::from_secs(60), judge(&mut app, &env)).await.is_err());
 }
 
-/// CONS-3.3-5, RECOV-8-5 5.e/5.f: an own L1 node that times out or is unreachable has not
-/// finalized the anchor in this node's view either, so `ProcessProposal` rejects at once and
-/// never waits; the node judges a later round's proposal against its view then.
+/// CONS-3.3-5, RECOV-8-5 5.e/5.f: an unreachable L1 has not finalized the anchor in this view.
 #[tokio::test(start_paused = true)]
 async fn l1_timeout_and_outage_reject_the_anchor_at_once() {
     let fx = Fixture::genesis(1);
@@ -931,9 +885,7 @@ async fn l1_timeout_and_outage_reject_the_anchor_at_once() {
     assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
 }
 
-/// RECOV-8-5 5.e: a proposal whose anchor the proposer's L1 node has finalized but this node's
-/// has not yet is rejected without waiting, and the same proposal is accepted once this node's
-/// view catches up, as in a later round.
+/// RECOV-8-5 5.e: accepted once this node's view catches up, as in a later round.
 #[tokio::test(start_paused = true)]
 async fn an_anchor_the_own_l1_has_not_finalized_yet_is_rejected_without_waiting() {
     let fx = Fixture::genesis(1);

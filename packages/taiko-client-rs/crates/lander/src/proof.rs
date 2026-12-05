@@ -21,8 +21,7 @@ pub enum ProofError {
     /// Backend permanently rejected the immutable request.
     #[error("proof backend rejected request: {0}")]
     Rejected(String),
-    /// Backend cancelled this exact request and will not prove it again; only a different
-    /// request, with a new range or reference, can be proved.
+    /// Backend cancelled this exact request for good; only a different request can be proved.
     #[error("proof backend cancelled request: {0}")]
     Cancelled(String),
 }

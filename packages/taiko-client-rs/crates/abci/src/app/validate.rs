@@ -1,17 +1,6 @@
 //! Deterministic block validation shared by `ProcessProposal`, `FinalizeBlock` and the lander:
-//! every check of a proposal except the node-local ones, marked ¹ here (anchor finality in the
-//! node's own L1 view, checkpoint ancestry in the local EL, EL execution), which affect liveness
-//! only.
-//!
-//! [`validate_block`] judges a decoded envelope against a [`ChainContext`] alone: no L1, no EL,
-//! in its steps (a)–(j). The app fills the context from its committed [`AppState`]
-//! ([`AppState::chain_context`]); the lander fills it from the chain it authenticates from L1
-//! and certified CometBFT blocks. [`check_candidate`] holds the witness steps (b)–(h):
-//! [`check_candidate_anchor`] and the rules schedule. `PrepareProposal` runs the same steps on
-//! its own anchor before it asks the EL to build.
-//! All consensus handlers enforce the raw execution block RLP limit of 124000 bytes.
-//! The authenticated forced decision is completed by the shared asynchronous singleton checker
-//! before any handler advances the queue cursor. Ordinary execution remains independent.
+//! every check except the node-local ones, marked ¹ here, which affect liveness only.
+//! [`validate_block`] reads no L1 and no EL, only a [`ChainContext`].
 
 use std::fmt;
 
@@ -31,15 +20,12 @@ use crate::{
     valstate::ValEntry,
 };
 
-/// The committed chain a block is validated on top of: the facts both the app (from its
-/// [`AppState`]) and the lander (from L1 and certified CometBFT blocks) authenticate.
+/// The committed chain a block is validated on top of, filled by the app or the lander.
 #[derive(Clone, Copy)]
 pub struct ChainContext<'a> {
-    /// The genesis record: the Etna start and `L1_0`, generation 0's origin height and anchor
-    /// floor.
+    /// The genesis record: the Etna start and `L1_0`.
     pub genesis: &'a GenesisRecord,
-    /// The forced inclusion delay `D` and `maxAnchorAge` of the generation's origin record,
-    /// which every block of the generation is checked with.
+    /// The generation's forced inclusion delay `D` and `maxAnchorAge`.
     pub timing: GenerationTiming,
     /// The chain's recovery generation.
     pub generation: u64,
@@ -49,12 +35,12 @@ pub struct ChainContext<'a> {
     pub parent: &'a ParentInfo,
     /// The parent's anchor and the Inbox facts proven at it.
     pub anchor: &'a AnchorState,
-    /// The forced inclusion cursor after the parent: the queue entries the chain has consumed.
+    /// The forced inclusion cursor after the parent.
     pub forced_cursor: u64,
     /// The set that signs this block, in CometBFT order.
     pub signers: &'a [ValEntry],
-    /// The set that signs the parent, in CometBFT order: the validators the block's LastCommit
-    /// lists. Empty at a generation's first block, which has no LastCommit.
+    /// The set that signs the parent (the LastCommit's), in CometBFT order; empty at a
+    /// generation's first block.
     pub parent_signers: &'a [ValEntry],
 }
 
@@ -71,9 +57,7 @@ impl ChainContext<'_> {
 }
 
 impl AppState {
-    /// The committed chain the next block extends, for [`validate_block`]: its signers are the
-    /// validator-state replica's current set, the set that signs `last_height + 1`, and its
-    /// parent signers [`AppState::parent_signers`], the set that signed `last_height`.
+    /// The committed chain the next block extends, for [`validate_block`].
     pub fn chain_context(&self) -> ChainContext<'_> {
         ChainContext {
             genesis: &self.genesis,
@@ -130,24 +114,14 @@ impl fmt::Display for WitnessKind {
 
 /// Why a proposal is rejected (`ProcessProposal`) or not built (`PrepareProposal`).
 ///
-/// Every variant but [`Rejection::AnchorOffChain`] (a `FinalizeBlock` safety halt) and
-/// [`Rejection::LastCommit`] (a safety halt in every handler) is a liveness matter for the node
-/// that observes it: the block is refused, the chain keeps rounding.
-/// [`validate_block`] yields only the deterministic variants on a decoded envelope; the ¹
-/// node-local ones (anchor finality, L1, engine, EL sync and state, fallback key lists,
-/// timeouts) and the handler-level ones ([`Rejection::Envelope`],
-/// [`Rejection::PlaceholderProposal`], [`Rejection::ChainSuperseded`],
-/// [`Rejection::PayloadInvalid`], [`Rejection::Oversize`], [`Rejection::BuiltHeader`],
-/// [`Rejection::BlockSizeBound`], [`Rejection::ForcedBuild`], [`Rejection::LastCommit`]) come
-/// from the handlers.
+/// All are liveness matters except [`Rejection::AnchorOffChain`] and [`Rejection::LastCommit`],
+/// which are safety halts. ¹ marks node-local variants.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Rejection {
     /// The block's transactions are not exactly one well-formed envelope.
     #[error("malformed envelope: {0}")]
     Envelope(#[from] EnvelopeError),
-    /// `ProcessProposal`: the block is a placeholder proposal (RECOV-8-10): it carries no
-    /// transaction at all, which is how a proposer in a liveness pause, or one whose envelope
-    /// does not fit, proposes nothing.
+    /// `ProcessProposal`: a placeholder proposal with no transaction (RECOV-8-10).
     #[error("placeholder proposal: the proposer built no block")]
     PlaceholderProposal,
     /// A header field or a consensus predicate fails ([`RuleViolation`]).
@@ -185,9 +159,7 @@ pub enum Rejection {
         /// The anchor's L1 block number.
         number: u64,
     },
-    /// `FinalizeBlock` of a block this node never judged: the anchor L1 header cannot be on the
-    /// own L1 chain (a forged history, or an own L1 on another network). Unlike the ¹ variants,
-    /// a safety halt.
+    /// `FinalizeBlock`: the anchor L1 header cannot be on the own L1 chain. A safety halt.
     #[error("anchor L1 block {number} ({hash}) is not on the own L1 chain: {detail}")]
     AnchorOffChain {
         /// The anchor's L1 block number.
@@ -209,22 +181,17 @@ pub enum Rejection {
     /// ¹ The EL cannot execute the block yet (`SYNCING`/`ACCEPTED`).
     #[error("execution engine is syncing")]
     PayloadSyncing,
-    /// ¹ The local EL serves no canonical block at a committed height the anchor's
-    /// `lastCheckpoint` names, so checkpoint ancestry cannot be checked yet.
+    /// ¹ The local EL lacks the committed block the anchor's `lastCheckpoint` names.
     #[error("execution engine has no canonical block at committed height {0}")]
     LocalBlockMissing(u64),
     /// ¹ An external call exceeded its deadline.
     #[error("{0} timed out")]
     Timeout(&'static str),
-    /// ¹ The fallback key list whose hash the block's anchor proves, which this node does not
-    /// hold, cannot be obtained from the own L1 yet: no read gave a list with that hash, or a
-    /// read failed. A liveness pause, never a verdict on the block: the node waits and retries.
+    /// ¹ The fallback key list the anchor proves cannot be read from the own L1 yet; retried.
     #[error("fallback key list {0} cannot be obtained from the own L1 yet")]
     FallbackKeysUnavailable(B256),
-    /// ¹ The own EL cannot serve, or not within the engine deadline, the state a proposal check
-    /// reads at a committed block: the key-to-seat words in the committed parent's post-state.
-    /// A liveness pause: the node waits and retries. A malformed reply stays
-    /// [`Rejection::Engine`], which needs repair.
+    /// ¹ The own EL cannot serve the parent's key-to-seat words in time; retried. A malformed
+    /// reply is [`Rejection::Engine`] instead.
     #[error("execution state unavailable: {0}")]
     ElState(String),
     /// `PrepareProposal`: the envelope exceeds CometBFT's `max_tx_bytes`.
@@ -252,8 +219,7 @@ pub enum Rejection {
         /// The block size bound, in bytes.
         max: usize,
     },
-    /// The block's LastCommit disagrees with the replica's set that signs the parent: CometBFT
-    /// and this node hold different validator sets, which needs repair.
+    /// The LastCommit disagrees with the replica's parent signers; needs repair.
     #[error("the LastCommit contradicts the validator-state replica: {0}")]
     LastCommit(#[from] super::last_commit::LastCommitError),
 }
@@ -273,10 +239,8 @@ impl Rejection {
         }
     }
 
-    /// Transient dependencies keep ProcessProposal pending; a canonical unsupported header
-    /// rejects so Comet can rotate rounds. FinalizeBlock independently waits for parser support.
-    /// An unavailable fallback key list and unavailable EL state are transient: the node waits
-    /// for its own L1 or EL, and never rejects a block for them.
+    /// Whether a transient dependency keeps `ProcessProposal` pending instead of rejecting. An
+    /// unsupported L1 header format rejects so Comet can rotate rounds.
     pub(crate) fn retryable_dependency(&self) -> bool {
         match self {
             Self::Engine(error) => error.is_retryable(),
@@ -296,8 +260,7 @@ impl Rejection {
         }
     }
 
-    /// A stable snake_case label of the reason, for `/status` and the rejection metric. Rule
-    /// violations use [`RuleViolation::label`].
+    /// A stable snake_case label for `/status` and the rejection metric.
     pub fn label(&self) -> &'static str {
         match self {
             Self::Envelope(_) => "envelope",
@@ -328,9 +291,7 @@ impl Rejection {
         }
     }
 
-    /// Whether the refusal reports a local build fault or an anchored checkpoint conflicting
-    /// with the local chain (an alert) at ERROR; expected liveness waits and malformed proposals
-    /// log at WARN.
+    /// Whether to log at ERROR: a local build fault or a checkpoint conflict. Others log at WARN.
     pub fn logs_at_error(&self) -> bool {
         matches!(self, Self::Oversize { .. } | Self::BuiltHeader(_)) ||
             self.is_checkpoint_conflict()
@@ -343,8 +304,7 @@ impl Rejection {
     }
 }
 
-/// The anchor witness of a block candidate and what its `extraData` claims; the input of
-/// [`check_candidate`].
+/// A candidate's anchor witness and `extraData` claims, for [`check_candidate`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Candidate<'a> {
     /// The anchor witness, if the candidate carries one.
@@ -355,12 +315,9 @@ pub(crate) struct Candidate<'a> {
     pub(crate) extra_anchor: u64,
 }
 
-/// Validates `env` as the block at `height` on top of `chain` (every check but the ¹ ones);
-/// `bft_secs` is the block's BFT time in whole seconds and `miss_bitmap` the `missBitmap` its
-/// LastCommit gives, which the caller computes from that LastCommit and the key-to-seat words of
-/// the parent's post-state: [`select_block_rules`], then [`validate_selected_block`]. A caller
-/// that reads those words runs the first before the read, so a block under a ruleset this
-/// software lacks is refused, or waits, before any staking or EL read.
+/// Validates `env` as the block at `height` on top of `chain` (every check but the ¹ ones).
+/// `bft_secs` is BFT time in whole seconds. A caller that reads staking or EL state for
+/// `miss_bitmap` runs [`select_block_rules`] first, so an unknown ruleset stops before the read.
 pub fn validate_block(
     chain: &ChainContext<'_>,
     params: &ChainParams,
@@ -374,13 +331,8 @@ pub fn validate_block(
     validate_selected_block(chain, params, env, height, bft_secs, proposer, miss_bitmap, anchor)
 }
 
-/// The checks of [`validate_block`] that select the block's ruleset and stop, none of which
-/// reads staking or EL state: the raw block size ([`check_execution_size`]); (a) `height ==
-/// chain.parent.number + 1`, the header's number and parent hash; (b)–(h) [`check_candidate`]
-/// with the generation and anchor number decoded from the deployment-core prefix of the header's
-/// `extraData` ([`rules::decode_extra_data_prefix`]), which selects the block's ruleset and stop
-/// and refuses a ruleset this software lacks ([`RuleViolation::UnsupportedRuleset`]). Returns the
-/// block's anchor (proven, or inherited from the parent). Reports the first failure.
+/// The checks of [`validate_block`] up to ruleset selection, reading no staking or EL state:
+/// size, steps (a)–(h). Returns the block's anchor (proven, or inherited from the parent).
 pub fn select_block_rules(
     chain: &ChainContext<'_>,
     params: &ChainParams,
@@ -395,9 +347,8 @@ pub fn select_block_rules(
     }
     check_link(header, height, chain.parent.hash)?;
 
-    // Only extraData's deployment-core prefix may be read before the block's ruleset is
-    // selected: a later ruleset may change the bytes after it, and a block under a ruleset this
-    // software lacks waits for an upgrade instead of failing ruleset 0's layout.
+    // Only the extraData prefix is read before ruleset selection: later rulesets may change
+    // the rest, and an unknown ruleset must wait for an upgrade, not fail ruleset 0's layout.
     let prefix = rules::decode_extra_data_prefix(&header.extra_data)?;
     check_candidate(
         chain,
@@ -412,16 +363,8 @@ pub fn select_block_rules(
     )
 }
 
-/// The checks of [`validate_block`] under ruleset 0 for a block that [`select_block_rules`]
-/// passed with `anchor`: the whole 29-byte `extraData` ([`rules::decode_extra_data`]), whose
-/// `missBitmap` must equal `miss_bitmap` ([`RuleViolation::MissBitmap`]); (i) the certified
-/// proposer is in the set that signs the block ([`ChainContext::signers`]) and the derived header
-/// ([`rules::expected_header`]), whose timestamp must keep the anchor within the generation's
-/// `maxAnchorAge` ([`ChainContext::timing`], [`rules::check_anchor_freshness`]) and whose every
-/// field the header must carry ([`rules::check_header`]); (j) the forced inclusion rule
-/// ([`forced::check`]) on the committed cursor, the block's anchor (its own witness's or the
-/// parent's), the generation's delay and the envelope's forced witness. Reports the first
-/// failure.
+/// The ruleset 0 checks of [`validate_block`] after [`select_block_rules`]: `extraData` and
+/// its `missBitmap`, (i) proposer and derived header, (j) the forced inclusion rule.
 #[allow(clippy::too_many_arguments)]
 pub fn validate_selected_block(
     chain: &ChainContext<'_>,
@@ -475,10 +418,7 @@ pub fn validate_selected_block(
     })
 }
 
-/// The derived header fields of the block at `height` on top of `chain` with `anchor`, BFT
-/// time `bft_secs` and `missBitmap` `miss_bitmap` ([`rules::expected_header`]), with the chain's
-/// minimum base fee and the local fee recipient, after authenticating the certified proposer in
-/// the set that signs the block ([`ChainContext::signers`]).
+/// The derived header fields of the block at `height`, after checking the proposer is a signer.
 pub(crate) fn expected_header(
     chain: &ChainContext<'_>,
     params: &ChainParams,
@@ -505,9 +445,7 @@ pub(crate) fn expected_header(
     .map_err(Into::into)
 }
 
-/// Steps (b)–(h) of [`validate_block`] on a candidate's anchor witness and `extraData` claims:
-/// [`check_candidate_anchor`], then the rules schedule at the block's timestamp. Returns the
-/// candidate's anchor (proven, or inherited from the parent).
+/// Steps (b)–(h): [`check_candidate_anchor`], then the rules schedule. Returns the anchor.
 fn check_candidate(
     chain: &ChainContext<'_>,
     params: &ChainParams,
@@ -524,9 +462,7 @@ fn check_candidate(
     Ok(anchor)
 }
 
-/// Authenticates a supplied anchor or inherits the parent's anchor, then checks anchor progress,
-/// generation and the authenticated unsettled-block limit. Anchor witnesses are forced on anchor
-/// moves and the generation's first height.
+/// Authenticates or inherits the anchor, then checks progress, generation and back pressure.
 pub(crate) fn check_candidate_anchor(
     chain: &ChainContext<'_>,
     params: &ChainParams,
@@ -581,8 +517,7 @@ fn candidate_anchor(
     }
 }
 
-/// Rejects raw execution blocks above the block size bound (CONS-3.4-13), before validation or
-/// execution.
+/// Rejects raw execution blocks above the block size bound (CONS-3.4-13).
 pub fn check_execution_size(block: &crate::ExecutionBlock) -> Result<(), Rejection> {
     use alloy_rlp::Encodable;
     let bytes = block.length();
@@ -613,12 +548,11 @@ mod v1_size_tests {
         assert!(check_execution_size(&block).is_err());
     }
 
-    /// The length of an RLP string or list header for a payload of `len` bytes.
+    /// RLP header length for a payload of `len` bytes.
     fn rlp_header_len(len: usize) -> usize {
         if len < 56 { 1 } else { 1 + (usize::BITS - len.leading_zeros()).div_ceil(8) as usize }
     }
 
-    /// A signed legacy transaction carrying `input` calldata bytes, as its EIP-2718 bytes.
     fn legacy(input: usize) -> Bytes {
         use alloy_consensus::{SignableTransaction, TxEnvelope, TxLegacy};
         use alloy_eips::eip2718::Encodable2718;
@@ -636,9 +570,7 @@ mod v1_size_tests {
         TxEnvelope::Legacy(tx).encoded_2718().into()
     }
 
-    /// A legacy transaction's EIP-2718 bytes are its bare RLP list, yet the block measure
-    /// counts it like any other transaction, as an RLP byte string: its bytes plus a string
-    /// header. The EL's byte limit uses the same measure.
+    /// A legacy tx counts as an RLP byte string, like the EL's limit, not as a bare list.
     #[test]
     fn legacy_transactions_count_as_rlp_byte_strings() {
         for input in [0, 40, 1_000, 60_000] {
@@ -654,7 +586,6 @@ mod v1_size_tests {
             assert_eq!(block.length(), rlp_header_len(payload) + payload, "input {input}");
         }
 
-        // At the bound, the string headers decide: the same block is in, one byte more is out.
         let mut input = 123_000;
         let block = |input| crate::ExecutionBlock {
             header: Default::default(),

@@ -1,4 +1,4 @@
-//! Landing transactions sent through the base transaction manager, as the Unzen proposer did.
+//! Landing transactions sent through the base transaction manager.
 
 use std::{io::Read, path::Path, sync::Arc};
 
@@ -16,7 +16,7 @@ use crate::{
     types::PreparedBatch,
 };
 
-/// Exact three-argument V1 land calldata for the immutable public inputs and proof.
+/// V1 `land(input, leaves, proof)` calldata.
 pub fn land_calldata(batch: &PreparedBatch, proof: &Bytes) -> Vec<u8> {
     landCall { _input: batch.input.clone(), _leaves: batch.leaves.clone(), _proof: proof.clone() }
         .abi_encode()
@@ -35,22 +35,20 @@ pub struct LandingReceipt {
     pub success: bool,
 }
 
-/// Sends one landing and waits until it is mined. The calldata and blobs are the job's own: only
-/// fees and the nonce are chosen by the sender (BATCH-6.3-13).
+/// Sends one landing and waits until it is mined; only fees and the nonce are the sender's choice
+/// (BATCH-6.3-13).
 #[async_trait]
 pub trait LandingSender: Send + Sync {
     /// The signing account.
     fn sender(&self) -> Address;
-    /// Send `land(input, leaves, proof)` with the batch's original blobs and wait for its receipt.
-    /// A gas estimation that executes and reverts is [`LanderError::Reverted`].
+    /// Sends the landing with the batch's blobs and waits for its receipt. A reverting gas
+    /// estimation is [`LanderError::Reverted`].
     async fn land(&self, batch: &PreparedBatch, proof: &Bytes) -> Result<LandingReceipt>;
 }
 
-/// Lands through a base transaction manager built for each landing, so no nonce outlives one:
-/// every landing starts from the account's latest nonce. A reused manager would keep a nonce
-/// past a reorg that dropped its predecessor, and one it signed but could not publish (nonce too
-/// high) goes back to a reuse pool that a reset leaves in place. Landings are sequential, so
-/// nothing is lost. The runner counts confirmations; the manager returns at the first.
+/// Lands through a fresh transaction manager per landing, so each starts from the latest nonce;
+/// a reused manager could keep a stale nonce past a reorg. The manager returns at the first
+/// confirmation; the runner counts the rest.
 pub struct TxSender {
     /// L1 provider.
     provider: RootProvider,
@@ -63,7 +61,7 @@ pub struct TxSender {
 }
 
 impl TxSender {
-    /// Check the configuration and the provider's chain id once, as every landing will.
+    /// Checks the configuration and the provider's chain id up front.
     pub async fn new(
         provider: RootProvider,
         signer: PrivateKeySigner,
@@ -119,7 +117,7 @@ impl LandingSender for TxSender {
     }
 }
 
-/// Read a bounded hex key file; parser failures never render the key bytes.
+/// Reads a bounded hex key file; errors never render the key bytes.
 pub fn signer_from_file(path: &Path) -> Result<PrivateKeySigner> {
     let file = std::fs::File::open(path)
         .map_err(|e| LanderError::Configuration(format!("cannot read signing key file: {e}")))?;
@@ -135,8 +133,7 @@ pub fn signer_from_file(path: &Path) -> Result<PrivateKeySigner> {
         .map_err(|_| LanderError::Configuration("invalid hex signing key file".into()))
 }
 
-/// Classify a manager failure. Raw RPC messages can echo endpoint credentials, so they are never
-/// rendered.
+/// Classifies a manager failure. RPC errors are not rendered: they can echo endpoint credentials.
 fn tx_error(error: TxManagerError) -> LanderError {
     match error {
         TxManagerError::ExecutionReverted { .. } => {

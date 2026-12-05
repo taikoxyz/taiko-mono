@@ -1,9 +1,7 @@
 //! EIP-1186 account and storage proof verification. No I/O.
 //!
-//! The account proof is checked against an L1 header's `stateRoot` at key `keccak256(address)`;
-//! each storage proof is then checked against the proven `storageRoot` at key `keccak256(slot)`.
-//! A storage value of zero must come with a complete exclusion proof (one that ends where the trie
-//! diverges from the key), and a non-zero value with an inclusion proof of `rlp(value)`.
+//! A zero storage value needs a complete exclusion proof (one that ends where the trie diverges
+//! from the key).
 
 use std::{
     collections::BTreeMap,
@@ -20,9 +18,8 @@ use alloy_trie::{
 
 use crate::types::AccountWitness;
 
-// `verify_account_witness` turns panics inside `alloy-trie` on malformed (proposer-supplied)
-// proofs into errors with `catch_unwind`. Under `panic = "abort"` a bad proof would abort the
-// node instead of rejecting the block, so refuse to build that way.
+// `verify_account_witness` catches `alloy-trie` panics on proposer-supplied proofs; under
+// `panic = "abort"` a bad proof would abort the node instead of rejecting the block.
 #[cfg(panic = "abort")]
 compile_error!("abci proof verification relies on unwinding (catch_unwind)");
 
@@ -45,20 +42,18 @@ pub enum MptError {
     Storage {
         /// The un-hashed slot whose proof failed.
         slot: B256,
-        /// The underlying trie verification failure (boxed to keep `MptError` small). A zero value
-        /// whose proof stops before the trie diverges from the slot's key is reported as a
-        /// `ValueMismatch` carrying the proof's last node.
+        /// The trie verification failure (boxed to keep `MptError` small). A truncated exclusion
+        /// proof is a `ValueMismatch` carrying the proof's last node.
         #[source]
         source: Box<ProofVerificationError>,
     },
-    /// A proof node that the trie library cannot process; never valid. Whoever chooses the state
-    /// root can make such a node hash-link to it, so this is an invalid witness, not a local fault.
+    /// A proof node the trie library cannot process: an invalid witness, not a local fault.
     #[error("malformed proof node")]
     MalformedProof,
 }
 
 impl Clone for MptError {
-    /// A field-by-field copy, as `alloy_trie`'s [`ProofVerificationError`] is not `Clone`.
+    /// A field-by-field copy, as [`ProofVerificationError`] is not `Clone`.
     fn clone(&self) -> Self {
         match self {
             Self::Account(error) => Self::Account(clone_proof_error(error)),
@@ -107,34 +102,21 @@ impl VerifiedStorage {
 
 /// Verifies an [`AccountWitness`] against `state_root` and returns its proven storage words.
 ///
-/// Checks, in order: (a) the account proof proves `rlp([nonce, balance, storage_root,
-/// code_hash])` at `keccak256(address)` under `state_root` (the account must exist); (b) the
-/// witness's storage slots equal `expected_slots` exactly (same order, same length); (c) every
-/// storage proof proves its value under `storage_root` at `keccak256(slot)`, with value zero
-/// accepted only through a complete exclusion proof.
-///
-/// Never panics, whatever the input. `alloy-trie` and `nybbles` assert on some malformed nodes
-/// (compact paths longer than 64 nibbles, paths that walk past 64 nibbles, an in-place extension
-/// over a leaf), and whoever chooses `state_root` can make such nodes hash-link to it. Over-long
-/// compact paths are rejected before they reach the library; any other panic inside it is caught
-/// and returned as [`MptError::MalformedProof`] (the default panic hook still prints it to
-/// stderr). Catching relies on unwinding, so the crate refuses to build with `panic = "abort"`.
+/// The account must exist and the slots must equal `expected_slots` in order. Never panics:
+/// `alloy-trie` asserts on some malformed nodes an attacker can hash-link to `state_root`, so
+/// such panics are caught as [`MptError::MalformedProof`].
 pub fn verify_account_witness(
     state_root: B256,
     w: &AccountWitness,
     expected_slots: &[B256],
 ) -> Result<VerifiedStorage, MptError> {
-    // The closure only reads its arguments, so no state it could leave half-updated outlives a
-    // caught panic.
+    // The closure only reads its arguments, so a caught panic leaves no half-updated state.
     panic::catch_unwind(AssertUnwindSafe(|| verify_witness(state_root, w, expected_slots)))
         .unwrap_or(Err(MptError::MalformedProof))
 }
 
-/// Verifies that `account_proof` proves that no account exists at `address` under `state_root`:
-/// a complete exclusion proof of `keccak256(address)`, under the same rules as a zero storage
-/// value (one that ends where the trie diverges from the key). An account that exists, or a proof
-/// that stops before the divergence, is [`MptError::Account`]. Never panics, as
-/// [`verify_account_witness`].
+/// Verifies a complete exclusion proof that no account exists at `address` under `state_root`.
+/// Never panics, as [`verify_account_witness`].
 pub fn verify_account_absence(
     state_root: B256,
     address: Address,
@@ -192,8 +174,7 @@ fn verify_witness(
     Ok(VerifiedStorage { values })
 }
 
-/// Verifies that `proof` proves `value` at `key` under `storage_root`: an inclusion proof of
-/// `rlp(value)` for a non-zero value, an exclusion proof that passes [`proves_absence`] for zero.
+/// Verifies that `proof` proves `value` at `key`; zero must pass [`proves_absence`].
 fn verify_storage_value(
     storage_root: B256,
     key: Nibbles,
@@ -217,15 +198,9 @@ fn verify_storage_value(
 
 /// Whether `proof` proves that `key` is absent from the trie under `root`.
 ///
-/// `verify_proof` accepts any proof that stops short of `key` as an exclusion proof, so a proof
-/// cut off at a node that still points further along `key` (just the root node, say) would prove
-/// any slot zero. This walk checks the proof on its own: it follows `key` from `root`, requires
-/// each proof node to hash to the reference its parent holds (children encoded in place are
-/// walked inside their parent without consuming a proof node), and accepts only when the path
-/// provably ends before `key`: the empty trie (no proof nodes, or the single empty node), a
-/// branch with no child at the next nibble, or an extension or leaf whose key diverges from the
-/// rest of `key`. It rejects a proof that runs out while a child on the path is still unopened,
-/// and one that carries nodes past the divergence.
+/// `verify_proof` accepts any proof that stops short of `key`, so a truncated proof would prove
+/// any slot zero. This walk accepts only a path that provably ends before `key`, and rejects
+/// nodes past the divergence.
 fn proves_absence(root: B256, key: &Nibbles, proof: &[Bytes]) -> bool {
     if proof.is_empty() || matches!(proof, [node] if node[..] == [EMPTY_STRING_CODE]) {
         return root == EMPTY_ROOT_HASH;
@@ -239,8 +214,7 @@ fn proves_absence(root: B256, key: &Nibbles, proof: &[Bytes]) -> bool {
             return false;
         }
         let Some(mut node) = decode_node(encoded) else { return false };
-        // Follow `key` through this node and any children encoded in place inside it, until the
-        // path ends or reaches a child referenced by hash (the next proof node).
+        // Walk in-place children until the path ends or reaches a hash-referenced child.
         next_hash = loop {
             let child = match node {
                 TrieNode::EmptyRoot => return false,
@@ -272,9 +246,8 @@ fn proves_absence(root: B256, key: &Nibbles, proof: &[Bytes]) -> bool {
     false
 }
 
-/// [`verify_proof`], after rejecting any proof node with a compact path longer than 64 nibbles
-/// (decoding one panics inside `alloy-trie`). Nodes encoded in place inside a proof node are at
-/// most 32 bytes, too short to hold such a path, so only the proof nodes themselves need the check.
+/// [`verify_proof`], after rejecting proof nodes whose compact path exceeds 64 nibbles (which
+/// panic in `alloy-trie`). In-place nodes are at most 32 bytes, too short for such a path.
 fn verify_nodes(
     root: B256,
     key: Nibbles,
@@ -287,8 +260,7 @@ fn verify_nodes(
     verify_proof(root, key, expected_value, proof)
 }
 
-/// Decodes a trie node, or `None` if it is malformed, including a compact path longer than 64
-/// nibbles (which `TrieNode::decode` panics on).
+/// Decodes a trie node, or `None` if malformed or its compact path exceeds 64 nibbles.
 fn decode_node(node: &[u8]) -> Option<TrieNode> {
     if has_overlong_path(node) {
         return None;
@@ -296,14 +268,12 @@ fn decode_node(node: &[u8]) -> Option<TrieNode> {
     TrieNode::decode(&mut &node[..]).ok()
 }
 
-/// Whether `node` is a two-item (leaf or extension) node whose compact path holds more than the
-/// 64 nibbles a `Nibbles` can. Anything else `TrieNode::decode` handles without panicking.
+/// Whether `node` is a leaf or extension whose compact path exceeds 64 nibbles.
 fn has_overlong_path(mut node: &[u8]) -> bool {
     let Ok(PayloadView::List(items)) = Header::decode_raw(&mut node) else { return false };
     let [mut path, _] = items[..] else { return false };
     let Ok(path) = Header::decode_bytes(&mut path, false) else { return false };
-    // The flag byte carries one path nibble when its odd bit (`0x10`) is set; each further byte
-    // carries two.
+    // The flag byte carries one nibble when its odd bit (`0x10`) is set; other bytes carry two.
     path.split_first()
         .is_some_and(|(flag, rest)| 2 * rest.len() + usize::from(flag & 0x10 != 0) > 64)
 }
@@ -326,10 +296,7 @@ mod tests {
         B256::from(U256::from(n))
     }
 
-    /// The inbox holding five of the anchor slots (two of them full-width words), a zero-valued
-    /// entry and two slots outside the anchor slot set, with the rules schedule absent; an
-    /// empty-storage account; and filler accounts so the account proof walks through branch
-    /// nodes.
+    /// The inbox with some anchor slots (rules schedule absent), an empty account and fillers.
     fn state() -> TestState {
         let mut accounts: Vec<AccountSpec> = vec![
             (
@@ -362,7 +329,6 @@ mod tests {
         TestState::new(accounts)
     }
 
-    /// The anchor witness's slots, in proof order: 268, 270, 271, 278, 279, 281, 293.
     fn anchor_slots() -> Vec<B256> {
         crate::l1::layout::inbox::anchor_slots()
     }
@@ -497,26 +463,22 @@ mod tests {
         let state = state();
         let slots = anchor_slots();
 
-        // Same slots, different order.
         let mut reordered = slots.clone();
         reordered.swap(0, 1);
         let witness = state.witness(INBOX, &reordered);
         let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
         assert_eq!(err, MptError::SlotSet { expected: slots.clone(), got: reordered });
 
-        // Missing slot.
         let witness = state.witness(INBOX, &slots[..3]);
         let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
         assert!(matches!(err, MptError::SlotSet { .. }), "{err:?}");
 
-        // Extra slot.
         let mut extra = slots.clone();
         extra.push(slot(999));
         let witness = state.witness(INBOX, &extra);
         let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
         assert!(matches!(err, MptError::SlotSet { .. }), "{err:?}");
 
-        // Substituted slot.
         let mut substituted = slots.clone();
         substituted[3] = slot(999);
         let witness = state.witness(INBOX, &substituted);
@@ -524,13 +486,12 @@ mod tests {
         assert!(matches!(err, MptError::SlotSet { .. }), "{err:?}");
     }
 
-    /// An account with 40 non-zero slots, so its storage proofs walk through nested branches.
+    /// 40 slots, so storage proofs walk through nested branches.
     fn deep_state() -> TestState {
         let storage = (1..=40u64).map(|n| (slot(n), U256::from(n))).collect();
         TestState::new(vec![(DEEP, 0, U256::ZERO, keccak256(b"deep code"), storage)])
     }
 
-    /// The first of `candidates` whose storage proof in [`deep_state`] has at least three nodes.
     fn slot_with_deep_proof(state: &TestState, candidates: impl IntoIterator<Item = u64>) -> B256 {
         candidates
             .into_iter()
@@ -547,7 +508,6 @@ mod tests {
         assert!(!witness.storage[0].value.is_zero());
         let full = witness.storage[0].proof.clone();
 
-        // Only the root node, and the full proof minus its last node.
         for proof in [full[..1].to_vec(), full[..full.len() - 1].to_vec()] {
             let mut forged = witness.clone();
             forged.storage[0].value = U256::ZERO;
@@ -586,7 +546,6 @@ mod tests {
         }
     }
 
-    /// Account proofs only ever prove inclusion, so no truncation of one is accepted.
     #[test]
     fn rejects_a_truncated_account_proof() {
         let state = state();
@@ -609,24 +568,17 @@ mod tests {
     const KEY_5: B256 = b256!("5555555555555555555555555555555555555555555555555555555555555555");
     const KEY_A0: B256 = b256!("aaaa000000000000000000000000000000000000000000000000000000000000");
     const KEY_A1: B256 = b256!("aaaa111111111111111111111111111111111111111111111111111111111111");
-    /// Absent: the root branch has no child at nibble `1`.
     const ABSENT_AT_ROOT: B256 =
         b256!("1111111111111111111111111111111111111111111111111111111111111111");
-    /// Absent: the extension key `aaa` diverges from the key's `bbb…`.
     const ABSENT_AT_EXTENSION: B256 =
         b256!("abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
-    /// Absent: the branch below the extension has no child at nibble `2`.
     const ABSENT_AT_NESTED_BRANCH: B256 =
         b256!("aaaa222222222222222222222222222222222222222222222222222222222222");
-    /// Absent: the leaf under nibble `5` holds a different key.
     const ABSENT_AT_LEAF: B256 =
         b256!("5444444444444444444444444444444444444444444444444444444444444444");
-    /// The word every hand-built leaf holds.
     const WORD: U256 = U256::from_limbs([0xdead_beef, 0, 0, 0]);
 
-    /// Builds a trie mapping each of `keys` to `value` and returns its root with the proof for
-    /// `target`: the nodes on the path to it, root first, leaving out nodes encoded in place in
-    /// their parent (as `eth_getProof` does, only hash-referenced nodes are proof elements).
+    /// The root and the proof for `target`; in-place nodes are left out, as in `eth_getProof`.
     fn trie_proof(keys: &[B256], value: U256, target: B256) -> (B256, Vec<Bytes>) {
         let target = Nibbles::unpack(target);
         let mut builder =
@@ -647,12 +599,10 @@ mod tests {
         (root, proof)
     }
 
-    /// The root of the hand-built trie and the proof for `target`.
     fn hand_trie_proof(target: B256) -> (B256, Vec<Bytes>) {
         trie_proof(&[KEY_5, KEY_A0, KEY_A1], WORD, target)
     }
 
-    /// Whether `proof` is accepted as proving that `key` holds zero under `root`.
     fn accepts_zero(root: B256, key: B256, proof: &[Bytes]) -> bool {
         verify_storage_value(root, Nibbles::unpack(key), U256::ZERO, proof).is_ok()
     }
@@ -670,7 +620,6 @@ mod tests {
             assert!(accepts_zero(root, key, &proof), "{key}");
         }
 
-        // The empty trie: an empty proof, or the single empty node.
         let empty_node = Bytes::from_static(&[EMPTY_STRING_CODE]);
         assert!(accepts_zero(EMPTY_ROOT_HASH, KEY_5, &[]));
         assert!(accepts_zero(EMPTY_ROOT_HASH, KEY_5, std::slice::from_ref(&empty_node)));
@@ -695,8 +644,7 @@ mod tests {
         let (root, proof) = hand_trie_proof(ABSENT_AT_NESTED_BRANCH);
         assert_eq!(proof.len(), 3);
         assert!(matches!(TrieNode::decode(&mut &proof[1][..]), Ok(TrieNode::Extension(_))));
-        // These two nodes do prove ABSENT_AT_EXTENSION absent, but this key matches the extension,
-        // which points on to the branch the proof leaves out.
+        // This key matches the extension, which points on to the branch the proof leaves out.
         assert!(accepts_zero(root, ABSENT_AT_EXTENSION, &proof[..2]));
         assert!(!accepts_zero(root, ABSENT_AT_NESTED_BRANCH, &proof[..2]));
         assert!(!accepts_zero(root, ABSENT_AT_NESTED_BRANCH, &proof[..1]));
@@ -705,15 +653,13 @@ mod tests {
     #[test]
     fn rejects_nodes_past_the_divergence() {
         let (root, mut proof) = hand_trie_proof(ABSENT_AT_EXTENSION);
-        // Append the branch the diverging extension points to.
         proof.push(hand_trie_proof(ABSENT_AT_NESTED_BRANCH).1[2].clone());
         assert!(!accepts_zero(root, ABSENT_AT_EXTENSION, &proof));
     }
 
     #[test]
     fn walks_children_encoded_in_place() {
-        // Two keys sharing 63 nibbles: the root is an extension whose branch child, holding two
-        // in-place leaves, is itself encoded in place, so every proof is the root node alone.
+        // Two keys sharing 63 nibbles: every node below the root is in place.
         let (one, two, three) =
             (B256::with_last_byte(1), B256::with_last_byte(2), B256::with_last_byte(3));
         let (root, proof) = trie_proof(&[one, two], U256::from(1u64), three);
@@ -724,10 +670,8 @@ mod tests {
         verify_storage_value(root, Nibbles::unpack(one), U256::from(1u64), &proof).unwrap();
     }
 
-    // Malformed nodes that `alloy-trie` or `nybbles` assert on. Whoever chooses the state root can
-    // make them hash-link to it, so verification must reject them, never panic.
+    // Malformed nodes that `alloy-trie` or `nybbles` assert on.
 
-    /// RLP-encodes `items` (each already RLP-encoded) as a list.
     fn rlp_list(items: &[&[u8]]) -> Vec<u8> {
         let payload = items.concat();
         let mut out = Vec::new();
@@ -736,20 +680,17 @@ mod tests {
         out
     }
 
-    /// A reference to `node` by hash, as a parent node holds it.
     fn hash_ref(node: &[u8]) -> Vec<u8> {
         alloy_rlp::encode(keccak256(node))
     }
 
-    /// A leaf (flag `0x2`/`0x3`) or extension (`0x0`/`0x1`) node with the raw compact path
-    /// `compact` and a one-byte value or a dummy hash child.
+    /// A leaf or extension node with the raw compact path `compact`.
     fn short_node(compact: &[u8]) -> Vec<u8> {
         let second = if compact[0] & 0x20 == 0 { hash_ref(b"child") } else { vec![0x01] };
         rlp_list(&[&alloy_rlp::encode(compact), &second])
     }
 
-    /// A branch node holding `child` (raw RLP: a hash reference or an in-place node) at `nibble`
-    /// and a dummy hash reference at the next nibble, so it is itself referenced by hash.
+    /// A branch with `child` at `nibble` and a filler hash so it is itself hash-referenced.
     fn branch_with(nibble: u8, child: &[u8]) -> Vec<u8> {
         let filler = alloy_rlp::encode(B256::repeat_byte(0x11));
         let empty = [EMPTY_STRING_CODE];
@@ -763,15 +704,13 @@ mod tests {
         rlp_list(&items)
     }
 
-    /// A `len`-byte compact path: the flag byte `flag`, then zero bytes.
     fn compact_path(flag: u8, len: usize) -> Vec<u8> {
         let mut path = vec![0u8; len];
         path[0] = flag;
         path
     }
 
-    /// Root nodes whose compact path holds more than 64 nibbles (`Nibbles::unpack` or
-    /// `Nibbles::join` assert on them), as one-node proofs.
+    /// One-node proofs whose compact path exceeds 64 nibbles.
     fn overlong_path_proofs() -> Vec<(&'static str, Vec<Bytes>)> {
         [
             ("even leaf, 66 nibbles", 0x20, 34),
@@ -784,9 +723,7 @@ mod tests {
         .collect()
     }
 
-    /// Proofs for `key` that hash-link to their first node but that `alloy-trie` or `nybbles`
-    /// cannot process, each flagged with whether the verifier rejects it before calling into the
-    /// library (`true`) or only by catching the library's panic.
+    /// Proofs the library cannot process, flagged `true` when rejected before the library runs.
     fn malformed_proofs(key: B256) -> Vec<(&'static str, Vec<Bytes>, bool)> {
         let nibble = key[0] >> 4;
         // (a) A branch whose in-place extension child points at a leaf: `unreachable!`.
@@ -806,8 +743,7 @@ mod tests {
         proofs
     }
 
-    /// A witness for `INBOX` with a genuine account proof (from a one-account state trie) that
-    /// carries `storage_root` and `storage`, and the root of that state trie.
+    /// A genuine one-account state root and `INBOX` witness carrying `storage_root`.
     fn witness_over(storage_root: B256, storage: Vec<StorageProof>) -> (B256, AccountWitness) {
         let (nonce, balance, code_hash) = (1, U256::from(5u64), keccak256(b"inbox code"));
         let account = TrieAccount { nonce, balance, storage_root, code_hash };
@@ -869,9 +805,6 @@ mod tests {
         }
     }
 
-    /// An address outside the state is proven absent by its exclusion proof, and an empty state
-    /// by no proof nodes; an account that exists, a proof of another root and every truncation of
-    /// an exclusion proof are refused.
     #[test]
     fn account_absence_needs_a_complete_exclusion_proof() {
         let state = state();

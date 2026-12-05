@@ -1,6 +1,4 @@
-//! The committed boundary is established before the ABCI socket opens (CONS-3.1-9): a lagging
-//! EL is re-executed from the app's retained inputs before stock CometBFT can connect, missing
-//! material is reported and retried without serving, and a contradiction stops startup.
+//! CONS-3.1-9: the EL is aligned with the committed head before the ABCI socket opens.
 
 use std::time::Duration;
 
@@ -26,9 +24,8 @@ fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
-/// Commits three blocks in `dir`, then reopens the app over the same store on an EL that lost
-/// every block above `keep` (whose state it retains) and has no peers. Returns the reopened app
-/// and its committed state.
+/// Commits three blocks, then reopens the app on a peerless EL that lost every block above
+/// `keep`; returns the app and its committed state.
 async fn lagging_el(
     fx: &Fixture,
     dir: &Path,
@@ -86,18 +83,14 @@ async fn handshake_info(stream: &mut TcpStream) -> pb::ResponseInfo {
     }
 }
 
-/// Vector 9.n: the EL lost the last two committed blocks and the app retains their bodies. The
-/// server re-executes them, with signing closed, before it binds the ABCI socket, so the first
-/// connection CometBFT can make already finds an EL serving the committed head, and the
-/// handshake `Info` reports it.
+/// Vector 9.n: the two lost blocks are re-executed from retained bodies, signing closed.
 #[tokio::test]
 async fn startup_re_executes_a_lagging_el_before_the_abci_socket_opens() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let (app, committed) =
         lagging_el(&fx, dir.path(), |s| s.last_height - 2, crate::test_utils::test_options()).await;
-    // Slow every EL call, so that the re-execution clearly spans the time a socket bound too
-    // early would accept a connection.
+    // Slow EL calls, so a socket bound too early would accept a connection.
     app.engine().state().delay = Some(Duration::from_millis(200));
     let engine = Arc::clone(&app.engine);
     let trust = app.trust_handle();
@@ -120,8 +113,6 @@ async fn startup_re_executes_a_lagging_el_before_the_abci_socket_opens() {
         }
     };
     assert!(refused > 0, "the socket must stay closed while the EL is re-executed");
-    // At the first accepted connection the EL already serves the committed head, re-executed
-    // from the retained bodies of the two lost blocks, with no peer sync.
     {
         let state = engine.state();
         assert_eq!(state.chain[&committed.last_height].hash_slow(), committed.parent.hash);
@@ -140,9 +131,7 @@ async fn startup_re_executes_a_lagging_el_before_the_abci_socket_opens() {
     server.abort();
 }
 
-/// Vector 9.u: re-executing needs a retained body the app lost, and the EL has no peers. The
-/// server reports the missing height as the closed trust session's reason, keeps the ABCI
-/// socket closed and retries outside any handshake; once the body is back it aligns and serves.
+/// Vector 9.u: a lost body is reported and retried outside any handshake.
 #[tokio::test]
 async fn startup_reports_the_missing_height_and_retries_without_serving() {
     let fx = Fixture::genesis(1);
@@ -166,7 +155,7 @@ async fn startup_reports_the_missing_height_and_retries_without_serving() {
         assert!(tokio::time::Instant::now() < deadline, "{:?}", trust.snapshot());
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // Several retries later the socket is still closed, signing closed, and nothing is fatal.
+    // Several retries later.
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(try_connect(port).await.is_none(), "an unaligned app must not serve the handshake");
     assert!(!server.is_finished());
@@ -175,7 +164,6 @@ async fn startup_reports_the_missing_height_and_retries_without_serving() {
     assert!(snapshot.reason.unwrap().contains(&reported));
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 
-    // The material is acquired: the next retry aligns and the socket opens.
     store.execution_blocks().append(missing, &saved).unwrap();
     let deadline = tokio::time::Instant::now() + WAIT;
     let mut stream = loop {
@@ -192,9 +180,6 @@ async fn startup_reports_the_missing_height_and_retries_without_serving() {
     server.abort();
 }
 
-/// An EL serving another block at the committed height contradicts the committed chain: startup
-/// stops with a safety halt for investigation, recorded as fatal evidence, and the ABCI socket
-/// never opens.
 #[tokio::test]
 async fn startup_stops_on_a_contradicting_el() {
     let fx = Fixture::genesis(1);

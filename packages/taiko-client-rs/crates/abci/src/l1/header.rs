@@ -1,12 +1,7 @@
 //! The raw L1 header an anchor or genesis witness carries. No I/O.
 //!
-//! An L1 header travels as its exact RLP bytes, never as a decoded struct: its hash is
-//! `keccak256(raw)`, and the node reads the few fields it uses by position from the RLP list
-//! (`parentHash` at 0, `stateRoot` at 3, `number` at 8, `timestamp` at 11). Every field after
-//! those is carried and hashed but otherwise ignored, so an L1 fork that appends header fields (a
-//! block-access-list hash, a slot number, ...) changes neither the decoding nor the hash. A
-//! decoded struct could not do that: a decoder that does not know the new fields rejects them,
-//! and re-encoding a struct drops them, so the re-encoding no longer hashes to the block hash.
+//! The header travels as its exact RLP bytes and the node reads its few fields by position, so
+//! an L1 fork that appends header fields changes neither the decoding nor the hash.
 
 use alloy_consensus::Header;
 use alloy_primitives::{B256, Bytes, keccak256};
@@ -56,8 +51,7 @@ pub enum L1HeaderError {
 }
 
 impl L1HeaderError {
-    /// The error as an [`alloy_rlp::Error`], for decoding a witness that carries the header: a
-    /// static message per variant, as [`alloy_rlp::Error::Custom`] holds no runtime detail.
+    /// The error as an [`alloy_rlp::Error`], with a static message per variant.
     const fn as_rlp_error(&self) -> alloy_rlp::Error {
         alloy_rlp::Error::Custom(match self {
             Self::Oversize(_) => "raw L1 header exceeds byte bound",
@@ -71,10 +65,8 @@ impl L1HeaderError {
 
 /// An L1 header as its exact RLP bytes, with the fields the node reads decoded by position.
 ///
-/// Built only from bytes that are one canonical RLP list of at least [`MIN_FIELDS`] well-formed
-/// items with a 32-byte `parentHash` and `stateRoot` and a `u64` `number` and `timestamp`
-/// ([`RawL1Header::from_raw`]); the accessors therefore cannot fail. RLP: a byte string holding
-/// the raw header (so a witness decodes whatever fields the header has).
+/// Built only through [`RawL1Header::from_raw`], so the accessors cannot fail. RLP: a byte
+/// string holding the raw header.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawL1Header {
     /// The header's RLP list, exactly as the L1 node serves it.
@@ -93,12 +85,7 @@ pub struct RawL1Header {
 
 impl RawL1Header {
     /// Checks that `raw` is an L1 header and decodes the fields the node reads by position.
-    ///
-    /// Rejects anything but one canonical RLP list ([`L1HeaderError::Rlp`]) followed by no other
-    /// bytes ([`L1HeaderError::TrailingBytes`]) with at least [`MIN_FIELDS`] items
-    /// ([`L1HeaderError::TooFewFields`]) whose `parentHash` and `stateRoot` are 32-byte strings
-    /// and whose `number` and `timestamp` are canonical `u64`s ([`L1HeaderError::Field`]). Fields
-    /// past the ones it reads are only checked to be well-formed RLP items.
+    /// Fields past those are only checked to be well-formed RLP items.
     pub fn from_raw(raw: Bytes) -> Result<Self, L1HeaderError> {
         if raw.len() > MAX_HEADER_BYTES {
             return Err(L1HeaderError::Oversize(raw.len()));
@@ -138,7 +125,7 @@ impl RawL1Header {
         self.parent_hash
     }
 
-    /// The L1 state root: the root every proof against this header verifies against.
+    /// The L1 state root.
     pub const fn state_root(&self) -> B256 {
         self.state_root
     }
@@ -155,8 +142,7 @@ impl RawL1Header {
 }
 
 impl From<&Header> for RawL1Header {
-    /// The RLP encoding of an alloy header, which has every field up to the latest fork alloy
-    /// knows (and so at least [`MIN_FIELDS`]).
+    /// The RLP encoding of an alloy header.
     fn from(header: &Header) -> Self {
         Self::from_raw(alloy_rlp::encode(header).into())
             .expect("an alloy header encodes as a canonical list of at least 15 fields")
@@ -176,8 +162,7 @@ impl Encodable for RawL1Header {
 }
 
 impl Decodable for RawL1Header {
-    /// Reads one RLP byte string and checks it holds an L1 header ([`RawL1Header::from_raw`]); a
-    /// malformed header is an [`alloy_rlp::Error::Custom`] naming the [`L1HeaderError`] kind.
+    /// Reads one RLP byte string and checks it holds an L1 header.
     fn decode(buf: &mut &[u8]) -> alloy_rlp::Result<Self> {
         Self::from_raw(Bytes::decode(buf)?).map_err(|e| e.as_rlp_error())
     }
@@ -199,7 +184,7 @@ mod tests {
     use crate::test_utils::raw_with_future_fields;
     use alloy_primitives::{Address, B64, Bloom, U64, U256, b256, hex};
 
-    /// A post-Prague header (21 fields) with distinct values in the positions the node reads.
+    /// A post-Prague header (21 fields).
     fn prague() -> Header {
         Header {
             parent_hash: B256::repeat_byte(0x01),
@@ -226,7 +211,6 @@ mod tests {
         }
     }
 
-    /// RLP list of the given already-encoded items.
     fn list(items: &[Vec<u8>]) -> Vec<u8> {
         let payload = items.concat();
         let mut out = Vec::new();
@@ -235,7 +219,6 @@ mod tests {
         out
     }
 
-    /// The encoded fields of `header`'s RLP list, in order.
     fn fields(header: &Header) -> Vec<Vec<u8>> {
         let encoded = alloy_rlp::encode(header);
         let mut buf = encoded.as_slice();
@@ -258,8 +241,6 @@ mod tests {
         }
     }
 
-    /// A later fork's extra fields are carried, hashed and otherwise ignored: the header still
-    /// decodes, and its hash is `keccak256` of the bytes as given, not of a re-encoding.
     #[test]
     fn a_header_with_two_extra_trailing_fields_decodes_and_hashes_as_given() {
         let base = prague();
@@ -285,7 +266,6 @@ mod tests {
         assert_eq!(header.timestamp(), base.timestamp);
     }
 
-    /// The witness carries the raw header as one RLP byte string.
     #[test]
     fn rlp_carries_the_raw_header_as_a_byte_string() {
         let raw = raw_with_future_fields(&prague());
@@ -308,7 +288,7 @@ mod tests {
             ("a string, not a list", alloy_rlp::encode(Bytes::from(vec![0x11; 40]))),
             ("truncated", good[..good.len() - 1].to_vec()),
             ("a truncated field", list(&[vec![0xa0, 0x01]])),
-            // A 4-byte payload must use the short list form `0xc4`.
+            // Must use the short list form `0xc4`.
             ("non-canonical list length", [vec![0xf8, 0x04], vec![0x80; 4]].concat()),
         ];
         for (case, bytes) in cases {
@@ -366,7 +346,6 @@ mod tests {
         }
     }
 
-    /// Decoding a witness rejects a malformed raw header the same way, as an RLP error.
     #[test]
     fn rlp_decoding_rejects_a_malformed_raw_header() {
         let mut short = fields(&Header::default());
@@ -376,7 +355,6 @@ mod tests {
             RawL1Header::decode(&mut encoded.as_slice()),
             Err(alloy_rlp::Error::Custom("raw L1 header has too few fields"))
         );
-        // A list where the byte string belongs.
         let encoded = alloy_rlp::encode(prague());
         assert_eq!(
             RawL1Header::decode(&mut encoded.as_slice()),
@@ -384,9 +362,7 @@ mod tests {
         );
     }
 
-    /// A real Ethereum mainnet header, pinned in `testdata/mainnet_header_26155639.json`: block
-    /// `0x18f1a77` as `eth_getBlockByNumber` served it, `raw` being the RLP list of its 21 header
-    /// fields.
+    /// Mainnet block `0x18f1a77` as `eth_getBlockByNumber` served it, with its raw header.
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct MainnetHeader {
@@ -398,9 +374,6 @@ mod tests {
         raw: Bytes,
     }
 
-    /// The node reads a real mainnet header at Ethereum's positions: the raw bytes hash to the
-    /// reported block hash, and parent hash, state root, number and timestamp are the reported
-    /// ones.
     #[test]
     fn decodes_a_real_mainnet_header() {
         let fixture: MainnetHeader =
@@ -427,7 +400,6 @@ mod tests {
         assert_eq!(RawL1Header::from(&decoded), header, "alloy re-encodes the same bytes");
     }
 
-    /// The positions are Ethereum's: an empty post-Prague mainnet-shaped header pins them.
     #[test]
     fn field_positions_are_ethereums() {
         assert_eq!(

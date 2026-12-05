@@ -1,8 +1,5 @@
-//! V6 execution-only DA codec, bounded before parsing or allocating messages.
-//!
-//! Public bytes are exactly `0x06 || zlib(rlp([ExecutionBlock, ...]))`.
-//! Original envelopes, Comet headers, certificates and evidence remain private inputs. One
-//! complete zlib stream and canonical RLP are required before any execution block is imported.
+//! V6 execution-only DA codec, `0x06 || zlib(rlp([ExecutionBlock, ...]))`, bounded before
+//! parsing or allocating. Envelopes, Comet headers and certificates stay private inputs.
 
 use crate::{
     error::{LanderError, Result},
@@ -21,8 +18,7 @@ use alloy_rlp::{Decodable, Header};
 use prost::Message;
 use tendermint_proto::v0_38::types::Commit as RawCommit;
 
-/// Apply fixed public DA ceilings before parsing/allocation; lower operator budgets may refuse
-/// work for capacity but cannot redefine guest validity.
+/// Apply fixed public DA ceilings; lower operator budgets refuse work but never change validity.
 pub(crate) fn bounded_limits(limits: &Limits) -> Result<Limits> {
     limits.validate()?;
     Ok(Limits {
@@ -54,9 +50,6 @@ impl TryFrom<&CertifiedBlock> for PublishedBlock {
 }
 
 /// Encode complete, consecutive certified blocks as their execution-only projections.
-///
-/// The RLP list is bounded by `max_decompressed_bytes` before it is allocated; the compressed
-/// payload, version byte included, by `max_payload_bytes`.
 #[cfg(test)]
 pub(crate) fn encode(blocks: &[CertifiedBlock], limits: &Limits) -> Result<Vec<u8>> {
     let limits = bounded_limits(limits)?;
@@ -88,19 +81,17 @@ fn compressed_payload(compressed: Vec<u8>, limits: &Limits) -> Result<Vec<u8>> {
 }
 
 /// An upper bound on [`compress`]'s output for a `list_len`-byte list: the version byte plus
-/// deflate's worst case, which stores incompressible input with a few bytes of overhead per block
-/// (zlib bounds it by `n + n/4096 + n/16384 + n/2^25 + 13`). Prefix selection accepts a list whose
-/// bound already fits without compressing it.
+/// zlib's worst case `n + n/4096 + n/16384 + n/2^25 + 13`. A list whose bound fits needs no
+/// trial compression.
 pub(crate) const fn payload_bound(list_len: usize) -> usize {
     list_len.saturating_add(list_len / 256).saturating_add(64)
 }
 
-/// The most canonical block and commit protobuf bytes one batch retains as private witnesses: a
-/// quarter of the journal bound, before their base64 journal encoding.
+/// Bound on a batch's private block and commit protobuf bytes: a quarter of the journal bound,
+/// before base64.
 pub(crate) const MAX_PRIVATE_BYTES: usize = crate::batch::MAX_JOURNAL_BYTES as usize / 4;
 
-/// A V6 payload's RLP list, built one validated block at a time so prefix selection checks and
-/// encodes each block once rather than once per candidate prefix.
+/// A V6 payload's RLP list, built one validated block at a time so each block is encoded once.
 #[derive(Debug)]
 pub(crate) struct PayloadList {
     /// Bounds applied to every appended block and to the whole list.
@@ -204,10 +195,8 @@ impl PayloadList {
     }
 }
 
-/// Bound one block and certificate without retaining a complete backlog or encoding its payload.
-///
-/// The prepared batch keeps both protobufs as proof witnesses, so they stay bounded even though
-/// only the header and execution are published.
+/// Bound one block and certificate; both protobufs are kept as proof witnesses, so they are
+/// bounded although only the execution is published.
 pub(crate) fn check_message_limits(pair: &CertifiedBlock, limits: &Limits) -> Result<()> {
     let commit = RawCommit::from(pair.commit.clone());
     if pair.raw_block.len() > limits.max_message_bytes ||
@@ -221,8 +210,7 @@ pub(crate) fn check_message_limits(pair: &CertifiedBlock, limits: &Limits) -> Re
     Ok(())
 }
 
-/// Parse bounded canonical framing and consecutive execution links only. This structural helper
-/// does not establish Etna validity; authenticated import and journal replay use `decode_landed`.
+/// Parse canonical framing and execution links only, not Etna validity (see `decode_landed`).
 pub(crate) fn decode(payload: &[u8], limits: &Limits) -> Result<Vec<PublishedBlock>> {
     let limits = bounded_limits(limits)?;
     if payload.len() > limits.max_payload_bytes {
@@ -276,8 +264,7 @@ pub(crate) fn decode(payload: &[u8], limits: &Limits) -> Result<Vec<PublishedBlo
     Ok(blocks)
 }
 
-/// Public L1 checkpoint interval whose entire execution DA is being recovered.
-/// The caller authenticates these fields and the ordered blob hashes on finalized canonical L1.
+/// A landed L1 checkpoint interval, authenticated by the caller on finalized L1.
 #[derive(Clone, Copy, Debug)]
 pub struct LandedRange {
     /// Height immediately before this landing; not an operator-selected start.
@@ -292,8 +279,7 @@ pub struct LandedRange {
     pub last_state_root: alloy_primitives::B256,
 }
 
-/// Decode execution DA for exactly one authenticated L1 landing interval.
-/// Blob/hash authentication and L1 finality remain the caller's responsibility.
+/// Decode execution DA for exactly one landing interval; the caller authenticates the blobs.
 pub fn decode_landed(payload: &[u8], range: &LandedRange) -> Result<Vec<PublishedBlock>> {
     let count = range
         .last_height
@@ -302,8 +288,7 @@ pub fn decode_landed(payload: &[u8], range: &LandedRange) -> Result<Vec<Publishe
         .ok_or_else(|| LanderError::Encoding("invalid landed checkpoint interval".into()))?;
     let max_blocks = usize::try_from(count)
         .map_err(|_| LanderError::Capacity("landed checkpoint interval exceeds usize".into()))?;
-    // The authenticated L1 landing already enforces count <= deployed maxBatchBlocks.
-    // Recovery uses fixed protocol ceilings, not a source node's operator max-blocks.
+    // L1 already enforced maxBatchBlocks; use protocol ceilings, not operator limits.
     let limits = Limits {
         max_blocks,
         max_blobs: crate::blob::MAX_LANDING_BLOBS,
@@ -333,10 +318,8 @@ pub fn decode_landed(payload: &[u8], range: &LandedRange) -> Result<Vec<Publishe
     Ok(blocks)
 }
 
-/// Enforce context-free Etna admission rules before authenticated DA import or reconstruction:
-/// the ABCI app's raw block size limit ([`abci::app::check_execution_size`]) and its fixed header
-/// fields ([`abci::rules::check_fixed_fields`]), with a base fee and a parent beacon block root.
-/// Certificate, committee, anchor and deterministic header validation remain the builder's job.
+/// Enforce the context-free Etna rules: block size and fixed header fields. Contextual checks are
+/// the builder's.
 pub(crate) fn validate_execution(block: &abci::ExecutionBlock) -> Result<()> {
     abci::app::check_execution_size(block).map_err(|e| LanderError::Capacity(e.to_string()))?;
     let header = &block.header;
@@ -357,8 +340,7 @@ fn rlp_error(error: alloy_rlp::Error) -> LanderError {
     LanderError::Encoding(format!("malformed batch RLP: {error}"))
 }
 
-/// Authenticate the original private envelope and paired block identity before projection.
-/// Signatures are verified separately against authenticated committee context.
+/// Authenticate the private envelope and block identity; signatures are verified elsewhere.
 pub(crate) fn validate_pair(pair: &CertifiedBlock) -> Result<abci::EtnaEnvelope> {
     pair.block_proto()?;
     let height = pair.block.header.height.value();
@@ -381,8 +363,7 @@ pub(crate) fn validate_pair(pair: &CertifiedBlock) -> Result<abci::EtnaEnvelope>
         .map_err(|e| LanderError::Encoding(format!("invalid envelope at height {height}: {e}")))
 }
 
-/// Check public framing and Comet/EL chain links. This does not authenticate omitted witnesses,
-/// signatures or the projection against data_hash; that is the landing proof's responsibility.
+/// Check public framing and Comet/EL chain links; the landing proof authenticates the rest.
 fn validate_published(
     block: &PublishedBlock,
     previous: Option<(u64, alloy_primitives::B256)>,
@@ -410,9 +391,8 @@ mod tests {
         BlockId as RawBlockId, Header as RawHeader, PartSetHeader as RawPartSetHeader,
     };
 
-    /// DATA-5.2-5 (5.a, 5.e) and CONS-3.4-13: an executionBlock of exactly 124,000 bytes, its
-    /// RLP list header and every transaction byte string counted, lands; one of 124,001 does
-    /// not. The other mutations break Etna's execution-header shape.
+    /// DATA-5.2-5: an executionBlock of exactly 124,000 bytes (RLP headers counted) lands;
+    /// 124,001 does not.
     #[test]
     fn v1_landed_import_rejects_oversize_and_non_unzen_execution() {
         let original = abci::EtnaEnvelope::decode(&chain(1)[0].block.data[0]).unwrap().block;
@@ -769,8 +749,7 @@ mod tests {
     fn height_one_native_private_last_block_id_preserves_go_shape() {
         let blocks = chain(1);
         let mut go = RawHeader::from(blocks[0].block.header.clone());
-        // Go's nullable=false BlockID/PartSetHeader are present even when empty; the domain
-        // adapter maps them to `None`, which is the only published form.
+        // Empty Go BlockID/PartSetHeader map to `None`, the only published form.
         go.last_block_id = Some(RawBlockId {
             hash: Vec::new(),
             part_set_header: Some(RawPartSetHeader { total: 0, hash: Vec::new() }),
@@ -920,8 +899,7 @@ mod tests {
         assert!(encoding_error(decode(&uncompressed, &limits())).contains("zlib"));
     }
 
-    /// DATA-5.2-3 (vector 3.d): each payload item is the executionBlock list itself, encoded
-    /// once; a payload whose items are byte strings holding those encodings is refused.
+    /// DATA-5.2-3: items wrapped as byte strings are refused.
     #[test]
     fn payload_items_that_wrap_the_execution_block_in_a_byte_string_are_rejected() {
         let blocks = chain(2);
@@ -936,9 +914,7 @@ mod tests {
         assert!(decode(&frame(VERSION, &wrapped), &limits()).is_err());
     }
 
-    /// DATA-5.2-6 (vectors 6.c, 6.d): the zlib stream is not re-encoded. Streams made with other
-    /// compressor settings, stored blocks included, decode to the same canonical RLP and are
-    /// accepted.
+    /// DATA-5.2-6: streams from any compressor settings, stored blocks included, are accepted.
     #[test]
     fn any_zlib_stream_of_the_canonical_list_is_accepted() {
         use flate2::{Compression, write::ZlibEncoder};

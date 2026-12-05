@@ -30,15 +30,13 @@ use crate::{
 };
 
 alloy::sol! {
-    /// SignalService's checkpoint read, which authenticates the state root of the Unzen
-    /// checkpoint at S.
+    /// SignalService's checkpoint read, which authenticates the Unzen state root at S.
     interface ISwitchCheckpointStore {
         /// Unzen's settled execution checkpoint.
         struct Checkpoint {
             /// Settled execution height.
             uint48 blockNumber;
-            /// The writer's hash, which the root-only SignalService returns as zero at every
-            /// height; never read.
+            /// Always zero from the root-only SignalService; never read.
             bytes32 blockHash;
             /// Settled execution state root.
             bytes32 stateRoot;
@@ -53,22 +51,20 @@ const REFERENCE_WINDOW: u64 = 8191;
 /// EIP-2935 system contract, matching the Inbox's pinned reference-hash resolver.
 const HISTORY_STORAGE_ADDRESS: Address =
     alloy_primitives::address!("0000f90827f1c53a10cb7a02335b175320002935");
-/// The recent-window branch uses the EVM BLOCKHASH opcode rather than the history contract.
+/// Within this many blocks the Inbox uses BLOCKHASH rather than the history contract.
 const BLOCKHASH_WINDOW: u64 = 256;
 /// Bounds a long-outage reference chain before allocating or issuing its reads.
 pub(crate) const MAX_REFERENCE_HEADERS: u64 = 131_072;
 
 /// Whether the reference is older than the pinned Inbox's EIP-2935 window at this L1 block.
-/// The caller separately checks that a reference is in the past and its hash is readable.
 pub(crate) fn reference_expired(reference: u64, at_block: u64) -> bool {
     at_block.saturating_sub(reference) > REFERENCE_WINDOW
 }
 
-/// The oldest L1 block of the reference chain from the tip `tip` down to the oldest of
-/// `anchors`, the anchors the batch's blocks use: `Safety` without anchors, `Temporary` while
-/// `tip` is below the newest anchor, and `Capacity` for a chain of more than `max_headers`
-/// headers. Anchors never regress, so the oldest is the first block's, and no shorter batch from
-/// the same checkpoint shortens the chain.
+/// The oldest L1 block of the reference chain from `tip` down to the oldest of `anchors`.
+///
+/// `Safety` without anchors, `Temporary` while `tip` is below the newest anchor, `Capacity` for
+/// more than `max_headers` headers. Anchors never regress, so a shorter batch cannot shorten it.
 pub(crate) fn reference_floor(anchors: &[AnchorState], tip: u64, max_headers: u64) -> Result<u64> {
     let min = anchors
         .iter()
@@ -102,8 +98,7 @@ pub struct ParentContext {
 /// What the deployment reads establish about the executing Inbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Deployment {
-    /// The Inbox's `maxBatchBlocks`: the most blocks one landing may cover, above which it reverts
-    /// `BatchTooLarge`.
+    /// The Inbox's `maxBatchBlocks`; a larger landing reverts `BatchTooLarge`.
     pub max_batch_blocks: u64,
 }
 
@@ -114,9 +109,8 @@ pub trait LandingSource: Send + Sync {
     async fn snapshot(&self) -> Result<LandingSnapshot>;
     /// Authenticate the checkpoint's EL parent and its preceding timestamp.
     async fn parent_header(&self, snapshot: &LandingSnapshot) -> Result<ParentContext>;
-    /// Retain the raw L2 state at S of the proxy `proxy`, the L2 SignalService or the
-    /// `EtnaStaking` proxy, that the first switching proof carries: its EIP-1967 implementation
-    /// slot's proof. The builder verifies it.
+    /// The EIP-1967 implementation slot proof of `proxy` at S, carried by the first switching
+    /// proof; the builder verifies it.
     async fn start_proxy_witness(
         &self,
         _snapshot: &LandingSnapshot,
@@ -126,24 +120,19 @@ pub trait LandingSource: Send + Sync {
     }
     /// Read an untrusted public execution header; the builder verifies checkpoint ancestry.
     async fn execution_header(&self, number: u64) -> Result<Header>;
-    /// The anchor of the generation's start o, the parent anchor of o + 1: R after a recovery,
-    /// `L1_0` at generation zero, with its anchor slots proven under its own L1 header. o + 1
-    /// always carries its own anchor witness, so only its number serves a block rule.
+    /// The anchor of the generation's start o (R after a recovery, `L1_0` at generation zero).
+    /// Only its number serves a block rule.
     async fn origin_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState>;
-    /// Prove the fixed starting Inbox facts, the start record, configuration hash, slot 282 and
-    /// `generation`'s origin record ([`starting_slots`]), under the batch's reference header
-    /// `reference`, read pinned to its canonical hash. The builder verifies them with
-    /// [`verify_starting_inbox`].
+    /// Proof of [`starting_slots`] under `reference`, read pinned to its canonical hash; the
+    /// builder verifies it with [`verify_starting_inbox`].
     async fn starting_inbox_witness(
         &self,
         reference: &RawL1Header,
         generation: u64,
     ) -> Result<AnchorWitness>;
-    /// The fallback key list whose hash is `hash`, as the Inbox stored it, read at the L1 block
-    /// with hash `at` and number `at_number`, the block that stored it or a later one; the log
-    /// scan reaches down to `from_block` ([`abci::fallback::fetch_fallback_keys`]). The list
-    /// hashes to `hash`. One the L1 cannot give, or a failed read, is
-    /// [`LanderError::Temporary`], never `Safety`: the fault is the node's own L1.
+    /// The fallback key list hashing to `hash`, read at L1 block `at` (number `at_number`) with a
+    /// log scan down to `from_block`. Any failure is [`LanderError::Temporary`], never `Safety`:
+    /// the fault is the node's own L1.
     async fn fallback_keys(
         &self,
         hash: B256,
@@ -151,24 +140,18 @@ pub trait LandingSource: Send + Sync {
         at_number: u64,
         from_block: u64,
     ) -> Result<FallbackKeys>;
-    /// The `EtnaStaking` proxy's account proof and its storage proofs of `slots` in the
-    /// post-state of the L2 block whose hash is `block_hash`, read pinned to that canonical hash
-    /// and unverified: [`verify_staking_witness`] checks them under that block's state root. A
-    /// read the L2 refuses or fails, such as one of state it has pruned, is
+    /// Unverified `EtnaStaking` proofs of `slots` after L2 block `block_hash`, pinned to that
+    /// hash ([`verify_staking_witness`] checks them). A failed read, e.g. pruned state, is
     /// [`LanderError::Temporary`].
     async fn staking_witness(&self, block_hash: B256, slots: &[B256]) -> Result<AccountWitness>;
-    /// Fetch the descending raw L1 headers from the reference tip, the finalized block below
-    /// the snapshot, down to the oldest consumed anchor, failing as [`reference_floor`] does
-    /// with `MAX_REFERENCE_HEADERS`. Fetch only: the caller verifies the links and anchors with
-    /// [`crate::batch::verify_reference_chain`] and the tip with [`Self::validate_reference`].
+    /// Descending raw L1 headers from the finalized tip below the snapshot down to the oldest
+    /// anchor ([`reference_floor`]). Fetch only: the caller verifies links, anchors and tip.
     async fn reference(
         &self,
         snapshot: &LandingSnapshot,
         anchors: &[AnchorState],
     ) -> Result<Vec<RawL1Header>>;
-    /// Authenticate V1 initialization and the deployment, whose `configHash()` must be the hash
-    /// of the built-in L2 chain id, `EtnaStaking` proxy and U, and read the Inbox's
-    /// `maxBatchBlocks`.
+    /// Authenticate the V1 deployment and its `configHash()`, and read `maxBatchBlocks`.
     async fn deployment(&self, snapshot: &LandingSnapshot) -> Result<Deployment>;
     /// The canonical L1 hash at a requested number, including receipt blocks.
     async fn canonical_hash(&self, number: u64) -> Result<B256>;
@@ -235,10 +218,9 @@ impl RpcLandingSource {
         self
     }
 
-    /// Whether the head may be re-read after an Inbox proof that does not verify under the head's
-    /// own header ([`HEAD_PROOF_GRACE`]). Both proofs of one snapshot share `deadline`, which the
-    /// first such observation starts: `true` after a retry pause while it runs, `false` once it has
-    /// elapsed. A nonzero grace always permits at least one re-read, even after a slow response.
+    /// Whether the head may be re-read after an unverifiable Inbox proof ([`HEAD_PROOF_GRACE`]).
+    /// Both proofs of one snapshot share `deadline`, started by the first such observation; a
+    /// nonzero grace always permits at least one re-read.
     async fn reread_within_grace(
         &self,
         deadline: &mut Option<tokio::time::Instant>,
@@ -293,13 +275,10 @@ impl RpcLandingSource {
     }
 }
 
-/// How long to re-read the head after first observing an Inbox proof that does not verify under
-/// its header. Initial RPC latency cannot consume the grace before inconsistency is observed.
+/// How long to re-read the head after first seeing an Inbox proof that fails under its header.
 ///
-/// An endpoint can answer the head's proofs from state the next block is still extending: anvil
-/// stores block `n`'s state only when it starts mining `n + 1`, so a transaction being mined
-/// leaks into `n`'s proofs until `n + 1` appears. The lander acts on no unverified data, so
-/// re-reading only delays the safety stop for an endpoint that stays inconsistent.
+/// Some endpoints (anvil) answer block `n`'s proofs from state `n + 1` is still extending.
+/// Re-reading only delays the safety stop for an endpoint that stays inconsistent.
 pub const HEAD_PROOF_GRACE: Duration = Duration::from_secs(5);
 /// Pause between head re-reads within the grace.
 const HEAD_PROOF_RETRY: Duration = Duration::from_millis(100);
@@ -443,8 +422,7 @@ impl LandingSource for RpcLandingSource {
             .await
     }
 
-    /// One EIP-1186 read of the starting slots at the reference hash, beside the reference's
-    /// own raw header.
+    /// One EIP-1186 read of the starting slots at the reference hash.
     async fn starting_inbox_witness(
         &self,
         reference: &RawL1Header,
@@ -462,9 +440,7 @@ impl LandingSource for RpcLandingSource {
         Ok(AnchorWitness { l1_header: reference.clone(), inbox })
     }
 
-    /// Runs [`fetch_fallback_keys`] on the own L1 endpoint. Its failures are the node's own L1:
-    /// [`LanderError::Temporary`], naming only the hash, as RPC errors can carry endpoint
-    /// credentials.
+    /// Errors name only the hash: RPC errors can carry endpoint credentials.
     async fn fallback_keys(
         &self,
         hash: B256,
@@ -477,8 +453,7 @@ impl LandingSource for RpcLandingSource {
             .map_err(|_| LanderError::Temporary(format!("fallback key list {hash} unavailable")))
     }
 
-    /// One EIP-1186 read of the configured staking proxy on the public L2 endpoint, pinned with
-    /// EIP-1898's canonical hash selector.
+    /// One hash-pinned EIP-1186 read of the configured staking proxy.
     async fn staking_witness(&self, block_hash: B256, slots: &[B256]) -> Result<AccountWitness> {
         l2_staking_witness(&self.l2, self.params.staking, block_hash, slots).await
     }
@@ -503,10 +478,8 @@ impl LandingSource for RpcLandingSource {
         Ok(headers)
     }
 
-    /// Read the checked V1 getters and `maxBatchBlocks` at one canonical L1 block: five
-    /// `eth_call`s and no code read, since no rule pins the implementation. The configuration
-    /// hash must open to the built-in L2 chain id, staking proxy and U; an Inbox that commits
-    /// another staking proxy or U is another deployment.
+    /// Five `eth_call`s at one canonical L1 block; no code read, since no rule pins the
+    /// implementation.
     async fn deployment(&self, snapshot: &LandingSnapshot) -> Result<Deployment> {
         authenticate_snapshot(snapshot, &self.params)?;
         macro_rules! read {
@@ -583,15 +556,10 @@ impl LandingSource for RpcLandingSource {
     }
 }
 
-/// On a switching network, checks that the L1 SignalService checkpoint at S, which the Unzen
-/// Inbox saved and the start write read, is at S and holds the state root of the Inbox's start
-/// record, read at the snapshot's canonical L1 block. The SignalService stores only state roots
-/// and returns a zero hash, so its hash field is not read; the import checks S's hash against
-/// the EL header it installs. Checkpoint import at s = S needs it; a landing needs no Unzen
-/// read, because the start write `setOrigin`, sent by the designated multisig, takes its hash
-/// from the Unzen Inbox's finalized tip only once every Unzen proposal is closed and finalized,
-/// and the first landing checks S's header against that height and hash. A failed or reverted
-/// read is retryable; another height, another or a zero state root is a safety contradiction.
+/// On a switching network, checks that the L1 SignalService checkpoint at S holds the start
+/// record's state root. Only checkpoint import at s = S needs it; the hash field is always zero,
+/// so the import checks S's hash against the EL header. A failed read is retryable; a mismatch
+/// is `Safety`.
 pub(crate) async fn verify_start_checkpoint<L: AnchorSource + ?Sized>(
     l1: &L,
     params: &ChainParams,
@@ -634,9 +602,8 @@ pub(crate) async fn verify_start_checkpoint<L: AnchorSource + ?Sized>(
     Ok(())
 }
 
-/// Complete fixed Inbox slots authenticating the start, configuration, generation 0's origin
-/// record, checkpoint and the forced inclusion queue's head/tail. Slot 282 is not among them:
-/// a generation's forced inclusion delay and maximum anchor age come from its origin record.
+/// Fixed Inbox slots of the start, configuration, generation 0's origin, checkpoint and forced
+/// inclusion head/tail. Not slot 282: timing comes from the origin record.
 pub fn snapshot_slots() -> Vec<B256> {
     let mut slots = inbox::genesis_slots();
     slots.extend(inbox::anchor_slots());
@@ -645,12 +612,8 @@ pub fn snapshot_slots() -> Vec<B256> {
     slots
 }
 
-/// The fixed starting Inbox slots a batch proves under its reference header: the genesis slots
-/// (the start record and configuration hash, with generation 0's origin record) and
-/// `generation`'s five-word origin record (slot 290), which every proof authenticates and whose
-/// fifth word fixes the generation's forced inclusion delay and maximum anchor age. They hold no
-/// anchor slot, and no slot 282: each block's anchor witness proves the anchor slots under the
-/// block's own anchor.
+/// The starting Inbox slots a batch proves under its reference header: the genesis slots and
+/// `generation`'s origin record (slot 290). No anchor slot and no slot 282.
 pub fn starting_slots(generation: u64) -> Vec<B256> {
     let mut slots = inbox::genesis_slots();
     slots.extend(inbox::origin_slots(generation));
@@ -724,8 +687,7 @@ pub(crate) fn decode_snapshot(
     }
     let head_tail = word(inbox::FORCED_INCLUSION_HEAD_TAIL);
     let generation = word_u48(word(inbox::RECOVERY_GENERATION), 0);
-    // The three-word slot 285 record (STOR-B-9). A landing may end at any height (LAND-6.1-5),
-    // so the checkpoint and its actual parent are bounded only by the Etna start.
+    // Slot 285 record. A landing may end at any height, so only the Etna start bounds it.
     let record = inbox::LandingRecord::decode(
         inbox::landing_record_slots(height)
             .map(|slot| storage.get(slot).expect("verified landing slot")),
@@ -770,16 +732,11 @@ pub(crate) fn decode_snapshot(
     })
 }
 
-/// Verifies `witness`, the starting Inbox proof of a batch of the recovery generation
-/// `generation`, under the batch's reference header `reference`, the newest header of its
-/// reference chain, and returns the genesis record and `generation`'s origin record it proves.
+/// Verifies a batch's starting Inbox proof under its reference header and returns the genesis
+/// record and `generation`'s origin record.
 ///
-/// The witness must carry `reference` as its header and prove the configured Inbox's exact
-/// [`starting_slots`] under that header's state root, whose genesis slots must pass
-/// [`verify_genesis_inbox`], and the reference must be in `generation`. These words never change
-/// once written (slot 282, which an Inbox upgrade may rewrite, is not among them), so the
-/// reference proves the values every later block reads, under a root the reference chain
-/// authenticates. A proof that does not verify is `Safety`.
+/// These words are write-once (slot 282 is excluded), so the reference proves what every later
+/// block reads. Any failure is `Safety`.
 pub fn verify_starting_inbox(
     witness: &AnchorWitness,
     reference: &RawL1Header,
@@ -814,23 +771,17 @@ pub fn verify_starting_inbox(
     Ok((genesis, origin))
 }
 
-/// Verifies `witness`, the anchor witness of a batch's checkpoint p above its generation's start,
-/// against p's EL header `header`, and returns the anchor it proves.
+/// Verifies the anchor witness of checkpoint p against p's EL header and returns its anchor.
 ///
-/// The witness must verify under its own L1 header ([`verify_anchor_witness`]) and prove
-/// `generation`; `header`'s extraData must name `generation` and that L1 header's number as its
-/// anchor, and its `parentBeaconBlockRoot` must be that header's state root. p's EL header, whose
-/// hash the checkpoint's slot 285 record holds, so authenticates the root under which p's anchor
-/// proves its `minTotalStake` and `fallbackKeysHash`, with no L1 ancestry. Every failure is
-/// `Safety`.
+/// p's header (hash in slot 285) binds the anchor via extraData and `parentBeaconBlockRoot`, so
+/// no L1 ancestry is needed. Every failure is `Safety`.
 pub(crate) fn verify_checkpoint_anchor(
     witness: &AnchorWitness,
     header: &Header,
     generation: u64,
     inbox_address: Address,
 ) -> Result<AnchorState> {
-    // Only the deployment-core prefix is read, whatever ruleset p ran: the decoder refuses a
-    // fee-sharing byte other than 100, and the generation and anchor fields are checked here.
+    // Only the deployment-core prefix is read, whatever ruleset p ran.
     let extra = abci::rules::decode_extra_data_prefix(&header.extra_data)
         .map_err(|_| LanderError::Safety("EL checkpoint has invalid Etna extraData".into()))?;
     if extra.generation != generation {
@@ -858,12 +809,8 @@ pub(crate) fn verify_checkpoint_anchor(
     Ok(anchor)
 }
 
-/// The current generation's origin record as the snapshot authenticates it: a recovery
-/// generation's authenticated origin, or generation 0's record from the snapshot's own genesis
-/// proof under its header. Generation 0's record must keep the deployment bounds, a positive
-/// forced inclusion delay and a maximum anchor age of at least 1152 s, or it is `Configuration`;
-/// a recovery origin was held to them when its evidence was verified, and generation 0's record
-/// does not gate a later generation.
+/// The current generation's authenticated origin record. Generation 0's record out of the timing
+/// bounds is `Configuration`; a recovery origin was checked when its evidence was verified.
 pub(crate) fn snapshot_origin(snapshot: &LandingSnapshot) -> Result<OriginRecord> {
     match &snapshot.recovery {
         Some(origin) => Ok(OriginRecord {
@@ -896,9 +843,7 @@ pub(crate) fn snapshot_origin(snapshot: &LandingSnapshot) -> Result<OriginRecord
     }
 }
 
-/// The slots of one staking read at an L2 height: the candidate snapshot's words in
-/// [`staking::snapshot_slots`] order, then the live key-to-seat word of each address of
-/// `missing`, in its order.
+/// The slots of one staking read: the snapshot slots, then each `missing` key-to-seat slot.
 pub(crate) fn staking_slots(missing: &[Address]) -> Vec<B256> {
     staking::snapshot_slots()
         .into_iter()
@@ -906,18 +851,11 @@ pub(crate) fn staking_slots(missing: &[Address]) -> Vec<B256> {
         .collect()
 }
 
-/// Verifies `witness`, the staking proxy `staking`'s proofs at [`staking_slots`]`(missing)` in
-/// the post-state of L2 block `height`, under that block's state root `state_root`, and returns
-/// the candidate snapshot it proves and the live key-to-seat word of each address of `missing`.
+/// Verifies the staking proofs at [`staking_slots`] under `state_root` and returns the snapshot
+/// words and each `missing` key-to-seat word, unmasked.
 ///
-/// Every word is returned whole, never masked: the caller decides with them
-/// ([`abci::committee::decide`], [`staking::decode_seat`]). An address without an account holds
-/// no storage, as one without code holds no snapshot: when the account proof is a complete
-/// exclusion proof under the root, every word is zero, so the snapshot is not the height's own and
-/// the fallback keys sign. The witness must then claim the requested slots with zero values, as
-/// `eth_getProof` answers for an absent account. A witness that names another account or another
-/// slot list, claims a word the proofs do not give, or whose account or storage proofs do not
-/// verify, is [`LanderError::Safety`]: the caller authenticated the root.
+/// An absent account yields all-zero words (the fallback keys sign); its witness must claim the
+/// requested slots as zero. Any mismatch is [`LanderError::Safety`]: the root is authenticated.
 pub(crate) fn verify_staking_witness(
     state_root: B256,
     staking: Address,
@@ -958,10 +896,8 @@ pub(crate) fn verify_staking_witness(
     Ok((words, seats))
 }
 
-/// The fallback key list whose hash is `hash`, read from `l1` at the block with hash `at` and
-/// number `at_number`, the block that stored it or a later one ([`LandingSource::fallback_keys`],
-/// whose log scan reaches block 0). A list the L1 cannot give is [`LanderError::Temporary`]; one
-/// that hashes elsewhere is refused as `Safety`.
+/// The fallback key list hashing to `hash`, scanned from block 0; a list hashing elsewhere is
+/// `Safety`.
 pub(crate) async fn obtain_fallback_list<L: LandingSource + ?Sized>(
     l1: &L,
     hash: B256,
@@ -978,11 +914,7 @@ pub(crate) async fn obtain_fallback_list<L: LandingSource + ?Sized>(
     Ok(keys)
 }
 
-/// The `EtnaStaking` proxy `staking`'s account proof and its storage proofs of `slots` in the
-/// post-state of the L2 block whose hash is `block_hash`, read from `l2` with `eth_getProof`
-/// pinned to that canonical hash, and unverified: [`verify_staking_witness`] checks them under
-/// that block's state root. A failed read, such as one of state the L2 has pruned, is
-/// [`LanderError::Temporary`].
+/// Unverified `eth_getProof` of `staking` at `slots`, pinned to L2 block `block_hash`.
 pub async fn l2_staking_witness(
     l2: &RootProvider,
     staking: Address,
@@ -1102,8 +1034,7 @@ pub fn authenticate_snapshot(snapshot: &LandingSnapshot, params: &ChainParams) -
     Ok(())
 }
 
-/// Preserves recovery acquisition failures as retryable without trusting unauthenticated hints.
-/// An EL that has not yet taken the settled block at c is such a failure too.
+/// Maps recovery errors; acquisition failures, including an EL without block c, are retryable.
 fn recovery_error(error: abci::recovery::RecoveryError) -> LanderError {
     match error {
         abci::recovery::RecoveryError::Unavailable(_) |

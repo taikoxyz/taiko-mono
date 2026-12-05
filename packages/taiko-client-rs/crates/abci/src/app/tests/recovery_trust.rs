@@ -1,8 +1,5 @@
-//! Checkpoint trust in a recovery generation (g ≥ 1): a session authenticates the recovery
-//! evidence once, when it is established (RECOV-8.4-2, SYNC-9-4), and then follows the own
-//! finalized L1 view exactly as generation zero does (SYNC-9-6a). A larger generation revokes a
-//! following session while the process keeps running (RECOV-8-15) and halts a startup or
-//! signer-session check (RECOV-8-16).
+//! Checkpoint trust in a recovery generation (g ≥ 1): RECOV-8.4-2, SYNC-9-4, SYNC-9-6a,
+//! RECOV-8-15 and RECOV-8-16.
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -28,8 +25,7 @@ const C: u64 = 6;
 /// A checkpoint above c that a recovered node has not reached, with its EL and Comet hashes.
 const AHEAD: (u64, [B256; 2]) = (12, [B256::repeat_byte(0x12), B256::repeat_byte(0x13)]);
 
-/// Generation 1 recovered at c ([`recovery_fixture`]) after `InitChain`, with the latest
-/// checkpoint c at the finalized L1 block 120. Its trust session is still acquiring.
+/// Generation 1 after `InitChain` at c, checkpointed at L1 block 120; trust still acquiring.
 async fn recovered(dir: &Path) -> (Fixture, RecoveryWitness, App<MockL1, MockEngine>) {
     let (fx, l1, engine, w) = recovery_fixture(1, C, 1);
     checkpoint(&fx, &l1, &w, C, retained(&w), 1);
@@ -46,7 +42,7 @@ async fn trusted(dir: &Path) -> (Fixture, RecoveryWitness, App<MockL1, MockEngin
     (fx, w, app)
 }
 
-/// Asserts that `app` is ready at c with c + 1 as its eligible height: signing is open.
+/// Asserts that `app` is ready at c with c + 1 as its eligible height.
 fn assert_trusted_at_origin(app: &App<MockL1, MockEngine>, when: &str) {
     let snapshot = app.trust.snapshot();
     assert!(snapshot.is_ready(), "{when}: {:?}", snapshot.reason);
@@ -54,8 +50,7 @@ fn assert_trusted_at_origin(app: &App<MockL1, MockEngine>, when: &str) {
     assert_eq!(snapshot.eligible_height, Some(C + 1), "{when}");
 }
 
-/// Makes the L1 block `number` final with block 120's state: the same latest checkpoint and
-/// generation at a newer finalized block, so the follow path reads it in full.
+/// Finalizes L1 block `number` with block 120's state, so the follow path reads it in full.
 fn advance(app: &App<MockL1, MockEngine>, number: u64) {
     let state = app.l1().state().states[&120].clone();
     app.l1().insert_block(l1_header(number, Fixture::l1_timestamp(number)), state);
@@ -65,10 +60,7 @@ fn advance(app: &App<MockL1, MockEngine>, number: u64) {
 /// One way the own L1 fails, by name, and how to make the mock L1 fail that way.
 type Flap = (&'static str, fn(&MockL1));
 
-/// The ways the own L1 fails or lags on the reads the trust worker makes, each the kind of read
-/// a recovery evidence check makes (the finalized number, the canonical hashes of L1_0, R and
-/// the historical anchor, a header, the Inbox proof of the origin record) or one that times
-/// out, and an own L1 whose finalized view is behind R.
+/// One failure per read kind of the recovery evidence check, a timeout, and a view behind R.
 fn flaps() -> [Flap; 8] {
     fn down(what: &str) -> L1Error {
         L1Error::Rpc(format!("{what} unavailable"))
@@ -99,9 +91,6 @@ fn heal(l1: &MockL1) {
     l1.delay = None;
 }
 
-/// A trusted recovery generation's snapshot names, in its recovery origin, the
-/// `fallbackKeysHash` its origin record holds, whose keys sign c + 1 and c + 2; the wire has no
-/// committee hash.
 #[tokio::test]
 async fn recovery_origin_reports_the_origin_hash() {
     let dir = tempfile::tempdir().unwrap();
@@ -119,9 +108,7 @@ async fn recovery_origin_reports_the_origin_hash() {
     assert!(wire["recovery_origin"].get("committee_hash").is_none());
 }
 
-/// SYNC-9-6a 6a.g, RECOV-8-5: a ready recovery generation whose own L1 fails, times out or lags
-/// on any read keeps its matched result: signing stays open in the same session and nothing
-/// halts. Each read fails while a newer finalized block is to be followed.
+/// SYNC-9-6a 6a.g, RECOV-8-5: each read fails while a newer finalized block is to be followed.
 #[tokio::test(start_paused = true)]
 async fn a_ready_recovery_generation_keeps_its_matched_result_while_l1_flaps() {
     let dir = tempfile::tempdir().unwrap();
@@ -144,10 +131,8 @@ async fn a_ready_recovery_generation_keeps_its_matched_result_while_l1_flaps() {
     assert_eq!(app.trust.snapshot().session_id, session);
 }
 
-/// SYNC-9-7 7.a/7.e: an acquiring recovery session whose own L1 fails, times out or lags
-/// on its evidence check stays acquiring with the reason, halts nothing and becomes ready once
-/// the own L1 answers. An own L1 that falls behind R after the check waits as well: below R its
-/// Inbox still shows the older generation, which is missing data, not a contradiction.
+/// SYNC-9-7 7.a/7.e: below R the Inbox still shows the older generation, which is missing
+/// data, not a contradiction.
 #[tokio::test(start_paused = true)]
 async fn an_acquiring_recovery_session_waits_through_l1_flaps() {
     let dir = tempfile::tempdir().unwrap();
@@ -170,9 +155,8 @@ async fn an_acquiring_recovery_session_waits_through_l1_flaps() {
         app.trust.begin_session();
     }
 
-    // The evidence check reads the finalized number twice (its own view and the historical
-    // anchor's); the latest-checkpoint read then fails, so the session checked its evidence but
-    // observed nothing yet. Then the own L1 fails over to a node behind R.
+    // The evidence check reads the finalized number twice; the third read, the latest
+    // checkpoint's, fails. Then the own L1 fails over to a node behind R.
     app.l1().state().finalized_script.extend([Ok(120), Ok(120), Err(L1Error::Rpc("lost".into()))]);
     app.refresh_trust().await.unwrap();
     waits(&app, "latest checkpoint unavailable");
@@ -186,10 +170,8 @@ async fn an_acquiring_recovery_session_waits_through_l1_flaps() {
     assert_trusted_at_origin(&app, "back at 120");
 }
 
-/// A session authenticates the recovery evidence once: a closed session catching up reads
-/// nothing of it again, and a ready one reads only what generation zero's follow path does:
-/// the finalized number while it is unchanged, the latest checkpoint at a newer one. A new
-/// signer session checks the evidence again.
+/// After the check a session reads only what generation zero's follow path does; a new signer
+/// session checks again.
 #[tokio::test]
 async fn a_recovery_session_authenticates_its_evidence_once() {
     let dir = tempfile::tempdir().unwrap();
@@ -236,9 +218,7 @@ async fn a_recovery_session_authenticates_its_evidence_once() {
     assert!(app.l1().calls()[before..].contains(&L1Call::CanonicalHash(r)), "R checked again");
 }
 
-/// SYNC-9-7 7.b, RECOV-8.4-2: recovery evidence the own finalized L1 view contradicts, R no
-/// longer canonical at startup or the historical anchor off-chain at a new signer session, is a
-/// safety halt with the fatal record.
+/// SYNC-9-7 7.b, RECOV-8.4-2: R off-chain at startup, or the historical anchor at a new session.
 #[tokio::test]
 async fn a_recovery_evidence_contradiction_halts_at_a_session_check() {
     for reconnect in [false, true] {
@@ -250,8 +230,7 @@ async fn a_recovery_evidence_contradiction_halts_at_a_session_check() {
         }
         let retained = app.store.load_recovery_bootstrap().unwrap().unwrap();
         let w = retained.verify(&fx.params).unwrap().witness;
-        // The check reads the canonical hashes of the retained witness's L1_0, R and finalized
-        // headers and of the current finalized block, then the historical anchor's.
+        // Canonical hashes in read order: L1_0, R, finalized, current, then the anchor's.
         let mut answers = vec![w.genesis.l1_header.hash()];
         let expected = if reconnect {
             let current = app.l1().state().headers[&120].hash();
@@ -272,9 +251,8 @@ async fn a_recovery_evidence_contradiction_halts_at_a_session_check() {
     }
 }
 
-/// SYNC-9-7 7.b: from R on the Inbox generation never decreases, so a following recovery
-/// session whose own finalized view at or after R shows a smaller one halts for safety. (Below
-/// R it is a lagging view: see [`an_acquiring_recovery_session_waits_through_l1_flaps`].)
+/// SYNC-9-7 7.b: from R on the Inbox generation never decreases; below R see
+/// [`an_acquiring_recovery_session_waits_through_l1_flaps`].
 #[tokio::test]
 async fn a_smaller_generation_at_or_after_r_halts_a_following_recovery_session() {
     let dir = tempfile::tempdir().unwrap();
@@ -289,8 +267,7 @@ async fn a_smaller_generation_at_or_after_r_halts_a_following_recovery_session()
     assert!(app.store.fatal_evidence().unwrap().is_some());
 }
 
-/// Asserts that the store in `dir` holds the generic fatal record and that a restart over it
-/// refuses (RECOV-8-16).
+/// Asserts that `dir` holds the fatal record and a restart over it refuses (RECOV-8-16).
 fn assert_restart_refused(fx: &Fixture, dir: &Path) {
     assert!(Store::volatile(dir.into()).fatal_evidence().unwrap().is_some());
     let restart = App::new(
@@ -303,11 +280,8 @@ fn assert_restart_refused(fx: &Fixture, dir: &Path) {
     assert!(matches!(restart, Err(AbciError::SafetyHalt(_))));
 }
 
-/// SYNC-9-6a 6a.l/6a.m, RECOV-8-14/8-15 15.d, RECOV-8.2-5: a recovery generation that follows
-/// the own finalized L1 view, ready or catching up to a newer checkpoint, revokes its trust
-/// when that view shows a larger `recoveryGeneration`, also after a failed read: `/trust`
-/// reports halted, the chain is superseded, a reconnect cannot reopen it, the process keeps
-/// running and the next start refuses.
+/// SYNC-9-6a 6a.l/6a.m, RECOV-8-14/8-15 15.d, RECOV-8.2-5: ready or catching up, also after a
+/// failed read; the process keeps running.
 #[tokio::test(start_paused = true)]
 async fn a_larger_generation_revokes_a_following_recovery_session() {
     for pending in [false, true] {
@@ -335,8 +309,7 @@ async fn a_larger_generation_revokes_a_following_recovery_session() {
     }
 }
 
-/// RECOV-8-16 16.b: a startup or signer-session trust check of a recovery generation that finds
-/// a larger Inbox generation is a safety halt with the fatal record.
+/// RECOV-8-16 16.b
 #[tokio::test]
 async fn a_larger_generation_at_a_recovery_session_check_halts() {
     for reconnect in [false, true] {
@@ -357,10 +330,8 @@ async fn a_larger_generation_at_a_recovery_session_check_halts() {
     }
 }
 
-/// The process behaviour of the two outcomes, through the app worker: a following recovery
-/// session that sees a larger generation is revoked and the worker keeps running without the
-/// halt hook (RECOV-8-15); a startup check that sees it halts, and the worker stops through the
-/// hook, which exits the process in production (RECOV-8-16).
+/// RECOV-8-15 / RECOV-8-16 through the app worker; the halt hook exits the process in
+/// production.
 #[tokio::test(start_paused = true)]
 async fn the_worker_keeps_running_after_a_revocation_and_stops_on_a_session_check_halt() {
     for following in [true, false] {

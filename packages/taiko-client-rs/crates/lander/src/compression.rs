@@ -1,7 +1,4 @@
-//! zlib helpers of landing payload V6 (`0x06 || zlib(rlp(...))`).
-//!
-//! Every payload is compressed with `flate2` over the locked, statically linked stock C zlib at
-//! [`Compression::default`].
+//! zlib helpers of landing payload V6, over the locked, statically linked stock C zlib.
 
 use std::io::Write;
 
@@ -13,8 +10,7 @@ const INFLATE_CHUNK: usize = 8 * 1024;
 /// Why [`zlib_inflate_exact`] refuses its input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InflateError {
-    /// The input is not one complete, well-formed zlib stream (bad header, corrupt data, wrong
-    /// checksum, a preset dictionary, or truncated).
+    /// The input is not one complete, well-formed zlib stream without a preset dictionary.
     #[error("malformed or truncated zlib stream")]
     Malformed,
     /// Bytes follow the end of the zlib stream.
@@ -35,11 +31,8 @@ pub fn zlib_compress(data: &[u8]) -> Vec<u8> {
     encoder.finish().expect("compressing into a Vec cannot fail")
 }
 
-/// Inflates `data`, which must be exactly one complete zlib stream (no trailing input) whose
-/// output is at most `max_output` bytes.
-///
-/// The output never grows past `max_output`: inflation stops at the first chunk that would pass
-/// it, so a small stream that inflates hugely costs at most the cap plus one chunk of work.
+/// Inflates exactly one complete zlib stream to at most `max_output` bytes, stopping at the
+/// first chunk past the cap.
 pub fn zlib_inflate_exact(data: &[u8], max_output: usize) -> Result<Vec<u8>, InflateError> {
     let mut decoder = Decompress::new(true);
     let mut out = Vec::new();

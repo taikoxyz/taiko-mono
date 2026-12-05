@@ -38,9 +38,8 @@ fn nonlanded_and_other_generation_are_candidate_errors() {
     }
 }
 
-/// DATA-5.4-3/5: a preimage for s - 1 that does not give header(s)'s app_hash with ELHash(s - 1)
-/// is an invalid candidate; once it gives it, the header commits it, so bytes that do not
-/// decode, or the state after another height, are an authenticated contradiction.
+/// DATA-5.4-3/5: an uncommitted preimage is an invalid candidate; a committed one that does not
+/// decode, or is for another height, is an authenticated contradiction.
 #[test]
 fn preimage_app_hash_mismatch_is_candidate_but_committed_invalid_preimage_is_safety() {
     let fx = Fixture::new(6, 6);
@@ -69,16 +68,14 @@ fn preimage_app_hash_mismatch_is_candidate_but_committed_invalid_preimage_is_saf
     }
 }
 
-/// A header `app_hash` field holding appHash (ENC-A-29b) of `block_hash` and the hash of the
-/// raw preimage `bytes`.
+/// The header `app_hash` of `block_hash` and the raw preimage `bytes` (ENC-A-29b).
 fn app_hash_of(block_hash: B256, bytes: &[u8]) -> tendermint::AppHash {
     let hash = abci::valstate::app_hash(block_hash, keccak256(bytes));
     tendermint::AppHash::try_from(hash.to_vec()).unwrap()
 }
 
-/// Make header(`s`) commit `before` as the validator state after s - 1 (CONS-3.1-8), and,
-/// with `next_hash`, its set for s + 1 as `next_validators_hash`; then re-sign it and land its
-/// new Comet hash. The window ends at s, so no successor needs relinking.
+/// Make header(`s`) commit `before` as the state after s - 1 (and, with `next_hash`, its set
+/// for s + 1), then re-sign it and land its new Comet hash.
 fn commit_terminal(fx: &mut Fixture, s: u64, before: &abci::valstate::ValState, next_hash: bool) {
     use crate::test_utils::consensus::{SigningKey, resign};
     let parent = fx.headers[&(s - 1)].hash_slow();
@@ -176,8 +173,7 @@ async fn reconstructs_exact_post_checkpoint_without_successor_or_execution_sourc
     );
 }
 
-/// DATA-5.4-3/8: the package carries the validator state after s - 1, which with ELHash(s - 1)
-/// gives header(s)'s app_hash; the import derives the state after s from it.
+/// DATA-5.4-3/8: the import derives the state after s from the s - 1 preimage.
 #[tokio::test]
 async fn import_accepts_preimage_for_s_minus_1() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
@@ -195,9 +191,7 @@ async fn import_accepts_preimage_for_s_minus_1() {
     assert_eq!(imported.state().parent_signers, fx.val_states[&5].current.entries);
 }
 
-/// A package of schema 2, whose generation-zero genesis carried a registry committee, or of
-/// schema 3, whose genesis witness proved slot 282 and four-word origin records, is refused as a
-/// candidate before anything is authenticated, as is schema 1; schema 4 imports.
+/// Package schemas 1 to 3 are refused before anything is authenticated; schema 4 imports.
 #[tokio::test]
 async fn package_schemas_before_4_are_refused() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
@@ -218,8 +212,7 @@ async fn package_schemas_before_4_are_refused() {
         .unwrap();
 }
 
-/// DATA-5.4-5: a preimage that does not give header(s)'s app_hash, including the old schema's
-/// state after s, is an invalid candidate, as is the old schema itself.
+/// DATA-5.4-5: a preimage that does not give header(s)'s app_hash is an invalid candidate.
 #[tokio::test]
 async fn import_rejects_preimage_with_wrong_app_hash() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
@@ -248,11 +241,8 @@ async fn import_rejects_preimage_with_wrong_app_hash() {
     assert!(matches!(result, Err(ImportError::Candidate(ref m)) if m.contains("schema")));
 }
 
-/// At s the preimage for s - 1 verifies against header(s)'s app_hash, and block s's update
-/// list applies once. Every anchor here proves a minimum total stake of 2^256 - 1, so that list
-/// is the empty one: the state after s is the replay's, its current set is the one before s's
-/// next, and both its sets are the generation's initial set. The state after s is no valid
-/// preimage.
+/// Block s's (empty, minimum stake 2^256 - 1) update list applies once over the s - 1 preimage;
+/// the state after s is no valid preimage.
 #[tokio::test]
 async fn import_advances_s_once_with_no_updates() {
     let fx = std::sync::Arc::new(Fixture::with_epoch(12, 12, 0, 13));
@@ -289,8 +279,7 @@ async fn import_advances_s_once_with_no_updates() {
     );
 }
 
-/// DATA-5.4-4/CONS-3.1-8: the stock stores install appHash of ELHash(s) and the state after s,
-/// the app_hash the decided header s + 1 carries, not the bare EL hash.
+/// DATA-5.4-4: the stock stores install header s + 1's app_hash, not the bare EL hash.
 #[tokio::test]
 async fn import_post_s_app_hash_is_app_hash() {
     let fx = std::sync::Arc::new(Fixture::new(6, 7));
@@ -305,8 +294,7 @@ async fn import_post_s_app_hash_is_app_hash() {
     assert_ne!(imported.app_hash(), el_hash);
 }
 
-/// DATA-5.4-2: only w + 1's original envelope authenticates the publisher's EL header at w, as
-/// its parentHash; header(w + 1)'s app_hash also commits the validator state and links nothing.
+/// DATA-5.4-2: only w + 1's original envelope authenticates the publisher's EL header at w.
 #[tokio::test]
 async fn first_window_envelope_parent_hash_authenticates_the_execution_header_at_w() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
@@ -322,9 +310,7 @@ async fn first_window_envelope_parent_hash_authenticates_the_execution_header_at
     assert!(unlinked(&forged), "{forged:?}");
 }
 
-/// LAND-6.1-5: any height can become a checkpoint, so s = 7, off the retired six-block grid,
-/// imports both as the latest finalized landing and as an older retained one, whose parent
-/// record is also off the grid.
+/// LAND-6.1-5: any height can be a checkpoint; s = 7 imports as the latest and as a retained one.
 #[tokio::test]
 async fn import_at_a_checkpoint_off_the_retired_grid() {
     let fx = std::sync::Arc::new(Fixture::new(7, 7));
@@ -422,9 +408,7 @@ async fn corrupt_bytes_reject_but_authenticated_envelope_contradiction_halts() {
     );
 }
 
-/// The preimage for 11 that header(12) commits, its set for 13 included, so the derived state
-/// after 12 is authenticated; its keys/powers for 13 are not the fallback key list that 11's
-/// anchor proves under a minimum total stake of 2^256 − 1.
+/// A committed preimage for 11 whose set for 13 is not 11's anchored fallback key list.
 async fn contradicting_pending_set() -> (Fixture, ImportPackage) {
     let mut fx = Fixture::with_epoch(12, 12, 0, 13);
     let mut package = import_package(&fx, 12).await;
@@ -435,9 +419,8 @@ async fn contradicting_pending_set() -> (Fixture, ImportPackage) {
     (fx, package)
 }
 
-/// Under a minimum total stake of 2^256 − 1 at the anchor of s − 1, the fallback key list that
-/// anchor proves signs s + 1 whatever the candidate is (4.3): an authenticated validator state
-/// whose set for s + 1 is another halts for safety.
+/// With an unreachable minimum stake the fallback keys sign s + 1 (4.3); an authenticated state
+/// with another set for s + 1 halts.
 #[tokio::test]
 async fn set_for_s_plus_1_other_than_the_list_a_maximal_minimum_selects_halts() {
     let (fx, package) = contradicting_pending_set().await;
@@ -467,8 +450,7 @@ async fn incomplete_stream_waits_and_successor_is_not_consumed_as_import_state()
 fn fast_blocks_require_more_than_height_limit_and_boundary_equality_is_not_expired() {
     let fx = Fixture::new(0, 1);
     let mut boundary = fx.blocks[&1].block.header.clone();
-    // At 12 s per block the 16-block limit binds (w = s - 17); at 1 s the 3 min limit does
-    // (w = s - 181).
+    // 12 s blocks: the 16-block limit binds (w = s - 17); 1 s blocks: 3 min (w = s - 181).
     for (seconds_per_block, w) in [(12, 199_983), (1, 199_819)] {
         let heights = ((w + 1)..=200_000)
             .map(|h| {
@@ -590,10 +572,8 @@ async fn recovery_package(fx: &Fixture, height: u64) -> ImportPackage {
     }
 }
 
-/// A recovery generation starts on its origin record's fallback keys: the package's genesis
-/// holds exactly those keys, each at power 1, header(c + 1)'s `validators_hash` and
-/// `next_validators_hash` both commit them, and an import at s = c + 1 installs them as the set
-/// that signs s + 1. A genesis of another list is not the generation's.
+/// A recovery generation starts on its origin fallback keys at power 1; a genesis of another
+/// list is not the generation's.
 #[tokio::test]
 async fn recovery_package_uses_the_origin_list() {
     let fx =
@@ -663,9 +643,8 @@ async fn recovery_origin_and_later_import_preserve_r_floor_and_historical_anchor
     }
 }
 
-/// An import at the generation's origin installs the state InitChain persists for the same
-/// genesis: `VerifiedGenesis::origin_state` of the verified original genesis, over the origin
-/// EL header and, for a recovery, the sidecar's historical anchor rather than R (DATA-5.4-1).
+/// An origin import installs what InitChain persists; a recovery uses the sidecar's historical
+/// anchor, not R (DATA-5.4-1).
 #[tokio::test]
 async fn origin_import_installs_the_verified_genesis_origin_state() {
     let fx = std::sync::Arc::new(Fixture::new(0, 0));
@@ -694,9 +673,7 @@ async fn origin_import_installs_the_verified_genesis_origin_state() {
     assert_eq!(imported.state(), &origin.unwrap());
 }
 
-/// The fixed genesis alone gives an origin import its state, the sets of o + 1 and o + 2
-/// included: a package at o that also carries a staking proof or a fallback key list is an
-/// invalid candidate, at generation 0 and at a recovery origin.
+/// An origin package that also carries a staking proof or fallback key list is invalid.
 #[tokio::test]
 async fn origin_package_with_a_staking_proof_or_a_fallback_list_is_refused() {
     let initial = std::sync::Arc::new(Fixture::new(0, 0));
@@ -806,8 +783,6 @@ async fn forged_terminal_height_cannot_turn_unlanded_fixed_fields_into_a_safety_
             header.height = height.try_into().unwrap();
             break_fixed_header_field(&mut header, field);
             raw.header = Some(header.into());
-            // The publisher has no authority to replace the terminal header. No resigning or
-            // change to the own-L1 landing is needed for this attack.
             frame.block = raw.encode_to_vec().into();
             let result =
                 authenticate_import(&package, input.into_iter(), &fx.params, &OwnL1(fx.clone()))
@@ -823,8 +798,7 @@ async fn forged_terminal_height_cannot_turn_unlanded_fixed_fields_into_a_safety_
 #[tokio::test]
 async fn landed_wrong_fixed_native_header_fields_halt_even_with_valid_commits() {
     use crate::test_utils::consensus::{SigningKey, resign};
-    // The native commit check also refuses another APP_VERSION or chain id; at the landed s
-    // those are authenticated contradictions, not a bad certificate.
+    // At the landed s these are authenticated contradictions, not a bad certificate.
     for field in ["consensus", "app", "chain"] {
         let mut fx = Fixture::new(6, 6);
         let package = import_package(&fx, 6).await;
@@ -912,8 +886,7 @@ async fn rule_failure_below_s_halts_only_when_the_landed_chain_contains_it() {
     }
 }
 
-/// Give block `at` one duplicate-vote evidence item, committed by its EvidenceHash, re-sign it
-/// and relink and re-sign each later block through `to`.
+/// Give block `at` one committed duplicate-vote evidence item and relink through `to`.
 fn land_evidence(fx: &mut Fixture, at: u64, to: u64) {
     use crate::test_utils::consensus::{SigningKey, merkle, raw_block, resign, sign_commit};
     let keys =
@@ -947,9 +920,8 @@ fn land_evidence(fx: &mut Fixture, at: u64, to: u64) {
     }
 }
 
-/// Vector 2.u (CONS-3.1-10, DATA-5.4-2/5): a window block whose header commits nonempty evidence
-/// halts for safety once the landed chain authenticates it, at s or below. A forged block off the
-/// landed chain, or evidence bytes its header does not commit, only rejects the candidate.
+/// Vector 2.u: landed committed evidence halts; forged blocks or uncommitted evidence only
+/// reject the candidate.
 #[tokio::test]
 async fn window_evidence_halts_only_when_the_landed_chain_contains_it() {
     for (at, landed) in [(3u64, true), (6, true), (3, false)] {
@@ -979,8 +951,7 @@ async fn window_evidence_halts_only_when_the_landed_chain_contains_it() {
             );
         }
     }
-    // The landed header at 3 commits no evidence; a publisher's evidence bytes beside it fail
-    // the EvidenceHash commitment.
+    // The landed header at 3 commits no evidence.
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
     let package = import_package(&fx, 6).await;
     let mut input = frames(&fx, 6);
@@ -1125,9 +1096,7 @@ async fn current_generation_change_rejects_before_any_consensus_reads() {
     );
 }
 
-/// DATA-5.4-5: a preimage that gives header(s)'s app_hash but whose set for s or s + 1 differs
-/// from header(s)'s validators_hash or next_validators_hash proves a contradiction inside the
-/// authenticated header.
+/// DATA-5.4-5: a committed preimage whose sets differ from header(s)'s hashes is a contradiction.
 #[tokio::test]
 async fn committed_preimage_contradicting_header_validator_hashes_halts() {
     for current in [true, false] {
@@ -1153,8 +1122,7 @@ async fn committed_preimage_contradicting_header_validator_hashes_halts() {
     }
 }
 
-/// The EL helper's manifest as [`write_el_manifest`] writes it is byte for byte the fixture the
-/// helper's own tests parse and verify, so the writer and the helper's streaming parser agree.
+/// The manifest [`write_el_manifest`] writes is byte for byte the EL helper's own test fixture.
 #[test]
 fn el_manifest_is_the_helpers_parsed_fixture() {
     let mut headers: Vec<Header> = Vec::new();
@@ -1194,11 +1162,8 @@ fn header_floor_covers_blockhash_and_the_inherited_fence() {
     assert_eq!(header_floor(0, 6, 3600), 0);
 }
 
-/// The window reaches the latest anchor-witness block at or below s and every height still
-/// within an evidence age limit at s. With 4 s blocks and s = 500,000 the age limit keeps
-/// 499,955 (45 blocks, 180 s), so with a later anchor the shortest window starts after 499,954;
-/// with the latest anchor at 450,000 it starts after 449,999. One more leading block is still
-/// complete; one fewer is not.
+/// The window reaches the latest anchor at or below s and every height within an evidence age
+/// limit: with 4 s blocks at s = 500,000 it starts after 499,954, or 449,999 for anchor 450,000.
 #[test]
 fn window_reaches_the_latest_anchor_witness_and_the_evidence_age() {
     let fx = Fixture::new(0, 1);
@@ -1230,11 +1195,8 @@ fn window_reaches_the_latest_anchor_witness_and_the_evidence_age() {
     }
 }
 
-/// Vector 2.v (DATA-5.4-2): the window holds every height within either age limit at s,
-/// including a height exactly at one. At s = 1802 with 4 s blocks a window from 1798 omits 1790,
-/// still within 16 blocks; the shortest window reaches 1757, exactly 180 s before s. With 12 s
-/// blocks it reaches 1786, exactly 16 blocks back, and with 1 s blocks 1622, exactly 180 s back.
-/// A window one height longer is still complete; one height shorter remains incomplete.
+/// Vector 2.v: the window holds every height within either age limit, inclusive. At s = 1802 it
+/// reaches 1757 (4 s blocks), 1786 (12 s) and 1622 (1 s).
 #[test]
 fn window_keeps_every_height_within_either_age_limit_including_equality() {
     let fx = Fixture::new(0, 1);
@@ -1347,9 +1309,7 @@ async fn terminal_own_commit_cannot_authenticate_a_publisher_changed_last_commit
     // Commit.Hash binds signature protobufs, not the round used to verify those signatures.
     last.round = 1u16.into();
     assert_eq!(pair.block.header.last_commit_hash, Some(crate::validate::commit_hash(last)));
-    // Historical quorum keys can certify a new terminal part-set for the same landed header.
-    // That part-set is not anchored independently to L1, so it cannot turn an invalid embedded
-    // certificate into authority to halt the importer.
+    // A re-signed part-set is not anchored to L1, so it cannot turn a bad certificate into a halt.
     resign(
         pair,
         &fx.committees[&0],
@@ -1374,8 +1334,8 @@ async fn terminal_own_commit_cannot_authenticate_a_publisher_changed_last_commit
     );
 }
 
-/// DATA-5.4-2: only the own-L1 landing ties the window to the real chain. A terminal header the
-/// committee keys re-signed, changed in a field no other check reads, must still be refused.
+/// DATA-5.4-2: only the own-L1 landing ties the window to the chain; a re-signed terminal header
+/// is refused.
 #[tokio::test]
 async fn terminal_comet_hash_must_equal_the_own_l1_finalized_landing() {
     use crate::test_utils::consensus::{SigningKey, resign};
@@ -1400,8 +1360,7 @@ async fn terminal_comet_hash_must_equal_the_own_l1_finalized_landing() {
     );
 }
 
-/// DATA-5.4-2: the frame's keys and powers must hash to the signed header's ValidatorsHash, so
-/// real signatures cannot certify forged powers.
+/// DATA-5.4-2: real signatures cannot certify forged powers.
 #[tokio::test]
 async fn frame_validators_must_match_the_header_validators_hash() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
@@ -1423,10 +1382,8 @@ async fn frame_validators_must_match_the_header_validators_hash() {
     }
 }
 
-/// Every set that signs a block, a candidate or a fallback key list, has at most 128 members,
-/// whatever the staking contract's seat limit is: a frame naming 129 validators is refused for
-/// its size, while one naming 128 (here keys the block's certificate does not match) passes that
-/// bound and is refused only by a later check.
+/// A signing set has at most 128 members whatever the seat limit: 129 fails the size bound, 128
+/// fails only a later check.
 #[tokio::test]
 async fn import_refuses_a_set_of_129() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
@@ -1447,8 +1404,7 @@ async fn import_refuses_a_set_of_129() {
     }
 }
 
-/// A generation whose origin fallback key list holds 128 keys, the most a list holds, signs
-/// every height with all of them at power 1, and its checkpoint imports.
+/// A 128-key origin fallback list (the maximum) signs every height and imports.
 #[tokio::test]
 async fn import_accepts_a_128_key_fallback_set() {
     let fx = std::sync::Arc::new(Fixture::with_origin_keys(6, 6, 128));
@@ -1465,8 +1421,7 @@ async fn import_accepts_a_128_key_fallback_set() {
     assert!(imported.state().val_state.current.entries.iter().all(|entry| entry.power == 1));
 }
 
-/// DATA-5.4-2: each window block's ValidatorsHash must equal its predecessor's NextValidatorsHash
-/// and its time must follow the predecessor's. A landed break halts; an unlanded one is refused.
+/// DATA-5.4-2: a landed validator-set or time link break halts; an unlanded one is refused.
 #[tokio::test]
 async fn window_validator_and_time_links_halt_only_when_the_landed_chain_contains_them() {
     for (case, landed) in
@@ -1474,8 +1429,6 @@ async fn window_validator_and_time_links_halt_only_when_the_landed_chain_contain
     {
         let mut fx = Fixture::new(6, 6);
         let package = import_package(&fx, 6).await;
-        // Both cases break the link from block 2 to block 3 and leave each block's own
-        // certificate valid.
         let from = if case == "validators" {
             fx.blocks.get_mut(&2).unwrap().block.header.next_validators_hash =
                 tendermint::Hash::Sha256([5; 32]);
@@ -1510,10 +1463,7 @@ async fn window_validator_and_time_links_halt_only_when_the_landed_chain_contain
     }
 }
 
-/// DATA-5.4-4: the EL fence q the post-s anchor inherits must be one of the authenticated EL
-/// headers the import retains. Own L1 here records another hash for checkpoint 6 at every anchor
-/// above genesis, and the landed chain is built over those anchors, so every other check passes:
-/// both inputs are authenticated, and the contradiction halts.
+/// DATA-5.4-4: an inherited EL fence that contradicts the retained EL headers halts.
 #[tokio::test]
 async fn inherited_checkpoint_absent_from_the_authenticated_ancestry_halts() {
     let forged = B256::repeat_byte(0xee);
@@ -1665,8 +1615,7 @@ async fn review_substituted_recovery_sidecar_is_a_candidate_error() {
     assert!(matches!(err, ImportError::Candidate(_)), "{err}");
 }
 
-/// An own L1 whose finalized number recedes to `receded` once the recovery canonicality check
-/// has read its Inbox proof, i.e. just before the historical recovery anchor is checked.
+/// An own L1 whose finalized number recedes to `receded` just before the recovery anchor check.
 struct RecedesAfterRecoveryCheck {
     own: OwnL1,
     receded: u64,
@@ -1703,8 +1652,7 @@ impl L1Source for RecedesAfterRecoveryCheck {
     }
 }
 
-/// The historical recovery anchor is authenticated from the own finalized L1 (DATA-5.4-1): one
-/// the own L1 has not finalized is missing material, not a bad candidate (DATA-5.4-5).
+/// An unfinalized recovery anchor is missing material, not a bad candidate (DATA-5.4-1/5).
 #[tokio::test]
 async fn recovery_historical_anchor_not_final_in_own_l1_is_unavailable() {
     let fx =
@@ -1930,12 +1878,10 @@ async fn review_recovery_first_consensus_block_refuses_old_generation_commit() {
     );
 }
 
-/// The checkpoint of the 4.3 import tests below: L1 11 anchors 7 to 22, so s − 1 and s share
-/// its minimum total stake and fallback key list.
+/// The 4.3 tests' checkpoint: L1 11 anchors 7 to 22, so s − 1 and s share its anchor words.
 const S: u64 = 12;
 
-/// Slots 278 and 279 of every L1 state: the origin list's hash and the minimum total stake
-/// `minimum`.
+/// Slots 278 and 279: the origin list's hash and the minimum total stake `minimum`.
 fn minimum(minimum: u64) -> crate::test_utils::consensus_mpt::PlannedAnchorWords {
     Box::new(move |_, origin| (origin.hash(), U256::from(minimum)))
 }
@@ -1945,8 +1891,7 @@ fn origin_members(origin: &FallbackKeys, offset: u64) -> Vec<(abci::key::Consens
     (1..).zip(origin.keys()).map(|(power, key)| (*key, power + offset)).collect()
 }
 
-/// The candidate words after `height` whose snapshot of `height` holds the origin keys at
-/// powers `1 + offset`, `2 + offset`, … with a total stake of `total`.
+/// Candidate words of `height`: origin keys at powers `1 + offset`, … and total stake `total`.
 fn origin_candidate(
     height: u64,
     total: u64,
@@ -1980,8 +1925,7 @@ async fn import_with(
     authenticate_import(package, frames(fx, s).into_iter(), &fx.params, &OwnL1(fx.clone())).await
 }
 
-/// The set that signs s + 1 when the usable candidate of s − 1 signs it under the minimum
-/// `min`: its total stake is in a post-state the import does not hold.
+/// The s + 1 signer when s − 1's candidate signs under `min`; its stake is in unheld state.
 fn imported_candidate(s: u64, min: u64, size: usize) -> SignerStatus {
     SignerStatus {
         source: SignerSource::Candidate,
@@ -1994,9 +1938,7 @@ fn imported_candidate(s: u64, min: u64, size: usize) -> SignerStatus {
     }
 }
 
-/// Under a minimum total stake of 1000, the candidate of every height is usable and signs two
-/// heights later. Its powers change at s, so the import's one step at s returns updates: s's
-/// snapshot, proven by the package under s's EL stateRoot, signs s + 2 as the chain decided.
+/// With minimum 1000 every candidate signs two heights later; s's proven snapshot signs s + 2.
 #[tokio::test]
 async fn usable_candidate_at_s_signs_s_plus_2() {
     let plan = SigningPlan {
@@ -2031,8 +1973,7 @@ async fn usable_candidate_at_s_signs_s_plus_2() {
     );
 }
 
-/// A snapshot height that equals s in its low 64 bits but not in all 256 is not s's own: the
-/// fallback keys sign s + 2, each at power 1.
+/// A snapshot height equal to s only in its low 64 bits is not s's own: the fallback keys sign.
 #[tokio::test]
 async fn stale_snapshot_at_s_falls_back() {
     let plan = SigningPlan {
@@ -2063,8 +2004,7 @@ async fn stale_snapshot_at_s_falls_back() {
     );
 }
 
-/// A total stake below the minimum leaves the fallback keys signing. Here s − 1's is below it
-/// too, so the list signs s + 1 for a reason the import cannot know.
+/// A total stake below the minimum leaves the fallback keys signing.
 #[tokio::test]
 async fn total_below_m_falls_back() {
     let plan = SigningPlan {
@@ -2100,9 +2040,7 @@ async fn total_below_m_falls_back() {
     );
 }
 
-/// L1 11, which anchors 7 to 22, proves a minimum of 1000 and L1 12, which anchors 23, one of
-/// 2^256 − 1: the candidate decided at 22 signs 24 and the fallback keys sign 25 whatever s's
-/// snapshot holds, recorded without its total stake, as FinalizeBlock(s) records them.
+/// The anchor minimum rises to 2^256 − 1 at 23: 22's candidate signs 24, the fallback keys 25.
 #[tokio::test]
 async fn m_max_falls_back() {
     let s = 23;
@@ -2155,8 +2093,7 @@ async fn invalid_candidate_falls_back() {
     );
 }
 
-/// The package's staking proof is the publisher's: a word it claims that the proofs do not
-/// give, or a proof of fewer slots, rejects the candidate; it never halts.
+/// A bad publisher staking proof rejects the candidate; it never halts.
 #[tokio::test]
 async fn tampered_staking_proof_rejects_the_candidate() {
     let plan = SigningPlan {
@@ -2194,8 +2131,7 @@ async fn proof_under_another_state_root_rejects_the_candidate() {
     );
 }
 
-/// The package's list must be the one whose hash s's anchor proves, even while the candidate
-/// would sign; a missing list or proof is missing material.
+/// The fallback list must match s's anchor even while the candidate signs; missing is material.
 #[tokio::test]
 async fn list_with_another_hash_rejects_the_candidate() {
     let fx = std::sync::Arc::new(Fixture::new(S, S));
@@ -2232,9 +2168,7 @@ fn wide_set(domain: &[u8], power: u64) -> Vec<(abci::key::ConsensusKey, u64)> {
     members
 }
 
-/// The candidate of s − 1, 128 keys at power 2, signs s + 1, and s's falls below the minimum,
-/// so a fallback key list of 128 other keys signs s + 2: the one update list of s removes every
-/// key of the one set and adds every key of the other.
+/// s's update list swaps a full 128-key candidate for a disjoint 128-key fallback list.
 #[tokio::test]
 async fn mode_switch_at_s_replaces_128_keys() {
     let wide = wide_set(b"candidate", 2);
@@ -2280,8 +2214,7 @@ async fn mode_switch_at_s_replaces_128_keys() {
     assert_eq!(state.fallback_keys, BTreeMap::from([(hash, list)]));
 }
 
-/// s's block-start call failed, so s's post-state still holds the snapshot s − 1 stored: it
-/// signed s + 1, and it is stale at s, so the fallback keys sign s + 2.
+/// After s's block-start call failed, s − 1's stale snapshot leaves the fallback keys signing.
 #[tokio::test]
 async fn s_at_a_failed_block_start_call() {
     let plan = SigningPlan {
@@ -2312,10 +2245,7 @@ async fn s_at_a_failed_block_start_call() {
     );
 }
 
-/// Window blocks whose LastCommit misses a validator carry a nonzero `missBitmap` that depends
-/// on the parent's key-to-seat words. The import holds no such words, and none at all below s:
-/// it checks no bitmap at or below s (the landings' proofs cover them), reads no L2 state and
-/// imports.
+/// The import checks no `missBitmap` at or below s (the landings' proofs cover them).
 #[tokio::test]
 async fn window_blocks_are_not_bitmap_checked() {
     let plan = SigningPlan {
@@ -2344,9 +2274,7 @@ async fn window_blocks_are_not_bitmap_checked() {
     assert_eq!(state.val_state, fx.val_states[&S]);
 }
 
-/// The set that signs s, the current set after s − 1 from the authenticated preimage, is the
-/// one s + 1's LastCommit lists, not the set that signs s + 1; here every height has a set of
-/// its own.
+/// s + 1's LastCommit lists the set that signs s, not the one that signs s + 1.
 #[tokio::test]
 async fn import_installs_the_set_that_signs_s_as_parent_signers() {
     let plan = SigningPlan {
@@ -2370,8 +2298,7 @@ async fn import_installs_the_set_that_signs_s_as_parent_signers() {
     );
 }
 
-/// At s = c + 1 the origin record's keys sign s + 1 = c + 2 whatever the candidate is, and s
-/// decides s + 2 under 4.3.
+/// At s = c + 1 the origin keys sign s + 1, and s decides s + 2 under 4.3.
 #[tokio::test]
 async fn import_at_the_first_block_after_the_origin_reports_the_origin_keys_for_s_plus_1() {
     let fx =
@@ -2385,9 +2312,7 @@ async fn import_at_the_first_block_after_the_origin_reports_the_origin_keys_for_
     assert_eq!(state.fallback_keys, BTreeMap::from([(keys.hash(), keys)]));
 }
 
-/// At s = c + 1 the origin record's fallback keys sign s + 1 whatever the candidate is: a
-/// validator state after c that header(s) commits with another set for s + 1 is an
-/// authenticated contradiction, and the import halts.
+/// At s = c + 1 a committed state with a set for s + 1 other than the origin keys halts.
 #[tokio::test]
 async fn set_for_s_plus_1_other_than_the_origin_keys_at_the_first_block_halts() {
     let mut fx = crate::test_utils::consensus_mpt::recovery::fixture(8, 7, 7).await;
@@ -2404,11 +2329,8 @@ async fn set_for_s_plus_1_other_than_the_origin_keys_at_the_first_block_halts() 
     );
 }
 
-/// Header(o + 1) carries the generation's genesis app_hash, which InitChain returns: the origin's
-/// EL hash with the validator state CometBFT builds from the genesis. At generation zero and for a
-/// recovery, an import at s = o + 1 whose header commits that state imports. A header(o + 1) that
-/// commits the genesis sets with another proposer priority passes the set checks, which compare
-/// keys and powers only, but contradicts the genesis in authenticated facts, and the import halts.
+/// An import at o + 1 needs the genesis app_hash; another proposer priority passes the set
+/// checks (keys and powers only) but halts.
 #[tokio::test]
 async fn first_block_app_hash_other_than_the_genesis_app_hash_halts() {
     for recovery in [false, true] {
@@ -2450,11 +2372,7 @@ async fn first_block_app_hash_other_than_the_genesis_app_hash_halts() {
     }
 }
 
-/// Under a minimum total stake of 1000, which every height's candidate reaches, the candidate in
-/// c + 1's post-state, the origin keys at powers 1 and 2, is usable at c + 1: FinalizeBlock(c + 1)
-/// returns updates, and the candidate signs c + 3. An import at s = c + 1 applies them once over
-/// the genesis state; one at s = c + 2 keeps them, from the preimage whose set for c + 3 header(s)
-/// commits. Both reach the chain's state.
+/// c + 1's candidate signs c + 3; imports at c + 1 and c + 2 both reach the chain's state.
 #[tokio::test]
 async fn first_block_response_with_updates_is_kept() {
     let keys = crate::test_utils::consensus_mpt::recovery::origin_keys();

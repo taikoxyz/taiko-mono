@@ -11,8 +11,7 @@ pub fn blob_hashes_hash(hashes: &[B256]) -> B256 {
     keccak256(hashes.iter().flat_map(|h| h.as_slice()).copied().collect::<Vec<_>>())
 }
 
-/// Commit one height's execution/consensus identity and consumed FI cursor (appendix A's
-/// `cutLeaf`: four words).
+/// Appendix A's four-word `cutLeaf` of one height.
 pub fn cut_leaf(height: u64, el_hash: B256, comet_hash: B256, cursor: u64) -> B256 {
     keccak256(
         [
@@ -25,8 +24,7 @@ pub fn cut_leaf(height: u64, el_hash: B256, comet_hash: B256, cursor: u64) -> B2
     )
 }
 
-/// V1 ordered commitment to the leaves of every height strictly inside the immutable proof
-/// interval (p, h) (ENC-A-30..32); an empty list (h = p + 1) hashes as keccak256("").
+/// Commitment to the leaves strictly inside (p, h) (ENC-A-30..32); empty hashes as keccak256("").
 pub fn cut_hash(generation: u64, parent: U256, last: U256, leaves: &[B256]) -> B256 {
     let mut tag = [0u8; 32];
     tag[..b"ETNA_LAND_CUTS_V1".len()].copy_from_slice(b"ETNA_LAND_CUTS_V1");
@@ -42,13 +40,8 @@ pub fn cut_hash(generation: u64, parent: U256, last: U256, leaves: &[B256]) -> B
     )
 }
 
-/// Encode the nineteen static ABI words authenticated by the Inbox V1 statement, in order: the
-/// tag, l1ChainId, l2ChainId, inbox, generation, parentHeight, parentHash, parentCometHash,
-/// configHash, lastHeight, lastBlockHash, lastCometHash, lastStateRoot, l1ReferenceBlockNumber,
-/// l1ReferenceBlockHash, the packed blob hashes' hash, the forced inclusion heads before and
-/// after, and cutHash. The parent words are the checkpoint record's values as stored, even at a
-/// generation's origin. They are taken at proof origin p: `snapshot` is the one the batch was
-/// built on, so its `checkpoint_*` fields are p's, not the latest checkpoint c's at execution.
+/// Encode the nineteen static ABI words of the Inbox V1 statement. The parent words are the
+/// stored record of proof origin p: `snapshot` is the batch's, not the latest checkpoint's.
 pub fn preimage(
     snapshot: &LandingSnapshot,
     input: &LandInput,
@@ -105,8 +98,7 @@ mod tests {
     use crate::test_utils::{protocol::request, vectors};
     use alloy::sol_types::SolCall;
 
-    /// The pinned statement `index`: its snapshot, seven-field input, reference hash and blob
-    /// hashes, bound to the statement's configuration hash.
+    /// The pinned statement `index`'s snapshot, input, reference hash and blob hashes.
     fn vector(index: usize) -> (LandingSnapshot, LandInput, B256, Vec<B256>) {
         let path = |key: &str| format!("/land_statements/{index}/inputs/{key}");
         let mut snapshot = request().batch.snapshot;
@@ -136,8 +128,7 @@ mod tests {
         )
     }
 
-    /// The leaves of every height strictly inside the statement's (p, h), from the shared cut
-    /// table, whose entry `x` is height `x`'s.
+    /// The leaves strictly inside the statement's (p, h), from the shared cut table.
     fn leaves(index: usize) -> Vec<B256> {
         let path = |key: &str| format!("/land_statements/{index}/inputs/{key}");
         (vectors::u64_at(&path("parent_height")) + 1..vectors::u64_at(&path("last_height")))
@@ -148,12 +139,7 @@ mod tests {
             .collect()
     }
 
-    /// The statement preimage is 19 static ABI words, 608 bytes: the tag, l1ChainId, l2ChainId,
-    /// inbox, generation, parentHeight, parentHash, parentCometHash, configHash, lastHeight,
-    /// lastBlockHash, lastCometHash, lastStateRoot, l1ReferenceBlockNumber,
-    /// l1ReferenceBlockHash, the packed blob hashes' hash, the forced inclusion heads before and
-    /// after, and cutHash, in that order, with no staking word. Each pinned statement's cut hash
-    /// covers one leaf per height strictly inside (p, h).
+    /// The preimage is 19 static words (608 bytes) with no staking word.
     #[test]
     fn statement_is_19_words() {
         assert_eq!(PREIMAGE_BYTES, 608);
@@ -218,8 +204,7 @@ mod tests {
         }
     }
 
-    /// Review focus 1, ENC-A-31/32: a landing of one block (h = p+1) has no leaves, its cut hash
-    /// hashes the empty list as keccak256(""), and the lander builds and binds it.
+    /// ENC-A-31/32: a one-block landing has no leaves and cut hash keccak256("").
     #[tokio::test]
     async fn single_block_batch_has_no_leaves() {
         use crate::{
@@ -248,7 +233,6 @@ mod tests {
             ),
             vectors::b256_at(&path("cut_hash"))
         );
-        // The lander lands exactly one decided block above a checkpoint off the old grid.
         let fixture = Arc::new(Fixture::new(7, 8));
         let builder = BatchBuilder::new(
             fixture.clone(),
@@ -301,9 +285,7 @@ mod tests {
         batch.verify_restored().unwrap();
     }
 
-    /// Review focus 2, ENC-A-34: a competing landing that moves c to p+1, a height never on the
-    /// old grid, is checked against leaf index c-p-1 = 0, the leaf of p+1 the lander built from
-    /// that block's EL hash, Comet hash and forced inclusion cursor.
+    /// ENC-A-34: a competing landing at c = p+1 is checked against leaf index 0.
     #[tokio::test]
     async fn leaf_index_after_competitor_at_p_plus_1() {
         use crate::{
@@ -338,8 +320,7 @@ mod tests {
         assert_eq!(batch.input.lastHeight, U256::from(h));
         assert_eq!(batch.leaves.len() as u64, h - p - 1);
         let c = p + 1;
-        // keccak256(abi.encode(x, blockHash(x), cometHash(x), forcedHead(x))), four words; no
-        // forced inclusion entry exists, so every cursor is 0.
+        // No forced inclusion entry exists, so every cursor is 0.
         let leaf = |x: u64| {
             keccak256(
                 [
@@ -393,9 +374,7 @@ mod tests {
         }
     }
 
-    /// Every one of the 19 words after the tag takes its value from its own input, so changing
-    /// any one input changes exactly its word and the hash, and reordering the blobs changes the
-    /// hash.
+    /// Each input changes exactly its own word and the hash; blob order changes the hash.
     #[test]
     fn every_static_word_and_blob_order_is_bound() {
         let (snapshot, input, reference, blobs) = vector(1);
@@ -451,9 +430,7 @@ mod tests {
         );
     }
 
-    /// `land(LandInput, bytes32[], bytes)` takes the seven named fields and no others: the
-    /// calldata is the selector, the seven input words in field order, the two offsets, then the
-    /// leaves and the proof, and it decodes back to the same call.
+    /// `land(LandInput, bytes32[], bytes)` calldata layout round-trips.
     #[test]
     fn seven_field_abi_matches_complete_calldata() {
         use crate::contracts::IEtnaInbox::landCall;

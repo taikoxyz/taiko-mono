@@ -18,16 +18,12 @@ use crate::{
     error::{LanderError, Result},
 };
 
-/// EIP-1967 implementation key, shared by the switch's proxy-state checks and proof input.
+/// EIP-1967 implementation slot.
 pub(crate) const IMPLEMENTATION_SLOT: B256 =
     alloy_primitives::b256!("360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc");
 
-/// Authenticate the first proof's raw L2 proxy witnesses against the fixed S header. Under S's
-/// state root, the L2 SignalService proxy's EIP-1967 implementation slot must hold the built-in
-/// SignalService implementation, and the `EtnaStaking` proxy's, at the staking address the
-/// configuration hash commits, the built-in `EtnaStaking` implementation. A batch from S on a
-/// switching network carries both witnesses; any other batch carries neither, as its start is
-/// already settled.
+/// Checks that, under S's state root, the L2 SignalService and `EtnaStaking` proxies hold their
+/// built-in implementations. Only a batch from S on a switching network carries these witnesses.
 pub(crate) fn verify_start_witness(
     snapshot: &LandingSnapshot,
     parent_header: &Header,
@@ -59,8 +55,7 @@ pub(crate) fn verify_start_witness(
     {
         return Err(LanderError::Safety("start proxy witness contradicts the S header".into()));
     }
-    // The snapshot was authenticated under the same parameters; checking the hash again here
-    // ties the staking proxy checked below to the one the configuration hash commits.
+    // Ties the staking proxy checked below to the one the configuration hash commits.
     if snapshot.config_hash != params.config_hash() {
         return Err(LanderError::Configuration(
             "Inbox configuration hash does not commit the configured staking proxy".into(),
@@ -106,7 +101,7 @@ pub fn protocol_u48(value: U256) -> Result<u64> {
     Ok(value.to::<u64>())
 }
 
-/// Network sidecar representation selected explicitly for the target L1 fork.
+/// Blob sidecar format of the target L1 fork.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SidecarMode {
@@ -123,18 +118,16 @@ pub struct Limits {
     pub max_blocks: usize,
     /// Maximum blobs in one transaction, bounded by the target L1 fork.
     pub max_blobs: usize,
-    /// Maximum encoded V6 payload bytes (the version byte and the compressed list), the bytes
-    /// blob coding carries.
+    /// Maximum encoded V6 payload bytes (version byte plus compressed list).
     pub max_payload_bytes: usize,
-    /// Maximum bytes of one protobuf block or commit witness, and of one published header or
-    /// execution block.
+    /// Maximum bytes of one protobuf block, commit, published header or execution block.
     pub max_message_bytes: usize,
     /// Maximum bytes of the V6 payload's RLP list after decompression.
     pub max_decompressed_bytes: usize,
 }
 
 impl Limits {
-    /// Reject zero limits before any decoding, allocation, or RPC work.
+    /// Rejects zero limits.
     pub fn validate(&self) -> Result<()> {
         if self.max_blocks == 0 ||
             self.max_blobs == 0 ||
@@ -150,60 +143,53 @@ impl Limits {
     }
 }
 
-/// Current Inbox facts pinned to `l1_block_hash`, with separate finalized recovery evidence.
+/// Inbox facts pinned to `l1_block_hash`.
 ///
-/// The `checkpoint_*` fields hold the latest checkpoint c at `l1_block_hash`. A
-/// [`PreparedBatch`] keeps the snapshot it was built on, and there the same fields are the
-/// batch's proof origin p (`LandInput.parentHeight` and the statement's parent words): p stays
-/// fixed while c may advance on L1 before the landing executes (LAND-6.1-2..4, PROOF-6.2-8).
+/// `checkpoint_*` hold the latest checkpoint c when read; inside a [`PreparedBatch`] they are
+/// the batch's fixed proof origin p, while c may advance on L1.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LandingSnapshot {
-    /// L1 state block hash to which all Inbox reads are pinned.
+    /// L1 block hash to which all Inbox reads are pinned.
     pub l1_block_hash: B256,
-    /// Number of that L1 state block.
+    /// Number of that L1 block.
     pub l1_block_number: u64,
-    /// L1 EVM chain id, encoded as a full uint256 in the statement.
+    /// L1 chain id, a full uint256 in the statement.
     pub l1_chain_id: U256,
-    /// L2 EVM chain id.
+    /// L2 chain id.
     pub l2_chain_id: u64,
-    /// Executing Inbox proxy identity.
+    /// Inbox proxy address.
     pub inbox: Address,
-    /// Recovery generation from the pinned Inbox state.
+    /// Recovery generation.
     pub generation: u64,
-    /// Independently verified fixed recovery origin, with the `fallbackKeysHash` whose list signs
-    /// the generation's first two blocks; absent for generation zero.
+    /// Verified recovery origin; absent for generation zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<abci::recovery::RecoveryOrigin>,
-    /// Canonical RLP recovery evidence retained with the immutable proof request.
+    /// Canonical RLP recovery evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_witness: Option<Bytes>,
-    /// Latest landed L2 height: the latest checkpoint c when this snapshot was read, and the
-    /// proof origin p of a batch built on it.
+    /// Checkpoint height (c when read, p in a batch).
     pub checkpoint_height: u64,
-    /// Latest landed L2 hash, at the same height (c when read, proof origin p in a batch).
+    /// Checkpoint L2 block hash.
     pub checkpoint_hash: B256,
-    /// Authenticated Comet hash from the retained landing record at the checkpoint (c when read,
-    /// proof origin p in a batch).
+    /// Checkpoint Comet hash from its landing record.
     pub checkpoint_comet_hash: B256,
-    /// Forced inclusion queue `head` (slot 281, bits 0–47): the next entry not yet settled on L1.
+    /// Forced inclusion queue `head` (slot 281, bits 0–47).
     pub forced_inclusion_head: u64,
-    /// Forced inclusion queue `tail` (slot 281, bits 48–95): the next free entry index.
+    /// Forced inclusion queue `tail` (slot 281, bits 48–95).
     pub forced_inclusion_tail: u64,
-    /// Authenticated genesis record, with the configuration hash and the forced inclusion
-    /// configuration.
+    /// Authenticated genesis record.
     pub genesis: GenesisRecord,
-    /// The configuration hash (slot 269) over the L2 chain id, the `EtnaStaking` proxy and U,
-    /// the genesis record's, which the built-in values open.
+    /// Configuration hash (slot 269).
     pub config_hash: B256,
-    /// Raw canonical header authenticating every snapshot storage field.
+    /// Raw L1 header authenticating every snapshot storage field.
     #[serde(with = "rlp_serde")]
     pub l1_header: RawL1Header,
-    /// Inbox account and storage proof for the complete snapshot slot set.
+    /// Inbox account and storage proof for the snapshot slots.
     pub inbox_witness: AccountWitness,
 }
 
 impl LandingSnapshot {
-    /// Global boundary preceding the first block of this generation.
+    /// Height preceding the first block of this generation.
     pub fn origin_height(&self) -> u64 {
         self.recovery.as_ref().map_or(self.genesis.genesis_height, |r| r.height)
     }
@@ -213,35 +199,34 @@ impl LandingSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "CertifiedBlockWire", into = "CertifiedBlockWire")]
 pub struct CertifiedBlock {
-    /// Validated domain projection; its single transaction contains the Etna envelope.
+    /// Validated domain projection.
     pub block: Block,
-    /// Original canonical CometBFT block protobuf, retained without a domain round trip.
-    /// Evidence powers, nil vote block ids and nested light-client validator sets enter the
-    /// signed roots with these exact bytes; every future proof guest must retain them too.
+    /// Original canonical block protobuf. Signed roots hash these exact bytes (evidence included),
+    /// which a domain round trip could alter.
     pub raw_block: Bytes,
-    /// Commit whose block id and height identify `block`.
+    /// Commit for `block`.
     pub commit: Commit,
 }
 
-/// Journal/proof wire representation, in protobufs only: a domain JSON serialization can rewrite
-/// consensus evidence, and its JSON adapter reads a Unix-epoch vote time as absent.
+/// Journal wire form, protobufs only: domain JSON can rewrite evidence and drops a Unix-epoch
+/// vote time.
 #[derive(Clone, Serialize, Deserialize)]
 struct CertifiedBlockWire {
-    /// Canonical original block protobuf, required on every restored witness.
+    /// Canonical original block protobuf.
     #[serde(with = "protobuf_serde")]
     raw_block: Bytes,
-    /// Canonical protobuf of the decision certificate paired with that original block.
+    /// Canonical commit protobuf.
     #[serde(with = "protobuf_serde")]
     raw_commit: Bytes,
 }
 
-/// Canonical base64 keeps journaled protobuf growth within the existing four-thirds bound.
+/// Canonical padded base64 serde for protobuf bytes.
 mod protobuf_serde {
     use alloy_primitives::Bytes;
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use serde::{Deserialize, Deserializer, Serializer};
 
-    /// Serializes the unchanged original protobuf as padded standard base64.
+    /// Serializes as padded standard base64.
     pub fn serialize<S: Serializer>(
         bytes: &Bytes,
         serializer: S,
@@ -249,14 +234,14 @@ mod protobuf_serde {
         serializer.serialize_str(&STANDARD.encode(bytes))
     }
 
-    /// Rejects invalid or noncanonical base64 before the protobuf witness is restored.
+    /// Rejects invalid or noncanonical base64.
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Bytes, D::Error> {
         decode(String::deserialize(deserializer)?)
     }
 
-    /// The bytes `encoded` holds as padded standard base64, refusing any other form.
+    /// Decodes padded standard base64, refusing any other form.
     pub(super) fn decode<E: serde::de::Error>(encoded: String) -> std::result::Result<Bytes, E> {
         let bytes = STANDARD.decode(&encoded).map_err(E::custom)?;
         if STANDARD.encode(&bytes) != encoded {
@@ -289,7 +274,7 @@ mod protobuf_serde_option {
 }
 
 impl CertifiedBlock {
-    /// Retains the original protobuf before creating a validated domain projection.
+    /// Builds a pair from the original protobuf, keeping its exact bytes.
     pub fn from_raw(raw: RawBlock, commit: Commit) -> Result<Self> {
         let raw_block = Bytes::from(raw.encode_to_vec());
         let block = domain_block(raw)
@@ -314,14 +299,10 @@ impl CertifiedBlock {
     }
 }
 
-/// The domain projection of `raw`, without its evidence.
+/// The domain projection of `raw`.
 ///
-/// Nothing reads the projection's evidence: body verification hashes the original evidence
-/// bytes. The domain conversion would reject evidence CometBFT commits: duplicate-vote extension
-/// signatures that are not 64 bytes (vote signatures do not cover extensions, and evidence
-/// verification never reads them), and inside a light-client attack, nil-vote signatures of other
-/// lengths (never verified) or validator key types this build does not convert. The original
-/// bytes, evidence included, remain the witness the evidence hash and part set are built from.
+/// Nothing reads the projection's evidence; body verification hashes the original evidence
+/// bytes, which may hold forms CometBFT commits but the domain conversion would reject.
 fn domain_block(raw: RawBlock) -> std::result::Result<Block, String> {
     raw.try_into()
 }
@@ -329,7 +310,7 @@ fn domain_block(raw: RawBlock) -> std::result::Result<Block, String> {
 impl TryFrom<CertifiedBlockWire> for CertifiedBlock {
     type Error = LanderError;
 
-    /// Restores the domain from canonical original bytes rather than rewriting evidence.
+    /// Restores the pair from canonical original bytes.
     fn try_from(wire: CertifiedBlockWire) -> Result<Self> {
         let raw = RawBlock::decode(wire.raw_block.as_ref()).map_err(|e| {
             LanderError::Encoding(format!("invalid restored CometBFT block protobuf: {e}"))
@@ -352,7 +333,7 @@ impl TryFrom<CertifiedBlockWire> for CertifiedBlock {
 }
 
 impl From<CertifiedBlock> for CertifiedBlockWire {
-    /// Persists the original witness and certificate; the domain projection is reconstructed.
+    /// Persists the original block and commit protobufs.
     fn from(pair: CertifiedBlock) -> Self {
         Self {
             raw_block: pair.raw_block,
@@ -364,108 +345,76 @@ impl From<CertifiedBlock> for CertifiedBlockWire {
 /// Immutable public inputs and authenticated host context of a prepared landing job.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreparedBatch {
-    /// Coherent Inbox state from which this batch extends. Its `checkpoint_*` fields are this
-    /// batch's proof origin p, not the latest checkpoint c at execution.
+    /// Inbox state the batch extends; its `checkpoint_*` fields are the proof origin p.
     pub snapshot: LandingSnapshot,
-    /// Public EL parent header, verified against the checkpoint height and hash.
+    /// EL header of p.
     pub parent_header: Header,
-    /// Timestamp of the parent's parent; zero when the parent is genesis.
+    /// Timestamp of p's parent; zero when p is genesis.
     pub grandparent_timestamp: u64,
-    /// The anchor the parent p uses: above the generation's start, the one `p_anchor_witness`
-    /// proves; at the start, the origin anchor (`L1_0` or R), whose words no rule reads.
+    /// p's anchor; at the generation's start, the origin anchor, whose words no rule reads.
     pub parent_anchor: AnchorState,
-    /// The reference header and the fixed starting Inbox facts proven under its root: the start
-    /// record, configuration hash, slot 282 and the generation's origin record.
+    /// The reference header and the starting Inbox facts proven under its root.
     #[serde(with = "rlp_serde")]
     pub starting_inbox_witness: AnchorWitness,
-    /// p's anchor witness, its raw L1 header and Inbox proofs, from the block that carried it,
-    /// present exactly when p is above the generation's start. p's EL header authenticates it
-    /// through its `extraData` anchor number and `parentBeaconBlockRoot`, and so does the EL
-    /// header of p + 1 when p + 1 inherits it. Its `minTotalStake` and `fallbackKeysHash` are p's
-    /// for the set that signs p + 2.
+    /// p's anchor witness; present exactly when p is above the generation's start o.
     #[serde(with = "rlp_serde_option")]
     pub p_anchor_witness: Option<AnchorWitness>,
-    /// The fallback key list whose hash the generation's origin record holds: its keys, each at
-    /// power 1, sign o + 1 and o + 2.
+    /// The origin record's fallback key list, which signs o + 1 and o + 2 at power 1 each.
     pub origin_fallback_keys: FallbackKeys,
-    /// header(p), the canonical protobuf of the CometBFT header whose hash p's landing record
-    /// holds (`checkpoint_comet_hash`), present exactly when p is above o: its
-    /// `validators_hash` commits `validators_p`, and its `next_validators_hash` the set that
-    /// signs p + 1, `validators_p1` or, up to o + 2, the origin list's.
+    /// Canonical protobuf of header(p), hashing to `checkpoint_comet_hash`; present exactly
+    /// when p is above o.
     #[serde(with = "protobuf_serde_option")]
     pub header_p: Option<Bytes>,
-    /// The set that signs p, keys and powers in CometBFT's order, which header(p)'s
-    /// `validators_hash` commits and p + 1's LastCommit lists; present exactly when p is above
-    /// the generation's start o, as o + 1 has no LastCommit.
+    /// The set that signs p, in CometBFT order; present exactly when p is above o.
     pub validators_p: Option<Vec<(ConsensusKey, u64)>>,
-    /// The set that signs p + 1, keys and powers in CometBFT's order, which header(p)'s
-    /// `next_validators_hash` commits; present exactly when p + 1 is above o + 2, as the origin
-    /// list signs o + 1 and o + 2.
+    /// The set that signs p + 1, in CometBFT order; present exactly when p + 1 is above o + 2.
     pub validators_p1: Option<Vec<(ConsensusKey, u64)>>,
-    /// Raw EIP-1186 proof of the `EtnaStaking` proxy's candidate snapshot slots and the
-    /// key-to-seat slot of each validator p + 1's LastCommit lacks, in p's post-state under the
-    /// state root of p's EL header; present exactly when p is above o. Its snapshot, with the
-    /// `minTotalStake` and `fallbackKeysHash` p's anchor proves, decides the set that signs
-    /// p + 2, and its seats give p + 1's `missBitmap`.
+    /// EIP-1186 proof of the staking snapshot and missing-signer seat slots in p's post-state;
+    /// present exactly when p is above o.
     pub staking_at_p: Option<AccountWitness>,
-    /// Raw EIP-1186 proof of the L2 SignalService proxy's EIP-1967 implementation slot under S's
-    /// state root, retained only for a switching batch whose parent is S. A real proof backend
-    /// must verify this private input: the slot holds the built-in SignalService implementation.
+    /// Proof of the L2 SignalService proxy's implementation slot under S's state root; only for
+    /// a switching batch whose parent is S. A real proof backend must verify it.
     pub start_signal_service_witness: Option<AccountWitness>,
-    /// Raw EIP-1186 proof of the `EtnaStaking` proxy's EIP-1967 implementation slot, at the
-    /// staking address the configuration hash commits, under S's state root, retained exactly
-    /// when `start_signal_service_witness` is. A real proof backend must verify this private
-    /// input: the slot holds the built-in `EtnaStaking` implementation.
+    /// Proof of the `EtnaStaking` proxy's implementation slot under S's state root; present
+    /// exactly when `start_signal_service_witness` is. A real proof backend must verify it.
     pub start_staking_witness: Option<AccountWitness>,
-    /// Exact complete block/commit pairs in increasing height order. Only execution blocks are
-    /// published; original envelopes, headers, evidence and signatures remain private.
+    /// Block/commit pairs in increasing height order; only execution blocks are published.
     pub blocks: Vec<CertifiedBlock>,
-    /// Each block's own authenticated L1 anchor, in matching block order.
+    /// Each block's L1 anchor, in block order.
     pub anchors: Vec<AnchorState>,
-    /// The staking words of every height H in (p, h − 1] that the signing-set rules read from
-    /// H's post-state, in increasing height order: the proof's own execution reads them there.
+    /// Staking words read from each height in (p, h − 1], ascending.
     pub staking_reads: Vec<HeightReads>,
-    /// Each fallback key list a decision at a height of [p, h − 1] above o fell back to, once, in
-    /// ascending order of hash; each decision's anchor proves the hash of the list it used.
+    /// Distinct fallback key lists used by decisions in [p, h − 1] above o, ascending by hash.
     pub fallback_key_lists: Vec<FallbackKeys>,
-    /// Exact raw L1 headers, newest-to-oldest from reference through oldest consumed anchor.
+    /// Raw L1 headers, newest first, from the reference to the oldest consumed anchor.
     pub reference_headers: Vec<Bytes>,
-    /// The seven canonical V1 ABI fields binding the original parent and the terminal EL and
-    /// Comet identity, state root, reference block and terminal forced cursor.
+    /// The V1 ABI landing input.
     #[serde(with = "crate::contracts::abi_serde")]
     pub input: LandInput,
-    /// Ordered cut leaves of every height strictly inside the immutable range (p, h), one per
-    /// height (ENC-A-31); empty for a single-block landing.
+    /// Cut leaves of each height strictly inside (p, h); empty for a single-block landing.
     pub leaves: Vec<B256>,
-    /// The heights whose commits the proof verifies, ascending: every x in (p, h) whose
-    /// successor is signed by another set than x, the sets compared as (key, power) multisets,
-    /// then h. Every other block is an ancestor of the next commit height through its
-    /// `last_block_id` link, signed by the same set.
+    /// Heights whose commits the proof verifies, ascending and ending at h: each x in (p, h)
+    /// whose successor has another signing set.
     pub commit_heights: Vec<u64>,
-    /// Sidecar and ordered versioned blob hashes binding the V6 payload.
+    /// Sidecar and versioned blob hashes of the V6 payload.
     pub blobs: PreparedBlobs,
-    /// Identity of this job: the exact V1 public statement hash.
+    /// Job identity: the V1 statement hash.
     pub statement_hash: B256,
 }
 
-/// The staking words of one height H's post-state that the signing-set rules read, as the
-/// builder verified them from the staking proof of H's post-state under H's EL state root.
+/// Staking words read from one height H's post-state, verified under H's EL state root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeightReads {
     /// The height H.
     pub height: u64,
-    /// The candidate snapshot, whole and unmasked, in [`abci::staking::snapshot_slots`] order:
-    /// `snapshotHeight`, `snapshotTotalStake`, then each seat record's two words, 258 words. With
-    /// the `minTotalStake` and `fallbackKeysHash` H's anchor proves, it decides the set that
-    /// signs H + 2.
+    /// The candidate snapshot, 258 words in [`abci::staking::snapshot_slots`] order.
     pub values: Vec<U256>,
-    /// The key-to-seat word of each validator H + 1's LastCommit lacks, by its address, in the
-    /// CometBFT order of the set that signs H: they give H + 1's `missBitmap`.
+    /// Seat word of each validator missing from H + 1's LastCommit, in the CometBFT order of
+    /// H's signing set.
     pub seat_words: Vec<(Address, U256)>,
 }
 
-/// Fixed bounds for decoding a restored job's blobs, independent of operator limits: the journal
-/// allocation bound caps every byte count.
+/// Bounds for decoding a restored job's blobs, independent of operator limits.
 const RESTORE_LIMITS: Limits = Limits {
     max_blocks: 100_000,
     max_blobs: 128,
@@ -475,8 +424,7 @@ const RESTORE_LIMITS: Limits = Limits {
 };
 
 impl PreparedBatch {
-    /// Hash of the reference header Q, the newest of `reference_headers`, which the statement
-    /// binds.
+    /// Hash of the reference header, the newest of `reference_headers`.
     pub fn reference_hash(&self) -> Result<B256> {
         let raw = self
             .reference_headers
@@ -487,20 +435,10 @@ impl PreparedBatch {
             .map_err(|e| LanderError::Safety(format!("job reference header: {e}")))
     }
 
-    /// Recheck a restored job against what its statement and signed transaction bind, cheapest
-    /// check first: the V1 shape (LAND-6.1-5/7), the terminal Comet hash (PROOF-6.2-15), the
-    /// reference number, the statement hash, the blob payload against the retained blocks
-    /// (PROOF-6.2-21/37) and the KZG sidecar (PROOF-6.2-35).
+    /// Rechecks a restored job against what its statement and signed transaction bind, plus the
+    /// shape of the commit heights and the origin sets.
     ///
-    /// The commit heights, which the statement does not bind, must still have the shape the
-    /// builder gives them: strictly ascending inside (p, h] and ending at h. header(p) and the
-    /// sets that sign p and p + 1 must be the ones p's landing record commits
-    /// ([`PreparedBatch::check_origin_sets`]).
-    ///
-    /// Other proof witnesses (anchors, p's anchor witness, the starting Inbox witness, the
-    /// fallback key lists, p's staking proof and the per-height staking reads) are not
-    /// re-derived. A restored job is at least Prepared, so its proof already exists and nothing
-    /// reads them again; the builder checked every one before proving.
+    /// Other proof witnesses are not re-derived: a restored job's proof already exists.
     pub fn verify_restored(&self) -> Result<()> {
         let u48 = |value: U256| {
             protocol_u48(value)
@@ -586,12 +524,8 @@ impl PreparedBatch {
         crate::blob::verify(&self.blobs)
     }
 
-    /// Checks header(p) and the sets that sign p and p + 1 against p's landing record and each
-    /// other, as the proof does: each is carried exactly where the proof takes it as input,
-    /// header(p) is canonical and hashes to `checkpoint_comet_hash`, `validators_p` is in
-    /// CometBFT's order and hashes to its `validators_hash`, and the set that signs p + 1,
-    /// `validators_p1` in CometBFT's order or, up to o + 2, the origin list's keys at power 1,
-    /// hashes to its `next_validators_hash`. Returns the first contradiction.
+    /// Checks header(p) against p's Comet hash and the sets that sign p and p + 1 against its
+    /// validator hashes, as the proof does. Returns the first contradiction.
     pub(crate) fn check_origin_sets(&self) -> std::result::Result<(), String> {
         let p = self.snapshot.checkpoint_height;
         let origin = self.snapshot.origin_height();
@@ -648,7 +582,7 @@ mod rlp_serde_option {
     use alloy_rlp::{Decodable, Encodable};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    /// Retain exact protocol RLP bytes of a present witness.
+    /// Serializes a present witness as its RLP bytes.
     pub fn serialize<T: Encodable, S: Serializer>(
         value: &Option<T>,
         serializer: S,
@@ -656,7 +590,7 @@ mod rlp_serde_option {
         value.as_ref().map(|value| Bytes::from(alloy_rlp::encode(value))).serialize(serializer)
     }
 
-    /// Require canonical complete RLP when restoring a present journaled witness.
+    /// Requires canonical complete RLP for a present witness.
     pub fn deserialize<'de, T: Decodable + Encodable, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<T>, D::Error> {
@@ -666,14 +600,13 @@ mod rlp_serde_option {
     }
 }
 
-/// Canonical RLP journal encoding for protocol witness types that intentionally have no JSON wire
-/// API.
+/// Canonical RLP serde for witness types that have no JSON form.
 mod rlp_serde {
     use alloy_primitives::Bytes;
     use alloy_rlp::{Decodable, Encodable};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    /// Retain exact protocol RLP bytes rather than duplicating consensus witness fields.
+    /// Serializes a witness as its RLP bytes.
     pub fn serialize<T: Encodable, S: Serializer>(
         value: &T,
         serializer: S,
@@ -681,14 +614,14 @@ mod rlp_serde {
         Bytes::from(alloy_rlp::encode(value)).serialize(serializer)
     }
 
-    /// Require canonical complete RLP when restoring a journaled witness.
+    /// Requires canonical complete RLP.
     pub fn deserialize<'de, T: Decodable + Encodable, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<T, D::Error> {
         decode_canonical(&Bytes::deserialize(deserializer)?)
     }
 
-    /// The witness `bytes` encode, refusing trailing or noncanonical RLP.
+    /// Decodes `bytes`, refusing trailing or noncanonical RLP.
     pub(super) fn decode_canonical<T: Decodable + Encodable, E: serde::de::Error>(
         bytes: &[u8],
     ) -> Result<T, E> {
@@ -731,14 +664,6 @@ mod tests {
         assert!(changed.verify_restored().is_err());
     }
 
-    /// Restoration rechecks what the signed transaction and the statement bind: the shape, the
-    /// terminal Comet hash, the reference, the statement hash, the blob payload and its KZG
-    /// sidecar, and the shape of the commit heights, which nothing binds. It does not re-derive
-    /// proof witnesses: a restored job's proof already exists, and the builder checked them all
-    /// before proving. The anchors, p's anchor witness, the fallback key lists, p's staking proof
-    /// and the per-height staking reads may each be dropped or replaced by values no proof would
-    /// accept. (header(p) and the sets that sign p and p + 1 are checked: see
-    /// `request_carries_header_p_committing_the_sets_of_p_and_p_plus_1`.)
     #[test]
     fn restore_rechecks_the_statement_shape_and_blob_binding_but_not_proof_witnesses() {
         use crate::test_utils::{
@@ -813,7 +738,7 @@ mod tests {
         let mut batch = original.batch.clone();
         batch.blobs.payload_bytes += 1;
         cases.push(("payload length", batch));
-        // The commit heights rise strictly inside (p, h] and end at h = 12.
+        // h = 12.
         for heights in [vec![], vec![11], vec![12, 12], vec![6, 4, 12], vec![0, 12], vec![12, 13]] {
             let mut batch = original.batch.clone();
             batch.commit_heights = heights;
@@ -827,22 +752,19 @@ mod tests {
         }
     }
 
-    /// The Etna start S of the switching start-witness tests, and their fork time.
+    /// The Etna start S, and the fork time.
     const S: u64 = 7;
     const FORK: u64 = 1_000;
-    /// The built-in L2 SignalService and `EtnaStaking` implementations of those tests.
     const SIGNAL_SERVICE_IMPLEMENTATION: Address = Address::repeat_byte(0x42);
     const STAKING_IMPLEMENTATION: Address = Address::repeat_byte(0x56);
     /// An account that is neither proxy.
     const OTHER_ACCOUNT: Address = Address::repeat_byte(0x43);
 
-    /// The EIP-1967 implementation slot word naming `address`.
     fn implementation_word(address: Address) -> U256 {
         U256::from_be_bytes(address.into_word().0)
     }
 
-    /// Switching chain parameters with the built-in implementations above, and a snapshot whose
-    /// configuration hash commits their staking proxy.
+    /// Switching chain parameters and a snapshot whose configuration hash commits them.
     fn switching() -> (abci::ChainParams, LandingSnapshot) {
         let fixture = crate::test_utils::consensus_mpt::Fixture::new(0, 2);
         let mut params = fixture.params.clone();
@@ -888,7 +810,6 @@ mod tests {
         snapshot
     }
 
-    /// Asserts a `Safety` refusal whose reason contains `expected`.
     fn assert_safety(result: Result<()>, expected: &str) {
         assert!(
             matches!(&result, Err(LanderError::Safety(reason)) if reason.contains(expected)),
@@ -896,16 +817,10 @@ mod tests {
         );
     }
 
-    /// The host side of the first proof from S: it carries EIP-1186 proofs, under S's own
-    /// header, that the L2 SignalService proxy's EIP-1967 slot holds the built-in implementation,
-    /// and so does the staking proxy's. A proof from a later parent, or on a network without a
-    /// switch, carries neither.
     #[test]
     fn start_signal_service_witness_proves_the_built_in_implementation_at_s() {
         let (params, snapshot) = switching();
         let proxy = abci::l2_signal_service_address(params.l2_chain_id);
-        // S's L2 state whose SignalService proxy, and another account, hold `value`, and whose
-        // staking proxy holds its built-in implementation.
         let state = |value: U256| {
             proxy_state(&[
                 (proxy, value),
@@ -950,8 +865,6 @@ mod tests {
             );
         }
 
-        // A header at another height, under another parent or state root, or at the fork, is
-        // not the S the Inbox recorded; another account's proof is not the proxy's.
         for changed in [
             Header { number: S + 1, ..header.clone() },
             Header { parent_hash: B256::repeat_byte(9), ..header.clone() },
@@ -967,8 +880,7 @@ mod tests {
             check(&at_s(&snapshot, &at_fork), &at_fork, Some(&witness), Some(&staking)),
             "contradicts the S header",
         );
-        // A multisig that supplied an S below the finalized Unzen tip makes the start record hold
-        // S's state root under the tip's hash, whose header is numbered above S.
+        // An S supplied below the Unzen tip: the start record holds the tip's hash, above S.
         let tip = Header { number: S + 1, parent_hash: header.hash_slow(), ..header.clone() };
         assert_safety(
             check(&at_s(&snapshot, &tip), &tip, Some(&witness), Some(&staking)),
@@ -980,7 +892,6 @@ mod tests {
             "SignalService witness proves another account",
         );
 
-        // Malformed proofs: a tampered node, a value the proof does not carry, no slot proof.
         let mut tampered = witness.clone();
         let mut node = tampered.account_proof[0].to_vec();
         node[3] ^= 1;
@@ -996,7 +907,6 @@ mod tests {
             );
         }
 
-        // After S, and on a network without a switch, the proof carries neither witness.
         let later = LandingSnapshot { checkpoint_height: S + 1, ..snapshot.clone() };
         let fresh = abci::ChainParams { switch: None, ..params.clone() };
         for (snapshot, params) in [(&later, &params), (&snapshot, &fresh)] {
@@ -1012,11 +922,6 @@ mod tests {
         }
     }
 
-    /// The first proof from S fails unless the staking proxy's EIP-1967 slot holds the
-    /// `EtnaStaking` implementation built in for the L2 chain id, with the SignalService proxy's
-    /// holding its own: another implementation, the SignalService one, the built-in one with
-    /// dirty address padding, an empty slot, no proxy at all, or a proof of a value S's state
-    /// does not hold.
     #[test]
     fn start_wrong_staking_implementation_fails() {
         let (params, snapshot) = switching();
@@ -1064,11 +969,6 @@ mod tests {
         );
     }
 
-    /// The staking proxy checked is the one at the staking address the configuration hash
-    /// commits: a proof of another account holding the built-in implementation, such as the
-    /// SignalService proxy's, fails, and so does checking at a staking address the snapshot's
-    /// configuration hash does not commit. Under a configuration hash that commits that other
-    /// address, the same proof passes.
     #[test]
     fn start_staking_checked_at_the_config_hash_address() {
         let (params, snapshot) = switching();

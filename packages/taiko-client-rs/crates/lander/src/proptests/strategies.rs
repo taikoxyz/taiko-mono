@@ -1,6 +1,4 @@
-//! Generators for the lander's properties: envelopes with arbitrary contents and transaction
-//! payloads deflate shrinks to almost nothing, not at all, or worse once shifted against its block
-//! boundaries.
+//! Generators for the lander's properties: arbitrary envelopes and deflate-adversarial payloads.
 
 use std::sync::LazyLock;
 
@@ -47,10 +45,8 @@ pub(crate) fn noise(len: usize, seed: u64) -> Vec<u8> {
         .collect()
 }
 
-/// An execution header of a random fork (the first `forks` of base fee, withdrawals root, blob
-/// gas used, excess blob gas, parent beacon block root and requests hash present) with arbitrary
-/// values in every field. Its encoding holds almost no repeated strings, so deflate reads it as
-/// about one symbol (a literal) per byte.
+/// An execution header of a random fork with arbitrary field values; deflate reads it as about
+/// one literal per byte.
 fn el_header() -> impl Strategy<Value = Header> {
     let roots =
         (hash(), hash(), any::<[u8; 20]>(), hash(), hash(), hash(), any::<[u8; 32]>(), hash());
@@ -121,8 +117,7 @@ fn anchor_witness() -> impl Strategy<Value = AnchorWitness> {
         .prop_map(|(header, inbox)| AnchorWitness { l1_header: RawL1Header::from(&header), inbox })
 }
 
-/// A forced inclusion witness whose transaction is short arbitrary bytes or pseudo-random bytes
-/// of up to the 8192-byte limit.
+/// A forced inclusion witness with a transaction of up to the 8192-byte limit.
 fn forced_witness() -> impl Strategy<Value = ForcedWitness> {
     let tx = prop_oneof![
         bytes(64),
@@ -136,8 +131,7 @@ fn forced_witness() -> impl Strategy<Value = ForcedWitness> {
     })
 }
 
-/// An envelope carrying `transactions`, with an arbitrary execution header and each witness
-/// absent or arbitrary: the codec carries envelopes opaquely and only checks that they decode.
+/// An envelope carrying `transactions`, with arbitrary header and witnesses.
 pub(crate) fn envelope_with(
     transactions: impl Strategy<Value = Vec<Vec<u8>>>,
 ) -> impl Strategy<Value = EtnaEnvelope> {
@@ -158,11 +152,9 @@ const RUN: usize = 16_383;
 /// Nine runs of [`boundary_runs`], from which [`Payload::Boundary`] takes slices.
 static BOUNDARY_RUNS: LazyLock<Vec<u8>> = LazyLock::new(|| boundary_runs(9));
 
-/// `runs` runs of [`RUN`] bytes, alternating between the even and the odd byte values, with no
-/// three-byte string repeated within deflate's window, so deflate emits only literals: a block
-/// costs about 7 bits a byte when it covers one run and 8 when it straddles two. Shifting the
-/// runs against deflate's block boundaries, as the payload list's framing before an execution
-/// block does, therefore changes the output by kilobytes.
+/// `runs` runs of [`RUN`] literal-only bytes, alternating even and odd byte values: a deflate
+/// block costs about 7 bits a byte within one run and 8 across two, so shifting the runs against
+/// block boundaries changes the output by kilobytes.
 fn boundary_runs(runs: usize) -> Vec<u8> {
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     let mut next = || {
@@ -204,11 +196,8 @@ pub(crate) enum Payload {
     },
     /// Runs of one repeated byte (`(byte, length)`), which deflate shrinks to almost nothing.
     Runs(Vec<(u8, usize)>),
-    /// `len` (at least 16) bytes of [`boundary_runs`] whose run boundaries fall `shift` bytes
-    /// after deflate's block boundaries when the envelope carrying them is compressed on its own
-    /// ([`Payload::fill`]). A small shift is the crafted case: the envelope alone deflates
-    /// cheaply, while the payload list's framing before it moves the run boundaries into
-    /// deflate's blocks.
+    /// `len` (at least 16) bytes of [`boundary_runs`] shifted `shift` bytes past deflate's block
+    /// boundaries in the lone envelope; a small shift deflates cheaply alone but not in a list.
     Boundary {
         /// The run boundaries' offset after deflate's block boundaries, in bytes.
         shift: usize,
@@ -218,11 +207,7 @@ pub(crate) enum Payload {
 }
 
 impl Payload {
-    /// Makes this payload `envelope`'s first transaction.
-    ///
-    /// Deflate-boundary runs are aligned against the transaction's offset in the encoded
-    /// envelope, counting each byte before it as one deflate symbol (a literal), as for the
-    /// execution headers [`envelope_with`] generates.
+    /// Makes this payload `envelope`'s first transaction, aligning boundary runs to its offset.
     pub(crate) fn fill(&self, envelope: &mut EtnaEnvelope) {
         let bytes = match self {
             Self::Noise { len, seed } => noise(*len, *seed),
@@ -238,8 +223,7 @@ impl Payload {
     }
 }
 
-/// The offset of the bytes of `envelope`'s first transaction (at least 16 bytes long) in its
-/// encoding.
+/// The offset of `envelope`'s first transaction (at least 16 bytes) in its encoding.
 fn first_transaction_offset(envelope: &EtnaEnvelope) -> usize {
     const MARKER: &[u8; 16] = b"first tx  marker";
     let mut marked = envelope.clone();
@@ -250,10 +234,8 @@ fn first_transaction_offset(envelope: &EtnaEnvelope) -> usize {
     encoded.windows(MARKER.len()).position(|window| window == MARKER).expect("the marker")
 }
 
-/// A transaction payload sized by `max`: up to `max` bytes of noise, up to twice that of
-/// repeated-byte runs, or deflate-boundary runs (up to `max` bytes, but at least 32 and at most
-/// eight runs) at any alignment or, most often, crafted: shifted by at most 600 bytes and at least
-/// half as long as the most that fits.
+/// A transaction payload sized by `max`: noise, repeated-byte runs, or (most often crafted)
+/// deflate-boundary runs.
 pub(crate) fn payload(max: usize) -> impl Strategy<Value = Payload> {
     let boundary = max.clamp(32, 8 * RUN);
     prop_oneof![

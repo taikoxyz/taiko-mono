@@ -19,42 +19,23 @@ use crate::{
 /// Response code of a rejected `CheckTx` and of a failed `Query`.
 pub const CODE_REJECTED: u32 = 1;
 
-/// The `CheckTx` rejection log: user transactions travel over EL devp2p, never through
-/// CometBFT (its mempool is `nop`).
+/// The `CheckTx` rejection log: user transactions travel over EL devp2p (Comet mempool `nop`).
 pub const CHECK_TX_LOG: &str = "transactions go to the execution layer";
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Handles `Info`: the last committed height and its `app_hash`, appHash of its EL block hash
-    /// and the validator state after it (CONS-3.1-8).
+    /// Handles `Info`: the last committed height and its `app_hash` (CONS-3.1-8).
     ///
-    /// Reports 0 and an empty hash before `InitChain` and while the state is still at the
-    /// generation origin, the Etna start S or c (no new-generation block committed): CometBFT's
-    /// store is empty and only accepts an app at height 0, to which it re-sends `InitChain`.
+    /// Reports height 0 while no block of this generation is committed, so CometBFT re-sends
+    /// `InitChain`.
     ///
-    /// The boundary this reports is established before the server opens its ABCI socket
-    /// ([`App::align_startup`]), independently of `Info` and every later CometBFT callback, so
-    /// the handshake of a CometBFT started with the app never sees a misaligned app (CONS-3.1-9).
-    /// The check here is a defense for each later set of ABCI connections: the first `Info` on a
-    /// new set (the handshake of a CometBFT restarted under this running app) reconciles the EL
-    /// again ([`App::reconcile_el_once`]) from the app's own retained inputs, never from
-    /// CometBFT, so `Info` never reports a height the EL does not hold; temporary failures leave
-    /// the same request pending until reconciliation succeeds. The server bumps
-    /// [`App::connections`] for every connection it accepts. Within one connection set, once a
-    /// reconcile (or `InitChain`) succeeded, `Info` answers from the committed state alone:
-    /// CometBFT also sends `Info` for every RPC `/abci_info` call, over its existing connection
-    /// and on the same sequential worker as consensus, and an EL hiccup there must neither delay
-    /// consensus nor fail the connection.
-    ///
-    /// Independent Comet restarts also rearm the private signer session. Its bounded background
-    /// trust check rechecks the durable EL head and checkpoint ancestry; `Info` never waits for
-    /// a future checkpoint height. Missing ancestry keeps signing closed while replay can
-    /// continue.
+    /// The first `Info` on a new connection set reconciles the EL again, so `Info` never reports
+    /// a height the EL lacks (CONS-3.1-9). Later calls (e.g. RPC `/abci_info`, on the consensus
+    /// worker) answer from the committed state, so an EL hiccup cannot delay consensus.
     pub(super) async fn info(&mut self, _req: request::Info) -> Result<response::Info, AbciError> {
         let handshake = !self.el_reconciled();
         self.reconcile_el_once("startup Info").await?;
         if handshake && let Some(state) = &self.state {
-            // CometBFT compares this with the stored and replayed headers' AppHash; on a
-            // mismatch it stops, and the operator compares these values (SYNC-9-5c).
+            // Logged for an operator diagnosing a CometBFT AppHash mismatch (SYNC-9-5c).
             let report = super::AppHashReport::of(state);
             tracing::info!(%report, "handshake Info answers the committed app hash");
         }
@@ -73,17 +54,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
         })
     }
 
-    /// Establishes the committed boundary before the server accepts any ABCI connection, so that
-    /// stock CometBFT's handshake, which starts with `Info`, only meets an app whose EL serves
-    /// its committed head (CONS-3.1-9). Runs the reconciliation the handshake `Info` also runs,
-    /// with signing closed (the trust session stays closed until the worker starts): from the
-    /// last state the EL holds, the missing committed blocks are re-executed from the app's
-    /// retained execution bodies and the EL's canonical hash at the committed head is compared
-    /// with the app's. Missing material is reported, as the trust reason and in the log, with
-    /// the height that lacks it, and retried here, outside any handshake; a contradiction is a
-    /// safety halt, recorded as fatal evidence like a request's, which stops startup for
-    /// investigation. A no-op before `InitChain` (whose own verification makes the EL serve the
-    /// origin block).
+    /// Makes the EL serve the committed head before the server accepts any ABCI connection, so
+    /// CometBFT's handshake never meets a misaligned app (CONS-3.1-9). A contradiction is a
+    /// recorded safety halt. A no-op before `InitChain`.
     pub async fn align_startup(&mut self) -> Result<(), AbciError> {
         let result = self.reconcile_el_once("startup alignment").await;
         match &result {
@@ -103,17 +76,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         result
     }
 
-    /// Reconciles the EL with the committed state ([`App::reconcile_el`]) once per set of ABCI
-    /// connections: a no-op without a state or once a reconcile (or `InitChain`) succeeded since
-    /// the server accepted its latest connection ([`App::el_reconciled`]). Each failed attempt is
-    /// handled by its class ([`App::await_startup_input`], SYNC-9-7): missing data keeps trust
-    /// closed and retries (the same request, or the startup alignment) after a [`Backoff`] pause
-    /// labelled `what`, a contradiction halts, any other error fails the request.
+    /// Reconciles the EL with the committed state once per set of ABCI connections, retrying
+    /// missing data (SYNC-9-7).
     ///
-    /// Success records the connection count read before the reconcile started, so a connection
-    /// accepted meanwhile makes the next `Info` reconcile again.
-    ///
-    /// [`Backoff`]: super::finalize::Backoff
+    /// Success records the count read before the reconcile started, so a connection accepted
+    /// meanwhile makes the next `Info` reconcile again.
     pub(super) async fn reconcile_el_once(&mut self, what: &'static str) -> Result<(), AbciError> {
         let Some(state) = &self.state else { return Ok(()) };
         if self.el_reconciled() {
@@ -128,20 +95,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(())
     }
 
-    /// Makes sure the EL serves the execution floor of an imported store with its state
-    /// ([`App::check_execution_floor`]), then the committed head `state.parent` at
-    /// `state.last_height`.
+    /// Makes sure the EL serves any execution floor, then the committed head.
     ///
-    /// An EL without a block at the head first gets the committed blocks it lacks re-executed
-    /// from the app's retained execution bodies ([`App::restore_committed_execution`]). When a
-    /// body, or the EL's state at the origin or import floor below them, is unavailable, the
-    /// height lacking it is reported (log and trust reason) and the EL is pointed at the head and
-    /// awaited ([`App::sync_el_to`]), so that it can acquire the blocks from its peers; if it
-    /// does not, the error is [`AbciError::ExecutionInputMissing`] naming that height. An EL
-    /// serving another block there, rejecting the head, or serving another block after accepting
-    /// it contradicts the committed chain: [`AbciError::SafetyHalt`]. An EL ahead of the state is
-    /// fine: CometBFT replays the missing heights and `FinalizeBlock` re-executes them
-    /// idempotently.
+    /// A missing head is re-executed from retained bodies, else synced from peers. An EL ahead
+    /// of the state is fine: CometBFT replays and `FinalizeBlock` re-executes idempotently.
     async fn reconcile_el(&self, state: &AppState) -> Result<(), AbciError> {
         if let Some(floor) = state.execution_floor {
             self.check_execution_floor(floor).await?;
@@ -193,12 +150,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// Makes sure the own EL serves the import's execution floor, the block the import landed
-    /// (DATA-5.4-4), and still holds its state (DATA-5.4-6). An EL serving another block there
-    /// contradicts the authenticated import: [`AbciError::SafetyHalt`]. An EL without the block
-    /// or its state is missing data, [`AbciError::ElBlockMissing`], which the startup
-    /// reconciliation retries with trust closed (SYNC-9-7). Engine errors and deadlines are
-    /// classified as for the head.
+    /// Makes sure the own EL serves the import's execution floor (DATA-5.4-4) and still holds its
+    /// state (DATA-5.4-6). Another block there is a safety halt; a missing one is missing data.
     async fn check_execution_floor(&self, floor: ExecutionFloor) -> Result<(), AbciError> {
         let ExecutionFloor { number, hash } = floor;
         let timeout = self.opts.engine_timeout;
@@ -223,16 +176,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// Handles `Query`.
-    ///
-    /// Paths: `/trust` answers the JSON trust snapshot; `/status` answers the JSON
-    /// [`Status`](super::Status); `/signers` answers the JSON [`Signers`](crate::store::Signers)
-    /// of the committed state, where the sets that sign the next two heights come from;
-    /// `/val_state/<height>`, with a canonical decimal height, answers the raw validator-state
-    /// preimage of [`App::val_state_preimage`]. Anything else (an unknown path or height, or any
-    /// query but `/trust` before `InitChain`) answers code [`CODE_REJECTED`] with the reason in
-    /// `log`.
-    /// `height` is the last committed height. Callers authenticate the answers themselves.
+    /// Handles `Query`: `/trust`, `/status`, `/signers` (JSON) and `/val_state/<height>` (raw
+    /// preimage). Callers authenticate the answers themselves.
     pub(super) fn query(&self, req: crate::wire::request::Query) -> response::Query {
         let height =
             self.state.as_ref().map_or(Height::from(0u32), |s| cometbft_height(s.last_height));
@@ -270,20 +215,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.val_state_preimage(height)
     }
 
-    /// The validator-state preimage
-    /// ([`ValState::encode`](crate::valstate::ValState::encode)) after the committed `height`: the
-    /// head state's when `height` is the last committed height, else the state the store
-    /// recomputes from its newest snapshot at or below `height` and the update records since
-    /// ([`Store::load_val_state`](crate::store::Store::load_val_state)). Stock CometBFT's stored
-    /// validator-set lookup is never a source.
+    /// The validator-state preimage after the committed `height`, recomputed from the store's
+    /// records, never from CometBFT's.
     ///
-    /// Every height in the retained range answers: from s − 1, where s is the committed
-    /// anchor's checkpoint ([`AppState::comet_history_floor`]), but never below the generation
-    /// origin, through `last_height`. s − 1's is the preimage an import package at s carries
-    /// (5.4). Any other height and a state not yet initialized are errors naming the cause. A
-    /// state the store cannot recompute (no snapshot, or a missing or corrupt record on the way)
-    /// or cannot read is missing data, which keeps the node retrying: an error naming the cause,
-    /// logged as a warning.
+    /// Retained from s − 1 (s the committed checkpoint, never below the origin) through the
+    /// head; s − 1's is the preimage an import package at s carries (5.4).
     pub fn val_state_preimage(&self, height: u64) -> Result<Vec<u8>, String> {
         let state = self.state.as_ref().ok_or("the app is not initialized")?;
         let floor = state.comet_history_floor().saturating_sub(1).max(state.origin_height());
@@ -311,8 +247,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Err(format!("the validator state at height {height} cannot be recomputed: {reason}"))
     }
 
-    /// Handles `CheckTx`: rejects every transaction (the CometBFT mempool is `nop`; user
-    /// transactions travel over EL devp2p).
+    /// Handles `CheckTx`: rejects every transaction.
     pub(super) fn check_tx(&self, _req: request::CheckTx) -> response::CheckTx {
         response::CheckTx {
             code: Code::from(CODE_REJECTED),

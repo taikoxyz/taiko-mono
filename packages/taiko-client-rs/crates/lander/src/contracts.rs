@@ -1,8 +1,5 @@
-//! Types generated from the pinned real Inbox artifact (`tests/fixtures/contracts/EtnaInbox.json`,
-//! reproduced by `script/gen_lander_artifacts.sh` at its `PINNED_REVISION`). The lander calls,
-//! decodes and binds `land` with its seven-field `LandInput`, the `Landed` event, the deployment
-//! getters and the record views. It reads the fallback key list through `abci::fallback`, not
-//! through this declaration.
+//! Types generated from the pinned Inbox artifact (`tests/fixtures/contracts/EtnaInbox.json`,
+//! reproduced by `script/gen_lander_artifacts.sh` at its `PINNED_REVISION`).
 
 use alloy::sol;
 
@@ -48,8 +45,7 @@ mod tests {
     use alloy::sol_types::{SolCall, SolEvent};
     use alloy_primitives::{B256, LogData};
 
-    /// The generated `Landed` event and `configHash()` view are the ones the shared vectors spell
-    /// out: signature, topic and selector, and the recorded log decodes and re-encodes exactly.
+    /// The generated `Landed` event and `configHash()` view match the shared vectors.
     #[test]
     fn generated_abi_matches_the_shared_vectors() {
         let landed = "/governance_events/landed";

@@ -1,9 +1,6 @@
-//! The Etna vectors shared with the contracts: `testdata/etna_vectors/vectors.json` at the
-//! repository root (see its README), the byte-identical copy of the protocol package's file that
-//! the lander fixtures pin (`script/gen_lander_artifacts.sh`).
+//! The Etna vectors shared with the contracts (`testdata/etna_vectors/vectors.json`).
 //!
-//! Paths are JSON pointers (`/layout/inbox/slots/status`); integers are decimal strings, so
-//! every value survives parsing exactly.
+//! Paths are JSON pointers; integers are decimal strings, so values parse exactly.
 
 use std::sync::OnceLock;
 
@@ -59,9 +56,7 @@ pub(crate) fn b256s_at(pointer: &str) -> Vec<B256> {
     (0..len_at(pointer)).map(|i| b256_at(&format!("{pointer}/{i}"))).collect()
 }
 
-/// The storage word holding `fields` (name, value) at their offsets in the packing table at
-/// `packing` (e.g. `/layout/inbox/packing/activation_packed`), zero elsewhere. Panics if a
-/// value does not fit its field.
+/// The storage word holding `fields` at their offsets in the packing table at `packing`.
 pub(crate) fn pack(packing: &str, fields: &[(&str, U256)]) -> U256 {
     fields.iter().fold(U256::ZERO, |word, (name, value)| {
         let (offset, bits) = (

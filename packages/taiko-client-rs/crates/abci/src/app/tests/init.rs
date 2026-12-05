@@ -37,9 +37,8 @@ async fn init_chain_persists_the_verified_genesis_state() {
     assert_eq!(app.state(), Some(&expected));
     assert_eq!(Store::volatile(dir.path().to_path_buf()).load().unwrap(), Some(expected));
 
-    // L1: only the finality check (finalized number and the canonical header at L1_0).
     assert_eq!(app.l1().calls(), [L1Call::Finalized, L1Call::CanonicalHash(fx.genesis.l1_0)]);
-    // EL: already holds the Etna start block, so no forkchoice update.
+    // The EL already holds the Etna start block.
     assert!(
         !app.engine().calls().iter().any(|c| matches!(c, EngineCall::Forkchoice { .. })),
         "{:?}",
@@ -47,8 +46,7 @@ async fn init_chain_persists_the_verified_genesis_state() {
     );
 }
 
-/// InitChain answers appHash(o), the origin's EL hash with CometBFT's genesis validator state of
-/// the origin keys at o, not the EL hash alone.
+/// appHash(o) covers the genesis validator state, not the EL hash alone.
 #[tokio::test]
 async fn init_chain_returns_the_app_hash_of_the_origin_and_its_genesis_validator_state() {
     let fx = Fixture::genesis(3);
@@ -90,10 +88,7 @@ async fn init_chain_latches_malformed_own_engine_reply_during_genesis_sync() {
     assert!(dir.path().join("fatal-evidence.txt").is_file());
 }
 
-/// The genesis validators, and so the set that signs S + 1 and S + 2, are the keys of the list
-/// whose hash generation 0's origin record holds, each at power 1; the state keeps the list.
-/// InitChain reads no list from L1: the request's validators name it, and the origin record
-/// accepts it only under its hash.
+/// InitChain reads no list from L1: the request names it and the origin record's hash binds it.
 #[tokio::test]
 async fn init_chain_validators_are_the_origin_keys_at_power_one() {
     let fx = Fixture::genesis(4);
@@ -132,9 +127,6 @@ async fn init_chain_validators_are_the_origin_keys_at_power_one() {
     );
 }
 
-/// The validators must be exactly the origin keys, each once at power 1: a key at power 2, a
-/// missing key, an extra key and another valid list at power 1, whose hash the origin record
-/// does not hold, are all refused, without any state.
 #[tokio::test]
 async fn init_chain_refuses_power_two_missing_extra_and_another_hash() {
     let fx = Fixture::genesis(3);
@@ -159,7 +151,7 @@ async fn init_chain_refuses_power_two_missing_extra_and_another_hash() {
     }
 }
 
-/// An origin list of 128 keys, the most a list holds, starts the chain on all of them.
+/// 128 keys is the most a list holds.
 #[tokio::test]
 async fn init_chain_accepts_128_keys() {
     let fx = Fixture::genesis(128);
@@ -205,8 +197,7 @@ async fn a_later_generation_is_explicitly_unsupported() {
     assert!(app.engine().calls().is_empty());
 }
 
-/// CometBFT re-sends InitChain while the app reports height 0 (no PoS block yet): the same
-/// genesis is re-verified and answered again, in the same process and after a restart.
+/// CometBFT re-sends InitChain while the app reports height 0; it is re-verified each time.
 #[tokio::test]
 async fn init_chain_is_idempotent_at_genesis() {
     let fx = Fixture::genesis(2);
@@ -228,17 +219,13 @@ async fn init_chain_is_idempotent_at_genesis() {
     );
     assert!(app.l1().calls().contains(&L1Call::CanonicalHash(fx.genesis.l1_0)), "re-verified");
 
-    // The validators are echoed in the request's order, as on the first InitChain.
     let mut reordered = fx.request.clone();
     reordered.validators.reverse();
     let resp = init_chain(&mut app, reordered.clone()).await.expect("same genesis");
     assert!(resp.validators.is_empty());
 }
 
-/// CONS-3.1-9, vectors 9.r and 9.s: with S = 0 the node crashed between `FinalizeBlock` and
-/// `Commit` of block 1. The restarted app still reports height 0 although the EL holds block 1,
-/// CometBFT re-sends `InitChain`, and it answers the same `app_hash` as the first time; CometBFT
-/// then finalizes block 1 again, with the same result.
+/// CONS-3.1-9 9.r/9.s: a crash between `FinalizeBlock` and `Commit` of block 1, with S = 0.
 #[tokio::test]
 async fn re_sent_init_chain_after_a_crash_in_block_one_returns_the_same_app_hash() {
     let fx = Fixture::genesis(2);
@@ -269,10 +256,7 @@ async fn re_sent_init_chain_after_a_crash_in_block_one_returns_the_same_app_hash
     assert_eq!(replayed, decided);
 }
 
-/// InitChain records the generation's genesis validator state at its origin as an immutable
-/// snapshot, the base later states are recomputed from. A re-sent InitChain at the
-/// origin saves it again, unchanged, and writes it when it is missing, as over a store
-/// imported at the origin. A recovery InitChain records it at the recovery origin.
+/// The genesis validator state is the immutable base later states are recomputed from.
 #[tokio::test]
 async fn init_chain_records_the_genesis_validator_state() {
     use crate::{
@@ -401,9 +385,7 @@ async fn genesis_l1_block_above_finalized_waits_for_finality() {
     assert_eq!(app.state(), Some(&fx.expected_state()));
 }
 
-/// Waiting for genesis finality is a normal startup wait (about 13 minutes on Ethereum), not a
-/// stuck request: InitChain keeps logging its retries at WARN past `FINALIZE_RETRY_ESCALATE`,
-/// which only escalates `FinalizeBlock`'s retries to ERROR.
+/// Genesis finality takes about 13 minutes on Ethereum; `FINALIZE_RETRY_ESCALATE` does not apply.
 #[tokio::test(start_paused = true)]
 async fn init_chain_waits_for_genesis_finality_at_warn() {
     use crate::{app::FINALIZE_RETRY_ESCALATE, test_utils::LogCapture};
@@ -428,7 +410,6 @@ async fn init_chain_waits_for_genesis_finality_at_warn() {
 async fn non_canonical_genesis_l1_header_is_rejected() {
     let fx = Fixture::genesis(2);
     let (l1, engine, params, req) = fx.parts();
-    // The own L1 node holds a different block at L1_0.
     l1.insert_header(RawL1Header::from(&l1_header(fx.genesis.l1_0, 1)));
     let dir = tempfile::tempdir().unwrap();
     let mut app = app_with(l1, engine, params, dir.path(), crate::test_utils::test_options());
@@ -597,10 +578,7 @@ async fn genesis_rejects_noncanonical_consensus_parameters() {
     }
 }
 
-/// CometBFT's default evidence limits (100,000 blocks, 48 h), the earlier Etna parameters
-/// (22,020,096 block bytes, 900 blocks, 1 h, 1 MiB of evidence) and the block sizes the earlier
-/// seat-limit formula gave for other seat limits (1,576,960 at one seat, 2,101,248 at 129,
-/// 18,350,080 at 4,096) are not the fixed values: old geneses are refused.
+/// Stock CometBFT defaults and limits of older geneses are not the fixed values.
 #[tokio::test]
 async fn genesis_rejects_stock_default_and_earlier_consensus_limits() {
     use tendermint_proto::google::protobuf::Duration;
@@ -668,8 +646,7 @@ async fn genesis_state_root_must_match_the_authenticated_el_genesis() {
     assert_not_initialized(&app, dir.path());
 }
 
-/// An origin record naming a list the request's validators do not hash to is refused; the
-/// genesis witness, not the request, fixes the list.
+/// The genesis witness, not the request, fixes the list.
 #[tokio::test]
 async fn origin_record_naming_another_list_is_refused() {
     let fx = Fixture::build(GenesisSpec {
@@ -708,7 +685,7 @@ async fn genesis_validators_must_equal_the_origin_keys() {
 async fn el_missing_the_etna_start_is_synced_first() {
     let fx = Fixture::genesis(2);
     let (l1, _, params, req) = fx.parts();
-    // The EL knows the Etna start block (and its parent) but has not made them canonical yet.
+    // Known but not canonical yet.
     let engine = MockEngine::new();
     for header in &fx.el_chain {
         engine.insert_known(header.clone());
@@ -751,7 +728,7 @@ async fn el_holding_another_etna_start_is_a_safety_halt() {
     let mut other = fx.el_chain.clone();
     other[0].timestamp += 1;
     let engine = MockEngine::with_chain(other);
-    // The EL accepts the start hash as VALID but keeps serving its own block at the start height.
+    // VALID for the start hash, yet still serving its own block at that height.
     engine.state().forkchoice_script.push_back(Ok(PayloadVerdict::Valid));
     let dir = tempfile::tempdir().unwrap();
     let mut app = app_with(l1, engine, params, dir.path(), crate::test_utils::test_options());
@@ -788,9 +765,7 @@ async fn el_serving_another_block_after_sync_is_a_safety_halt() {
     assert_not_initialized(&app, dir.path());
 }
 
-/// The Inbox's configuration hash in slot 269 must be the one of the built-in L2 chain id,
-/// staking proxy and U: a node whose built-in staking address is another refuses to start, at
-/// InitChain and on a stored state.
+/// Slot 269 binds the built-in chain id, staking proxy and U, at InitChain and restart.
 #[tokio::test]
 async fn startup_refuses_a_builtin_staking_address_that_misses_slot_269() {
     let fx = Fixture::genesis(2);

@@ -1,14 +1,7 @@
 //! The ABCI++ application.
 //!
-//! [`App`] owns the node's own L1 view and execution engine,
-//! the chain parameters and the persisted [`AppState`], and answers CometBFT's requests through
-//! [`App::handle`]. `InitChain` lives in [`init`]; `Info`, `Query` and `CheckTx` in [`info`];
-//! `PrepareProposal` in [`prepare`] and `ProcessProposal` in [`process`], both on top of the
-//! deterministic checks of [`validate`]; `FinalizeBlock` and `Commit` in [`finalize`].
-//!
 //! Errors returned by [`App::handle`] are fatal to the connection; [`AbciError::SafetyHalt`]
 //! marks the ones where the node must stop signing and an operator must investigate.
-//! Invalid proposals are rejected; own-node integrity failures require explicit repair.
 
 use crate::wire::{Request, Response, response};
 use std::{
@@ -79,51 +72,34 @@ pub use validate::{
 /// The application name reported in `Info.data`.
 pub const APP_NAME: &str = "taiko-abci";
 
-/// The ABCI application version reported in `Info.app_version`; the genesis
-/// `consensus_params.version.app` carries the same value.
+/// The ABCI application version; must equal genesis `consensus_params.version.app`.
 pub const APP_VERSION: u64 = 1;
 
 /// Interval between EL polls while waiting for an EL sync to a trusted head.
 pub const ELSYNC_POLL: Duration = Duration::from_secs(1);
 
-/// First pause of every retry schedule on missing data (SYNC-9-7); the pause doubles per retry
-/// up to [`FINALIZE_RETRY_MAX`]. It applies to `FinalizeBlock`'s EL calls for a decided block
-/// that answered `SYNCING`/`ACCEPTED`, exceeded the engine deadline or failed with a retryable
-/// error ([`EngineError::is_retryable`]: a transport failure, or a JSON-RPC error code a retry
-/// may cure), and to the authenticated inputs `InitChain` and the startup `Info` wait for. Every
-/// other engine error (an Engine API or malformed-call error code, a reply of the wrong shape)
-/// is the EL's deterministic answer and never retried: a safety halt. `ProcessProposal` also
-/// waits this long before re-judging a proposal whose dependency was unavailable.
+/// First pause of every retry schedule on missing data (SYNC-9-7); doubles per retry up to
+/// [`FINALIZE_RETRY_MAX`]. Only retryable engine errors ([`EngineError::is_retryable`]) retry;
+/// any other engine error is the EL's deterministic answer and halts.
 pub const FINALIZE_RETRY_INITIAL: Duration = Duration::from_millis(100);
 
-/// Cap of the doubling pause between retries: `FinalizeBlock`'s, `InitChain`'s and the startup
-/// `Info`'s. `FinalizeBlock` also waits this long between checks of a decided block whose L1
-/// header is not yet final or supported, or whose ruleset this node lacks.
+/// Cap of the doubling pause between retries.
 pub const FINALIZE_RETRY_MAX: Duration = Duration::from_secs(5);
 
-/// How long `FinalizeBlock` retries the EL for one decided block before it logs every further
-/// retry at ERROR instead of WARN (it keeps retrying), so operators notice a stuck EL. Startup
-/// retries (`InitChain`, the startup `Info`) never escalate: their normal waits, such as genesis
-/// finality, last far longer.
+/// How long `FinalizeBlock` retries one decided block before logging retries at ERROR instead
+/// of WARN. Startup retries never escalate: their normal waits last far longer.
 pub const FINALIZE_RETRY_ESCALATE: Duration = Duration::from_secs(60);
 
-/// The least deadline of one own-L1 read that fetches a fallback key list
-/// ([`AppOptions::list_read_timeout`]): long enough for one `eth_getLogs` query over
-/// [`LOG_CHUNK_BLOCKS`](crate::fallback::LOG_CHUNK_BLOCKS) blocks, the most a backward log scan
-/// asks for at once, which the ordinary [`AppOptions::l1_timeout`] need not cover.
+/// The least deadline of one own-L1 fallback key list read: one `eth_getLogs` query over
+/// [`LOG_CHUNK_BLOCKS`](crate::fallback::LOG_CHUNK_BLOCKS) blocks.
 pub const MIN_LIST_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How many `ProcessProposal` ACCEPT verdicts the app keeps for `FinalizeBlock` at one height.
 ///
-/// A height that takes many rounds (e.g. while more than a third of the voting power cannot see
-/// the proposals' anchors as final) yields a new accepted proposal per round, each up to the
-/// block size limit, so the cache is bounded. The decided block is a recent round's proposal, or
-/// a locked block that its re-proposal processes again, and `FinalizeBlock` re-validates and
-/// executes a block whose verdict was evicted.
+/// Bounded because each round can add one; an evicted verdict only costs a cold re-validation.
 pub const MAX_VERDICTS: usize = 4;
 
-/// The height interval at which the proposer moves its anchor (CONS-3.3-4): every multiple of
-/// 1,024.
+/// The height interval at which the proposer moves its anchor (CONS-3.3-4).
 pub const ANCHOR_INTERVAL: u64 = 1024;
 
 /// Deadlines of the app's external calls, and the proposer's anchor policy.
@@ -135,33 +111,19 @@ pub struct AppOptions {
     pub engine_timeout: Duration,
     /// Deadline of an EL sync to a trusted head (devp2p download included).
     pub elsync_timeout: Duration,
-    /// Overall deadline of one `PrepareProposal` (every L1 read and the EL build together, on
-    /// top of their own deadlines); past it the node proposes nothing. Must stay below
-    /// CometBFT's `timeout_propose`, or the round times out before the proposal is ready.
+    /// Overall deadline of one `PrepareProposal`. Must stay below CometBFT's `timeout_propose`.
     pub prepare_timeout: Duration,
-    /// How long after its own L1 node first shows a block as finalized the proposer waits
-    /// before moving the anchor to it, so that validators whose view is slightly behind do not
-    /// reject the proposal (CONS-3.3-4, RECOV-8-5): a move at a multiple of `anchor_interval`
-    /// takes the newest finalized block first seen at least this long ago, or keeps the
-    /// parent's anchor when there is none. It counts from the first read of the own L1 that
-    /// showed the block, by any handler or the trust worker (about once a second), not from
-    /// this node's first proposal on that anchor ([`OwnL1`]). Proposer policy only: no validity
-    /// rule depends on it. Zero moves to the newest finalized block at once.
+    /// How long after the own L1 first shows a block as finalized the proposer waits before
+    /// anchoring to it, so lagging validators do not reject (CONS-3.3-4). Proposer policy only.
     pub anchor_hold: Duration,
-    /// The proposer moves its anchor at heights that are multiples of this, and otherwise keeps
-    /// its parent's anchor while it serves the block (CONS-3.3-4): [`ANCHOR_INTERVAL`] (1,024),
-    /// which the binary always uses. Proposer policy only: no validity rule depends on it, and a
-    /// block that moves the anchor at another height stays valid. Tests and the Docker devnet
-    /// harness set 1, which moves the anchor at every height as soon as L1 finalizes a newer
-    /// block. Must be nonzero.
+    /// Proposer anchor-move interval (CONS-3.3-4); policy only. Tests and the devnet use 1.
+    /// Must be nonzero.
     pub anchor_interval: u64,
 }
 
 impl Default for AppOptions {
-    /// `l1_timeout` 3 s, `engine_timeout` 5 s, `elsync_timeout` 600 s,
-    /// `prepare_timeout` 2 s (below CometBFT's default `timeout_propose` of 3 s), `anchor_hold`
-    /// 12 s (one L1 slot, within which every honest L1 node normally learns a new finalized
-    /// checkpoint) and `anchor_interval` 1,024 ([`ANCHOR_INTERVAL`]).
+    /// `prepare_timeout` stays below CometBFT's default `timeout_propose` (3 s); `anchor_hold`
+    /// is one L1 slot.
     fn default() -> Self {
         Self {
             l1_timeout: Duration::from_secs(3),
@@ -175,10 +137,8 @@ impl Default for AppOptions {
 }
 
 impl AppOptions {
-    /// Deadline of each own-L1 read of a fallback key list fetch: `getFallbackKeys()` at the
-    /// anchor hash and every log query of the backward scan. The fetch as a whole has none, so a
-    /// scan for a list stored long ago completes. It is [`AppOptions::l1_timeout`], but never
-    /// below [`MIN_LIST_READ_TIMEOUT`]; the own L1's HTTP transport must allow it.
+    /// Deadline of each own-L1 read of a fallback key list fetch (the fetch as a whole has
+    /// none). The own L1's HTTP transport must allow it.
     pub fn list_read_timeout(&self) -> Duration {
         self.l1_timeout.max(MIN_LIST_READ_TIMEOUT)
     }
@@ -187,8 +147,7 @@ impl AppOptions {
 /// The app's status as served by the `/status` query.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
-    /// The checkpoint height a checkpoint import installed this store at
-    /// ([`AppState::execution_floor`]); absent for a store `InitChain` started.
+    /// The checkpoint import height ([`AppState::execution_floor`]); absent after `InitChain`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_floor: Option<u64>,
     /// Last committed height (== L2 block number); the Etna start S right after `InitChain`.
@@ -199,18 +158,14 @@ pub struct Status {
     pub last_checkpoint_height: u64,
     /// L1 block number of the head's anchor.
     pub anchor: u64,
-    /// Where the sets that sign `head + 1` and `head + 2` come from ([`AppState::signers`]),
-    /// which the `/signers` query also answers.
+    /// Where the sets that sign `head + 1` and `head + 2` come from ([`AppState::signers`]).
     pub signers: Signers,
-    /// Why the app currently refuses to make progress, if it does: the label of the last refused
-    /// proposal or failed build. The process keeps running: in the spec's terms (section 8) this
-    /// is a liveness pause. Despite the field's name, a safety halt is never reported here: it
-    /// stops the node.
+    /// The label of the last refused proposal or failed build (a liveness pause). Despite the
+    /// name, a safety halt is never reported here: it stops the node.
     pub halt_reason: Option<String>,
     /// Whether L1 records a larger recovery generation than the running chain's.
     pub superseded: bool,
-    /// Node-local checkpoint phase, separate from the proposal liveness pause. Only
-    /// [`trust::TrustPhase::Ready`] means trusted (SYNC-9-15).
+    /// Node-local checkpoint phase; only [`trust::TrustPhase::Ready`] is trusted (SYNC-9-15).
     pub trust_phase: trust::TrustPhase,
     /// Own-finalized checkpoint pinned for this startup attempt.
     pub trust_target: Option<trust::CheckpointTarget>,
@@ -226,16 +181,13 @@ pub enum AbciError {
     /// Local checkpoint control or acquisition failed without authenticating a contradiction.
     #[error("checkpoint trust: {0}")]
     TrustControl(String),
-    /// A committed block or the EL contradicts the app's verified state: the process must exit
-    /// and an operator must investigate.
+    /// A committed block or the EL contradicts the app's verified state: the process must exit.
     #[error("safety halt: {0}")]
     SafetyHalt(String),
-    /// `Commit` arrived without a `FinalizeBlock` result to persist; CometBFT never sends one,
-    /// so the connection is broken.
+    /// `Commit` arrived without a `FinalizeBlock` result to persist.
     #[error("Commit without a finalized block")]
     NothingToCommit,
-    /// A block-level method (named by the value) arrived before `InitChain`; CometBFT never
-    /// sends one, so the connection is broken.
+    /// A block-level method (named by the value) arrived before `InitChain`.
     #[error("{0} before InitChain")]
     Uninitialized(&'static str),
     /// `InitChain` arrived although the app already holds (or persisted) a state.
@@ -278,15 +230,14 @@ pub enum AbciError {
     /// The request's representable consensus parameters differ from the canonical Etna values.
     #[error("genesis consensus parameters differ from the canonical Etna parameters")]
     GenesisConsensusParamsMismatch,
-    /// The genesis validators are not exactly the set that signs the generation's first two
-    /// blocks, its origin fallback keys each at power 1; the value says how.
+    /// The genesis validators are not the origin fallback keys each at power 1.
     #[error("genesis validators are not the generation's initial validator set: {0}")]
     GenesisValidatorsMismatch(String),
     /// The EL has no canonical block at a height it must serve.
     #[error("execution engine has no canonical block at height {0}")]
     ElBlockMissing(u64),
-    /// The EL lacks the committed head and the app cannot re-execute the missing committed
-    /// blocks from its retained inputs: the input at `missing` is unavailable (CONS-3.1-9).
+    /// The EL lacks the committed head and the input to re-execute `missing` is unavailable
+    /// (CONS-3.1-9).
     #[error(
         "execution engine lacks committed block {head}; the input to re-execute height {missing} \
          is unavailable: {detail}"
@@ -294,8 +245,7 @@ pub enum AbciError {
     ExecutionInputMissing {
         /// The committed head the EL must serve.
         head: u64,
-        /// The lowest height whose retained execution body, or whose EL block and state at the
-        /// generation origin or import floor, is unavailable.
+        /// The lowest height whose execution input is unavailable.
         missing: u64,
         /// What the node is waiting for.
         detail: String,
@@ -314,8 +264,7 @@ pub enum AbciError {
     /// An Engine API or EL RPC call failed.
     #[error(transparent)]
     Engine(#[from] EngineError),
-    /// An EL sync to a trusted head failed without contradicting it (call error or timeout);
-    /// contradictions convert to [`AbciError::SafetyHalt`].
+    /// An EL sync to a trusted head failed without contradicting it.
     #[error(transparent)]
     ElSync(ElSyncError),
     /// The state could not be loaded or persisted.
@@ -330,9 +279,7 @@ pub enum AbciError {
 }
 
 impl From<ElSyncError> for AbciError {
-    /// An EL that rejects a trusted head or serves another block after accepting it contradicts
-    /// the app's verified chain: a safety halt. Call errors and timeouts stay
-    /// [`AbciError::ElSync`].
+    /// A rejected or conflicting trusted head is a safety halt; other errors stay `ElSync`.
     fn from(e: ElSyncError) -> Self {
         match e {
             ElSyncError::Rejected { .. } | ElSyncError::Conflict { .. } => {
@@ -346,12 +293,8 @@ impl From<ElSyncError> for AbciError {
 /// The ABCI++ application over an L1 source `L` and an execution engine `E`.
 #[derive(Debug)]
 pub struct App<L: L1Source, E: Engine> {
-    /// The node's own L1 view, noting its finalized answers for the anchor hold. `FinalizeBlock`
-    /// and replay read no L1 state through it (blocks carry their L1 facts) but to confirm a
-    /// block's anchor header when the block was never judged here ([`App::confirm_anchor`]) and
-    /// to fetch a fallback key list the node does not hold, accepted only under the hash the
-    /// block's anchor proves. `ProcessProposal` and `PrepareProposal` fetch that list first
-    /// ([`App::prefetch_fallback_keys`]), so a block judged here rarely needs that read.
+    /// The node's own L1 view. `FinalizeBlock` uses it only to confirm an unjudged block's anchor
+    /// and to fetch a missing fallback key list by its proven hash.
     l1: Arc<OwnL1<L>>,
     /// The execution engine.
     engine: Arc<E>,
@@ -363,42 +306,26 @@ pub struct App<L: L1Source, E: Engine> {
     opts: AppOptions,
     /// The committed state; `None` before `InitChain`.
     state: Option<AppState>,
-    /// The state `FinalizeBlock` derived for the decided block; persisted and made the
-    /// committed state by `Commit`.
+    /// The state `FinalizeBlock` derived for the decided block; `Commit` persists it.
     pending: Option<AppState>,
-    /// The validator updates `FinalizeBlock` returned for the decided block, an empty list
-    /// included, set together with [`App::pending`]; `Commit` records them before the state.
+    /// The validator updates for [`App::pending`]; `Commit` records them before the state.
     pending_val_updates: Vec<(crate::key::ConsensusKey, u64)>,
-    /// The latest `ProcessProposal` ACCEPT verdicts (at most [`MAX_VERDICTS`]) by CometBFT block
-    /// hash, which `FinalizeBlock` reuses without validating again; cleared at `Commit`.
+    /// The latest `ProcessProposal` ACCEPT verdicts by block hash; cleared at `Commit`.
     verdicts: Verdicts,
-    /// Bounded completed anchor, forced proof and authenticated transaction reads, and the
-    /// in-memory fallback key lists the height's proposals fetched by hash, which
-    /// `FinalizeBlock` decides with. Each successful stage survives an overall proposal timeout;
-    /// root/hash keys prevent reuse for different facts. These reads are proposer-independent;
-    /// expected headers, builds and singleton verdicts are derived anew for every request's
-    /// certified proposer.
+    /// Proposer-independent proposal reads kept across timed-out rounds, keyed by root/hash so
+    /// they are never reused for different facts.
     preparation_cache: Arc<Mutex<preparation_cache::PreparationCache>>,
     /// One context-bound Prepare parent replay surviving cancellation of its waiting round.
     execution_repair: Mutex<Option<execution_recovery::OwnedExecutionRepair>>,
-    /// The label of the last proposal rejection or failed build (a liveness pause), reported by
-    /// `/status`; a placeholder proposal does not replace a recorded label. Cleared by the next
-    /// accepted or built proposal and by `Commit`.
+    /// The liveness-pause label reported by `/status`; cleared by an accepted or built proposal
+    /// and by `Commit`.
     halt: Option<String>,
     /// Whether L1 records a larger recovery generation than the running chain's.
     superseded: bool,
-    /// The [`App::connections`] count at which the app last made sure the EL serves the
-    /// committed head and any execution floor ([`App::reconcile_el_once`]); `None` before the
-    /// first time. Set by a successful reconcile (the startup alignment before the server opens
-    /// its ABCI socket, [`App::align_startup`]; then the handshake `Info` of each later
-    /// connection set, or for an imported store whichever of `Info` and `FinalizeBlock` comes
-    /// first) or a successful `InitChain`, it holds the count read when that reconcile started.
-    /// While it equals the current count ([`App::el_reconciled`]), ordinary Info calls answer
-    /// without EL I/O; trust of an imported store waits for it. Independent signer sessions
-    /// separately recheck the durable head and ancestry through the checkpoint trust worker.
+    /// The [`App::connections`] count read when the last successful EL reconcile started
+    /// ([`App::reconcile_el_once`]). While it is current, `Info` answers without EL I/O.
     el_reconciled_epoch: Option<u64>,
-    /// The ABCI connections the server accepted, which it bumps for every new connection
-    /// ([`ConnectionEpoch`]).
+    /// The count of ABCI connections the server accepted.
     connections: ConnectionEpoch,
     /// Process-local trust and session state, never serialized into AppState.
     trust: trust::TrustHandle,
@@ -411,8 +338,7 @@ pub struct App<L: L1Source, E: Engine> {
 }
 
 impl From<GenesisError> for AbciError {
-    /// Recovery evidence converts as a [`RecoveryError`](crate::recovery::RecoveryError) does,
-    /// keeping its class; other genesis errors stay [`AbciError::Genesis`].
+    /// Recovery evidence keeps its [`RecoveryError`](crate::recovery::RecoveryError) class.
     fn from(error: GenesisError) -> Self {
         match error {
             GenesisError::Recovery(error) => error.into(),
@@ -434,37 +360,23 @@ impl From<crate::recovery::RecoveryError> for AbciError {
     }
 }
 
-/// What a failed startup acquisition, startup EL reconciliation or trust refresh does next
-/// (SYNC-9-7), from [`classify`].
+/// What a failed startup step or trust refresh does next (SYNC-9-7), from [`classify`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ErrorClass {
-    /// Unavailable, not yet final, timed out or transient input: the node stays untrusted and
-    /// retries. A hash-authenticated L1 header this client cannot parse is here too: it needs an
-    /// upgrade, not a halt (SYNC-9-8).
+    /// Unavailable or transient input: stay untrusted and retry. An authenticated L1 header this
+    /// client cannot parse is here too: it needs an upgrade, not a halt (SYNC-9-8).
     MissingData,
-    /// An authenticated contradiction, or malformed or unverifiable data from the own L1 node,
-    /// EL or store, which the node cannot tell apart from forgery: a safety halt
-    /// ([`contradiction_halt`]).
+    /// An authenticated contradiction, or own-source data indistinguishable from forgery: a
+    /// safety halt ([`contradiction_halt`]).
     Contradiction,
-    /// Neither: startup requests fail with the error itself; the trust worker retries with it
-    /// as the reason.
+    /// Neither: startup fails with the error; the trust worker retries with it as the reason.
     Other,
 }
 
-/// The SYNC-9-7 class of `error`. Only acquisition failures are [`ErrorClass::MissingData`]:
-/// a recovery input reported unavailable (an EL without the settled block at c included), an
-/// elapsed deadline, a missing EL block or re-execution input, a genesis header not yet final, an
-/// EL sync timeout, a retryable engine error ([`EngineError::is_retryable`]) and an L1 error that
-/// is no integrity failure ([`L1Error::is_integrity_failure`]). [`ErrorClass::Contradiction`] is a
-/// raised safety halt, an L1 integrity failure, a corrupt state file, Comet hash record or damaged
-/// segment, a
-/// durable Comet hash, validator state or validator updates record that disagrees with the
-/// recomputed one,
-/// a conflicting recovery bootstrap, recovery evidence that is invalid, superseded or opens another
-/// configuration, and an engine reply that is malformed, names another block or is
-/// `-38100`/`-38002`. Startup and trust read only the own EL, so a block it serves for a hash
-/// that it does not hash to ([`EngineError::BlockHashMismatch`]) is an own-EL contradiction here,
-/// not a peer's invalid payload. Everything else is [`ErrorClass::Other`].
+/// The SYNC-9-7 class of `error`.
+///
+/// Startup and trust read only the own EL, so [`EngineError::BlockHashMismatch`] is an own-EL
+/// contradiction here, not a peer's invalid payload.
 pub(super) fn classify(error: &AbciError) -> ErrorClass {
     use crate::recovery::RecoveryError;
     match error {
@@ -514,8 +426,7 @@ pub(super) fn classify(error: &AbciError) -> ErrorClass {
     }
 }
 
-/// The safety halt of an [`ErrorClass::Contradiction`]: a raised [`AbciError::SafetyHalt`] as
-/// it is, any other error as a checkpoint source integrity failure naming it.
+/// The safety halt of an [`ErrorClass::Contradiction`]; a raised halt is kept as it is.
 pub(super) fn contradiction_halt(error: AbciError) -> AbciError {
     match error {
         halt @ AbciError::SafetyHalt(_) => halt,
@@ -526,26 +437,10 @@ pub(super) fn contradiction_halt(error: AbciError) -> AbciError {
 impl<L: L1Source, E: Engine> App<L, E> {
     /// Creates the app, validating `params` and loading any persisted state from `store`.
     ///
-    /// A loaded state must be consistent with `params` and with itself: its genesis
-    /// configuration hash must be the built-in one ([`ChainParams::config_hash`]), its Inbox
-    /// must match the account authenticated at genesis, its `chain_id` must name
-    /// `params.l2_chain_id` and its
-    /// generation, its forced inclusion delay and maximum anchor age must be a recovery
-    /// origin's, when it has one, and within the deployment bounds, its last height must equal
-    /// its parent's number and its validator
-    /// state's height and fit a CometBFT height, and an execution floor must lie above the
-    /// generation's origin and at or below the last height. These local consistency checks do not
-    /// authenticate a coherently rewritten state file. The saved validator state is not
-    /// re-derived: one that contradicts the decided chain halts `FinalizeBlock` (a certified
-    /// proposer outside its current set, or a `next_validators_hash` that disagrees with its next
-    /// set). Repairing the state file alone is not enough; repair is a fresh checkpoint import or
-    /// clearing all three stores. A validator's app store may also hold the supervisor's latch
-    /// and signer-unsafe record: before a validator runs on any new app store, the operator
-    /// checks the old one for them and the domains log's directory for the
-    /// `<chain_id>.signer-unsafe` marker. Any of them is uncertain signing state, resolved
-    /// through governance, never by a new store.
-    ///
-    /// Forced inclusion uses authenticated calldata and requires no KZG initialization.
+    /// The loaded state's consistency checks do not authenticate a coherently rewritten state
+    /// file. Repair is a fresh checkpoint import or clearing all three stores; before a validator
+    /// runs on a new app store, the operator checks the old one for the supervisor's latch and
+    /// signer-unsafe record (uncertain signing state, resolved through governance).
     pub fn new(
         l1: L,
         engine: E,
@@ -613,9 +508,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// Installs the complete driver's independently authenticated last Unzen block.
-    /// The evidence must come from finalized proposal closure and complete derivation, never
-    /// from a peer, an operator-supplied checkpoint or the EL's bare latest head. It is checked
-    /// against the own finalized L1 and the authenticated Etna start before trust is granted.
+    ///
+    /// It must come from complete derivation over finalized L1, never from a peer, an operator
+    /// checkpoint or the EL's latest head.
     pub fn with_switch_origin(mut self, origin: crate::switch::SwitchOrigin) -> Self {
         self.switch_origin = Some(origin);
         self
@@ -626,15 +521,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.state.as_ref()
     }
 
-    /// The count of accepted ABCI connections this app shares with its server
-    /// ([`AbciHandler::connection_epoch`](crate::server::AbciHandler::connection_epoch)); it
-    /// starts at 0.
+    /// The count of accepted ABCI connections this app shares with its server.
     pub(crate) fn connections(&self) -> &ConnectionEpoch {
         &self.connections
     }
 
-    /// Whether the EL was reconciled with the committed state since the server accepted its
-    /// latest ABCI connection, i.e. during the current CometBFT handshake's connection set.
+    /// Whether the EL was reconciled since the server accepted its latest ABCI connection.
     fn el_reconciled(&self) -> bool {
         self.el_reconciled_epoch == Some(self.connections.current())
     }
@@ -676,28 +568,21 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Answers one ABCI request.
     ///
-    /// Methods without app logic answer at once: `Echo` echoes, `Flush` flushes, vote
-    /// extensions are empty and accepted (disabled), and the snapshot methods answer empty
-    /// defaults (state sync is disabled).
-    ///
-    /// A safety halt or store failure revokes trust and is recorded as fatal evidence. The
-    /// error itself is always returned, so the halt stops the node even when its evidence cannot
-    /// be persisted; that failure is logged at ERROR instead.
+    /// Vote extensions and state sync are disabled. A safety halt or store failure revokes trust
+    /// and is recorded as fatal evidence.
     pub async fn handle(&mut self, req: Request) -> Result<Response, AbciError> {
         let result = self.dispatch(req).await;
         if let Err(error) = &result &&
             !self.record_fatal_failure(error)
         {
-            // Network/initialization failures close authorization but must allow a later
-            // successful handshake to recover without requiring a signed block.
+            // Non-fatal failures close authorization but let a later handshake recover.
             self.trust.begin_session();
         }
         result
     }
 
     /// Revokes trust and records fatal evidence when `error` is a safety halt or store failure,
-    /// and says whether it was. The error stops the node even when its evidence cannot be
-    /// persisted; that failure is logged at ERROR instead.
+    /// and says whether it was. A failure to persist the evidence is only logged.
     fn record_fatal_failure(&self, error: &AbciError) -> bool {
         if !matches!(error, AbciError::SafetyHalt(_) | AbciError::Store(_)) {
             return false;
@@ -743,13 +628,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         })
     }
 
-    /// Records a refused proposal: logs it (ERROR for a local build fault or a record conflict,
-    /// see [`Rejection::logs_at_error`], WARN otherwise), keeps its label as the halt reason for
-    /// `/status`, and sets the `superseded` status when the Inbox proved a later generation.
+    /// Records a refused proposal: logs it, keeps its label for `/status`, and marks a proven
+    /// later generation as superseded.
     ///
-    /// A [`Rejection::PlaceholderProposal`] never replaces a reason already recorded: it is how a
-    /// paused proposer (this node included) proposes nothing, so the reason recorded earlier at
-    /// the height (e.g. this node's own failed build) is the one that explains the pause.
+    /// A [`Rejection::PlaceholderProposal`] never replaces a recorded reason: the earlier reason
+    /// explains the pause.
     fn note_rejection(&mut self, method: &'static str, height: u64, rejection: &Rejection) {
         let reason = rejection.label();
         if rejection.logs_at_error() {
@@ -758,8 +641,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             tracing::warn!(method, height, reason, error = %rejection, "proposal refused");
         }
         if matches!(rejection, Rejection::Superseded { .. }) {
-            // RECOV-8-15: reject and revoke while the process keeps running. The generic fatal
-            // record only makes the restart refuse (RECOV-8-16).
+            // RECOV-8-15: revoke but keep running; the fatal record refuses restart (RECOV-8-16).
             self.superseded = true;
             let reason = "authenticated higher recovery generation";
             if self.trust.revoke(reason) &&
@@ -775,12 +657,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
         AbciMetrics::halted().set(1);
     }
 
-    /// Makes the EL serve block `hash` at `number` ([`ensure_block`] within
-    /// [`AppOptions::elsync_timeout`]).
+    /// Makes the EL serve block `hash` at `number`.
     ///
-    /// The outer deadline (an [`AbciError::Timeout`] naming `what`) adds one EL request's HTTP
-    /// timeout to the sync's own, so a poll in flight at the sync deadline ends with the sync's
-    /// own timeout error rather than being cut short by the outer one.
+    /// The outer deadline adds one HTTP timeout so a poll in flight ends with the sync's own
+    /// timeout error.
     async fn sync_el_to(
         &self,
         what: &'static str,
@@ -802,8 +682,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         AbciMetrics::halted().set(0);
     }
 
-    /// Publishes the committed state's head, generation, unsettled depth and signing set gauges
-    /// (no-op before `InitChain`).
+    /// Publishes the committed state's gauges (no-op before `InitChain`).
     fn publish_state_metrics(&self) {
         let Some(status) = self.status() else { return };
         set_u64(AbciMetrics::head(), status.head);
@@ -816,27 +695,16 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 }
 
-/// The latest `ProcessProposal` ACCEPT verdicts by CometBFT block hash, oldest first, at most
-/// [`MAX_VERDICTS`].
+/// The latest `ProcessProposal` ACCEPT verdicts by CometBFT block hash, oldest first.
 ///
-/// `FinalizeBlock` takes the verdict under its decided block hash without validating the block
-/// again. The hash commits to every request input [`validate_block`] reads: the height, BFT time,
-/// proposer and transactions. Its other inputs are the committed state and the chain parameters,
-/// and only `Commit` changes a committed state, clearing the cache (`InitChain` sets the first
-/// one before any verdict can exist). A hit therefore means the same
-/// inputs on the same committed state, so `FinalizeBlock` derives what `ProcessProposal` derived
-/// (CONS-3.4-1). The verdict also holds the node-local checks a cold `FinalizeBlock` repeats:
-/// own-L1 anchor finality, which a later finalized head cannot undo (CONS-3.3-5, CONS-3.4-12),
-/// checkpoint ancestry (CONS-3.4-16), the completed forced decision (FI-7.2-9) and execution
-/// (CONS-3.4-10); SYNC-9-1 asks them again only of a block the node did not judge live. A REJECT
-/// stores nothing, so a block this node never accepted finalizes through full validation. This
-/// trusts the local CometBFT to send the fields its block hash commits to.
+/// Reuse is sound because the block hash commits to every request input [`validate_block`]
+/// reads and only `Commit` (which clears the cache) changes the committed state (CONS-3.4-1).
+/// This trusts the local CometBFT to send the fields its block hash commits to.
 #[derive(Debug, Default)]
 struct Verdicts(VecDeque<(Hash, Validated)>);
 
 impl Verdicts {
-    /// Records `validated` as the newest verdict for `hash`, replacing an older one for the same
-    /// hash and evicting the oldest beyond [`MAX_VERDICTS`].
+    /// Records `validated` as the newest verdict for `hash`, evicting the oldest beyond the cap.
     fn insert(&mut self, hash: Hash, validated: Validated) {
         self.0.retain(|(kept, _)| *kept != hash);
         if self.0.len() >= MAX_VERDICTS {
@@ -875,10 +743,9 @@ impl Verdicts {
     }
 }
 
-/// Whether no Comet block has been committed in this generation, including a nonzero origin.
+/// Whether no Comet block has been committed in this generation.
 ///
-/// CometBFT re-sends `InitChain` whenever the app reports height 0, so `Info` reports 0 and
-/// `InitChain` is idempotent in this state.
+/// CometBFT re-sends `InitChain` while the app reports height 0, so it is idempotent here.
 fn at_generation_origin(state: &AppState) -> bool {
     !state.has_generation_commit()
 }
@@ -976,8 +843,7 @@ fn check_stored_state(state: &AppState, params: &ChainParams) -> Result<(), Abci
     Ok(())
 }
 
-/// Runs `fut` with a deadline of `limit`; an elapsed deadline is [`AbciError::Timeout`] naming
-/// `what`, and `fut`'s own error converts into [`AbciError`].
+/// Runs `fut` with a deadline of `limit`, timing out as [`AbciError::Timeout`].
 async fn within<T, Err>(
     what: &'static str,
     limit: Duration,
@@ -992,8 +858,7 @@ where
     }
 }
 
-/// Runs `fut` with a deadline of `limit` for a proposal handler: an elapsed deadline is
-/// [`Rejection::Timeout`] naming `what`, and `fut`'s own error converts into [`Rejection`].
+/// Runs `fut` with a deadline of `limit`, timing out as [`Rejection::Timeout`].
 async fn deadline<T, Err>(
     what: &'static str,
     limit: Duration,
@@ -1013,36 +878,21 @@ fn unix_secs(time: Time) -> u64 {
     u64::try_from(time.unix_timestamp()).unwrap_or(0)
 }
 
-/// `h` as a CometBFT height.
-///
-/// Every height the app stores fits: `InitChain` takes the Etna start S from CometBFT's
-/// `initial_height - 1`, later heights are CometBFT heights, and [`App::new`] rejects a loaded
-/// state that does not fit.
+/// `h` as a CometBFT height; every stored height fits (checked at `InitChain` and load).
 fn cometbft_height(h: u64) -> Height {
     Height::try_from(h).expect("stored heights fit a CometBFT height (checked at InitChain/load)")
 }
 
-/// The `app_hash` of `state` (CONS-3.1-8, ENC-A-29b): appHash of its head's EL hash and the
-/// validator state after that head, which [`App::new`] and every transition keep at the same
-/// height.
+/// The `app_hash` of `state` (CONS-3.1-8, ENC-A-29b).
 fn app_hash(state: &AppState) -> AppHash {
     let report = AppHashReport::of(state);
     AppHash::try_from(report.app_hash.to_vec()).expect("any byte string is a valid AppHash")
 }
 
-/// The values an operator compares when a header's AppHash differs from the one this app
-/// returned for its parent (SYNC-9-5c): the height, the app's own app hash, and that hash's
-/// preimages, the local EL hash and the hash of the validator state after that height. `Commit`
-/// logs them for every committed height and the handshake `Info` for the committed head;
-/// `/val_state/<height>` serves the validator-state preimage itself, to compare with another
-/// node's where the cause is not visible from the hashes.
+/// The app hash and its preimages, logged for an operator to diagnose an AppHash mismatch
+/// (SYNC-9-5c).
 ///
-/// The header's AppHash is not here: no ABCI 2.0 request carries it, and stock CometBFT makes the
-/// comparison itself. Its refusal names both hashes, the app's first: `wrong Block.Header.AppHash.
-/// Expected <app's>, got <header's>` for a proposal (prevote nil), a decided block (consensus
-/// stops while the process keeps running) or a block-synced one (the peer is dropped), and
-/// `... does not match AppHash after replay. Got <app's>, expected <CometBFT's stored one>` in
-/// the handshake.
+/// The header's AppHash is not here: no ABCI 2.0 request carries it; CometBFT compares it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct AppHashReport {
     /// The committed height whose state the app hash commits.
@@ -1089,11 +939,6 @@ mod classify_tests {
     use super::*;
     use crate::{genesis::GenesisError, l1::L1HeaderError, recovery::RecoveryError};
 
-    /// Every error the startup tables and the trust table named before they were merged, and
-    /// the own-L1 and recovery classes P6 settled (integrity vs transport, `Unavailable` vs
-    /// `Invalid`), land in their SYNC-9-7 class: missing data retries, a contradiction or
-    /// malformed own-source data halts, anything else is the call site's (SYNC-9-8: a
-    /// hash-authenticated header this client cannot parse needs an upgrade, so it retries).
     #[test]
     fn classification_follows_sync_9_7() {
         for (error, expected) in &cases() {
@@ -1101,7 +946,6 @@ mod classify_tests {
         }
     }
 
-    /// Each error with its expected class.
     fn cases() -> Vec<(AbciError, ErrorClass)> {
         use ErrorClass::{Contradiction, MissingData, Other};
         let reply = |code| EngineError::ErrorReply {
@@ -1197,8 +1041,6 @@ mod classify_tests {
             (reply(-38100).into(), Contradiction),
             (reply(-38002).into(), Contradiction),
             (el_hash_mismatch().into(), Contradiction),
-            // The own EL's block for a requested hash, such as the origin-state and import-floor
-            // probes' (historical_state_available), hashes to something else.
             (
                 EngineError::BlockHashMismatch { expected: hash, computed: other }.into(),
                 Contradiction,
@@ -1262,7 +1104,6 @@ mod classify_tests {
         ]
     }
 
-    /// A contradiction halts with its own message; a halt already raised is kept as it is.
     #[test]
     fn contradiction_halt_keeps_a_raised_halt() {
         let halt = contradiction_halt(AbciError::SafetyHalt("EL contradicts".into()));

@@ -42,9 +42,7 @@ async fn info_before_init_chain_reports_height_zero() {
     assert!(app.engine().calls().is_empty(), "nothing to reconcile before InitChain");
 }
 
-/// Before the first PoS block CometBFT's store is empty: it accepts only an app at height 0
-/// (and then re-sends InitChain). `InitChain` already made sure the EL holds the Etna start
-/// block, so a later `Info` on the same ABCI connections does not ask the EL again.
+/// CometBFT's empty store accepts only height 0; `InitChain` already checked the EL.
 #[tokio::test]
 async fn info_at_genesis_reports_height_zero() {
     let fx = Fixture::genesis(2);
@@ -73,12 +71,8 @@ async fn info_retries_transient_engine_failure_on_the_same_abci_request() {
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 }
 
-/// CometBFT also sends `Info` for every RPC `/abci_info` call, on the same sequential worker as
-/// consensus: within one set of ABCI connections only the first `Info` (the handshake)
-/// reconciles the EL, later ones answer from the committed state without EL I/O. A CometBFT
-/// restart under the running app opens new connections and handshakes again: its `Info`
-/// reconciles the EL again and answers only once the EL holds the committed head
-/// (CONS-3.1-9, vector 9.o).
+/// CONS-3.1-9 9.o: only the handshake `Info` of each connection set reconciles the EL, since
+/// RPC `/abci_info` calls share the consensus worker.
 #[tokio::test(start_paused = true)]
 async fn info_reconciles_the_el_again_after_comet_reconnects() {
     let fx = Fixture::genesis(2);
@@ -111,7 +105,6 @@ async fn info_reconciles_the_el_again_after_comet_reconnects() {
     let handshake = info(&mut app).await.expect("the handshake Info reconciles");
     assert_eq!(app.engine().calls(), [EngineCall::HeaderByNumber(first.number)]);
 
-    // Even an EL that went away is not asked again on the same connections.
     app.engine().state().calls.clear();
     app.engine().state().delay = Some(Duration::from_secs(3_600));
     for _ in 0..3 {
@@ -122,7 +115,7 @@ async fn info_reconciles_the_el_again_after_comet_reconnects() {
     }
     assert_eq!(app.engine().calls(), [], "later Info calls make no engine call");
 
-    // CometBFT restarts and connects again: its handshake Info asks the EL again.
+    // CometBFT reconnects.
     app.engine().state().delay = None;
     app.connections().bump();
     let again = info(&mut app).await.expect("the new handshake Info reconciles");
@@ -132,8 +125,7 @@ async fn info_reconciles_the_el_again_after_comet_reconnects() {
     assert_eq!(info(&mut app).await.expect("a later Info"), handshake);
     assert_eq!(app.engine().calls(), [], "the new connections reconciled already");
 
-    // The EL lost the committed head before the next reconnect: that handshake Info does not
-    // answer before the EL holds `first` again.
+    // The EL lost the committed head before the next reconnect.
     {
         let mut engine = app.engine().state();
         engine.chain.remove(&first.number);
@@ -335,9 +327,7 @@ async fn info_forkchoice_invalid_state_halts_but_transient_replies_recover() {
     }
 }
 
-/// A store a checkpoint import installed at `floor` with blocks up to `head` committed since
-/// ([`Fixture::imported_state`]), saved in `dir`, and an app started over it whose EL serves
-/// `chain` and holds the state of the blocks named in `states`.
+/// An app over the imported `state`, its EL serving `chain` with the state of `states`.
 fn imported_app(
     fx: &Fixture,
     dir: &std::path::Path,
@@ -351,10 +341,7 @@ fn imported_app(
     app_with(fx.l1(), engine, fx.params.clone(), dir, crate::test_utils::test_options())
 }
 
-/// DATA-5.4-4: the first `Info` over an imported store answers the landed head and its app hash
-/// (its EL hash with the imported validator state) as `LastBlockAppHash`, after checking once that
-/// the own EL serves the execution floor's block and holds its state; a later `Info` asks the EL
-/// nothing.
+/// DATA-5.4-4: the floor's block and state are checked once per connection set.
 #[tokio::test]
 async fn info_checks_the_execution_floor_header_and_state_once() {
     let fx = Fixture::genesis(2);
@@ -380,8 +367,7 @@ async fn info_checks_the_execution_floor_header_and_state_once() {
     assert_eq!(app.engine().calls(), [], "the floor is checked once per connection set");
 }
 
-/// SYNC-9-7: an own EL serving another block at the execution floor contradicts the landed
-/// import, even when it serves the committed head: a safety halt, recorded as fatal evidence.
+/// SYNC-9-7: this halts even when the EL serves the committed head.
 #[tokio::test]
 async fn info_halts_when_the_el_serves_another_block_at_the_execution_floor() {
     let fx = Fixture::genesis(2);
@@ -402,8 +388,7 @@ async fn info_halts_when_the_el_serves_another_block_at_the_execution_floor() {
     assert_eq!(app.engine().calls(), [EngineCall::HeaderByNumber(12)], "the floor comes first");
 }
 
-/// SYNC-9-7: an own EL lacking the execution floor's block, or its state, is missing data: the
-/// same `Info` stays pending and the node untrusted until the EL holds both.
+/// SYNC-9-7: missing data, not a contradiction.
 #[tokio::test(start_paused = true)]
 async fn info_waits_while_the_el_lacks_the_execution_floor_or_its_state() {
     let fx = Fixture::genesis(2);
@@ -432,8 +417,7 @@ async fn info_waits_while_the_el_lacks_the_execution_floor_or_its_state() {
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 }
 
-/// The execution floor lies above the generation's origin and at or below the committed head:
-/// a stored state with a floor outside that range is inconsistent.
+/// The floor must lie in (origin, committed head].
 #[test]
 fn app_new_rejects_an_execution_floor_outside_the_committed_range() {
     let fx = Fixture::genesis(1);
@@ -538,9 +522,7 @@ async fn app_new_rejects_a_changed_authenticated_unsettled_limit() {
     );
 }
 
-/// A state file of the previous schema is refused, never migrated: one in the previous shape (a
-/// `committees` map beside the validator state) does not even decode, and one in the current
-/// shape claiming schema 21 fails the schema check.
+/// Never migrated: the old shape does not decode; the new shape fails the schema check.
 #[test]
 fn schema_21_state_is_refused() {
     let fx = Fixture::genesis(1);
@@ -575,9 +557,7 @@ fn schema_21_state_is_refused() {
     assert!(matches!(err, AbciError::Store(StoreError::Corrupt { .. })), "{err:?}");
 }
 
-/// A schema-22 state, whose genesis record carried the forced inclusion delay and maximum
-/// anchor age that slot 282 held at `L1_0` and which has no generation timing of its own, does
-/// not decode, and one in the current shape claiming schema 22 fails the schema check.
+/// Never migrated: the old shape does not decode; the new shape fails the schema check.
 #[test]
 fn schema_22_state_is_refused() {
     let fx = Fixture::genesis(1);
@@ -678,9 +658,7 @@ async fn status_query_reports_the_committed_head() {
     assert_eq!(app.status(), Some(status));
 }
 
-/// A node of `fx` after `InitChain` whose own L1 has finalized block 65, where the Inbox proves
-/// the fallback list `keys` (served by `getFallbackKeys()`) and a minimum total stake of
-/// [`MIN_STAKE`]: the generation's first block anchors there.
+/// A node whose L1 finalized block 65, proving and serving `keys` and [`MIN_STAKE`].
 async fn anchored_on(
     fx: &Fixture,
     dir: &std::path::Path,
@@ -697,12 +675,7 @@ async fn anchored_on(
     app
 }
 
-/// `/status` reports the set that signs the next height and the one after it, each with where
-/// it comes from: the origin keys sign both after `InitChain`, for that reason alone; a decided
-/// set carries the candidate's total stake and the minimum its anchor proves, the fallback list
-/// that anchor proves is named by its hash and the reason it signs, a usable candidate by its
-/// snapshot height. Each block shifts the pair by one, and a restarted app reports the same sets
-/// from its store.
+/// Each block shifts the pair by one; a restarted app reports the same sets from its store.
 #[tokio::test]
 async fn status_reports_both_sets() {
     let fx = Fixture::genesis(2);
@@ -717,7 +690,7 @@ async fn status_reports_both_sets() {
     let signers = |app: &App<MockL1, MockEngine>| app.status().expect("initialized").signers;
     assert_eq!(signers(&app), Signers { next: origin, after: origin });
 
-    // No block-start call wrote this block's snapshot: all its words are zero.
+    // No snapshot planted: all words are zero.
     let h = next_height(&app);
     step(&mut app, None).await;
     assert_eq!(signers(&app), Signers { next: origin, after: fallback });
@@ -734,9 +707,7 @@ async fn status_reports_both_sets() {
     assert_eq!(signers(&fx.app(dir.path())), expected, "the restarted app reads its store");
 }
 
-/// `/signers` answers the JSON of the two sets `/status` reports, at the committed height: each
-/// names its source and fallback reason in lower case and writes the facts a set lacks as
-/// `null`, and it decodes to the same value. Before `InitChain` it is refused.
+/// Sources and reasons are lower case; missing facts are `null`.
 #[tokio::test]
 async fn signers_query_round_trips() {
     let fx = Fixture::genesis(2);
@@ -781,8 +752,7 @@ async fn signers_query_round_trips() {
     assert_eq!(serde_json::to_vec(&signers).unwrap(), resp.value);
 }
 
-/// The status of the origin fallback keys of `fx` signing because the candidate, of stored total
-/// stake `total`, fails the minimum `min` for `reason`.
+/// The status of `fx`'s origin fallback keys signing for `reason`.
 fn falls_back(fx: &Fixture, reason: FallbackReason, total: U256, min: U256) -> SignerStatus {
     SignerStatus {
         source: SignerSource::Fallback,
@@ -795,8 +765,7 @@ fn falls_back(fx: &Fixture, reason: FallbackReason, total: U256, min: U256) -> S
     }
 }
 
-/// The status `/status` reports, after a node of `fx` whose anchor proves the minimum `min` has
-/// committed its first block H with the candidate snapshot `words(H)`, of the set H decided.
+/// The status of the set decided by a first block H committed with `words(H)` under `min`.
 async fn decided_at_first_block(
     fx: &Fixture,
     min: U256,
@@ -809,14 +778,11 @@ async fn decided_at_first_block(
     app.status().expect("initialized").signers.after
 }
 
-/// Two members at powers 5 and 7: a valid set.
 fn members() -> [(crate::key::ConsensusKey, u64); 2] {
     [(test_key(11), 5), (test_key(12), 7)]
 }
 
-/// A minimum total stake of 2^256 − 1 hands H + 2 to the fallback keys even when H's own call
-/// wrote a valid snapshot whose total stake is 2^256 − 1: the status names that reason beside
-/// the minimum, and no total stake, since that minimum decides without reading the snapshot.
+/// No total stake is reported: that minimum decides without reading the snapshot.
 #[tokio::test]
 async fn status_reports_a_maximal_minimum_as_the_fallback_reason() {
     let fx = Fixture::genesis(2);
@@ -832,8 +798,6 @@ async fn status_reports_a_maximal_minimum_as_the_fallback_reason() {
     assert_eq!(after, expected);
 }
 
-/// A snapshot H's own call did not write, the one H − 1 stored, hands H + 2 to the fallback keys:
-/// the status names a stale snapshot, with the total stake that snapshot stores.
 #[tokio::test]
 async fn status_reports_a_stale_snapshot_as_the_fallback_reason() {
     let fx = Fixture::genesis(2);
@@ -842,8 +806,7 @@ async fn status_reports_a_stale_snapshot_as_the_fallback_reason() {
     assert_eq!(after, falls_back(&fx, FallbackReason::StaleSnapshot, U256::from(4_000), min));
 }
 
-/// A total stake one below the minimum hands H + 2 to the fallback keys: the status shows both,
-/// so the gap is visible while the fallback keys sign.
+/// Both values are shown, so the gap is visible while the fallback keys sign.
 #[tokio::test]
 async fn status_reports_a_total_below_the_minimum_as_the_fallback_reason() {
     let fx = Fixture::genesis(2);
@@ -853,8 +816,6 @@ async fn status_reports_a_total_below_the_minimum_as_the_fallback_reason() {
     assert_eq!(after, falls_back(&fx, FallbackReason::BelowMinTotalStake, total, min));
 }
 
-/// A snapshot whose records form no valid set, here a member at power 0, hands H + 2 to the
-/// fallback keys although its total stake reaches the minimum: the status names an invalid set.
 #[tokio::test]
 async fn status_reports_an_invalid_set_as_the_fallback_reason() {
     let fx = Fixture::genesis(2);
@@ -881,7 +842,6 @@ async fn bad_queries_answer_code_one() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
-    // No committee is kept by epoch any more, so `/committee/<epoch>` is an unknown path.
     for path in
         ["/committee/0", "/committee/1", "/committee/x", "/committee", "/signers/0", "/nope", ""]
     {
@@ -931,10 +891,7 @@ fn saved_state_rejects_old_and_unknown_protocol_versions() {
     }
 }
 
-/// SYNC-9-5c: the handshake `Info` reports the committed head's height, app hash, local EL hash
-/// and validator-state hash, whose app hash is the one it answers, and `Commit` the same values
-/// for every committed height, so an operator facing a header AppHash mismatch in CometBFT,
-/// whose refusal names the header's AppHash beside the app's, can compare them.
+/// SYNC-9-5c: lets an operator facing a CometBFT AppHash mismatch compare the preimages.
 #[tokio::test]
 async fn handshake_info_reports_the_app_hash_and_its_preimages() {
     let fx = Fixture::genesis(1);

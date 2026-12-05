@@ -1,11 +1,7 @@
 //! Conversion between Engine API execution payloads and [`ExecutionBlock`]s. No I/O.
 //!
-//! An `engine_getPayloadV5` payload omits the header fields alethia-reth fixes for every
-//! Etna block, and the two it sets per block travel beside it: the zk gas (as `blockValue`, sent
-//! back to `engine_newPayloadV4` as `headerDifficulty`) and the parent beacon block root (the
-//! anchor's L1 state root). [`block_from_payload`] rebuilds the full header exactly as
-//! alethia-reth's block assembler and `newPayload` validator do (`crates/block/src/assembler.rs`,
-//! `crates/rpc/src/engine/validator.rs`); [`payload_from_block`] is its inverse.
+//! The header is rebuilt exactly as alethia-reth's block assembler and `newPayload` validator
+//! do; the zk gas travels as `blockValue` / `headerDifficulty`.
 
 use alloy_consensus::{
     EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH, Header, constants::MAXIMUM_EXTRA_DATA_SIZE,
@@ -20,17 +16,8 @@ use crate::envelope::ExecutionBlock;
 
 /// Rebuilds the Etna block an `engine_getPayloadV5` payload describes.
 ///
-/// `zk_gas` is the payload's `blockValue` (the header `difficulty` under alethia-reth) and
-/// `parent_beacon_block_root` the root sent with the forkchoice update that started the build.
-/// The header takes every payload field (`feeRecipient` → `beneficiary`, `prevRandao` →
-/// `mix_hash`) plus the Etna constants: empty ommers, the ordered trie root of the transaction
-/// bytes, the empty withdrawals root, zero blob gas, the empty requests hash and a zero nonce.
-/// Transactions are kept as the opaque EIP-2718 bytes of the payload.
-///
-/// Fails when the payload carries withdrawals ([`EngineError::Withdrawals`]) or blob gas
-/// ([`EngineError::BlobGas`]), when the base fee or `zk_gas` exceeds `u64`, when `extraData`
-/// exceeds 32 bytes, and when the rebuilt header does not hash to the payload's `blockHash`
-/// ([`EngineError::BlockHashMismatch`]).
+/// `zk_gas` is the payload's `blockValue` (the header `difficulty`); the Etna constants fill
+/// the remaining fields. The rebuilt header must hash to the payload's `blockHash`.
 pub fn block_from_payload(
     p: &ExecutionPayloadV3,
     zk_gas: U256,
@@ -90,13 +77,8 @@ pub fn block_from_payload(
 /// Splits an Etna block into its `engine_newPayloadV4` inputs: the payload, the
 /// `headerDifficulty` (zk gas) and the `parentBeaconBlockRoot`.
 ///
-/// The payload's `blockHash` is `b.header.hash_slow()`; withdrawals are empty and blob gas zero.
-/// Rejects, as [`EngineError::NotEtnaShaped`], any header [`block_from_payload`] could not have
-/// produced from the result: a missing parent beacon block root or base fee, a requests hash,
-/// withdrawals root, ommers hash or nonce other than the Etna constant, nonzero or missing blob
-/// gas, a transactions root that is not the ordered trie root of `b.transactions`, or more than
-/// 32 bytes of `extraData`. A difficulty above `u64` fails with
-/// [`EngineError::DifficultyOverflow`]. On success `block_from_payload` of the parts returns `b`.
+/// Rejects as [`EngineError::NotEtnaShaped`] any header [`block_from_payload`] could not have
+/// produced; the two are inverses.
 pub fn payload_from_block(
     b: &ExecutionBlock,
 ) -> Result<(ExecutionPayloadV3, u64, B256), EngineError> {
@@ -148,14 +130,12 @@ fn etna_field(field: &'static str, ok: bool) -> Result<(), EngineError> {
     if ok { Ok(()) } else { Err(EngineError::NotEtnaShaped(field)) }
 }
 
-/// Narrows a zk gas / header difficulty to the `u64` `engine_newPayloadV4` carries as
-/// `headerDifficulty`, or fails with [`EngineError::DifficultyOverflow`].
+/// Narrows a zk gas to the `u64` `headerDifficulty` of `engine_newPayloadV4`.
 fn check_zk_gas(zk_gas: U256) -> Result<u64, EngineError> {
     u64::try_from(zk_gas).map_err(|_| EngineError::DifficultyOverflow(zk_gas))
 }
 
-/// Rejects an `extraData` longer than the EL's 32-byte cap, which alethia-reth enforces when it
-/// converts a payload ([`EngineError::NotEtnaShaped`] naming `extra_data`).
+/// Rejects an `extraData` longer than the EL's 32-byte cap.
 fn check_extra_data(extra_data: &Bytes) -> Result<(), EngineError> {
     etna_field("extra_data", extra_data.len() <= MAXIMUM_EXTRA_DATA_SIZE)
 }
@@ -167,10 +147,8 @@ mod tests {
     use alloy_primitives::{Address, Bloom, b256, bytes};
     use serde_json::Value;
 
-    /// `engine_getPayloadV5` output of the pinned alethia-reth for block 1 on an earlier build of
-    /// the test harness's devnet genesis (see the fixture's `source` field), plus the
-    /// `parentBeaconBlockRoot` sent with the build. The tests check the payload only against
-    /// itself, so the genesis it was built on does not matter.
+    /// Pinned alethia-reth `engine_getPayloadV5` output for a devnet block 1, plus the build's
+    /// `parentBeaconBlockRoot`; checked only against itself.
     const GOLDEN: &str = include_str!("testdata/etna_block_1.json");
 
     /// `transactionsRoot` alethia-reth reported for the golden block (`eth_getBlockByNumber`).

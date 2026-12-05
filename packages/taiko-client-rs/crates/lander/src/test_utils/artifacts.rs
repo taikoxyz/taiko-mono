@@ -21,8 +21,7 @@ fn lander_artifacts_match_pinned_compiler_and_recorded_hashes() -> Result<()> {
     Ok(())
 }
 
-/// The generator's only protocol pin is the revision the checked-in manifest records, so a re-pin
-/// without regeneration fails offline here, not only in `just check-lander-artifacts`.
+/// A re-pin without regeneration fails offline here.
 #[test]
 fn generator_pin_matches_the_manifest_revision() -> Result<()> {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -39,9 +38,7 @@ fn generator_pin_matches_the_manifest_revision() -> Result<()> {
     Ok(())
 }
 
-/// The shared Etna vectors (`testdata/etna_vectors`, which the abci and lander tests read) are
-/// exactly the files the generator copied from the pinned protocol revision: no file is missing,
-/// added or changed.
+/// `testdata/etna_vectors` are exactly the files copied from the pinned protocol revision.
 #[test]
 fn shared_vectors_match_the_pinned_protocol_copy() -> Result<()> {
     use crate::test_utils::vectors::DIR;

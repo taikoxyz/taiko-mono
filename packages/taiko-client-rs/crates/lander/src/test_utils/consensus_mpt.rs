@@ -1,7 +1,5 @@
-//! Genuine trie/proof fixtures for immutable batch assembly over L2 post-states whose staking
-//! proxy holds scripted staking words. Each height is signed by the set 4.3 gives it from those
-//! words and the anchors' fallback key hash and minimum total stake ([`SigningPlan`]); by default
-//! that is the generation's origin fallback keys, each at power 1, at every height.
+//! Real trie/proof fixtures for batch assembly, with scripted staking words and signing sets
+//! ([`SigningPlan`]); by default the origin fallback keys sign every height.
 
 use super::consensus::{
     FixtureCommittee, SigningKey, fallback_keys, pair_with_envelope, parameters,
@@ -52,8 +50,7 @@ fn trie(leaves: BTreeMap<B256, Vec<u8>>, targets: Vec<Nibbles>) -> (B256, ProofN
     let root = builder.root();
     (root, builder.take_proof_nodes())
 }
-/// `len` pseudorandom nonzero calldata bytes seeded by `height`, which the V6 payload's zlib
-/// cannot shrink, so block sizes keep counting blobs.
+/// `len` pseudorandom nonzero bytes seeded by `height`, which zlib cannot shrink.
 fn incompressible(height: u64, len: usize) -> Bytes {
     let mut state = 0x9e37_79b9_7f4a_7c15 ^ height;
     (0..len)
@@ -69,7 +66,6 @@ fn nodes(proofs: &ProofNodes, key: B256) -> Vec<Bytes> {
     proofs.matching_nodes_sorted(&Nibbles::unpack(key)).into_iter().map(|(_, node)| node).collect()
 }
 impl State {
-    /// The state holding `accounts` and their nonzero storage words.
     pub(crate) fn new(accounts: Vec<(Address, Vec<(B256, U256)>)>) -> Self {
         let accounts = accounts
             .into_iter()
@@ -110,9 +106,7 @@ impl State {
             })
             .collect()
     }
-    /// An exact-slot witness of `address`, as `eth_getProof` returns it. For an address without
-    /// an account that is its exclusion proof with empty account fields and every requested word
-    /// zero, each with no storage proof nodes.
+    /// A witness of `address`, as `eth_getProof` returns it; an exclusion proof for no account.
     pub(crate) fn witness(&self, address: Address, slots: &[B256]) -> AccountWitness {
         let (_, account_proofs) =
             trie(Self::leaves(&self.accounts), vec![Nibbles::unpack(keccak256(address))]);
@@ -167,84 +161,64 @@ pub struct Fixture {
     pub anchors: BTreeMap<u64, AnchorState>,
     pub headers: BTreeMap<u64, Header>,
     pub l1_headers: BTreeMap<u64, RawL1Header>,
-    /// The fallback key list generation 0's origin record and slot 278 hold the hash of; its
-    /// keys sign every height of the generation, each at power 1.
+    /// Generation 0's origin fallback keys.
     pub origin_keys: FallbackKeys,
     pub mismatch_statement: AtomicBool,
-    /// Tampers with the starting Inbox proof the fixture's L1 serves: 0 drops the configuration
-    /// hash, 1 changes the origin record's `fallbackKeysHash`.
+    /// Tampers with the served starting Inbox proof: 0 drops the configuration hash, 1 changes
+    /// the origin record's `fallbackKeysHash`.
     pub starting_proof_mutation: Option<u8>,
-    /// The most headers the fixture's reference chain may hold, as the RPC source's
-    /// `MAX_REFERENCE_HEADERS`.
+    /// Mirrors the RPC source's `MAX_REFERENCE_HEADERS`.
     pub reference_bound: u64,
-    /// The validator state after each height from the generation origin on, replayed
-    /// independently of the lander: advanced at each height by the updates its 4.3 decision
-    /// returns ([`decide_at`]).
+    /// Validator state after each height, replayed independently of the lander ([`decide_at`]).
     pub val_states: BTreeMap<u64, ValState>,
-    /// Answers that replace the replica's at their heights: `None` is a rejected query.
+    /// Overrides of the replica's answers; `None` is a rejected query.
     pub val_state_answers: BTreeMap<u64, Option<Vec<u8>>>,
-    /// The fallback key lists the fixture's L1 serves, by their hash; any other hash is
-    /// unavailable.
+    /// Fallback key lists the L1 serves, by hash.
     pub fallback_lists: BTreeMap<B256, abci::fallback::FallbackKeys>,
-    /// How many fallback key lists the fixture's L1 has served.
     pub fallback_reads: AtomicUsize,
     states: BTreeMap<u64, State>,
-    /// The L2 post-state after each height of the decided chain: the staking proxy holding its
-    /// [`StakingScript`] words of that height. Each EL header's state root is its height's root,
-    /// so a staking proof of a height verifies under that header.
+    /// L2 post-state after each height; each EL header's state root is its height's root.
     pub l2_states: BTreeMap<u64, State>,
-    /// The set that signs each height from the generation's first block to two above the tip, as
-    /// the fixture's chain decided it under 4.3 ([`SigningPlan`]).
+    /// The set that signs each height, from the generation's first block to tip + 2.
     pub signing_sets: BTreeMap<u64, FixtureCommittee>,
-    /// Answers that replace the Comet node's `/validators` answer at their heights.
+    /// Overrides of the Comet node's `/validators` answer.
     pub validator_answers: BTreeMap<u64, Vec<(ConsensusKey, u64)>>,
-    /// Every key a fixture set may hold: the origin keys, then the plan's further keys.
+    /// The origin keys, then the plan's further keys.
     pub signing_keys: Vec<SigningKey>,
-    /// The forced inclusion delay and maximum anchor age of generation 0's origin record, and
-    /// slot 282's, in every planted L1 state.
     pub timing: PlantedTiming,
 }
 
-/// A precommit that a block's LastCommit lacks, by the validator's position in the CometBFT order
-/// of the set that signs the parent.
+/// A precommit missing from a LastCommit, by position in the parent's signing set.
 #[derive(Clone, Copy, Debug)]
 pub enum Missing {
-    /// No precommit: a `BLOCK_ID_FLAG_ABSENT` entry.
+    /// `BLOCK_ID_FLAG_ABSENT`.
     Absent(usize),
-    /// A precommit for nil: a signed `BLOCK_ID_FLAG_NIL` entry.
+    /// Signed `BLOCK_ID_FLAG_NIL`.
     Nil(usize),
 }
 
-/// A [`SigningPlan`]'s staking words of each height's L2 post-state, given the height and the
-/// origin list.
+/// Staking words of each height's L2 post-state.
 pub type PlannedStaking = Box<dyn Fn(u64, &FallbackKeys) -> Vec<(B256, U256)>>;
 
-/// A [`SigningPlan`]'s `(fallbackKeysHash, minTotalStake)` of each L1 block's Inbox state, given
-/// the block's number and the origin list.
+/// `(fallbackKeysHash, minTotalStake)` of each L1 block's Inbox state.
 pub type PlannedAnchorWords = Box<dyn Fn(u64, &FallbackKeys) -> (B256, U256)>;
 
-/// How a fixture chain's signing sets evolve under 4.3. The origin list signs the first two
-/// blocks; at every later height H the fixture decides the set that signs H + 2 from H's staking
-/// words and H's anchor, as nodes do, and signs with it. The default plan keeps the origin keys
-/// signing every height: every anchor proves a minimum total stake of 2^256 − 1.
+/// How a fixture chain's signing sets evolve. By default every anchor proves a minimum total stake
+/// of 2^256 − 1, so the origin keys sign every height.
 pub struct SigningPlan {
     /// The origin fallback keys: seeds 1 to this count.
     pub origin_keys: u8,
     /// Seeds of further keys a candidate or a fallback list may hold.
     pub extra_keys: Vec<u8>,
-    /// The staking words of each height's L2 post-state, given the origin list.
     pub staking: PlannedStaking,
-    /// The words `(fallbackKeysHash, minTotalStake)` of slots 278 and 279 in the Inbox state of
-    /// each L1 block, by its number, given the origin list.
+    /// Words of slots 278 and 279 by L1 block number.
     pub anchor_words: PlannedAnchorWords,
     /// Further fallback key lists the L1 serves.
     pub lists: Vec<FallbackKeys>,
-    /// The precommits each height's LastCommit lacks.
     pub missing: Box<dyn Fn(u64) -> Vec<Missing>>,
 }
 
 impl Default for SigningPlan {
-    /// Two origin keys, the [`staking_words`] script and [`fallback_words`] at every L1 block.
     fn default() -> Self {
         Self {
             origin_keys: 2,
@@ -257,28 +231,21 @@ impl Default for SigningPlan {
     }
 }
 
-/// The signing key of seed `seed`, the fixtures' key convention.
 pub fn seed_key(seed: u8) -> SigningKey {
     SigningKey::from_slice(&[seed; 32]).unwrap()
 }
 
-/// The `EtnaStaking` words a fixture's L2 post-state holds after a height, given the height and
-/// the origin fallback key list: `(slot, word)` pairs, every other word zero.
+/// `EtnaStaking` `(slot, word)` pairs after a height; every other word is zero.
 pub type StakingScript = fn(u64, &FallbackKeys) -> Vec<(B256, U256)>;
 
-/// The default [`StakingScript`]: after `height`, a candidate snapshot taken at `height` with a
-/// total stake of `1000 + height`, whose seat `i` holds origin key `i` at power `i + 1`, and each
-/// origin key's live key-to-seat word naming its seat. Unless a [`SigningPlan`] lowers it, every
-/// fixture anchor proves a minimum total stake of 2^256 − 1, so the candidate never signs and the
-/// origin keys sign every height.
+/// Default script: a snapshot at `height` with total stake `1000 + height`, seat `i` holding
+/// origin key `i` at power `i + 1`. The default minimum stake keeps it from ever signing.
 pub fn staking_words(height: u64, keys: &FallbackKeys) -> Vec<(B256, U256)> {
     let members = (1..).zip(keys.keys()).map(|(power, key)| (*key, power)).collect::<Vec<_>>();
     candidate_words(U256::from(height), U256::from(1000 + height), &members)
 }
 
-/// The staking words of a candidate snapshot whose `snapshotHeight` is `snapshot_height` and
-/// `snapshotTotalStake` `total`, whose seat `i` holds the key of `members[i]` at its power, each of
-/// those keys' live key-to-seat word naming its seat.
+/// Staking words of a candidate snapshot whose seat `i` holds `members[i]`, with key-to-seat words.
 pub fn candidate_words(
     snapshot_height: U256,
     total: U256,
@@ -300,23 +267,18 @@ pub fn candidate_words(
     words
 }
 
-/// The L2 post-state whose staking proxy `params.staking` holds `words`.
 pub(crate) fn l2_state(params: &ChainParams, words: Vec<(B256, U256)>) -> State {
     State::new(vec![(params.staking, words)])
 }
 
-/// A header's `app_hash` field holding appHash (ENC-A-29b) of the EL hash `block_hash` and
-/// the validator state `state` after the same height.
+/// appHash (ENC-A-29b) of `block_hash` and `state` as a header field.
 pub fn app_hash(block_hash: B256, state: &ValState) -> tendermint::AppHash {
     let hash = abci::valstate::app_hash(block_hash, state.hash());
     tendermint::AppHash::try_from(hash.to_vec()).unwrap()
 }
 
-/// FinalizeBlock(`height`) in a fixture's independent replay: the set 4.3 decides at `height`
-/// from the candidate snapshot among `words`, the staking words of `height`'s post-state, and
-/// from `anchor`, `height`'s anchor, with `list` the fallback key list whose hash it proves. That
-/// set signs `height + 2`, and the validator state after `height` is the one after `height - 1`
-/// advanced by the updates that turn the set signing `height + 1` into it.
+/// Independent replay of FinalizeBlock(`height`): decides the set that signs `height + 2` and
+/// the validator state after `height`.
 fn decide_at(
     height: u64,
     words: &BTreeMap<B256, U256>,
@@ -356,35 +318,28 @@ fn l1_header(number: u64, state: &State, parent: B256) -> RawL1Header {
 /// The Inbox forced inclusion queue of one fixture L1 state.
 #[derive(Clone, Debug)]
 struct Queue {
-    /// `head` at slot 281: the entries settled by the state's landed checkpoint.
     head: u64,
-    /// `tail` at slot 281: the next free index.
     tail: u64,
-    /// Entries planted in the `queue` mapping (slot 280), each at its own index.
+    /// Entries in the `queue` mapping (slot 280).
     entries: Vec<ForcedEntry>,
 }
 
-/// The forced inclusion delay and maximum anchor age a fixture plants: generation 0's origin
-/// record's fifth word, and slot 282's word, which an Inbox upgrade may have rewritten since the
-/// start write. No proof the lander builds or checks reads slot 282.
+/// Forced inclusion delay and maximum anchor age planted in the origin record and in slot 282.
+/// No lander proof reads slot 282.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlantedTiming {
     /// The fifth word of generation 0's origin record.
     pub origin: GenerationTiming,
-    /// Slot 282.
     pub slot_282: GenerationTiming,
 }
 
-/// `timing` packed as slot 282 and an origin record's fifth word hold it.
+/// `timing` packed as slot 282 holds it.
 pub(crate) fn timing_word(timing: GenerationTiming) -> U256 {
     U256::from(timing.forced_inclusion_delay) | U256::from(timing.max_anchor_age) << 48
 }
 
-/// The fixture's L1 state: the Inbox with last checkpoint `(height, hash)` and its three-word
-/// landing record (`endpoint`: height, EL and Comet hashes), the genesis record `genesis` with
-/// the forced inclusion delays and maximum anchor ages `timing`, the fallback key list `fallback`
-/// (slot 278 and generation 0's origin record, with a minimum total stake of 2^256 − 1 in slot
-/// 279) and the forced inclusion queue `queue` (slots 280–281).
+/// The fixture's L1 Inbox state at checkpoint `endpoint` (height, EL and Comet hashes), with
+/// minimum total stake 2^256 − 1.
 fn state_with_queue(
     params: &ChainParams,
     fallback: &FallbackKeys,
@@ -395,8 +350,7 @@ fn state_with_queue(
     state_with_words(params, fallback, fallback_words(fallback), endpoint, (genesis, timing), queue)
 }
 
-/// As [`state_with_queue`], with slots 278 and 279 holding `words`, `(fallbackKeysHash,
-/// minTotalStake)`, while generation 0's origin record keeps the hash of `origin`.
+/// As [`state_with_queue`], with slots 278 and 279 holding the given words.
 fn state_with_words(
     params: &ChainParams,
     origin: &FallbackKeys,
@@ -448,34 +402,26 @@ fn state_with_words(
     State::new(vec![(params.inbox, slots)])
 }
 
-/// Forced inclusion entries planted into a fixture's L1 states, and the L2 heights whose blocks
-/// consume them.
+/// Forced inclusion entries planted into a fixture's L1 states, and the heights consuming them.
 #[derive(Clone, Debug)]
 pub struct ForcedPlan {
-    /// The forced inclusion delay `D` of generation 0's origin record, in seconds.
+    /// Origin record forced inclusion delay, in seconds.
     pub delay: u64,
-    /// The forced inclusion delay and maximum anchor age slot 282 holds in every planted L1
-    /// state, when an Inbox upgrade rewrote it after the start write; `None` keeps the origin
-    /// record's.
+    /// Slot 282's timing when rewritten by an upgrade; `None` keeps the origin record's.
     pub slot_282: Option<GenerationTiming>,
-    /// The queue in index (and so L1) order: `(l1, timestamp)` puts an entry submitted at
-    /// `timestamp` into the state of L1 block `l1` and every later one. Its transaction is
-    /// [`forced_transaction`]`(index)`.
+    /// `(l1, timestamp)` per entry in index order; entry `i` appears from L1 block `l1` on.
     pub entries: Vec<(u64, u64)>,
-    /// Heights of the forced inclusion blocks, each consuming its parent's cursor entry. Every
-    /// other block whose anchor holds an entry carries its proof and exact bytes.
+    /// Heights of the forced inclusion blocks, each consuming its parent's cursor entry.
     pub consume_at: Vec<u64>,
 }
 
 impl Default for ForcedPlan {
-    /// No forced inclusion entries, under the fixtures' 1 h delay.
     fn default() -> Self {
         Self { delay: 3_600, slot_282: None, entries: Vec::new(), consume_at: Vec::new() }
     }
 }
 
 impl ForcedPlan {
-    /// The planted queue entries with their first L1 block and transaction bytes.
     fn planted(&self) -> Vec<(u64, ForcedEntry, Bytes)> {
         assert!(self.entries.is_sorted_by_key(|(l1, _)| *l1), "entries are stored in L1 order");
         self.entries
@@ -489,9 +435,7 @@ impl ForcedPlan {
             .collect()
     }
 
-    /// The queue in the state of L1 block `l1` whose landed checkpoint is `checkpoint`: the
-    /// entries of `planted` (this plan's [`ForcedPlan::planted`]) planted by then, and the head
-    /// the checkpoint's consumed entries moved.
+    /// The queue in L1 block `l1`'s state, whose landed checkpoint is `checkpoint`.
     fn queue(&self, planted: &[(u64, ForcedEntry, Bytes)], l1: u64, checkpoint: u64) -> Queue {
         let entries = planted
             .iter()
@@ -504,7 +448,7 @@ impl ForcedPlan {
     }
 }
 
-/// Canonical transaction bytes and their hash, with the nonce distinguishing each queue entry.
+/// Transaction bytes and hash of queue entry `index` (its nonce).
 fn forced_transaction(index: u64) -> (Bytes, B256) {
     use alloy_consensus::{SignableTransaction, TxEnvelope, TxLegacy};
     use alloy_eips::eip2718::Encodable2718;
@@ -523,15 +467,12 @@ fn forced_transaction(index: u64) -> (Bytes, B256) {
     (tx, hash)
 }
 
-/// The words `(fallback keys hash, minimum total stake)` that anchor witnesses prove at slots 278
-/// and 279 of a [`state_with_queue`] state over `fallback`: the list's hash and 2^256 − 1, which
-/// makes no candidate usable.
+/// Slots 278 and 279: the list's hash and a minimum stake of 2^256 − 1, so no candidate signs.
 fn fallback_words(fallback: &FallbackKeys) -> (B256, U256) {
     (fallback.hash(), U256::MAX)
 }
 
-/// The anchor a witness of `raw` proves: last checkpoint `(height, hash)`, the queue's head and
-/// tail, and the [`fallback_words`] of slots 278 and 279.
+/// The anchor a witness of `raw` proves.
 fn anchor(
     raw: &RawL1Header,
     height: u64,
@@ -557,24 +498,21 @@ fn anchor(
     }
 }
 
-/// Optional anchor/checkpoint progress for genuinely authenticated multi-epoch batches.
+/// Optional anchor/checkpoint progress for multi-epoch batches.
 struct EpochFixture {
     length: u64,
     advances: bool,
-    /// The last checkpoint hash every L1 state above the genesis anchor (10) records instead of
-    /// the EL header's: an own-L1 anchor that contradicts the EL ancestry.
+    /// Checkpoint hash every L1 state above anchor 10 records instead of the EL header's.
     checkpoint_hash: Option<B256>,
 }
 
 impl Fixture {
-    /// Exact trie proofs for checkpoint-import tests; no consensus source is exposed.
     pub fn import_witness(&self, address: Address, slots: &[B256], number: u64) -> AccountWitness {
         self.states[&number].witness(address, slots)
     }
 
-    /// Append an actual hash-linked L1 observation and MPT after a landing or same-generation
-    /// verifier rollback. Retain old mapping leaves so their existence cannot stand in for
-    /// membership of the newly selected frontier's parent chain.
+    /// Appends a hash-linked L1 block after a landing or rollback. Old mapping leaves are kept
+    /// so their existence cannot stand in for membership of the new frontier's parent chain.
     pub fn advance_import_frontier(&mut self, height: u64, parent: u64, recovery_nonce: u64) {
         let previous = self.snapshot.l1_block_number;
         let mut accounts = self.states[&previous]
@@ -660,9 +598,8 @@ impl Fixture {
         self.snapshot.recovery_witness = recovery_witness;
         self.states.insert(number, state);
     }
-    /// The starting proof of generation 0 under a new L1 block above every other, whose Inbox is
-    /// the state of block `number` with `words` written over it, as after a later setter call;
-    /// the proof carries the new block's header, and the block joins the fixture's L1.
+    /// Generation 0's starting proof under a new top L1 block: block `number`'s Inbox with
+    /// `words` written over it.
     pub fn starting_witness_with_inbox_words(
         &mut self,
         number: u64,
@@ -687,9 +624,7 @@ impl Fixture {
         witness
     }
 
-    /// Writes `words` over the Inbox of L1 block `number`'s state, as on an L1 whose block
-    /// `number` holds them: its header commits the new root over the same parent, and the blocks
-    /// above it keep theirs.
+    /// Writes `words` over L1 block `number`'s Inbox; blocks above keep their headers.
     pub fn rewrite_inbox_at(&mut self, number: u64, words: impl IntoIterator<Item = (B256, U256)>) {
         let mut accounts = self.states[&number].accounts.clone();
         accounts.get_mut(&self.params.inbox).unwrap().0.extend(words);
@@ -704,7 +639,7 @@ impl Fixture {
         self.states.insert(number, state);
     }
 
-    /// Replant exact Inbox words under a new authenticated root for decoder boundary tests.
+    /// The snapshot with `words` replanted under a new root.
     pub fn snapshot_with_inbox_words(
         &self,
         words: impl IntoIterator<Item = (B256, U256)>,
@@ -731,9 +666,7 @@ impl Fixture {
         }
     }
 
-    /// The landing snapshot re-planted with the genesis record `genesis` and the forced
-    /// inclusion queue's `(head, tail)` at slot 281: the same checkpoint in a fresh snapshot block
-    /// over the same parent, with its proof.
+    /// The snapshot replanted with `genesis` and the forced inclusion queue `(head, tail)`.
     pub fn snapshot_with_forced_queue(
         &self,
         genesis: GenesisRecord,
@@ -775,8 +708,7 @@ impl Fixture {
         Self::with_epoch(checkpoint, tip, bytes, 24)
     }
 
-    /// As [`Fixture::with_calldata`], with all-zero calldata that the V6 payload compresses to
-    /// almost nothing.
+    /// As [`Fixture::with_calldata`], with all-zero (highly compressible) calldata.
     fn with_zero_calldata(checkpoint: u64, tip: u64, bytes: usize) -> Self {
         Self::build(
             checkpoint,
@@ -803,7 +735,7 @@ impl Fixture {
         )
     }
 
-    /// Advances authenticated anchor checkpoints often enough to cross multiple active epochs.
+    /// Advances anchor checkpoints often enough to cross several epochs.
     pub fn with_progressing_epochs(checkpoint: u64, tip: u64) -> Self {
         Self::build(
             checkpoint,
@@ -817,9 +749,7 @@ impl Fixture {
         )
     }
 
-    /// As [`Fixture::new`], with the forced inclusion entries and blocks of `plan`. Anchor `n` is
-    /// at `n` s: L1 10 anchors every block of a genesis checkpoint; otherwise block 1 uses 10,
-    /// blocks 2 to 21 use 11 and blocks 22 onwards use 12.
+    /// As [`Fixture::new`], with the forced inclusions of `plan`. Anchor `n` is at `n` s.
     pub fn with_forced(checkpoint: u64, tip: u64, plan: ForcedPlan) -> Self {
         Self::build(
             checkpoint,
@@ -833,8 +763,7 @@ impl Fixture {
         )
     }
 
-    /// As [`Fixture::new`], but every L1 state above the genesis anchor records `hash` as the last
-    /// checkpoint hash. The chain is built over those anchors, so only their checkpoint hash
+    /// As [`Fixture::new`], with anchors above genesis recording checkpoint hash `hash`, which
     /// contradicts the EL ancestry.
     pub fn with_inherited_checkpoint_hash(checkpoint: u64, tip: u64, hash: B256) -> Self {
         Self::build(
@@ -849,10 +778,8 @@ impl Fixture {
         )
     }
 
-    /// As [`Fixture::new`], with generation 0's origin record's `maxAnchorAge` set to
-    /// `max_anchor_age` seconds.
-    /// Block `h` is at `100 + h` s and anchor `n` at `n` s, so the blocks of a genesis
-    /// checkpoint (all anchored at 10) are `90 + h` s younger than their anchor.
+    /// As [`Fixture::new`], with origin `maxAnchorAge` `max_anchor_age` s. Block `h` is at
+    /// `100 + h` s and anchor `n` at `n` s.
     pub fn with_max_anchor_age(checkpoint: u64, tip: u64, max_anchor_age: u64) -> Self {
         Self::build(
             checkpoint,
@@ -866,9 +793,7 @@ impl Fixture {
         )
     }
 
-    /// As [`Fixture::with_max_anchor_age`], with slot 282 holding `slot_282` in every planted L1
-    /// state, as after an Inbox upgrade rewrote it during the generation; generation 0's origin
-    /// record keeps the 1 h delay and `max_anchor_age`.
+    /// As [`Fixture::with_max_anchor_age`], with slot 282 rewritten to `slot_282`.
     pub fn with_rewritten_slot_282(
         checkpoint: u64,
         tip: u64,
@@ -887,8 +812,7 @@ impl Fixture {
         )
     }
 
-    /// As [`Fixture::new`], with `count` origin fallback keys (seeds 1 to `count`), each at
-    /// power 1, signing every height.
+    /// As [`Fixture::new`], with `count` origin fallback keys.
     pub fn with_origin_keys(checkpoint: u64, tip: u64, count: u8) -> Self {
         Self::build(
             checkpoint,
@@ -902,8 +826,6 @@ impl Fixture {
         )
     }
 
-    /// As [`Fixture::new`], with the L2 post-state after each height holding the staking words
-    /// `script` gives for it.
     pub fn with_staking_script(checkpoint: u64, tip: u64, script: StakingScript) -> Self {
         Self::with_plan(
             checkpoint,
@@ -912,7 +834,6 @@ impl Fixture {
         )
     }
 
-    /// As [`Fixture::new`], with the signing sets of every height following `signing`.
     pub fn with_plan(checkpoint: u64, tip: u64, signing: SigningPlan) -> Self {
         Self::build(
             checkpoint,
@@ -926,10 +847,8 @@ impl Fixture {
         )
     }
 
-    /// Builds the decided chain up to `tip` over the origin record `maxAnchorAge` `max_anchor_age`
-    /// and the forced inclusion entries and blocks of `plan`, signed at each height by the set
-    /// `signing` gives it under 4.3; each block carries one transaction with `bytes` of calldata
-    /// (zeros if `zeros`) unless zero.
+    /// Builds the decided chain up to `tip`; each block carries one transaction with `bytes` of
+    /// calldata (zeros if `zeros`) unless `bytes` is zero.
     #[allow(clippy::too_many_arguments)]
     fn build(
         checkpoint: u64,
@@ -957,7 +876,6 @@ impl Fixture {
         let mut params = parameters();
         params.unsettled_limit = 18;
         let origin = (1..=signing.origin_keys).map(seed_key).collect::<Vec<_>>();
-        // Generation 0's origin fallback keys, which sign its first two blocks, each at power 1.
         let origin_keys = fallback_keys(&origin);
         let keys = origin
             .into_iter()
@@ -1078,8 +996,7 @@ impl Fixture {
                 l1_header: raw.clone(),
                 inbox: states[&number].witness(params.inbox, &inbox::anchor_slots()),
             });
-            // The entry at the cursor, while the anchor's queue holds one: consumed with its
-            // transaction at a planned height, otherwise peeked at.
+            // The cursor entry is consumed at a planned height, otherwise only peeked at.
             let witness_forced = (cursor < a.inbox.forced_inclusion_tail).then(|| {
                 let consume = plan.consume_at.contains(&height);
                 let tx = planted[cursor as usize].2.clone();
@@ -1097,9 +1014,7 @@ impl Fixture {
                     !plan.consume_at.contains(&height),
                 "plan consumes at height {height} without a pending entry"
             );
-            // The precommits the LastCommit lacks are taken out of the parent's `/commit`, which
-            // the block carries as its LastCommit; each missing validator's key-to-seat word in
-            // the parent's post-state sets its seat's bit.
+            // Missing precommits are removed from the parent's commit, this block's LastCommit.
             let mut missing = Vec::new();
             if height > 1 {
                 let set = &signing_sets[&(height - 1)];
@@ -1198,11 +1113,9 @@ impl Fixture {
                     tendermint::Time::from_unix_timestamp((1261 + height) as i64, 0).unwrap();
             }
             pair.block.header.next_validators_hash = signing_sets[&(height + 1)].validators.hash();
-            // CONS-3.1-8: the app_hash the app returned for the parent, appHash of its EL hash
-            // and the validator state after it.
+            // CONS-3.1-8: the parent's app_hash.
             pair.block.header.app_hash = app_hash(parent.hash, &val_states[&(height - 1)]);
             super::consensus::resign(&mut pair, &signing_sets[&height], &keys);
-            // The set that signs height + 2 and the validator state FinalizeBlock(height) leaves.
             decide_at(
                 height,
                 &staking_values[&height],
@@ -1320,7 +1233,6 @@ impl CometSource for Fixture {
             .cloned()
             .ok_or_else(|| LanderError::Unavailable(format!("height {height} pruned")))
     }
-    /// As the app answers `/val_state/<height>`: any height it has committed.
     async fn val_state(&self, height: u64) -> Result<Vec<u8>> {
         let answer = match self.val_state_answers.get(&height) {
             Some(answer) => answer.clone(),
@@ -1330,9 +1242,7 @@ impl CometSource for Fixture {
             LanderError::Temporary(format!("the app rejects the validator state query at {height}"))
         })
     }
-    /// As stock CometBFT answers `/validators` at a decided height or the one above the tip: the
-    /// set that signs it, in CometBFT order, unless [`Fixture::validator_answers`] replaces the
-    /// answer.
+    /// The set that signs `height`, in CometBFT order, unless overridden.
     async fn archive_validators(&self, height: u64) -> Result<Vec<(ConsensusKey, u64)>> {
         if let Some(answer) = self.validator_answers.get(&height) {
             return Ok(answer.clone());
@@ -1351,8 +1261,7 @@ impl LandingSource for Fixture {
     async fn parent_header(&self, snapshot: &LandingSnapshot) -> Result<ParentContext> {
         Ok(ParentContext {
             header: self.headers[&snapshot.checkpoint_height].clone(),
-            // The builder takes the grandparent from `execution_header`, so a fixture without it
-            // leaves that read to report it missing.
+            // The builder reads the grandparent via `execution_header`; this is only a fallback.
             grandparent_timestamp: snapshot
                 .checkpoint_height
                 .checked_sub(1)
@@ -1367,7 +1276,6 @@ impl LandingSource for Fixture {
             ))
         })
     }
-    /// The anchor of the origin record's L1 block, `L1_0` or R, from that block's state.
     async fn origin_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState> {
         let number = snapshot.recovery.as_ref().map_or(snapshot.genesis.l1_0, |r| r.l1_number);
         let witness = AnchorWitness {
@@ -1377,8 +1285,7 @@ impl LandingSource for Fixture {
         abci::l1::verify_anchor_witness(&witness, self.params.inbox)
             .map_err(|e| LanderError::Safety(e.to_string()))
     }
-    /// The starting slots in the state of the reference's L1 block, tampered with as
-    /// [`Fixture::starting_proof_mutation`] says.
+    /// Tampered with per [`Fixture::starting_proof_mutation`].
     async fn starting_inbox_witness(
         &self,
         reference: &RawL1Header,
@@ -1398,7 +1305,6 @@ impl LandingSource for Fixture {
         }
         Ok(AnchorWitness { l1_header: reference.clone(), inbox: witness })
     }
-    /// The served list with hash `hash`, at an L1 block of the fixture's.
     async fn fallback_keys(
         &self,
         hash: B256,
@@ -1413,8 +1319,7 @@ impl LandingSource for Fixture {
             .cloned()
             .ok_or_else(|| LanderError::Temporary(format!("fallback key list {hash} unavailable")))
     }
-    /// The staking proxy's proofs in the L2 post-state of the fixture block with hash
-    /// `block_hash`; any other hash is unavailable, as for an L2 that never had the block.
+    /// Unavailable for a hash outside the fixture chain.
     async fn staking_witness(&self, block_hash: B256, slots: &[B256]) -> Result<AccountWitness> {
         self.headers
             .iter()
@@ -1423,8 +1328,7 @@ impl LandingSource for Fixture {
             .map(|state| state.witness(self.params.staking, slots))
             .ok_or_else(|| LanderError::Temporary(format!("L2 block {block_hash} unavailable")))
     }
-    /// The chain from the block below the snapshot, bounded as the RPC source's by
-    /// [`Fixture::reference_bound`].
+    /// Bounded by [`Fixture::reference_bound`], as the RPC source is.
     async fn reference(
         &self,
         _snapshot: &LandingSnapshot,
@@ -1493,7 +1397,6 @@ mod readiness {
         .unwrap()
     }
 
-    /// RLP list lengths of the prefixes of `fixture`'s blocks `1..=tip`.
     fn prefix_lists(fixture: &Fixture, limits: &Limits, tip: u64) -> Vec<usize> {
         let mut list = codec::PayloadList::new(limits).unwrap();
         (1..=tip)
@@ -1504,8 +1407,7 @@ mod readiness {
             .collect()
     }
 
-    /// The longest prefix of blocks `1..=tip` every prefix of which encodes within `limits`'s
-    /// payload and blob bounds, found by encoding each candidate prefix in turn.
+    /// Reference selection: the longest fitting prefix, by encoding every prefix.
     fn scan_every_prefix(fixture: &Fixture, limits: &Limits, tip: u64) -> usize {
         let mut blocks = Vec::new();
         for height in 1..=tip {
@@ -1523,7 +1425,7 @@ mod readiness {
         fixture.snapshot.checkpoint_hash = fixture.headers[&height].hash_slow();
         fixture.snapshot.checkpoint_comet_hash =
             B256::from_slice(fixture.blocks[&height].block.header.hash().as_bytes());
-        // The current L1 state has advanced while the tip still consumes its older L1 anchor.
+        // L1 advances while the tip still uses its older anchor.
         let mut accounts = fixture.states.last_key_value().unwrap().1.accounts.clone();
         let slots = &mut accounts.get_mut(&fixture.params.inbox).unwrap().0;
         slots.insert(inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(height));
@@ -1571,7 +1473,6 @@ mod readiness {
         let observed =
             builder(fixture.clone(), limits(12)).observe(&fixture.snapshot).await.unwrap();
         assert_eq!(observed.observation.publishable_blocks, 11);
-        // U=20, tip=20, tip anchor CP=1: depth 19 forces publication despite latest CP=19.
         assert!(observed.observation.force_back_pressure);
     }
 
@@ -1582,13 +1483,11 @@ mod readiness {
         let fixture = Arc::new(fixture);
         let observed =
             builder(fixture.clone(), limits(12)).observe(&fixture.snapshot).await.unwrap();
-        // U=20, tip=19, tip anchor CP=1: depth 18 stays below the urgent threshold.
         assert_eq!(observed.observation.decided_height, 16);
         assert_eq!(observed.observation.publishable_blocks, 10);
         assert!(!observed.observation.force_back_pressure);
     }
 
-    /// A prefix the blob bound cuts to one block lands that one block, without back-pressure.
     #[tokio::test]
     async fn a_one_block_prefix_lands_without_pressure() {
         let fixture = Arc::new(Fixture::with_calldata(18, 30, 70_000));
@@ -1645,8 +1544,6 @@ mod readiness {
         ));
     }
 
-    /// Below the selection budgets, the incremental selection equals encoding every candidate
-    /// prefix, whether a prefix is accepted by its worst-case bound or by deflating it.
     #[tokio::test]
     async fn selection_within_budgets_matches_encoding_every_prefix() {
         for fixture in [
@@ -1720,7 +1617,6 @@ mod readiness {
 
     #[tokio::test]
     async fn selection_stops_at_the_deflate_budget() {
-        // Every prefix of these blocks exceeds one blob uncompressed, so each is deflated.
         let fixture = Arc::new(Fixture::with_zero_calldata(0, 12, 120_000));
         let bound = Limits { max_blobs: 1, ..limits(12) };
         let lists = prefix_lists(&fixture, &bound, 12);
@@ -1740,7 +1636,7 @@ mod readiness {
                 "deflate budget {budget}"
             );
         }
-        // Prefixes whose worst-case payload fits are accepted without deflating anything.
+        // Worst-case payloads fit, so nothing is deflated.
         let fixture = Arc::new(Fixture::with_calldata(0, 12, 10_000));
         let lists = prefix_lists(&fixture, &limits(12), 12);
         assert!(codec::payload_bound(lists[11]) <= limits(12).max_payload_bytes);
@@ -1758,10 +1654,8 @@ mod readiness {
         assert_eq!(observed, independent);
     }
 
-    /// A malformed body or an unsigned certificate past the selected prefix leaves observation
-    /// to succeed, and preparation refuses it once its batch reaches it. An undecodable block
-    /// above the newest anchor witness counts pressure from the checkpoint's anchor (CP=6, depth
-    /// 24); a block that decodes keeps the tip's anchor at block 23 (CP=18, depth 12).
+    /// An undecodable block counts pressure from the checkpoint's anchor; a decodable one keeps
+    /// the tip's anchor.
     #[tokio::test]
     async fn tip_body_and_certificate_beyond_the_prefix_are_left_to_preparation() {
         let mut malformed = Fixture::new(18, 30);
@@ -1817,8 +1711,6 @@ mod readiness {
     }
 }
 
-/// Exercises the former settlement-size boundary through the signature verifier: 301 members at
-/// unit power, more than any signing set now holds, still certify with 201 commits, not 200.
 #[test]
 fn authenticates_301_unit_power_members_through_comet_certificate() {
     use super::consensus::{committee, pair};
@@ -1863,7 +1755,7 @@ fn authenticates_301_unit_power_members_through_comet_certificate() {
 #[path = "recovery.rs"]
 pub(crate) mod recovery;
 
-/// Make the import metadata using the fixture's actual own-L1 genesis witnesses and landed state.
+/// An import package at `height` built from the fixture's genesis witnesses and landed state.
 pub(crate) async fn import_package(
     fx: &Fixture,
     height: u64,
@@ -1917,15 +1809,13 @@ pub(crate) async fn import_package(
 }
 
 impl Fixture {
-    /// The staking proof an import package at `height` carries: the proxy's proofs of the
-    /// candidate snapshot's words in the L2 post-state after `height`, when the fixture built it.
+    /// The staking proof of the snapshot words after `height`, if built.
     pub fn package_staking_witness(&self, height: u64) -> Option<AccountWitness> {
         let slots = crate::l1::staking_slots(&[]);
         self.l2_states.get(&height).map(|state| state.witness(self.params.staking, &slots))
     }
 
-    /// The fallback key list an import package at `height` carries: the one whose hash
-    /// `height`'s anchor proves, when the fixture built that height.
+    /// The fallback key list `height`'s anchor proves, if built.
     pub fn package_fallback_keys(&self, height: u64) -> Option<FallbackKeys> {
         let anchor = self.anchors.get(&height)?;
         self.fallback_lists.get(&anchor.inbox.fallback_keys_hash).cloned()

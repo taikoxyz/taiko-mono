@@ -7,9 +7,8 @@ use serde_json::{Value, json};
 use super::{L1Error, source::RpcLog};
 use crate::forced::MAX_FORCED_TX_BYTES;
 
-/// Acquires exactly one event for `index` from `inbox` in the proven `l1_block`.
-/// Missing, duplicate or inconsistent logs and noncanonical ABI are acquisition errors;
-/// callers still authenticate the returned transaction's hash against the proven entry.
+/// Acquires exactly one event for `index` from `inbox` in the proven `l1_block`; callers still
+/// authenticate the transaction's hash against the proven entry.
 pub(crate) async fn fetch(
     provider: &RootProvider,
     inbox: Address,
@@ -46,8 +45,7 @@ pub(crate) async fn fetch(
     decode_bytes(&log.data)
 }
 
-/// Decodes the current `(bytes,uint256)` event tuple with bounded length and canonical ABI.
-/// The admission fee is a full uint256; consensus authenticates the transaction hash separately.
+/// Decodes the `(bytes,uint256)` event tuple with bounded length and canonical ABI.
 fn decode_bytes(data: &[u8]) -> Result<Bytes, L1Error> {
     if data.len() < 96 || data[..32] != U256::from(64).to_be_bytes::<32>() {
         return Err(malformed("forced event bytes offset must be 64"));

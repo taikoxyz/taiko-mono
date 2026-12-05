@@ -1,8 +1,5 @@
-//! Fallback key lists by hash. An anchor's slot 278 and an origin record prove only a
-//! `fallbackKeysHash`; the list itself comes from the node's own L1 ([`fetch_fallback_keys`]) and
-//! is used only when it hashes to that value.
-//!
-//! The Inbox ABI around the list is etna-core's one declaration, re-exported here.
+//! Fallback key lists by hash: anchors and origin records prove only a `fallbackKeysHash`;
+//! the list comes from the node's own L1 ([`fetch_fallback_keys`]) and must hash to it.
 
 use alloy_primitives::{Address, B256};
 use alloy_sol_types::SolCall;
@@ -13,17 +10,14 @@ pub use etna_core::fallback::{
 
 use crate::l1::{L1Error, L1Source};
 
-/// The most L1 blocks one log query of [`fetch_fallback_keys`] spans, within the range limits
-/// common L1 providers put on `eth_getLogs`.
+/// The most L1 blocks one `eth_getLogs` query spans, within common provider limits.
 pub const LOG_CHUNK_BLOCKS: u64 = 10_000;
 
-/// Why [`fetch_fallback_keys`] obtained no list. Either way the fault is the node's own L1, not
-/// the block or proposal that needs the list: a liveness-pause cause, after which the caller
-/// waits and retries. It never halts the node and never makes `ProcessProposal` reject.
+/// Why [`fetch_fallback_keys`] obtained no list: an own-L1 fault, so the caller pauses and
+/// retries; never a halt or a `ProcessProposal` rejection.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FallbackFetchError {
-    /// Neither `getFallbackKeys()` at the anchor hash nor any log in the scanned blocks gave a
-    /// list with the hash; the value says what was tried.
+    /// Neither `getFallbackKeys()` at the anchor nor any scanned log gave a list with the hash.
     #[error("fallback key list unavailable: {0}")]
     Unavailable(String),
     /// A log query failed.
@@ -31,24 +25,12 @@ pub enum FallbackFetchError {
     L1(#[from] L1Error),
 }
 
-/// The fallback key list whose hash is `hash`, as the Inbox `inbox` stored it, for an anchor
-/// whose verified L1 header has hash `at` and number `at_number`.
+/// The fallback key list hashing to `hash`, for the anchor L1 block `at` / `at_number`.
 ///
-/// First `getFallbackKeys()` pinned to the block hash `at` (EIP-1898), accepted only when its
-/// list hashes to `hash`. Otherwise (the Inbox has since stored another list, the data is no
-/// valid list, or the call failed, as on pruned L1 state) the `FallbackKeysUpdated` logs whose
-/// indexed topic is `hash`, scanned backward in queries of at most [`LOG_CHUNK_BLOCKS`] blocks
-/// from `at_number` down to `from_block`: a log whose data is a valid list hashing to `hash` is
-/// accepted, and any other log is skipped. All lists with one hash are the same list, so the
-/// scan stops at the first chunk that holds one.
-///
-/// Callers pass `from_block = 0`. `L1_0` is no safe floor: on a switching network Inbox
-/// initialization, which emits the first list, runs before the start write that sets `L1_0`.
-/// The floor costs time only when no list exists, and a floor too high can cost liveness, never
-/// safety.
-///
-/// When no log holds the list, [`FallbackFetchError::Unavailable`]; a failed log query is
-/// [`FallbackFetchError::L1`].
+/// Tries `getFallbackKeys()` pinned to `at`, then scans `FallbackKeysUpdated` logs indexed by
+/// `hash` backward in [`LOG_CHUNK_BLOCKS`] chunks down to `from_block`, stopping at the first
+/// chunk with a valid match. Callers pass `from_block = 0`: on a switching network the first
+/// list is emitted before `L1_0` is set.
 pub async fn fetch_fallback_keys<L: L1Source + ?Sized>(
     l1: &L,
     inbox: Address,
@@ -143,8 +125,7 @@ mod tests {
         l1
     }
 
-    /// Serves an Inbox `FallbackKeysUpdated` log in L1 block `block` with `hash` as its indexed
-    /// topic and `keys` as its data.
+    /// Serves a `FallbackKeysUpdated` log in block `block` indexed by `hash` with data `keys`.
     fn emit(l1: &MockL1, block: u64, hash: B256, keys: &[FallbackKey]) {
         let event = FallbackKeysUpdated { fallbackKeysHash: hash, keys: keys.to_vec() };
         l1.insert_log(block, INBOX, [FALLBACK_KEYS_UPDATED, hash], event.encode_data().into());
@@ -171,8 +152,7 @@ mod tests {
         );
     }
 
-    /// Inbox initialization emits the first list before the start write that sets `L1_0` (here
-    /// block 100), so the scan reaches below `L1_0`.
+    /// The first list is emitted before `L1_0` is set (block 100), so the scan goes below it.
     #[tokio::test]
     async fn list_emitted_at_initialization_is_found() {
         let keys = list(0, 2);
@@ -182,8 +162,7 @@ mod tests {
         assert_eq!(l1.log_ranges().last(), Some(&(0, 5_000)));
     }
 
-    /// The anchor still proves list A after the Inbox replaced it with B: `getFallbackKeys()` at
-    /// the anchor hash returns B, and A comes from its own log, found by its indexed hash.
+    /// A list the Inbox has since replaced comes from its own log, found by its indexed hash.
     #[tokio::test]
     async fn replaced_list_is_found_by_its_indexed_hash() {
         let (a, b) = (list(0, 2), list(10, 3));
@@ -209,8 +188,7 @@ mod tests {
         assert!(l1.log_ranges().is_empty(), "the stored list needs no log");
     }
 
-    /// A log indexed under the hash whose data is another list is skipped, whether the scan
-    /// meets it in an earlier chunk or next to the matching log in the same chunk.
+    /// A log under the hash with another list's data is skipped, in any chunk.
     #[tokio::test]
     async fn event_with_data_that_hashes_elsewhere_is_skipped() {
         let (wanted, other) = (list(0, 2), list(10, 2));
@@ -247,7 +225,6 @@ mod tests {
             );
         }
 
-        // Without a list, every range from the anchor down to the floor is queried once.
         let cases =
             [(35_000, 0), (29_999, 0), (30_000, 0), (30_000, 20_001), (7, 0), (7, 7), (0, 0)];
         for (at_number, from_block) in cases {
@@ -266,13 +243,11 @@ mod tests {
             }
         }
 
-        // A floor above the anchor leaves nothing to scan.
         let l1 = pruned();
         let result = fetch_fallback_keys(&l1, INBOX, hash, AT, 10, 11).await;
         assert!(matches!(result, Err(FallbackFetchError::Unavailable(_))), "{result:?}");
         assert!(l1.log_ranges().is_empty());
 
-        // The scan stops at the first chunk that holds a matching log.
         let l1 = pruned();
         emit(&l1, 12_000, hash, &entries(keys.keys()));
         emit(&l1, 100, hash, &entries(keys.keys()));
@@ -311,9 +286,7 @@ mod tests {
         }
     }
 
-    /// The declared ABI is the spec's, as the shared event and view vectors spell it: event
-    /// signatures and topics, the call's selector, and an encoding of the list that is
-    /// [`FallbackKeys::abi_encode`] in both the return data and the log.
+    /// The declared ABI matches the spec's shared event and view vectors.
     #[test]
     fn topic0_matches_the_event_signature() {
         use crate::test_utils::vectors;
@@ -352,7 +325,7 @@ mod tests {
         );
     }
 
-    /// A failed log query is the node's own L1 fault, returned as is for the caller to retry.
+    /// A failed log query is returned as is for the caller to retry.
     #[tokio::test]
     async fn log_query_failure_is_a_node_local_fault() {
         for error in [

@@ -19,9 +19,7 @@ pub(super) const LIMIT: u64 = 1 << 48;
 /// Authenticated origin/landing words at one L1 root.
 #[derive(PartialEq, Eq)]
 pub(super) struct Observation {
-    /// The generation's fixed origin record: c, R's number and timestamp, the
-    /// `fallbackKeysHash` that signs c + 1 and c + 2, and the generation's forced inclusion delay
-    /// and maximum anchor age.
+    /// The generation's fixed origin record.
     pub(super) record: OriginRecord,
     /// Original landing EL hash.
     pub(super) el_hash: B256,
@@ -67,11 +65,7 @@ pub(super) fn check_current_generation(
 }
 
 /// Authenticates exact recovery slots and immutable deployment facts at one L1 header.
-///
-/// The caller has verified `w.genesis.inbox` against `L1_0` first. The generation and slots
-/// 278, 279 and 282 are not deployment facts: recovery advances the one, `setFallbackKeys` and
-/// `setMinTotalStake` replace slots 278 and 279 at any time, and an Inbox upgrade may rewrite
-/// slot 282, which the generation's origin record copies when `recover` writes it.
+/// The caller has verified `w.genesis.inbox` against `L1_0` first.
 pub(super) fn observation(
     header: &RawL1Header,
     proof: &AccountWitness,
@@ -85,8 +79,7 @@ pub(super) fn observation(
             .map_err(invalid)?;
     let generation = word(&storage, inbox::slot(inbox::RECOVERY_GENERATION));
     check_current_generation(generation, w.generation)?;
-    // Every word initialization fixes, the start included, must still equal its original
-    // proof at L1_0.
+    // Every word initialization fixes must still equal its proof at L1_0.
     for slot in inbox::deployment_slots() {
         let original = w.genesis.inbox.storage.iter().find(|proof| proof.slot == slot);
         if original.map(|proof| proof.value) != Some(word(&storage, slot)) {
@@ -102,14 +95,11 @@ pub(super) fn observation(
         return Err(invalid("reserved rules schedule bits"));
     }
     if header.number() == record.l1_number {
-        // R's origin is meaningful only under a ruleset this binary supports. Later schedule
-        // writes are mutable and do not change this fixed recovery origin.
+        // R's origin is meaningful only under a ruleset this binary supports.
         crate::rules::check_supported_rules(rules, record.l1_timestamp)
             .map_err(|e| RecoveryError::Unavailable(e.to_string()))?;
     }
-    // A missing record reads as zero words; `recover` always writes a nonzero
-    // `fallbackKeysHash`, the hash of a list of at least one key, and a fifth word within the
-    // deployment bounds.
+    // A missing record reads as zero words; `recover` always writes a nonzero `fallbackKeysHash`.
     if record.l1_number == 0 ||
         record.l1_number < w.genesis.l1_header.number() ||
         record.l1_timestamp == 0 ||
@@ -177,10 +167,7 @@ fn word(storage: &VerifiedStorage, slot: B256) -> U256 {
 /// Verifies a recovery witness without I/O or Engine mutation.
 ///
 /// The caller MUST independently authenticate canonicality and finality of all three L1
-/// headers against its own L1 node (and recheck the current generation before authorizing
-/// startup). Proof verification alone does not establish Ethereum canonicality or finality.
-/// The fixed c is never replaced by a later checkpoint. This does not establish usable EL state,
-/// and it authenticates only the origin's `fallbackKeysHash`, never a key list.
+/// headers against its own L1 node and recheck the current generation before startup.
 pub fn verify_recovery_witness(
     w: &RecoveryWitness,
     params: &ChainParams,
@@ -196,8 +183,7 @@ pub fn verify_recovery_deployment(
     verify_recovery(w, params).map(|v| (v.origin, v.context.genesis))
 }
 
-/// What one [`verify_recovery`] authenticates, with the facts it derived them from, so callers
-/// need not derive them again.
+/// What one [`verify_recovery`] authenticates.
 pub(crate) struct VerifiedRecovery {
     /// The fixed recovery origin, as [`verify_recovery_witness`] returns it.
     pub(crate) origin: RecoveryOrigin,
@@ -207,8 +193,7 @@ pub(crate) struct VerifiedRecovery {
     pub(super) landing_generation: u64,
 }
 
-/// [`verify_recovery_witness`], also returning the deployment context and the retained
-/// landing's generation it authenticated on the way.
+/// [`verify_recovery_witness`], also returning the deployment context and landing generation.
 pub(crate) fn verify_recovery(
     w: &RecoveryWitness,
     params: &ChainParams,
@@ -217,8 +202,7 @@ pub(crate) fn verify_recovery(
     if w.version != RECOVERY_WITNESS_VERSION {
         return Err(invalid("unsupported recovery witness version"));
     }
-    // The proof at L1_0 may already show a later generation: `recover` can run in the same L1
-    // block as the start write. Its immutable words are the deployment's either way.
+    // The proof at L1_0 may already show a later generation: `recover` can share its L1 block.
     let context = verify_deployment_context(&w.genesis.l1_header, &w.genesis.inbox, params)
         .map_err(|e| match e {
             GenesisError::ConfigMismatch { local, proven } => {

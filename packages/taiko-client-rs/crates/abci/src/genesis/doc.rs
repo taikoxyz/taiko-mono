@@ -1,10 +1,6 @@
 //! The CometBFT v0.40 `genesis.json` document.
 //!
-//! The types mirror CometBFT's JSON exactly: every integer is a decimal string, as Go's amino
-//! JSON writes `int64`/`uint64`, and the field order is CometBFT's own. Only the fields an Etna
-//! genesis sets are modelled; the values are fixed except `genesis_time`, `chain_id`,
-//! `initial_height`, `validators` and `app_state`, which [`build_genesis`](super::build_genesis)
-//! derives from L1.
+//! The types mirror CometBFT's JSON exactly, field order included; integers are decimal strings.
 
 use crate::key::{CometPublicKey, ConsensusKey};
 use alloy_primitives::B256;
@@ -18,8 +14,7 @@ use crate::valstate::{ValState, ValStateError, app_hash};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenesisDoc {
-    /// RFC 3339 UTC time of `L1_0` (deployment) or R (recovery), whole seconds
-    /// (`YYYY-MM-DDTHH:MM:SSZ`).
+    /// RFC 3339 UTC time of `L1_0` (deployment) or R (recovery), whole seconds.
     pub genesis_time: String,
     /// The 48-byte chain ID authenticating the complete deployment domain.
     pub chain_id: String,
@@ -27,12 +22,9 @@ pub struct GenesisDoc {
     pub initial_height: String,
     /// The consensus parameters ([`GenesisConsensusParams::etna`]).
     pub consensus_params: GenesisConsensusParams,
-    /// The generation's initial set: the keys of the fallback key list whose hash the
-    /// generation's origin record holds, in list order, each at power 1.
+    /// The generation's initial set: the origin fallback keys, in list order, each at power 1.
     pub validators: Vec<GenesisValidator>,
-    /// appHash(o) of the origin o (CONS-3.1-8, ENC-A-29b.e): the start hash or ELHash(c) with the
-    /// genesis validator state of `validators` at o, uppercase hex for stock Comet JSON
-    /// ([`genesis_app_hash`]).
+    /// appHash(o) of the origin o (CONS-3.1-8, ENC-A-29b.e), uppercase hex.
     pub app_hash: String,
     /// The genesis witness, embedded as the JSON object `{"witness": "0x<hex>"}`.
     pub app_state: AppStateJson,
@@ -82,7 +74,7 @@ pub struct EvidenceParams {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ValidatorParams {
-    /// The accepted validator key types (CometBFT names, `secp256k1eth` for this deployment).
+    /// The accepted validator key types (CometBFT names).
     pub pub_key_types: Vec<String>,
 }
 
@@ -110,22 +102,17 @@ pub struct AuthorityParams {
     pub authority: String,
 }
 
-/// START-10-21's evidence age limit in blocks. Stock CometBFT v0.40.0 accepts evidence until it
-/// is older than both this and [`EVIDENCE_MAX_AGE_DURATION`].
+/// START-10-21's evidence age limit in blocks.
 pub const EVIDENCE_MAX_AGE_NUM_BLOCKS: u64 = 16;
 /// START-10-21's evidence age limit in time: 3 min.
 pub const EVIDENCE_MAX_AGE_DURATION: std::time::Duration = std::time::Duration::from_secs(180);
 
-/// The fixed `block.max_bytes` of every Etna genesis: 2,097,152 = 1,572,864 + 4,096 × 128,
-/// whatever the staking contract's seat limit is, as every validator set has at most 128
-/// members, the candidate and the fallback key set alike. CometBFT v0.40.0 reserves part of it
-/// for the header and a LastCommit of the current set and offers PrepareProposal the rest. No
-/// Etna block is larger.
+/// The fixed `block.max_bytes`: 1,572,864 + 4,096 × 128, as every validator set has at most 128
+/// members.
 pub const BLOCK_MAX_BYTES: i64 = 2_097_152;
 
 impl GenesisConsensusParams {
-    /// Stock v0.40 ConsensusParams.Hash of the fixed Etna parameters. Comet hashes only
-    /// HashedParams' block-byte and gas limits, using canonical protobuf and SHA-256.
+    /// Stock v0.40 `ConsensusParams.Hash` of the fixed Etna parameters.
     pub fn etna_hash() -> alloy_primitives::B256 {
         use prost::Message;
         use sha2::{Digest, Sha256};
@@ -138,9 +125,8 @@ impl GenesisConsensusParams {
         alloy_primitives::B256::from_slice(&Sha256::digest(bytes))
     }
 
-    /// The fixed parameters representable by the ABCI request type. CometBFT v0.40.0 also passes
-    /// the parameter-update authority to InitChain, which tendermint-rs does not decode; it need
-    /// not be compared, as the app never changes consensus params.
+    /// The fixed parameters as the ABCI type, which lacks the update authority (never compared,
+    /// as the app never changes consensus params).
     pub(crate) fn abci() -> tendermint_proto::v0_38::types::ConsensusParams {
         use tendermint_proto::{google::protobuf::Duration, v0_38::types};
         types::ConsensusParams {
@@ -159,10 +145,7 @@ impl GenesisConsensusParams {
         }
     }
 
-    /// The fixed parameters of every Etna genesis: `block.max_bytes` = [`BLOCK_MAX_BYTES`]
-    /// without a gas limit, evidence age limits of 16 blocks and 3 min and zero evidence bytes in
-    /// every block (no Etna block carries evidence), secp256k1eth keys only, the current app
-    /// version, vote extensions disabled, and no update authority.
+    /// The fixed parameters of every Etna genesis.
     pub fn etna() -> Self {
         let params = Self::abci();
         Self {
@@ -227,9 +210,8 @@ pub fn validator_address(pubkey: ConsensusKey) -> String {
     alloy_primitives::hex::encode_upper(pubkey.address())
 }
 
-/// A genesis document's `app_hash`, appHash(o) (CONS-3.1-8, ENC-A-29b.e) as uppercase hex: the
-/// origin's EL hash `el_hash` with CometBFT's genesis validator state of `validators`, keys with
-/// their powers, at the origin height `height`. Fails exactly where CometBFT refuses that set.
+/// A genesis document's `app_hash`, appHash(o) (CONS-3.1-8, ENC-A-29b.e), as uppercase hex.
+/// Fails exactly where CometBFT refuses the set.
 pub fn genesis_app_hash(
     height: u64,
     el_hash: B256,
@@ -240,13 +222,7 @@ pub fn genesis_app_hash(
 }
 
 impl GenesisDoc {
-    /// The genesis document of a verified genesis: `w` as `app_state` (its `L1_0` timestamp as
-    /// `genesis_time`), `chain_id`, `initial_height` and `validators`, keys with their powers in
-    /// the given order, with [`GenesisConsensusParams::etna`] and appHash(S) of the start hash and
-    /// their genesis validator state ([`genesis_app_hash`]).
-    ///
-    /// Fails with [`GenesisError::GenesisTime`] when the `L1_0` timestamp is not a valid
-    /// CometBFT time, and with [`GenesisError::ValidatorSet`] when CometBFT refuses the set.
+    /// The genesis document of a verified genesis witness `w` and `validators`, in order.
     pub(crate) fn assemble(
         w: &GenesisWitness,
         chain_id: String,
@@ -322,10 +298,7 @@ mod tests {
         assert_eq!(doc.initial_height, "1");
         assert_eq!(serde_json::from_value::<GenesisDoc>(value).unwrap(), doc);
     }
-    /// The consensus params are fixed (vector 21 of 10.md): `block.max_bytes` = 2,097,152 for
-    /// every deployment, no gas limit, evidence age limits of 16 blocks and 3 min and zero
-    /// evidence bytes, in the genesis JSON (stock CometBFT writes the duration as nanoseconds in
-    /// a string) and in InitChain's parameters.
+    /// Vector 21 of 10.md.
     #[test]
     fn consensus_params_are_fixed() {
         assert_eq!(BLOCK_MAX_BYTES, 2_097_152);

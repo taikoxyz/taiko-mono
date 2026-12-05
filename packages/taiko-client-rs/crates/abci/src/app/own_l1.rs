@@ -1,6 +1,5 @@
-//! The node's own L1 source as the app holds it: every read passes through unchanged, and each
-//! `finalized` answer is noted with the instant it was first seen, for the proposer's anchor
-//! hold (CONS-3.3-4).
+//! The node's own L1 source, noting when each `finalized` answer was first seen for the
+//! proposer's anchor hold (CONS-3.3-4).
 
 use std::{
     collections::BTreeMap,
@@ -17,21 +16,15 @@ use crate::{
     types::AccountWitness,
 };
 
-/// How many distinct `finalized` numbers above the committed anchor [`OwnL1`] remembers. Each
-/// is one advance of the own L1's finality while the committed anchor stayed below it: about
-/// eleven between two moves 1,024 blocks apart at 4 s blocks and 384 s epochs, so the bound only
-/// matters while the chain makes no progress, and evicting the lowest number then only drops a
-/// block that a newer settled sighting supersedes.
+/// How many distinct `finalized` numbers above the committed anchor [`OwnL1`] remembers.
+/// About eleven accrue between anchor moves, so the bound only matters while the chain stalls.
 const MAX_SIGHTINGS: usize = 64;
 
 /// The node's own L1 source `L`, remembering when its `finalized` answer first showed each
-/// number.
+/// number. It derefs to `L`.
 ///
-/// The app reads the own L1 only through it: the checkpoint trust worker about once a second
-/// on every node, validator or full node (SYNC-9-6a), `ProcessProposal`'s finality checks, the
-/// fallback key list fetches and `PrepareProposal`. So the proposer's anchor hold counts from
-/// the first time this node's own L1 showed a block as finalized, whether or not the node has
-/// proposed since ([`OwnL1::settled_finalized_above`]). It derefs to `L`.
+/// All own-L1 reads go through it (the trust worker polls about once a second), so the anchor
+/// hold counts from the first sighting whether or not this node proposed since.
 #[derive(Debug)]
 pub struct OwnL1<L> {
     /// The source every read is passed to.
@@ -55,10 +48,8 @@ impl<L> OwnL1<L> {
         }
     }
 
-    /// The newest finalized number above `floor`, the committed anchor, that the own L1 first
-    /// reported at least `hold` ago: a block that validators whose view is slightly behind have
-    /// also seen finalized (RECOV-8-5). Sightings at or below `floor` are dropped: a later
-    /// committed anchor is never lower.
+    /// The newest finalized number above the committed anchor `floor` first seen at least `hold`
+    /// ago (RECOV-8-5). Prunes sightings at or below `floor`: anchors never go lower.
     pub(super) fn settled_finalized_above(&self, floor: u64, hold: Duration) -> Option<u64> {
         let mut seen = self.sightings.lock().unwrap_or_else(PoisonError::into_inner);
         match floor.checked_add(1) {
@@ -154,9 +145,6 @@ mod tests {
     use super::*;
     use crate::test_utils::MockL1;
 
-    /// Every `finalized` read is noted once, at its first sighting; the settled block is the
-    /// newest one first seen at least the hold ago; sightings at or below the committed anchor
-    /// are dropped, and at most [`MAX_SIGHTINGS`] are kept, the lowest evicted.
     #[tokio::test(start_paused = true)]
     async fn finalized_sightings_keep_the_first_instant_above_the_anchor() {
         let hold = Duration::from_secs(12);

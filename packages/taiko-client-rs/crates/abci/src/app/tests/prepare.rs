@@ -27,7 +27,6 @@ async fn refused(app: &mut App<MockL1, MockEngine>) -> String {
     app.halt.clone().expect("a refused proposal records its label")
 }
 
-/// Whether `app` ever asked its EL to build a block.
 fn built_any(app: &App<MockL1, MockEngine>) -> bool {
     app.engine().calls().iter().any(|c| matches!(c, EngineCall::BuildBlock { .. }))
 }
@@ -43,7 +42,6 @@ fn built_tx_list(app: &App<MockL1, MockEngine>) -> Option<Bytes> {
     attrs.block_metadata.tx_list.clone()
 }
 
-/// Accepts `env` as the next height of `app`, then finalizes and commits it.
 async fn accept_and_commit(app: &mut App<MockL1, MockEngine>, env: &EtnaEnvelope) {
     let (resp, req) = judge(app, env).await;
     assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
@@ -59,7 +57,6 @@ async fn l1_failure_proposes_nothing() {
     assert_eq!(refused(&mut app).await, "l1_error");
     assert!(app.engine().calls().iter().all(|c| !matches!(c, EngineCall::BuildBlock { .. })));
 
-    // Recovery: the next successful build clears the halt reason.
     app.l1().state().fail = None;
     propose(&mut app).await;
     assert_eq!(app.halt, None);
@@ -74,14 +71,13 @@ async fn slow_l1_proposes_nothing() {
     assert_eq!(refused(&mut app).await, "timeout");
 }
 
-/// One overall deadline bounds `PrepareProposal` (below CometBFT's `timeout_propose`): reads
-/// that each stay within their own deadline still propose nothing once they add up past it.
+/// Reads each within their own deadline still fail once they add up past the overall one.
 #[tokio::test(start_paused = true)]
 async fn prepare_proposes_nothing_past_its_overall_deadline() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    // The anchor moves, so the proposer reads the finalized number, a header and a proof.
+    // The anchor moves, so the proposer makes three L1 reads.
     let inbox = fx.inbox_with(fx.genesis.genesis_height + 3);
     fx.advance_l1(app.l1(), 66, &inbox);
     let overall = app.opts.prepare_timeout;
@@ -95,7 +91,6 @@ async fn prepare_proposes_nothing_past_its_overall_deadline() {
     assert_eq!(start.elapsed(), overall, "answered at the overall deadline");
     assert!(app.engine().calls().iter().all(|c| !matches!(c, EngineCall::BuildBlock { .. })));
 
-    // In time, the same height builds.
     app.l1().state().delay = None;
     assert!(propose(&mut app).await.anchor.is_some());
     assert_eq!(app.halt, None);
@@ -111,7 +106,6 @@ async fn envelope_above_max_tx_bytes_is_not_proposed() {
     assert!(prepare(&mut app, req).await.is_empty());
     assert_eq!(app.halt.as_deref(), Some("envelope_too_large"));
 
-    // Exactly the envelope's size fits.
     let len = propose(&mut app).await.encode().len();
     let mut req = prepare_req(&app, next_height(&app), bft_time(&app));
     req.max_tx_bytes = i64::try_from(len).unwrap();
@@ -137,9 +131,7 @@ async fn proposal_fallback_survives_optional_candidate_above_comet_limit() {
     accept_and_commit(&mut app, &minimum).await;
 }
 
-/// An EL that builds a block whose compressed envelope cannot fit one landing gets nothing
-/// proposed, though the envelope fits `max_tx_bytes`; a zero-heavy block several times larger
-/// is proposed.
+/// A block whose compressed envelope cannot fit one landing is refused within `max_tx_bytes`.
 #[tokio::test]
 async fn prepare_does_not_propose_an_oversized_block() {
     let fx = Fixture::genesis(1);
@@ -166,7 +158,6 @@ async fn engine_failures_propose_nothing() {
     app.engine().state().build_script.push_back(Err(EngineError::Transport("no payload".into())));
     assert_eq!(refused(&mut app).await, "engine_error");
 
-    // An EL that builds another timestamp than derived fails the self-check.
     let built = propose(&mut app).await.block;
     let mut wrong = built.clone();
     wrong.header.timestamp += 1;
@@ -197,11 +188,7 @@ async fn proposer_anchors_at_the_own_finalized_block() {
     assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
 }
 
-/// CONS-3.4-16: a finalized anchor whose proven `lastCheckpoint` does not name a block of the
-/// local chain is never proposed, and the proposer does not keep producing on its parent's
-/// anchor instead (16.d/16.g): it proposes nothing and raises an alert. A height above the
-/// parent is one its chain has not reached, so its trust waits for it (catching up, 16.b); a
-/// hash that differs at a height it holds contradicts finalized L1 and revokes its trust (16.c).
+/// CONS-3.4-16 (16.b/16.c/16.d/16.g): no fallback to the parent's anchor.
 #[tokio::test]
 async fn proposer_proposes_nothing_on_a_finalized_checkpoint_off_the_local_chain() {
     use crate::app::trust::TrustPhase;
@@ -235,10 +222,7 @@ async fn proposer_proposes_nothing_on_a_finalized_checkpoint_off_the_local_chain
     }
 }
 
-/// CONS-3.3-4 4.a/4.g, RECOV-8-5: once its own L1 node first shows a newer block as finalized,
-/// the proposer may keep its parent's anchor for `anchor_hold`, so validators whose view is
-/// slightly behind do not reject the proposal; validators accept that block. Then it moves to
-/// the finalized block. It never holds an anchor that would leave the block stale (CONS-3.4-8).
+/// CONS-3.3-4 4.a/4.g, RECOV-8-5, CONS-3.4-8: a stale parent anchor is never held.
 #[tokio::test(start_paused = true)]
 async fn proposer_holds_the_parent_anchor_briefly_after_finality_advances() {
     let fx = Fixture::genesis(1);
@@ -261,7 +245,6 @@ async fn proposer_holds_the_parent_anchor_briefly_after_finality_advances() {
     let env = propose(&mut app).await;
     assert_eq!(env.anchor.map(|w| w.l1_header), Some(header));
 
-    // A parent anchor too old for the next block is never held.
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
     app.opts.anchor_hold = Duration::from_secs(12);
@@ -271,21 +254,12 @@ async fn proposer_holds_the_parent_anchor_briefly_after_finality_advances() {
     assert_eq!(env.anchor.map(|w| w.l1_header), Some(header));
 }
 
-/// CONS-3.3-4: the hold counts from the first time this node's own L1 showed a block above the
-/// committed anchor as finalized, read by the trust worker on every node whether or not it
-/// proposes, not from the node's first proposal on that anchor. A validator whose turn comes
-/// more than `anchor_hold` after its own L1 showed the block moves the anchor at its first
-/// proposal; one that saw it less than `anchor_hold` ago keeps the parent's anchor until
-/// `anchor_hold` after that first sighting, which a later, higher finalized block does not
-/// restart, and then moves to that block, an earlier finalized block than the newest one,
-/// which it moves to once that too was first seen `anchor_hold` ago (4.g).
-/// (`proposer_holds_the_parent_anchor_briefly_after_finality_advances` covers a first sighting
-/// inside `PrepareProposal`.)
+/// CONS-3.3-4 4.g: the trust worker's first sighting starts the hold; a higher finalized block
+/// does not restart it, and each block is moved to `anchor_hold` after its own sighting.
 #[tokio::test(start_paused = true)]
 async fn the_anchor_hold_counts_from_the_own_l1_sighting_not_the_proposers_turn() {
     let fx = Fixture::genesis(1);
     let hold = Duration::from_secs(12);
-    // A node past its generation's first block, whose committed anchor is L1_0.
     async fn after_first_block(
         fx: &Fixture,
         dir: &Path,
@@ -333,15 +307,14 @@ async fn the_anchor_hold_counts_from_the_own_l1_sighting_not_the_proposers_turn(
     assert_eq!(env.anchor.map(|w| w.l1_header), Some(later), "12 s after it, to the newest");
 }
 
-/// A fixture whose U is 151,200, so that back-pressure never binds at the heights below.
+/// A fixture whose U of 151,200 keeps back-pressure from binding at the heights below.
 fn wide_fixture() -> Fixture {
     let mut spec = GenesisSpec::new(1);
     spec.params.unsettled_limit = 151_200;
     Fixture::build(spec)
 }
 
-/// An app on `fx` whose committed head is `last`, anchored at L1 block `anchor` (planted holding
-/// `inbox` unless it is `L1_0`), with the binary's anchor interval of 1,024 and no hold.
+/// An app with head `last` anchored at L1 block `anchor`, with the default interval and no hold.
 async fn interval_app(
     fx: &Fixture,
     dir: &Path,
@@ -360,28 +333,24 @@ async fn interval_app(
     app
 }
 
-/// CONS-3.3-4 4.a/4.h/4.n and 4.l/4.m: the proposer keeps its parent's anchor while it serves
-/// the block, although its own L1 shows a newer finalized block, and moves it to that block only
-/// at a multiple of 1,024; at a multiple with no newer finalized block it keeps it. No validity
-/// rule depends on the interval: validators accept a block that keeps the anchor and one that
-/// moves it at another height.
+/// CONS-3.3-4 4.a/4.h/4.n and 4.l/4.m: the interval is no validity rule.
 #[tokio::test]
 async fn proposer_moves_the_anchor_once_per_1024_blocks() {
     let fx = wide_fixture();
     let l1_0 = fx.genesis.l1_0;
 
-    // 4.n: height 2,048 with no finalized block newer than the parent's anchor keeps it.
+    // 4.n
     let dir = tempfile::tempdir().unwrap();
     let mut app = interval_app(&fx, dir.path(), 2047, l1_0, &fx.inbox).await;
     let env = propose(&mut app).await;
     assert!(env.anchor.is_none());
-    // 4.a: once the own L1 finalizes block 70, height 2,048 moves to it.
+    // 4.a
     let header = fx.advance_l1(app.l1(), 70, &fx.inbox);
     let env = propose(&mut app).await;
     assert_eq!(env.anchor.as_ref().map(|w| &w.l1_header), Some(&header));
     assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
 
-    // 4.h: height 2,049 keeps the parent's anchor although block 70 is finalized.
+    // 4.h
     let dir = tempfile::tempdir().unwrap();
     let mut app = interval_app(&fx, dir.path(), 2048, l1_0, &fx.inbox).await;
     fx.advance_l1(app.l1(), 70, &fx.inbox);
@@ -397,14 +366,12 @@ async fn proposer_moves_the_anchor_once_per_1024_blocks() {
     let reads = app.l1().calls().iter().filter(|call| **call == L1Call::Header(70)).count();
     assert_eq!(reads, 1, "the finalized header is read once per finality advance");
 
-    // 4.l/4.m: a block that moves the anchor at 2,049 is valid all the same.
+    // 4.l/4.m
     let moved = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 70)));
     assert_eq!(judge(&mut app, &moved).await.0, response::ProcessProposal::Accept);
 }
 
-/// CONS-3.3-4 4.i: between multiples of 1,024, a parent anchor with which the block would fail
-/// anchor freshness or back-pressure no longer serves it, and the proposer moves it to its own
-/// finalized block.
+/// CONS-3.3-4 4.i: anchor freshness and back-pressure each force a move.
 #[tokio::test]
 async fn proposer_moves_an_anchor_that_no_longer_serves_the_block() {
     let fx = wide_fixture();
@@ -427,10 +394,8 @@ async fn proposer_moves_an_anchor_that_no_longer_serves_the_block() {
     assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
 }
 
-/// CONS-3.3-4 4.k: after a production pause the own finalized block can be more than
-/// `maxAnchorAge` newer than the parent's anchor by L1 timestamp while the block's derived
-/// timestamp still keeps that anchor fresh; the proposer then moves the anchor between
-/// multiples of 1,024. At exactly `maxAnchorAge` newer it keeps it.
+/// CONS-3.3-4 4.k: the move is by L1 timestamp, though the derived timestamp keeps the anchor
+/// fresh; at exactly `maxAnchorAge` newer it is kept.
 #[tokio::test]
 async fn proposer_moves_an_anchor_its_own_finality_left_behind() {
     let fx = wide_fixture();
@@ -451,10 +416,7 @@ async fn proposer_moves_an_anchor_its_own_finality_left_behind() {
     assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
 }
 
-/// CONS-3.3-4 4.j, FI-7.2-2: a kept anchor under which the own L1 cannot serve the pending
-/// queue entry's proof, such as a block whose state it pruned, no longer serves the block: the
-/// proposer moves the anchor to its own finalized block and proves the entry there. While the
-/// proof is available it keeps the anchor, and a proof that fails to verify moves nothing.
+/// CONS-3.3-4 4.j, FI-7.2-2: a pruned state moves the anchor; an unverifiable proof does not.
 #[tokio::test]
 async fn proposer_moves_the_anchor_when_the_forced_witness_is_unavailable_under_it() {
     let fx = wide_fixture();
@@ -534,8 +496,6 @@ async fn failing_pre_checks_propose_nothing() {
     assert!(propose(&mut app).await.anchor.is_some());
 }
 
-/// A proposer whose newest finalized anchor is more than `maxAnchorAge` older than the block
-/// proposes nothing; once L1 finalizes a fresh enough block, it anchors there and proposes.
 #[tokio::test]
 async fn prepare_halts_when_finalized_anchor_is_too_old() {
     let fx = Fixture::genesis(1);
@@ -545,15 +505,13 @@ async fn prepare_halts_when_finalized_anchor_is_too_old() {
     assert_eq!(refused(&mut app).await, "anchor_too_old");
     assert!(app.engine().calls().iter().all(|c| !matches!(c, EngineCall::BuildBlock { .. })));
 
-    // L1 finality resumes: block 66 is 24 s newer than the stale anchor 64.
+    // Block 66 is 24 s newer than the stale anchor 64.
     let header = fx.advance_l1(app.l1(), 66, &fx.inbox);
     let env = propose(&mut app).await;
     assert_eq!(env.anchor.as_ref().map(|w| &w.l1_header), Some(&header));
     assert_eq!(app.halt, None);
 }
 
-/// An own L1 node answering the header request for the anchor block with another block's header
-/// gets nothing proposed on it.
 #[tokio::test]
 async fn a_header_of_another_l1_block_is_not_proposed_on() {
     let fx = Fixture::genesis(1);
@@ -572,7 +530,6 @@ async fn a_header_of_another_l1_block_is_not_proposed_on() {
     assert!(app.engine().calls().iter().all(|c| !matches!(c, EngineCall::BuildBlock { .. })));
 }
 
-/// Generation superseded on L1: the proposer stops proposing (and reports it), for good.
 #[tokio::test]
 async fn superseded_generation_stops_proposing() {
     let fx = Fixture::genesis(1);
@@ -672,9 +629,7 @@ async fn mixed_forced_inclusion_works_before_and_after_due() {
     }
 }
 
-/// A failed or malformed pool selection, such as a reply the EL client cannot decode, costs the
-/// mixed block its tail and nothing else: the forced transaction is proposed alone at position 0,
-/// the node keeps running and validators accept the block.
+/// A failed pool selection costs the mixed block its tail and nothing else.
 #[tokio::test]
 async fn failed_pool_selection_proposes_the_forced_transaction_alone() {
     let failures = [
@@ -699,9 +654,7 @@ async fn failed_pool_selection_proposes_the_forced_transaction_alone() {
     }
 }
 
-/// A due entry that governance recovery blanked (its txHash is `keccak256("")`) has empty raw
-/// bytes: the proposer reads no admission log for it and skips it as ineligible, which
-/// validators accept.
+/// A blanked entry's txHash is `keccak256("")`.
 #[tokio::test]
 async fn blanked_due_entry_is_skipped_without_reading_its_admission_log() {
     let fx = Fixture::genesis(1);

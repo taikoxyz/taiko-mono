@@ -1,11 +1,6 @@
-//! The node's own L1 view (finality = its L1 node's `finalized` tag): the `finalized`
-//! block number, canonical block hashes and raw headers, EIP-1186 account proofs and raw storage
-//! reads, behind [`L1Source`] so the app can run against an in-memory L1 in tests.
+//! The node's own L1 view behind [`L1Source`], so tests can run against an in-memory L1.
 //!
-//! `PrepareProposal`, `ProcessProposal` (its node-local checks), `InitChain` and the
-//! `abci-genesis` builder use it. `FinalizeBlock` and replay read no L1 state, as every L1 fact a
-//! block consumes travels in it; for a block the node never judged they only confirm that a moved
-//! anchor header is final and canonical in the own L1 ([`own_finality`]).
+//! `FinalizeBlock` and replay read no L1 state except [`own_finality`] of a moved anchor.
 
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
@@ -19,20 +14,17 @@ use serde_json::{Map, Value};
 use super::header::{L1HeaderError, RawL1Header};
 use crate::types::{AccountWitness, StorageProof};
 
-/// JSON-RPC error codes with which a node says it does not serve a method: `-32601` (method not
-/// found, JSON-RPC 2.0) and `-32004` (method not supported, EIP-1474).
+/// JSON-RPC codes for an unserved method (JSON-RPC 2.0 and EIP-1474).
 const METHOD_UNAVAILABLE: [i64; 2] = [-32601, -32004];
 
-/// The members of an `eth_getBlockByNumber` result that are not header fields: the block hash
-/// and the block-level data nodes return around the header.
+/// The members of an `eth_getBlockByNumber` result that are not header fields.
 const BLOCK_MEMBERS: [&str; 6] =
     ["hash", "totalDifficulty", "size", "uncles", "transactions", "withdrawals"];
 
 /// Why an L1 read failed.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum L1Error {
-    /// The JSON-RPC call failed (transport or JSON-RPC error response); the value names the
-    /// method and renders the cause.
+    /// The JSON-RPC call failed; the value names the method and the cause.
     #[error("L1 RPC failed: {0}")]
     Rpc(String),
     /// Required historical data is absent; retry without inferring invalid consensus input.
@@ -41,7 +33,7 @@ pub enum L1Error {
     /// The L1 node has no block for the tag or number.
     #[error("L1 block {0} not found")]
     BlockNotFound(BlockNumberOrTag),
-    /// The L1 node answered with a JSON value of the wrong shape; the value says which.
+    /// The L1 node answered with a JSON value of the wrong shape.
     #[error("malformed L1 RPC response: {0}")]
     MalformedResponse(String),
     /// The L1 node served a raw header (`debug_getRawHeader`) that is not an L1 header.
@@ -78,9 +70,7 @@ pub enum L1Error {
         /// The block number of the answer.
         got: u64,
     },
-    /// The L1 node does not serve `debug_getRawHeader`, and its JSON header has fields this
-    /// client cannot re-encode (an L1 fork newer than the client), so the raw header cannot be
-    /// rebuilt: enable the node's `debug` namespace.
+    /// No `debug_getRawHeader`, and the JSON header has fields this client cannot re-encode.
     #[error(
         "L1 block {number}: the node does not serve debug_getRawHeader and its JSON header has \
          fields {fields:?} this client cannot re-encode; enable the node's debug namespace"
@@ -99,8 +89,7 @@ pub enum L1Error {
         /// The account the response proves.
         got: Address,
     },
-    /// `eth_getProof` returned storage proofs for other keys, or in another order, than
-    /// requested.
+    /// `eth_getProof` returned other storage keys, or another order, than requested.
     #[error("eth_getProof returned storage keys {got:?}, requested {requested:?}")]
     ProofSlotMismatch {
         /// The requested slots, in order.
@@ -135,13 +124,10 @@ pub trait L1Source: Send + Sync + 'static {
     /// The hash of the node's canonical L1 block at `number`.
     async fn canonical_hash(&self, number: u64) -> Result<B256, L1Error>;
 
-    /// The node's canonical L1 header at `number` as its raw RLP, checked to hash to the block
-    /// hash the node reports for `number` and to be block `number`.
+    /// The node's canonical raw L1 header at `number`, checked against its reported hash.
     async fn header(&self, number: u64) -> Result<RawL1Header, L1Error>;
 
-    /// An EIP-1186 witness of `address` with storage proofs of exactly `slots` (same order) at
-    /// block `number`, ready for [`verify_account_witness`](super::mpt::verify_account_witness)
-    /// against that block's `stateRoot`.
+    /// An EIP-1186 witness of `address` with proofs of exactly `slots`, in order, at `block`.
     async fn account_witness(
         &self,
         address: Address,
@@ -149,9 +135,8 @@ pub trait L1Source: Send + Sync + 'static {
         block: u64,
     ) -> Result<AccountWitness, L1Error>;
 
-    /// Last finalized Unzen block hash once every proposal is finalized, read at the supplied
-    /// canonical own-L1 hash. `None` means proposal proofs or this optional interface are missing.
-    /// The caller must separately establish finality and that the fork cutoff has passed.
+    /// Last finalized Unzen block hash once every proposal is finalized, read at `hash`.
+    /// `None` means unfinished or unsupported; the caller checks finality and the fork cutoff.
     async fn finalized_unzen_hash(
         &self,
         inbox: Address,
@@ -161,16 +146,13 @@ pub trait L1Source: Send + Sync + 'static {
         Ok(None)
     }
 
-    /// Read a contract at exactly one canonical own-L1 hash. Sources without call support
-    /// remain unavailable rather than substituting latest state for switch authentication.
+    /// Calls a contract at exactly one canonical own-L1 hash; never falls back to latest state.
     async fn call_at(&self, address: Address, input: Bytes, hash: B256) -> Result<Bytes, L1Error> {
         let _ = (address, input, hash);
         Err(L1Error::Rpc("hash-pinned contract calls are unavailable".into()))
     }
 
-    /// The data of `inbox`'s logs whose first two topics are `topic0` and `topic1` in the L1
-    /// blocks `from..=to` of the node's canonical chain, in block order, from one log query.
-    /// Sources without log queries remain unavailable.
+    /// The data of `inbox`'s logs with topics `topic0, topic1` in blocks `from..=to`, in order.
     async fn inbox_logs(
         &self,
         inbox: Address,
@@ -183,9 +165,8 @@ pub trait L1Source: Send + Sync + 'static {
         Err(L1Error::Rpc("log queries are unavailable".into()))
     }
 
-    /// The calldata transaction emitted by exactly one `ForcedInclusionSaved` event from
-    /// `inbox` for `index` in the proven L1 block `l1_block`. Acquisition failures are errors;
-    /// callers must additionally authenticate the returned bytes against the proven hash.
+    /// The calldata transaction of the one `ForcedInclusionSaved` event for `index` in
+    /// `l1_block`. Unauthenticated: callers check it against the proven hash.
     async fn forced_transaction(
         &self,
         inbox: Address,
@@ -193,16 +174,11 @@ pub trait L1Source: Send + Sync + 'static {
         l1_block: u64,
     ) -> Result<Bytes, L1Error>;
 
-    /// The raw (unproven) storage word of `address` at `slot` as of block `block`; used only to
-    /// discover which proofs to read (such as a recovery's origin height), whose proven values
-    /// are then checked.
+    /// The unproven storage word at `slot`; only for finding which proofs to read.
     async fn storage_at(&self, address: Address, slot: B256, block: u64) -> Result<U256, L1Error>;
 }
 
-/// The own L1 with every single read bounded by `limit`, the deadline of one L1 operation, for
-/// a check that makes several reads in sequence and bounds none of them as a whole, such as a
-/// backward log scan for a fallback key list stored long ago. An elapsed deadline is an
-/// [`L1Error::Rpc`]: missing data.
+/// The own L1 with each read bounded by `limit`; a timeout is an [`L1Error::Rpc`].
 pub struct ReadBounded<L> {
     /// The own L1.
     pub l1: Arc<L>,
@@ -284,7 +260,7 @@ impl<L: L1Source> L1Source for ReadBounded<L> {
     }
 }
 
-/// One `eth_getLogs` entry: the members that bind it to the query's filter, and its data.
+/// One `eth_getLogs` entry.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RpcLog {
@@ -296,17 +272,14 @@ pub(super) struct RpcLog {
     pub(super) data: Bytes,
     /// The block the log is in.
     pub(super) block_number: U64,
-    /// Whether a reorg removed the log; a log removed from the chain supplies no data.
+    /// Whether a reorg removed the log.
     pub(super) removed: bool,
 }
 
-/// [`L1Source`] over an alloy JSON-RPC provider pointing at the operator's own L1 node, which
-/// also serves the historical proofs and headers a validator needs (SYNC-9-16).
+/// [`L1Source`] over a JSON-RPC provider at the operator's own L1 node (SYNC-9-16).
 ///
-/// Raw headers come from `debug_getRawHeader`. A node that does not serve it (e.g. anvil) gets
-/// its `eth_getBlockByNumber` header re-encoded instead, but only while that header has no field
-/// alloy's [`Header`] does not know: after an L1 fork appends header fields, such a node fails
-/// with [`L1Error::UnknownHeaderFields`] rather than hand out a header that drops them.
+/// Without `debug_getRawHeader` (e.g. anvil) the JSON header is re-encoded, but only while it has
+/// no field alloy's [`Header`] does not know, so a newer fork's fields are never dropped.
 #[derive(Clone, Debug)]
 pub struct RpcL1Source {
     /// Provider for the operator's own L1 node.
@@ -319,8 +292,7 @@ impl RpcL1Source {
         Self { provider }
     }
 
-    /// `eth_getBlockByNumber(tag, false)` as its JSON object; a missing block is
-    /// [`L1Error::BlockNotFound`].
+    /// `eth_getBlockByNumber(tag, false)` as its JSON object.
     async fn block(&self, tag: BlockNumberOrTag) -> Result<Map<String, Value>, L1Error> {
         self.provider
             .raw_request::<_, Option<Map<String, Value>>>(
@@ -332,15 +304,13 @@ impl RpcL1Source {
             .ok_or(L1Error::BlockNotFound(tag))
     }
 
-    /// Select the canonical JSON header at `number`, then obtain its raw bytes by that exact hash.
-    /// A head reorg cannot mix the JSON header with a replacement header at the same height.
-    /// Missing raw headers remain RPC errors; malformed or contradictory headers remain errors.
+    /// The header at `number`, with the raw bytes fetched by the JSON header's hash so a head
+    /// reorg cannot mix two headers of the same height.
     pub async fn header_hash_pinned(&self, number: u64) -> Result<RawL1Header, L1Error> {
         self.header_at(number, true).await
     }
 
-    /// Read the complete exact-slot account proof at a hash that must still be canonical.
-    /// Noncanonical or unavailable pins fail at RPC acquisition, before root verification.
+    /// The exact-slot account proof at `hash`, which must still be canonical.
     pub async fn account_witness_hash_canonical(
         &self,
         address: Address,
@@ -350,7 +320,7 @@ impl RpcL1Source {
         self.account_witness_at(address, slots, BlockId::hash_canonical(hash)).await
     }
 
-    /// Validate one selected JSON header, using numeric or hash-pinned raw acquisition.
+    /// Reads and checks the header at `number`, fetching raw bytes by number or by hash.
     async fn header_at(&self, number: u64, pin_raw: bool) -> Result<RawL1Header, L1Error> {
         let tag = BlockNumberOrTag::Number(number);
         let block = self.block(tag).await?;
@@ -384,7 +354,7 @@ impl RpcL1Source {
         Ok(header)
     }
 
-    /// Acquire an exact-slot witness under the caller's numeric or canonical-hash selector.
+    /// Reads an exact-slot witness at `block`.
     async fn account_witness_at(
         &self,
         address: Address,
@@ -421,15 +391,13 @@ impl RpcL1Source {
 
 #[async_trait]
 impl L1Source for RpcL1Source {
-    /// `eth_getBlockByNumber("finalized")`'s `number`; a node without a finalized block fails
-    /// with [`L1Error::BlockNotFound`].
+    /// `eth_getBlockByNumber("finalized")`'s `number`.
     async fn finalized_number(&self) -> Result<u64, L1Error> {
         let block = self.block(BlockNumberOrTag::Finalized).await?;
         Ok(member::<U64>(&block, "number")?.to())
     }
 
-    /// `eth_getBlockByNumber(number)`'s `hash`; an answer for another block is
-    /// [`L1Error::HeaderNumberMismatch`].
+    /// `eth_getBlockByNumber(number)`'s `hash`.
     async fn canonical_hash(&self, number: u64) -> Result<B256, L1Error> {
         let block = self.block(BlockNumberOrTag::Number(number)).await?;
         let got = member::<U64>(&block, "number")?.to();
@@ -439,20 +407,12 @@ impl L1Source for RpcL1Source {
         member(&block, "hash")
     }
 
-    /// `eth_getBlockByNumber(number)`'s `hash`, then `debug_getRawHeader(number)`, which must be
-    /// an L1 header ([`L1Error::MalformedHeader`]) hashing to that hash
-    /// ([`L1Error::HeaderHashMismatch`]) and numbered `number` ([`L1Error::HeaderNumberMismatch`]).
-    ///
-    /// When the node does not serve `debug_getRawHeader` (method not found or not supported),
-    /// the JSON header is re-encoded instead, under the same checks, if every member of the JSON
-    /// block is a field alloy's [`Header`] knows or a block-level member
-    /// ([`L1Error::UnknownHeaderFields`] otherwise).
+    /// `debug_getRawHeader(number)`, or the re-encoded JSON header, checked against the hash.
     async fn header(&self, number: u64) -> Result<RawL1Header, L1Error> {
         self.header_at(number, false).await
     }
 
-    /// `eth_getProof(address, slots, block)`; fails with [`L1Error::ProofAddressMismatch`] or
-    /// [`L1Error::ProofSlotMismatch`] when the response proves another account or other keys.
+    /// `eth_getProof(address, slots, block)`.
     async fn account_witness(
         &self,
         address: Address,
@@ -462,7 +422,7 @@ impl L1Source for RpcL1Source {
         self.account_witness_at(address, slots, BlockId::number(block)).await
     }
 
-    /// Calls the unchanged Unzen `getCoreState()` at the exact canonical finalized observation.
+    /// Calls Unzen `getCoreState()` at `hash`.
     async fn finalized_unzen_hash(
         &self,
         inbox: Address,
@@ -504,7 +464,7 @@ impl L1Source for RpcL1Source {
         Ok(Some(finalized))
     }
 
-    /// Preserve a hash-canonical eth_call pin for shared switch checkpoint authentication.
+    /// `eth_call` pinned to the canonical `hash`.
     async fn call_at(&self, address: Address, input: Bytes, hash: B256) -> Result<Bytes, L1Error> {
         self.provider
             .raw_request(
@@ -518,10 +478,8 @@ impl L1Source for RpcL1Source {
             .map_err(|error| L1Error::Rpc(format!("contract call at {hash}: {error}")))
     }
 
-    /// One `eth_getLogs` filtered by `inbox`, both topics and the block numbers `from` and `to`;
-    /// never by block hash, which a block range excludes (EIP-234). An answer that is not a log
-    /// list, or holds a removed log or one outside the filter, is
-    /// [`L1Error::MalformedResponse`].
+    /// One `eth_getLogs` by block numbers (EIP-234 excludes a hash with a range); a removed log
+    /// or one outside the filter is [`L1Error::MalformedResponse`].
     async fn inbox_logs(
         &self,
         inbox: Address,
@@ -583,8 +541,7 @@ impl L1Source for RpcL1Source {
     }
 }
 
-/// The member `name` of a JSON block object as a `T`; a missing or ill-typed member is
-/// [`L1Error::MalformedResponse`].
+/// The member `name` of a JSON block object as a `T`.
 fn member<T: serde::de::DeserializeOwned>(
     block: &Map<String, Value>,
     name: &str,
@@ -596,11 +553,8 @@ fn member<T: serde::de::DeserializeOwned>(
         .map_err(|e| L1Error::MalformedResponse(format!("block member `{name}`: {e}")))
 }
 
-/// The raw header of block `number` re-encoded from its `eth_getBlockByNumber` JSON `block`.
-///
-/// Every member must be a header field alloy's [`Header`] (de)serializes or one of
-/// [`BLOCK_MEMBERS`]; others are [`L1Error::UnknownHeaderFields`], as re-encoding would drop
-/// them. The caller still checks the result against the reported block hash.
+/// The raw header re-encoded from the JSON `block`; unknown members are refused, as
+/// re-encoding would drop them. The caller checks the hash.
 fn header_from_json(number: u64, block: Map<String, Value>) -> Result<RawL1Header, L1Error> {
     let known = known_header_fields();
     let fields: Vec<String> = block
@@ -616,8 +570,7 @@ fn header_from_json(number: u64, block: Map<String, Value>) -> Result<RawL1Heade
     Ok(RawL1Header::from(&header))
 }
 
-/// The JSON names of every header field alloy's [`Header`] knows: the members of a header with
-/// every optional field set.
+/// The JSON names of every header field alloy's [`Header`] knows.
 fn known_header_fields() -> BTreeSet<String> {
     let full = Header {
         base_fee_per_gas: Some(0),
@@ -634,8 +587,7 @@ fn known_header_fields() -> BTreeSet<String> {
     }
 }
 
-/// The node's canonical raw L1 header at `number` ([`L1Source::header`]), required to be block
-/// `number` whatever the [`L1Source`] ([`L1Error::HeaderNumberMismatch`] otherwise).
+/// [`L1Source::header`], checked to be block `number` whatever the source.
 pub async fn header_at<L: L1Source + ?Sized>(l1: &L, number: u64) -> Result<RawL1Header, L1Error> {
     let header = l1.header(number).await?;
     if header.number() != number {
@@ -647,7 +599,7 @@ pub async fn header_at<L: L1Source + ?Sized>(l1: &L, number: u64) -> Result<RawL
 /// What the node's own L1 view says about the block `(number, hash)` ([`own_finality`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OwnFinality {
-    /// `number` is above the own `finalized` number, `finalized`; no canonical hash was read.
+    /// `number` is above the own `finalized` number.
     NotFinal {
         /// The own `finalized` number that was read.
         finalized: u64,
@@ -661,14 +613,10 @@ pub enum OwnFinality {
     },
 }
 
-/// Whether the block `(number, hash)` is final and canonical in the node's own L1 view: the
-/// node's `finalized` number is at least `number` and its canonical block hash at `number` is
-/// `hash`. Each caller maps the [`OwnFinality`] itself (retry, unavailable, reject or halt).
+/// Whether the block `(number, hash)` is final and canonical in the node's own L1 view.
 ///
-/// The `finalized` number is read first and the canonical hash only once `number` is at or below
-/// it, so the hash compared is one the node had already finalized when asked: finality advancing
-/// between the two reads cannot turn a hash read at a then non-final number into a final one.
-/// Read errors are the node's, unchanged.
+/// The `finalized` number is read before the hash, so a hash read at a then non-final height
+/// can never count as final.
 pub async fn own_finality<L: L1Source + ?Sized>(
     l1: &L,
     number: u64,
@@ -678,9 +626,8 @@ pub async fn own_finality<L: L1Source + ?Sized>(
     own_finality_at(l1, finalized, number, hash).await
 }
 
-/// [`own_finality`] against a `finalized` number the caller already read from `l1`, so that
-/// several checks share one finality observation and a later, receding answer cannot bound some
-/// of them differently. Reads only the canonical hash, and only when `number <= finalized`.
+/// [`own_finality`] against a `finalized` number already read, so several checks share one
+/// finality observation.
 pub async fn own_finality_at<L: L1Source + ?Sized>(
     l1: &L,
     finalized: u64,
@@ -706,19 +653,17 @@ mod tests {
     use alloy_transport::mock::Asserter;
     use serde_json::json;
 
-    /// `eth_getBlockByNumber` and `eth_getProof` responses of a local anvil (see `source`).
+    /// `eth_getBlockByNumber` and `eth_getProof` responses of a local anvil.
     const ANVIL: &str = include_str!("testdata/anvil_get_proof.json");
 
     fn fixture() -> Value {
         serde_json::from_str(ANVIL).expect("fixture is JSON")
     }
 
-    /// anvil's `eth_getBlockByNumber(1)` result.
     fn block() -> Value {
         fixture()["block"].clone()
     }
 
-    /// The raw header a node with the `debug` namespace serves for [`block`].
     fn raw_block_header() -> Bytes {
         let header: Header = serde_json::from_value(block()).expect("an alloy header");
         alloy_rlp::encode(&header).into()
@@ -732,14 +677,12 @@ mod tests {
         serde_json::from_value(fixture()["address"].clone()).expect("address")
     }
 
-    /// An [`RpcL1Source`] answering from `asserter`'s queue.
     fn mocked() -> (RpcL1Source, Asserter) {
         let asserter = Asserter::new();
         let provider = ProviderBuilder::default().connect_mocked_client(asserter.clone());
         (RpcL1Source::new(provider), asserter)
     }
 
-    /// Queues the JSON-RPC error `code` with `message` as `asserter`'s next answer.
     fn push_rpc_error(asserter: &Asserter, code: i64, message: &str) {
         let payload = json!({ "code": code, "message": message });
         asserter.push_failure(serde_json::from_value(payload).expect("a JSON-RPC error payload"));
@@ -786,8 +729,6 @@ mod tests {
         assert!(matches!(l1.canonical_hash(1).await, Err(L1Error::MalformedResponse(_))));
     }
 
-    /// With the `debug` namespace, the header is the node's raw bytes, checked against the
-    /// reported hash.
     #[tokio::test]
     async fn header_is_the_raw_header_checked_against_the_reported_hash() {
         let (l1, asserter) = mocked();
@@ -803,8 +744,6 @@ mod tests {
         assert_eq!(header.state_root(), state_root);
     }
 
-    /// A header from a later L1 fork (two fields alloy does not know) is served as is: its hash
-    /// is `keccak256` of the raw bytes, which is the node's block hash.
     #[tokio::test]
     async fn a_raw_header_with_unknown_trailing_fields_is_served_as_is() {
         let base: Header = serde_json::from_value(block()).unwrap();
@@ -824,8 +763,6 @@ mod tests {
         assert_eq!(header.state_root(), base.state_root);
     }
 
-    /// anvil 1.5.1 answers `debug_getRawHeader` with "method not found"; its JSON header holds
-    /// only fields alloy knows, so it is re-encoded and still checked against the hash.
     #[tokio::test]
     async fn a_node_without_debug_get_raw_header_falls_back_to_the_json_header() {
         let (l1, asserter) = mocked();
@@ -835,14 +772,11 @@ mod tests {
         assert_eq!(header.raw(), &raw_block_header());
         assert_eq!(header.hash(), serde_json::from_value::<B256>(block()["hash"].clone()).unwrap());
 
-        // EIP-1474's "method not supported" falls back too.
         asserter.push_success(&block());
         push_rpc_error(&asserter, -32004, "method not supported");
         assert_eq!(l1.header(1).await.map(|h| h.hash()), Ok(header.hash()));
     }
 
-    /// Without `debug_getRawHeader`, a JSON header with a field alloy does not know cannot be
-    /// rebuilt: refused, naming the fields.
     #[tokio::test]
     async fn the_json_fallback_refuses_unknown_header_fields() {
         let mut json = block();
@@ -867,7 +801,6 @@ mod tests {
         let mut wrong_field = block();
         wrong_field["gasUsed"] = json!("0x1");
 
-        // A raw header against a wrong hash, and re-encoded JSON headers against their hash.
         let cases = [(wrong_hash.clone(), true), (wrong_hash, false), (wrong_field, false)];
         for (json, debug) in cases {
             let (l1, asserter) = mocked();
@@ -886,8 +819,6 @@ mod tests {
         }
     }
 
-    /// A node answering the request for block 2 with block 1 (hash and header consistent) is
-    /// caught by the number check.
     #[tokio::test]
     async fn a_header_of_another_block_is_rejected() {
         let (l1, asserter) = mocked();
@@ -922,8 +853,6 @@ mod tests {
         assert_eq!(l1.header(7).await, Err(L1Error::BlockNotFound(BlockNumberOrTag::Number(7))));
     }
 
-    /// The converted anvil proof verifies against the block's state root with the shared MPT
-    /// verifier, and carries the requested slots in order.
     #[tokio::test]
     async fn account_witness_converts_a_real_get_proof_response() {
         let (l1, asserter) = mocked();
@@ -993,8 +922,7 @@ mod tests {
             "{err:?}"
         );
 
-        // Any other debug_getRawHeader failure than an unserved method is an error, not a
-        // fallback.
+        // Only an unserved method falls back to the JSON header.
         asserter.push_success(&block());
         asserter.push_failure_msg("header not found");
         let err = l1.header(1).await.unwrap_err();
@@ -1011,7 +939,6 @@ mod tests {
         );
     }
 
-    /// One log of the Inbox `0x1b…1b` with topics 1 and 2, in block `block`, carrying `data`.
     fn inbox_log(block: u64, data: &[u8]) -> Value {
         json!({
             "address": Address::repeat_byte(0x1b),
@@ -1022,8 +949,6 @@ mod tests {
         })
     }
 
-    /// One `eth_getLogs` per call, filtered by address, both topics and a block-number range,
-    /// with no block hash; the logs' data comes back in order.
     #[tokio::test]
     async fn inbox_logs_query_one_block_number_range_by_both_topics() {
         let (inbox, topics) = (Address::repeat_byte(0x1b), [1, 2].map(B256::with_last_byte));
@@ -1040,7 +965,6 @@ mod tests {
         assert_eq!(request["params"], json!([filter]), "block numbers only, no block hash");
     }
 
-    /// A log outside the filter or removed is a malformed answer; a failed query names the method.
     #[tokio::test]
     async fn inbox_logs_refuse_logs_outside_the_filter() {
         let (inbox, topics) = (Address::repeat_byte(0x1b), [1, 2].map(B256::with_last_byte));
@@ -1073,8 +997,7 @@ mod tests {
         request.await.unwrap();
     }
 
-    /// The fallback knows every header field of alloy's [`Header`] (through Prague) and nothing
-    /// a later fork adds.
+    /// Alloy's [`Header`] fields through Prague.
     #[test]
     fn known_header_fields_are_alloys() {
         let known = known_header_fields();
@@ -1092,10 +1015,6 @@ mod tests {
         );
     }
 
-    /// Ports the cases of the helper it replaced: above the own finalized number the block is
-    /// `NotFinal` (carrying that number) without a canonical-hash read; at or below it the own
-    /// canonical hash decides `Canonical` or `OffChain` (carrying the own hash). The finalized
-    /// number is always read first, and the raw header never.
     #[tokio::test]
     async fn own_finality_separates_not_final_canonical_and_off_chain() {
         let header = RawL1Header::from(&l1_header(10, 100));
@@ -1147,8 +1066,6 @@ mod tests {
         );
     }
 
-    /// The variant takes the finalized number as given: it never reads it, and reads the
-    /// canonical hash only at or below it.
     #[tokio::test]
     async fn own_finality_at_bounds_by_the_given_finalized_number() {
         let header = RawL1Header::from(&l1_header(10, 100));
@@ -1173,7 +1090,7 @@ mod tests {
         );
     }
 
-    /// The trait is object safe, so the app can hold a `dyn L1Source`.
+    /// The app holds a `dyn L1Source`.
     #[tokio::test]
     async fn works_through_a_trait_object() {
         let header = RawL1Header::from(&l1_header(5, 100));

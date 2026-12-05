@@ -1,8 +1,5 @@
-//! L1 layer: the raw L1 header, the Inbox storage layout, EIP-1186 proof
-//! verification and the decoding of verified Inbox witnesses into facts, plus the node's own L1
-//! view ([`source`]) and calldata event reads ([`forced_tx`]).
-//!
-//! `header`, `layout`, `mpt` and `witness` perform no I/O.
+//! L1 layer: raw headers, Inbox layout, proof verification and witness decoding (no I/O), plus
+//! the node's own L1 view ([`source`]) and calldata event reads ([`forced_tx`]).
 
 /// Exact-block calldata forced inclusion event acquisition.
 pub mod forced_tx;

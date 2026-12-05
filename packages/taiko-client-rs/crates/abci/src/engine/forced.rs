@@ -1,8 +1,5 @@
-//! EL confirmation of calldata forced-inclusion decisions.
-//!
-//! Only a canonical transaction
-//! absent from a singleton build on the candidate's exact parent may be skipped. Callers own
-//! timeouts and retry policy; no returned build is submitted or made canonical here.
+//! EL confirmation of calldata forced-inclusion decisions: only a canonical transaction absent
+//! from a singleton build on the candidate's exact parent may be skipped.
 
 use alloy_primitives::B256;
 
@@ -38,11 +35,8 @@ pub enum ForcedBuildError {
     InvalidDecision,
 }
 
-/// Resolves an authenticated pure decision into the queue index consumed by this block.
-///
-/// A canonical skip requires a successful singleton build with the candidate's header and no
-/// retained transactions. Every other decision needs no EL calls. Engine failures remain
-/// errors, and this function neither retries nor submits or canonicalizes the singleton result.
+/// Resolves an authenticated decision into the queue index this block consumes. A skip needs a
+/// singleton build with the candidate's header and no retained transaction. No retries.
 pub async fn verify_forced<E: Engine + ?Sized>(
     engine: &E,
     context: ForcedBuildContext<'_>,
@@ -84,8 +78,7 @@ mod tests {
         expected_header_with_bitmap(0)
     }
 
-    /// The candidate header at generation 7 and anchor 80 whose `extraData` carries
-    /// `miss_bitmap`.
+    /// The candidate header at generation 7 and anchor 80 carrying `miss_bitmap`.
     fn expected_header_with_bitmap(miss_bitmap: u128) -> ExpectedHeader {
         ExpectedHeader {
             number: 42,
@@ -196,8 +189,7 @@ mod tests {
             let engine_ref: &dyn Engine = &engine;
             assert_eq!(verify_forced(engine_ref, context(&expected), &decision).await, Ok(Some(9)));
             assert_singleton_call(&engine, &expected, &decision);
-            // The singleton builds with the block's own 29-byte extraData, missBitmap included,
-            // so its block-start staking call sees the block's arguments.
+            // The singleton uses the block's own extraData so its block-start staking call matches.
             let calls = engine.calls();
             let [EngineCall::BuildBlock { attrs, .. }] = calls.as_slice() else {
                 panic!("one singleton build");

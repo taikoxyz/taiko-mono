@@ -1,17 +1,5 @@
-//! A complete, mutually consistent genesis for app tests.
-//!
-//! [`Fixture::build`] plants an initialized Inbox in an L1 [`TestState`], whose generation 0
-//! origin record and slot 278 hold the hash of a fallback key list of `n_validators` keys,
-//! serves that list through the Inbox's `getFallbackKeys()`, builds the EL chain up to the Etna
-//! start block, and assembles the genesis witness and the CometBFT `InitChain` request (the
-//! list's keys, each at power 1) that start the chain. [`Fixture::l1`] and [`Fixture::engine`]
-//! serve that L1 and EL; [`Fixture::expected_state`] is the `AppState` a correct `InitChain`
-//! persists.
-//!
-//! For proposal tests, [`Fixture::plant_l1_block`] and [`Fixture::advance_l1`] add later L1
-//! blocks with updated Inbox storage to a [`MockL1`], [`Fixture::anchor_witness`] and
-//! [`Fixture::anchor_state`] read them back as an anchor, and [`Fixture::forced_witness`] proves
-//! a forced inclusion queue entry there.
+//! A complete, mutually consistent genesis for app tests: L1 Inbox state, EL chain, genesis
+//! witness and `InitChain` request, plus helpers that plant later L1 blocks.
 
 use crate::wire::request::InitChain;
 use std::path::Path;
@@ -48,8 +36,7 @@ use crate::{
 /// The knobs of a [`Fixture`]; [`GenesisSpec::new`] gives a valid default.
 #[derive(Clone, Debug)]
 pub(crate) struct GenesisSpec {
-    /// Number of origin fallback keys: the [`test_key`](super::test_key)s of seeds
-    /// `1..=n_validators`.
+    /// Number of origin fallback keys (test-key seeds `1..=n_validators`).
     pub(crate) n_validators: usize,
     /// The Etna start S, the start block's L2 block number.
     pub(crate) genesis_height: u64,
@@ -59,24 +46,20 @@ pub(crate) struct GenesisSpec {
     pub(crate) forced_inclusion_delay: u64,
     /// `maxAnchorAge` of generation 0's origin record, in seconds.
     pub(crate) max_anchor_age: u64,
-    /// Slot 282 when an Inbox upgrade rewrote it after the start write (default: the origin
-    /// record's word, which the start write copied).
+    /// Slot 282 if rewritten after the start write (default: the origin record's word).
     pub(crate) slot_282: Option<GenerationTiming>,
     /// The Inbox's `recoveryGeneration`; the `chain_id` uses the same generation.
     pub(crate) recovery_generation: u64,
-    /// Overrides the fourth word of generation 0's origin record on L1 (default: the origin
-    /// list's hash).
+    /// Overrides the origin record's fallback keys hash (default: the origin list's hash).
     pub(crate) origin_hash: Option<B256>,
-    /// Overrides the origin fallback key list (default: the keys of seeds `1..=n_validators`,
-    /// whose count then no longer matters).
+    /// Overrides the origin fallback key list, making `n_validators` irrelevant.
     pub(crate) origin_keys: Option<FallbackKeys>,
     /// The chain parameters (default: devnet).
     pub(crate) params: ChainParams,
 }
 
 impl GenesisSpec {
-    /// A valid genesis with `n_validators` origin fallback keys: `S = 0`, `L1_0 = 64`, forced
-    /// inclusion delay 1 h, maximum anchor age 2 h, generation 0, devnet parameters with U = 12.
+    /// A valid genesis with `n_validators` origin fallback keys and devnet parameters, U = 12.
     pub(crate) fn new(n_validators: usize) -> Self {
         Self {
             n_validators,
@@ -103,18 +86,17 @@ pub(crate) struct Fixture {
     pub(crate) params: ChainParams,
     /// The genesis record planted in the Inbox.
     pub(crate) genesis: GenesisRecord,
-    /// The forced inclusion delay and maximum anchor age of generation 0's origin record (and,
-    /// at `L1_0`, of slot 282).
+    /// Generation 0's origin record timing.
     pub(crate) timing: GenerationTiming,
     /// The Inbox storage at `L1_0`.
     pub(crate) inbox: InboxStorage,
     /// The L1 state at `L1_0` (filler accounts, Inbox).
     pub(crate) l1_state: TestState,
-    /// The genesis witness (its `l1_header` is the raw block `L1_0` with `l1_state`'s root).
+    /// The genesis witness.
     pub(crate) witness: GenesisWitness,
-    /// The origin fallback key list: its keys, each at power 1, are the genesis validators.
+    /// The origin fallback key list: the genesis validators, each at power 1.
     pub(crate) fallback_keys: FallbackKeys,
-    /// The EL's canonical chain: `[S − 1, S]` (just `[S]` when `S = 0`), S the Etna start.
+    /// The EL's canonical chain: `[S − 1, S]`, or `[S]` when `S = 0`.
     pub(crate) el_chain: Vec<Header>,
     /// The `InitChain` request CometBFT sends for this genesis.
     pub(crate) request: InitChain,
@@ -178,8 +160,7 @@ impl Fixture {
         Self { params, genesis, timing, inbox, l1_state, witness, fallback_keys, el_chain, request }
     }
 
-    /// An L1 whose canonical, finalized block `L1_0` is the witness header over `l1_state`, and
-    /// whose Inbox answers `getFallbackKeys()` with the origin list.
+    /// An L1 finalized at `L1_0` whose Inbox serves the origin list.
     pub(crate) fn l1(&self) -> MockL1 {
         let l1 = MockL1::new(self.genesis.l1_0);
         l1.insert_header(self.witness.l1_header.clone());
@@ -226,10 +207,8 @@ impl Fixture {
         1_760_000_000 + number * 12
     }
 
-    /// The genesis Inbox storage with the last checkpoint moved to `last_checkpoint_height`
-    /// and the fallback keys unchanged. Its hash is the local chain's block there in tests
-    /// that move the committed state with `jump`: the start hash at the Etna start S, a
-    /// [`committed_block`] above it.
+    /// The genesis Inbox storage with the last checkpoint at `last_checkpoint_height`, hashed as
+    /// the start block or a [`committed_block`].
     pub(crate) fn inbox_with(&self, last_checkpoint_height: u64) -> InboxStorage {
         let hash = if last_checkpoint_height == self.genesis.genesis_height {
             self.genesis_hash()
@@ -239,8 +218,7 @@ impl Fixture {
         self.inbox_at_checkpoint(last_checkpoint_height, hash)
     }
 
-    /// The genesis Inbox storage with the last checkpoint moved to `(height, hash)` and the
-    /// fallback keys unchanged.
+    /// The genesis Inbox storage with the last checkpoint at `(height, hash)`.
     pub(crate) fn inbox_at_checkpoint(&self, height: u64, hash: B256) -> InboxStorage {
         let mut inbox = self.inbox.clone();
         inbox.last_checkpoint_height = height;
@@ -248,8 +226,7 @@ impl Fixture {
         inbox
     }
 
-    /// Plants L1 block `number` holding `inbox` (plus the filler accounts) as canonical in `l1`,
-    /// without moving its finalized block; returns the stored raw header.
+    /// Plants canonical L1 block `number` holding `inbox`, without finalizing it.
     pub(crate) fn plant_l1_block(
         &self,
         l1: &MockL1,
@@ -260,16 +237,14 @@ impl Fixture {
         l1.insert_block(l1_header(number, Self::l1_timestamp(number)), state)
     }
 
-    /// Plants L1 block `number` (see [`Fixture::plant_l1_block`]) and moves `l1`'s finalized
-    /// block to it, so that it is final: a proposer then anchors there.
+    /// Plants L1 block `number` and finalizes it, so a proposer anchors there.
     pub(crate) fn advance_l1(&self, l1: &MockL1, number: u64, inbox: &InboxStorage) -> RawL1Header {
         let header = self.plant_l1_block(l1, number, inbox);
         l1.set_finalized(number);
         header
     }
 
-    /// The anchor witness of the L1 block `number` planted in `l1`, proving
-    /// `anchor_slots()`.
+    /// The anchor witness of the L1 block `number` planted in `l1`.
     pub(crate) fn anchor_witness(&self, l1: &MockL1, number: u64) -> AnchorWitness {
         let guard = l1.state();
         let header = guard.headers.get(&number).expect("the L1 block is planted").clone();
@@ -280,8 +255,7 @@ impl Fixture {
         }
     }
 
-    /// A forced inclusion witness for entry `index` of the Inbox in the L1 block `number`
-    /// planted in `l1` (proofs of the entry's two slots), carrying exact transaction bytes.
+    /// A forced inclusion witness for queue entry `index` at L1 block `number`, carrying `tx`.
     pub(crate) fn forced_witness(
         &self,
         l1: &MockL1,
@@ -345,8 +319,7 @@ impl Fixture {
                     last_checkpoint_hash: self.genesis.genesis_hash,
                     forced_inclusion_head: 0,
                     forced_inclusion_tail: 0,
-                    // The genesis witness proves neither slot 278 nor 279: the genesis anchor
-                    // names the origin list and makes no candidate usable.
+                    // The genesis witness proves neither slot 278 nor 279.
                     fallback_keys_hash: self.inbox.origin_fallback_keys_hash,
                     min_total_stake: U256::MAX,
                 },
@@ -364,11 +337,8 @@ impl Fixture {
         }
     }
 
-    /// The state of a store a checkpoint import installed at `floor` and that has since
-    /// committed up to `head` (`floor <= head`), and the EL chain serving it: the fixture chain
-    /// up to the Etna start S, then a [`committed_block`] at every later height up to `head`. The
-    /// execution floor names that chain's block at `floor`; the validator state advances
-    /// without updates, its parent signers the set that signs `head`.
+    /// The state of a store imported at `floor` and committed up to `head`, and its EL chain of
+    /// [`committed_block`]s above S. The validator state advances without updates.
     pub(crate) fn imported_state(&self, floor: u64, head: u64) -> (AppState, Vec<Header>) {
         let mut chain = self.el_chain.clone();
         chain.extend((self.genesis.genesis_height + 1..=head).map(committed_block));
@@ -410,9 +380,7 @@ pub(crate) fn validator_updates(
         .collect()
 }
 
-/// The LastCommit CometBFT hands `ProcessProposal` and `FinalizeBlock` for a parent signed by
-/// `signers`, in CometBFT order: the i-th entry names `signers[i]` with its address and power and
-/// carries `flags[i]`.
+/// The LastCommit for a parent signed by `signers`, `flags[i]` for `signers[i]`.
 pub(crate) fn commit_info(signers: &[ValEntry], flags: &[BlockIdFlag]) -> CommitInfo {
     assert_eq!(signers.len(), flags.len(), "one flag per signer");
     let votes = signers
@@ -429,8 +397,7 @@ pub(crate) fn commit_info(signers: &[ValEntry], flags: &[BlockIdFlag]) -> Commit
     CommitInfo { round: Round::default(), votes }
 }
 
-/// `commit` as the `local_last_commit` CometBFT hands `PrepareProposal`, without vote
-/// extensions.
+/// `commit` as `PrepareProposal`'s `local_last_commit`, without vote extensions.
 pub(crate) fn extended_commit_info(commit: &CommitInfo) -> ExtendedCommitInfo {
     let votes = commit
         .votes
@@ -445,15 +412,12 @@ pub(crate) fn extended_commit_info(commit: &CommitInfo) -> ExtendedCommitInfo {
     ExtendedCommitInfo { round: commit.round, votes }
 }
 
-/// A stand-in for the local chain's committed EL block `number` above genesis, for tests that
-/// move the committed state there without building every block: its hash is the committed parent
-/// hash at that height and, below the parent, the EL's canonical block there.
+/// A stand-in for the committed EL block `number`, for tests that jump the committed state.
 pub(crate) fn committed_block(number: u64) -> Header {
     Header { number, extra_data: Bytes::from_static(b"committed"), ..Header::default() }
 }
 
-/// The EL chain up to the Etna start `s`: a genesis header with a base fee and zk gas
-/// (difficulty) at `s = 0`, else that header as block `s − 1` and its child `s`, two seconds later.
+/// The EL chain up to the Etna start `s`: `[s]` at `s = 0`, else `[s − 1, s]`.
 pub(crate) fn el_chain(s: u64) -> Vec<Header> {
     let genesis = Header {
         beneficiary: Address::repeat_byte(0xfe),
@@ -504,8 +468,7 @@ pub(crate) fn consensus_params() -> tendermint_proto::v0_38::types::ConsensusPar
     crate::genesis::GenesisConsensusParams::abci()
 }
 
-/// The ABCI consensus parameters CometBFT passes to InitChain for a genesis file's
-/// `consensus_params`: each decimal string parsed, the duration split from nanoseconds.
+/// The ABCI consensus parameters CometBFT passes to InitChain for a genesis file's `p`.
 pub(crate) fn abci_consensus_params(
     p: &crate::genesis::GenesisConsensusParams,
 ) -> tendermint_proto::v0_38::types::ConsensusParams {
@@ -534,23 +497,18 @@ pub(crate) fn abci_consensus_params(
     }
 }
 
-/// The fallback key list the origin record of every [`recovery_fixture`] holds the hash of: the
-/// keys of the old generation's two origin keys, so the fixture's proposer is one of them.
+/// The fallback key list of every [`recovery_fixture`]'s origin record: generation 0's two keys.
 pub(crate) fn recovery_fallback_keys() -> crate::fallback::FallbackKeys {
     super::fallback_list(&[1, 2])
 }
 
-/// The forced inclusion delay and maximum anchor age of a recovery fixture's origin record,
-/// distinct from generation 0's ([`GenesisSpec::new`]): slot 282 held them when `recover` wrote
-/// the record.
+/// A recovery fixture's origin timing, distinct from generation 0's.
 pub(crate) fn recovery_timing() -> GenerationTiming {
     GenerationTiming { forced_inclusion_delay: 1_800, max_anchor_age: 5_400 }
 }
 
-/// A proof-backed recovery with retained old-generation landing and a later checkpoint. The
-/// origin record holds the hash of [`recovery_fallback_keys`], which the L1's
-/// `getFallbackKeys()` returns, and [`recovery_timing`], which slot 282 also holds, rewritten
-/// since `L1_0`. R is L1 block 100 and the finalized block 110.
+/// A proof-backed recovery at L1 block R = 100, finalized at 110, with
+/// [`recovery_fallback_keys`] and [`recovery_timing`].
 pub(crate) fn recovery_fixture(
     generation: u64,
     c: u64,
@@ -569,8 +527,7 @@ pub(crate) fn recovery_fixture_at(
     recovery_fixture_over(GenesisSpec::new(2), generation, c, r_generation, r)
 }
 
-/// [`recovery_fixture_at`] over the deployment `spec` describes, such as one whose generation 0
-/// origin record holds out-of-bounds timing.
+/// [`recovery_fixture_at`] over the deployment `spec` describes.
 pub(crate) fn recovery_fixture_over(
     spec: GenesisSpec,
     generation: u64,
@@ -581,9 +538,7 @@ pub(crate) fn recovery_fixture_over(
     recovery_fixture_editing(spec, generation, c, r_generation, r, |_| {})
 }
 
-/// [`recovery_fixture_over`] whose EL header at c is changed by `edit` before anything binds its
-/// hash, such as a header of a later ruleset whose `extraData` differs from ruleset 0's after its
-/// 13-byte prefix.
+/// [`recovery_fixture_over`] whose EL header at c is changed by `edit` before its hash is bound.
 pub(crate) fn recovery_fixture_editing(
     spec: GenesisSpec,
     generation: u64,
@@ -629,8 +584,7 @@ pub(crate) fn recovery_fixture_editing(
     storage.recovery_generation = generation;
     storage.forced_inclusion_head = 8;
     storage.forced_inclusion_tail = 10;
-    // The structural upgrade's transaction rewrote slot 282 before `recover` copied it into the
-    // new origin record; generation 0's record keeps the earlier word.
+    // Slot 282 was rewritten before `recover`; generation 0's record keeps the earlier word.
     storage.forced_inclusion_config = recovery_timing();
     let mut words = storage.slots();
     words.extend(inbox::origin_slots(generation).into_iter().zip([
@@ -675,9 +629,8 @@ pub(crate) fn recovery_fixture_editing(
     (fx, l1, engine, witness)
 }
 
-/// [`AppOptions::default`] but with no proposer anchor hold and an anchor interval of 1
-/// (CONS-3.3-4): the proposer moves its anchor at every height as soon as its own L1 finalizes a
-/// newer block, which every test but the hold's and the interval's own expects.
+/// [`AppOptions::default`] with no anchor hold and an anchor interval of 1 (CONS-3.3-4), so the
+/// proposer moves its anchor as soon as L1 finalizes.
 pub(crate) fn test_options() -> AppOptions {
     AppOptions {
         anchor_hold: std::time::Duration::ZERO,

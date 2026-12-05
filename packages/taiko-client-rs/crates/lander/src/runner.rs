@@ -1,7 +1,5 @@
-//! Polling loop: collect a batch, prove it, recheck it and land it through the transaction
-//! manager. No state outlives the process: after a restart the next batch is rebuilt from L1,
-//! and a landing still in flight either lands first, leaving an overlapping batch valid, or is
-//! replaced at its nonce by the manager.
+//! Polling loop: collect a batch, prove it, recheck it and land it. No state outlives the
+//! process; after a restart the next batch is rebuilt from L1.
 
 use crate::{
     batch::BatchSource,
@@ -18,8 +16,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::time::{Instant, timeout};
 
 /// L1 blocks between rebuilds after the prover cancels a request: about one epoch, after which
-/// the finalized block, the batch's reference, has normally moved. A rebuilt batch with the
-/// cancelled statement is still never resubmitted.
+/// the finalized reference has normally moved.
 const CANCELLED_HOLD_BLOCKS: u64 = 32;
 
 /// Runtime deadlines and confirmation depth; the transaction manager has its own send policy.
@@ -60,8 +57,7 @@ impl RunnerConfig {
 pub enum StepOutcome {
     /// No complete batch is available yet.
     Waiting,
-    /// The proved batch became obsolete before or while landing (a competing checkpoint, a new
-    /// reference, or a mined revert); the next step rebuilds it.
+    /// The batch became obsolete before or while landing; the next step rebuilds it.
     Rebuild,
     /// One landing succeeded at the confirmation depth.
     Settled,
@@ -95,14 +91,12 @@ struct Job {
     request: ProofRequest,
     /// Its proof, once the provider returned it.
     proof: Option<Bytes>,
-    /// An L1 block (number, hash) that holds its landing: the receipt's block, or the first
-    /// snapshot block whose checkpoint is its end when the landing outlived its send. The
-    /// landing settles once that block is canonical and `confirmations` deep.
+    /// The L1 block (number, hash) holding its landing: the receipt's, or the first snapshot
+    /// block whose checkpoint is its end.
     landed_at: Option<(u64, B256)>,
 }
 
-/// Requests the prover cancelled from one checkpoint; it would answer each with the same
-/// cancelled task.
+/// Requests the prover cancelled from one checkpoint; resubmitting one hits the same task.
 #[derive(Debug)]
 struct Cancelled {
     /// The checkpoint they were built from.
@@ -125,9 +119,8 @@ pub struct Runner {
     proofs: Arc<dyn ProofProvider>,
     /// The batch being proved, landed or confirmed, kept across temporary failures.
     job: Option<Job>,
-    /// The requests the prover cancelled from the latest checkpoint it cancelled one at; from
-    /// that checkpoint, a batch is rebuilt at most every [`CANCELLED_HOLD_BLOCKS`] and submitted
-    /// only with a statement none of them had.
+    /// Cancelled requests at the latest such checkpoint; rebuilt at most every
+    /// [`CANCELLED_HOLD_BLOCKS`] and submitted only with a new statement.
     cancelled: Option<Cancelled>,
     /// Checkpoint and monotonic start of this process's first backlog observation there.
     waiting: Option<(CheckpointId, Instant)>,
@@ -160,9 +153,8 @@ impl Runner {
         })
     }
 
-    /// Run until the caller's shutdown handling drops this future, or a fatal error occurs.
-    /// With an exact end ([`BatchSource::land_to`]) it also returns once this process's own
-    /// landing ending there settles.
+    /// Run until dropped or a fatal error; with [`BatchSource::land_to`], until that landing
+    /// settles.
     pub async fn run(&mut self) -> Result<()> {
         let exact = self.batches.land_to();
         let mut retry_delay = self.config.poll_interval;
@@ -206,9 +198,8 @@ impl Runner {
         self.config.poll_interval
     }
 
-    /// Collect, prove, recheck and land one batch. A batch, and its proof once obtained, outlive
-    /// a temporary failure while the batch still lands, so a retry neither rebuilds nor reproves
-    /// it; Raiko2 reattaches a reposted job to its task.
+    /// Collect, prove, recheck and land one batch. The batch and proof survive a temporary
+    /// failure, so a retry neither rebuilds nor reproves it.
     pub async fn step(&mut self) -> Result<StepOutcome> {
         let snapshot = self.l1.snapshot().await?;
         self.reconcile_wait_checkpoint(&snapshot);
@@ -255,12 +246,8 @@ impl Runner {
         outcome
     }
 
-    /// Continue a kept job, or end it: `Err` carries the step's outcome. A landing settles once
-    /// the block that holds it is canonical and `confirmations` deep, and is sent again if a
-    /// reorg drops that block. A batch whose own end became the checkpoint landed, whoever sent
-    /// it, as when a send that timed out is mined later; the snapshot block that first shows it
-    /// holds that landing. Any other batch the checkpoint or reference no longer admits is
-    /// dropped.
+    /// Continue a kept job, or end it: `Err` carries the step's outcome. A batch whose end became
+    /// the checkpoint landed, whoever sent it; a reorged landing is sent again.
     async fn resume(
         &mut self,
         snapshot: &LandingSnapshot,
@@ -272,9 +259,8 @@ impl Runner {
             snapshot.checkpoint_height == last &&
             snapshot.checkpoint_hash == batch.input.lastBlockHash &&
             snapshot.checkpoint_comet_hash == batch.input.lastCometHash;
-        // The recorded landing block, then the snapshot's own block when it shows the end: the
-        // first still canonical counts, so a new branch that lands the same end counts from its
-        // own block, and no block is counted before L1 confirms it.
+        // The first still-canonical of the recorded block and the snapshot's block counts, so a
+        // new branch landing the same end counts from its own block.
         let previous = job.landed_at.take();
         let snapshot_block = (snapshot.l1_block_number, snapshot.l1_block_hash);
         for (number, hash) in previous.into_iter().chain(landed_here.then_some(snapshot_block)) {
@@ -336,8 +322,7 @@ impl Runner {
 
     /// Observe the backlog and build a batch once the collection threshold is reached.
     async fn prepare(&mut self, snapshot: LandingSnapshot) -> Result<Option<ProofRequest>> {
-        // An exact end (`--land-to`) lands as soon as its batch exists: the collection
-        // threshold and wait do not apply to it.
+        // An exact end (`--land-to`) ignores the collection threshold and wait.
         let exact = self.batches.land_to().is_some();
         let preview = self.batches.observe(&snapshot).await?;
         let observation = preview.observation;
@@ -403,8 +388,7 @@ impl Runner {
         Ok(Some(request))
     }
 
-    /// Prove the job unless it already holds its proof, then land it. A landing that needs more
-    /// confirmations stays in the job, and later steps settle it.
+    /// Prove the job unless it holds its proof, then land it; later steps confirm the landing.
     async fn prove_and_land(&mut self, job: &mut Job, l1_block: u64) -> Result<StepOutcome> {
         let proof = match &job.proof {
             Some(proof) => proof.clone(),
@@ -461,9 +445,8 @@ impl Runner {
             Err(error) => return Err(error),
         };
         if !receipt.success {
-            // Estimation passed, so the state changed before inclusion: a competing landing,
-            // or a reference that aged past its window. A deterministic failure would stop at
-            // estimation next time.
+            // Estimation passed, so the state changed before inclusion; a deterministic failure
+            // would stop at estimation next time.
             tracing::warn!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
                 "lander landing reverted after estimation; rebuilding");
             return Ok(StepOutcome::Rebuild);
@@ -514,13 +497,9 @@ impl Runner {
     }
 }
 
-/// Accept only an authenticated frontier on the batch's original proof interval.
-/// Interior progress c must equal the signed cut leaf at index c - p - 1, as the Inbox checks it
-/// against c's slot 285 record (ENC-A-34); nothing is rewritten.
-///
-/// The same `checkpoint_*` field names mean two things here: in `current` they are the latest
-/// checkpoint c, in `prepared` (the snapshot the job was built on) the job's proof origin p. The
-/// frontier overlaps while the generation is unchanged and `p <= c < lastHeight`.
+/// Whether checkpoint c (`current`) still lies on the batch's range from p (`prepared`):
+/// same generation and `p <= c < lastHeight`. An interior c must equal the cut leaf at index
+/// c - p - 1, as the Inbox checks (ENC-A-34).
 fn overlapping_frontier(
     current: &LandingSnapshot,
     batch: &crate::types::PreparedBatch,

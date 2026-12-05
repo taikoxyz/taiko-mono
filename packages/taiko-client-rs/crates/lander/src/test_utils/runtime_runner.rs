@@ -52,39 +52,32 @@ struct Control {
     observation_error: bool,
     checkpoint_error: bool,
     prepare_empty: bool,
-    /// Required confirmations of the runner the fixture builds.
     confirmations: u64,
-    /// The canonical L1 branch; a reorg moves to another, which hashes every block above
-    /// `fork` anew.
+    /// The canonical L1 branch; each branch rehashes every block above `fork`.
     branch: u64,
     /// The highest block every branch shares.
     fork: u64,
-    /// Whether the next snapshot read is followed by a reorg onto a new branch.
     reorg_after_snapshot: bool,
-    /// Whether the prover cancels the next request.
     cancel: bool,
     /// The statement the next prepared batch carries, as after a new reference.
     statement: Option<B256>,
 }
 
-/// The mock L1's hash of block `number` on `branch`.
 fn l1_hash(number: u64, branch: u64) -> B256 {
     B256::from(alloy_primitives::U256::from(number) | (alloy_primitives::U256::from(branch) << 128))
 }
 
 impl Control {
-    /// The canonical hash of L1 block `number`.
     fn hash_of(&self, number: u64) -> B256 {
         l1_hash(number, if number <= self.fork { 0 } else { self.branch })
     }
 
-    /// Move the snapshot to L1 block `number`.
     fn at_l1(&mut self, number: u64) {
         self.snapshot.l1_block_number = number;
         self.snapshot.l1_block_hash = self.hash_of(number);
     }
 
-    /// Move the checkpoint to `height` of the fixture's batch, as a competing landing would.
+    /// Moves the checkpoint to `height`, as a competing landing would.
     fn compete(&mut self, height: u64) {
         let pair = &self.request.batch.blocks[height as usize - 1];
         self.snapshot.checkpoint_height = height;
@@ -508,8 +501,6 @@ async fn consensus_pressure_bypasses_high_threshold_and_long_wait() {
     assert!(waiting(&runner).is_none());
 }
 
-/// An exact end (`--land-to`) lands at once below a threshold and wait it never reaches, and
-/// `run` returns once its own landing settles.
 #[tokio::test(start_paused = true)]
 async fn exact_end_skips_the_wait_and_run_returns_once_it_settles() {
     let fixture = Fixture::new();
@@ -589,7 +580,6 @@ async fn proof_deadline_retries_and_backend_rejection_stops_without_landing() {
     let fixture = Fixture::new();
     let mut runner = fixture.with_proofs(Arc::new(DelayedProof));
     assert!(matches!(runner.step().await, Err(LanderError::Temporary(_))));
-    // The retry proves the same batch again rather than building another.
     assert!(matches!(runner.step().await, Err(LanderError::Temporary(_))));
     assert_eq!(fixture.control.lock().unwrap().prepares, 1);
     let mut runner = fixture.with_proofs(Arc::new(RejectingProof));
@@ -597,8 +587,6 @@ async fn proof_deadline_retries_and_backend_rejection_stops_without_landing() {
     assert_eq!(fixture.lands(), 0);
 }
 
-/// A competing landing inside the range while proving leaves the batch valid: it is sent as is.
-/// One that reaches its end, or a stale reference, rebuilds without sending.
 #[tokio::test]
 async fn progress_during_proving_lands_an_overlapping_batch_and_rebuilds_an_obsolete_one() {
     for (change, landed) in [(Some(6), true), (Some(1), true), (Some(12), false), (None, false)] {
@@ -616,7 +604,6 @@ async fn progress_during_proving_lands_an_overlapping_batch_and_rebuilds_an_obso
     }
 }
 
-/// A checkpoint that contradicts the batch's cut leaf or parent stops before anything is sent.
 #[tokio::test]
 async fn contradicting_checkpoint_identity_stops_before_landing() {
     for mutation in 0..4 {
@@ -637,8 +624,6 @@ async fn contradicting_checkpoint_identity_stops_before_landing() {
     }
 }
 
-/// An estimation revert stops the lander only while the batch is still current; a checkpoint
-/// that moved past it meanwhile rebuilds.
 #[tokio::test]
 async fn estimation_revert_stops_only_a_still_current_batch() {
     for competition in [false, true] {
@@ -658,7 +643,6 @@ async fn estimation_revert_stops_only_a_still_current_batch() {
     }
 }
 
-/// A landing mined as a revert, after its estimate passed, rebuilds and lands again.
 #[tokio::test]
 async fn mined_revert_rebuilds_and_lands_again() {
     let fixture = Fixture::new();
@@ -670,8 +654,7 @@ async fn mined_revert_rebuilds_and_lands_again() {
     assert_eq!(fixture.lands(), 2);
 }
 
-/// A temporary failure keeps the proved batch: the retry lands it without rebuilding or
-/// reproving. A kept batch that no longer lands is dropped without proving or sending.
+/// A kept batch that no longer lands is dropped without proving or sending.
 #[tokio::test]
 async fn temporary_failure_keeps_the_proved_batch_while_it_still_lands() {
     let fixture = Fixture::new();
@@ -696,10 +679,7 @@ async fn temporary_failure_keeps_the_proved_batch_while_it_still_lands() {
     assert_eq!((control.prepares, control.proofs, control.lands.len()), (1, 1, 0));
 }
 
-/// A kept batch whose own end became the checkpoint landed, as a send that timed out and was
-/// mined later did. It settles at the confirmation depth counted from the first snapshot block
-/// that shows it, which holds the landing, so an exact run (`--land-to`) succeeds then and not
-/// before.
+/// A timed-out send mined later: depth counts from the first snapshot block that shows it.
 #[tokio::test]
 async fn a_kept_batch_settles_at_its_depth_once_its_own_end_is_the_checkpoint() {
     let fixture = Fixture::new();
@@ -722,10 +702,8 @@ async fn a_kept_batch_settles_at_its_depth_once_its_own_end_is_the_checkpoint() 
     assert_eq!(fixture.lands(), 0);
 }
 
-/// The transaction manager returns at the first block; the runner settles at the configured
-/// depth and sends the same proved batch again if a reorg drops the block. A reorg that lowers
-/// the head below that block drops it at once: the RPC would not find the block, and waiting for
-/// the new branch to regrow would stall the batch.
+/// A reorg lowering the head below the landing block drops it at once; waiting for the new
+/// branch to regrow would stall the batch.
 #[tokio::test]
 async fn landing_settles_at_its_depth_and_is_sent_again_after_a_reorg() {
     let fixture = Fixture::new();
@@ -747,9 +725,7 @@ async fn landing_settles_at_its_depth_and_is_sent_again_after_a_reorg() {
     assert_eq!((control.prepares, control.proofs), (1, 1));
 }
 
-/// A cancelled request is never resubmitted. From its checkpoint a batch is rebuilt at most
-/// once per hold, and only one with another statement, as after the reference moves, is proved;
-/// a stalled finality that keeps the same reference keeps it waiting.
+/// A rebuild is proved only once its statement differs from the cancelled one.
 #[tokio::test]
 async fn cancelled_request_is_never_resubmitted() {
     let fixture = Fixture::new();
@@ -759,7 +735,6 @@ async fn cancelled_request_is_never_resubmitted() {
     fixture.set(|c| c.at_l1(51));
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
     assert_eq!(fixture.control.lock().unwrap().prepares, 1);
-    // The rebuilt batch still carries the cancelled statement: it is not proved.
     fixture.set(|c| c.at_l1(52));
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
     fixture.set(|c| c.at_l1(83));
@@ -777,8 +752,6 @@ async fn cancelled_request_is_never_resubmitted() {
     assert_eq!((control.prepares, control.proofs, control.lands.len()), (3, 2, 1));
 }
 
-/// A reorg whose new branch lands the same end restarts the count at the new branch's block
-/// instead of dropping the batch, so an exact run (`--land-to`) still settles.
 #[tokio::test]
 async fn a_new_branch_landing_the_same_end_restarts_the_confirmation_count() {
     let fixture = Fixture::new();
@@ -789,7 +762,6 @@ async fn a_new_branch_landing_the_same_end_restarts_the_confirmation_count() {
     });
     let mut runner = fixture.runner();
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-    // The new branch holds the same checkpoint, landed at its block 31.
     fixture.set(|c| {
         c.branch = 1;
         c.at_l1(31);
@@ -803,9 +775,6 @@ async fn a_new_branch_landing_the_same_end_restarts_the_confirmation_count() {
     assert_eq!(fixture.lands(), 1);
 }
 
-/// A snapshot that shows the batch's end but leaves with a reorg before the runner settles
-/// settles nothing, even at one confirmation: the step retries, and on the new branch, which
-/// lacks the landing, the kept proof lands again.
 #[tokio::test]
 async fn a_landing_seen_in_a_reorganized_snapshot_does_not_settle() {
     let fixture = Fixture::new();
@@ -833,8 +802,6 @@ async fn a_landing_seen_in_a_reorganized_snapshot_does_not_settle() {
     assert_eq!((control.proofs, control.lands.len()), (1, 1));
 }
 
-/// A reorg that keeps the landing block but drops the snapshot's head counts no confirmation
-/// from that head: the step retries, and the landing settles at its depth on the new branch.
 #[tokio::test]
 async fn a_landing_does_not_settle_on_a_reorganized_head() {
     let fixture = Fixture::new();
@@ -857,8 +824,6 @@ async fn a_landing_does_not_settle_on_a_reorganized_head() {
     assert_eq!(fixture.lands(), 1);
 }
 
-/// Every request cancelled from one checkpoint stays cancelled: one cancelled before another
-/// is not resubmitted when the batch comes back to it.
 #[tokio::test]
 async fn every_cancelled_request_of_a_checkpoint_is_remembered() {
     let fixture = Fixture::new();
@@ -892,9 +857,7 @@ async fn every_cancelled_request_of_a_checkpoint_is_remembered() {
     assert_eq!((control.proofs, control.lands.len()), (3, 1));
 }
 
-/// A landed checkpoint c at any height inside the batch's interval is accepted only when its
-/// three-word record recomputes the batch's cut leaf at index c - p - 1; at the batch's own
-/// parent height the record must be unchanged.
+/// A checkpoint c inside the interval must recompute the cut leaf at index c - p - 1.
 #[test]
 fn overlap_recomputes_the_leaf_at_c() {
     let fixture = Fixture::new();

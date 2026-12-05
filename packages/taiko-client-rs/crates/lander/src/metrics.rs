@@ -1,7 +1,5 @@
-//! Bounded Prometheus labels for landing progress, batches and retries.
-//!
-//! Transaction hashes belong in logs rather than metric labels. No collector contains key
-//! material, endpoint credentials, job hashes or arbitrary RPC error messages.
+//! Bounded Prometheus labels for landing progress, batches and retries. No label holds hashes,
+//! credentials or RPC error text.
 
 use std::sync::LazyLock;
 
@@ -60,8 +58,7 @@ struct Metrics {
     batch_blocks: IntGauge,
     /// Blobs in the current prepared batch.
     batch_blobs: IntGauge,
-    /// Encoded V6 payload size (version byte and compressed list) before blob field-element
-    /// coding.
+    /// Encoded V6 payload size before blob field-element coding.
     payload_bytes: IntGauge,
     /// Retry attempts by finite operational class.
     retries: IntCounterVec,

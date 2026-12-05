@@ -4,14 +4,10 @@ use alloy_primitives::{b256, hex};
 use protocol::shasta::constants::{TAIKO_DEVNET_CHAIN_ID, min_base_fee_for_chain};
 use std::collections::HashSet;
 
-/// Largest value of a `uint48` `extraData` field.
 const UINT48_MAX: u64 = (1 << 48) - 1;
-/// BFT time of the derived block, in seconds.
 const BFT_SECS: u64 = 1_760_000_105;
-/// Generation carried by the derived block.
 const GENERATION: u64 = 2;
 
-/// The `extraData` fields of an Etna block: the sharing byte 100 and the given values.
 fn extra(generation: u64, anchor: u64, miss_bitmap: u128) -> ExtraData {
     ExtraData { basefee_sharing_pctg: BASEFEE_SHARING_PCTG, generation, anchor, miss_bitmap }
 }
@@ -72,8 +68,7 @@ fn inputs<'a>(
     }
 }
 
-/// A header carrying exactly `e`'s fields and the Etna body commitments, with arbitrary
-/// execution results (which `check_header` does not inspect).
+/// A header carrying exactly `e`'s fields, with arbitrary execution results.
 fn header_for(e: &ExpectedHeader) -> Header {
     Header {
         number: e.number,
@@ -105,10 +100,6 @@ fn non_genesis_expected() -> ExpectedHeader {
     expected_header(&inputs(11, &p, &a, &params)).expect("derives")
 }
 
-// ---------------------------------------------------------------------------------------------
-// timestamp
-// ---------------------------------------------------------------------------------------------
-
 #[test]
 fn block_timestamp_parent_bound_wins() {
     assert_eq!(block_timestamp(100, 50, 60), 101);
@@ -130,10 +121,6 @@ fn block_timestamp_anchor_timestamp_wins() {
 fn block_timestamp_saturates_at_u64_max() {
     assert_eq!(block_timestamp(u64::MAX, 0, 0), u64::MAX);
 }
-
-// ---------------------------------------------------------------------------------------------
-// extraData
-// ---------------------------------------------------------------------------------------------
 
 #[test]
 fn extra_data_round_trips_29_bytes() {
@@ -174,9 +161,6 @@ fn extra_data_length_other_than_29_is_refused() {
     assert_eq!(decode_extra_data(&[]), Err(RuleViolation::ExtraDataLength { len: 0 }));
 }
 
-/// The prefix decoder, which serves before a block's ruleset is selected, reads the sharing byte,
-/// the generation and the anchor of any `extraData` of at least 13 bytes, whatever follows them,
-/// and refuses a shorter one or a sharing byte other than 100.
 #[test]
 fn extra_data_prefix_reads_13_bytes_and_leaves_the_rest_to_the_ruleset() {
     let bytes = encode_extra_data(&extra(GENERATION, 500, 1)).unwrap();
@@ -203,8 +187,6 @@ fn extra_data_prefix_reads_13_bytes_and_leaves_the_rest_to_the_ruleset() {
     ));
 }
 
-/// The base-fee sharing byte is a header field every Etna block carries as 100: a header with
-/// 99 there differs from the derived header, and no decoder accepts it either.
 #[test]
 fn pctg_99_is_a_header_mismatch() {
     let e = non_genesis_expected();
@@ -237,10 +219,6 @@ fn encode_extra_data_rejects_uint48_overflow() {
         Err(RuleViolation::ExtraDataOverflow { field: "anchor", value: u64::MAX })
     );
 }
-
-// ---------------------------------------------------------------------------------------------
-// expected_header
-// ---------------------------------------------------------------------------------------------
 
 #[test]
 fn expected_header_for_a_genesis_parent() {
@@ -294,10 +272,8 @@ fn expected_header_for_a_non_genesis_parent() {
 fn expected_header_applies_the_timestamp_rule() {
     let params = devnet();
     let p = parent(10);
-    // The anchor is newer than both the parent and BFT time.
     let a = anchor(500, BFT_SECS + 30);
     assert_eq!(expected_header(&inputs(11, &p, &a, &params)).unwrap().timestamp, BFT_SECS + 30);
-    // BFT time lags the parent.
     let a = anchor(500, 0);
     let late = ParentInfo { timestamp: BFT_SECS + 9, ..parent(10) };
     assert_eq!(expected_header(&inputs(11, &late, &a, &params)).unwrap().timestamp, BFT_SECS + 10);
@@ -311,8 +287,7 @@ fn expected_header_clamps_the_base_fee_to_the_minimum() {
     assert_eq!(e.base_fee, min_base_fee_for_chain(params.l2_chain_id));
 }
 
-/// The base fee `expected_header` derives at height 1,001 for a parent at 1,000 with a 30M gas
-/// limit, `gas_used`, `base_fee` and the parent's own interval `interval` s, on `chain_id`.
+/// The base fee derived at 1,001 for a 30M-gas-limit parent with the given values.
 fn etna_base_fee(chain_id: u64, base_fee: u64, gas_used: u64, interval: u64) -> u64 {
     let (a, params) = (anchor(500, 0), devnet());
     let p = ParentInfo {
@@ -330,13 +305,10 @@ fn etna_base_fee(chain_id: u64, base_fee: u64, gas_used: u64, interval: u64) -> 
     expected_header(&i).unwrap().base_fee
 }
 
-/// ENC-A-10a (vectors 10a.a..m): Etna blocks, S + 1 included, adjust the base fee for a 4 s
-/// target from the parent's own interval and header gas values, with every division floored and
-/// the result clamped to [minBaseFee, 1 gwei].
+/// ENC-A-10a vectors 10a.a..m.
 #[test]
 fn expected_header_base_fee_matches_the_enc_a_10a_vectors() {
     const MAINNET: u64 = 167_000;
-    // 10a.a..g at a 4 s or 8 s parent interval.
     assert_eq!(etna_base_fee(MAINNET, 100_000_000, 15_000_000, 4), 100_000_000, "10a.a");
     assert_eq!(etna_base_fee(MAINNET, 100_000_000, 30_000_000, 4), 112_500_000, "10a.b");
     assert_eq!(etna_base_fee(MAINNET, 100_000_000, 15_000_000, 8), 88_750_000, "10a.c");
@@ -344,7 +316,6 @@ fn expected_header_base_fee_matches_the_enc_a_10a_vectors() {
     assert_eq!(etna_base_fee(TAIKO_DEVNET_CHAIN_ID, 10_000_000, 0, 4), 8_750_000, "10a.e");
     assert_eq!(etna_base_fee(MAINNET, 10_000_000, 15_000_001, 4), 10_000_001, "10a.f");
     assert_eq!(etna_base_fee(MAINNET, 950_000_000, 30_000_000, 4), 1_000_000_000, "10a.g");
-    // 10a.k, 10a.l at a 2 s parent interval.
     assert_eq!(etna_base_fee(MAINNET, 100_000_000, 7_500_000, 2), 100_000_000, "10a.k");
     assert_eq!(etna_base_fee(MAINNET, 100_000_000, 15_000_000, 2), 106_250_000, "10a.l");
     // 10a.i: delta = 100,000,007 × 15M / 15M / 8 = 12,500,000.875 floors to 12,500,000.
@@ -364,8 +335,7 @@ fn expected_header_base_fee_matches_the_enc_a_10a_vectors() {
     );
 }
 
-/// ENC-A-10a (10a.h, 10a.j): the interval is the parent's timestamp minus the grandparent's, not
-/// the block's own, and `target` uses the parent header's full gas limit.
+/// ENC-A-10a (10a.h, 10a.j): the parent's interval and gas limit, not the block's.
 #[test]
 fn expected_header_base_fee_uses_the_parent_interval_and_gas_limit() {
     let (a, params) = (anchor(500, 0), devnet());
@@ -382,10 +352,8 @@ fn expected_header_base_fee_uses_the_parent_interval_and_gas_limit() {
         ..inputs(1_001, &p, &a, &params)
     };
     let e = expected_header(&i).unwrap();
-    // The block lands 8 s after its parent; the parent's own 4 s interval sets 10a.a's value.
     assert_eq!(e.timestamp - p.timestamp, 8);
     assert_eq!(e.base_fee, 100_000_000);
-    // A 45M parent gas limit moves the target: the derived fee follows the header value.
     let wide = ParentInfo { gas_limit: 45_000_000, ..p };
     let i = HeaderInputs {
         min_base_fee: min_base_fee_for_chain(167_000),
@@ -394,8 +362,7 @@ fn expected_header_base_fee_uses_the_parent_interval_and_gas_limit() {
     assert_ne!(expected_header(&i).unwrap().base_fee, 100_000_000);
 }
 
-/// ENC-A-10b (vector 10b.a): `mixHash = keccak256(abi.encode(bytes32(p.difficulty),
-/// uint256(b.number)))`, two 32-byte words, for a parent difficulty of 1,000,000 at block 12345.
+/// ENC-A-10b vector 10b.a.
 #[test]
 fn expected_header_mix_hash_matches_vector_10b_a() {
     let (a, params) = (anchor(500, 0), devnet());
@@ -446,10 +413,6 @@ fn expected_header_rejects_a_generation_beyond_uint48() {
         Err(RuleViolation::ExtraDataOverflow { field: "generation", value: UINT48_MAX + 1 })
     );
 }
-
-// ---------------------------------------------------------------------------------------------
-// check_header
-// ---------------------------------------------------------------------------------------------
 
 #[test]
 fn check_header_accepts_the_derived_header() {
@@ -511,9 +474,6 @@ fn check_header_rejects_every_single_field_mutation() {
     }
 }
 
-/// A proposer controls header fields such as `extraData` (up to the block size): a violation
-/// keeps at most [`HEADER_FIELD_DEBUG_MAX`] characters of a rendered value, so a hostile header
-/// cannot blow up error strings and log lines.
 #[test]
 fn header_field_violations_bound_a_huge_proposed_value() {
     let huge = Bytes::from(vec![0xab; 100_000]);
@@ -531,7 +491,6 @@ fn header_field_violations_bound_a_huge_proposed_value() {
     assert!(message.len() < 4 * HEADER_FIELD_DEBUG_MAX, "{} bytes", message.len());
 }
 
-/// Both rendered values are bounded; one of exactly the bound is kept whole.
 #[test]
 fn header_field_bounds_both_values() {
     let huge = Bytes::from(vec![0xcd; 1_000]);
@@ -571,10 +530,6 @@ fn check_header_reports_the_first_mismatch() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------
-// payload_attributes
-// ---------------------------------------------------------------------------------------------
-
 #[test]
 fn payload_attributes_mirror_the_expected_header() {
     let e = non_genesis_expected();
@@ -608,9 +563,6 @@ fn payload_attributes_mirror_the_expected_header() {
     assert_eq!(attrs.anchor_transaction, None);
 }
 
-/// A forced inclusion block's attributes carry its explicit transaction list (the EL builds
-/// from it alone) and mark the L1 origin forced; the list enters the payload id, every other
-/// field is the ordinary block's.
 #[test]
 fn payload_attributes_carry_a_forced_inclusion_tx_list() {
     let e = non_genesis_expected();
@@ -640,20 +592,12 @@ fn payload_attributes_id_depends_on_the_parent_hash() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------
-// anchor progress, back-pressure, generation
-// ---------------------------------------------------------------------------------------------
-
-/// `L1_0`, the Etna initialization block of the anchor progress tests.
 const L1_0: u64 = 50;
 
 #[test]
 fn anchor_progress_accepts_monotone_anchors_at_or_after_activation() {
-    // Same anchor as the parent, at L1_0.
     check_anchor_progress(L1_0, L1_0, L1_0).unwrap();
-    // A moving anchor.
     check_anchor_progress(55, 58, L1_0).unwrap();
-    // An unchanged anchor, however far the chain has advanced since it.
     check_anchor_progress(70, 70, L1_0).unwrap();
     check_anchor_progress(u64::MAX, u64::MAX, L1_0).unwrap();
 }
@@ -753,12 +697,7 @@ fn generation_matrix() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// planned stop
-// ---------------------------------------------------------------------------------------------
-
-/// START-10.1-14d: with `stopTime` set at its anchor, a block is invalid exactly when its
-/// parent's timestamp is at least `stopTime`, at any height.
+/// START-10.1-14d.
 #[test]
 fn planned_stop_boundary() {
     let stop_time = 1_760_000_100;
@@ -778,13 +717,8 @@ fn planned_stop_boundary() {
             "parent {number} at stopTime - 1"
         );
     }
-    // stopTime 0 means no stop.
     assert_eq!(check_rules_schedule(U256::ZERO, &parent(7), BFT_SECS), Ok(()));
 }
-
-// ---------------------------------------------------------------------------------------------
-// chain id
-// ---------------------------------------------------------------------------------------------
 
 #[test]
 fn chain_id_fits_cometbft_max_len() {
@@ -792,11 +726,6 @@ fn chain_id_fits_cometbft_max_len() {
     assert_eq!(MAX_CHAIN_ID_LEN, 50);
 }
 
-// ---------------------------------------------------------------------------------------------
-// labels
-// ---------------------------------------------------------------------------------------------
-
-/// One value of every [`RuleViolation`] variant.
 fn every_violation() -> Vec<RuleViolation> {
     let all = vec![
         RuleViolation::UnsupportedRuleset { rules: 1 },

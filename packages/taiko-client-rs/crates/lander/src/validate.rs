@@ -36,7 +36,7 @@ pub enum ValidationError {
     /// Authenticated content selects a ruleset this software cannot interpret yet.
     #[error("ruleset {rules} is unsupported; upgrade the lander to continue")]
     UnsupportedRuleset {
-        /// Monotonically assigned protocol ruleset selected by the block's own anchor.
+        /// Ruleset selected by the block's own anchor.
         rules: u64,
     },
     /// An Etna envelope is malformed or violates witness/schedule/header rules.
@@ -47,28 +47,24 @@ pub enum ValidationError {
 /// Validated execution and witness facts of one certified block.
 #[derive(Clone, Debug)]
 pub struct BlockFacts {
-    /// Exact decoded envelope, without rewriting its transaction bytes.
+    /// Decoded envelope, transaction bytes unchanged.
     pub envelope: EtnaEnvelope,
-    /// The block's own anchor, independently of a later landing reference.
+    /// The block's own anchor.
     pub anchor: AnchorState,
-    /// Parent facts to consume when validating the next execution header.
+    /// Parent facts for validating the next execution header.
     pub parent: ParentInfo,
-    /// Provisional pure-rule decision for the parent's queue cursor. `NeedsSkip` requires
-    /// asynchronous Engine checking before the lander may authenticate cursor advancement;
-    /// the current dummy proof does not independently establish guest execution.
+    /// Provisional decision for the parent's queue cursor; `NeedsSkip` still requires an Engine
+    /// check before the cursor advance is authenticated.
     pub forced: abci::forced::ForcedDecision,
-    /// Consensus-derived singleton attributes, authenticated before asynchronous checking.
+    /// Consensus-derived header attributes.
     pub expected: rules::ExpectedHeader,
 }
 
-/// Authenticate canonical precommits with distinct signers and strict `> 2/3` signed power.
+/// Authenticates precommits in validator order, with distinct signers and strictly more than 2/3
+/// of the power. Nil votes are verified but add no power.
 ///
-/// The timestamp, round, block id, height and chain id all enter CometBFT's canonical
-/// length-delimited vote sign bytes. Nil votes are verified but contribute no block power.
-/// Absent slots contribute no power. Signatures must follow the authenticated validator order.
-/// Native stock secp256k1eth verification enforces low-S recoverable signatures and authorized
-/// Ethereum addresses; every future proof guest must preserve these exact checks. The header's
-/// `validators_hash` must commit `validators`.
+/// secp256k1eth verification enforces low-S signatures and authorized addresses; a proof guest
+/// must preserve these exact checks.
 pub fn verify_commit(
     commit: &Commit,
     header: &tendermint::block::Header,
@@ -179,10 +175,9 @@ pub fn commit_hash(commit: &Commit) -> Hash {
     )
 }
 
-/// Stock CometBFT's 64-KiB part commitment over the original block protobuf.
+/// CometBFT's 64-KiB part commitment over the original block protobuf.
 ///
-/// Never reconstruct this witness through the `tendermint` crate's domain adapter: that adapter
-/// changes evidence powers, nil vote block ids and nested light-client validator set encodings.
+/// Never rebuild the protobuf through the `tendermint` domain adapter: it alters evidence bytes.
 pub fn block_parts(block: &RawBlock) -> tendermint::block::parts::Header {
     let bytes = block.encode_to_vec();
     let parts = bytes.chunks(65_536).map(<[u8]>::to_vec).collect::<Vec<_>>();
@@ -203,11 +198,10 @@ pub fn verify_body(
     verify_body_at_origin(pair, expected_height, parent_el_hash, 0)
 }
 
-/// Recomputes every CometBFT body commitment and checks its decoded EL height/parent link;
-/// empty consensus ancestry is permitted only at the fixed origin + 1.
+/// Recomputes every CometBFT body commitment and checks the EL height and parent link; an empty
+/// LastCommit is allowed only at origin + 1.
 ///
-/// This is also necessary for an already-landed checkpoint: a genuine certificate signs the
-/// header's roots, not an arbitrary body an RPC response happens to return beside it.
+/// Needed even for a landed checkpoint: a certificate signs the header, not the RPC's body.
 pub fn verify_body_at_origin(
     pair: &CertifiedBlock,
     expected_height: u64,
@@ -274,10 +268,8 @@ pub fn verify_body_at_origin(
     Ok(envelope)
 }
 
-/// Verifies one body's commitments plus its BFT ancestry against the preceding certificate.
-///
-/// A previous pair may be absent only at height one. Certificate verification remains a
-/// separate operation using the independently authenticated signing set.
+/// Verifies a body's commitments and its link to the previous certificate (absent only at
+/// height one). Does not verify the certificate itself.
 pub fn verify_structure(
     pair: &CertifiedBlock,
     previous: Option<&CertifiedBlock>,
@@ -287,7 +279,7 @@ pub fn verify_structure(
     verify_structure_at_origin(pair, previous, expected_height, parent_el_hash, 0)
 }
 
-/// Verifies BFT ancestry with an empty LastCommit only at the authenticated generation start.
+/// As [`verify_structure`], allowing an empty LastCommit only at `origin_height + 1`.
 pub fn verify_structure_at_origin(
     pair: &CertifiedBlock,
     previous: Option<&CertifiedBlock>,
@@ -311,42 +303,35 @@ pub fn verify_structure_at_origin(
 pub struct EnvelopeContext<'a> {
     /// Whole seconds of the CometBFT block timestamp.
     pub bft_time_secs: u64,
-    /// Original proposer from the certified CometBFT block header.
+    /// Proposer from the block header.
     pub proposer: tendermint::account::Id,
     /// The set that signs the block, in CometBFT order.
     pub signers: &'a [ValEntry],
-    /// The set that signs the parent, in CometBFT order: the validators the block's LastCommit
-    /// lists. Empty at a generation's first block, which has no LastCommit.
+    /// The set that signs the parent, in CometBFT order; empty at a generation's first block.
     pub parent_signers: &'a [ValEntry],
-    /// The `missBitmap` the block's LastCommit gives ([`missing_validators`]) with the
-    /// key-to-seat words of the parent's post-state; 0 at a generation's first block.
+    /// The block's `missBitmap`; 0 at a generation's first block.
     pub miss_bitmap: u128,
-    /// Execution facts of the authenticated parent.
+    /// Execution facts of the parent.
     pub parent: &'a ParentInfo,
-    /// Exact historic anchor consumed by that parent.
+    /// The parent's anchor.
     pub parent_anchor: &'a AnchorState,
-    /// Authenticated recovery generation.
+    /// Recovery generation.
     pub generation: u64,
-    /// Fixed independently authenticated generation origin.
+    /// Generation origin; `None` for generation zero.
     pub recovery: Option<&'a abci::recovery::RecoveryOrigin>,
-    /// Authenticated genesis record of the Inbox: the start write, generation 0's origin height
-    /// and anchor floor.
+    /// The Inbox genesis record.
     pub genesis: &'a GenesisRecord,
-    /// The forced inclusion delay and `maxAnchorAge` of the generation's origin record, never
-    /// Inbox slot 282's.
+    /// Timing from the generation's origin record, never Inbox slot 282.
     pub timing: abci::GenerationTiming,
-    /// Shared chain constants.
+    /// Chain constants.
     pub params: &'a ChainParams,
-    /// The forced inclusion cursor after the parent: the queue entries the chain has consumed.
+    /// The forced inclusion cursor after the parent.
     pub forced_cursor: u64,
 }
 
-/// The checks of [`verify_envelope`] that select the block's ruleset and stop
-/// ([`abci::app::select_block_rules`]), none of which reads staking state; returns the anchor
-/// the block carries, for [`verify_selected_envelope`]. A caller that reads the parent's staking
-/// words for the block's `missBitmap` runs this first, so a block under a ruleset this software
-/// lacks reports [`ValidationError::UnsupportedRuleset`] before that read.
-/// `context.miss_bitmap` and `context.proposer` are not read.
+/// The ruleset-selecting checks of [`verify_envelope`], which read no staking state; returns the
+/// block's anchor. Run before reading staking words so an unsupported ruleset is reported first.
+/// Ignores `context.miss_bitmap` and `context.proposer`.
 pub fn select_envelope_rules(
     envelope: &EtnaEnvelope,
     context: EnvelopeContext<'_>,
@@ -361,7 +346,7 @@ pub fn select_envelope_rules(
     .map_err(validation_error)
 }
 
-/// The committed chain `context` describes, as the ABCI app's block rules take it.
+/// `context` as the ABCI app's block rules take it.
 fn chain_context<'a>(context: &EnvelopeContext<'a>) -> ChainContext<'a> {
     ChainContext {
         recovery: context.recovery,
@@ -386,11 +371,8 @@ fn validation_error(rejection: abci::app::Rejection) -> ValidationError {
     }
 }
 
-/// The validators of `parent_signers`, the set that signs the parent, that `last_commit`, the
-/// block's LastCommit, lists without a commit for the parent block (an absent or nil entry), in
-/// CometBFT order ([`abci::miss::missing_addresses`]): as in stock CometBFT, its i-th entry is the
-/// i-th validator's. The caller has verified `last_commit` against `parent_signers`, so the two
-/// have one entry per validator; another count is a [`ValidationError::Certificate`].
+/// The validators of `parent_signers` whose `last_commit` entry is absent or nil, in CometBFT
+/// order. A count mismatch is a [`ValidationError::Certificate`].
 pub fn missing_validators(
     last_commit: &Commit,
     parent_signers: &Validators,
@@ -414,13 +396,10 @@ pub fn missing_validators(
     })
 }
 
-/// Validates the envelope with the ABCI app's own block rules ([`abci::app::validate_block`])
-/// on the authenticated parent and chain context, its `extraData` `missBitmap` against
-/// [`EnvelopeContext::miss_bitmap`].
+/// Validates the envelope with the ABCI app's own block rules ([`abci::app::validate_block`]).
 ///
-/// The forced inclusion rule runs last, on the parent's cursor and the block's anchor: it
-/// verifies the entry proof and checks the block's first transaction, or the carried skip
-/// preimage, against the entry's calldata `txHash`, but executes nothing.
+/// The forced inclusion check compares the first transaction or skip preimage with the entry's
+/// `txHash` but executes nothing.
 pub fn verify_envelope(
     envelope: EtnaEnvelope,
     context: EnvelopeContext<'_>,
@@ -429,9 +408,8 @@ pub fn verify_envelope(
     verify_selected_envelope(envelope, context, anchor)
 }
 
-/// The rest of [`verify_envelope`] once [`select_envelope_rules`] selected the block's ruleset
-/// and stop under the same `context` and returned `anchor`
-/// ([`abci::app::validate_selected_block`]): the anchor witness is not verified again.
+/// The rest of [`verify_envelope`] after [`select_envelope_rules`] returned `anchor` under the
+/// same `context`; the anchor witness is not verified again.
 pub fn verify_selected_envelope(
     envelope: EtnaEnvelope,
     context: EnvelopeContext<'_>,
@@ -703,8 +681,7 @@ mod tests {
         );
     }
 
-    /// A `BlockIdFlagCommit` slot for validator `index` holding its signature over a vote of
-    /// `vote_type`, `round` and `block_id` at the commit's height.
+    /// A `BlockIdFlagCommit` slot for validator `index` signing the given vote.
     fn signed_slot(
         pair: &CertifiedBlock,
         committee: &FixtureCommittee,
@@ -740,11 +717,7 @@ mod tests {
         }
     }
 
-    /// PROOF-6.2-17 (vectors 17.m..q): only the precommits of one round for the block's BlockID,
-    /// with the commit's part-set header, count. Prevotes, precommits of several rounds that only
-    /// together pass 2/3, a nil or other-block precommit presented as a commit vote, and votes
-    /// for the header hash under another part-set header are refused; a commit of a later round
-    /// than the successor's LastCommit is accepted.
+    /// PROOF-6.2-17 (vectors 17.m..q).
     #[test]
     fn commit_rule_counts_one_round_of_precommits_for_the_block_id() {
         const CHAIN: &str = "etna-rFfVfgyjbP1zElufI3Hsqar8zT_q-s2n_fB74bWyvP4";
@@ -762,9 +735,8 @@ mod tests {
                 .collect();
             block
         };
-        // 17.m: prevotes of every validator for the block's BlockID.
         assert!(verify(&all(Type::Prevote, 0, Some(id))).is_err(), "17.m");
-        // 17.n: one precommit of round 0 and two of round 1, under either round.
+        // 17.n: rounds that only pass 2/3 together.
         for round in [0u16, 1] {
             let mut block = original.clone();
             block.commit.round = round.into();
@@ -784,7 +756,6 @@ mod tests {
                 .collect();
             assert!(verify(&block).is_err(), "17.n under round {round}");
         }
-        // 17.o: a nil precommit, or one for another BlockID, presented as a vote for the block.
         let other = tendermint::block::Id { hash: Hash::Sha256([7; 32]), ..id };
         for vote in [None, Some(other)] {
             let mut block = original.clone();
@@ -792,7 +763,6 @@ mod tests {
                 signed_slot(&block, &committee, &keys, 2, Type::Precommit, 0, vote);
             assert!(verify(&block).is_err(), "17.o {vote:?}");
         }
-        // 17.p: precommits for the header hash with another part-set header.
         let parts = tendermint::block::parts::Header::new(
             id.part_set_header.total + 1,
             id.part_set_header.hash,
@@ -800,14 +770,13 @@ mod tests {
         .unwrap();
         let moved = tendermint::block::Id { part_set_header: parts, ..id };
         assert!(verify(&all(Type::Precommit, 0, Some(moved))).is_err(), "17.p");
-        // 17.q: a complete commit of round 2 serves as well as the round-0 one.
+        // 17.q: a later-round commit is accepted.
         let mut later = all(Type::Precommit, 2, Some(id));
         later.commit.round = 2u16.into();
         verify(&later).unwrap();
     }
 
-    /// Anchor freshness, inclusive: block 1 of the fixture is at 101 s and its anchor (L1 block
-    /// 10) at 10 s, an anchor age of 91 s.
+    /// Block 1 is at 101 s and its anchor at 10 s: age 91 s, limit inclusive.
     #[test]
     fn stale_anchor_block_is_rejected() {
         let fixture = crate::test_utils::consensus_mpt::Fixture::new(0, 1);
@@ -854,7 +823,6 @@ mod tests {
         );
     }
 
-    /// Shared validation uses the certified header proposer and authenticated epoch payout.
     #[test]
     fn validate_certified_proposer_payout_and_unknown_proposer() {
         let fixture = crate::test_utils::consensus_mpt::Fixture::new(0, 1);
@@ -878,7 +846,6 @@ mod tests {
             bft_time_secs: 101,
             proposer,
             signers: &signers,
-            // Block 1 has no LastCommit.
             parent_signers: &[],
             miss_bitmap: 0,
             parent: &parent,
@@ -922,7 +889,7 @@ mod tests {
             Err(ValidationError::Commitment("evidence"))
         ));
         assert!(verify_structure(&original, None, 1, B256::repeat_byte(4)).is_err());
-        // The lander leaves app_hash, which commits the validator state, unchecked (PROOF-6.2-42).
+        // The lander leaves app_hash unchecked (PROOF-6.2-42).
         let mut block = original.clone();
         block.block.header.app_hash = vec![0; 32].try_into().unwrap();
         crate::test_utils::consensus::resign(&mut block, &committee, &keys);

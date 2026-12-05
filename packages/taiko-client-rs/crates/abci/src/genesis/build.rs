@@ -1,6 +1,5 @@
-//! The `abci-genesis` builder: reads the Ethereum-final genesis record and generation 0's origin
-//! fallback key list from the node's own L1, checks them as `InitChain` will, and assembles the
-//! CometBFT genesis document.
+//! The `abci-genesis` builder: reads the final genesis record and origin fallback keys from the
+//! node's own L1, checks them as `InitChain` will, and assembles the CometBFT genesis document.
 
 use super::{GenesisDoc, GenesisError, GenesisWitness, verify_context};
 use crate::{
@@ -15,22 +14,8 @@ use crate::{
 
 /// Builds the CometBFT genesis of the initialized Etna chain from the node's own L1.
 ///
-/// In order: reads, unproven, the Inbox's `migrationState` and genesis word at the L1
-/// `finalized` block and requires `ETNA_ACTIVE` ([`GenesisError::NotActive`]); requires the
-/// initialization block `L1_0` to be at most that block ([`GenesisError::InitializationNotFinal`]);
-/// takes the canonical header of `L1_0` and the Inbox proofs of `genesis_slots()` there, and
-/// verifies them as `InitChain` will (the record must name the same `L1_0`, and the
-/// configuration hash must be the built-in one); then obtains, at `L1_0`, the fallback key list
-/// whose hash generation 0's origin record holds ([`fetch_fallback_keys`]: `getFallbackKeys()`
-/// there, else the list's `FallbackKeysUpdated` log at or below `L1_0`). A list the own L1 cannot
-/// give is [`GenesisError::FallbackKeysUnavailable`], a failed log query
-/// [`GenesisError::L1`].
-///
-/// The document uses the 48-byte deployment-domain chain ID, `initial_height = S + 1`,
-/// `genesis_time` = the `L1_0` timestamp, the list's keys in ascending order, each at voting
-/// power 1, as validators and the genesis witness as `app_state`. Nothing in it is trusted:
-/// `InitChain` re-verifies all of it against each node's own L1 and accepts the validators only
-/// when their list hashes to the origin record's `fallbackKeysHash`.
+/// The Inbox status and `L1_0` are read unproven at the `finalized` block only to locate the
+/// proofs; `InitChain` re-verifies everything against each node's own L1.
 pub async fn build_genesis<L: L1Source + ?Sized>(
     l1: &L,
     params: &ChainParams,
@@ -79,11 +64,7 @@ mod tests {
         test_utils::{Fixture, GenesisSpec, L1Call, fallback_list, serve_fallback_keys},
     };
 
-    /// The `InitChain` request CometBFT sends for `doc`: the document is parsed as a CometBFT
-    /// native genesis file (with the application parser), the validators carry their secp256k1eth
-    /// keys and powers, and `app_state` is passed on as its raw JSON bytes. The request passes
-    /// through the ABCI protobuf conversion, as the server's wire decoder does: JSON's explicit
-    /// vote extension height zero becomes the typed request's disabled `None` value.
+    /// The `InitChain` request CometBFT sends for `doc`.
     fn init_chain_from(doc: &GenesisDoc) -> InitChain {
         let genesis: GenesisDoc = serde_json::from_str(&doc.to_json_pretty()).unwrap();
         InitChain {
@@ -104,8 +85,6 @@ mod tests {
         }
     }
 
-    /// The built genesis is the fixture's: same witness, validators, chain id and heights, and
-    /// `InitChain` accepts it.
     #[tokio::test]
     async fn built_genesis_initializes_the_chain() {
         let fx = Fixture::genesis(3);
@@ -129,7 +108,6 @@ mod tests {
         assert_eq!(app.state(), Some(&fx.expected_state()));
     }
 
-    /// The record is read at the finalized block, the witness and the origin list at `L1_0`.
     #[tokio::test]
     async fn reads_the_record_at_finalized_and_the_proofs_at_l1_0() {
         let fx = Fixture::build(GenesisSpec::new(2));
@@ -157,9 +135,7 @@ mod tests {
         assert_eq!(calls.len(), 6, "{calls:?}");
     }
 
-    /// The validators are the keys of the list whose hash generation 0's origin record holds, in
-    /// ascending order, each at power 1, even when the Inbox has since stored another list: that
-    /// one is not the origin's, so the list comes from its `FallbackKeysUpdated` log at `L1_0`.
+    /// A list replaced since `L1_0` comes from its `FallbackKeysUpdated` log.
     #[tokio::test]
     async fn genesis_builder_emits_the_list_whose_hash_the_origin_holds() {
         let fx = Fixture::build(GenesisSpec::new(4));
@@ -182,8 +158,6 @@ mod tests {
         assert_eq!(build_genesis(&l1, &fx.params).await.unwrap(), doc);
     }
 
-    /// An own L1 that gives no list with the origin's hash leaves the origin list unavailable;
-    /// a failed log query is an L1 error.
     #[tokio::test]
     async fn an_unobtainable_origin_list_is_unavailable() {
         let fx = Fixture::genesis(2);
@@ -200,8 +174,6 @@ mod tests {
         assert!(matches!(err, GenesisError::L1(L1Error::Rpc(_))), "{err:?}");
     }
 
-    /// The Inbox's configuration hash must be the one of the built-in L2 chain id, staking proxy
-    /// and U: another staking address does not open it.
     #[tokio::test]
     async fn another_staking_address_misses_the_configuration_hash() {
         let fx = Fixture::genesis(1);
@@ -232,7 +204,6 @@ mod tests {
         let fx = Fixture::build(GenesisSpec::new(1));
         let l1 = fx.l1();
         let l1_0 = fx.genesis.l1_0;
-        // An Inbox at the finalized block claiming a later initialization block.
         fx.plant_l1_block(&l1, l1_0 - 1, &fx.inbox);
         l1.set_finalized(l1_0 - 1);
         let err = build_genesis(&l1, &fx.params).await.unwrap_err();
@@ -261,7 +232,6 @@ mod tests {
         );
     }
 
-    /// An own L1 node answering the header request for `L1_0` with another block's header.
     #[tokio::test]
     async fn a_header_of_another_l1_block_is_rejected() {
         let fx = Fixture::genesis(1);
@@ -286,7 +256,6 @@ mod tests {
         assert!(matches!(err, GenesisError::L1(L1Error::Rpc(_))), "{err:?}");
     }
 
-    /// A generation-1 Inbox yields a `-g1` chain id, which `InitChain` accepts.
     #[tokio::test]
     async fn recovery_generation_cannot_build_fresh_genesis() {
         let fx = Fixture::build(GenesisSpec { recovery_generation: 1, ..GenesisSpec::new(1) });

@@ -1,17 +1,8 @@
 //! The persisted app state and its atomic file store.
 //!
-//! [`AppState`] is everything `FinalizeBlock` needs besides the envelope and the EL: the chain
-//! identity, the genesis record, the committed parent, its anchor facts, the forced
-//! inclusion cursor and CometBFT's validator state. `Commit` persists it
-//! with [`Store::save`]: the JSON is written to `abci-state.json.tmp`, fsynced, renamed over
-//! `abci-state.json` and the directory fsynced, so a crash leaves either the old or the new
-//! state, never a torn file.
-//!
-//! The per-height records written before that state (the committed Comet block IDs, the
-//! validator updates, the validator-state snapshots and the finalized execution blocks) live in
-//! append-only segment logs of [`SEGMENT_HEIGHTS`] heights per file ([`SegmentLog`]), pruned
-//! below the committed anchor's checkpoint, so the store holds a bounded number of files at any
-//! unsettled limit.
+//! `Commit` saves [`AppState`] by write, fsync, rename and directory fsync, so a crash leaves the
+//! old or the new state. Per-height records live in [`SegmentLog`]s pruned below the anchor's
+//! checkpoint.
 
 use std::{
     collections::BTreeMap,
@@ -62,29 +53,20 @@ pub struct AppState {
     pub chain_id: String,
     /// Recovery generation authenticated in the deployment domain.
     pub generation: u64,
-    /// The authenticated recovery boundary: `None` exactly at generation zero. Always written
-    /// (`null` at generation zero) and required: `deserialize_with` stops serde from reading a
-    /// missing key as `None`.
+    /// The authenticated recovery boundary: `None` exactly at generation zero. Required:
+    /// `deserialize_with` stops serde from reading a missing key as `None`.
     #[serde(deserialize_with = "Option::deserialize")]
     pub recovery: Option<RecoveryOrigin>,
-    /// The EL block a checkpoint import installed this store at (DATA-5.4-4): the landed
-    /// checkpoint s and ELHash(s), whose header and state the own EL keeps serving
-    /// (DATA-5.4-6); `None` for a store `InitChain` started at its generation's origin. The EL
-    /// reconciliation at every CometBFT handshake, the first `Info` or `FinalizeBlock` on each
-    /// new set of ABCI connections, checks it ([`App::new`](crate::App::new) checks only that it
-    /// lies above the origin and at or below the committed head). Always written and required,
-    /// like `recovery`.
+    /// The landed checkpoint s and ELHash(s) a checkpoint import installed this store at
+    /// (DATA-5.4-4); `None` for a store started by `InitChain`. Required, like `recovery`.
     #[serde(deserialize_with = "Option::deserialize")]
     pub execution_floor: Option<ExecutionFloor>,
-    /// Inbox account authenticated at genesis. Required so a restart cannot switch contracts;
-    /// state files written without this binding are refused rather than migrated implicitly.
+    /// Inbox account authenticated at genesis, so a restart cannot switch contracts.
     pub inbox: Address,
     /// The Etna genesis record verified at `InitChain`.
     pub genesis: GenesisRecord,
-    /// The forced inclusion delay and maximum anchor age every block of the generation is checked
-    /// with: the fifth word of the generation's origin record, generation 0's or the recovery
-    /// origin's ([`RecoveryOrigin::timing`]), never Inbox slot 282. A required field: a state
-    /// file without it is refused (no migration).
+    /// The generation's forced inclusion delay and maximum anchor age, from its origin record
+    /// ([`RecoveryOrigin::timing`]), never Inbox slot 282.
     pub timing: GenerationTiming,
     /// Logical EL boundary (== `parent.number`); the Etna start S or c before the first generation
     /// commit.
@@ -95,34 +77,19 @@ pub struct AppState {
     pub parent: ParentInfo,
     /// The L1 anchor of the last committed block and the Inbox facts proven at it.
     pub anchor: AnchorState,
-    /// The forced inclusion cursor `c(last_height)`: how many queue entries the chain's blocks
-    /// have consumed (0 at deployment, the retained landing cursor at recovery). The next block
-    /// may consume only entry `forced_cursor`. A required field: a state file without it is
-    /// refused (no migration).
+    /// The forced inclusion cursor `c(last_height)`: the next block may consume only entry
+    /// `forced_cursor`.
     pub forced_cursor: u64,
-    /// CometBFT's validator state after `last_height` (its `height` is `last_height`): the
-    /// generation's genesis state, advanced by every committed height's validator updates. A
-    /// required field: a state file without it is refused (no migration).
+    /// CometBFT's validator state after `last_height` (its `height` is `last_height`).
     pub val_state: ValState,
-    /// The set that signs `last_height`, in CometBFT order: the validators the next block's
-    /// LastCommit lists. `FinalizeBlock` sets it to the replica's current set before advancing
-    /// [`AppState::val_state`]; it is empty at a generation's origin, whose first block has no
-    /// LastCommit. A required field: a state file without it is refused (no migration).
+    /// The set that signs `last_height`, in CometBFT order (the next block's LastCommit); empty
+    /// at a generation's origin.
     pub parent_signers: Vec<ValEntry>,
-    /// Where the sets that sign `last_height + 1` and `last_height + 2` come from:
-    /// [`AppState::val_state`]'s current and next sets. The origin record's fallback keys sign
-    /// a generation's first two blocks ([`Signers::origin`]); `FinalizeBlock(H)` shifts the pair
-    /// by one and records where the set it decided for H + 2 comes from; a checkpoint import at s
-    /// installs the pair for s + 1 and s + 2 as far as it can tell. A node-local record
-    /// outside the app hash, which `/status` and `/signers` report. A required field: a state
-    /// file without it is refused (no migration).
+    /// Where the sets that sign `last_height + 1` and `last_height + 2` come from. Node-local,
+    /// outside the app hash.
     pub signers: Signers,
-    /// The fallback key lists the node holds, keyed by their hash, each hashing to its key, so
-    /// a list is obtained from the own L1 once. Every generation starts with its origin record's
-    /// list. Each `FinalizeBlock` keeps only the list the block's anchor proves, when the node
-    /// holds it, and a recovery origin record's, which [`App::new`](crate::App::new) requires:
-    /// at most two. A node-local cache outside the app hash. A required field: a state file
-    /// without it is refused (no migration).
+    /// The fallback key lists the node holds, keyed by hash: at most the anchor-proven list and
+    /// a recovery origin's. Node-local cache, outside the app hash.
     pub fallback_keys: BTreeMap<B256, FallbackKeys>,
 }
 
@@ -145,11 +112,8 @@ impl Signers {
     }
 }
 
-/// Where one signing set comes from: the usable candidate snapshot, named by its snapshot height,
-/// or the fallback key list, named by its hash and the reason it signs. A decided set also
-/// carries the candidate's stored total stake and the minimum total stake it was held to,
-/// whichever source won. Facts a set lacks are `None` (`null` in JSON); every field is written
-/// and required.
+/// Where one signing set comes from: the candidate snapshot or the fallback key list. Facts a set
+/// lacks are `None` (`null` in JSON); every field is required.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignerStatus {
@@ -158,19 +122,14 @@ pub struct SignerStatus {
     /// Why the fallback key list signs; `None` when the candidate signs.
     #[serde(deserialize_with = "Option::deserialize")]
     pub fallback_reason: Option<FallbackReason>,
-    /// The candidate's `snapshotHeight` when it signs: the height H whose block-start call
-    /// stored it and whose `FinalizeBlock` decided it for H + 2.
+    /// The candidate's `snapshotHeight` H when it signs; decided at H for H + 2.
     #[serde(deserialize_with = "Option::deserialize")]
     pub snapshot_height: Option<u64>,
-    /// The stored `snapshotTotalStake` of the candidate snapshot in the deciding block's
-    /// post-state, read whether or not the candidate signs; `None` at a generation's origin,
-    /// whose two sets no snapshot decides, when the minimum total stake is `2^256 − 1`, which
-    /// decides without reading the snapshot, and for the set that signs s + 1 after a checkpoint
-    /// import at s, which holds no post-state of s − 1.
+    /// The candidate's stored `snapshotTotalStake`, read whether or not it signs; `None` when no
+    /// snapshot was read (origin, `MinTotalStakeMax`, s + 1 after an import).
     #[serde(deserialize_with = "Option::deserialize")]
     pub total_stake: Option<U256>,
-    /// The `minTotalStake` the deciding block's anchor proves, which the candidate's total stake
-    /// must reach; `None` at a generation's origin.
+    /// The `minTotalStake` the deciding block's anchor proves; `None` at a generation's origin.
     #[serde(deserialize_with = "Option::deserialize")]
     pub min_total_stake: Option<U256>,
     /// The hash of the fallback key list that signs, each key at power 1.
@@ -194,8 +153,7 @@ impl SignerStatus {
         }
     }
 
-    /// The usable candidate snapshot of `snapshot_height` with `size` members and the stored
-    /// total stake `total_stake`, which reaches `min_total_stake`.
+    /// The usable candidate snapshot of `snapshot_height`.
     pub fn candidate(
         snapshot_height: u64,
         total_stake: U256,
@@ -213,9 +171,8 @@ impl SignerStatus {
         }
     }
 
-    /// The fallback key list `keys`, signing because the minimum total stake is `2^256 − 1`,
-    /// which leaves no candidate usable whatever L2 state holds: the snapshot is not read, so no
-    /// total stake is recorded.
+    /// The fallback key list `keys`, signing because the minimum total stake is `2^256 − 1`; the
+    /// snapshot is not read, so no total stake is recorded.
     pub fn min_total_stake_max(keys: &FallbackKeys) -> Self {
         Self {
             fallback_reason: Some(FallbackReason::MinTotalStakeMax),
@@ -224,8 +181,7 @@ impl SignerStatus {
         }
     }
 
-    /// The fallback key list `keys`, signing because the candidate snapshot, of stored total
-    /// stake `total_stake`, is not usable under `min_total_stake` for the reason `cause`.
+    /// The fallback key list `keys`, signing because the candidate is unusable for `cause`.
     pub fn fallback(
         keys: &FallbackKeys,
         cause: Unusable,
@@ -245,8 +201,7 @@ impl SignerStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FallbackReason {
-    /// The set signs one of a generation's first two blocks, which its origin record's fallback
-    /// keys sign whatever the candidate is.
+    /// The set signs one of a generation's first two blocks.
     GenerationOrigin,
     /// The minimum total stake is `2^256 − 1` ([`Unusable::MinTotalStakeMax`]).
     MinTotalStakeMax,
@@ -257,10 +212,8 @@ pub enum FallbackReason {
     BelowMinTotalStake,
     /// The candidate's records form no valid set ([`Unusable::InvalidSet`]).
     InvalidSet,
-    /// The set signs s + 1 on a node that imported the checkpoint s, and the import cannot
-    /// tell why: s − 1 decided it, and the import holds no post-state of s − 1. It lasts until
-    /// s + 1 commits. A candidate with exactly the list's keys, each at power 1, would sign as
-    /// the same set and is reported as the list too.
+    /// The set signs s + 1 after a checkpoint import at s, which holds no post-state of s − 1 to
+    /// tell why. A candidate equal to the list is reported as the list too.
     Imported,
 }
 
@@ -299,9 +252,7 @@ impl From<Unusable> for FallbackReason {
     }
 }
 
-/// The oldest EL block a checkpoint-imported store holds with its state: the landed checkpoint
-/// s and its EL hash (DATA-5.4-4). The import's AppHash at s is appHash of that hash and the
-/// validator state derived for s (CONS-3.1-8), not the bare EL hash.
+/// The oldest EL block a checkpoint-imported store holds with its state (DATA-5.4-4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionFloor {
@@ -317,9 +268,8 @@ impl AppState {
         self.recovery.as_ref().map_or(self.genesis.genesis_height, |origin| origin.height)
     }
 
-    /// The lowest height whose committed Comet block ID checkpoint trust may still read: the
-    /// committed anchor's checkpoint. Back-pressure keeps `last_height` within the unsettled
-    /// cap of it, so the retained IDs stay bounded.
+    /// The lowest height whose Comet block ID checkpoint trust may still read: the committed
+    /// anchor's checkpoint.
     pub fn comet_history_floor(&self) -> u64 {
         self.anchor.inbox.last_checkpoint_height
     }
@@ -338,8 +288,7 @@ impl AppState {
 /// Why the state could not be loaded or saved.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    /// A checkpoint import installs only a landed state with its execution floor at s, and
-    /// never over a different installed state.
+    /// A checkpoint import was refused.
     #[error("checkpoint import refused: {0}")]
     Import(&'static str),
     /// A filesystem operation failed.
@@ -365,9 +314,7 @@ pub enum StoreError {
     /// Replaying a committed height produced a different Comet block ID.
     #[error("conflicting durable Comet block hash at height {0}")]
     CometConflict(u64),
-    /// A committed Comet block ID record fails its hash, holds no 32-byte hash or may lie in a
-    /// damaged region of its segment. Unlike the records a node recomputes, it is never read as
-    /// absence.
+    /// A committed Comet block ID record does not load; never read as absence.
     #[error("corrupt durable Comet block hash at height {height}: {reason}")]
     CometCorrupt {
         /// The height of the record.
@@ -378,9 +325,8 @@ pub enum StoreError {
     /// Replaying a finalized height produced a different execution block.
     #[error("conflicting durable execution block at height {0}")]
     ExecutionConflict(u64),
-    /// A segment log holds damage: a complete record header that fails its check or names a
-    /// height outside the segment, with bytes other than zero after it. Nothing past it can be
-    /// framed, so the segment is never appended to, truncated or re-framed there.
+    /// A segment log holds damage past which nothing can be framed; it is never appended to,
+    /// truncated or re-framed there.
     #[error("damaged segment {} from byte {offset}", path.display())]
     SegmentDamaged {
         /// The segment file.
@@ -407,8 +353,7 @@ pub enum StoreError {
 pub enum Record<T> {
     /// No record exists at that height.
     Missing,
-    /// A record exists but fails its checksum, decoding or height check, or a value derived from
-    /// records lacks one of them; the text names why. It is missing data to recompute, never a
+    /// A record, or one a derived value needs, does not load. Missing data, never a
     /// contradiction.
     Corrupt(String),
     /// A well-formed record of that height.
@@ -442,8 +387,7 @@ pub struct Store {
     dir: PathBuf,
     /// Whether saves fsync the file and its directory. Only [`Store::volatile`] clears it.
     durable: bool,
-    /// Optional independent archive of every committed height's immutable validator-state
-    /// preimage.
+    /// Optional archive of every committed height's validator-state preimage.
     archive: Option<PathBuf>,
 }
 
@@ -453,17 +397,14 @@ impl Store {
         Self { dir, durable: true, archive: None }
     }
 
-    /// Retain the validator-state preimage of every height committed from now on, the
-    /// generation's origin included, in a separate operator-managed directory: an import package
-    /// at any landed s carries s − 1's (DATA-5.4-8). The namespace includes the
-    /// generation-qualified chain ID and never prunes or overwrites.
+    /// Archive every committed height's validator-state preimage in an operator-managed
+    /// directory that is never pruned or overwritten (DATA-5.4-8).
     pub fn with_val_archive(mut self, archive: Option<PathBuf>) -> Self {
         self.archive = archive;
         self
     }
 
-    /// A store that saves the same files without fsyncing them, for unit tests that commit many
-    /// blocks without testing durability. This module's own tests keep [`Store::new`].
+    /// A store that saves without fsyncing, for unit tests that do not test durability.
     #[cfg(test)]
     pub(crate) fn volatile(dir: PathBuf) -> Self {
         Self { dir, durable: false, archive: None }
@@ -474,13 +415,8 @@ impl Store {
         &self.dir
     }
 
-    /// Loads the persisted state, or `Ok(None)` when none was ever saved (no state file, or no
-    /// data directory).
-    ///
-    /// A leftover [`TMP_FILE`] from an interrupted save is ignored and removed first. Fails with
-    /// [`StoreError::Corrupt`] when the state file does not decode as the current canonical
-    /// schema and with [`StoreError::Io`] on any other filesystem error. No legacy aliases or
-    /// redundant schedules are migrated.
+    /// Loads the persisted state, or `Ok(None)` when none was ever saved. A leftover
+    /// [`TMP_FILE`] is removed first.
     pub fn load(&self) -> Result<Option<AppState>, StoreError> {
         let tmp = self.dir.join(TMP_FILE);
         match fs::remove_file(&tmp) {
@@ -520,10 +456,8 @@ impl Store {
         SegmentLog::new(self.dir.clone(), kind, self.durable, conflict)
     }
 
-    /// Reads committed Comet history. Absence keeps checkpoint trust closed until restored.
-    /// Entries above the committed AppState height are never evidence of a commit. A record that
-    /// fails its hash or holds no 32-byte hash, and a height whose segment holds a damaged
-    /// region but no valid record of it, are [`StoreError::CometCorrupt`], never absence.
+    /// Reads committed Comet history. Absence keeps checkpoint trust closed; entries above the
+    /// committed height are never evidence of a commit; a bad record is an error, never absence.
     pub fn load_comet_hash(&self, height: u64) -> Result<Option<B256>, StoreError> {
         let corrupt = |reason| StoreError::CometCorrupt { height, reason };
         match self.comet_hashes().read(height)? {
@@ -547,20 +481,11 @@ impl Store {
         self.comet_hashes().prune_below(floor)
     }
 
-    /// The validator state after the committed height `height`, recomputed from the
-    /// newest snapshot at or below it with CometBFT v0.40.0's per-height arithmetic
-    /// ([`ValState::advance`]): one advance per height above the snapshot, by the validator
-    /// updates recorded at that height (every height records them, an empty list included).
+    /// The validator state after `height`, recomputed from the newest valid snapshot at or below
+    /// it by advancing over each later height's recorded updates.
     ///
-    /// The snapshots are the full states recorded at the generation's origin, at a checkpoint
-    /// import's s − 1 and s, and at every committed height divisible by [`SEGMENT_HEIGHTS`]; a
-    /// snapshot that fails its checksum, does not decode ([`ValState::decode`]) or holds another
-    /// height is skipped for an older one. No snapshot at or below `height` in intact segments
-    /// is [`Record::Missing`]; a corrupt snapshot or a damaged segment with no valid snapshot
-    /// below it, a missing or corrupt update record between the snapshot and `height`, or
-    /// updates the arithmetic refuses are [`Record::Corrupt`] naming the cause: missing data, never
-    /// evidence against a landing. Each generation starts in an empty data directory, so every
-    /// snapshot is this generation's. Filesystem errors are [`StoreError::Io`].
+    /// Invalid snapshots are skipped for older ones. Any gap is [`Record::Corrupt`]: missing
+    /// data, never evidence against a landing.
     pub fn load_val_state(&self, height: u64) -> Result<Record<ValState>, StoreError> {
         let mut base = None;
         let mut corrupt = None;
@@ -615,9 +540,7 @@ impl Store {
         Ok(Record::Valid(state))
     }
 
-    /// The validator-state snapshot recorded at exactly `height`: its body is the appendix A
-    /// preimage ([`ValState::encode`]), decoded with [`ValState::decode`] (which checks every key
-    /// and the set order) and required to hold `height`.
+    /// The validator-state snapshot recorded at exactly `height`, required to hold `height`.
     fn val_snapshot(&self, height: u64) -> Result<Record<ValState>, StoreError> {
         Ok(self.val_states().read(height)?.decode(|preimage| {
             let state = ValState::decode(preimage).map_err(|error| error.to_string())?;
@@ -629,23 +552,15 @@ impl Store {
         }))
     }
 
-    /// Durably records `state` as the immutable validator-state snapshot of its height
-    /// (`state.height`): at InitChain the generation's origin state, at a checkpoint import the
-    /// states after s − 1 and s, and at Commit the state of every height divisible by
-    /// [`SEGMENT_HEIGHTS`], before the AppState of that height is published.
-    ///
-    /// An equal snapshot succeeds unchanged (a replay after a crash before the AppState was
-    /// saved); a valid snapshot of another state is [`StoreError::ValStateConflict`] and is kept.
-    /// A corrupt one is superseded.
+    /// Durably records `state` as the immutable snapshot of `state.height`, before that height's
+    /// AppState is published. An equal snapshot succeeds; another valid one conflicts and is
+    /// kept; a corrupt one is superseded.
     pub fn save_val_state(&self, state: &ValState) -> Result<(), StoreError> {
         self.val_states().append(state.height, &state.encode())
     }
 
-    /// Reads the validator updates recorded for the committed height `height`: the
-    /// `(key, power)` changes its `FinalizeBlock` returned, possibly none, as a JSON array of
-    /// `[key, power]` pairs. A record that fails its checksum or does not decode (a key
-    /// included) is [`Record::Corrupt`]: missing data to recompute. Filesystem errors
-    /// are [`StoreError::Io`].
+    /// Reads the validator updates `FinalizeBlock` returned at `height`, a JSON array of
+    /// `[key, power]` pairs.
     pub fn load_val_updates(
         &self,
         height: u64,
@@ -653,12 +568,8 @@ impl Store {
         Ok(self.val_updates().read(height)?.decode(|body| serde_json::from_slice(body)))
     }
 
-    /// Durably records `updates` as the immutable validator updates of the height `height`
-    /// before the AppState of that height is published. Every height has one, an empty list
-    /// included, so a lost record is missing data, never "no change".
-    ///
-    /// An equal record succeeds unchanged; a valid record of other updates is
-    /// [`StoreError::ValUpdatesConflict`] and is kept. A corrupt one is superseded.
+    /// Durably records the validator updates of `height` before its AppState is published. Every
+    /// height has one, so a lost record is missing data, never "no change".
     pub fn save_val_updates(
         &self,
         height: u64,
@@ -668,15 +579,11 @@ impl Store {
         self.val_updates().append(height, &body)
     }
 
-    /// Retires the validator records below the Comet history `floor`, the committed anchor's
-    /// checkpoint s, and returns how many files it removed (SYNC-9-5c).
+    /// Retires validator records below `floor` and returns how many files it removed
+    /// (SYNC-9-5c).
     ///
-    /// The base is the newest validator-state snapshot below `floor` that loads valid: a state
-    /// the node holds exactly, from which it recomputes the state at s − 1, the preimage an
-    /// import package at s carries (5.4), and at every later height, with the
-    /// update records above it. The snapshot segments wholly below the base and the update
-    /// segments wholly at or below it (the base already includes them) are deleted; everything
-    /// else is kept. Without a valid snapshot below `floor` nothing is deleted.
+    /// Keeps the newest valid snapshot below `floor`, so s − 1 stays recomputable, and the
+    /// updates above it; without one nothing is deleted.
     pub fn prune_val_records(&self, floor: u64) -> Result<usize, StoreError> {
         let snapshots = self.val_states();
         let mut base = None;
@@ -736,23 +643,12 @@ impl Store {
         self.save_bytes(&bytes, "recovery-bootstrap.json", "recovery-bootstrap.json.tmp")
     }
 
-    /// Installs the app store of a checkpoint import landed at `s = state.last_height`
-    /// (DATA-5.4-3, DATA-5.4-4) as `Commit` would have left it at s: the recovery `bootstrap`
-    /// when there is one, the Comet block ID of s (`state.last_comet_hash`), the validator-state
-    /// record of s, which after an import is the state DATA-5.4-3 derives for s from the
-    /// authenticated preimage for s - 1 (SYNC-9-5c), and last the AppState.
+    /// Installs a checkpoint import landed at `s = state.last_height` as `Commit` would leave it
+    /// (DATA-5.4-4): bootstrap, Comet block ID, validator state, then the AppState last.
     ///
-    /// Each write is durable (the file and the directory fsynced) before the next starts, and
-    /// [`Store::load`] finds no state until the last one: a crash leaves a store that is not
-    /// installed, never a state without its records. The records are immutable, so a rerun over
-    /// such a prefix completes the install, and a conflicting record fails it before the
-    /// AppState. Creating the directory itself is not made durable here: the caller syncs the
-    /// tree it publishes.
-    ///
-    /// Only a state landed above its origin is installed: its execution floor must be s and its
-    /// hash ELHash(s). An origin import (s = o) has no floor and installs no AppState, since
-    /// InitChain builds it (DATA-5.4-1). An already installed AppState is never replaced by a
-    /// different one; reinstalling the same state is a no-op rerun.
+    /// Each write is durable before the next, so a crash leaves no state and a rerun completes
+    /// it. The caller syncs the directory itself. The floor must be s; a different installed
+    /// state is never replaced.
     pub fn install_import(
         &self,
         state: &AppState,
@@ -776,9 +672,6 @@ impl Store {
     }
 
     /// Persists `s` atomically, replacing any previous state.
-    ///
-    /// Creates the data directory if needed, writes [`TMP_FILE`], fsyncs it, renames it to
-    /// [`STATE_FILE`] and fsyncs the directory so the rename is durable.
     pub fn save(&self, s: &AppState) -> Result<(), StoreError> {
         if let Some(archive) = &self.archive {
             archive_preimage(archive, s)?;
@@ -805,9 +698,8 @@ impl Store {
     }
 }
 
-/// Publish the immutable validator-state preimage of `s`'s height in the archive filesystem
-/// before its corresponding live journal commit. Equal retries are safe; a conflicting copy is
-/// never replaced.
+/// Archives the validator-state preimage of `s` before its live commit. Equal retries are safe;
+/// a conflicting copy is never replaced.
 fn archive_preimage(archive: &Path, s: &AppState) -> Result<(), StoreError> {
     let domain = alloy_primitives::keccak256(s.chain_id.as_bytes());
     let path = archive.join(format!("{domain}-{}.bin", s.last_height));
@@ -926,9 +818,7 @@ mod tests {
         }
     }
 
-    /// The archive holds the preimage of every committed height, the origin's and those that
-    /// are not snapshot heights included, since a package at any landed s needs s − 1's
-    /// (DATA-5.4-8), and keeps it once retention has deleted the record.
+    /// A package at any landed s needs s − 1's preimage (DATA-5.4-8), after pruning too.
     #[test]
     fn archived_preimage_survives_pruning() {
         let tmp = tempfile::tempdir().unwrap();
@@ -968,11 +858,8 @@ mod tests {
         assert!(store.save(&s).is_err());
     }
 
-    /// A snapshot record's body is the appendix A preimage, so its body hash is the record's own
-    /// `valStateHash`, and its header check covers the height, length and body hash. A body hash
-    /// failure, a body that does not decode and a well-formed state of another height are
-    /// corrupt, which the next save supersedes; only a valid record of the same height holding
-    /// another state conflicts.
+    /// The body hash is the record's `valStateHash`; only a valid record of another state
+    /// conflicts.
     #[test]
     fn val_state_snapshots_are_checksummed_and_corruption_is_not_conflict() {
         let dir = tempfile::tempdir().unwrap();
@@ -1002,12 +889,10 @@ mod tests {
         let Record::Corrupt(reason) = store.load_val_state(108).unwrap() else { panic!() };
         assert!(reason.contains("holds height 114"), "{reason}");
 
-        // Saving over a corrupt snapshot supersedes it.
         snapshots.corrupt(108);
         store.save_val_state(&s.val_state).unwrap();
         assert_eq!(store.load_val_state(108).unwrap(), Record::Valid(s.val_state.clone()));
 
-        // A well-formed snapshot with another priority at 108 is a conflict, never replaced.
         let saved = fs::read(&path).unwrap();
         let mut other = s.val_state.clone();
         other.current.entries[0].priority += 1;
@@ -1015,11 +900,6 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), saved);
     }
 
-    /// A checkpoint import installs an ordinary store (DATA-5.4-4, DATA-5.4-6): the Comet block
-    /// ID and the validator-state record of s, then the AppState, which `App::new` opens like
-    /// any other, with the execution floor in its status. The record at s is the installed
-    /// preimage (SYNC-9-5c). Every prefix a crash can leave loads no state, a rerun over one
-    /// completes the install, and a conflicting record fails it before the AppState.
     #[test]
     fn install_import_writes_an_ordinary_store_that_app_new_loads() {
         let fx = crate::test_utils::Fixture::genesis(1);
@@ -1073,9 +953,7 @@ mod tests {
         }
     }
 
-    /// Only a state landed above its origin is installed (DATA-5.4-1: an origin import has no
-    /// floor, and InitChain builds its state), and a rerun never replaces a different installed
-    /// AppState. Refusals write nothing.
+    /// Refusals write nothing.
     #[test]
     fn install_import_refuses_an_origin_state_and_a_different_installed_state() {
         let fx = crate::test_utils::Fixture::genesis(1);
@@ -1114,8 +992,6 @@ mod tests {
         assert_eq!(store.load().expect("loads"), Some(s));
     }
 
-    /// The fallback key lists are a JSON object keyed by their hashes, each list the array of its
-    /// keys.
     #[test]
     fn fallback_key_lists_are_saved_by_their_hash() {
         let s = state();
@@ -1125,9 +1001,7 @@ mod tests {
         assert_eq!(serde_json::from_value::<AppState>(json).unwrap(), s);
     }
 
-    /// The two signing sets are saved by name, each source and fallback reason by its name and
-    /// the facts a set lacks as `null`; an unknown name, a missing fact or an unknown field does
-    /// not load.
+    /// An unknown name, a missing fact or an unknown field does not load.
     #[test]
     fn signers_are_saved_by_name() {
         let s = state();
@@ -1177,7 +1051,6 @@ mod tests {
         }
     }
 
-    /// Every fallback reason's label is the name its JSON carries.
     #[test]
     fn fallback_reason_labels_are_their_json_names() {
         for reason in FallbackReason::ALL {
@@ -1306,16 +1179,13 @@ mod record_tests {
             reopened.load_comet_hash(6),
             Err(StoreError::CometCorrupt { height: 6, .. })
         ));
-        // A record whose body fails its hash is superseded by the height's next save.
         reopened.comet_hashes().corrupt(6);
         reopened.save_comet_hash(6, hash).unwrap();
         assert_eq!(reopened.load_comet_hash(6).unwrap(), Some(hash));
     }
 
-    /// The header check covers a record's height: a record whose header height byte flipped is
-    /// corruption at its own height, never the value of the height it now names, and so is every
-    /// height its segment holds no valid record of before it, never absent. A save of a new body
-    /// there fails as corruption and changes nothing.
+    /// Heights from the flipped record on are corrupt, never absent, and saves there change
+    /// nothing.
     #[test]
     fn flipped_header_height_is_corruption_not_another_heights_value() {
         let dir = tempfile::tempdir().unwrap();
@@ -1362,9 +1232,6 @@ mod record_tests {
         assert_eq!(fs::read(&comet).unwrap(), damaged, "nothing is written or truncated");
     }
 
-    /// A validator-state snapshot segment whose only snapshot header is damaged holds no
-    /// snapshot the state can be recomputed from, and the state is corrupt, never missing; with
-    /// an undamaged older snapshot segment the state recomputes from that one instead.
     #[test]
     fn damaged_snapshot_segment_is_corrupt_not_missing() {
         let k = SEGMENT_HEIGHTS;
@@ -1387,7 +1254,6 @@ mod record_tests {
         }
         assert_eq!(store.load_val_state(k - 1).unwrap(), Record::Missing, "below the damage");
 
-        // An undamaged older snapshot is the base instead.
         let older = val_state(k - 2, 1);
         store.save_val_state(&older).unwrap();
         store.save_val_updates(k - 1, &[]).unwrap();
@@ -1396,8 +1262,6 @@ mod record_tests {
         assert_eq!(store.load_val_state(k + 3).unwrap(), Record::Valid(expected));
     }
 
-    /// Pruning deletes the Comet block ID segments wholly below the floor; the segment holding
-    /// the floor keeps every record in it.
     #[test]
     fn pruning_removes_only_comet_hash_segments_below_the_floor() {
         let dir = tempfile::tempdir().unwrap();
@@ -1427,8 +1291,7 @@ mod record_tests {
         assert_eq!(again, 0, "pruning again finds nothing");
     }
 
-    /// CometBFT's genesis validator state at `height` of two validators, the first with
-    /// `power`.
+    /// A two-validator genesis state at `height`, the first with `power`.
     fn val_state(height: u64, power: u64) -> ValState {
         ValState::genesis(height, &[(test_key(1), power), (test_key(2), 1)]).unwrap()
     }
@@ -1450,23 +1313,17 @@ mod record_tests {
         assert_eq!(reopened.load_val_state(6).unwrap(), Record::Valid(recorded));
     }
 
-    /// Sample validator updates of `height`: power `height` for key 1 and the removal of key 3,
-    /// so the records of different heights differ.
+    /// Validator updates that differ per `height`.
     fn updates(height: u64) -> Vec<(ConsensusKey, u64)> {
         vec![(test_key(1), height), (test_key(3), 0)]
     }
 
-    /// An update record's body is the JSON array of its `[key, power]` pairs. Like a snapshot it
-    /// is immutable once valid, and a checksum or decoding failure is a corrupt record (missing
-    /// data) that the next save supersedes; only a valid record of other updates
-    /// conflicts.
     #[test]
     fn val_update_records_are_immutable_and_checksummed() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().into());
         assert_eq!(store.load_val_updates(7).unwrap(), Record::Missing);
 
-        // Round trip, the empty list of a height that changes nothing included.
         store.save_val_updates(3, &[]).unwrap();
         assert_eq!(store.load_val_updates(3).unwrap(), Record::Valid(vec![]));
         store.save_val_updates(7, &updates(7)).unwrap();
@@ -1478,7 +1335,6 @@ mod record_tests {
         let path = dir.path().join("val-updates-00000000000000000000.log");
         let framed = std::fs::read(&path).unwrap();
 
-        // An equal re-save succeeds unchanged; other updates conflict and are not written.
         reopened.save_val_updates(7, &updates(7)).unwrap();
         assert!(matches!(
             reopened.save_val_updates(7, &updates(8)),
@@ -1490,7 +1346,6 @@ mod record_tests {
         ));
         assert_eq!(std::fs::read(&path).unwrap(), framed);
 
-        // A failed checksum; a body that is not an update list or holds a bad key.
         reopened.val_updates().corrupt(7);
         assert!(matches!(reopened.load_val_updates(7).unwrap(), Record::Corrupt(_)));
         let unknown = serde_json::json!({ "height": 3, "updates": [] });
@@ -1502,15 +1357,10 @@ mod record_tests {
             assert!(matches!(record, Record::Corrupt(_)), "{}", String::from_utf8_lossy(&body));
         }
 
-        // Saving over the corrupt 7 supersedes it.
         reopened.save_val_updates(7, &updates(7)).unwrap();
         assert_eq!(reopened.load_val_updates(7).unwrap(), Record::Valid(updates(7)));
     }
 
-    /// Retention keeps the newest snapshot below the floor that loads valid as the base the
-    /// states above it are recomputed from: it deletes the snapshot segments wholly
-    /// below the base and the update segments wholly at or below it. Without a valid base below
-    /// the floor nothing is deleted.
     #[test]
     fn pruning_keeps_the_newest_valid_snapshot_below_the_floor() {
         let k = SEGMENT_HEIGHTS;
@@ -1532,7 +1382,6 @@ mod record_tests {
             (dir, store)
         };
 
-        // Base 2k: the snapshot segments of 0 and k and the update segments up to 2k go.
         let (_dir, store) = setup(&[]);
         assert_eq!(store.prune_val_records(2 * k + 1).unwrap(), 4);
         assert_eq!(snapshots(&store), [2 * k, 3 * k]);
@@ -1544,20 +1393,18 @@ mod record_tests {
         }
         assert_eq!(store.prune_val_records(2 * k + 1).unwrap(), 0, "pruning again finds nothing");
 
-        // A corrupt 2k is no base: base k keeps the corrupt 2k for its recompute.
+        // A corrupt 2k is no base.
         let (_dir, store) = setup(&[2 * k]);
         assert_eq!(store.prune_val_records(2 * k + 1).unwrap(), 2);
         assert_eq!(snapshots(&store), [k, 2 * k, 3 * k]);
         assert!(matches!(store.val_states().read(2 * k).unwrap(), Record::Corrupt(_)));
         assert_eq!(recorded(&store), [k + 6, 2 * k + 2, 2 * k + 12, 3 * k + 8]);
 
-        // A floor at a snapshot height keeps that snapshot; the base is the one below it.
         let (_dir, store) = setup(&[]);
         assert_eq!(store.prune_val_records(2 * k).unwrap(), 2);
         assert_eq!(snapshots(&store), [k, 2 * k, 3 * k]);
         assert_eq!(recorded(&store), [k + 6, 2 * k + 2, 2 * k + 12, 3 * k + 8]);
 
-        // No valid snapshot below the floor: nothing is deleted.
         let (_dir, store) = setup(&[0, k, 2 * k]);
         assert_eq!(store.prune_val_records(2 * k + 1).unwrap(), 0);
         assert_eq!(snapshots(&store), [0, k, 2 * k, 3 * k]);
@@ -1572,15 +1419,12 @@ mod record_tests {
         assert_eq!(snapshots(&store), [0, k, 2 * k, 3 * k]);
     }
 
-    /// The finalized execution block of `height`, a bare header.
+    /// A bare-header execution block at `height`.
     fn execution_block(height: u64) -> ExecutionBlock {
         let header = alloy_consensus::Header { number: height, ..Default::default() };
         ExecutionBlock { header, transactions: vec![] }
     }
 
-    /// 5,000 committed heights, each with its Comet block ID, validator updates and execution
-    /// block, and a validator-state snapshot at the origin and every snapshot height, leave at
-    /// most `5,000 / SEGMENT_HEIGHTS + 2` files of each kind, all of them readable back.
     #[test]
     fn files_stay_bounded() {
         const HEIGHTS: u64 = 5_000;
@@ -1619,10 +1463,6 @@ mod record_tests {
         assert_eq!(store.load_val_state(head).unwrap(), Record::Valid(state));
     }
 
-    /// Between snapshots the validator state is recomputed from the newest valid snapshot at or
-    /// below the height and the update records above it, a non-empty update list included; a
-    /// corrupt snapshot falls back to an older one, and a lost update record on the way is
-    /// missing data naming its height.
     #[test]
     fn val_state_between_snapshots_is_recomputed() {
         let k = SEGMENT_HEIGHTS;
@@ -1657,27 +1497,21 @@ mod record_tests {
         assert!(next.contains(&test_key(4)) && !next.contains(&test_key(1)), "{next:?}");
         assert_eq!(load(origin - 1), Record::Missing, "no snapshot at or below it");
 
-        // A corrupt snapshot is skipped for the newest valid one below it.
         store.val_states().corrupt(2 * k);
         assert_eq!(load(2_500), Record::Valid(states[&2_500].clone()));
-        // A lost update record between that snapshot and the height is missing data.
         store.val_updates().remove(1_600);
         let Record::Corrupt(reason) = load(2_500) else { panic!("an update record is lost") };
         assert!(reason.contains("record of height 1600 is missing"), "{reason}");
         assert_eq!(load(1_599), Record::Valid(states[&1_599].clone()));
         assert_eq!(load(3 * k + 1), Record::Valid(states[&(3 * k + 1)].clone()));
-        // With every snapshot at or below the height corrupt, there is no base.
         store.val_states().corrupt(k);
         store.val_states().corrupt(origin);
         let Record::Corrupt(reason) = load(1_500) else { panic!("no valid snapshot") };
         assert!(reason.contains(&format!("snapshot of height {k} is corrupt")), "{reason}");
     }
 
-    /// After a checkpoint import at s the node holds the authenticated preimage for s − 1 and the
-    /// state at s as snapshots. While the committed anchor's checkpoint is s, s − 1's preimage
-    /// is the base retention keeps, the state an import package at s carries,
-    /// whether or not s − 1 and s share a segment; once the checkpoint passes the next snapshot
-    /// height, that snapshot is the base.
+    /// While the checkpoint is s, retention keeps s − 1's preimage, whether or not s − 1 and s
+    /// share a segment.
     #[test]
     fn prune_keeps_the_import_preimage_base() {
         let k = SEGMENT_HEIGHTS;

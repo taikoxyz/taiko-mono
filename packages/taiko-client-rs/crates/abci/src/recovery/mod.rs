@@ -45,9 +45,6 @@ mod tests {
         assert_eq!(origin.comet_hash, B256::repeat_byte(0xcc));
     }
 
-    /// Only the current witness version verifies or decodes from a genesis `app_state`: a
-    /// version-1 witness, which carried R's registry committee, and a version-2 one, which
-    /// proved four-word origin records and slot 282, are refused.
     #[test]
     fn recovery_witness_versions_1_and_2_are_refused() {
         let (fx, _, _, w) = fixture(1, 6, 1);
@@ -67,8 +64,7 @@ mod tests {
         }
     }
 
-    /// RECOV-8.1-6: expectedC is the c that landers settled, and a landing may end at any
-    /// height, so the fixed origin need not lie on any grid.
+    /// RECOV-8.1-6: a landing may end at any height.
     #[test]
     fn recovery_accepts_a_retained_landing_at_any_height() {
         let (fx, _, _, witness) = fixture(1, 7, 1);
@@ -145,16 +141,12 @@ mod tests {
         ));
     }
 
-    /// One finalized read bounds the retained headers and the current observation alike, so a
-    /// receding own-L1 answer is missing data (SYNC-9-7): a later answer below R is never read,
-    /// where proving the pre-recovery Inbox there would look like an invalid origin; and an
-    /// answer below R itself leaves R not final.
+    /// SYNC-9-7: a receding own-L1 finality answer is missing data, never an invalid origin.
     #[tokio::test]
     async fn recovery_recheck_reads_finality_once_and_receding_below_r_is_unavailable() {
         let (fx, l1, _, w) = fixture(1, 6, 1);
         let below_r = fx.genesis.l1_0;
         assert!(below_r < w.recovery_header.number());
-        // Three answers at the finalized head, then one that recedes below R.
         l1.state().finalized_script.extend([Ok(110), Ok(110), Ok(110), Ok(below_r)]);
         check_recovery_canonicality(&l1, &fx.params, &w).await.unwrap();
         let reads = l1.calls().iter().filter(|c| matches!(c, L1Call::Finalized)).count();
@@ -214,8 +206,7 @@ mod tests {
             Err(RecoveryError::Superseded { requested: 2, current: 3 })
         ));
     }
-    /// Rebuilds real proofs after changing storage, so semantic checks cannot hide behind MPT
-    /// failure.
+    /// Real proofs over changed storage, so semantic checks cannot hide behind MPT failure.
     fn changed_state(
         fx: &crate::test_utils::Fixture,
         w: &RecoveryWitness,
@@ -282,8 +273,7 @@ mod tests {
         }
     }
 
-    /// Replaces the state of both of `w`'s observations, R and the finalized one, with
-    /// `state`, proving the recovery slots again.
+    /// Re-proves both of `w`'s observations over `state`.
     fn observe_both(
         fx: &crate::test_utils::Fixture,
         w: &mut RecoveryWitness,
@@ -300,10 +290,6 @@ mod tests {
         }
     }
 
-    /// The origin record's fourth word is the `fallbackKeysHash` whose list signs c + 1 and
-    /// c + 2. It is read from the same proof as the rest of the record, at R and at the
-    /// finalized observation alike, so the two must agree; a zero word is a missing record, as
-    /// `recover` writes the hash of a list of at least one key.
     #[test]
     fn origin_word_4_is_read_from_the_same_proof_and_must_be_nonzero() {
         use crate::test_utils::edit_l1_header;
@@ -332,11 +318,7 @@ mod tests {
         ));
     }
 
-    /// The origin record's fifth word gives the generation's forced inclusion delay and
-    /// maximum anchor age. Slot 282 is not a deployment fact: the structural upgrade's
-    /// transaction rewrote it before `recover` copied it into the record, so the observations
-    /// show another word there than the proof at `L1_0` and the recovery still verifies, its
-    /// origin taking the record's word. A later rewrite of slot 282, after R, changes nothing.
+    /// Slot 282 may differ from its `L1_0` proof, before or after R.
     #[test]
     fn recovery_takes_the_generation_timing_from_its_origin_record_never_from_slot_282() {
         use crate::test_utils::{recovery_timing, timing_word};
@@ -360,10 +342,6 @@ mod tests {
         assert_eq!(verify_recovery_witness(&w, &fx.params).unwrap(), origin);
     }
 
-    /// The origin record's fifth word keeps the deployment bounds, a positive delay and a
-    /// maximum anchor age of at least 1152 s, and sets no bit from 96 up; a record that breaks
-    /// either is refused, as is a fifth word that differs between R and the finalized
-    /// observation.
     #[test]
     fn recovery_refuses_an_origin_timing_out_of_bounds_reserved_or_unbound() {
         use crate::test_utils::{edit_l1_header, timing_word};
@@ -405,10 +383,6 @@ mod tests {
         ));
     }
 
-    /// `setFallbackKeys` and `setMinTotalStake` replace slots 278 and 279 at any time, so they
-    /// are not deployment facts: a recovery whose observations show other words there than the
-    /// proof at `L1_0` still verifies, its origin keeps the hash the origin record holds, and
-    /// R's anchor reports the words R holds.
     #[test]
     fn fallback_keys_and_min_total_stake_changed_after_initialization_keep_the_recovery() {
         let (fx, _, _, mut w) = fixture(1, 6, 1);
@@ -489,9 +463,7 @@ mod tests {
         ));
     }
 
-    /// RECOV-8.1-7/8.1-8: an own EL that holds another block at c (vector 7.l) or none (7.i)
-    /// has not yet taken the settled block there. That is missing data, not a contradiction of
-    /// the authenticated landing; a witness whose header at c does not hash to it stays invalid.
+    /// RECOV-8.1-7/8.1-8, vectors 7.l and 7.i.
     #[tokio::test]
     async fn recovery_fetch_reports_another_or_no_block_at_c_as_not_held() {
         let (fx, l1, engine, w) = fixture(1, 6, 1);
@@ -591,9 +563,7 @@ mod tests {
         assert!(matches!(verify_recovery_witness(&w, &fx.params), Err(RecoveryError::Invalid(_))));
     }
 
-    /// STOR-B-9: the retained record is three words. Recovery proves and reads no word after
-    /// them, so a finalized observation that differs from R's only in the word an older
-    /// four-word record held still binds the same origin.
+    /// STOR-B-9.
     #[test]
     fn recovery_reads_no_word_after_the_three_word_record() {
         use crate::test_utils::edit_l1_header;

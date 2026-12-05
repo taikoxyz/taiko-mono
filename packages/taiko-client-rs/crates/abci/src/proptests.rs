@@ -1,11 +1,7 @@
-//! Property tests of the decoders a proposer controls and of their encoders: the block envelope,
-//! calldata forced inclusion transactions and witnesses, and the raw L1 header.
+//! Property tests of the decoders a proposer controls and of their encoders.
 //!
-//! Decoding never panics, whatever the bytes. Every value round-trips through its encoding, and
-//! every input a decoder accepts is the canonical encoding of what it decodes to (re-encoding
-//! reproduces it exactly): a decoder accepting two encodings of one value would let one block
-//! travel under several CometBFT transaction hashes. Each property runs a fixed number of cases,
-//! sized so that it takes at most a few seconds in a debug build.
+//! Decoding never panics, and every accepted input is canonical: two encodings of one value
+//! would let one block travel under several CometBFT transaction hashes.
 
 use std::fmt::Debug;
 
@@ -23,8 +19,7 @@ mod mutate;
 /// Generators of the values the properties encode and decode.
 mod strategies;
 
-/// Decodes a `T` from the front of `bytes` (which must not panic) and, if that succeeds, checks
-/// that the bytes it consumed are exactly the canonical encoding of the decoded value.
+/// Decodes a `T` from the front of `bytes` and checks the consumed bytes are canonical.
 fn assert_canonical<T>(bytes: &[u8]) -> Result<(), TestCaseError>
 where
     T: Encodable + Decodable + Debug,

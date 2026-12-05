@@ -35,15 +35,13 @@ pub(super) fn proposer() -> account::Id {
     account::Id::new(test_key(1).address().into_array())
 }
 
-/// The LastCommit of `app`'s next height in which every validator of the set that signs its
-/// parent committed: empty at a generation's first block, and before `InitChain`.
+/// The LastCommit of `app`'s next height in which every parent signer committed.
 pub(super) fn full_commit(app: &App<MockL1, MockEngine>) -> CommitInfo {
     let signers = app.state().map_or(&[][..], |state| &state.parent_signers);
     commit_info(signers, &vec![BlockIdFlag::Commit; signers.len()])
 }
 
-/// A `PrepareProposal` request for `height` at BFT time `time` (Unix seconds) on `app`, whose
-/// LastCommit is [`full_commit`].
+/// A `PrepareProposal` request at BFT time `time` (Unix seconds) with [`full_commit`].
 pub(super) fn prepare_req(
     app: &App<MockL1, MockEngine>,
     height: u64,
@@ -61,10 +59,7 @@ pub(super) fn prepare_req(
     }
 }
 
-/// A `ProcessProposal` request for `txs` at `height` and BFT time `time`, whose LastCommit is
-/// [`full_commit`]; its block hash is derived from the height and the transactions. The next-set
-/// hash is explicit native Comet header metadata from the fixture state, never repaired by the
-/// execution helper.
+/// A `ProcessProposal` request with [`full_commit`] and a hash derived from height and `txs`.
 pub(super) fn process_req(
     app: &App<MockL1, MockEngine>,
     height: u64,
@@ -89,7 +84,6 @@ pub(super) fn process_req(
     }
 }
 
-/// Sends `PrepareProposal` through [`App::handle`] and returns its transactions.
 pub(super) async fn prepare(
     app: &mut App<MockL1, MockEngine>,
     req: request::PrepareProposal,
@@ -100,7 +94,6 @@ pub(super) async fn prepare(
     }
 }
 
-/// Sends `ProcessProposal` through [`App::handle`].
 pub(super) async fn process(
     app: &mut App<MockL1, MockEngine>,
     req: request::ProcessProposal,
@@ -116,7 +109,6 @@ pub(super) fn bft_time(app: &App<MockL1, MockEngine>) -> u64 {
     app.state().expect("initialized").parent.timestamp + 2
 }
 
-/// The next height of `app`.
 pub(super) fn next_height(app: &App<MockL1, MockEngine>) -> u64 {
     app.state().expect("initialized").last_height + 1
 }
@@ -144,8 +136,7 @@ pub(super) async fn rejected(app: &mut App<MockL1, MockEngine>, env: &EtnaEnvelo
     app.halt.clone().expect("a rejection records its label")
 }
 
-/// Runs the deterministic validation of `env` as the next height, whose LastCommit misses
-/// nobody ([`full_commit`]): its `missBitmap` is 0.
+/// Validates `env` as the next height with a `missBitmap` of 0.
 pub(super) fn validate(
     app: &App<MockL1, MockEngine>,
     env: &EtnaEnvelope,
@@ -162,8 +153,7 @@ pub(super) fn validate(
     )
 }
 
-/// The `FinalizeBlock` request CometBFT sends once the block `p` proposed is decided: its
-/// LastCommit is the proposed block's.
+/// The `FinalizeBlock` request CometBFT sends once the block `p` proposed is decided.
 pub(super) fn finalize_req(p: &request::ProcessProposal) -> request::FinalizeBlock {
     request::FinalizeBlock {
         txs: p.txs.clone(),
@@ -180,7 +170,6 @@ pub(super) fn finalize_req(p: &request::ProcessProposal) -> request::FinalizeBlo
     }
 }
 
-/// Sends `FinalizeBlock` through [`App::handle`].
 pub(super) async fn finalize(
     app: &mut App<MockL1, MockEngine>,
     req: request::FinalizeBlock,
@@ -191,7 +180,6 @@ pub(super) async fn finalize(
     }
 }
 
-/// Sends `Commit` through [`App::handle`].
 pub(super) async fn commit(
     app: &mut App<MockL1, MockEngine>,
 ) -> Result<response::Commit, AbciError> {
@@ -220,12 +208,10 @@ pub(super) async fn step(app: &mut App<MockL1, MockEngine>) -> EtnaEnvelope {
     env
 }
 
-/// Moves the committed state to height `last` with a synthetic parent block and `anchor` as the
-/// committed anchor. The parent is the
-/// [`committed_block`] at `last`, and the EL's canonical chain gains one below it at every height
-/// above genesis it does not hold yet, so anchored checkpoints of `Fixture::inbox_with` name the
-/// local chain. The validator state advances to `last` without updates, and the parent signers
-/// become the set that signs `last`.
+/// Moves the committed state to height `last` on [`committed_block`]s, anchored at `anchor`.
+///
+/// The EL gains every missing block above genesis so `Fixture::inbox_with` checkpoints name the
+/// local chain; the validator state advances without updates.
 pub(super) fn jump(app: &mut App<MockL1, MockEngine>, last: u64, anchor: AnchorState) {
     let genesis_height = app.state().expect("initialized").genesis.genesis_height;
     {
@@ -254,8 +240,7 @@ pub(super) fn jump(app: &mut App<MockL1, MockEngine>, last: u64, anchor: AnchorS
     }
 }
 
-/// Moves the committed parent's timestamp so that the next height's derived timestamp, at
-/// [`bft_time`] (two seconds after the parent), is `age` seconds after the committed anchor's.
+/// Moves the parent's timestamp so the next block is `age` seconds after the committed anchor.
 pub(super) fn set_anchor_age(app: &mut App<MockL1, MockEngine>, age: u64) {
     let state = app.state.as_mut().expect("initialized");
     state.parent.timestamp = state.anchor.timestamp + age - 2;
@@ -273,9 +258,8 @@ pub(super) fn incompressible(len: usize) -> Bytes {
     out.into()
 }
 
-/// An initialized app whose committed head sits `offset` heights after the Etna start S, anchored
-/// at the genesis L1 block (last checkpoint S). With `offset` in 1..=9 the next height is a plain
-/// height: no witness required, back-pressure satisfied.
+/// An app at S + `offset`, anchored at the genesis L1 block. With `offset` in 1..=9 the next
+/// height needs no witness and passes back-pressure.
 pub(super) async fn mid_epoch(fx: &Fixture, dir: &Path, offset: u64) -> App<MockL1, MockEngine> {
     let mut app = initialized(fx, dir).await;
     let anchor = fx.anchor_state(app.l1(), fx.genesis.l1_0);
@@ -283,9 +267,7 @@ pub(super) async fn mid_epoch(fx: &Fixture, dir: &Path, offset: u64) -> App<Mock
     app
 }
 
-/// The envelope an honest proposer would build for the next height with this anchor witness
-/// and a LastCommit that misses nobody: the header derived for the witnessed (or inherited)
-/// anchor, built by [`simple_block`].
+/// The envelope an honest proposer would build for the next height with this anchor witness.
 pub(super) fn hand_envelope(
     app: &App<MockL1, MockEngine>,
     anchor: Option<AnchorWitness>,
@@ -301,9 +283,7 @@ pub(super) fn hand_envelope_with_bitmap(
     hand_built(app, None, None, miss_bitmap)
 }
 
-/// The forced inclusion block an honest proposer would build for the next height: as
-/// [`hand_envelope`], carrying `forced`, with the EL building from `tx_list` (the consumed
-/// entry's transaction list).
+/// As [`hand_envelope`], carrying `forced`, with the block built from `tx_list`.
 pub(super) fn hand_forced_envelope(
     app: &App<MockL1, MockEngine>,
     anchor: Option<AnchorWitness>,
@@ -313,8 +293,7 @@ pub(super) fn hand_forced_envelope(
     EtnaEnvelope { forced: Some(forced), ..hand_built(app, anchor, Some(tx_list), 0) }
 }
 
-/// The envelope of [`hand_envelope`] without a forced witness, its block built by
-/// [`simple_block`] from `tx_list` when given and its header carrying `miss_bitmap`.
+/// The envelope of [`hand_envelope`], built from `tx_list` when given, carrying `miss_bitmap`.
 pub(super) fn hand_built(
     app: &App<MockL1, MockEngine>,
     anchor: Option<AnchorWitness>,
@@ -347,9 +326,7 @@ pub(super) fn sample_tx_list() -> Bytes {
     protocol::shasta::encode_transactions(&sample_transactions())
 }
 
-/// `env` with one more signed transaction appended to its block and the header's transactions
-/// root recomputed, so the block stays well-formed: a proposer slipping its own transaction into
-/// a forced inclusion block.
+/// `env` with one more signed transaction appended and the transactions root recomputed.
 pub(super) fn with_extra_transaction(mut env: EtnaEnvelope) -> EtnaEnvelope {
     let extra = TxLegacy {
         chain_id: Some(167_001),
@@ -367,10 +344,8 @@ pub(super) fn with_extra_transaction(mut env: EtnaEnvelope) -> EtnaEnvelope {
     env
 }
 
-/// Plants `inbox` as the finalized L1 block `number` of `l1`, its forced inclusion queue holding
-/// one entry (index 0, tail 1) submitted `forcedInclusionDelay` before that block, so the entry
-/// is due at an anchor there. The entry's blob codes a one-block manifest of
-/// [`sample_transactions`] and the fixture's blob source serves it; returns the blob.
+/// Finalizes L1 block `number` with one entry of [`sample_transactions`] just due there;
+/// returns its admission bytes.
 pub(super) fn plant_due_entry(
     fx: &Fixture,
     l1: &MockL1,
@@ -381,10 +356,8 @@ pub(super) fn plant_due_entry(
     plant_entries(fx, l1, number, inbox, vec![(due, sample_transactions())]).remove(0)
 }
 
-/// Plants `inbox` as the finalized L1 block `number` of `l1`, with one queue entry per
-/// `(timestamp, transactions)` (indices from 0, tail = their count). Each entry commits the first
-/// transaction's exact canonical bytes, or empty bytes for an empty list. The mock L1 serves those
-/// admission bytes; returns them in entry order.
+/// Finalizes L1 block `number` with one queue entry per `(timestamp, transactions)`; returns
+/// each entry's admission bytes: its first transaction, or empty bytes.
 pub(super) fn plant_entries(
     fx: &Fixture,
     l1: &MockL1,
@@ -425,7 +398,6 @@ async fn round_trip_at_h0_carries_only_the_anchor_witness() {
     assert_eq!(env.block.header.number, h0);
     assert_eq!(env.block.header.parent_hash, fx.genesis_hash());
 
-    // An independent validator accepts it too.
     let other_dir = tempfile::tempdir().unwrap();
     let mut validator = initialized(&fx, other_dir.path()).await;
     let (resp, req) = judge(&mut validator, &env).await;
@@ -450,7 +422,7 @@ async fn round_trips_through_a_plain_height_and_an_anchor_change() {
     let mut app = initialized(&fx, dir.path()).await;
     let h0 = step(&mut app).await.block.header;
 
-    // A plain height: the finalized L1 block has not moved, so no witness at all.
+    // A plain height: finality has not moved, so no witness.
     let env = propose(&mut app).await;
     assert!(env.anchor.is_none());
     app.l1().state().calls.clear();
@@ -461,7 +433,7 @@ async fn round_trips_through_a_plain_height_and_an_anchor_change() {
     assert_eq!(app.verdicts.get(&req.hash).expect("the verdict is cached").anchor, anchor_before);
     decide(&mut app, &req).await;
 
-    // L1 finalizes block 66, where the checkpoint has advanced to H_0: the anchor moves.
+    // L1 block 66 checkpoints H_0: the anchor moves.
     let inbox = fx.inbox_at_checkpoint(h0.number, h0.hash_slow());
     let header = fx.advance_l1(app.l1(), 66, &inbox);
     let env = propose(&mut app).await;
@@ -481,11 +453,7 @@ async fn round_trips_through_a_plain_height_and_an_anchor_change() {
     assert_eq!(app.state().unwrap().anchor.number, 66);
 }
 
-/// The DAO's emergency setting, `minTotalStake` = 2^256 − 1, reaches the facts of the anchor
-/// that proves it in all 256 bits, as does an all-ones fallback keys hash; a block that keeps
-/// that anchor inherits the minimum, and so does the committed state a restart reads back. The
-/// blocks' anchor names the origin list, as no list hashes to all ones and the fallback keys
-/// sign under that minimum.
+/// The DAO's emergency `minTotalStake` = 2^256 − 1 and an all-ones hash decode in all 256 bits.
 #[tokio::test]
 async fn min_total_stake_max_is_decoded_unmasked_and_inherited() {
     use crate::{
@@ -536,10 +504,7 @@ async fn min_total_stake_max_is_decoded_unmasked_and_inherited() {
     assert_eq!(stored.anchor, anchor);
 }
 
-/// A stored state whose genesis configuration hash is not the one of the node's built-in L2
-/// chain id, staking proxy and U is refused at startup and left as it is, without migration:
-/// a state written under another staking address, and a state carrying the hash of the removed
-/// registry-era configuration.
+/// A foreign config hash is refused at startup and the file left untouched, without migration.
 #[test]
 fn stored_state_with_another_config_hash_is_refused() {
     let fx = Fixture::genesis(2);

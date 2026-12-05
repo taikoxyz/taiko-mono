@@ -30,9 +30,8 @@ async fn el_header<E: Engine + ?Sized>(
 
 /// Acquires and verifies the explicitly requested fixed recovery origin from the operator's L1.
 ///
-/// Discovery reads never authorize: exact account/storage proofs bind every resulting fact.
-/// All L1 headers are checked final/canonical, including a final current-generation recheck.
-/// EL operations read headers only; usable execution state requires a separate fenced probe.
+/// Discovery reads never authorize: exact proofs bind every fact, and all L1 headers are checked
+/// final and canonical. EL operations read headers only.
 pub async fn authenticate_recovery<L: L1Source + ?Sized, E: Engine + ?Sized>(
     l1: &L,
     engine: &E,
@@ -43,14 +42,9 @@ pub async fn authenticate_recovery<L: L1Source + ?Sized, E: Engine + ?Sized>(
         .await
 }
 
-/// Authenticates recovery through read-only public execution headers instead of Engine access.
-/// The reader must return the requested canonical header, `None` if it has none, or a classified
-/// error; this function verifies the retained landing hash, ancestry and own-L1 finality exactly
-/// as the Engine entry point.
-///
-/// A reader that holds another block at c, or none, has not taken the settled block of the
-/// retained landing (RECOV-8.1-7): [`RecoveryError::OriginNotHeld`], with the authenticated EL
-/// hash it needs.
+/// [`authenticate_recovery`] through a read-only header reader instead of Engine access.
+/// A reader without the landing's block at c yields [`RecoveryError::OriginNotHeld`]
+/// (RECOV-8.1-7).
 pub async fn authenticate_recovery_with_headers<L, F, Fut>(
     l1: &L,
     params: &ChainParams,
@@ -123,8 +117,7 @@ where
     w.recovery_header = header_at(l1, r).await?;
     w.recovery_inbox =
         l1.account_witness(params.inbox, &inbox::recovery_slots(generation, c), r).await?;
-    // The landing's EL hash at c is authenticated above. Another block at c, or none, is the
-    // reader's own chain, not evidence against the landing.
+    // Another block at c, or none, is the reader's own chain, not evidence against the landing.
     w.el_header = header(c)
         .await?
         .filter(|header| header.hash_slow() == origin.el_hash)
@@ -140,17 +133,14 @@ where
 }
 
 /// Reauthenticates retained evidence against current own-L1 finality, generation and fixed c/R.
-///
-/// Same-generation checkpoint advancement is allowed and never changes the origin. Any newer
-/// generation invalidates the witness. This performs no Engine calls and writes no local state.
+/// Any newer generation invalidates the witness. No Engine calls, no local writes.
 pub async fn check_recovery_canonicality<L: L1Source + ?Sized>(
     l1: &L,
     params: &ChainParams,
     w: &RecoveryWitness,
 ) -> Result<(), RecoveryError> {
     verify_recovery_witness(w, params)?;
-    // One finalized read bounds every check below, so the current observation is at or above
-    // the retained headers, R included; a receding later answer cannot split them.
+    // One finalized read bounds every check below, so a receding later answer cannot split them.
     let finalized = l1.finalized_number().await?;
     for header in [&w.genesis.l1_header, &w.recovery_header, &w.finalized_header] {
         match own_finality_at(l1, finalized, header.number(), header.hash()).await? {

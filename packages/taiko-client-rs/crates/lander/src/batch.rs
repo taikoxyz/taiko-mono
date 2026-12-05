@@ -36,49 +36,34 @@ use crate::{
 /// private witnesses one batch retains in memory.
 pub(crate) const MAX_JOURNAL_BYTES: u64 = 256 * 1024 * 1024;
 
-/// Uncompressed published execution DA bytes prefix selection admits into one batch.
-///
-/// Bounds public DA independently from retained private protobuf witnesses. PayloadList also
-/// reserves at most one quarter of the journal limit for complete block/commit protobufs;
-/// base64 expansion and additional proving contexts remain subject to the final journal bound.
+/// Uncompressed published DA bytes prefix selection admits into one batch.
 pub const MAX_BATCH_LIST_BYTES: usize = codec::MAX_DECOMPRESSED_BYTES;
 
-/// Uncompressed bytes prefix selection may deflate while sizing longer prefixes in one call.
-///
-/// Sizing the first block is never refused. A longer prefix whose sizing would pass this budget is
-/// left for a later batch, so the work of one poll stays bounded.
+/// Uncompressed bytes one prefix selection may deflate; the first block is always sized.
 pub const MAX_SELECTION_DEFLATE_BYTES: usize = 32 * 1024 * 1024;
 
 const _: () = assert!(MAX_BATCH_LIST_BYTES / 3 * 4 <= MAX_JOURNAL_BYTES as usize / 2);
 const _: () = assert!(COMET_BLOCK_MAX_BYTES <= MAX_BATCH_LIST_BYTES / 2);
 
-/// Journal bytes left for what a job journals besides its proof request: the signed
-/// transaction, whose sidecar repeats the request's blobs and whose calldata carries the proof and
-/// the cut leaves, the proof itself, and the journal's envelope.
+/// Journal bytes reserved for the signed transaction (sidecar and calldata), the proof and the
+/// journal envelope.
 const JOURNAL_RESERVE_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The most bytes a proof request may journal as. Preparation refuses, before any proof, a
-/// request that would journal more, so a prepared job always journals.
+/// The most bytes a proof request may journal as; larger requests are refused before proving.
 pub(crate) const MAX_REQUEST_BYTES: u64 = MAX_JOURNAL_BYTES - JOURNAL_RESERVE_BYTES;
 
-/// The bytes prefix selection leaves for the parts of a proof request that do not grow with its
-/// heights: the snapshot, the starting and anchor witnesses, header(p), the sets and staking proof
-/// of p, the origin list, the reference chain and the blobs.
+/// Request bytes reserved for the parts that do not grow with the batch's heights.
 const REQUEST_FIXED_BYTES: u64 = 48 * 1024 * 1024;
 
-/// The most bytes one height adds to a journaled proof request besides its block and commit
-/// protobufs: its staking reads (258 snapshot words and up to 128 seat words), a 128-key fallback
-/// key list, its anchor, cut leaf and commit height, and its block's JSON framing.
+/// The most bytes one height adds to a journaled request besides its block and commit protobufs
+/// (staking reads, a 128-key fallback list, anchor, leaf, commit height, JSON framing).
 pub(crate) const MAX_HEIGHT_REQUEST_BYTES: u64 = 48 * 1024;
 
-/// The bytes prefix selection lets a batch's heights journal as in its proof request: each
-/// height's base64 block and commit protobufs and [`MAX_HEIGHT_REQUEST_BYTES`].
+/// The request bytes a batch's heights may journal as.
 const HEIGHTS_REQUEST_BYTES: u64 = MAX_REQUEST_BYTES - REQUEST_FIXED_BYTES;
 
-/// The most heights a batch may hold so that its heights journal within
-/// [`HEIGHTS_REQUEST_BYTES`] whatever they hold, with their block and commit protobufs at the
-/// whole private budget selection admits ([`codec::MAX_PRIVATE_BYTES`]). [`batch_cap`] refuses a
-/// larger cap.
+/// The most heights whose request fits [`HEIGHTS_REQUEST_BYTES`] even at the full private budget
+/// ([`codec::MAX_PRIVATE_BYTES`]); [`batch_cap`] refuses a larger cap.
 pub const MAX_REQUEST_HEIGHTS: u64 = (HEIGHTS_REQUEST_BYTES -
     journaled_bytes(codec::MAX_PRIVATE_BYTES as u64)) /
     MAX_HEIGHT_REQUEST_BYTES;
@@ -90,8 +75,7 @@ const fn journaled_bytes(bytes: u64) -> u64 {
     bytes.div_ceil(3) * 4
 }
 
-/// The most bytes the height of `pair` adds to a journaled proof request: its base64 block and
-/// commit protobufs and [`MAX_HEIGHT_REQUEST_BYTES`].
+/// The most bytes the height of `pair` adds to a journaled proof request.
 fn height_request_bytes(pair: &CertifiedBlock) -> u64 {
     let commit = RawCommit::from(pair.commit.clone()).encoded_len() as u64;
     journaled_bytes(pair.raw_block.len() as u64) +
@@ -104,15 +88,13 @@ fn height_request_bytes(pair: &CertifiedBlock) -> u64 {
 pub struct BatchObservation {
     /// Highest certified CometBFT height reported by the configured chain.
     pub decided_height: u64,
-    /// Complete blocks fitting the configured block, codec, payload and blob bounds and the
-    /// selection budgets.
+    /// Complete blocks fitting every configured bound and selection budget.
     pub publishable_blocks: usize,
     /// The decided tip's authenticated anchor puts its unsettled depth at `U - 1` or more.
     pub force_back_pressure: bool,
 }
 
-/// One observation and its optional, owned selection work, consumed by preparation.
-/// A preview never authenticates its blocks and is not retained between runner steps.
+/// One observation and its optional, unauthenticated selection work, consumed by preparation.
 #[derive(Debug)]
 pub struct BatchPreview {
     /// Copyable publication-policy facts, independent of the retained selection.
@@ -152,8 +134,7 @@ struct PublishablePrefix {
     blocks: Vec<CertifiedBlock>,
     /// The selected blocks' RLP list.
     list: PayloadList,
-    /// The selected blocks' V6 payload, when sizing already compressed it; otherwise its
-    /// worst-case size fits and [`BatchBuilder::payload`] compresses it once.
+    /// The selected blocks' V6 payload, when sizing already compressed it.
     payload: Option<Vec<u8>>,
 }
 
@@ -161,19 +142,15 @@ struct PublishablePrefix {
 struct BatchStart {
     /// Parent header and ancestry-derived base-fee timestamp.
     parent: ParentContext,
-    /// The checkpoint's anchor: above the generation's start, the one `anchor_witness` proves
-    /// under the root the checkpoint's EL header names; at the start, the origin anchor.
+    /// The checkpoint's anchor; the origin anchor at the generation's start.
     anchor: AnchorState,
-    /// The checkpoint's anchor witness, from the block that carried it, above the generation's
-    /// start; absent at the start, whose anchor words no rule reads.
+    /// The checkpoint's anchor witness; absent at the generation's start.
     anchor_witness: Option<abci::AnchorWitness>,
     /// Certified checkpoint block, absent at the fixed generation origin.
     previous: Option<CertifiedBlock>,
-    /// The set that signs p, which p + 1's LastCommit lists: above the generation's start o, the
-    /// set header(p)'s `validators_hash` commits; absent at o, whose successor has no LastCommit.
+    /// The set that signs p; absent at the generation's start o.
     parent_signers: Option<Validators>,
-    /// The set that signs p + 1: the origin list while p + 1 is at most o + 2, otherwise the set
-    /// header(p)'s `next_validators_hash` commits.
+    /// The set that signs p + 1: the origin list while p + 1 is at most o + 2.
     signers: Validators,
     /// The fallback key list whose hash the generation's origin record holds.
     origin_keys: FallbackKeys,
@@ -228,8 +205,7 @@ impl CheckpointIdentity {
 struct CachedCheckpoint {
     /// Checkpoint and complete configuration for which the proofs were verified.
     identity: CheckpointIdentity,
-    /// Shared ancestry, proofs and signing set, copied only when retained in a new immutable
-    /// proof job.
+    /// Shared ancestry, proofs and signing set.
     start: Arc<BatchStart>,
 }
 
@@ -246,16 +222,14 @@ struct TipAnchor {
 
 /// Constant-space forward authentication state of proof preparation, after the parent x.
 ///
-/// The set that signs x + 2 is not held here: it is decided at x while x + 1 is authenticated
-/// ([`BatchBuilder::decide_at_parent`]), because the one staking read of x's post-state also
-/// proves the seats of the validators x + 1's LastCommit misses.
+/// The set that signs x + 2 is decided while x + 1 is authenticated
+/// ([`BatchBuilder::decide_at_parent`]), so x's one staking read also proves the missing seats.
 struct ForwardState {
     /// Exact authenticated committed parent inputs.
     parent: ParentInfo,
     /// The parent's EL state root, under which its staking words are proven.
     parent_state_root: B256,
-    /// The set that signs the parent x, which x + 1's LastCommit lists; absent at the
-    /// generation's start o.
+    /// The set that signs the parent x; absent at the generation's start o.
     parent_signers: Option<Validators>,
     /// The set that signs x + 1.
     signers: Validators,
@@ -267,18 +241,15 @@ struct ForwardState {
     previous: Option<CertifiedBlock>,
     /// Forced inclusion cursor after `parent`: the queue entries the chain has consumed.
     forced_cursor: u64,
-    /// The forced inclusion delay and maximum anchor age of the snapshot generation's origin
-    /// record, which every block of the generation is checked with, whatever Inbox slot 282
-    /// holds at the snapshot or at any block's anchor.
+    /// The generation's origin-record timing, used for every block whatever slot 282 holds.
     timing: abci::GenerationTiming,
 }
 
 impl ForwardState {
     /// Initialize from a contract-bound checkpoint after its history and certificate verify.
     ///
-    /// The cursor starts at the snapshot's Inbox head: every landing leaves the head at the
-    /// cursor of the checkpoint it lands. The forced inclusion delay and maximum anchor age come
-    /// from the generation's origin record ([`crate::l1::snapshot_origin`]).
+    /// The cursor starts at the snapshot's Inbox head, which every landing leaves at its
+    /// checkpoint's cursor.
     fn new(start: &BatchStart, snapshot: &LandingSnapshot) -> Result<Self> {
         Ok(Self {
             parent: parent_info(&start.parent)?,
@@ -300,8 +271,7 @@ struct AuthenticatedBlocks {
     anchors: Vec<AnchorState>,
     /// One cut leaf for every height strictly inside (p, h).
     leaves: Vec<B256>,
-    /// The heights whose commits a proof verifies, ascending: every x in (p, h) whose successor
-    /// is signed by another set, as (key, power) multisets, and h.
+    /// The heights whose commits a proof verifies, ascending: each set change in (p, h), and h.
     commit_heights: Vec<u64>,
     /// p's staking proof, verified under p's EL state root; absent at the generation's start.
     staking_at_p: Option<AccountWitness>,
@@ -313,8 +283,7 @@ struct AuthenticatedBlocks {
     end: ForwardState,
 }
 
-/// What the decision at a parent x above the generation's start read, retained for the proof
-/// request.
+/// What the decision at a parent x above the generation's start read.
 #[derive(Debug)]
 struct ParentReads {
     /// x's staking proof, verified under x's EL state root.
@@ -346,8 +315,7 @@ pub trait BatchSource: Send + Sync {
     }
     /// Ensure the current L1 checkpoint identifies this node's certified execution chain.
     async fn validate_checkpoint(&self, snapshot: &LandingSnapshot) -> Result<()>;
-    /// The height every batch ends at exactly (`lander --land-to`), if this source selects one;
-    /// otherwise batches end at the decided tip within the batch cap.
+    /// The height every batch ends at exactly (`lander --land-to`), if any.
     fn land_to(&self) -> Option<u64> {
         None
     }
@@ -361,21 +329,18 @@ pub struct BatchBuilderConfig {
     pub limits: Limits,
     /// L1 sidecar representation.
     pub mode: SidecarMode,
-    /// Operator-controlled EL used to establish canonical forced-transaction skips.
-    /// Leave allow-unwind-canonical-header disabled for historical canonical probes.
+    /// Operator-controlled EL used to establish canonical forced-transaction skips; keep
+    /// allow-unwind-canonical-header disabled.
     pub engine: Arc<dyn Engine>,
     /// Positive, bounded deadline for a singleton check.
     pub engine_timeout: Duration,
-    /// The executing Inbox's `maxBatchBlocks` ([`crate::l1::Deployment::max_batch_blocks`]), read
-    /// at startup; batch selection never exceeds it nor `limits.max_blocks` ([`batch_cap`]).
+    /// The executing Inbox's `maxBatchBlocks`, read at startup.
     pub max_batch_blocks: u64,
 }
 
-/// The most blocks one batch selects: the configured `max_blocks` or the Inbox's
-/// `max_batch_blocks`, whichever is lower. A landing may end at any height (LAND-6.1-5), so any
-/// cap of at least one block can land; a zero cap is a configuration error, which the lander
-/// checks before it starts. So is a cap above [`MAX_REQUEST_HEIGHTS`], whose batches could need
-/// a proof request larger than the journal holds.
+/// The most blocks one batch selects: the lower of `max_blocks` and `max_batch_blocks`.
+///
+/// A zero cap, or one above [`MAX_REQUEST_HEIGHTS`], is a configuration error.
 pub fn batch_cap(max_blocks: usize, max_batch_blocks: u64) -> Result<usize> {
     let deployed = usize::try_from(max_batch_blocks).unwrap_or(usize::MAX);
     let cap = max_blocks.min(deployed);
@@ -395,11 +360,8 @@ pub fn batch_cap(max_blocks: usize, max_batch_blocks: u64) -> Result<usize> {
     Ok(cap)
 }
 
-/// Refuses a `min_blocks` collection threshold ([`crate::config::BatchPolicy::min_blocks`])
-/// above `cap` ([`batch_cap`]). No batch selects more than `cap` blocks, so such a threshold is
-/// never met and every landing would wait the full collection wait instead. The lander checks
-/// this at startup, once the Inbox's `maxBatchBlocks` is known; the configuration alone only
-/// bounds the threshold by `max_blocks`.
+/// Refuses a `min_blocks` collection threshold above `cap` ([`batch_cap`]), which no batch could
+/// reach. Checked at startup, once the Inbox's `maxBatchBlocks` is known.
 pub fn check_min_blocks(min_blocks: usize, cap: usize) -> Result<()> {
     if min_blocks > cap {
         return Err(LanderError::Configuration(format!(
@@ -421,7 +383,7 @@ pub struct BatchBuilder<C: ?Sized, L: ?Sized> {
     engine: Arc<dyn Engine>,
     /// Deadline bounding the entire forced check.
     engine_timeout: Duration,
-    /// Shared Etna constants; the existing ABCI helpers enforce them.
+    /// Shared Etna constants.
     params: ChainParams,
     /// Explicit codec, complete-block and transaction blob bounds.
     limits: Limits,
@@ -433,15 +395,13 @@ pub struct BatchBuilder<C: ?Sized, L: ?Sized> {
     list_budget: usize,
     /// Bytes one prefix selection may deflate ([`MAX_SELECTION_DEFLATE_BYTES`]).
     deflate_budget: usize,
-    /// Bytes the selected heights may journal as in the proof request
-    /// ([`HEIGHTS_REQUEST_BYTES`], counted by [`height_request_bytes`]).
+    /// Bytes the selected heights may journal as ([`HEIGHTS_REQUEST_BYTES`]).
     heights_budget: u64,
     /// Bytes the whole proof request may journal as ([`MAX_REQUEST_BYTES`]).
     request_budget: u64,
     /// Retain at most one authenticated starting context and serialize concurrent misses.
     checkpoint_cache: Mutex<Option<CachedCheckpoint>>,
-    /// The last tip whose anchor [`BatchBuilder::tip_anchor`] authenticated, so a later
-    /// observation reads only the blocks decided since.
+    /// The last tip whose anchor was authenticated, so later observations read only newer blocks.
     tip_anchor: Mutex<Option<TipAnchor>>,
     /// The fallback key lists obtained from the L1, by their hash, so each is read once.
     fallback_lists: Mutex<BTreeMap<B256, FallbackKeys>>,
@@ -450,8 +410,7 @@ pub struct BatchBuilder<C: ?Sized, L: ?Sized> {
 }
 
 impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
-    /// Create a builder after validating operator and consensus limits. Execution beneficiaries
-    /// remain authenticated header fields; the V1 landing input contains no payout recipient.
+    /// Create a builder after validating operator and consensus limits.
     pub fn new(comet: Arc<C>, l1: Arc<L>, config: BatchBuilderConfig) -> Result<Self> {
         let BatchBuilderConfig { params, limits, mode, engine, engine_timeout, max_batch_blocks } =
             config;
@@ -484,11 +443,10 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         })
     }
 
-    /// Ends every batch exactly at `height` (`lander --land-to`), through the same selection,
-    /// authentication and leaves as any other batch. Selection then waits while the decided tip
-    /// is below `height` and refuses, as a configuration error, a `height` at or below the latest
-    /// checkpoint p or more than the batch cap ([`batch_cap`]) above it, because one batch carries
-    /// all of (p, `height`]. `None` keeps the normal selection.
+    /// Ends every batch exactly at `height` (`lander --land-to`); `None` keeps normal selection.
+    ///
+    /// Selection waits while the tip is below `height` and refuses a `height` at or below the
+    /// checkpoint, or beyond the batch cap above it.
     pub fn with_land_to(mut self, height: Option<u64>) -> Self {
         self.land_to = height;
         self
@@ -506,8 +464,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         self
     }
 
-    /// Replaces the journal budgets of the selected heights and of the whole proof request, so
-    /// tests reach them with small batches.
+    /// Replaces the request journal budgets, so tests reach them with small batches.
     #[cfg(test)]
     pub(crate) fn with_request_budgets(mut self, heights_bytes: u64, request_bytes: u64) -> Self {
         self.heights_budget = heights_bytes;
@@ -532,8 +489,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok(())
     }
 
-    /// The exact end ([`BatchBuilder::with_land_to`]) of a batch above the latest checkpoint
-    /// `checkpoint`, refused when it is not above it or lies beyond the batch cap.
+    /// The exact end ([`BatchBuilder::with_land_to`]), refused when not above `checkpoint` or
+    /// beyond the batch cap.
     fn exact_end(&self, checkpoint: u64) -> Result<Option<u64>> {
         let Some(end) = self.land_to else {
             return Ok(None);
@@ -580,17 +537,13 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok(status)
     }
 
-    /// Select exact complete-block boundaries using canonical codec, blob and journal capacity
-    /// checks: the selected heights may journal as at most the heights budget in the proof
-    /// request, each counted at the most it can add ([`height_request_bytes`]).
+    /// Select complete-block boundaries under codec, blob and journal capacity, without
+    /// signature, MPT or KZG work.
     ///
-    /// An oversized first block is a capacity error; a later oversized block ends the prefix.
-    /// With an exact end, which the caller has checked and seen decided, the prefix runs to it,
-    /// and a prefix that ends earlier is a capacity error instead.
-    /// This shared preview performs no signature/MPT validation, reference reads or KZG work.
-    /// Each block is validated and encoded once. A prefix whose worst-case compressed size fits
-    /// is accepted without deflating it; otherwise it is deflated off the async workers, within
-    /// the deflate budget. DA and private block/commit budgets are independent.
+    /// An oversized first block is a capacity error; a later one ends the prefix. With an exact
+    /// end the prefix runs to it, and ending earlier is a capacity error. A prefix whose
+    /// worst-case compressed size fits is not deflated; otherwise deflation runs off the async
+    /// workers within the deflate budget.
     async fn publishable_prefix(
         &self,
         snapshot: &LandingSnapshot,
@@ -701,13 +654,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok((prefix.blocks, payload))
     }
 
-    /// The fallback key list whose hash the generation's origin record holds, and the set that
-    /// signs the generation's first two blocks o + 1 and o + 2 whatever o's state holds: its keys,
-    /// each at power 1. The record is the one the snapshot authenticates
-    /// ([`crate::l1::snapshot_origin`]). The batch's starting proof proves the same record under
-    /// its reference header ([`BatchBuilder::starting_inbox`]). The list is obtained by its hash
-    /// ([`BatchBuilder::fallback_list`]) at R for a recovery generation, and at the checkpoint's
-    /// anchor `anchor`, a block at or after `L1_0`, at generation zero.
+    /// The origin record's fallback key list and the set (each key at power 1) that signs o + 1
+    /// and o + 2. The list is read at R for a recovery generation, else at `anchor`.
     async fn origin_set(
         &self,
         snapshot: &LandingSnapshot,
@@ -727,9 +675,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok((keys, set))
     }
 
-    /// The fallback key list whose hash is `hash`, from the cache of lists already obtained or
-    /// from the L1 at the block with hash `at` and number `at_number`
-    /// ([`crate::l1::obtain_fallback_list`]).
+    /// The fallback key list whose hash is `hash`, cached or read from the L1 at block `at`.
     async fn fallback_list(&self, hash: B256, at: B256, at_number: u64) -> Result<FallbackKeys> {
         if let Some(keys) = self.fallback_lists.lock().await.get(&hash) {
             return Ok(keys.clone());
@@ -739,10 +685,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok(keys)
     }
 
-    /// The batch's starting Inbox proof under its reference header `reference`
-    /// ([`crate::l1::verify_starting_inbox`]): the genesis record and the generation's origin
-    /// record it proves must be the ones the snapshot authenticates, or the batch stops as
-    /// `Safety`.
+    /// The batch's starting Inbox proof under `reference`; its genesis and origin records must
+    /// equal the snapshot's, or the batch stops as `Safety`.
     async fn starting_inbox(
         &self,
         snapshot: &LandingSnapshot,
@@ -820,21 +764,9 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
     /// Hash-check the checkpoint's EL parent link, its anchor, the sets that sign p and p + 1 and
     /// the checkpoint BFT certificate.
     ///
-    /// Above the generation's start, the checkpoint p's anchor comes from the anchor witness of
-    /// the block that carried it ([`BatchBuilder::checkpoint_anchor_witness`]), checked against
-    /// p's EL header ([`crate::l1::verify_checkpoint_anchor`]). That header, not L1 ancestry,
-    /// authenticates it: p's anchor joins the reference chain only when p + 1 inherits it, as
-    /// p + 1's own anchor, whose block rules check p + 1's `extraData` and
-    /// `parentBeaconBlockRoot` against it. At the start the origin anchor only precedes the
-    /// generation's first block, which carries its own.
-    ///
-    /// At the start o the origin list signs o + 1 and no set signs o, as o + 1 has no LastCommit.
-    /// Above it, the set that signs p is the Comet node's `/validators` answer at p, accepted
-    /// only when it hashes to header(p)'s `validators_hash`, and p's commit must verify against
-    /// it; the set that signs p + 1 is the origin list while p + 1 is at most o + 2, otherwise
-    /// the answer at p + 1, accepted only when it hashes to header(p)'s `next_validators_hash`
-    /// ([`BatchBuilder::archived_set`]). header(p) is the checkpoint's own Comet header, whose
-    /// hash the snapshot's landing record holds.
+    /// Above the generation's start, p's anchor witness is checked against p's EL header, not L1
+    /// ancestry. The archived sets are accepted only when they hash to header(p)'s
+    /// `validators_hash` / `next_validators_hash`.
     async fn reconstruct_checkpoint(
         &self,
         snapshot: &LandingSnapshot,
@@ -951,11 +883,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         })
     }
 
-    /// The set that signs `height`, from the Comet node's `/validators` answer at `height`
-    /// ([`CometSource::archive_validators`]), accepted only when it hashes to `expected`, the
-    /// `what` hash of the checkpoint `checkpoint`'s authenticated Comet header. An answer that
-    /// hashes elsewhere, or holds no valid set, is `Safety`; a failed read keeps the source's
-    /// class.
+    /// The set that signs `height` from the Comet `/validators` answer, accepted only when it
+    /// hashes to `expected`; otherwise `Safety`.
     async fn archived_set(
         &self,
         height: u64,
@@ -978,12 +907,10 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok(set)
     }
 
-    /// The anchor witness the checkpoint p uses, p being above its generation's start: the one
-    /// p's own envelope `envelope` carries or, when p inherits its anchor, the one the newest
-    /// block below p carries, read down from p − 1 towards the generation's first block, which
-    /// always carries one. The blocks below p are read but not authenticated: the caller checks
-    /// the witness against p's EL header. A block there that is not one envelope, or no witness
-    /// down to the generation's first block, is `Safety`.
+    /// The anchor witness p uses: its own, or the newest one below p when p inherits its anchor.
+    ///
+    /// Blocks below p are not authenticated here; the caller checks the witness against p's EL
+    /// header.
     async fn checkpoint_anchor_witness(
         &self,
         snapshot: &LandingSnapshot,
@@ -1014,14 +941,9 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         )))
     }
 
-    /// Verify the successor x + 1 of the parent x in `state` against the sets 4.3 gives, then
-    /// advance `state` past it.
+    /// Verify the successor x + 1 of the parent x in `state` (spec 4.3), then advance `state`.
     ///
-    /// x + 1's LastCommit must verify against the set that signs x and its commit against the
-    /// set that signs x + 1, before any read its contents select. The set that signs x + 2 and
-    /// x + 1's `missBitmap` are then decided at x ([`BatchBuilder::decide_at_parent`]); the block
-    /// rules check that `missBitmap`, and header(x + 1)'s `next_validators_hash` must commit the
-    /// set that signs x + 2 (its `validators_hash` the commit check covers). Returns what the
+    /// Both commits verify before any read the block's contents select. Returns what the
     /// decision at x read, absent at the generation's start.
     async fn authenticate_block(
         &self,
@@ -1094,10 +1016,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             }
             other => LanderError::Safety(other.to_string()),
         };
-        // The block's ruleset and stop are selected before the parent's staking words are read:
-        // a block under a ruleset this software lacks pauses preparation, never failing on a
-        // read only ruleset 0's `missBitmap` and signing-set decision need. The remaining checks
-        // reuse the anchor this selection proved instead of verifying its witness again.
+        // Select the ruleset before reading staking words, so an unknown ruleset pauses rather
+        // than fails on a ruleset-0 read.
         let anchor = select_envelope_rules(&envelope, context).map_err(lander_error)?;
         let (miss_bitmap, next_signers, reads) =
             self.decide_at_parent(snapshot, state, &missing).await?;
@@ -1206,19 +1126,11 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok(reads)
     }
 
-    /// The `missBitmap` of x + 1, whose LastCommit misses the validators `missing`, and the set
-    /// that signs x + 2, both decided at the parent x in `state`, with what the decision read.
+    /// The `missBitmap` of x + 1 and the set that signs x + 2, decided at the parent x, with what
+    /// the decision read.
     ///
-    /// At the generation's start o, x + 1 has no LastCommit, so its `missBitmap` is 0, and the
-    /// origin list signs o + 2: nothing of o's state or anchor is read. Above o, one staking read
-    /// of x's post-state, pinned to x's hash ([`LandingSource::staking_witness`]), proves under
-    /// x's state root the candidate snapshot and each missing validator's key-to-seat word
-    /// ([`crate::l1::verify_staking_witness`]). Those words give the `missBitmap`
-    /// ([`abci::miss::miss_bitmap`]); the snapshot, the minimum total stake x's anchor proves and
-    /// the fallback key list whose hash that anchor proves ([`BatchBuilder::fallback_list`]) give
-    /// the set ([`abci::committee::decide`]). At x = p, x's EL header is p's, and its anchor the
-    /// one p's anchor witness proves. A failed read waits as `Temporary`; a proof that does not
-    /// verify is `Safety`.
+    /// At the generation's start nothing is read. Above it, one staking read of x's post-state
+    /// proves both the candidate snapshot and the missing validators' seat words.
     async fn decide_at_parent(
         &self,
         snapshot: &LandingSnapshot,
@@ -1256,13 +1168,9 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok((miss_bitmap, next, Some(reads)))
     }
 
-    /// Retain only the selected proof prefix's per-block anchors, cut leaves, commit heights and
-    /// the staking reads and fallback key lists of its decisions after shared verification: one
-    /// leaf for every height strictly inside (p, h), none for the terminal block, and the forward
-    /// state after its last block (its forced inclusion cursor). A height x of the prefix is a
-    /// commit height when it is the terminal block or the set that signs x + 1 differs from the
-    /// one that signs x. The decisions at [p, h − 1] read p's staking proof, kept whole, and the
-    /// words of every later height, kept as the verified values.
+    /// Authenticate the prefix and keep what its proof request needs.
+    ///
+    /// p's staking proof is kept whole; later heights keep only the verified words.
     async fn authenticate_blocks(
         &self,
         snapshot: &LandingSnapshot,
@@ -1317,15 +1225,9 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
 
     /// The authenticated anchor the decided `tip` consumes, used only for back-pressure urgency.
     ///
-    /// Walks back from `tip` to the newest block above `checkpoint` that carries an anchor
-    /// witness, or to the tip an earlier observation resolved. Blocks are read and decoded
-    /// without verifying their certificates: `prepare` authenticates a batch's blocks, and a
-    /// block past the batch never stops a landing (BATCH-6.3-12a). With no later witness the
-    /// tip consumes the checkpoint's anchor `start`. A newest witness that does not decode or
-    /// authenticate against the own L1, or whose own-L1 lookup is unavailable, also yields
-    /// `start`, whose unsettled depth never undercounts the tip's (BACKP-6.4-10); such a result
-    /// is not remembered, and the tip an earlier observation resolved stays remembered. An
-    /// own-L1 answer that is malformed or inconsistent is returned as its error.
+    /// Blocks are not certificate-checked (BATCH-6.3-12a). Any failure to authenticate the newest
+    /// witness falls back to `start`, which never undercounts depth (BACKP-6.4-10), and is not
+    /// remembered.
     async fn tip_anchor(
         &self,
         start: &AnchorState,
@@ -1385,9 +1287,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok(start.clone())
     }
 
-    /// The anchor `witness` proves, when it authenticates against the own L1 and does not precede
-    /// the checkpoint's anchor `start`; `None` for an invalid witness or hash mismatch.
-    /// Own-L1 lookup failures retain their retry-versus-stop classification.
+    /// The anchor `witness` proves when it is canonical on the own L1 and not before `start`.
     async fn authenticated_anchor(
         &self,
         witness: &abci::AnchorWitness,
@@ -1417,8 +1317,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         }
         let start = self.checkpoint(&snapshot).await?;
         // The first proof from S on a switching network carries both proxies' implementation
-        // proofs at S: the L2 SignalService's and the staking proxy's that the configuration
-        // hash commits.
+        // proofs at S.
         let from_switch_start = self.params.switch.is_some() &&
             snapshot.checkpoint_height == snapshot.genesis.genesis_height;
         let (start_signal_service_witness, start_staking_witness) = if from_switch_start {
@@ -1469,15 +1368,13 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             .map_err(|e| LanderError::Safety(e.to_string()))?
             .block
             .header;
-        // The reference chain reaches the anchors the batch's blocks use, and no other: p's
-        // anchor only as the one p + 1 inherits, R only as a block's anchor.
+        // The reference chain reaches exactly the anchors the batch's blocks use.
         let headers = self.l1.reference(&snapshot, &anchors).await?;
         verify_reference_chain(&headers, &anchors)?;
         let reference = &headers[0];
         self.l1.validate_reference(&snapshot, reference.number(), reference.hash()).await?;
         let starting_inbox_witness = self.starting_inbox(&snapshot, reference).await?;
         let input = LandInput {
-            // Proof origin p: the latest checkpoint c of the snapshot this batch is built on.
             parentHeight: U256::from(snapshot.checkpoint_height),
             lastHeight: U256::from(last.number),
             lastBlockHash: last.hash_slow(),
@@ -1506,11 +1403,9 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 blocks.len()
             )));
         }
-        // The origin list signs p + 1 up to o + 2, so the proof takes the set of p + 1 as input
-        // only above.
+        // The origin list signs p + 1 up to o + 2.
         let validators_p1 = (snapshot.checkpoint_height >= snapshot.origin_height() + 2)
             .then(|| start.signers.members());
-        // header(p), from the original block protobuf of the checkpoint above the start.
         let header_p = match &start.previous {
             Some(pair) => {
                 let header = pair.block_proto()?.header.ok_or_else(|| {
@@ -1571,9 +1466,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
 
 #[async_trait]
 impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchSource for BatchBuilder<C, L> {
-    /// Authenticate the coherent checkpoint against this source's certified chain. Reads only
-    /// CometBFT, L1 and the EL, never the app, so the runner's reconciliation of a sent landing,
-    /// which this gates, never waits on the app.
+    /// Authenticate the coherent checkpoint against this source's certified chain. Never reads
+    /// the app, so landing reconciliation never waits on it.
     async fn validate_checkpoint(&self, snapshot: &LandingSnapshot) -> Result<()> {
         self.check_snapshot(snapshot)?;
         self.status(snapshot).await?;
@@ -1581,8 +1475,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchSource for BatchBu
         Ok(())
     }
 
-    /// Preview capacity and the tip's authenticated anchor for urgency decisions, without
-    /// verifying the decided blocks: `prepare` authenticates the ones a batch selects.
+    /// Preview capacity and the tip's anchor for urgency, without verifying the decided blocks.
     async fn observe(&self, snapshot: &LandingSnapshot) -> Result<BatchPreview> {
         self.check_snapshot(snapshot)?;
         let end = self.exact_end(snapshot.checkpoint_height)?;
@@ -1668,8 +1561,7 @@ pub(crate) fn recovery_anchor(snapshot: &LandingSnapshot) -> Result<AnchorState>
     .map_err(|e| LanderError::Safety(format!("recovery anchor: {e}")))
 }
 
-/// Compresses `list` into a V6 payload on the blocking pool, keeping deflate off the async
-/// workers.
+/// Compresses `list` into a V6 payload on the blocking pool.
 async fn compress(list: Vec<u8>, limits: Limits) -> Result<Vec<u8>> {
     match tokio::task::spawn_blocking(move || codec::compress(&list, &limits)).await {
         Ok(payload) => payload,
@@ -1716,8 +1608,7 @@ fn request_bytes(request: &ProofRequest) -> Result<u64> {
     Ok(count.0)
 }
 
-/// The values of the candidate snapshot `words` at [`abci::staking::snapshot_slots`], in that
-/// order.
+/// The values of `words` in [`abci::staking::snapshot_slots`] order.
 fn snapshot_values(words: &StakingWords) -> Vec<U256> {
     [words.snapshot_height, words.total_stake]
         .into_iter()
@@ -1727,9 +1618,7 @@ fn snapshot_values(words: &StakingWords) -> Vec<U256> {
 
 /// Checks the exact descending header chain and every consumed anchor (PROOF-6.2-33/34).
 ///
-/// The source only fetches the chain from a finalized tip; this pure check is the one
-/// fetch-time check of its links and anchors, and `validate_reference` then authenticates the
-/// tip's canonicality.
+/// The tip's canonicality is checked separately by `validate_reference`.
 pub fn verify_reference_chain(
     headers: &[abci::RawL1Header],
     anchors: &[AnchorState],
@@ -1964,8 +1853,7 @@ mod tests {
         }
     }
 
-    /// The prefix ends at the last decided block, at any height (LAND-6.1-5), and carries one
-    /// leaf per height strictly inside (p, h) (ENC-A-31).
+    /// LAND-6.1-5, ENC-A-31.
     #[tokio::test]
     async fn prefix_ends_at_any_height_with_one_leaf_per_interior_height() {
         let fixture = Arc::new(Fixture::new(0, 8));
@@ -2093,8 +1981,7 @@ mod tests {
         }
     }
 
-    /// Validation and observation run no KZG; preparation verifies the sidecar it built once
-    /// (PROOF-6.2-35/38).
+    /// Only preparation runs KZG, once (PROOF-6.2-35/38).
     #[tokio::test]
     async fn prepare_verifies_its_built_sidecar_exactly_once() {
         let source = TrackingSource::new(Fixture::new(24, 30));
@@ -2116,15 +2003,12 @@ mod tests {
         b.validate_checkpoint(&snapshot).await.unwrap();
         b.observe(&snapshot).await.unwrap();
         b.prepare(snapshot.clone()).await.unwrap().unwrap();
-        // One start: the grandparent header and the origin key list, read once; the starting
-        // Inbox proof is read once, under the one prepared batch's reference header.
         assert_eq!(source.history_reads.load(Ordering::Relaxed), 1);
         assert_eq!(source.inbox_reads.load(Ordering::Relaxed), 1);
         assert_eq!(source.list_reads.load(Ordering::Relaxed), 1);
         assert_eq!(source.parent_reads.load(Ordering::Relaxed), 3);
         assert_eq!(source.status_reads.load(Ordering::Relaxed), 3);
 
-        // A new operational L1 head cannot make immutable checkpoint ancestry expensive again.
         let mut advanced = Fixture::new(24, 30);
         let mut header: alloy_consensus::Header =
             alloy_rlp::decode_exact(advanced.snapshot.l1_header.raw()).unwrap();
@@ -2168,9 +2052,7 @@ mod tests {
         *source.fixture.write().unwrap() = Arc::new(Fixture::new(30, 30));
         b.validate_checkpoint(&source.fixture().snapshot).await.unwrap();
         assert_eq!(source.history_reads.load(Ordering::Relaxed), 2);
-        // A start reads no starting Inbox proof: each batch reads it under its reference.
         assert_eq!(source.inbox_reads.load(Ordering::Relaxed), 0);
-        // The origin key list is read once by its hash, whatever start needs it.
         assert_eq!(source.list_reads.load(Ordering::Relaxed), 1);
         b.validate_checkpoint(&source.fixture().snapshot).await.unwrap();
         assert_eq!(source.history_reads.load(Ordering::Relaxed), 2);
@@ -2190,9 +2072,6 @@ mod tests {
         assert_eq!(source.history_reads.load(Ordering::Relaxed), 2);
     }
 
-    /// The start a checkpoint retains holds the origin list's set and the sets that sign p and
-    /// p + 1, whatever descendants an observation read: here generation zero's origin keys, each
-    /// at power 1, which sign every height of the default fixture.
     #[tokio::test]
     async fn the_retained_start_holds_the_initial_set() {
         let source = TrackingSource::new(Fixture::new(18, 30));
@@ -2208,9 +2087,7 @@ mod tests {
         assert_eq!(source.list_reads.load(Ordering::Relaxed), 1);
     }
 
-    /// Generation zero's initial set is the list whose hash its origin record holds, each key at
-    /// power 1, not the one slot 278 names after a later `setFallbackKeys`: the list comes by
-    /// the hash the origin record holds.
+    /// The initial set comes from the origin record's hash, not slot 278.
     #[tokio::test]
     async fn initial_set_is_the_origin_list_at_power_one() {
         let fixture = Fixture::new(18, 30);
@@ -2223,9 +2100,7 @@ mod tests {
         assert_eq!(start.origin.total_voting_power(), 2);
     }
 
-    /// The batch takes generation zero's origin hash from origin word 4, never from slot 278:
-    /// after a later `setFallbackKeys` moved slot 278 to another list, the starting proof under a
-    /// later header and the snapshot still name the origin list, whose keys form the initial set.
+    /// The origin hash comes from origin word 4, even after `setFallbackKeys` moved slot 278.
     #[tokio::test]
     async fn snapshot_takes_the_origin_hash_from_origin_word_4() {
         use abci::l1::layout::inbox;
@@ -2257,8 +2132,6 @@ mod tests {
         assert_eq!(validators.hash(), expected.hash());
     }
 
-    /// A recovery generation's initial set is the origin record's fallback keys, each at power
-    /// 1, obtained once by the origin's hash: building the start again reads no list.
     #[tokio::test]
     async fn origin_list_is_read_once_by_its_hash() {
         let recovered = crate::test_utils::consensus_mpt::recovery::fixture(8, 12, 18).await;
@@ -2275,8 +2148,6 @@ mod tests {
         assert_eq!(source.fixture().fallback_reads.load(Ordering::SeqCst), 1);
     }
 
-    /// The origin hash comes from the origin record the snapshot authenticates: a snapshot
-    /// naming another hash is refused before any list is read.
     #[tokio::test]
     async fn the_snapshot_binds_the_origin_list_hash() {
         let recovered = crate::test_utils::consensus_mpt::recovery::fixture(8, 12, 18).await;
@@ -2292,8 +2163,6 @@ mod tests {
         assert_eq!(source.fixture().fallback_reads.load(Ordering::SeqCst), 0);
     }
 
-    /// An origin list the L1 cannot give leaves the batch temporarily unbuildable, never a
-    /// safety fault.
     #[tokio::test]
     async fn an_unavailable_origin_list_leaves_the_start_temporary() {
         let mut recovered = crate::test_utils::consensus_mpt::recovery::fixture(8, 12, 18).await;
@@ -2304,24 +2173,19 @@ mod tests {
         assert!(matches!(result, Err(LanderError::Temporary(_))), "{:?}", result.err());
     }
 
-    /// A later observation resolves the tip's anchor from the tip an earlier one resolved, so
-    /// each poll reads the blocks decided since rather than walking back to the anchor's move
-    /// (block 23 here).
     #[tokio::test]
     async fn a_repeated_observation_reuses_the_resolved_tip_anchor() {
         let source = TrackingSource::new(Fixture::new(18, 30));
         let b = source.builder(1);
         let snapshot = source.fixture().snapshot.clone();
         let first = b.observe(&snapshot).await.unwrap();
-        // At least the one-block prefix and the walk back from block 30 to block 23.
+        // The walk back from block 30 to the anchor move at block 23.
         assert!(source.block_reads.swap(0, Ordering::Relaxed) > 8);
         assert_eq!(b.observe(&snapshot).await.unwrap().observation, first.observation);
         // The one-block prefix and the remembered tip.
         assert_eq!(source.block_reads.load(Ordering::Relaxed), 2);
     }
 
-    /// A snapshot whose generation, genesis or configuration differs never reuses the start
-    /// retained for the original, which stays retained.
     #[tokio::test]
     async fn cached_context_cannot_outlive_generation_genesis_or_bootstrap_identity() {
         for mutation in 0..3 {
@@ -2340,8 +2204,7 @@ mod tests {
             let reads = source.history_reads.load(Ordering::Relaxed);
             b.validate_checkpoint(&snapshot).await.unwrap();
             assert_eq!(source.history_reads.load(Ordering::Relaxed), reads, "mutation {mutation}");
-            // The checkpoint's own extraData names generation zero, so no start is built for
-            // another generation either.
+            // The checkpoint's extraData names generation zero, so no start is built either.
             if mutation == 0 {
                 assert!(matches!(b.checkpoint(&changed).await, Err(LanderError::Safety(_))));
             }
@@ -2382,8 +2245,7 @@ mod tests {
         .unwrap()
     }
 
-    /// A landing may end at any height (LAND-6.1-5): the cap is the lower limit, down to one
-    /// block, with no rounding.
+    /// LAND-6.1-5: no rounding, down to one block.
     #[test]
     fn batch_cap_is_the_lower_limit() {
         assert_eq!(batch_cap(16, u64::MAX).unwrap(), 16);
@@ -2402,9 +2264,6 @@ mod tests {
         }
     }
 
-    /// A minimum the batch cap can reach starts; one above it, which the configuration's own
-    /// `min_blocks <= max_blocks` check lets through when the Inbox's `maxBatchBlocks` is lower,
-    /// is refused.
     #[test]
     fn a_min_blocks_above_the_batch_cap_is_refused() {
         for (min_blocks, max_blocks, max_batch_blocks) in
@@ -2429,8 +2288,6 @@ mod tests {
         }
     }
 
-    /// A cap whose batches always journal starts; a larger one is refused at startup, whatever
-    /// the reason the cap is that large, unless the Inbox's `maxBatchBlocks` lowers it.
     #[test]
     fn a_batch_cap_beyond_the_journal_is_refused() {
         let most = MAX_REQUEST_HEIGHTS as usize;
@@ -2447,10 +2304,6 @@ mod tests {
         }
     }
 
-    /// Selection stops adding heights before they would journal beyond the heights budget,
-    /// each counted at the most it can add, and a first height that cannot fit is a capacity
-    /// error naming it. A request that would journal beyond the request budget is refused before
-    /// any proof.
     #[tokio::test]
     async fn selection_stops_before_the_request_would_outgrow_the_journal() {
         let fixture = Arc::new(Fixture::new(0, 6));
@@ -2494,14 +2347,7 @@ mod tests {
         }
     }
 
-    /// A request of 300 blocks, the average batch of the 4 s block and 20 min landing operating
-    /// targets, journals within the bound with every witness at its largest: 128 seat words at
-    /// each height of (p, h), a 128-key fallback key list for each of the 300 decisions,
-    /// 128-member sets of p and p + 1, header(p), and p's staking proof of the 258 snapshot and
-    /// 128 seat slots, each proof a path of 65 full branch nodes. Each height adds at most
-    /// [`MAX_HEIGHT_REQUEST_BYTES`] besides its block and commit protobufs, the parts that do not
-    /// grow with the heights stay within [`REQUEST_FIXED_BYTES`], and the whole request fits
-    /// [`MAX_REQUEST_BYTES`] with the private block and commit witnesses at their whole budget.
+    /// 300 blocks (4 s blocks, 20 min landings) with every witness at its largest fit the bounds.
     #[test]
     fn request_of_300_blocks_stays_under_the_journal_bound() {
         use crate::test_utils::{
@@ -2579,8 +2425,6 @@ mod tests {
         assert!(whole <= MAX_REQUEST_BYTES, "a 300-block request journals {whole} bytes");
     }
 
-    /// However many blocks `--max-blocks` allows, observation and selection never exceed the
-    /// deployed Inbox's `maxBatchBlocks`, so a landing never reverts `BatchTooLarge`.
     #[tokio::test]
     async fn selection_never_exceeds_the_deployed_max_batch_blocks() {
         let fixture = Arc::new(Fixture::new(0, 18));
@@ -2597,8 +2441,6 @@ mod tests {
         }
     }
 
-    /// An Inbox whose `maxBatchBlocks` dropped below the selection since startup refuses the
-    /// batch before it is proved, so a restart can select under the new value.
     #[tokio::test]
     async fn a_lowered_max_batch_blocks_refuses_the_batch_before_proving() {
         let source = TrackingSource::new(Fixture::new(0, 18));
@@ -2611,9 +2453,7 @@ mod tests {
         ));
     }
 
-    /// `--land-to h` ends the batch exactly at h, also below the decided tip and at the full cap,
-    /// with the leaves of (p, h) (LAND-6.1-7). Below a decided h it waits; an h at or below the
-    /// checkpoint p, or more than the batch cap above it, is refused.
+    /// LAND-6.1-7.
     #[tokio::test]
     async fn land_to_ends_the_batch_exactly_at_its_height_or_refuses() {
         let fixture = Arc::new(Fixture::new(18, 30));
@@ -2629,11 +2469,9 @@ mod tests {
             assert_eq!(batch.input.lastHeight, U256::from(end));
             assert_eq!(batch.blocks.len() as u64, end - 18);
             assert_eq!(batch.leaves.len() as u64, end - 19);
-            // The terminal block is h, not the decided tip.
             let last = batch.blocks.last().unwrap();
             assert_eq!(last.block.header.height.value(), end);
         }
-        // The decided tip 30 is below h = 31: nothing to land yet.
         let waiting = builder(fixture.clone(), limits(13)).with_land_to(Some(31));
         let preview = waiting.observe(snapshot).await.unwrap();
         assert_eq!(preview.observation.publishable_blocks, 0);
@@ -2658,8 +2496,6 @@ mod tests {
         }
     }
 
-    /// An exact end whose blocks do not all fit one batch is a capacity error, not a shorter
-    /// batch.
     #[tokio::test]
     async fn land_to_beyond_the_payload_capacity_is_refused() {
         let fixture = Arc::new(Fixture::new(0, 6));
@@ -2681,8 +2517,6 @@ mod tests {
         ));
     }
 
-    /// A batch start takes its base-fee grandparent timestamp from the header below the
-    /// checkpoint, and the prepared batch round-trips through its journal form.
     #[tokio::test]
     async fn a_batch_start_keeps_the_grandparent_timestamp_and_round_trips() {
         for (checkpoint, tip) in [(6, 12), (12, 18)] {
@@ -2702,8 +2536,6 @@ mod tests {
         }
     }
 
-    /// The start reads the one header below the checkpoint, for the base-fee grandparent: a
-    /// missing one is unavailable, and one that is not the checkpoint's parent is refused.
     #[tokio::test]
     async fn builder_and_observe_reject_missing_and_forged_required_history() {
         for mutation in 0..5 {
@@ -2750,7 +2582,6 @@ mod tests {
         }
     }
 
-    /// A complete prefix is published whole, whatever checkpoint it starts at.
     #[tokio::test]
     async fn a_complete_prefix_is_published_whole() {
         for checkpoint in [18, 24, 30] {
@@ -2771,9 +2602,6 @@ mod tests {
         }
     }
 
-    /// Observation verifies no certificate or envelope of a decided block past its publishable
-    /// prefix, so such a block never stops the prefix from landing; `prepare` still refuses it
-    /// once a batch includes it.
     #[tokio::test]
     async fn observe_does_not_verify_blocks_beyond_its_prefix() {
         let fixture = Arc::new(Fixture::new(18, 30));
@@ -2804,10 +2632,7 @@ mod tests {
         }
     }
 
-    /// When the newest anchor witness past the prefix does not authenticate, the tip's unsettled
-    /// depth is counted from the checkpoint's own anchor, which never undercounts it
-    /// (BACKP-6.4-10): block 23 moves the anchor to an L1 state whose last checkpoint is 18, but
-    /// its proof is forged, so the depth is 30 − 6 = 24 ≥ U − 1 instead of 30 − 18 = 12.
+    /// BACKP-6.4-10: a forged witness at 23 gives depth 30 − 6 = 24, not 30 − 18 = 12.
     #[tokio::test]
     async fn an_unauthenticated_tip_anchor_counts_pressure_from_the_checkpoint_anchor() {
         let mut fixture = Fixture::new(18, 30);
@@ -2822,8 +2647,6 @@ mod tests {
         assert!(observed.observation.force_back_pressure);
     }
 
-    /// An unavailable lookup above a remembered tip yields the checkpoint's anchor without
-    /// forgetting that tip, so later polls still stop their walk there.
     #[tokio::test]
     async fn an_unavailable_lookup_keeps_the_remembered_tip() {
         let source = TrackingSource::new(Fixture::new(18, 30));
@@ -2863,9 +2686,7 @@ mod tests {
         assert!(recovered.inbox.last_checkpoint_height > start.inbox.last_checkpoint_height);
     }
 
-    /// The builder holds every block to its generation's origin record's `maxAnchorAge`: block 1 of
-    /// the fixture (101 s) uses anchor 10 (10 s), an anchor age of 91 s. Observation verifies
-    /// no block, so preparation reports it.
+    /// Block 1 (101 s) uses anchor 10 (10 s): an anchor age of 91 s.
     #[tokio::test]
     async fn a_block_with_an_anchor_older_than_the_genesis_maximum_age_is_rejected() {
         let fixture = Arc::new(Fixture::with_max_anchor_age(0, 6, 2000));
@@ -2884,10 +2705,7 @@ mod tests {
         assert!(error.to_string().contains(&violation.to_string()), "{error}");
     }
 
-    /// No header of a batch's reference chain is below the generation's L1 origin, `L1_0` at
-    /// generation 0 and R after a recovery: the chain ends at the oldest anchor a block of the
-    /// batch uses, and every anchor the block rules admit is at or above that origin, so no root
-    /// the proof authenticates predates the generation.
+    /// No reference header is below the generation's L1 origin (`L1_0`, or R after recovery).
     #[tokio::test]
     async fn no_reference_header_is_below_the_generations_l1_origin() {
         // Generation two, recovered at R = 20 from c = 6, from its origin and from above it.
@@ -2930,10 +2748,8 @@ mod tests {
         }
     }
 
-    /// The builder takes `maxAnchorAge` from the generation's origin record, never from slot
-    /// 282, which an Inbox upgrade may have rewritten since the record was written: a block
-    /// 1252 s younger than its anchor passes under a record of 2000 s while slot 282 says 1251 s,
-    /// and fails under a record of 1251 s while slot 282 says 2000 s.
+    /// `maxAnchorAge` comes from the origin record, not slot 282: a 1252 s anchor age passes
+    /// under a 2000 s record and fails under a 1251 s one.
     #[tokio::test]
     async fn the_maximum_anchor_age_is_the_origin_records_whatever_slot_282_holds() {
         let slot_282 = |max_anchor_age| abci::GenerationTiming {
@@ -2974,10 +2790,8 @@ mod tests {
             .collect()
     }
 
-    /// p = 22 uses anchor 11, which block 7 carried, and p + 1 moves to anchor 12. With a bound
-    /// one header short of reaching 11 from the reference tip 14, the batch still lands: p's
-    /// anchor comes from block 7's witness, checked against p's EL header, and stays off the
-    /// reference chain, which reaches 12 only.
+    /// p = 22 uses anchor 11 (carried by block 7) and p + 1 moves to 12, so the reference chain
+    /// need not reach 11.
     #[tokio::test]
     async fn p_anchor_beyond_the_reference_bound_succeeds_when_p_plus_1_moves_the_anchor() {
         let mut fixture = Fixture::new(22, 30);
@@ -3004,15 +2818,12 @@ mod tests {
         assert!(request.batch.anchors.iter().all(|anchor| anchor.number == 12));
         assert_eq!(reference_numbers(&request), (12..=tip).rev().collect::<Vec<_>>());
         request.batch.verify_restored().unwrap();
-        // The journal keeps p's anchor witness as its exact RLP.
         let journaled: crate::types::PreparedBatch =
             serde_json::from_slice(&serde_json::to_vec(&request.batch).unwrap()).unwrap();
         assert_eq!(journaled, request.batch);
     }
 
-    /// p = 21 uses anchor 11 and p + 1 inherits it, so p's anchor is p + 1's and must reach the
-    /// reference chain like every anchor of (p, h]: under the same bound the batch is refused for
-    /// capacity, and one header more lets the chain reach 11.
+    /// p = 21 uses anchor 11 and p + 1 inherits it, so the reference chain must reach 11.
     #[tokio::test]
     async fn inherited_p_anchor_beyond_the_bound_is_capacity() {
         let mut fixture = Fixture::new(21, 30);
@@ -3038,10 +2849,7 @@ mod tests {
         assert_eq!(reference_numbers(&request).last(), Some(&11));
     }
 
-    /// p's anchor witness must prove the anchor p's `extraData` names, under the root p's
-    /// `parentBeaconBlockRoot` names, in p's generation. p = 24 inherits anchor 12 from block
-    /// 23; an own Comet node that serves block 23 with block 7's witness of anchor 11 stops the
-    /// lander.
+    /// p = 24 inherits anchor 12; a block 23 served with block 7's witness of 11 stops the lander.
     #[tokio::test]
     async fn p_anchor_number_must_match_p_extra_data() {
         let fixture = Fixture::new(24, 30);
@@ -3092,9 +2900,7 @@ mod tests {
         );
     }
 
-    /// p = 24 uses anchor 12 and p + 1 inherits it, carrying no witness: p's witness is then
-    /// checked against p + 1's EL header too, through p + 1's block rules, so a p + 1 whose
-    /// `parentBeaconBlockRoot` or `extraData` anchor differs from it is refused.
+    /// p + 1 inherits p's anchor, so p's witness is also checked against p + 1's header.
     #[tokio::test]
     async fn inherited_witness_is_checked_against_p_plus_1() {
         let fixture = Arc::new(Fixture::new(24, 30));
@@ -3136,7 +2942,7 @@ mod tests {
                     header.extra_data = rules::encode_extra_data(&extra).unwrap();
                 }
             });
-            // A one-block batch: block 26 no longer links to the altered block 25.
+            // Block 26 no longer links to the altered block 25.
             let fixture = Arc::new(fixture);
             let error = builder(fixture.clone(), limits(1))
                 .prepare(fixture.snapshot.clone())
@@ -3149,12 +2955,8 @@ mod tests {
         }
     }
 
-    /// The configuration hash, the start record and the origin record, whose fifth word fixes
-    /// the generation's forced inclusion delay and maximum anchor age, are proven under the
-    /// reference header, not under p's anchor: the proof carries the reference header and the
-    /// starting slots, which hold no anchor slot and no slot 282, and a reference whose Inbox
-    /// holds another value of any of them stops the batch. Slot 282 rewritten at the reference,
-    /// as an Inbox upgrade does mid-generation, stops nothing.
+    /// The starting slots are proven under the reference header, not p's anchor; a rewritten
+    /// slot 282 stops nothing.
     #[tokio::test]
     async fn origin_and_config_are_read_under_the_reference_root() {
         use abci::l1::layout::inbox;
@@ -3279,8 +3081,7 @@ mod tests {
         );
     }
 
-    /// A landing carries no validator state (PROOF-6.2-42), so validation, observation and
-    /// preparation never query the app's `/val_state`, even while it refuses every height.
+    /// PROOF-6.2-42: no `/val_state` query.
     #[tokio::test]
     async fn landing_never_queries_the_app_validator_state() {
         for (checkpoint, tip) in [(0, 12), (7, 13)] {
@@ -3300,9 +3101,6 @@ mod tests {
         }
     }
 
-    /// Software lacking a selected ruleset pauses without treating certified history as invalid,
-    /// and before it reads the parent's staking words, which only ruleset 0's `missBitmap` and
-    /// signing-set decision need.
     #[tokio::test]
     async fn unsupported_inherited_ruleset_pauses_batch_authentication() {
         let source = TrackingSource::new(Fixture::new(0, 6));
@@ -3313,8 +3111,6 @@ mod tests {
         let start = b.checkpoint(snapshot).await.unwrap();
         let mut state = ForwardState::new(&start, snapshot).unwrap();
         b.authenticate_block(snapshot, &mut state, &fixture.blocks[&1]).await.unwrap();
-        // This method receives an already-authenticated inherited anchor. A future ruleset
-        // changes no framing, and software support is checked before ruleset-zero predicates.
         state.anchor.inbox.rules_schedule = U256::from(1) << 48;
         let reads = source.staking_reads.lock().unwrap().len();
         let error =
@@ -3362,8 +3158,6 @@ mod tests {
         builder(fixture.clone(), limits(blocks)).prepare(fixture.snapshot.clone()).await
     }
 
-    /// The batch carries one four-word leaf for every height strictly inside (18, 30), each from
-    /// that block's EL hash, Comet hash and forced inclusion cursor.
     #[tokio::test]
     async fn leaves_cover_every_interior_height() {
         let fixture = Fixture::new(18, 30);
@@ -3383,8 +3177,6 @@ mod tests {
         batch.verify_restored().unwrap();
     }
 
-    /// A batch retains every authenticated block and binds its exact base fees, at any
-    /// checkpoint.
     #[tokio::test]
     async fn prepared_batch_binds_execution_at_any_checkpoint() {
         for (checkpoint, tip) in [(0, 6), (18, 24), (24, 30)] {
@@ -3409,10 +3201,7 @@ mod tests {
         }
     }
 
-    /// CometBFT's `/commit` for a height can carry precommits that block `h + 1`'s canonical
-    /// `last_commit` lacks; both certificates must independently satisfy quorum. With the two
-    /// origin keys at power 1 each, a canonical `last_commit` without one of them is no quorum,
-    /// and the batch is refused although height 25's `/commit` holds both precommits.
+    /// `/commit` may hold precommits `last_commit` lacks; each must reach quorum on its own.
     #[tokio::test]
     async fn canonical_last_commit_is_verified_independently_of_the_seen_commit() {
         let mut fixture = Fixture::new(24, 30);
@@ -3538,9 +3327,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepare_refuses_a_fetched_reference_chain_that_breaks_ancestry() {
-        // `reference` only fetches, so `prepare` is the single place the fetched links are
-        // checked (PROOF-6.2-34). The reference tip is not an anchor, so the earlier
-        // canonical-anchor checks still pass.
+        // `prepare` is the one place fetched links are checked (PROOF-6.2-34).
         let mut fixture = Fixture::new(24, 30);
         let tip = fixture.snapshot.l1_block_number - 1;
         assert!(fixture.anchors.values().all(|anchor| anchor.number != tip));
@@ -3559,9 +3346,7 @@ mod tests {
             "{error}"
         );
     }
-    /// Rewrites one block's envelope, then reseals it and relinks every later block so the
-    /// tampered history stays a consistently linked, genuinely signed chain. The fixture's EL
-    /// keeps the rewritten header, at the same state root.
+    /// Rewrites one block's envelope and reseals the chain from it, keeping the state root.
     fn alter_envelope(
         fixture: &mut Fixture,
         height: u64,
@@ -3577,9 +3362,7 @@ mod tests {
         reseal_from(fixture, height);
     }
 
-    /// Re-signs block `height` after a change to it, then relinks and re-signs every later block,
-    /// each carrying its predecessor's new `/commit` as its `last_commit` and signed by the set
-    /// that signs its height.
+    /// Re-signs block `height` and relinks and re-signs every later block.
     fn reseal_from(fixture: &mut Fixture, height: u64) {
         let last = *fixture.blocks.keys().next_back().unwrap();
         for h in height..=last {
@@ -3599,9 +3382,6 @@ mod tests {
         }
     }
 
-    /// The starting Inbox proof under the reference header must prove every starting slot
-    /// as stored: one without the configuration hash, or with another origin `fallbackKeysHash`,
-    /// stops the batch.
     #[tokio::test]
     async fn starting_inbox_proofs_are_required_and_cannot_be_mutated() {
         for mutation in [0, 1] {
@@ -3618,8 +3398,6 @@ mod tests {
         }
     }
 
-    /// The checkpoint's next-set hash must name the set that signs p + 1, here the origin keys
-    /// the Comet node archived for it; a header naming another set is refused.
     #[tokio::test]
     async fn checkpoint_next_validator_hash_must_name_the_initial_set() {
         let mut fixture = Fixture::with_epoch(24, 30, 0, 24);
@@ -3649,7 +3427,6 @@ mod tests {
 
     #[tokio::test]
     async fn arbitrary_batch_cuts_reauthenticate_the_start_without_hints() {
-        // Every prefix may end at any height.
         for (checkpoint, tip, last) in
             [(18, 30, 30), (24, 30, 30), (30, 35, 35), (18, 36, 36), (24, 36, 36)]
         {
@@ -3677,8 +3454,6 @@ mod tests {
                 witness.inbox.storage.iter().map(|p| p.slot).collect::<Vec<_>>(),
                 crate::l1::starting_slots(request.batch.snapshot.generation)
             );
-            // The proof holds under the reference header only, not under an older L1 header with
-            // another root.
             let older = &fixture.l1_headers[&10];
             assert_ne!(older.state_root(), headers[0].state_root());
             let mut moved = witness.clone();
@@ -3711,19 +3486,15 @@ mod tests {
         }
     }
 
-    /// Forced inclusion: the batch's blocks consume queue entries from the snapshot's Inbox head
-    /// on, and the landing moves the head past the last one.
     mod forced {
         use super::*;
         use crate::test_utils::consensus_mpt::ForcedPlan;
         use abci::forced::ForcedError;
 
-        /// The envelope of the batch's block at `position`.
         fn envelope(request: &ProofRequest, position: usize) -> abci::EtnaEnvelope {
             abci::EtnaEnvelope::decode(&request.batch.blocks[position].block.data[0]).unwrap()
         }
 
-        /// The batch prepared over `fixture`'s snapshot with at most `blocks` blocks.
         async fn prepare(fixture: &Arc<Fixture>, blocks: usize) -> ProofRequest {
             builder(fixture.clone(), limits(blocks))
                 .prepare(fixture.snapshot.clone())
@@ -3732,9 +3503,7 @@ mod tests {
                 .unwrap()
         }
 
-        /// The forced inclusion heads before and after `request`'s batch, read from its statement
-        /// preimage (0-based words 16 and 17 of the nineteen), which must hash to the statement
-        /// and carry the input's.
+        /// The forced inclusion heads before and after, from statement preimage words 16 and 17.
         fn heads(request: &ProofRequest) -> (u64, u64) {
             let batch = &request.batch;
             let reference = alloy_primitives::keccak256(&batch.reference_headers[0]);
@@ -3754,8 +3523,6 @@ mod tests {
             (word(16), word(17))
         }
 
-        /// Preparing the batch errors with a safety error naming `violation`; observation verifies
-        /// no block and succeeds.
         async fn assert_safety(fixture: Fixture, violation: &str) {
             let fixture = Arc::new(fixture);
             let b = builder(fixture.clone(), limits(6));
@@ -3791,8 +3558,7 @@ mod tests {
             assert!(matches!(error, LanderError::Safety(_)), "{error}");
             assert!(error.to_string().contains("invalid checkpoint landing record"), "{error}");
 
-            // A later checkpoint may carry a nonzero head, but it cannot skip the entry that
-            // the decided successor still witnesses and block 8 consumes.
+            // A nonzero head cannot skip the entry block 8 still consumes.
             let fixture = Arc::new(Fixture::with_forced(
                 6,
                 12,
@@ -3809,9 +3575,7 @@ mod tests {
             );
         }
 
-        /// The leaf of every interior height x carries the cursor after x (ENC-A-29): the leaf
-        /// at `x - p - 1` of a block that consumes an entry mid-batch already counts it, so an
-        /// overlapping landing whose checkpoint is x finds its record's head there.
+        /// The leaf of every interior height x carries the cursor after x (ENC-A-29).
         #[tokio::test]
         async fn interior_leaves_carry_the_cursor_after_a_consumed_entry() {
             let cases = [
@@ -3844,11 +3608,9 @@ mod tests {
             }
         }
 
-        /// Review Focus 4: the cut starts while an entry is pending, so its first block peeks.
         #[tokio::test]
         async fn batch_starting_mid_pending_queue() {
-            // Entry 0 (L1 10) is consumed at height 5, below the checkpoint 20; entry 1 (L1 11) is
-            // still pending there, so blocks 21 to 23 peek at it and block 24 consumes it.
+            // Entry 1 is pending at checkpoint 20: blocks 21 to 23 peek, block 24 consumes.
             let plan = ForcedPlan {
                 entries: vec![(10, 1), (11, 2)],
                 consume_at: vec![5, 24],
@@ -3858,24 +3620,21 @@ mod tests {
             let snapshot = &fixture.snapshot;
             assert_eq!((snapshot.forced_inclusion_head, snapshot.forced_inclusion_tail), (1, 2));
             let request = prepare(&fixture, 6).await;
-            // Continue through block 26 after consuming the forced entry.
             assert_eq!(request.batch.input.lastHeight, 24);
             let first = envelope(&request, 0).forced.unwrap();
             assert_eq!((first.index, first.tx.is_empty()), (1, false));
             let consumed = envelope(&request, 5).forced.unwrap();
             assert_eq!((consumed.index, consumed.tx.is_empty()), (1, false));
             assert_eq!(heads(&request), (1, 2));
-            // Any capacity publishes its prefix: three blocks that only peek keep the head.
+            // Three blocks that only peek keep the head.
             let partial = prepare(&fixture, 3).await;
             assert_eq!(partial.batch.input.lastHeight, 21);
             assert_eq!(heads(&partial), (1, 1));
         }
 
-        /// Review Focus 4: the cut's first block consumes the entry at the stored head.
         #[tokio::test]
         async fn batch_starting_with_forced_block() {
-            // Entries 0 and 1 (L1 11) are pending at the checkpoint 20: block 21, the cut's first,
-            // consumes entry 0, block 22 peeks at entry 1 and block 23 consumes it.
+            // Block 21 consumes entry 0, block 22 peeks at entry 1, block 23 consumes it.
             let plan = ForcedPlan {
                 entries: vec![(11, 1), (11, 2)],
                 consume_at: vec![19, 21],
@@ -3894,7 +3653,7 @@ mod tests {
             let peek = envelope(&request, 1).forced.unwrap();
             assert_eq!((peek.index, peek.tx.is_empty()), (1, false));
 
-            // A stored head of 1 says entry 0 is settled, so block 21 consuming it is out of order.
+            // A stored head of 1 makes block 21's consumption of entry 0 out of order.
             let snapshot = fixture.snapshot_with_forced_queue(snapshot.genesis.clone(), 1, 2);
             let error = builder(fixture.clone(), limits(6)).prepare(snapshot).await.unwrap_err();
             assert!(matches!(error, LanderError::Safety(_)), "{error}");
@@ -3928,8 +3687,6 @@ mod tests {
             }
         }
 
-        /// A forced inclusion block that also moves the anchor carries both witnesses, and both
-        /// must verify.
         #[tokio::test]
         async fn anchor_moving_forced_block_lands() {
             // Entry 0 first appears in L1 12, the anchor block 23 moves to.
@@ -4108,11 +3865,7 @@ mod tests {
             }
         }
 
-        /// Due-ness uses the forced inclusion delay of the generation's origin record, never the
-        /// one slot 282 holds after an Inbox upgrade rewrote it. Under a record of 1 h and a slot
-        /// 282 of 5 s, entry 0 (submitted at 5 s) is not due at anchor 10 (10 s): the blocks
-        /// carry its raw bytes without including it and the cursor stays. Under a record of 5 s
-        /// and a slot 282 of 1 h, it is due and block 1 includes it.
+        /// Due-ness uses the origin record's delay, not slot 282.
         #[tokio::test]
         async fn due_ness_uses_the_origin_records_delay_whatever_slot_282_holds() {
             let timing = |forced_inclusion_delay| abci::GenerationTiming {
@@ -4182,7 +3935,6 @@ mod tests {
                 matches!(&error, LanderError::Safety(reason) if reason.contains("singleton build retained a transaction")),
                 "the due transaction could have been included in block 1: {error}"
             );
-            // Block 1 carries no forced witness at all.
             let mut fixture = Fixture::with_forced(0, 6, due(vec![1]));
             alter_envelope(&mut fixture, 1, |envelope| envelope.forced = None);
             let violation = ForcedError::MissingWitness { index: 0 }.to_string();
@@ -4200,7 +3952,6 @@ mod tests {
             .transactions
             .push(alloy_primitives::Bytes::from_static(b"forged checkpoint body"));
         pair.block.data[0] = envelope.encode().to_vec();
-        // Its original header/certificate remain genuine; only the purported payload was replaced.
         crate::validate::verify_commit(
             &pair.commit,
             &pair.block.header,
@@ -4214,9 +3965,7 @@ mod tests {
             Err(LanderError::Safety(_))
         ));
     }
-    /// Per-height signing sets under 4.3: each block is signed by the set the chain decided two
-    /// blocks earlier, the proof origin p's sets come from p's own header and post-state, and
-    /// each block's `missBitmap` is the one its LastCommit and its parent's seats give.
+    /// Per-height signing sets and `missBitmap` (spec 4.3).
     mod signing_sets {
         use super::*;
         use crate::{
@@ -4231,47 +3980,39 @@ mod tests {
         };
         use abci::{fallback::FallbackKeys, key::ConsensusKey, staking};
 
-        /// The key of seed `seed`.
         fn key(seed: u8) -> ConsensusKey {
             public_key(&seed_key(seed))
         }
 
-        /// Slots 278 and 279 of every L1 state: the origin list's hash, and the minimum total
-        /// stake `minimum` gives the state's block number.
+        /// Slots 278 (origin list hash) and 279 (`minimum` of the block number) of every L1 state.
         fn anchor_minimum(minimum: impl Fn(u64) -> U256 + 'static) -> PlannedAnchorWords {
             Box::new(move |number, origin| (origin.hash(), minimum(number)))
         }
 
-        /// A minimum total stake of 1000 at L1 11, which anchors heights 7 to 22, and 2^256 − 1
-        /// at every other L1 block.
+        /// A minimum total stake of 1000 at L1 11 (heights 7 to 22), 2^256 − 1 elsewhere.
         fn usable_at_11(number: u64) -> U256 {
             if number == 11 { U256::from(1000) } else { U256::MAX }
         }
 
-        /// The validator set of `members`.
         fn set(members: &[(ConsensusKey, u64)]) -> Validators {
             Validators::from_powers(members).unwrap()
         }
 
-        /// The default fixture candidate over the origin list `origin`: its key `i` at power
-        /// `i + 1`.
+        /// The default candidate: origin key `i` at power `i + 1`.
         fn default_candidate(origin: &FallbackKeys) -> Vec<(ConsensusKey, u64)> {
             (1..).zip(origin.keys()).map(|(power, key)| (*key, power)).collect()
         }
 
-        /// The candidate after `height` whose seat `i` holds origin key `i` at power
-        /// `i + 1 + height`.
+        /// The candidate after `height`: origin key `i` at power `i + 1 + height`.
         fn growing_members(height: u64, origin: &FallbackKeys) -> Vec<(ConsensusKey, u64)> {
             (1..).zip(origin.keys()).map(|(power, key)| (*key, power + height)).collect()
         }
 
-        /// The staking words of [`growing_members`], taken at `height`.
         fn growing_candidate(height: u64, origin: &FallbackKeys) -> Vec<(B256, U256)> {
             let members = growing_members(height, origin);
             candidate_words(U256::from(height), U256::from(1000 + height), &members)
         }
 
-        /// The candidate snapshot `words` hold.
         fn snapshot_of(words: &[(B256, U256)]) -> staking::StakingWords {
             let words = words.iter().copied().collect::<BTreeMap<_, _>>();
             let values =
@@ -4279,14 +4020,12 @@ mod tests {
             staking::StakingWords::from_snapshot_values(&values).unwrap()
         }
 
-        /// The batch above `fixture`'s checkpoint, of at most `blocks` blocks.
         async fn batch(fixture: &Arc<Fixture>, blocks: usize) -> Result<PreparedBatch> {
             let request =
                 builder(fixture.clone(), limits(blocks)).prepare(fixture.snapshot.clone()).await?;
             Ok(request.expect("blocks above the checkpoint").batch)
         }
 
-        /// The forward state after the blocks above `fixture`'s checkpoint up to `to`.
         async fn forward_to(fixture: &Arc<Fixture>, to: u64) -> Result<ForwardState> {
             let b = builder(fixture.clone(), limits(20));
             let snapshot = &fixture.snapshot;
@@ -4298,16 +4037,11 @@ mod tests {
             Ok(state)
         }
 
-        /// The `missBitmap` in block `height`'s `extraData`.
         fn header_bitmap(fixture: &Fixture, height: u64) -> u128 {
             rules::decode_extra_data(&fixture.headers[&height].extra_data).unwrap().miss_bitmap
         }
 
-        /// The candidate signs 9 to 24, decided at 7 to 22 under L1 11's minimum total stake of
-        /// 1000; the origin keys sign before and after, decided under the 2^256 − 1 of L1 10 and
-        /// L1 12. Both switches are commit heights of the batch (6, 24]: 8 inside it, and its end
-        /// 24, whose header names the origin keys as the next set. The batch (6, 8] ends on the
-        /// first switch. A header naming the set the chain did not switch to is refused.
+        /// The candidate signs 9 to 24; the switches make 8 and 24 commit heights of (6, 24].
         #[tokio::test]
         async fn mode_switch_inside_a_batch_and_at_its_end() {
             let plan = || SigningPlan {
@@ -4346,9 +4080,7 @@ mod tests {
             }
         }
 
-        /// Under a minimum total stake of 0 at every anchor, a candidate whose powers grow with
-        /// the height signs every height from 3 on, each with a set of its own, so every height
-        /// of a batch is a commit height; only the origin keys sign both 1 and 2.
+        /// A set per height from 3 on makes every height a commit height.
         #[tokio::test]
         async fn power_change_at_every_height() {
             let plan = || SigningPlan {
@@ -4367,14 +4099,10 @@ mod tests {
             assert_eq!(first.commit_heights, [2, 3, 4, 5, 6]);
         }
 
-        /// The decider's candidate cases driven through the lander: the snapshot of height 19
-        /// decides, under L1 11's minimum total stake M, the set that signs 21, and the lander
-        /// derives it from the staking proof of 19's post-state as the fixture's chain did. Every
-        /// other height L1 11 anchors falls back, its total stake below M.
+        /// The decider's candidate cases, each deciding at 19 the set that signs 21.
         #[tokio::test]
         async fn candidate_cases_table() {
-            /// One candidate at height 19 under the minimum total stake `minimum`, and the
-            /// members it signs 21 with, if it is usable.
+            /// One candidate at 19 under `minimum`, and the members that sign 21 if usable.
             struct Case {
                 name: &'static str,
                 minimum: U256,
@@ -4492,10 +4220,7 @@ mod tests {
             }
         }
 
-        /// At p = o the origin list signs o + 1 and o + 2, whatever o's state and anchor hold:
-        /// generation 0's anchors here prove a minimum total stake of 0, under which o's own
-        /// snapshot is usable, yet the candidate signs only from 3 on. No staking read is made
-        /// at o, and a recovery generation's start c reads nothing at c either.
+        /// At p = o the origin list signs o + 1 and o + 2 even if o's snapshot is usable.
         #[tokio::test]
         async fn p_equal_o_uses_the_origin_list() {
             let plan = SigningPlan {
@@ -4537,9 +4262,7 @@ mod tests {
             assert_eq!(*source.staking_reads.lock().unwrap(), reads);
         }
 
-        /// At p = o + 1 the set that signs p is the Comet node's answer at p, checked against
-        /// header(p), but the set that signs p + 1 = o + 2 is the origin list: the node's answer
-        /// at p + 1, another set here, is never read.
+        /// At p = o + 1 the node's answer at p + 1 is never read: the origin list signs o + 2.
         #[tokio::test]
         async fn p_equal_o_plus_1_takes_p_plus_1_from_the_origin() {
             let origin = set(&recovery::origin_keys().validator_set());
@@ -4566,10 +4289,6 @@ mod tests {
             );
         }
 
-        /// Deep in a generation the sets that sign p and p + 1 are the Comet node's answers at p
-        /// and p + 1, checked against header(p): with powers growing every height they are the
-        /// candidates decided at p − 2 and p − 1, neither of them the origin list. p + 1's
-        /// LastCommit verifies against the first and its commit against the second.
         #[tokio::test]
         async fn p_deep_in_a_generation_uses_validators_of_p_and_p_plus_1() {
             let plan = SigningPlan {
@@ -4594,10 +4313,7 @@ mod tests {
             assert_eq!(state.signers, at_p2);
         }
 
-        /// A Comet node's `/validators` answer at p or p + 1 that does not hash to header(p)'s
-        /// `validators_hash` or `next_validators_hash` is refused as `Safety`: another key, the
-        /// right keys with one power changed, no member at all, or powers that each fit
-        /// CometBFT's int64 but together overflow a u64.
+        /// Includes powers that each fit int64 but together overflow a u64.
         #[tokio::test]
         async fn validators_answer_with_another_hash_is_safety() {
             let mut repowered = Fixture::new(18, 24).signing_sets[&18].members.clone();
@@ -4623,11 +4339,6 @@ mod tests {
             }
         }
 
-        /// The set that signs p + 2 is decided at p from the staking proof of p's post-state,
-        /// read at p's hash and verified under p's EL state root, and from the minimum total
-        /// stake and fallback key list p's anchor (L1 11 for p = 18) proves: its usable candidate,
-        /// otherwise that list's keys at power 1, the origin list's or a later one, as for a total
-        /// stake below the minimum or a snapshot of p − 1. A proof of another state is refused.
         #[tokio::test]
         async fn p_staking_usable_candidate_fallback_and_stale_snapshot() {
             #[derive(Clone, Copy, Debug)]
@@ -4694,10 +4405,7 @@ mod tests {
             );
         }
 
-        /// Each block's `missBitmap` must be the one its LastCommit gives: an absent precommit
-        /// in 21's LastCommit and a nil one in 22's, each by an origin key the parent's
-        /// post-state seats, set that seat's bit, and a header carrying another bitmap is refused
-        /// as `Safety`, inside the batch and at its end.
+        /// Absent (21) and nil (22) precommits both set the seat's bit.
         #[tokio::test]
         async fn wrong_miss_bitmap_is_a_safety_error() {
             let plan = || SigningPlan {
@@ -4710,7 +4418,6 @@ mod tests {
                 ..SigningPlan::default()
             };
             let fixture = Fixture::with_plan(18, 22, plan());
-            // The default script seats origin key i in seat i at every height.
             let seat = |height: u64, index: usize| {
                 let validator = &fixture.signing_sets[&(height - 1)].validators.validators()[index];
                 fixture.origin_keys.keys().iter().position(|key| *key == validator.pub_key).unwrap()
@@ -4732,7 +4439,6 @@ mod tests {
                     extra.miss_bitmap = wrong;
                     header.extra_data = rules::encode_extra_data(&extra).unwrap();
                 });
-                // Block 22 no longer links to an altered 21, so that batch ends at 21.
                 let error = batch(&Arc::new(forged), (height - 18) as usize).await.unwrap_err();
                 let violation =
                     rules::RuleViolation::MissBitmap { expected, got: wrong }.to_string();
@@ -4743,15 +4449,10 @@ mod tests {
             }
         }
 
-        /// p + 1's `missBitmap` is taken over the set that signs p, the Comet node's answer at
-        /// p, in its CometBFT order, with the seats of p's post-state: the candidate signs 18 and
-        /// the origin keys 19 (17's total stake is below the minimum), the seats rotate every
-        /// height, and the second validator of 18's set, of power 3, is absent from 19's
-        /// LastCommit.
+        /// p + 1's `missBitmap` is over the set that signs p, with the seats of p's post-state.
         #[tokio::test]
         async fn miss_bitmap_of_p_plus_1_uses_the_set_of_p() {
-            /// The default candidate, with a total stake of 0 at 17 and origin key `i` seated in
-            /// seat `(i + height) mod 4`.
+            /// Total stake 0 at 17; origin key `i` in seat `(i + height) mod 4`.
             fn rotating(height: u64, origin: &FallbackKeys) -> Vec<(B256, U256)> {
                 let total = if height == 17 { 0 } else { 1000 + height };
                 let members = default_candidate(origin);
@@ -4801,8 +4502,6 @@ mod tests {
             let whole = batch(&Arc::new(fixture), 6).await.unwrap();
             assert_eq!(whole.input.lastHeight, U256::from(24));
 
-            // The bitmap the seats of 19's post-state give, and the one the second validator of
-            // 19's own set gives, are refused.
             for wrong in [1u128 << ((index + 19) % 4), 1u128 << ((second + 18) % 4)] {
                 assert_ne!(wrong, at_p);
                 let mut forged = plan_fixture();
@@ -4812,7 +4511,6 @@ mod tests {
                     extra.miss_bitmap = wrong;
                     header.extra_data = rules::encode_extra_data(&extra).unwrap();
                 });
-                // Block 20 no longer links to the altered 19: a one-block batch.
                 let error = batch(&Arc::new(forged), 1).await.unwrap_err();
                 let violation =
                     rules::RuleViolation::MissBitmap { expected: at_p, got: wrong }.to_string();
@@ -4823,9 +4521,7 @@ mod tests {
             }
         }
 
-        /// The precommits the LastCommit of each height of
-        /// [`staking_reads_cover_p_plus_1_through_h_minus_1`] lacks, among seven origin
-        /// keys.
+        /// The precommits each LastCommit lacks, among seven origin keys.
         fn missing_precommits(height: u64) -> Vec<Missing> {
             match height {
                 2 | 21 => vec![Missing::Absent(1)],
@@ -4835,8 +4531,7 @@ mod tests {
             }
         }
 
-        /// The addresses of the validators `height`'s LastCommit lacks in `fixture`, in the
-        /// CometBFT order of the set that signs `height − 1`.
+        /// The validators `height`'s LastCommit lacks, in CometBFT order.
         fn missing_addresses(fixture: &Fixture, height: u64) -> Vec<Address> {
             let parent = fixture.signing_sets[&(height - 1)].validators.validators();
             missing_precommits(height)
@@ -4848,12 +4543,7 @@ mod tests {
                 .collect()
         }
 
-        /// The request carries the staking words the proof reads. Above the generation's start
-        /// o, p's staking proof: the snapshot slots and the key-to-seat slot of each validator
-        /// p + 1's LastCommit lacks, under p's EL state root. For every height H in (p, h − 1],
-        /// H's 258 snapshot words in snapshot slot order and the key-to-seat word of each
-        /// validator H + 1's LastCommit lacks, in CometBFT order. At p = o nothing is read at p,
-        /// and a one-block batch reads only at p.
+        /// p's staking proof plus the verified words of every H in (p, h − 1]; nothing at p = o.
         #[tokio::test]
         async fn staking_reads_cover_p_plus_1_through_h_minus_1() {
             let plan = || SigningPlan {
@@ -4900,12 +4590,6 @@ mod tests {
             assert!(single.staking_reads.is_empty());
         }
 
-        /// The request carries the origin list, and the sets that sign p and p + 1 where the
-        /// proof takes them as input, keys and powers in CometBFT order: the set of p above the
-        /// generation's start o, and the set of p + 1 above o + 2, the origin list signing o + 1
-        /// and o + 2. At p = o neither is carried; deep in generation zero both are candidates,
-        /// decided at p − 2 and p − 1. A recovery generation starting at o = 6 carries the origin
-        /// keys as the set of p = o + 1, and as both sets at p = o + 2.
         #[tokio::test]
         async fn request_carries_the_sets_of_p_and_p_plus_1_above_the_origin() {
             let plan = || SigningPlan {
@@ -4947,13 +4631,6 @@ mod tests {
             }
         }
 
-        /// Above the generation's start the request carries header(p), the original protobuf of
-        /// the CometBFT header p's landing record names, and header(p), the sets that sign p and
-        /// p + 1 and the origin list commit each other, on build and on restore. A request whose
-        /// header(p) or sets are missing or carried where the proof does not take them, whose
-        /// header(p) is another block's, noncanonical or no header, or whose sets are reordered
-        /// or re-powered is refused, as is one at p = o + 1 whose origin list header(p) does not
-        /// commit as the set that signs p + 1.
         #[tokio::test]
         async fn request_carries_header_p_committing_the_sets_of_p_and_p_plus_1() {
             use prost::Message;
@@ -5023,7 +4700,6 @@ mod tests {
                 refused(changed, expected);
             }
 
-            // At p = o + 1 the origin list signs p + 1, and header(p) commits it.
             let source = TrackingSource::new(recovery::fixture(8, 7, 12).await);
             let snapshot = source.fixture().snapshot.clone();
             let request = source.builder(4).prepare(snapshot).await.unwrap().unwrap().batch;
@@ -5038,10 +4714,7 @@ mod tests {
             refused(&changed, misplaced);
         }
 
-        /// The request carries each fallback key list a decision at a height of [p, h − 1] fell
-        /// back to, once, in ascending order of hash: none while the candidate signs, the origin
-        /// list while the minimum total stake is out of reach, and a later list the anchors of 18
-        /// to 22 name besides the origin list 23's anchor names.
+        /// Each list a decision fell back to appears once, in ascending hash order.
         #[tokio::test]
         async fn request_carries_each_fallback_list_a_decision_used() {
             let later = fallback_keys(&[0x41, 0x42, 0x43].map(seed_key));
@@ -5079,11 +4752,7 @@ mod tests {
             assert_eq!(request.fallback_key_lists, expected);
         }
 
-        /// Only a change of keys or powers is a commit height: the candidate holds the origin
-        /// keys at power 1, as the fallback key set does, but for the first key at power 2 in
-        /// 20's snapshot, and 19's total stake is below the minimum. The switch to the fallback
-        /// keys at 21 and back at 22 changes no key or power and adds no commit height; the power
-        /// change at 22 and back at 23 adds 21 and 22.
+        /// A switch between equal (key, power) sets is no commit height; a power change is.
         #[tokio::test]
         async fn commit_heights_include_only_set_changes() {
             /// Origin keys at power 1, the first at 2 at height 20, with a total stake of 0 at 19.

@@ -1,11 +1,7 @@
-//! Authenticated calldata forced inclusion classification. No I/O.
+//! Calldata forced inclusion classification against an authenticated queue entry. No I/O.
 //!
-//! Each pending entry commits to at most 8192 bytes of one transaction. A canonical transaction
-//! consumes its entry only at position zero, including before its delay elapses. At or after the
-//! delay, canonically ineligible bytes consume the entry directly; eligible bytes, including
-//! those with low or zero fee caps,
-//! absent from position zero require the caller to validate a skip. This rule has no expiry
-//! and never consults the EL.
+//! A canonical transaction consumes its entry only at position zero. Once due, ineligible bytes
+//! are skipped directly; an eligible omitted transaction needs a validated skip. No expiry.
 
 use alloy_consensus::{Transaction, TxEnvelope, transaction::SignerRecoverable};
 use alloy_eips::eip2718::{Decodable2718, Encodable2718};
@@ -38,23 +34,20 @@ pub struct ForcedEntry {
 
 /// Proof and optional skip preimage for the entry at a block's parent cursor.
 ///
-/// RLP: `[index, entry, tx]`. Empty `tx` omits the preimage for an ordinary or included block;
-/// a skip authenticates `tx`, including an actually empty admission, against the proven hash.
+/// RLP `[index, entry, tx]`. Empty `tx` omits the preimage; a skip authenticates `tx` against
+/// the proven hash, an actually empty admission included.
 #[derive(Clone, Debug, PartialEq, Eq, RlpEncodable)]
 pub struct ForcedWitness {
     /// Queue index, required to equal the parent cursor.
     pub index: u64,
     /// EIP-1186 proof of the Inbox and exactly the entry's two storage slots.
     pub entry: AccountWitness,
-    /// Skip preimage, or empty when omitted. Nonempty bytes always match the proven hash and
-    /// byte limit; skips also authenticate empty bytes. Proposers omit this field's contents
-    /// unless skipping, since inclusion authenticates the canonical first block transaction.
+    /// Skip preimage, or empty when omitted; proposers fill it only when skipping.
     pub tx: Bytes,
 }
 
 impl Decodable for ForcedWitness {
-    /// Decodes exactly three fields, bounding borrowed transaction bytes before copying them.
-    /// Empty bytes remain valid witness input for the ineligible-transaction classification.
+    /// Decodes exactly three fields, bounding the transaction bytes before copying them.
     fn decode(buf: &mut &[u8]) -> alloy_rlp::Result<Self> {
         let mut payload = alloy_rlp::Header::decode_bytes(buf, true)?;
         let payload_length = payload.len();
@@ -81,12 +74,11 @@ pub enum ForcedDecision {
     Ordinary,
     /// The canonical transaction at position zero consumes this queue index.
     Included(u64),
-    /// Due raw bytes are ineligible (not an eligible transaction, [`decode_eligible`]; FI-7.2-7),
-    /// consuming the index directly.
+    /// Due raw bytes are ineligible ([`decode_eligible`]; FI-7.2-7) and consume the index.
     SkippedIneligible(u64),
-    /// A due eligible transaction, whatever its fee cap, needs an authenticated skip decision.
+    /// A due eligible transaction, whatever its fee cap, needs a validated skip.
     NeedsSkip {
-        /// Pending queue index; this classification alone does not authorize consumption.
+        /// Pending queue index; not yet authorized for consumption.
         index: u64,
         /// Exact canonical bytes whose skip the caller must validate.
         tx: Bytes,
@@ -100,8 +92,7 @@ pub struct ForcedContext<'a> {
     pub cursor: u64,
     /// Anchor proving the queue tail and the state root used for the entry proof.
     pub anchor: &'a AnchorState,
-    /// The forced inclusion delay `D` of the origin record of the block's generation, in seconds,
-    /// positive by the bounds every origin record is checked against.
+    /// The generation's forced inclusion delay `D`, in seconds; positive.
     pub delay: u64,
     /// Inbox contract address whose entry must be proven.
     pub inbox: Address,
@@ -113,17 +104,15 @@ pub struct ForcedContext<'a> {
 
 /// Decodes exactly one canonical EIP-2718 transaction with no trailing bytes.
 ///
-/// Re-encoding equality rejects alternative encodings of the same transaction. Empty, malformed
-/// and network-wrapped typed input is invalid and returns `None`.
+/// Re-encoding equality rejects alternative encodings; network-wrapped input is `None`.
 pub fn decode_canonical(bytes: &[u8]) -> Option<TxEnvelope> {
     let mut remaining = bytes;
     let tx = TxEnvelope::decode_2718(&mut remaining).ok()?;
     (remaining.is_empty() && tx.encoded_2718().as_slice() == bytes).then_some(tx)
 }
 
-/// Decodes an eligible FI transaction without consulting execution state or fees.
-/// Canonical decoding enforces field widths, parity and exact re-encoding. Authorization
-/// tuple signatures remain the EL's responsibility and do not affect this predicate.
+/// Decodes an eligible FI transaction without execution state or fees. Authorization tuple
+/// signatures are left to the EL.
 pub fn decode_eligible(bytes: &[u8], l2_chain_id: u64, block_gas_limit: u64) -> Option<TxEnvelope> {
     let tx = decode_canonical(bytes)?;
     if tx.is_eip4844() || tx.gas_limit() > block_gas_limit {
@@ -143,9 +132,7 @@ pub fn decode_eligible(bytes: &[u8], l2_chain_id: u64, block_gas_limit: u64) -> 
 
 /// Authenticates `index` at `inbox` under `state_root` and decodes the two storage words.
 ///
-/// Returns [`ForcedError::Entry`] for another account, a non-exact slot set or an invalid MPT
-/// proof. Metadata packs the `uint48` timestamp at bit 0 and the `uint48` L1 block at bit 48;
-/// higher bits are authenticated with the word but do not participate in L2 rules.
+/// Metadata packs the `uint48` timestamp at bit 0 and the `uint48` L1 block at bit 48.
 pub fn verify_entry(
     state_root: B256,
     witness: &AccountWitness,
@@ -171,16 +158,13 @@ pub fn verify_entry(
     })
 }
 
-/// Whether an anchor timestamp reaches the submission timestamp plus delay, in seconds.
-/// Wide arithmetic prevents overflow from making an entry due prematurely.
+/// Whether an anchor timestamp reaches submission time plus delay; widened to avoid overflow.
 pub(crate) fn is_due(timestamp: u64, delay: u64, anchor_timestamp: u64) -> bool {
     u128::from(anchor_timestamp) >= u128::from(timestamp) + u128::from(delay)
 }
 
-/// Authenticates the entry at the cursor and any supplied preimage before every acceptance branch.
-/// Only an eligible matching transaction at position zero consumes an inclusion. Before due,
-/// omission consumes nothing. A due ineligible preimage can be skipped directly; every eligible
-/// omission requires a completed singleton build, independent of its fee cap.
+/// Classifies the block against the entry at the cursor, authenticating the entry and any
+/// preimage first.
 pub fn check(
     context: ForcedContext<'_>,
     witness: Option<&ForcedWitness>,
@@ -214,8 +198,7 @@ pub fn check(
     if !is_due(entry.timestamp, context.delay, context.anchor.timestamp) {
         return Ok(ForcedDecision::Ordinary);
     }
-    // Omission never proves an ineligible admission: only an actual empty admission hashes to
-    // empty bytes. Every nonempty due entry still needs its authenticated preimage to skip.
+    // Only an actual empty admission hashes to empty bytes, so omission never proves one.
     if got != entry.tx_hash {
         return Err(ForcedError::TxHashMismatch { expected: entry.tx_hash, got });
     }
@@ -262,8 +245,7 @@ pub enum ForcedError {
         /// Keccak-256 of the carried transaction bytes.
         got: B256,
     },
-    /// The entry proof does not verify against the anchor (another account, a wrong slot set or
-    /// an invalid proof).
+    /// The entry proof does not verify against the anchor.
     #[error("forced inclusion entry proof rejected: {0}")]
     Entry(String),
 }

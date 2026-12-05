@@ -1,7 +1,5 @@
-//! `ProcessProposal`: the deterministic checks of
-//! [`validate_block`](super::validate::validate_block), then the node-local ¹ checks (anchor
-//! finality in the own L1 view, checkpoint ancestry against the local chain, EL execution), with
-//! the EL rebuild of canonical forced skips before normal execution.
+//! `ProcessProposal`: the deterministic checks, then the node-local ¹ checks (anchor finality,
+//! checkpoint ancestry, forced skip probe, EL execution).
 
 use crate::wire::{request, response};
 use alloy_primitives::Bytes;
@@ -25,14 +23,8 @@ use crate::{
 impl<L: L1Source, E: Engine> App<L, E> {
     /// Handles `ProcessProposal`: `ACCEPT` iff the proposal is valid in this node's view.
     ///
-    /// An accepted block's [`Validated`] (with `executed = true`) is cached by the CometBFT block
-    /// hash for `FinalizeBlock`. A rejection is recorded as the halt reason and logged; it is
-    /// never an error. A proven later recovery generation sets the `superseded` status, after
-    /// which every proposal is rejected. Missing initialization and own-node integrity failures
-    /// return errors; temporary dependencies wait without a false rejection, among them a
-    /// fallback key list the own L1 cannot give yet and EL state the own EL cannot serve yet.
-    /// Hash-canonical unsupported L1 header formats reject without a fatal latch; FinalizeBlock
-    /// waits instead.
+    /// An accepted verdict is cached by block hash for `FinalizeBlock`. Temporary dependencies
+    /// wait rather than reject falsely; only own-node integrity failures are errors.
     pub(super) async fn process_proposal(
         &mut self,
         req: request::ProcessProposal,
@@ -95,33 +87,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Judges one proposal on top of `state`.
     ///
-    /// In order: the proposed block's LastCommit must list the replica's set that signs the
-    /// parent ([`committed_flags`]; otherwise [`Rejection::LastCommit`], a safety halt); a
-    /// superseded chain rejects everything; no transaction at all is an
-    /// [`Rejection::PlaceholderProposal`]; the transactions must be exactly one envelope;
-    /// [`select_block_rules`] with the request's BFT time, whose first check is the block size
-    /// bound ([`check_execution_size`](super::validate::check_execution_size)) and which refuses
-    /// a ruleset this software lacks before any staking or EL read; the LastCommit's
-    /// `missBitmap`, from the key-to-seat words of its missing validators in the committed
-    /// parent's post-state ([`App::miss_bitmap`]); the rest of
-    /// [`validate_block`](super::validate::validate_block) ([`validate_selected_block`]) with
-    /// that bitmap; a present anchor witness must be final and canonical in the own L1 view (L1
-    /// is not called when it is absent), and its proven `lastCheckpoint` must name a block of
-    /// the local chain ([`App::check_anchor_checkpoint`]); the shared checker must complete the
-    /// authenticated forced decision within the engine deadline; the EL must execute the
-    /// ordinary candidate payload as `VALID`; finally this node must hold the fallback key list
-    /// the block's anchor proves, or obtain it from the own L1
-    /// ([`App::prefetch_fallback_keys`]), so that `FinalizeBlock` finds it at hand. Only a
-    /// block valid in every other respect waits for its list, and a list the own L1 cannot give
-    /// yet is [`Rejection::FallbackKeysUnavailable`], on which `ProcessProposal` waits.
-    ///
-    /// Supersession is reported only after the supplied anchor is independently confirmed final
-    /// and canonical, since a forged header could claim a later generation.
-    ///
-    /// Anchor age is measured against the fixed derived block timestamp in
-    /// [`validate_block`](super::validate::validate_block), never against a moving local
-    /// finalized head. Once final and canonical, an anchor does not expire merely because more
-    /// L1 blocks finalize, including on a node without a cached verdict.
+    /// Supersession is reported only after the anchor is confirmed final, since a forged header
+    /// could claim a later generation. Anchor age is measured against the derived block
+    /// timestamp, never the moving local finalized head.
     async fn judge(
         &self,
         state: &AppState,
@@ -149,9 +117,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         };
         let (height, bft_secs) = (req.height.value(), unix_secs(req.time));
         let chain = state.chain_context();
-        // The block's ruleset and stop are selected before the parent's key-to-seat words are
-        // read: a block under a ruleset this software lacks is refused at once, never held up by
-        // a read only ruleset 0's `missBitmap` needs.
+        // Select the ruleset before the seat-word read, so an unknown ruleset is refused at once.
         let anchor = match select_block_rules(&chain, &self.params, &env, height, bft_secs) {
             Err(l1_fact @ Rejection::Superseded { .. }) => {
                 // Without a witness the facts are the committed parent's, already trusted.
@@ -211,10 +177,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Distinguishes a canonical unsupported L1 header from a forged malformed witness.
     ///
-    /// The proposer chooses the `extraData` anchor number, so one above the own finalized head is
-    /// [`Rejection::AnchorNotFinal`] before any header lookup (CONS-3.3-5); FinalizeBlock then
-    /// waits for L1 finality instead of comparing against a non-final hash. ProcessProposal never
-    /// waits on this check, since it rejects whatever the own L1 answers.
+    /// A number above the own finalized head is [`Rejection::AnchorNotFinal`] (CONS-3.3-5).
     pub(super) async fn check_header_format(&self, txs: &[Bytes]) -> Result<(), Rejection> {
         if let Some((number, raw)) = crate::envelope::undecodable_anchor(txs) {
             let hash = alloy_primitives::keccak256(&raw);
@@ -238,11 +201,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(())
     }
 
-    /// ¹ Requires the anchor header of `w` to be final and canonical in the own L1 view, within
-    /// the L1 deadline. An own L1 node that has not finalized it, because its view is behind the
-    /// proposer's, it lags, is unreachable or times out, rejects at once and never waits
-    /// (CONS-3.3-5, RECOV-8-5): the node prevotes nil and judges a later round's proposal against
-    /// its view then. Only malformed own-L1 data needs repair.
+    /// ¹ Requires the anchor header of `w` to be final and canonical in the own L1 view.
+    ///
+    /// Any failure to confirm rejects at once and never waits (CONS-3.3-5, RECOV-8-5); only
+    /// malformed own-L1 data needs repair.
     async fn check_anchor_final(&self, w: &AnchorWitness) -> Result<(), Rejection> {
         let number = w.l1_header.number();
         match deadline(
@@ -264,11 +226,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// What a proposal's refused checkpoint means for this node itself (CONS-3.4-16): a
-    /// checkpoint above the parent is one its chain has not reached, so it signs nothing until it
-    /// has reached that height and compared ([`App::observe_anchor_checkpoint`]); a hash that
-    /// differs at a height it holds contradicts finalized L1 and revokes its trust. Any other
-    /// refusal, such as a dependency that is not ready, changes nothing.
+    /// Applies a refused checkpoint to this node's trust (CONS-3.4-16): above the parent it
+    /// waits to compare; a conflicting hash revokes trust.
     pub(super) fn checkpoint_refused(&self, anchor: &AnchorState, rejection: &Rejection) {
         match rejection {
             Rejection::Rule(RuleViolation::CheckpointAboveParent { .. }) => {

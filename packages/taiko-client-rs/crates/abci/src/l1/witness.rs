@@ -1,9 +1,6 @@
 //! Turns verified Inbox witnesses into facts. No I/O.
 //!
-//! [`verify_anchor_witness`] checks a per-block anchor witness's proofs against its own L1
-//! header and decodes the Inbox facts; [`verify_genesis_inbox`] does the same for the genesis
-//! witness and also decodes the genesis record. Neither checks that the L1 header is
-//! canonical and final: that needs the node's own L1 and lives in `l1::source`.
+//! Neither verifier checks that the L1 header is canonical and final (`l1::source` does).
 
 use alloy_primitives::{Address, B256, U256};
 
@@ -41,38 +38,30 @@ pub enum WitnessError {
         /// The plain Inbox slot number ([`inbox::slot`]).
         slot: u64,
     },
-    /// The authenticated generation-zero origin differs from the genesis record, exceeds its
-    /// widths (a reserved bit in its fifth word included) or names no fallback key list (a zero
-    /// fourth word).
+    /// The generation-zero origin differs from the genesis record, sets reserved bits or names
+    /// no fallback key list.
     #[error("invalid generation-zero origin")]
     InvalidOrigin,
-    /// Genesis only: the Solidity start record's `startBlockHash` (the start hash) is zero.
+    /// Genesis only: `startBlockHash` is zero.
     #[error("genesis record has a zero genesis block hash")]
     ZeroGenesisHash,
     /// The Inbox names an existing L2 block rather than genesis block 0.
     #[error("genesis height {0} is unsupported; Etna must start at L2 block 0")]
     NonzeroGenesisHeight(u64),
-    /// The origin record of the generation being started holds a forced inclusion delay of 0 or
-    /// a maximum anchor age below 1152 seconds in its fifth word; a zero fifth word fails both.
-    /// [`verify_genesis_inbox`] does not raise it: only starting generation 0 does
-    /// ([`GenerationTiming::is_valid`](crate::types::GenerationTiming::is_valid)), so an
-    /// out-of-bounds generation 0 record never blocks a later generation.
+    /// The started generation's origin timing is out of bounds. Raised only when starting
+    /// generation 0, so a bad generation-0 record never blocks a later generation.
     #[error(
         "forced inclusion delay {delay} s must be positive and maximum anchor age {max_anchor_age} s at least 1152"
     )]
     InvalidForcedInclusionConfig {
-        /// The proven `forcedInclusionDelay` (the origin record's fifth word, bits 0–47).
+        /// The proven `forcedInclusionDelay`, in seconds.
         delay: u64,
-        /// The proven `maxAnchorAge` (the origin record's fifth word, bits 48–95).
+        /// The proven `maxAnchorAge`, in seconds.
         max_anchor_age: u64,
     },
 }
 
 /// Authenticates the fixed Inbox anchor slots under the anchor's L1 header and decodes its facts.
-///
-/// Checks the configured Inbox account and exact slot order. Header number, hash, timestamp
-/// and state root come from the embedded raw header; canonicality/finality is checked separately.
-/// The fallback keys hash and the minimum total stake are whole words, taken verbatim.
 pub fn verify_anchor_witness(
     w: &AnchorWitness,
     inbox: Address,
@@ -98,8 +87,7 @@ pub fn verify_anchor_witness(
     Ok(anchor_state(header, facts))
 }
 
-/// The anchor at L1 header `header` with the Inbox facts `inbox` proven against its `stateRoot`:
-/// its number, hash (`keccak256` of the raw header), state root and timestamp come from `header`.
+/// The anchor at `header` with the Inbox facts proven against its `stateRoot`.
 pub(crate) fn anchor_state(header: &RawL1Header, inbox: InboxFacts) -> AnchorState {
     AnchorState {
         number: header.number(),
@@ -110,32 +98,12 @@ pub(crate) fn anchor_state(header: &RawL1Header, inbox: InboxFacts) -> AnchorSta
     }
 }
 
-/// Verifies the genesis Inbox witness against `state_root` (the `L1_0` header's) and returns the
-/// genesis record, the Inbox facts of the genesis anchor `L1_0` and generation 0's origin record.
+/// Verifies the genesis Inbox witness against the `L1_0` state root and returns the genesis
+/// record, the genesis anchor's facts and generation 0's origin record.
 ///
-/// The witness must prove the account at `inbox` and `layout::inbox::genesis_slots()`. The
-/// returned facts take the last checkpoint from the genesis record (the Etna start block's
-/// number S and hash) and an empty forced inclusion queue (head = tail = 0: Etna starts with an
-/// empty queue, slot 281 is not part of the genesis witness).
-///
-/// The genesis witness proves neither slot 278 nor slot 279, which change after initialization,
-/// so the genesis anchor's fallback keys hash is the origin record's fourth word, the
-/// `fallbackKeysHash` slot 278 held at the start write, and its minimum total stake is
-/// 2^256 − 1, so no candidate is usable at it: exactly the rule for the generation's first two
-/// blocks, which the origin keys sign. No rule reads either value at the genesis anchor: the
-/// generation's first block carries its own anchor witness, which proves both slots at its
-/// anchor, `L1_0` or later, and the first set decided from an anchor is the third block's.
-///
-/// The genesis witness does not prove slot 282 either: generation 0's forced inclusion delay and
-/// maximum anchor age are the origin record's fifth word, the word slot 282 held at the start
-/// write, which a later write to slot 282 does not change. They are returned as the record holds
-/// them: this proof also serves every later generation's recovery and every lander snapshot,
-/// so the deployment bounds on them gate only starting generation 0, which its callers check.
-///
-/// Rejects, in this order: `status != ETNA_ACTIVE`, a set reserved bit above the fields of the
-/// status, generation or activation record (bits from 96 up), a generation-zero origin other
-/// than `(S, L1_0)` with three `uint48` words, a nonzero `fallbackKeysHash` and a fifth word with
-/// no bit from 96 up, and a zero genesis hash.
+/// Slots 278, 279 and 282 are not proven: the facts take the origin's key list hash and a
+/// minimum stake of 2^256 − 1 (no candidate usable). Origin timing is returned unchecked; only
+/// starting generation 0 checks its bounds, as this proof also serves later recoveries.
 pub fn verify_genesis_inbox(
     state_root: B256,
     w: &AccountWitness,
@@ -163,8 +131,6 @@ pub fn verify_genesis_inbox(
         genesis_hash: inbox_word(&storage, inbox::START_BLOCK_HASH).into(),
         genesis_state_root: inbox_word(&storage, inbox::START_STATE_ROOT).into(),
     };
-    // Generation zero's origin is the start the one start write recorded, with the fallback
-    // key list hash slot 278 held then and the word slot 282 held then.
     let origin =
         inbox::decode_origin_record(inbox::origin_slots(0).map(|slot| word(&storage, slot)))
             .filter(|origin| {
@@ -178,8 +144,7 @@ pub fn verify_genesis_inbox(
     }
 
     let facts = InboxFacts {
-        // Initialization writes the zero schedule. Every first-generation block must carry
-        // its own anchor witness, which authenticates the then-current schedule.
+        // Initialization writes the zero schedule; each block's own anchor proves the current one.
         rules_schedule: U256::ZERO,
         recovery_generation: word_u48(inbox_word(&storage, inbox::RECOVERY_GENERATION), 0),
         last_checkpoint_height: genesis.genesis_height,
@@ -200,10 +165,7 @@ pub(crate) fn check_contract(w: &AccountWitness, inbox: Address) -> Result<(), W
     Ok(())
 }
 
-/// The proven word at `slot`.
-///
-/// Panics if `slot` was not verified; callers only read slots of the set they passed to
-/// [`verify_account_witness`], which succeeds only when the witness proves exactly that set.
+/// The proven word at `slot`; panics if `slot` was not in the verified set.
 fn word(storage: &VerifiedStorage, slot: B256) -> U256 {
     storage.get(slot).expect("slot belongs to the verified slot set")
 }
@@ -229,7 +191,7 @@ mod tests {
     const INBOX: Address = address!("00000000000000000000000000000000e7a10001");
     const OTHER: Address = address!("00000000000000000000000000000000e7a10002");
 
-    /// A live Inbox with every anchor field distinct and using its full width.
+    /// Every anchor field distinct and at its full width.
     fn live_storage() -> InboxStorage {
         InboxStorage {
             status: inbox::ETNA_ACTIVE,
@@ -249,13 +211,10 @@ mod tests {
         }
     }
 
-    /// The fallback key list hash generation 0's origin record holds in the genesis Inboxes.
     fn origin_hash() -> B256 {
         B256::repeat_byte(0xc0)
     }
 
-    /// The L1 state of an Inbox holding [`live_storage`] with `words` written over it, each
-    /// `(plain slot, word)`, plus the filler accounts.
     fn live_state_with(words: &[(u64, U256)]) -> TestState {
         let mut account = crate::test_utils::inbox_account(INBOX, &live_storage());
         account.4.extend(words.iter().map(|&(n, word)| (inbox::slot(n), word)));
@@ -264,15 +223,10 @@ mod tests {
         TestState::new(accounts)
     }
 
-    /// The anchor witness at L1 block 9 over [`live_state_with`]`(words)`.
     fn live_witness_with(words: &[(u64, U256)]) -> AnchorWitness {
         anchor_witness_in(&live_state_with(words), INBOX, l1_header(9, 99))
     }
 
-    /// The anchor witness proves exactly the shared layout vectors' anchor slots, in their
-    /// order: the generation, the last checkpoint's height and hash, the fallback keys hash, the
-    /// minimum total stake, the forced inclusion queue's head and tail, and the rules schedule. A
-    /// witness proving them in any other order is refused, though every proof in it is valid.
     #[test]
     fn anchor_slots_are_in_the_fixed_order() {
         let fixed: Vec<B256> =
@@ -287,7 +241,6 @@ mod tests {
         let state = live_state_with(&[]);
         let witness = anchor_witness_in(&state, INBOX, l1_header(9, 99));
         verify_anchor_witness(&witness, INBOX).unwrap();
-        // Checkpoint hash before height; minimum total stake before fallback keys hash.
         for (a, b) in [(1, 2), (3, 4)] {
             let mut order = fixed.clone();
             order.swap(a, b);
@@ -302,7 +255,6 @@ mod tests {
         }
     }
 
-    /// Slot 278 is a whole `bytes32`: every bit of it reaches the facts, none is masked.
     #[test]
     fn fallback_keys_hash_is_a_full_word() {
         for hash in [
@@ -317,9 +269,6 @@ mod tests {
         }
     }
 
-    /// Inbox words packed per the shared layout vectors (`testdata/etna_vectors`: the vector
-    /// slots, offsets and widths, which the contracts check against a deployed Inbox) decode
-    /// through both witness verifiers to the packed values, every field using its full width.
     #[test]
     fn witnesses_decode_the_shared_inbox_packing() {
         let slot =
@@ -358,14 +307,12 @@ mod tests {
             word("config_hash", 0xa3),
             (slot("min_total_stake"), U256::from((1u64 << 48) - 5)),
             word("fallback_keys_hash", 0xa4),
-            // Slot 282 holds other values than the origin record copied: neither witness reads
-            // it.
+            // Slot 282 differs from the origin's copy: neither witness reads it.
             packed(
                 "forced_inclusion_config",
                 &[("forced_inclusion_delay", 1), ("max_anchor_age", 1_152)],
             ),
         ];
-        // The origin record's fifth word is packed as slot 282 is.
         let (_, timing) = packed(
             "forced_inclusion_config",
             &[
@@ -491,7 +438,7 @@ mod tests {
 
     #[test]
     fn anchor_ignores_bits_above_packed_fields() {
-        // Other variables Solidity packs into the same slots must not leak into the facts.
+        // Other variables packed into the same slots must not leak into the facts.
         let dirty = |n: u64, low: U256, width: usize| {
             (inbox::slot(n), ((U256::MAX >> width) << width) | low)
         };
@@ -521,8 +468,7 @@ mod tests {
         assert_eq!((facts.forced_inclusion_head, facts.forced_inclusion_tail), (4, 6));
     }
 
-    /// STOR-B-15a, STOR-B-24: slot 293 packs four uint48 fields, so `stopTime` ends at bit 191
-    /// and every bit from 192 up is reserved, where the retired `stopGrid` was.
+    /// STOR-B-15a, STOR-B-24.
     #[test]
     fn anchor_rejects_reserved_rules_schedule_bits_above_stop_time() {
         for (word, accepted) in [
@@ -568,10 +514,6 @@ mod tests {
         assert!(matches!(err, WitnessError::Mpt(MptError::Storage { .. })), "{err:?}");
     }
 
-    /// The genesis witness decodes the record, the genesis anchor's facts and generation 0's
-    /// origin record. It proves none of slots 278, 279 and 282: the facts name the origin's
-    /// list, their minimum total stake makes no candidate usable, and the forced inclusion delay
-    /// and maximum anchor age are the origin record's fifth word, whatever the three slots hold.
     #[test]
     fn genesis_decodes_the_record_and_facts() {
         let genesis = GenesisRecord {
@@ -587,17 +529,14 @@ mod tests {
         };
         let storage = InboxStorage {
             recovery_generation: 6,
-            // The genesis witness does not prove slots 270/271/281; the facts must ignore them.
+            // Unproven by the genesis witness: slots 270/271/281, 278/279 and 282.
             last_checkpoint_height: 1,
             last_checkpoint_hash: B256::repeat_byte(0x01),
             forced_inclusion_head: 2,
             forced_inclusion_tail: 5,
-            // Nor slots 278 and 279, which have changed since the start write.
             fallback_keys_hash: B256::repeat_byte(0x77),
             min_total_stake: U256::from(5),
             origin_timing: timing,
-            // Nor slot 282, rewritten by an Inbox upgrade since the start write, even to values
-            // that break the deployment bounds.
             forced_inclusion_config: GenerationTiming {
                 forced_inclusion_delay: 0,
                 max_anchor_age: 1,
@@ -633,8 +572,6 @@ mod tests {
         );
     }
 
-    /// Slot 272 packs only the start height (bits 0–47) and `L1_0` (bits 48–95): every bit from
-    /// 96 up is reserved and must be zero.
     #[test]
     fn slot_272_bits_from_96_are_reserved() {
         for bit in [96, 143, 144, 255] {
@@ -653,7 +590,6 @@ mod tests {
                 "bit {bit}"
             );
         }
-        // Bit 95 is the top bit of `L1_0`, not reserved.
         let l1_0 = (1u64 << 48) - 1;
         let genesis = GenesisRecord { l1_0, ..sample_genesis_record() };
         let mut words = InboxStorage::genesis(genesis, origin_hash()).slots();
@@ -666,7 +602,6 @@ mod tests {
         assert_eq!(decoded.l1_0, l1_0);
     }
 
-    /// Bits above the status and the recovery generation are reserved and must be zero.
     #[test]
     fn genesis_rejects_bits_above_the_status_and_the_generation() {
         for (slot, bit) in [(inbox::STATUS, 8), (inbox::RECOVERY_GENERATION, 48)] {
@@ -685,9 +620,7 @@ mod tests {
         }
     }
 
-    /// Generation zero's origin record holds the start S of the one start write. A nonzero S (a
-    /// switching network) is accepted when they agree; an origin-zero start other than S is
-    /// refused, as is a later "corrected" start.
+    /// A nonzero S (a switching network) is accepted when the origin agrees.
     #[test]
     fn genesis_rejects_an_origin_zero_start_other_than_s() {
         let mut genesis = sample_genesis_record();
@@ -758,8 +691,6 @@ mod tests {
         assert_eq!(err, WitnessError::ZeroGenesisHash);
     }
 
-    /// Generation zero's origin record must name a fallback key list: a zero fourth word, a
-    /// missing list, is refused, as is a first word wider than `uint48`.
     #[test]
     fn genesis_rejects_an_origin_without_a_fallback_keys_hash() {
         let storage = InboxStorage::genesis(sample_genesis_record(), B256::ZERO);
@@ -780,10 +711,6 @@ mod tests {
         );
     }
 
-    /// The genesis witness returns generation 0's forced inclusion delay and maximum anchor age
-    /// as its record holds them, out of bounds or zero included, and never consults slot 282:
-    /// the same proof serves later generations' recoveries and the lander's snapshots, so only
-    /// starting generation 0 checks the bounds.
     #[test]
     fn genesis_returns_the_origin_timing_without_checking_its_bounds() {
         for (delay, max_anchor_age) in [
@@ -807,8 +734,6 @@ mod tests {
         }
     }
 
-    /// Bits above `maxAnchorAge` in the origin record's fifth word are reserved and must be zero;
-    /// the same bits in slot 282, which the genesis witness does not prove, change nothing.
     #[test]
     fn genesis_rejects_bits_above_the_max_anchor_age() {
         let storage = InboxStorage::genesis(sample_genesis_record(), origin_hash());
@@ -833,8 +758,7 @@ mod tests {
 
     #[test]
     fn genesis_rejects_an_uninitialized_record() {
-        // Genesis slots empty but initialized status set: the missing origin record, which names
-        // no fallback key list, trips first.
+        // With only the status set, the missing origin record trips first.
         let storage = InboxStorage {
             genesis: None,
             ..InboxStorage::genesis(sample_genesis_record(), origin_hash())

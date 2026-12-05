@@ -19,8 +19,7 @@ alloy_sol_types::sol! {
 }
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// The switch configuration the checks below use: none on a new network (S = 0), and on a
-    /// nonzero Etna start a refusal that keeps trust closed while it is absent, because no
+    /// The switch configuration: none when S = 0; required for a nonzero Etna start, since no
     /// landing settles the node's own fork time.
     fn switch_config(&self, genesis: &GenesisRecord) -> Result<Option<&SwitchConfig>, AbciError> {
         match &self.params.switch {
@@ -31,10 +30,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// Authenticates S only while it remains the latest L1 checkpoint; later landings settle
-    /// these facts, so imported nodes then need neither S's state nor the Unzen chain. Each
-    /// proxy's implementation proof at S that the EL does not serve yet keeps trust closed;
-    /// another implementation than the built-in one halts.
+    /// Authenticates S while it remains the latest L1 checkpoint; later landings settle these
+    /// facts. A proxy implementation other than the built-in one halts.
     pub(super) async fn verify_switch_origin(
         &self,
         genesis: &GenesisRecord,
@@ -108,8 +105,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         .await?
         .ok_or(AbciError::ElBlockMissing(genesis.genesis_height))?;
         self.check_switch_header(genesis, &header)?;
-        // The L2 SignalService proxy, then the `EtnaStaking` proxy at the staking address the
-        // configuration hash commits, each holding its built-in implementation in S's state.
         for (contract, what, proxy, built_in) in [
             (
                 "SignalService",
@@ -146,12 +141,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(())
     }
 
-    /// On a switching network, checks before every trust grant that the Etna fork time this node
-    /// runs with, including any local override, equals the switching EtnaInbox's immutable
-    /// `etnaForkTime()`, read by `eth_call` at the own finalized L1 block `l1_hash` (SYNC-9-5a,
-    /// PARAM-11-12a). No landing settles the node's own fork time, so this holds at S and at
-    /// every later checkpoint. An unavailable read keeps trust closed; a malformed answer or
-    /// another value is an authenticated contradiction (SYNC-9-7).
+    /// Checks before every trust grant that the node's fork time equals the EtnaInbox's
+    /// `etnaForkTime()` at the own finalized L1 block `l1_hash` (SYNC-9-5a, PARAM-11-12a).
+    /// No landing settles the node's own fork time, so this applies at every checkpoint.
     pub(super) async fn verify_fork_time(
         &self,
         genesis: &GenesisRecord,
@@ -230,9 +222,7 @@ mod tests {
     /// The built-in `EtnaStaking` implementation of [`switching_app`].
     const STAKING_IMPLEMENTATION: Address = Address::with_last_byte(0x56);
 
-    /// A switching app at S = 1 whose built-in L2 SignalService implementation is
-    /// `implementation` and `EtnaStaking` implementation [`STAKING_IMPLEMENTATION`], with the
-    /// start header in its EL.
+    /// A switching app at S = 1 with the start header in its EL.
     fn switching_app(
         fx: &Fixture,
         implementation: Address,
@@ -286,7 +276,7 @@ mod tests {
         prove(fx.params.staking, STAKING_IMPLEMENTATION);
 
         assert!(matches!(verify().await, Err(AbciError::TrustControl(_))), "no proof yet");
-        // The Anchor proxy is no longer the switch evidence.
+        // The Anchor proxy is not switch evidence.
         prove(get_treasury_address(fx.params.l2_chain_id), implementation);
         assert!(matches!(verify().await, Err(AbciError::TrustControl(_))));
         prove(signal_service, Address::with_last_byte(3));
@@ -300,10 +290,6 @@ mod tests {
         verify().await.unwrap();
     }
 
-    /// The `EtnaStaking` proxy at the configured staking address, the one the configuration
-    /// hash commits, must hold the built-in `EtnaStaking` implementation in S's state, read at
-    /// S's hash and proven under S's state root, after the SignalService proof: another
-    /// implementation halts, and a proof from another proxy is no evidence.
     #[tokio::test]
     async fn switch_origin_requires_the_built_in_staking_implementation_at_s() {
         let fx = Fixture::genesis(1);
@@ -320,7 +306,6 @@ mod tests {
                 if reason.contains("EtnaStaking implementation"))
         };
 
-        // The SignalService is checked first: with both wrong, the halt names it.
         prove(signal_service, Address::with_last_byte(3));
         prove(fx.params.staking, Address::with_last_byte(4));
         let result = verify().await;
@@ -332,11 +317,9 @@ mod tests {
         prove(signal_service, implementation);
         let result = verify().await;
         assert!(halted_on_staking(&result), "{result:?}");
-        // The SignalService implementation in the staking proxy is another implementation too.
         prove(fx.params.staking, implementation);
         let result = verify().await;
         assert!(halted_on_staking(&result), "{result:?}");
-        // The built-in implementation behind another proxy proves nothing about the staking one.
         app.engine().state().proxy_implementations.remove(&fx.params.staking);
         prove(Address::with_last_byte(0x99), STAKING_IMPLEMENTATION);
         let result = verify().await;
@@ -362,12 +345,8 @@ mod tests {
         assert_eq!(reads, [at_s(signal_service), at_s(fx.params.staking)]);
     }
 
-    /// The designated multisig is trusted only for S's height. Had it supplied an earlier
-    /// checkpointed height, the start record would hold that height and its state root under
-    /// the hash of the finalized Unzen tip, a higher block. The node halts whether it derived
-    /// the Unzen chain or read the Unzen Inbox's finalized hash, which then matches the record:
-    /// its block at the recorded height has another hash, and the tip's own header has another
-    /// number.
+    /// The designated multisig is trusted only for S's height, so a record pairing an earlier
+    /// height with the finalized tip's hash must halt on both paths.
     #[tokio::test]
     async fn an_earlier_checkpointed_start_under_the_finalized_tip_hash_halts() {
         let fx = Fixture::genesis(1);
@@ -382,7 +361,6 @@ mod tests {
         }
         app.verify_switch_origin(&honest, &fx.witness.l1_header).await.unwrap();
 
-        // The Unzen tip, one block above the recorded height, in the node's EL.
         let start = app.engine().state().chain[&honest.genesis_height].clone();
         let tip = Header {
             number: start.number + 1,
@@ -404,7 +382,6 @@ mod tests {
             );
         };
 
-        // The derived Unzen chain ends at the tip, not at the recorded height.
         let derived = app.switch_origin.clone().expect("derived origin");
         app.switch_origin =
             Some(SwitchOrigin { height: tip.number, hash: tip.hash_slow(), ..derived });
@@ -413,7 +390,6 @@ mod tests {
             "derived last Unzen block",
         );
 
-        // Without a derivation, the Unzen Inbox's finalized hash is the recorded one.
         app.switch_origin = None;
         let unzen = app.params.switch.as_ref().unwrap().unzen_inbox;
         app.l1().state().unzen_finalized_hash = Some((unzen, tip.hash_slow()));
@@ -422,14 +398,11 @@ mod tests {
             "own EL header contradicts the Etna start",
         );
         halted(app.check_switch_header(&wrong, &tip), "own EL header contradicts the Etna start");
-        // The honest record still passes through the same finalized-hash path.
         app.l1().state().unzen_finalized_hash = Some((unzen, honest.genesis_hash));
         app.verify_switch_origin(&honest, &fx.witness.l1_header).await.unwrap();
     }
 
-    /// SYNC-9-5a 5a.j/5a.k/5a.m: the node's fork time must equal the switching EtnaInbox's
-    /// immutable `etnaForkTime()`, read on L1 at the own finalized block's hash. No answer keeps
-    /// trust closed; another value or a malformed answer halts.
+    /// SYNC-9-5a 5a.j/5a.k/5a.m.
     #[tokio::test]
     async fn fork_time_is_the_switching_inbox_immutable_at_the_finalized_hash() {
         let fx = Fixture::genesis(1);
@@ -444,7 +417,6 @@ mod tests {
                 if reason.contains("EtnaInbox fork time is unavailable"))
         };
         assert!(unavailable(verify().await), "no answer yet");
-        // Another contract's answer is no evidence.
         app.l1().state().etna_fork_time = Some((Address::with_last_byte(9), fork_timestamp));
         assert!(unavailable(verify().await));
         // A malformed answer from the own L1 node is unverifiable data (SYNC-9-7).
@@ -473,9 +445,6 @@ mod tests {
         );
     }
 
-    /// Without a switch configuration a node cannot check its own fork time, which no landing
-    /// settles, so a nonzero Etna start keeps trust closed at S and at every later checkpoint;
-    /// a new network (S = 0) has no switch to check.
     #[tokio::test]
     async fn a_nonzero_start_without_switch_configuration_keeps_trust_closed() {
         let fx = Fixture::genesis(1);

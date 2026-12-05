@@ -281,10 +281,7 @@ async fn missing_origin_state_never_replays_the_available_generation_archive() {
     assert_eq!(app.state(), Some(&committed));
 }
 
-/// Commit prunes the execution bodies below the committed anchor's checkpoint, a segment at a
-/// time, with the other per-height records. An EL that lost its suffix down to below the
-/// checkpoint then finds the first body it needs missing: the restore reports that height as
-/// unavailable data and changes nothing, never a halt.
+/// Bodies below the checkpoint are pruned, so a restore that needs one reports missing data.
 #[tokio::test(start_paused = true)]
 async fn el_suffix_below_the_checkpoint_is_missing_not_a_halt() {
     let fx = super::finalize::short_limit_at(SEGMENT_HEIGHTS - 4);
@@ -629,13 +626,11 @@ async fn prepare_repairs_a_second_execution_crash_at_the_same_committed_parent()
     }
 }
 
-/// The first block of a [`delivered_execution_repair_failure`] run, the last height of its
-/// segment, so that its execution body alone can be made unreadable.
+/// The first block of a [`delivered_execution_repair_failure`] run, last in its segment.
 const FIRST: u64 = SEGMENT_HEIGHTS - 1;
 
-/// Finishes a failed owned repair after its Prepare waiter times out, then restores the EL
-/// independently so subsequent handlers could otherwise discard the original delivered error.
-/// The repair fails on the execution body of [`FIRST`]: unreadable, or coherently damaged.
+/// Fails an owned repair on [`FIRST`]'s body after its Prepare waiter times out, then restores
+/// the EL independently.
 async fn delivered_execution_repair_failure(
     directory: &Path,
     io_failure: bool,

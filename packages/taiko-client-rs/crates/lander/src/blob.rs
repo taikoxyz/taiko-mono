@@ -1,19 +1,12 @@
 //! Canonical V6 blob construction and decoding in Unzen's blob encoding (DATA-5.2-2), through
-//! the shared field coder `protocol::shasta::BlobCoder`.
-//!
-//! Ordered batches contain one to six blobs. Each chunk has 1..=130044 bytes; every nonfinal
-//! chunk is full, and all unused bytes/bits are zero. Every field element has its top two bits
-//! clear, including the first. Version/24-bit length, decoded-tail padding and untouched blob
-//! padding are checked before concatenation. Compression validity is checked by codec::decode;
-//! authenticated checkpoint coverage is checked by codec::decode_landed.
+//! `protocol::shasta::BlobCoder`. Compression is checked by `codec::decode`.
 use alloy_eips::eip7594::BlobTransactionSidecarVariant;
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
 /// Sidecar and immutable ordered commitments generated for one complete V6 payload.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreparedBlobs {
-    /// Number of V6 payload bytes (version byte and compressed list) before field-element
-    /// encoding.
+    /// Number of V6 payload bytes before field-element encoding.
     pub payload_bytes: usize,
     /// Explicit target-fork sidecar representation.
     pub sidecar: BlobTransactionSidecarVariant,
@@ -31,8 +24,7 @@ use alloy_eips::eip4844::{BYTES_PER_BLOB, Blob};
 /// four header bytes.
 pub const PAYLOAD_BYTES_PER_BLOB: usize = BYTES_PER_BLOB * 127 / 128 - 4;
 
-/// The most blobs one landing carries (LAND-6.1 step 5): the six Fusaka permits per transaction.
-/// The lander always uses this cap; it is not an operator setting.
+/// The most blobs one landing carries (LAND-6.1 step 5); not an operator setting.
 pub const MAX_LANDING_BLOBS: usize = 6;
 
 /// Number of blobs needed for a payload; does not allocate or compute KZG proofs.
@@ -40,8 +32,7 @@ pub const fn required_blobs(payload_bytes: usize) -> usize {
     if payload_bytes == 0 { 0 } else { (payload_bytes - 1) / PAYLOAD_BYTES_PER_BLOB + 1 }
 }
 
-/// Build exactly one sidecar for an already selected complete V6 payload and verify it; a sidecar
-/// that fails its own KZG check is a safety error.
+/// Build and verify the sidecar of a selected V6 payload; a failed KZG check is a safety error.
 pub fn build(payload: &[u8], limits: &Limits, mode: SidecarMode) -> Result<PreparedBlobs> {
     use alloy_eips::eip4844::builder::SidecarBuilder;
     use protocol::shasta::BlobCoder;
@@ -79,8 +70,7 @@ pub fn build(payload: &[u8], limits: &Limits, mode: SidecarMode) -> Result<Prepa
 
 #[cfg(test)]
 thread_local! {
-    /// KZG sidecar checks [`verify`] ran on this thread. Lander lib tests run on current-thread
-    /// runtimes and KZG never runs in `spawn_blocking`, so a test sees exactly its own checks.
+    /// KZG sidecar checks [`verify`] ran on this thread; KZG never runs in `spawn_blocking`.
     static KZG_VERIFICATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -90,10 +80,8 @@ pub(crate) fn kzg_verifications() -> usize {
     KZG_VERIFICATIONS.with(std::cell::Cell::get)
 }
 
-/// Verify that the sidecar's KZG commitments and proofs bind its blobs to the ordered versioned
-/// hashes (PROOF-6.2-35). This is the only place the lander runs the KZG sidecar check. A landing
-/// runs it twice: in [`build`] and in the runner's gate before signed bytes become durable
-/// (BATCH-6.3-13); a restart with a non-Idle journal runs it once more, on load.
+/// Verify that the sidecar binds its blobs to the ordered versioned hashes (PROOF-6.2-35,
+/// BATCH-6.3-13). The lander's only KZG sidecar check.
 pub fn verify(blobs: &PreparedBlobs) -> Result<()> {
     #[cfg(test)]
     KZG_VERIFICATIONS.with(|count| count.set(count.get() + 1));
@@ -118,9 +106,8 @@ pub fn decode(blobs: &[Blob], limits: &Limits) -> Result<Vec<u8>> {
     }
     let mut payload = Vec::new();
     for (index, blob) in blobs.iter().enumerate() {
-        // The shared decoder of Unzen's blob encoding (`protocol::shasta::BlobCoder`) checks
-        // later field elements; V6 also forbids the first field element's reserved top bits
-        // rather than silently masking them.
+        // `BlobCoder` checks later field elements; V6 also rejects the first one's top bits
+        // rather than masking them.
         if blob[0] & 0xc0 != 0 {
             return Err(LanderError::Encoding(format!(
                 "invalid first field element at index {index}"
@@ -172,10 +159,7 @@ mod tests {
         assert!(decode(&[blob], &limits(1)).is_err());
     }
 
-    /// ENC-A-23c/23d (vectors 23c.a, 23d.f): the one-byte payload 0xff gives blob bytes
-    /// `00 00 00 00 01 ff` and zeros elsewhere; setting the first field element's top bits
-    /// (`0x40` in byte 0) keeps it below the BLS12-381 modulus, and a decoder that masked them
-    /// would return the same data, yet the blob does not decode.
+    /// ENC-A-23c/23d (vectors 23c.a, 23d.f): a top bit a masking decoder would accept.
     #[test]
     fn the_23c_a_blob_with_a_top_bit_in_its_first_field_element_does_not_decode() {
         let prepared = build(&[0xff], &limits(1), SidecarMode::Eip4844).unwrap();
@@ -258,15 +242,12 @@ mod tests {
         let mut wrong = short.sidecar.blobs().to_vec();
         wrong.push(wrong[0]);
         assert!(decode(&wrong, &limits(2)).is_err());
-        // The blob codec returns a truncated collection's full first blob as is: its length is
-        // exactly one blob's payload. Rejecting such a prefix is left to the V6 payload's zlib
-        // stream end and checksum (`a_truncated_v6_payload_fails_its_zlib_stream`).
+        // A truncated collection decodes; the V6 zlib stream rejects it.
         let prefix = decode(&sidecar.sidecar.blobs()[..1], &limits(2)).unwrap();
         assert_eq!(prefix.len(), PAYLOAD_BYTES_PER_BLOB);
     }
 
-    /// A height-1 certified block whose envelope carries one pseudo-random `len`-byte
-    /// transaction, which deflate cannot shrink.
+    /// A height-1 certified block with one incompressible `len`-byte transaction.
     fn noisy_block(len: usize) -> crate::types::CertifiedBlock {
         let (_, committee, keys) = crate::test_utils::consensus::committee(&[1, 1, 1, 1]);
         crate::test_utils::consensus::pair_with_envelope(
@@ -277,7 +258,6 @@ mod tests {
         )
     }
 
-    /// The envelope of [`noisy_block`].
     fn noisy_envelope(len: usize) -> abci::EtnaEnvelope {
         let noise = (0u64..)
             .flat_map(|i| alloy_primitives::keccak256(i.to_be_bytes()).0)
@@ -308,8 +288,6 @@ mod tests {
         }
     }
 
-    /// A real V6 payload spanning two blobs, cut to its first blob: the blob codec serves the
-    /// prefix, and the V6 codec rejects it at the zlib stream's end and checksum.
     #[test]
     fn a_truncated_v6_payload_fails_its_zlib_stream() {
         let limits = landing_limits();

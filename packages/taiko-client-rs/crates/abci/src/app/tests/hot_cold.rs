@@ -1,22 +1,8 @@
 //! Hot and cold `FinalizeBlock` agree on generated forced inclusion runs.
 //!
-//! A hot node finalizes a block on the verdict its `ProcessProposal` cached. A cold node (crash
-//! replay, block sync) never judged the block: its `FinalizeBlock` re-validates it, confirms a
-//! moved anchor in its own L1 and completes a canonical skip with its own singleton probe. The
-//! property: on every decided block of a generated run, both answer the same `FinalizeBlock`
-//! response, derive the same pending state before `Commit` and commit the same state, and the
-//! forced inclusion cursor advances by one exactly when the block consumes an entry.
-//!
-//! A scenario plants one to three calldata queue entries in the own L1. Each admits a canonical
-//! transaction, empty bytes or undecodable bytes, appears at one of the [`ANCHORS`] blocks and
-//! comes due at one of them (or never). The run then decides one to [`MAX_BLOCKS`] blocks from
-//! `H_0`. Each block inherits the parent's anchor or moves it forward, and takes an
-//! honest action legal for the entry at the committed cursor: an ordinary block before the entry
-//! is due (with or without its optional preimage), an inclusion at position zero (with or without
-//! the preimage and later mempool transactions), a due ineligible-bytes skip, or a due canonical
-//! skip whose singleton probe includes nothing. A run ending on a canonical skip decides one more
-//! block, at the next cursor. The cold node may also crash after `FinalizeBlock`, before
-//! `Commit`, and replay the block after a restart.
+//! On every decided block both give the same response, pending and committed state, and the
+//! cursor advances exactly when the block consumes an entry. The cold node may also crash
+//! between `FinalizeBlock` and `Commit` and replay.
 
 use std::{fmt::Display, future::Future, time::Duration};
 
@@ -40,12 +26,10 @@ use crate::{
     test_utils::{L1Call, simple_block},
 };
 
-/// The anchor blocks the own L1 finalizes after the genesis anchor `L1_0 = 64`, in order. Each
-/// holds the queue entries visible there; `L1_0` holds none.
+/// The anchor blocks the own L1 finalizes after the genesis anchor `L1_0 = 64`, in order.
 const ANCHORS: [u64; 4] = [66, 67, 68, 69];
 
-/// The most blocks a scenario decides from `H_0`: with the block after a final canonical skip,
-/// every height stays within the unsettled limit of its anchor's last checkpoint.
+/// The most blocks a scenario decides; keeps every height within the unsettled limit.
 const MAX_BLOCKS: usize = 10;
 
 /// Generated scenarios per test run.
@@ -76,11 +60,10 @@ struct EntrySpec {
     content: Content,
 }
 
-/// The generated choices of one block, which [`Run::honest_block`] maps onto an honest block.
+/// The generated choices of one block.
 #[derive(Clone, Debug)]
 struct BlockChoice {
-    /// 0 inherits the parent's anchor; `k > 0` moves it to the `k`-th anchor block after it (the
-    /// last one when fewer remain).
+    /// 0 inherits the parent's anchor; `k > 0` moves it `k` anchor blocks forward (capped).
     anchor_step: usize,
     /// Picks one of the actions legal at the committed cursor (modulo their number).
     action: usize,
@@ -164,8 +147,7 @@ struct Run {
 }
 
 impl Run {
-    /// Two apps initialized on the fixture genesis, each with its own store and EL, whose own L1s
-    /// finalized the anchor blocks holding the queue `specs` describes.
+    /// Two initialized apps whose own L1s finalized the anchor blocks holding `specs`.
     async fn new(specs: &[EntrySpec]) -> Self {
         let fx = Fixture::genesis(1);
         let entries = realize(&fx, specs);
@@ -177,8 +159,7 @@ impl Run {
         Self { fx, entries, hot, cold, hot_dir, cold_dir }
     }
 
-    /// The honest block `choice` picks for the next height: its anchor inherited or moved forward,
-    /// and an action legal for the entry at the committed cursor under that anchor.
+    /// The honest block `choice` picks for the next height.
     fn honest_block(&self, choice: &BlockChoice) -> Block {
         let state = self.hot.state().expect("initialized");
         let height = state.last_height + 1;
@@ -225,15 +206,12 @@ impl Run {
         Block { height, bft: bft_time(&self.hot), anchor, cursor, action, decision, env }
     }
 
-    /// Decides `block` on both apps and checks that they agree. The hot app processes, finalizes
-    /// and commits it; the cold app finalizes it (and, when `crash`, replays it after a restart)
-    /// and commits it.
+    /// Decides `block` on both apps and checks that they agree.
     async fn decide(&mut self, block: &Block, crash: bool) -> Result<(), TestCaseError> {
         let (height, cursor) = (block.height, block.cursor);
         let committed = self.hot.state().expect("initialized").clone();
         prop_assert_eq!(self.cold.state(), Some(&committed), "height {}: parents", height);
 
-        // The deterministic checks classify the block as the generator meant it.
         let verdict = validate::validate_block(
             &committed.chain_context(),
             &self.hot.params,
@@ -245,8 +223,7 @@ impl Run {
         )
         .map_err(|e| fail(format!("height {height}: generated block invalid: {e}")))?;
         prop_assert_eq!(&verdict.decision, &block.decision, "height {}: decision", height);
-        // A canonical skip's singleton probe: the forced transaction alone, on the committed
-        // parent with the candidate's derived attributes. The EL includes nothing.
+        // A canonical skip's singleton probe; the EL includes nothing.
         let (probe, singleton) = match &block.decision {
             ForcedDecision::NeedsSkip { tx, .. } => {
                 let tx = decode_canonical(tx).expect("a canonical skip");
@@ -263,8 +240,6 @@ impl Run {
             _ => (vec![], None),
         };
 
-        // Hot: ProcessProposal completes the decision, executes the block and caches the verdict;
-        // FinalizeBlock reuses it without probing, executing or reading L1 again.
         script(&self.hot, singleton.as_ref());
         let proposal = process_req(&self.hot, height, block.bft, vec![block.env.encode()]);
         let before = self.hot.engine().calls().len();
@@ -295,8 +270,6 @@ impl Run {
         );
         prop_assert!(self.hot.l1().calls().is_empty(), "height {}: hot L1 reads", height);
 
-        // Cold: FinalizeBlock re-validates, confirms a moved anchor in the own L1 and probes a
-        // canonical skip itself.
         script(&self.cold, singleton.as_ref());
         self.cold.l1().state().calls.clear();
         let before = self.cold.engine().calls().len();
@@ -306,7 +279,6 @@ impl Run {
         prop_assert_eq!(probes(&self.cold, before), probe.clone(), "height {}: cold probe", height);
         self.check_cold_l1_reads(block)?;
 
-        // Same response and successor state; the cursor moves past exactly a consumed entry.
         prop_assert_eq!(&cold_out, &hot_out, "height {}: FinalizeBlock responses", height);
         prop_assert_eq!(&self.cold.pending, &self.hot.pending, "height {}: pending", height);
         let next = self.hot.pending.clone().expect("FinalizeBlock leaves a pending state");
@@ -347,15 +319,13 @@ impl Run {
             prop_assert_eq!(app.state(), Some(&next), "height {}: committed state", height);
             let stored = Store::volatile(dir.path().to_path_buf()).load().map_err(fail)?;
             prop_assert_eq!(stored.as_ref(), Some(&next), "height {}: persisted", height);
-            // The decided block, never a singleton probe's result, is the EL head.
             let head = app.engine().state().chain.get(&height).map(|header| header.hash_slow());
             prop_assert_eq!(head, Some(hash), "height {}: EL head", height);
         }
         Ok(())
     }
 
-    /// Checks the cold app's own-L1 reads for its last `FinalizeBlock` of `block`: none without an
-    /// anchor witness; otherwise only anchor confirmations, ending on the block's anchor.
+    /// Checks the cold app's own-L1 reads: none without an anchor witness, else confirmations.
     fn check_cold_l1_reads(&self, block: &Block) -> Result<(), TestCaseError> {
         let calls = self.cold.l1().calls();
         let confirmed =
@@ -366,9 +336,7 @@ impl Run {
         Ok(())
     }
 
-    /// Restarts the cold node after `FinalizeBlock`, before `Commit`: its EL keeps the executed
-    /// block, its store the committed parent and its own L1 the same chain. CometBFT's handshake
-    /// `Info` then reconciles the EL with the parent.
+    /// Restarts the cold node between `FinalizeBlock` and `Commit`.
     async fn restart_cold(&mut self, committed: &AppState) -> Result<(), TestCaseError> {
         let engine = self.cold.engine().reopen();
         let l1 = self.fx.l1();
@@ -386,9 +354,7 @@ impl Run {
     }
 }
 
-/// The honest actions on a pending entry. Before it is due, a block may stay ordinary or include a
-/// canonical transaction at position zero; once due, it must include or skip a canonical
-/// transaction, and skip ineligible bytes.
+/// The honest actions on a pending entry.
 fn legal_actions(canonical: bool, due: bool) -> &'static [Action] {
     match (canonical, due) {
         (true, false) => &[Action::Ordinary, Action::Include],
@@ -398,8 +364,7 @@ fn legal_actions(canonical: bool, due: bool) -> &'static [Action] {
     }
 }
 
-/// The entries `specs` describe: each submitted one forced inclusion delay before the anchor
-/// block it comes due at (past the last anchor block: never due in the run).
+/// The entries `specs` describe, each submitted one delay before the block it comes due at.
 fn realize(fx: &Fixture, specs: &[EntrySpec]) -> Vec<Entry> {
     let never = ANCHORS[ANCHORS.len() - 1] + 1;
     (0u64..)
@@ -424,8 +389,7 @@ fn realize(fx: &Fixture, specs: &[EntrySpec]) -> Vec<Entry> {
         .collect()
 }
 
-/// Plants the [`ANCHORS`] blocks in `l1` and finalizes them. Each holds the genesis checkpoint
-/// and the entries visible there: a queue prefix, whose length is the tail.
+/// Plants and finalizes the [`ANCHORS`] blocks in `l1`, each holding its visible queue prefix.
 fn plant_anchors(fx: &Fixture, l1: &MockL1, entries: &[Entry]) {
     for number in ANCHORS {
         let mut inbox = fx.inbox.clone();
@@ -444,9 +408,7 @@ fn plant_anchors(fx: &Fixture, l1: &MockL1, entries: &[Entry]) {
     }
 }
 
-/// The envelope an honest proposer builds for the next height of `app`: anchored by `anchor` (or
-/// on the committed anchor), carrying `forced`, its block exactly `txs` on the derived header, as
-/// the mock EL builds an explicit transaction list.
+/// The honest envelope for the next height of `app`, its block exactly `txs`.
 fn envelope(
     app: &App<MockL1, MockEngine>,
     anchor: Option<AnchorWitness>,
@@ -476,8 +438,7 @@ fn envelope(
     EtnaEnvelope { block: simple_block(state.parent.hash, &attrs), anchor, forced }
 }
 
-/// What the EL builds for the singleton probe of the canonical skip `v`: the candidate's derived
-/// header without any transaction, the forced one failing on the parent.
+/// The empty block the EL builds for the singleton probe of the canonical skip `v`.
 fn empty_singleton(v: &Validated) -> ExecutionBlock {
     let tx_list = protocol::shasta::encode_transactions(&[]);
     simple_block(
@@ -499,8 +460,7 @@ fn probes(app: &App<MockL1, MockEngine>, from: usize) -> Vec<EngineCall> {
     calls[from..].iter().filter(|c| matches!(c, EngineCall::BuildBlock { .. })).cloned().collect()
 }
 
-/// A canonical signed transaction with `nonce`: an EIP-1559 one when `eip1559`, else a legacy one
-/// (with the fixed test signature: nothing here recovers a sender).
+/// A canonical signed transaction with `nonce` and a fixed test signature.
 fn forced_tx(nonce: u64, eip1559: bool) -> TxEnvelope {
     let signature = Signature::new(U256::from(1), U256::from(1), false);
     if eip1559 {
@@ -549,16 +509,14 @@ fn fail(reason: impl Display) -> TestCaseError {
     TestCaseError::fail(reason.to_string())
 }
 
-/// Awaits a `FinalizeBlock`, failing the case instead of hanging if it still retries after an hour
-/// (of paused time, which passes at once).
+/// Awaits a `FinalizeBlock`, failing after an hour of paused time instead of hanging.
 async fn bounded<T>(call: impl Future<Output = T>) -> Result<T, TestCaseError> {
     tokio::time::timeout(Duration::from_secs(3_600), call)
         .await
         .map_err(|_| fail("FinalizeBlock still retries after an hour"))
 }
 
-/// Decides `scenario` on a hot and a cold app, then checks that the final cursor counts every
-/// consumed entry.
+/// Decides `scenario` on a hot and a cold app.
 async fn run(scenario: Scenario) -> Result<(), TestCaseError> {
     let mut run = Run::new(&scenario.entries).await;
     let mut consumed = 0;
@@ -570,7 +528,6 @@ async fn run(scenario: Scenario) -> Result<(), TestCaseError> {
         last = block.action;
     }
     if last == Action::SkipCanonical {
-        // The block after a canonical skip, at the next cursor, is judged alike too.
         let block = run.honest_block(&scenario.follow_up);
         run.decide(&block, scenario.follow_up.crash).await?;
         consumed += u64::from(block.action != Action::Ordinary);
@@ -581,8 +538,7 @@ async fn run(scenario: Scenario) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// Bytes that are never exactly one canonical transaction: malformed or truncated encodings, and
-/// a canonical transaction with a trailing byte.
+/// Bytes that are never exactly one canonical transaction.
 fn undecodable() -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![
         Just(vec![0xff]),
@@ -606,9 +562,7 @@ fn content() -> impl Strategy<Value = Content> {
     ]
 }
 
-/// One to three queue entries. The anchor blocks where they appear and come due rise with the
-/// queue index, as later submissions land and come due later; most appear at the first anchor
-/// block and come due early.
+/// One to three queue entries, appearing and coming due in index order.
 fn entries() -> impl Strategy<Value = Vec<EntrySpec>> {
     let visible = prop_oneof![3 => Just(0usize), 3 => 1..ANCHORS.len()];
     let due = prop_oneof![3 => Just(0usize), 2 => Just(1usize), 3 => 2..=ANCHORS.len()];
@@ -649,8 +603,6 @@ fn scenario() -> impl Strategy<Value = Scenario> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: CASES, ..ProptestConfig::default() })]
 
-    /// Hot and cold `FinalizeBlock` agree on every block of a generated forced inclusion run
-    /// (see the module docs).
     #[test]
     fn hot_and_cold_finalize_agree_on_forced_inclusion_runs(scenario in scenario()) {
         let runtime = tokio::runtime::Builder::new_current_thread()

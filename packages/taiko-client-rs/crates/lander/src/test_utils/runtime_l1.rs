@@ -44,9 +44,7 @@ fn public_rpc_and_wrapped_anchor_errors_never_render_endpoint_credentials() {
     }
 }
 
-/// A fallback key list the L1 endpoint cannot give, as `getFallbackKeys()` fails on pruned
-/// state and no log holds it or the log query fails, is the node's own L1 fault:
-/// [`LanderError::Temporary`], never `Safety`, and it renders no endpoint detail.
+/// An unavailable list is the node's own L1 fault: `Temporary`, without endpoint detail.
 #[tokio::test]
 async fn unavailable_origin_list_is_temporary() {
     let secret = "https://alice:password@example.invalid/api_key=secret";
@@ -329,9 +327,7 @@ pub(crate) async fn snapshot_rpc(reorg: bool, before_raw: bool, malformed: bool)
     snapshot_rpc_with(reorg, before_raw, malformed, 0).await
 }
 
-/// As [`snapshot_rpc`], but the first `stale_proofs` head proofs carry a storage value that does
-/// not verify under the head's header, as an endpoint answers while the next block is still
-/// extending the head's state.
+/// As [`snapshot_rpc`], but the first `stale_proofs` head proofs do not verify under the head.
 pub(crate) async fn snapshot_rpc_with(
     reorg: bool,
     before_raw: bool,
@@ -341,8 +337,7 @@ pub(crate) async fn snapshot_rpc_with(
     snapshot_rpc_with_delay(reorg, before_raw, malformed, 0..stale_proofs, Duration::ZERO).await
 }
 
-/// A source whose `eth_getProof` answers with an index in `stale_calls` carry a storage value the
-/// head's header does not prove, and whose first proof response arrives after a controlled latency.
+/// As [`snapshot_rpc_with`], with stale proofs at `stale_calls` and a delayed first proof.
 async fn snapshot_rpc_with_delay(
     reorg: bool,
     before_raw: bool,
@@ -438,7 +433,6 @@ async fn snapshot_reorg_retries_with_coherent_hash_pinned_header_and_proof() {
                 call["params"][2],
                 json!({"blockHash": snapshot.l1_block_hash, "requireCanonical": true})
             );
-            // The fixed slots alone, or with the checkpoint's three-word landing record.
             let fixed = crate::l1::snapshot_slots().len();
             assert_eq!(fixed, 17);
             assert!([fixed, fixed + 3].contains(&call["params"][1].as_array().unwrap().len()));
@@ -494,7 +488,6 @@ async fn zero_head_proof_grace_reports_the_first_invalid_proof_without_rereading
 
 #[tokio::test]
 async fn snapshot_rereads_when_only_the_landing_slot_proof_sees_state_still_being_extended() {
-    // The head's first proof verifies; the landing-slot proof that follows it does not.
     let rpc = snapshot_rpc_with_delay(false, false, false, 1..2, Duration::ZERO).await;
     assert_eq!(rpc.source.snapshot().await.unwrap(), rpc.a);
     let calls = rpc.l1.requests.lock().unwrap();
@@ -550,7 +543,6 @@ fn snapshot_decoding_returns_the_planted_forced_inclusion_head_and_tail() {
     assert_eq!(decoded, planted);
     super::authenticate_snapshot(&planted, &fixture.params).unwrap();
 
-    // A head or tail claimed beside the proof is a contradiction, not a hint.
     for (head, tail) in [(4, 9), (3, 8)] {
         let claimed = LandingSnapshot {
             forced_inclusion_head: head,
@@ -562,10 +554,7 @@ fn snapshot_decoding_returns_the_planted_forced_inclusion_head_and_tail() {
     }
 }
 
-/// A landing may end at any height (LAND-6.1-5): the decoder accepts the three-word slot 285
-/// record (STOR-B-9) at every height above the start, heights off the retired grid included, and
-/// proves no fourth word. A Comet hash of 0 above the start, or a parent at or above the
-/// checkpoint, is refused.
+/// LAND-6.1-5, STOR-B-9.
 #[test]
 fn snapshot_decodes_a_three_word_record_at_any_height() {
     use abci::l1::layout::inbox;
@@ -599,7 +588,6 @@ fn snapshot_decodes_a_three_word_record_at_any_height() {
     }
 }
 
-/// Independently generated packed words bind parent, generation and head to distinct fields.
 #[test]
 fn snapshot_decodes_the_shared_landing_word_and_rejects_each_contradictory_field() {
     use crate::test_utils::vectors;
@@ -644,7 +632,6 @@ fn snapshot_decodes_the_shared_landing_word_and_rejects_each_contradictory_field
     }
 }
 
-/// A switching deployment needs explicit configuration; its absence is not a chain fault.
 #[test]
 fn nonzero_etna_start_requires_switch_configuration() {
     use abci::l1::layout::inbox;
@@ -686,12 +673,7 @@ fn nonzero_etna_start_requires_switch_configuration() {
     assert_eq!(decoded.checkpoint_hash, g.genesis_hash);
 }
 
-/// Generation 0's origin record's fifth word must hold a positive delay and a maximum anchor
-/// age of at least 1152 s to run generation 0; a zero word, as a start write that left it
-/// unwritten holds, fails too. The snapshot still decodes, since a recovered generation runs its
-/// own record's values, and generation 0's origin is then a `Configuration` error. Slot 282 is not
-/// read: valid values there do not save a record that breaks the bounds, and invalid values there
-/// do not stop one that keeps them.
+/// The origin record needs a positive delay and `maxAnchorAge` >= 1152 s; slot 282 is ignored.
 #[test]
 fn snapshot_with_an_invalid_forced_inclusion_config_is_a_configuration_error() {
     use abci::{GenerationTiming, l1::layout::inbox};
@@ -771,7 +753,7 @@ async fn reference_only_fetches_and_the_pure_check_rejects_contradictions() {
     let fetched = source.reference(&snapshot, &anchors).await.unwrap();
     assert_eq!(fetched, expected);
     crate::batch::verify_reference_chain(&fetched, &anchors).unwrap();
-    // The fetch does not compare anchors; the single pure check does (PROOF-6.2-33).
+    // Only the pure check compares anchors (PROOF-6.2-33).
     let mut contradictory = anchors.clone();
     contradictory[1].state_root = B256::ZERO;
     let fetched = source.reference(&snapshot, &contradictory).await.unwrap();
@@ -796,8 +778,7 @@ async fn finality_lag_expired_reference_and_wrong_fork_are_distinct_errors() {
         source.validate_reference(&expired, 15, headers[&15].hash()).await,
         Err(LanderError::Stale(_))
     ));
-    // A fork in the fetched chain is fetched as is and rejected by the pure link check
-    // (PROOF-6.2-34).
+    // A fork is fetched as is and rejected by the pure link check (PROOF-6.2-34).
     let (wrong, _a, _b, headers) = self::source(18, true).await;
     let anchors = [anchor(&headers[&12])];
     let forked = wrong.reference(&self::snapshot(&headers), &anchors).await.unwrap();
@@ -849,12 +830,8 @@ async fn references_older_than_blockhash_window_require_actual_history_contract_
     }
 }
 
-/// p's anchor witness is checked against p's `extraData` before anything it proves is used. Only
-/// the 13-byte deployment-core prefix is read: fewer bytes, the wrong generation and every
-/// fee-sharing byte other than 100 are refused as `Safety`, as the sharing byte is deployment core
-/// like the generation and anchor, while the bytes after the prefix belong to p's ruleset, so a
-/// p whose `extraData` is not ruleset 0's 29 bytes (13, 28 or 30 bytes after a valid prefix) is
-/// read by its prefix like the well-formed header.
+/// Only the 13-byte deployment-core prefix (sharing byte, generation, anchor) is read; the bytes
+/// after it belong to p's ruleset.
 #[test]
 fn checkpoint_anchor_reads_only_the_extra_data_prefix() {
     let fixture = crate::test_utils::consensus_mpt::Fixture::new(24, 30);
@@ -907,8 +884,7 @@ fn checkpoint_anchor_reads_only_the_extra_data_prefix() {
     }
 }
 
-/// The deployment reads are the checked getters and `maxBatchBlocks` only, each pinned to the
-/// snapshot block; landing progress does not change them, and no pause flag is read.
+/// Reads are pinned to the snapshot block; no pause flag is read.
 #[tokio::test]
 async fn v1_deployment_reads_only_checked_getters_and_max_batch_blocks() {
     use crate::contracts::IEtnaInbox;
@@ -978,9 +954,7 @@ async fn v1_deployment_reads_only_checked_getters_and_max_batch_blocks() {
     }
 }
 
-/// The deployment is the one the built-in chain parameters name: an Inbox whose `configHash()`
-/// commits another staking proxy, another U or another L2 chain id is refused, though every other
-/// getter matches.
+/// A `configHash()` over another staking proxy, U or L2 chain id is refused.
 #[tokio::test]
 async fn deployment_with_another_config_hash_is_refused() {
     use crate::contracts::IEtnaInbox;
@@ -1031,7 +1005,6 @@ async fn deployment_with_another_config_hash_is_refused() {
     }
 }
 
-/// R's anchor slots and raw header as an L1 endpoint serves them, from the recovery fixture.
 fn r_witness(f: &crate::test_utils::consensus_mpt::Fixture) -> abci::AnchorWitness {
     abci::AnchorWitness {
         l1_header: f.l1_headers[&20].clone(),
@@ -1039,8 +1012,7 @@ fn r_witness(f: &crate::test_utils::consensus_mpt::Fixture) -> abci::AnchorWitne
     }
 }
 
-/// After a recovery the origin anchor is R, read at the origin record's L1 block, whatever the
-/// checkpoint's own header names.
+/// After a recovery the origin anchor is R, whatever the checkpoint's header names.
 #[tokio::test]
 async fn recovery_rpc_origin_anchor_reads_r() {
     let f = crate::test_utils::consensus_mpt::recovery::fixture(6, 6, 12).await;
@@ -1068,8 +1040,6 @@ async fn recovery_rpc_origin_anchor_reads_r() {
     assert_eq!(observed.number, 20);
 }
 
-/// The starting Inbox proof is one EIP-1186 read of exactly the starting slots of the snapshot's
-/// generation, pinned to the reference header's canonical hash, and carries that header.
 #[tokio::test]
 async fn starting_witness_is_read_at_the_reference_hash() {
     let f = crate::test_utils::consensus_mpt::recovery::fixture(6, 12, 18).await;
@@ -1141,23 +1111,19 @@ async fn recovery_finality_waits_for_proven_generation_and_rejects_tampering() {
     }
 }
 
-/// The Etna start of the start-checkpoint scenarios.
+/// The Etna start S of the start-checkpoint tests.
 const SWITCH_S: u64 = 7;
-/// Their L1 SignalService.
 const L1_SIGNAL_SERVICE: alloy_primitives::Address = alloy_primitives::Address::repeat_byte(0x43);
 
-/// What the start-checkpoint check's own L1 serves: the EtnaInbox's `signalService()` and
-/// SignalService's checkpoint at S.
+/// What the L1 serves to the start-checkpoint check.
 #[derive(Clone)]
 struct SwitchL1 {
     signal_service: alloy_primitives::Address,
-    /// SignalService's checkpoint at S as `(height, hash, state root)`; `None` reverts as
-    /// SignalService does for a missing one.
+    /// Checkpoint at S as `(height, hash, state root)`; `None` reverts.
     checkpoint: Option<(u64, B256, B256)>,
 }
 
-/// A snapshot at L1 block 20 whose latest checkpoint is S, switching chain parameters, and an L1
-/// whose root-only SignalService holds S's start state root under S, with a zero hash.
+/// A snapshot at checkpoint S, switching parameters, and an L1 holding S's state root (zero hash).
 fn switch_case() -> (BTreeMap<u64, RawL1Header>, LandingSnapshot, ChainParams, SwitchL1) {
     let headers = header_chain();
     let mut snapshot = snapshot(&headers);
@@ -1178,9 +1144,7 @@ fn switch_case() -> (BTreeMap<u64, RawL1Header>, LandingSnapshot, ChainParams, S
     (headers, snapshot, params, l1)
 }
 
-/// Serves `headers` and the switch facts `l1` holds when each request arrives, asserting that
-/// every contract read is pinned to the canonical hash `pin`. Any other contract read, such as
-/// one of the Unzen Inbox, fails the test.
+/// Serves `headers` and `l1`, asserting reads are pinned to `pin`; any other contract read fails.
 async fn switch_rpc(
     headers: BTreeMap<u64, RawL1Header>,
     inbox: alloy_primitives::Address,
@@ -1230,7 +1194,6 @@ async fn switch_rpc(
     .await
 }
 
-/// The contract reads a start-checkpoint check made, by target.
 fn switch_calls(l1: &RpcFixture, to: alloy_primitives::Address) -> usize {
     l1.requests
         .lock()
@@ -1242,9 +1205,7 @@ fn switch_calls(l1: &RpcFixture, to: alloy_primitives::Address) -> usize {
         .count()
 }
 
-/// At s = S, SignalService's checkpoint at S holds the start state root, read at the snapshot.
-/// The check reads nothing of the Unzen Inbox: the start write already required closed,
-/// finalized Unzen proposals.
+/// Nothing of the Unzen Inbox is read: the start write already required finalized proposals.
 #[tokio::test]
 async fn start_checkpoint_matches_s_and_its_state_root_without_unzen_reads() {
     let (headers, snapshot, params, facts) = switch_case();
@@ -1255,15 +1216,12 @@ async fn start_checkpoint_matches_s_and_its_state_root_without_unzen_reads() {
     assert_eq!(switch_calls(&l1, params.inbox), 1);
     assert_eq!(switch_calls(&l1, L1_SIGNAL_SERVICE), 1);
     assert_eq!(l1.requests.lock().unwrap().len(), 2, "only the two checkpoint reads");
-    // A network without a switch has nothing to check.
     let fresh = ChainParams { switch: None, ..params.clone() };
     super::verify_start_checkpoint(&source, &fresh, &snapshot).await.unwrap();
     assert_eq!(l1.requests.lock().unwrap().len(), 2);
 }
 
-/// The root-only SignalService returns a zero hash at every height, so the check reads only the
-/// height and state root: S's root passes under a zero hash or any other, and another root
-/// halts even under S's own hash.
+/// The root-only SignalService returns a zero hash, so only height and state root are checked.
 #[tokio::test]
 async fn start_checkpoint_reads_the_state_root_and_never_the_hash() {
     let (headers, snapshot, params, facts) = switch_case();
@@ -1285,8 +1243,6 @@ async fn start_checkpoint_reads_the_state_root_and_never_the_hash() {
     }
 }
 
-/// A missing checkpoint at S (SignalService reverts) is retryable; an Inbox naming no
-/// SignalService is a configuration error.
 #[tokio::test]
 async fn start_checkpoint_missing_is_retryable_and_a_zero_signal_service_is_refused() {
     let (headers, snapshot, params, facts) = switch_case();
@@ -1302,8 +1258,6 @@ async fn start_checkpoint_missing_is_retryable_and_a_zero_signal_service_is_refu
     assert!(matches!(error, LanderError::Configuration(_)), "{error}");
 }
 
-/// A SignalService checkpoint at S whose height or state root differs from the start record,
-/// or whose state root is zero, is an authenticated contradiction.
 #[tokio::test]
 async fn start_checkpoint_halts_on_a_contradicting_checkpoint() {
     let (headers, snapshot, params, facts) = switch_case();
@@ -1325,9 +1279,7 @@ async fn start_checkpoint_halts_on_a_contradicting_checkpoint() {
     }
 }
 
-/// Staking words that use every bit of their slots: a `snapshotHeight` with bit 255 set above
-/// the height, a total stake of 2^256 − 1, seat 0's packed word with bit 72 set above its power,
-/// and the first origin key's key-to-seat word with bit 16 set.
+/// Staking words with high bits set, to show words are read whole and unmasked.
 fn full_width_staking_words(height: u64, keys: &abci::fallback::FallbackKeys) -> Vec<(B256, U256)> {
     use abci::staking::{
         key_to_seat_slot, record_slots, snapshot_height_slot, snapshot_total_stake_slot,
@@ -1343,8 +1295,7 @@ fn full_width_staking_words(height: u64, keys: &abci::fallback::FallbackKeys) ->
     words
 }
 
-/// The snapshot and key-to-seat words of `missing` that the planted `(slot, word)` pairs hold,
-/// read straight from the pairs rather than through any proof.
+/// The snapshot and seat words read straight from the planted pairs, not through a proof.
 fn planted(
     words: Vec<(B256, U256)>,
     missing: &[Address],
@@ -1358,8 +1309,7 @@ fn planted(
     )
 }
 
-/// The addresses whose key-to-seat words the staking tests read: the fixture's two origin keys,
-/// which hold seats 0 and 1, then an address that holds no seat.
+/// The two origin keys (seats 0 and 1), then an address with no seat.
 fn missing_addresses(fixture: &crate::test_utils::consensus_mpt::Fixture) -> Vec<Address> {
     let mut missing =
         fixture.origin_keys.keys().iter().map(|key| key.address()).collect::<Vec<_>>();
@@ -1367,10 +1317,6 @@ fn missing_addresses(fixture: &crate::test_utils::consensus_mpt::Fixture) -> Vec
     missing
 }
 
-/// The L2 endpoint answers `eth_getProof` of the staking proxy pinned to a block's canonical hash
-/// with the proofs of exactly the requested slots, and the words they prove are taken whole from
-/// that block's post-state: they verify under the state root of the EL header with that hash and
-/// under no other height's root.
 #[tokio::test]
 async fn staking_witness_verifies_against_the_header_state_root() {
     use crate::l1::{staking_slots, verify_staking_witness};
@@ -1419,8 +1365,6 @@ async fn staking_witness_verifies_against_the_header_state_root() {
     }
 }
 
-/// A staking proof carrying any word other than the one its root holds is a safety error: a
-/// snapshot header word, a seat record word, a key-to-seat word and a word proven absent.
 #[test]
 fn tampered_value_is_safety() {
     use crate::l1::{staking_slots, verify_staking_witness};
@@ -1430,9 +1374,7 @@ fn tampered_value_is_safety() {
     let (root, staking) = (fixture.headers[&3].state_root, fixture.params.staking);
     let honest = fixture.l2_states[&3].witness(staking, &slots);
     verify_staking_witness(root, staking, &honest, 3, &missing).unwrap();
-    // snapshotHeight, seat 0's packed power word, seat 1's `ckX`, the first key-to-seat word,
-    // an empty seat's `ckX`, proven absent, and the absent key-to-seat word of the address that
-    // holds no seat.
+    // snapshotHeight, seat 0 power, seat 1 `ckX`, first seat word, empty seat, absent seat word.
     for index in [0, 3, 4, 258, 10, slots.len() - 1] {
         let mut tampered = honest.clone();
         tampered.storage[index].value ^= U256::from(1);
@@ -1441,8 +1383,6 @@ fn tampered_value_is_safety() {
     }
 }
 
-/// A staking proof that leaves out a requested slot, answers fewer key-to-seat words than
-/// addresses asked for, or proves the slots in another order is a safety error.
 #[test]
 fn missing_slot_is_safety() {
     use crate::l1::{staking_slots, verify_staking_witness};
@@ -1466,8 +1406,6 @@ fn missing_slot_is_safety() {
     assert!(matches!(error, LanderError::Safety(_)), "{error}");
 }
 
-/// A genuine proof of another account under the same root, holding exactly the staking proxy's
-/// storage, is a safety error, as is that proof relabeled with the proxy's address.
 #[test]
 fn wrong_account_is_safety() {
     use crate::{
@@ -1494,9 +1432,8 @@ fn wrong_account_is_safety() {
     assert!(matches!(error, LanderError::Safety(_)), "{error}");
 }
 
-/// An L2 state without the staking proxy's account holds no snapshot: a complete exclusion
-/// proof of the account reads every word zero, so the fallback keys sign, whether the endpoint
-/// reports the absent account's code hash as `keccak256("")` or as zero, and in an empty state.
+/// An exclusion proof reads every word zero, so the fallback keys sign; the endpoint may report
+/// the absent account's code hash as `keccak256("")` or zero.
 #[test]
 fn absent_staking_account_reads_zero_words() {
     use crate::{
@@ -1528,10 +1465,6 @@ fn absent_staking_account_reads_zero_words() {
     }
 }
 
-/// A claim that the staking proxy's account is absent from a root that holds it is a safety
-/// error: an exclusion proof from another state, every truncation of the account's own proof,
-/// and, under a root that does lack it, a nonzero word or another slot list claimed beside a
-/// genuine exclusion proof.
 #[test]
 fn forged_absence_is_safety() {
     use crate::{
@@ -1569,9 +1502,6 @@ fn forged_absence_is_safety() {
     assert!(matches!(error, LanderError::Safety(_)), "{error}");
 }
 
-/// A staking proof the L2 endpoint does not give, as for pruned state or an unknown hash, or
-/// answers with `null`, is the endpoint's own fault: [`LanderError::Temporary`], rendering no
-/// endpoint detail, never a value.
 #[tokio::test]
 async fn unavailable_proof_is_temporary() {
     let secret = "https://alice:password@example.invalid/api_key=secret";
@@ -1599,8 +1529,6 @@ async fn unavailable_proof_is_temporary() {
     }
 }
 
-/// A fallback key list is accepted only under its own hash: one the L1 answers under another
-/// list's hash is refused as `Safety`, and one the L1 cannot give is temporary.
 #[tokio::test]
 async fn fallback_list_is_accepted_only_under_its_own_hash() {
     use crate::{

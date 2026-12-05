@@ -18,23 +18,16 @@ use std::{
 };
 use tokio::{sync::watch, task::JoinHandle};
 
-/// At most one anchor, entry proof and authenticated transaction for the pending proposal, the
-/// key-to-seat words read for the committed parent's missing validators, and the fallback key
-/// lists the height's proposals needed.
-/// These raw reads are proposer-independent and retain only their authenticated root/entry keys.
-/// Headers, payload builds and singleton verdicts are never cached here: every preparation derives
-/// the certified proposer's expected header and rebuilds even when payout addresses are shared.
+/// Proposer-independent authenticated reads for the pending height, keyed by root or entry.
+///
+/// Headers, builds and singleton verdicts are never cached: they depend on the proposer.
 #[derive(Debug, Default)]
 pub(super) struct PreparationCache {
-    /// Whole key-to-seat words by the parent hash whose post-state holds them and the address
-    /// they belong to; a word at a fixed block hash never changes, so every handler of the
-    /// height reuses it.
+    /// Key-to-seat words by parent hash and address; immutable at a fixed block hash.
     pub(super) seat_words: BTreeMap<(B256, Address), U256>,
     /// Anchor proof; reuse requires a freshly matching header hash.
     pub(super) anchor: Option<AnchorWitness>,
-    /// The number and L1 timestamp of the last own `finalized` block whose header the proposer
-    /// read to tell whether its parent's anchor aged out (CONS-3.3-4). A finalized header never
-    /// changes, so it is read once per finality advance.
+    /// Number and L1 timestamp of the last own finalized header read (CONS-3.3-4).
     pub(super) finalized_time: Option<(u64, u64)>,
     /// Entry proof bound to its state root and queue index.
     entry: Option<CachedForcedEntry>,
@@ -44,15 +37,10 @@ pub(super) struct PreparationCache {
     transaction: Option<(ForcedEntry, Bytes)>,
     /// One bounded event read keyed by the complete proven entry.
     transaction_flight: Option<FetchTask<ForcedEntry, Bytes>>,
-    /// The fallback key lists the height's proposals fetched because the committed state held
-    /// none under the hash their anchors prove, by that hash, each hashing to it: the
-    /// in-memory lists `FinalizeBlock` decides with. Only anchors final in the own L1 view
-    /// reach them, so they are at most one per distinct list those L1 blocks hold; `Commit`
-    /// drops them all, its state keeping the one the committed anchor proves.
+    /// Fallback key lists the height's proposals fetched, by hash; `Commit` drops them.
     fallback_keys: HashMap<B256, FallbackKeys>,
-    /// One list fetch, keyed by the list's hash, surviving cancellation of its waiting round
-    /// and `Commit` (a list's hash names it at every height): a deep log scan that outlasts one
-    /// proposal's budget completes for a later one.
+    /// One list fetch by hash, surviving cancellation and `Commit` so a deep log scan completes
+    /// for a later proposal.
     fallback_flight: Option<FetchTask<B256, FallbackKeys>>,
 }
 
@@ -90,9 +78,7 @@ impl From<FetchFailure> for Rejection {
         }
     }
 }
-/// One bounded task whose result stays available if the round waiting for it is cancelled.
-/// Dropping it (context replacement, Commit for a read tied to the height, or App drop) aborts
-/// unfinished I/O.
+/// One task whose result survives cancellation of its waiting round; dropping it aborts it.
 #[derive(Debug)]
 struct FetchTask<K, T> {
     /// Exact context under which the result is valid.
@@ -104,14 +90,12 @@ struct FetchTask<K, T> {
 }
 
 impl<K, T: Clone + Send + Sync + 'static> FetchTask<K, T> {
-    /// Whether a completed read failed after its originating round stopped waiting. A later
-    /// round starts fresh instead of spending its proposal opportunity on the obsolete error.
+    /// Whether the completed read failed; a later round then starts fresh.
     fn failed(&self) -> bool {
         self.result.borrow().as_ref().is_some_and(Result::is_err)
     }
 
-    /// Starts one read under its per-read limit. The proposal's separate deadline only cancels
-    /// its receiver, allowing this read to complete for a later round.
+    /// Starts one read under its own limit, independent of the proposal's deadline.
     fn spawn(
         key: K,
         after: Duration,
@@ -123,8 +107,7 @@ impl<K, T: Clone + Send + Sync + 'static> FetchTask<K, T> {
         })
     }
 
-    /// Starts one fetch with no deadline of its own, for a fetch that bounds each of its reads
-    /// and may need many of them.
+    /// Starts one fetch with no overall deadline; it must bound each of its reads.
     fn spawn_unbounded(
         key: K,
         fetch: impl Future<Output = Result<T, FetchFailure>> + Send + 'static,
@@ -164,8 +147,7 @@ async fn wait_for_fetch<T: Clone>(
     }
 }
 
-/// Locks completed reads without keeping the guard across I/O. A poisoned holder cannot weaken
-/// consensus validation, which still authenticates every reused witness.
+/// Locks the cache, ignoring poison: validation still authenticates every reused witness.
 fn lock(cache: &Mutex<PreparationCache>) -> MutexGuard<'_, PreparationCache> {
     cache.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -175,8 +157,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     pub(super) fn preparation_cache(&self) -> MutexGuard<'_, PreparationCache> {
         lock(&self.preparation_cache)
     }
-    /// Clears proofs, seat words and fetched fallback key lists after commit while retaining
-    /// only bytes for the still-pending entry and any fallback key list fetch.
+    /// Clears the cache after commit, keeping only the pending entry's bytes and any list fetch.
     pub(super) fn prepare_next_height(&self, state: &AppState) {
         let mut cache = self.preparation_cache();
         let transaction =
@@ -194,17 +175,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         };
     }
 
-    /// Makes sure this node holds the fallback key list whose hash `anchor` proves before a
-    /// block on that anchor, which is final in the own L1 view, is decided on top of `state`.
+    /// Makes sure this node holds the fallback key list `anchor` proves before a block on it is
+    /// decided, fetching it from the own L1 for `FinalizeBlock`.
     ///
-    /// A list the committed state holds, or one a proposal of this height already fetched,
-    /// needs no read. Otherwise the own L1 serves it ([`fetch_fallback_keys`] at the anchor,
-    /// each read within [`AppOptions::list_read_timeout`](super::AppOptions::list_read_timeout)
-    /// and the scan as a whole unbounded) in one task that outlives a round that stops waiting
-    /// for it, and the list is kept for `FinalizeBlock`
-    /// ([`App::prefetched_fallback_keys`]). While the own L1 cannot give it, for want of a list
-    /// with that hash or through a failed read, the task logs why and this is
-    /// [`Rejection::FallbackKeysUnavailable`]: a liveness pause, never a verdict on the block.
+    /// Unavailability is [`Rejection::FallbackKeysUnavailable`]: a liveness pause, never a
+    /// verdict on the block.
     pub(super) async fn prefetch_fallback_keys(
         &self,
         state: &AppState,
@@ -246,17 +221,15 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(())
     }
 
-    /// The fallback key list with hash `hash` that a proposal of this height fetched
-    /// ([`App::prefetch_fallback_keys`]), if any: one kept, or the result of a completed fetch
-    /// no round waited for to the end.
+    /// The fallback key list with hash `hash` a proposal of this height fetched, if any.
     pub(super) fn prefetched_fallback_keys(&self, hash: B256) -> Option<FallbackKeys> {
         let cache = self.preparation_cache();
         cache.fallback_keys.get(&hash).cloned().or_else(|| {
             cache.fallback_flight.as_ref().filter(|flight| flight.key == hash)?.succeeded()
         })
     }
-    /// Reuses a verified proof, or one owned in-flight proof, for this exact root and cursor.
-    /// Failed tasks are discarded so a later round can retry a recovered L1 endpoint.
+    /// The verified entry proof for this exact root and cursor, reusing a cached or in-flight
+    /// read; failed reads are retried.
     pub(super) async fn forced_entry(
         &self,
         anchor: &AnchorState,
@@ -301,9 +274,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(entry)
     }
 
-    /// Retrieves exact admission bytes and authenticates them before retaining a completed read.
-    /// An entry that governance recovery blanked (its hash is `keccak256("")`) has the empty
-    /// string as its bytes, known without reading its admission log.
+    /// The authenticated admission bytes of `entry`. A blanked entry (hash `keccak256("")`) needs
+    /// no read.
     pub(super) async fn forced_transaction(&self, entry: ForcedEntry) -> Result<Bytes, Rejection> {
         if entry.tx_hash == alloy_consensus::constants::KECCAK_EMPTY {
             return Ok(Bytes::new());

@@ -1,5 +1,5 @@
-//! [`RpcEngine`]: the [`Engine`] trait over alethia-reth's JWT-authenticated Engine API endpoint
-//! (through [`rpc::auth::EngineClient`]) and its public JSON-RPC endpoint (for headers).
+//! [`RpcEngine`]: the [`Engine`] trait over alethia-reth's JWT-authenticated Engine API and its
+//! public JSON-RPC endpoint.
 
 use std::{collections::HashMap, path::Path, time::Duration};
 
@@ -62,11 +62,8 @@ pub struct RpcEngine {
 }
 
 impl RpcEngine {
-    /// Read the EL's actual header-only index after a body-dependent lookup is unavailable.
-    ///
-    /// Private regular RPC must expose debug_getRawHeader for imported pruned ancestors.
-    /// Explicit missing-header/method errors leave data unavailable; malformed responses,
-    /// mismatching requested identities and unrelated errors keep their integrity/error class.
+    /// Reads the EL's header-only index when a body-dependent lookup is unavailable (pruned
+    /// imported ancestors); needs `debug_getRawHeader`.
     async fn raw_header(
         &self,
         selector: serde_json::Value,
@@ -121,17 +118,9 @@ impl RpcEngine {
         Ok(Some(header))
     }
 
-    /// Connects to the public endpoint `l2_http` and the Engine API endpoint `l2_auth`, signing
-    /// every Engine API request with the hex JWT secret read from `jwt_secret`.
-    ///
-    /// `l2_http` must be `http` or `https`; `l2_auth` must be plain `http`, as the JWT client
-    /// speaks no TLS (serve the Engine API on a local or private network). No request is sent
-    /// until the first call (use [`Engine::check_capabilities`] at startup). Fails with
-    /// [`EngineError::Setup`] on another scheme or an unreadable secret.
-    ///
-    /// `call_timeout` is the caller's deadline for one call
-    /// ([`AppOptions::engine_timeout`](crate::AppOptions)); every HTTP request times out after
-    /// [`http_timeout_for`]`(call_timeout)`, so the transport never cuts a call short of it.
+    /// Connects to the public endpoint `l2_http` and the Engine API endpoint `l2_auth` (JWT from
+    /// `jwt_secret`). `l2_auth` must be plain `http`: the JWT client speaks no TLS. Each HTTP
+    /// request times out after [`http_timeout_for`]`(call_timeout)`, never short of the call.
     pub fn new(
         l2_http: Url,
         l2_auth: Url,
@@ -170,8 +159,7 @@ impl RpcEngine {
         ))
     }
 
-    /// Wraps already-built providers, including private providers bound to an owned EL process.
-    /// The caller supplies the transport trust boundary; endpoint labels appear in errors.
+    /// Wraps already-built providers; the caller supplies the transport trust boundary.
     pub fn from_parts(
         l2: RootProvider,
         l2_endpoint: String,
@@ -181,16 +169,13 @@ impl RpcEngine {
         Self { l2, l2_endpoint, auth: EngineClient::new(auth), auth_endpoint }
     }
 
-    /// The failed Engine API call `method` as an [`EngineError`] naming the authenticated
-    /// endpoint ([`client_error`]).
+    /// The failed Engine API call `method` as an [`EngineError`] ([`client_error`]).
     fn auth_error(&self, method: &str, err: RpcClientError) -> EngineError {
         client_error(format!("{method} at {}", self.auth_endpoint), err)
     }
 
-    /// The reply of `method` that alloy's strict decoding refused, accepted only when it is an
-    /// `INVALID` status without diagnostic text ([`repair_invalid`]); every field is still decoded
-    /// strictly. Any other malformed own-EL reply is `err` as an integrity error
-    /// ([`RpcEngine::auth_error`]).
+    /// Accepts a reply alloy refused only when it is an `INVALID` status without diagnostic text
+    /// ([`repair_invalid`]); otherwise returns `err` as an integrity error.
     fn repaired_reply<T: serde::de::DeserializeOwned>(
         &self,
         method: &str,
@@ -206,10 +191,9 @@ impl RpcEngine {
     }
 }
 
-/// `text` decoded strictly as `T` after supplying the `validationError` that an `INVALID` payload
-/// status omitted or sent as `null` (alloy's [`PayloadStatusEnum`] requires a string; engines also
-/// send `null` or nothing). `status_key` names the field holding the status (`None`: the reply is
-/// the status). `None` for any other status, or when the repaired reply still does not decode.
+/// `text` decoded strictly as `T` after filling in an omitted or `null` `validationError` of an
+/// `INVALID` status, which alloy requires. `status_key` names the status field (`None`: the
+/// reply is the status). `None` for any other status or if it still does not decode.
 fn repair_invalid<T: serde::de::DeserializeOwned>(
     text: &str,
     status_key: Option<&str>,
@@ -232,11 +216,8 @@ fn repair_invalid<T: serde::de::DeserializeOwned>(
 /// How many characters of a non-JSON reply body an [`EngineError::Transport`] quotes.
 const BODY_EXCERPT_CHARS: usize = 120;
 
-/// A failed JSON-RPC exchange `call` (method and endpoint) as an [`EngineError`]: transport
-/// failures ([`RpcError::Transport`]: refused or broken connections, HTTP error statuses) and a
-/// reply body that is not JSON at all (e.g. a proxy's HTML page) are [`EngineError::Transport`];
-/// a JSON-RPC error object is [`EngineError::ErrorReply`]; anything else (a `null` result, JSON
-/// that does not decode into the reply, a request that does not encode) is
+/// A failed JSON-RPC exchange as an [`EngineError`]: transport failures and non-JSON bodies are
+/// [`EngineError::Transport`], an error object [`EngineError::ErrorReply`], anything else
 /// [`EngineError::BadReply`].
 fn transport_error(call: String, err: TransportError) -> EngineError {
     match err {
@@ -254,8 +235,7 @@ fn transport_error(call: String, err: TransportError) -> EngineError {
     }
 }
 
-/// [`transport_error`] for the `rpc` crate's [`RpcClientError`]: its local failures (e.g. a
-/// request that does not serialize) are [`EngineError::BadReply`].
+/// [`transport_error`] for [`RpcClientError`]; local failures are [`EngineError::BadReply`].
 fn client_error(call: String, err: RpcClientError) -> EngineError {
     match err {
         RpcClientError::Rpc(err) => transport_error(call, err),
@@ -263,8 +243,7 @@ fn client_error(call: String, err: RpcClientError) -> EngineError {
     }
 }
 
-/// Maps an Engine API status to a [`PayloadVerdict`]: `ACCEPTED` and `SYNCING` both mean "not
-/// executed yet".
+/// Maps an Engine API status to a [`PayloadVerdict`]; `ACCEPTED` reads as `SYNCING`.
 fn verdict(status: PayloadStatusEnum) -> PayloadVerdict {
     match status {
         PayloadStatusEnum::Valid => PayloadVerdict::Valid,
@@ -281,8 +260,7 @@ fn verdict(status: PayloadStatusEnum) -> PayloadVerdict {
 
 #[async_trait]
 impl Engine for RpcEngine {
-    /// `engine_exchangeCapabilities` checked by [`rpc::auth::check_engine_capabilities`]; missing
-    /// methods fail with [`EngineError::Setup`].
+    /// Checks `engine_exchangeCapabilities` ([`rpc::auth::check_engine_capabilities`]).
     async fn check_capabilities(&self) -> Result<(), EngineError> {
         self.auth.check_engine_capabilities().await.map_err(|e| match e {
             RpcClientError::EngineMethodsUnsupported { .. } => {
@@ -303,10 +281,8 @@ impl Engine for RpcEngine {
             .map_err(|error| self.auth_error("taikoAuth_txPoolContentWithMinTip", error))
     }
 
-    /// `engine_forkchoiceUpdatedV3({head: parent, safe: 0, finalized: 0}, attrs)`, which must
-    /// answer `VALID` with a payload id ([`EngineError::BuildNotStarted`] otherwise), then
-    /// `engine_getPayloadV5`, rebuilt with [`block_from_payload`] (zk gas = `blockValue`, root =
-    /// the attributes' `parentBeaconBlockRoot`).
+    /// `engine_forkchoiceUpdatedV3` with `attrs` (must answer `VALID` with a payload id), then
+    /// `engine_getPayloadV5`, rebuilt with [`block_from_payload`].
     async fn build_block(
         &self,
         parent_hash: B256,
@@ -341,8 +317,7 @@ impl Engine for RpcEngine {
         block_from_payload(&envelope.execution_payload, envelope.block_value, root)
     }
 
-    /// [`payload_from_block`], then `engine_newPayloadV4`; an `INVALID` status without a
-    /// `validationError` is still [`PayloadVerdict::Invalid`] ([`repair_invalid`]).
+    /// [`payload_from_block`], then `engine_newPayloadV4` ([`repair_invalid`] applies).
     async fn new_payload(&self, block: &ExecutionBlock) -> Result<PayloadVerdict, EngineError> {
         let (payload, difficulty, root) = payload_from_block(block)?;
         match self.auth.engine_new_payload_v4(&payload, difficulty, root).await {
@@ -353,8 +328,7 @@ impl Engine for RpcEngine {
         }
     }
 
-    /// `engine_forkchoiceUpdatedV3` without attributes; an `INVALID` status without a
-    /// `validationError` is still [`PayloadVerdict::Invalid`] ([`repair_invalid`]).
+    /// `engine_forkchoiceUpdatedV3` without attributes ([`repair_invalid`] applies).
     async fn forkchoice(
         &self,
         head: B256,
@@ -484,11 +458,9 @@ impl Engine for RpcEngine {
         Ok(Some(Address::from_word(B256::from(value))))
     }
 
-    /// One `eth_getStorageAt` per slot, all in a single JSON-RPC batch on the public endpoint,
-    /// each at `{blockHash: hash, requireCanonical: true}`. Answers are matched to slots by
-    /// request id and must be one 32-byte word per request; anything else is
-    /// [`EngineError::BadReply`]. A JSON-RPC error, for one request or for the whole batch (an
-    /// unknown block among them), and a transport failure are [`EngineError::Transport`].
+    /// One JSON-RPC batch of `eth_getStorageAt` at `{blockHash, requireCanonical: true}`, matched
+    /// by request id. A wrong-shaped answer is [`EngineError::BadReply`]; any JSON-RPC error or
+    /// transport failure is [`EngineError::Transport`].
     async fn storage_at(
         &self,
         address: Address,
@@ -560,9 +532,7 @@ impl Engine for RpcEngine {
             .collect()
     }
 
-    /// `eth_getBlockByNumber(number)` on the public endpoint; the header must hash to the reported
-    /// hash ([`EngineError::HeaderHashMismatch`]) and be block `number`
-    /// ([`EngineError::HeaderNumberMismatch`]).
+    /// `eth_getBlockByNumber(number)` on the public endpoint, checked for hash and number.
     async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError> {
         let block = match self.l2.get_block_by_number(number.into()).await {
             Ok(Some(block)) => block,
@@ -709,8 +679,8 @@ mod tests {
         }
     }
 
-    /// Pinned alethia-reth returns pending RPC transaction objects inside `txList`, with
-    /// decimal list statistics; the canonical signed envelope survives those extra fields.
+    /// alethia-reth's `txList` carries pending RPC tx objects with extra fields; decoding keeps the
+    /// canonical signed envelope.
     fn pool_reply() -> Value {
         let transactions = crate::test_utils::sample_transactions()
             .into_iter()
@@ -789,8 +759,7 @@ mod tests {
         answer_rpc(move |body| json!({"jsonrpc":"2.0","id":body["id"],"result":result})).await
     }
 
-    /// Accepts one JSON-RPC request on a local port and answers it with the body `answer` gives
-    /// for it; returns the endpoint and the request body.
+    /// Answers one JSON-RPC request on a local port; returns the endpoint and the request body.
     async fn answer_rpc(
         answer: impl FnOnce(&Value) -> Value + Send + 'static,
     ) -> (Url, tokio::task::JoinHandle<Value>) {
@@ -850,8 +819,7 @@ mod tests {
         );
     }
 
-    /// The word a test EL stores at `slot`: the slot with its top byte set, so every bit of the
-    /// word is significant.
+    /// The test word at `slot`: the slot with its top byte set, so every bit is significant.
     fn word_at(slot: B256) -> B256 {
         let mut word = slot;
         word.0[0] = 0xff;
@@ -879,9 +847,7 @@ mod tests {
         [B256::with_last_byte(1), B256::with_last_byte(2), B256::repeat_byte(0xee)]
     }
 
-    /// One batch of `eth_getStorageAt`, every request at the block hash with the canonical flag
-    /// and never a tag; the answers are matched to the slots by request id, whatever order the
-    /// EL sends them in, and keep all 256 bits. No slot sends nothing.
+    /// One batch, by block hash with the canonical flag; answers matched by id in any order.
     #[tokio::test]
     async fn storage_reads_are_one_batch_pinned_to_the_hash() {
         let (url, request) = answer_rpc(|batch| Value::Array(reversed_words(batch))).await;
@@ -904,9 +870,7 @@ mod tests {
         assert_eq!(m.engine.storage_at(STORAGE_ACCOUNT, &[], STORAGE_HASH).await, Ok(vec![]));
     }
 
-    /// A batch answer that is not one well-formed word per request is a malformed reply, not a
-    /// value and not a reason to retry: a missing, extra, repeated or foreign reply, a single
-    /// reply for the batch, or a value that is not a 32-byte word.
+    /// A batch answer not exactly one 32-byte word per request is a bad reply, not retried.
     #[tokio::test]
     async fn storage_replies_of_the_wrong_count_or_shape_are_bad_replies() {
         type Answer = fn(&Value) -> Value;
@@ -957,8 +921,7 @@ mod tests {
         }
     }
 
-    /// Any error the EL answers, such as a block it does not hold, and any transport failure is
-    /// a node-local fault a retry may cure, never a value.
+    /// Any EL error or transport failure is retryable, never a value.
     #[tokio::test]
     async fn storage_read_errors_are_retryable() {
         let m = mocked();
@@ -1021,8 +984,7 @@ mod tests {
         );
     }
 
-    /// The rebuilt header commits to the attributes' root: a payload built for another root
-    /// fails the hash check.
+    /// A payload built for another root fails the hash check.
     #[tokio::test]
     async fn build_block_binds_the_attributes_root() {
         let m = mocked();
@@ -1102,8 +1064,7 @@ mod tests {
         }
     }
 
-    /// `INVALID_BLOCK_HASH` left the Engine API with Shanghai and is not a V3+ status; a reply
-    /// carrying it, or no result at all, is a reply-class error, never a verdict.
+    /// `INVALID_BLOCK_HASH` is not a V3+ status: a reply with it, or no result, is a reply error.
     #[tokio::test]
     async fn new_payload_rejects_an_unknown_status() {
         for reply in [status("INVALID_BLOCK_HASH", Some("bad hash")), Value::Null, json!({})] {
@@ -1119,9 +1080,7 @@ mod tests {
         }
     }
 
-    /// alethia-reth may send `INVALID` with a `null` or absent `validationError`, which alloy's
-    /// `PayloadStatusEnum` cannot decode: the verdict is still `INVALID`, never an error that
-    /// `FinalizeBlock` would retry.
+    /// `INVALID` with a `null` or absent `validationError` is still a verdict, not a retried error.
     #[tokio::test]
     async fn invalid_without_a_validation_error_is_invalid() {
         let null = json!({ "status": "INVALID", "latestValidHash": null, "validationError": null });
@@ -1146,9 +1105,7 @@ mod tests {
         }
     }
 
-    /// Only an `INVALID` status without diagnostic text is repaired; every other field is still
-    /// decoded strictly, so a malformed `latestValidHash` is a non-retryable bad reply whatever
-    /// the status says, never a verdict.
+    /// Only the missing diagnostic is repaired: a malformed `latestValidHash` is still a bad reply.
     #[tokio::test]
     async fn malformed_status_fields_are_bad_replies() {
         let malformed = |status: &str| json!({ "status": status, "latestValidHash": "malformed", "validationError": null });
@@ -1175,8 +1132,7 @@ mod tests {
         }
     }
 
-    /// A JSON-RPC error object is an [`EngineError::ErrorReply`] carrying its code and message;
-    /// the code decides whether a retry may cure it ([`EngineError::is_retryable`]).
+    /// A JSON-RPC error object keeps its code and message.
     #[tokio::test]
     async fn json_rpc_error_replies_are_reply_errors() {
         let error = |code: i64, message: &str| -> alloy_transport::mock::MockResponse {
@@ -1215,8 +1171,7 @@ mod tests {
         assert!(err.is_retryable(), "a server-range error is transient");
     }
 
-    /// Serves every HTTP request on a local port with `200 OK`, `content_type` and `body`, as a
-    /// proxy or login page in front of the engine might; returns the endpoint.
+    /// Serves every HTTP request with `200 OK`, `content_type` and `body`, like a proxy page.
     async fn http_200(content_type: &'static str, body: &'static str) -> Url {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -1267,9 +1222,8 @@ mod tests {
         )
     }
 
-    /// An HTTP 200 whose body is not JSON at all (e.g. a proxy's error or login page in front of
-    /// the engine) says nothing about the call: a transport failure, retried. A JSON body that
-    /// does not decode into the reply stays [`EngineError::BadReply`].
+    /// A 200 whose body is not JSON (a proxy page) is a retried transport failure; JSON that does
+    /// not decode stays [`EngineError::BadReply`].
     #[tokio::test]
     async fn a_non_json_body_is_a_transport_error() {
         let engine = over_http(&http_200("text/html", "<html><body>Sign in</body></html>").await);
@@ -1514,8 +1468,7 @@ mod tests {
         assert!(!err.unwrap_err().is_retryable());
     }
 
-    /// The mocked transport fails in transport when it has no response queued (as a refused
-    /// connection would): a transport-class error naming the endpoint and method.
+    /// An empty mock queue fails in transport, naming the endpoint and method.
     #[tokio::test]
     async fn transport_errors_name_the_endpoint_and_method() {
         let m = mocked();
@@ -1541,8 +1494,7 @@ mod tests {
         );
     }
 
-    /// The public endpoint may use TLS; the JWT client speaks plain HTTP only, so an `https`
-    /// Engine API endpoint is refused at startup instead of failing every call.
+    /// An `https` Engine API endpoint is refused at startup: the JWT client speaks plain HTTP.
     #[test]
     fn new_validates_schemes_and_the_jwt_secret() {
         let jwt = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/docker/jwt.hex"));

@@ -1,14 +1,7 @@
-//! The set that signs H + 2, decided by `FinalizeBlock(H)` once H has executed: the candidate
-//! snapshot H's block-start call stored, read from H's post-state, when it is usable under the
-//! minimum total stake H's anchor proves, otherwise the fallback key list whose hash that anchor
-//! proves, each key at power 1. The response lists the difference to the set that signs H + 1,
-//! which stock CometBFT applies at H + 2.
+//! Tests of the set that `FinalizeBlock(H)` decides to sign H + 2.
 //!
-//! Unless a test says otherwise, the generation starts at S = 0 on the fixture's origin fallback
-//! keys, and its first block anchors at L1 block 65, where the Inbox proves the origin list's
-//! hash and a minimum total stake of [`MIN_STAKE`]. A block's candidate snapshot is planted in
-//! its post-state once the block is built; a block without one reads all zero words, a snapshot
-//! no block-start call wrote.
+//! The first block anchors at L1 block 65, which proves the origin list and [`MIN_STAKE`]. A
+//! block without a planted snapshot reads all zero words.
 
 use std::time::Duration;
 
@@ -43,8 +36,7 @@ use crate::{
 /// The minimum total stake the tests' anchors prove.
 pub(super) const MIN_STAKE: u64 = 1_000;
 
-/// A node of `fx` after `InitChain` whose own L1 has finalized block 65, where the Inbox proves
-/// the origin list's hash and `min_total_stake`: the generation's first block anchors there.
+/// A node of `fx` after `InitChain` whose L1 has finalized block 65, proving `min_total_stake`.
 pub(super) async fn node(
     fx: &Fixture,
     dir: &std::path::Path,
@@ -56,8 +48,7 @@ pub(super) async fn node(
     app
 }
 
-/// The candidate snapshot `height`'s block-start call stores for `members`, seated from seat 0
-/// on in the given order, with the total stake `total`.
+/// The candidate snapshot of `members`, seated from seat 0 in the given order.
 pub(super) fn snapshot(height: u64, total: u64, members: &[(ConsensusKey, u64)]) -> StakingWords {
     let mut words = StakingWords::header_only(U256::from(height), U256::from(total));
     for (seat, &(key, power)) in members.iter().enumerate() {
@@ -78,14 +69,13 @@ fn at_power(seeds: &[u64], power: u64) -> Vec<(ConsensusKey, u64)> {
     members
 }
 
-/// The keys and powers of `set` in ascending key order.
 fn sorted(set: &ValSet) -> Vec<(ConsensusKey, u64)> {
     let mut members = set.members();
     members.sort();
     members
 }
 
-/// Where the sets that sign `state`'s next two heights come from, in height order.
+/// The sources of the sets that sign `state`'s next two heights.
 fn sources(state: &AppState) -> [SignerSource; 2] {
     [state.signers.next.source, state.signers.after.source]
 }
@@ -96,13 +86,12 @@ fn by_key(mut updates: Vec<(ConsensusKey, u64)>) -> Vec<(ConsensusKey, u64)> {
     updates
 }
 
-/// The CometBFT address of `key`, as a certified proposer.
 fn address(key: ConsensusKey) -> account::Id {
     account::Id::new(key.address().into_array())
 }
 
-/// A member of the set that signs `app`'s next height, as that height's certified proposer:
-/// the app checks that the proposer is in that set, not CometBFT's proposer rotation.
+/// A member of the set that signs `app`'s next height; the app checks set membership, not
+/// CometBFT's proposer rotation.
 fn proposer_of(app: &App<MockL1, MockEngine>) -> account::Id {
     address(app.state().expect("initialized").val_state.current.entries[0].key)
 }
@@ -116,17 +105,14 @@ async fn propose(app: &mut App<MockL1, MockEngine>) -> EtnaEnvelope {
     EtnaEnvelope::decode(&txs[0]).expect("the envelope decodes")
 }
 
-/// The `ProcessProposal` request of `env` as `app`'s next height, proposed by a member of the
-/// set that signs it.
 fn process_request(app: &App<MockL1, MockEngine>, env: &EtnaEnvelope) -> request::ProcessProposal {
     let mut req = process_req(app, next_height(app), bft_time(app), vec![env.encode()]);
     req.proposer_address = proposer_of(app);
     req
 }
 
-/// Builds `app`'s next height H, plants `words` as the candidate snapshot in H's post-state
-/// (none: all zero), then processes, finalizes and commits H; returns the `FinalizeBlock`
-/// response.
+/// Builds, processes, finalizes and commits `app`'s next height with `words` planted (none: all
+/// zero); returns the `FinalizeBlock` response.
 pub(super) async fn step(
     app: &mut App<MockL1, MockEngine>,
     words: Option<StakingWords>,
@@ -147,7 +133,6 @@ pub(super) async fn step(
     resp
 }
 
-/// The storage reads `app`'s EL answered: the block hash and the slots of each.
 fn storage_reads(app: &App<MockL1, MockEngine>) -> Vec<(B256, Vec<B256>)> {
     app.engine()
         .calls()
@@ -164,10 +149,7 @@ fn header_slots() -> Vec<B256> {
     vec![snapshot_height_slot(), snapshot_total_stake_slot()]
 }
 
-/// A usable candidate at H = o + 1 signs H + 2: `FinalizeBlock(H)` removes every origin key at
-/// power 0 and adds the members at their stored powers. The updates take effect at H + 2 and not
-/// before: the origin keys still sign H + 1, whose proposer must be one of them, a proposal at
-/// H + 2 by an origin key is refused, and from H + 3 on the LastCommit lists the members.
+/// The updates take effect at H + 2 and not before; from H + 3 the LastCommit lists the members.
 #[tokio::test]
 async fn usable_candidate_signs_h_plus_2() {
     let fx = Fixture::genesis(2);
@@ -186,7 +168,6 @@ async fn usable_candidate_signs_h_plus_2() {
     assert_eq!(sorted(&state.val_state.next), by_key(members.clone()), "the members sign H + 2");
     assert_eq!(sources(state), [SignerSource::Fallback, SignerSource::Candidate]);
 
-    // H + 1: an origin key proposes, and its LastCommit lists the origin keys.
     let env = propose(&mut app).await;
     let words = snapshot(h + 1, MIN_STAKE, &members);
     app.engine().set_staking_words(env.block.header.hash_slow(), app.params.staking, &words);
@@ -210,7 +191,6 @@ async fn usable_candidate_signs_h_plus_2() {
     assert!(resp.validator_updates.is_empty(), "the same candidate signs H + 3");
     commit(&mut app).await.unwrap();
 
-    // H + 2: the members sign; an origin key is no longer a proposer.
     let env = propose(&mut app).await;
     let mut refused = process_request(&app, &env);
     refused.proposer_address = address(test_key(1));
@@ -231,9 +211,7 @@ async fn usable_candidate_signs_h_plus_2() {
     assert_eq!(sources(state), [SignerSource::Candidate; 2]);
 }
 
-/// A candidate that signs while its total stake reaches the minimum hands H + 3 back to the
-/// fallback keys once the total of H + 1's snapshot drops below it, by one update list; the
-/// candidate's records are then not read.
+/// Below the minimum only the snapshot header is read.
 #[tokio::test]
 async fn fallback_returns_when_total_drops_below_m() {
     let fx = Fixture::genesis(2);
@@ -257,8 +235,7 @@ async fn fallback_returns_when_total_drops_below_m() {
     assert_eq!(storage_reads(&app)[reads..], [(hash, header_slots())], "the header alone");
 }
 
-/// When H's block-start call fails, H's post-state still holds the snapshot of H − 1, usable in
-/// every other way: the fallback keys sign H + 2 and H is committed, no halt.
+/// A failed block-start call leaves the snapshot of H − 1, otherwise usable.
 #[tokio::test]
 async fn failed_block_start_call_falls_back_without_a_halt() {
     let fx = Fixture::genesis(2);
@@ -280,9 +257,7 @@ async fn failed_block_start_call_falls_back_without_a_halt() {
     assert_eq!(app.halt, None);
 }
 
-/// With a minimum total stake of 2^256 − 1 no candidate signs, even one written by H's own call
-/// whose total stake is 2^256 − 1 and whose records are valid: the fallback keys sign H + 2, and
-/// no word of the snapshot is read.
+/// A minimum of 2^256 − 1 rules out even a total of 2^256 − 1, without a read.
 #[tokio::test]
 async fn m_max_with_a_usable_looking_candidate_falls_back() {
     let fx = Fixture::genesis(2);
@@ -299,9 +274,7 @@ async fn m_max_with_a_usable_looking_candidate_falls_back() {
     assert!(storage_reads(&app).is_empty(), "{:?}", storage_reads(&app));
 }
 
-/// With a minimum total stake of 2^256 − 1 the decision depends on nothing in L2 state
-/// (COMM-4.3-3a), so an EL whose every storage read fails does not hold up `FinalizeBlock(H)`:
-/// it reads no staking word, and the fallback keys sign H + 2.
+/// COMM-4.3-3a: a minimum of 2^256 − 1 depends on no L2 state.
 #[tokio::test(start_paused = true)]
 async fn m_max_decides_while_the_el_cannot_serve_the_snapshot() {
     const FAILURES: usize = 10_000;
@@ -322,9 +295,7 @@ async fn m_max_decides_while_the_el_cannot_serve_the_snapshot() {
     assert_eq!(app.halt, None);
 }
 
-/// A candidate whose records are no valid set (a member at power 0, or a stray bit in a second
-/// word) is not usable: the fallback keys sign H + 2 and H is committed, no halt. The same
-/// snapshot with that record well formed signs H + 2.
+/// Invalid records: a member at power 0, or a stray bit in a second word.
 #[tokio::test]
 async fn invalid_candidate_falls_back_without_a_halt() {
     let fx = Fixture::genesis(2);
@@ -349,9 +320,7 @@ async fn invalid_candidate_falls_back_without_a_halt() {
     }
 }
 
-/// One case of the stock CometBFT v0.40.0 validator-state vectors etna-core replays: the keys
-/// its steps index and, per height from the generation's origin on, the updates and the state
-/// stock CometBFT holds after them.
+/// One case of the stock CometBFT v0.40.0 validator-state vectors.
 struct StockCase {
     /// The vector keys, of seeds 1 to 256.
     keys: Vec<ConsensusKey>,
@@ -360,7 +329,6 @@ struct StockCase {
 }
 
 impl StockCase {
-    /// The case called `name`.
     fn load(name: &str) -> Self {
         let vectors: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../etna-core/testdata/cometbft-v0.40-valstate/vectors.json"
@@ -411,9 +379,7 @@ impl StockCase {
     }
 }
 
-/// Runs the stock `case` on an app in `dir`: the genesis is its first step, and at every later
-/// height the candidate `candidate(step)` (none: the fallback keys) decides. Each response holds
-/// exactly the step's updates and the app's validator state equals stock CometBFT's.
+/// Replays `case` with `candidate(step)` deciding each height, checking updates and state.
 async fn replay_stock(
     case: &StockCase,
     dir: &std::path::Path,
@@ -433,9 +399,7 @@ async fn replay_stock(
     app
 }
 
-/// A fallback key that is also the key of a seated bond, at another power, is re-weighted by one
-/// entry, never removed, both when the candidate takes over and when the fallback keys return,
-/// and the app's validator state stays the one stock CometBFT holds.
+/// A key in both sets is re-weighted by one entry, never removed, in both directions.
 #[tokio::test]
 async fn mode_switch_reweights_a_key_in_both_sets() {
     let case = StockCase::load("fallback_key_reweighted_as_seat_key");
@@ -456,8 +420,6 @@ async fn mode_switch_reweights_a_key_in_both_sets() {
     assert_eq!(sources(state), [SignerSource::Candidate, SignerSource::Fallback]);
 }
 
-/// 128 origin keys replaced by 128 other keys at H + 2: one list of 256 updates, which stock
-/// CometBFT accepts, and a validator state equal to stock CometBFT's at every height.
 #[tokio::test]
 async fn replace_128_with_128() {
     let case = StockCase::load("replace_128_with_128_other_keys");
@@ -472,10 +434,7 @@ async fn replace_128_with_128() {
     assert_eq!(state.parent_signers.len(), 128);
 }
 
-/// 128 origin keys and a 128-member candidate at a total of the maximum power replace each
-/// other as a whole, so that each switch's total before its removals exceeds the maximum, then
-/// the same with a candidate that shares one origin key: every response holds stock CometBFT's
-/// updates, and the app's validator state is stock CometBFT's at every height.
+/// Each switch's total before its removals exceeds the maximum power.
 #[tokio::test]
 async fn whole_set_switches_at_the_maximum_total_follow_stock() {
     let case = StockCase::load("max_total_switches_with_128_fallback_keys");
@@ -492,8 +451,7 @@ async fn whole_set_switches_at_the_maximum_total_follow_stock() {
     assert_eq!(sorted(&state.val_state.current), origin);
 }
 
-/// Two consecutive candidates with the same members and powers, seated otherwise and with
-/// another total stake, decide the same set: an empty update list.
+/// Same members and powers, seated otherwise and with another total stake.
 #[tokio::test]
 async fn same_set_returns_an_empty_list() {
     let fx = Fixture::genesis(2);
@@ -512,11 +470,7 @@ async fn same_set_returns_an_empty_list() {
     assert_eq!(sources(state), [SignerSource::Candidate; 2]);
 }
 
-/// RECOV-8-20 (8.md 20.h): the candidate signs H + 1 and the candidate of H is usable; the penalty
-/// in H's call takes one member's stake, and the total with it, down to exactly the minimum
-/// without changing its floor(effStake / vp_unit), and nothing else differs from the snapshot of
-/// H − 1. The set that signs H + 2 is the one that signs H + 1, and `FinalizeBlock(H)` returns an
-/// empty update list. Unlike [`same_set_returns_an_empty_list`], every member keeps its seat.
+/// RECOV-8-20 (8.md 20.h): the penalty takes the total to exactly the minimum.
 #[tokio::test]
 async fn penalty_that_keeps_every_power_returns_an_empty_list() {
     let fx = Fixture::genesis(2);
@@ -536,10 +490,7 @@ async fn penalty_that_keeps_every_power_returns_an_empty_list() {
     assert_eq!(state.signers.after, SignerStatus::candidate(h + 1, min, min, 3));
 }
 
-/// RECOV-8-20 (8.md 20.i): the candidate signs H + 1 with a member at power p, and the candidate
-/// of H is usable; the penalty in H's call leaves the member its seat at floor(effStake /
-/// vp_unit) = q, below p. `FinalizeBlock(H)` returns that key alone, at power q, and the member
-/// signs H + 2 with it.
+/// RECOV-8-20 (8.md 20.i).
 #[tokio::test]
 async fn penalty_that_lowers_a_power_returns_the_key_at_its_new_power() {
     let fx = Fixture::genesis(2);
@@ -559,12 +510,7 @@ async fn penalty_that_lowers_a_power_returns_the_key_at_its_new_power() {
     assert_eq!(sources(state), [SignerSource::Candidate; 2]);
 }
 
-/// RECOV-8-20 (8.md 20.k): the penalty of 20.h, but the block-start call of H − 1 failed, so its
-/// post-state still holds the snapshot of H − 2 and the fallback key set signs H + 1; the
-/// candidate of H is usable. `FinalizeBlock(H)` returns the difference between the candidate and
-/// the fallback key set: each fallback key the candidate lacks at power 0 and each member at its
-/// power, unless it is a fallback key at power 1. It is empty when the candidate holds exactly
-/// the fallback keys, each at power 1.
+/// RECOV-8-20 (8.md 20.k): the diff is empty when the candidate is exactly the fallback keys.
 #[tokio::test]
 async fn usable_candidate_after_a_failed_call_returns_its_difference_to_the_fallback_keys() {
     let fx = Fixture::genesis(2);
@@ -594,10 +540,7 @@ async fn usable_candidate_after_a_failed_call_returns_its_difference_to_the_fall
     }
 }
 
-/// `FinalizeBlock(o + 1)` diffs the set it decides against the origin keys, which sign o + 2:
-/// in generation 0 against the fallback list another anchor than the origin's proves, so a key in
-/// both lists is not returned, and after a recovery against its origin keys, replaced by a
-/// usable candidate.
+/// Covers generation 0 with another anchored list, and a recovery replaced by a candidate.
 #[tokio::test]
 async fn h_equal_o_plus_1_diffs_against_the_origin_keys() {
     let fx = Fixture::genesis(2);
@@ -637,9 +580,6 @@ async fn h_equal_o_plus_1_diffs_against_the_origin_keys() {
     assert_eq!(sources(app.state().unwrap()), [SignerSource::Fallback, SignerSource::Candidate]);
 }
 
-/// A `FinalizeBlock(H)` replayed after a crash before `Commit`, with the EL already at H,
-/// reads the staking words at H's hash again and answers byte for byte the same updates and
-/// app hash, deriving the same pending state.
 #[tokio::test]
 async fn finalize_replay_with_the_el_already_at_h_returns_identical_updates_and_app_hash() {
     let fx = Fixture::genesis(2);
@@ -662,7 +602,7 @@ async fn finalize_replay_with_the_el_already_at_h_returns_identical_updates_and_
         "the EL is at H"
     );
 
-    // Crash before Commit: the EL keeps H and its post-state, the store the previous height.
+    // Crash before Commit: the EL keeps H, the store the previous height.
     let engine = app.engine().reopen();
     drop(app);
     let l1 = fx.l1();
@@ -688,10 +628,7 @@ async fn finalize_replay_with_the_el_already_at_h_returns_identical_updates_and_
     assert!(!reads.is_empty() && reads.iter().all(|(at, _)| *at == hash), "{reads:?}");
 }
 
-/// A cold `FinalizeBlock` whose anchor proves the hash of a fallback key list the node does not
-/// hold and its own L1 cannot serve yet waits, while checkpoint trust is still pending, with H
-/// already the EL's head and logging why; it neither halts nor decides another set, and answers
-/// once the list is served, keeping the list.
+/// A cold `FinalizeBlock` waits for an unserved list with H already the EL's head; no halt.
 #[tokio::test(start_paused = true)]
 async fn missing_list_waits_on_the_cold_path_with_trust_pending() {
     let fx = Fixture::genesis(2);
@@ -764,11 +701,7 @@ async fn missing_list_waits_on_the_cold_path_with_trust_pending() {
     assert_eq!(app.trust.snapshot().phase, TrustPhase::CatchingUp);
 }
 
-/// The fallback key list an anchor proves is obtained before the block is decided: a proposal
-/// whose anchor proves a list this node does not hold makes `ProcessProposal` (and the proposer's
-/// `PrepareProposal`) fetch it from the own L1, so `FinalizeBlock` finds it. While it cannot be
-/// obtained the node waits, never rejecting; the committed state keeps only the lists the next
-/// decisions can need.
+/// Fallback key lists are fetched in `PrepareProposal` / `ProcessProposal`, before the decision.
 mod fallback_prefetch {
     use alloy_primitives::{Address, Bytes};
     use alloy_sol_types::SolCall;
@@ -780,8 +713,7 @@ mod fallback_prefetch {
         l1::L1Error,
     };
 
-    /// The fallback key list reads `app`'s own L1 answered: `getFallbackKeys()` calls and
-    /// `FallbackKeysUpdated` log queries.
+    /// The `getFallbackKeys()` calls and `FallbackKeysUpdated` log queries `app`'s L1 answered.
     fn list_reads(app: &App<MockL1, MockEngine>) -> Vec<L1Call> {
         app.l1()
             .calls()
@@ -795,19 +727,17 @@ mod fallback_prefetch {
         app.state().expect("initialized").fallback_keys.keys().copied().collect()
     }
 
-    /// `hashes` in ascending order, as [`held`] lists them.
     fn ascending<const N: usize>(mut hashes: [B256; N]) -> Vec<B256> {
         hashes.sort();
         hashes.to_vec()
     }
 
-    /// Serves the Inbox `inbox`'s `FallbackKeysUpdated` log of `keys` in L1 block `block`.
+    /// Serves the `FallbackKeysUpdated` log of `keys` in L1 block `block`.
     fn emit(l1: &MockL1, inbox: Address, block: u64, keys: &FallbackKeys) {
         l1.insert_log(block, inbox, [FALLBACK_KEYS_UPDATED, keys.hash()], keys.abi_encode().into());
     }
 
-    /// Plants L1 block `number` as `fx`'s finalized block, its Inbox proving `keys`' hash; the
-    /// list itself is not served.
+    /// Finalizes L1 block `number` proving `keys`' hash, without serving the list.
     fn anchor_proving(
         fx: &Fixture,
         app: &App<MockL1, MockEngine>,
@@ -821,8 +751,7 @@ mod fallback_prefetch {
         fx.advance_l1(app.l1(), number, &inbox);
     }
 
-    /// The `ProcessProposal` request of a hand-built envelope for `app`'s next height carrying
-    /// the anchor witness of L1 block `number`.
+    /// A `ProcessProposal` request for the next height anchored at L1 block `number`.
     fn anchored_request(
         fx: &Fixture,
         app: &App<MockL1, MockEngine>,
@@ -833,9 +762,6 @@ mod fallback_prefetch {
         process_req(app, next_height(app), bft_time(app), vec![env.encode()])
     }
 
-    /// `ProcessProposal` of a block whose anchor proves a list this node does not hold fetches
-    /// that list from the own L1, pinned to the anchor's hash; `FinalizeBlock` then decides with
-    /// it without reading the L1 again, and the committed state keeps it.
     #[tokio::test]
     async fn new_anchor_hash_is_prefetched_in_process() {
         let fx = Fixture::genesis(2);
@@ -867,10 +793,7 @@ mod fallback_prefetch {
         assert_eq!(app.state().unwrap().fallback_keys.get(&other.hash()), Some(&other));
     }
 
-    /// While the own L1 cannot give the list a proposal's anchor proves, whether a log query
-    /// fails or no log holds it, `ProcessProposal` waits, logging why, and never rejects;
-    /// `PrepareProposal` proposes nothing. Once the list is served the waiting proposal is
-    /// accepted, and the proposer builds on the list it now holds.
+    /// `ProcessProposal` waits and never rejects; `PrepareProposal` proposes nothing.
     #[tokio::test(start_paused = true)]
     async fn unobtainable_list_waits_in_process_and_placeholders_prepare() {
         let fx = Fixture::genesis(2);
@@ -918,9 +841,6 @@ mod fallback_prefetch {
         assert_eq!(list_reads(&app).len(), calls, "the held list needs no read");
     }
 
-    /// A list this node holds needs no L1 read: a later proposal of the same height whose anchor
-    /// proves a list an earlier proposal fetched, `FinalizeBlock` of it, and once committed a
-    /// block inheriting that anchor.
     #[tokio::test]
     async fn cached_list_needs_no_l1() {
         let fx = Fixture::genesis(2);
@@ -948,10 +868,8 @@ mod fallback_prefetch {
         assert_eq!(list_reads(&app).len(), 1, "nor a block inheriting the anchor");
     }
 
-    /// The committed state keeps the list its anchor proves and, after a recovery, the origin
-    /// record's list, which a restart checks; the list of an anchor no longer in play is
-    /// dropped. Generation 0's state records no origin hash, so its origin list stays only while
-    /// an anchor proves it.
+    /// After a recovery the origin list stays for restart checks; generation 0 records no origin
+    /// hash, so its origin list stays only while an anchor proves it.
     #[tokio::test]
     async fn cache_keeps_only_origin_and_anchor_hashes() {
         let (a, b) = (fallback_list(&[5, 6]), fallback_list(&[7, 8, 9]));
@@ -992,8 +910,7 @@ mod fallback_prefetch {
         }
     }
 
-    /// A fallback key list the node cannot obtain, and EL state it cannot read, are node-local
-    /// faults: a liveness pause, never a safety halt and never a rejection.
+    /// Node-local faults pause liveness; they never halt or reject.
     #[test]
     fn unavailable_list_is_never_a_halt_or_a_reject() {
         let list = Rejection::FallbackKeysUnavailable(B256::repeat_byte(7));
@@ -1008,9 +925,7 @@ mod fallback_prefetch {
         }
     }
 
-    /// A list read gets a deadline long enough for one log query of the most blocks a scan asks
-    /// for, beyond the deadline of an ordinary L1 read: a log query answered after three times
-    /// that deadline completes, in `ProcessProposal` and in a cold `FinalizeBlock`.
+    /// A list read's deadline exceeds the ordinary L1 deadline, to fit one full-range log query.
     #[tokio::test(start_paused = true)]
     async fn a_slow_log_query_is_not_cut_at_the_l1_deadline() {
         let fx = Fixture::genesis(2);

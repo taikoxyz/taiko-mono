@@ -1,6 +1,4 @@
-//! Property test of complete-prefix selection ([`BatchBuilder::publishable_prefix`]) over decided
-//! chains of blocks of random sizes and contents, under payload capacities around the first
-//! block's own payload size and random deflate budgets.
+//! Property test of complete-prefix selection ([`BatchBuilder::publishable_prefix`]).
 
 use std::sync::Arc;
 
@@ -25,8 +23,7 @@ use crate::{
     types::{CertifiedBlock, LandingSnapshot, Limits, SidecarMode},
 };
 
-/// A decided chain served from memory. Prefix selection reads its blocks only; every other read
-/// fails.
+/// A decided chain served from memory; every read but blocks fails.
 struct Decided(Vec<CertifiedBlock>);
 
 /// The error of a read prefix selection never makes.
@@ -103,14 +100,12 @@ impl LandingSource for Decided {
     }
 }
 
-/// The payload bytes `limits` admit: `max_payload_bytes`, or fewer if `max_blobs` blobs carry
-/// less.
+/// The payload bytes `limits` admit.
 fn capacity(limits: &Limits) -> usize {
     limits.max_payload_bytes.min(limits.max_blobs * PAYLOAD_BYTES_PER_BLOB)
 }
 
-/// Limits under which any one decided block encodes alone: a landing's blobs and CometBFT-sized
-/// messages.
+/// Limits under which any one decided block encodes alone.
 fn unbounded() -> Limits {
     Limits {
         max_blocks: 1,
@@ -121,8 +116,7 @@ fn unbounded() -> Limits {
     }
 }
 
-/// One to four decided blocks from height 1, each carrying as its first transaction a payload of
-/// up to 150 kB, 75 kB or 37.5 kB.
+/// One to four decided blocks from height 1 with payloads up to 150 kB.
 fn decided_chain() -> impl Strategy<Value = Vec<CertifiedBlock>> {
     let sized = prop_oneof![payload(150_000), payload(75_000), payload(37_500)];
     vec((envelope_with(vec(bytes(100), 1..=2)), sized), 6..=12).prop_map(|blocks| {
@@ -167,7 +161,7 @@ impl Room {
     }
 }
 
-/// A [`Room`]: below, at or (most often) above the first block's own payload size.
+/// A [`Room`], most often above.
 fn room() -> impl Strategy<Value = Room> {
     prop_oneof![
         1 => (1usize..=2_048).prop_map(Room::Below),
@@ -176,8 +170,7 @@ fn room() -> impl Strategy<Value = Room> {
     ]
 }
 
-/// A builder selecting from `chain` under `limits`, the deployed `max_batch_blocks` and the
-/// deflate budget `deflate_bytes`.
+/// A builder selecting from `chain` under the given limits and budgets.
 fn builder(
     chain: Vec<CertifiedBlock>,
     limits: Limits,
@@ -201,11 +194,7 @@ fn builder(
 proptest! {
     #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
 
-    /// Selection returns an exact consecutive prefix within every capacity bound, never above the
-    /// configured or the deployed batch limit, and ending at any height (LAND-6.1-5).
-    /// Admitting the first block prevents a first-block capacity error, and sizing the first
-    /// block is never refused for deflate work, so the prefix is never empty. Random capacities
-    /// and work budgets also exercise prefixes shorter than the limits.
+    /// A nonempty consecutive prefix within every bound, ending at any height (LAND-6.1-5).
     #[test]
     fn selected_prefix_is_a_bounded_prefix_and_publishes_an_admitted_block(
         chain in decided_chain(),

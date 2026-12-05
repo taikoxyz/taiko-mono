@@ -1,9 +1,7 @@
-//! Prometheus metrics of the ABCI app.
+//! Prometheus metrics of the ABCI app, in the process-wide default registry.
 //!
-//! The collectors live in the process-wide default registry, which the client's metrics server
-//! exposes. They register on first use; [`AbciMetrics::init`] forces that at startup so every
-//! series is exported from the beginning. A collector that cannot register (a name clash) is
-//! logged and keeps counting unexported: metrics never stop the node.
+//! A collector that cannot register is logged and keeps counting unexported: metrics never stop
+//! the node.
 
 use alloy_primitives::U256;
 use once_cell::sync::Lazy;
@@ -35,8 +33,7 @@ impl AbciMetrics {
         &METRICS.proposals_built
     }
 
-    /// `abci_proposals_placeholder_total`: `PrepareProposal` answers with a placeholder proposal,
-    /// one without transactions (RECOV-8-10: the node could not or must not propose).
+    /// `abci_proposals_placeholder_total`: proposals without transactions (RECOV-8-10).
     pub fn proposals_placeholder() -> &'static IntCounter {
         &METRICS.proposals_placeholder
     }
@@ -46,15 +43,12 @@ impl AbciMetrics {
         &METRICS.process_accepted
     }
 
-    /// `abci_process_rejected_total{reason}`: `ProcessProposal` answers `REJECT`, labelled with
-    /// [`Rejection::label`](crate::app::Rejection::label).
+    /// `abci_process_rejected_total{reason}`: `ProcessProposal` answers `REJECT`.
     pub fn process_rejected() -> &'static IntCounterVec {
         &METRICS.process_rejected
     }
 
-    /// `abci_proposal_fallbacks_total{reason}`: proposals `PrepareProposal` built in a reduced
-    /// form instead of the intended one, labelled with the reason (for example an anchor whose
-    /// `lastCheckpoint` conflicts with the local chain, which keeps the parent anchor).
+    /// `abci_proposal_fallbacks_total{reason}`: proposals built in a reduced form.
     pub fn proposal_fallbacks() -> &'static IntCounterVec {
         &METRICS.proposal_fallbacks
     }
@@ -79,52 +73,40 @@ impl AbciMetrics {
         &METRICS.generation
     }
 
-    /// `abci_unsettled_depth`: committed head minus the anchored `lastCheckpoint.height`, in L2
-    /// blocks (the back-pressure input).
+    /// `abci_unsettled_depth`: committed head minus the anchored `lastCheckpoint.height`.
     pub fn unsettled_depth() -> &'static IntGauge {
         &METRICS.unsettled_depth
     }
 
-    /// `abci_signing_source{set}`: where the set that signs the height after the committed head
-    /// (`set="next"`) and the one that signs the height after that (`set="after"`) come from: 0
-    /// for the candidate snapshot, 1 for the fallback key list.
+    /// `abci_signing_source{set}`: 0 = candidate, 1 = fallback keys, for head+1 (`next`) and
+    /// head+2 (`after`).
     pub fn signing_source() -> &'static IntGaugeVec {
         &METRICS.signing_source
     }
 
-    /// `abci_fallback_reason{set,reason}`: 1 for the reason the fallback key list signs `set`
-    /// (`next` or `after`, as [`AbciMetrics::signing_source`]), 0 for every other reason; all
-    /// 0 while the candidate signs it. The reasons are [`FallbackReason::label`]s.
+    /// `abci_fallback_reason{set,reason}`: 1 for the reason the fallback keys sign `set`.
     pub fn fallback_reason() -> &'static IntGaugeVec {
         &METRICS.fallback_reason
     }
 
-    /// `abci_candidate_total_stake`: the stored total stake of the candidate snapshot in the
-    /// post-state of the committed head, which decided the set signing the second height after
-    /// it, in base units, whether or not the candidate signs; 0 at a generation's origin, where
-    /// no snapshot decides, and while the minimum is `2^256 − 1`, which decides without reading
-    /// the snapshot. A float gauge, since a uint256 total does not fit an integer one.
+    /// `abci_candidate_total_stake`: the snapshot stake that decided head+2's set, in base units;
+    /// 0 when no snapshot was read. A float gauge, as a uint256 does not fit an integer one.
     pub fn candidate_total_stake() -> &'static Gauge {
         &METRICS.candidate_total_stake
     }
 
-    /// `abci_min_total_stake`: the `minTotalStake` the committed head's anchor proves, which
-    /// [`AbciMetrics::candidate_total_stake`] must reach for the candidate to sign, in base units
-    /// (`2^256 − 1` hands every block to the fallback key list); 0 at a generation's origin.
+    /// `abci_min_total_stake`: the head anchor's `minTotalStake`; 0 at a generation's origin.
     pub fn min_total_stake() -> &'static Gauge {
         &METRICS.min_total_stake
     }
 
-    /// `abci_l1_finality_lag`: the own L1 finalized block number minus the committed anchor's,
-    /// in L1 blocks, as last seen by `PrepareProposal`. The proposer moves the anchor once per
-    /// 1,024 blocks (CONS-3.3-4), so it routinely reaches several hundred L1 blocks, up to about
-    /// what `maxAnchorAge` spans.
+    /// `abci_l1_finality_lag`: own L1 finalized number minus the committed anchor's. Several
+    /// hundred is normal: the anchor moves once per 1,024 blocks (CONS-3.3-4).
     pub fn l1_finality_lag() -> &'static IntGauge {
         &METRICS.l1_finality_lag
     }
 
-    /// `abci_checkpoint_trust_ready`: one only while the trust phase is `ready`, i.e. for a
-    /// verified current session.
+    /// `abci_checkpoint_trust_ready`: one only while the trust phase is `ready`.
     pub fn checkpoint_trust_ready() -> &'static IntGauge {
         &METRICS.checkpoint_trust_ready
     }
@@ -149,9 +131,7 @@ impl AbciMetrics {
         &METRICS.checkpoint_distance
     }
 
-    /// `abci_halted`: 1 while the app refuses to make progress, 0 otherwise. Despite the name it
-    /// covers both a liveness pause (the last proposal was refused, reason in `/status`; the
-    /// process keeps running) and a safety halt (the node stops).
+    /// `abci_halted`: 1 during a liveness pause or after a safety halt, 0 otherwise.
     pub fn halted() -> &'static IntGauge {
         &METRICS.halted
     }
@@ -162,9 +142,7 @@ pub(crate) fn set_u64(gauge: &IntGauge, value: u64) {
     gauge.set(i64::try_from(value).unwrap_or(i64::MAX));
 }
 
-/// Publishes where the two signing sets `signers` come from ([`AbciMetrics::signing_source`],
-/// [`AbciMetrics::fallback_reason`]) and the candidate total stake and minimum that decided the
-/// later one ([`AbciMetrics::candidate_total_stake`], [`AbciMetrics::min_total_stake`]).
+/// Publishes the signing-set metrics of `signers`.
 pub(crate) fn publish_signers(signers: &Signers) {
     for (set, status) in [("next", &signers.next), ("after", &signers.after)] {
         let source = match status.source {
@@ -340,8 +318,7 @@ fn histogram(name: &str, help: &str) -> Histogram {
     register(Histogram::with_opts(opts).expect("valid histogram options"))
 }
 
-/// Registers `collector` with the default registry and returns it; a failed registration is
-/// logged and the collector returned unexported.
+/// Registers `collector` with the default registry; a failure is only logged.
 fn register<C: prometheus::core::Collector + Clone + 'static>(collector: C) -> C {
     if let Err(error) = prometheus::register(Box::new(collector.clone())) {
         tracing::warn!(%error, "could not register an abci Prometheus collector");

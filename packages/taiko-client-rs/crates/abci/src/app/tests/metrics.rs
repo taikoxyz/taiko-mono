@@ -72,9 +72,7 @@ async fn a_committed_round_counts_and_publishes_the_new_head() {
     assert_eq!(AbciMetrics::halted().get(), 0);
 }
 
-/// The signing gauges: `abci_signing_source` of the `next` and `after` sets, the reasons
-/// `abci_fallback_reason` raises for each, and `abci_candidate_total_stake` and
-/// `abci_min_total_stake`.
+/// The values of the signing gauges for the `next` and `after` sets.
 #[derive(Debug, PartialEq)]
 struct SigningGauges {
     sources: (i64, i64),
@@ -105,8 +103,7 @@ fn signing_gauges() -> SigningGauges {
     }
 }
 
-/// The signing gauges for the sources and raised reasons of `next` and `after` and the total
-/// stake and minimum that decided `after`.
+/// The expected signing gauges; the stakes are those that decided `after`.
 fn gauges(
     sources: (i64, i64),
     next: &[&'static str],
@@ -118,12 +115,8 @@ fn gauges(
     SigningGauges { sources, reasons: (next.to_vec(), after.to_vec()), total, min }
 }
 
-/// The signing gauges follow a switch to a candidate and back to the fallback keys, one height
-/// apart for the set that signs the next height and the one after it (`abci_signing_source`:
-/// 0 candidate, 1 fallback), with the reason each fallback set signs for. The candidate total
-/// stake and the minimum that decided the later set are published whichever source won, so a
-/// total below the minimum shows while the fallback keys sign. A restarted app publishes them
-/// from its store.
+/// `abci_signing_source` is 0 for a candidate, 1 for fallback; the stakes are published whichever
+/// source won, so a total below the minimum shows while the fallback keys sign.
 #[tokio::test]
 async fn gauges_follow_a_mode_switch() {
     if !in_own_process(module_path!(), "gauges_follow_a_mode_switch") {
@@ -188,7 +181,6 @@ async fn refusals_count_by_reason_and_raise_halted() {
     assert_eq!(AbciMetrics::process_seconds().get_sample_count(), processed + 1);
     assert_eq!(AbciMetrics::halted().get(), 1);
 
-    // The next accepted proposal clears the halt.
     app.l1().state().fail = None;
     let env = propose(&mut app).await;
     assert_eq!(AbciMetrics::halted().get(), 0);
@@ -196,9 +188,7 @@ async fn refusals_count_by_reason_and_raise_halted() {
     assert_eq!(AbciMetrics::halted().get(), 0);
 }
 
-/// CONS-3.4-16: a finalized anchor whose checkpoint conflicts with the local chain is counted
-/// as a refusal of the proposer's build and of the validator's proposal alike; it is no longer
-/// a fallback to the parent anchor.
+/// CONS-3.4-16: counted as a refusal by proposer and validator alike.
 #[tokio::test]
 async fn checkpoint_conflicts_count_as_refusals_not_fallbacks() {
     if !in_own_process(module_path!(), "checkpoint_conflicts_count_as_refusals_not_fallbacks") {

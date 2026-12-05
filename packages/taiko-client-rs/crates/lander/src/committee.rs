@@ -33,10 +33,8 @@ impl Validator {
         self.voting_power
     }
 }
-/// Authenticated native validators; unlike evidence wire sets this retains a checked commitment.
-///
-/// Two sets are equal exactly when they hold the same keys at the same powers: the members stay
-/// in CometBFT's canonical order, so equality compares (key, power) multisets.
+/// Native validators with a checked commitment. Members stay in CometBFT's order, so equality
+/// compares (key, power) multisets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Validators {
     /// Validators in descending power and ascending Ethereum-address order.
@@ -47,10 +45,8 @@ pub struct Validators {
     total: u64,
 }
 impl Validators {
-    /// Build native commit slots from keys with their powers, such as a fallback key list's
-    /// keys, each at power 1, or a Comet node's untrusted `/validators` answer. Powers summing
-    /// past CometBFT's total voting power bound form no set. Only keys/powers enter this
-    /// representation; callers authenticate it against each native header before use.
+    /// Build commit slots from keys and powers, possibly untrusted; callers authenticate the set
+    /// against each native header before use.
     pub fn from_powers(powers: &[(ConsensusKey, u64)]) -> Result<Self, SetError> {
         let total = powers
             .iter()
@@ -85,8 +81,7 @@ impl Validators {
     pub(crate) fn members(&self) -> Vec<(ConsensusKey, u64)> {
         self.members.iter().map(|v| (v.pub_key, v.voting_power)).collect()
     }
-    /// The set as CometBFT entries in its order, each at proposer priority 0 (the order
-    /// `NewValidatorSet` holds them in): the signers a block's certified proposer is looked up in.
+    /// The set as CometBFT entries in order at proposer priority 0, for proposer lookup.
     pub fn entries(&self) -> Vec<ValEntry> {
         self.members
             .iter()
@@ -115,9 +110,7 @@ mod tests {
         );
     }
 
-    /// Powers whose sum exceeds CometBFT's total voting power bound form no set, also when the
-    /// sum overflows a u64, as an untrusted `/validators` answer can hold; powers summing to the
-    /// bound do.
+    /// Powers summing past the bound (even past u64) form no set; summing to it do.
     #[test]
     fn powers_past_the_total_bound_form_no_set() {
         let (_, valid, _) = committee(&[1, 1, 1]);

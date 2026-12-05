@@ -1,12 +1,5 @@
 //! Normative L1 Inbox storage slots and, from etna-core, the L2 staking contract's. No I/O.
 //!
-//! Inbox activation authenticates status, generation, the start write, the configuration hash
-//! and generation 0's origin record, whose fourth word names the fallback key list that signs
-//! the first two blocks and whose fifth fixes the generation's forced inclusion delay and maximum
-//! anchor age. Runtime anchors
-//! prove generation, checkpoint height/hash, the fallback keys hash, the minimum total stake, the
-//! forced inclusion queue's head/tail and the rules schedule.
-//!
 //! Packed Solidity fields are decoded low-order-first.
 
 use alloy_primitives::U256;
@@ -18,59 +11,42 @@ pub use etna_core::staking;
 pub mod inbox {
     use alloy_primitives::{B256, U256};
 
-    /// Inbox initialization status: `uint8`, bits 0–7. Slot 258 remains compatible with
-    /// the contract's `migrationState()` getter.
+    /// Inbox initialization status: `uint8`, bits 0–7 (`migrationState()`).
     pub const STATUS: u64 = 258;
-    /// `recoveryGeneration` (slot pinned by #22262): `uint48`, bits 0–47.
+    /// `recoveryGeneration`: `uint48`, bits 0–47.
     pub const RECOVERY_GENERATION: u64 = 268;
     /// `lastCheckpoint.height`: `uint48`, bits 0–47.
     pub const LAST_CHECKPOINT_HEIGHT: u64 = 270;
     /// `lastCheckpoint.blockHash`: `bytes32`.
     pub const LAST_CHECKPOINT_HASH: u64 = 271;
-    /// Activation record, packed: `genesisHeight` (the Etna start S, bits 0–47) and `l1Block`
-    /// (L1_0, bits 48–95); bits from 96 up are reserved.
+    /// Packed `genesisHeight` (S, bits 0–47) and `l1Block` (L1_0, bits 48–95); rest reserved.
     pub const GENESIS_PACKED: u64 = 272;
-    /// Etna start record: Solidity `startBlockHash`, the start hash (the Etna start block's hash),
-    /// `bytes32`.
+    /// `startBlockHash`: the Etna start block's hash.
     pub const START_BLOCK_HASH: u64 = 273;
-    /// Etna start record: Solidity `startStateRoot`, the start state root (the Etna start block's
-    /// state root), `bytes32`.
+    /// `startStateRoot`: the Etna start block's state root.
     pub const START_STATE_ROOT: u64 = 274;
-    /// The configuration hash over the L2 chain id, the `EtnaStaking` proxy and U, which
-    /// initialization writes and every node checks against its built-in values.
+    /// The configuration hash over the L2 chain id, the `EtnaStaking` proxy and U.
     pub const CONFIG_HASH: u64 = 269;
-    /// `fallbackKeysHash`, a whole `bytes32`: the hash of the DAO's fallback key list, set at
-    /// initialization and replaced only by `setFallbackKeys`. Every anchor witness proves it.
+    /// `fallbackKeysHash`, a whole `bytes32`; mutable via `setFallbackKeys`.
     pub const FALLBACK_KEYS_HASH: u64 = 278;
-    /// `minTotalStake`, a whole `uint256` read without masking: the least `snapshotTotalStake` of
-    /// a usable candidate, set at initialization and replaced only by `setMinTotalStake`. Every
-    /// anchor witness proves it; 2^256 − 1 makes no candidate usable.
+    /// `minTotalStake`, a whole `uint256`; mutable via `setMinTotalStake`. 2^256 − 1 makes no
+    /// candidate usable.
     pub const MIN_TOTAL_STAKE: u64 = 279;
-    /// The forced inclusion `queue` mapping (`LibForcedInclusion.Storage.queue`), keyed by entry
-    /// index; see [`forced_inclusion_entry_slots`].
+    /// The forced inclusion `queue` mapping; see [`forced_inclusion_entry_slots`].
     pub const FORCED_INCLUSION_QUEUE: u64 = 280;
-    /// The forced inclusion queue's `head` (`uint48`, bits 0–47: the next entry not yet settled
-    /// on L1) and `tail` (`uint48`, bits 48–95: the next free index).
+    /// The forced inclusion queue's `head` (`uint48`, bits 0–47) and `tail` (bits 48–95).
     pub const FORCED_INCLUSION_HEAD_TAIL: u64 = 281;
-    /// The Inbox's current `forcedInclusionDelay` (`uint48` seconds, bits 0–47) and
-    /// `maxAnchorAge` (`uint48` seconds, bits 48–95). The node never reads it: each origin record
-    /// copies this word when it is written ([`ORIGINS`]), and a generation's blocks take both
-    /// values from their generation's record, so a later write here applies only from the next
-    /// record.
+    /// `forcedInclusionDelay` (`uint48` seconds, bits 0–47) and `maxAnchorAge` (bits 48–95).
+    /// Never read by the node: blocks use the copy in their generation's origin record.
     pub const FORCED_INCLUSION_CONFIG: u64 = 282;
-    /// Checkpoint landing records, keyed by endpoint height, three words each (STOR-B-9); see
-    /// [`landing_record_slots`] and [`LandingRecord`].
+    /// Checkpoint landing records, keyed by endpoint height (STOR-B-9).
     pub const LANDINGS: u64 = 285;
-    /// Immutable generation origin records, keyed by generation, five words each; see
-    /// [`origin_slots`] and [`decode_origin_record`].
+    /// Immutable generation origin records, keyed by generation.
     pub const ORIGINS: u64 = 290;
-    /// Four packed uint48 fields: active rules, next rules, rules time and stop time
-    /// (STOR-B-15a); see [`RulesSchedule`].
+    /// The rules schedule (STOR-B-15a); see [`RulesSchedule`].
     pub const RULES_SCHEDULE: u64 = 293;
 
-    /// Returns the `N` consecutive words at a Solidity mapping element: `base =
-    /// keccak256(abi.encode(uint256(key), uint256(mapping)))` and the words after it, with
-    /// addition wrapping in 256 bits as in Solidity.
+    /// The `N` consecutive words of a Solidity mapping element, wrapping as Solidity does.
     fn mapping_words<const N: usize>(mapping: u64, key: u64) -> [B256; N] {
         let base = U256::from_be_bytes(
             alloy_primitives::keccak256([slot(key).as_slice(), slot(mapping).as_slice()].concat())
@@ -79,18 +55,13 @@ pub mod inbox {
         std::array::from_fn(|offset| B256::from(base.wrapping_add(U256::from(offset))))
     }
 
-    /// The three words of the slot 285 record of the landed endpoint `height` (STOR-B-9,
-    /// ENC-A-3): packed parent/generation/head, EL hash and Comet hash. [`LandingRecord`]
-    /// decodes them.
+    /// The three words of the slot 285 record of the landed endpoint `height`.
     pub fn landing_record_slots(height: u64) -> [B256; 3] {
         mapping_words(LANDINGS, height)
     }
 
-    /// One decoded slot 285 record (STOR-B-9, ENC-A-3). Word 1 packs, from bit 0, the
-    /// actual parent height, the generation that wrote the record and the forced inclusion
-    /// head, 48 bits each, and its bits from 144 up are zero (STOR-B-23, STOR-B-24); words 2
-    /// and 3 are the EL and Comet hashes. The start write records parent S, generation 0,
-    /// head 0 and Comet hash 0.
+    /// One decoded slot 285 record (STOR-B-9, ENC-A-3). The start write records parent S,
+    /// generation 0, head 0 and Comet hash 0.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct LandingRecord {
         /// The actual parent checkpoint height c the landing settled from.
@@ -109,8 +80,7 @@ pub mod inbox {
         /// The lowest reserved bit of word 1.
         pub const RESERVED_BIT: usize = 144;
 
-        /// Decodes the words at [`landing_record_slots`], in order, or `None` when word 1 sets
-        /// a reserved bit.
+        /// Decodes the record, or `None` when word 1 sets a reserved bit.
         pub fn decode([packed, el_hash, comet_hash]: [U256; 3]) -> Option<Self> {
             (packed >> Self::RESERVED_BIT == U256::ZERO).then(|| Self {
                 parent_height: super::word_u48(packed, 0),
@@ -122,9 +92,7 @@ pub mod inbox {
         }
     }
 
-    /// Decoded slot 293, the rules schedule (START-10.1-3e, STOR-B-15a): `activeRules`,
-    /// `nextRules`, `rulesTime` and `stopTime`, 48 bits each from bit 0 (STOR-B-23). Bits from
-    /// [`RulesSchedule::RESERVED_BIT`] up are zero (STOR-B-24).
+    /// Decoded slot 293, the rules schedule (START-10.1-3e, STOR-B-15a).
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct RulesSchedule {
         /// The ruleset a block runs under before `rules_time`.
@@ -138,12 +106,10 @@ pub mod inbox {
     }
 
     impl RulesSchedule {
-        /// The lowest reserved bit of slot 293. Anchor witness verification rejects a word that
-        /// sets it or any bit above it.
+        /// The lowest reserved bit of slot 293.
         pub const RESERVED_BIT: usize = 192;
 
-        /// Decodes the four fields of slot 293's `word`. It reads no bit from
-        /// [`Self::RESERVED_BIT`] up; checking those is the L1 witness verifier's job.
+        /// Decodes slot 293; reserved bits are the L1 witness verifier's to check.
         pub fn decode(word: U256) -> Self {
             Self {
                 active_rules: super::word_u48(word, 0),
@@ -153,29 +119,22 @@ pub mod inbox {
             }
         }
 
-        /// The ruleset of a block whose timestamp is `timestamp`, in Unix seconds:
-        /// `next_rules` from `rules_time` on, `active_rules` before (START-10.1-3f).
+        /// The ruleset of a block at `timestamp`, in Unix seconds (START-10.1-3f).
         pub fn rules_at(&self, timestamp: u64) -> u64 {
             if timestamp >= self.rules_time { self.next_rules } else { self.active_rules }
         }
     }
 
-    /// The five words of `generation`'s fixed origin record at slot 290: start height, L1 block
-    /// number, L1 timestamp, `fallbackKeysHash` and the slot 282 word the record copied.
-    /// [`decode_origin_record`] decodes them.
+    /// The five words of `generation`'s origin record at slot 290.
     pub fn origin_slots(generation: u64) -> [B256; 5] {
         mapping_words(ORIGINS, generation)
     }
 
-    /// The lowest reserved bit of an origin record's fifth word, which packs
-    /// `forcedInclusionDelay` (bits 0–47) and `maxAnchorAge` (bits 48–95) as slot 282 does.
+    /// The lowest reserved bit of an origin record's fifth word, packed as slot 282.
     pub const ORIGIN_TIMING_RESERVED_BIT: usize = 96;
 
-    /// Decodes the words at [`origin_slots`], in order, or `None` when one of the first three,
-    /// each a `uint48`, sets a bit from 48 up, or the fifth sets a bit from
-    /// [`ORIGIN_TIMING_RESERVED_BIT`] up. The fourth word, `fallbackKeysHash`, is a whole
-    /// `bytes32`. A zero word decodes as zero: rejecting a missing record, or a fifth word whose
-    /// values break the deployment bounds, is the reader's job.
+    /// Decodes the words at [`origin_slots`], or `None` when one sets a reserved bit. A missing
+    /// record decodes as zero; rejecting it is the reader's job.
     pub fn decode_origin_record(
         [height, number, timestamp, fallback_keys_hash, timing]: [U256; 5],
     ) -> Option<etna_core::types::OriginRecord> {
@@ -196,21 +155,15 @@ pub mod inbox {
             })
     }
 
-    /// The words Inbox initialization fixes for good, which every recovery observation must still
-    /// show as the proof at `L1_0` does: the genesis slots ([`genesis_slots`]) except the
-    /// generation, which recovery advances. The genesis slots hold neither `fallbackKeysHash`
-    /// nor `minTotalStake`, which `setFallbackKeys` and `setMinTotalStake` replace at any time,
-    /// nor slot 282, which an Inbox upgrade may rewrite before a recovery.
+    /// The words initialization fixes for good, which every recovery observation must still
+    /// show as at `L1_0`: the genesis slots except the generation.
     pub fn deployment_slots() -> Vec<B256> {
         let generation = slot(RECOVERY_GENERATION);
         genesis_slots().into_iter().filter(|word| *word != generation).collect()
     }
 
-    /// Exact slot order for a recovery observation: the deployment facts
-    /// ([`deployment_slots`]), the anchor slots ([`anchor_slots`], from which R's anchor is
-    /// projected; they hold `fallbackKeysHash` and `minTotalStake`, which the deployment facts do
-    /// not, so both are read there as R's values), the generation's fixed origin record and the
-    /// retained landing at `height`.
+    /// Exact slot order for a recovery observation: deployment, anchor, origin record and the
+    /// landing at `height`.
     pub fn recovery_slots(generation: u64, height: u64) -> Vec<B256> {
         let mut slots = deployment_slots();
         slots.extend(anchor_slots());
@@ -227,9 +180,7 @@ pub mod inbox {
         B256::from(U256::from(n))
     }
 
-    /// The fixed slots every per-block anchor witness proves, in this order: generation, last
-    /// checkpoint height and hash, fallback keys hash, minimum total stake, the forced inclusion
-    /// queue's head/tail and the rules schedule.
+    /// The fixed slots every per-block anchor witness proves, in this order.
     pub fn anchor_slots() -> Vec<B256> {
         [
             RECOVERY_GENERATION,
@@ -244,11 +195,8 @@ pub mod inbox {
         .to_vec()
     }
 
-    /// The genesis witness's slots, in this order: status, generation, the start write's packed
-    /// record, hash and state root, the configuration hash and generation 0's five-word origin
-    /// record. Slots 278, 279 and 282 are not among them: all three change after initialization,
-    /// and the origin record's fourth and fifth words fix the keys that sign the first two blocks
-    /// and the generation's forced inclusion delay and maximum anchor age.
+    /// The genesis witness's slots, in this order. Slots 278, 279 and 282 are absent: they
+    /// change after initialization, and the origin record fixes their generation-0 values.
     pub fn genesis_slots() -> Vec<B256> {
         let mut slots = [
             STATUS,
@@ -264,38 +212,29 @@ pub mod inbox {
         slots
     }
 
-    /// The two slots of forced inclusion `queue[index]`: the transaction hash, then the packed
-    /// uint48 timestamp/L1 block.
+    /// The two slots of `queue[index]`: tx hash, then packed `uint48` timestamp and L1 block.
     pub fn forced_inclusion_entry_slots(index: u64) -> [B256; 2] {
         mapping_words(FORCED_INCLUSION_QUEUE, index)
     }
 }
 
-/// The `uint64` packed at `bit_offset` (low-order-first) in a storage word.
-///
-/// Bits beyond the word's end read as zero.
+/// The `uint64` at `bit_offset` (low-order-first); bits past the word read as zero.
 pub fn word_u64(word: U256, bit_offset: usize) -> u64 {
     (word >> bit_offset).wrapping_to::<u64>()
 }
 
-/// The `uint48` packed at `bit_offset` (low-order-first) in a storage word, widened to `u64`.
-///
-/// Bits beyond the word's end read as zero.
+/// The `uint48` at `bit_offset` (low-order-first); bits past the word read as zero.
 pub fn word_u48(word: U256, bit_offset: usize) -> u64 {
     word_u64(word, bit_offset) & ((1 << 48) - 1)
 }
 
-/// The `uint32` packed at `bit_offset` (low-order-first) in a storage word.
-///
-/// Bits beyond the word's end read as zero.
+/// The `uint32` at `bit_offset` (low-order-first); bits past the word read as zero.
 #[cfg(test)]
 pub fn word_u32(word: U256, bit_offset: usize) -> u32 {
     (word >> bit_offset).wrapping_to::<u32>()
 }
 
-/// The `uint8` packed at `bit_offset` (low-order-first) in a storage word.
-///
-/// Bits beyond the word's end read as zero.
+/// The `uint8` at `bit_offset` (low-order-first); bits past the word read as zero.
 pub fn word_u8(word: U256, bit_offset: usize) -> u8 {
     (word >> bit_offset).wrapping_to::<u8>()
 }
@@ -324,11 +263,7 @@ mod tests {
         assert_eq!(inbox::slot(u64::MAX), B256::from(U256::from(u64::MAX)));
     }
 
-    /// Every plain Inbox slot, the active status and the origin and landing slots match the
-    /// shared layout vectors (`testdata/etna_vectors`), which the contracts check against a
-    /// deployed Inbox; the anchor slot list is checked against them in
-    /// `anchor_slots_are_in_the_fixed_order` (the witness tests). The node proves none of the
-    /// reserved slots.
+    /// The contracts check the same vectors against a deployed Inbox.
     #[test]
     fn inbox_slots_match_the_shared_vectors() {
         let slots = vectors::at("/layout/inbox/slots").as_object().expect("named slots");
@@ -387,8 +322,6 @@ mod tests {
         }
     }
 
-    /// Slot 290 holds five consecutive words per generation from its mapping element base: start
-    /// height, L1 block number, L1 timestamp, `fallbackKeysHash` and the slot 282 word.
     #[test]
     fn origin_record_is_five_consecutive_words() {
         for index in 0..vectors::len_at("/layout/inbox/origin_slots") {
@@ -401,8 +334,6 @@ mod tests {
         }
     }
 
-    /// The origin record's first three words are `uint48`s, its fourth a whole `bytes32` and its
-    /// fifth the slot 282 word; the shared origin word vectors decode to their fields.
     #[test]
     fn origin_record_decodes_three_uint48_words_and_a_whole_hash() {
         let no_timing =
@@ -456,8 +387,6 @@ mod tests {
         }
     }
 
-    /// The fifth word packs `forcedInclusionDelay` in bits 0–47 and `maxAnchorAge` in bits
-    /// 48–95, as slot 282 does, each read at its full width; a bit from 96 up refuses the record.
     #[test]
     fn origin_record_fifth_word_packs_delay_then_max_anchor_age() {
         let max48 = (1u64 << 48) - 1;
@@ -482,8 +411,7 @@ mod tests {
             assert_eq!(decode(word | (U256::from(1) << bit)), None, "bit {bit}");
         }
         assert_eq!(inbox::ORIGIN_TIMING_RESERVED_BIT, 96);
-        // The shared packing table and packed words, which the contracts check against their
-        // own storage: the fifth word is packed as slot 282 is.
+        // The fifth word is packed as slot 282 is.
         for name in ["forced_inclusion_delay", "max_anchor_age"] {
             for key in ["offset", "bits"] {
                 assert_eq!(
@@ -509,9 +437,6 @@ mod tests {
         }
     }
 
-    /// The genesis witness proves status, generation, the start write, the configuration hash
-    /// and generation 0's five origin words, in that order, and none of slots 278, 279 and 282:
-    /// generation 0's forced inclusion delay and maximum anchor age come from its origin record.
     #[test]
     fn genesis_slots_exclude_278_279_and_282() {
         let mut expected: Vec<B256> = [
@@ -534,12 +459,7 @@ mod tests {
         assert_eq!(inbox::CONFIG_HASH, 269);
     }
 
-    /// A recovery observation proves the deployment facts, then the anchor slots, the
-    /// generation's origin record and the retained landing. The generation and slots 278 and 279
-    /// are mutable: they are anchor slots and never deployment facts, which recovery compares
-    /// with the proof at `L1_0`. Slots 278 and 279 are in the recovery slots only as anchor
-    /// slots, from which R's anchor is projected. Slot 282, which an Inbox upgrade may rewrite
-    /// before a recovery, is neither: the new origin record's fifth word copies it.
+    /// Slot 282 is not read: an Inbox upgrade may rewrite it before a recovery.
     #[test]
     fn recovery_slots_keep_the_mutable_words_out_of_the_deployment_facts() {
         let deployment = inbox::deployment_slots();
@@ -563,9 +483,7 @@ mod tests {
         assert_eq!(inbox::recovery_slots(2, 6), expected);
     }
 
-    /// STOR-B-9, STOR-B-23/24: slot 285's record is three words; word 1 packs parent height,
-    /// generation and forced inclusion head, 48 bits each from bit 0, and its bits from 144 up
-    /// are reserved. Words after the third are not part of the record.
+    /// STOR-B-9, STOR-B-23/24.
     #[test]
     fn landing_record_decodes_three_words_and_rejects_reserved_bits() {
         let max48 = (1u64 << 48) - 1;
@@ -601,8 +519,7 @@ mod tests {
         );
     }
 
-    /// STOR-B-15a, START-10.1-3f: slot 293 packs `activeRules`, `nextRules`, `rulesTime` and
-    /// `stopTime`, 48 bits each from bit 0; a block's ruleset is `nextRules` from `rulesTime` on.
+    /// STOR-B-15a, START-10.1-3f.
     #[test]
     fn rules_schedule_decodes_four_fields() {
         let max48 = (1u64 << 48) - 1;
@@ -625,7 +542,6 @@ mod tests {
         assert_eq!(inbox::RulesSchedule::RESERVED_BIT, 192);
         assert_eq!(inbox::RulesSchedule::decode(U256::ZERO), inbox::RulesSchedule::default());
         assert_eq!(inbox::RulesSchedule::default().rules_at(0), 0);
-        // The shared packing table names the same offsets for the four fields.
         for (name, offset) in
             [("active_rules", 0), ("next_rules", 48), ("rules_time", 96), ("stop_time", 144)]
         {
@@ -635,9 +551,6 @@ mod tests {
         }
     }
 
-    /// Entry `i` of the `queue` mapping at slot 280 is a `ForcedInclusion` struct at
-    /// `keccak256(abi.encode(i, 280))`: `txHash`, then `timestamp | l1Block << 48` (two
-    /// `uint48`s) in the next slot.
     #[test]
     fn forced_inclusion_entry_slots_follow_solidity_layout() {
         let slots = inbox::forced_inclusion_entry_slots(7);
@@ -650,8 +563,7 @@ mod tests {
         assert_eq!(slots[1], B256::from(base + U256::from(1)));
         assert_ne!(inbox::forced_inclusion_entry_slots(8)[0], slots[0]);
 
-        // The shared vectors (`cast index uint256 <i> 280`), which the contracts check against
-        // a deployed Inbox's queue.
+        // Vectors from `cast index uint256 <i> 280`.
         for k in 0..vectors::len_at("/layout/inbox/forced_inclusion_entry_slots") {
             let p = format!("/layout/inbox/forced_inclusion_entry_slots/{k}");
             let index = vectors::u64_at(&format!("{p}/index"));
@@ -663,7 +575,6 @@ mod tests {
         }
     }
 
-    /// Slot 281 packs `head` (`uint48`, bits 0–47) and `tail` (`uint48`, bits 48–95).
     #[test]
     fn uint48_fields_are_read_low_order_first() {
         let max = (1u64 << 48) - 1;

@@ -15,8 +15,7 @@ use crate::{
 /// Upper bound on configurable call deadlines, in seconds.
 pub const MAX_TIMEOUT_SECS: u64 = 3600;
 
-/// The fixed CometBFT `block.max_bytes` of every Etna genesis, 2,097,152, bounding one block's
-/// protobuf and so each published header and execution block.
+/// The fixed CometBFT `block.max_bytes` of every Etna genesis (2,097,152).
 pub const COMET_BLOCK_MAX_BYTES: usize = abci::genesis::BLOCK_MAX_BYTES as usize;
 
 /// Deadlines applied to network calls and the pluggable proof provider.
@@ -59,8 +58,7 @@ impl Default for Timeouts {
 /// Collection threshold and bounded wait for a complete authenticated batch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BatchPolicy {
-    /// Minimum complete blocks before submission, unless wait expires or consensus requires
-    /// earlier landing.
+    /// Minimum complete blocks before submission, unless the wait expires or back-pressure.
     pub min_blocks: usize,
     /// Maximum collection wait for a below-threshold batch, measured by the runner's clock.
     pub max_wait: Duration,
@@ -199,8 +197,7 @@ mod tests {
         }
     }
 
-    /// A landing may end at any height (LAND-6.1-5), so a one-block batch limit is valid; only
-    /// zero is refused.
+    /// LAND-6.1-5: a one-block batch limit is valid; only zero is refused.
     #[test]
     fn operator_limit_of_one_block_is_valid() {
         for max_blocks in 1..=7 {

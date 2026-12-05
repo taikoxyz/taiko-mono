@@ -1,5 +1,4 @@
-//! Server tests: raw CometBFT socket-protocol clients against [`serve_with`], and the
-//! sequential worker behind [`AppService`].
+//! Server tests: raw socket clients against [`serve_with`] and the sequential worker.
 
 use std::{
     path::Path,
@@ -23,10 +22,8 @@ use crate::{
     test_utils::{Fixture, MockEngine, MockL1, in_own_process},
 };
 
-/// How long a test waits for the server or the worker.
 const WAIT: Duration = Duration::from_secs(10);
 
-/// A localhost port that was free a moment ago.
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
@@ -37,8 +34,7 @@ fn recording_hook() -> (impl HaltHook, UnboundedReceiver<String>) {
     (move |reason: &str| tx.send(reason.to_string()).unwrap(), rx)
 }
 
-/// Serves `handler` on a free localhost port with `halt`; returns the server task and a
-/// connected client.
+/// Serves `handler` on a free localhost port; returns the server task and a connected client.
 async fn start<H: AbciHandler, K: HaltHook>(
     handler: H,
     halt: K,
@@ -59,12 +55,10 @@ async fn start<H: AbciHandler, K: HaltHook>(
     }
 }
 
-/// An uninitialized fixture app over a store in `dir`.
 fn fixture_app(dir: &Path) -> App<MockL1, MockEngine> {
     Fixture::genesis(1).app(dir)
 }
 
-/// `Echo(message)` on the wire.
 fn pb_echo(message: &str) -> pb::Request {
     pb::Request {
         value: Some(pb::request::Value::Echo(pb::RequestEcho { message: message.into() })),
@@ -83,12 +77,10 @@ fn pb_info() -> pb::Request {
     }
 }
 
-/// `Flush` on the wire.
 fn pb_flush() -> pb::Request {
     pb::Request { value: Some(pb::request::Value::Flush(pb::RequestFlush {})) }
 }
 
-/// Writes `requests` varint-length-prefixed, in one write.
 async fn send(stream: &mut (impl AsyncWrite + Unpin), requests: &[pb::Request]) {
     let mut bytes = Vec::new();
     for req in requests {
@@ -97,8 +89,7 @@ async fn send(stream: &mut (impl AsyncWrite + Unpin), requests: &[pb::Request]) 
     stream.write_all(&bytes).await.unwrap();
 }
 
-/// Reads one varint-length-prefixed response, buffering surplus bytes in `buf`; `None` when
-/// the server closed the connection.
+/// Reads one response, buffering surplus bytes in `buf`; `None` when the server closed.
 async fn recv(stream: &mut (impl AsyncRead + Unpin), buf: &mut Vec<u8>) -> Option<pb::Response> {
     loop {
         let mut cursor = &buf[..];
@@ -123,7 +114,6 @@ async fn recv(stream: &mut (impl AsyncRead + Unpin), buf: &mut Vec<u8>) -> Optio
     }
 }
 
-/// Reads one response and returns its value.
 async fn recv_value(
     stream: &mut (impl AsyncRead + Unpin),
     buf: &mut Vec<u8>,
@@ -284,9 +274,7 @@ async fn snapshot_stubs_ignore_unrepresentable_fields_and_keep_the_socket_open()
     server.abort();
 }
 
-/// Every accepted ABCI connection bumps the app's connection count, so a CometBFT that
-/// reconnects under the running app handshakes on a new count (CONS-3.1-9); requests on an
-/// open connection, such as RPC `/abci_info` calls, leave it unchanged.
+/// CONS-3.1-9.
 #[tokio::test]
 async fn every_accepted_connection_bumps_the_app_connection_epoch() {
     let dir = tempfile::tempdir().unwrap();
@@ -313,7 +301,6 @@ async fn every_accepted_connection_bumps_the_app_connection_epoch() {
     assert!(!server.is_finished());
 }
 
-/// Connects to the unix socket at `path`, retrying until the server listens.
 async fn connect_unix(
     path: &Path,
     server: &JoinHandle<Result<(), ServerError>>,
@@ -331,8 +318,6 @@ async fn connect_unix(
     }
 }
 
-/// A process that exits (e.g. after a safety halt) leaves its socket file behind; the next
-/// start replaces that stale socket instead of failing to bind with `AddrInUse`.
 #[tokio::test]
 async fn serves_over_unix_replacing_a_stale_socket() {
     let dir = tempfile::tempdir().unwrap();
@@ -355,8 +340,6 @@ async fn serves_over_unix_replacing_a_stale_socket() {
     server.abort();
 }
 
-/// Only a stale socket is removed: a regular file at the path, or a socket another process
-/// still listens on, is left alone and the server refuses to start.
 #[tokio::test]
 async fn refuses_a_unix_path_that_is_no_stale_socket() {
     let dir = tempfile::tempdir().unwrap();
@@ -380,9 +363,7 @@ async fn refuses_a_unix_path_that_is_no_stale_socket() {
     drop(listener);
 }
 
-/// Only a refused connection proves a socket stale: a socket the server cannot even probe (here
-/// one without write permission, `EACCES`) may still belong to a live process, so it is left in
-/// place and the server refuses to start.
+/// An unprobeable socket (`EACCES`) may still be live, so it is kept.
 #[tokio::test]
 async fn refuses_a_socket_it_cannot_probe() {
     use std::os::unix::fs::PermissionsExt;
@@ -454,7 +435,6 @@ impl AbciHandler for Recorder {
     }
 }
 
-/// `Echo(message)`.
 fn echo(message: &str) -> Request {
     Request::Echo(request::Echo { message: message.into() })
 }
@@ -467,7 +447,6 @@ async fn requests_run_one_at_a_time_in_call_order() {
 
     let slow = service.ready().await.unwrap().call(echo("slow"));
     let fast = service.ready().await.unwrap().call(echo("fast"));
-    // Await the later call first: it still runs only after the earlier one finished.
     assert_eq!(fast.await.unwrap(), Response::Echo(response::Echo { message: "fast".into() }));
     assert_eq!(slow.await.unwrap(), Response::Echo(response::Echo { message: "slow".into() }));
     assert_eq!(*log.lock().unwrap(), ["start slow", "end slow", "start fast", "end fast"]);
@@ -489,9 +468,7 @@ async fn other_errors_are_answered_and_the_worker_keeps_serving() {
 
 #[tokio::test]
 async fn safety_halt_answers_runs_the_halt_hook_and_stops_the_worker() {
-    // An initialized app whose EL serves the committed block when the server aligns before
-    // opening its socket, and another block at the committed height by the time CometBFT's
-    // handshake arrives: the handshake `Info`'s defensive reconcile halts.
+    // The EL serves the committed block at alignment and another one at the handshake `Info`.
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
@@ -510,8 +487,7 @@ async fn safety_halt_answers_runs_the_halt_hook_and_stops_the_worker() {
     )
     .unwrap();
 
-    // Keep the independent startup proof retry pending so this test specifically exercises
-    // Info's existing EL-conflict path, rather than the background trust check racing it.
+    // Keep the trust check pending so it does not race Info's EL-conflict path.
     app.l1().state().proof_fail =
         Some(crate::l1::L1Error::Rpc("proof temporarily unavailable".into()));
     let (hook, mut halts) = recording_hook();
@@ -555,10 +531,7 @@ impl AbciHandler for Halting {
     }
 }
 
-/// SYNC-9-12: the signer begins a session as soon as it connects, before Comet's handshake
-/// `Info`. The worker checks a begun session before the next queued request, so a target the
-/// node already holds is verified by the time `Info` is answered, however long the check's own
-/// L1 reads take.
+/// SYNC-9-12: a begun session is verified by the time the handshake `Info` is answered.
 #[tokio::test]
 async fn a_begun_session_is_checked_before_the_next_queued_request() {
     let fx = Fixture::genesis(1);

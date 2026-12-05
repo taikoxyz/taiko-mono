@@ -26,16 +26,14 @@ use crate::{
     types::AnchorState,
 };
 
-/// Maximum encoded transaction bytes selected for a forced-first mixed candidate. This
-/// proposer policy preserves the existing 128 KiB budget; the block size bound is checked
-/// separately.
+/// Proposer policy: maximum encoded transaction bytes selected for a forced-first mixed
+/// candidate. The block size bound is checked separately.
 const MIXED_TX_SELECTION_BYTES: u64 = 128 * 1024;
 
 /// Leave time to return the encoded fallback before the enclosing preparation deadline.
 const PROPOSAL_RETURN_MARGIN: std::time::Duration = std::time::Duration::from_millis(10);
 
-/// What [`App::select_proposal`] settles from the request and the own L1 before anything reads
-/// the EL.
+/// What [`App::select_proposal`] settles before anything reads the EL.
 struct Selection {
     /// Which of the parent's signers the request's `local_last_commit` counts as committed.
     committed: Vec<bool>,
@@ -48,28 +46,12 @@ struct Selection {
 }
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Handles `PrepareProposal`: one envelope, or a placeholder proposal with no transactions
-    /// when the node cannot or must not propose (liveness only, RECOV-8-10).
+    /// Handles `PrepareProposal`: one envelope, or an empty placeholder when the node cannot or
+    /// must not propose (a liveness pause, RECOV-8-10).
     ///
-    /// The block's anchor, ruleset and stop are selected from the own L1 first
-    /// ([`App::select_proposal`]), so a ruleset this software lacks or a planned stop answers the
-    /// placeholder without reading the EL. Only then does the node check that its EL serves the
-    /// committed parent, repairing a missing one from its own execution bodies in a task that
-    /// outlives this request; a parent still missing proposes nothing, and one the EL contradicts
-    /// or answers malformed halts. The build follows ([`App::propose`]).
-    ///
-    /// The whole build runs within [`AppOptions::prepare_timeout`](super::AppOptions) (each
-    /// external call also keeps its own deadline), so the proposer answers before CometBFT's
-    /// `timeout_propose` even when every call is slow but in time; a request queued behind it
-    /// waits no longer. A failed mandatory build (I/O error, timeout, a failing pre-check,
-    /// unavailable forced admission bytes, a fallback key list for the chosen anchor that the
-    /// own L1 cannot give yet, key-to-seat words the own EL cannot serve yet, an envelope above
-    /// `max_tx_bytes` or one landing) is recorded as the halt reason and logged, and answers
-    /// empty `txs`: a liveness pause, after which a later round proposes once the cause clears.
-    /// A list fetch that outlasts the budget keeps running for a later round. The errors are a
-    /// request before `InitChain` and a failure that needs its dependency repaired
-    /// ([`Rejection::requires_dependency_repair`]: malformed own-L1 or EL replies, or execution
-    /// state the EL does not know), a safety halt.
+    /// Selection reads only the own L1, so an unknown ruleset or a planned stop never touches the
+    /// EL. Everything runs within `prepare_timeout`. Only failures that need dependency repair
+    /// ([`Rejection::requires_dependency_repair`]) halt.
     pub(super) async fn prepare_proposal(
         &mut self,
         req: request::PrepareProposal,
@@ -115,17 +97,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(response::PrepareProposal { txs })
     }
 
-    /// Selects the block at `req.height` on top of `state` from the request and the own L1
-    /// alone, before anything reads the EL, the committed parent included.
-    ///
-    /// The request's `local_last_commit`, the LastCommit CometBFT puts in the block, must list
-    /// the replica's set that signs the parent ([`extended_committed_flags`]; otherwise
-    /// [`Rejection::LastCommit`], a safety halt), and a superseded chain proposes nothing.
-    /// Keeps the parent's anchor or moves it to the own finalized block by the proposer's rule
-    /// ([`App::anchor_to_propose`]), authenticates a changed anchor or the forced H0 anchor,
-    /// checks progress, generation and back-pressure, then the block's ruleset and stop under
-    /// that anchor ([`App::select_anchor`]): a ruleset this software lacks or a planned stop
-    /// proposes nothing, whatever the EL would answer.
+    /// Selects the anchor, ruleset and stop of the block at `req.height` from the request and the
+    /// own L1 alone, before anything reads the EL.
     async fn select_proposal(
         &self,
         state: &AppState,
@@ -145,25 +118,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(Selection { committed, finalized, anchor, anchor_state })
     }
 
-    /// Builds the encoded envelope of the block at `req.height` on top of `state`, the
-    /// [`Selection`] [`App::select_proposal`] made, once the committed parent is on the EL.
+    /// Builds the encoded envelope for `selection` once the committed parent is on the EL.
     ///
-    /// The block's `missBitmap` comes from the key-to-seat words of the LastCommit's missing
-    /// validators in the committed parent's post-state ([`App::miss_bitmap`]), and an
-    /// unavailable EL proposes nothing. Precommits that reach this node after CometBFT built
-    /// that LastCommit change nothing.
-    /// A moved anchor's checkpoint ancestry is checked first (proposing nothing when it
-    /// conflicts, see [`App::check_selected_checkpoint`]), then the queue entry proof under the
-    /// anchor is read; a kept anchor under which the own L1 cannot serve that proof, such as one
-    /// whose state it has pruned, moves to the own finalized block (CONS-3.3-4, FI-7.2-2). It
-    /// makes sure the node holds the fallback key list the anchor proves, which every validator
-    /// needs before the block is decided ([`App::prefetch_fallback_keys`]; proposing nothing
-    /// while the own L1 cannot give it), derives the header and checks that its timestamp keeps
-    /// the anchor fresh (an anchor older than `maxAnchorAge` proposes nothing until L1 finalizes
-    /// a newer block). Then collects any due admission bytes, and encodes a mandatory-only block
-    /// with any singleton skip evidence. It then tries to include optional transactions within
-    /// the remaining budget. Both envelopes must fit the execution block bound and CometBFT's
-    /// transaction limit.
+    /// A mandatory-only block (with any singleton skip evidence) is built first; optional
+    /// transactions are then tried within the remaining budget, falling back to the minimum.
     async fn propose(
         &self,
         state: &AppState,
@@ -180,10 +138,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let entry = if index < anchor_state.inbox.forced_inclusion_tail {
             match self.forced_entry(&anchor_state, index).await {
                 Ok(entry) => Some(entry),
-                // A kept anchor stops serving the block when the own L1 cannot give the forced
-                // witness under it (CONS-3.3-4, FI-7.2-2): a read that fails or times out, for
-                // example once the node pruned that block's state. Moving to the own finalized
-                // block is always valid; a witness that fails to verify does not move it.
+                // CONS-3.3-4, FI-7.2-2: a kept anchor whose forced witness the own L1 cannot
+                // serve (e.g. pruned state) moves to the own finalized block.
                 Err(error @ (Rejection::L1(_) | Rejection::Timeout(_)))
                     if anchor.is_none() &&
                         finalized > state.anchor.number &&
@@ -246,8 +202,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let canonical = forced.as_ref().and_then(|w| {
             forced::decode_eligible(&w.tx, params.l2_chain_id, params.block_gas_limit)
         });
-        // Complete the mandatory work before attempting early inclusion or pool transactions.
-        // A cancelled optional EL RPC may leave its build running.
+        // Complete the mandatory build first: a cancelled optional EL RPC may leave its build
+        // running.
         let minimum_list =
             protocol::shasta::encode_transactions(&canonical.iter().cloned().collect::<Vec<_>>());
         let minimum = deadline(
@@ -265,8 +221,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             forced.as_ref(),
             minimum.transactions.first().map(|tx| tx.as_ref()),
         )?;
-        // This exact parent/header was built with only the canonical forced transaction. Its
-        // empty result is the singleton evidence; never execute the same probe a second time.
+        // This build is the singleton probe: its empty result is the skip evidence.
         if matches!(minimum_decision, ForcedDecision::NeedsSkip { .. }) &&
             !minimum.transactions.is_empty()
         {
@@ -311,9 +266,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                         }),
                     )
                     .await;
-                    // Pool candidates never reach consensus on their own: the EL executes whatever
-                    // list is built, and validators judge only the block. A failed or malformed
-                    // selection therefore costs the tail, never the forced transaction or the node.
+                    // Validators judge only the block, so a failed selection costs only the tail.
                     selected.unwrap_or_else(|error| {
                         tracing::warn!(
                             height,
@@ -350,8 +303,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
             )?;
             if matches!(decision, ForcedDecision::NeedsSkip { .. }) && decision != minimum_decision
             {
-                // The mandatory-only build included this entry, so an optional build omitting it
-                // cannot authorize a skip. Keep the already completed inclusion instead.
+                // The mandatory build included this entry, so this omission cannot authorize a
+                // skip.
                 return Err(crate::engine::forced::ForcedBuildError::Retained.into());
             }
             encode_proposal(EtnaEnvelope { block, anchor, forced }, &decision, req.max_tx_bytes)
@@ -372,22 +325,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// The L1 block the block at `height` on top of `state` anchors at (CONS-3.3-4). The
-    /// proposer keeps its parent's anchor, except at a generation's first block, at a height
-    /// that is a multiple of [`AppOptions::anchor_interval`](super::AppOptions) (1,024), and
-    /// when that anchor no longer serves the block: with it the block would fail back-pressure
-    /// or anchor freshness (3.4 rules 5 and 7), or the own `finalized` block is more than
-    /// `maxAnchorAge` newer than it by L1 timestamp, as after a production pause. (A forced
-    /// witness the own L1 cannot serve under it also moves it; [`App::propose`] handles that.)
-    /// In those cases it picks the own `finalized` block, never below the parent's anchor; but
-    /// a move at a multiple whose parent anchor still serves takes the newest finalized block
-    /// the own L1 first showed at least [`AppOptions::anchor_hold`](super::AppOptions) ago, and
-    /// keeps the parent's anchor when there is none, so that validators whose view is slightly
-    /// behind do not reject the proposal (RECOV-8-5). That instant is the first read of the own
-    /// L1 showing the block, by the trust worker on its regular cadence or any handler
-    /// ([`OwnL1`](super::OwnL1)), whether or not this node proposed since. A generation's first
-    /// block carries a witness of the own finalized head. Reading the finalized block's header
-    /// for its timestamp can fail; the parent's anchor is then kept, which 3.4 still bounds.
+    /// The L1 block the next block anchors at (CONS-3.3-4).
+    ///
+    /// The parent's anchor is kept unless it no longer serves the block (moved to the own
+    /// finalized block) or the height is an anchor-interval multiple (moved to a finalized block
+    /// seen at least `anchor_hold` ago, RECOV-8-5).
     async fn anchor_to_propose(
         &self,
         state: &AppState,
@@ -465,9 +407,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(time)
     }
 
-    /// The anchor of the block at `height` on top of `state` at L1 block `n`, selected
-    /// ([`App::select_anchor`]) and with its checkpoint ancestry checked
-    /// ([`App::check_selected_checkpoint`]).
+    /// The anchor at L1 block `n`, selected and with its checkpoint ancestry checked.
     async fn choose_anchor(
         &self,
         state: &AppState,
@@ -480,13 +420,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok((witness, anchor))
     }
 
-    /// The anchor of the block at `height` on top of `state`: L1 block `n` (never below the
-    /// parent's), with its witness when the anchor moves or at `H0` ([`App::anchor_candidate`]).
-    ///
-    /// The block's ruleset and stop under that anchor at BFT time `bft_secs` are checked next
-    /// ([`rules::check_rules_schedule`]). This reads only the own L1: a ruleset this software
-    /// lacks or a planned stop proposes nothing before anything reads the EL, the queue entry or
-    /// the parent's key-to-seat words.
+    /// The anchor at L1 block `n` with its witness when it moves or at `H0`, and the block's
+    /// ruleset and stop checked under it. Reads only the own L1.
     async fn select_anchor(
         &self,
         state: &AppState,
@@ -505,11 +440,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Checks the checkpoint ancestry of a selected anchor that carries a `witness`.
     ///
-    /// A moved anchor whose proven `lastCheckpoint` does not name a block of the local chain
-    /// ([`App::check_anchor_checkpoint`]) proposes nothing, and the refusal is an alert: a
-    /// checkpoint above the parent leaves signing closed until the chain reaches it, a hash that
-    /// conflicts at a held height revokes trust, and the node never keeps producing on an older
-    /// anchor instead (CONS-3.4-16, [`App::checkpoint_refused`]).
+    /// A refusal is an alert ([`App::checkpoint_refused`]); the node never falls back to an older
+    /// anchor (CONS-3.4-16).
     async fn check_selected_checkpoint(
         &self,
         state: &AppState,
@@ -525,9 +457,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(())
     }
 
-    /// A candidate anchored at L1 block `n`: its witness, fetched when the anchor moves to `n` or
-    /// the height is the generation's first, and the anchor that [`check_candidate_anchor`] proves
-    /// (progress, generation and back-pressure) or inherits.
+    /// A candidate anchored at L1 block `n`: its witness when needed, and the anchor
+    /// [`check_candidate_anchor`] proves or inherits.
     async fn anchor_candidate(
         &self,
         state: &AppState,
@@ -549,8 +480,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 let witness = if let Some(known) =
                     known.filter(|anchor| state.forced_cursor < anchor.inbox.forced_inclusion_tail)
                 {
-                    // A known non-empty queue permits an independent entry proof while the
-                    // header/anchor are refreshed. The eventual chosen root still keys reuse.
+                    // Prefetch the entry proof in parallel; the chosen root still keys reuse.
                     let (witness, _) = tokio::join!(
                         self.anchor_witness(n),
                         self.forced_entry(&known, state.forced_cursor),
@@ -572,8 +502,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok((witness, anchor))
     }
 
-    /// Attempts early inclusion within its share of the optional budget. The authenticated
-    /// admission read can finish in the background when this round stops waiting.
+    /// Attempts early inclusion within `budget`; the admission read may finish in the background.
     async fn pre_due_admission(&self, entry: ForcedEntry, budget: std::time::Duration) -> Bytes {
         let index = entry.index;
         match tokio::time::timeout(budget, self.forced_transaction(entry)).await {
@@ -589,8 +518,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// The anchor witness at L1 block `n`: its canonical header (which must be block `n`) and the
-    /// Inbox proofs of `anchor_slots()`.
+    /// The anchor witness at L1 block `n`.
     async fn anchor_witness(&self, n: u64) -> Result<AnchorWitness, Rejection> {
         let cached = self
             .preparation_cache()
@@ -637,7 +565,7 @@ fn encode_proposal(
     if matches!(decision, ForcedDecision::Ordinary | ForcedDecision::Included(_)) &&
         let Some(witness) = &mut envelope.forced
     {
-        // The entry proof determines timing. Inclusion is already proved by the first transaction.
+        // The first transaction already proves inclusion; drop the duplicate bytes.
         witness.tx = Bytes::new();
     }
     let bytes = envelope.encode();
