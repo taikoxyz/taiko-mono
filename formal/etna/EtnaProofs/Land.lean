@@ -372,6 +372,20 @@ private theorem landedInput_some {blocks : List SegmentBlock} {height : Nat}
   obtain ⟨b, found, rfl⟩ := Option.map_eq_some_iff.mp read
   exact ⟨b, List.mem_of_find?_eq_some found, rfl⟩
 
+/-- A decision whose anchor holds the sentinel opens the fallback keys it was given. -/
+private theorem sentinel_decision {rules : Rules} {height : Nat} {input : DecisionInput}
+    {keysHash : Hash} {keys : List Hash} {members : List Member}
+    (anchor : input.anchor = ⟨forceFallback, keysHash⟩) (given : input.fallbackKeys = keys)
+    (decided : decision rules height input.snapshot input.anchor input.fallbackKeys = some members) :
+    fallback rules keysHash keys = some members := by
+  by_cases wellFormed : height < limit48 ∧ input.anchor.minTotalStake < limit256 ∧
+      input.anchor.fallbackKeysHash < limit256
+  · rw [decision_forceFallback _ _ _ _ _ wellFormed (by rw [anchor]), anchor, given] at decided
+    exact decided
+  · unfold decision at decided
+    rw [ite_eq_right wellFormed] at decided
+    contradiction
+
 /-- After the owner's `recoverWithFallback`, while every landed block's anchor proves the
 sentinel and the fallback key hash the new origin holds, the guest's set at every landed height
 of the new generation is the fallback key set, and the node signed that height with exactly its
@@ -432,11 +446,6 @@ theorem recovered_run_signed_by_fallback {rules : BoundaryRules} {verify : Verif
   obtain ⟨input, read, decided⟩ := Option.bind_eq_some_iff.mp guestSet
   obtain ⟨b, bIn, rfl⟩ := landedInput_some read
   obtain ⟨anchor, keys⟩ := sentinel b bIn
-  unfold decision at decided
-  split at decided
-  · rw [anchor] at decided
-    rw [← keys]
-    simpa [usableCandidate] using decided
-  · contradiction
+  exact sentinel_decision anchor keys decided
 
 end Etna.Design.Land
