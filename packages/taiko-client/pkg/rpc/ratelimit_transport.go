@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -21,7 +22,7 @@ const (
 )
 
 // RateLimitedTransport wraps an http.RoundTripper to handle HTTP 429 responses
-// with exponential backoff and respect for x-ratelimit-reset headers.
+// using Retry-After, x-ratelimit-reset, or exponential backoff.
 type RateLimitedTransport struct {
 	Base       http.RoundTripper
 	MaxRetries int
@@ -100,6 +101,10 @@ func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, err
 			return nil, req.Context().Err()
 		case <-time.After(wait):
 		}
+		// A zero delay can make the timer and context ready at the same time.
+		if err := req.Context().Err(); err != nil {
+			return nil, err
+		}
 	}
 
 	log.Error("Rate limit retries exhausted", "url", req.URL, "attempts", t.maxRetries())
@@ -107,6 +112,9 @@ func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, err
 }
 
 func (t *RateLimitedTransport) getWaitDuration(resp *http.Response, bo *backoff.ExponentialBackOff) time.Duration {
+	if wait, ok := parseRetryAfter(resp.Header.Get("Retry-After")); ok {
+		return wait
+	}
 	// Prefer server-provided reset time, capped at MaxRateLimitBackoff
 	if wait := parseRateLimitReset(resp); wait > 0 {
 		return min(wait, MaxRateLimitBackoff)
@@ -116,6 +124,26 @@ func (t *RateLimitedTransport) getWaitDuration(resp *http.Response, bo *backoff.
 		return wait
 	}
 	return MaxRateLimitBackoff
+}
+
+func parseRetryAfter(header string) (time.Duration, bool) {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return 0, false
+	}
+	if strings.TrimLeft(header, "0123456789") == "" {
+		seconds, err := strconv.ParseUint(header, 10, 64)
+		// Cap before converting to a duration, including values too large to parse.
+		if err != nil || seconds >= uint64(MaxRateLimitBackoff/time.Second) {
+			return MaxRateLimitBackoff, true
+		}
+		return time.Duration(seconds) * time.Second, true
+	}
+	retryAt, err := http.ParseTime(header)
+	if err != nil {
+		return 0, false
+	}
+	return min(max(time.Until(retryAt), 0), MaxRateLimitBackoff), true
 }
 
 func parseRateLimitReset(resp *http.Response) time.Duration {

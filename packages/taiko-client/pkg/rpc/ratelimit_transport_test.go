@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -81,7 +82,7 @@ func TestRateLimitedTransport_MaxRetriesExceeded(t *testing.T) {
 // waiting for the rate limit reset duration, since there is no next attempt.
 func TestRateLimitedTransport_NoWaitOnLastRetry(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set(RateLimitResetHeader, "30")
+		w.Header().Set("Retry-After", "30")
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	defer server.Close()
@@ -113,7 +114,7 @@ func TestRateLimitedTransport_WaitsOnIntermediateRetry(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		count := attempts.Add(1)
 		if count < 2 {
-			w.Header().Set(RateLimitResetHeader, "1")
+			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
@@ -140,7 +141,7 @@ func TestRateLimitedTransport_WaitsOnIntermediateRetry(t *testing.T) {
 
 func TestRateLimitedTransport_ContextCancellation(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set(RateLimitResetHeader, "60")
+		w.Header().Set("Retry-After", "60")
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	defer server.Close()
@@ -254,6 +255,59 @@ func TestRateLimitedTransport_MaxBackoffCap(t *testing.T) {
 
 	wait := transport.getWaitDuration(resp, bo)
 	require.Equal(t, MaxRateLimitBackoff, wait)
+}
+
+func TestRateLimitedTransport_RetryAfter(t *testing.T) {
+	transport := &RateLimitedTransport{}
+	for _, tc := range []struct {
+		name       string
+		retryAfter string
+		reset      string
+		want       time.Duration
+	}{
+		{name: "seconds", retryAfter: "10", want: 10 * time.Second},
+		{name: "standard header takes precedence", retryAfter: "10", reset: "5", want: 10 * time.Second},
+		{name: "zero seconds", retryAfter: "0", reset: "5", want: 0},
+		{name: "cap", retryAfter: "120", want: MaxRateLimitBackoff},
+		{name: "duration overflow", retryAfter: "9223372037", want: MaxRateLimitBackoff},
+		{name: "integer overflow", retryAfter: "18446744073709551616", want: MaxRateLimitBackoff},
+		{name: "malformed after overflow", retryAfter: "18446744073709551616s", want: DefaultRateLimitBackoff},
+		{name: "negative seconds", retryAfter: "-10", want: DefaultRateLimitBackoff},
+		{name: "invalid date uses reset", retryAfter: "not-a-date", reset: "5", want: 5 * time.Second},
+		{name: "fractional seconds use backoff", retryAfter: "1.5", want: DefaultRateLimitBackoff},
+		{name: "reset only", reset: "5", want: 5 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{Header: make(http.Header)}
+			resp.Header.Set("Retry-After", tc.retryAfter)
+			resp.Header.Set(RateLimitResetHeader, tc.reset)
+			bo := backoff.NewExponentialBackOff()
+			bo.InitialInterval = DefaultRateLimitBackoff
+			bo.RandomizationFactor = 0
+			bo.Reset()
+
+			require.Equal(t, tc.want, transport.getWaitDuration(resp, bo))
+		})
+	}
+}
+
+func TestRateLimitedTransport_RetryAfterDate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		transport := &RateLimitedTransport{}
+		resp := &http.Response{Header: make(http.Header)}
+		bo := backoff.NewExponentialBackOff()
+		for _, tc := range []struct {
+			offset time.Duration
+			want   time.Duration
+		}{
+			{offset: 15 * time.Second, want: 15 * time.Second},
+			{offset: time.Minute, want: MaxRateLimitBackoff},
+			{offset: -time.Second, want: 0},
+		} {
+			resp.Header.Set("Retry-After", time.Now().UTC().Add(tc.offset).Format(http.TimeFormat))
+			require.Equal(t, tc.want, transport.getWaitDuration(resp, bo), "HTTP-date offset %s", tc.offset)
+		}
+	})
 }
 
 func TestRateLimitedTransport_Defaults(t *testing.T) {
