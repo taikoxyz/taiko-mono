@@ -41,15 +41,16 @@
 
 ## STOR-B-5
 
-| Vector     | Claimed layout or data                                                                                     | Expected                                                                     |
-| ---------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| 5.a accept | 278 holds `fallbackKeysHash` and 279 holds `minTotalStake`, both set at Inbox initialization               | matches                                                                      |
-| 5.b reject | 278 holds `minTotalStake`, 279 the hash                                                                    | violates STOR-B-5                                                            |
-| 5.c accept | an anchor witness proves 278 and 279                                                                       | matches ("part of every anchor witness")                                     |
-| 5.d reject | an anchor witness omits 278 or 279                                                                         | violates STOR-B-5 and ENC-A-25a; consequence — [Q-A-4](../review/A.md#q-a-4) |
-| 5.e reject | 279 changes in a call other than Inbox initialization or `setMinTotalStake`                                | violates STOR-B-5 ("changed only by")                                        |
-| 5.f accept | the list `getFallbackKeys()` returns hashes under ENC-A-36a to the value of 278                            | matches                                                                      |
-| 5.g reject | a guest accepts a fallback key list whose hash under ENC-A-36a differs from the 278 that its anchor proves | violates STOR-B-5 and COMM-4.3-3a                                            |
+| Vector     | Claimed layout or data                                                                                          | Expected                                                                     |
+| ---------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| 5.a accept | 278 holds `fallbackKeysHash` and 279 holds `minTotalStake`, both set at Inbox initialization                    | matches                                                                      |
+| 5.b reject | 278 holds `minTotalStake`, 279 the hash                                                                         | violates STOR-B-5                                                            |
+| 5.c accept | an anchor witness proves 278 and 279                                                                            | matches ("part of every anchor witness")                                     |
+| 5.d reject | an anchor witness omits 278 or 279                                                                              | violates STOR-B-5 and ENC-A-25a; consequence — [Q-A-4](../review/A.md#q-a-4) |
+| 5.e reject | 279 changes in a call other than Inbox initialization or `setMinTotalStake`                                     | violates STOR-B-5 ("changed only by")                                        |
+| 5.f accept | the list in the `FallbackKeysUpdated` log whose topic1 is the value of 278 hashes under ENC-A-36a to that value | matches                                                                      |
+| 5.g reject | a guest accepts a fallback key list whose hash under ENC-A-36a differs from the 278 that its anchor proves      | violates STOR-B-5 and COMM-4.3-3a                                            |
+| 5.h reject | the Inbox keeps the key list in its storage                                                                     | violates STOR-B-5 ("The Inbox does not store the list itself")               |
 
 ## STOR-B-6
 
@@ -217,23 +218,27 @@ T is the base slot of 20.a.
 | 21.c accept | snapshot seat record 127                                                                                                       | word 1 at T + 257 = `0x5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19f01`, word 2 at T + 258                               |
 | 21.d accept | n_max = 64                                                                                                                     | nodes and guests still read all 128 records, from T + 3 to T + 258 ("whatever n_max is")                                                  |
 | 21.e reject | a node reads only the first n_max records                                                                                      | violates STOR-B-21 and COMM-4.3-3                                                                                                         |
-| 21.f accept | the key-to-seat element for `ckAddr` = `0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf`                                            | at `keccak256(abi.encode(ckAddr, T + 2))` = `0x5aed0c9b66e2d0fa057ebed89e910688ada65f4c543b321333450c21264ccf27`                          |
-| 21.g reject | a record's word 1 is the packed word and word 2 is `ckX`                                                                       | violates STOR-B-21                                                                                                                        |
+| 21.f accept | the key-to-seat element for `ckAddr` = `0x594bdcb078a5b2534d67a0685557d748654fcfea`                                            | at `keccak256(abi.encode(ckAddr, T + 2))` = `0xca5cf48064a00c8d0839551698b4bc21edfd3dfef28da30e66691a2bebe6a10e`                          |
+| 21.g reject | a record's word 1 is the power word and word 2 is `ckHash`                                                                     | violates STOR-B-21                                                                                                                        |
 | 21.h reject | a node reads miss counts, forfeiture flags or bond records to decide the candidate                                             | violates STOR-B-21 ("only these words")                                                                                                   |
 | 21.i reject | a node decides H's candidate from the records in H's parent's post-state                                                       | violates STOR-B-21 and COMM-4.3-3                                                                                                         |
 | 21.j reject | a node sets block H's missBitmap from the key-to-seat mapping in H's own post-state                                            | violates STOR-B-21 and STAKE-4.2-5                                                                                                        |
 | 21.m accept | on a switching network, the guest of a proof from S reads the staking proxy's EIP-1967 implementation slot under S's stateRoot | conforms: STOR-B-21 excepts that slot ("checked at S on a switching network", PROOF-6.2-46a)                                              |
+| 21.n accept | a node reads K1's stored key from the key record to build a validator update                                                   | conforms (STOR-B-21c)                                                                                                                     |
+| 21.o accept | record word 2 for power 250,000                                                                                                | `0x3d09000`: power in bits 8 to 71, bits 0 to 7 zero                                                                                      |
+| 21.p reject | record word 2 with `power` in the least-significant bits                                                                       | violates STOR-B-21 ("from bit 8 up")                                                                                                      |
 
 ## STOR-B-21a
 
-| Vector       | Claimed layout or data                                                                                                                                    | Expected                                                                                                     |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| 21a.a accept | both words of record s are zero                                                                                                                           | seat s is empty                                                                                              |
-| 21a.b accept | record s has word 1 = `0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798` and word 2 = `0x3d09002`, that is ckPrefix 2 and power 250,000 | a member with the key `(0x02, word 1)` and power 250,000                                                     |
-| 21a.c reject | the record of 21a.b with bit 72 of word 2 also set, just above `power`                                                                                    | the candidate is not usable (COMM-4.3-8)                                                                     |
-| 21a.d accept | word 1 is nonzero and word 2 is zero                                                                                                                      | a member with ckPrefix 0, so the candidate is not usable (COMM-4.3-4)                                        |
-| 21a.e reject | the contract leaves a nonzero record at s = n_max                                                                                                         | violates STOR-B-21a ("keeps the records at or above n_max zero"); nodes and guests still read it as a member |
-| 21a.f reject | a node skips a nonzero record because its seat number is at or above n_max                                                                                | violates STOR-B-21a ("any other record is a member") and COMM-4.3-3                                          |
+| Vector       | Claimed layout or data                                                                                                                                                | Expected                                                                                                     |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 21a.a accept | both words of record s are zero                                                                                                                                       | seat s is empty                                                                                              |
+| 21a.b accept | record s has word 1 = `0x594bdcb078a5b2534d67a0685557d748654fcfea8f3c363f476e01c10a8f95bb`, K1's `ckHash`, and word 2 = `0x3d09000`, that is power 250,000 from bit 8 | a member whose key hash is word 1, with power 250,000                                                        |
+| 21a.c reject | the record of 21a.b with bit 72 of word 2 also set, just above `power`                                                                                                | the candidate is not usable (COMM-4.3-8)                                                                     |
+| 21a.d accept | word 1 is nonzero and word 2 is zero                                                                                                                                  | a member with power 0, so the candidate is not usable (COMM-4.3-8)                                           |
+| 21a.e reject | the contract leaves a nonzero record at s = n_max                                                                                                                     | violates STOR-B-21a ("keeps the records at or above n_max zero"); nodes and guests still read it as a member |
+| 21a.f reject | a node skips a nonzero record because its seat number is at or above n_max                                                                                            | violates STOR-B-21a ("any other record is a member") and COMM-4.3-3                                          |
+| 21a.g reject | the record of 21a.b with bit 0 of word 2 also set, below `power`                                                                                                      | the candidate is not usable (COMM-4.3-8)                                                                     |
 
 ## STOR-B-21b
 
@@ -245,6 +250,17 @@ T is the base slot of 20.a.
 | 21b.d reject | the key-to-seat mapping changes only at the next `onBlockStart`                                | violates STOR-B-21b ("updates it in that call")                                                                                |
 | 21b.e accept | a key no bond registered, or the key of a withdrawn bond                                       | maps to 0                                                                                                                      |
 | 21b.f reject | after the bond of 21b.a releases seat 5, its key maps to `0x0500` (holdsSeat 0, seat 5 kept)   | violates STOR-B-21b ("maps to 0")                                                                                              |
+
+## STOR-B-21c
+
+| Vector       | Claimed layout or data                                                                        | Expected                                                                                                                                                                                                                                                                                  |
+| ------------ | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 21c.a accept | K1's key record element                                                                       | at `keccak256(abi.encode(ckAddr, T + 259))` = `0x7e28f6b120438f398b9a3fef528b151b44982a568dbbe7dd70d15cb28d5109c2`, which holds `0xf41` (2 × 1,952 + 1); the key's bytes start at the word `keccak256` of that slot, `0x67e2de9cc75441c4da94256230b132f135c5b0d188c932e28f21776a3b9b7123` |
+| 21c.b reject | the key record is at a slot other than T + 259                                                | violates STOR-B-21c                                                                                                                                                                                                                                                                       |
+| 21c.c reject | the key's bytes are stored from the element's own slot onward                                 | violates STOR-B-21c (Solidity's standard layout)                                                                                                                                                                                                                                          |
+| 21c.d accept | K1's bond is withdrawn                                                                        | the element still holds K1                                                                                                                                                                                                                                                                |
+| 21c.e reject | a call clears or overwrites an element                                                        | violates STOR-B-21c ("nothing clears or overwrites it")                                                                                                                                                                                                                                   |
+| 21c.f accept | a guest checks a member key supplied as input against `ckHash` without reading the key record | conforms (PROOF-6.2-12)                                                                                                                                                                                                                                                                   |
 
 ## STOR-B-22
 
@@ -266,20 +282,18 @@ T is the base slot of 20.a.
 | 23.e accept | slot 293: `activeRules` in the least-significant 48 bits, then `nextRules`, `rulesTime`, `stopTime`                          | matches                                                                     |
 | 23.f reject | slot 293 with `stopTime` in the least-significant 48 bits                                                                    | violates STOR-B-23                                                          |
 | 23.g accept | a key whose bond holds seat 5                                                                                                | its key-to-seat value is `0x0501`: holdsSeat in bits 0–7, seat in bits 8–15 |
-| 23.h accept | record word 2 for ckPrefix 3 and power 250,000                                                                               | `0x3d09003`: ckPrefix in bits 0–7, power in bits 8–71                       |
-| 23.i reject | record word 2 with `power` in the least-significant bits and `ckPrefix` above it                                             | violates STOR-B-23                                                          |
 | 23.j accept | the fifth word of a 290 record: `forcedInclusionDelay` in the least-significant 48 bits, `maxAnchorAge` next, as in slot 282 | matches                                                                     |
 
 ## STOR-B-24
 
-| Vector      | Claimed layout or data                                                                           | Expected           |
-| ----------- | ------------------------------------------------------------------------------------------------ | ------------------ |
-| 24.a accept | record word 2 with `ckPrefix` in 8 bits, `power` in the 64 bits above it and the other bits zero | matches            |
-| 24.b accept | a 48-bit field holding 2^48 − 1 with no bits above it                                            | matches            |
-| 24.c reject | a 16-bit `ckPrefix` field                                                                        | violates STOR-B-24 |
-| 24.d reject | nonzero bits above the highest used field                                                        | violates STOR-B-24 |
-| 24.e accept | a key-to-seat value with holdsSeat and seat in 8 bits each and every bit from bit 16 up zero     | matches            |
-| 24.f reject | `power` stored in a 48-bit field                                                                 | violates STOR-B-24 |
+| Vector      | Claimed layout or data                                                                       | Expected           |
+| ----------- | -------------------------------------------------------------------------------------------- | ------------------ |
+| 24.a accept | record word 2 with `power` in 64 bits from bit 8 and the other bits zero                     | matches            |
+| 24.b accept | a 48-bit field holding 2^48 − 1 with no bits above it                                        | matches            |
+| 24.c reject | a 16-bit `seat` field                                                                        | violates STOR-B-24 |
+| 24.d reject | nonzero bits above the highest used field                                                    | violates STOR-B-24 |
+| 24.e accept | a key-to-seat value with holdsSeat and seat in 8 bits each and every bit from bit 16 up zero | matches            |
+| 24.f reject | `power` stored in a 48-bit field                                                             | violates STOR-B-24 |
 
 ## STOR-B-25
 
@@ -287,7 +301,7 @@ T is the base slot of 20.a.
 | ----------- | ------------------------------------------------------------ | ---------------- |
 | 25.a accept | writing 2^48 − 1 into a 48-bit field                         | succeeds         |
 | 25.b reject | writing 2^48 into a 48-bit field                             | reverts (stated) |
-| 25.c reject | writing a 256-bit value into the 8-bit `ckPrefix` field      | reverts (stated) |
+| 25.c reject | writing a 256-bit value into the 8-bit `seat` field          | reverts (stated) |
 | 25.d reject | writing a power of 2^64 into a record's 64-bit `power` field | reverts (stated) |
 
 ## Not covered
