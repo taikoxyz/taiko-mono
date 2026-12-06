@@ -140,7 +140,7 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
     // signBytes
     // ---------------------------------------------------------------
 
-    /// @dev The vector sign bytes are what stock CometBFT v0.40.0 signed.
+    /// @dev The vector sign bytes are what stock CometBFT v0.40.1 signed.
     function test_signBytes_MatchesCometBftForEveryVoteVector() external view {
         string memory j = LibEtnaVectors.load();
         uint256 n = LibEtnaVectors.lengthAt(j, ".votes.cases");

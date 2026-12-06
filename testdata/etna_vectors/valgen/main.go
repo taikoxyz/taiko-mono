@@ -1,4 +1,4 @@
-// Command valgen computes Etna validator-state vectors (ENC-A-29a) with stock CometBFT v0.40.0.
+// Command valgen computes Etna validator-state vectors (ENC-A-29a) with stock CometBFT v0.40.1.
 //
 // It reads chains (genesis at start height o, scripted FinalizeBlock updates) and optional
 // arithmetic "cases" as JSON on stdin and writes each committed state's sets, proposers,

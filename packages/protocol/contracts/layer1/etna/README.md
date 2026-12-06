@@ -30,7 +30,7 @@ L2 and shared, under `contracts/`:
   block-start call `onBlockStart`, double-sign slashing and DAO forfeiture (4.1, 4.2, 4.4) and the
   staking storage of appendix B. The interface has no imports, so clients can copy it.
 - `layer2/etna/libs/LibCometVote.sol`: `chainDomain`, the 48-byte CometBFT `chain_id` and the
-  CometBFT v0.40.0 vote sign bytes that double-sign evidence is checked against (3.1, 4.1,
+  CometBFT v0.40.1 vote sign bytes that double-sign evidence is checked against (3.1, 4.1,
   appendix A).
 - `shared/signal/EtnaSignalService.sol`: the root-only SignalService that L1 and L2 share (see
   [Anchorless L2 contracts](#anchorless-l2-contracts)).

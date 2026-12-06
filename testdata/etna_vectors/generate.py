@@ -5,7 +5,7 @@ Run from the repository root with `cast`, Go and the workspace's node_modules in
 `python3 -I testdata/etna_vectors/generate.py`.
 
 ABI encodings, hashes and slots come from `cast`, independent of the contracts and the Rust client.
-Vote sign bytes and validator states come from stock CometBFT v0.40.0 (`votegen/`, `valgen/`) and
+Vote sign bytes and validator states come from stock CometBFT v0.40.1 (`votegen/`, `valgen/`) and
 must equal the Python encoder and `valset_model.py`; forced-inclusion cases are checked against
 go-ethereum v1.15.5 (`ficheck/`). Every appendix A literal is recomputed and generation stops on a
 mismatch. Only inputs, the packing table and slot numbers are written by hand (appendices A, B).
@@ -1086,7 +1086,7 @@ def vote_inputs(chain_ids):
 
 
 def run_votegen(private_key, cases):
-    """CometBFT v0.40.0's `VoteSignBytes` and secp256k1eth signature of every case."""
+    """CometBFT v0.40.1's `VoteSignBytes` and secp256k1eth signature of every case."""
     request = {
         "key": private_key,
         "votes": [{k: case[k] for k in ("name", "chain_id", "vote")} for case in cases],
@@ -1161,7 +1161,7 @@ def votes(key_list, domains):
         appendix_a = "0x" + vote_sign_bytes(case["vote"], case["chain_id"]).hex()
         if cometbft != appendix_a:
             raise SystemExit(
-                f"{case['name']}: CometBFT v0.40.0 and appendix A sign bytes differ\n"
+                f"{case['name']}: CometBFT v0.40.1 and appendix A sign bytes differ\n"
                 f"  CometBFT:   {cometbft}\n  appendix A: {appendix_a}"
             )
         check_vote_signature(key, cometbft, signed["signature"])
@@ -1384,7 +1384,7 @@ def max_committee_power(index):
 
 
 def run_valgen(request):
-    """CometBFT v0.40.0's states of every chain (`valgen/`, run with `go run`)."""
+    """CometBFT v0.40.1's states of every chain (`valgen/`, run with `go run`)."""
     result = subprocess.run(
         ["go", "run", "."],
         cwd=VALGEN,
@@ -1455,7 +1455,7 @@ def check_val_states(chain, generated, key_info, address):
                 proposer != model_set.proposer_index()
             ):
                 raise SystemExit(
-                    f"{chain['name']} height {height} {side}: CometBFT v0.40.0 and the model "
+                    f"{chain['name']} height {height} {side}: CometBFT v0.40.1 and the model "
                     f"differ\n  CometBFT: {entries} proposer {proposer}\n"
                     f"  model:    {model_set.entries()} proposer {model_set.proposer_index()}"
                 )
@@ -1532,7 +1532,7 @@ def max_committee_keys():
 
 
 def val_state_chains(domains):
-    """CometBFT v0.40.0 validator-state hashes, checked against `valset_model.py`."""
+    """CometBFT v0.40.1 validator-state hashes, checked against `valset_model.py`."""
     chain_ids = {
         int(d["generation"]): d["chain_id"] for d in domains if d["inbox"] == DEPLOYMENT["inbox"]
     }
@@ -1640,7 +1640,7 @@ def val_state_chains(domains):
         )
     return decimals(
         {
-            "cometbft": "v0.40.0",
+            "cometbft": "v0.40.1",
             "keys": keys_small,
             "chains": chain_out,
             "max_committee": {

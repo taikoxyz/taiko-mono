@@ -1,4 +1,4 @@
-// Command votegen signs Etna vote vectors with stock CometBFT v0.40.0.
+// Command votegen signs Etna vote vectors with stock CometBFT v0.40.1.
 //
 // It reads {"key": hex32, "votes": [{"name", "chain_id", "vote": {...}}]} on stdin and writes
 // {"public_key", "signer", "cases": [{"name", "sign_bytes", "signature"}]} on stdout, using
