@@ -90,7 +90,7 @@ The client Dockerfile builds that exact EL source by default, and `just test` bu
 explicit override (a Docker build argument or test environment variable); use a binary built
 from the same pinned revision. The client and isolated import helper require Rust 1.99.
 
-Validators sign with stock CometBFT v0.40.0 `secp256k1eth` consensus keys; node P2P keys stay
+Validators sign with stock CometBFT v0.40.1 `secp256k1eth` consensus keys; node P2P keys stay
 separate Ed25519 identities. The CometBFT chain ID is the 48-byte `etna-` deployment domain that
 `abci-genesis` writes.
 
@@ -600,7 +600,7 @@ enough of them return or governance recovery replaces them.
 
    A validator exchanges P2P messages only with nodes its operator lists, such as its own sentry
    nodes (START-10-6): it has peer exchange off, dials only `persistent_peers` and accepts an
-   inbound connection only from the listed IDs. Stock CometBFT v0.40.0 writes a peer's consensus
+   inbound connection only from the listed IDs. Stock CometBFT v0.40.1 writes a peer's consensus
    message to the WAL before it verifies it and allows 40 inbound peers by default, so unlisted
    direct peers could push the WAL past its 1 GiB limit within seconds and cost the validator
    same-height resumption (LIMIT-12-2). The supervisor refuses to start a validator unless
@@ -609,7 +609,7 @@ enough of them return or governance recovery replaces them.
    else dials: `p2p.seeds` empty, `p2p.seed_mode = false`, `rpc.unsafe = false` (its
    `dial_peers` would dial any node) and `p2p.libp2p.enabled = false`.
 
-   Every validator also keeps three CometBFT v0.40.0 settings at their stock defaults (SPEC
+   Every validator also keeps three CometBFT v0.40.1 settings at their stock defaults (SPEC
    START-10-6). Leave them out or set them to exactly these values; the supervisor refuses to
    start, and `abci-recover install` refuses a validator template, when one differs:
 
@@ -733,22 +733,22 @@ committing those values to the Inbox.
    undecided height then stalls that height until governance recovery.
 
    The host supervisor requires Bash and Python 3.11+ (`tomllib`); the production image
-   includes Python, the signer, this supervisor and stock Comet v0.40.0 (source
-   `0880b4d378f347ab16e54ec677ff50d803f37d62`). Validators run the official upstream executable
+   includes Python, the signer, this supervisor and stock Comet v0.40.1 (source
+   `22a34944f1b94d090d8a485433716cea8029a596`). Validators run the official upstream executable
    (CONS-3.1-1). [`comet-manifest.json`](comet-manifest.json), installed as
    `/app/comet-manifest.json`, is the deployment manifest: for each supported platform it names
    the upstream release artifact, the executable's digest, the source commit, the published build
    recipe and flags, and the configuration the supervisor enforces, including the validators'
    `timeout_commit` floor; a manifest of another schema than 2 is refused. On linux/amd64 the
    image copies `/usr/bin/cometbft` from the official image
-   `cometbft/cometbft:v0.40.0@sha256:0703fb88…` (platform manifest `sha256:53421974…`) and checks
-   its sha256 `5fbb1bf5…`; the supervisor checks the digest again before every Comet start, since
+   `cometbft/cometbft:v0.40.1@sha256:3a12f442…` (platform manifest `sha256:58bdcbd3…`) and checks
+   its sha256 `a80afbf6…`; the supervisor checks the digest again before every Comet start, since
    a reported version string alone does not identify the build (the official executable also
-   reports `0.39.0+0880b4d`). It copies the executable into a sealed memfd, hashing the bytes as
+   reports `0.39.0+22a3494`). It copies the executable into a sealed memfd, hashing the bytes as
    it copies them, and execs that copy (`/proc/self/fd/<n>`), so the bytes it hashed are the bytes
    that run: a later write to the file or a rename over its path cannot reach them. This needs
    Linux with an executable memfd (`vm.memfd_noexec` below 2); the copy stays in memory while that
-   Comet runs. Upstream published no arm64 executable for v0.40.0: the GitHub
+   Comet runs. Upstream published no arm64 executable for v0.40.1: the GitHub
    release has no assets, and the official linux/arm64 image holds the same x86-64 executable.
    The arm64 image therefore keeps an unmodified source build only for development, and the
    supervisor refuses to start a validator on linux/arm64, naming that reason. `ETNA_COMET_MANIFEST`
@@ -881,7 +881,7 @@ committing those values to the Inbox.
 - The normal handshake cannot resume one case (spec CONS-3.1-9): a crash inside a generation's
   first block, between CometBFT saving that block and saving its state, when the generation's
   `initial_height` is above 1 (a recovery generation with c above 0, or a nonzero Etna start).
-  Stock CometBFT v0.40.0 then stops at its handshake whatever the app reports. The offline
+  Stock CometBFT v0.40.1 then stops at its handshake whatever the app reports. The offline
   `etna-comet-import repair-first-block` installs the certified block on the stopped home,
   preserving the original stores and fencing the signer with a fresh store instance ID; see
   [First-block repair](docs/first-block-repair.md).

@@ -9,6 +9,6 @@ module valstate-comet-fixture
 
 go 1.27.2
 
-require github.com/cometbft/cometbft v0.40.0
+require github.com/cometbft/cometbft v0.40.1
 EOM
 go -C "$fixture_tmp" run -mod=mod . "$fixture_dir/vectors.json"

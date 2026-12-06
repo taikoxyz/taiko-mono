@@ -159,7 +159,7 @@ def timeout_commit_floor(manifest):
     return floor, nanoseconds
 
 
-# CometBFT v0.40.0 settings every validator pins (START-10-6, CONS-3.4-12, LIMIT-12-2), by Viper
+# CometBFT v0.40.1 settings every validator pins (START-10-6, CONS-3.4-12, LIMIT-12-2), by Viper
 # path: stock default, type, requirement text, check. Adaptive sync can sign already-decided
 # heights; the P2P settings restrict a validator to the peers its operator lists.
 PINNED_SETTINGS = {

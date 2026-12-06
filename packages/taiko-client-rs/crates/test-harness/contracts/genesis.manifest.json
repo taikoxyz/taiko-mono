@@ -4,7 +4,7 @@
     "system-runtimes.json": "dfc49844adf1e81f88b4fdc1fd342f104c8d6c240aeee8e0f0a23c5a2837b304"
   },
   "generator": "script/gen_test_harness_artifacts.sh",
-  "protocolRevision": "8b0fe734d41fa2d9b1fcf6bdbe258eba1819e5d0",
+  "protocolRevision": "b3a56b7efd8c71ae2bed541bf0172cbc43365ed2",
   "revision": "7811db14abd555119b006b09d17ad8bd4f8a8747",
   "sources": {
     "crates/chainspec/src/genesis/devnet.json": "213f446a01b718ca32fad18039d53aa04235fd4886b215a9be24e76a58f727db",

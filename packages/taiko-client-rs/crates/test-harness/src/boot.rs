@@ -38,7 +38,7 @@ const ANVIL_IMAGE: &str = "ghcr.io/foundry-rs/foundry:v1.5.1";
 /// Image `tests/entrypoint.sh` builds from the pinned EL source (override: `ALETHIA_RETH_IMAGE`).
 pub(crate) const RETH_IMAGE: &str = "alethia-reth:etna-7811db14abd555119b006b09d17ad8bd4f8a8747";
 /// Default CometBFT image (override with `COMETBFT_IMAGE`).
-const COMETBFT_IMAGE: &str = "cometbft/cometbft:v0.40.0@sha256:0703fb881dac0987c8e41a5810cc09dbcb503bb59ac91705f6936c4b972ac798";
+const COMETBFT_IMAGE: &str = "cometbft/cometbft:v0.40.1@sha256:3a12f4426315328824661e99eb85dc9e59ee03dd97f4d21b7604766e611146a5";
 
 /// anvil's command line after the image: 1 s blocks, `finalized = latest − 2`.
 const ANVIL_CMD: &str = "--host 0.0.0.0 --block-time 1 --slots-in-an-epoch 1 --gas-limit 200000000";

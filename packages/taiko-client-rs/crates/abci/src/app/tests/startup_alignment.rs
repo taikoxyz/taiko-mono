@@ -61,7 +61,7 @@ async fn try_connect(port: u16) -> Option<TcpStream> {
 async fn handshake_info(stream: &mut TcpStream) -> pb::ResponseInfo {
     let request = pb::Request {
         value: Some(pb::request::Value::Info(pb::RequestInfo {
-            version: "0.40.0".into(),
+            version: "0.39.0".into(),
             block_version: 11,
             p2p_version: 9,
             abci_version: "2.2.0".into(),

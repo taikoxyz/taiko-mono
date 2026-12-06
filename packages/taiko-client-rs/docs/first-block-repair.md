@@ -2,7 +2,7 @@
 
 ## The failure
 
-CONS-3.1-9 covers every restart but one. Stock CometBFT v0.40.0 keeps its state at height 0
+CONS-3.1-9 covers every restart but one. Stock CometBFT v0.40.1 keeps its state at height 0
 until it saves the state after a generation's first block, and its handshake accepts a block
 store at most one block above that state. When `initial_height` is above 1 (every recovery
 generation with c above 0, see [governance recovery](governance-recovery.md), and generation 0

@@ -1,4 +1,4 @@
-//! Real Comet v0.40.0 signing boundaries, preserved signing state and history catch-up.
+//! Real Comet v0.40.1 signing boundaries, preserved signing state and history catch-up.
 
 use std::{fs, time::Duration};
 

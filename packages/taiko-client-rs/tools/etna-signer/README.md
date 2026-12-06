@@ -3,7 +3,7 @@
 Build the standalone helper with Go 1.27.2 using `just signer` from
 `packages/taiko-client-rs`. The host binary is
 `target/etna-signer/etna-signer`; the production client image contains
-`/app/etna-signer`. The module pins unmodified CometBFT v0.40.0.
+`/app/etna-signer`. The module pins unmodified CometBFT v0.40.1.
 
 ## Bootstrap a new validator
 
@@ -141,7 +141,7 @@ neither side could authenticate the other.
   `<comet-home>/run/signer-<16 hex>.sock` for every signer+Comet start; `run/` must be owned by
   the Comet UID, mode 0700 and not sticky, so only the bound Comet process and the root signer
   reach it, across restarts too.
-- `noise://<comet-peer-id>@<ip>:<port>` with `--transport-key <file>`: stock v0.40.0 Noise with
+- `noise://<comet-peer-id>@<ip>:<port>` with `--transport-key <file>`: stock v0.40.1 Noise with
   both transport peer IDs pinned. Comet listens on `noise://<signer-peer-id>@<ip>:<port>` (an IP
   literal and a port; stock `ParseNoiseAddr`) and accepts only the signer whose transport key has
   that peer ID; the signer accepts only the listener that proves `<comet-peer-id>`, the libp2p ID
@@ -393,7 +393,7 @@ before it signs anything higher at that height.
 
 ### Same-height replay
 
-A restarted Comet replays its WAL for the height H it had not decided, and stock v0.40.0 asks
+A restarted Comet replays its WAL for the height H it had not decided, and stock v0.40.1 asks
 again for the steps it signed there. RECOV-8.2-2 lets the signer take part only in a replay it
 can bind to its last decision; this signer implements the confirmation by the saved vote.
 

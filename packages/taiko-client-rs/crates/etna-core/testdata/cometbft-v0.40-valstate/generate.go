@@ -1,4 +1,4 @@
-// Regenerates validator-state vectors with stock CometBFT v0.40.0 types.ValidatorSet, in the
+// Regenerates validator-state vectors with stock CometBFT v0.40.1 types.ValidatorSet, in the
 // order updateState and MakeGenesisState call it. Invoke generate.sh.
 package main
 
@@ -661,7 +661,7 @@ func main() {
 		Source string   `json:"source"`
 		Keys   []string `json:"keys"`
 		Cases  []vcase  `json:"cases"`
-	}{"github.com/cometbft/cometbft v0.40.0 types.ValidatorSet; secp256k1eth; Go 1.27.2; generate.sh; seeded PCG(22280, 2026) and PCG(22280, seed)", keyTable, cases}, "", "  ")
+	}{"github.com/cometbft/cometbft v0.40.1 types.ValidatorSet; secp256k1eth; Go 1.27.2; generate.sh; seeded PCG(22280, 2026) and PCG(22280, seed)", keyTable, cases}, "", "  ")
 	must(err)
 	must(os.WriteFile(os.Args[1], append(output, '\n'), 0o644))
 }

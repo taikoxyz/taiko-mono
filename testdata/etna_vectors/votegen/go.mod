@@ -2,7 +2,7 @@ module etnavotegen
 
 go 1.27.2
 
-require github.com/cometbft/cometbft v0.40.0
+require github.com/cometbft/cometbft v0.40.1
 
 require (
 	github.com/cloudflare/circl v1.6.3 // indirect

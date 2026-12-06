@@ -1269,7 +1269,7 @@ mod tests {
         );
     }
 
-    /// `go run` of stock v0.40.0 `ConsensusParams.Hash` with the fixed `max_bytes = 2,097,152`
+    /// `go run` of stock v0.40.1 `ConsensusParams.Hash` with the fixed `max_bytes = 2,097,152`
     /// and `max_gas = -1`.
     #[test]
     fn fixed_consensus_hash_matches_stock_v040_oracle() {

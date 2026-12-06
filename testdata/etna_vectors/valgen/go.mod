@@ -3,7 +3,7 @@ module etnavalgen
 go 1.27.2
 
 require (
-	github.com/cometbft/cometbft v0.40.0
+	github.com/cometbft/cometbft v0.40.1
 	github.com/cometbft/cometbft-db v0.14.1
 	golang.org/x/crypto v0.54.0
 )

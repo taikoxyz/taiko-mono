@@ -56,8 +56,8 @@ func cometManifest(t *testing.T, dir, executable string) string {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(readFile(t, resolved))
-	manifest, _ := json.Marshal(map[string]any{"schema": 2, "engine": "cometbft", "release": "v0.40.0",
-		"source_commit": "0880b4d378f347ab16e54ec677ff50d803f37d62",
+	manifest, _ := json.Marshal(map[string]any{"schema": 2, "engine": "cometbft", "release": "v0.40.1",
+		"source_commit": "22a34944f1b94d090d8a485433716cea8029a596",
 		"platforms":     map[string]any{runtime.GOOS + "/" + runtime.GOARCH: map[string]string{"sha256": hex.EncodeToString(digest[:])}},
 		"configuration": map[string]any{"consensus.timeout_commit": map[string]string{"min": "1s"}}})
 	path := filepath.Join(dir, "comet-manifest.json")

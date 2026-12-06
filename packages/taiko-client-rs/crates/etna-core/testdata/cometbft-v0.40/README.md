@@ -1,7 +1,7 @@
 # Native Comet wire fixtures
 
 Run `./generate.sh` from any directory. The generator uses Go 1.27.2 and the unmodified
-`github.com/cometbft/cometbft v0.40.0` module. It signs with stock `secp256k1eth`, validates the
+`github.com/cometbft/cometbft v0.40.1` module. It signs with stock `secp256k1eth`, validates the
 resulting certificates with stock Comet, and exports the actual RPC JSON and protobuf bytes.
 Never edit the generated JSON or signatures by hand.
 

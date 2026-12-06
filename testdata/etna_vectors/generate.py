@@ -16,10 +16,10 @@ checked against the curve equation. Proof-of-possession signatures for the L2 st
 registration digest come from `cast wallet sign --no-hash`, are checked with `cast wallet verify`
 and a pure-Python ecrecover, and each digest is checked against cast's own EIP-712 hashing
 (`cast wallet sign --data`). Vote sign bytes and their secp256k1eth signatures come
-from stock CometBFT v0.40.0 (`votegen/`, run with `go run`); each sign-byte string must equal a
+from stock CometBFT v0.40.1 (`votegen/`, run with `go run`); each sign-byte string must equal a
 separate Python encoder written from appendix A, and each signature must recover to the key's
 address over keccak256 of the sign bytes and equal cast's signature of that digest. Validator states
-come from stock CometBFT v0.40.0 committing blocks (`valgen/`, run with `go run`); every state must
+come from stock CometBFT v0.40.1 committing blocks (`valgen/`, run with `go run`); every state must
 equal `valset_model.py`, a separate Python reading of CometBFT's validator-set arithmetic, and every
 preimage and hash must equal `cast abi-encode` and `cast keccak` of its entries. Forced-inclusion
 eligibility cases (spec 7.2) are RLP-encoded in Python and signed with `cast wallet sign --no-hash`
@@ -1006,7 +1006,7 @@ def go_env():
     return {**os.environ, "GOFLAGS": flags, "GOWORK": "off"}
 
 
-# --- votes: CometBFT v0.40.0 sign bytes and secp256k1eth signatures ------------------------------
+# --- votes: CometBFT v0.40.1 sign bytes and secp256k1eth signatures ------------------------------
 
 VOTEGEN = HERE / "votegen"
 PREVOTE, PRECOMMIT = 1, 2
@@ -1196,7 +1196,7 @@ def vote_inputs(chain_ids):
 
 
 def run_votegen(private_key, cases):
-    """CometBFT v0.40.0's `VoteSignBytes` and secp256k1eth signature of every case."""
+    """CometBFT v0.40.1's `VoteSignBytes` and secp256k1eth signature of every case."""
     request = {
         "key": private_key,
         "votes": [{k: case[k] for k in ("name", "chain_id", "vote")} for case in cases],
@@ -1262,7 +1262,7 @@ def double_sign_failure(key, chain_ids, a, b, current_generation):
 def votes(key_list, domains):
     """Vote sign bytes and signatures by key a1, and the double-sign pairs built from them.
 
-    CometBFT v0.40.0 produces the sign bytes and signatures; generation stops if any sign-byte
+    CometBFT v0.40.1 produces the sign bytes and signatures; generation stops if any sign-byte
     string differs from the appendix A encoder (neither side is adjusted to match the other).
     """
     key = key_list[0]
@@ -1281,7 +1281,7 @@ def votes(key_list, domains):
         appendix_a = "0x" + vote_sign_bytes(case["vote"], case["chain_id"]).hex()
         if cometbft != appendix_a:
             raise SystemExit(
-                f"{case['name']}: CometBFT v0.40.0 and appendix A sign bytes differ\n"
+                f"{case['name']}: CometBFT v0.40.1 and appendix A sign bytes differ\n"
                 f"  CometBFT:   {cometbft}\n  appendix A: {appendix_a}"
             )
         check_vote_signature(key, cometbft, signed["signature"])
@@ -1340,7 +1340,7 @@ def slash_vote_abi(cases):
             "calldata": cast("calldata", signature, 0, argument(cases[a]), argument(cases[b]))}
 
 
-# --- validator-state chains: CometBFT v0.40.0 (ENC-A-29a, SYNC-9-5c) ----------------------------
+# --- validator-state chains: CometBFT v0.40.1 (ENC-A-29a, SYNC-9-5c) ----------------------------
 
 VALGEN = HERE / "valgen"
 VAL_STATE_SIGNATURE = (
@@ -1512,7 +1512,7 @@ def max_committee_power(index):
 
 
 def run_valgen(request):
-    """CometBFT v0.40.0's states of every chain (`valgen/`, run with `go run`)."""
+    """CometBFT v0.40.1's states of every chain (`valgen/`, run with `go run`)."""
     result = subprocess.run(
         ["go", "run", "."],
         cwd=VALGEN,
@@ -1586,7 +1586,7 @@ def check_val_states(chain, generated, key_info, address):
                 proposer != model_set.proposer_index()
             ):
                 raise SystemExit(
-                    f"{chain['name']} height {height} {side}: CometBFT v0.40.0 and the model "
+                    f"{chain['name']} height {height} {side}: CometBFT v0.40.1 and the model "
                     f"differ\n  CometBFT: {entries} proposer {proposer}\n"
                     f"  model:    {model_set.entries()} proposer {model_set.proposer_index()}"
                 )
@@ -1665,7 +1665,7 @@ def max_committee_keys():
 
 
 def val_state_chains(domains):
-    """Validator-state hashes that stock CometBFT v0.40.0 computes (`valgen/`), checked against
+    """Validator-state hashes that stock CometBFT v0.40.1 computes (`valgen/`), checked against
     `valset_model.py` and appendix A's encoding."""
     chain_ids = {
         int(d["generation"]): d["chain_id"] for d in domains if d["inbox"] == DEPLOYMENT["inbox"]
@@ -1774,7 +1774,7 @@ def val_state_chains(domains):
         )
     return decimals(
         {
-            "cometbft": "v0.40.0",
+            "cometbft": "v0.40.1",
             "keys": keys_small,
             "chains": chain_out,
             "max_committee": {
@@ -3679,7 +3679,7 @@ VAL_ARITHMETIC_LITERALS = {
 
 def val_arithmetic_examples():
     """ENC-A-29a 29a.n-p computed with `valset_model.py`, step by step, and checked against stock
-    CometBFT v0.40.0's UpdateWithChangeSet and IncrementProposerPriority (`valgen/`)."""
+    CometBFT v0.40.1's UpdateWithChangeSet and IncrementProposerPriority (`valgen/`)."""
     keys = {k["name"]: k for k in val_state_keys() if k["name"] in ("c1", "c2", "c3", "c4")}
     address = {name: key["ck_addr"][2:] for name, key in keys.items()}
     assert address["c1"] < address["c2"]

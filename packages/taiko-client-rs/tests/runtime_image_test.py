@@ -14,7 +14,7 @@ import tomllib
 
 assert os.getuid() == 0, "supported supervisor uses root to drop Comet privileges"
 assert os.environ["ETNA_COMET_UID"] == os.environ["ETNA_COMET_GID"] == "10001"
-# Platform labels and binfmt execution do not prove native executables (upstream v0.40.0 arm64
+# Platform labels and binfmt execution do not prove native executables (upstream v0.40.1 arm64
 # shipped an x86-64 Comet).
 expected_platform = os.environ["ETNA_EXPECTED_PLATFORM"]
 expected_uname, expected_machine = {
@@ -33,11 +33,11 @@ for executable in ["/app/etna-signer", "/usr/bin/cometbft", "/app/taiko-client"]
     binary_machines[executable] = machine
     assert machine == expected_machine, (executable, os.uname().machine, machine, expected_machine)
 version = subprocess.check_output(["cometbft", "version"], text=True).strip()
-# Exact stock source 0880b4d retains this upstream stale version constant.
-assert version == "0.39.0+0880b4d", version
+# Exact stock source 22a3494 retains this upstream stale version constant.
+assert version == "0.39.0+22a3494", version
 # CONS-3.1-1: upstream published no linux/arm64 executable, so the supervisor refuses that image.
 manifest = json.loads(Path("/app/comet-manifest.json").read_text())
-assert (manifest["release"], manifest["source_commit"]) == ("v0.40.0", "0880b4d378f347ab16e54ec677ff50d803f37d62"), manifest
+assert (manifest["release"], manifest["source_commit"]) == ("v0.40.1", "22a34944f1b94d090d8a485433716cea8029a596"), manifest
 comet_sha256 = hashlib.sha256(Path("/usr/bin/cometbft").read_bytes()).hexdigest()
 official = manifest["platforms"].get(expected_platform)
 if official is not None:
@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
         refused = subprocess.run(["python3", "/app/script/etna_validator.py"], env=environment,
                                  capture_output=True, timeout=30)
         assert refused.returncode == 1, refused
-        assert f"no official CometBFT v0.40.0 executable for {expected_platform}".encode() in refused.stderr, refused
+        assert f"no official CometBFT v0.40.1 executable for {expected_platform}".encode() in refused.stderr, refused
         assert not (app / "validator-supervisor.halted").exists()
         assert before == (key.read_bytes(), state.read_bytes(), log.read_bytes())
         print(json.dumps(dict(architecture=os.uname().machine, expected_platform=expected_platform,
@@ -255,7 +255,7 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
         unsafe.unlink(missing_ok=True)
         marker.unlink(missing_ok=True)
         saved.rename(missing)
-    print(json.dumps(dict(architecture=os.uname().machine, expected_platform=expected_platform, binary_elf_machines=binary_machines, comet_source_tag="v0.40.0", comet_version_label=version, python=os.sys.version.split()[0],
+    print(json.dumps(dict(architecture=os.uname().machine, expected_platform=expected_platform, binary_elf_machines=binary_machines, comet_source_tag="v0.40.1", comet_version_label=version, python=os.sys.version.split()[0],
                           comet_sha256=comet_sha256, official_executable=True,
                           pending_evidence_deleted_before_every_start=True,
                           publicKey=public["publicKey"], child_uids=observed,

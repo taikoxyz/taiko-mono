@@ -320,7 +320,7 @@ async fn invalid_candidate_falls_back_without_a_halt() {
     }
 }
 
-/// One case of the stock CometBFT v0.40.0 validator-state vectors.
+/// One case of the stock CometBFT v0.40.1 validator-state vectors.
 struct StockCase {
     /// The vector keys, of seeds 1 to 256.
     keys: Vec<ConsensusKey>,

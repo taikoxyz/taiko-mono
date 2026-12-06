@@ -103,7 +103,7 @@ fn abci_updates(previous: &ValSet, recorded: &ValSet) -> Vec<(ConsensusKey, u64)
 #[test]
 fn shared_stock_chains_replay_every_abci_validator_state() {
     assert_eq!(at("/schema_version"), "12");
-    assert_eq!(at("/val_state_chains/cometbft"), "v0.40.0");
+    assert_eq!(at("/val_state_chains/cometbft"), "v0.40.1");
     let keys = key_ring();
     let mut checked = 0;
     for chain in at("/val_state_chains/chains").as_array().unwrap() {

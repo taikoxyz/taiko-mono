@@ -55,7 +55,7 @@ async fn init_chain(
 /// Sends `Info` through [`App::handle`].
 async fn info(app: &mut App<MockL1, MockEngine>) -> Result<response::Info, AbciError> {
     let req = request::Info {
-        version: "0.40.0".into(),
+        version: "0.39.0".into(),
         block_version: 11,
         p2p_version: 9,
         abci_version: "2.2.0".into(),

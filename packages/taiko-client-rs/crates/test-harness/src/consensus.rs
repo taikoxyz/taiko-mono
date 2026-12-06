@@ -83,7 +83,7 @@ impl ContractConsensus {
         let mut signers = Vec::new();
         let mut peers = Vec::new();
         let mut extra_el = Vec::new();
-        let image = std::env::var("COMETBFT_IMAGE").unwrap_or_else(|_| "cometbft/cometbft:v0.40.0@sha256:0703fb881dac0987c8e41a5810cc09dbcb503bb59ac91705f6936c4b972ac798".into());
+        let image = std::env::var("COMETBFT_IMAGE").unwrap_or_else(|_| "cometbft/cometbft:v0.40.1@sha256:3a12f4426315328824661e99eb85dc9e59ee03dd97f4d21b7604766e611146a5".into());
         let user = host_user().await?;
         let native_p2p = (0..n).map(|_| free_port()).collect::<Result<Vec<_>>>()?;
         for i in 0..n {

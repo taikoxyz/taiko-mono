@@ -23,7 +23,7 @@ CLIENT_BIN = {"name": "taiko-client", "kind": "bin-exe", "path": "debug/taiko-cl
 DEFAULT_EL_IMAGE = re.search(r"^default_el_image=(\S+)$", (ROOT / "tests/entrypoint.sh").read_text(), re.M).group(1)
 ANVIL = "ghcr.io/foundry-rs/foundry:v1.5.1"
 LANDER_ANVIL = "ghcr.io/foundry-rs/foundry:v1.8.5"
-COMET = "cometbft/cometbft:v0.40.0@sha256:0703fb881dac0987c8e41a5810cc09dbcb503bb59ac91705f6936c4b972ac798"
+COMET = "cometbft/cometbft:v0.40.1@sha256:3a12f4426315328824661e99eb85dc9e59ee03dd97f4d21b7604766e611146a5"
 
 
 def build_meta(*binaries):

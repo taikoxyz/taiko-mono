@@ -1575,23 +1575,23 @@
   },
   "foundryVersion": ["Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8"],
   "generator": "script/gen_lander_artifacts.sh",
-  "protocolRevision": "8b0fe734d41fa2d9b1fcf6bdbe258eba1819e5d0",
+  "protocolRevision": "b3a56b7efd8c71ae2bed541bf0172cbc43365ed2",
   "vectors": {
     "files": {
-      "README.md": "1658c6f414556a9a077022b3f0a69f6da969742ecffc7ad9810a0790f50d0ce3",
+      "README.md": "face68b6b8d15728408e7a8ce699e1b71fcec5eb0ac1b13a0beb80cb7ca7c58c",
       "ficheck/go.mod": "9013042ad967f4e75fd6be92d8c89408a213aa8d38867717b2d40274904f3011",
       "ficheck/go.sum": "3e4f9fca9fd3b4fb497881f627d07f46c5f9867b105df9733908a6eb1a7ac7b5",
       "ficheck/main.go": "a5ea2f9f064223840b5adb33294cd3a00344bafbf111310f1122e1b9e664bebe",
-      "generate.py": "ad07748989a18ca4abdfb29c14954b4d370ae009b1dff1b27e22763809c536ad",
-      "test_vectors.py": "cea948d556207afa1bcb1f79fdfecf652cc55874be65d0ef19f9dd8ea12a1b8f",
-      "valgen/go.mod": "17e5083662a0e7540daf7131d68a4c1babfcea4b89521e3f32e54b6f4d3ba012",
-      "valgen/go.sum": "1163be0bf9e190c03cd0d71f064b23ba0c31418192923c1ef73f0863d2c99fc8",
-      "valgen/main.go": "2494196753ad898520f5c2b64ff8d22281b586a00d1d6e4cc6fdce72e67a28c7",
-      "valset_model.py": "994b5e871c24c244ed095f378f9e4d49cb97aa80145e8544871cc3d1c764f43b",
-      "vectors.json": "1740a5636ff1876c13a84299321ff4620a7cfd40e290d3ca9129f637a6bb3a64",
-      "votegen/go.mod": "f74e7040e93a7fd3cce9fe51ca074f4e12c3bf0c3c18f6ab30d5eedecbf557f8",
-      "votegen/go.sum": "5b585c03f5545f45751d018c4c538be40c8e3f9921cdf102c78664c1d28368f7",
-      "votegen/main.go": "afdc1c5635c042c82d04d3c7fc0c2b217a607899b1071dc1f023b38506876287"
+      "generate.py": "170f5141293f7844684dd3e13cf99e61b8279e8b9445708850d874f59f338781",
+      "test_vectors.py": "3e0bb0e57d7b7b0250e82e6403a23e0fd7c256ec9137ac755ae1d7e6ab1efbed",
+      "valgen/go.mod": "c55913173ed3d9b81e3c5e2f156d285b19e138700ef0ef2a26799e1b11eab0bd",
+      "valgen/go.sum": "5ef13c9cca0313e84146da888e1fdcb5ee0900699ff2bf07f09887f2b663ed5e",
+      "valgen/main.go": "15206937a5b6d78522f5ed95ea875fd1eed26fd84dc111683ef6222795966f9b",
+      "valset_model.py": "2bf25f40ebb3c9ab8c4669c8cb9ec03323b5473304cb2876dbf0867c42584114",
+      "vectors.json": "c420e6e861f7afb2ddf75bd5c6adcb0a033f14e903e54b4945d295de2ff6921a",
+      "votegen/go.mod": "97c4ec529963575b3b4dca276dc68181bf742b763b1e7226b98f72e69a1f85ed",
+      "votegen/go.sum": "f93d7221c7a718d44edf583e8ac76f2cab70e517ea5f085bc35fd610eae6fa2d",
+      "votegen/main.go": "976edb07a541b4e449a88dd282c91609a8cdc1801b989fab32dced7ce18742fe"
     },
     "source": "testdata/etna_vectors"
   }

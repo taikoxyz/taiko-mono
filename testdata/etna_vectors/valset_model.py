@@ -1,6 +1,6 @@
-"""A standard-library model of stock CometBFT v0.40.0's validator-set arithmetic.
+"""A standard-library model of stock CometBFT v0.40.1's validator-set arithmetic.
 
-Written from the CometBFT v0.40.0 source, independently of `valgen/` (which runs CometBFT itself):
+Written from the CometBFT v0.40.1 source, independently of `valgen/` (which runs CometBFT itself):
 
 - genesis (state/state.go:344-345): `current = NewValidatorSet(vals)` and
   `next = NewValidatorSet(vals).CopyIncrementProposerPriority(1)`;

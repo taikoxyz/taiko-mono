@@ -16,8 +16,8 @@ import sys
 
 # Schema 2 also pins the validators' timeout_commit floor (read only by the supervisor).
 COMET_MANIFEST_SCHEMA = 2
-COMET_RELEASE = "v0.40.0"
-COMET_SOURCE_COMMIT = "0880b4d378f347ab16e54ec677ff50d803f37d62"
+COMET_RELEASE = "v0.40.1"
+COMET_SOURCE_COMMIT = "22a34944f1b94d090d8a485433716cea8029a596"
 # Backends that keep stores at <db_dir>/<name>.db in stock cometbft-db v0.14.1.
 COMET_DB_BACKENDS = ("goleveldb", "pebbledb")
 READ_SETTINGS = {"db_dir": "data", "db_backend": "goleveldb"}
@@ -42,7 +42,7 @@ def sha256_file(path):
 
 
 def load_manifest():
-    """The deployment manifest for CometBFT v0.40.0 at its source commit; others are refused."""
+    """The deployment manifest for CometBFT v0.40.1 at its source commit; others are refused."""
     path = Path(os.environ.get("ETNA_COMET_MANIFEST", str(Path(__file__).resolve().parents[1] / "comet-manifest.json")))
     try:
         manifest = json.loads(path.read_bytes())

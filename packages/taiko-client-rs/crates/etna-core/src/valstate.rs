@@ -1,4 +1,4 @@
-//! Stock CometBFT v0.40.0 validator-set arithmetic, committed in the app's `app_hash`.
+//! Stock CometBFT v0.40.1 validator-set arithmetic, committed in the app's `app_hash`.
 //!
 //! The private helpers port `types/validator_set.go` one for one, including its int64 wrapping,
 //! clipping and division. The `/validators` RPC rescales once per rebuild, not per height, so it
@@ -784,7 +784,7 @@ mod tests {
     #[test]
     fn every_go_vector_step_replays_exactly() {
         let vectors = vectors();
-        assert!(vectors.source.starts_with("github.com/cometbft/cometbft v0.40.0 "));
+        assert!(vectors.source.starts_with("github.com/cometbft/cometbft v0.40.1 "));
         let mut names: Vec<&str> = vectors.cases.iter().map(|c| c.name.as_str()).collect();
         names.sort_unstable();
         let mut want = vec![
@@ -1179,7 +1179,7 @@ mod tests {
     }
 }
 
-/// Appendix A's proposer-priority vectors 29a.n..p, from stock CometBFT v0.40.0.
+/// Appendix A's proposer-priority vectors 29a.n..p, from stock CometBFT v0.40.1.
 #[cfg(test)]
 mod priority_vector_tests {
     use super::*;

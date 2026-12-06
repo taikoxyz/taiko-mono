@@ -1,4 +1,4 @@
-// Differential wire fixtures from unmodified stock CometBFT v0.40.0.
+// Differential wire fixtures from unmodified stock CometBFT v0.40.1.
 // Run: GOCACHE=/tmp/etna-comet-wire-cache go run . > ../comet-wire.json
 package main
 
@@ -53,7 +53,7 @@ func main() {
 	for _, member := range set.Validators {
 		ordered = append(ordered, hx(member.Address))
 	}
-	result := map[string]any{"source": "stock CometBFT v0.40.0", "members": members, "validator_order": ordered, "validators_hash": hx(set.Hash()), "init_chain": hx(reqBytes), "finalize_block": hx(respBytes)}
+	result := map[string]any{"source": "stock CometBFT v0.40.1", "members": members, "validator_order": ordered, "validators_hash": hx(set.Hash()), "init_chain": hx(reqBytes), "finalize_block": hx(respBytes)}
 	data, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		panic(err)

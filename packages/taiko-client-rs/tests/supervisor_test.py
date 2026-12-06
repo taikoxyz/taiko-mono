@@ -38,8 +38,8 @@ def supervisor_module(name="etna_validator_under_test"):
 def write_manifest(path, executable, floor="1s"):
     """A deployment manifest pinning `executable` for this platform and timeout_commit `floor`."""
     module = supervisor_module("etna_manifest_writer")
-    path.write_text(json.dumps(dict(schema=2, engine="cometbft", release="v0.40.0",
-                                    source_commit="0880b4d378f347ab16e54ec677ff50d803f37d62",
+    path.write_text(json.dumps(dict(schema=2, engine="cometbft", release="v0.40.1",
+                                    source_commit="22a34944f1b94d090d8a485433716cea8029a596",
                                     platforms={module.comet_platform(): dict(sha256=module.sha256_file(executable))},
                                     configuration={"consensus.timeout_commit": dict(min=floor)})))
 
@@ -1441,7 +1441,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         manifest = json.loads(self.manifest.read_text())
         earlier = {key: value for key, value in manifest.items() if key != "configuration"}
         self.manifest.write_text(json.dumps(dict(earlier, schema=1)))
-        self.assert_refused_before_children("is not a schema 2 manifest for CometBFT v0.40.0")
+        self.assert_refused_before_children("is not a schema 2 manifest for CometBFT v0.40.1")
         for configuration in ({}, {"consensus.timeout_commit": "4s"}, {"consensus.timeout_commit": {}},
                               {"consensus.timeout_commit": {"min": "4"}}, {"consensus.timeout_commit": {"min": 4}}):
             with self.subTest(configuration=configuration):
@@ -1497,7 +1497,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assert_refused_before_children("no official executable here (CONS-3.1-1)")
         for broken in (dict(manifest, release="v0.38.0"), dict(manifest, source_commit="00" * 20)):
             self.manifest.write_text(json.dumps(broken))
-            self.assert_refused_before_children("is not a schema 2 manifest for CometBFT v0.40.0")
+            self.assert_refused_before_children("is not a schema 2 manifest for CometBFT v0.40.1")
         self.assert_refused_before_children("deployment manifest", env={"ETNA_COMET_MANIFEST": str(self.root / "absent.json")})
         self.manifest.write_text(json.dumps(manifest))
         self.restart_over_settings("")
@@ -2097,8 +2097,8 @@ class SupervisorUnitTests(unittest.TestCase):
         amd64 = manifest["platforms"]["linux/amd64"]
         dockerfile = (ROOT / "Dockerfile").read_text()
         self.assertIn(f'RUN echo "{amd64["sha256"]}  /usr/bin/cometbft" | sha256sum -c -', dockerfile)
-        self.assertIn("cometbft/cometbft:v0.40.0@" + amd64["artifact"]["platform_manifest"] + " AS comet-amd64", dockerfile)
-        self.assertTrue(amd64["artifact"]["image"].endswith("@sha256:0703fb881dac0987c8e41a5810cc09dbcb503bb59ac91705f6936c4b972ac798"))
+        self.assertIn("cometbft/cometbft:v0.40.1@" + amd64["artifact"]["platform_manifest"] + " AS comet-amd64", dockerfile)
+        self.assertTrue(amd64["artifact"]["image"].endswith("@sha256:3a12f4426315328824661e99eb85dc9e59ee03dd97f4d21b7604766e611146a5"))
         self.assertIn(amd64["artifact"]["image"].removeprefix("docker.io/"), (ROOT / "script/build_stock_comet.sh").read_text())
         self.assertEqual(amd64["build"]["build_info"]["vcs.revision"], module.COMET_SOURCE_COMMIT)
         self.assertIn(amd64["sha256"], manifest["unsupported_platforms"]["linux/arm64"])

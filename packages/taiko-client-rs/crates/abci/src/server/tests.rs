@@ -69,7 +69,7 @@ fn pb_echo(message: &str) -> pb::Request {
 fn pb_info() -> pb::Request {
     pb::Request {
         value: Some(pb::request::Value::Info(pb::RequestInfo {
-            version: "0.40.0".into(),
+            version: "0.39.0".into(),
             block_version: 11,
             p2p_version: 9,
             abci_version: "2.2.0".into(),
@@ -555,7 +555,7 @@ async fn a_begun_session_is_checked_before_the_next_queued_request() {
         let session = trust.begin_session();
         assert!(!session.is_ready());
         let info = Request::Info(request::Info {
-            version: "0.40.0".into(),
+            version: "0.39.0".into(),
             block_version: 11,
             p2p_version: 9,
             abci_version: "2.2.0".into(),

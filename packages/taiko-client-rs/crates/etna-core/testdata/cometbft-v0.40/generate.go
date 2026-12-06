@@ -1,4 +1,4 @@
-// Regenerates consensus byte/hash vectors using stock CometBFT v0.40.0.
+// Regenerates consensus byte/hash vectors using stock CometBFT v0.40.1.
 // Invoke generate.sh; the fixture envelope is a deterministic Rust Etna v6 transaction.
 package main
 
@@ -180,13 +180,13 @@ func main() {
 	output, err := json.MarshalIndent(struct {
 		Provenance string   `json:"provenance"`
 		Vectors    []vector `json:"vectors"`
-	}{"github.com/cometbft/cometbft v0.40.0; secp256k1eth; Go 1.27.2; generate.sh", result}, "", "  ")
+	}{"github.com/cometbft/cometbft v0.40.1; secp256k1eth; Go 1.27.2; generate.sh", result}, "", "  ")
 	must(err)
 	must(os.WriteFile(os.Args[2], append(output, '\n'), 0644))
 	differentialOutput, err := json.MarshalIndent(struct {
 		Provenance string               `json:"provenance"`
 		Vectors    []differentialVector `json:"vectors"`
-	}{"github.com/cometbft/cometbft v0.40.0; secp256k1eth; Go 1.27.2; generate.sh; seeded PCG(22280, 2026)", differentialVectors(envelope)}, "", "  ")
+	}{"github.com/cometbft/cometbft v0.40.1; secp256k1eth; Go 1.27.2; generate.sh; seeded PCG(22280, 2026)", differentialVectors(envelope)}, "", "  ")
 	must(err)
 	must(os.WriteFile(os.Args[3], append(differentialOutput, '\n'), 0644))
 }

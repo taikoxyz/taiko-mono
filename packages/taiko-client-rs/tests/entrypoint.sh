@@ -213,7 +213,7 @@ if [[ " $dependencies " == *' reth-image '* ]]; then
     fi
 fi
 if [[ " $dependencies " == *' comet-image '* ]]; then
-    export COMETBFT_IMAGE=${COMETBFT_IMAGE:-cometbft/cometbft:v0.40.0@sha256:0703fb881dac0987c8e41a5810cc09dbcb503bb59ac91705f6936c4b972ac798}
+    export COMETBFT_IMAGE=${COMETBFT_IMAGE:-cometbft/cometbft:v0.40.1@sha256:3a12f4426315328824661e99eb85dc9e59ee03dd97f4d21b7604766e611146a5}
     prepare_image "$COMETBFT_IMAGE"
 fi
 
