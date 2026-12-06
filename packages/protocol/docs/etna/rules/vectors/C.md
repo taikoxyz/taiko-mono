@@ -51,10 +51,10 @@ Each entry therefore records what would count as evidence for the assumption and
 
 ## COST-C-7
 
-| Case | Measurement                                                                      | Reading                                                                                           |
-| ---- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| 7.a  | a proposer's own zk-heavy and data-heavy blocks: fees paid against fees received | supports if the net fee is zero; falsifies if a proposer pays a net fee for its own load          |
-| 7.b  | search for a further binding limit on a proposer's own block content             | falsifies "bounded only by" if any limit other than per-block gas, zk gas and 124,000 bytes binds |
+| Case | Measurement                                                                                | Reading                                                                                           |
+| ---- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| 7.a  | a proposer receives its own block's fees: fees paid against fees received for its own load | supports if the net fee is zero                                                                   |
+| 7.b  | search for a further binding limit on a proposer's own block content                       | falsifies "bounded only by" if any limit other than per-block gas, zk gas and 124,000 bytes binds |
 
 ## COST-C-8
 

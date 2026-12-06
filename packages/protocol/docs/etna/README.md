@@ -98,9 +98,10 @@ The Etna block-production and validation rules are in
   for h and for every block whose successor has a different signing set, which
   can be every block, with up to 128 signatures each; every other block is
   bound to those through the headers' `last_block_id` links.
-- **Fees:** all L2 base fees and tips go to each block's beneficiary. Forced
-  inclusion fees stay in the Inbox, and anyone may sweep its ETH balance to the
-  fixed DAO treasury. Landing earns no protocol reward.
+- **Fees:** a staked proposer chooses who receives its block's base fees and tips.
+  When the fallback keys sign, the L2 DAO treasury receives them. Staking penalties also go
+  to that treasury after any double-sign bounty. Forced inclusion fees stay in the Inbox,
+  and anyone may sweep its ETH balance to the L1 DAO treasury. Landing earns no protocol reward.
 - **Staking and economic security:** stake is TAIKO bridged to L2 and held by
   `EtnaStaking`, an upgradeable L2 contract the DAO owns. A bond holds one of
   n_max ≤ 128 seats while it has no exit set and at least minStake, unless
