@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: fa70c0167a587a0f3db559d8c3573c1f321ca585
+          ref: b3c993b803794f09b50314e5e08f10e85035154f
 
       - name: Authenticate to Google Cloud (Workload Identity)
         id: auth
@@ -75,9 +75,9 @@ jobs:
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
-            type=raw,value=sha-fa70c01
+            type=raw,value=sha-b3c993b
           labels: |
-            org.opencontainers.image.revision=fa70c0167a587a0f3db559d8c3573c1f321ca585
+            org.opencontainers.image.revision=b3c993b803794f09b50314e5e08f10e85035154f
 
       - name: Build and push by digest
         id: build
@@ -146,9 +146,9 @@ jobs:
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
-            type=raw,value=sha-fa70c01
+            type=raw,value=sha-b3c993b
           labels: |
-            org.opencontainers.image.revision=fa70c0167a587a0f3db559d8c3573c1f321ca585
+            org.opencontainers.image.revision=b3c993b803794f09b50314e5e08f10e85035154f
 
       - name: Authenticate to Google Cloud (Workload Identity)
         id: auth
