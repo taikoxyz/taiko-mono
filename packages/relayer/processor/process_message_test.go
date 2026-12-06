@@ -1174,3 +1174,128 @@ func TestGenerateEncodedSignalProofRejectsAnL1ReorgAfterTheWait(t *testing.T) {
 	assert.True(t, isTransientProcessMessageError(err))
 	assert.Nil(t, encoded)
 }
+
+type signalProofRevert string
+
+func (e signalProofRevert) Error() string  { return "execution reverted" }
+func (e signalProofRevert) ErrorData() any { return string(e) }
+
+type proofCheckingBridge struct {
+	mock.Bridge
+	received bool
+	proof    []byte
+}
+
+func (b *proofCheckingBridge) IsMessageReceived(
+	_ *bind.CallOpts, _ bridge.IBridgeMessage, proof []byte,
+) (bool, error) {
+	b.proof = proof
+	return b.received, nil
+}
+
+type claimEstimatingL2 struct {
+	*l2Chain
+	estimateErr error
+}
+
+func (c *claimEstimatingL2) EstimateGas(context.Context, ethereum.CallMsg) (uint64, error) {
+	return 1, c.estimateErr
+}
+
+func TestProcessMessageRebuildsAStaleProof(t *testing.T) {
+	for _, stage := range []string{"preflight", "estimate", "receipt", "checkpoint upgrade"} {
+		t.Run(stage, func(t *testing.T) {
+			p, l2, l1, rpc := etnaFixture()
+			caller := &recordingCaller{}
+			p.srcEthClient = l1
+			p.srcCaller = caller
+			dest := &claimEstimatingL2{l2Chain: l2}
+			p.destEthClient = dest
+			bridge := &proofCheckingBridge{received: true}
+			p.destBridge = bridge
+			q := &recordingQueue{}
+			p.queue = q
+			txManager := &receiptTxManager{receipt: &types.Receipt{Status: types.ReceiptStatusSuccessful}}
+			p.txmgr = txManager
+
+			checkpointHeight := testAnchorBase + 3
+
+			switch stage {
+			case "preflight":
+				bridge.received = false
+			case "estimate":
+				dest.estimateErr = errors.New("execution reverted")
+			case "receipt":
+				txManager.receipt.Status = types.ReceiptStatusFailed
+			case "checkpoint upgrade":
+				bridge.received = false
+
+				forkAt(l2, len(l2.headers))
+
+				p.eventRepo = &mock.EventRepository{
+					CheckpointSyncedEventByBlockNumberOrGreaterFunc: func(
+						context.Context, uint64, uint64, uint64,
+					) (*relayer.Event, error) {
+						return &relayer.Event{BlockID: checkpointHeight}, nil
+					},
+				}
+			}
+
+			rpc.verifySignal = func(data []byte) error {
+				assert.Contains(t, common.Bytes2Hex(data), common.Bytes2Hex(bridge.proof))
+				return signalProofRevert("0xf297591c") // SS_CHECKPOINT_NOT_FOUND()
+			}
+
+			event := newProcessMessageEvent(0)
+			event.Raw.BlockNumber = testAnchorBase + 2
+			body, err := json.Marshal(queue.QueueMessageSentBody{Event: event, ID: 1})
+			require.NoError(t, err)
+
+			ctx := testContext(t)
+			msg := queue.Message{Body: body}
+			requeue, retries, err := p.processMessage(ctx, msg)
+			require.Error(t, err)
+			p.handleProcessMessageResult(ctx, msg, requeue, retries, err)
+			require.Equal(t, p.queueName()+"-transient", q.publishedQueue)
+			assert.Equal(t, 1, q.acked)
+			assert.Zero(t, q.nacked)
+
+			expiredProof := bridge.proof
+
+			if stage == "checkpoint upgrade" {
+				checkpointHeight++
+				rpc.checkpoints = map[uint64]bool{checkpointHeight: true}
+			} else {
+				timestamp := testEtnaTimestamp + 6 + 8191
+				delete(rpc.roots, testEtnaTimestamp+6)
+				rpc.roots[timestamp] = testRoot(4)
+				l2.headers = append(l2.headers,
+					etnaHeader(10, timestamp, testAnchorBase+4, testRoot(4)),
+					etnaHeader(11, timestamp+12, testAnchorBase+4, testRoot(4)),
+				)
+			}
+
+			bridge.received = true
+			dest.estimateErr = nil
+			txManager.receipt.Status = types.ReceiptStatusSuccessful
+
+			msg = queue.Message{Body: q.publishedBody}
+			requeue, retries, err = p.processMessage(ctx, msg)
+			require.NoError(t, err)
+			p.handleProcessMessageResult(ctx, msg, requeue, retries, err)
+			assert.Equal(t, 2, q.acked)
+			assert.NotEqual(t, expiredProof, bridge.proof)
+			assert.Equal(t, []string{"0x3eb", "0x3ec"}, caller.blocks)
+		})
+	}
+}
+
+func TestProcessMessageDoesNotRetryAnUnrelatedBridgeRevert(t *testing.T) {
+	p, l2, _, rpc := etnaFixture()
+	p.destEthClient = &claimEstimatingL2{l2Chain: l2, estimateErr: errors.New("execution reverted")}
+	rpc.verifySignal = func([]byte) error { return signalProofRevert("0xdeadbeef") }
+
+	_, err := p.sendProcessMessageCall(testContext(t), 1, newProcessMessageEvent(0), []byte{1})
+	require.EqualError(t, err, "execution reverted")
+	assert.False(t, isTransientProcessMessageError(err))
+}

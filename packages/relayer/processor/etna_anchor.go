@@ -19,11 +19,7 @@ const (
 	// later L2 block's fresher anchor prove it.
 	maxAnchorAge = 96
 
-	// etnaSettleSeconds is how much older than the L2 head the L2 block an Etna proof is built
-	// against must be. The L2 RPC may be several nodes behind one service, and a node that lags
-	// the one that served the head by a few blocks would not yet have the block's EIP-4788 entry:
-	// the claim's IsMessageReceived would fail and the message would be dead-lettered. Twelve
-	// seconds costs nothing against the minutes the L1 anchor lags.
+	// etnaSettleSeconds gives L2 RPC backends behind the head time to record the proof's root.
 	etnaSettleSeconds = 12
 
 	// maxSettledBlockLookback caps how far below the L2 head the search for a settled block goes.

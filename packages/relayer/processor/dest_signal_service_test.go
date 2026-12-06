@@ -1,6 +1,7 @@
 package processor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +40,7 @@ type etnaRPC struct {
 	checkpointWord  []byte
 	checkpointErr   error
 	checkpointCalls []uint64
+	verifySignal    func([]byte) error
 	beaconWord      []byte
 	roots           map[uint64]common.Hash
 }
@@ -88,6 +90,8 @@ func (c *etnaRPC) CallContract(_ context.Context, msg ethereum.CallMsg, number *
 
 func (c *etnaRPC) callSignalService(data []byte) ([]byte, error) {
 	switch {
+	case c.verifySignal != nil && bytes.HasPrefix(data, common.FromHex("0xce9d0820")):
+		return nil, c.verifySignal(data)
 	case common.Bytes2Hex(data) == "4446d266": // usesBeaconRoots()
 		c.flagCalls++
 

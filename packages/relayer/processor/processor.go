@@ -810,6 +810,7 @@ func isTransientProcessMessageError(err error) bool {
 		// The L1 block the proof was built at changed root after the wait checked it: an L1 reorg,
 		// or RPC backends that disagree. The next attempt waits for an anchor again.
 		errors.Is(err, proof.ErrStateRootMismatch) ||
+		errors.Is(err, errSignalProofRootUnavailable) ||
 		isTransientRPCError(err) ||
 		strings.Contains(err.Error(), "timeout") ||
 		strings.Contains(err.Error(), "i/o") ||

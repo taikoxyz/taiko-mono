@@ -11,7 +11,11 @@ import (
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/taikoxyz/taiko-mono/packages/relayer/bindings/bridge"
+	"github.com/taikoxyz/taiko-mono/packages/relayer/bindings/v4/signalservice"
 )
 
 // Cache the destination SignalService for a minute so waiting messages do not each poll the
@@ -19,10 +23,13 @@ import (
 const destSignalServiceCacheTTL = time.Minute
 
 var (
-	bridgeSignalServiceSelector = crypto.Keccak256([]byte("signalService()"))[:4]
-	usesBeaconRootsSelector     = crypto.Keccak256([]byte("usesBeaconRoots()"))[:4]
-	getCheckpointSelector       = crypto.Keccak256([]byte("getCheckpoint(uint48)"))[:4]
-	errEmptyContractResult      = errors.New("empty contract call result")
+	bridgeSignalServiceSelector   = crypto.Keccak256([]byte("signalService()"))[:4]
+	usesBeaconRootsSelector       = crypto.Keccak256([]byte("usesBeaconRoots()"))[:4]
+	getCheckpointSelector         = crypto.Keccak256([]byte("getCheckpoint(uint48)"))[:4]
+	errEmptyContractResult        = errors.New("empty contract call result")
+	errSignalProofRootUnavailable = errors.New("signal proof root is no longer available")
+	checkpointNotFoundSelector    = hexutil.Encode(crypto.Keccak256([]byte("SS_CHECKPOINT_NOT_FOUND()"))[:4])
+	invalidCheckpointSelector     = hexutil.Encode(crypto.Keccak256([]byte("SS_INVALID_CHECKPOINT()"))[:4])
 )
 
 // destSignalService is the SignalService that verifies the processor's proofs.
@@ -150,4 +157,47 @@ func (p *Processor) readDestinationWord(ctx context.Context, address common.Addr
 func isUnsupportedCallError(err error) bool {
 	return err != nil && (errors.Is(err, errEmptyContractResult) ||
 		strings.Contains(strings.ToLower(err.Error()), "execution reverted"))
+}
+
+// Bridge hides SignalService reverts. Check the proof directly before discarding the message.
+func (p *Processor) checkFailedSignalProof(
+	ctx context.Context,
+	event *bridge.BridgeMessageSent,
+	proof []byte,
+	claimErr error,
+) error {
+	if len(proof) == 0 || isTransientProcessMessageError(claimErr) {
+		return claimErr
+	}
+
+	service, err := p.destSignalService(ctx)
+	if err == nil && service.address != (common.Address{}) {
+		contractABI, abiErr := signalservice.SignalServiceMetaData.GetAbi()
+		if abiErr != nil {
+			return claimErr
+		}
+
+		data, packErr := contractABI.Pack("verifySignalReceived",
+			event.Message.SrcChainId, event.Raw.Address, event.MsgHash, proof)
+		if packErr != nil {
+			return claimErr
+		}
+
+		_, err = p.destEthClient.CallContract(ctx, ethereum.CallMsg{To: &service.address, Data: data}, nil)
+	}
+
+	var reverted rpc.DataError
+	if errors.As(err, &reverted) {
+		data, _ := reverted.ErrorData().(string)
+		switch strings.ToLower(data) {
+		case checkpointNotFoundSelector, invalidCheckpointSelector:
+			return fmt.Errorf("%w: %w", errSignalProofRootUnavailable, claimErr)
+		}
+	}
+
+	if err != nil && isTransientProcessMessageError(err) {
+		return err
+	}
+
+	return claimErr
 }

@@ -323,7 +323,7 @@ func (p *Processor) sendProcessMessageCall(
 
 		relayer.MessagesNotReceivedOnDestChain.Inc()
 
-		return nil, errors.New("message not received")
+		return nil, p.checkFailedSignalProof(ctx, event, proof, errors.New("message not received"))
 	}
 
 	baseFee, blockGasLimit, err := p.getBaseFeeAndBlockGasLimit(ctx)
@@ -411,7 +411,7 @@ func (p *Processor) sendProcessMessageCall(
 		Data: data,
 	})
 	if err != nil {
-		return nil, err
+		return nil, p.checkFailedSignalProof(ctx, event, proof, err)
 	}
 
 	// The RPC may have estimated against a newer block with a different gas limit.
@@ -478,7 +478,7 @@ func (p *Processor) sendProcessMessageCall(
 			"srcTxHash", event.Raw.TxHash.Hex(),
 			"status", receipt.Status)
 
-		return nil, errTxReverted
+		return nil, p.checkFailedSignalProof(ctx, event, proof, errTxReverted)
 	}
 
 	relayer.MessageSentEventsProcessed.Inc()
