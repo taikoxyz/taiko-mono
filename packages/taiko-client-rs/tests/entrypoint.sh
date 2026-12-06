@@ -196,7 +196,7 @@ if [[ " $dependencies " == *' lander-anvil-image '* ]]; then
     export LANDER_ANVIL_IMAGE=${LANDER_ANVIL_IMAGE:-ghcr.io/foundry-rs/foundry:v1.8.5}
     prepare_image "$LANDER_ANVIL_IMAGE"
 fi
-default_el_image=alethia-reth:etna-e390d5c342d22beaceb7d32f6382a8b75eace9ae
+default_el_image=alethia-reth:etna-7811db14abd555119b006b09d17ad8bd4f8a8747
 if [[ " $dependencies " == *' reth-image '* ]]; then
     # The Linux EL helper can extract the pinned binary from this image after it is prepared.
     if [[ -z "${ALETHIA_RETH_IMAGE:-}" ]]; then

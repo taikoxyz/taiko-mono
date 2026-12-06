@@ -11,7 +11,7 @@ if [[ -n "${ETNA_EL_BIN:-}" ]]; then
   test -x "$ETNA_EL_BIN"
   exit 0
 fi
-TASK_PINNED_REVISION=e390d5c342d22beaceb7d32f6382a8b75eace9ae
+TASK_PINNED_REVISION=7811db14abd555119b006b09d17ad8bd4f8a8747
 linux_arch() {
   case "$1" in
     x86_64|amd64) echo amd64 ;;
