@@ -1,6 +1,6 @@
 import EtnaModel.Common
 
-/-! Executable validator-state arithmetic from CometBFT v0.40.0:
+/-! Executable validator-state arithmetic from CometBFT v0.40.1:
 types/validator_set.go, types/validator.go, state/state.go and state/execution.go.
 Keys and their authenticated secp256k1eth addresses are decoded inputs. Hashing the
 snapshot is a separate adapter; no Go execution or ABI/Keccak refinement is assumed. -/

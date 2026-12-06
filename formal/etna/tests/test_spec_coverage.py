@@ -89,7 +89,7 @@ class PinnedSourceTests(unittest.TestCase):
     def test_pin_metadata_is_validated(self):
         for key, _ in PINS:
             for field, bad, diagnostic in [('commit', 'abc', 'full Git commit'),
-                                           ('commit', '0'*40, 'identify the #22425 main merge'),
+                                           ('commit', '0'*40, 'identify the reviewed Etna specification'),
                                            ('revision', 'yesterday', 'ISO revision date'),
                                            ('sha256', 'xyz', 'digest mismatch')]:
                 with self.subTest(key=key, field=field, bad=bad), self.assertRaisesRegex(ValueError, diagnostic):

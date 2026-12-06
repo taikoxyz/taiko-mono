@@ -12,7 +12,7 @@ and derived: the proof uses an induction principle or a derived Etna theorem) an
 The role text is not trusted: the proof audit (scripts/EtnaAudit.lean, checkContract)
 checks each `property`/`supporting` role both ways against the kernel type and proof term.
 
-The authorities in current-coverage.json (PR #22425, merged as CURRENT_COMMIT) are checked
+The authorities in current-coverage.json (pinned at CURRENT_COMMIT) are checked
 byte for byte in the working tree. Every theorem cites at least one of their clauses.
 """
 import argparse
@@ -32,8 +32,8 @@ ANCHORLESS_PATH = SPEC_DIR+'/ANCHORLESS.md'
 SWITCH_PATH = SPEC_DIR+'/SWITCH.md'
 INDEX_PATH = SPEC_DIR+'/rules/INDEX.md'
 CONFIG = 'current-coverage.json'
-CURRENT_COMMIT = 'e740a4f64ca7d30d7119142cc520184440537470'
-CURRENT_REVISION = '2026-11-30'
+CURRENT_COMMIT = '1f7541387d83317da89890bc1e62d60a7a5048c1'
+CURRENT_REVISION = '2026-12-06'
 SOURCE_INPUTS = (('source', 'spec', SPEC_PATH, 'current_en'),
                  ('acceptance_source', 'acceptance', ACCEPTANCE_PATH, 'current_acceptance'),
                  ('anchorless_source', 'anchorless', ANCHORLESS_PATH, 'current_anchorless'),
@@ -127,7 +127,7 @@ def pinned_text(repo, pin, path, label):
     if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', pin.get('revision', '')):
         raise ValueError(f'the {label} source requires an ISO revision date')
     if commit != CURRENT_COMMIT or pin['revision'] != CURRENT_REVISION:
-        raise ValueError(f'{label} source pin must identify the #22425 main merge ({CURRENT_COMMIT})')
+        raise ValueError(f'{label} source pin must identify the reviewed Etna specification ({CURRENT_COMMIT})')
     data = (repo/path).read_bytes()
     if digest(data) != pin.get('sha256'):
         raise ValueError(f'{label} digest mismatch: {path} differs from the reviewed revision '
@@ -241,7 +241,7 @@ def main():
     args = parser.parse_args()
     try:
         rows = inventory(args.root, args.repo)
-        print(f'Validated {len(rows)} #22425 clauses (SPEC/ACCEPTANCE/ANCHORLESS/SWITCH): '
+        print(f'Validated {len(rows)} Etna clauses (SPEC/ACCEPTANCE/ANCHORLESS/SWITCH): '
               +str(dict(Counter(r['status'] for r in rows))))
         return 0
     except (ValueError,KeyError,OSError,TypeError) as exc:

@@ -1,8 +1,8 @@
 # Concrete validator-state semantics
 
-The model is based on CometBFT **v0.40.0**, commit
-`0880b4d378f347ab16e54ec677ff50d803f37d62`. Its Etna authority is the #22425 merge
-`e740a4f64ca7d30d7119142cc520184440537470`. The accepted stock evidence-pool limitation is
+The model is based on CometBFT **v0.40.1**, commit
+`22a34944f1b94d090d8a485433716cea8029a596`. Its Etna authority is the Etna v0.40.1 specification
+`1f7541387d83317da89890bc1e62d60a7a5048c1`. The accepted stock evidence-pool limitation is
 outside this arithmetic model.
 
 The app computes the validator state per height and commits it in `app_hash` (SYNC-9-5c,
@@ -21,9 +21,9 @@ advances it once per block.
 | `genesis`                 | `state/state.go` `MakeGenesisState`: NewValidatorSet includes one increment; NextValidators increments once more; logical origin may exceed zero                                                      |
 | `commit`                  | `state/execution.go` `updateState`: update a copy of NextValidators, increment it once, shift old NextValidators to Validators and old Validators to LastValidators                                   |
 
-References: [validator sets](https://github.com/cometbft/cometbft/blob/0880b4d378f347ab16e54ec677ff50d803f37d62/types/validator_set.go),
-[genesis](https://github.com/cometbft/cometbft/blob/0880b4d378f347ab16e54ec677ff50d803f37d62/state/state.go),
-[commit transition](https://github.com/cometbft/cometbft/blob/0880b4d378f347ab16e54ec677ff50d803f37d62/state/execution.go).
+References: [validator sets](https://github.com/cometbft/cometbft/blob/22a34944f1b94d090d8a485433716cea8029a596/types/validator_set.go),
+[genesis](https://github.com/cometbft/cometbft/blob/22a34944f1b94d090d8a485433716cea8029a596/state/state.go),
+[commit transition](https://github.com/cometbft/cometbft/blob/22a34944f1b94d090d8a485433716cea8029a596/state/execution.go).
 
 ## What is proved
 
@@ -49,7 +49,7 @@ a Go arithmetic panic are refused rather than represented as an accepted commit.
 `tests/ValidatorState.lean` kernel-checks literal numerical outputs. The
 reference program `tests/reference/comet_validator_state.go` was run against the
 pinned, unmodified Go module; its recorded output is beside it. To reproduce after
-installing the module, run the reference program from the v0.40.0 Go module directory.
+installing the module, run the reference program from the v0.40.1 Go module directory.
 This optional reference run is separate from the dependency-free Lean gates.
 
 For powers 3 and 1 (addresses 2 and 1), genesis produces priorities [-1,1] with

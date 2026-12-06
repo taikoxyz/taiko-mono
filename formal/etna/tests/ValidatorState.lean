@@ -37,7 +37,7 @@ example : normalize [⟨10,2,3,-9⟩,⟨20,1,1,2⟩] =
     some [⟨10,2,3,-2⟩,⟨20,1,1,3⟩] := by decide +kernel
 example : clip (maxInt+1) = maxInt ∧ clip (minInt-1) = minInt := by decide +kernel
 
--- Literal outputs from stock v0.40.0: normalization runs again at each height.
+-- Literal outputs from stock v0.40.1: normalization runs again at each height.
 def historical : ValSet := ⟨[⟨3,3,3,5⟩,⟨2,2,2,6⟩,⟨1,1,1,-6⟩],some 3⟩
 example : ((increment historical 1).bind fun s => increment s 1) =
     some ⟨[⟨3,3,3,0⟩,⟨2,2,2,2⟩,⟨1,1,1,-2⟩],some 3⟩ := by decide +kernel

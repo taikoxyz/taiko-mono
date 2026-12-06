@@ -2,7 +2,7 @@
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
 `ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[the #22425 main merge, `e740a4f64`](https://github.com/taikoxyz/taiko-mono/commit/e740a4f64ca7d30d7119142cc520184440537470).
+[the reviewed Etna specification, `1f7541387`](https://github.com/taikoxyz/taiko-mono/commit/1f7541387d83317da89890bc1e62d60a7a5048c1).
 [`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
@@ -290,7 +290,7 @@ contracts, the client and the guests remains open.
   They slash at the last admissible block, reject a report one block later after the withdraw,
   reject a cross-round pair and show every premise satisfiable.
 
-- [`ValidatorState`](EtnaModel/ValidatorState.lean) is the CometBFT v0.40.0 validator-state
+- [`ValidatorState`](EtnaModel/ValidatorState.lean) is the CometBFT v0.40.1 validator-state
   arithmetic the app commits in `app_hash`; see [the validator-state report](reports/validator-state.md).
 - [`Forced`](EtnaModel/Forced.lean) models the rule each block applies to the forced-inclusion
   queue head (7.2) and runs of one generation's blocks. `step` takes the origin record of the

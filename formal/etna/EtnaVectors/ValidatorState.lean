@@ -1,7 +1,7 @@
 import EtnaModel.ValidatorState
 import EtnaVectors.Json
 
-/-! Executable CometBFT v0.40.0 validator-state vectors (`testdata/etna_current_conformance`):
+/-! Executable CometBFT v0.40.1 validator-state vectors (`testdata/etna_current_conformance`):
 genesis and per-height commits of `ValidatorState`, the replica a validator-state hash commits to
 (appendix A). Key numbers denote distinct valid consensus keys whose addresses ascend with the
 number, so the model's address order is the consumer's. -/
@@ -51,7 +51,7 @@ def vector (name : String) (origin : Nat) (members : List (Nat × Nat))
 def file : String :=
   jObj [
     ("schema",jStr "etna-current-validator-state-1"),
-    ("cometbft",jStr "v0.40.0"),
+    ("cometbft",jStr "v0.40.1"),
     ("model",jStr "Etna.Design.ValidatorState.genesis, Etna.Design.ValidatorState.commit"),
     ("keyMeaning",jStr "Distinct valid consensus keys; a consumer assigns key numbers in ascending address order. Members are [key, power, priority]; proposer is a key number."),
     ("vectors",jArr [

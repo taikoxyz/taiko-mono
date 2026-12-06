@@ -3,33 +3,33 @@
   "scope": "conditional decoded specification property only",
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
-    "revision": "2026-11-30",
-    "commit": "e740a4f64ca7d30d7119142cc520184440537470",
-    "sha256": "9e9c6b0ac263b34ece41eb2bb04bde46b3f696cc814216eb72055ee60a1d8b91"
+    "revision": "2026-12-06",
+    "commit": "1f7541387d83317da89890bc1e62d60a7a5048c1",
+    "sha256": "c3d400aac59b2cb100b08186a5faeaa6bb1a7d2ee20021eff488d9b1fde059d5"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
-    "revision": "2026-11-30",
-    "commit": "e740a4f64ca7d30d7119142cc520184440537470",
-    "sha256": "1d4a352cec2c946cd4fa5895ae8fc602570a0258863b39d03ed29ef73aa0a902"
+    "revision": "2026-12-06",
+    "commit": "1f7541387d83317da89890bc1e62d60a7a5048c1",
+    "sha256": "a560fbb6f66181b59e47f979d289332cd6804fde599bdbd6ec37c6cb236e0fee"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
-    "revision": "2026-11-30",
-    "commit": "e740a4f64ca7d30d7119142cc520184440537470",
+    "revision": "2026-12-06",
+    "commit": "1f7541387d83317da89890bc1e62d60a7a5048c1",
     "sha256": "eb6f3738ebf51f724bbc5aae5c628eddd0229ce918ef222e2552b1582a5bc212"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
-    "revision": "2026-11-30",
-    "commit": "e740a4f64ca7d30d7119142cc520184440537470",
+    "revision": "2026-12-06",
+    "commit": "1f7541387d83317da89890bc1e62d60a7a5048c1",
     "sha256": "8a74a2ff1f2e2d0f530b6193d13729771c60100a4a9cd44d4e6ebc70821afb12"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
-    "revision": "2026-11-30",
-    "commit": "e740a4f64ca7d30d7119142cc520184440537470",
-    "sha256": "4a2c01aaeb214e0c054d0a33b6b1692010bbef1436d3081e0593352bd91a4d2c"
+    "revision": "2026-12-06",
+    "commit": "1f7541387d83317da89890bc1e62d60a7a5048c1",
+    "sha256": "ee26ccf8bc7a6777fea92fe3a73ee306dfaaf5c35092caccca045d579de79006"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
@@ -63,7 +63,7 @@
       "description": "Two commits that pass the guest’s commit check for one weighted member list have common signing members holding more than one third of its total voting power.",
       "assumptions": ["weighted_quorum"],
       "evidence": {
-        "CURRENT_EN-0ba9f1db9d9ab96f": [
+        "CURRENT_EN-a99589378d97c9be": [
           "Etna.Design.PerBlockGuest.validCommits_overlap"
         ]
       }

@@ -11,8 +11,8 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-2ccbaebc6cd5620b", "CURRENT_EN-b367efd3ad226ecc"],
-      "scope": "Concrete CometBFT v0.40.0 decoded validator-state arithmetic and per-height replay. Exact result: commit_pipeline. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
+      "sources": ["CURRENT_EN-2ccbaebc6cd5620b", "CURRENT_EN-49423408723923ad"],
+      "scope": "Concrete CometBFT v0.40.1 decoded validator-state arithmetic and per-height replay. Exact result: commit_pipeline. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
     },
     {
       "module": "EtnaProofs.ValidatorState",
@@ -23,8 +23,8 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-2ccbaebc6cd5620b", "CURRENT_EN-b367efd3ad226ecc"],
-      "scope": "Concrete CometBFT v0.40.0 decoded validator-state arithmetic and per-height replay. Exact result: hplus2. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
+      "sources": ["CURRENT_EN-2ccbaebc6cd5620b", "CURRENT_EN-49423408723923ad"],
+      "scope": "Concrete CometBFT v0.40.1 decoded validator-state arithmetic and per-height replay. Exact result: hplus2. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
     },
     {
       "module": "EtnaProofs.ValidatorState",
@@ -35,8 +35,8 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-b367efd3ad226ecc"],
-      "scope": "Concrete CometBFT v0.40.0 decoded validator-state arithmetic and per-height replay. Exact result: replay_append. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
+      "sources": ["CURRENT_EN-49423408723923ad"],
+      "scope": "Concrete CometBFT v0.40.1 decoded validator-state arithmetic and per-height replay. Exact result: replay_append. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
     },
     {
       "module": "EtnaProofs.ValidatorState",
@@ -47,8 +47,8 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-b367efd3ad226ecc"],
-      "scope": "Concrete CometBFT v0.40.0 decoded validator-state arithmetic and per-height replay. Exact result: replay_height. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
+      "sources": ["CURRENT_EN-49423408723923ad"],
+      "scope": "Concrete CometBFT v0.40.1 decoded validator-state arithmetic and per-height replay. Exact result: replay_height. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
     },
     {
       "module": "EtnaProofs.L2Staking",
@@ -363,7 +363,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-815a7c445c5ef5d3"
+        "CURRENT_EN-1b5ceb78b7e5f2ca"
       ],
       "scope": "The packed bytes encode the ordered cut leaves uniquely without an array offset or length word."
     },
@@ -377,7 +377,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-815a7c445c5ef5d3"
+        "CURRENT_EN-1b5ceb78b7e5f2ca"
       ],
       "scope": "Equality of the four-word Solidity preimages fixes the EL hash, Comet hash and FI cursor."
     },
@@ -391,7 +391,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-815a7c445c5ef5d3"
+        "CURRENT_EN-1b5ceb78b7e5f2ca"
       ],
       "scope": "Equality of the five-word outer ABI preimages fixes the inner packed digest."
     },
@@ -696,7 +696,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-d8115e739dafa920", "CURRENT_EN-bdb26df368637106"],
+      "sources": ["CURRENT_EN-d8115e739dafa920", "CURRENT_EN-c6909d5f75856566"],
       "scope": "At a non-origin checkpoint the parent and next signing sets open the authenticated header, or use the fixed origin set where it applies. The second successor uses the authenticated EL state and its anchor."
     },
     {
@@ -720,7 +720,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-0ba9f1db9d9ab96f"],
+      "sources": ["CURRENT_EN-a99589378d97c9be"],
       "scope": "Every counted key is a member with a valid precommit for the exact commit identity."
     },
     {
@@ -732,7 +732,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-0ba9f1db9d9ab96f"],
+      "sources": ["CURRENT_EN-a99589378d97c9be"],
       "scope": "Accepted commits exceed the strict two-thirds power threshold under the selected set."
     },
     {
@@ -744,7 +744,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-0ba9f1db9d9ab96f", "CURRENT_EN-d8115e739dafa920"],
+      "sources": ["CURRENT_EN-a99589378d97c9be", "CURRENT_EN-d8115e739dafa920"],
       "scope": "The signing set comparison uses the keys and their powers, independent of order."
     },
     {
@@ -756,7 +756,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-0ba9f1db9d9ab96f", "CURRENT_EN-d8115e739dafa920"],
+      "sources": ["CURRENT_EN-a99589378d97c9be", "CURRENT_EN-d8115e739dafa920"],
       "scope": "A successful boundary check of a required commit supplies an accepted decoded certificate."
     },
     {
@@ -768,7 +768,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-0ba9f1db9d9ab96f"],
+      "sources": ["CURRENT_EN-a99589378d97c9be"],
       "scope": "Two commits that pass the guest’s check for one signing set share signing members with over one third of its power."
     },
     {
@@ -780,7 +780,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-d8115e739dafa920", "CURRENT_EN-0ba9f1db9d9ab96f"],
+      "sources": ["CURRENT_EN-d8115e739dafa920", "CURRENT_EN-a99589378d97c9be"],
       "scope": "In an accepted landing over (p,h], every block’s validator hashes commit the sets the landing derives for it and its successor. Each block is an ancestor, through last-block hashes, of a block at or above it whose commit passes validCommit for that block’s set, which signs every height between."
     },
     {
@@ -807,7 +807,7 @@
       "role": "property",
       "sources": [
         "CURRENT_EN-d8115e739dafa920",
-        "CURRENT_EN-bdb26df368637106"
+        "CURRENT_EN-c6909d5f75856566"
       ],
       "scope": "Each index has height p + 1 + index and the next block, when present, links to this block’s Comet hash."
     },
@@ -826,7 +826,7 @@
         "CURRENT_EN-5a9ec60d4802ed5e",
         "CURRENT_EN-c3a423f77429eddf",
         "CURRENT_EN-d8115e739dafa920",
-        "CURRENT_EN-0ba9f1db9d9ab96f"
+        "CURRENT_EN-a99589378d97c9be"
       ],
       "scope": "Across consecutive accepted landings from the generation origin, every landed block is covered as in accepted_landing_covered, with PerBlockCommittee.signingSet read from the landed blocks’ own post-states as the set function."
     },
@@ -986,7 +986,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-815a7c445c5ef5d3",
+        "CURRENT_EN-1b5ceb78b7e5f2ca",
         "CURRENT_EN-b016de76dbc0a211"
       ],
       "scope": "Derives LandingCutBinding from injective bounded encodings and the separate transaction-local Keccak assumptions."
@@ -1135,7 +1135,7 @@
         "CURRENT_EN-8d4e69da306a2092",
         "CURRENT_EN-2e7fa6e510a4d3cb",
         "CURRENT_EN-d8115e739dafa920",
-        "CURRENT_EN-bdb26df368637106"
+        "CURRENT_EN-c6909d5f75856566"
       ],
       "scope": "At actual c the guest cut has the saved EL hash, Comet hash and FI cursor. The remaining h − c blocks link to c, the FI run resumes at the actual head and consumes exactly the interval to the new head. The joint run preserves the previous records and SignalService checkpoints and makes the new root readable by the Bridge."
     },
