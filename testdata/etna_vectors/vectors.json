@@ -549,7 +549,7 @@
     }
   ],
   "val_state_chains": {
-    "cometbft": "v0.40.0",
+    "cometbft": "v0.40.1",
     "keys": [
       {
         "name": "c1",

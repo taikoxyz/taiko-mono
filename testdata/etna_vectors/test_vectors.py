@@ -1433,7 +1433,7 @@ class VectorsTest(unittest.TestCase):
 
     def test_validator_state_chain_keys(self):
         section = V["val_state_chains"]
-        self.assertEqual(section["cometbft"], "v0.40.0")
+        self.assertEqual(section["cometbft"], "v0.40.1")
         self.assertEqual([k["name"] for k in section["keys"]], [f"c{i}" for i in range(1, 13)])
         for i, key in enumerate(section["keys"], start=1):
             self.assertEqual(int(key["private_key"], 16), 0xC0 + i)
@@ -1444,7 +1444,7 @@ class VectorsTest(unittest.TestCase):
             self.assertEqual(key["ck_addr"], "0x" + eth_address(point))
 
     def test_validator_state_chain_replay(self):
-        """Every state is what valset_model's reading of CometBFT v0.40.0 gives, events included."""
+        """Every state is what valset_model's reading of CometBFT v0.40.1 gives, events included."""
         section = V["val_state_chains"]
         address = {k["name"]: k["ck_addr"][2:] for k in section["keys"]}
         self.assertEqual(
@@ -2008,7 +2008,7 @@ class VectorsTest(unittest.TestCase):
                 ),
                 name,
             )
-        # Each field at its largest value that CometBFT v0.40.0 can sign: int64 height, int32
+        # Each field at its largest value that CometBFT v0.40.1 can sign: int64 height, int32
         # round, uint32 part count, and the last second protobuf's Timestamp can represent.
         self.assertEqual(
             by_name(cases, "max_values")["vote"],

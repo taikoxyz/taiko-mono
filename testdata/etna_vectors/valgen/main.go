@@ -1,5 +1,5 @@
 // Command valgen computes Etna validator-state vectors (spec appendix A, ENC-A-29a) with stock
-// CometBFT v0.40.0.
+// CometBFT v0.40.1.
 //
 // It reads on stdin
 //
