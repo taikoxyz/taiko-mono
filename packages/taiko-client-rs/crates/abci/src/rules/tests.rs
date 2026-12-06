@@ -803,15 +803,6 @@ fn v1_proposer_receives_all_basefees() {
 }
 
 #[test]
-fn v1_all_engine_builds_are_byte_bounded() {
-    let header = non_genesis_expected();
-    for tx_list in [None, Some(Bytes::new())] {
-        let attrs = payload_attributes(&header, B256::ZERO, tx_list);
-        assert_eq!(serde_json::to_value(attrs).unwrap()["maxBlockBytes"], 124000);
-    }
-}
-
-#[test]
 fn v1_domain_matches_schema4_vector() {
     let mut params = devnet();
     params.inbox = Address::repeat_byte(0x11);

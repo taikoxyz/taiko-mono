@@ -501,10 +501,11 @@ fn candidate_anchor(
 
 /// Rejects raw execution blocks above the block size bound (CONS-3.4-13).
 pub fn check_execution_size(block: &crate::ExecutionBlock) -> Result<(), Rejection> {
+    use alethia_reth_primitives::etna::ETNA_MAX_BLOCK_BYTES;
     use alloy_rlp::Encodable;
-    let bytes = block.length();
-    if bytes > 124_000 {
-        return Err(Rejection::BlockSizeBound { bytes, max: 124_000 });
+    let (bytes, max) = (block.length(), ETNA_MAX_BLOCK_BYTES as usize);
+    if bytes > max {
+        return Err(Rejection::BlockSizeBound { bytes, max });
     }
     Ok(())
 }

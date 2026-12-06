@@ -256,7 +256,6 @@ impl Engine for ObservedEngine {
         p: B256,
         a: TaikoPayloadAttributes,
     ) -> Result<ExecutionBlock, EngineError> {
-        assert_eq!(a.max_block_bytes, Some(124_000), "every production Etna build is capped");
         self.attempts.fetch_add(1, Ordering::SeqCst);
         if self.unknown_execution.load(Ordering::SeqCst) {
             return Err(EngineError::ErrorReply {

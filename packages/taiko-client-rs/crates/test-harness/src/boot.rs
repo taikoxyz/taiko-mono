@@ -36,7 +36,7 @@ use crate::{
 /// Default anvil image (override with `ANVIL_IMAGE`), pinned like `tests/entrypoint.sh`'s.
 const ANVIL_IMAGE: &str = "ghcr.io/foundry-rs/foundry:v1.5.1";
 /// Image `tests/entrypoint.sh` builds from the pinned EL source (override: `ALETHIA_RETH_IMAGE`).
-pub(crate) const RETH_IMAGE: &str = "alethia-reth:etna-ab832105677ee3f594c600ea5838d793aec2a0c5";
+pub(crate) const RETH_IMAGE: &str = "alethia-reth:etna-e390d5c342d22beaceb7d32f6382a8b75eace9ae";
 /// Default CometBFT image (override with `COMETBFT_IMAGE`).
 const COMETBFT_IMAGE: &str = "cometbft/cometbft:v0.40.0@sha256:0703fb881dac0987c8e41a5810cc09dbcb503bb59ac91705f6936c4b972ac798";
 

@@ -489,8 +489,6 @@ pub fn payload_attributes(
         parent_beacon_block_root: Some(e.parent_beacon_block_root),
         anchor_transaction: None,
     });
-    // The EL enforces the block size bound measured as `check_execution_size` does.
-    attrs.max_block_bytes = Some(124_000);
     attrs.l1_origin.build_payload_args_id =
         alethia_reth_primitives::payload::builder::payload_id_taiko(
             &e.parent_hash,

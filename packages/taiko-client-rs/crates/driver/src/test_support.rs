@@ -70,7 +70,6 @@ pub(crate) fn sample_payload(block_number: u64) -> TaikoPayloadAttributes {
         block_metadata,
         l1_origin,
         anchor_transaction: None,
-        max_block_bytes: None,
     }
 }
 

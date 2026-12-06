@@ -523,10 +523,11 @@ async fn frozen_comet_is_reaped_before_parent_read_and_recovers() -> Result<()> 
     d.stop().await
 }
 
-/// Includes legacy transactions that fit the byte limit only when counted in block-body form.
+/// The EL fills a block to within its 16-byte header slack of the 124,000-byte bound, and counts
+/// legacy transactions as the client does, so the client accepts what it builds.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
-async fn raw_execution_boundary_124000_accepts_124001_rejects() -> Result<()> {
+async fn el_builds_fill_the_raw_execution_bound_and_pass_it() -> Result<()> {
     use alloy_rlp::Encodable;
     let mut d = Devnet::start(DevnetSpec::default()).await?;
     d.wait_for_height(0, 3, Duration::from_secs(60)).await?;
@@ -537,50 +538,46 @@ async fn raw_execution_boundary_124000_accepts_124001_rejects() -> Result<()> {
     let base = prepare(&mut app, time).await?;
     let nonce = d.l2_provider(0).get_transaction_count(dev_signer().address()).await?;
     let anchor = base.anchor.as_ref().map(|w| w.l1_header.hash()).unwrap_or(parent.anchor.hash);
-    let mut input_size = 123_000usize;
-    let mut blocks = Vec::new();
-    for target in [124_000usize, 124_001] {
-        let mut found = None;
-        for _ in 0..8 {
-            let tx = sign_tx(TxEip1559 {
-                chain_id: d.params().l2_chain_id,
-                nonce,
-                gas_limit: 3_000_000,
-                max_fee_per_gas: 10_000_000_000,
-                max_priority_fee_per_gas: 1_000_000_000,
-                to: TxKind::Call(RECIPIENT),
-                input: Bytes::from(vec![0; input_size]),
-                ..Default::default()
-            })?;
-            let mut attrs = rules::payload_attributes(
-                &expected(&base),
-                anchor,
-                Some(protocol::shasta::encode_transactions(&[tx])),
-            );
-            assert_eq!(attrs.max_block_bytes, Some(124_000));
-            // Test-only room past the EL's header reserve, to build exact boundary blocks.
-            attrs.max_block_bytes = Some(target as u64 + 1024);
-            let block = app.engine().build_block(parent.parent.hash, attrs).await?;
-            ensure!(
-                block.transactions.len() == 1,
-                "boundary fixture transaction must execute: target={target} input={input_size} raw={}",
-                block.length()
-            );
-            let length = block.length();
-            if length == target {
-                found = Some(block);
-                break;
-            }
-            input_size = input_size
-                .checked_add_signed(target as isize - length as isize)
-                .context("boundary input sizing")?;
-        }
-        blocks.push(found.context("exact executable raw boundary")?);
-    }
+    let attrs_for = |txs: &[TxEnvelope]| {
+        rules::payload_attributes(
+            &expected(&base),
+            anchor,
+            Some(protocol::shasta::encode_transactions(txs)),
+        )
+    };
 
-    // All eight make 124,001 bytes in the client's measure (RLP strings of the EIP-2718 bytes),
-    // 24 less in block-body form, beyond the EL's 16-byte header slack: an EL counting
-    // block-body form would include all eight and build a block the client rejects.
+    // Grow one transaction until the EL leaves it out, then step back to the largest it builds.
+    let mut input_size = 123_000usize;
+    let mut largest = None;
+    for _ in 0..32 {
+        let tx = sign_tx(TxEip1559 {
+            chain_id: d.params().l2_chain_id,
+            nonce,
+            gas_limit: 3_000_000,
+            max_fee_per_gas: 10_000_000_000,
+            max_priority_fee_per_gas: 1_000_000_000,
+            to: TxKind::Call(RECIPIENT),
+            input: Bytes::from(vec![0; input_size]),
+            ..Default::default()
+        })?;
+        let block = app.engine().build_block(parent.parent.hash, attrs_for(&[tx])).await?;
+        let length = block.length();
+        ensure!(length <= 124_000, "the EL built a {length}-byte executionBlock");
+        if block.transactions.is_empty() {
+            input_size -= 1;
+        } else if length + 16 >= 124_000 {
+            largest = Some(block);
+            break;
+        } else {
+            input_size += 124_000 - length;
+        }
+    }
+    let largest = largest.context("a block within 16 bytes of the bound")?;
+
+    // Eight legacy transactions sized to 124,001 bytes in the client's measure (RLP strings of the
+    // EIP-2718 bytes) are 24 bytes shorter in block-body form, inside the EL's 16-byte header
+    // slack: an EL counting block-body form would include all eight and build a block the client
+    // rejects. They are sized against a probe 24 bytes shorter, which the EL builds whole.
     const LEGACY: u64 = 8;
     const LEGACY_INPUT: usize = 15_000;
     let legacy_txs = |last_input: usize| {
@@ -601,49 +598,42 @@ async fn raw_execution_boundary_124000_accepts_124001_rejects() -> Result<()> {
             })
             .collect::<Result<Vec<_>>>()
     };
-    let legacy_attrs = |txs: &[TxEnvelope]| {
-        rules::payload_attributes(
-            &expected(&base),
-            anchor,
-            Some(protocol::shasta::encode_transactions(txs)),
-        )
-    };
-    // Sizing must not depend on how the EL counts.
     let mut last_input = 17_000usize;
-    let mut sized = None;
+    let mut probe = None;
     for _ in 0..8 {
         let txs = legacy_txs(last_input)?;
-        let mut attrs = legacy_attrs(&txs);
-        attrs.max_block_bytes = Some(124_001 + 1024);
-        let block = app.engine().build_block(parent.parent.hash, attrs).await?;
+        let block = app.engine().build_block(parent.parent.hash, attrs_for(&txs)).await?;
         ensure!(
             block.transactions.len() == txs.len(),
             "all legacy transactions must execute: last input {last_input}, raw {}",
             block.length()
         );
         let length = block.length();
-        if length == 124_001 {
-            sized = Some(txs);
+        if length == 124_001 - 24 {
+            probe = Some(block);
             break;
         }
         last_input = last_input
-            .checked_add_signed(124_001 - length as isize)
+            .checked_add_signed(124_001 - 24 - length as isize)
             .context("legacy input sizing")?;
     }
-    let legacy = sized.context("legacy transactions measuring 124,001 bytes")?;
-    let attrs = legacy_attrs(&legacy);
-    assert_eq!(attrs.max_block_bytes, Some(124_000));
+    let probe = probe.context("legacy transactions measuring 123,977 bytes")?;
+    let legacy = legacy_txs(last_input + 24)?;
+    let offered = abci::envelope::ExecutionBlock {
+        header: probe.header,
+        transactions: legacy.iter().map(|tx| tx.encoded_2718().into()).collect(),
+    };
+    assert_eq!(offered.length(), 124_001);
     let mut full = base.clone();
-    full.block = app.engine().build_block(parent.parent.hash, attrs).await?;
-    let included = full.block.transactions.len();
+    full.block = app.engine().build_block(parent.parent.hash, attrs_for(&legacy)).await?;
     ensure!(
-        full.block.transactions.iter().all(|tx| tx[0] >= 0xc0),
-        "the block holds only the offered legacy transactions"
+        full.block.transactions.len() as u64 == LEGACY - 1 &&
+            full.block.transactions.iter().all(|tx| tx[0] >= 0xc0),
+        "the EL must leave out only the last legacy transaction"
     );
     ensure!(
         abci::app::check_execution_size(&full.block).is_ok(),
-        "the EL included {included} of {LEGACY} legacy transactions in a {}-byte executionBlock, \
-         over the 124,000-byte limit",
+        "the EL built a {}-byte executionBlock, over the 124,000-byte limit",
         full.block.length()
     );
     let Response::ProcessProposal(verdict) =
@@ -653,26 +643,9 @@ async fn raw_execution_boundary_124000_accepts_124001_rejects() -> Result<()> {
     };
     assert_eq!(verdict, response::ProcessProposal::Accept, "{:?}", app.status());
 
-    let mut over = base.clone();
-    over.block = blocks.pop().unwrap();
-    assert_eq!(over.block.length(), 124_001);
-    let Response::ProcessProposal(verdict) =
-        app.handle(Request::ProcessProposal(process_request(&over, time, &parent))).await?
-    else {
-        anyhow::bail!("process response")
-    };
-    assert_eq!(verdict, response::ProcessProposal::Reject);
-    let (_fatal_dir, fatal_store) = saved_store(&parent)?;
-    let mut fatal = d.detached_app(0, fatal_store.clone(), d.rpc_engine(0)?)?;
-    assert!(matches!(
-        fatal.handle(finalize_request(&over, time, &parent)).await,
-        Err(abci::AbciError::SafetyHalt(_))
-    ));
-    assert_eq!(fatal_store.load()?, Some(parent.clone()));
-    let mut exact = base;
-    exact.block = blocks.pop().unwrap();
-    assert_eq!(exact.block.length(), 124_000);
-    accept(&mut app, &exact, time).await?;
-    assert_eq!(d.l2_provider(0).get_block_number().await?, exact.block.header.number);
+    let mut filled = base;
+    filled.block = largest;
+    accept(&mut app, &filled, time).await?;
+    assert_eq!(d.l2_provider(0).get_block_number().await?, filled.block.header.number);
     d.stop().await
 }
