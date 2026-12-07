@@ -94,7 +94,9 @@ export function getQuotaStatus({ amount, limits, ...feeArgs }: QuotaFeeArgs & { 
 
 /**
  * @dev The largest amount the destination quota could ever let through: the maximum quota, less
- *      the fee for Ether.
+ *      the fee for Ether. For a token whose transfer fee may shrink what arrives (exactAmount
+ *      false), MAX still stops at the maximum: that fee is unknown here, so only an amount up to
+ *      the maximum is sure to fit. Entering more by hand only warns (MAY_EXCEED_MAX).
  * @return max_ The cap, or null when no quota applies
  */
 export function getMaxAmountWithinQuota({ limits, ...feeArgs }: QuotaFeeArgs): bigint | null {
