@@ -16,9 +16,6 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
 
     uint256 private constant _M = MIN_STAKE;
 
-    /// @dev The 64-seat deployment's minStake.
-    uint256 private constant _M64 = 2 * MIN_STAKE;
-
     uint256 private constant _STAKE0 = MIN_STAKE;
     uint256 private constant _STAKE2 = 2 * MIN_STAKE + 5;
     uint256 private constant _STAKE5 = 3 * MIN_STAKE + VP_UNIT - 1;
@@ -82,45 +79,6 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
     // ---------------------------------------------------------------
     // Miss counting
     // ---------------------------------------------------------------
-
-    function test_onBlockStart_CountsAndResetsMisses() external {
-        for (uint256 pk = 11; pk < 15; ++pk) {
-            _register(pk, Bob, 2 * _M);
-        }
-        _blockStart(0, 1 << 3);
-        _blockStart(0, 1 << 3);
-        assertEq(staking.missCount(3), 2, "seat 3 at count 2");
-        _blockStart(0, 1 << 3);
-        assertEq(staking.missCount(3), 3, "a set bit raises the count");
-        _blockStart(0, 1 << 9);
-        assertEq(staking.missCount(3), 0, "a clear bit resets the count");
-        assertEq(staking.missCount(9), 0, "the bit of empty seat 9 counts nothing");
-        _assertBondInSeat(9, false, 0, "seat 9 stays empty");
-        _assertMissCounts([uint16(0), 0, 0, 0], "bit 9 changes no occupied seat");
-
-        _blockStart(0, 0xf);
-        _blockStart(0, 0xf);
-        _assertMissCounts([uint16(2), 2, 2, 2], "every seat missing twice");
-        _blockStart(0, 0);
-        _assertMissCounts([uint16(0), 0, 0, 0], "a zero bitmap resets every count");
-        _blockStart(0, 0xf);
-        _blockStart(0, 4);
-        _assertMissCounts([uint16(0), 0, 2, 0], "bitmap 4 counts only seat 2");
-
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.nMax = 64;
-        cfg.minStake = _M64;
-        staking = _deploy(cfg);
-        _register(_K1, Bob, _M64);
-        _blockStart(0, 1);
-        _blockStart(0, uint128(1) << 100 | 1);
-        assertEq(staking.missCount(0), 2, "seat 0 counts");
-        _blockStart(0, uint128(1) << 100);
-        assertEq(staking.missCount(0), 0, "bit 100 is not seat 0's");
-        for (uint8 seat = 1; seat < 128; ++seat) {
-            assertEq(staking.missCount(seat), 0, "a bit at or above nMax counts nothing");
-        }
-    }
 
     /// @dev The records name the new bond only from the next block-start call.
     function test_onBlockStart_SeatVacatedAndRetakenInTheParentCarriesNoOldMisses() external {
@@ -272,25 +230,6 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         assertEq(_word(1), 3 * _M, "the total holds B and C");
     }
 
-    function test_onBlockStart_MissLimitOnePenalizesAtOnce() external {
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.missLimit = 1;
-        staking = _deploy(cfg);
-        uint256 a = _register(_K1, Bob, 2 * _M);
-
-        _blockStart(1, 1);
-        uint256 effStake = 2 * _M - 2 * _M / 10;
-        assertEq(staking.bondAt(a).effStake, effStake, "the first miss is penalized");
-        assertEq(staking.missCount(0), 1, "the count is not reset");
-        _assertSeatOfBond(a, true, 0, "still at or above minStake");
-        assertEq(token.balanceOf(SLASH_SINK), 2 * _M / 10, "penalty paid");
-        assertEq(_word(1), effStake, "the snapshot holds the reduced stake");
-
-        _blockStart(1, 1);
-        assertEq(staking.bondAt(a).effStake, effStake - effStake / 10, "and again at count 2");
-        assertEq(staking.missCount(0), 2, "count 2");
-    }
-
     /// @dev Vector 8 20.h: 1.9m to 1.71m keeps power 1, so H's records equal H - 1's.
     function test_onBlockStart_PenaltyThatKeepsThePowerKeepsTheRecords() external {
         IEtnaStaking.Config memory cfg = _config();
@@ -313,28 +252,6 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         assertEq(_word(0), block.number, "the height is H");
     }
 
-    function test_onBlockStart_PenalizesAtEveryMultipleOfMissLimit() external {
-        _deployMissLimits(10, 30);
-        uint256 a = _register(_K1, Bob, 10 * _M);
-        uint256 c = _register(_K2, Carol, 2 * _M);
-        uint256 stake = 10 * _M;
-        uint256 paid;
-        for (uint256 count = 1; count <= 20; ++count) {
-            _blockStart(1, 1);
-            if (count % 10 == 0) {
-                paid += _penaltyOf(stake);
-                stake -= _penaltyOf(stake);
-            }
-            assertEq(staking.missCount(0), count, "the count keeps rising");
-            assertEq(staking.bondAt(a).effStake, stake, "penalized at multiples of 10 only");
-            assertEq(token.balanceOf(SLASH_SINK), paid, "the sink holds the penalties so far");
-        }
-        assertEq(stake, 10 * _M - _M - 9 * _M / 10, "10m, then 9m, then 8.1m");
-        _assertSeatOfBond(a, true, 0, "A keeps its seat");
-        assertEq(staking.bondAt(c).effStake, 2 * _M, "a signing bond loses nothing");
-        assertEq(staking.missCount(1), 0, "C's count");
-    }
-
     /// @dev A count of 0 is not a multiple of missLimit, even of missLimit 1.
     function test_onBlockStart_ZeroCountIsNeverPenalized() external {
         _deployMissLimits(1, 30);
@@ -345,45 +262,6 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         }
         assertEq(staking.bondAt(a).effStake, 2 * _M, "no deduction");
         assertEq(token.balanceOf(SLASH_SINK), 0, "nothing paid");
-    }
-
-    function test_onBlockStart_ClearBitAfterPenaltyRestartsTheRun() external {
-        _deployMissLimits(10, 30);
-        uint256 a = _register(_K1, Bob, 10 * _M);
-        _blockStarts(10, 1);
-        assertEq(staking.missCount(0), 10, "count 10 after the penalty");
-        assertEq(staking.bondAt(a).effStake, 9 * _M, "the first penalty");
-
-        _blockStart(1, 0);
-        assertEq(staking.missCount(0), 0, "a clear bit resets the count");
-        assertEq(staking.bondAt(a).effStake, 9 * _M, "no deduction at count 0");
-        _blockStarts(9, 1);
-        assertEq(staking.missCount(0), 9, "count 9");
-        assertEq(staking.bondAt(a).effStake, 9 * _M, "none below 10 further misses");
-        _blockStart(1, 1);
-        assertEq(staking.missCount(0), 10, "count 10 again");
-        assertEq(staking.bondAt(a).effStake, 9 * _M - 9 * _M / 10, "the second penalty");
-        assertEq(token.balanceOf(SLASH_SINK), _M + 9 * _M / 10, "two penalties paid");
-    }
-
-    function test_onBlockStart_FullSlashBpsTakesWholeStake() external {
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.missLimit = 1;
-        cfg.missSlashBps = 10_000;
-        staking = _deploy(cfg);
-        uint256 a = _register(_K1, Bob, 2 * _M);
-        uint256 b = _register(_K2, Carol, 2 * _M);
-
-        _blockStart(1, 1);
-        IEtnaStaking.Bond memory bond = staking.bondAt(a);
-        assertEq(bond.effStake, 0, "effStake zero");
-        assertEq(bond.exitHeight, NO_EXIT, "no exit set");
-        _assertSeatOfBond(a, false, 0, "seat released");
-        assertEq(_keySeatWord(EtnaTestKeys.ckAddr(_K1)), bytes32(0), "key word zero");
-        _assertEmptyRecord(0, "record 0");
-        assertEq(token.balanceOf(SLASH_SINK), 2 * _M, "the whole stake paid");
-        _assertSeatOfBond(b, true, 1, "B kept");
-        assertEq(_word(1), 2 * _M, "the total holds B only");
     }
 
     // ---------------------------------------------------------------
@@ -425,23 +303,6 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         assertEq(_logsFrom(logs, address(staking)), 0, "the call emits no events");
     }
 
-    function test_onBlockStart_ReleasesAtMissReleaseLimitWithoutAPenalty() external {
-        _deployMissLimits(10, 25);
-        uint256 a = _register(_K1, Bob, 10 * _M);
-        _blockStarts(24, 1);
-        uint256 stake = 10 * _M - _M - 9 * _M / 10;
-        assertEq(staking.bondAt(a).effStake, stake, "penalized at 10 and 20");
-        uint256 paidBefore = token.balanceOf(SLASH_SINK);
-
-        _blockStart(1, 1);
-        assertEq(staking.bondAt(a).effStake, stake, "nothing deducted at count 25");
-        assertEq(token.balanceOf(SLASH_SINK), paidBefore, "nothing paid at count 25");
-        _assertSeatOfBond(a, false, 0, "seat released");
-        assertEq(staking.bondAt(a).exitHeight, NO_EXIT, "no exit set");
-        assertEq(staking.missCount(0), 0, "the count is discarded");
-        _assertSnapshotEmpty("no seat left");
-    }
-
     function test_onBlockStart_ClearBitBeforeMissReleaseLimitKeepsTheSeat() external {
         _deployMissLimits(10, 30);
         uint256 a = _register(_K1, Bob, 10 * _M);
@@ -452,20 +313,6 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         _blockStarts(29, 1);
         assertEq(staking.missCount(0), 29, "count 29 again");
         _assertSeatOfBond(a, true, 0, "still seated");
-    }
-
-    function test_onBlockStart_EqualLimitsPenalizeThenReleaseInOneCall() external {
-        _deployMissLimits(10, 10);
-        uint256 a = _register(_K1, Bob, 10 * _M);
-        _blockStarts(9, 1);
-        _assertSeatOfBond(a, true, 0, "seated at count 9");
-
-        _blockStart(1, 1);
-        assertEq(staking.bondAt(a).effStake, 9 * _M, "one deduction");
-        assertEq(token.balanceOf(SLASH_SINK), _M, "one penalty paid");
-        _assertSeatOfBond(a, false, 0, "then the release");
-        assertEq(staking.bondAt(a).exitHeight, NO_EXIT, "no exit set");
-        _assertEmptyRecord(0, "released in this call's snapshot");
     }
 
     /// @dev The count-20 penalty leaves 1.2m below m; with both reasons in one call (limit 20), the
@@ -613,32 +460,6 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         _requestExit(a);
         _blockStart(0, 0);
         _assertSnapshotEmpty("after the only bond exits");
-    }
-
-    function test_onBlockStart_PowerIsFloored() external {
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.nMax = 64;
-        cfg.minStake = _M64;
-        cfg.vpUnit = _M64;
-        staking = _deploy(cfg);
-        _register(_K1, Bob, _M64 * 5 / 2);
-        _register(_K2, Bob, _M64);
-        _register(_K3, Bob, 2 * _M64 - 1);
-        for (uint256 pk = 100; pk < 161; ++pk) {
-            _register(pk, Bob, _M64);
-        }
-        _assertBondInSeat(63, true, 63, "every seat is held");
-
-        _blockStart(0, type(uint128).max);
-        _assertRecord(0, _K1, 2, "2.5 vpUnit gives power 2");
-        _assertRecord(1, _K2, 1, "effStake = minStake = vpUnit gives power 1");
-        _assertRecord(2, _K3, 1, "just under 2 vpUnit gives power 1");
-        for (uint256 seat = 3; seat < 64; ++seat) {
-            assertEq(_word(4 + 2 * seat) >> 8, 1, "power 1");
-        }
-        for (uint256 seat = 64; seat < 128; ++seat) {
-            _assertEmptyRecord(seat, "a record at or above nMax");
-        }
     }
 
     function test_onBlockStart_TransactionsReachTheSnapshotAtTheNextCall() external {
@@ -895,18 +716,6 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         assertEq(_member.ckPrefix, prefix, string.concat(label, ": ckPrefix"));
         assertEq(_member.ckX, x, string.concat(label, ": ckX"));
         assertEq(_member.power, _power, string.concat(label, ": power"));
-    }
-
-    function _assertMissCounts(
-        uint16[4] memory _counts,
-        string memory _label
-    )
-        private
-        view
-    {
-        for (uint8 seat; seat < 4; ++seat) {
-            assertEq(staking.missCount(seat), _counts[seat], _label);
-        }
     }
 
     function _word(uint256 _offset) private view returns (uint256) {

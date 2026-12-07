@@ -278,18 +278,6 @@ abstract contract EtnaVectorReader {
         return LibEtnaVectors.stringAt(_j, string.concat(_p, _field));
     }
 
-    function _bool(
-        string memory _j,
-        string memory _p,
-        string memory _field
-    )
-        internal
-        pure
-        returns (bool)
-    {
-        return LibEtnaVectors.boolAt(_j, string.concat(_p, _field));
-    }
-
     function _bytes32Array(
         string memory _j,
         string memory _p,

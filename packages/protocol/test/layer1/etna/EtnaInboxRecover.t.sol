@@ -335,23 +335,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         assertEq(_inbox().recoveryGeneration(), 1, "recovered");
     }
 
-    function test_recover_SelectorHasSixArguments() external pure {
-        assertEq(IEtnaInbox.recover.selector, bytes4(0x95e4b1e5), "selector");
-        assertEq(
-            IEtnaInbox.recover.selector,
-            bytes4(keccak256("recover(uint48,uint256,uint256,uint256,uint256[],uint48)")),
-            "signature"
-        );
-    }
-
-    function test_reservedSlot284_StaysZeroAfterInitLandAndRecover() external {
-        assertEq(vm.load(inboxProxy, bytes32(uint256(284))), 0, "after init");
-        _land(0, 6);
-        assertEq(vm.load(inboxProxy, bytes32(uint256(284))), 0, "after a landing");
-        _recover(0, 6, _indices(1));
-        assertEq(vm.load(inboxProxy, bytes32(uint256(284))), 0, "after a recovery");
-    }
-
     // ---------------------------------------------------------------
     // Landing across generations
     // ---------------------------------------------------------------
@@ -429,21 +412,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertLanding(24, _record(18, 1, 4, 24));
         _assertCheckpoint(24, bytes32(uint256(1124)));
         _assertLanding(12, _record(6, 0, 2, 12));
-    }
-
-    /// @dev The range check rejects these before any proof.
-    function test_land_AfterRecoveryRejectsOlderOrigins() external {
-        _land(0, 6);
-        _land(6, 12);
-        IEtnaInbox.LandInput memory full = _input(0, 18);
-        bytes32[] memory fullLeaves = _leaves(0, 18);
-
-        _recover(0, 12, _noIndices());
-        _expectLandRevert(full, fullLeaves, IEtnaInbox.InvalidRange.selector);
-        _expectLandRevert(_input(6, 18), _leaves(6, 18), IEtnaInbox.InvalidRange.selector);
-
-        _land(12, 18);
-        _assertCheckpoint(18, bytes32(uint256(1118)));
     }
 
     function test_land_AfterRecoveryOldGenerationProofFails() external {

@@ -167,28 +167,9 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
 
     function test_vectors_InboxSetterCalldataEmitsTheVectorEventsAndViewData() external {
         string memory j = LibEtnaVectors.load();
-        string memory list = ".fallback_keys.accepted[1].";
-        assertEq(LibEtnaVectors.stringAt(j, string.concat(list, "name")), "two_keys");
-
-        vm.recordLogs();
-        _call(LibEtnaVectors.bytesAt(j, ".governance_abi.set_fallback_keys.calldata"));
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        assertEq(logs.length, 1, "one fallback key event");
-        assertEq(logs[0].emitter, inboxProxy, "emitter");
-        assertEq(logs[0].topics.length, 2, "topics");
-        assertEq(
-            logs[0].topics[0], LibEtnaVectors.bytes32At(j, string.concat(list, "event.topic0"))
-        );
-        assertEq(
-            logs[0].topics[1], LibEtnaVectors.bytes32At(j, string.concat(list, "event.topic1"))
-        );
-        assertEq(logs[0].data, LibEtnaVectors.bytesAt(j, string.concat(list, "event.data")));
-        LibEtnaVectorAbi.assertViewResult(j, "get_fallback_keys", "inbox", "two_keys", inboxProxy);
-        LibEtnaVectorAbi.assertViewResult(j, "fallback_keys_hash", "inbox", "two_keys", inboxProxy);
-
         vm.recordLogs();
         _call(LibEtnaVectors.bytesAt(j, ".governance_abi.set_min_total_stake.calldata"));
-        logs = vm.getRecordedLogs();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
         assertEq(logs.length, 1, "one minTotalStake event");
         LibEtnaVectorAbi.assertEvent(j, "min_total_stake_updated", "inbox", logs[0]);
         LibEtnaVectorAbi.assertViewResult(

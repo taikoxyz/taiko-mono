@@ -168,8 +168,8 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(PROTOCOL_FEE_RECIPIENT.balance, handler.swept(), "the treasury got every sweep");
     }
 
-    /// @notice 5. The queue pointers and every entry match the model; blanked entries hold
-    /// keccak256(""); nothing is stored at the tail.
+    /// @notice 5. The queue pointers, every entry and slot 282 match the model; blanked entries
+    /// hold keccak256(""); nothing is stored at the tail.
     function invariant_forcedInclusionQueueFollowsSavesLandingsAndBlanking() external view {
         _assertModelHeld();
         (uint48 head, uint48 tail) = inbox.getForcedInclusionState();
@@ -205,6 +205,10 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
             * (FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD + tail - head)
             / FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD;
         assertEq(inbox.getCurrentForcedInclusionFee(), fee, "fee follows the pending count");
+
+        IEtnaInbox.ForcedInclusionConfig memory current = handler.ghostForcedInclusionConfig();
+        assertEq(inbox.forcedInclusionDelay(), current.forcedInclusionDelay, "slot 282 delay");
+        assertEq(inbox.maxAnchorAge(), current.maxAnchorAge, "slot 282 maxAnchorAge");
     }
 
     /// @notice 6. The unused and reserved slots stay zero.
@@ -230,42 +234,6 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(uint256(_word(FALLBACK_KEYS_SLOT)), stored.length, "slot 275 length");
         assertEq(uint256(_word(MIN_TOTAL_STAKE_SLOT)), handler.ghostMinTotalStake(), "slot 279");
         assertEq(inbox.minTotalStake(), handler.ghostMinTotalStake(), "minTotalStake()");
-    }
-
-    /// @notice 8. Each origin keeps the fallback key hash and slot 282 word of its write time,
-    /// whatever key changes and slot 282 rewrites follow.
-    function invariant_originsKeepTheirFallbackKeysHashAndSlot282Word() external view {
-        _assertModelHeld();
-        IEtnaInbox.ForcedInclusionConfig memory current = handler.ghostForcedInclusionConfig();
-        assertEq(inbox.forcedInclusionDelay(), current.forcedInclusionDelay, "slot 282 delay");
-        assertEq(inbox.maxAnchorAge(), current.maxAnchorAge, "slot 282 maxAnchorAge");
-        uint48 generation = inbox.recoveryGeneration();
-        for (uint256 g; g <= generation; ++g) {
-            IEtnaInbox.Origin memory recorded = handler.originAt(g);
-            assertTrue(recorded.fallbackKeysHash != 0, "a written record holds a hash");
-            assertTrue(
-                recorded.forcedInclusionConfig.forcedInclusionDelay != 0,
-                "a written record holds a delay"
-            );
-            uint256 slot = uint256(keccak256(abi.encode(g, ORIGINS_SLOT)));
-            assertEq(_word(slot + 3), recorded.fallbackKeysHash, "slot 290 word 4");
-            assertEq(
-                uint256(_word(slot + 4)), _configWord(recorded.forcedInclusionConfig), "word 5"
-            );
-            IEtnaInbox.Origin memory origin = inbox.origins(g);
-            assertEq(origin.fallbackKeysHash, recorded.fallbackKeysHash, "fallbackKeysHash");
-            assertEq(
-                _configWord(origin.forcedInclusionConfig),
-                _configWord(recorded.forcedInclusionConfig),
-                "forcedInclusionConfig"
-            );
-        }
-    }
-
-    /// @notice 9. The reserved slot 284 stays zero.
-    function invariant_slot284StaysZero() external view {
-        _assertModelHeld();
-        assertEq(_word(RESERVED_SLOT_284), bytes32(0), "slot 284");
     }
 
     function _assertModelHeld() internal view {

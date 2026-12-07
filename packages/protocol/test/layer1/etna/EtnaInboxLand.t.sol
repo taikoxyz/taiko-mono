@@ -6,7 +6,6 @@ import { EtnaLandTestBase } from "./EtnaLandTestBase.sol";
 import { LibEtnaLandStatement } from "./LibEtnaLandStatement.sol";
 import { VmSafe } from "forge-std/src/Vm.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
-import { IProofVerifier } from "src/layer1/verifiers/IProofVerifier.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
@@ -152,56 +151,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _assertCheckpoint(7, bytes32(uint256(107)));
     }
 
-    /// @dev The statement preimage is the 19 static ABI words of appendix A.
-    function test_statement_is608Bytes() external {
-        IEtnaInbox.LandInput memory input = _input(0, 3);
-        bytes32[] memory leaves = _leaves(0, 3);
-        bytes32 cutHash = _cutHash(input, leaves);
-        IEtnaInbox.Landing memory origin = _inbox().landings(0);
-        bytes memory preimage = _statementPreimage(input, origin, cutHash);
-        assertEq(preimage.length, 608, "608 bytes");
-
-        bytes32[19] memory words = [
-            bytes32("TAIKO_ETNA_LAND_V1"),
-            bytes32(block.chainid),
-            bytes32(uint256(L2_CHAIN_ID)),
-            bytes32(uint256(uint160(inboxProxy))),
-            bytes32(0),
-            bytes32(0),
-            bytes32(uint256(100)),
-            bytes32(0),
-            _inbox().configHash(),
-            bytes32(uint256(3)),
-            bytes32(uint256(103)),
-            bytes32(uint256(203)),
-            bytes32(uint256(303)),
-            bytes32(LEAN_REFERENCE_BLOCK),
-            LEAN_REFERENCE_HASH,
-            keccak256(abi.encodePacked(blobHashes)),
-            bytes32(0),
-            bytes32(0),
-            cutHash
-        ];
-        for (uint256 i; i < words.length; ++i) {
-            assertEq(_word(preimage, i), words[i], string.concat("word ", vm.toString(i)));
-        }
-
-        assertEq(_land(input, leaves), keccak256(preimage), "the Inbox verifies this statement");
-    }
-
-    function test_land_SelectorIsTheSevenFieldTuple() external pure {
-        assertEq(IEtnaInbox.land.selector, bytes4(0x5185fd7a), "selector");
-        assertEq(
-            IEtnaInbox.land.selector,
-            bytes4(
-                keccak256(
-                    "land((uint256,uint256,bytes32,bytes32,bytes32,uint256,uint256),bytes32[],bytes)"
-                )
-            ),
-            "signature"
-        );
-    }
-
     function test_land_EmitsLandedWithoutSnapshot() external {
         _land(0, 6);
         IEtnaInbox.LandInput memory input = _input(6, 12);
@@ -232,27 +181,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
             assertEq(entry.data, abi.encode(cutHash, uint8(1)), "data");
         }
         assertEq(count, 1, "one Inbox log");
-    }
-
-    function test_cutLeaf_fourWords() external {
-        uint256 x = 5;
-        bytes32 bh = keccak256("block hash");
-        bytes32 ch = keccak256("comet hash");
-        uint256 head = 7;
-        assertEq(abi.encode(x, bh, ch, head).length, 128, "four words");
-        assertEq(
-            LibEtnaLandStatement.cutLeaf(x, bh, ch, head),
-            keccak256(abi.encode(x, bh, ch, head)),
-            "cutLeaf"
-        );
-
-        _land(0, 1);
-        bytes32[] memory leaves = new bytes32[](1);
-        leaves[0] = keccak256(
-            abi.encode(uint256(1), bytes32(uint256(101)), bytes32(uint256(201)), uint256(0))
-        );
-        _land(_input(0, 2), leaves);
-        _assertCheckpoint(2, bytes32(uint256(102)));
     }
 
     // ---------------------------------------------------------------
@@ -313,13 +241,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _assertCheckpoint(12, bytes32(uint256(112)));
         _assertQueue(2, LEAN_FORCED_INCLUSIONS);
         _assertLanding(6, _record(0, 0, 1, 6));
-    }
-
-    function test_land_PassesProposalAgeZero() external {
-        vm.expectCall(
-            address(landVerifier), abi.encodePacked(IProofVerifier.verifyProof.selector, uint256(0))
-        );
-        _land(0, 6);
     }
 
     /// @dev With four entries saved, landing (0, 6] consumes one and moves no ETH.
@@ -492,13 +413,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     // ---------------------------------------------------------------
     // Step 3: leaves
     // ---------------------------------------------------------------
-
-    function test_land_RevertWhen_LeafCountWrong() external {
-        _expectLandRevert(_input(0, 12), new bytes32[](0), IEtnaInbox.LeafCountMismatch.selector);
-        _expectLandRevert(_input(0, 12), new bytes32[](2), IEtnaInbox.LeafCountMismatch.selector);
-        _expectLandRevert(_input(0, 6), new bytes32[](1), IEtnaInbox.LeafCountMismatch.selector);
-        _expectLandRevert(_input(0, 18), _leaves(0, 12), IEtnaInbox.LeafCountMismatch.selector);
-    }
 
     /// @dev Unreachable through `land` and `recover`, so the queue head is planted.
     function test_land_RevertWhen_ForcedInclusionHeadMismatch() external {

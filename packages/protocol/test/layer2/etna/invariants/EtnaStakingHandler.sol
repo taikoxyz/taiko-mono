@@ -92,18 +92,9 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
     // ---------------------------------------------------------------
 
     uint256 public registrations;
-    uint256 public topUps;
-    uint256 public reseats;
-    uint256 public exits;
     uint256 public withdrawals;
     uint256 public slashes;
     uint256 public forfeitures;
-    uint256 public blockStarts;
-    uint256 public missPenalties;
-    /// @dev Seats released at missReleaseLimit with the bond still at or above m.
-    uint256 public missReleases;
-    /// @dev Registrations and top-ups the model expected to find every seat held.
-    uint256 public fullTableRejections;
     uint256 public rejected;
 
     // ---------------------------------------------------------------
@@ -163,7 +154,6 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         }
         if (expected == 0 && seats && full) {
             expected = IEtnaStaking.NoEmptySeat.selector;
-            ++fullTableRejections;
         }
         _fund(owner, amount);
 
@@ -171,9 +161,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         try staking.topUp(bondId, amount) {
             _checkAccepted("topUp", expected);
             ghostDeposited += amount;
-            ++topUps;
             if (seats) {
-                ++reseats;
                 releasedByBlockStart[bondId] = false;
                 _checkSeat(bondId, true, seat, "topUp");
             } else {
@@ -198,7 +186,6 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         vm.prank(_ownerOfBond[bondId]);
         try staking.requestExit(bondId) {
             _checkAccepted("requestExit", expected);
-            ++exits;
             if (staking.bondAt(bondId).exitHeight != block.number) {
                 _violate("requestExit: exit not at the current block");
             }
@@ -332,10 +319,8 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
                 uint256 penalty = Math.mulDiv(stakes[seat], missSlashBps, BPS, Math.Rounding.Up);
                 penalties += penalty;
                 stakes[seat] -= penalty;
-                ++missPenalties;
             }
             if (stakes[seat] < minStake || counts[seat] >= missReleaseLimit) {
-                if (stakes[seat] >= minStake) ++missReleases;
                 released[seat] = true;
                 counts[seat] = 0;
             }
@@ -344,7 +329,6 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
 
         vm.prank(SYSTEM_CALLER);
         try staking.onBlockStart(_generation, _missBitmap) {
-            ++blockStarts;
             ghostMissPenalties += penalties;
             if (token.balanceOf(slashSink) - sinkBefore != penalties) {
                 _violate("blockStart: wrong penalties");
@@ -432,7 +416,6 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         bytes4 expected = _bondOfKey[pk] != 0
             ? IEtnaStaking.KeyAlreadyUsed.selector
             : full ? IEtnaStaking.NoEmptySeat.selector : bytes4(0);
-        if (expected == IEtnaStaking.NoEmptySeat.selector) ++fullTableRejections;
         uint256 bondId = _keyOfBond.length;
 
         vm.prank(owner);

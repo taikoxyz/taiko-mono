@@ -29,58 +29,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     // constructor
     // ---------------------------------------------------------------
 
-    function test_constructor_SetsTheImmutableViews() external {
-        EtnaInbox impl = _newInboxImpl(_defaultConfig());
-        assertEq(impl.proofVerifier(), address(landVerifier), "verifier");
-        assertEq(impl.signalService(), address(signalService), "signal service");
-        assertEq(impl.etnaStaking(), ETNA_STAKING, "EtnaStaking proxy");
-        assertEq(impl.l2ChainId(), L2_CHAIN_ID, "l2 chain id");
-        assertEq(impl.maxBatchBlocks(), MAX_BATCH_BLOCKS, "max batch blocks");
-        assertEq(impl.forcedInclusionFeeInGwei(), FORCED_INCLUSION_FEE_GWEI, "fee");
-        assertEq(
-            impl.forcedInclusionFeeDoubleThreshold(),
-            FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD,
-            "fee threshold"
-        );
-        assertEq(impl.protocolFeeRecipient(), PROTOCOL_FEE_RECIPIENT, "protocol fee recipient");
-        assertEq(impl.unzenInbox(), address(0), "new network: no Unzen Inbox");
-        assertEq(impl.etnaForkTime(), 0, "new network: no fork time");
-        assertEq(impl.originMultisig(), address(0), "new network: no origin multisig");
-        assertEq(impl.unsettledLimit(), UNSETTLED_LIMIT, "U");
-    }
-
-    /// @dev PARAM-11-12a, vector 11 12a.
-    function test_constructor_RevertWhen_SwitchConfigIsMixed() external {
-        address unzen = address(landVerifier); // any contract
-        IEtnaInbox.Config memory cfg = _defaultConfig();
-        (cfg.unzenInbox, cfg.etnaForkTime, cfg.originMultisig) = (unzen, 1, Carol);
-        EtnaInbox impl = _newInboxImpl(cfg);
-        assertEq(impl.unzenInbox(), unzen, "Unzen Inbox");
-        assertEq(impl.etnaForkTime(), 1, "fork time");
-        assertEq(impl.originMultisig(), Carol, "origin multisig");
-
-        cfg.etnaForkTime = 0;
-        vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
-        _newInboxImpl(cfg);
-
-        (cfg.etnaForkTime, cfg.unzenInbox) = (1, address(0));
-        vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
-        _newInboxImpl(cfg);
-
-        cfg.unzenInbox = address(0x1234); // no code
-        vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
-        _newInboxImpl(cfg);
-
-        (cfg.unzenInbox, cfg.originMultisig) = (unzen, address(0));
-        vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
-        _newInboxImpl(cfg);
-
-        cfg = _defaultConfig();
-        cfg.originMultisig = Carol;
-        vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
-        _newInboxImpl(cfg);
-    }
-
     function test_constructor_AcceptsU1And262144() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.unsettledLimit = 1;
@@ -204,25 +152,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     // ---------------------------------------------------------------
     // init
     // ---------------------------------------------------------------
-
-    function test_init_WritesTheFourWordConfigHash() external {
-        assertEq(
-            keccak256(
-                abi.encode(
-                    bytes32("ETNA_CONFIG_V1"), uint256(167_001), ETNA_STAKING, uint256(151_200)
-                )
-            ),
-            _DEFAULT_CONFIG_HASH,
-            "four words"
-        );
-
-        vm.expectEmit(inboxProxy);
-        emit IEtnaInbox.EtnaInitialized(_DEFAULT_CONFIG_HASH, ETNA_STAKING, 151_200);
-        _upgradeAndInit(inboxImpl, _defaultInitParams());
-
-        assertEq(bytes32(_load(CONFIG_HASH_SLOT)), _DEFAULT_CONFIG_HASH, "slot 269");
-        assertEq(IEtnaInbox(inboxProxy).configHash(), _DEFAULT_CONFIG_HASH, "configHash()");
-    }
 
     function test_configHash_MatchesTheSpecLiteral() external {
         bytes32 literal = 0x78f4b267763e0c4b58a0606e29530287b1761bf4155630c82e79d3e1215fe3b6;

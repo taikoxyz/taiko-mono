@@ -192,22 +192,12 @@ contract EtnaInboxHandler is CommonBase {
     // ---------------------------------------------------------------
 
     uint256 public saves;
-    uint256 public rejectedSaves;
     uint256 public landings;
-    uint256 public landingsBelowCheckpoint;
-    uint256 public landingsFromForeignOrigin;
-    /// @dev Landings from an origin an earlier generation wrote, below a current checkpoint.
-    uint256 public overlapsFromForeignOrigin;
     uint256 public consumed;
     mapping(uint256 defect => uint256) public rejectedLandings;
     uint256 public recoveries;
     uint256 public blanked;
     mapping(uint256 defect => uint256) public rejectedRecoveries;
-    uint256 public sweeps;
-    uint256 public forcedTransfers;
-    uint256 public fallbackKeyUpdates;
-    uint256 public minTotalStakeUpdates;
-    uint256 public forcedInclusionConfigRewrites;
 
     // ---------------------------------------------------------------
     // Constructor
@@ -372,7 +362,6 @@ contract EtnaInboxHandler is CommonBase {
         vm.prank(owner);
         try inbox.setFallbackKeys(keys) {
             _storeGhostFallbackKeys(keys);
-            ++fallbackKeyUpdates;
         } catch (bytes memory reason) {
             _checkRevert(Property.FallbackKeys, "", reason, "setFallbackKeys");
         }
@@ -383,7 +372,6 @@ contract EtnaInboxHandler is CommonBase {
         vm.prank(owner);
         try inbox.setMinTotalStake(_value) {
             ghostMinTotalStake = _value;
-            ++minTotalStakeUpdates;
         } catch (bytes memory reason) {
             _checkRevert(Property.FallbackKeys, "", reason, "setMinTotalStake");
         }
@@ -401,7 +389,6 @@ contract EtnaInboxHandler is CommonBase {
             bytes32(uint256(config.forcedInclusionDelay) | (uint256(config.maxAnchorAge) << 48))
         );
         _forcedInclusionConfig = config;
-        ++forcedInclusionConfigRewrites;
     }
 
     /// @notice Anyone sweeps the Inbox's whole balance to the treasury.
@@ -410,7 +397,6 @@ contract EtnaInboxHandler is CommonBase {
         vm.prank(_sweeper);
         try inbox.sweepProtocolFees() {
             swept += amount;
-            ++sweeps;
         } catch (bytes memory reason) {
             _checkRevert(Property.Fees, "", reason, "sweepProtocolFees");
         }
@@ -421,7 +407,6 @@ contract EtnaInboxHandler is CommonBase {
         uint256 amount = _seed % 10 ether;
         vm.deal(address(inbox), address(inbox).balance + amount);
         forcedEther += amount;
-        ++forcedTransfers;
     }
 
     /// @notice Advances the L1 block and time.
@@ -523,7 +508,6 @@ contract EtnaInboxHandler is CommonBase {
             if (sender.balance != senderBefore) {
                 _violate(Property.Fees, "a rejected save moved the sender's ETH");
             }
-            ++rejectedSaves;
         }
     }
 
@@ -904,13 +888,6 @@ contract EtnaInboxHandler is CommonBase {
 
     function _recordLanding(LandAttempt memory _attempt) internal {
         IEtnaInbox.LandInput memory input = _attempt.input;
-        uint256 p = input.parentHeight;
-        if (p < _attempt.c) ++landingsBelowCheckpoint;
-        if (_records[p].generation != ghostGeneration) {
-            ++landingsFromForeignOrigin;
-            if (p < _attempt.c) ++overlapsFromForeignOrigin;
-        }
-
         for (uint256 i; i < _attempt.newCuts.length; ++i) {
             _cuts[_attempt.c + K * (i + 1)] = _attempt.newCuts[i];
         }

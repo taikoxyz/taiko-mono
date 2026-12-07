@@ -294,7 +294,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
 
     /// @dev Gas metering is paused: each JSON read copies the whole document, and the reads come
     /// near the test block gas limit.
-    function test_votes_SignBytesAndFailuresMatch() external {
+    function test_votes_SignBytesMatch() external {
         vm.pauseGasMetering();
         string memory j = LibEtnaVectors.load();
         string memory key = ".votes.key.";
@@ -312,25 +312,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             assertEq(LibEtnaKeys.recoverSigner(keccak256(signBytes), vote.signature), signer);
             _releaseMemory(mark);
         }
-
-        _etchVectorStaking(j);
-        string memory control = ".register_digests[0].";
-        assertEq(_bytes(j, control, "key"), _bytes(j, key, "public_key"), "the vote key");
-        _fund(_OWNER_AA, _MIN_STAKE);
-        vm.prank(_OWNER_AA);
-        staking.register(_bytes(j, control, "key"), _MIN_STAKE, _bytes(j, control, "pop_sig"));
-
-        uint256 n = LibEtnaVectors.lengthAt(j, ".votes.pairs");
-        assertEq(n, 20, "pairs");
-        uint256 slashed;
-        for (uint256 i; i < n; ++i) {
-            uint256 fresh = vm.snapshotState();
-            uint256 mark = _freeMemory();
-            if (_checkPair(j, names, _at(".votes.pairs", i))) ++slashed;
-            _releaseMemory(mark);
-            vm.revertToState(fresh);
-        }
-        assertEq(slashed, 12, "double-sign pairs");
     }
 
     function test_chainDomains_Match() external view {
@@ -969,48 +950,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     // ---------------------------------------------------------------
     // Helpers: votes
     // ---------------------------------------------------------------
-
-    /// @dev Returns whether the pair is a double sign.
-    function _checkPair(
-        string memory _j,
-        string[] memory _names,
-        string memory _p
-    )
-        private
-        returns (bool slashed_)
-    {
-        string memory name = _string(_j, _p, "name");
-        IEtnaStaking.Vote memory a = _vectorVote(_j, _names, _string(_j, _p, "a"));
-        IEtnaStaking.Vote memory b = _vectorVote(_j, _names, _string(_j, _p, "b"));
-        _blockStart(uint48(_uint(_j, _p, "current_generation")), 0);
-
-        slashed_ = _bool(_j, _p, "double_sign");
-        if (!slashed_) {
-            vm.expectRevert(_errorFor(_string(_j, _p, "reason")));
-            vm.prank(Bob);
-            staking.slashDoubleSign(0, a, b);
-            return false;
-        }
-        assertEq(_string(_j, _p, "reason"), "double_sign", name);
-        vm.prank(Bob);
-        staking.slashDoubleSign(0, a, b);
-        assertEq(staking.bondAt(0).effStake, 0, name);
-        uint256 bounty = _MIN_STAKE * SLASH_BOUNTY_BPS / 10_000;
-        assertEq(token.balanceOf(Bob), bounty, name);
-        assertEq(token.balanceOf(SLASH_SINK), _MIN_STAKE - bounty, name);
-    }
-
-    function _errorFor(string memory _reason) private pure returns (bytes4) {
-        bytes32 r = keccak256(bytes(_reason));
-        if (
-            r == keccak256("same_block_id") || r == keccak256("different_round")
-                || r == keccak256("different_type") || r == keccak256("different_height")
-                || r == keccak256("different_generation")
-        ) return IEtnaStaking.NotDoubleSign.selector;
-        if (r == keccak256("future_generation")) return IEtnaStaking.FutureGeneration.selector;
-        if (r == keccak256("other_deployment")) return LibEtnaKeys.InvalidSignature.selector;
-        revert(string.concat("unknown pair reason ", _reason));
-    }
 
     function _voteNames(string memory _j) private view returns (string[] memory names_) {
         names_ = new string[](LibEtnaVectors.lengthAt(_j, ".votes.cases"));

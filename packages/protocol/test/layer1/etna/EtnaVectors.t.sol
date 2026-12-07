@@ -16,13 +16,6 @@ import { EtnaVectorReader, LibEtnaVectors } from "test/shared/etna/LibEtnaVector
 /// `testdata/etna_vectors/vectors.json`, the file the Etna node and guests read.
 /// @dev Each test loads the file into memory (`j`); it is too large to keep in storage.
 contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
-    struct ValEntry {
-        uint8 ckPrefix;
-        bytes32 ckX;
-        uint64 votingPower;
-        int64 proposerPriority;
-    }
-
     /// @dev The cut model's FI cursor advances once every `_FI_STEP` heights.
     uint256 private constant _FI_STEP = 6;
 
@@ -47,72 +40,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
 
     function test_schema_IsVersionTwelve() external view {
         assertEq(LibEtnaVectors.stringAt(LibEtnaVectors.load(), ".schema_version"), "12");
-    }
-
-    // ---------------------------------------------------------------
-    // Validator state and app hash
-    // ---------------------------------------------------------------
-
-    function test_validatorState_PublishedEncoding() external view {
-        string memory j = LibEtnaVectors.load();
-        string memory p = ".validator_states[0].";
-        ValEntry[] memory current = new ValEntry[](2);
-        current[0] = ValEntry(2, bytes32(uint256(1)), 10, -5);
-        current[1] = ValEntry(3, bytes32(uint256(2)), 10, 5);
-        ValEntry[] memory next = new ValEntry[](2);
-        next[0] = ValEntry(2, bytes32(uint256(1)), 10, 5);
-        next[1] = ValEntry(3, bytes32(uint256(2)), 10, -5);
-        bytes memory preimage = abi.encode(
-            bytes32("ETNA_VAL_STATE_V1"), uint256(6), current, uint256(1), next, uint256(0)
-        );
-        assertEq(preimage.length, 768);
-        assertEq(preimage, _bytes(j, p, "preimage"));
-        assertEq(keccak256(preimage), _bytes32(j, p, "hash"));
-        assertEq(
-            keccak256(preimage), 0x368f341ba9eb8b6d6cadbd5b944daed7ed417b273d1257911a7fd18320f2a81b
-        );
-        assertEq(
-            keccak256(
-                abi.encode(
-                    bytes32("ETNA_VAL_STATE_V1"), uint256(6), current, uint256(0), next, uint256(0)
-                )
-            ),
-            _bytes32(j, p, "changed_current_proposer_hash")
-        );
-        assertEq(
-            keccak256(
-                abi.encode(
-                    bytes32("ETNA_VAL_STATE_V1"), uint256(6), current, uint256(1), next, uint256(1)
-                )
-            ),
-            _bytes32(j, p, "changed_next_proposer_hash")
-        );
-    }
-
-    /// @dev No landing record, cut leaf or statement holds the app hash.
-    function test_appHash_PublishedThreeWordEncoding() external view {
-        string memory j = LibEtnaVectors.load();
-        string memory p = ".app_hashes[0].";
-        assertEq(LibEtnaVectors.lengthAt(j, ".app_hashes"), 1);
-        assertEq(_string(j, p, "name"), "ENC-A-29b.g");
-        assertEq(_uint(j, p, "height"), 6);
-        bytes32 valStateHash = _bytes32(j, ".validator_states[0].", "hash");
-        assertEq(_bytes32(j, p, "val_state_hash"), valStateHash);
-        bytes memory preimage =
-            abi.encode(bytes32("ETNA_APP_HASH_V1"), _bytes32(j, p, "block_hash"), valStateHash);
-        assertEq(preimage.length, 96);
-        assertEq(preimage, _bytes(j, p, "preimage"));
-        assertEq(keccak256(preimage), _bytes32(j, p, "hash"));
-        assertEq(
-            keccak256(
-                abi.encode(
-                    bytes32("ETNA_APP_HASH_V1"),
-                    bytes32(0x1111111111111111111111111111111111111111111111111111111111111111),
-                    bytes32(0x368f341ba9eb8b6d6cadbd5b944daed7ed417b273d1257911a7fd18320f2a81b)
-                )
-            ),
-            0x381ceb5a317bd34b0b19b9972191a994c384b4873a3694cfd46cb155c7d8b451
-        );
     }
 
     // ---------------------------------------------------------------

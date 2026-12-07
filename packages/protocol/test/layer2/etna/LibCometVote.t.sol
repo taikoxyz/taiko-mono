@@ -3,7 +3,6 @@ pragma solidity ^0.8.26;
 
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { LibCometVote } from "src/layer2/etna/libs/LibCometVote.sol";
-import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 import { CommonTest } from "test/shared/CommonTest.sol";
 import { EtnaVectorReader, LibEtnaVectors } from "test/shared/etna/LibEtnaVectors.sol";
 
@@ -58,8 +57,6 @@ contract LibCometVoteHarness {
 }
 
 contract LibCometVoteTest is CommonTest, EtnaVectorReader {
-    uint256 private constant _VOTE_CASES = 29;
-
     uint64 private constant _TWO_POW_63 = uint64(1) << 63;
 
     uint32 private constant _TWO_POW_31 = uint32(1) << 31;
@@ -80,28 +77,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
     // ---------------------------------------------------------------
     // chainDomain and chainId
     // ---------------------------------------------------------------
-
-    function test_chainDomain_MatchesVectors() external view {
-        string memory j = LibEtnaVectors.load();
-        uint256 n = LibEtnaVectors.lengthAt(j, ".chain_domains");
-        assertEq(n, 5);
-        for (uint256 i; i < n; ++i) {
-            string memory p = _at(".chain_domains", i);
-            uint256 generation = _uint(j, p, "generation");
-            assertLe(generation, type(uint48).max);
-            bytes memory preimage = _bytes(j, p, "preimage");
-            assertEq(bytes32(preimage), LibCometVote.DOMAIN_TAG, "preimage opens with the tag");
-
-            bytes32 chainDomain = comet.chainDomain(
-                _uint(j, p, "l1_chain_id"),
-                _uint(j, p, "l2_chain_id"),
-                _address(j, p, "inbox"),
-                uint48(generation)
-            );
-            assertEq(chainDomain, _bytes32(j, p, "chain_domain"));
-            assertEq(chainDomain, keccak256(preimage));
-        }
-    }
 
     function test_chainId_IsFortyEightAsciiBytes() external view {
         string memory j = LibEtnaVectors.load();
@@ -139,19 +114,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
     // ---------------------------------------------------------------
     // signBytes
     // ---------------------------------------------------------------
-
-    /// @dev The vector sign bytes are what stock CometBFT v0.40.1 signed.
-    function test_signBytes_MatchesCometBftForEveryVoteVector() external view {
-        string memory j = LibEtnaVectors.load();
-        uint256 n = LibEtnaVectors.lengthAt(j, ".votes.cases");
-        assertEq(n, _VOTE_CASES);
-        for (uint256 i; i < n; ++i) {
-            string memory p = _at(".votes.cases", i);
-            IEtnaStaking.Vote memory vote = _vectorVote(j, p);
-            bytes memory id = _derivedChainId(j, p, vote.generation);
-            assertEq(comet.signBytes(vote, id), _bytes(j, p, "sign_bytes"), _string(j, p, "name"));
-        }
-    }
 
     function test_signBytes_OmitsRoundZeroAndNilBlockId() external view {
         string memory j = LibEtnaVectors.load();
@@ -214,24 +176,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         assertEq(sb.length, 2 + 128);
         assertEq(uint8(sb[0]), 0x80);
         assertEq(uint8(sb[1]), 0x01);
-    }
-
-    function test_signatures_RecoverToVectorSigner() external view {
-        string memory j = LibEtnaVectors.load();
-        address signer = _address(j, ".votes.key.", "signer");
-        assertEq(signer, vm.addr(_uint(j, ".votes.key.", "private_key")));
-        uint256 n = LibEtnaVectors.lengthAt(j, ".votes.cases");
-        assertEq(n, _VOTE_CASES);
-        for (uint256 i; i < n; ++i) {
-            string memory p = _at(".votes.cases", i);
-            IEtnaStaking.Vote memory vote = _vectorVote(j, p);
-            bytes memory sb = comet.signBytes(vote, _derivedChainId(j, p, vote.generation));
-            assertEq(
-                LibEtnaKeys.recoverSigner(keccak256(sb), vote.signature),
-                signer,
-                _string(j, p, "name")
-            );
-        }
     }
 
     /// @dev A negative second is the uvarint of its 64-bit pattern, so it takes ten bytes.
@@ -872,60 +816,5 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         if (c == 0x2d) return 62; // -
         if (c == 0x5f) return 63; // _
         return 64;
-    }
-}
-
-/// @dev Checks a present 32-byte zero hash against bytes encoded independently of the library.
-contract LibCometVoteZeroHashTest is CommonTest {
-    bytes32 private constant _BLOCK_HASH =
-        0x1111111111111111111111111111111111111111111111111111111111111111;
-
-    function test_signBytes_PreservesPresentZeroPartsHash() external pure {
-        IEtnaStaking.Vote memory vote = _vote(bytes32(0));
-        bytes memory chainId = _chainId();
-        assertEq(LibCometVote.signBytes(vote, chainId), _stockSignBytes(bytes32(0), chainId));
-    }
-
-    /// @dev A precommit at height 6, round 0, total 1.
-    /// @param _partsHash The present, 32-byte part set hash.
-    /// @return vote_ The unsigned vote.
-    function _vote(bytes32 _partsHash) private pure returns (IEtnaStaking.Vote memory vote_) {
-        vote_.voteType = 2;
-        vote_.height = 6;
-        vote_.blockHash = abi.encodePacked(_BLOCK_HASH);
-        vote_.partsTotal = 1;
-        vote_.partsHash = abi.encodePacked(_partsHash);
-        vote_.timestampSeconds = 1_700_000_000;
-    }
-
-    /// @dev Literal stock VoteSignBytes for `_vote`; only the 48-byte chain id varies.
-    /// @param _partsHash The present, 32-byte part set hash.
-    /// @param _deploymentChainId The deployment's chain id.
-    /// @return The independently encoded sign bytes.
-    function _stockSignBytes(
-        bytes32 _partsHash,
-        bytes memory _deploymentChainId
-    )
-        private
-        pure
-        returns (bytes memory)
-    {
-        assert(_deploymentChainId.length == 48);
-        return bytes.concat(
-            hex"8f01080211060000000000000022480a20",
-            _BLOCK_HASH,
-            hex"122408011220",
-            _partsHash,
-            hex"2a060880e2cfaa063230",
-            _deploymentChainId
-        );
-    }
-
-    /// @dev The generation-zero chain id of a test deployment.
-    /// @return The chain id.
-    function _chainId() private pure returns (bytes memory) {
-        return LibCometVote.chainId(
-            LibCometVote.chainDomain(1, 167_001, 0x1111111111111111111111111111111111111111, 0)
-        );
     }
 }

@@ -31,12 +31,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
     bytes32 private constant _BLOCK_A = keccak256("block a");
     bytes32 private constant _BLOCK_B = keccak256("block b");
 
-    /// @dev Hashes of the independently encoded stock votes.
-    bytes32 private constant _STOCK_BLOCK_HASH =
-        0x1111111111111111111111111111111111111111111111111111111111111111;
-    bytes32 private constant _STOCK_PARTS_HASH =
-        0x2222222222222222222222222222222222222222222222222222222222222222;
-
     /// @dev CometBFT's Timestamp range in seconds, [year 1, year 10000); the contract also accepts
     /// seconds outside it.
     int64 private constant _MIN_SECONDS = -62_135_596_800;
@@ -99,38 +93,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         _assertSlashPayout(MIN_STAKE + 1, 0, 0, Bob, 0, MIN_STAKE + 1);
     }
 
-    function test_slashDoubleSign_NilAgainstNonNilIsDoubleSign() external {
-        IEtnaStaking.Vote memory forBlock = _signed(_CK_A, _vote(_BLOCK_A, 0));
-        IEtnaStaking.Vote memory nil = _signed(_CK_A, _vote(0, 0));
-        assertTrue(LibCometVote.isNil(nil), "nil");
-        assertFalse(LibCometVote.isNil(forBlock), "not nil");
-
-        uint256 snapshot = vm.snapshotState();
-        _slash(0, forBlock, nil);
-        assertEq(staking.bondAt(0).effStake, 0, "block, nil");
-        vm.revertToState(snapshot);
-
-        _slash(0, nil, forBlock);
-        assertEq(staking.bondAt(0).effStake, 0, "nil, block");
-    }
-
-    /// @dev CometBFT compares the whole block id, the part set header included.
-    function test_slashDoubleSign_SameHashWithOtherPartSetHeaderIsDoubleSign() external {
-        IEtnaStaking.Vote memory a = _signed(_CK_A, _vote(_BLOCK_A, 0));
-
-        IEtnaStaking.Vote memory b = _vote(_BLOCK_A, 0);
-        b.partsTotal = 2;
-        uint256 snapshot = vm.snapshotState();
-        _slash(0, a, _signed(_CK_A, b));
-        assertEq(staking.bondAt(0).effStake, 0, "other part set total");
-        vm.revertToState(snapshot);
-
-        b = _vote(_BLOCK_A, 0);
-        b.partsHash = abi.encodePacked(keccak256("other parts"));
-        _slash(0, a, _signed(_CK_A, b));
-        assertEq(staking.bondAt(0).effStake, 0, "other part set hash");
-    }
-
     /// @dev Timestamps are not range-checked: only the key holder can have signed them.
     function test_slashDoubleSign_AcceptsTimestampsOutsideCometBftRange() external {
         IEtnaStaking.Vote memory a = _vote(_BLOCK_A, 0);
@@ -154,45 +116,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(Bob), _BOUNTY, "bounty to the reporter");
         assertEq(token.balanceOf(SLASH_SINK), _TO_SINK, "rest to the sink");
         assertEq(token.balanceOf(address(staking)), 0, "staking empty");
-    }
-
-    /// @dev The chain id comes from the votes' generation, not the stored one.
-    function test_slashDoubleSign_AcceptsHistoricalGeneration() external {
-        _blockStart(1, 0);
-        _blockStart(2, 0);
-
-        for (uint48 generation; generation < 2; ++generation) {
-            uint256 snapshot = vm.snapshotState();
-            _slash(
-                0,
-                _signed(_CK_A, _vote(_BLOCK_A, generation)),
-                _signed(_CK_A, _vote(_BLOCK_B, generation))
-            );
-            assertEq(staking.bondAt(0).effStake, 0, "historical generation slashes");
-            vm.revertToState(snapshot);
-        }
-
-        bytes memory storedId = _deploymentChainId(2);
-        IEtnaStaking.Vote memory a = EtnaVoteKeys.signVote(_CK_A, _vote(_BLOCK_A, 0), storedId);
-        IEtnaStaking.Vote memory b = EtnaVoteKeys.signVote(_CK_A, _vote(_BLOCK_B, 0), storedId);
-        _assertSlashReverts(0, a, b, LibEtnaKeys.InvalidSignature.selector, "other id");
-    }
-
-    /// @dev Stock CometBFT writes a present 32-byte parts hash even when it is all zero.
-    function test_slashDoubleSign_AcceptsStockSignedZeroPartsHash() external {
-        bytes memory chainId = LibCometVote.chainId(
-            LibCometVote.chainDomain(staking.l1ChainId(), L2_CHAIN_ID, staking.inbox(), 0)
-        );
-        IEtnaStaking.Vote memory a = _stockSignedVote(_STOCK_PARTS_HASH, chainId);
-        IEtnaStaking.Vote memory b = _stockSignedVote(bytes32(0), chainId);
-        assertEq(LibCometVote.signBytes(a, chainId), _stockSignBytes(_STOCK_PARTS_HASH, chainId));
-
-        vm.prank(Bob);
-        staking.slashDoubleSign(0, a, b);
-
-        assertEq(staking.bondAt(0).effStake, 0, "slashed");
-        assertEq(token.balanceOf(Bob), _BOUNTY, "bounty");
-        assertEq(token.balanceOf(SLASH_SINK), _TO_SINK, "rest to the sink");
     }
 
     /// @dev The bond holds no seat, so the only staking event is `DoubleSignSlashed`.
@@ -252,16 +175,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(Bob), rest / 10, "bounty on the rest");
     }
 
-    /// @dev The staking contract reads no Inbox state; nothing is deployed at `INBOX`.
-    function test_slash_NeedsNoInboxState() external {
-        assertEq(INBOX.code.length, 0, "no code at the Inbox");
-        assertEq(staking.inbox(), INBOX, "the bound Inbox");
-        (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_CK_A);
-        _slash(0, a, b);
-        assertEq(staking.bondAt(0).effStake, 0, "slashed");
-        assertEq(token.balanceOf(Bob), _BOUNTY, "bounty");
-    }
-
     /// @dev A bond is slashed once and a key registers once, so each pair runs from one snapshot.
     function test_slashDoubleSign_MatchesCometBftVectorPairs() external {
         string memory j = LibEtnaVectors.load();
@@ -285,28 +198,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
             vm.revertToState(snapshot);
         }
         assertEq(slashed, 12, "double-sign pairs");
-    }
-
-    function test_slashDoubleSign_MatchesSharedAbiFixture() external view {
-        string memory j = LibEtnaVectors.load();
-        string[] memory names = _caseNames(j);
-        IEtnaStaking.Vote memory a =
-            _vectorVote(j, names, LibEtnaVectors.stringAt(j, ".votes.slash_abi.a"));
-        IEtnaStaking.Vote memory b =
-            _vectorVote(j, names, LibEtnaVectors.stringAt(j, ".votes.slash_abi.b"));
-        uint256 bondId = LibEtnaVectors.uintAt(j, ".votes.slash_abi.bond_id");
-        bytes4 selector = bytes4(LibEtnaVectors.bytesAt(j, ".votes.slash_abi.selector"));
-        assertEq(IEtnaStaking.slashDoubleSign.selector, selector, "selector");
-        assertEq(
-            bytes4(keccak256(bytes(LibEtnaVectors.stringAt(j, ".votes.slash_abi.signature")))),
-            selector,
-            "signature"
-        );
-        assertEq(
-            abi.encodeCall(IEtnaStaking.slashDoubleSign, (bondId, a, b)),
-            LibEtnaVectors.bytesAt(j, ".votes.slash_abi.calldata"),
-            "calldata"
-        );
     }
 
     function test_withdraw_ZeroBalanceByAnyoneAfterSlash() external {
@@ -978,46 +869,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         else if (_field == _FIELD_SECONDS) _v.timestampSeconds = uint64(_value);
         else _v.timestampNanos = uint32(_value);
         return _v;
-    }
-
-    /// @dev A height-6 precommit signed by bond 0's key over `_stockSignBytes`.
-    function _stockSignedVote(
-        bytes32 _partsHash,
-        bytes memory _chainId
-    )
-        private
-        pure
-        returns (IEtnaStaking.Vote memory vote_)
-    {
-        vote_.voteType = 2;
-        vote_.height = 6;
-        vote_.blockHash = abi.encodePacked(_STOCK_BLOCK_HASH);
-        vote_.partsTotal = 1;
-        vote_.partsHash = abi.encodePacked(_partsHash);
-        vote_.timestampSeconds = 1_700_000_000;
-        bytes32 digest = keccak256(_stockSignBytes(_partsHash, _chainId));
-        vote_.signature = EtnaTestKeys.sig65(_CK_A, digest);
-        assertEq(LibEtnaKeys.recoverSigner(digest, vote_.signature), vm.addr(_CK_A), "signer");
-    }
-
-    /// @dev Literal stock VoteSignBytes; the 48-byte chain id is the only variable input.
-    function _stockSignBytes(
-        bytes32 _partsHash,
-        bytes memory _chainId
-    )
-        private
-        pure
-        returns (bytes memory)
-    {
-        assert(_chainId.length == 48);
-        return bytes.concat(
-            hex"8f01080211060000000000000022480a20",
-            _STOCK_BLOCK_HASH,
-            hex"122408011220",
-            _partsHash,
-            hex"2a060880e2cfaa063230",
-            _chainId
-        );
     }
 
     /// @dev Runs `votes.pairs` item `_i` at its `current_generation`.

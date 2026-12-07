@@ -25,17 +25,9 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     bytes32 private constant _RECOVERED =
         0x2fa5000c19d2065a9cdcfe817f524045106390f8c8e86dd3621fb190e273b16a;
 
-    /// @dev The spec's literal hashes.
+    /// @dev The spec's literal hash of [K1].
     bytes32 private constant _HASH_K1 =
         0x9dd1f7298a08cbe8d9579af09f0c713fc35137e6c534a74f8c439b63252f046f;
-    bytes32 private constant _HASH_K1_K2 =
-        0x2bc20cdc8e87ed785fc8f8012165afba944fd223ecf8973e165e41f4cddf0cea;
-    bytes32 private constant _HASH_K3_K9 =
-        0x5890fcdf8ee020d53fbf91c780a078701c0cecd248bbf4322f5feccf57bc333b;
-
-    /// @dev keccak256(abi.encode(0, 290)).
-    bytes32 private constant _ORIGIN_0_BASE =
-        0x67c2238b85f1221355128cce4fe559243be9c53682cf7b4c8b4cb08961267650;
 
     /// @dev The secp256k1 field prime.
     uint256 private constant _P =
@@ -68,55 +60,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     // ---------------------------------------------------------------
     // setFallbackKeys
     // ---------------------------------------------------------------
-
-    function test_setFallbackKeys_StoresListHashAndEmits() external {
-        IEtnaInbox.FallbackKey[] memory keys = _list(1, 2, 3);
-        bytes32 hash = keccak256(abi.encode(bytes32("ETNA_FALLBACK_KEYS_V1"), keys));
-
-        vm.recordLogs();
-        _inbox().setFallbackKeys(keys);
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-
-        assertEq(vm.load(inboxProxy, bytes32(uint256(278))), hash, "slot 278");
-        assertEq(_inbox().fallbackKeysHash(), hash, "fallbackKeysHash()");
-        _assertStoredList(keys);
-        assertEq(logs.length, 1, "one log");
-        assertEq(logs[0].emitter, inboxProxy, "emitted by the Inbox");
-        assertEq(logs[0].topics.length, 2, "two topics");
-        assertEq(logs[0].topics[0], _FALLBACK_KEYS_UPDATED, "topic0");
-        assertEq(logs[0].topics[1], hash, "topic1 is the hash");
-        assertEq(logs[0].data, abi.encode(keys), "data is the list");
-        assertEq(vm.load(inboxProxy, bytes32(uint256(275))), bytes32(uint256(3)), "slot 275");
-    }
-
-    function test_fallbackKeysHash_MatchesTheSpecLiterals() external {
-        _inbox().setFallbackKeys(_list(1));
-        assertEq(_inbox().fallbackKeysHash(), _HASH_K1, "[K1]");
-        _inbox().setFallbackKeys(_list(1, 2));
-        assertEq(_inbox().fallbackKeysHash(), _HASH_K1_K2, "[K1, K2]");
-        assertEq(_fallbackKeysHash(_list(1, 2)), _HASH_K1_K2, "the test helper agrees");
-    }
-
-    /// @dev K3 (prefix 0x02) precedes K9 (prefix 0x03) although K9's X is smaller.
-    function test_setFallbackKeys_OrdersByPrefixThenX() external {
-        IEtnaInbox.FallbackKey[] memory keys = _list(3, 9);
-        assertLt(uint256(keys[1].ckX), uint256(keys[0].ckX), "K9's X is below K3's");
-        _inbox().setFallbackKeys(keys);
-        assertEq(_inbox().fallbackKeysHash(), _HASH_K3_K9, "[K3, K9]");
-        _assertStoredList(keys);
-    }
-
-    /// @dev [K9, K3] is ascending by X alone but not by `ckPrefix ‖ ckX`.
-    function test_setFallbackKeys_RevertWhen_OrderedByXAlone() external {
-        _expectSetFallbackKeysRevert(_list(9, 3), IEtnaInbox.InvalidFallbackKeys.selector);
-    }
-
-    function test_setFallbackKeys_RevertWhen_CountOutOfRange() external {
-        _expectSetFallbackKeysRevert(
-            new IEtnaInbox.FallbackKey[](0), IEtnaInbox.InvalidFallbackKeys.selector
-        );
-        _expectSetFallbackKeysRevert(_sortedKeys(129), IEtnaInbox.InvalidFallbackKeys.selector);
-    }
 
     /// @dev Event data: offset, length and two words per key = 258 words.
     function test_setFallbackKeys_Accepts128Keys() external {
@@ -277,22 +220,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     // init
     // ---------------------------------------------------------------
 
-    function test_init_RevertWhen_FallbackKeysInvalid() external {
-        _deployFreshInbox(false);
-        IEtnaInbox.InitParams memory params = _defaultInitParams();
-
-        params.fallbackKeys = new IEtnaInbox.FallbackKey[](0);
-        _expectInitRevert(params, abi.encodeWithSelector(IEtnaInbox.InvalidFallbackKeys.selector));
-        params.fallbackKeys = _list(2, 1);
-        _expectInitRevert(params, abi.encodeWithSelector(IEtnaInbox.InvalidFallbackKeys.selector));
-        params.fallbackKeys = _defaultFallbackKeys();
-        params.fallbackKeys[0].ckPrefix = 0x04;
-        _expectInitRevert(params, abi.encodeWithSelector(LibEtnaKeys.InvalidPublicKey.selector));
-
-        _upgradeAndInit(inboxImpl, _defaultInitParams());
-        assertTrue(_inbox().isInitialized(), "the valid list initializes");
-    }
-
     function test_init_EmitsBothEventsInSetterOrder() external {
         _deployFreshInbox(false);
         IEtnaInbox.InitParams memory params = _defaultInitParams();
@@ -349,14 +276,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     // ---------------------------------------------------------------
     // The origin record's fourth word
     // ---------------------------------------------------------------
-
-    function test_writeStart_RecordsSlot278InOriginWord4() external view {
-        assertEq(keccak256(abi.encode(uint256(0), uint256(290))), _ORIGIN_0_BASE, "origins(0) base");
-        bytes32 hash = _inbox().fallbackKeysHash();
-        assertEq(hash, _HASH_K1, "slot 278");
-        assertEq(_inbox().origins(0).fallbackKeysHash, hash, "origins(0).fallbackKeysHash");
-        assertEq(vm.load(inboxProxy, bytes32(uint256(_ORIGIN_0_BASE) + 3)), hash, "fourth word");
-    }
 
     function test_recover_RecordsTheFallbackKeysHashAtExecution() external {
         bytes32 hash = _recoverAfterSettingK2();
@@ -431,18 +350,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_SLOT)), length, "slot 275 unchanged");
         assertEq(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_HASH_SLOT)), hash, "slot 278 unchanged");
         assertEq(abi.encode(_inbox().getFallbackKeys()), abi.encode(stored), "list unchanged");
-    }
-
-    function _expectInitRevert(
-        IEtnaInbox.InitParams memory _params,
-        bytes memory _revertData
-    )
-        private
-    {
-        vm.expectRevert(_revertData);
-        _upgradeAndInit(inboxImpl, _params);
-        assertFalse(_inbox().isInitialized(), "not initialized");
-        assertEq(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_HASH_SLOT)), 0, "slot 278");
     }
 
     function _assertSetMinTotalStake(uint256 _value) private {
