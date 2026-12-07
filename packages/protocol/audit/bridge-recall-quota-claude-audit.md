@@ -270,6 +270,14 @@ Properties of the fix worth stating:
   relayed delivery to them still ends `RETRIABLE` and anyone can retry it. The other side of this
   is that a recipient with a reentrancy lock of its own is not protected. That includes
   `DelegateController`, where the effect is a delay.
+- **The relayer and the bridge UI cannot meet the new revert.** The vault's lock is transient
+  storage, which is empty at the start of every transaction and of every gas estimation. When
+  the bridge asks, the lock can be held only if the caller entered the vault earlier in the same
+  transaction. The relayer in this repository estimates and sends `processMessage` as a direct
+  call from its own account (`packages/relayer/processor/process_message.go`), and the bridge UI
+  does the same from the user's wallet (`packages/bridge-ui/src/libs/bridge/Bridge.ts`). This
+  matters because the relayer does not retry a message whose gas estimate reverts: an error that
+  is not one of its transient ones takes the message off its queue.
 - **The caller cannot starve the check.** The vault is forwarded the lesser of 30,000 gas and
   63/64 of the gas left. A locked vault has already run in the transaction and answers in under
   1,000 gas, and the status write and the event that follow need many times that.
@@ -451,9 +459,9 @@ M-01 it stands in for the wrongly accepted failure proof the finding assumes.
 
 ## Limitations
 
-- No test was run against deployed bytecode or live state, and no relayer code was reviewed. How
-  the relayer in this repository reacts to an exhausted quota or to `RETRIABLE` messages was not
-  checked.
+- No test was run against deployed bytecode or live state. Of the relayer in this repository,
+  only the gas estimate and the handling of its failure were read, for the M-02 fix. How it
+  reacts to an exhausted quota or to `RETRIABLE` messages was not checked.
 - The `SignalService` and its Merkle proof verification were treated as correct.
 - M-02 and the measurements in the ERC-165 observation come from throwaway tests that are not
   part of this change, so they cannot be re-run from the repository as it stands. The M-02 steps

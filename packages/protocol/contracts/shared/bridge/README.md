@@ -103,6 +103,8 @@ The `processMessage` call will then proceed to invoke the message call, which wi
 
 One failure is not recorded. If a relayer's call fails while the recipient is one of the token vaults registered in the resolver (`erc20_vault`, `erc721_vault`, `erc1155_vault`) and that vault reports that it is inside one of its own non-reentrant functions (`inNonReentrant()`), `processMessage` reverts with `B_RECIPIENT_LOCKED` and the message stays unprocessed. Otherwise a relayer could call `processMessage` from inside a call to the vault, for example from a token callback during `ERC20Vault.sendToken`, make the delivery fail, and collect the fee for it. No other recipient is asked for its lock, so a failed delivery to any other recipient is always recorded as "RETRIABLE", where anyone can retry it.
 
+A call made directly from an account cannot meet this revert. The vault's lock is transient storage, which is empty at the start of every transaction and of every gas estimation, so the lock can be held only if the caller entered the vault earlier in the same transaction. The relayer and the bridge UI both call `processMessage` directly, so neither their gas estimates nor their transactions can be refused this way. A relayer that calls the bridge through a contract of its own must not enter a vault before it relays: the relayer in this repository does not retry a message whose gas estimate reverts.
+
 Finally, any unused funds are sent back to the user as a refund.
 
 ### Failed bridging
