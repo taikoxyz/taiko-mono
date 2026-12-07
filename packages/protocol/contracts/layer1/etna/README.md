@@ -16,13 +16,11 @@ L1, in this directory:
   (6.1), the forced inclusion queue and the protocol fee sweep (7.1), governance `recover` (8, 8.3,
   8.4), the DAO fallback key set and `minTotalStake` (4.3), the rules schedule (10.1) and Inbox
   slots 258–293 (appendix B).
-- `iface/IUnzenProposeCutoff.sol`: the `proposeCutoff()` getter the upgraded Unzen Inbox
-  (`layer1/core/impl/InboxWithEtnaCutoffs.sol`) exposes and `setOrigin` reads.
+- `iface/IUnzenProposeCutoff.sol`: the `proposeCutoff()` getter the upgraded Unzen Inbox exposes
+  and `setOrigin` reads.
 - `impl/EtnaInboxBootstrap.sol`: the Inbox proxy's first implementation; it only sets the owner, so
   the proxy address exists before the L2 `EtnaStaking` that fixes it (10 step 1).
 - `libs/LibEtnaForcedInclusion.sol`: the forced inclusion queue storage and fee (7.1).
-- `switch/EtnaSwitchGuard.sol`: the reverting checks the switch proposals call (SWITCH.md sections
-  3 and 7).
 
 L2 and shared, under `contracts/`:
 
@@ -246,13 +244,6 @@ These implement [ANCHORLESS.md][anchorless] sections 4 and 8.
   `usesBeaconRoots`, false on L1 and true on L2. `SignalService` itself keeps the Unzen behaviour
   for the networks that do not switch.
 - `layer2/core/Anchor.sol` needs no Etna change (ANCHORLESS.md section 8).
-- `layer2/etna/EtnaSignalServiceUpgradeGuard.sol`: the read-only helper the readiness L2 message
-  calls (SWITCH.md section 3). `checkBeforeUpgrade(proxy, preEtnaImpl)` requires the pre-Etna
-  implementation, the canonical EIP-4788 runtime (code hash `0xf57acd40…f4b02c`) and a zero root at
-  the current timestamp. `checkAfterUpgrade(proxy, expectedImpl, expectedCodeHash)` requires the
-  expected `EtnaSignalService` implementation, its code hash and `usesBeaconRoots()` true. Each
-  check reverts rather than returning false, because the `DelegateController` checks only call
-  success.
 
 ## Tests
 
@@ -292,14 +283,9 @@ L1_FORK_URL=<l1 archive rpc> FOUNDRY_PROFILE=layer1 \
 
 ## Switching from Unzen
 
-The readiness and scheduling proposals and a postponement are action lists around reverting
-[guard calls](switch/EtnaSwitchGuard.sol) (SWITCH.md sections 3 and 7).
-`InboxWithEtnaCutoffs` preserves Unzen's configuration and storage while applying
-immutable proposal and FI cutoffs and exposes `proposeCutoff()`, the timestamp from which its
-`propose` reverts; its `signalService` names the Etna Inbox proxy, so Unzen `prove` saves its
-checkpoints through `EtnaInbox.saveCheckpoint` until the start write closes it. `setOrigin` reads the
-real six-word Unzen CoreState ABI, and the scheduling batch's final guard check pins the EtnaInbox's
-`originMultisig`.
+Unzen `prove` saves its checkpoints through `EtnaInbox.saveCheckpoint` until the start write
+closes it. `setOrigin` reads the real six-word Unzen CoreState ABI. The switch guards and the
+cutoff Inbox return with the switch tooling.
 
 ## Out of scope
 
@@ -310,8 +296,8 @@ real six-word Unzen CoreState ABI, and the scheduling batch's final guard check 
   landing is unusable until its signal is proven again against a checkpoint the SignalService holds
   after the rollback (RECOV-8-27a). The SignalService needs no such step: it keeps no cache, so
   every proof is checked against a root it holds.
-- DAO proposal submission: the guards revert on chain, but building, assembling, authorizing and
-  executing the proposals is governance tooling.
+- DAO proposal submission: building, assembling, authorizing and executing the proposals is
+  governance tooling.
 - Snapshot verification and checkpoint import are client work. Missing-data retry rules, R₀
   finality and the checks of S's timestamp and L2 SignalService implementation (SYNC-9-5a,
   PROOF-6.2-46a) belong to clients and guests; the contract enforces its observable gates.
