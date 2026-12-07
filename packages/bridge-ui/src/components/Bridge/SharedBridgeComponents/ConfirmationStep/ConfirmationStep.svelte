@@ -6,6 +6,7 @@
   import { routingContractsMap } from '$bridgeConfig';
   import { chainConfig } from '$chainConfig';
   import Actions from '$components/Bridge/SharedBridgeComponents/Actions.svelte';
+  import QuotaAlert from '$components/Bridge/SharedBridgeComponents/QuotaAlert.svelte';
   import {
     allApproved,
     bridgeService,
@@ -15,6 +16,8 @@
     erc20SendPlan,
     gasLimitZero,
     processingFee,
+    quotaLimits,
+    quotaStatus,
     recipientAddress,
     selectedNFTs,
     selectedToken,
@@ -25,6 +28,13 @@
   import { infoToast, warningToast } from '$components/NotificationToast/NotificationToast.svelte';
   import Spinner from '$components/Spinner/Spinner.svelte';
   import { type ApproveArgs, bridges, type BridgeTransaction, MessageStatus, type NFTApproveArgs } from '$libs/bridge';
+  import {
+    getQuotaLimits,
+    getQuotaStatus,
+    isQuotaWarningWorse,
+    type QuotaLimits,
+    QuotaStatus,
+  } from '$libs/bridge/checkQuota';
   import type { ERC20Bridge } from '$libs/bridge/ERC20Bridge';
   import type { ERC721Bridge } from '$libs/bridge/ERC721Bridge';
   import type { ERC1155Bridge } from '$libs/bridge/ERC1155Bridge';
@@ -35,6 +45,7 @@
     BridgePausedError,
     InsufficientAllowanceError,
     PermitBridgeError,
+    QuotaExceededError,
     ReceiptUnavailableError,
     TransactionTimeoutError,
   } from '$libs/error';
@@ -42,6 +53,7 @@
   import { TokenType } from '$libs/token';
   import { ApprovalStatus, getTokenApprovalStatus } from '$libs/token/getTokenApprovalStatus';
   import { isToken } from '$libs/token/isToken';
+  import { tokensAreSame } from '$libs/token/tokenIdentity';
   import type { NFT, Token } from '$libs/token/types';
   import { waitForApprovalStatus } from '$libs/token/waitForApprovalStatus';
   import { refreshUserBalance } from '$libs/util/balance';
@@ -335,9 +347,59 @@
     }
   }
 
+  /**
+   * @dev Re-reads the destination quota right before sending: it may have changed since the amount
+   *      step. Refuses a transfer above the maximum, which no claim could ever let through. A read
+   *      that fails lets the transfer go, as the amount step does.
+   * @param token The token being sent
+   * @param srcChainId The chain it is sent from
+   * @param destChainId The chain it is claimed on
+   * @param amount The amount being sent
+   * @param fee The processing fee
+   * @param zeroGasLimit Whether the message has a zero gas limit, and so no fee
+   * @return status_ Where the transfer stands against the quota just read
+   */
+  async function checkQuotaBeforeSend(
+    token: Token | NFT,
+    srcChainId: number,
+    destChainId: number,
+    amount: bigint,
+    fee: bigint,
+    zeroGasLimit: boolean,
+  ): Promise<QuotaStatus> {
+    if (!isToken(token)) return QuotaStatus.OK;
+    let limits: QuotaLimits | null;
+    try {
+      limits = await getQuotaLimits({ token, srcChainId, destChainId });
+    } catch (error) {
+      console.error('Could not read the withdrawal quota', error);
+      return QuotaStatus.OK;
+    }
+    // Published only if the selection is still the one read for, so this step and the ones behind
+    // it show the result. A rebuilt copy of the same token is the same selection
+    const selection = $selectedToken;
+    if (
+      isToken(selection) &&
+      tokensAreSame(selection, token) &&
+      $connectedSourceChain?.id === srcChainId &&
+      $destNetwork?.id === destChainId
+    ) {
+      $quotaLimits = limits;
+    }
+    const status = getQuotaStatus({ tokenType: token.type, amount, fee, gasLimitZero: zeroGasLimit, limits });
+    if (status === QuotaStatus.EXCEEDS_MAX) {
+      // Thrown before the wallet is reached, so nothing is signed: bridge()'s catch clears
+      // `bridging` and shows the quota toast (handleBridgeError). The transfer stays available
+      throw new QuotaExceededError('The amount is above the destination withdrawal quota');
+    }
+    return status;
+  }
+
   async function bridge() {
     if (!$bridgeService || !$selectedToken || !$connectedSourceChain || !$destNetwork?.id || !$account?.address) return;
     bridging = true;
+    // What the user had on screen when they clicked, before the quota is read again
+    const quotaStatusShown = $quotaStatus;
     try {
       // Read once, before the first await, and used for the transaction, the wallet lookup
       // and the record alike: see SentBridge. The bridge service is derived from the token,
@@ -357,6 +419,23 @@
       const zeroGasLimit = $gasLimitZero;
       const nfts = $selectedNFTs ?? undefined;
       const service = $bridgeService;
+
+      const quotaStatusNow = await checkQuotaBeforeSend(
+        submitted.token,
+        submitted.srcChainId,
+        submitted.destChainId,
+        submitted.amount,
+        submitted.fee,
+        zeroGasLimit,
+      );
+      // A warning this read is the first to find, or one more severe than the screen showed, is
+      // put on screen before anything is signed: other withdrawals use the quota too, and its
+      // maximum can change. The read published it, so the screen now shows it, and the next click
+      // with that same warning goes ahead. The transfer stays available
+      if (isQuotaWarningWorse(quotaStatusNow, quotaStatusShown)) {
+        bridging = false;
+        return;
+      }
 
       const walletClient = await getConnectedWallet(submitted.srcChainId);
       const sent: SentBridge = { ...submitted, from: walletClient.account.address };
@@ -455,6 +534,9 @@
   {#if bridgingStatus === BridgingStatus.PENDING}
     <section id="actions" class="f-col w-full">
       <div class="h-sep mb-[30px]"></div>
+      {#if $quotaStatus !== QuotaStatus.OK}
+        <div class="mb-[20px]"><QuotaAlert /></div>
+      {/if}
       <Actions {approve} {bridge} bind:bridging bind:approving bind:checking bind:resetting {resetApproval} />
     </section>
   {/if}

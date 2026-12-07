@@ -5,8 +5,9 @@
   import { formatUnits, parseUnits } from 'viem/utils';
 
   import { FlatAlert } from '$components/Alert';
-  import { ProcessingFee } from '$components/Bridge/SharedBridgeComponents';
+  import { ProcessingFee, QuotaAlert } from '$components/Bridge/SharedBridgeComponents';
   import {
+    checkingQuota,
     computingBalance,
     destNetwork,
     enteredAmount,
@@ -15,6 +16,8 @@
     insufficientAllowance,
     insufficientBalance,
     processingFee,
+    quotaLimits,
+    quotaStatus,
     recipientAddress,
     selectedToken,
     tokenBalance,
@@ -26,8 +29,10 @@
   import OnAccount from '$components/OnAccount/OnAccount.svelte';
   import { TokenDropdown } from '$components/TokenDropdown';
   import { getMaxAmountToBridge } from '$libs/bridge';
+  import { getMaxAmountWithinQuota, getQuotaLimits, QuotaStatus } from '$libs/bridge/checkQuota';
   import { fetchBalance, tokens } from '$libs/token';
   import { isToken } from '$libs/token/isToken';
+  import { tokenIdentityKey } from '$libs/token/tokenIdentity';
   import type { NFT, Token } from '$libs/token/types';
   import { refreshUserBalance, renderBalance } from '$libs/util/balance';
   import { debounce } from '$libs/util/debounce';
@@ -113,6 +118,8 @@
   // to ETH was formatted with 18 decimals as 0.0000000001, while the bigint that would be
   // bridged stayed the USDC maximum. A typed amount and a reset supersede it too.
   let maxAmountGeneration = 0;
+  /** The generation of a MAX still waiting for the quota read, or 0 */
+  let maxAwaitingQuota = 0;
 
   // A MAX still out when this input is torn down must not land in the shared amount store
   // under a newly mounted one: continuing to the review step and coming back does exactly
@@ -128,13 +135,15 @@
       return;
 
     const generation = ++maxAmountGeneration;
+    // MAX waits for the quota read below, so the hint says what it waits for, as for a typed amount
+    maxAwaitingQuota = generation;
     // Captured before the await: what the estimate is for, and what its result is formatted with
     const token = $selectedToken;
     const srcChainId = $connectedSourceChain.id;
     const destChainId = $destNetwork.id;
 
     try {
-      const maxAmount = await getMaxAmountToBridge({
+      const balanceMax = await getMaxAmountToBridge({
         to: $account.address,
         token,
         balance: $tokenBalance.value,
@@ -143,6 +152,9 @@
         fee: $processingFee,
         gasLimitZero: $gasLimitZero,
       });
+      // MAX must not fill in an amount the destination quota refuses, so it waits for the
+      // quota read of this selection if that is still out. That read never rejects
+      await pendingQuotaRead;
 
       if (
         generation !== maxAmountGeneration ||
@@ -153,6 +165,17 @@
         log('Discarding a max amount computed for a superseded selection');
         return;
       }
+
+      // Capped at the most the destination quota could ever let through
+      const quotaMax = getMaxAmountWithinQuota({
+        tokenType: token.type,
+        fee: $processingFee,
+        gasLimitZero: $gasLimitZero,
+        limits: $quotaLimits,
+      });
+      // A cap of zero means the fee alone is above the maximum: no amount fits, so MAX fills in the
+      // balance and the refusal says why, rather than leaving a silent 0
+      const maxAmount = quotaMax !== null && quotaMax > 0n && quotaMax < balanceMax ? quotaMax : balanceMax;
 
       // The displayed value is truncated for readability, so the entered amount is
       // re-derived from it: what the user sees is exactly what gets bridged. The
@@ -168,8 +191,63 @@
       validateAmount();
     } catch (err) {
       log('Error getting max amount: ', err);
+    } finally {
+      // However this click ends, its hint goes with it; a later click keeps its own
+      if (maxAwaitingQuota === generation) maxAwaitingQuota = 0;
     }
   };
+
+  // The withdrawal quota a claim on the destination is measured against. Read once per token
+  // and route, not per keystroke: $quotaStatus follows the amount and the fee from the stores.
+  // Reads resolve out of order like the balance reads below, so only the latest publishes.
+  let quotaGeneration = 0;
+  let quotaReadKey: string | null = null;
+  let pendingQuotaRead: Promise<void> = Promise.resolve();
+
+  /**
+   * @dev Reads the destination quota for a selection, unless it was already read for it: token
+   *      lists are rebuilt often, and a rebuilt token is the same selection.
+   * @param token The selected token
+   * @param srcChainId The chain the transfer is sent from
+   * @param destChainId The chain it is claimed on
+   */
+  const refreshQuotaLimits = (token: Maybe<Token | NFT>, srcChainId?: number, destChainId?: number) => {
+    const key =
+      isToken(token) && srcChainId && destChainId ? `${srcChainId}:${destChainId}:${tokenIdentityKey(token)}` : null;
+    if (key === quotaReadKey) return;
+    quotaReadKey = key;
+    const generation = ++quotaGeneration;
+    $quotaLimits = null;
+
+    if (!key || !isToken(token) || !srcChainId || !destChainId) {
+      $checkingQuota = false;
+      // Nothing is read for this selection, so MAX has nothing to wait for
+      pendingQuotaRead = Promise.resolve();
+      return;
+    }
+
+    $checkingQuota = true;
+    pendingQuotaRead = getQuotaLimits({ token, srcChainId, destChainId })
+      .then((limits) => {
+        if (generation === quotaGeneration) $quotaLimits = limits;
+      })
+      .catch((error) => {
+        // Fails open, as the claim dialog's quota check does: nothing is shown and nothing is
+        // refused. The Bridge button reads the quota again before sending
+        log('Error reading the withdrawal quota', error);
+      })
+      .finally(() => {
+        if (generation === quotaGeneration) $checkingQuota = false;
+      });
+  };
+
+  $: refreshQuotaLimits($selectedToken, $connectedSourceChain?.id, $destNetwork?.id);
+
+  onDestroy(() => {
+    // A read still out belongs to this input; a remounted one reads afresh
+    quotaGeneration++;
+    $checkingQuota = false;
+  });
 
   // Balance reads resolve out of order: a bridged ERC20 goes through getAddress and its
   // own RPCs while ETH answers immediately, so an earlier selection's balance could land
@@ -262,7 +340,11 @@
   let invalidInput: boolean;
   $: {
     if ($enteredAmount !== 0n) {
-      invalidInput = $errorComputingBalance || $insufficientBalance || $insufficientAllowance;
+      invalidInput =
+        $errorComputingBalance ||
+        $insufficientBalance ||
+        $insufficientAllowance ||
+        $quotaStatus === QuotaStatus.EXCEEDS_MAX;
     } else {
       invalidInput = false;
     }
@@ -272,13 +354,28 @@
 
   $: showInvalidTokenAlert = $errorComputingBalance && !$computingBalance;
 
+  $: showQuotaAlert = $quotaStatus !== QuotaStatus.OK && !$checkingQuota;
+
   $: validInput =
     $enteredAmount > 0n &&
     $tokenBalance !== null &&
     $tokenBalance !== undefined &&
-    $enteredAmount <= $tokenBalance?.value;
+    $enteredAmount <= $tokenBalance?.value &&
+    // Above the maximum quota the transfer could never be claimed on the destination. Until
+    // the quota is known for this selection, there is nothing to go on
+    !$checkingQuota &&
+    $quotaStatus !== QuotaStatus.EXCEEDS_MAX;
 
-  $: displayFeeMsg = !showInsufficientBalanceAlert && !showInvalidTokenAlert;
+  // Continue and MAX wait for the quota read, so an entered amount or a pending MAX says why. Only
+  // the latest MAX counts: one superseded by a new selection still waits on the old read
+  $: maxWaitingForQuota = maxAwaitingQuota > 0 && maxAwaitingQuota === maxAmountGeneration;
+  $: showCheckingQuota =
+    $checkingQuota &&
+    ($enteredAmount > 0n || maxWaitingForQuota) &&
+    !showInsufficientBalanceAlert &&
+    !showInvalidTokenAlert;
+
+  $: displayFeeMsg = !showInsufficientBalanceAlert && !showInvalidTokenAlert && !showQuotaAlert;
 
   let balance = $t('common.not_available_short');
 
@@ -364,6 +461,12 @@
   <div class="flex mt-[8px] min-h-[24px]">
     {#if amountRejected}
       <FlatAlert type="error" message={$t('bridge.errors.invalid_amount')} class="relative" />
+    {:else if showCheckingQuota}
+      <div class="f-row items-center gap-1" data-testid="quota-checking">
+        <Icon type="info-circle" size={15} fillClass="fill-tertiary-content" /><span
+          class="text-sm text-tertiary-content"
+          >{$t('bridge.alerts.quota_checking', { values: { chain: $destNetwork?.name ?? '' } })}</span>
+      </div>
     {:else if displayFeeMsg}
       <div class="f-row items-center gap-1">
         <Icon type="info-circle" size={15} fillClass="fill-tertiary-content" /><span
@@ -374,6 +477,8 @@
       <FlatAlert type="error" message={$t('bridge.errors.insufficient_balance.title')} class="relative" />
     {:else if showInvalidTokenAlert}
       <FlatAlert type="error" message={$t('bridge.errors.custom_token.not_found.message')} class="relative" />
+    {:else if showQuotaAlert}
+      <QuotaAlert flat />
     {:else}
       <LoadingText mask="" class="w-1/2" />
     {/if}

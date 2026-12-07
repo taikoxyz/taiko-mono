@@ -33,7 +33,7 @@
               },
               "quotaManagerAddress": {
                 "type": "string",
-                "description": "Optional QuotaManager address for the destination route"
+                "description": "Optional QuotaManager address for the destination route. Empty or the zero address means the route has no quota manager, and the UI checks no quota"
               },
               "anchorForkRouter": {
                 "type": "string",

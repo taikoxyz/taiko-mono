@@ -3,11 +3,13 @@ import { derived, writable } from 'svelte/store';
 import type { Address, Chain } from 'viem';
 
 import { bridges } from '$libs/bridge';
+import { getQuotaStatus, type QuotaLimits, QuotaStatus } from '$libs/bridge/checkQuota';
 import type { ERC20SendPlan } from '$libs/bridge/permit';
 import { chains } from '$libs/chain';
 import { ProcessingFeeMethod } from '$libs/fee';
 import type { NFT, Token } from '$libs/token';
 import { isSameNFT, tokensAreSame } from '$libs/token/tokenIdentity';
+import { connectedSourceChain } from '$stores/network';
 
 import { type BridgeType, BridgeTypes } from './types';
 
@@ -59,6 +61,12 @@ export const needsApprovalReset = writable<boolean>(false);
 // signature first. Null for anything but an ERC20, and until the read has answered
 export const erc20SendPlan = writable<Maybe<ERC20SendPlan>>(null);
 
+// The destination chain's withdrawal quota for the selected token on the selected route, as
+// last read. Null when the route has no quota manager, the token is not rate-limited, or no
+// read has answered yet. Cleared with the selection, like the send plan below, and with the route
+export const quotaLimits = writable<Maybe<QuotaLimits>>(null);
+export const checkingQuota = writable<boolean>(false);
+
 // A plan is read for one token and does not outlive the selection: the moment it moves to
 // another deployment, or to nothing, the plan is cleared - synchronously, before anything can
 // act on it - and the status read that follows publishes the new token's own. A refresh that
@@ -67,11 +75,31 @@ const sameSelection = (a: Token | NFT, b: Token | NFT) =>
   'tokenId' in a && 'tokenId' in b ? isSameNFT(a, b) : tokensAreSame(a, b);
 let plannedFor: Maybe<Token | NFT> = null;
 selectedToken.subscribe((token) => {
-  if (!(plannedFor && token && sameSelection(plannedFor, token))) erc20SendPlan.set(null);
+  if (!(plannedFor && token && sameSelection(plannedFor, token))) {
+    erc20SendPlan.set(null);
+    quotaLimits.set(null);
+  }
   plannedFor = token;
 });
 
+// A quota is read for one route too. A route change normally sends the wizard back to the amount
+// form, which reads it afresh, but no step may go on showing the previous route's quota meanwhile.
+// The route is a string, so a chain object rebuilt with the same id changes nothing. Like the
+// subscription above, it lives as long as the module's stores and is never unsubscribed: in a
+// component it would have to be
+derived([connectedSourceChain, destNetwork], ([src, dest]) => `${src?.id}:${dest?.id}`).subscribe(() =>
+  quotaLimits.set(null),
+);
+
 // Derived state
 export const bridgeService = derived(selectedToken, (token) => (token ? bridges[token.type] : null));
+
+// Where the entered amount stands against the quota (see QuotaStatus). Follows the fee too: an
+// Ether claim consumes amount plus fee
+export const quotaStatus = derived(
+  [selectedToken, enteredAmount, processingFee, gasLimitZero, quotaLimits],
+  ([token, amount, fee, zeroGasLimit, limits]) =>
+    token ? getQuotaStatus({ tokenType: token.type, amount, fee, gasLimitZero: zeroGasLimit, limits }) : QuotaStatus.OK,
+);
 
 export const importDone = writable<boolean>(false);
