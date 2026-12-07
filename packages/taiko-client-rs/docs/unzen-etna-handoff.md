@@ -111,8 +111,9 @@ history and blobs. No signing state is reset by this command.
 ## Writing the Etna start
 
 Follow the [switch-day readiness and threshold checks](../../protocol/docs/etna/SWITCH.md#4-switch-day)
-before the multisig writes the start. If the DAO defers the committee handover, confirm that the
-maximum `minTotalStake` is in force before `setOrigin(S)`. The first Etna block can anchor at R₀.
+before the multisig writes the start. If the DAO defers the committee handover, verify that
+`minTotalStake` equals 2\^256 − 1 in finalized L1 state before submitting `setOrigin(S)`. The
+first Etna block can anchor at R₀.
 
 S is the last Unzen block. On a switching network the EtnaInbox records it once, in the start
 write `setOrigin(uint48 S)`. Only the designated multisig, the EtnaInbox's immutable
