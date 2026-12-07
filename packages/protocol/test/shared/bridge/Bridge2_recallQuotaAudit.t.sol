@@ -9,6 +9,9 @@ import "./TestBridge2Base.sol";
 /// refunded through recalls grows with every round trip, so the quota does not bound it.
 /// - L-01: a delivery the Ether quota cannot cover reverts in `processMessage`, so the message
 /// stays NEW and can be neither delivered nor failed (and a recall needs it to be failed).
+/// @dev Both findings are open. These tests assert what the bridge does today, which is the
+/// behaviour the findings report, not a guarantee. A change that fixes M-01 or L-01 is expected
+/// to break the matching test, and must then rewrite it to assert the fix.
 /// @dev Boundary: the harness runs `SignalService_WithoutProofVerification`, which accepts every
 /// proof, so no proof is authenticated in these tests. For M-01 that stands in for the wrongly
 /// accepted failure proof the finding assumes; for L-01 it stands in for genuine delivery proofs.

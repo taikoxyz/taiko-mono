@@ -319,6 +319,30 @@ without the vault condition, the two tests for other recipients; without the loc
 tests including the first end-to-end one; without one of the three names, the tests for that
 name.
 
+Nine more tests in
+[Vaults_bridgeLockCheck.t.sol](../test/shared/vault/Vaults_bridgeLockCheck.t.sol), all passing,
+check what the fix assumes about the real vaults. They use the real bridge, resolver and vaults
+behind proxies, deployed by the helpers the other vault tests use:
+
+- **Names.** The bridge's resolver returns the real vaults for the three names, and each vault
+  identifies itself by the name it is registered under.
+- **The lock is visible through the proxy.** For each vault, an asset that asks its caller for
+  `inNonReentrant()` at the moment the vault pulls it during `sendToken` is answered `true`.
+  Before and after the send the vault answers `false`. With `nonReentrant` removed from a
+  vault's `sendToken`, that vault's test fails.
+- **The answer is cheap.** Each vault answers within 10,000 gas when nothing in the transaction
+  has touched it yet, a third of what the bridge forwards. Measured at the caller, which includes
+  the caller's own cold access to the proxy: 8,182, 8,159 and 8,137 gas.
+- **A direct relay.** A relay that an account sends directly to the bridge, for a message the
+  real ERC20 vault rejects for an ordinary reason, ends `RETRIABLE` with the relayer paid. The
+  bridge asks the vault for its lock once.
+- **The token-quota path, pinned as open.** With a real `QuotaManager` and a token's quota used
+  up, a relayed delivery of that token ends `RETRIABLE` with the relayer paid. The test marks
+  this as the open path of this finding, not as wanted behaviour.
+
+These tests cover the two halves separately. None of them calls `processMessage` from a token
+callback during a real vault's `sendToken`.
+
 ### L-01: a message blocked by the Ether quota can be neither delivered nor recalled
 
 **Where.** `Bridge.processMessage` (`Bridge.sol:362-365`), `Bridge._consumeEtherQuota`
@@ -453,7 +477,11 @@ FOUNDRY_PROFILE=shared forge test --match-path "test/shared/bridge/Bridge2_recal
 FOUNDRY_PROFILE=shared forge test --match-path "test/shared/bridge/Bridge2_processMessageRecipientLocked.t.sol" -vv
 ```
 
-All nineteen pass. They use `SignalService_WithoutProofVerification`, as the existing bridge tests
+```bash
+FOUNDRY_PROFILE=shared forge test --match-path "test/shared/vault/Vaults_bridgeLockCheck.t.sol" -vv
+```
+
+All twenty-eight pass. They use `SignalService_WithoutProofVerification`, as the existing bridge tests
 do, so no proof is authenticated in them. For L-01 and M-02 that stands in for genuine proofs. For
 M-01 it stands in for the wrongly accepted failure proof the finding assumes.
 
@@ -466,15 +494,17 @@ M-01 it stands in for the wrongly accepted failure proof the finding assumes.
 - M-02 and the measurements in the ERC-165 observation come from throwaway tests that are not
   part of this change, so they cannot be re-run from the repository as it stands. The M-02 steps
   are given in full in the finding.
-- The end-to-end test for the M-02 fix re-enters through a recipient built on
-  `EssentialContract` and registered under a vault's name, not through a vault. The sequence in
-  the finding, a token callback that calls `processMessage` during `ERC20Vault.sendToken`, was
-  not re-run against the fixed bridge.
+- No test runs the whole sequence of M-02 against the real vaults. The end-to-end test for the
+  fix re-enters through a recipient built on `EssentialContract` and registered under a vault's
+  name. Separate tests show that each real vault reports its lock, through its proxy, at the
+  point where it calls the asset during `sendToken`. The sequence in the finding, a token
+  callback that calls `processMessage` during `ERC20Vault.sendToken`, was not re-run against the
+  fixed bridge.
 - The fix adds a custom error to the bridge's ABI and needs an upgrade of the bridge
   implementation on each chain. Neither the relayer nor any generated binding was updated.
-- After the fix, the bridge and vault test directories were run under the `shared` profile: 164
-  bridge tests passed, and 214 vault tests passed with 3 skipping themselves. The `layer1` and
-  `layer2` profiles were not run.
+- After the fix, the bridge and vault test directories were run locally under the `shared`
+  profile: 164 bridge tests passed, and 223 vault tests passed with 3 skipping themselves. The
+  `layer1` and `layer2` profiles were not run locally.
 - The measurements in the ERC-165 observation were taken under the Osaka gas schedule with the
   repository's compiler settings. A repricing of state access changes them.
 - Only the recommendation for M-02 was implemented. The others describe a direction and were not
