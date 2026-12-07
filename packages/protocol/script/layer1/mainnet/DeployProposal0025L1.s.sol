@@ -7,6 +7,7 @@ import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IResolver } from "src/shared/common/IResolver.sol";
 import { LibNames } from "src/shared/libs/LibNames.sol";
 import { BridgedERC1155 } from "src/shared/vault/BridgedERC1155.sol";
+import { BridgedERC20 } from "src/shared/vault/BridgedERC20.sol";
 import { BridgedERC721 } from "src/shared/vault/BridgedERC721.sol";
 import { ERC1155Vault } from "src/shared/vault/ERC1155Vault.sol";
 import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
@@ -99,12 +100,17 @@ contract DeployProposal0025L1 is Script {
                 false
             )
         );
-        deployment_.erc20VaultImpl =
-            address(new ERC20Vault(LibL1Addrs.SHARED_RESOLVER, LibL1Addrs.QUOTA_MANAGER));
-        deployment_.erc721VaultImpl = address(new ERC721Vault(LibL1Addrs.SHARED_RESOLVER));
-        deployment_.erc1155VaultImpl = address(new ERC1155Vault(LibL1Addrs.SHARED_RESOLVER));
         deployment_.bridgedErc721Impl = address(new BridgedERC721(LibL1Addrs.ERC721_VAULT));
         deployment_.bridgedErc1155Impl = address(new BridgedERC1155(LibL1Addrs.ERC1155_VAULT));
+        deployment_.erc20VaultImpl = address(
+            new ERC20Vault(
+                LibL1Addrs.SHARED_RESOLVER, LibL1Addrs.QUOTA_MANAGER, LibL1Addrs.BRIDGED_ERC20
+            )
+        );
+        deployment_.erc721VaultImpl =
+            address(new ERC721Vault(LibL1Addrs.SHARED_RESOLVER, deployment_.bridgedErc721Impl));
+        deployment_.erc1155VaultImpl =
+            address(new ERC1155Vault(LibL1Addrs.SHARED_RESOLVER, deployment_.bridgedErc1155Impl));
     }
 
     /// @dev Aborts if a constructor argument landed in the wrong position or the bridge allows
@@ -120,13 +126,19 @@ contract DeployProposal0025L1 is Script {
                 && address(bridgeImpl.quotaManager()) == LibL1Addrs.QUOTA_MANAGER
                 && bridgeImpl.pauser() == LibL1Addrs.MULTISIG_ADMIN_TAIKO_ETH
                 && !bridgeImpl.recallEnabled() && vaultImpl.resolver() == LibL1Addrs.SHARED_RESOLVER
-                && address(vaultImpl.quotaManager()) == LibL1Addrs.QUOTA_MANAGER,
+                && address(vaultImpl.quotaManager()) == LibL1Addrs.QUOTA_MANAGER
+                && vaultImpl.implementation() == LibL1Addrs.BRIDGED_ERC20
+                && BridgedERC20(LibL1Addrs.BRIDGED_ERC20).erc20Vault() == LibL1Addrs.ERC20_VAULT,
             ImmutableMismatch()
         );
         require(
             ERC721Vault(_deployment.erc721VaultImpl).resolver() == LibL1Addrs.SHARED_RESOLVER
                 && ERC1155Vault(_deployment.erc1155VaultImpl).resolver()
                     == LibL1Addrs.SHARED_RESOLVER
+                && ERC721Vault(_deployment.erc721VaultImpl).implementation()
+                    == _deployment.bridgedErc721Impl
+                && ERC1155Vault(_deployment.erc1155VaultImpl).implementation()
+                    == _deployment.bridgedErc1155Impl
                 && BridgedERC721(_deployment.bridgedErc721Impl).erc721Vault()
                     == LibL1Addrs.ERC721_VAULT
                 && BridgedERC1155(_deployment.bridgedErc1155Impl).erc1155Vault()

@@ -32,8 +32,8 @@ ANCHORLESS_PATH = SPEC_DIR+'/ANCHORLESS.md'
 SWITCH_PATH = SPEC_DIR+'/SWITCH.md'
 INDEX_PATH = SPEC_DIR+'/rules/INDEX.md'
 CONFIG = 'current-coverage.json'
-CURRENT_COMMIT = '1f7541387d83317da89890bc1e62d60a7a5048c1'
-CURRENT_REVISION = '2026-12-06'
+CURRENT_COMMIT = 'b48e8c39e31c5d8c23b34dbeca3eaa1976988c34'
+CURRENT_REVISION = '2026-12-07'
 SOURCE_INPUTS = (('source', 'spec', SPEC_PATH, 'current_en'),
                  ('acceptance_source', 'acceptance', ACCEPTANCE_PATH, 'current_acceptance'),
                  ('anchorless_source', 'anchorless', ANCHORLESS_PATH, 'current_anchorless'),

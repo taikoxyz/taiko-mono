@@ -2,7 +2,7 @@
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
 `ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[the reviewed Etna specification, `1f7541387`](https://github.com/taikoxyz/taiko-mono/commit/1f7541387d83317da89890bc1e62d60a7a5048c1).
+[the reviewed Etna authorities on `main`, `b48e8c39e`](https://github.com/taikoxyz/taiko-mono/commit/b48e8c39e31c5d8c23b34dbeca3eaa1976988c34).
 [`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
@@ -16,6 +16,12 @@ trace and the Bridge's readable checkpoint under the stated adapter obligations.
 staking ledger's invariants hold along every run of modeled calls and block starts, but they
 are not tied to the committee's supply check. Refinement to the
 contracts, the client and the guests remains open.
+
+The launch checklist uses an operating `minTotalStake` so the first usable snapshot at H
+selects the candidate at H+2. The decoded committee regressions check the threshold boundary
+and the origin's two fallback heights. Operator readiness, Unzen switch rehearsal, and a
+real two-proof landing of the last fallback block after a halt are network acceptance tests.
+See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPTANCE.md).
 
 ## Libraries
 
@@ -380,8 +386,8 @@ frontier leaf and statement checks. [Contract vectors](https://github.com/taikox
 
 ## Coverage
 
-The clause inventory is **68 partial / 558 deferred** clauses. The rule map has **77 partial /
-31 supporting / 487 deferred** binding rules, 47 deferred assumption and limitation rows and
+The clause inventory is **73 partial / 557 deferred** clauses. The rule map has **83 partial /
+31 supporting / 481 deferred** binding rules, 47 deferred assumption and limitation rows and
 101 retired IDs. A `partial` edge is narrow property or constant evidence, never proof of the
 whole rule; `supporting` theorems are guards that fail Rule P or are not derived. Every theorem
 cites a clause. Eight claims in `current-coverage.json` rest on property theorems: the miss
@@ -394,7 +400,7 @@ invariants.
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
 model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(1040 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
+(1092 at this revision), but no proof. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

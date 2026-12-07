@@ -27,16 +27,35 @@ It executes **2 top-level L1 actions** and **1 L2 action**.
 Nothing else changes: no vault, quota, signal service, resolver entry or owner, and no initializer
 runs.
 
+## Audit Reports
+
+| Auditor                          | Result                                                       | Report                                                                                                                                    |
+| -------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Fable 5.2 (Anthropic), AI | No Critical, High or Medium findings; 2 Low, 4 Informational | https://github.com/taikoxyz/taiko-mono/blob/7a75ad15fa22d098bad285ffc4902e6b3e868d00/packages/protocol/audit/proposal0027-claude-audit.md |
+
+The link is pinned to the reviewed version of the report. The report audited this runbook as
+merged in #22434, and its two Low findings quote two relayer figures from that version that it
+could not reproduce. Both figures below now follow the report, so use these:
+
+- **Replay** ([Before Execution](#before-execution)). Was 1 of 9 L1 and 4 of 12 L2 vault claims
+  failing, at gas limits of at least 1,515,360. The report replays every claim transaction of
+  November 2026, including claims sent through relayer contracts (L-01).
+- **Relayer ceiling** ([What Changes](#what-changes)). Was 16,200,000 to 16,450,000 invocation
+  gas, a message gas limit of roughly 17,000,000. The report also counts the 1/64 that the
+  proxy's `delegatecall` keeps and the cost of verifying a real proof (L-02).
+
 ## Before Execution
 
 - **Relayers.** Mainnet relayers must run relayer `v0.14.0` or later
   ([#22432](https://github.com/taikoxyz/taiko-mono/pull/22432)), which estimates `processMessage`
   on the destination chain and raises its gas limit to the estimate plus 10%. The new bridge needs
   a relayer to supply the whole invocation gas up front when the recipient has code. Replaying
-  November claims against #22431, 1 of 9 L1 and 4 of 12 L2 vault claims failed: they were sent
-  with 1,000,000 gas or a node estimate plus 10%, for gas limits of at least 1,515,360. Replay vault
-  claims and Ether claims to existing and new accounts on the release build under Osaka and
-  Amsterdam, and notify external relayer operators.
+  every claim transaction of November 2026 on the new implementations, 19 of 35 vault-claim
+  transactions on L1 and 7 of 10 on L2 revert with `B_INSUFFICIENT_INVOCATION_GAS`, at message gas
+  limits from 1,315,360. All were sent by third-party relayers, 11 of the 19 on L1 through relayer
+  contracts, and all succeed with more gas; Taiko's relayers pass. Replay vault claims and Ether
+  claims to existing and new accounts on the release build under Osaka and Amsterdam, and send
+  the external relayer operators listed in the audit's L-01 the gas rule it gives.
 - **Empty-proof consumers.** The Bridge no longer populates the SignalService cache, so an empty
   proof only passes for a signal cached through `proveSignalReceived`. Confirm that integrations
   checking `isMessageReceived`, `isMessageFailed` or `verifySignalReceived` with empty proofs use
@@ -60,10 +79,10 @@ runs.
   `retryMessage`. Addresses without code above `0xffff` are exempt, since nothing executes there;
   addresses up to `0xffff`, where precompiles live, are checked even without code.
 - **Relayer ceiling.** The check reads `gasleft()`, which EIP-7825 caps at 16,777,216 per
-  transaction; on Amsterdam a larger `tx.gas` only funds state gas (EIP-8037). A relayer can
-  forward at most about 16,200,000 to 16,450,000 invocation gas, depending on the proof, which is a
-  message gas limit of roughly 17,000,000. Larger messages to checked recipients can only be
-  processed by their owner.
+  transaction; on Amsterdam a larger `tx.gas` only funds state gas (EIP-8037). With a real proof,
+  a relayer can forward at most about 15,600,000 to 15,700,000 invocation gas, which is a message
+  gas limit of about 16,400,000 to 16,500,000 for a vault claim. Larger messages to checked
+  recipients can only be processed by their owner.
 - **Read-only verification.** The Bridge calls `verifySignalReceived` and requires a second call
   with the zero app to revert. Every SignalService implementation must keep rejecting the zero
   app, or every `processMessage` reverts with `B_SIGNAL_NOT_RECEIVED`.

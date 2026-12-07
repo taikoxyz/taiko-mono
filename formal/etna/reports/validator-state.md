@@ -2,7 +2,7 @@
 
 The model is based on CometBFT **v0.40.1**, commit
 `22a34944f1b94d090d8a485433716cea8029a596`. Its Etna authority is the Etna v0.40.1 specification
-`1f7541387d83317da89890bc1e62d60a7a5048c1`. The accepted stock evidence-pool limitation is
+`b48e8c39e31c5d8c23b34dbeca3eaa1976988c34`. The accepted stock evidence-pool limitation is
 outside this arithmetic model.
 
 The app computes the validator state per height and commits it in `app_hash` (SYNC-9-5c,
