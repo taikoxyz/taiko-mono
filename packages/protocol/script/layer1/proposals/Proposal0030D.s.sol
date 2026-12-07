@@ -27,6 +27,11 @@ contract Proposal0030D is BuildProposal {
     // The codediff links compare each new implementation against the one Proposal0027 installs
     // (`addr`), which the proxy runs once Proposal0027 executes. They are added together with the
     // constants, once `DeployProposal0030DL1` and `DeployProposal0030DL2` have run.
+    //
+    // TODO(David C): deploy both implementations with `DeployProposal0030DL1` (Ethereum) and
+    // `DeployProposal0030DL2` (Taiko), following "Before Submitting Part D" in Proposal0030.md.
+    // Then set the two constants below, add their codediff links here and in Proposal0030.md, set
+    // the `DEPLOYED_*` literals in `Proposal0030D.t.sol`, and run `P=0030D pnpm proposal`.
 
     /// @dev Deployed by `DeployProposal0030DL1` on Ethereum mainnet. Zero until it is.
     address public constant BRIDGE_NEW_IMPL_L1 = address(0);

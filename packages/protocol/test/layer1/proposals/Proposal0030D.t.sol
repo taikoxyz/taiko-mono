@@ -29,6 +29,7 @@ contract Proposal0030DTest is Test {
     // The same two addresses as the constants in `Proposal0030D.s.sol`, written out as literals
     // rather than read back from `Proposal0030D`, so an edit to a constant there cannot be
     // mirrored here. Fill them in together with the constants.
+    // TODO(David C): set both after deployment; see the TODO in `Proposal0030D.s.sol`.
     address internal constant DEPLOYED_BRIDGE_IMPL_L1 = address(0);
     address internal constant DEPLOYED_BRIDGE_IMPL_L2 = address(0);
 
