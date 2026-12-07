@@ -40,6 +40,7 @@
     },
     "alerts": {
       "not_enough_funds": "You do not have enough ETH to cover the processing fee and transaction fee. Please add more ETH to your wallet (>= 0.0015 ETH).",
+      "quota_checking": "Checking the withdrawal quota on {chain}…",
       "quota_exceeds_available": "This is more than the withdrawal quota currently available on {chain}. You may have to wait for the quota to refill before you can claim.",
       "quota_may_exceed_max": "This is more than the withdrawal quota on {chain}, which allows at most {max} {symbol} per claim. It can only be claimed if this token's transfer fee brings the amount bridged within that limit.",
       "slow_bridging": "Please note: Bridging to L1 will take around 4hs!",

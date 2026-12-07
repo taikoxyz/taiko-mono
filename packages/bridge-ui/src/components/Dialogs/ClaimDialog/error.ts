@@ -1,8 +1,9 @@
 import { RecallDisabledError, RecallStatusUnknownError } from '$libs/error';
 
 const MESSAGE_NOT_RECEIVED_ERRORS = ['B_NOT_RECEIVED', 'B_SIGNAL_NOT_RECEIVED'];
-const QUOTA_MANAGER_OUT_OF_QUOTA_ERRORS = ['QM_OUT_OF_QUOTA', '0x51d8fe3a'];
-const RETRY_FAILED_ERRORS = ['B_RETRY_FAILED', '0x161e3ead'];
+// Each name with its 4-byte selector, which is all a wallet that cannot decode the revert passes on
+const QUOTA_MANAGER_OUT_OF_QUOTA_ERRORS = ['QM_OUT_OF_QUOTA', '0x51d8fe3a']; // bytes4(keccak256("QM_OUT_OF_QUOTA()"))
+const RETRY_FAILED_ERRORS = ['B_RETRY_FAILED', '0x161e3ead']; // bytes4(keccak256("B_RETRY_FAILED()"))
 
 function collectErrorTexts(error: unknown): string[] {
   if (!error || typeof error !== 'object') {

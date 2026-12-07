@@ -285,11 +285,21 @@ describe('while the quota is unknown', () => {
 
     await type('500');
     expect(validInput()).toBe(false);
+    // The disabled Continue is explained
+    expect(text()).toContain('bridge.alerts.quota_checking');
 
     resolveQuota({ available: 2n * USDC, max: 10n * USDC, exactAmount: true });
     await flush();
     expect(refusalShown()).toBe(true);
     expect(validInput()).toBe(false);
+    expect(text()).not.toContain('bridge.alerts.quota_checking');
+  });
+
+  it('says nothing about the quota read until an amount is entered', async () => {
+    getQuotaLimits.mockReturnValue(new Promise(() => {}));
+    await mount(usdc, 1_000n * USDC);
+
+    expect(text()).not.toContain('bridge.alerts.quota_checking');
   });
 
   it('lets MAX wait for the quota rather than fill in an amount it refuses', async () => {

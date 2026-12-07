@@ -359,6 +359,10 @@
     !$checkingQuota &&
     $quotaStatus !== QuotaStatus.EXCEEDS_MAX;
 
+  // Continue waits for the quota read, so an entered amount says why
+  $: showCheckingQuota =
+    $checkingQuota && $enteredAmount > 0n && !showInsufficientBalanceAlert && !showInvalidTokenAlert;
+
   $: displayFeeMsg = !showInsufficientBalanceAlert && !showInvalidTokenAlert && !showQuotaAlert;
 
   let balance = $t('common.not_available_short');
@@ -445,6 +449,12 @@
   <div class="flex mt-[8px] min-h-[24px]">
     {#if amountRejected}
       <FlatAlert type="error" message={$t('bridge.errors.invalid_amount')} class="relative" />
+    {:else if showCheckingQuota}
+      <div class="f-row items-center gap-1" data-testid="quota-checking">
+        <Icon type="info-circle" size={15} fillClass="fill-tertiary-content" /><span
+          class="text-sm text-tertiary-content"
+          >{$t('bridge.alerts.quota_checking', { values: { chain: $destNetwork?.name ?? '' } })}</span>
+      </div>
     {:else if displayFeeMsg}
       <div class="f-row items-center gap-1">
         <Icon type="info-circle" size={15} fillClass="fill-tertiary-content" /><span
