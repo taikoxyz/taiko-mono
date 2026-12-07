@@ -5,6 +5,7 @@ import {
   ClaimQuotaVerdict,
   getClaimQuotaVerdict,
   isClaimRefusedByQuota,
+  isOutOfQuotaAboveMax,
   QUOTA_READ_TIMEOUT_MS,
 } from '$libs/bridge/checkQuota';
 import { type BridgeTransaction, MessageStatus } from '$libs/bridge/types';
@@ -19,6 +20,7 @@ vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$libs/bridge/checkQuota')>()),
   isClaimRefusedByQuota: vi.fn(),
   getClaimQuotaVerdict: vi.fn(),
+  isOutOfQuotaAboveMax: vi.fn(),
 }));
 // For the tests that run the real check against mocked destination reads
 vi.mock('@wagmi/core');
@@ -199,9 +201,10 @@ describe('claimWithQuotaGuard', () => {
 describe('showQuotaToastForClaimError', () => {
   beforeEach(() => {
     vi.mocked(isClaimRefusedByQuota).mockReset();
+    vi.mocked(isOutOfQuotaAboveMax).mockReset().mockResolvedValue(false);
   });
 
-  it('surfaces directly decoded quota errors without another quota read', async () => {
+  it('surfaces directly decoded quota errors without guessing from the quota', async () => {
     const showQuotaReachedToast = vi.fn();
     const quotaError = { cause: { data: { errorName: 'QM_OUT_OF_QUOTA' } } };
 
@@ -209,6 +212,48 @@ describe('showQuotaToastForClaimError', () => {
 
     expect(showQuotaReachedToast).toHaveBeenCalledOnce();
     expect(isClaimRefusedByQuota).not.toHaveBeenCalled();
+  });
+
+  describe('a quota error from the contract', () => {
+    const quotaError = { cause: { data: { errorName: 'QM_OUT_OF_QUOTA' } } };
+    const explain = async () => {
+      const deps = {
+        showQuotaReachedToast: vi.fn(),
+        onQuotaCheckError: vi.fn(),
+        showQuotaRefusedAboveMaxToast: vi.fn(),
+        showQuotaExceededToast: vi.fn(),
+      };
+      await expect(showQuotaToastForClaimError(quotaError, bridgeTx(), deps)).resolves.toBe(true);
+      return deps;
+    };
+
+    it('says no refill delivers a claim above the maximum', async () => {
+      vi.mocked(isOutOfQuotaAboveMax).mockResolvedValue(true);
+
+      const { showQuotaRefusedAboveMaxToast, showQuotaReachedToast } = await explain();
+
+      expect(showQuotaRefusedAboveMaxToast).toHaveBeenCalledOnce();
+      expect(showQuotaReachedToast).not.toHaveBeenCalled();
+    });
+
+    it('asks the user to wait only for a claim within the maximum', async () => {
+      const { showQuotaReachedToast, showQuotaRefusedAboveMaxToast, showQuotaExceededToast } = await explain();
+
+      expect(showQuotaReachedToast).toHaveBeenCalledOnce();
+      expect(showQuotaRefusedAboveMaxToast).not.toHaveBeenCalled();
+      expect(showQuotaExceededToast).not.toHaveBeenCalled();
+    });
+
+    it('promises no refill when the maximum cannot be read', async () => {
+      const readError = new QuotaReadTimeoutError('slow');
+      vi.mocked(isOutOfQuotaAboveMax).mockRejectedValue(readError);
+
+      const { showQuotaExceededToast, showQuotaReachedToast, onQuotaCheckError } = await explain();
+
+      expect(showQuotaExceededToast).toHaveBeenCalledOnce();
+      expect(showQuotaReachedToast).not.toHaveBeenCalled();
+      expect(onQuotaCheckError).toHaveBeenCalledWith(readError);
+    });
   });
 
   it('surfaces wrapped retry failures when quota is currently exhausted', async () => {
@@ -341,6 +386,7 @@ describe('claimWithQuotaGuard against the destination quota', () => {
     const actual = await vi.importActual<typeof import('$libs/bridge/checkQuota')>('$libs/bridge/checkQuota');
     vi.mocked(isClaimRefusedByQuota).mockReset().mockImplementation(actual.isClaimRefusedByQuota);
     vi.mocked(getClaimQuotaVerdict).mockReset().mockImplementation(actual.getClaimQuotaVerdict);
+    vi.mocked(isOutOfQuotaAboveMax).mockReset().mockImplementation(actual.isOutOfQuotaAboveMax);
     vi.mocked(readContract).mockReset();
   });
 
@@ -353,6 +399,25 @@ describe('claimWithQuotaGuard against the destination quota', () => {
 
     expect(showQuotaReachedToast).not.toHaveBeenCalled();
     expect(claim).toHaveBeenCalledOnce();
+  });
+
+  it('lets a first Ether claim above the maximum reach simulation, then says no refill delivers it', async () => {
+    // The reviewer's case: 100 wei and a 5 wei fee against a full quota of 99. The fee fits, and a
+    // recipient that cannot take the value would leave the message RETRIABLE, so it is sent
+    mockDestination({ [zeroAddress]: 99n }, zeroAddress, 99n);
+
+    const { claim } = await guard(ethTx());
+    expect(claim).toHaveBeenCalledOnce();
+
+    // Delivered, it would debit 105: the simulation refuses it
+    const showQuotaReachedToast = vi.fn();
+    const showQuotaRefusedAboveMaxToast = vi.fn();
+    const quotaError = { cause: { data: { errorName: 'QM_OUT_OF_QUOTA' } } };
+    await expect(
+      showQuotaToastForClaimError(quotaError, ethTx(), { showQuotaReachedToast, showQuotaRefusedAboveMaxToast }),
+    ).resolves.toBe(true);
+    expect(showQuotaRefusedAboveMaxToast).toHaveBeenCalledOnce();
+    expect(showQuotaReachedToast).not.toHaveBeenCalled();
   });
 
   it('stops an Ether claim whose fee alone does not fit', async () => {

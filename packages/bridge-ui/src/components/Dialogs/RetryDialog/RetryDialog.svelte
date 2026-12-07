@@ -76,6 +76,23 @@
     warningToast({ title: $t(`${key}.title`), message: $t(`${key}.message`) });
   };
 
+  // A retry the contract refused for more than the maximum quota. That refusal is Bridge's own
+  // Ether debit, so no final retry gets round it, whatever the token
+  const showQuotaAboveMaxFailureToast = () => {
+    errorToast({
+      title: $t('bridge.errors.claim.quota_above_max_refused.title'),
+      message: $t('bridge.errors.claim.quota_above_max_refused.message'),
+    });
+  };
+
+  // The contract refused the retry for the quota, and its maximum could not be read
+  const showQuotaExceededToast = () => {
+    errorToast({
+      title: $t('bridge.errors.claim.quota_exceeded.title'),
+      message: $t('bridge.errors.claim.quota_exceeded.message'),
+    });
+  };
+
   const logQuotaCheckError = (quotaError: unknown) => {
     console.error('Failed to check claim quota', quotaError);
   };
@@ -96,7 +113,12 @@
       !(await showQuotaToastForClaimError(
         err,
         bridgeTx,
-        { showQuotaReachedToast, onQuotaCheckError: logQuotaCheckError },
+        {
+          showQuotaReachedToast,
+          onQuotaCheckError: logQuotaCheckError,
+          showQuotaRefusedAboveMaxToast: showQuotaAboveMaxFailureToast,
+          showQuotaExceededToast,
+        },
         { lastAttempt: sentAsLastAttempt },
       ))
     ) {

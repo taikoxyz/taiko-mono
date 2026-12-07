@@ -382,6 +382,38 @@ export async function isClaimRefusedByQuota(bridgeTx: BridgeTransaction, attempt
 }
 
 /**
+ * @dev After Bridge has reverted with QM_OUT_OF_QUOTA, whether the Ether it would have debited is
+ *      above the Ether quota's maximum, so that no refill delivers the claim. Bridge itself debits
+ *      only Ether, under the zero address: value plus fee for a first claim whose message call
+ *      succeeds, the value for a retry that succeeds. An ERC20's own quota is consumed inside the
+ *      message call, whose failure never reverts the claim. Rejects with QuotaReadTimeoutError
+ *      once QUOTA_READ_TIMEOUT_MS has passed, like any other failed read.
+ * @param bridgeTx The transfer whose claim or retry the quota refused
+ * @return aboveMax_ False when the route meters no Ether, or the debit fits the maximum
+ */
+export async function isOutOfQuotaAboveMax(bridgeTx: BridgeTransaction): Promise<boolean> {
+  return withQuotaDeadline(lookUpOutOfQuotaAboveMax(bridgeTx));
+}
+
+/**
+ * @dev The lookup behind isOutOfQuotaAboveMax, without its deadline.
+ * @return aboveMax_ As isOutOfQuotaAboveMax
+ */
+async function lookUpOutOfQuotaAboveMax(bridgeTx: BridgeTransaction): Promise<boolean> {
+  const destChainId = Number(bridgeTx.destChainId);
+  const quotaManagerAddress = getQuotaManagerAddress(Number(bridgeTx.srcChainId), destChainId);
+  if (!quotaManagerAddress) return false;
+
+  const limits = await readQuotaLimits(quotaManagerAddress, { address: zeroAddress, exactAmount: true }, destChainId);
+  if (!limits) return false;
+
+  const { message } = bridgeTx;
+  const value = message?.value ?? (bridgeTx.tokenType === TokenType.ETH ? bridgeTx.amount : 0n);
+  const debited = isRetriable(bridgeTx) ? value : value + (message?.fee ?? 0n);
+  return debited > limits.max;
+}
+
+/**
  * @dev The lookup behind getClaimQuotaVerdict, without its deadline.
  * @return verdict_ As getClaimQuotaVerdict
  */

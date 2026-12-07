@@ -51,13 +51,16 @@ vi.mock('./quota', async (importOriginal) => {
       args.setClaiming(true);
       await args.claim();
     },
-    showQuotaToastForClaimError: vi.fn().mockResolvedValue(false),
+    showQuotaToastForClaimError: async (...args: Parameters<typeof actual.showQuotaToastForClaimError>) =>
+      quotaGuard.real ? actual.showQuotaToastForClaimError(...args) : false,
   };
 });
 const getClaimQuotaVerdict = vi.hoisted(() => vi.fn());
+const isOutOfQuotaAboveMax = vi.hoisted(() => vi.fn());
 vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$libs/bridge/checkQuota')>()),
   getClaimQuotaVerdict,
+  isOutOfQuotaAboveMax,
 }));
 const reportDialogTransaction = vi.fn();
 vi.mock('../Shared/dialogTransactionFlow', () => ({
@@ -296,6 +299,57 @@ describe('a claim refused above the maximum quota', () => {
 
     expect(vi.mocked(errorToast).mock.calls).toEqual([[refusedAboveMax], [refusedAboveMax]]);
     expect(claimButton()?.disabled).toBe(false);
+  });
+});
+
+describe('a claim the contract refuses for the quota', () => {
+  // The reviewer's case: a first Ether claim of 100 wei with a 5 wei fee against a full quota of
+  // 99. The fee fits, so it is sent; delivered, it would debit 105, and the simulation refuses it
+  const quotaRefusal = () =>
+    new ContractFunctionExecutionError(
+      Object.assign(new Error('reverted'), { data: { errorName: 'QM_OUT_OF_QUOTA' } }) as never,
+      { abi: [], functionName: 'processMessage' },
+    );
+  const toastTitles = () => vi.mocked(errorToast).mock.calls.map(([toast]) => toast.title);
+
+  beforeEach(() => {
+    quotaGuard.real = true;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    getClaimQuotaVerdict.mockResolvedValue(ClaimQuotaVerdict.ALLOWED);
+  });
+  afterEach(() => {
+    quotaGuard.real = false;
+  });
+
+  const claimRefused = async () => {
+    await mountAtConfirm();
+    claimControl.next = Promise.resolve({ error: quotaRefusal() });
+    claimButton()!.click();
+    await flush();
+  };
+
+  it('says no refill delivers a claim above the maximum', async () => {
+    isOutOfQuotaAboveMax.mockResolvedValue(true);
+
+    await claimRefused();
+
+    expect(toastTitles()).toEqual(['bridge.errors.claim.quota_above_max_refused.title']);
+  });
+
+  it('asks the user to wait for a claim within the maximum', async () => {
+    isOutOfQuotaAboveMax.mockResolvedValue(false);
+
+    await claimRefused();
+
+    expect(toastTitles()).toEqual(['bridge.errors.claim.quota_reached.title']);
+  });
+
+  it('promises no refill when the maximum cannot be read', async () => {
+    isOutOfQuotaAboveMax.mockRejectedValue(new Error('rpc down'));
+
+    await claimRefused();
+
+    expect(toastTitles()).toEqual(['bridge.errors.claim.quota_exceeded.title']);
   });
 });
 

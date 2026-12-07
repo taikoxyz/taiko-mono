@@ -109,6 +109,10 @@
           "message": "This transfer is larger than the most this asset's withdrawal quota ever allows, so retrying cannot deliver it however long you wait. Choose the final retry instead: it marks the transfer failed so you can recall it on the source chain, where recall is enabled.",
           "title": "Above the withdrawal quota"
         },
+        "quota_exceeded": {
+          "message": "The destination chain's withdrawal quota cannot cover this claim right now. Your funds are safe.",
+          "title": "Withdrawal quota exceeded"
+        },
         "quota_reached": {
           "message": "This asset's withdrawal quota is currently used up. Your funds are safe; wait for the quota to replenish, then try claiming again.",
           "title": "Withdrawal quota reached"

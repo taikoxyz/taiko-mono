@@ -3,6 +3,7 @@ import {
   ClaimQuotaVerdict,
   getClaimQuotaVerdict,
   isClaimRefusedByQuota,
+  isOutOfQuotaAboveMax,
 } from '$libs/bridge/checkQuota';
 import { isUserRejection } from '$libs/bridge/permit';
 import type { BridgeTransaction } from '$libs/bridge/types';
@@ -10,8 +11,17 @@ import type { BridgeTransaction } from '$libs/bridge/types';
 import { isQuotaManagerOutOfQuotaError, isRetryFailedError } from './error';
 
 type QuotaToastDeps = {
+  /** A shortage the refill will cover: tells the user to wait */
   showQuotaReachedToast: () => void;
   onQuotaCheckError?: (error: unknown) => void;
+  /**
+   * A refusal no refill lifts: the guard's ClaimQuotaVerdict.REFUSED_ABOVE_MAX, or a
+   * QM_OUT_OF_QUOTA for more than the maximum. Without it the dialog shows the quota-reached
+   * message before sending, and the quota-exceeded one for a failure
+   */
+  showQuotaRefusedAboveMaxToast?: () => void;
+  /** A QM_OUT_OF_QUOTA whose maximum could not be read: promises no refill */
+  showQuotaExceededToast?: () => void;
 };
 
 type ClaimWithQuotaGuardArgs = QuotaToastDeps &
@@ -27,11 +37,6 @@ type ClaimWithQuotaGuardArgs = QuotaToastDeps &
     showQuotaAboveMaxToast?: () => void;
     /** The above-maximum warning has been shown for this message, and the user is proceeding past it */
     aboveMaxAcknowledged?: boolean;
-    /**
-     * Explains a refusal no refill lifts (ClaimQuotaVerdict.REFUSED_ABOVE_MAX). Without it the
-     * dialog shows the quota-reached message, which tells the user to wait
-     */
-    showQuotaRefusedAboveMaxToast?: () => void;
   };
 
 export async function showQuotaToastIfClaimIsRefused(
@@ -47,6 +52,28 @@ export async function showQuotaToastIfClaimIsRefused(
     onQuotaCheckError?.(quotaError);
   }
   return false;
+}
+
+/**
+ * @dev Explains the contract's own QM_OUT_OF_QUOTA: as a wait for the refill only when the claim
+ *      is within the maximum, which is read within the usual deadline. A claim above it is told
+ *      no refill delivers it, and one whose maximum cannot be read is promised nothing.
+ */
+async function showOutOfQuotaToast(
+  bridgeTx: BridgeTransaction,
+  { showQuotaReachedToast, onQuotaCheckError, showQuotaRefusedAboveMaxToast, showQuotaExceededToast }: QuotaToastDeps,
+): Promise<void> {
+  const showQuotaExceeded = showQuotaExceededToast ?? showQuotaReachedToast;
+  let aboveMax: boolean;
+  try {
+    aboveMax = await isOutOfQuotaAboveMax(bridgeTx);
+  } catch (quotaError) {
+    onQuotaCheckError?.(quotaError);
+    showQuotaExceeded();
+    return;
+  }
+  if (aboveMax) (showQuotaRefusedAboveMaxToast ?? showQuotaExceeded)();
+  else showQuotaReachedToast();
 }
 
 /**
@@ -68,7 +95,7 @@ export async function showQuotaToastForClaimError(
   if (isUserRejection(error)) return false;
 
   if (isQuotaManagerOutOfQuotaError(error)) {
-    deps.showQuotaReachedToast();
+    await showOutOfQuotaToast(bridgeTx, deps);
     return true;
   }
 

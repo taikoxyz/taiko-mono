@@ -24,6 +24,7 @@ import {
   getQuotaLimits,
   getQuotaStatus,
   isClaimRefusedByQuota,
+  isOutOfQuotaAboveMax,
   isQuotaWarningWorse,
   QUOTA_READ_TIMEOUT_MS,
   QuotaStatus,
@@ -279,6 +280,47 @@ describe('isClaimRefusedByQuota', () => {
     await expect(isClaimRefusedByQuota(retry)).resolves.toBe(true);
   });
 
+  describe('after the contract refused a claim for the quota', () => {
+    // Bridge debits only Ether: value plus fee for a first claim that delivers, the value for a retry
+    it('tells a first Ether claim above the maximum from one a refill will deliver', async () => {
+      // The reviewer's case: 100 wei and a 5 wei fee against a full quota of 99
+      mockReads({ quota: 99n, available: 99n });
+      await expect(isOutOfQuotaAboveMax(ethClaim(5n))).resolves.toBe(true);
+
+      mockReads({ quota: 105n, available: 99n });
+      await expect(isOutOfQuotaAboveMax(ethClaim(5n))).resolves.toBe(false);
+    });
+
+    it('counts only the value of a retry', async () => {
+      mockReads({ quota: 100n, available: 0n });
+      await expect(isOutOfQuotaAboveMax(ethClaim(5n, { msgStatus: MessageStatus.RETRIABLE }))).resolves.toBe(false);
+
+      mockReads({ quota: 99n, available: 0n });
+      await expect(isOutOfQuotaAboveMax(ethClaim(5n, { msgStatus: MessageStatus.RETRIABLE }))).resolves.toBe(true);
+    });
+
+    it('reads the Ether quota for an ERC20 message, whose token quota never reverts the claim', async () => {
+      mockReads({ quota: 4n, available: 0n });
+      await expect(isOutOfQuotaAboveMax(erc20Claim({ chainId: 1, addr: L1_USDC }, 5n))).resolves.toBe(true);
+      expect(readContract).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ functionName: 'tokenQuota', args: [zeroAddress] }),
+      );
+
+      mockReads({ quota: 5n, available: 0n });
+      await expect(isOutOfQuotaAboveMax(erc20Claim({ chainId: 1, addr: L1_USDC }, 5n))).resolves.toBe(false);
+    });
+
+    it('finds nothing above the maximum where Ether is not rate-limited or the route has no quota manager', async () => {
+      mockReads({ quota: 0n, available: 0n });
+      await expect(isOutOfQuotaAboveMax(ethClaim(5n))).resolves.toBe(false);
+
+      vi.mocked(readContract).mockClear();
+      await expect(isOutOfQuotaAboveMax(ethClaim(5n, { srcChainId: 1n, destChainId: 21n }))).resolves.toBe(false);
+      expect(readContract).not.toHaveBeenCalled();
+    });
+  });
+
   describe('the verdict before sending', () => {
     // The reviewer's case: 100 units, a zero gas limit, and a cap of 99 on the destination's
     // bridged token, which no refill ever lifts
@@ -357,6 +399,16 @@ describe('isClaimRefusedByQuota', () => {
       stall('tokenQuota');
 
       const check = isClaimRefusedByQuota(ethClaim(1n, {}, 1n));
+      const outcome = expect(check).rejects.toBeInstanceOf(QuotaReadTimeoutError);
+      await vi.advanceTimersByTimeAsync(QUOTA_READ_TIMEOUT_MS);
+
+      await outcome;
+    });
+
+    it('gives up a stalled read of the maximum after a quota refusal at the same deadline', async () => {
+      stall('tokenQuota');
+
+      const check = isOutOfQuotaAboveMax(ethClaim(5n));
       const outcome = expect(check).rejects.toBeInstanceOf(QuotaReadTimeoutError);
       await vi.advanceTimersByTimeAsync(QUOTA_READ_TIMEOUT_MS);
 

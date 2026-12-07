@@ -45,10 +45,12 @@ vi.mock('../Shared', async () => ({
 // chain, are scripted, and a wallet rejection never asks for them
 const getClaimQuotaVerdict = vi.hoisted(() => vi.fn());
 const isClaimRefusedByQuota = vi.hoisted(() => vi.fn());
+const isOutOfQuotaAboveMax = vi.hoisted(() => vi.fn());
 vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$libs/bridge/checkQuota')>()),
   getClaimQuotaVerdict,
   isClaimRefusedByQuota,
+  isOutOfQuotaAboveMax,
 }));
 vi.mock('../Shared/dialogTransactionFlow', () => ({ reportDialogTransaction: vi.fn() }));
 
@@ -128,6 +130,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   getClaimQuotaVerdict.mockResolvedValue(ClaimQuotaVerdict.ALLOWED);
   isClaimRefusedByQuota.mockResolvedValue(false);
+  isOutOfQuotaAboveMax.mockResolvedValue(false);
   selectedRetryMethod.set(RETRY_OPTION.CONTINUE);
   account.set({ address: ADDRESS, isConnected: true } as never);
   claimControl.next = undefined;
@@ -244,5 +247,22 @@ describe('a failed retry, as the quota stands now', () => {
     await retryAndFailWith(outOfGasFunds());
 
     expect(errorToast).toHaveBeenCalledWith(quotaReached);
+  });
+});
+
+describe('a retry the contract refuses for more than the maximum quota', () => {
+  it('says no refill delivers it, without pointing an ERC20 to the final retry', async () => {
+    // The refusal is Bridge's own Ether debit, which a final retry does not get round
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    isOutOfQuotaAboveMax.mockResolvedValue(true);
+    await mountAtConfirm({ ...bridgeTx, tokenType: TokenType.ERC20 });
+
+    await retryAndFailWith({ cause: { data: { errorName: 'QM_OUT_OF_QUOTA' } } });
+
+    expect(errorToast).toHaveBeenCalledWith({
+      title: 'bridge.errors.claim.quota_above_max_refused.title',
+      message: 'bridge.errors.claim.quota_above_max_refused.message',
+    });
+    expect(warningToast).not.toHaveBeenCalled();
   });
 });

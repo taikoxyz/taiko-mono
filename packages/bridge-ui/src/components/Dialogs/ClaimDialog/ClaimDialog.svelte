@@ -142,11 +142,20 @@
     });
   };
 
-  // A first Ether claim whose fee alone is above the maximum quota: every outcome debits the fee
+  // A claim no refill delivers: a first Ether claim whose fee alone is above the maximum quota,
+  // which every outcome debits, or one the contract refused for more than the maximum
   const showQuotaRefusedAboveMaxToast = () => {
     errorToast({
       title: $t('bridge.errors.claim.quota_above_max_refused.title'),
       message: $t('bridge.errors.claim.quota_above_max_refused.message'),
+    });
+  };
+
+  // The contract refused the claim for the quota, and its maximum could not be read
+  const showQuotaExceededToast = () => {
+    errorToast({
+      title: $t('bridge.errors.claim.quota_exceeded.title'),
+      message: $t('bridge.errors.claim.quota_exceeded.message'),
     });
   };
 
@@ -211,6 +220,8 @@
             !(await showQuotaToastForClaimError(err, bridgeTx, {
               showQuotaReachedToast,
               onQuotaCheckError: logQuotaCheckError,
+              showQuotaRefusedAboveMaxToast,
+              showQuotaExceededToast,
             }))
           ) {
             showUnknownErrorToast();
