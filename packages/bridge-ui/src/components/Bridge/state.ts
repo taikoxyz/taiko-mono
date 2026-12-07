@@ -84,9 +84,8 @@ selectedToken.subscribe((token) => {
 // Derived state
 export const bridgeService = derived(selectedToken, (token) => (token ? bridges[token.type] : null));
 
-// Where the entered amount stands against the quota. Above the maximum, the transfer could never
-// be claimed and is refused; above what is available now, the user may have to wait to claim.
-// Follows the fee too: an Ether claim consumes amount plus fee
+// Where the entered amount stands against the quota (see QuotaStatus). Follows the fee too: an
+// Ether claim consumes amount plus fee
 export const quotaStatus = derived(
   [selectedToken, enteredAmount, processingFee, gasLimitZero, quotaLimits],
   ([token, amount, fee, zeroGasLimit, limits]) =>
