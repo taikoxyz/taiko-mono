@@ -42,9 +42,14 @@
 
   $: chain = $destNetwork?.name ?? '';
 
-  $: exceedsMaxMessage = $t('bridge.errors.quota_exceeds_max', {
-    values: { chain, max: renderedMax, symbol: $selectedToken?.symbol ?? '' },
-  });
+  // A cap of zero means Ether's processing fee alone takes the whole maximum, so no amount fits
+  // with this fee, and "at most 0" would not say why
+  $: exceedsMaxMessage =
+    maxAmount === 0n
+      ? $t('bridge.errors.quota_fee_exceeds_max', { values: { chain } })
+      : $t('bridge.errors.quota_exceeds_max', {
+          values: { chain, max: renderedMax, symbol: $selectedToken?.symbol ?? '' },
+        });
 
   $: exceedsAvailableMessage = $t('bridge.alerts.quota_exceeds_available', { values: { chain } });
 

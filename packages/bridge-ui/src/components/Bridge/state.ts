@@ -84,7 +84,9 @@ selectedToken.subscribe((token) => {
 
 // A quota is read for one route too. A route change normally sends the wizard back to the amount
 // form, which reads it afresh, but no step may go on showing the previous route's quota meanwhile.
-// The route is a string, so a chain object rebuilt with the same id changes nothing
+// The route is a string, so a chain object rebuilt with the same id changes nothing. Like the
+// subscription above, it lives as long as the module's stores and is never unsubscribed: in a
+// component it would have to be
 derived([connectedSourceChain, destNetwork], ([src, dest]) => `${src?.id}:${dest?.id}`).subscribe(() =>
   quotaLimits.set(null),
 );

@@ -154,6 +154,7 @@
         "title": "Withdrawal quota exceeded"
       },
       "quota_exceeds_max": "Above the withdrawal quota on {chain}: at most {max} {symbol} can be claimed in one transfer.",
+      "quota_fee_exceeds_max": "Above the withdrawal quota on {chain}: the processing fee alone uses up all it allows in one transfer. Choose a lower processing fee to bridge.",
       "release": {
         "not_received": {
           "message": "The failed message is not proven on the source chain yet, so the funds cannot be released right now. Wait a few minutes and try again.",

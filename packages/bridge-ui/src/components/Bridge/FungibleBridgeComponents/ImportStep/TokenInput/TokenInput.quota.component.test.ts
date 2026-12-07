@@ -411,7 +411,9 @@ describe('an Ether withdrawal against the destination quota', () => {
     await clickMax();
 
     expect(get(enteredAmount)).toBe(50n * ETH);
-    expect(refusalShown()).toBe(true);
+    // Says the fee is what leaves no room, rather than "at most 0"
+    expect(text()).toContain('bridge.errors.quota_fee_exceeds_max');
+    expect(refusalShown()).toBe(false);
     expect(validInput()).toBe(false);
   });
 });
