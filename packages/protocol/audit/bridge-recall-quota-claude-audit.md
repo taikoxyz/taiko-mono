@@ -229,7 +229,8 @@ test, on the same harness as the other tests: a real `Bridge` and `ERC20Vault` b
 a token contract whose `transferFrom` calls `processMessage` for a pending Taiko to Ethereum
 delivery of 500 tokens to its owner. Result: the message ended `RETRIABLE`, no tokens were
 delivered, the token contract held 0.00185068 Ether of the 0.01 Ether fee and the owner was
-refunded the other 0.00814932 Ether. That test is not included in this change.
+refunded the other 0.00814932 Ether. That test is not included in this change. The tests for the
+fix are described below.
 
 **Recommendation.** Have the bridge refuse a relayed delivery that fails while the recipient
 reports that its reentrancy lock is held. Every `EssentialContract` exposes that as
@@ -250,10 +251,11 @@ cannot act on the destination chain.
 invocation fails and the caller is not the destination owner, the bridge calls `inNonReentrant()`
 on the recipient with 30,000 gas and reads at most one word of the answer. If the answer is
 `true`, the call reverts with `B_RECIPIENT_LOCKED` and nothing is recorded or paid. A recipient
-without the function, one that answers anything else, or one whose answer runs out of gas counts
-as not locked, and the message becomes `RETRIABLE` as before. The owner's own call is not affected.
+without the function, one whose answer does not start with a word equal to 1, or one whose answer
+runs out of gas counts as not locked, and the message becomes `RETRIABLE` as before. The owner's
+own call is not affected.
 
-Three properties of the fix are worth stating:
+Four properties of the fix are worth stating:
 
 - **The caller cannot starve the check.** The probe receives 63/64 of the gas left. To make it
   fail for lack of gas, the caller would have to leave less than the probe needs, and the status
@@ -261,9 +263,27 @@ Three properties of the fix are worth stating:
 - **A recipient can use the check to make a relayer's call revert.** A recipient that fails and
   claims to be locked costs the relayer its gas. This is not a new exposure: a destination owner
   that rejects its fee refund already makes `processMessage` revert.
+- **A failed relayed delivery costs its owner slightly more.** The gas of the probe is part of
+  what the relayer is paid for. In the tests that is about 450 gas for a recipient without the
+  function, and about 30,400 gas for a recipient that burns the whole allowance.
 - **The token-quota path stays open.** While a token's quota on L1 is exhausted, a relayed
   delivery of that token still ends `RETRIABLE` with the relayer paid. Closing it needs the
   broader rule above or a rule specific to the quota.
+
+**Tests.** Nine tests in
+[Bridge2_processMessageRecipientLocked.t.sol](../test/shared/bridge/Bridge2_processMessageRecipientLocked.t.sol),
+all passing. Eight drive the bridge with stand-in recipients that reject the invocation and
+answer `inNonReentrant()` as the test tells them to: locked, not locked, no such function, a
+word that is not a bool, and an answer that never returns. They cover the relayer and the owner,
+and a delivery that succeeds. The ninth pins what the check assumes about real recipients: an
+`EssentialContract` answers true only while one of its non-reentrant functions runs. Six of the
+nine fail against a copy of the bridge without the check.
+
+None of the nine re-enters the bridge. That was done once in a throwaway test, which is not
+included: a contract called `processMessage` from inside a non-reentrant function of a proxied
+`EssentialContract` recipient. With the check the call reverted with `B_RECIPIENT_LOCKED`, the
+message stayed `NEW`, and a later relay delivered it. Against a copy of the bridge without the
+check the message became `RETRIABLE` and the caller was paid.
 
 ### L-01: a message blocked by the Ether quota can be neither delivered nor recalled
 
@@ -385,7 +405,7 @@ them.
 
 ## Reproducing
 
-The tests for M-01 and L-01 run with the `shared` profile:
+The tests for M-01 and L-01, and those for the M-02 fix, run with the `shared` profile:
 
 ```bash
 cd packages/protocol
@@ -395,9 +415,13 @@ cd packages/protocol
 FOUNDRY_PROFILE=shared forge test --match-path "test/shared/bridge/Bridge2_recallQuotaAudit.t.sol" -vv
 ```
 
-All three pass at the audited commit. They use `SignalService_WithoutProofVerification`, as the
-existing bridge tests do, so no proof is authenticated in them. For L-01 that stands in for
-genuine proofs. For M-01 it stands in for the wrongly accepted failure proof the finding assumes.
+```bash
+FOUNDRY_PROFILE=shared forge test --match-path "test/shared/bridge/Bridge2_processMessageRecipientLocked.t.sol" -vv
+```
+
+All twelve pass. They use `SignalService_WithoutProofVerification`, as the existing bridge tests
+do, so no proof is authenticated in them. For L-01 and M-02 that stands in for genuine proofs. For
+M-01 it stands in for the wrongly accepted failure proof the finding assumes.
 
 ## Limitations
 
@@ -408,12 +432,14 @@ genuine proofs. For M-01 it stands in for the wrongly accepted failure proof the
 - M-02 and the measurements in the ERC-165 observation come from throwaway tests that are not
   part of this change, so they cannot be re-run from the repository as it stands. The M-02 steps
   are given in full in the finding.
-- The M-02 fix has not been run against the sequence in the finding, a token callback that
-  calls `processMessage` during `ERC20Vault.sendToken`.
+- The tests for the M-02 fix use stand-in recipients, and the throwaway run used a proxied
+  `EssentialContract`. The sequence in the finding, a token callback that calls `processMessage`
+  during `ERC20Vault.sendToken`, was not re-run against the fixed bridge.
 - The fix adds a custom error to the bridge's ABI and needs an upgrade of the bridge
   implementation on each chain. Neither the relayer nor any generated binding was updated.
-- Only the new test file and `Bridge2_quotaRecall.t.sol` were run. The full protocol test suite
-  was not.
+- After the fix, the bridge and vault test directories were run under the `shared` profile: 157
+  bridge tests passed, and 214 vault tests passed with 3 skipping themselves. The `layer1` and
+  `layer2` profiles were not run.
 - The measurements in the ERC-165 observation were taken under the Osaka gas schedule with the
   repository's compiler settings. A repricing of state access changes them.
 - Only the recommendation for M-02 was implemented. The others describe a direction and were not
