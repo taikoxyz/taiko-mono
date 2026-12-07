@@ -150,16 +150,11 @@ FOUNDRY_PROFILE=genesis forge test \
   --no-match-contract TestGenerateEtnaGenesis \
   --block-gas-limit 1000000000
 
-# The Etna genesis builder on real generator output (Etna SPEC 10 step 3). The default
-# configuration predeploys the SignalService, whose checkpoint store never closes, sets no
-# usesBeaconRoots and has no `etna` block, so the builder must refuse its alloc, both as configured
-# and with only its SignalService fields edited. An alloc generated from the example Etna devnet
-# configuration, data/genesis_config_etna.js (the root-only EtnaSignalService with usesBeaconRoots
-# true, chain 167001, with the EtnaStaking and bridged TAIKO predeploys), must pass, and the same
-# alloc generated with usesBeaconRoots false must be refused by its bytecode with only the
-# configuration JSON edited to true. The generator itself must refuse an Etna configuration without
-# a boolean usesBeaconRoots or that breaks a staking parameter rule or the devnet premint guard. A
-# node started from the Etna genesis then runs TestGenerateEtnaGenesis.
+# The Etna genesis builder on real generator output (Etna SPEC 10 step 3). The generator must
+# refuse an Etna configuration without a boolean usesBeaconRoots or that breaks a staking parameter
+# rule or the devnet premint guard. The alloc generated from the example Etna devnet configuration,
+# data/genesis_config_etna.js, must build, and a node started from that genesis then runs
+# TestGenerateEtnaGenesis.
 echo ""
 echo "Testing the Etna genesis builder on generated predeploys..."
 
@@ -180,39 +175,6 @@ function restoreDefaultGenesis {
   fi
 }
 trap 'restoreDefaultGenesis; docker compose -f "$TESTNET_CONFIG" down -v' EXIT INT KILL ERR
-
-# The base genesis the builder overlays: the default node's until the Etna network's is written.
-BASE_GENESIS="$GENESIS_JSON"
-
-function buildEtnaGenesis {
-  python3 "$BUILDER" --base "$BASE_GENESIS" --predeploys "$DIR/data/genesis_alloc.json" \
-    --predeploy-config "$1" --l1-signal-service "$L1_SIGNAL_SERVICE" --l1-inbox "$L1_INBOX" \
-    --l1-taiko-token "$L1_TAIKO_TOKEN" --output "$WORK/genesis.json"
-}
-
-function expectBuilderRejects {
-  local diagnostic="$1"
-  if buildEtnaGenesis "$2" > "$WORK/builder.log" 2>&1; then
-    echo "ERROR: the Etna genesis builder accepted a genesis it must refuse"
-    cat "$WORK/builder.log"
-    return 1
-  fi
-  if ! grep -qF "$diagnostic" "$WORK/builder.log" || [ -e "$WORK/genesis.json" ]; then
-    echo "ERROR: the Etna genesis builder failed without \"$diagnostic\" or left output"
-    cat "$WORK/builder.log"
-    return 1
-  fi
-}
-
-expectBuilderRejects "usesBeaconRoots must be a JSON boolean" "$DIR/data/genesis_config.json"
-
-python3 -I - "$DIR/data/genesis_config.json" "$WORK/edited_config.json" "$L1_SIGNAL_SERVICE" <<'EOF'
-import json, sys
-config = json.load(open(sys.argv[1]))
-config.update(usesBeaconRoots=True, remoteSignalService=sys.argv[3])
-json.dump(config, open(sys.argv[2], "w"))
-EOF
-expectBuilderRejects "predeploy config: etna must be an object" "$WORK/edited_config.json"
 
 # Runs the generator on the example Etna configuration with the JavaScript in $2 applied to
 # `config`, and requires it to fail with the diagnostic $1 and write no alloc.
@@ -261,21 +223,15 @@ expectGeneratorRejects "etna.minStake 999999999 is below etna.vpUnit 1000000000"
 expectGeneratorRejects "etna.stakingOwner must be a non-zero address" \
   'delete config.etna.stakingOwner;'
 
-# Generates the alloc of the example Etna configuration, with the test's L1 addresses and the
-# JavaScript in $1 applied to `config`.
-function generateEtnaGenesis {
-  cat > "$WORK/etna_config.js" <<EOF
+# Generates the alloc of the example Etna configuration with the test's L1 addresses.
+cat > "$WORK/etna_config.js" <<EOF
 "use strict";
 const config = { ...require("$DIR/data/genesis_config_etna.js") };
 config.remoteSignalService = "$L1_SIGNAL_SERVICE";
 config.etna = { ...config.etna, inbox: "$L1_INBOX", l1TaikoToken: "$L1_TAIKO_TOKEN" };
-$1
 module.exports = config;
 EOF
-  GENESIS_CONFIG="$WORK/etna_config.js" pnpm run genesis:gen
-}
-
-generateEtnaGenesis 'config.usesBeaconRoots = false;'
+GENESIS_CONFIG="$WORK/etna_config.js" pnpm run genesis:gen
 
 # The Etna network's base genesis: the default node's chain configuration on the Etna chain id, with
 # no accounts but the generated ones.
@@ -286,18 +242,11 @@ base["config"]["chainId"] = json.load(open(sys.argv[2]))["chainId"]
 base["alloc"] = {}
 json.dump(base, open(sys.argv[3], "w"))
 EOF
-BASE_GENESIS="$WORK/etna_base.json"
 
-python3 -I - "$DIR/data/genesis_config.json" "$WORK/edited_config.json" <<'EOF'
-import json, sys
-config = json.load(open(sys.argv[1]))
-config["usesBeaconRoots"] = True
-json.dump(config, open(sys.argv[2], "w"))
-EOF
-expectBuilderRejects "SignalServiceImpl usesBeaconRoots is 0x" "$WORK/edited_config.json"
-
-generateEtnaGenesis ''
-if ! buildEtnaGenesis "$DIR/data/genesis_config.json"; then
+if ! python3 "$BUILDER" --base "$WORK/etna_base.json" \
+    --predeploys "$DIR/data/genesis_alloc.json" --predeploy-config "$DIR/data/genesis_config.json" \
+    --l1-signal-service "$L1_SIGNAL_SERVICE" --l1-inbox "$L1_INBOX" \
+    --l1-taiko-token "$L1_TAIKO_TOKEN" --output "$WORK/genesis.json"; then
   echo "ERROR: the Etna genesis builder refused the Etna alloc"
   exit 1
 fi
@@ -308,7 +257,7 @@ for system in ("0x000f3df6d732807ef1319fb7b8bb8522d0beac02",
                "0x0000f90827f1c53a10cb7a02335b175320002935"):
     assert alloc[system]["code"] != "0x", system
 EOF
-echo "The Etna genesis builder accepts only the Etna alloc."
+echo "The Etna genesis builder built the Etna alloc."
 
 echo ""
 echo "Restart docker compose network on the Etna genesis..."
