@@ -694,6 +694,29 @@ mod tests {
         assert_eq!(rpc.block(1).await.unwrap(), block);
     }
 
+    /// At the tip, stock `/commit` marks the node's seen commit `canonical: false`. A handover
+    /// stalled at H + 2 leaves it as H + 1's only commit (ACCEPTANCE section 2, item 1), so it
+    /// reads like a canonical one; `verify_commit` still checks its signers.
+    #[tokio::test]
+    async fn reads_the_tip_commit_marked_noncanonical() {
+        let (_, committee, keys) = committee(&[1]);
+        let block = pair(1, B256::ZERO, &committee, &keys, None);
+        let rpc = source(
+            vec![
+                success(
+                    json!({"block_id":block.commit.block_id,"block":block.block_proto().unwrap()}),
+                ),
+                success(
+                    json!({"signed_header":{"header":block.block.header,"commit":block.commit},"canonical":false}),
+                ),
+            ],
+            128 * 1024,
+            Duration::from_secs(2),
+        )
+        .await;
+        assert_eq!(rpc.block(1).await.unwrap(), block);
+    }
+
     #[tokio::test]
     async fn rejects_requested_height_disagreement_and_reports_pruned_history() {
         let (_, committee, keys) = committee(&[1]);
