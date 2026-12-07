@@ -73,7 +73,7 @@ describe('erc20SendPlan', () => {
 
 describe('quotaStatus', () => {
   const eth = { type: TokenType.ETH, symbol: 'ETH', name: 'Ether', decimals: 18, addresses: {} } as Token;
-  const limits = { available: 40n, max: 100n };
+  const limits = { available: 40n, max: 100n, exactAmount: true };
 
   beforeEach(() => {
     enteredAmount.set(0n);

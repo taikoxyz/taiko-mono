@@ -43,6 +43,12 @@ export enum QuotaStatus {
   EXCEEDS_AVAILABLE = 'EXCEEDS_AVAILABLE',
   /** Above the maximum quota: no claim on the destination can ever succeed */
   EXCEEDS_MAX = 'EXCEEDS_MAX',
+  /**
+   * Above the maximum quota as entered, but the destination meters what the source vault
+   * received, which a token charging a transfer fee makes smaller. Whether it can be claimed is
+   * not known, so it is a warning rather than a refusal
+   */
+  MAY_EXCEED_MAX = 'MAY_EXCEED_MAX',
 }
 
 export type QuotaLimits = {
@@ -50,6 +56,12 @@ export type QuotaLimits = {
   available: bigint;
   /** The quota once fully refilled: `QuotaManager.tokenQuota(token).quota` */
   max: bigint;
+  /**
+   * Whether the destination meters exactly the amount sent. True for Ether and for a token the
+   * source vault burns; false for a token the source vault holds, where the message carries the
+   * vault's actual balance increase (ERC20Vault._handleMessage) and a transfer fee lowers it
+   */
+  exactAmount: boolean;
 };
 
 type QuotaFeeArgs = {
@@ -78,7 +90,7 @@ function quotaFee({ tokenType, fee, gasLimitZero }: Omit<QuotaFeeArgs, 'limits'>
 export function getQuotaStatus({ amount, limits, ...feeArgs }: QuotaFeeArgs & { amount: bigint }): QuotaStatus {
   if (!limits || amount <= 0n) return QuotaStatus.OK;
   const charged = amount + quotaFee(feeArgs);
-  if (charged > limits.max) return QuotaStatus.EXCEEDS_MAX;
+  if (charged > limits.max) return limits.exactAmount ? QuotaStatus.EXCEEDS_MAX : QuotaStatus.MAY_EXCEED_MAX;
   if (charged > limits.available) return QuotaStatus.EXCEEDS_AVAILABLE;
   return QuotaStatus.OK;
 }
@@ -98,16 +110,27 @@ export function getMaxAmountWithinQuota({ limits, ...feeArgs }: QuotaFeeArgs): b
  * @dev The QuotaManager key for a token on its destination chain. The vault meters the token it
  *      transfers or mints there (ERC20Vault.onMessageInvocation): the canonical token when the
  *      destination is its canonical chain, otherwise the bridged token deployed there.
- * @return token_ The address, or null when quota does not apply to the token
+ * @return quotaToken_ The address and whether the amount metered is exactly the amount sent, or
+ *         null when quota does not apply to the token
  */
-async function getQuotaTokenOnDest(token: Token, srcChainId: number, destChainId: number): Promise<Address | null> {
-  if (token.type === TokenType.ETH) return zeroAddress;
+async function getQuotaTokenOnDest(
+  token: Token,
+  srcChainId: number,
+  destChainId: number,
+): Promise<{ address: Address; exactAmount: boolean } | null> {
+  if (token.type === TokenType.ETH) return { address: zeroAddress, exactAmount: true };
   if (token.type !== TokenType.ERC20) return null;
 
   const info = await getTokenAddresses({ token, srcChainId, destChainId });
-  if (info?.canonical?.chainId === destChainId) return info.canonical.address;
+  if (!info?.canonical) return null;
+  // Off its canonical chain the source vault burns exactly the amount sent; on it, the vault holds
+  // the token and sends what it received
+  const exactAmount = info.canonical.chainId !== srcChainId;
+  if (info.canonical.chainId === destChainId) return { address: info.canonical.address, exactAmount };
   // A bridged token not yet deployed on the destination has no quota configured for it
-  if (info?.bridged?.chainId === destChainId && info.bridged.address !== zeroAddress) return info.bridged.address;
+  if (info.bridged?.chainId === destChainId && info.bridged.address !== zeroAddress) {
+    return { address: info.bridged.address, exactAmount };
+  }
   return null;
 }
 
@@ -132,13 +155,17 @@ export async function getQuotaLimits({
 
   const read = { address: quotaManagerAddress, abi: quotaManagerAbi, chainId: destChainId } as const;
   const [tokenQuota, available] = await Promise.all([
-    readContract(config, { ...read, functionName: 'tokenQuota', args: [quotaToken] }),
-    readContract(config, { ...read, functionName: 'availableQuota', args: [quotaToken, 0n] }),
+    readContract(config, { ...read, functionName: 'tokenQuota', args: [quotaToken.address] }),
+    readContract(config, { ...read, functionName: 'availableQuota', args: [quotaToken.address, 0n] }),
   ]);
   const [, max] = tokenQuota as readonly [number, bigint, bigint];
 
   // QuotaManager treats a zero quota as "not rate-limited"
   if (max === 0n) return null;
   // Two reads may land on different blocks; the contract never reports more than the maximum
-  return { available: (available as bigint) < max ? (available as bigint) : max, max };
+  return {
+    available: (available as bigint) < max ? (available as bigint) : max,
+    max,
+    exactAmount: quotaToken.exactAmount,
+  };
 }
