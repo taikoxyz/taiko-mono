@@ -13,10 +13,12 @@ disjoint sets of proxies, carry unordered L2 messages (execution id 0), and can 
 executed and relayed in any order.
 
 A fourth, **Proposal0030D**, re-enables message recalls on both bridges, so that a user can
-cancel an L2 → L1 withdrawal whose delivery failed. It touches only the two bridge proxies, is
-independent of parts A–C, and must execute after Proposal0027. See
-[Part D: Re-enable Recalls](#part-d-re-enable-recalls), including its
-[quota impact](#quota-impact).
+cancel an L2 → L1 withdrawal whose delivery failed. The bridge UI does not yet stop a user from
+withdrawing more than a token's quota, and such a withdrawal stays locked mid-flight unless it can
+be recalled. Recalls stay enabled until the UI's quota check is in production. Part D touches only
+the two bridge proxies, is independent of parts A–C, and must execute after Proposal0027. See
+[Part D: Re-enable Recalls](#part-d-re-enable-recalls), including
+[why](#why-re-enable-recalls) and its [quota impact](#quota-impact).
 
 | Part | Ethereum                                               | Taiko                                  | Aragon payload |
 | ---- | ------------------------------------------------------ | -------------------------------------- | -------------: |
@@ -260,6 +262,30 @@ and **1 L2 action**, the same shape as Proposal0027: a 1,312-byte Aragon payload
 L2 message with a 5,000,000 gas limit, which gives a relayer an invocation budget of 4,186,688
 gas. The L2 upgrade runs inside the bridge's own `processMessage` frame, which Proposal0024, 0025
 and 0027 already do (see `Proposal0030D.s.sol`).
+
+### Why re-enable recalls
+
+The bridge UI does not stop a user from withdrawing more than a token's quota allows. It reads the
+`QuotaManager` only when the withdrawal is claimed on Ethereum, after the tokens have left the
+user's wallet on Taiko. A withdrawal above a token's full quota can never be delivered:
+`consumeQuota` reverts when the available quota is below the amount, and the available quota never
+exceeds the full quota. TAIKO's quota, for example, is 10,000,000 per 24 hours, yet the UI lets a
+user send a 20,000,000 TAIKO withdrawal. On Ethereum every attempt to deliver it fails with
+`QM_OUT_OF_QUOTA` and the message parks `RETRIABLE`. With recalls disabled, the funds stay locked
+mid-flight until governance raises the quota. With recalls enabled, the owner fails the withdrawal
+on Ethereum and recalls it on Taiko, which returns the tokens.
+
+This rescues token withdrawals. An Ether withdrawal above the Ether quota (250 ETH) reverts on
+delivery and stays `NEW`, which `failMessage` does not accept, so it still needs the quota raised
+(see [Quota impact](#quota-impact)).
+
+[#22478](https://github.com/taikoxyz/taiko-mono/pull/22478) makes the bridge UI check the
+destination quota when the amount is entered: it refuses an amount above the token's full quota
+and warns when the amount is above what is available now. **Recalls stay enabled until that check
+is in production.** Only then may a later proposal turn them off again, and nothing that sets
+`recallEnabled = false` may execute after Part D before then. Proposal0027 would, which is why
+Part D executes after it. The UI check does not cover withdrawals sent to the contracts directly or
+through other frontends, which would lock again once recalls are off.
 
 ### Ordering with Proposal0027
 

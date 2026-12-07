@@ -19,6 +19,10 @@ import { Controller } from "src/shared/governance/Controller.sol";
 /// verifies it and refunds. With one bridge enabled and the other not, a message can be failed but
 /// never recalled, so the two constants are filled in together.
 ///
+/// Why: the bridge UI does not yet refuse a withdrawal above a token's quota. One above the full
+/// quota can never be delivered, so its funds stay locked mid-flight unless it can be recalled.
+/// Recalls stay enabled until the UI's quota check (taikoxyz/taiko-mono#22478) is in production.
+///
 /// Proposal0030D must execute after Proposal0027, whose implementations carry
 /// `recallEnabled = false`: executed afterwards, Proposal0027 would switch recalls off again. See
 /// Proposal0030.md for that ordering and for the quota analysis.
