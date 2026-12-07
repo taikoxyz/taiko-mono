@@ -11,6 +11,7 @@ import {
   getQuotaLimits,
   getQuotaStatus,
   isClaimBlockedByQuota,
+  isQuotaWarningWorse,
   QuotaStatus,
 } from './checkQuota';
 import { type BridgeTransaction, MessageStatus } from './types';
@@ -179,6 +180,15 @@ describe('isClaimBlockedByQuota', () => {
     await expect(isClaimBlockedByQuota(erc20Claim({ chainId: 1, addr: L1_USDC }, 5n))).resolves.toBe(false);
   });
 
+  it('meters the amount the message carries, which a transfer fee may have made smaller than entered', async () => {
+    mockReads({ available: 99n, bridged: L1_BRIDGED });
+    // 100 entered on the canonical chain; the source vault received, and sent, 98
+    const tx = erc20Claim({ chainId: 21, addr: L2_TOKEN });
+    tx.message = { ...tx.message!, data: mockErc20InvocationData({ chainId: 21, addr: L2_TOKEN, amount: 98n }) };
+
+    await expect(isClaimBlockedByQuota(tx)).resolves.toBe(false);
+  });
+
   it('counts the processing fee of an Ether claim, as Bridge.processMessage debits value plus fee', async () => {
     mockReads({ available: 104n });
     await expect(isClaimBlockedByQuota(ethClaim(5n))).resolves.toBe(true);
@@ -222,7 +232,7 @@ describe('isClaimBlockedByQuota', () => {
 
 describe('getQuotaStatus', () => {
   // X = 40 available now, Y = 100 once fully refilled
-  const limits = { available: 40n, max: 100n };
+  const limits = { available: 40n, max: 100n, exactAmount: true };
   const erc20 = { tokenType: TokenType.ERC20, fee: 0n, gasLimitZero: false, limits };
   const eth = { ...erc20, tokenType: TokenType.ETH, fee: 5n };
 
@@ -254,13 +264,36 @@ describe('getQuotaStatus', () => {
     expect(getQuotaStatus({ ...eth, gasLimitZero: true, amount: 100n })).toBe(QuotaStatus.EXCEEDS_AVAILABLE);
   });
 
+  it('warns, rather than refuses, above the maximum when a transfer fee could lower the amount metered', () => {
+    // The source vault holds a canonical token and sends what it received, not what was asked for
+    const metersReceived = { ...erc20, limits: { ...limits, exactAmount: false } };
+    expect(getQuotaStatus({ ...metersReceived, amount: 101n })).toBe(QuotaStatus.MAY_EXCEED_MAX);
+    expect(getQuotaStatus({ ...metersReceived, amount: 100n })).toBe(QuotaStatus.EXCEEDS_AVAILABLE);
+    expect(getQuotaStatus({ ...metersReceived, amount: 40n })).toBe(QuotaStatus.OK);
+  });
+
   it('does not count the processing fee against an ERC20 quota', () => {
     expect(getQuotaStatus({ ...erc20, fee: 5n, amount: 100n })).toBe(QuotaStatus.EXCEEDS_AVAILABLE);
   });
 });
 
+describe('isQuotaWarningWorse', () => {
+  const { OK, EXCEEDS_AVAILABLE, MAY_EXCEED_MAX, EXCEEDS_MAX } = QuotaStatus;
+
+  it('treats a warning as worse only when it is new or more severe than the one shown', () => {
+    expect(isQuotaWarningWorse(EXCEEDS_AVAILABLE, OK)).toBe(true);
+    expect(isQuotaWarningWorse(MAY_EXCEED_MAX, EXCEEDS_AVAILABLE)).toBe(true);
+    expect(isQuotaWarningWorse(EXCEEDS_MAX, MAY_EXCEED_MAX)).toBe(true);
+
+    expect(isQuotaWarningWorse(OK, OK)).toBe(false);
+    expect(isQuotaWarningWorse(EXCEEDS_AVAILABLE, EXCEEDS_AVAILABLE)).toBe(false);
+    expect(isQuotaWarningWorse(EXCEEDS_AVAILABLE, MAY_EXCEED_MAX)).toBe(false);
+    expect(isQuotaWarningWorse(OK, EXCEEDS_AVAILABLE)).toBe(false);
+  });
+});
+
 describe('getMaxAmountWithinQuota', () => {
-  const limits = { available: 40n, max: 100n };
+  const limits = { available: 40n, max: 100n, exactAmount: true };
 
   it('is the maximum quota for an ERC20', () => {
     expect(getMaxAmountWithinQuota({ tokenType: TokenType.ERC20, fee: 5n, gasLimitZero: false, limits })).toBe(100n);
@@ -314,7 +347,11 @@ describe('getQuotaLimits', () => {
   it('reads the Ether quota under the zero address on the destination chain', async () => {
     mockQuota(100n, 40n);
 
-    await expect(getQuotaLimits({ token: eth, ...withdrawal })).resolves.toEqual({ available: 40n, max: 100n });
+    await expect(getQuotaLimits({ token: eth, ...withdrawal })).resolves.toEqual({
+      available: 40n,
+      max: 100n,
+      exactAmount: true,
+    });
     for (const functionName of ['tokenQuota', 'availableQuota']) {
       expect(readContract).toHaveBeenCalledWith(
         expect.anything(),
@@ -335,7 +372,11 @@ describe('getQuotaLimits', () => {
     });
     mockQuota(100n, 40n);
 
-    await expect(getQuotaLimits({ token: usdc, ...withdrawal })).resolves.toEqual({ available: 40n, max: 100n });
+    await expect(getQuotaLimits({ token: usdc, ...withdrawal })).resolves.toEqual({
+      available: 40n,
+      max: 100n,
+      exactAmount: true,
+    });
     expect(readContract).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ functionName: 'tokenQuota', args: [L1_USDC] }),
@@ -349,7 +390,12 @@ describe('getQuotaLimits', () => {
     });
     mockQuota(100n, 40n);
 
-    await getQuotaLimits({ token: usdc, ...withdrawal });
+    // The source chain is canonical, so its vault sends what it received after any transfer fee
+    await expect(getQuotaLimits({ token: usdc, ...withdrawal })).resolves.toEqual({
+      available: 40n,
+      max: 100n,
+      exactAmount: false,
+    });
     expect(readContract).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ functionName: 'tokenQuota', args: [L1_BRIDGED] }),
@@ -372,7 +418,11 @@ describe('getQuotaLimits', () => {
   it('never reports more available than the maximum', async () => {
     mockQuota(100n, 120n);
 
-    await expect(getQuotaLimits({ token: eth, ...withdrawal })).resolves.toEqual({ available: 100n, max: 100n });
+    await expect(getQuotaLimits({ token: eth, ...withdrawal })).resolves.toEqual({
+      available: 100n,
+      max: 100n,
+      exactAmount: true,
+    });
   });
 
   it('reads nothing on a route without a quota manager', async () => {

@@ -18,6 +18,31 @@ export enum QuotaStatus {
   EXCEEDS_AVAILABLE = 'EXCEEDS_AVAILABLE',
   /** Above the maximum quota: no claim on the destination can ever succeed */
   EXCEEDS_MAX = 'EXCEEDS_MAX',
+  /**
+   * Above the maximum quota as entered, but the destination meters what the source vault
+   * received, which a token charging a transfer fee makes smaller. Whether it can be claimed is
+   * not known, so it is a warning rather than a refusal
+   */
+  MAY_EXCEED_MAX = 'MAY_EXCEED_MAX',
+}
+
+// How much each status warns of: a refill covers EXCEEDS_AVAILABLE, only a transfer fee can cover
+// MAY_EXCEED_MAX, and nothing covers EXCEEDS_MAX
+const QUOTA_SEVERITY: Record<QuotaStatus, number> = {
+  [QuotaStatus.OK]: 0,
+  [QuotaStatus.EXCEEDS_AVAILABLE]: 1,
+  [QuotaStatus.MAY_EXCEED_MAX]: 2,
+  [QuotaStatus.EXCEEDS_MAX]: 3,
+};
+
+/**
+ * @dev Whether a fresh status warns of more than the one on screen did.
+ * @param status The status just read
+ * @param shown The status the user had on screen
+ * @return worse_ True when the fresh status is new or more severe
+ */
+export function isQuotaWarningWorse(status: QuotaStatus, shown: QuotaStatus): boolean {
+  return QUOTA_SEVERITY[status] > QUOTA_SEVERITY[shown];
 }
 
 export type QuotaLimits = {
@@ -25,6 +50,12 @@ export type QuotaLimits = {
   available: bigint;
   /** The quota once fully refilled: `QuotaManager.tokenQuota(token).quota` */
   max: bigint;
+  /**
+   * Whether the destination meters exactly the amount sent. True for Ether and for a token the
+   * source vault burns; false for a token the source vault holds, where the message carries the
+   * vault's actual balance increase (ERC20Vault._handleMessage) and a transfer fee lowers it
+   */
+  exactAmount: boolean;
 };
 
 type QuotaFeeArgs = {
@@ -53,7 +84,7 @@ function quotaFee({ tokenType, fee, gasLimitZero }: Omit<QuotaFeeArgs, 'limits'>
 export function getQuotaStatus({ amount, limits, ...feeArgs }: QuotaFeeArgs & { amount: bigint }): QuotaStatus {
   if (!limits || amount <= 0n) return QuotaStatus.OK;
   const charged = amount + quotaFee(feeArgs);
-  if (charged > limits.max) return QuotaStatus.EXCEEDS_MAX;
+  if (charged > limits.max) return limits.exactAmount ? QuotaStatus.EXCEEDS_MAX : QuotaStatus.MAY_EXCEED_MAX;
   if (charged > limits.available) return QuotaStatus.EXCEEDS_AVAILABLE;
   return QuotaStatus.OK;
 }
@@ -71,39 +102,49 @@ export function getMaxAmountWithinQuota({ limits, ...feeArgs }: QuotaFeeArgs): b
 
 type CanonicalToken = { chainId: number; address: Address };
 
+/** The QuotaManager key a token is metered under, and whether the amount metered is the amount sent */
+type QuotaToken = { address: Address; exactAmount: boolean };
+
 /**
  * @dev The QuotaManager key for an ERC20 on its destination chain. The vault meters the token it
  *      transfers or mints there (ERC20Vault.onMessageInvocation, via _transferTokens): the
  *      canonical token when the destination is its canonical chain, otherwise the bridged token
  *      deployed there. Shared by the send-time and claim-time checks so the two agree.
  * @param canonical The canonical token
+ * @param srcChainId The chain the transfer is sent from
  * @param destChainId The chain the transfer is claimed on
  * @param bridgedOnDest The bridged token on the destination, null or zero when none is deployed
- * @return token_ The address, or null for a bridged token not yet deployed: the claim deploys it,
- *         and a new token has no quota configured
+ * @return quotaToken_ The key and whether the amount metered is exactly the amount sent, or null
+ *         for a bridged token not yet deployed: the claim deploys it, and a new token has no
+ *         quota configured
  */
 function erc20QuotaToken(
   canonical: CanonicalToken,
+  srcChainId: number,
   destChainId: number,
   bridgedOnDest: Maybe<Address>,
-): Address | null {
-  if (canonical.chainId === destChainId) return canonical.address;
-  return bridgedOnDest && bridgedOnDest !== zeroAddress ? bridgedOnDest : null;
+): QuotaToken | null {
+  // Off its canonical chain the source vault burns exactly the amount sent; on it, the vault holds
+  // the token and sends what it received
+  const exactAmount = canonical.chainId !== srcChainId;
+  if (canonical.chainId === destChainId) return { address: canonical.address, exactAmount };
+  return bridgedOnDest && bridgedOnDest !== zeroAddress ? { address: bridgedOnDest, exactAmount } : null;
 }
 
 /**
  * @dev The QuotaManager key for a token on its destination chain, with the canonical token
  *      resolved from the token's addresses.
- * @return token_ The address, or null when quota does not apply to the token
+ * @return quotaToken_ The key and whether the amount metered is exactly the amount sent, or null
+ *         when quota does not apply to the token
  */
-async function getQuotaTokenOnDest(token: Token, srcChainId: number, destChainId: number): Promise<Address | null> {
-  if (token.type === TokenType.ETH) return zeroAddress;
+async function getQuotaTokenOnDest(token: Token, srcChainId: number, destChainId: number): Promise<QuotaToken | null> {
+  if (token.type === TokenType.ETH) return { address: zeroAddress, exactAmount: true };
   if (token.type !== TokenType.ERC20) return null;
 
   const info = await getTokenAddresses({ token, srcChainId, destChainId });
   if (!info?.canonical) return null;
   const bridgedOnDest = info.bridged?.chainId === destChainId ? info.bridged.address : null;
-  return erc20QuotaToken(info.canonical, destChainId, bridgedOnDest);
+  return erc20QuotaToken(info.canonical, srcChainId, destChainId, bridgedOnDest);
 }
 
 /**
@@ -115,20 +156,24 @@ async function getQuotaTokenOnDest(token: Token, srcChainId: number, destChainId
  */
 async function readQuotaLimits(
   quotaManagerAddress: Address,
-  quotaToken: Address,
+  quotaToken: QuotaToken,
   destChainId: number,
 ): Promise<QuotaLimits | null> {
   const read = { address: quotaManagerAddress, abi: quotaManagerAbi, chainId: destChainId } as const;
   const [tokenQuota, available] = await Promise.all([
-    readContract(config, { ...read, functionName: 'tokenQuota', args: [quotaToken] }),
-    readContract(config, { ...read, functionName: 'availableQuota', args: [quotaToken, 0n] }),
+    readContract(config, { ...read, functionName: 'tokenQuota', args: [quotaToken.address] }),
+    readContract(config, { ...read, functionName: 'availableQuota', args: [quotaToken.address, 0n] }),
   ]);
   const [, max] = tokenQuota as readonly [number, bigint, bigint];
 
   // QuotaManager treats a zero quota as "not rate-limited"
   if (max === 0n) return null;
   // Two reads may land on different blocks; the contract never reports more than the maximum
-  return { available: (available as bigint) < max ? (available as bigint) : max, max };
+  return {
+    available: (available as bigint) < max ? (available as bigint) : max,
+    max,
+    exactAmount: quotaToken.exactAmount,
+  };
 }
 
 /**
@@ -153,28 +198,39 @@ export async function getQuotaLimits({
   return readQuotaLimits(quotaManagerAddress, quotaToken, destChainId);
 }
 
+/** What a claim debits from the destination quota, before the processing fee */
+type ClaimCharge = { quotaToken: QuotaToken; amount: bigint };
+
 /**
- * @dev The QuotaManager key a claim of `bridgeTx` is metered under. For an ERC20 the canonical
- *      token comes from the message itself, decoded as ERC20Vault.onMessageInvocation decodes it,
- *      rather than inferred from addresses.
- * @return token_ The address, or null when quota does not apply to the claim
+ * @dev What a claim of `bridgeTx` debits, and under which QuotaManager key. Both come from the
+ *      message itself: for an ERC20 the canonical token and amount are decoded as
+ *      ERC20Vault.onMessageInvocation decodes them, rather than inferred from addresses or taken
+ *      from the amount entered when sending.
+ * @return charge_ The key and amount, or null when quota does not apply to the claim
  */
-async function getClaimQuotaToken(
+async function getClaimCharge(
   bridgeTx: BridgeTransaction,
   srcChainId: number,
   destChainId: number,
-): Promise<Address | null> {
-  if (bridgeTx.tokenType === TokenType.ETH) return zeroAddress;
+): Promise<ClaimCharge | null> {
+  const { message } = bridgeTx;
+  if (bridgeTx.tokenType === TokenType.ETH) {
+    return { quotaToken: { address: zeroAddress, exactAmount: true }, amount: message?.value ?? bridgeTx.amount };
+  }
   // Without its message a transfer cannot be claimed at all
-  if (bridgeTx.tokenType !== TokenType.ERC20 || !bridgeTx.message) return null;
+  if (bridgeTx.tokenType !== TokenType.ERC20 || !message) return null;
 
-  const { args } = decodeFunctionData({ abi: onMessageInvocationAbi, data: bridgeTx.message.data });
-  const [ctoken] = decodeAbiParameters(erc20InvocationParameters, args[0]);
+  const { args } = decodeFunctionData({ abi: onMessageInvocationAbi, data: message.data });
+  const [ctoken, , , amount] = decodeAbiParameters(erc20InvocationParameters, args[0]);
   const canonical = { chainId: Number(ctoken.chainId), address: ctoken.addr };
   // Only a token whose canonical chain is not the destination is released as a bridged token
   const bridgedOnDest =
     canonical.chainId === destChainId ? null : await readBridgedToken(canonical, srcChainId, destChainId);
-  return erc20QuotaToken(canonical, destChainId, bridgedOnDest);
+  const quotaToken = erc20QuotaToken(canonical, srcChainId, destChainId, bridgedOnDest);
+  if (!quotaToken) return null;
+  // The message carries what the source vault received, after any transfer fee: exactly what the
+  // destination meters
+  return { quotaToken: { ...quotaToken, exactAmount: true }, amount };
 }
 
 /**
@@ -222,12 +278,12 @@ export async function isClaimBlockedByQuota(bridgeTx: BridgeTransaction): Promis
   const quotaManagerAddress = routingContractsMap[destChainId]?.[srcChainId]?.quotaManagerAddress;
   if (!quotaManagerAddress) return false;
 
-  const quotaToken = await getClaimQuotaToken(bridgeTx, srcChainId, destChainId);
-  if (!quotaToken) return false;
+  const charge = await getClaimCharge(bridgeTx, srcChainId, destChainId);
+  if (!charge) return false;
 
   const status = getQuotaStatus({
-    amount: bridgeTx.amount,
-    limits: await readQuotaLimits(quotaManagerAddress, quotaToken, destChainId),
+    amount: charge.amount,
+    limits: await readQuotaLimits(quotaManagerAddress, charge.quotaToken, destChainId),
     tokenType: bridgeTx.tokenType,
     fee: getClaimFee(bridgeTx),
     // A sent message's fee is what processMessage debits, whatever its gas limit

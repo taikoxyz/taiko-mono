@@ -113,11 +113,12 @@ const warningShown = () => text().includes('bridge.alerts.quota_exceeds_availabl
 const refusalShown = () => text().includes('bridge.errors.quota_exceeds_max');
 
 /** Mounts the input with a balance far above any quota in these tests */
-const mount = async (token: typeof usdc | typeof eth, balance: bigint) => {
+const mount = async (token: typeof usdc | typeof eth | null, balance: bigint) => {
   selectedToken.set(token as never);
-  const symbol = token.symbol;
-  fetchBalance.mockResolvedValue({ value: balance, decimals: token.decimals, symbol, formatted: '' });
-  tokenBalance.set({ value: balance, decimals: token.decimals, symbol, formatted: '' } as never);
+  const decimals = token?.decimals ?? 18;
+  const symbol = token?.symbol ?? '';
+  fetchBalance.mockResolvedValue({ value: balance, decimals, symbol, formatted: '' });
+  tokenBalance.set(token ? ({ value: balance, decimals, symbol, formatted: '' } as never) : null);
   target = document.createElement('div');
   document.body.appendChild(target);
   component = new TokenInputHarness({ target, props: {} });
@@ -127,7 +128,7 @@ const mount = async (token: typeof usdc | typeof eth, balance: bigint) => {
 beforeEach(() => {
   fetchBalance.mockReset();
   getMaxAmountToBridge.mockReset();
-  getQuotaLimits.mockReset().mockResolvedValue({ available: 2n * USDC, max: 10n * USDC });
+  getQuotaLimits.mockReset().mockResolvedValue({ available: 2n * USDC, max: 10n * USDC, exactAmount: true });
   enteredAmount.set(0n);
   processingFee.set(0n);
   gasLimitZero.set(false);
@@ -191,6 +192,22 @@ describe('an ERC20 withdrawal against the destination quota', () => {
     expect(validInput()).toBe(true);
   });
 
+  it('warns, rather than refuses, above the maximum for a token whose transfer fee could bring it within', async () => {
+    getQuotaLimits.mockResolvedValue({ available: 2n * USDC, max: 10n * USDC, exactAmount: false });
+    selectedToken.set({
+      ...usdc,
+      symbol: 'FEE',
+      addresses: { 167000: '0x00000000000000000000000000000000000000fe' },
+    } as never);
+    await flush();
+
+    await type('10.1');
+
+    expect(refusalShown()).toBe(false);
+    expect(text()).toContain('bridge.alerts.quota_may_exceed_max');
+    expect(validInput()).toBe(true);
+  });
+
   it('caps MAX at the maximum quota', async () => {
     getMaxAmountToBridge.mockResolvedValue(1_000n * USDC);
 
@@ -219,6 +236,19 @@ describe('an ERC20 withdrawal against the destination quota', () => {
   });
 });
 
+describe('a fresh load', () => {
+  it('mounts before a token is selected, then reads the quota once one is', async () => {
+    // The dropdown selects ETH in its own onMount, after this input has mounted: until then
+    // the selection is the store's initial null
+    await mount(null, 0n);
+    expect(getQuotaLimits).not.toHaveBeenCalled();
+
+    selectedToken.set(usdc as never);
+    await flush();
+    expect(getQuotaLimits).toHaveBeenCalledWith(expect.objectContaining({ srcChainId: 167000, destChainId: 1 }));
+  });
+});
+
 describe('while the quota is unknown', () => {
   it('holds Continue until the quota for the selection has been read', async () => {
     let resolveQuota!: (value: unknown) => void;
@@ -228,7 +258,7 @@ describe('while the quota is unknown', () => {
     await type('500');
     expect(validInput()).toBe(false);
 
-    resolveQuota({ available: 2n * USDC, max: 10n * USDC });
+    resolveQuota({ available: 2n * USDC, max: 10n * USDC, exactAmount: true });
     await flush();
     expect(refusalShown()).toBe(true);
     expect(validInput()).toBe(false);
@@ -241,7 +271,7 @@ describe('while the quota is unknown', () => {
     await mount(usdc, 1_000n * USDC);
 
     await clickMax();
-    resolveQuota({ available: 2n * USDC, max: 10n * USDC });
+    resolveQuota({ available: 2n * USDC, max: 10n * USDC, exactAmount: true });
     await flush();
 
     expect(get(enteredAmount)).toBe(10n * USDC);
@@ -261,7 +291,7 @@ describe('while the quota is unknown', () => {
 
 describe('an Ether withdrawal against the destination quota', () => {
   beforeEach(async () => {
-    getQuotaLimits.mockResolvedValue({ available: ETH, max: ETH });
+    getQuotaLimits.mockResolvedValue({ available: ETH, max: ETH, exactAmount: true });
     processingFee.set(ETH / 1000n);
     await mount(eth, 100n * ETH);
   });
@@ -276,6 +306,17 @@ describe('an Ether withdrawal against the destination quota', () => {
     // The most that can be typed, with the fee set aside
     expect(text()).toContain('"max":"0.999"');
     expect(validInput()).toBe(false);
+  });
+
+  it('shows a maximum below the display precision in full, rather than as zero', async () => {
+    // The fee leaves 0.0000005 ETH of quota, which six decimals would show as "at most 0"
+    processingFee.set(ETH - 500_000_000_000n);
+    await flush();
+
+    await type('0.0000006');
+
+    expect(refusalShown()).toBe(true);
+    expect(text()).toContain('"max":"0.0000005"');
   });
 
   it('leaves room for the processing fee when filling in MAX', async () => {

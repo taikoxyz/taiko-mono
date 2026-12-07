@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from 'svelte-i18n';
-  import { formatUnits } from 'viem';
+  import { formatUnits, parseUnits } from 'viem';
 
   import { Alert, FlatAlert } from '$components/Alert';
   import {
@@ -27,11 +27,18 @@
       })
     : null;
 
-  // Truncated rather than rounded, so the amount shown is never above what the quota allows
+  /**
+   * @dev Truncated rather than rounded, so the amount shown is never above what the quota allows.
+   *      A cap below the truncation's precision is shown in full rather than as zero, as MAX does.
+   */
+  const renderAmount = (amount: bigint, decimals: number) => {
+    const exact = formatUnits(amount, decimals);
+    const truncated = truncateDecimalString(exact, 6);
+    return parseUnits(truncated, decimals) > 0n ? truncated : exact;
+  };
+
   $: renderedMax =
-    maxAmount !== null && isToken($selectedToken)
-      ? truncateDecimalString(formatUnits(maxAmount, $selectedToken.decimals), 6)
-      : '';
+    maxAmount !== null && isToken($selectedToken) ? renderAmount(maxAmount, $selectedToken.decimals) : '';
 
   $: chain = $destNetwork?.name ?? '';
 
@@ -40,6 +47,10 @@
   });
 
   $: exceedsAvailableMessage = $t('bridge.alerts.quota_exceeds_available', { values: { chain } });
+
+  $: mayExceedMaxMessage = $t('bridge.alerts.quota_may_exceed_max', {
+    values: { chain, max: renderedMax, symbol: $selectedToken?.symbol ?? '' },
+  });
 </script>
 
 <!-- One branch per status: the alerts read their type once, when they mount -->
@@ -48,6 +59,12 @@
     <FlatAlert type="error" message={exceedsMaxMessage} class="relative" />
   {:else}
     <Alert type="error">{exceedsMaxMessage}</Alert>
+  {/if}
+{:else if $quotaStatus === QuotaStatus.MAY_EXCEED_MAX}
+  {#if flat}
+    <FlatAlert type="warning" message={mayExceedMaxMessage} class="relative" />
+  {:else}
+    <Alert type="warning">{mayExceedMaxMessage}</Alert>
   {/if}
 {:else if $quotaStatus === QuotaStatus.EXCEEDS_AVAILABLE}
   {#if flat}
