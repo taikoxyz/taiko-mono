@@ -57,6 +57,8 @@
       setClaiming: (value) => (claiming = value),
       showQuotaReachedToast,
       onQuotaCheckError: logQuotaCheckError,
+      showQuotaAboveMaxToast,
+      aboveMaxAcknowledged: quotaAboveMaxWarnedFor === bridgeTx.msgHash,
     });
     // The attempt settled without a transaction - the quota refused it, or the error handler
     // has already reported it - unless one is pending now, which the gate leaves alone
@@ -121,6 +123,20 @@
     errorToast({
       title: $t('bridge.errors.claim.quota_reached.title'),
       message: $t('bridge.errors.claim.quota_reached.message'),
+    });
+  };
+
+  /**
+   * The message whose claim was last warned to be above the maximum quota. Claiming it again
+   * proceeds: the delivery fails and the message becomes retriable, the way toward recall.
+   */
+  let quotaAboveMaxWarnedFor: Maybe<Hash> = null;
+
+  const showQuotaAboveMaxToast = () => {
+    quotaAboveMaxWarnedFor = bridgeTx.msgHash;
+    warningToast({
+      title: $t('bridge.errors.claim.quota_above_max.title'),
+      message: $t('bridge.errors.claim.quota_above_max.message'),
     });
   };
 

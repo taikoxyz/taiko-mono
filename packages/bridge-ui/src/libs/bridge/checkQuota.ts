@@ -247,6 +247,14 @@ async function lookUpQuotaLimits({ token, srcChainId, destChainId }: QuotaLookup
   return readQuotaLimits(quotaManagerAddress, quotaToken, destChainId);
 }
 
+/**
+ * @dev Whether a message has been processed once and failed delivery, so that claiming it again
+ *      is a Bridge.retryMessage rather than a Bridge.processMessage.
+ */
+function isRetriable(bridgeTx: BridgeTransaction): boolean {
+  return (bridgeTx.msgStatus ?? bridgeTx.status) === MessageStatus.RETRIABLE;
+}
+
 /** What a claim or retry must be able to debit from the destination quota to go through */
 type ClaimCharge = { quotaToken: QuotaToken; amount: bigint };
 
@@ -270,8 +278,7 @@ async function getClaimCharge(
 ): Promise<ClaimCharge | null> {
   const { message } = bridgeTx;
   if (bridgeTx.tokenType === TokenType.ETH) {
-    const retrying = (bridgeTx.msgStatus ?? bridgeTx.status) === MessageStatus.RETRIABLE;
-    const amount = retrying ? (message?.value ?? bridgeTx.amount) : (message?.fee ?? 0n);
+    const amount = isRetriable(bridgeTx) ? (message?.value ?? bridgeTx.amount) : (message?.fee ?? 0n);
     return { quotaToken: { address: zeroAddress, exactAmount: true }, amount };
   }
   // Without its message a transfer cannot be claimed at all
@@ -317,41 +324,68 @@ export type ClaimAttempt = {
   lastAttempt?: boolean;
 };
 
+/** What the destination quota makes of a claim or retry before it is sent */
+export enum ClaimQuotaVerdict {
+  /** No quota applies, the charge fits, or the outcome is the contract simulation's to find */
+  ALLOWED = 'ALLOWED',
+  /** The quota cannot cover the charge now: the attempt can only fail, so it waits */
+  REFUSED = 'REFUSED',
+  /**
+   * A first claim of an ERC20 above the token's maximum quota, which no refill can ever deliver.
+   * The vault's quota refusal fails only the delivery, leaving the message RETRIABLE without
+   * debiting the token's quota, and a final retry then marks it FAILED for recall on the source
+   * chain. The owner is warned, and may proceed to start that path
+   */
+  ABOVE_MAX = 'ABOVE_MAX',
+}
+
 /**
- * @dev Whether the destination quota leaves a claim or retry of `bridgeTx` no way through, so that
- *      sending it could only revert with QM_OUT_OF_QUOTA or fail the delivery for want of quota.
- *      A final retry always has one: it delivers, or with recall enabled it marks the message
- *      FAILED, debiting nothing, so the owner can recall it on the source chain. It is left to the
+ * @dev What the destination quota makes of a claim or retry of `bridgeTx`. A final retry always
+ *      has a way through: it delivers, or with recall enabled it marks the message FAILED,
+ *      debiting nothing, so the owner can recall it on the source chain. It is left to the
  *      contract simulation, as is whatever depends on the message call (see getClaimCharge).
  *      Rejects with QuotaReadTimeoutError once QUOTA_READ_TIMEOUT_MS has passed, like any other
  *      failed read.
  * @param bridgeTx The transfer about to be claimed or retried
  * @param attempt What is about to be sent
- * @return blocked_ False when no quota applies or the charge fits the quota available now
+ * @return verdict_ ALLOWED when no quota applies or the charge fits the quota available now
  */
-export async function isClaimBlockedByQuota(
+export async function getClaimQuotaVerdict(
   bridgeTx: BridgeTransaction,
   { lastAttempt = false }: ClaimAttempt = {},
-): Promise<boolean> {
-  if (lastAttempt) return false;
-  return withQuotaDeadline(lookUpClaimBlock(bridgeTx));
+): Promise<ClaimQuotaVerdict> {
+  if (lastAttempt) return ClaimQuotaVerdict.ALLOWED;
+  return withQuotaDeadline(lookUpClaimVerdict(bridgeTx));
 }
 
 /**
- * @dev The lookup behind isClaimBlockedByQuota, without its deadline.
- * @return blocked_ As isClaimBlockedByQuota
+ * @dev Whether the destination quota stands in the way of a claim or retry of `bridgeTx`, under
+ *      either verdict: what explains a failed attempt as a quota failure.
+ * @param bridgeTx The transfer that was claimed or retried
+ * @param attempt What was sent
+ * @return blocked_ False when no quota applies or the charge fits the quota available now
  */
-async function lookUpClaimBlock(bridgeTx: BridgeTransaction): Promise<boolean> {
+export async function isClaimBlockedByQuota(bridgeTx: BridgeTransaction, attempt: ClaimAttempt = {}): Promise<boolean> {
+  return (await getClaimQuotaVerdict(bridgeTx, attempt)) !== ClaimQuotaVerdict.ALLOWED;
+}
+
+/**
+ * @dev The lookup behind getClaimQuotaVerdict, without its deadline.
+ * @return verdict_ As getClaimQuotaVerdict
+ */
+async function lookUpClaimVerdict(bridgeTx: BridgeTransaction): Promise<ClaimQuotaVerdict> {
   const srcChainId = Number(bridgeTx.srcChainId);
   const destChainId = Number(bridgeTx.destChainId);
   const quotaManagerAddress = getQuotaManagerAddress(srcChainId, destChainId);
-  if (!quotaManagerAddress) return false;
+  if (!quotaManagerAddress) return ClaimQuotaVerdict.ALLOWED;
 
   const charge = await getClaimCharge(bridgeTx, srcChainId, destChainId);
-  if (!charge) return false;
+  if (!charge) return ClaimQuotaVerdict.ALLOWED;
 
   const limits = await readQuotaLimits(quotaManagerAddress, charge.quotaToken, destChainId);
   // Unlike an amount being entered, a received message is charged even when its amount is zero:
   // an empty Ether delivery still debits its fee
-  return !!limits && charge.amount > limits.available;
+  if (!limits || charge.amount <= limits.available) return ClaimQuotaVerdict.ALLOWED;
+  const firstErc20Claim = bridgeTx.tokenType === TokenType.ERC20 && !isRetriable(bridgeTx);
+  return firstErc20Claim && charge.amount > limits.max ? ClaimQuotaVerdict.ABOVE_MAX : ClaimQuotaVerdict.REFUSED;
 }

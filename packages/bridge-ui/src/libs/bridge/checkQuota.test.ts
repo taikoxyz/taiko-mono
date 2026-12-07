@@ -8,6 +8,8 @@ import { type Token, TokenType } from '$libs/token/types';
 import { ALICE } from '../../tests/mocks/addresses';
 import { MOCK_MESSAGE_L2_L1, mockErc20InvocationData } from '../../tests/mocks/messages';
 import {
+  ClaimQuotaVerdict,
+  getClaimQuotaVerdict,
   getMaxAmountWithinQuota,
   getQuotaLimits,
   getQuotaStatus,
@@ -257,6 +259,52 @@ describe('isClaimBlockedByQuota', () => {
 
     // An ordinary retry can only revert, so the quota still stops it
     await expect(isClaimBlockedByQuota(retry)).resolves.toBe(true);
+  });
+
+  describe('the verdict before sending', () => {
+    // The reviewer's case: 100 units, a zero gas limit, and a cap of 99 on the destination's
+    // bridged token, which no refill ever lifts
+    const firstClaim = () => erc20Claim({ chainId: 21, addr: L2_TOKEN });
+
+    it('warns of a first ERC20 claim above the maximum, which the owner may take toward recall', async () => {
+      // The vault's quota refusal fails only the delivery: the message becomes RETRIABLE without
+      // debiting the token's quota, and a final retry then marks it FAILED for recall
+      mockReads({ quota: 99n, available: 99n, bridged: L1_BRIDGED });
+
+      await expect(getClaimQuotaVerdict(firstClaim())).resolves.toBe(ClaimQuotaVerdict.ABOVE_MAX);
+      await expect(isClaimBlockedByQuota(firstClaim())).resolves.toBe(true);
+    });
+
+    it('refuses a first ERC20 claim the quota will cover once it refills', async () => {
+      mockReads({ quota: 1_000n, available: 99n, bridged: L1_BRIDGED });
+
+      await expect(getClaimQuotaVerdict(firstClaim())).resolves.toBe(ClaimQuotaVerdict.REFUSED);
+    });
+
+    it('refuses an ordinary retry above the maximum, which can only revert', async () => {
+      mockReads({ quota: 99n, available: 99n, bridged: L1_BRIDGED });
+
+      await expect(getClaimQuotaVerdict({ ...firstClaim(), msgStatus: MessageStatus.RETRIABLE })).resolves.toBe(
+        ClaimQuotaVerdict.REFUSED,
+      );
+    });
+
+    it('refuses a first Ether claim whose fee is above the maximum, as every outcome debits it', async () => {
+      mockReads({ quota: 4n, available: 4n });
+
+      await expect(getClaimQuotaVerdict(ethClaim(5n))).resolves.toBe(ClaimQuotaVerdict.REFUSED);
+    });
+
+    it('allows what fits, and a final retry without reading', async () => {
+      mockReads({ quota: 1_000n, available: 100n, bridged: L1_BRIDGED });
+      await expect(getClaimQuotaVerdict(firstClaim())).resolves.toBe(ClaimQuotaVerdict.ALLOWED);
+
+      vi.mocked(readContract).mockClear();
+      await expect(
+        getClaimQuotaVerdict({ ...firstClaim(), msgStatus: MessageStatus.RETRIABLE }, { lastAttempt: true }),
+      ).resolves.toBe(ClaimQuotaVerdict.ALLOWED);
+      expect(readContract).not.toHaveBeenCalled();
+    });
   });
 
   describe('a check that never answers', () => {

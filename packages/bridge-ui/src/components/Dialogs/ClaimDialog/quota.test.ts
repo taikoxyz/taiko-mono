@@ -1,7 +1,12 @@
 import { readContract } from '@wagmi/core';
-import { type Address, getAddress, zeroAddress } from 'viem';
+import { type Address, BaseError, getAddress, UserRejectedRequestError, zeroAddress } from 'viem';
 
-import { isClaimBlockedByQuota, QUOTA_READ_TIMEOUT_MS } from '$libs/bridge/checkQuota';
+import {
+  ClaimQuotaVerdict,
+  getClaimQuotaVerdict,
+  isClaimBlockedByQuota,
+  QUOTA_READ_TIMEOUT_MS,
+} from '$libs/bridge/checkQuota';
 import { type BridgeTransaction, MessageStatus } from '$libs/bridge/types';
 import { QuotaReadTimeoutError } from '$libs/error';
 import { TokenType } from '$libs/token/types';
@@ -13,6 +18,7 @@ import { claimWithQuotaGuard, showQuotaToastForClaimError } from './quota';
 vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$libs/bridge/checkQuota')>()),
   isClaimBlockedByQuota: vi.fn(),
+  getClaimQuotaVerdict: vi.fn(),
 }));
 // For the tests that run the real check against mocked destination reads
 vi.mock('@wagmi/core');
@@ -51,11 +57,11 @@ function bridgeTx(overrides: Partial<BridgeTransaction> = {}): BridgeTransaction
 
 describe('claimWithQuotaGuard', () => {
   beforeEach(() => {
-    vi.mocked(isClaimBlockedByQuota).mockReset();
+    vi.mocked(getClaimQuotaVerdict).mockReset();
   });
 
   it('shows the quota toast and skips submitting when quota is exhausted', async () => {
-    vi.mocked(isClaimBlockedByQuota).mockResolvedValue(true);
+    vi.mocked(getClaimQuotaVerdict).mockResolvedValue(ClaimQuotaVerdict.REFUSED);
     const claim = vi.fn();
     const showQuotaReachedToast = vi.fn();
     const setClaiming = vi.fn();
@@ -74,7 +80,7 @@ describe('claimWithQuotaGuard', () => {
   });
 
   it('submits the claim when quota is available', async () => {
-    vi.mocked(isClaimBlockedByQuota).mockResolvedValue(false);
+    vi.mocked(getClaimQuotaVerdict).mockResolvedValue(ClaimQuotaVerdict.ALLOWED);
     const claim = vi.fn().mockResolvedValue(undefined);
     const showQuotaReachedToast = vi.fn();
     const setClaiming = vi.fn();
@@ -94,7 +100,7 @@ describe('claimWithQuotaGuard', () => {
 
   it('continues to submit when the proactive quota read fails', async () => {
     const quotaError = new Error('quota rpc unavailable');
-    vi.mocked(isClaimBlockedByQuota).mockRejectedValue(quotaError);
+    vi.mocked(getClaimQuotaVerdict).mockRejectedValue(quotaError);
     const claim = vi.fn().mockResolvedValue(undefined);
     const onQuotaCheckError = vi.fn();
 
@@ -108,6 +114,51 @@ describe('claimWithQuotaGuard', () => {
 
     expect(onQuotaCheckError).toHaveBeenCalledWith(quotaError);
     expect(claim).toHaveBeenCalledOnce();
+  });
+
+  describe('above the maximum quota', () => {
+    const guardAboveMax = async (options: { aboveMaxAcknowledged?: boolean; offersWarning?: boolean } = {}) => {
+      vi.mocked(getClaimQuotaVerdict).mockResolvedValue(ClaimQuotaVerdict.ABOVE_MAX);
+      const claim = vi.fn().mockResolvedValue(undefined);
+      const setClaiming = vi.fn();
+      const showQuotaReachedToast = vi.fn();
+      const showQuotaAboveMaxToast = vi.fn();
+      await claimWithQuotaGuard({
+        bridgeTx: bridgeTx(),
+        claim,
+        setClaiming,
+        showQuotaReachedToast,
+        showQuotaAboveMaxToast: options.offersWarning === false ? undefined : showQuotaAboveMaxToast,
+        aboveMaxAcknowledged: options.aboveMaxAcknowledged,
+      });
+      return { claim, setClaiming, showQuotaReachedToast, showQuotaAboveMaxToast };
+    };
+
+    it('warns first and sends nothing', async () => {
+      const { claim, setClaiming, showQuotaReachedToast, showQuotaAboveMaxToast } = await guardAboveMax();
+
+      expect(showQuotaAboveMaxToast).toHaveBeenCalledOnce();
+      expect(showQuotaReachedToast).not.toHaveBeenCalled();
+      expect(claim).not.toHaveBeenCalled();
+      expect(setClaiming).toHaveBeenLastCalledWith(false);
+    });
+
+    it('submits once the user proceeds past the warning', async () => {
+      const { claim, showQuotaAboveMaxToast } = await guardAboveMax({ aboveMaxAcknowledged: true });
+
+      expect(showQuotaAboveMaxToast).not.toHaveBeenCalled();
+      expect(claim).toHaveBeenCalledOnce();
+    });
+
+    it('is refused like any other shortfall by a dialog that offers no warning', async () => {
+      const { claim, showQuotaReachedToast } = await guardAboveMax({
+        offersWarning: false,
+        aboveMaxAcknowledged: true,
+      });
+
+      expect(showQuotaReachedToast).toHaveBeenCalledOnce();
+      expect(claim).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -136,6 +187,23 @@ describe('showQuotaToastForClaimError', () => {
     expect(showQuotaReachedToast).toHaveBeenCalledOnce();
   });
 
+  it('never reports a wallet rejection as a quota failure', async () => {
+    // A final retry the quota cannot deliver, turned down at the wallet: the rejection is the answer
+    vi.mocked(isClaimBlockedByQuota).mockResolvedValue(true);
+    const showQuotaReachedToast = vi.fn();
+    const rejection = new UserRejectedRequestError(new Error('rejected'));
+
+    await expect(showQuotaToastForClaimError(rejection, bridgeTx(), { showQuotaReachedToast })).resolves.toBe(false);
+    await expect(
+      showQuotaToastForClaimError(new BaseError('wrapped', { cause: rejection }), bridgeTx(), {
+        showQuotaReachedToast,
+      }),
+    ).resolves.toBe(false);
+
+    expect(showQuotaReachedToast).not.toHaveBeenCalled();
+    expect(isClaimBlockedByQuota).not.toHaveBeenCalled();
+  });
+
   it('returns false for non-quota errors when quota is available', async () => {
     vi.mocked(isClaimBlockedByQuota).mockResolvedValue(false);
     const showQuotaReachedToast = vi.fn();
@@ -154,12 +222,12 @@ describe('claimWithQuotaGuard against the destination quota', () => {
   const L1_BRIDGED = getAddress('0x0000000000000000000000000000000000000b1d');
 
   // The quota available on chain 1 for each key; every quota here is configured at 1000
-  const mockDestination = (available: Record<Address, bigint>, bridged: Address = zeroAddress) =>
+  const mockDestination = (available: Record<Address, bigint>, bridged: Address = zeroAddress, max = 1_000n) =>
     vi.mocked(readContract).mockImplementation((async (
       _config: unknown,
       { functionName, args }: { functionName: string; args: readonly unknown[] },
     ) => {
-      if (functionName === 'tokenQuota') return [0, 1_000n, 0n];
+      if (functionName === 'tokenQuota') return [0, max, 0n];
       if (functionName === 'availableQuota') return available[args[0] as Address] ?? 1_000n;
       if (functionName === 'canonicalToBridged') return bridged;
       throw new Error(`unexpected read: ${functionName}`);
@@ -176,11 +244,20 @@ describe('claimWithQuotaGuard against the destination quota', () => {
       ...overrides,
     });
 
-  const guard = async (tx: BridgeTransaction, lastAttempt?: boolean) => {
+  const guard = async (tx: BridgeTransaction, lastAttempt?: boolean, aboveMaxAcknowledged?: boolean) => {
     const claim = vi.fn().mockResolvedValue(undefined);
     const showQuotaReachedToast = vi.fn();
-    await claimWithQuotaGuard({ bridgeTx: tx, claim, setClaiming: vi.fn(), showQuotaReachedToast, lastAttempt });
-    return { claim, showQuotaReachedToast };
+    const showQuotaAboveMaxToast = vi.fn();
+    await claimWithQuotaGuard({
+      bridgeTx: tx,
+      claim,
+      setClaiming: vi.fn(),
+      showQuotaReachedToast,
+      lastAttempt,
+      showQuotaAboveMaxToast,
+      aboveMaxAcknowledged,
+    });
+    return { claim, showQuotaReachedToast, showQuotaAboveMaxToast };
   };
 
   // A withdrawal of 100 units of a token canonical on chain 21, minted on chain 1 as L1_BRIDGED
@@ -198,6 +275,7 @@ describe('claimWithQuotaGuard against the destination quota', () => {
   beforeEach(async () => {
     const actual = await vi.importActual<typeof import('$libs/bridge/checkQuota')>('$libs/bridge/checkQuota');
     vi.mocked(isClaimBlockedByQuota).mockReset().mockImplementation(actual.isClaimBlockedByQuota);
+    vi.mocked(getClaimQuotaVerdict).mockReset().mockImplementation(actual.getClaimQuotaVerdict);
     vi.mocked(readContract).mockReset();
   });
 
@@ -237,6 +315,30 @@ describe('claimWithQuotaGuard against the destination quota', () => {
     const { claim, showQuotaReachedToast } = await guard(erc20Tx());
 
     expect(showQuotaReachedToast).toHaveBeenCalledOnce();
+    expect(claim).not.toHaveBeenCalled();
+  });
+
+  it('warns of a first ERC20 claim above the maximum, then lets the owner proceed toward recall', async () => {
+    // 100 units with a zero gas limit, which only the owner can process, against a cap of 99
+    mockDestination({ [L1_BRIDGED]: 99n }, L1_BRIDGED, 99n);
+    const tx = erc20Tx({ message: { ...erc20Tx().message!, fee: 0n, gasLimit: 0 } });
+
+    const first = await guard(tx);
+    expect(first.showQuotaAboveMaxToast).toHaveBeenCalledOnce();
+    expect(first.claim).not.toHaveBeenCalled();
+
+    const proceeding = await guard(tx, false, true);
+    expect(proceeding.showQuotaReachedToast).not.toHaveBeenCalled();
+    expect(proceeding.claim).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a first ERC20 claim the quota will cover once refilled waiting, warned or not', async () => {
+    mockDestination({ [L1_BRIDGED]: 99n }, L1_BRIDGED, 1_000n);
+
+    const { claim, showQuotaReachedToast, showQuotaAboveMaxToast } = await guard(erc20Tx(), false, true);
+
+    expect(showQuotaReachedToast).toHaveBeenCalledOnce();
+    expect(showQuotaAboveMaxToast).not.toHaveBeenCalled();
     expect(claim).not.toHaveBeenCalled();
   });
 

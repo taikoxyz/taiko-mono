@@ -40,19 +40,24 @@ vi.mock('../Shared', async () => ({
   ReviewStep: (await import('../../../tests/StubComponent.svelte')).default,
 }));
 // The quota check reads the chain; what matters here is the guard's contract of raising the
-// claiming flag and running the claim
-vi.mock('./quota', () => ({
-  claimWithQuotaGuard: async ({
-    claim,
-    setClaiming,
-  }: {
-    claim: () => Promise<void>;
-    setClaiming: (v: boolean) => void;
-  }) => {
-    setClaiming(true);
-    await claim();
-  },
-  showQuotaToastForClaimError: vi.fn().mockResolvedValue(false),
+// claiming flag and running the claim. The tests of the quota verdict itself run the real guard
+// against a scripted verdict
+const quotaGuard = vi.hoisted(() => ({ real: false }));
+vi.mock('./quota', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./quota')>();
+  return {
+    claimWithQuotaGuard: async (args: Parameters<typeof actual.claimWithQuotaGuard>[0]) => {
+      if (quotaGuard.real) return actual.claimWithQuotaGuard(args);
+      args.setClaiming(true);
+      await args.claim();
+    },
+    showQuotaToastForClaimError: vi.fn().mockResolvedValue(false),
+  };
+});
+const getClaimQuotaVerdict = vi.hoisted(() => vi.fn());
+vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$libs/bridge/checkQuota')>()),
+  getClaimQuotaVerdict,
 }));
 const reportDialogTransaction = vi.fn();
 vi.mock('../Shared/dialogTransactionFlow', () => ({
@@ -61,6 +66,7 @@ vi.mock('../Shared/dialogTransactionFlow', () => ({
 
 import { errorToast, warningToast } from '$components/NotificationToast/NotificationToast.svelte';
 import { type BridgeTransaction, MessageStatus } from '$libs/bridge';
+import { ClaimQuotaVerdict } from '$libs/bridge/checkQuota';
 import { BlockNotSyncedError, ProofGenerationError, WrongBridgeConfigError } from '$libs/error';
 import { TokenType } from '$libs/token';
 import { account } from '$stores/account';
@@ -228,6 +234,50 @@ describe('closing the claim dialog while a claim is in flight', () => {
  * That is the same "not yet" a B_SIGNAL_NOT_RECEIVED revert reports, but it used to fall through
  * to "Unknown error - please try again", which reads as a failure rather than as a wait.
  */
+describe('a first claim above the maximum quota', () => {
+  // The delivery can never succeed; claiming leaves the message retriable, the way toward recall
+  beforeEach(() => {
+    quotaGuard.real = true;
+    getClaimQuotaVerdict.mockResolvedValue(ClaimQuotaVerdict.ABOVE_MAX);
+  });
+  afterEach(() => {
+    quotaGuard.real = false;
+  });
+
+  const warnedAboveMax = () =>
+    vi.mocked(warningToast).mock.calls.filter(([toast]) => toast.title === 'bridge.errors.claim.quota_above_max.title');
+
+  it('warns on the first Claim and starts the claim on the next', async () => {
+    await mountAtConfirm();
+    scriptWalletPrompt();
+
+    claimButton()!.click();
+    await flush();
+    expect(warnedAboveMax()).toHaveLength(1);
+    // Nothing went to the wallet: Claim is offered again
+    expect(claimButton()?.disabled).toBe(false);
+
+    claimButton()!.click();
+    await flush();
+    expect(warnedAboveMax()).toHaveLength(1);
+    expect(claimButton()?.disabled).toBe(true);
+  });
+
+  it('warns again for another message', async () => {
+    await mountAtConfirm();
+    claimButton()!.click();
+    await flush();
+
+    component!.$set({ bridgeTx: { ...bridgeTx, msgHash: '0xdddd' } });
+    await flush();
+    claimButton()!.click();
+    await flush();
+
+    expect(warnedAboveMax()).toHaveLength(2);
+    expect(claimButton()?.disabled).toBe(false);
+  });
+});
+
 describe('a claim the prover refuses before any transaction', () => {
   const notSyncedToast = {
     title: 'bridge.errors.claim.not_synced.title',

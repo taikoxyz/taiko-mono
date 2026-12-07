@@ -97,6 +97,10 @@
           "message": "The destination chain has not synced this message yet, so it cannot be claimed right now. Your funds are safe; wait a few minutes and try again.",
           "title": "Not synced yet"
         },
+        "quota_above_max": {
+          "message": "This transfer is larger than the most this asset's withdrawal quota ever allows, so it cannot be delivered. Click Claim again to proceed anyway: the delivery will fail and the transfer can then be retried. Choosing the final retry marks it failed so you can recall it on the source chain, where recall is enabled.",
+          "title": "Above the withdrawal quota"
+        },
         "quota_reached": {
           "message": "This asset's withdrawal quota is currently used up. Your funds are safe; wait for the quota to replenish, then try claiming again.",
           "title": "Withdrawal quota reached"
