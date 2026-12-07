@@ -201,7 +201,7 @@ export async function getQuotaLimits(args: QuotaLookupArgs): Promise<QuotaLimits
     );
   });
   try {
-    return await Promise.race([readQuotaLimits(args), deadline]);
+    return await Promise.race([lookUpQuotaLimits(args), deadline]);
   } finally {
     clearTimeout(timer);
   }
@@ -211,7 +211,7 @@ export async function getQuotaLimits(args: QuotaLookupArgs): Promise<QuotaLimits
  * @dev The lookup behind getQuotaLimits, without its deadline.
  * @return limits_ As getQuotaLimits
  */
-async function readQuotaLimits({ token, srcChainId, destChainId }: QuotaLookupArgs): Promise<QuotaLimits | null> {
+async function lookUpQuotaLimits({ token, srcChainId, destChainId }: QuotaLookupArgs): Promise<QuotaLimits | null> {
   const quotaManagerAddress = routingContractsMap[destChainId]?.[srcChainId]?.quotaManagerAddress;
   if (!quotaManagerAddress) return null;
 
