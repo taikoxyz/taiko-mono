@@ -1,6 +1,6 @@
 # Etna: three reviewable finite interface checks
 
-Start with the [Chinese review walkthrough](REVIEW_GUIDE.zh-CN.md), then inspect
+Start with the [review walkthrough](REVIEW_GUIDE.md), then inspect
 the [claim and limitation table](COVERAGE.md). This package checks selected Etna
 interfaces at explicit finite bounds. It is not a whole-protocol proof or a
 certification of contracts, clients, guests, signatures or CometBFT replay.

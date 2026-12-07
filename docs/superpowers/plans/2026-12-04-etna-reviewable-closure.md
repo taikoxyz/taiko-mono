@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans. Track completion below.
 
-**Goal:** Deliver a small, independently reviewable final-SPEC verification package and a practical Chinese review tutorial.
+**Goal:** Deliver a small, independently reviewable final-SPEC verification package and a practical English review tutorial.
 
 **Architecture:** Three self-contained finite TLA+ interface models and explicit CFGs, with no imports from the historical verification branch. An offline Python-standard-library gate checks the pinned source and exact TLC outcomes; receipts retain the model/config/tool identities and raw logs.
 
@@ -42,13 +42,13 @@
 
 ### Task 2: Reproduction and reviewer documentation
 
-**Files:** `packages/formal/etna/check.py`, `tests/test_check.py`, `README.md`, `REVIEW_GUIDE.zh-CN.md`, `COVERAGE.md`, `.github/workflows/formal-etna--test.yml`.
+**Files:** `packages/formal/etna/check.py`, `tests/test_check.py`, `README.md`, `REVIEW_GUIDE.md`, `COVERAGE.md`, `.github/workflows/formal-etna--test.yml`.
 
 **Interfaces:** `check.py --tlc-jar PATH --java PATH --output-dir PATH [--case STEM]` consumes the package and pinned SPEC. Full runs enforce the declared case inventory. A unique output directory contains source/config snapshots, raw logs and a JSON receipt with expectations, outcomes, hashes and completion counts.
 
 - [x] Add regression tests for wrong-invariant/parser failures, incomplete normal runs, unknown/missing cases, source drift and tool errors; watch the tests reject the missing gate.
 - [x] Implement only the selected offline runner and snapshot/receipt contract; run focused regression tests.
-- [x] Write a Chinese guided review of authorization -> competing landing -> refused stale recovery, including legitimate recovery, intentional fault and witness distinctions.
+- [x] Write an English guided review of authorization -> competing landing -> refused stale recovery, including legitimate recovery, intentional fault and witness distinctions.
 - [x] State exact source-version correspondence, finite scope and remaining original objectives without percentage claims.
 - [x] Add a draft-enabled path-scoped CI lane with pinned TLC download verification and artifact retention.
 

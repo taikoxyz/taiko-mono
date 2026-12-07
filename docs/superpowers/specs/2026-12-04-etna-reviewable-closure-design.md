@@ -16,7 +16,7 @@ load; rewriting its historical evidence would lose version boundaries.
 
 The new package, `packages/formal/etna`, contains three small finite interface
 models, explicit configurations, a fail-closed offline runner, a source/claim
-map, and a Chinese reviewer walkthrough. It assumes authenticated inputs, sound
+map, and an English reviewer walkthrough. It assumes authenticated inputs, sound
 proofs and stock CometBFT contracts; it does not implement or certify them.
 
 ## Selected obligations

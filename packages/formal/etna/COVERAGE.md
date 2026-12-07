@@ -1,98 +1,122 @@
-# 收尾范围与证据边界
+# Closure scope and evidence boundaries
 
-权威来源是 `source.json` 固定的主分支提交和 SPEC 字节。本文所称“收尾”
-是三组有限接口检查的交付，不是整个 Etna 协议或旧 PR 的所有目标完成。
-模型和 CFG、原始 TLC 结果及独立 review 共同构成证据；本表自身不是证明。
+The authority is the main-branch commit and exact SPEC bytes pinned in
+`source.json`. Here, "closure" means delivery of three finite interface checks;
+it does not mean completion of the entire Etna protocol or every objective in
+the historical PR. The models, CFGs, raw TLC results and independent reviews
+jointly provide evidence. This table is not itself a proof.
 
-## 对应关系
+## Source correspondence
 
-| 选定结论                                                                                                              | SPEC 规则                                                                    | 模型入口            | 明确的外部前提                                                                                  |
-| --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------- |
-| 块开始的 snapshot 先于本块交易；H 决定 H+2，X 的交易首次影响 X+3                                                      | STAKE-4.2-4..7; COMM-4.3-1/3/13                                              | `CommitteePipeline` | 输入的 L1 anchor 已认证；stock CometBFT 按给定 validator updates 工作。                         |
-| 失败调用保留旧 snapshot 并转 fallback；miss 按父块 live seats 归属，处罚先于释放，top-up 可重新入席                   | CONS-3.4-7a; STAKE-4.1-13b/14a/14c/16; STAKE-4.2-5/6/6a; COMM-4.3-3a/8b/9/16 | `CommitteePipeline` | 小的整数 stake/权重实例，忽略签名传播和投票轮次；输入的缺签集合必须满足有效 commit 的权重门槛。 |
-| 固定 job 在竞争 landing 后仍覆盖原始完整区间；实际 c 的内部 cut 必须同时匹配 EL、Comet 和 FI identity                 | LAND-6.1-2..13; PROOF-6.2-8..10; BATCH-6.3-8..14                             | `LandingRecovery`   | 证明、完整数据和身份认证被视为可信接口；不证明哈希函数或真实 guest。                            |
-| recovery 执行时检查 generation/c/nonce/期限/授权参数，授权不冻结 landing，成功恢复保留当前 checkpoint 并固定新 origin | RECOV-8.3-3/7..19; RECOV-8.4-3/4                                             | `LandingRecovery`   | DAO 授权本身及 payload 有效性是前提；EVM revert、列表校验及重入实现不在此小模型内。             |
-| 重启不抹去持久防双签状态；pending trust 与连续性丢失关闭 admission；新 generation 由本节点 finalized L1 认证          | RECOV-8.2-1..6; SYNC-9-4..14; START-10-6                                     | `SignerAdmission`   | WAL/前驱/恢复状态验证是明确的外部认证接口；不证明 stock replay、RPC/进程归属或认证实现。        |
+| Selected claim                                                                                                                                                                                  | SPEC rules                                                                   | Model               | Explicit external premises                                                                                                                                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The block-start snapshot precedes that block's transactions; H determines H+2, and a transaction in X first affects X+3                                                                         | STAKE-4.2-4..7; COMM-4.3-1/3/13                                              | `CommitteePipeline` | L1 anchor inputs are authenticated; stock CometBFT applies the supplied validator updates.                                                                                                |
+| A failed call retains the old snapshot and selects fallback; misses use the parent's live seats, penalties precede release, and a top-up can reacquire a seat                                   | CONS-3.4-7a; STAKE-4.1-13b/14a/14c/16; STAKE-4.2-5/6/6a; COMM-4.3-3a/8b/9/16 | `CommitteePipeline` | A small integer stake/power instance; signature propagation and voting rounds are excluded. Missing-signature inputs must satisfy the power threshold for a valid commit.                 |
+| A captured job retains its original full range after a competing landing; its interior cut at actual c must match EL, Comet and FI identity                                                     | LAND-6.1-2..13; PROOF-6.2-8..10; BATCH-6.3-8..14                             | `LandingRecovery`   | Proofs, full data and identity authentication are trusted interfaces; hashing and actual guests are not verified.                                                                         |
+| Recovery checks generation/c/nonce/deadline/authorized arguments at execution; authorization does not freeze landing, and successful recovery preserves the checkpoint and fixes the new origin | RECOV-8.3-3/7..19; RECOV-8.4-3/4                                             | `LandingRecovery`   | DAO authorization and payload validity are premises. EVM revert, list validation and reentrancy implementations are outside this small model.                                             |
+| Restart preserves durable anti-double-sign state; pending trust or lost continuity closes admission; the new generation is authenticated through the node's own finalized L1 view               | RECOV-8.2-1..6; SYNC-9-4..14; START-10-6                                     | `SignerAdmission`   | WAL, predecessor and restored-state verification are explicit external certificate interfaces. Stock replay, RPC/process attribution and authentication implementations are not verified. |
 
-## 如何验收
+## Acceptance criteria
 
-- 每个 `normal` 配置必须完整搜索结束；启用性质看 CFG，有限域看模型定义。
-- `control` 必须触发所指定的不变量；其他报错不能替代预期反例。
-- `witness` 需要一条非空的合法历史，避免禁用全部操作也能“通过”。
-- 独立读者检查原始轨迹、正常结果和修复结果，而不只阅读 wrapper 的绿色输出。
-- 整个小集合通过后仍只适用于这三份独立模型；没有建立它们的组合 refinement。
+- Every `normal` configuration must exhaust its graph. Read the enabled property
+  in the CFG and the finite domains in the model definitions.
+- A `control` must violate its specified invariant. Another error cannot replace
+  the expected counterexample.
+- A `witness` needs a nonempty legitimate history, so disabling every operation
+  cannot silently satisfy the intended acceptance condition.
+- Independent readers inspect raw traces, normal results and repaired results,
+  rather than relying only on the wrapper's green summary.
+- Passing the selected bank applies only to these three independent models. No
+  refinement argument for their composition has been established.
 
-## 本轮实际结果
+## Measured results
 
-本轮用 Java 17、固定的 TLC 1.7.4、一个 worker、seed 1、512 MiB heap 和
-每项 45 秒上限，执行全部 21 个配置。独立验证者和 reviewer 分别核对了
-26 个输入哈希、正常日志和原始见证。12 项 wrapper 回归也已实际通过。
+All 21 configurations ran with Java 17, pinned TLC 1.7.4, one worker, seed 1,
+a 512 MiB heap and a 45-second deadline per case. The independent verifier and
+reviewer separately checked 26 input hashes, normal logs and raw witnesses.
+The 12 wrapper regressions also passed.
 
-| 正常配置          | generated / distinct states | 剩余队列 | 本机耗时 |
-| ----------------- | --------------------------- | -------- | -------- |
-| CommitteePipeline | 198,344 / 70,130            | 0        | 4.718 s  |
-| LandingRecovery   | 1,639,813 / 199,269         | 0        | 18.852 s |
-| SignerAdmission   | 783,731 / 220,688           | 0        | 8.160 s  |
+| Normal configuration | Generated / distinct states | States left on queue | Local duration |
+| -------------------- | --------------------------- | -------------------- | -------------- |
+| CommitteePipeline    | 198,344 / 70,130            | 0                    | 4.718 s        |
+| LandingRecovery      | 1,639,813 / 199,269         | 0                    | 18.852 s       |
+| SignerAdmission      | 783,731 / 220,688           | 0                    | 8.160 s        |
 
-另有 11 个 control 触发各自指定性质，7 个 witness 找到目标历史。这三类
-结果分开统计；见证和故障控制不计作额外的正常图证明。耗时只说明这台
-机器的此次有限搜索，不是协议延迟或生产容量。
+Another 11 controls violated their specified properties, and seven witnesses
+reached their target histories. These categories are counted separately;
+witnesses and fault controls are not additional normal-graph proofs. Durations
+measure this machine's finite searches, not protocol latency or production
+capacity.
 
-完整本机 receipt SHA-256：
-`9625e6cefbba27d3a61b6bc8cb10e7748660b22cad9f13c523aca53d7728ff52`。
-独立字面故障重放 summary SHA-256：
-`e47393184c2b2459c894a586f8af6de9f8f60321bee82b44188431022ed8fead`。
-CI 会另行产生带自身运行时间的 receipt，不能要求其 JSON 哈希等于本机
-结果；应对照实际执行的 source/model/CFG/tool 输入哈希。
+Complete local receipt SHA-256:
+`9625e6cefbba27d3a61b6bc8cb10e7748660b22cad9f13c523aca53d7728ff52`.
+Independent literal-fault replay summary SHA-256:
+`e47393184c2b2459c894a586f8af6de9f8f60321bee82b44188431022ed8fead`.
+CI produces a separate receipt with its own timings, so its JSON hash need not
+match the local receipt. Compare the actual source/model/CFG/tool input hashes.
 
-首个发布提交 `4dcb87a0` 的 [hosted CI](https://github.com/taikoxyz/taiko-mono/actions/runs/47288251260)
-已通过。官方 artifact 的下载摘要已核对；其中 21 项原始结果和 26 个输入
-哈希均与提交及本机执行一致。这个结果仍只适用于本表声明的有限范围。
+The first published commit, `4dcb87a0`, passed its
+[hosted CI](https://github.com/taikoxyz/taiko-mono/actions/runs/47288251260).
+The official artifact's download digest was checked; its 21 raw outcomes and
+26 input hashes match both the commit and the local execution. This result
+remains limited to the finite scope declared here.
 
-## 有限实例与审查中补齐的盲区
+## Finite instances and review-discovered blind spots
 
-| 模型              | 实际范围                                                                                                                                         |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| CommitteePipeline | 七块、两席、三把 key、最多两次成功 lifecycle 交易；初值 A12/B4；missLimit=2、releaseLimit=4、罚款 ceil(stake/4)；固定 fallback，三个阈值分支。   |
-| LandingRecovery   | 高度 0..3、一个固定 job、一次竞争 landing、一次 recovery；两个 Comet 分支具有相同 EL 标签；nonce/time 的小域、可重新授权；FI cursor=i 代表路径。 |
-| SignerAdmission   | 两个 generation、两种高度、每高度两个代表性有序 HRS 标记、两次 fresh signature、两个 session、一个新 checkpoint；认证实现是外部前提。            |
+| Model             | Actual scope                                                                                                                                                                                          |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CommitteePipeline | Seven blocks, two seats, three keys, at most two successful lifecycle transactions; initial A12/B4; missLimit=2, releaseLimit=4, penalty ceil(stake/4); fixed fallback and three threshold branches.  |
+| LandingRecovery   | Heights 0..3, one captured job, one competing landing, one recovery; two Comet branches with identical EL labels; small nonce/time domains, reauthorization, and the representative FI cursor=i path. |
+| SignerAdmission   | Two generations, two heights, two representative ordered HRS markers per height, two fresh signatures, two sessions and one new checkpoint; certificate implementations are external premises.        |
 
-原来十二个 HRS 标记的 signer 正常图在 45 秒时未完成，原始日志保留为
-INCONCLUSIVE。四标记实例不使用 VIEW、不固定事件顺序，也不追认原图。
-本轮不主张一般 proposal/round/step 语义的缩小域提升定理。
+The original signer normal graph with twelve HRS markers did not finish within
+45 seconds. Its raw log remains INCONCLUSIVE. The four-marker instance uses no
+VIEW and fixes no event order; it does not retrospectively complete that graph.
+No small-domain lifting theorem for general proposal/round/step semantics is
+claimed.
 
-整批检查最初绿色后，独立 reviewer 仍找到了后状态观测不足。独立验证者
-实际重现过四种错误完整搜索后仍 PASS：拒绝 recover 却递增 nonce/generation，
-以及 landing 保留旧 head 或写错 current。这些旧 receipt 保留为失败的
-验证设计证据；当前断言已补齐并重新核对原始反例。
+After the initial bank was green, independent review still found insufficient
+post-state observation. The independent verifier reproduced four errors that
+exhausted their normal graphs with PASS: incrementing nonce/generation on a
+rejected recovery, and retaining the old head or writing the wrong current
+identity on landing. Those old receipts are retained as evidence of an inadequate
+verification design. The assertions were repaired and the raw counterexamples
+checked again.
 
-最终对 13 处隔离的字面 guard/写入修改进行了重放，包括上述四项、处罚
-不扣款、错误 origin generation、错误 landing parent/suffix、提前委员会
-更新和使用共享 generation 准入。全部在不改变 normal CFG 的情况下触发
-`Safety`、TLC exit 12，正常 gate 返回失败。没有用解析错误或超时替代。
-这组实验验证检查的灵敏度，不构成新的真实协议缺陷。
+The final replay applied 13 isolated literal guard/write changes, including
+those four, omitted penalty deductions, the wrong origin generation, incorrect
+landing parent/suffix, early committee updates and admission using a shared
+generation. Every change violated `Safety` with TLC exit 12 under the unchanged
+normal CFG, making the normal gate fail. Parser errors and timeouts were not
+accepted as substitutes. These experiments establish check sensitivity; they do
+not establish new defects in the actual protocol.
 
-另一个审阅发现是合法行为被模型排除了：未使用的 domain 在第二次连接
-时，本应能连续签同高度递增的 HRS。新增的第 21 个配置（一个 witness）实际经过
-`Connect → Disconnect → Connect → GrantTrust → rank1 → rank2`，没有假借
-第一条连接或 replay admission。源代码与实际轨迹均已独立复核。
+Review also found a legitimate behavior excluded by the model: an unused domain
+should permit consecutive increasing HRS signatures at the same height on its
+second connection. The added twenty-first configuration, a witness, actually
+executes `Connect -> Disconnect -> Connect -> GrantTrust -> rank1 -> rank2`,
+without relying on the first connection or replay admission. Both the source and
+actual trace were independently reviewed.
 
-## 历史工作如何处理
+## Treatment of historical work
 
-| 既有材料                                                    | 本轮处理                                              |
-| ----------------------------------------------------------- | ----------------------------------------------------- |
-| PR #22387 中更早 SPEC 版本的模型、native receipts、控制实验 | 保留原始版本归属，作为历史依据；未自动对齐本轮 SPEC。 |
-| 十二个 Free safety 搜索，0/12 完整结束                      | 原目标仍 OPEN/INCONCLUSIVE，本轮小模型不关闭它们。    |
-| 十四项 runtime WAITING 与十九项历史 INCONCLUSIVE            | 保留各自范围，不折算成完成百分比。                    |
-| 原来的整体进度估计                                          | 不用作这轮的验收标准。                                |
+| Existing evidence                                                               | Treatment in this delivery                                                                                                |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Models, native receipts and controls in PR #22387 tied to earlier SPEC versions | Retain their original version qualification as historical evidence; they are not automatically requalified for this SPEC. |
+| Twelve Free safety searches, 0/12 exhausted                                     | The original objective remains OPEN/INCONCLUSIVE; these small models do not close it.                                     |
+| Fourteen runtime WAITING items and nineteen historical INCONCLUSIVE items       | Preserve their individual scopes; do not convert them into a completion percentage.                                       |
+| Earlier whole-protocol progress estimate                                        | Not an acceptance criterion for this delivery.                                                                            |
 
-## 仍然开放
+## Remaining open obligations
 
-真实合约、ABCI/client、EL 和 guest 对这些接口的实现一致性；签名字节和
-密码学；完整 WAL replay 与进程/会话认证；任意金额的取整与完整 staking
-生命周期；动态 fallback 全集合与任意规模委员会；全部 FI 路径和资源预算；
-多 job、多个 generation、锚点延迟与全部模块的自由组合；在显式公平性和
-可用性前提下的无界活性。有限见证、CI 和本轮小实例都不关闭这些义务。
+Conformance of actual contracts, ABCI/client, EL and guests to these interfaces;
+sign bytes and cryptography; full WAL replay and process/session authentication;
+arbitrary-amount rounding and the complete staking lifecycle; dynamic fallback
+sets and arbitrary committee sizes; all FI paths and resource budgets; freely
+composing multiple jobs, generations, anchor lag and all modules; and unbounded
+liveness under explicit fairness and availability premises. Finite witnesses,
+CI and these small instances do not close those obligations.
 
-在当前信任前提下没有发现反例，不等于协议已经被证明没有缺陷；故障注入
-触发模型性质，也不自动构成真实协议缺陷。
+Finding no counterexample under the stated trust premises does not prove that
+the protocol has no defects. A fault violating a model property does not by
+itself identify a defect in the actual protocol.
