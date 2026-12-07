@@ -160,6 +160,40 @@ describe('claimWithQuotaGuard', () => {
       expect(claim).not.toHaveBeenCalled();
     });
   });
+
+  describe('refused above the maximum quota', () => {
+    const guardRefusedAboveMax = async (offersExplanation = true) => {
+      vi.mocked(getClaimQuotaVerdict).mockResolvedValue(ClaimQuotaVerdict.REFUSED_ABOVE_MAX);
+      const claim = vi.fn().mockResolvedValue(undefined);
+      const showQuotaReachedToast = vi.fn();
+      const showQuotaRefusedAboveMaxToast = vi.fn();
+      await claimWithQuotaGuard({
+        bridgeTx: bridgeTx(),
+        claim,
+        setClaiming: vi.fn(),
+        showQuotaReachedToast,
+        // A warning seen for a first claim never lets a refusal through
+        aboveMaxAcknowledged: true,
+        showQuotaRefusedAboveMaxToast: offersExplanation ? showQuotaRefusedAboveMaxToast : undefined,
+      });
+      return { claim, showQuotaReachedToast, showQuotaRefusedAboveMaxToast };
+    };
+
+    it('explains that no refill lifts it, rather than asking the user to wait', async () => {
+      const { claim, showQuotaReachedToast, showQuotaRefusedAboveMaxToast } = await guardRefusedAboveMax();
+
+      expect(showQuotaRefusedAboveMaxToast).toHaveBeenCalledOnce();
+      expect(showQuotaReachedToast).not.toHaveBeenCalled();
+      expect(claim).not.toHaveBeenCalled();
+    });
+
+    it('is still refused by a dialog that offers no explanation', async () => {
+      const { claim, showQuotaReachedToast } = await guardRefusedAboveMax(false);
+
+      expect(showQuotaReachedToast).toHaveBeenCalledOnce();
+      expect(claim).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('showQuotaToastForClaimError', () => {
@@ -248,6 +282,7 @@ describe('claimWithQuotaGuard against the destination quota', () => {
     const claim = vi.fn().mockResolvedValue(undefined);
     const showQuotaReachedToast = vi.fn();
     const showQuotaAboveMaxToast = vi.fn();
+    const showQuotaRefusedAboveMaxToast = vi.fn();
     await claimWithQuotaGuard({
       bridgeTx: tx,
       claim,
@@ -256,8 +291,9 @@ describe('claimWithQuotaGuard against the destination quota', () => {
       lastAttempt,
       showQuotaAboveMaxToast,
       aboveMaxAcknowledged,
+      showQuotaRefusedAboveMaxToast,
     });
-    return { claim, showQuotaReachedToast, showQuotaAboveMaxToast };
+    return { claim, showQuotaReachedToast, showQuotaAboveMaxToast, showQuotaRefusedAboveMaxToast };
   };
 
   // A withdrawal of 100 units of a token canonical on chain 21, minted on chain 1 as L1_BRIDGED
@@ -367,6 +403,25 @@ describe('claimWithQuotaGuard against the destination quota', () => {
     const ordinary = await guard(retry);
     expect(ordinary.showQuotaReachedToast).toHaveBeenCalledOnce();
     expect(ordinary.claim).not.toHaveBeenCalled();
+  });
+
+  it('points an ordinary retry above the maximum to the final retry, and never puts a failed one down to a refill', async () => {
+    // Where a first claim above the maximum, once warned, leaves the message
+    mockDestination({ [L1_BRIDGED]: 99n }, L1_BRIDGED, 99n);
+    const retry = erc20Tx({ msgStatus: MessageStatus.RETRIABLE });
+
+    const ordinary = await guard(retry);
+    expect(ordinary.showQuotaRefusedAboveMaxToast).toHaveBeenCalledOnce();
+    expect(ordinary.showQuotaReachedToast).not.toHaveBeenCalled();
+    expect(ordinary.claim).not.toHaveBeenCalled();
+
+    const final = await guard(retry, true);
+    expect(final.claim).toHaveBeenCalledOnce();
+    // With recall disabled the final retry reverts, which no refill would change
+    const showQuotaReachedToast = vi.fn();
+    const retryFailed = { cause: { data: { errorName: 'B_RETRY_FAILED' } } };
+    await expect(showQuotaToastForClaimError(retryFailed, retry, { showQuotaReachedToast })).resolves.toBe(false);
+    expect(showQuotaReachedToast).not.toHaveBeenCalled();
   });
 
   describe('when the destination never answers', () => {

@@ -11,6 +11,7 @@
   import type { BridgeTransaction } from '$libs/bridge';
   import { isUserRejection } from '$libs/bridge/permit';
   import { closeOnEscapeOrOutsideClick } from '$libs/customActions';
+  import { TokenType } from '$libs/token';
   import { getLogger } from '$libs/util/logger';
 
   import Claim from '../Claim.svelte';
@@ -60,6 +61,17 @@
       title: $t('bridge.errors.claim.quota_reached.title'),
       message: $t('bridge.errors.claim.quota_reached.message'),
     });
+  };
+
+  // An ordinary retry above the maximum quota. An ERC20's final retry marks the message FAILED
+  // for recall, as the vault's shortfall fails only the delivery; Ether's quota is debited once
+  // the value is delivered, so its final retry reverts on the shortfall too
+  const showQuotaRefusedAboveMaxToast = () => {
+    const key =
+      bridgeTx.tokenType === TokenType.ERC20
+        ? 'bridge.errors.claim.quota_above_max_retry'
+        : 'bridge.errors.claim.quota_above_max_refused';
+    warningToast({ title: $t(`${key}.title`), message: $t(`${key}.message`) });
   };
 
   const logQuotaCheckError = (quotaError: unknown) => {
@@ -138,6 +150,7 @@
       // As Claim.svelte decides it: a final retry can still end the message for recall when the
       // quota refuses delivery, so the quota does not stop it before simulation
       lastAttempt: $selectedRetryMethod === RETRY_OPTION.RETRY_ONCE,
+      showQuotaRefusedAboveMaxToast,
     });
     // The attempt settled without a transaction - the quota refused it, or the error handler
     // has already reported it - unless one is pending now, which the gate leaves alone

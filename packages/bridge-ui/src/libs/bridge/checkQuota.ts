@@ -330,7 +330,7 @@ export type ClaimAttempt = {
 export enum ClaimQuotaVerdict {
   /** No quota applies, the charge fits, or the outcome is the contract simulation's to find */
   ALLOWED = 'ALLOWED',
-  /** The quota cannot cover the charge now: the attempt can only fail, so it waits */
+  /** The quota cannot cover the charge now but will once it refills: the attempt can only fail, so it waits */
   REFUSED = 'REFUSED',
   /**
    * A first claim of an ERC20 above the token's maximum quota, which no refill can ever deliver.
@@ -339,6 +339,12 @@ export enum ClaimQuotaVerdict {
    * chain. The owner is warned, and may proceed to start that path
    */
   ABOVE_MAX = 'ABOVE_MAX',
+  /**
+   * Any other charge above the maximum quota, which no refill lifts: an ordinary retry, whose
+   * delivery can only fail and revert, or a first Ether claim whose fee alone is above it, as every
+   * outcome debits the fee. For an ERC20, the final retry still has a way through toward recall
+   */
+  REFUSED_ABOVE_MAX = 'REFUSED_ABOVE_MAX',
 }
 
 /**
@@ -361,14 +367,15 @@ export async function getClaimQuotaVerdict(
 }
 
 /**
- * @dev Whether the destination quota refuses a claim or retry of `bridgeTx` now: what explains a
- *      failed attempt as a quota failure. A first ERC20 claim above the maximum is not refused
- *      this way. The vault's shortfall fails only the delivery and leaves the message RETRIABLE,
- *      so it never makes the claim transaction fail, and waiting for the quota would not help.
+ * @dev Whether the destination quota refuses a claim or retry of `bridgeTx` now, until it refills:
+ *      what explains a failed attempt as a wait for the quota. A charge above the maximum is not
+ *      refused this way, as no refill would help. A first ERC20 claim above it never fails the
+ *      transaction at all: the vault's shortfall fails only the delivery and leaves the message
+ *      RETRIABLE.
  * @param bridgeTx The transfer that was claimed or retried
  * @param attempt What was sent
  * @return refused_ False when no quota applies, the charge fits the quota available now, or the
- *         claim is a first ERC20 claim above the maximum
+ *         charge is above the maximum
  */
 export async function isClaimRefusedByQuota(bridgeTx: BridgeTransaction, attempt: ClaimAttempt = {}): Promise<boolean> {
   return (await getClaimQuotaVerdict(bridgeTx, attempt)) === ClaimQuotaVerdict.REFUSED;
@@ -391,6 +398,7 @@ async function lookUpClaimVerdict(bridgeTx: BridgeTransaction): Promise<ClaimQuo
   // Unlike an amount being entered, a received message is charged even when its amount is zero:
   // an empty Ether delivery still debits its fee
   if (!limits || charge.amount <= limits.available) return ClaimQuotaVerdict.ALLOWED;
+  if (charge.amount <= limits.max) return ClaimQuotaVerdict.REFUSED;
   const firstErc20Claim = bridgeTx.tokenType === TokenType.ERC20 && !isRetriable(bridgeTx);
-  return firstErc20Claim && charge.amount > limits.max ? ClaimQuotaVerdict.ABOVE_MAX : ClaimQuotaVerdict.REFUSED;
+  return firstErc20Claim ? ClaimQuotaVerdict.ABOVE_MAX : ClaimQuotaVerdict.REFUSED_ABOVE_MAX;
 }

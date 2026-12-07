@@ -291,18 +291,27 @@ describe('isClaimRefusedByQuota', () => {
       await expect(getClaimQuotaVerdict(firstClaim())).resolves.toBe(ClaimQuotaVerdict.REFUSED);
     });
 
-    it('refuses an ordinary retry above the maximum, which can only revert', async () => {
+    it('refuses an ordinary retry above the maximum, which can only revert, as no refill lifts it', async () => {
       mockReads({ quota: 99n, available: 99n, bridged: L1_BRIDGED });
+      const retry = { ...firstClaim(), msgStatus: MessageStatus.RETRIABLE };
 
-      await expect(getClaimQuotaVerdict({ ...firstClaim(), msgStatus: MessageStatus.RETRIABLE })).resolves.toBe(
-        ClaimQuotaVerdict.REFUSED,
-      );
+      await expect(getClaimQuotaVerdict(retry)).resolves.toBe(ClaimQuotaVerdict.REFUSED_ABOVE_MAX);
+      // Nor does it explain a failed final retry as a wait for the quota
+      await expect(isClaimRefusedByQuota(retry)).resolves.toBe(false);
     });
 
     it('refuses a first Ether claim whose fee is above the maximum, as every outcome debits it', async () => {
       mockReads({ quota: 4n, available: 4n });
 
-      await expect(getClaimQuotaVerdict(ethClaim(5n))).resolves.toBe(ClaimQuotaVerdict.REFUSED);
+      await expect(getClaimQuotaVerdict(ethClaim(5n))).resolves.toBe(ClaimQuotaVerdict.REFUSED_ABOVE_MAX);
+    });
+
+    it('refuses a retry up to the maximum as one that waits for the refill', async () => {
+      mockReads({ quota: 100n, available: 99n, bridged: L1_BRIDGED });
+      const retry = { ...firstClaim(), msgStatus: MessageStatus.RETRIABLE };
+
+      await expect(getClaimQuotaVerdict(retry)).resolves.toBe(ClaimQuotaVerdict.REFUSED);
+      await expect(isClaimRefusedByQuota(retry)).resolves.toBe(true);
     });
 
     it('allows what fits, and a final retry without reading', async () => {

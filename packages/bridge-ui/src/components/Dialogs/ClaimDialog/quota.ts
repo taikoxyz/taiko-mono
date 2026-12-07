@@ -27,6 +27,11 @@ type ClaimWithQuotaGuardArgs = QuotaToastDeps &
     showQuotaAboveMaxToast?: () => void;
     /** The above-maximum warning has been shown for this message, and the user is proceeding past it */
     aboveMaxAcknowledged?: boolean;
+    /**
+     * Explains a refusal no refill lifts (ClaimQuotaVerdict.REFUSED_ABOVE_MAX). Without it the
+     * dialog shows the quota-reached message, which tells the user to wait
+     */
+    showQuotaRefusedAboveMaxToast?: () => void;
   };
 
 export async function showQuotaToastIfClaimIsRefused(
@@ -73,6 +78,7 @@ async function quotaStopsClaim({
   lastAttempt,
   showQuotaAboveMaxToast,
   aboveMaxAcknowledged,
+  showQuotaRefusedAboveMaxToast,
 }: Omit<ClaimWithQuotaGuardArgs, 'claim' | 'setClaiming'>): Promise<boolean> {
   let verdict: ClaimQuotaVerdict;
   try {
@@ -85,6 +91,10 @@ async function quotaStopsClaim({
   if (verdict === ClaimQuotaVerdict.ABOVE_MAX && showQuotaAboveMaxToast) {
     if (aboveMaxAcknowledged) return false;
     showQuotaAboveMaxToast();
+    return true;
+  }
+  if (verdict === ClaimQuotaVerdict.REFUSED_ABOVE_MAX && showQuotaRefusedAboveMaxToast) {
+    showQuotaRefusedAboveMaxToast();
     return true;
   }
   if (verdict !== ClaimQuotaVerdict.ALLOWED) {

@@ -96,8 +96,8 @@ let component: RetryDialog | null = null;
 const retryButton = () => target.querySelector('#actions button') as HTMLButtonElement | null;
 
 /** Mounts open on the pre-check, which passes at once, then moves to the confirm step */
-const mountAtConfirm = async () => {
-  component = new RetryDialog({ target, props: { bridgeTx, dialogOpen: true } });
+const mountAtConfirm = async (tx: BridgeTransaction = bridgeTx) => {
+  component = new RetryDialog({ target, props: { bridgeTx: tx, dialogOpen: true } });
   await flush();
   component.$set({ activeStep: RetrySteps.CONFIRM });
   await flush();
@@ -161,5 +161,25 @@ describe('a retry turned down in the wallet', () => {
 
     expect(errorToast).toHaveBeenCalledWith({ title: 'bridge.errors.retry_error' });
     expect(warningToast).not.toHaveBeenCalled();
+  });
+});
+
+describe('an ordinary retry above the maximum quota', () => {
+  // No refill lifts it, so the dialog says what can still be done rather than asking to wait
+  it.each([
+    // The vault's shortfall fails only the delivery, so a final retry marks it FAILED for recall
+    ['an ERC20', TokenType.ERC20, 'bridge.errors.claim.quota_above_max_retry'],
+    // Ether's quota is debited once the value is delivered, so a final retry reverts as well
+    ['Ether', TokenType.ETH, 'bridge.errors.claim.quota_above_max_refused'],
+  ])('is refused for %s with what can still be done', async (_, tokenType, key) => {
+    getClaimQuotaVerdict.mockResolvedValue(ClaimQuotaVerdict.REFUSED_ABOVE_MAX);
+    await mountAtConfirm({ ...bridgeTx, tokenType });
+
+    retryButton()!.click();
+    await flush();
+
+    expect(warningToast).toHaveBeenCalledWith({ title: `${key}.title`, message: `${key}.message` });
+    expect(errorToast).not.toHaveBeenCalled();
+    expect(retryButton()?.disabled).toBe(false);
   });
 });

@@ -60,6 +60,7 @@
       onQuotaCheckError: logQuotaCheckError,
       showQuotaAboveMaxToast,
       aboveMaxAcknowledged: quotaAboveMaxWarnedFor === bridgeTx.msgHash,
+      showQuotaRefusedAboveMaxToast,
     });
     // The attempt settled without a transaction - the quota refused it, or the error handler
     // has already reported it - unless one is pending now, which the gate leaves alone
@@ -138,6 +139,14 @@
     warningToast({
       title: $t('bridge.errors.claim.quota_above_max.title'),
       message: $t('bridge.errors.claim.quota_above_max.message'),
+    });
+  };
+
+  // A first Ether claim whose fee alone is above the maximum quota: every outcome debits the fee
+  const showQuotaRefusedAboveMaxToast = () => {
+    errorToast({
+      title: $t('bridge.errors.claim.quota_above_max_refused.title'),
+      message: $t('bridge.errors.claim.quota_above_max_refused.message'),
     });
   };
 

@@ -272,6 +272,33 @@ describe('a first claim above the maximum quota', () => {
   });
 });
 
+describe('a claim refused above the maximum quota', () => {
+  // A first Ether claim whose fee alone is above the maximum: every outcome debits the fee
+  beforeEach(() => {
+    quotaGuard.real = true;
+    getClaimQuotaVerdict.mockResolvedValue(ClaimQuotaVerdict.REFUSED_ABOVE_MAX);
+  });
+  afterEach(() => {
+    quotaGuard.real = false;
+  });
+
+  it('says no refill will deliver it, on every click', async () => {
+    await mountAtConfirm();
+    const refusedAboveMax = {
+      title: 'bridge.errors.claim.quota_above_max_refused.title',
+      message: 'bridge.errors.claim.quota_above_max_refused.message',
+    };
+
+    claimButton()!.click();
+    await flush();
+    claimButton()!.click();
+    await flush();
+
+    expect(vi.mocked(errorToast).mock.calls).toEqual([[refusedAboveMax], [refusedAboveMax]]);
+    expect(claimButton()?.disabled).toBe(false);
+  });
+});
+
 describe('a claim turned down in the wallet', () => {
   // Only MetaMask's wording is rewrapped as a bare UserRejectedRequestError (Bridge.ts); other
   // wallets' refusals arrive inside viem's own errors, writeContract's outermost
