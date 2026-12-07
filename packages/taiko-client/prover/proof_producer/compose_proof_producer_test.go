@@ -630,3 +630,88 @@ func TestComposeProducerZkOnlyAggregateRejectsMismatchedCompanionType(t *testing
 	require.ErrorContains(t, err, "requested risc0, got sp1")
 	require.False(t, opts.CompanionProofAggregationGenerated)
 }
+
+// TestComposeProducerAggregateRejectsEmptySP1Proof ensures an aggregated SP1 response without
+// proof bytes is reported as an error. Validate lets an empty SP1 proof through because raiko
+// answers single SP1 requests without one, so Aggregate has to check the bytes it decodes.
+func TestComposeProducerAggregateRejectsEmptySP1Proof(t *testing.T) {
+	recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
+		ProofTypeZKSP1: "",
+		ProofTypeZKR0:  "0xbbbb",
+	}}
+	server := httptest.NewServer(recorder.handler())
+	defer server.Close()
+
+	producer := &ComposeProofProducer{
+		VerifierIDs: map[ProofType]uint8{
+			ProofTypeZKR0:  5,
+			ProofTypeZKSP1: 6,
+		},
+		RaikoHostEndpoint:   server.URL,
+		RaikoRequestTimeout: time.Second,
+	}
+
+	_, err := producer.Aggregate(
+		context.Background(),
+		[]*ProofResponse{
+			{
+				BatchID:   common.Big1,
+				ProofType: ProofTypeZKSP1,
+				Meta: metadata.NewTaikoProposalMetadataShasta(
+					&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
+					0,
+				),
+				Opts: &ProposalProofRequestOptions{
+					ProofType:          ProofTypeZKSP1,
+					CompanionProofType: ProofTypeZKR0,
+					L2BlockNums:        []*big.Int{common.Big1},
+				},
+			},
+		},
+		time.Now(),
+	)
+
+	require.ErrorIs(t, err, ErrEmptyProof)
+}
+
+// TestComposeProducerAggregateRejectsEmptySP1CompanionProof covers the same response when SP1
+// is the companion proof type.
+func TestComposeProducerAggregateRejectsEmptySP1CompanionProof(t *testing.T) {
+	recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
+		ProofTypeZKR0:  "0xaaaa",
+		ProofTypeZKSP1: "",
+	}}
+	server := httptest.NewServer(recorder.handler())
+	defer server.Close()
+
+	producer := &ComposeProofProducer{
+		VerifierIDs: map[ProofType]uint8{
+			ProofTypeZKR0:  5,
+			ProofTypeZKSP1: 6,
+		},
+		RaikoHostEndpoint:   server.URL,
+		RaikoRequestTimeout: time.Second,
+	}
+
+	_, err := producer.Aggregate(
+		context.Background(),
+		[]*ProofResponse{
+			{
+				BatchID:   common.Big1,
+				ProofType: ProofTypeZKR0,
+				Meta: metadata.NewTaikoProposalMetadataShasta(
+					&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
+					0,
+				),
+				Opts: &ProposalProofRequestOptions{
+					ProofType:          ProofTypeZKR0,
+					CompanionProofType: ProofTypeZKSP1,
+					L2BlockNums:        []*big.Int{common.Big1},
+				},
+			},
+		},
+		time.Now(),
+	)
+
+	require.ErrorIs(t, err, ErrEmptyProof)
+}
