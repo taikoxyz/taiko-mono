@@ -6,7 +6,6 @@ import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 import { CommonTest } from "test/shared/CommonTest.sol";
 import { EtnaVectorReader, LibEtnaVectors } from "test/shared/etna/LibEtnaVectors.sol";
 
-/// @dev Exposes the library through external calls with calldata parameters.
 contract LibEtnaKeysHarness {
     function parsePublicKey(bytes calldata _publicKey)
         external
@@ -220,7 +219,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         assertEq(uint256(keys.decompress(2, _X_OF_Y_ONE)), _P - 1);
     }
 
-    /// @dev 1 + p squares to the same value as 1, but must be rejected, not reduced.
     function test_decompress_RevertWhen_ModexpReturnsAnUnreducedRoot() external {
         vm.mockCall(address(0x05), bytes(""), abi.encode(_P + 1));
         _assertDecompressReverts(2, _X_OF_Y_ONE, "1 + p, prefix 2");
@@ -300,7 +298,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         }
     }
 
-    /// @dev Malformed cases revert; misbound ones recover to an address other than the key's.
     function test_recoverSigner_RejectsEveryPopRejection() external view {
         string memory j = LibEtnaVectors.load();
         bytes32 domainSeparator = _bytes32(j, ".register_digests[0].", "domain_separator");

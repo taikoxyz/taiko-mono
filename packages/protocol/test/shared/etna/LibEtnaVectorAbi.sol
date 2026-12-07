@@ -6,8 +6,6 @@ import { Vm } from "forge-std/src/Vm.sol";
 
 /// @title LibEtnaVectorAbi
 /// @notice Checks the `governance_abi`, `view_abi` and `governance_events` vector families.
-/// @dev `labelCounts` requires a known label on every entry, so between them the L1 Inbox and L2
-/// staking suites read every entry.
 library LibEtnaVectorAbi {
     Vm private constant _VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
@@ -67,8 +65,7 @@ library LibEtnaVectorAbi {
         );
     }
 
-    /// @dev Checks that a static call to `_target` returns the data of `view_abi.<_view>`'s
-    /// result `_result`.
+    /// @dev Checks a static call to `_target` against result `_result` of `view_abi.<_view>`.
     /// @param _json The vectors document.
     /// @param _view The view's key in `view_abi`, e.g. `config_hash`.
     /// @param _contract The expected label.

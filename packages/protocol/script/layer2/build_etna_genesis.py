@@ -1,58 +1,9 @@
 #!/usr/bin/env python3
 """Build an alloc-only Etna genesis for a new network.
 
-Only alloc changes, except the derived top-level stateRoot is discarded. All other non-alloc
-fields remain identical to the base genesis JSON. The alloc gains the Taiko L2 predeploys that
-`pnpm genesis:gen` generated for the Etna network, replacing any account at the same address, and
-the canonical EIP-4788 and EIP-2935 system contracts.
-
-The L2 SignalService must be the `EtnaSignalService`, which L1 also runs and which stores only state
-roots, and the predeploy configuration must give it `usesBeaconRoots` = true (Etna SPEC
-START-10-5): it then accepts a checkpoint only in a block whose own EIP-4788 root is zero, and on a
-new network every block after genesis is an Etna block, with a nonzero root. A SignalService
-without it keeps its checkpoint store open there, so anyone could save a forged L1 checkpoint
-through `anchorV4` with the public golden touch key, and it never resolves proofs through EIP-4788.
-No L2 contract holds the fork time. Its `remoteSignalService` must be the deployed L1 SignalService
-passed as `--l1-signal-service`, which the L2 SignalService proves against. Predeploy accounts are
-reduced to the fields execution clients accept (balance, nonce, code, storage), dropping the
-generator's `contractName`, with storage keys and values written as 32-byte words.
-
-The configuration file can disagree with the alloc, for example when it was edited without rerunning
-the generator, so the same values are also checked in the emitted bytecode, against the artifacts in
-`--artifacts` (`out/layer2`, written with their AST by `pnpm genesis:gen`). The Anchor and
-SignalService proxy accounts must hold exactly the compiled `ERC1967Proxy` runtime and point at
-their implementations. Each implementation's code must be the runtime of the compiled `Anchor` or
-`EtnaSignalService`, differing only in immutables; these contracts link no library, so an artifact
-with a library link is refused. Then the immutables are read at the compiler's offsets: the
-SignalService's `usesBeaconRoots` must be true (a `bool` immutable is a 32-byte word, here 1), its
-`_authorizedSyncer` the Anchor proxy and its `_remoteSignalService` the L1 SignalService, and the
-Anchor's `checkpointStore` must be the SignalService proxy. Every other immutable of both
-implementations is pinned to the value the generator writes (UUPS `__self` the implementation's own
-address, the Anchor's `l1ChainId` the configured one, its resolver zero, the SignalService's
-resolver the SharedResolver proxy and its `pauser` zero), and an immutable the builder does not know
-is refused. The proxies' storage may hold only what the generator initializes: initialized, not
-paused, the configured owner and the implementation slot. No predeploy address, nor an L1 address
-passed to the builder, may be a precompile or system contract address, and no L1 address may be an
-L2 predeploy.
-
-A new Etna network also predeploys EtnaStaking and its stake token, bridged TAIKO, so the
-configuration must carry the generator's `etna` block, with EtnaStaking at
-`getConstantAddress(chainId, 10003)`, where the EL and the clients call it, and bridged TAIKO at
-`getConstantAddress(chainId, 7)` (each implementation under the prefix "0" + chainId). A predeploy
-runs no constructor, so the builder refuses what EtnaStaking's constructor refuses, in the
-configuration and again in the immutables read from the bytecode, and a withdrawalDelay below
-etna.unsettledLimit + 2 + etna.evidenceWindowBlocks. EtnaStaking's `inbox` must be `--l1-inbox`, its
-`token` the bridged TAIKO proxy and its other immutables the configured values; the token's
-`erc20Vault` must be the ERC20Vault proxy, which must map it to `--l1-taiko-token` on `l1ChainId`.
-A premint, which is L2 TAIKO that no L1 TAIKO backs, needs `etna.devnet` true, which is refused on
-chains 167000, 167009 and 167013, and may not exceed TAIKO's 10^27 supply. Outside a devnet the
-staking owner, the DAO's execution address on L2, must hold code in the genesis. Both proxies may
-hold only what deploying them and calling `init` writes, and the token also what minting the
-premint writes: its balances, total supply and votes checkpoint. Both implementations may hold
-only the `_initialized` 255 their constructors leave.
-
-Needs Python 3.9 or later. Errors print one line to stderr and exit 1; `--output` is written only
-by a successful run, and an existing file there is removed first so a failed run leaves none.
+Overlays the `pnpm genesis:gen` predeploys and the EIP-4788 and EIP-2935 system contracts on the
+base genesis and drops its stateRoot. Refuses a configuration or bytecode that does not describe an
+Etna network, including an L2 SignalService without `usesBeaconRoots` (START-10-5).
 """
 
 import argparse
@@ -74,35 +25,28 @@ ZERO_ADDRESS = "0x" + "00" * 20
 # 1e25b4849259320fca1123de362bc38b0b090ece:crates/node/tests/fixtures/etna-genesis.json.
 ROOTS_RUNTIME = "0x3373fffffffffffffffffffffffffffffffffffffffe14604d57602036146024575f5ffd5b5f35801560495762001fff810690815414603c575f5ffd5b62001fff01545f5260205ff35b5f5ffd5b62001fff42064281555f359062001fff015500"
 HISTORY_RUNTIME = "0x3373fffffffffffffffffffffffffffffffffffffffe14604657602036036042575f35600143038111604257611fff81430311604257611fff9006545f5260205ff35b5f5ffd5b5f35611fff60014303065500"
-# Predeploys a new Etna network depends on.
 REQUIRED_PREDEPLOYS = (
     "TaikoAnchor", "TaikoAnchorImpl", "SignalService", "SignalServiceImpl",
     "EtnaStaking", "EtnaStakingImpl", "BridgedTaikoToken", "BridgedTaikoTokenImpl", "ERC20Vault",
 )
-# (name, prefix before the chain id, suffix) of each Etna predeploy's `getConstantAddress`.
 ETNA_CONSTANT_ADDRESSES = (
     ("EtnaStaking", "", 10003), ("EtnaStakingImpl", "0", 10003),
     ("BridgedTaikoToken", "", 7), ("BridgedTaikoTokenImpl", "0", 7),
 )
-# Genesis account fields execution clients accept; alethia-reth rejects any other key.
+# alethia-reth rejects any other genesis account key.
 ACCOUNT_FIELDS = ("balance", "nonce", "code", "storage")
 GENERATOR_FIELDS = ("contractName",)
 IMPLEMENTATION_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc"
-# Written with their AST by `pnpm compile:l2`.
 DEFAULT_ARTIFACTS = Path(__file__).resolve().parents[2] / "out" / "layer2"
-# Precompiles occupy the lowest addresses; a root-path contract there would never run its code.
+# Precompiles occupy the lowest addresses.
 RESERVED_ADDRESS_LIMIT = 0xFFFF
-# EssentialContract proxy slots. Slot 201 holds `__reentry` and `__paused`; the Etna proxies' `init`
-# writes only `__paused` (their reentry lock is transient).
 INITIALIZED_SLOT = "0x" + format(0, "064x")
 OWNER_SLOT = "0x" + format(51, "064x")
 FLAGS_SLOT = "0x" + format(201, "064x")
 LEGACY_FLAGS = "0x" + format(0x0101, "064x")
 INIT_FLAGS = "0x" + format(0x0100, "064x")
 ZERO_WORD = "0x" + "00" * 32
-# An implementation's `_initialized` after its constructor's `_disableInitializers()`.
 DISABLED_INITIALIZERS = "0x" + format(255, "064x")
-# BridgedTaikoToken slots (ERC20, EIP712 and ERC20Votes upgradeable layouts).
 BALANCES_SLOT = 301
 TOTAL_SUPPLY_SLOT = 303
 NAME_SLOT = 304
@@ -113,25 +57,19 @@ CHECKPOINTS_SLOT = 456
 TOKEN_NAME = "Taiko Token"
 TOKEN_SYMBOL = "TAIKO"
 TOKEN_DECIMALS = 18
-# The ERC20Vault's `bridgedToCanonical` and `canonicalToBridged` mappings.
 BRIDGED_TO_CANONICAL_SLOT = 301
 CANONICAL_TO_BRIDGED_SLOT = 302
-# TAIKO's fixed total supply in base units.
 TAIKO_SUPPLY = 10**27
-# The bounds EtnaStaking's constructor enforces.
 MAX_SEATS = 128
 MIN_VP_UNIT = 867_361_738
 BPS = 10_000
 MAX_MISS_LIMIT = 65_535
 DELAY_BOUND = 2**48
-# The Inbox's bound on its unsettledLimit.
 MAX_UNSETTLED_LIMIT = 262_144
-# EtnaStaking's numeric immutables, given as decimal strings.
 STAKING_NUMBERS = ("minStake", "vpUnit", "nMax", "missLimit", "missSlashBps", "missReleaseLimit",
                    "withdrawalDelay", "slashBountyBps", "forfeitBps")
-# The public Taiko networks, which must never hold the devnet premint's unbacked TAIKO.
 PUBLIC_CHAIN_IDS = (167000, 167009, 167013)
-# Keccak-f[1600] constants; hashlib's sha3_256 pads differently from keccak256.
+# hashlib's sha3_256 pads differently from keccak256.
 KECCAK_ROUND_CONSTANTS = (
     0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
     0x000000000000808B, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
@@ -147,7 +85,6 @@ KECCAK_ROTATIONS = (
 
 
 def address(value):
-    """Normalize one 20-byte alloc address without accepting truncation or padding."""
     if not isinstance(value, str):
         raise ValueError("address must be a string")
     value = value.lower().removeprefix("0x")
@@ -157,19 +94,16 @@ def address(value):
 
 
 def word(value, label):
-    """Normalize a hex quantity of at most 32 bytes to a 0x-prefixed 32-byte word."""
     if not isinstance(value, str) or not re.fullmatch(r"0x[0-9a-fA-F]{1,64}", value):
         raise ValueError(label + " must be a 0x-prefixed hex string of at most 32 bytes")
     return "0x" + value[2:].lower().rjust(64, "0")
 
 
 def number_word(value):
-    """Return a non-negative integer as a 0x-prefixed 32-byte word."""
     return "0x" + format(value, "064x")
 
 
 def keccak256(data):
-    """Return Solidity's keccak256 of `data` as 32 bytes."""
     rate = 136
     padded = bytearray(data) + bytes(rate - len(data) % rate)
     padded[len(data)] ^= 0x01
@@ -183,7 +117,6 @@ def keccak256(data):
 
 
 def _keccak_f1600(lanes):
-    """Apply the 24 Keccak-f[1600] rounds in place to the 25 lanes, lane x + 5y at (x, y)."""
     mask = (1 << 64) - 1
 
     def rotate(value, shift):
@@ -208,26 +141,21 @@ def _keccak_f1600(lanes):
 
 
 def mapping_slot(key, slot):
-    """Return the storage slot of a mapping entry: keccak256 of the key word, then the slot word."""
     return "0x" + keccak256(bytes.fromhex(key[2:]) + bytes.fromhex(slot[2:])).hex()
 
 
 def short_string(text):
-    """Return the storage word of a Solidity string of at most 31 bytes: the bytes left-aligned
-    and twice the length in the lowest byte."""
+    """solc's storage word for a string of at most 31 bytes."""
     data = text.encode()
     return "0x" + (data + bytes(31 - len(data))).hex() + format(2 * len(data), "02x")
 
 
 def constant_address(prefix, suffix):
-    """Return the generator's `getConstantAddress(prefix, suffix)`: both numbers' decimal digits,
-    zero-filled between them to 20 bytes."""
     prefix, suffix = str(prefix), str(suffix)
     return "0x" + prefix + "0" * (40 - len(prefix) - len(suffix)) + suffix
 
 
 def genesis_account(account, label):
-    """Reduce one generated predeploy to the genesis account fields execution clients accept."""
     if not isinstance(account, dict):
         raise ValueError(label + " must be an object")
     unknown = sorted(set(account) - set(ACCOUNT_FIELDS) - set(GENERATOR_FIELDS))
@@ -253,7 +181,6 @@ def genesis_account(account, label):
 
 
 def check_not_reserved(value, label):
-    """Refuse a precompile or system contract address, where code would not run as written."""
     normalized = address(value)
     if int(normalized, 16) <= RESERVED_ADDRESS_LIMIT or normalized in (ROOTS, HISTORY):
         raise ValueError(label + " " + normalized + " is a precompile or system contract address")
@@ -261,7 +188,6 @@ def check_not_reserved(value, label):
 
 
 def l1_address(value, flag, predeploys, expected):
-    """Normalize an L1 address flag, refusing a reserved address or an L2 predeploy's."""
     normalized = check_not_reserved(value, flag)
     if normalized in predeploys:
         raise ValueError(flag + " " + normalized + " is an L2 predeploy address; pass " + expected)
@@ -269,7 +195,6 @@ def l1_address(value, flag, predeploys, expected):
 
 
 def nonzero_address(value, label):
-    """Normalize a configured 20-byte address, refusing a missing or zero one."""
     if (not isinstance(value, str) or not re.fullmatch(r"(?:0x)?[0-9a-fA-F]{40}", value)
             or int(value[-40:], 16) == 0):
         raise ValueError("predeploy config: " + label + " must be a non-zero address")
@@ -277,22 +202,18 @@ def nonzero_address(value, label):
 
 
 def decimal(value, label):
-    """Parse a configured non-negative integer, which must be a decimal string, so that no amount
-    passes through a lossy JSON number."""
     if not isinstance(value, str) or not re.fullmatch(r"0|[1-9][0-9]*", value):
         raise ValueError("predeploy config: " + label + " must be a decimal string")
     return int(value)
 
 
 def chain_id(value, label):
-    """Require a positive integer chain id; JSON `true` is not one."""
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ValueError(label + " must be a positive integer")
     return value
 
 
 def normalized_alloc(alloc, label):
-    """Normalize alloc keys, rejecting two keys that name the same address."""
     result = {}
     for key, account in alloc.items():
         normalized = address(key)
@@ -304,8 +225,6 @@ def normalized_alloc(alloc, label):
 
 def check_predeploy_config(config, base, alloc, predeploys, l1_signal_service, l1_inbox,
                            l1_taiko_token):
-    """Check that the generator configuration describes an Etna network matching the base, and
-    return its `etna` block parsed."""
     uses_beacon_roots = config.get("usesBeaconRoots")
     if not isinstance(uses_beacon_roots, bool):
         raise ValueError("predeploy config: usesBeaconRoots must be a JSON boolean")
@@ -348,8 +267,6 @@ def check_predeploy_config(config, base, alloc, predeploys, l1_signal_service, l
 
 
 def check_staking_numbers(values, label, least_delay):
-    """Refuse EtnaStaking parameters its constructor refuses, or a withdrawalDelay below
-    `least_delay`. `label` prefixes each parameter's name in the diagnostic."""
     def in_range(name, low, high):
         if not low <= values[name] <= high:
             raise ValueError(label + name + " " + str(values[name]) + " is not in ["
@@ -371,7 +288,6 @@ def check_staking_numbers(values, label, least_delay):
     in_range("slashBountyBps", 0, BPS - 1)
     in_range("forfeitBps", 1, BPS)
     in_range("withdrawalDelay", 1, DELAY_BOUND - 1)
-    # No single contract sees both unsettledLimit and the delay.
     if values["withdrawalDelay"] < least_delay:
         raise ValueError(label + "withdrawalDelay " + str(values["withdrawalDelay"]) + " is below "
                          "etna.unsettledLimit + 2 + etna.evidenceWindowBlocks = "
@@ -379,15 +295,12 @@ def check_staking_numbers(values, label, least_delay):
 
 
 def has_code(account_address, alloc, predeploys):
-    """Whether the genesis gives `account_address` code, a predeploy replacing a base account."""
     account = predeploys.get(account_address, alloc.get(account_address))
     code = account.get("code") if isinstance(account, dict) else None
     return isinstance(code, str) and code.lower().removeprefix("0x") != ""
 
 
 def check_etna_config(config, alloc, predeploys, l1_inbox, l1_taiko_token):
-    """Check the `etna` block as the generator does, because a predeploy runs no constructor, and
-    return it with addresses normalized and numbers as integers."""
     etna = config["etna"]
     inbox = l1_address(l1_inbox, "--l1-inbox", predeploys, "the Etna Inbox proxy on L1")
     taiko = l1_address(l1_taiko_token, "--l1-taiko-token", predeploys, "the TAIKO token on L1")
@@ -446,7 +359,6 @@ def check_etna_config(config, alloc, predeploys, l1_inbox, l1_taiko_token):
                              "getConstantAddress(" + prefix + str(config["chainId"]) + ", "
                              + str(suffix) + ") = " + expected + ", where the EL and the "
                              "clients expect it")
-    # A bridged token may refuse transfers to itself, so it cannot be the slash sink.
     token = address(config["contractAddresses"]["BridgedTaikoToken"])
     if params["slashSink"] == token:
         raise ValueError("predeploy config: etna.slashSink must not be the staking token, the "
@@ -459,19 +371,15 @@ def check_etna_config(config, alloc, predeploys, l1_inbox, l1_taiko_token):
 
 
 def address_word(value):
-    """Left-pad a 20-byte address to the 32-byte word an immutable or storage slot holds."""
     return "0x" + address(value).removeprefix("0x").rjust(64, "0")
 
 
 class Artifacts:
-    """The Foundry artifacts in one directory, each read once per build."""
-
     def __init__(self, directory):
         self.directory = Path(directory)
         self._loaded = {}
 
     def get(self, name):
-        """Return the artifact of contract `name`."""
         if name not in self._loaded:
             path = self.directory / (name + ".sol") / (name + ".json")
             if not path.is_file():
@@ -481,11 +389,7 @@ class Artifacts:
 
 
 def immutable_id(artifacts, contract, name):
-    """Return the AST id of the immutable `name` that `contract` declares.
-
-    Solidity identifies immutables by AST id in `immutableReferences`; the generator patches them
-    by the same lookup.
-    """
+    """solc keys `immutableReferences` by the immutable's AST id."""
     ast = artifacts.get(contract).get("ast")
     if not isinstance(ast, dict):
         raise ValueError("artifacts: " + contract + " has no AST; rebuild with `pnpm genesis:gen`")
@@ -500,8 +404,6 @@ def immutable_id(artifacts, contract, name):
 
 
 def runtime_code(account, artifacts, contract, label):
-    """Require the account code to be `contract`'s compiled runtime, filled in only at its
-    immutables, and return it as bytes."""
     deployed = artifacts.get(contract).get("deployedBytecode", {})
     if deployed.get("linkReferences"):
         raise ValueError("artifacts: " + contract + " links a library, which the genesis check "
@@ -524,7 +426,6 @@ def runtime_code(account, artifacts, contract, label):
 
 
 def immutable_word(code, artifact, reference_id, label):
-    """Return the one 32-byte value written at every offset of an immutable."""
     references = artifact["deployedBytecode"].get("immutableReferences", {}).get(reference_id)
     if not references:
         raise ValueError("artifacts: " + label + " has no offsets in the runtime; the artifacts "
@@ -538,7 +439,6 @@ def immutable_word(code, artifact, reference_id, label):
 
 
 def check_storage(label, account, expected):
-    """Allow only the `expected` storage words; any other non-zero word is refused."""
     storage = account.get("storage", {})
     for slot in sorted(set(storage) | set(expected)):
         actual = storage.get(slot, ZERO_WORD)
@@ -549,9 +449,6 @@ def check_storage(label, account, expected):
 
 
 def check_proxy_storage(name, account, implementation, owner, flags, extra=None):
-    """Allow only the storage the generator writes into a proxy, with `flags` in slot 201 and any
-    `extra` words; any other non-zero word, such as a seeded received signal, checkpoint or pause
-    flag, is refused."""
     expected = {
         INITIALIZED_SLOT: number_word(1),
         OWNER_SLOT: address_word(owner),
@@ -566,8 +463,6 @@ def check_proxy_storage(name, account, implementation, owner, flags, extra=None)
 
 
 def read_immutables(code, artifacts, name, contract, immutables):
-    """Return the words of `contract`'s `immutables` in `name`'s code, by immutable name, refusing
-    an immutable of `contract` that `immutables` does not list."""
     artifact = artifacts.get(contract)
     words, checked = {}, set()
     for declaring, immutable, _ in immutables:
@@ -583,7 +478,6 @@ def read_immutables(code, artifacts, name, contract, immutables):
 
 
 def pin_immutables(name, words, immutables):
-    """Require each immutable word to be its expected value, in the order `immutables` lists."""
     for _, immutable, value in immutables:
         if words[immutable] != value:
             raise ValueError("predeploys: " + name + " " + immutable + " is " + words[immutable]
@@ -592,8 +486,6 @@ def pin_immutables(name, words, immutables):
 
 
 def check_predeploy_code(config, predeploys, artifacts, l1_signal_service, etna):
-    """Check the Etna root path and the Etna predeploys in the emitted bytecode rather than in the
-    configuration."""
     addresses = {name: address(config["contractAddresses"][name])
                  for name in REQUIRED_PREDEPLOYS + ("SharedResolver",)}
     for proxy in ("TaikoAnchor", "SignalService"):
@@ -607,7 +499,6 @@ def check_predeploy_code(config, predeploys, artifacts, l1_signal_service, etna)
             ("Anchor", "checkpointStore", address_word(addresses["SignalService"])),
             ("Anchor", "l1ChainId", "0x" + format(config["l1ChainId"], "064x")),
         )),
-        # `usesBeaconRoots` first, so an alloc generated with `false` is reported by it.
         ("SignalServiceImpl", "EtnaSignalService", (
             ("EtnaSignalService", "usesBeaconRoots", "0x" + format(1, "064x")),
             ("UUPSUpgradeable", "__self", address_word(addresses["SignalServiceImpl"])),
@@ -625,10 +516,7 @@ def check_predeploy_code(config, predeploys, artifacts, l1_signal_service, etna)
 
 
 def token_storage(etna):
-    """Return the bridged TAIKO proxy's words beyond the proxy's own, as `init` and minting the
-    premint leave them: the ERC-20 and EIP-712 names, symbol and version, and the balances, the
-    total supply and, with a premint, one total-supply checkpoint (fromBlock 0, the premint's
-    votes above it)."""
+    """An OZ ERC20Votes checkpoint packs votes above a 32-bit fromBlock."""
     total = sum(etna["premint"].values())
     words = {
         number_word(TOTAL_SUPPLY_SLOT): number_word(total),
@@ -647,9 +535,6 @@ def token_storage(etna):
 
 
 def check_vault_mapping(vault, token, l1_chain_id, l1_taiko_token):
-    """Require the ERC20Vault to map the bridged TAIKO predeploy to L1 TAIKO both ways, as the
-    generator writes it: `bridgedToCanonical[token]` (the chain id, address and decimals packed in
-    one word, then the symbol and the name) and `canonicalToBridged[l1ChainId][L1 TAIKO]`."""
     struct = mapping_slot(address_word(token), number_word(BRIDGED_TO_CANONICAL_SLOT))
     reverse = mapping_slot(number_word(l1_chain_id), number_word(CANONICAL_TO_BRIDGED_SLOT))
     expected = {
@@ -669,8 +554,6 @@ def check_vault_mapping(vault, token, l1_chain_id, l1_taiko_token):
 
 
 def check_etna_predeploys(config, predeploys, artifacts, addresses, etna):
-    """Check the EtnaStaking and bridged TAIKO accounts against what deploying and initializing
-    them leaves, and the ERC20Vault's mapping to the token."""
     proxies = (("EtnaStaking", etna["stakingOwner"], None),
                ("BridgedTaikoToken", config["contractOwner"], token_storage(etna)))
     for proxy, owner, extra in proxies:
@@ -697,7 +580,6 @@ def check_etna_predeploys(config, predeploys, artifacts, addresses, etna):
         code = runtime_code(account, artifacts, contract, name)
         words = read_immutables(code, artifacts, name, contract, immutables)
         if contract == "EtnaStaking":
-            # Constructor bounds first, so the error names the bound an alloc breaks.
             check_staking_numbers({number: int(words[number], 16) for number in STAKING_NUMBERS},
                                   "predeploys: EtnaStakingImpl ", etna["leastDelay"])
         pin_immutables(name, words, immutables)
@@ -708,7 +590,6 @@ def check_etna_predeploys(config, predeploys, artifacts, addresses, etna):
 
 def build(base, predeploys, predeploy_config, l1_signal_service, l1_inbox, l1_taiko_token,
           artifacts=DEFAULT_ARTIFACTS):
-    """Overlay the predeploys, install the system contracts and drop the stale state root."""
     genesis = copy.deepcopy(base)
     genesis.pop("stateRoot", None)
     alloc = normalized_alloc(genesis.get("alloc", {}), "alloc")
@@ -727,8 +608,6 @@ def build(base, predeploys, predeploy_config, l1_signal_service, l1_inbox, l1_ta
 
 
 def write(genesis, output):
-    """Write deterministic, sorted JSON with one terminating newline, atomically: a reader never
-    sees a partial file."""
     output = Path(output)
     handle, temporary = tempfile.mkstemp(dir=output.parent, prefix=output.name + ".", suffix=".tmp")
     try:
@@ -741,7 +620,6 @@ def write(genesis, output):
 
 
 def _unique_object(pairs):
-    """Reject duplicate literal keys before JSON decoding can discard earlier values."""
     result = {}
     for key, value in pairs:
         if key in result:
@@ -751,12 +629,10 @@ def _unique_object(pairs):
 
 
 def load(path):
-    """Load JSON, requiring unique keys in every nested object."""
     return json.loads(Path(path).read_text(), object_pairs_hook=_unique_object)
 
 
 def main():
-    """Read the explicit input paths and emit the alloc-only genesis."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path, required=True, help="canonical devnet genesis JSON")
     parser.add_argument(

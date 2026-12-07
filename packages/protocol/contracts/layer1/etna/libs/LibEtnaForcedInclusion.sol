@@ -6,7 +6,6 @@ import { LibMath } from "src/shared/libs/LibMath.sol";
 
 /// @title LibEtnaForcedInclusion
 /// @notice The Etna Inbox's calldata forced inclusion queue (spec 7.1).
-/// @dev Preserves Shasta's fee formula without depending on its blob queue or linked library.
 /// @custom:security-contact security@taiko.xyz
 library LibEtnaForcedInclusion {
     using LibMath for uint256;
@@ -15,7 +14,6 @@ library LibEtnaForcedInclusion {
     // Structs
     // ---------------------------------------------------------------
 
-    /// @dev Inbox slots 280-281; `head` and `tail` pack one word from the least-significant bit.
     struct Storage {
         mapping(uint256 index => IEtnaInbox.ForcedInclusion entry) queue;
         uint48 head;
@@ -26,7 +24,6 @@ library LibEtnaForcedInclusion {
     // Internal Functions
     // ---------------------------------------------------------------
 
-    /// @dev Returns `baseFee * (threshold + pending) / threshold`, capped at `type(uint64).max`.
     /// @param $ The forced inclusion queue.
     /// @param _baseFeeInGwei The fee in Gwei with an empty queue.
     /// @param _feeDoubleThreshold The number of pending entries at which the fee doubles; non-zero.
@@ -48,9 +45,8 @@ library LibEtnaForcedInclusion {
         feeInGwei_ = uint64((multipliedFee / _feeDoubleThreshold).min(type(uint64).max));
     }
 
-    /// @dev Reads pending entries.
     /// @param $ The forced inclusion queue.
-    /// @param _start The first queue index; must be in [head, tail).
+    /// @param _start The first queue index.
     /// @param _maxCount The maximum number of entries to return.
     /// @return inclusions_ Pending entries, or an empty array for an invalid range.
     function getForcedInclusions(

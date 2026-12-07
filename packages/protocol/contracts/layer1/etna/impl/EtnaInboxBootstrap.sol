@@ -4,9 +4,7 @@ pragma solidity ^0.8.26;
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 
 /// @title EtnaInboxBootstrap
-/// @notice The first implementation of the Etna Inbox proxy: it only sets the owner, so the proxy
-/// address exists before the L2 `EtnaStaking` proxy that fixes it (spec 10 step 1).
-/// @dev Its storage is `EssentialContract`'s alone, so the Inbox slots stay zero.
+/// @notice The owner-only first implementation of the Etna Inbox proxy (spec 10 step 1).
 /// @custom:security-contact security@taiko.xyz
 contract EtnaInboxBootstrap is EssentialContract {
     /// @notice Sets the owner of the proxy.

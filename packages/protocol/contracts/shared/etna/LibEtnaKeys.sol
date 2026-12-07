@@ -4,8 +4,6 @@ pragma solidity ^0.8.26;
 /// @title LibEtnaKeys
 /// @notice The secp256k1 consensus-key and signature checks of the Etna staking contract on L2
 /// and the Inbox's fallback keys on L1 (spec 4.1, 4.3, appendix A).
-/// @dev Decoding never reduces X modulo p and accepts only an input that recompresses to itself.
-/// Signatures are 65 bytes `R ‖ S ‖ V` with V in {0, 1} and low S.
 /// @custom:security-contact security@taiko.xyz
 library LibEtnaKeys {
     // ---------------------------------------------------------------
@@ -23,7 +21,6 @@ library LibEtnaKeys {
     /// @dev The square-root exponent; valid because p = 3 (mod 4).
     uint256 private constant _SQRT_EXPONENT = (P + 1) / 4;
 
-    /// @dev The largest low s.
     uint256 private constant _HALF_N = N / 2;
 
     /// @dev The EIP-198 modexp precompile.
@@ -67,7 +64,6 @@ library LibEtnaKeys {
         if (y0 >= P || mulmod(y0, y0, P) != a) revert InvalidPublicKey();
 
         uint256 y = (y0 & 1) == _prefix - 2 ? y0 : P - y0;
-        // Recompression check as appendix A states it; the checks above already imply it.
         if (y >= P || 2 + (y & 1) != _prefix) revert InvalidPublicKey();
         y_ = bytes32(y);
     }

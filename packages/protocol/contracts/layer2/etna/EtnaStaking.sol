@@ -15,8 +15,6 @@ import "./EtnaStaking_Layout.sol"; // DO NOT DELETE
 
 /// @title EtnaStaking
 /// @notice The L2 staking contract of an Etna chain; see `IEtnaStaking`.
-/// @dev All state lives in the ERC-7201 namespace `taiko.etna.staking` with base slot T (spec
-/// appendix B); nodes and guests read slots T to T + 258. No entry point is affected by pause.
 /// @custom:security-contact security@taiko.xyz
 contract EtnaStaking is EssentialContract, IEtnaStaking {
     using SafeERC20 for IERC20;
@@ -25,15 +23,11 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     // Structs
     // ---------------------------------------------------------------
 
-    /// @dev A key's live seat, packed from the least-significant bit as [holdsSeat (8 bits),
-    /// seat (8 bits)]; the zero word for a seatless key.
     struct SeatRef {
         bool holdsSeat;
         uint8 seat;
     }
 
-    /// @dev A snapshot seat record: word 1 is `ckX`, word 2 packs [ckPrefix (8 bits), power
-    /// (64 bits)] from the least-significant bit. Both words are zero for an empty seat.
     struct SnapshotRecord {
         bytes32 ckX;
         uint8 ckPrefix;
@@ -46,18 +40,15 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint256 snapshotHeight;
         /// @dev Slot T + 1.
         uint256 snapshotTotalStake;
-        /// @dev Slot T + 2: live, updated by every call that takes or releases a seat.
+        /// @dev Slot T + 2.
         mapping(address ckAddr => SeatRef seatRef) keySeat;
         /// @dev Slots T + 3 to T + 258: record s at T + 3 + 2s.
         SnapshotRecord[128] records;
-        /// @dev Bond id + 1; 0 for a key never registered.
         mapping(address ckAddr => uint256 bondIdPlusOne) keyBond;
         mapping(uint256 bondId => Bond bond) bonds;
         uint256 bondCount;
-        /// @dev Bond id + 1 of the bond in each seat; 0 if empty.
         uint256[128] seatBond;
         uint16[128] missCounts;
-        /// @dev Bit s is set while a bond holds seat s.
         uint128 occupied;
         uint48 lastGeneration;
         mapping(uint256 bondId => bool forfeited) forfeited;
@@ -76,7 +67,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @notice The number of snapshot seat records, and the largest `nMax`.
     uint256 public constant MAX_SEATS = 128;
 
-    /// @dev `erc7201("taiko.etna.staking")`: the base slot T of `StakingStorage`.
+    /// @dev `erc7201("taiko.etna.staking")`.
     bytes32 private constant _STORAGE_SLOT =
         0x5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19e00;
 
@@ -84,10 +75,8 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// seated bonds together stays within CometBFT's total voting power limit.
     uint256 private constant _MIN_VP_UNIT = 867_361_738;
 
-    /// @dev The basis points of a whole stake.
     uint256 private constant _BPS = 10_000;
 
-    /// @dev The exclusive bound of `withdrawalDelay`, the range of a 48-bit `exitHeight`.
     uint256 private constant _DELAY_BOUND = 2 ** 48;
 
     bytes32 private constant _DOMAIN_TYPEHASH = keccak256(
@@ -148,7 +137,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     // ---------------------------------------------------------------
 
     /// @notice Sets the staking contract's immutable parameters.
-    /// @param _config The configuration, within the bounds documented on `Config`.
+    /// @param _config The configuration.
     constructor(Config memory _config) {
         require(
             _config.token != address(0) && _config.inbox != address(0)
@@ -197,7 +186,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @inheritdoc IEtnaStaking
-    /// @dev The stake is pulled last.
     function register(
         bytes calldata _publicKey,
         uint256 _amount,
@@ -210,7 +198,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         require(_amount >= minStake, StakeTooLow());
         (uint8 prefix, bytes32 x, bytes32 y) = LibEtnaKeys.parsePublicKey(_publicKey);
         address ckAddr = LibEtnaKeys.ckAddr(x, y);
-        // The digest names the caller, so a copied transaction cannot change the owner.
         require(
             LibEtnaKeys.recoverSigner(registerDigest(msg.sender), _popSig) == ckAddr,
             LibEtnaKeys.InvalidSignature()
@@ -221,7 +208,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @inheritdoc IEtnaStaking
-    /// @dev The stake is pulled last.
     function topUp(uint256 _bondId, uint256 _amount) external nonReentrant {
         StakingStorage storage $ = _stakingStorage();
         Bond storage bond = _ownedBond($, _bondId);
@@ -250,7 +236,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @inheritdoc IEtnaStaking
-    /// @dev A bond with an exit set holds no seat, so none is released. The stake is paid last.
     function withdraw(uint256 _bondId, address _to) external nonReentrant {
         Bond storage bond = _unwithdrawnBond(_stakingStorage(), _bondId);
         uint256 exitHeight = bond.exitHeight;
@@ -274,8 +259,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @inheritdoc IEtnaStaking
-    /// @dev Reads no Inbox state: the Inbox enters only through the chain domain, so votes signed
-    /// before it was initialized are evidence too. Payments are made last.
     function slashDoubleSign(
         uint256 _bondId,
         Vote calldata _voteA,
@@ -299,7 +282,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint256 slashed = bond.effStake;
         require(slashed != 0, NothingToSlash());
 
-        // The L1 chain id comes first and the L2 chain id, this chain's, second.
         bytes memory cometChainId = LibCometVote.chainId(
             LibCometVote.chainDomain(l1ChainId, block.chainid, inbox, a.generation)
         );
@@ -315,7 +297,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         emit DoubleSignSlashed(
             _bondId, msg.sender, slashed, bounty, a.generation, a.height, a.round, a.voteType
         );
-        // The signer is the bond's key address, so no decompression is needed.
         if (bond.holdsSeat) emit SeatReleased(_bondId, _releaseSeat($, bond, signer));
 
         if (bounty != 0) IERC20(token).safeTransfer(msg.sender, bounty);
@@ -323,7 +304,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @inheritdoc IEtnaStaking
-    /// @dev All state changes before the penalty is paid.
     function forfeit(
         uint256 _bondId,
         bytes32 _incidentId,
@@ -340,7 +320,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint256 balance = bond.effStake;
         require(balance != 0, NothingToForfeit());
 
-        // forfeitBps <= 10,000, so the penalty never exceeds the balance.
         uint256 penalty = Math.mulDiv(balance, forfeitBps, _BPS, Math.Rounding.Up);
         bond.effStake = balance - penalty;
         $.forfeited[_bondId] = true;
@@ -352,7 +331,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @inheritdoc IEtnaStaking
-    /// @dev The call's penalties reach slashSink in one transfer, made last.
     function onBlockStart(uint48 _generation, uint128 _missBitmap) external nonReentrant {
         require(msg.sender == SYSTEM_CALLER, NotSystemCaller());
         StakingStorage storage $ = _stakingStorage();
@@ -371,7 +349,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
 
     /// @inheritdoc IEtnaStaking
     function seatOfBond(uint256 _bondId) external view returns (bool holdsSeat_, uint8 seat_) {
-        // An unissued id's record is never written, so it holds no seat.
         Bond storage bond = _stakingStorage().bonds[_bondId];
         if (bond.holdsSeat) return (true, bond.seat);
     }
@@ -411,7 +388,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
 
     /// @inheritdoc IEtnaStaking
     function bondAt(uint256 _bondId) external view returns (Bond memory) {
-        // An unissued id's record is never written, so it reads as the zero bond.
         return _stakingStorage().bonds[_bondId];
     }
 
@@ -513,8 +489,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         emit Registered(bondId_, msg.sender, _ckAddr, _ckPrefix, _ckX, _amount, seat);
     }
 
-    /// @dev Gives a seatless bond the lowest empty seat, first come first served; moves no other
-    /// bond.
+    /// @dev Gives a seatless bond the lowest empty seat.
     /// @param $ The staking storage.
     /// @param _bondId The bond id.
     /// @param _bond The bond, which holds no seat.
@@ -530,7 +505,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         returns (uint8 seat_)
     {
         uint256 occupied = $.occupied;
-        // nMax <= 128, so the mask of the seats fits in 256 bits.
         uint256 empty = ~occupied & ((uint256(1) << nMax) - 1);
         require(empty != 0, NoEmptySeat());
         seat_ = uint8(LibBit.ffs(empty));
@@ -543,7 +517,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         _bond.seat = seat_;
     }
 
-    /// @dev Releases a bond's seat. Emits nothing.
+    /// @dev Releases a bond's seat.
     /// @param $ The staking storage.
     /// @param _bond The bond, which holds a seat.
     /// @param _ckAddr The bond's consensus key address.
@@ -571,40 +545,33 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     function _countMisses(StakingStorage storage $, uint128 _missBitmap) private {
         for (uint256 seats = $.occupied; seats != 0; seats &= seats - 1) {
             uint256 seat = LibBit.ffs(seats);
-            // Between calls an occupied seat's count is at most missReleaseLimit - 1 <= 65,534,
-            // so the increment fits in 16 bits.
             $.missCounts[seat] = ((_missBitmap >> seat) & 1) == 1 ? $.missCounts[seat] + 1 : 0;
         }
     }
 
-    /// @dev Applies miss penalties and releases (spec 4.2). Iterates a copy of the occupancy bits,
-    /// so releases do not disturb the loop.
+    /// @dev Applies miss penalties and releases (spec 4.2).
     /// @param $ The staking storage.
     /// @return total_ The sum of the penalties, owed to slashSink.
     function _penalizeAndRelease(StakingStorage storage $) private returns (uint256 total_) {
         for (uint256 seats = $.occupied; seats != 0; seats &= seats - 1) {
             uint256 seat = LibBit.ffs(seats);
             uint256 count = $.missCounts[seat];
-            // missLimit <= missReleaseLimit, so a smaller count neither penalizes nor releases.
             if (count < missLimit) continue;
             Bond storage bond = $.bonds[$.seatBond[seat] - 1];
             uint256 effStake = bond.effStake;
             if (count % missLimit == 0) {
-                // missSlashBps <= 10,000, so the penalty never exceeds effStake.
                 uint256 penalty = Math.mulDiv(effStake, missSlashBps, _BPS, Math.Rounding.Up);
                 effStake -= penalty;
                 bond.effStake = effStake;
                 total_ += penalty;
             }
-            // A seated bond holds at least minStake, so only this call's penalty leaves it below.
             if (effStake < minStake || count >= missReleaseLimit) {
                 _releaseSeat($, bond, _ckAddrOf(bond));
             }
         }
     }
 
-    /// @dev Writes the candidate snapshot from the seat table. Records at or above nMax stay zero.
-    /// Reverts if a power does not fit in 64 bits.
+    /// @dev Writes the candidate snapshot from the seat table.
     /// @param $ The staking storage.
     function _writeSnapshot(StakingStorage storage $) private {
         uint256 occupied = $.occupied;
@@ -628,7 +595,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @dev Sets a bond's exit height to min(exitHeight, block.number).
     /// @param _bond The bond.
     function _forceExit(Bond storage _bond) private {
-        // exitHeight <= 2^48 - 1, so a block number below it fits in 48 bits.
         if (block.number < _bond.exitHeight) _bond.exitHeight = uint48(block.number);
     }
 
@@ -649,8 +615,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         );
     }
 
-    /// @dev Returns a bond's consensus key address. Registration validated the key, so this
-    /// reverts only for lack of gas.
+    /// @dev Returns a bond's consensus key address.
     /// @param _bond The bond.
     /// @return The key address.
     function _ckAddrOf(Bond storage _bond) private view returns (address) {

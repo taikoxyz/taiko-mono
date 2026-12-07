@@ -15,7 +15,6 @@ library LibCometVote {
     // Constants
     // ---------------------------------------------------------------
 
-    /// @dev The domain tag of `chainDomain`.
     bytes32 internal constant DOMAIN_TAG = bytes32("ETNA_COMET_DOMAIN_V1");
 
     /// @dev 2^63: heights are positive int64 values below it.
@@ -57,8 +56,7 @@ library LibCometVote {
             bytes.concat("etna-", bytes(Base64.encode(abi.encodePacked(_chainDomain), true, true)));
     }
 
-    /// @dev Reverts with `InvalidVote` on an out-of-range field. The timestamp is not checked:
-    /// only the key holder can have signed it. V and S are checked by `LibEtnaKeys.recoverSigner`.
+    /// @dev Reverts with `InvalidVote` on an out-of-range field.
     /// @param _vote The vote.
     function checkRanges(IEtnaStaking.Vote memory _vote) internal pure {
         if (
@@ -165,7 +163,6 @@ library LibCometVote {
     /// @return The encoded field.
     function _fixed64Field(uint8 _tag, uint64 _value) private pure returns (bytes memory) {
         if (_value == 0) return "";
-        // Byte-swap to little-endian.
         uint64 v = _value;
         v = ((v & 0xFF00FF00FF00FF00) >> 8) | ((v & 0x00FF00FF00FF00FF) << 8);
         v = ((v & 0xFFFF0000FFFF0000) >> 16) | ((v & 0x0000FFFF0000FFFF) << 16);

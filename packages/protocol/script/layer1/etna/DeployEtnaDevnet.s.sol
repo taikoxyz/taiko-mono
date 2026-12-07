@@ -12,36 +12,26 @@ import { EtnaSignalService } from "src/shared/signal/EtnaSignalService.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
 
 /// @title DeployEtnaDevnet
-/// @notice Deploys a new Etna chain from L2 block 0 in the owner-initialized order (spec 10).
-/// Steps:
-/// 1. `deployInboxProxy()`: Inbox proxy on `EtnaInboxBootstrap` and the L1 SignalService; export
-///    INBOX_PROXY and SIGNAL_SERVICE.
-/// 2. Off-script: build the L2 genesis with `script/layer2/build_etna_genesis.py`.
-/// 3. `deployInbox()`: `EtnaInbox` implementation; upgrades and inits the proxy if the deployer
-///    owns it, otherwise logs the owner call.
-/// @dev Environment (a set but malformed optional value reverts):
-/// - PRIVATE_KEY: deployer key (every call).
-/// - CONTRACT_OWNER: optional proxy owner; defaults to the deployer.
-/// - L1_CHAIN_ID: must equal this chain's id. L2_CHAIN_ID: the L2 chain id.
-/// - REMOTE_SIGNAL_SERVICE: L2 SignalService, must equal `l2SignalServiceAddress(L2_CHAIN_ID)`.
+/// @notice Deploys a new Etna chain from L2 block 0 (spec 10):
+/// 1. `deployInboxProxy()`, then export INBOX_PROXY and SIGNAL_SERVICE.
+/// 2. Build the L2 genesis with `script/layer2/build_etna_genesis.py`.
+/// 3. `deployInbox()`.
+/// @dev Environment:
+/// - PRIVATE_KEY; CONTRACT_OWNER (optional, defaults to the deployer).
+/// - L1_CHAIN_ID, L2_CHAIN_ID, REMOTE_SIGNAL_SERVICE (the L2 SignalService), ETNA_STAKING.
 /// - INBOX_PROXY, SIGNAL_SERVICE: outputs of step 1.
-/// - ETNA_STAKING: must equal `l2EtnaStakingAddress(L2_CHAIN_ID)`.
-/// - ETNA_PROOF_VERIFIER: proof verifier, must have code.
-/// - MAX_BATCH_BLOCKS: in [1, 12,952].
-/// - FORCED_INCLUSION_FEE_GWEI, FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD: non-zero.
-/// - PROTOCOL_FEE_RECIPIENT: DAO treasury, non-zero.
+/// - ETNA_PROOF_VERIFIER, MAX_BATCH_BLOCKS, FORCED_INCLUSION_FEE_GWEI,
+///   FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD, PROTOCOL_FEE_RECIPIENT (DAO treasury).
 /// - GENESIS_BLOCK_HASH, GENESIS_STATE_ROOT: L2 block 0.
-/// - ETNA_FALLBACK_KEYS: comma-separated 33-byte compressed keys in hex, 1 to 128, ascending.
-/// - ETNA_MIN_TOTAL_STAKE: token base units.
-/// - FORCED_INCLUSION_DELAY: seconds, non-zero.
-/// - MAX_ANCHOR_AGE: seconds, at least 1152; must exceed the L1 finality delay plus 1,024 L2
-///   blocks (spec 11 PARAM-11-5). Nothing on chain checks the upper requirement.
-/// - ETNA_UNSETTLED_LIMIT: optional U in [1, 262,144]; defaults to `DEFAULT_UNSETTLED_LIMIT`.
-/// ETNA_STAKING and U enter the config hash, so the L2 genesis must use the same values. A
-/// verifier that accepts every proof is for ephemeral devnets only.
+/// - ETNA_FALLBACK_KEYS: comma-separated 33-byte compressed keys in hex, ascending.
+/// - ETNA_MIN_TOTAL_STAKE (token base units), FORCED_INCLUSION_DELAY (seconds).
+/// - MAX_ANCHOR_AGE: seconds; must exceed the L1 finality delay plus 1,024 L2 blocks
+///   (PARAM-11-5), which nothing on chain checks.
+/// - ETNA_UNSETTLED_LIMIT: optional U; defaults to `DEFAULT_UNSETTLED_LIMIT`.
+/// ETNA_STAKING and U enter the config hash, so the L2 genesis must use the same values.
 /// @custom:security-contact security@taiko.xyz
 contract DeployEtnaDevnet is Script {
-    /// @notice Default U (max unsettled L2 blocks): about seven days of 4-second blocks.
+    /// @notice Default U: seven days of 4-second blocks.
     uint64 public constant DEFAULT_UNSETTLED_LIMIT = 151_200;
 
     // ---------------------------------------------------------------
@@ -66,7 +56,6 @@ contract DeployEtnaDevnet is Script {
         proxy_ = address(
             new ERC1967Proxy(bootstrap, abi.encodeCall(EtnaInboxBootstrap.init, (owner)))
         );
-        // No pauser: an immutable pauser would outlive an ownership transfer.
         address signalImpl =
             address(new EtnaSignalService(proxy_, remoteSignalService, address(0), false));
         signalService_ =
@@ -81,8 +70,7 @@ contract DeployEtnaDevnet is Script {
         console2.log("Export INBOX_PROXY and SIGNAL_SERVICE, then build the L2 genesis.");
     }
 
-    /// @notice Deploys the `EtnaInbox` implementation and, if the deployer owns the proxy,
-    /// upgrades and initializes it (step 3); otherwise logs `ownerInitCall(inboxImpl_)`.
+    /// @notice Deploys `EtnaInbox` and upgrades the proxy if the deployer owns it (step 3).
     /// @return inboxImpl_ The `EtnaInbox` implementation.
     function deployInbox() external virtual returns (address inboxImpl_) {
         uint256 privateKey = _privateKey();
@@ -154,7 +142,7 @@ contract DeployEtnaDevnet is Script {
         return owner == address(0) ? vm.addr(_key) : owner;
     }
 
-    /// @dev Reads the Inbox configuration; Unzen fields are zero on a new network.
+    /// @dev Reads the Inbox configuration.
     /// @return The Inbox configuration.
     function _inboxConfig() internal view virtual returns (IEtnaInbox.Config memory) {
         return IEtnaInbox.Config({
@@ -202,7 +190,7 @@ contract DeployEtnaDevnet is Script {
         return abi.encodeCall(EtnaInbox.init, (params));
     }
 
-    /// @dev Reads ETNA_FALLBACK_KEYS (`prefix ‖ X` each); `init` checks count and order.
+    /// @dev Reads ETNA_FALLBACK_KEYS.
     /// @return keys_ The fallback key list.
     function _fallbackKeys() internal view returns (IEtnaInbox.FallbackKey[] memory keys_) {
         bytes[] memory encoded = vm.envBytes("ETNA_FALLBACK_KEYS", ",");
@@ -225,15 +213,14 @@ contract DeployEtnaDevnet is Script {
         return (vm.envBytes32("GENESIS_BLOCK_HASH"), vm.envBytes32("GENESIS_STATE_ROOT"));
     }
 
-    /// @dev Reads an environment integer and rejects values outside uint64.
+    /// @dev Reads an environment uint64.
     /// @param _name The variable name.
     /// @return The uint64 value.
     function _envUint64(string memory _name) internal view returns (uint64) {
         return SafeCast.toUint64(vm.envUint(_name));
     }
 
-    /// @dev Mirrors `getConstantAddress` in `test/genesis/data/genesis_config.js`: the chain id's
-    /// decimal digits as hex nibbles at the top, then zeros, then `_id`.
+    /// @dev Mirrors `getConstantAddress` in `test/genesis/data/genesis_config.js`.
     /// @param _l2ChainId The L2 chain id, non-zero.
     /// @param _id The low bits.
     /// @return The address.
@@ -258,8 +245,7 @@ contract DeployEtnaDevnet is Script {
         return address(uint160(prefix << (4 * (40 - digits))) | _id);
     }
 
-    /// @dev Returns whether an optional variable is non-empty; unlike `vm.envOr`, the caller then
-    /// reverts on a malformed value.
+    /// @dev Unlike `vm.envOr`, lets the caller revert on a malformed value.
     /// @param _name The variable name.
     /// @return Whether the variable is set and non-empty.
     function _isSet(string memory _name) private view returns (bool) {

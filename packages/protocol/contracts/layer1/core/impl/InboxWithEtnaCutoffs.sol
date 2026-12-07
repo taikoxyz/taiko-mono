@@ -5,16 +5,15 @@ import { Inbox } from "./Inbox.sol";
 import { IUnzenProposeCutoff } from "src/layer1/etna/iface/IUnzenProposeCutoff.sol";
 
 /// @title InboxWithEtnaCutoffs
-/// @notice Stops Unzen proposals and forced inclusion submissions before the Etna fork.
-/// @dev Deploy with the live configuration except `signalService` = the Etna Inbox proxy, which
-/// forwards checkpoints to the L1 SignalService. Storage layout is unchanged (START-10-5d).
+/// @notice Stops Unzen proposals and forced inclusion submissions before the Etna fork
+/// (START-10-5d).
 /// @custom:security-contact security@taiko.xyz
 contract InboxWithEtnaCutoffs is Inbox, IUnzenProposeCutoff {
     // ---------------------------------------------------------------
     // Immutable Variables
     // ---------------------------------------------------------------
 
-    /// @notice The Etna fork timestamp; equals the Etna Inbox's `etnaForkTime()`.
+    /// @notice The Etna fork timestamp.
     uint48 public immutable ETNA_FORK_TIME;
 
     /// @notice Time before the fork at which Unzen proposals stop being accepted.
@@ -33,11 +32,8 @@ contract InboxWithEtnaCutoffs is Inbox, IUnzenProposeCutoff {
     // Constructor
     // ---------------------------------------------------------------
 
-    /// @notice Configures an upgrade-compatible Unzen Inbox implementation for the Etna switch.
-    /// @dev PARAM-11-12b. Deployment must choose an FI margin buffer at least as long as the
-    /// longest expected gap between proposals.
-    /// @param _config The live Unzen Inbox's configuration with `signalService` set to the Etna
-    /// Inbox proxy.
+    /// @dev PARAM-11-12b.
+    /// @param _config The live Unzen Inbox configuration, with `signalService` = the Etna Inbox.
     /// @param _etnaForkTime The canonical Etna fork timestamp.
     /// @param _proposeMargin Seconds between the proposal cutoff and the fork.
     /// @param _fiMargin Seconds between the forced inclusion submission cutoff and the fork.
@@ -69,7 +65,6 @@ contract InboxWithEtnaCutoffs is Inbox, IUnzenProposeCutoff {
     // ---------------------------------------------------------------
 
     /// @inheritdoc IUnzenProposeCutoff
-    /// @dev `PROPOSE_CUTOFF`, never zero: `_checkProposeAllowed` reverts from it on.
     function proposeCutoff() external view returns (uint48) {
         return PROPOSE_CUTOFF;
     }
@@ -78,12 +73,10 @@ contract InboxWithEtnaCutoffs is Inbox, IUnzenProposeCutoff {
     // Internal Functions
     // ---------------------------------------------------------------
 
-    /// @dev Rejects proposals from the cutoff on.
     function _checkProposeAllowed() internal view override {
         require(block.timestamp < PROPOSE_CUTOFF, ProposalsClosed());
     }
 
-    /// @dev Rejects forced inclusion submissions from the cutoff on; queued entries stay.
     function _checkForcedInclusionAllowed() internal view override {
         require(block.timestamp < FI_CUTOFF, ForcedInclusionsClosed());
     }

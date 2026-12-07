@@ -568,12 +568,10 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
     // Internal Functions
     // ---------------------------------------------------------------
 
-    /// @dev Checks whether new proposals may be accepted. Derived implementations can impose
-    /// admission cutoffs without changing proof verification or bond accounting.
+    /// @dev Checks whether new proposals may be accepted.
     function _checkProposeAllowed() internal view virtual { }
 
-    /// @dev Checks whether new forced inclusions may be accepted. Derived implementations can
-    /// impose a cutoff while leaving queued inclusions and their fees unchanged.
+    /// @dev Checks whether new forced inclusions may be accepted.
     function _checkForcedInclusionAllowed() internal view virtual { }
 
     // ---------------------------------------------------------------

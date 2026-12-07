@@ -6,7 +6,7 @@ import { LibTrieProof } from "src/shared/libs/LibTrieProof.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { ISignalService } from "src/shared/signal/ISignalService.sol";
 
-/// @title SignalService
+/// @title LegacySignalService
 /// @notice Test fixture: the SignalService with the flat storage layout, before VERSION
 /// namespacing; only its name and import paths differ from that implementation.
 /// @custom:security-contact security@taiko.xyz
@@ -15,7 +15,6 @@ contract LegacySignalService is EssentialContract, ISignalService {
     // Structs
     // ---------------------------------------------------------------
 
-    /// @notice The persisted fields of a checkpoint.
     struct CheckpointRecord {
         bytes32 blockHash;
         bytes32 stateRoot;
@@ -25,7 +24,6 @@ contract LegacySignalService is EssentialContract, ISignalService {
     // Immutable Variables
     // ---------------------------------------------------------------
 
-    /// @dev The `inbox` on L1 and the `anchor` on L2.
     address internal immutable _authorizedSyncer;
 
     address internal immutable _remoteSignalService;
@@ -34,11 +32,8 @@ contract LegacySignalService is EssentialContract, ISignalService {
     // Storage variables
     // ---------------------------------------------------------------
 
-    // slot1: topBlockId
-    // slot2: isAuthorized
     uint256[2] private _slotsUsedByPacaya;
 
-    /// @dev Received-signal cache; does not reuse the Pacaya slot.
     mapping(bytes32 signalSlot => bool received) internal _receivedSignals;
 
     mapping(uint48 blockNumber => CheckpointRecord checkpoint) private _checkpoints;
@@ -160,7 +155,6 @@ contract LegacySignalService is EssentialContract, ISignalService {
     // Internal Functions
     // ---------------------------------------------------------------
 
-    /// @dev Reverts when no checkpoint is stored.
     /// @param _blockNumber The block number of the checkpoint
     /// @return checkpoint_ The checkpoint
     function _getCheckpoint(uint48 _blockNumber)

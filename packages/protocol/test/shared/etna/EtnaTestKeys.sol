@@ -6,7 +6,6 @@ import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 
 /// @title EtnaTestKeys
 /// @notice Builds Etna consensus keys and their signatures from test private keys.
-/// @dev Signatures are the 65-byte `R ‖ S ‖ V` form with V in {0, 1} and a low S.
 library EtnaTestKeys {
     Vm private constant _VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 

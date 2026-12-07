@@ -10,21 +10,16 @@ const { BigNumber } = ethers;
 const IMPLEMENTATION_SLOT =
     "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 
-// TAIKO's fixed total supply in base units, which the premint may not exceed.
 const TAIKO_SUPPLY = BigNumber.from(10).pow(27);
-// The bounds EtnaStaking's constructor enforces; a predeploy runs no constructor, so the generator
-// enforces them instead.
+// EtnaStaking's constructor bounds; a predeploy runs no constructor.
 const MAX_SEATS = 128;
 const MIN_VP_UNIT = 867_361_738;
 const BPS = 10_000;
 const MAX_MISS_LIMIT = 65_535;
 const DELAY_BOUND = BigNumber.from(2).pow(48);
-// The Inbox's bound on its unsettledLimit.
 const MAX_UNSETTLED_LIMIT = 262_144;
-// The public Taiko networks, which must never hold the devnet premint's unbacked TAIKO.
 const PUBLIC_CHAIN_IDS = [167000, 167009, 167013];
 
-// The thirteen EtnaStaking immutables, in constructor order.
 const STAKING_IMMUTABLES = [
     "token",
     "l1ChainId",
@@ -41,10 +36,8 @@ const STAKING_IMMUTABLES = [
     "forfeitBps",
 ];
 
-// BridgedTaikoToken slots that its `init` and `_mint` write but no variable name reaches: the
-// EIP-712 `_name` and `_version` (the ERC-20 `_name` comes first under the same name), and the
-// ERC20Votes `_totalSupplyCheckpoints` array. Without the checkpoint, burning preminted TAIKO
-// underflows; without the EIP-712 name and version, permits sign over an empty domain name.
+// Raw BridgedTaikoToken slots no variable name reaches: OZ's EIP-712 `_name` shares the ERC-20
+// `_name` label, and `_totalSupplyCheckpoints` is an array.
 const EIP712_NAME_SLOT = 353;
 const EIP712_VERSION_SLOT = 354;
 const TOTAL_SUPPLY_CHECKPOINTS_SLOT = 456;
@@ -52,7 +45,6 @@ const TOTAL_SUPPLY_CHECKPOINTS_SLOT = 456;
 const TOKEN_NAME = "Taiko Token";
 const TOKEN_SYMBOL = "TAIKO";
 
-// The Etna block of the configuration, checked and parsed.
 interface EtnaParams {
     inbox: string;
     l1TaikoToken: string;
@@ -78,10 +70,6 @@ interface EtnaParams {
     };
 }
 
-// checkEtnaConfig refuses an Etna block that EtnaStaking's constructor would refuse, or whose
-// withdrawalDelay is below unsettledLimit + 2 + evidenceWindowBlocks. It also refuses a missing
-// stakingOwner, a premint without `devnet: true`, `devnet` on a public Taiko network, and a
-// premint above TAIKO's fixed supply.
 export function checkEtnaConfig(config: Config): EtnaParams {
     const etna: any = config.etna;
     if (typeof etna !== "object" || etna === null) {
@@ -107,8 +95,6 @@ export function checkEtnaConfig(config: Config): EtnaParams {
             `contractAddresses.${name}`,
         );
     }
-    // The staking token is the BridgedTaikoToken proxy. A bridged token may refuse transfers to
-    // its own address, so the constructor refuses it as the slash sink.
     if (params.slashSink === params.addresses.BridgedTaikoToken) {
         throw new Error(
             "genesis config: etna.slashSink must not be the staking token, the BridgedTaikoToken proxy",
@@ -152,7 +138,6 @@ export function checkEtnaConfig(config: Config): EtnaParams {
         );
     }
     inRange(params.missLimit, "etna.missLimit", 1, MAX_MISS_LIMIT);
-    // missLimit <= missReleaseLimit <= 65,535.
     inRange(
         params.missReleaseLimit,
         "etna.missReleaseLimit",
@@ -169,8 +154,6 @@ export function checkEtnaConfig(config: Config): EtnaParams {
             "genesis config: etna.evidenceWindowBlocks must be positive",
         );
     }
-    // No single contract sees both unsettledLimit (an Inbox parameter) and the delay, so the
-    // deployment checks the bound here.
     const leastDelay = unsettledLimit.add(2).add(evidenceWindowBlocks);
     if (withdrawalDelay.lt(leastDelay)) {
         throw new Error(
@@ -231,9 +214,6 @@ export function checkEtnaConfig(config: Config): EtnaParams {
     return params as EtnaParams;
 }
 
-// deployEtna generates the L2 genesis alloc of the EtnaStaking and BridgedTaikoToken predeploys:
-// each implementation with its immutables patched in, and each proxy initialized, owned and not
-// paused. The token holds the premint, with its votes checkpoint and EIP-712 domain.
 export async function deployEtna(
     config: Config,
     result: Result,
@@ -304,24 +284,19 @@ export async function deployEtna(
         [word(EIP712_VERSION_SLOT)]: shortString("1"),
     };
     if (!params.premintTotal.isZero()) {
-        // One checkpoint (fromBlock 0, votes = the premint total), as the premint's `_mint`
-        // calls would leave it: `votes` above the 32-bit `fromBlock` in one word.
+        // OZ Checkpoint: `votes` above the 32-bit `fromBlock`.
         tokenSlots[word(TOTAL_SUPPLY_CHECKPOINTS_SLOT)] = word(1);
         tokenSlots[
             ethers.utils.keccak256(word(TOTAL_SUPPLY_CHECKPOINTS_SLOT))
         ] = word(params.premintTotal.shl(32));
     }
 
-    // The initializer state, owner and pause flag that `init` leaves in a proxy. `init` never
-    // writes the deprecated `__reentry` byte (the reentry lock is transient), so slot 201 holds
-    // only `__paused`: 0x0100.
     const initialized = (owner: string) => ({
-        __paused: 1, // _FALSE: not paused, unlike the ERC20Vault predeploy
+        __paused: 1,
         _initialized: 1,
         _initializing: false,
         _owner: owner,
     });
-    // The constructor's `_disableInitializers()` leaves an implementation never initializable.
     const implementation = { _initialized: 255 };
 
     const contracts: { [name: string]: any } = {
@@ -349,7 +324,6 @@ export async function deployEtna(
             layout: "EtnaStaking",
             variables: implementation,
         },
-        // The staking namespace at T stays empty: no snapshot, seat or bond.
         EtnaStaking: {
             address: addresses.EtnaStaking,
             code: proxy.deployedBytecode.object,
@@ -391,8 +365,6 @@ export async function deployEtna(
     return result;
 }
 
-// patchImmutables returns the runtime of the layer2 artifact `contractName` with every immutable
-// set, refusing an artifact that links a library or has an immutable not in `values`.
 function patchImmutables(
     contractName: string,
     values: Array<{ id: number; value: any }>,
@@ -417,7 +389,6 @@ function patchImmutables(
     ).deployedBytecode.object;
 }
 
-// checkTokenRawSlots refuses a BridgedTaikoToken layout in which the raw slots moved.
 function checkTokenRawSlots(layout: any) {
     const slotsOf = (label: string) =>
         layout.storage
@@ -436,8 +407,6 @@ function checkTokenRawSlots(layout: any) {
     }
 }
 
-// shortString returns the storage word of a Solidity string of at most 31 bytes: the bytes
-// left-aligned and 2 * length in the lowest byte.
 function shortString(value: string): string {
     const bytes = ethers.utils.toUtf8Bytes(value);
     if (bytes.length > 31) throw new Error(`"${value}" is not a short string`);
@@ -447,13 +416,10 @@ function shortString(value: string): string {
     return ethers.utils.hexlify(slot);
 }
 
-// word returns a number or address as a 32-byte word.
 function word(value: any): string {
     return ethers.utils.hexZeroPad(BigNumber.from(value).toHexString(), 32);
 }
 
-// decimal parses a non-negative integer given as a decimal string, so that no amount passes
-// through a lossy JavaScript number.
 function decimal(value: any, label: string): ethers.BigNumber {
     if (typeof value !== "string" || !/^(0|[1-9][0-9]*)$/.test(value)) {
         throw new Error(`genesis config: ${label} must be a decimal string`);

@@ -16,8 +16,6 @@ import "./EtnaInbox_Layout.sol"; // DO NOT DELETE
 
 /// @title EtnaInbox
 /// @notice The L1 Inbox of an Etna PoS chain; see `IEtnaInbox`.
-/// @dev The proxy first runs `EtnaInboxBootstrap`; its owner then upgrades to this contract and
-/// calls `init`. Storage follows spec appendix B exactly.
 /// @custom:security-contact security@taiko.xyz
 // solhint-disable-next-line max-states-count
 contract EtnaInbox is IEtnaInbox, EssentialContract {
@@ -84,7 +82,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @dev The maximum `maxBatchBlocks` (spec 11): the largest B whose landing calldata (4 KiB
     /// proof plus B - 1 leaves) fits the EIP-7825 2^24 gas cap at the EIP-7623 floor of 40 gas
-    /// per byte. A higher calldata floor would need a lower limit.
+    /// per byte.
     uint256 private constant _MAX_BATCH_BLOCKS_LIMIT = 12_952;
 
     /// @dev The domain tag of the landing statement (appendix A).
@@ -93,19 +91,15 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @dev The domain tag of `cutHash` (appendix A).
     bytes32 private constant _LAND_CUTS_TAG = bytes32("ETNA_LAND_CUTS_V1");
 
-    /// @dev Every landed height is below 2^48.
     uint256 private constant _HEIGHT_LIMIT = 2 ** 48;
 
-    /// @dev The number of most recent L1 blocks whose hash `blockhash` returns.
     uint256 private constant _BLOCKHASH_WINDOW = 256;
 
     /// @dev The EIP-2935 history storage contract.
     address private constant _HISTORY_STORAGE_ADDRESS = 0x0000F90827F1C53a10cb7A02335B175320002935;
 
-    /// @dev The number of most recent L1 blocks whose hash the EIP-2935 contract serves.
     uint256 private constant _HISTORY_SERVE_WINDOW = 8191;
 
-    /// @dev The txHash recovery writes over a blanked forced inclusion.
     bytes32 private constant _BLANK_TX_HASH = keccak256("");
 
     // ---------------------------------------------------------------
@@ -186,25 +180,25 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @dev Slots 280-281.
     LibEtnaForcedInclusion.Storage private _forcedInclusions;
 
-    /// @dev Slot 282: copied into each new origin record.
+    /// @dev Slot 282.
     ForcedInclusionConfig private _forcedInclusionConfig;
 
-    /// @dev Slots 283-284: reserved; never read or written.
+    /// @dev Slots 283-284: reserved.
     uint256[2] private __reserved283;
 
     /// @dev Slot 285.
     mapping(uint256 height => Landing landing) private _landings;
 
-    /// @dev Slots 286-289: reserved; never read or written.
+    /// @dev Slots 286-289: reserved.
     uint256[4] private __reserved286;
 
     /// @dev Slot 290.
     mapping(uint256 generation => Origin origin) private _origins;
 
-    /// @dev Slot 291: reserved; never read or written.
+    /// @dev Slot 291: reserved.
     uint256 private __reserved291;
 
-    /// @dev Slot 292: monotonic, never restored from history.
+    /// @dev Slot 292.
     uint256 private _recoveryNonce;
 
     /// @dev Slot 293.
@@ -217,7 +211,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     // ---------------------------------------------------------------
 
     /// @notice Sets the implementation's immutable parameters.
-    /// @param _config The configuration; the three switching parameters are all zero or all set.
+    /// @param _config The configuration.
     constructor(Config memory _config) {
         bool switching = _config.unzenInbox != address(0);
         require(
@@ -263,7 +257,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     // ---------------------------------------------------------------
 
     /// @inheritdoc IEtnaInbox
-    /// @dev Writes only the non-zero values; `_validateInitialState` checks the rest are zero.
     function init(InitParams calldata _params) external reinitializer(2) onlyOwner {
         _validateInitialState();
         _validateInitParams(_params);
@@ -298,7 +291,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    /// @dev Unaffected by pause. Its only external calls are three reads.
     function setOrigin(uint48 _s) external nonReentrant {
         require(msg.sender == originMultisig, NotOriginMultisig());
         require(_initStatus == INITIALIZED_STATUS, NotInitialized());
@@ -311,14 +303,10 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(cutoff != 0 && block.timestamp >= cutoff, ProposalsNotClosed());
 
         IInbox.CoreState memory unzen = IInbox(unzenInbox).getCoreState();
-        // Activation proposal 0 counts as finalized, so a closed and fully proven proposal set
-        // has nextProposalId == lastFinalizedProposalId + 1.
         require(
             uint256(unzen.nextProposalId) == uint256(unzen.lastFinalizedProposalId) + 1,
             UnzenNotFinalized()
         );
-        // Reverts without a checkpoint at S. Only the root is used: the root-only SignalService
-        // returns a zero hash.
         ICheckpointStore.Checkpoint memory checkpoint = _signalService.getCheckpoint(_s);
         require(unzen.lastFinalizedBlockHash != 0, UnzenTipHashZero());
         require(checkpoint.stateRoot != 0, InvalidStart());
@@ -328,9 +316,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         _writeStart(_s, unzen.lastFinalizedBlockHash, checkpoint.stateRoot);
     }
 
-    /// @notice Forwards a checkpoint from the Unzen Inbox's `prove` to the SignalService, which
-    /// accepts checkpoints only from this Inbox (START-10-5).
-    /// @dev The start write closes the forwarder. Ignores pause and initialization.
+    /// @notice Forwards the Unzen Inbox's checkpoints to the SignalService (START-10-5).
     /// @param _checkpoint The checkpoint the Unzen Inbox's `prove` saves.
     function saveCheckpoint(ICheckpointStore.Checkpoint calldata _checkpoint)
         external
@@ -341,8 +327,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    /// @dev Spec 6.1 checks in order, all before any write. Before the start write, c = 0 forces
-    /// p = 0 and the unwritten landings[0] fails step 2. Unaffected by pause.
     function land(
         LandInput calldata _input,
         bytes32[] calldata _leaves,
@@ -377,7 +361,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    /// @dev Unaffected by pause. The refund is the last step; a failed refund reverts.
     function saveForcedInclusion(bytes calldata _tx) external payable nonReentrant {
         require(_genesis.startBlockHash != 0, StartNotWritten());
         require(_tx.length <= MAX_FORCED_TX_BYTES, ForcedTransactionTooLarge());
@@ -404,7 +387,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    /// @dev Also sweeps ETH forced into the Inbox without a call. Unaffected by pause.
     function sweepProtocolFees() external nonReentrant {
         uint256 amount = address(this).balance;
         emit ProtocolFeesSwept(amount);
@@ -412,7 +394,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    /// @dev All checks run before any write. Unaffected by pause.
     function recover(
         uint48 _expectedGeneration,
         uint256 _expectedC,
@@ -451,7 +432,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    /// @dev Unaffected by pause.
     function scheduleRules(
         uint48 _expectedGeneration,
         uint48 _rules,
@@ -482,7 +462,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    /// @dev Unaffected by pause.
     function scheduleStop(
         uint48 _expectedGeneration,
         uint48 _time
@@ -655,7 +634,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     // ---------------------------------------------------------------
 
     /// @notice Upgrades the implementation and calls `_data` on it, without accepting ETH.
-    /// @dev Only `saveForcedInclusion` accepts ETH; the override must stay payable.
     /// @param _newImplementation The new implementation.
     /// @param _data The call to delegate to the new implementation.
     function upgradeToAndCall(
@@ -674,8 +652,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     // Private Functions
     // ---------------------------------------------------------------
 
-    /// @dev Spec 6.1 steps 1 and 2. `isValidLanding(p)` is the written-record check: there is no
-    /// rollback, so no written record is ever voided.
+    /// @dev Spec 6.1 steps 1 and 2.
     /// @param _input The landing inputs.
     /// @param _c The checkpoint height.
     /// @param _generation The recovery generation.
@@ -698,8 +675,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(h - p <= maxBatchBlocks, BatchTooLarge());
 
         origin_ = _landings[p];
-        // The start write refuses a zero EL hash and `land` writes the proven one, so zero means
-        // no record.
         require(origin_.elHash != 0, MissingOrigin());
         require(origin_.generation == _generation || p == startHeight, ForeignGeneration());
     }
@@ -720,7 +695,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     {
         uint256 p = _input.parentHeight;
         uint256 h = _input.lastHeight;
-        // No underflow: the range check gives p < h.
         require(_leaves.length == h - p - 1, LeafCountMismatch());
 
         Landing storage cur = _landings[_c];
@@ -741,7 +715,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         );
     }
 
-    /// @dev The start write. Callers check that S, block.number and block.timestamp fit 48 bits.
     /// @param _height The Etna start S.
     /// @param _blockHash The EL block hash of S.
     /// @param _stateRoot The state root of S.
@@ -792,7 +765,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(_expectedRecoveryNonce == _recoveryNonce, RecoveryNonceMismatch());
         require(block.timestamp <= _validUntil, AuthorizationExpired());
         newGeneration_ = _toUint48(uint256(generation) + 1);
-        // RECOV-8.4-4: an origin record is written once.
+        // RECOV-8.4-4.
         require(_origins[newGeneration_].l1BlockNumber == 0, OriginAlreadyWritten());
         require(
             block.number <= type(uint48).max && block.timestamp <= type(uint48).max, ValueOverflow()
@@ -817,7 +790,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         schedule_.stopTime = 0;
     }
 
-    /// @dev Stores the rules schedule and emits its packed word.
     /// @param _schedule The new rules schedule.
     function _setRulesSchedule(RulesSchedule memory _schedule) private {
         _rulesSchedule = _schedule;
@@ -825,7 +797,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
                 << 48 | uint256(_schedule.rulesTime) << 96 | uint256(_schedule.stopTime) << 144);
     }
 
-    /// @dev Strict order lets the first and last indices bound the whole list.
     /// @param _fiToClear The queue indices to blank.
     function _checkFiToClear(uint256[] calldata _fiToClear) private view {
         uint256 count = _fiToClear.length;
@@ -840,8 +811,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         );
     }
 
-    /// @dev Hashes the landing statement and runs spec 6.1 step 5. A separate frame keeps `land`
-    /// within the non-IR compiler's stack limit.
+    /// @dev Spec 6.1 step 5.
     /// @param _input The landing inputs.
     /// @param _origin The landing record at p.
     /// @param _generation The recovery generation.
@@ -880,8 +850,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         return keccak256(abi.encode(statement));
     }
 
-    /// @dev Spec 6.1 step 7. Every narrowing is exact: h < 2^48 and the new head is at most the
-    /// 48-bit tail.
+    /// @dev Spec 6.1 step 7.
     /// @param _input The landing inputs.
     /// @param _c The checkpoint height the landing settles on.
     /// @param _generation The recovery generation.
@@ -936,8 +905,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(hash_ != 0, ReferenceBlockUnavailable());
     }
 
-    /// @dev Hashes the transaction's blob hashes in index order.
-    /// @return The hash of the blob hash list; requires 1 to 6 blobs.
+    /// @return The hash of the transaction's blob hash list.
     function _hashBlobHashes() private view returns (bytes32) {
         uint256 count;
         while (count <= MAX_BLOBS && blobhash(count) != 0) {
@@ -952,7 +920,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         return keccak256(abi.encodePacked(hashes));
     }
 
-    /// @dev Checks the spec 10 constraints `init` can check; every 48-bit field then fits.
+    /// @dev Spec 10.
     /// @param _params The initialization inputs.
     function _validateInitParams(InitParams calldata _params) private view {
         bool newNetwork = unzenInbox == address(0);
@@ -975,8 +943,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @dev Rejects preexisting Etna state. It cannot prove every mapping entry empty; deployment
-    /// provenance must exclude historic writes. Slot 272 is compared as a whole word because the
-    /// start write does not clear the bits above its two fields.
+    /// provenance must exclude historic writes.
     function _validateInitialState() private view {
         uint256 startWord;
         assembly ("memory-safe") {
@@ -1011,7 +978,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         }
     }
 
-    /// @dev Spec 4.3. Strict order makes the list and its hash unique.
+    /// @dev Spec 4.3.
     /// @param _keys The fallback key list.
     function _checkFallbackKeys(FallbackKey[] calldata _keys) private view {
         uint256 count = _keys.length;
@@ -1029,7 +996,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         }
     }
 
-    /// @dev Replaces the stored fallback key list and its hash. The caller has checked the list.
     /// @param _keys The fallback key list.
     function _storeFallbackKeys(FallbackKey[] calldata _keys) private {
         delete _fallbackKeys;
@@ -1042,7 +1008,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         emit FallbackKeysUpdated(hash, _keys);
     }
 
-    /// @dev Narrows `_value` to 48 bits, reverting on overflow.
     /// @param _value The value to store.
     /// @return The value as a `uint48`.
     function _toUint48(uint256 _value) private pure returns (uint48) {
@@ -1050,15 +1015,12 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         return uint48(_value);
     }
 
-    /// @dev The checks `scheduleRules` and `scheduleStop` share.
     /// @param _expectedGeneration The recovery generation the call was authorized for.
     function _checkScheduleCall(uint48 _expectedGeneration) private view {
         require(_initStatus == INITIALIZED_STATUS, NotInitialized());
         require(_expectedGeneration == _recoveryGeneration, GenerationMismatch());
     }
 
-    /// @dev The current generation's `maxAnchorAge` from its origin record, not slot 282; slot 282
-    /// only before the start write, when no record exists.
     /// @return The maximum anchor age in seconds.
     function _scheduleMaxAnchorAge() private view returns (uint256) {
         if (_genesis.startBlockHash == 0) return _forcedInclusionConfig.maxAnchorAge;

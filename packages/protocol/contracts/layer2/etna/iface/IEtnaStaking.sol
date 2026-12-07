@@ -3,9 +3,8 @@ pragma solidity ^0.8.26;
 
 /// @title IEtnaStaking
 /// @notice The L2 staking contract the Etna candidate validator set comes from (spec 4.1, 4.2).
-/// @dev Section numbers refer to the Etna specification. Nodes and guests read the snapshot from
-/// storage under the ERC-7201 namespace `taiko.etna.staking` (appendix B), not through this
-/// interface. No imports, so clients can copy it.
+/// @dev Nodes and guests read the snapshot from ERC-7201 storage `taiko.etna.staking`
+/// (appendix B), not through this interface.
 /// @custom:security-contact security@taiko.xyz
 interface IEtnaStaking {
     // ---------------------------------------------------------------
@@ -32,12 +31,11 @@ interface IEtnaStaking {
         uint256 missSlashBps;
         /// @notice In [`missLimit`, 65,535].
         uint256 missReleaseLimit;
-        /// @notice In L2 blocks, in [1, 2^48). Deployment tooling also checks it is at least
-        /// U + 2 + the double-sign evidence window.
+        /// @notice In L2 blocks, in [1, 2^48).
         uint256 withdrawalDelay;
         /// @notice Below 10,000; zero allowed.
         uint256 slashBountyBps;
-        /// @notice Nonzero and not `token`: a bridged token may refuse transfers to itself.
+        /// @notice Nonzero and not `token`.
         address slashSink;
         /// @notice In [1, 10,000].
         uint256 forfeitBps;
@@ -177,10 +175,9 @@ interface IEtnaStaking {
 
     /// @notice Registers a consensus key with a stake pulled from the caller, who becomes the bond
     /// owner; the new bond takes the lowest empty seat (spec 4.1).
-    /// @dev `_popSig` must recover, over `registerDigest(msg.sender)`, to the key's address.
     /// @param _publicKey The 33-byte SEC1 compressed consensus key.
-    /// @param _amount The stake; the caller must have approved it.
-    /// @param _popSig The proof of possession, 65 bytes R ‖ S ‖ V.
+    /// @param _amount The stake, approved by the caller.
+    /// @param _popSig The key's 65-byte signature over `registerDigest(msg.sender)`.
     /// @return bondId_ The new bond id.
     function register(
         bytes calldata _publicKey,
@@ -191,8 +188,7 @@ interface IEtnaStaking {
         returns (uint256 bondId_);
 
     /// @notice Adds stake to a bond's effStake at once (spec 4.1).
-    /// @dev Only the bond owner, with no exit set. A seatless bond left at minStake or more takes
-    /// the lowest empty seat, so one unit re-seats a bond released at `missReleaseLimit`.
+    /// @dev Only the bond owner, with no exit set. A seatless bond reaching minStake takes a seat.
     /// @param _bondId The bond id.
     /// @param _amount The positive TAIKO base units approved to this contract.
     function topUp(uint256 _bondId, uint256 _amount) external;
@@ -221,8 +217,7 @@ interface IEtnaStaking {
         external;
 
     /// @notice Deducts a fixed fraction of a bond's principal and forces its exit (spec 4.4).
-    /// @dev Only the owner of this contract, the DAO's execution address on L2. No nonce or
-    /// revocation: an authorization stays executable until `_validUntil`.
+    /// @dev Only the owner, the DAO on L2. No nonce: it stays executable until `_validUntil`.
     /// @param _bondId The bond id, including one with an exit set.
     /// @param _incidentId The published attribution identifier.
     /// @param _validUntil The inclusive deadline, an L2 Unix timestamp in seconds.
@@ -231,7 +226,7 @@ interface IEtnaStaking {
     /// @notice The block-start call: counts missed signatures, applies their penalties and
     /// releases, and writes the candidate snapshot (spec 4.2).
     /// @dev Only the system caller 0xfffffffffffffffffffffffffffffffffffffffe, at the start of
-    /// every Etna block. Emits no events. If it reverts, nothing changes and the block stays valid.
+    /// every Etna block. Emits no events. A revert leaves the block valid.
     /// @param _generation The block's recovery generation.
     /// @param _missBitmap The block's missed-signature bitmap; bit s is seat s.
     function onBlockStart(uint48 _generation, uint128 _missBitmap) external;
@@ -263,8 +258,7 @@ interface IEtnaStaking {
         view
         returns (uint256 height_, uint256 totalStake_, SeatMember[] memory members_);
 
-    /// @notice Returns the EIP-712 digest a registration's proof of possession signs
-    /// (appendix A).
+    /// @notice Returns the EIP-712 digest a registration's proof of possession signs.
     /// @param _owner The bond owner.
     /// @return The digest.
     function registerDigest(address _owner) external view returns (bytes32);
@@ -288,8 +282,7 @@ interface IEtnaStaking {
     /// @return The miss count.
     function missCount(uint8 _seat) external view returns (uint16);
 
-    /// @notice Returns the generation `onBlockStart` last stored, the upper bound for double-sign
-    /// evidence.
+    /// @notice Returns the generation `onBlockStart` last stored.
     /// @return The generation; zero before the first call.
     function lastGeneration() external view returns (uint48);
 
@@ -317,8 +310,7 @@ interface IEtnaStaking {
     /// @return The seat count.
     function nMax() external view returns (uint256);
 
-    /// @notice Returns the consecutive missed signatures at each multiple of which a seated bond
-    /// is penalized.
+    /// @notice Returns the missed-signature streak whose every multiple is penalized.
     /// @return The miss limit.
     function missLimit() external view returns (uint256);
 

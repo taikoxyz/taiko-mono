@@ -11,7 +11,6 @@ on:
       - ".nvmrc"
       - ".github/actions/install-pnpm-dependencies/**"
       - "packages/protocol/**"
-      # The Etna vectors the protocol tests read (shared with taiko-client-rs).
       - "testdata/etna_vectors/**"
       - "!packages/protocol/contract_layout_*"
       - "!packages/protocol/audit/**"

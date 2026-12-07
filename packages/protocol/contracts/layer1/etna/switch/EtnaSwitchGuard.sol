@@ -9,15 +9,13 @@ import { EtnaSignalService } from "src/shared/signal/EtnaSignalService.sol";
 
 /// @title EtnaSwitchGuard
 /// @notice Read-only checks that the L1 DAO batches of an Unzen to Etna switch run as actions
-/// (SWITCH.md sections 3 and 7). The DAO controller checks only call success, so checks revert.
+/// (SWITCH.md sections 3 and 7).
 /// @custom:security-contact security@taiko.xyz
 contract EtnaSwitchGuard {
     /// @notice A switch schedule (PARAM-11-12b); all fields in seconds.
     struct Schedule {
         uint48 etnaForkTime;
-        /// @notice Proposals revert from `etnaForkTime - proposeMargin` on.
         uint48 proposeMargin;
-        /// @notice Forced inclusions revert from `etnaForkTime - fiMargin` on.
         uint48 fiMargin;
     }
 
@@ -42,8 +40,7 @@ contract EtnaSwitchGuard {
     }
 
     /// @notice Runs after the L1 SignalService upgrade (SWITCH.md section 3): pins the
-    /// implementation and its code hash, which covers immutables without getters, and requires
-    /// `usesBeaconRoots()` false, without which every L1 `saveCheckpoint` would revert.
+    /// implementation and its code hash, and requires `usesBeaconRoots()` false.
     /// @param _signalService The L1 SignalService proxy.
     /// @param _expectedImpl The SignalService implementation the batch installs.
     /// @param _expectedCodeHash `keccak256` of that implementation's runtime code.
@@ -82,8 +79,7 @@ contract EtnaSwitchGuard {
         );
     }
 
-    /// @notice The postponement batch's first action (SWITCH.md section 7). Pinning the current
-    /// implementations keeps the batch from rolling back an upgrade executed after it was built.
+    /// @notice The postponement batch's first action (SWITCH.md section 7).
     /// @param _unzenInbox The Unzen Inbox proxy.
     /// @param _etnaInbox The EtnaInbox proxy.
     /// @param _old The installed schedule the batch replaces.
@@ -124,8 +120,6 @@ contract EtnaSwitchGuard {
     // Private Functions
     // ---------------------------------------------------------------
 
-    /// @dev Requires `_proposalLead > _fiMargin` and
-    /// `block.timestamp + _proposalLead <= _etnaForkTime`.
     /// @param _etnaForkTime The fork time.
     /// @param _proposalLead The lead the batch must keep.
     /// @param _fiMargin The schedule's forced-inclusion margin.
@@ -141,7 +135,6 @@ contract EtnaSwitchGuard {
         require(block.timestamp + _proposalLead <= _etnaForkTime, ProposalLeadMissed());
     }
 
-    /// @dev Requires both Inboxes to match `_schedule` and each other.
     /// @param _unzenInbox The Unzen Inbox proxy.
     /// @param _etnaInbox The EtnaInbox proxy.
     /// @param _schedule The expected schedule.

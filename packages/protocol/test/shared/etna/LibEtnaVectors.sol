@@ -5,11 +5,9 @@ import { Vm } from "forge-std/src/Vm.sol";
 
 /// @title LibEtnaVectors
 /// @notice Reads `testdata/etna_vectors/vectors.json`, shared with the Etna node and guests.
-/// @dev Integers are decimal strings in the file; `parseJsonUint` reads them exactly.
 library LibEtnaVectors {
     Vm private constant _VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    /// @dev Relative to the protocol package root; `foundry.toml` grants read access.
     string private constant _PATH = "/../../testdata/etna_vectors/vectors.json";
 
     /// @dev Returns the vectors file.
@@ -109,8 +107,7 @@ library LibEtnaVectors {
         return _VM.parseJsonBytes32Array(_json, _key);
     }
 
-    /// @dev Returns whether the value at `_key` is JSON null. Forge reads null without error, as
-    /// "null" and as a zero word; no decimal-string value reads as both.
+    /// @dev Forge parses JSON null as both "null" and a zero word; no decimal string is both.
     /// @param _json The vectors document.
     /// @param _key The JSON path.
     /// @return Whether the value is null.
@@ -202,8 +199,7 @@ library LibEtnaVectors {
 
 /// @title EtnaVectorReader
 /// @notice Field readers for suites that walk `vectors.json` item by item.
-/// @dev Memory expansion costs gas quadratically, so long loops release each iteration's memory
-/// with `_freeMemory` / `_releaseMemory`.
+/// @dev Memory gas grows quadratically, so long loops release each iteration's memory.
 abstract contract EtnaVectorReader {
     function _freeMemory() internal pure returns (uint256 pointer_) {
         assembly ("memory-safe") {

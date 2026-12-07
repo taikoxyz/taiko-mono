@@ -6,7 +6,7 @@ import { EtnaSignalService } from "src/shared/signal/EtnaSignalService.sol";
 
 /// @title EtnaSignalServiceUpgradeGuard
 /// @notice Stateless checks around the L2 readiness message's `SignalService` upgrade (SWITCH.md
-/// section 3). Each check reverts on failure so the whole batch reverts and stays retriable.
+/// section 3).
 /// @custom:security-contact security@taiko.xyz
 contract EtnaSignalServiceUpgradeGuard {
     /// @notice The canonical EIP-4788 beacon roots contract.
@@ -30,7 +30,6 @@ contract EtnaSignalServiceUpgradeGuard {
 
     /// @notice Reverts unless `_proxy` uses `_expectedImpl` with `_expectedCodeHash` and
     /// `usesBeaconRoots()` is true.
-    /// @dev The code hash pins the immutables that have no getters (syncer, remote, pauser).
     /// @param _proxy The L2 `SignalService` proxy.
     /// @param _expectedImpl The Etna L2 `SignalService` implementation, an `EtnaSignalService`.
     /// @param _expectedCodeHash `keccak256` of that implementation's runtime code.
