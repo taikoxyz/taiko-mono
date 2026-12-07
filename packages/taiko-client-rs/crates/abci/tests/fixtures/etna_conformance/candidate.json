@@ -2,7 +2,7 @@
   "schema": "etna-client-conformance-1",
   "family": "candidate",
   "generator": "transcribed by hand from packages/protocol/docs/etna/rules/vectors/4.3.md",
-  "provenance": {"specCommit": "1f7541387d83317da89890bc1e62d60a7a5048c1"},
+  "provenance": {"specCommit": "873957e502aeeb53445688573e6bcf8137e6284e"},
   "vectorCount": 26,
   "vectors": [
     {

@@ -2,7 +2,7 @@
   "schema": "etna-client-conformance-1",
   "family": "block_size",
   "generator": "formal/etna: lake exe etna-vectors --write testdata/etna_conformance",
-  "provenance": {"formalCommit": "4f38cfcc8cbcfad10ec159110f5a8f74ca3e7ea5", "specCommit": "1f7541387d83317da89890bc1e62d60a7a5048c1"},
+  "provenance": {"formalCommit": "4f38cfcc8cbcfad10ec159110f5a8f74ca3e7ea5", "specCommit": "873957e502aeeb53445688573e6bcf8137e6284e"},
   "vectorCount": 14,
   "vectors": [
     {
