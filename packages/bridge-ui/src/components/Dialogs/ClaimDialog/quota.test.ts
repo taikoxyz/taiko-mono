@@ -238,6 +238,26 @@ describe('showQuotaToastForClaimError', () => {
     expect(isClaimRefusedByQuota).not.toHaveBeenCalled();
   });
 
+  it('does not explain a failed final retry from the quota as it stands now', async () => {
+    // A final retry is sent whatever the quota holds, so a read now says nothing about the failure
+    vi.mocked(isClaimRefusedByQuota).mockResolvedValue(true);
+    const showQuotaReachedToast = vi.fn();
+    const final = { lastAttempt: true };
+
+    await expect(
+      showQuotaToastForClaimError(new Error('insufficient funds'), bridgeTx(), { showQuotaReachedToast }, final),
+    ).resolves.toBe(false);
+    expect(isClaimRefusedByQuota).not.toHaveBeenCalled();
+    expect(showQuotaReachedToast).not.toHaveBeenCalled();
+
+    // What the simulation itself put down to the quota still says so
+    const quotaError = { cause: { data: { errorName: 'QM_OUT_OF_QUOTA' } } };
+    await expect(showQuotaToastForClaimError(quotaError, bridgeTx(), { showQuotaReachedToast }, final)).resolves.toBe(
+      true,
+    );
+    expect(showQuotaReachedToast).toHaveBeenCalledOnce();
+  });
+
   it('returns false for non-quota errors when quota is available', async () => {
     vi.mocked(isClaimRefusedByQuota).mockResolvedValue(false);
     const showQuotaReachedToast = vi.fn();

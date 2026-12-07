@@ -49,10 +49,19 @@ export async function showQuotaToastIfClaimIsRefused(
   return false;
 }
 
+/**
+ * @dev Explains a failed claim or retry as a quota failure where it is one, and shows so.
+ * @param error What the attempt failed with
+ * @param bridgeTx The transfer that was claimed or retried
+ * @param deps How the dialog shows the explanation
+ * @param attempt What was sent
+ * @return shown_ True when the failure was explained as a quota failure
+ */
 export async function showQuotaToastForClaimError(
   error: unknown,
   bridgeTx: BridgeTransaction,
   deps: QuotaToastDeps,
+  { lastAttempt = false }: ClaimAttempt = {},
 ): Promise<boolean> {
   // The user turning the request down in their wallet is their own answer, never a quota
   // failure, however the quota stands
@@ -62,6 +71,10 @@ export async function showQuotaToastForClaimError(
     deps.showQuotaReachedToast();
     return true;
   }
+
+  // A final retry is sent whatever the quota holds, so the quota as it stands now says nothing
+  // about why one failed: guessing from it would blame the quota for, say, missing gas funds
+  if (lastAttempt) return false;
 
   return showQuotaToastIfClaimIsRefused(bridgeTx, deps);
 }

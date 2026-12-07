@@ -5,7 +5,12 @@
  * or inside the ContractFunctionExecutionError writeContract adds on top.
  */
 import { tick } from 'svelte';
-import { ContractFunctionExecutionError, TransactionExecutionError, UserRejectedRequestError } from 'viem';
+import {
+  ContractFunctionExecutionError,
+  InsufficientFundsError,
+  TransactionExecutionError,
+  UserRejectedRequestError,
+} from 'viem';
 import { vi } from 'vitest';
 
 window.matchMedia = vi.fn().mockReturnValue({
@@ -36,12 +41,14 @@ vi.mock('../Shared', async () => ({
   ClaimConfirmStep: (await import('../Shared/ClaimConfirmStep.svelte')).default,
   ReviewStep: (await import('../../../tests/StubComponent.svelte')).default,
 }));
-// The real quota guard and error explanation run; only the verdict, which reads the chain, is
-// scripted, and a wallet rejection never asks for it
+// The real quota guard and error explanation run; only the reads of the quota, which reach the
+// chain, are scripted, and a wallet rejection never asks for them
 const getClaimQuotaVerdict = vi.hoisted(() => vi.fn());
+const isClaimRefusedByQuota = vi.hoisted(() => vi.fn());
 vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$libs/bridge/checkQuota')>()),
   getClaimQuotaVerdict,
+  isClaimRefusedByQuota,
 }));
 vi.mock('../Shared/dialogTransactionFlow', () => ({ reportDialogTransaction: vi.fn() }));
 
@@ -53,7 +60,8 @@ import { account } from '$stores/account';
 
 import { claimControl } from '../../../tests/ClaimStub.svelte';
 import RetryDialog from './RetryDialog.svelte';
-import { RetrySteps } from './types';
+import { selectedRetryMethod } from './state';
+import { RETRY_OPTION, RetrySteps } from './types';
 
 const ADDRESS = '0x1111111111111111111111111111111111111111';
 
@@ -113,12 +121,14 @@ const retryAndFailWith = async (error: unknown) => {
 
 const rejection = () => new UserRejectedRequestError(new Error('User rejected the request.'));
 /** How viem's wallet send path wraps what the wallet said */
-const walletSend = (cause: UserRejectedRequestError) =>
+const walletSend = (cause: UserRejectedRequestError | InsufficientFundsError) =>
   new TransactionExecutionError(cause, { account: { address: ADDRESS, type: 'json-rpc' } });
 
 beforeEach(() => {
   vi.clearAllMocks();
   getClaimQuotaVerdict.mockResolvedValue(ClaimQuotaVerdict.ALLOWED);
+  isClaimRefusedByQuota.mockResolvedValue(false);
+  selectedRetryMethod.set(RETRY_OPTION.CONTINUE);
   account.set({ address: ADDRESS, isConnected: true } as never);
   claimControl.next = undefined;
   target = document.createElement('div');
@@ -181,5 +191,48 @@ describe('an ordinary retry above the maximum quota', () => {
     expect(warningToast).toHaveBeenCalledWith({ title: `${key}.title`, message: `${key}.message` });
     expect(errorToast).not.toHaveBeenCalled();
     expect(retryButton()?.disabled).toBe(false);
+  });
+});
+
+describe('a failed retry, as the quota stands now', () => {
+  // The quota would refuse an ordinary retry of this message now, and the wallet lacked gas funds
+  const outOfGasFunds = () => walletSend(new InsufficientFundsError({}));
+  const quotaReached = {
+    title: 'bridge.errors.claim.quota_reached.title',
+    message: 'bridge.errors.claim.quota_reached.message',
+  };
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    isClaimRefusedByQuota.mockResolvedValue(true);
+  });
+
+  it('is not put down to the quota for a final retry, which was sent whatever the quota held', async () => {
+    await mountAtConfirm();
+    // Chosen on the select step, which mounting resets
+    selectedRetryMethod.set(RETRY_OPTION.RETRY_ONCE);
+
+    await retryAndFailWith(outOfGasFunds());
+
+    expect(errorToast).toHaveBeenCalledWith({ title: 'bridge.errors.retry_error' });
+    expect(errorToast).not.toHaveBeenCalledWith(quotaReached);
+    expect(isClaimRefusedByQuota).not.toHaveBeenCalled();
+  });
+
+  it('still reports a final retry the simulation refused for the quota', async () => {
+    await mountAtConfirm();
+    // Chosen on the select step, which mounting resets
+    selectedRetryMethod.set(RETRY_OPTION.RETRY_ONCE);
+
+    await retryAndFailWith({ cause: { data: { errorName: 'QM_OUT_OF_QUOTA' } } });
+
+    expect(errorToast).toHaveBeenCalledWith(quotaReached);
+  });
+
+  it('is put down to the quota for an ordinary retry, which the quota has moved under since', async () => {
+    await mountAtConfirm();
+
+    await retryAndFailWith(outOfGasFunds());
+
+    expect(errorToast).toHaveBeenCalledWith(quotaReached);
   });
 });

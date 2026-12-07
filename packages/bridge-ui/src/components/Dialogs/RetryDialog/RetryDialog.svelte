@@ -49,6 +49,8 @@
    */
   let retryTxPending = false;
   let retryDone = false;
+  /** The attempt in flight is a final retry (Bridge.retryMessage with `_isLastAttempt` set) */
+  let sentAsLastAttempt = false;
   let ClaimComponent: Claim;
   let isDesktopOrLarger = false;
 
@@ -91,10 +93,12 @@
       return;
     }
     if (
-      !(await showQuotaToastForClaimError(err, bridgeTx, {
-        showQuotaReachedToast,
-        onQuotaCheckError: logQuotaCheckError,
-      }))
+      !(await showQuotaToastForClaimError(
+        err,
+        bridgeTx,
+        { showQuotaReachedToast, onQuotaCheckError: logQuotaCheckError },
+        { lastAttempt: sentAsLastAttempt },
+      ))
     ) {
       console.error(err);
       // Every non-quota failure needs user-visible feedback, not just a console line. viem
@@ -141,6 +145,8 @@
   };
 
   export const handleClaimClick = async () => {
+    // Read once, as the attempt is sent, for the guard and for explaining a failure alike
+    sentAsLastAttempt = $selectedRetryMethod === RETRY_OPTION.RETRY_ONCE;
     await claimWithQuotaGuard({
       bridgeTx,
       claim: () => ClaimComponent.claim(ClaimAction.RETRY),
@@ -149,7 +155,7 @@
       onQuotaCheckError: logQuotaCheckError,
       // As Claim.svelte decides it: a final retry can still end the message for recall when the
       // quota refuses delivery, so the quota does not stop it before simulation
-      lastAttempt: $selectedRetryMethod === RETRY_OPTION.RETRY_ONCE,
+      lastAttempt: sentAsLastAttempt,
       showQuotaRefusedAboveMaxToast,
     });
     // The attempt settled without a transaction - the quota refused it, or the error handler
