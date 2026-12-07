@@ -1,11 +1,11 @@
 import { readContract } from '@wagmi/core';
-import { zeroAddress } from 'viem';
+import { type Address, getAddress, zeroAddress } from 'viem';
 
 import { getTokenAddresses } from '$libs/token/getTokenAddresses';
 import { type Token, TokenType } from '$libs/token/types';
 
 import { ALICE } from '../../tests/mocks/addresses';
-import { MOCK_MESSAGE_L2_L1 } from '../../tests/mocks/messages';
+import { MOCK_MESSAGE_L2_L1, mockErc20InvocationData } from '../../tests/mocks/messages';
 import {
   getMaxAmountWithinQuota,
   getQuotaLimits,
@@ -14,7 +14,7 @@ import {
   isQuotaWarningWorse,
   QuotaStatus,
 } from './checkQuota';
-import type { BridgeTransaction } from './types';
+import { type BridgeTransaction, MessageStatus } from './types';
 
 vi.mock('@wagmi/core');
 vi.mock('$libs/wagmi', () => ({ config: {} }));
@@ -63,53 +63,169 @@ function bridgeTx(overrides: Partial<BridgeTransaction> = {}): BridgeTransaction
 }
 
 describe('isClaimBlockedByQuota', () => {
+  const QUOTA_MANAGER = '0x1000010000000000000000000000000000000006';
+  const L1_ERC20_VAULT = '0x1000010000000000000000000000000000000002';
+  // Checksummed, as addresses decoded from a message are
+  const L1_USDC = getAddress(TOKEN);
+  const L2_TOKEN = getAddress('0x0000000000000000000000000000000000000b0b');
+  const L1_BRIDGED = getAddress('0x0000000000000000000000000000000000000b1d');
+
+  // The destination reads a claim can make: the quota manager's two, and the vault's bridged token
+  const mockReads = ({
+    quota = 1_000n,
+    available,
+    bridged = zeroAddress,
+  }: {
+    quota?: bigint;
+    available: bigint;
+    bridged?: Address;
+  }) =>
+    vi.mocked(readContract).mockImplementation((async (
+      _config: unknown,
+      { functionName }: { functionName: string },
+    ) => {
+      if (functionName === 'tokenQuota') return [0, quota, 0n];
+      if (functionName === 'availableQuota') return available;
+      if (functionName === 'canonicalToBridged') return bridged;
+      throw new Error(`unexpected read: ${functionName}`);
+    }) as never);
+
+  const quotaReadsOf = (token: Address) =>
+    vi
+      .mocked(readContract)
+      .mock.calls.filter(([, { functionName, args }]) => functionName === 'availableQuota' && args?.[0] === token);
+
+  // A withdrawal from chain 21 to chain 1 of 100 units of the ERC20 whose canonical token is given
+  const erc20Claim = (canonical: { chainId: number; addr: Address }, fee = 0n) =>
+    bridgeTx({
+      canonicalTokenAddress: canonical.addr,
+      processingFee: fee,
+      message: {
+        ...MOCK_MESSAGE_L2_L1,
+        to: L1_ERC20_VAULT,
+        fee,
+        gasLimit: fee ? 1_000_000 : 0,
+        data: mockErc20InvocationData({ ...canonical, amount: 100n }),
+      },
+    });
+
+  // A withdrawal of 100 wei from chain 21 to chain 1
+  const ethClaim = (fee: bigint, overrides: Partial<BridgeTransaction> = {}) =>
+    bridgeTx({
+      tokenType: TokenType.ETH,
+      symbol: 'ETH',
+      canonicalTokenAddress: undefined,
+      processingFee: fee,
+      message: { ...MOCK_MESSAGE_L2_L1, value: 100n, fee, gasLimit: fee ? 1_000_000 : 0 },
+      ...overrides,
+    });
+
   beforeEach(() => {
     vi.mocked(readContract).mockReset();
   });
 
-  it('returns true when the route quota manager reports less available quota than the claim amount', async () => {
-    vi.mocked(readContract).mockResolvedValue(99n);
+  it('blocks an ERC20 claim above the quota available for its canonical token on the canonical chain', async () => {
+    mockReads({ available: 99n });
 
-    await expect(isClaimBlockedByQuota(bridgeTx())).resolves.toBe(true);
+    await expect(isClaimBlockedByQuota(erc20Claim({ chainId: 1, addr: L1_USDC }))).resolves.toBe(true);
     expect(readContract).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        address: '0x1000010000000000000000000000000000000006',
+        address: QUOTA_MANAGER,
         chainId: 1,
         functionName: 'availableQuota',
-        args: [TOKEN, 0n],
+        args: [L1_USDC, 0n],
       }),
+    );
+    expect(readContract).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ functionName: 'canonicalToBridged' }),
     );
   });
 
-  it('checks ETH quota with the zero address token', async () => {
-    vi.mocked(readContract).mockResolvedValue(99n);
+  it('allows an ERC20 claim that fits the available quota', async () => {
+    mockReads({ available: 100n });
 
-    await expect(isClaimBlockedByQuota(bridgeTx({ tokenType: TokenType.ETH }))).resolves.toBe(true);
+    await expect(isClaimBlockedByQuota(erc20Claim({ chainId: 1, addr: L1_USDC }))).resolves.toBe(false);
+  });
+
+  it('meters an ERC20 claim under the bridged token the vault mints on the destination', async () => {
+    mockReads({ available: 99n, bridged: L1_BRIDGED });
+
+    await expect(isClaimBlockedByQuota(erc20Claim({ chainId: 21, addr: L2_TOKEN }))).resolves.toBe(true);
     expect(readContract).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        address: '0x1000010000000000000000000000000000000006',
+        address: L1_ERC20_VAULT,
         chainId: 1,
-        functionName: 'availableQuota',
-        args: [zeroAddress, 0n],
+        functionName: 'canonicalToBridged',
+        args: [21n, L2_TOKEN],
       }),
     );
+    expect(quotaReadsOf(L1_BRIDGED)).toHaveLength(1);
+    // The canonical address belongs to the source chain: nothing is metered under it here
+    expect(quotaReadsOf(L2_TOKEN)).toHaveLength(0);
   });
 
-  it('returns false when quota is available', async () => {
-    vi.mocked(readContract).mockResolvedValue(100n);
+  it('applies no quota to an ERC20 whose bridged token is not yet deployed on the destination', async () => {
+    mockReads({ available: 0n, bridged: zeroAddress });
 
-    await expect(isClaimBlockedByQuota(bridgeTx())).resolves.toBe(false);
+    await expect(isClaimBlockedByQuota(erc20Claim({ chainId: 21, addr: L2_TOKEN }))).resolves.toBe(false);
+    expect(readContract).toHaveBeenCalledOnce();
   });
 
-  it('returns false when the destination route has no quota manager configured', async () => {
-    await expect(isClaimBlockedByQuota(bridgeTx({ srcChainId: 1n, destChainId: 21n }))).resolves.toBe(false);
+  it('does not count the processing fee against an ERC20 quota', async () => {
+    mockReads({ available: 100n });
+
+    await expect(isClaimBlockedByQuota(erc20Claim({ chainId: 1, addr: L1_USDC }, 5n))).resolves.toBe(false);
+  });
+
+  it('meters the amount the message carries, which a transfer fee may have made smaller than entered', async () => {
+    mockReads({ available: 99n, bridged: L1_BRIDGED });
+    // 100 entered on the canonical chain; the source vault received, and sent, 98
+    const tx = erc20Claim({ chainId: 21, addr: L2_TOKEN });
+    tx.message = { ...tx.message!, data: mockErc20InvocationData({ chainId: 21, addr: L2_TOKEN, amount: 98n }) };
+
+    await expect(isClaimBlockedByQuota(tx)).resolves.toBe(false);
+  });
+
+  it('counts the processing fee of an Ether claim, as Bridge.processMessage debits value plus fee', async () => {
+    mockReads({ available: 104n });
+    await expect(isClaimBlockedByQuota(ethClaim(5n))).resolves.toBe(true);
+    expect(readContract).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ address: QUOTA_MANAGER, chainId: 1, args: [zeroAddress, 0n] }),
+    );
+
+    mockReads({ available: 105n });
+    await expect(isClaimBlockedByQuota(ethClaim(5n))).resolves.toBe(false);
+  });
+
+  it('counts only the value when retrying, as Bridge.retryMessage debits no fee', async () => {
+    mockReads({ available: 100n });
+
+    await expect(isClaimBlockedByQuota(ethClaim(5n, { msgStatus: MessageStatus.RETRIABLE }))).resolves.toBe(false);
+    await expect(isClaimBlockedByQuota(ethClaim(5n, { status: MessageStatus.RETRIABLE }))).resolves.toBe(false);
+  });
+
+  it('treats a zero quota as unlimited', async () => {
+    mockReads({ quota: 0n, available: 2n ** 256n - 1n });
+
+    await expect(isClaimBlockedByQuota(ethClaim(5n))).resolves.toBe(false);
+  });
+
+  it('reads nothing on a route without a quota manager', async () => {
+    await expect(isClaimBlockedByQuota(ethClaim(5n, { srcChainId: 1n, destChainId: 21n }))).resolves.toBe(false);
     expect(readContract).not.toHaveBeenCalled();
   });
 
-  it('returns false for NFTs because quota does not apply', async () => {
+  it('applies no quota to NFTs', async () => {
     await expect(isClaimBlockedByQuota(bridgeTx({ tokenType: TokenType.ERC721 }))).resolves.toBe(false);
+    expect(readContract).not.toHaveBeenCalled();
+  });
+
+  it('checks nothing for an ERC20 claim without its message, which cannot be claimed', async () => {
+    await expect(isClaimBlockedByQuota(bridgeTx({ message: undefined }))).resolves.toBe(false);
     expect(readContract).not.toHaveBeenCalled();
   });
 });
