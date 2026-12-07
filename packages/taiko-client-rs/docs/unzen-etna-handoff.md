@@ -110,6 +110,10 @@ history and blobs. No signing state is reset by this command.
 
 ## Writing the Etna start
 
+Follow the [switch-day readiness and threshold checks](../../protocol/docs/etna/SWITCH.md#4-switch-day)
+before the multisig writes the start. If the DAO defers the committee handover, confirm that the
+maximum `minTotalStake` is in force before `setOrigin(S)`. The first Etna block can anchor at R₀.
+
 S is the last Unzen block. On a switching network the EtnaInbox records it once, in the start
 write `setOrigin(uint48 S)`. Only the designated multisig, the EtnaInbox's immutable
 `originMultisig()`, may send it (START-10-5a, LAND-6.1-8a). The multisig supplies only S and is
@@ -169,6 +173,10 @@ Run the lander with the same switching chain configuration and public L1/L2 endp
 landing may end at any height above S. Generation 0's origin fallback keys, the CometBFT genesis
 validators, sign S + 1 and S + 2; from then on every block H decides the set that signs H + 2
 under the staking rules, as on a new network.
+
+If the candidate is usable at S + 1, expect it to sign S + 3. If a handover stalls at H + 2,
+the lander can use the signed H + 1 tip commit that CometBFT returns with `canonical: false`.
+The commit still has to certify H + 1 with more than 2/3 of the fallback signing power.
 
 The lander reads no Unzen state: the start write already required closed, fully proven Unzen
 proposals, so the first landing is built from S like any other once blocks above it are decided.
