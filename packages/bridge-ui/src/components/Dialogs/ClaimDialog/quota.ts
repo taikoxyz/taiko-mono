@@ -4,7 +4,7 @@ import {
   type ClaimAttempt,
   ClaimQuotaVerdict,
   getClaimQuotaVerdict,
-  isClaimBlockedByQuota,
+  isClaimRefusedByQuota,
 } from '$libs/bridge/checkQuota';
 import type { BridgeTransaction } from '$libs/bridge/types';
 
@@ -39,12 +39,12 @@ function isWalletRejection(error: unknown): boolean {
   return error instanceof BaseError && !!error.walk((cause) => cause instanceof UserRejectedRequestError);
 }
 
-export async function showQuotaToastIfClaimIsBlocked(
+export async function showQuotaToastIfClaimIsRefused(
   bridgeTx: BridgeTransaction,
   { showQuotaReachedToast, onQuotaCheckError }: QuotaToastDeps,
 ): Promise<boolean> {
   try {
-    if (await isClaimBlockedByQuota(bridgeTx)) {
+    if (await isClaimRefusedByQuota(bridgeTx)) {
       showQuotaReachedToast();
       return true;
     }
@@ -66,7 +66,7 @@ export async function showQuotaToastForClaimError(
     return true;
   }
 
-  return showQuotaToastIfClaimIsBlocked(bridgeTx, deps);
+  return showQuotaToastIfClaimIsRefused(bridgeTx, deps);
 }
 
 /**

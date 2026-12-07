@@ -4,7 +4,7 @@ import { type Address, BaseError, getAddress, UserRejectedRequestError, zeroAddr
 import {
   ClaimQuotaVerdict,
   getClaimQuotaVerdict,
-  isClaimBlockedByQuota,
+  isClaimRefusedByQuota,
   QUOTA_READ_TIMEOUT_MS,
 } from '$libs/bridge/checkQuota';
 import { type BridgeTransaction, MessageStatus } from '$libs/bridge/types';
@@ -17,7 +17,7 @@ import { claimWithQuotaGuard, showQuotaToastForClaimError } from './quota';
 
 vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$libs/bridge/checkQuota')>()),
-  isClaimBlockedByQuota: vi.fn(),
+  isClaimRefusedByQuota: vi.fn(),
   getClaimQuotaVerdict: vi.fn(),
 }));
 // For the tests that run the real check against mocked destination reads
@@ -164,7 +164,7 @@ describe('claimWithQuotaGuard', () => {
 
 describe('showQuotaToastForClaimError', () => {
   beforeEach(() => {
-    vi.mocked(isClaimBlockedByQuota).mockReset();
+    vi.mocked(isClaimRefusedByQuota).mockReset();
   });
 
   it('surfaces directly decoded quota errors without another quota read', async () => {
@@ -174,11 +174,11 @@ describe('showQuotaToastForClaimError', () => {
     await expect(showQuotaToastForClaimError(quotaError, bridgeTx(), { showQuotaReachedToast })).resolves.toBe(true);
 
     expect(showQuotaReachedToast).toHaveBeenCalledOnce();
-    expect(isClaimBlockedByQuota).not.toHaveBeenCalled();
+    expect(isClaimRefusedByQuota).not.toHaveBeenCalled();
   });
 
   it('surfaces wrapped retry failures when quota is currently exhausted', async () => {
-    vi.mocked(isClaimBlockedByQuota).mockResolvedValue(true);
+    vi.mocked(isClaimRefusedByQuota).mockResolvedValue(true);
     const showQuotaReachedToast = vi.fn();
     const retryError = { cause: { data: { errorName: 'B_RETRY_FAILED' } } };
 
@@ -189,7 +189,7 @@ describe('showQuotaToastForClaimError', () => {
 
   it('never reports a wallet rejection as a quota failure', async () => {
     // A final retry the quota cannot deliver, turned down at the wallet: the rejection is the answer
-    vi.mocked(isClaimBlockedByQuota).mockResolvedValue(true);
+    vi.mocked(isClaimRefusedByQuota).mockResolvedValue(true);
     const showQuotaReachedToast = vi.fn();
     const rejection = new UserRejectedRequestError(new Error('rejected'));
 
@@ -201,11 +201,11 @@ describe('showQuotaToastForClaimError', () => {
     ).resolves.toBe(false);
 
     expect(showQuotaReachedToast).not.toHaveBeenCalled();
-    expect(isClaimBlockedByQuota).not.toHaveBeenCalled();
+    expect(isClaimRefusedByQuota).not.toHaveBeenCalled();
   });
 
   it('returns false for non-quota errors when quota is available', async () => {
-    vi.mocked(isClaimBlockedByQuota).mockResolvedValue(false);
+    vi.mocked(isClaimRefusedByQuota).mockResolvedValue(false);
     const showQuotaReachedToast = vi.fn();
 
     await expect(
@@ -274,7 +274,7 @@ describe('claimWithQuotaGuard against the destination quota', () => {
 
   beforeEach(async () => {
     const actual = await vi.importActual<typeof import('$libs/bridge/checkQuota')>('$libs/bridge/checkQuota');
-    vi.mocked(isClaimBlockedByQuota).mockReset().mockImplementation(actual.isClaimBlockedByQuota);
+    vi.mocked(isClaimRefusedByQuota).mockReset().mockImplementation(actual.isClaimRefusedByQuota);
     vi.mocked(getClaimQuotaVerdict).mockReset().mockImplementation(actual.getClaimQuotaVerdict);
     vi.mocked(readContract).mockReset();
   });
@@ -330,6 +330,19 @@ describe('claimWithQuotaGuard against the destination quota', () => {
     const proceeding = await guard(tx, false, true);
     expect(proceeding.showQuotaReachedToast).not.toHaveBeenCalled();
     expect(proceeding.claim).toHaveBeenCalledOnce();
+  });
+
+  it('does not put a failed claim above the maximum down to a quota that will refill', async () => {
+    // The vault's shortfall never fails the claim transaction, so a failure has another cause,
+    // and waiting for the quota would not help
+    mockDestination({ [L1_BRIDGED]: 99n }, L1_BRIDGED, 99n);
+    const tx = erc20Tx({ message: { ...erc20Tx().message!, fee: 0n, gasLimit: 0 } });
+    const showQuotaReachedToast = vi.fn();
+
+    await expect(
+      showQuotaToastForClaimError(new Error('insufficient funds for gas'), tx, { showQuotaReachedToast }),
+    ).resolves.toBe(false);
+    expect(showQuotaReachedToast).not.toHaveBeenCalled();
   });
 
   it('keeps a first ERC20 claim the quota will cover once refilled waiting, warned or not', async () => {

@@ -9,6 +9,7 @@ import { chains } from '$libs/chain';
 import { ProcessingFeeMethod } from '$libs/fee';
 import type { NFT, Token } from '$libs/token';
 import { isSameNFT, tokensAreSame } from '$libs/token/tokenIdentity';
+import { connectedSourceChain } from '$stores/network';
 
 import { type BridgeType, BridgeTypes } from './types';
 
@@ -62,7 +63,7 @@ export const erc20SendPlan = writable<Maybe<ERC20SendPlan>>(null);
 
 // The destination chain's withdrawal quota for the selected token on the selected route, as
 // last read. Null when the route has no quota manager, the token is not rate-limited, or no
-// read has answered yet. Cleared with the selection, like the send plan below
+// read has answered yet. Cleared with the selection, like the send plan below, and with the route
 export const quotaLimits = writable<Maybe<QuotaLimits>>(null);
 export const checkingQuota = writable<boolean>(false);
 
@@ -80,6 +81,13 @@ selectedToken.subscribe((token) => {
   }
   plannedFor = token;
 });
+
+// A quota is read for one route too. A route change normally sends the wizard back to the amount
+// form, which reads it afresh, but no step may go on showing the previous route's quota meanwhile.
+// The route is a string, so a chain object rebuilt with the same id changes nothing
+derived([connectedSourceChain, destNetwork], ([src, dest]) => `${src?.id}:${dest?.id}`).subscribe(() =>
+  quotaLimits.set(null),
+);
 
 // Derived state
 export const bridgeService = derived(selectedToken, (token) => (token ? bridges[token.type] : null));

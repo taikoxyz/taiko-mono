@@ -9,10 +9,14 @@ import { vi } from 'vitest';
 vi.mock('$bridgeConfig');
 vi.mock('@wagmi/core');
 
+import type { Chain } from 'viem';
+
 import { QuotaStatus } from '$libs/bridge/checkQuota';
 import { type Token, TokenType } from '$libs/token';
+import { connectedSourceChain } from '$stores/network';
 
 import {
+  destNetwork,
   enteredAmount,
   erc20SendPlan,
   gasLimitZero,
@@ -115,6 +119,26 @@ describe('quotaStatus', () => {
     expect(get(quotaLimits)).toEqual(limits);
 
     selectedToken.set(usdt);
+    expect(get(quotaLimits)).toBeNull();
+  });
+
+  it('drops the quota of a route the user has moved away from, wherever the move was made', () => {
+    const chain = (id: number) => ({ id }) as Chain;
+    selectedToken.set(usdc);
+    connectedSourceChain.set(chain(167000));
+    destNetwork.set(chain(1));
+    quotaLimits.set(limits);
+
+    // The same route, rebuilt
+    connectedSourceChain.set(chain(167000));
+    destNetwork.set(chain(1));
+    expect(get(quotaLimits)).toEqual(limits);
+
+    destNetwork.set(chain(2));
+    expect(get(quotaLimits)).toBeNull();
+
+    quotaLimits.set(limits);
+    connectedSourceChain.set(chain(3));
     expect(get(quotaLimits)).toBeNull();
   });
 });

@@ -181,13 +181,15 @@ async function readQuotaLimits(
     readContract(config, { ...read, functionName: 'tokenQuota', args: [quotaToken.address] }),
     readContract(config, { ...read, functionName: 'availableQuota', args: [quotaToken.address, 0n] }),
   ]);
-  const [, max] = tokenQuota as readonly [number, bigint, bigint];
+  // The public getter of `struct Quota { uint48 updatedAt; uint104 quota; uint104 available; }`,
+  // which viem decodes positionally. Typed by the ABI rather than cast
+  const [, max] = tokenQuota;
 
   // QuotaManager treats a zero quota as "not rate-limited"
   if (max === 0n) return null;
   // Two reads may land on different blocks; the contract never reports more than the maximum
   return {
-    available: (available as bigint) < max ? (available as bigint) : max,
+    available: available < max ? available : max,
     max,
     exactAmount: quotaToken.exactAmount,
   };
@@ -359,14 +361,17 @@ export async function getClaimQuotaVerdict(
 }
 
 /**
- * @dev Whether the destination quota stands in the way of a claim or retry of `bridgeTx`, under
- *      either verdict: what explains a failed attempt as a quota failure.
+ * @dev Whether the destination quota refuses a claim or retry of `bridgeTx` now: what explains a
+ *      failed attempt as a quota failure. A first ERC20 claim above the maximum is not refused
+ *      this way. The vault's shortfall fails only the delivery and leaves the message RETRIABLE,
+ *      so it never makes the claim transaction fail, and waiting for the quota would not help.
  * @param bridgeTx The transfer that was claimed or retried
  * @param attempt What was sent
- * @return blocked_ False when no quota applies or the charge fits the quota available now
+ * @return refused_ False when no quota applies, the charge fits the quota available now, or the
+ *         claim is a first ERC20 claim above the maximum
  */
-export async function isClaimBlockedByQuota(bridgeTx: BridgeTransaction, attempt: ClaimAttempt = {}): Promise<boolean> {
-  return (await getClaimQuotaVerdict(bridgeTx, attempt)) !== ClaimQuotaVerdict.ALLOWED;
+export async function isClaimRefusedByQuota(bridgeTx: BridgeTransaction, attempt: ClaimAttempt = {}): Promise<boolean> {
+  return (await getClaimQuotaVerdict(bridgeTx, attempt)) === ClaimQuotaVerdict.REFUSED;
 }
 
 /**
