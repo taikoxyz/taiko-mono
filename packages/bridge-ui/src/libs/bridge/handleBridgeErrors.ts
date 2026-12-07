@@ -8,6 +8,7 @@ import {
   InsufficientAllowanceError,
   InvalidMessageError,
   PermitBridgeError,
+  QuotaExceededError,
   SendERC20Error,
   SendMessageError,
   TransactionTimeoutError,
@@ -69,6 +70,12 @@ export const handleBridgeError = (error: Error) => {
       warningToast({
         title: get(t)('bridge.errors.bridge_paused.title'),
         message: get(t)('bridge.errors.bridge_paused.message'),
+      });
+      break;
+    case error instanceof QuotaExceededError:
+      errorToast({
+        title: get(t)('bridge.errors.quota_exceeded.title'),
+        message: get(t)('bridge.errors.quota_exceeded.message'),
       });
       break;
     case error instanceof InvalidMessageError:

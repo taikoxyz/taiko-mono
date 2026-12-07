@@ -7,6 +7,9 @@
  * The confirmation copy is direction-aware for the same reason it is chain-aware: an
  * L2 -> L1 transfer is claimed on L1, hours later, not "on Taiko" in "a few minutes".
  */
+// The suite runs on the shared wagmi mock (src/tests/setup.ts): its readContract is a spy, and its
+// config never starts a wallet connector, which would reach out to the WalletConnect relay
+import { readContract } from '@wagmi/core';
 import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { vi } from 'vitest';
@@ -78,6 +81,25 @@ vi.mock('$stores/pendingTransactions', () => ({
   pendingTransactions: { add: (...args: unknown[]) => waitForReceipt(...args) },
 }));
 vi.mock('$libs/bridge/handleBridgeErrors', () => ({ handleBridgeError: vi.fn() }));
+// The destination quota re-read before sending, scripted per test; no quota unless a test sets one
+const getQuotaLimits = vi.fn();
+vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$libs/bridge/checkQuota')>()),
+  getQuotaLimits: (...args: unknown[]) => getQuotaLimits(...args),
+}));
+// The route under test, given a quota manager so the real lookup can run against it
+vi.mock('$bridgeConfig', async (importOriginal) => {
+  const original = await importOriginal<typeof import('$bridgeConfig')>();
+  return {
+    ...original,
+    routingContractsMap: {
+      ...original.routingContractsMap,
+      1: {
+        2: { ...original.routingContractsMap[1][2], quotaManagerAddress: '0x1000010000000000000000000000000000000006' },
+      },
+    },
+  };
+});
 // The wallet lookup, scripted per test: it resolves to the client that signs
 const connectWallet = vi.fn();
 vi.mock('$libs/util/getConnectedWallet', () => ({
@@ -109,12 +131,14 @@ import {
   erc20SendPlan,
   gasLimitZero,
   processingFee,
+  quotaLimits,
   recipientAddress,
   selectedNFTs,
   selectedToken,
 } from '$components/Bridge/state';
 import { getBridgeArgs } from '$libs/bridge/getBridgeArgs';
-import { InsufficientAllowanceError, PermitBridgeError } from '$libs/error';
+import { handleBridgeError } from '$libs/bridge/handleBridgeErrors';
+import { InsufficientAllowanceError, PermitBridgeError, QuotaExceededError } from '$libs/error';
 import { ETHToken, TokenType } from '$libs/token';
 import { ApprovalStatus } from '$libs/token/getTokenApprovalStatus';
 import { ALICE, BOB, L2_A_ADDRESSES } from '$mocks';
@@ -122,6 +146,9 @@ import { account } from '$stores/account';
 import { connectedSourceChain } from '$stores/network';
 
 import ConfirmationStep from './ConfirmationStep.svelte';
+
+const { getQuotaLimits: lookUpQuota, QUOTA_READ_TIMEOUT_MS } =
+  await vi.importActual<typeof import('$libs/bridge/checkQuota')>('$libs/bridge/checkQuota');
 
 const TX_HASH = `0x${'ab'.repeat(32)}`;
 
@@ -134,10 +161,14 @@ const MAX = 2n ** 256n - 1n;
 let target: HTMLElement;
 let component: { $destroy: () => void } | null = null;
 
-const flush = async () => {
-  await new Promise((resolve) => setTimeout(resolve, 0));
+/** Lets `ms` pass, on the test clock when one is installed */
+const wait = async (ms: number) => {
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(ms);
+  else await new Promise((resolve) => setTimeout(resolve, ms));
   await tick();
 };
+
+const flush = () => wait(0);
 
 const startBridge = async () => {
   (target.querySelector('[data-testid="stub-bridge"]') as HTMLButtonElement).click();
@@ -166,6 +197,8 @@ beforeEach(() => {
   selectedNFTs.set(null);
   erc20SendPlan.set(null);
   approveToken.mockResolvedValue(TX_HASH);
+  getQuotaLimits.mockResolvedValue(null);
+  quotaLimits.set(null);
 
   target = document.createElement('div');
   document.body.appendChild(target);
@@ -176,6 +209,8 @@ afterEach(() => {
   component?.$destroy();
   component = null;
   target.remove();
+  vi.useRealTimers();
+  vi.mocked(readContract).mockReset();
 });
 
 describe('the local record of a sent bridge', () => {
@@ -438,5 +473,156 @@ describe('after a failed ERC20 bridge', () => {
     await flush();
 
     expect(readApprovalStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe('the destination quota, read again before sending', () => {
+  // The transfer under test is 5 wei of ETH with a 1 wei fee: the claim consumes 6 wei of quota
+
+  it('refuses a transfer above the maximum quota before anything is signed', async () => {
+    getQuotaLimits.mockResolvedValue({ available: 5n, max: 5n, exactAmount: true });
+
+    await startBridge();
+
+    expect(getQuotaLimits).toHaveBeenCalledWith({ token: ETHToken, srcChainId: 2, destChainId: 1 });
+    expect(connectWallet).not.toHaveBeenCalled();
+    expect(sendBridge).not.toHaveBeenCalled();
+    expect(vi.mocked(handleBridgeError).mock.calls[0][0]).toBeInstanceOf(QuotaExceededError);
+    // Published, so the steps behind this one show the refusal on the way back
+    expect(get(quotaLimits)).toEqual({ available: 5n, max: 5n, exactAmount: true });
+    expect(target.querySelector('[data-testid="stub-flags"]')?.getAttribute('data-bridging')).toBe('false');
+  });
+
+  it('sends a transfer the user was already warned is above the available quota', async () => {
+    // What the review step read and showed
+    quotaLimits.set({ available: 1n, max: 6n, exactAmount: true });
+    getQuotaLimits.mockResolvedValue({ available: 1n, max: 6n, exactAmount: true });
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+    await tick();
+    expect(target.textContent).toContain('bridge.alerts.quota_exceeds_available');
+
+    await startBridge();
+
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+    expect(handleBridgeError).not.toHaveBeenCalled();
+  });
+
+  it('shows a shortage the final read is the first to find before signing, and sends on the next click', async () => {
+    // The review step saw enough quota; another withdrawal used it up before Bridge was clicked
+    quotaLimits.set({ available: 6n, max: 6n, exactAmount: true });
+    getQuotaLimits.mockResolvedValue({ available: 1n, max: 6n, exactAmount: true });
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+    await tick();
+    expect(target.textContent).not.toContain('bridge.alerts.quota_exceeds_available');
+
+    await startBridge();
+
+    expect(connectWallet).not.toHaveBeenCalled();
+    expect(sendBridge).not.toHaveBeenCalled();
+    expect(target.textContent).toContain('bridge.alerts.quota_exceeds_available');
+    expect(target.querySelector('[data-testid="stub-flags"]')?.getAttribute('data-bridging')).toBe('false');
+
+    // The transfer stays available: the next click goes ahead with it
+    await startBridge();
+
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+    expect(handleBridgeError).not.toHaveBeenCalled();
+  });
+
+  it('pauses again for a shortage that returns after a declined signature', async () => {
+    // The screen showed enough quota for the 6 wei claim
+    quotaLimits.set({ available: 6n, max: 6n, exactAmount: true });
+    await tick();
+
+    // First click: the quota has dropped to 1, so the warning is shown and nothing is sent
+    getQuotaLimits.mockResolvedValueOnce({ available: 1n, max: 6n, exactAmount: true });
+    await startBridge();
+    expect(sendBridge).not.toHaveBeenCalled();
+
+    // Second click: it has refilled, so the send goes ahead, and the user declines to sign.
+    // The screen now shows enough quota again
+    getQuotaLimits.mockResolvedValueOnce({ available: 6n, max: 6n, exactAmount: true });
+    sendBridge.mockRejectedValueOnce(new Error('User rejected the request.'));
+    await startBridge();
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+    expect(target.textContent).not.toContain('bridge.alerts.quota_exceeds_available');
+
+    // Third click: it has dropped again. That is new on this screen, so it pauses again
+    getQuotaLimits.mockResolvedValueOnce({ available: 1n, max: 6n, exactAmount: true });
+    await startBridge();
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+    expect(target.textContent).toContain('bridge.alerts.quota_exceeds_available');
+  });
+
+  it('pauses when the warning on screen is replaced by a more severe one', async () => {
+    // A canonical token held by the source vault: the screen warns only that the quota must refill
+    selectedToken.set(usdc as never);
+    enteredAmount.set(BigInt(6));
+    quotaLimits.set({ available: 1n, max: 10n, exactAmount: false });
+    await tick();
+    expect(target.textContent).toContain('bridge.alerts.quota_exceeds_available');
+
+    // The maximum has dropped below the amount: a refill alone no longer covers it
+    getQuotaLimits.mockResolvedValue({ available: 1n, max: 5n, exactAmount: false });
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+    await startBridge();
+
+    expect(sendBridge).not.toHaveBeenCalled();
+    expect(target.textContent).toContain('bridge.alerts.quota_may_exceed_max');
+
+    // The same warning on the next click: the user is going ahead with it
+    await startBridge();
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a transfer above the maximum when a transfer fee could bring it within', async () => {
+    // A canonical token held by the source vault, which sends what it received after the fee
+    selectedToken.set(usdc as never);
+    enteredAmount.set(BigInt(6));
+    quotaLimits.set({ available: 5n, max: 5n, exactAmount: false });
+    getQuotaLimits.mockResolvedValue({ available: 5n, max: 5n, exactAmount: false });
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+
+    await startBridge();
+
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+    expect(handleBridgeError).not.toHaveBeenCalled();
+  });
+
+  it('does not count the fee of a zero gas limit message, which carries none', async () => {
+    gasLimitZero.set(true);
+    getQuotaLimits.mockResolvedValue({ available: 5n, max: 5n, exactAmount: true });
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+
+    await startBridge();
+
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends when the quota cannot be read', async () => {
+    getQuotaLimits.mockRejectedValue(new Error('rpc down'));
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+
+    await startBridge();
+
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops waiting for a quota read that never answers, and sends', async () => {
+    // viem's request timeout ends once the response headers arrive; a body that stalls after
+    // them leaves the read pending
+    vi.useFakeTimers();
+    getQuotaLimits.mockImplementation(lookUpQuota);
+    vi.mocked(readContract).mockReturnValue(new Promise(() => {}));
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+
+    await startBridge();
+    expect(readContract).toHaveBeenCalled();
+    expect(connectWallet).not.toHaveBeenCalled();
+
+    await wait(QUOTA_READ_TIMEOUT_MS);
+
+    expect(handleBridgeError).not.toHaveBeenCalled();
+    expect(sendBridge).toHaveBeenCalledTimes(1);
   });
 });
