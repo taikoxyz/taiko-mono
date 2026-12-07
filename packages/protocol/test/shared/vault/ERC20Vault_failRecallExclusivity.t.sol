@@ -42,7 +42,6 @@ contract TestERC20Vault_failRecallExclusivity is CommonTest {
         tSignalService = deployLinkedSignalService(eSignalService, deployer);
         tBridge = _deployBridge(tSignalService);
         tVault = deployERC20Vault();
-        register("bridged_erc20", address(new BridgedERC20(address(tVault))));
     }
 
     /// @dev The reported scenario with tokens: the delivery fails on Taiko, the holder fails the

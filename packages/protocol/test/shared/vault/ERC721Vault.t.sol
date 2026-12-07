@@ -23,8 +23,6 @@ contract TestERC721Vault is CommonTest {
         );
         eVault = deployERC721Vault();
 
-        register("bridged_erc721", address(new BridgedERC721(address(eVault))));
-
         vm.deal(Alice, 100 ether);
         vm.deal(Bob, 100 ether);
     }
@@ -35,7 +33,6 @@ contract TestERC721Vault is CommonTest {
         tBridge = new PrankDestBridge(tVault);
 
         register("bridge", address(tBridge));
-        register("bridged_erc721", address(new BridgedERC721(address(tVault))));
 
         vm.deal(address(tBridge), 100 ether);
     }
@@ -624,9 +621,19 @@ contract TestERC721Vault is CommonTest {
         // Upgrade the implementation of that contract
         // so that it supports now the 'helloWorld' call
         BridgedERC721_WithHelloWorld newBridgedContract =
-            new BridgedERC721_WithHelloWorld(address(resolver));
+            new BridgedERC721_WithHelloWorld(address(tVault));
+
+        // A bridged token deployed by the vault reads its implementation from its beacon, the
+        // vault, so the UUPS `upgradeTo` does not work on it, not even for its owner...
         vm.prank(deployer);
+        vm.expectRevert("Function must be called through active proxy");
         BridgedERC721(payable(deployedContract)).upgradeTo(address(newBridgedContract));
+
+        // ...it is upgraded by upgrading the vault to an implementation that names the new one.
+        // (Its owner could also point it at another beacon with `upgradeBeaconTo`.)
+        ERC721Vault newVaultImpl = new ERC721Vault(address(resolver), address(newBridgedContract));
+        vm.prank(deployer);
+        tVault.upgradeTo(address(newVaultImpl));
 
         try CanSayHelloWorld(deployedContract).helloWorld() {
         // It should support now this function call

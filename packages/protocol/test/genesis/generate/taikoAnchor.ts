@@ -227,6 +227,9 @@ async function generateContractConfigs(
         "UUPSUpgradeable",
         ["__self"],
     );
+    const baseVaultReferencesMap: any = getImmutableReference("BaseVault", [
+        "implementation",
+    ]);
     const taikoAnchorReferencesMap: any = Object.assign(
         {},
         getImmutableReference("Anchor", ["checkpointStore", "l1ChainId"]),
@@ -322,15 +325,6 @@ async function generateContractConfigs(
                             ethers.utils.toUtf8Bytes("signal_service"),
                         )]: addressMap.SignalService,
                         [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("bridged_erc20"),
-                        )]: addressMap.BridgedERC20Impl,
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("bridged_erc721"),
-                        )]: addressMap.BridgedERC721Impl,
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("bridged_erc1155"),
-                        )]: addressMap.BridgedERC1155Impl,
-                        [ethers.utils.hexlify(
                             ethers.utils.toUtf8Bytes("taiko"),
                         )]: addressMap.TaikoAnchor,
                     },
@@ -409,6 +403,13 @@ async function generateContractConfigs(
                             32,
                         ),
                     },
+                    {
+                        id: baseVaultReferencesMap.implementation.id,
+                        value: ethers.utils.hexZeroPad(
+                            addressMap.BridgedERC20Impl,
+                            32,
+                        ),
+                    },
                 ]),
                 addressMap,
             ),
@@ -476,6 +477,13 @@ async function generateContractConfigs(
                             32,
                         ),
                     },
+                    {
+                        id: baseVaultReferencesMap.implementation.id,
+                        value: ethers.utils.hexZeroPad(
+                            addressMap.BridgedERC721Impl,
+                            32,
+                        ),
+                    },
                 ]),
                 addressMap,
             ),
@@ -517,6 +525,13 @@ async function generateContractConfigs(
                         id: essentialContractReferencesMap.__resolver.id,
                         value: ethers.utils.hexZeroPad(
                             addressMap.SharedResolver,
+                            32,
+                        ),
+                    },
+                    {
+                        id: baseVaultReferencesMap.implementation.id,
+                        value: ethers.utils.hexZeroPad(
+                            addressMap.BridgedERC1155Impl,
                             32,
                         ),
                     },
