@@ -214,6 +214,8 @@
 
     if (!key || !isToken(token) || !srcChainId || !destChainId) {
       $checkingQuota = false;
+      // Nothing is read for this selection, so MAX has nothing to wait for
+      pendingQuotaRead = Promise.resolve();
       return;
     }
 
