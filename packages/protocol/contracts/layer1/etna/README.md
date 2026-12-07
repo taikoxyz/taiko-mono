@@ -1,12 +1,6 @@
 # Etna contracts
 
-Etna is a proof-of-stake validity rollup. TAIKO stakers bonded on L2, or a DAO fallback key set when
-their stake cannot sign, order and finalize L2 blocks with stock CometBFT; anyone can land a proven
-batch on L1, and L1 recognizes only landed checkpoints. These are its L1 Inbox, its L2 staking
-contract `EtnaStaking` and the other L2 changes listed under
-[Anchorless L2 contracts](#anchorless-l2-contracts). Section numbers refer to the
-[Etna PoS + ZK design specification][spec]; appendix A is its encodings and appendix B its storage
-layout.
+Section numbers refer to the [Etna specification][spec].
 
 ## Contracts
 
@@ -30,57 +24,11 @@ L2 and shared, under `contracts/`:
 - `layer2/etna/libs/LibCometVote.sol`: `chainDomain`, the 48-byte CometBFT `chain_id` and the
   CometBFT v0.40.1 vote sign bytes that double-sign evidence is checked against (3.1, 4.1,
   appendix A).
-- `shared/signal/EtnaSignalService.sol`: the root-only SignalService that L1 and L2 share (see
-  [Anchorless L2 contracts](#anchorless-l2-contracts)).
+- `shared/signal/EtnaSignalService.sol`: the root-only SignalService that L1 and L2 share; the
+  immutable `usesBeaconRoots` is false on L1 and true on L2.
 - `shared/etna/LibEtnaKeys.sol`: 33-byte secp256k1 key decompression, `ckAddr` and 65-byte low-s
   signature recovery, for staking registration and double-sign checks and for the Inbox's fallback
   key checks (4.1, 4.3, appendix A).
-
-## EtnaInbox
-
-- `init(params)`: owner only, sent through `upgradeToAndCall` from the bootstrap implementation.
-  Its checks are no proof that every historic mapping key is empty; bootstrap creation and
-  privileged upgrade history must also be checked.
-- `land(input, leaves, proof)`: the spec 6.1 reference Solidity, check for check. The reference's
-  `isValidLanding(p)` is the written-record check: these contracts have no verifier-failure
-  rollback, so no written record is voided.
-
-`land`, `recover`, `invalidateRecoveryNonce`, `setOrigin`, `scheduleRules`, `scheduleStop`,
-`setFallbackKeys`, `setMinTotalStake`, `saveForcedInclusion` and `sweepProtocolFees` share one
-reentrancy lock. Pause affects none of the Inbox's entry points (spec 1 requires this for `land` and
-`saveForcedInclusion`). Only `saveForcedInclusion` accepts ETH; `upgradeToAndCall` rejects it too.
-If a landing changes `c` after recovery is authorized, recheck the recovery conditions and seek
-fresh authorization for the current tuple. Maintain an accepted proof combination covering the
-required rulesets throughout.
-
-## EtnaStaking
-
-`EtnaStaking` is an upgradeable L2 proxy whose owner is the DAO's execution address on L2. Its stake
-is bridged TAIKO, the immutable `token`. Every parameter is an immutable that the constructor
-checks: the L1 chain id and `inbox`, the Etna Inbox proxy, which the double-sign chain domain binds;
-`vpUnit` at least 867,361,738 and `minStake` at least `vpUnit`; `nMax` in [1, 128];
-1 ≤ `missLimit` ≤ `missReleaseLimit` ≤ 65,535; `missSlashBps` and `forfeitBps` in [1, 10,000];
-`slashBountyBps` below 10,000; `withdrawalDelay` in [1, 2^48) L2 blocks; and a non-zero `slashSink`
-other than `token` (`SlashSinkIsToken`), since a bridged token may refuse transfers to its own
-address, which would make every slash, forfeiture and penalty revert.
-
-- No entry point is affected by pause, `onBlockStart` included.
-- On a new network both `EtnaStaking` and its token are genesis predeploys: the staking proxy at
-  `getConstantAddress(chainId, 10003)` and its implementation at
-  `getConstantAddress("0" + chainId, 10003)`, the bridged TAIKO proxy and implementation at
-  `getConstantAddress(chainId, 7)` and `getConstantAddress("0" + chainId, 7)`. On chain 167001 these
-  are `0x1670010000000000000000000000000000010003`, `0x0167001000000000000000000000000000010003`,
-  `0x1670010000000000000000000000000000000007` and `0x0167001000000000000000000000000000000007`.
-  The EL, the nodes and both guests build in the staking proxy address for the L2 chain id, and the
-  Inbox's config hash commits it. A switching network deploys `EtnaStaking` instead.
-- The bridged TAIKO predeploy is `BridgedTaikoToken`, which the L2 ERC20Vault maps to the L1 TAIKO
-  token given to the genesis builder. Its `canonical()` is a constant that reports mainnet TAIKO
-  (`0x10dea67478c5F8C5E2D90e5E9B26dBe60c54d800` on chain 1) on every chain, devnets included; on a
-  devnet, read the ERC20Vault's mapping for the L1 token.
-- A devnet genesis may premint bridged TAIKO to test stakers. That TAIKO is unbacked, since no L1
-  TAIKO is locked for it, and the staking contract counts it at face value. The generator writes a
-  premint only with `etna.devnet` set, refuses that flag on chains 167000, 167009 and 167013, and
-  caps the premint at TAIKO's 10^27 supply.
 
 ## Choices the spec leaves open
 
@@ -105,8 +53,7 @@ address, which would make every slash, forfeiture and penalty revert.
 - `onBlockStart` adds up the penalties of one call and sends them to `slashSink` in one transfer,
   made last. A failing transfer reverts the whole call, which is the spec's failure path.
 - `withdrawalDelay ≥ U + 2 + the evidence window` is a deployment bound that no contract checks,
-  since no single contract sees both U and the delay: the genesis generator and builder check it,
-  from U and an explicit evidence window in L2 blocks.
+  since no single contract sees both U and the delay.
 - Evidence votes have type 1 or 2, a height in [1, 2^63), a round below 2^31 and a 65-byte low-s
   signature with V in {0, 1}. Their timestamp seconds are an int64 and their nanoseconds an int32,
   each with any value and no range check, so double-sign evidence is accepted even at a timestamp
@@ -119,38 +66,6 @@ address, which would make every slash, forfeiture and penalty revert.
   gas, fits EIP-7825's 2^24 per-transaction gas cap. The cap is an immutable while the calldata
   price is not: a higher floor fits fewer blocks, so leave headroom; a landing of one block carries
   no leaves and always fits.
-
-## Storage
-
-- Inbox: appendix B exactly. The named slots are 258, 268–274, 278–282, 285, 290, 292 and 293;
-  reserved slots 283, 284, 286–289 and 291 are never read or written, slot 275 holds the fallback
-  key list, and slots 251–257, 259–267, 276 and 277 are unused padding. Each slot-285 mapping value
-  has three words: the packed parent/generation/head, the EL hash and the Comet hash. The record's
-  `head` is the forced-inclusion cursor at that height (the spec's "FI cursor"); the Inbox queue
-  head (slot 281) equals it once that height is the checkpoint. Each slot-290 origin has five words:
-  the start height, the L1 block, its timestamp, the fallback key hash and the slot 282 word as it
-  was when the record was written, packed the same way: `forcedInclusionDelay` in bits 0–47 and
-  `maxAnchorAge` in bits 48–95. Nodes and guests take a generation's two values from that word,
-  never from slot 282, which only an Inbox upgrade rewrites and which reaches blocks only through
-  the next origin record written.
-- EtnaStaking: the ERC-7201 namespace `taiko.etna.staking` with base T =
-  `0x5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19e00`. Nodes and guests read only
-  `snapshotHeight`, the whole word at T; `snapshotTotalStake` at T + 1; the key-to-seat mapping at
-  T + 2, whose element for a key is at `keccak256(abi.encode(ckAddr, T + 2))` and packs [holdsSeat,
-  seat]; and the 128 snapshot seat records, record s at T + 3 + 2s (`ckX`) and T + 4 + 2s
-  ([ckPrefix, power]) whatever `nMax` is. On a switching network they also check the proxy's
-  EIP-1967 implementation slot at S. The rest of the namespace, from T + 259 on, is the contract's
-  own.
-- Packed words lay out their fields from the least-significant bit. Every field of an Inbox packed
-  word takes 48 bits. Of the `EtnaStaking` words above, the key-to-seat element packs `holdsSeat`
-  and `seat` in 8 bits each and record word 2 packs `ckPrefix` in 8 bits and `power` in 64. A value
-  too wide for one of these fields reverts. `EtnaStaking`'s own state, from T + 259 on, uses other
-  widths.
-- The machine-readable layout is the `layout` section of `testdata/etna_vectors/vectors.json` for
-  the Inbox (every slot, mapping derivation and packing table) and its `staking_layout` section for
-  `EtnaStaking`; `EtnaVectors.t.sol` and `EtnaStakingVectors.t.sol` check the contracts against
-  them. `impl/EtnaInbox_Layout.sol` and `layer2/etna/EtnaStaking_Layout.sol` are generated by
-  `pnpm layout:l1` and `pnpm layout:l2`.
 
 ## Deployment
 
@@ -173,24 +88,40 @@ forge script $S --sig 'deployInboxProxy()' --rpc-url "$L1_RPC" --broadcast
 forge script $S --sig 'deployInbox()' --rpc-url "$L1_RPC" --broadcast
 ```
 
-The L2 genesis of a new network needs the Etna L2 predeploys. Start from
-`test/genesis/data/genesis_config_etna.js`, the example for chain 167001: set `chainId` to the L2
-chain id, `l1ChainId`, `usesBeaconRoots` to `true` (an `etna` block makes the L2 SignalService the
-`EtnaSignalService`; every block after genesis is an Etna block with a nonzero EIP-4788 root, so it
-then accepts no checkpoint; the golden touch key is public, and `false` would keep the checkpoint
-store open and never read EIP-4788),
-`remoteSignalService` to SIGNAL_SERVICE, and the `etna` block. It holds INBOX_PROXY as `inbox`, the
-L1 TAIKO token as `l1TaikoToken`, the staking owner (the DAO's execution address on L2), the slash
-sink, every staking parameter as a decimal string, `unsettledLimit` (U) and `evidenceWindowBlocks`.
-The example uses the reference values `minStake` 1,000,000 TAIKO (10^24 base units), `vpUnit` 10^9
-and `nMax` 128, `slashBountyBps` and `forfeitBps` 1,000, U 151,200, a 151,200-block evidence
-window and `withdrawalDelay` 302,402 L2 blocks, U + 2 + the window. Its `missLimit` 3,600,
-`missSlashBps` 1,000 and `missReleaseLimit` 10,800, which the shared vectors also use, are not the
-specification's references, 21,600 (about one day at 4 s blocks), 100 and 64,800 (about three days).
-The generator refuses a `withdrawalDelay` below
-`unsettledLimit + 2 + evidenceWindowBlocks` and everything the `EtnaStaking` constructor would
-refuse. Then run `GENESIS_CONFIG=<config> pnpm genesis:gen` and build the genesis from the base
-JSON:
+`FOUNDRY_PROFILE=layer1 forge test --match-path test/layer1/etna/DeployEtnaDevnet.t.sol` runs the
+script end to end.
+
+The L2 genesis of a new network needs the Etna L2 predeploys:
+
+- `EtnaStaking` and its token are genesis predeploys: the staking proxy at
+  `getConstantAddress(chainId, 10003)` and its implementation at
+  `getConstantAddress("0" + chainId, 10003)`, the bridged TAIKO proxy and implementation at
+  `getConstantAddress(chainId, 7)` and `getConstantAddress("0" + chainId, 7)`. On chain 167001 these
+  are `0x1670010000000000000000000000000000010003`, `0x0167001000000000000000000000000000010003`,
+  `0x1670010000000000000000000000000000000007` and `0x0167001000000000000000000000000000000007`.
+  The EL, the nodes and both guests build in the staking proxy address for the L2 chain id, and the
+  Inbox's config hash commits it. A switching network deploys `EtnaStaking` instead.
+- The bridged TAIKO predeploy is `BridgedTaikoToken`, which the L2 ERC20Vault maps to the L1 TAIKO
+  token given to the genesis builder. Its `canonical()` is a constant that reports mainnet TAIKO
+  (`0x10dea67478c5F8C5E2D90e5E9B26dBe60c54d800` on chain 1) on every chain, devnets included; on a
+  devnet, read the ERC20Vault's mapping for the L1 token.
+- A devnet genesis (`etna.devnet`) may premint bridged TAIKO to test stakers. That TAIKO is
+  unbacked, since no L1 TAIKO is locked for it, and the staking contract counts it at face value.
+
+Start from `test/genesis/data/genesis_config_etna.js`, the example for chain 167001: set `chainId`
+to the L2 chain id, `l1ChainId`, `usesBeaconRoots` to `true` (an `etna` block makes the L2
+SignalService the `EtnaSignalService`; every block after genesis is an Etna block with a nonzero
+EIP-4788 root, so it then accepts no checkpoint; the golden touch key is public, and `false` would
+keep the checkpoint store open and never read EIP-4788), `remoteSignalService` to SIGNAL_SERVICE,
+and the `etna` block. It holds INBOX_PROXY as `inbox`, the L1 TAIKO token as `l1TaikoToken`, the
+staking owner (the DAO's execution address on L2), the slash sink, every staking parameter as a
+decimal string, `unsettledLimit` (U) and `evidenceWindowBlocks`. The example uses the reference
+values `minStake` 1,000,000 TAIKO (10^24 base units), `vpUnit` 10^9 and `nMax` 128, `slashBountyBps`
+and `forfeitBps` 1,000, U 151,200, a 151,200-block evidence window and `withdrawalDelay` 302,402 L2
+blocks, U + 2 + the window. Its `missLimit` 3,600, `missSlashBps` 1,000 and `missReleaseLimit`
+10,800, which the shared vectors also use, are not the specification's references, 21,600 (about one
+day at 4 s blocks), 100 and 64,800 (about three days). Then run
+`GENESIS_CONFIG=<config> pnpm genesis:gen` and build the genesis from the base JSON:
 
 ```bash
 python3 script/layer2/build_etna_genesis.py --base <genesis.json> \
@@ -200,10 +131,8 @@ python3 script/layer2/build_etna_genesis.py --base <genesis.json> \
   --l1-taiko-token "$L1_TAIKO_TOKEN" --output <file>
 ```
 
-`pnpm genesis:test` (CI's genesis job) runs the builder on real generator output; its docstring
-(`--help`) lists what it checks. After booting the EL on the genesis, also check the
-SignalService proxy (`contractAddresses.SignalService` in the generated config) and the
-`EtnaStaking` proxy at block 0:
+After booting the EL on the genesis, check the SignalService proxy
+(`contractAddresses.SignalService` in the generated config) and the `EtnaStaking` proxy at block 0:
 
 ```bash
 # Must print true.
@@ -216,34 +145,23 @@ cast call --rpc-url "$L2_RPC" --block 0 "$ETNA_STAKING" 'inbox()(address)'
 (ETNA_UNSETTLED_LIMIT, 151,200 if unset, empty or zero), then upgrades and initializes the proxy
 with the fallback keys (ETNA_FALLBACK_KEYS) and ETNA_MIN_TOTAL_STAKE if the deployer owns it, or
 logs that call for the owner. Use the same U for the genesis and the Inbox: the config hash commits
-it, and the withdrawal bound depends on it. No contract checks two spec 11 bounds. The tooling
-checks that `withdrawalDelay` is at least U + 2 + the evidence window it is given, but the operator
-must choose a window that covers getting a double-sign report included through forced inclusion and
-detecting a bad landing and executing its rollback (suggested no less than seven days). The
-operator must also set `MAX_ANCHOR_AGE` above the L1 finality delay. That delay is the age
-the newest finalized L1 block reaches just before the next finalization while L1 finalizes on
-schedule (three epochs, 1152 s, on Ethereum), plus the deployment's allowance for slots missed at an
-epoch boundary and for nodes' delay in importing that finalization; `init` checks only the 1152 s
-floor, and on Ethereum 1152 s itself is too low. So that proposers can keep an anchor until the
-next multiple of 1,024 (CONS-3.3-4), a deployment also adds the time 1,024 blocks take (4,096 s at
-4-second blocks), with an allowance for slower blocks and for a proposer that picks an earlier
-finalized block (spec 11, PARAM-11-5); a value without this addition is valid, and anchors then move
-sooner, when they age out. `forfeitBps` is an explicit deployment input in [1,
-10,000], with no production default. The deployment manifest must also pin independent `C_CAP_MIN`
-and a conservative per-TAIKO `P_REF` in the same currency, with its source, haircut, expiry, review
-frequency and responsible owner, from which the DAO chooses `minTotalStake`. These are launch
-acceptance checks, not a price oracle or a consensus or signing gate; see SPEC 4.3, 4.4 and 11 and
-ACCEPTANCE 4.
-
-## Anchorless L2 contracts
-
-These implement [ANCHORLESS.md][anchorless] sections 4 and 8.
-
-- `shared/signal/EtnaSignalService.sol`: one implementation for L1 and L2, extending
-  `SignalService` through its checkpoint hooks, with one syncer each and the immutable
-  `usesBeaconRoots`, false on L1 and true on L2. `SignalService` itself keeps the Unzen behaviour
-  for the networks that do not switch.
-- `layer2/core/Anchor.sol` needs no Etna change (ANCHORLESS.md section 8).
+it, and the withdrawal bound depends on it. No contract checks two spec 11 bounds. The operator must
+set `withdrawalDelay` to at least U + 2 + an evidence window that covers getting a double-sign
+report included through forced inclusion and detecting a bad landing and executing its rollback
+(suggested no less than seven days). The operator must also set `MAX_ANCHOR_AGE` above the L1
+finality delay. That delay is the age the newest finalized L1 block reaches just before the next
+finalization while L1 finalizes on schedule (three epochs, 1152 s, on Ethereum), plus the
+deployment's allowance for slots missed at an epoch boundary and for nodes' delay in importing that
+finalization; `init` checks only the 1152 s floor, and on Ethereum 1152 s itself is too low. So that
+proposers can keep an anchor until the next multiple of 1,024 (CONS-3.3-4), a deployment also adds
+the time 1,024 blocks take (4,096 s at 4-second blocks), with an allowance for slower blocks and for
+a proposer that picks an earlier finalized block (spec 11, PARAM-11-5); a value without this
+addition is valid, and anchors then move sooner, when they age out. `forfeitBps` is an explicit
+deployment input in [1, 10,000], with no production default. The deployment manifest must also pin
+independent `C_CAP_MIN` and a conservative per-TAIKO `P_REF` in the same currency, with its source,
+haircut, expiry, review frequency and responsible owner, from which the DAO chooses `minTotalStake`.
+These are launch acceptance checks, not a price oracle or a consensus or signing gate; see SPEC 4.3,
+4.4 and 11 and ACCEPTANCE 4.
 
 ## Tests
 
@@ -264,9 +182,9 @@ writes `gas-reports/layer1-contracts.txt`. `EtnaStakingGas.t.sol` measures each 
 with all 128 seats held and the block-start call with every seat penalized, released or both, which
 must stay below the call's 30,000,000 gas; it records call-frame gas before refunds with the test
 token `TestERC20`, not the production `BridgedTaikoToken`. It also checks that the `EtnaStaking`
-implementation fits EIP-170. `EtnaInboxGas.t.sol` measures the Inbox's entry points; the recovery
-that sets 128 fallback keys and `init` with 128 keys must fit EIP-7825's 2^24 with `DAO_PATH_EXTRA`
-(7,250,000) added for the DAO path.
+implementation fits EIP-170. `EtnaInboxGas.t.sol` measures landings of 300 and 3,600 blocks,
+`recover`, `setFallbackKeys` and `init`; the recovery that sets 128 fallback keys and `init` with
+128 keys must fit EIP-7825's 2^24 with `DAO_PATH_EXTRA` (7,250,000) added for the DAO path.
 
 The DAO path tests skip without an L1 archive RPC and run only by hand. With one, they send the
 recovery that sets 128 fallback keys through the live Aragon DAO, its optimistic token voting plugin
@@ -281,32 +199,4 @@ L1_FORK_URL=<l1 archive rpc> FOUNDRY_PROFILE=layer1 \
 
 `testdata/etna_vectors/README.md` explains how to regenerate the vectors.
 
-## Switching from Unzen
-
-Unzen `prove` saves its checkpoints through `EtnaInbox.saveCheckpoint` until the start write
-closes it. `setOrigin` reads the real six-word Unzen CoreState ABI. The switch guards and the
-cutoff Inbox return with the switch tooling.
-
-## Out of scope
-
-- The verifier-failure rollback (spec 8); it comes with the Inbox upgrade replacing the verifier,
-  in one DAO upgrade that also upgrades the L1 SignalService and the L1 Bridge. After it no voided
-  checkpoint can be read through the SignalService or proven against, while every other checkpoint
-  stays usable, and every Bridge message left `RETRIABLE` at or after the L1 block of the first bad
-  landing is unusable until its signal is proven again against a checkpoint the SignalService holds
-  after the rollback (RECOV-8-27a). The SignalService needs no such step: it keeps no cache, so
-  every proof is checked against a root it holds.
-- DAO proposal submission: building, assembling, authorizing and executing the proposals is
-  governance tooling.
-- Snapshot verification and checkpoint import are client work. Missing-data retry rules, R₀
-  finality and the checks of S's timestamp and L2 SignalService implementation (SYNC-9-5a,
-  PROOF-6.2-46a) belong to clients and guests; the contract enforces its observable gates.
-- Real proving guests. Tests use mock verifiers, so they show contract behaviour, not proof
-  soundness; production needs a verifier that requires two proofs, at least one ZK (6.2).
-
-The Inbox, the L1 SignalService, the L1 Bridge and the L2 `EtnaStaking` are upgradeable proxies
-whose owner should be the DAO (on L2, its execution address) behind a timelock; an upgrade can
-bypass any rule here (spec 1).
-
 [spec]: ../../../docs/etna/SPEC.md
-[anchorless]: ../../../docs/etna/ANCHORLESS.md
