@@ -155,7 +155,6 @@
       // MAX must not fill in an amount the destination quota refuses, so it waits for the
       // quota read of this selection if that is still out. That read never rejects
       await pendingQuotaRead;
-      if (maxAwaitingQuota === generation) maxAwaitingQuota = 0;
 
       if (
         generation !== maxAmountGeneration ||
@@ -192,6 +191,9 @@
       validateAmount();
     } catch (err) {
       log('Error getting max amount: ', err);
+    } finally {
+      // However this click ends, its hint goes with it; a later click keeps its own
+      if (maxAwaitingQuota === generation) maxAwaitingQuota = 0;
     }
   };
 

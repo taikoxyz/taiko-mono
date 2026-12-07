@@ -318,6 +318,17 @@ describe('while the quota is unknown', () => {
     expect(text()).not.toContain('bridge.alerts.quota_checking');
   });
 
+  it('drops the MAX wait hint when the balance estimate fails, since that click fills nothing', async () => {
+    getQuotaLimits.mockReturnValue(new Promise(() => {}));
+    getMaxAmountToBridge.mockRejectedValue(new Error('estimate failed'));
+    await mount(usdc, 1_000n * USDC);
+
+    await clickMax();
+
+    expect(get(enteredAmount)).toBe(0n);
+    expect(text()).not.toContain('bridge.alerts.quota_checking');
+  });
+
   describe('with a lookup that never answers', () => {
     // viem's request timeout ends once the response headers arrive, so a body that stalls after
     // them leaves the read pending; here the token resolution stalls, which no request timeout covers
