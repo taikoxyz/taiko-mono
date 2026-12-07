@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/go-resty/resty/v2"
 
@@ -60,6 +61,17 @@ func (res *RaikoRequestProofBodyResponse) Validate() error {
 	}
 
 	return nil
+}
+
+// decodeRaikoProof decodes the hex proof string of a raiko response. Validate lets an empty SP1
+// proof through, because raiko answers single SP1 requests without one, so callers that need the
+// proof bytes get ErrEmptyProof here instead of slicing an empty string.
+func decodeRaikoProof(proof string) ([]byte, error) {
+	b := common.FromHex(proof)
+	if len(b) == 0 {
+		return nil, ErrEmptyProof
+	}
+	return b, nil
 }
 
 // RaikoProofData represents the JSON body of the response of the proof requests.
