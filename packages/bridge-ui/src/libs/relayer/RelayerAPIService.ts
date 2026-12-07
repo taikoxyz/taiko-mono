@@ -26,6 +26,7 @@ import {
 } from '$libs/bridge/vaultInvocation';
 import { isSupportedChain } from '$libs/chain';
 import { TokenType } from '$libs/token';
+import { getConfiguredTokenSymbol } from '$libs/token/configuredTokenSymbol';
 import { getLogger } from '$libs/util/logger';
 import { config } from '$libs/wagmi';
 
@@ -344,7 +345,7 @@ export class RelayerAPIService {
           amount,
           tokenType: TokenType.ERC20,
           canonicalTokenAddress: canonicalToken.addr,
-          symbol: canonicalToken.symbol,
+          symbol: getConfiguredTokenSymbol(canonicalToken.addr, [canonicalToken.chainId], canonicalToken.symbol),
           decimals: canonicalToken.decimals,
         };
       }
@@ -598,10 +599,17 @@ export class RelayerAPIService {
       const srcChainId = parseApiBigInt(tx.data.Message.SrcChainId);
       const destChainId = parseApiBigInt(tx.data.Message.DestChainId);
 
+      // The relayer row does not name the canonical token's chain, so match it on either end of the
+      // transfer. The receipt read below replaces this with an exact match on the message's chain
+      const symbol =
+        tokenType === TokenType.ERC20
+          ? getConfiguredTokenSymbol(tx.canonicalTokenAddress, [srcChainId, destChainId], tx.canonicalTokenSymbol)
+          : tx.canonicalTokenSymbol;
+
       const transformedTx = {
         status: tx.status,
         amount: BigInt(tx.amount),
-        symbol: tx.canonicalTokenSymbol || 'ETH',
+        symbol: symbol || 'ETH',
         // The relayer nils canonicalToken for ETH rows and the Go field is a plain uint8,
         // so every ETH transaction arrives as decimals 0. The correct 18 is otherwise only
         // applied later from the source-chain receipt, and that fetch is allowed to fail -

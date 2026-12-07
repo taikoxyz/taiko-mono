@@ -5,6 +5,7 @@ import { type Address, encodeAbiParameters, encodeFunctionData, type Hash, type 
 import { erc20VaultAbi, erc721VaultAbi, erc1155VaultAbi } from '$abi';
 import { MessageStatus } from '$libs/bridge';
 import { TokenType } from '$libs/token';
+import { MOCK_ERC20 } from '$mocks';
 
 import { parseApiBigInt, parseRelayerApiResponse, RelayerAPIService } from './RelayerAPIService';
 
@@ -642,6 +643,86 @@ describe('RelayerAPIService', () => {
         canonicalTokenAddress: CANONICAL_ERC20_ADDRESS,
         decimals: 6,
         symbol: 'USDC',
+        tokenType: TokenType.ERC20,
+      }),
+    );
+  });
+
+  test('getAllBridgeTransactionByAddress shows the configured symbol over a stale receipt message symbol', async () => {
+    // Given: a Taiko -> Ethereum transfer of a configured token whose vault record carries an old symbol,
+    // as bridged TAIKO's does ("TKO")
+    const relayerAPIService = new RelayerAPIService('http://example.com');
+    const paginationParams = { page: 1, size: 10 };
+    const relayerItem = createRelayerItem({
+      id: 1553884,
+      messageId: '6273',
+      msgHash: BAD_MSG_HASH,
+      blockNumber: '0x7ba91c',
+      eventType: 1,
+      amount: '999',
+      canonicalTokenAddress: MOCK_ERC20.addresses[1],
+      canonicalTokenSymbol: 'TKO',
+      canonicalTokenDecimals: 18,
+    });
+
+    mockedAxios.get.mockResolvedValue(createApiResponse([relayerItem]));
+    mockedGetTransactionReceipt.mockResolvedValue(
+      createReceiptWithMessageSentLog({
+        data: createERC20MessageData({
+          canonicalChainId: 1n,
+          canonicalTokenAddress: MOCK_ERC20.addresses[1],
+          decimals: 18,
+          symbol: 'TKO',
+          amount: 999n,
+        }),
+        to: DEST_ERC20_VAULT_ADDRESS,
+        value: 0n,
+      }),
+    );
+    mockedReadContract.mockResolvedValue(MessageStatus.NEW);
+
+    // When
+    const result = await relayerAPIService.getAllBridgeTransactionByAddress(USER_ADDRESS, paginationParams, 167000);
+
+    // Then
+    expect(result.txs).toHaveLength(1);
+    expect(result.txs[0]).toEqual(
+      expect.objectContaining({
+        canonicalTokenAddress: MOCK_ERC20.addresses[1],
+        symbol: MOCK_ERC20.symbol,
+        tokenType: TokenType.ERC20,
+      }),
+    );
+  });
+
+  test('getAllBridgeTransactionByAddress shows the configured symbol over a stale relayer symbol without a receipt', async () => {
+    // Given: the same stale symbol, and a receipt fetch that fails so only the relayer row is left
+    const relayerAPIService = new RelayerAPIService('http://example.com');
+    const paginationParams = { page: 1, size: 10 };
+    const relayerItem = createRelayerItem({
+      id: 1553885,
+      messageId: '6274',
+      msgHash: BAD_MSG_HASH,
+      blockNumber: '0x7ba91d',
+      eventType: 1,
+      amount: '999',
+      canonicalTokenAddress: MOCK_ERC20.addresses[1],
+      canonicalTokenSymbol: 'TKO',
+      canonicalTokenDecimals: 18,
+    });
+
+    mockedAxios.get.mockResolvedValue(createApiResponse([relayerItem]));
+    mockedGetTransactionReceipt.mockResolvedValue(null as never);
+    mockedReadContract.mockResolvedValue(MessageStatus.NEW);
+
+    // When
+    const result = await relayerAPIService.getAllBridgeTransactionByAddress(USER_ADDRESS, paginationParams, 167000);
+
+    // Then
+    expect(result.txs).toHaveLength(1);
+    expect(result.txs[0]).toEqual(
+      expect.objectContaining({
+        symbol: MOCK_ERC20.symbol,
         tokenType: TokenType.ERC20,
       }),
     );
@@ -1381,11 +1462,13 @@ function createMessageSentLog(messageLog: Partial<MessageSentLogInput>) {
 }
 
 function createERC20MessageData({
+  canonicalChainId = 167000n,
   canonicalTokenAddress,
   decimals,
   symbol,
   amount,
 }: {
+  canonicalChainId?: bigint;
   canonicalTokenAddress: Address;
   decimals: number;
   symbol: string;
@@ -1409,7 +1492,7 @@ function createERC20MessageData({
     ],
     [
       {
-        chainId: 167000n,
+        chainId: canonicalChainId,
         addr: canonicalTokenAddress,
         decimals,
         symbol,
