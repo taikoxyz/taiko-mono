@@ -270,20 +270,26 @@ Four properties of the fix are worth stating:
   delivery of that token still ends `RETRIABLE` with the relayer paid. Closing it needs the
   broader rule above or a rule specific to the quota.
 
-**Tests.** Nine tests in
+**Tests.** Twelve tests in
 [Bridge2_processMessageRecipientLocked.t.sol](../test/shared/bridge/Bridge2_processMessageRecipientLocked.t.sol),
-all passing. Eight drive the bridge with stand-in recipients that reject the invocation and
-answer `inNonReentrant()` as the test tells them to: locked, not locked, no such function, a
-word that is not a bool, and an answer that never returns. They cover the relayer and the owner,
-and a delivery that succeeds. The ninth pins what the check assumes about real recipients: an
-`EssentialContract` answers true only while one of its non-reentrant functions runs. Six of the
-nine fail against a copy of the bridge without the check.
+all passing:
 
-None of the nine re-enters the bridge. That was done once in a throwaway test, which is not
-included: a contract called `processMessage` from inside a non-reentrant function of a proxied
-`EssentialContract` recipient. With the check the call reverted with `B_RECIPIENT_LOCKED`, the
-message stayed `NEW`, and a later relay delivered it. Against a copy of the bridge without the
-check the message became `RETRIABLE` and the caller was paid.
+- Nine drive the bridge with stand-in recipients that answer `inNonReentrant()` as the test tells
+  them to: locked, not locked, no such function, a word that is not a bool, an answer that never
+  returns, and a revert that carries `true`. They cover the relayer and the owner, and a delivery
+  that succeeds.
+- One runs the case the check exists for end to end. A contract calls `processMessage` from
+  inside a non-reentrant function of a proxied recipient built on `EssentialContract`. The call
+  reverts with `B_RECIPIENT_LOCKED`, the message stays `NEW`, nobody is paid, and an ordinary
+  relay then delivers the message.
+- Two pin what the check assumes about such recipients. They answer true only while one of their
+  non-reentrant functions runs. And they answer within 10,000 gas when nothing in the transaction
+  has touched them yet: 5,252 gas was the smallest allowance that worked, against 752 once the
+  recipient is warm, which is its state during a real re-entry.
+
+Against a copy of the bridge without the check, the end-to-end test fails because the call does
+not revert. So do the two stand-in tests with a locked recipient and four of those with a
+recipient that is not locked.
 
 ### L-01: a message blocked by the Ether quota can be neither delivered nor recalled
 
@@ -419,7 +425,7 @@ FOUNDRY_PROFILE=shared forge test --match-path "test/shared/bridge/Bridge2_recal
 FOUNDRY_PROFILE=shared forge test --match-path "test/shared/bridge/Bridge2_processMessageRecipientLocked.t.sol" -vv
 ```
 
-All twelve pass. They use `SignalService_WithoutProofVerification`, as the existing bridge tests
+All fifteen pass. They use `SignalService_WithoutProofVerification`, as the existing bridge tests
 do, so no proof is authenticated in them. For L-01 and M-02 that stands in for genuine proofs. For
 M-01 it stands in for the wrongly accepted failure proof the finding assumes.
 
@@ -432,12 +438,12 @@ M-01 it stands in for the wrongly accepted failure proof the finding assumes.
 - M-02 and the measurements in the ERC-165 observation come from throwaway tests that are not
   part of this change, so they cannot be re-run from the repository as it stands. The M-02 steps
   are given in full in the finding.
-- The tests for the M-02 fix use stand-in recipients, and the throwaway run used a proxied
-  `EssentialContract`. The sequence in the finding, a token callback that calls `processMessage`
-  during `ERC20Vault.sendToken`, was not re-run against the fixed bridge.
+- The end-to-end test for the M-02 fix re-enters through a recipient built on
+  `EssentialContract`, not through a vault. The sequence in the finding, a token callback that
+  calls `processMessage` during `ERC20Vault.sendToken`, was not re-run against the fixed bridge.
 - The fix adds a custom error to the bridge's ABI and needs an upgrade of the bridge
   implementation on each chain. Neither the relayer nor any generated binding was updated.
-- After the fix, the bridge and vault test directories were run under the `shared` profile: 157
+- After the fix, the bridge and vault test directories were run under the `shared` profile: 160
   bridge tests passed, and 214 vault tests passed with 3 skipping themselves. The `layer1` and
   `layer2` profiles were not run.
 - The measurements in the ERC-165 observation were taken under the Osaka gas schedule with the
