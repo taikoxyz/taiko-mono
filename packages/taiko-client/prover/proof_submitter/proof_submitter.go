@@ -245,7 +245,11 @@ func (s *ProofSubmitter) RequestProof(ctx context.Context, meta metadata.TaikoPr
 			startAt,
 			lastFinalizedProposalID,
 		); err != nil {
-			log.Debug("Got error, retrying", "err", err)
+			if errors.Is(err, proofProducer.ErrProofFailed) {
+				log.Error("Raiko proof task failed, retrying", "proposalID", proposalID, "error", err)
+			} else {
+				log.Debug("Got error, retrying", "err", err)
+			}
 			return err
 		}
 		return s.handleProofResponse(meta, fromID, proofResponse)
