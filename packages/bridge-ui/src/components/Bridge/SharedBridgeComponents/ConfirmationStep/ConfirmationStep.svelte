@@ -388,6 +388,8 @@
     }
     const status = getQuotaStatus({ tokenType: token.type, amount, fee, gasLimitZero: zeroGasLimit, limits });
     if (status === QuotaStatus.EXCEEDS_MAX) {
+      // Thrown before the wallet is reached, so nothing is signed: bridge()'s catch clears
+      // `bridging` and shows the quota toast (handleBridgeError). The transfer stays available
       throw new QuotaExceededError('The amount is above the destination withdrawal quota');
     }
     return status;

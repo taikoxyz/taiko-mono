@@ -177,6 +177,7 @@ async function readQuotaLimits(
   destChainId: number,
 ): Promise<QuotaLimits | null> {
   const read = { address: quotaManagerAddress, abi: quotaManagerAbi, chainId: destChainId } as const;
+  // The struct's own `available` is as of its last update; availableQuota adds the refill since
   const [tokenQuota, available] = await Promise.all([
     readContract(config, { ...read, functionName: 'tokenQuota', args: [quotaToken.address] }),
     readContract(config, { ...read, functionName: 'availableQuota', args: [quotaToken.address, 0n] }),
