@@ -1,0 +1,384 @@
+# Bridge Recall + Quota Audit Report (Claude)
+
+- **Auditor:** Claude (Anthropic), an AI model.
+- **Date:** 2026-12-07
+- **Commit:** `712d029378fa9183379fdd45fcbf20d225da2f6c`
+- **Subject:** the `Bridge` with `recallEnabled = true` and a `QuotaManager`. The current mainnet
+  deploy scripts build both bridges with `recallEnabled = false`, so this is a configuration under
+  consideration, not the one deployed.
+- **Result:** no Critical or High findings. 2 Medium, 1 Low, 3 observations.
+
+This is an AI audit. It does not replace a review by human auditors. Nothing here was checked
+against live chain state: every claim was verified on the source at the commit above. The
+behaviour behind M-01 is shown by tests that already exist in this repository. M-02 was confirmed
+in a throwaway test during the audit, which is not included. L-01 follows from the code and was
+not run ([Limitations](#limitations)).
+
+## Summary
+
+The question behind this audit is whether a quota manager makes recall safe to switch on. The
+[bridge README](../contracts/shared/bridge/README.md) gives the reason recall is off: a recall is
+released by a failure proof from the destination chain, and a forged proof could satisfy it for a
+message that was already delivered.
+
+1. **Does the quota manager bound that risk? No (M-01).** `recallMessage` and the vaults'
+   `onMessageRecalled` consume no quota. A message stays recallable on its source chain forever,
+   so everything the L1 bridge has ever sent to L2 is releasable by a failure proof, and the amount
+   one party can recall is not limited to funds it still has at stake: the same capital can be sent,
+   withdrawn and sent again. Ten round trips of 250 Ether leave ten recallable messages worth
+   2,500 Ether, which a failure proof releases in one block whatever the state of the 250 Ether
+   per day quota. The quota keeps limiting `processMessage`, as before. It does nothing for
+   recall.
+2. **Is the recall state machine itself sound? Yes.** With authentic proofs, a message is either
+   delivered or recalled, never both. `FAILED` is terminal on the destination, `RECALLED` is
+   terminal on the source, the failure signal is written in the same call that sets `FAILED`, and
+   a recall returns exactly what the message locked. No way was found to recall a message one did
+   not send, to recall twice, or to redirect a refund.
+3. **Can a third party interfere with delivery? Yes (M-02).** Anyone can force a relayable message
+   to a vault into `RETRIABLE` and collect its relayer fee, by calling `processMessage` while
+   holding that vault's reentrancy lock. Funds are not lost, but the owner must retry by hand. This
+   does not depend on recall or on the quota.
+4. **Does the quota create stuck funds? In two cases (L-01).** An Ether message larger than the
+   quota, or one that arrives while the quota is exhausted, cannot be processed. Because it never
+   leaves `NEW`, it cannot be failed, so recall is not available as a way out.
+
+## Scope and method
+
+Assumed configuration, as agreed for this audit:
+
+| Chain | `recallEnabled` | `quotaManager`                                        |
+| ----- | --------------- | ----------------------------------------------------- |
+| L1    | `true`          | set, with the bridge and the ERC20 vault as consumers |
+| L2    | `true`          | none                                                  |
+
+In scope:
+
+- `contracts/shared/bridge/Bridge.sol`, `IBridge.sol`, `QuotaManager.sol`, `IQuotaManager.sol`
+- The recall and quota paths of `contracts/shared/vault/ERC20Vault.sol`, `ERC721Vault.sol`,
+  `ERC1155Vault.sol`, `BaseVault.sol`, `BaseNFTVault.sol`, and the mint and burn functions of the
+  bridged tokens that those paths call
+- `contracts/shared/libs/LibAddress.sol`, `contracts/shared/common/EssentialContract.sol` and
+  `EssentialResolverContract.sol`, as used by the above
+
+Read for context, not audited: `SignalService` and its proof library, the resolver, the token
+logic of the bridged tokens beyond mint and burn, the relayer, and governance contracts.
+
+Trust model: the bridge owner, the pauser, the `QuotaManager` owner, the resolver and the
+`SignalService` are assumed honest and correctly configured. Attackers are message senders,
+recipients, relayers and arbitrary contracts. M-01 is the one finding that steps outside this
+model, on purpose: the quota exists to limit the damage when the proof system or the signal path
+fails, so whether it does so for recall can only be judged by assuming that failure.
+
+Method: a manual review of every state-changing entry point and of each path on which Ether or
+tokens leave the bridge or a vault, followed by an attempt to break each invariant in
+[Invariants checked](#invariants-checked). Candidate issues were kept only if a concrete sequence
+of calls reached an impact. The existing tests that show the behaviour behind M-01 were run
+([Reproducing](#reproducing)), and the sequence for M-02 was run in a test that is not included.
+No static analyser was available in the audit environment.
+
+## Findings
+
+| ID   | Severity | Finding                                                                                                |
+| ---- | -------- | ------------------------------------------------------------------------------------------------------ |
+| M-01 | Medium   | Recall is not rate-limited, so the quota does not bound the loss from a wrongly accepted failure proof |
+| M-02 | Medium   | Anyone can force a relayable vault message into `RETRIABLE` and take its relayer fee                   |
+| L-01 | Low      | A message blocked by the Ether quota can be neither delivered nor recalled                             |
+
+Severity is impact × likelihood. M-01 is high impact and low likelihood, because it needs a
+failure of the proof system or of the L2 bridge. If that failure is the threat the quota is sized
+for, treat M-01 as a blocker for enabling recall, not as a Medium.
+
+### M-01: recall is not rate-limited, so the quota does not bound the loss from a wrongly accepted failure proof
+
+**Where.** `Bridge.recallMessage` (`Bridge.sol:259-299`), `ERC20Vault.onMessageRecalled`
+(`ERC20Vault.sol:474-500`), and the same function in `ERC721Vault` and `ERC1155Vault`.
+
+**What.** `recallMessage` requires three things: the message was sent by this bridge, its status
+on this chain is `NEW`, and the signal service accepts a proof of the failure signal from the
+destination bridge. It then releases `_message.value`, or calls `onMessageRecalled` on the sender,
+which releases the tokens. Neither path calls the quota manager. The comment gives the reasoning:
+"A recall only returns what the message locked in `sendMessage`, so it consumes no Ether quota."
+
+That reasoning holds per message, as long as the failure proof is authentic. It does not make the
+recall path safe when the proof is not, for two reasons.
+
+- **Every message ever sent is recallable.** `sendMessage` writes no status on the source chain,
+  so the status of every sent message is `NEW` there until it is recalled. Nothing ages out. The
+  set of recallable messages is the whole history of the bridge, not the messages in flight.
+- **Recallable volume is not capital at stake.** The Ether a message locked is normally paid out
+  on the other chain within minutes. The sender can withdraw it and send it again, and each round
+  adds another recallable message. A party with capital _C_ that has made _n_ round trips holds
+  _C_ and _n_ messages that a failure proof would refund, _n × C_ in total. Returning through the
+  native bridge consumes quota at the normal rate; returning through a third-party bridge or an
+  exchange consumes none. A large historical depositor is in the same position without any
+  preparation.
+
+So, if a failure signal is ever accepted for delivered messages, the party that sent them receives
+all of them back in one transaction, with no rate limit. The causes that would produce such a
+signal are the ones the quota was introduced for: a forged or wrong L2 state root, a compromised
+prover or checkpoint path, or a bug in the L2 bridge that sets `FAILED` or writes the failure
+signal when it should not. For `processMessage` the same failure is limited to the quota per
+period. The mainnet deploy script sets 250 Ether, 250 WETH, 150,000 USDC, 150,000 USDT and
+10,000,000 TKO per 24 hours
+([DeployHackRecoveryContracts.s.sol](../script/layer1/mainnet/DeployHackRecoveryContracts.s.sol)).
+For recall there is no limit for Ether, for any ERC20, or for NFTs.
+
+Recall can only return assets to the original sender, so an attacker profits from their own
+messages. Other senders' messages can be refunded to them as well, which costs the bridge the same
+amount without paying the attacker.
+
+**Evidence.** The repository's own tests assert the behaviour, as intended design. In
+[Bridge2_quotaRecall.t.sol](../test/shared/bridge/Bridge2_quotaRecall.t.sol), which was run for
+this audit and passes:
+
+- `test_quota_recall_above_the_quota_succeeds` recalls 500 Ether against a 250 Ether quota and
+  leaves the quota untouched.
+- `test_quota_recall_cycle_leaves_quota_untouched` exhausts the quota, shows a 1 Ether withdrawal
+  rejected with `QM_OUT_OF_QUOTA`, and then recalls with the quota still at zero.
+
+Those tests use a signal service that accepts any proof, which is the condition this finding
+assumes. What they do not show is the accumulation: ten round trips of the same 250 Ether, each
+withdrawal consuming a day's quota like any other, leave the sender with 250 Ether and ten
+recallable messages, 2,500 Ether in total. That step is arithmetic on the two properties above
+and was not run. For the token path,
+`test_quota_recall_through_bridge_leaves_quota_untouched` in
+[ERC20Vault_quotaRecall.t.sol](../test/shared/vault/ERC20Vault_quotaRecall.t.sol) asserts that a
+recall through the vault leaves the token quota untouched; it was read, not re-run.
+
+**Why it was built this way.** Recall was exempted to close a griefing vector, which
+[Bridge2_quotaRecall.t.sol](../test/shared/bridge/Bridge2_quotaRecall.t.sol) documents: when
+recalls drew on the shared quota, a send-fail-recall cycle cost its author nothing and starved
+withdrawals. The exemption fixes that. It also removes the only limit on the path whose risk is
+the reason recall is disabled.
+
+**Recommendation.** Both properties can be had, but not with one shared bucket. In order of
+preference:
+
+1. **Delay recalls.** Split recall into a step that proves the failure and records the time, and a
+   step that releases after a delay sized like the quota period. The quota buys time for the
+   pauser to react; a delay buys the same time for recalls, has no bucket to grief, and costs
+   latency only on a path that is rare by design. Off-chain monitoring gets a simple invariant to
+   watch: a failure proved on the source chain must match a `FAILED` status on the destination.
+2. **Or meter recalls in a bucket of their own.** Give recalled Ether and each recalled token a
+   quota key separate from the delivery key, sized for the recall volume expected in normal
+   operation. A send-fail-recall cycle can then exhaust only the recall bucket, never the
+   withdrawal quota, and a wrongly accepted failure proof is limited to that bucket per period.
+   The residual cost is that recalls, and only recalls, can be delayed by someone cycling
+   capital through genuine failures.
+3. **In either case, shrink the recallable set when recall is switched on.** Refuse to recall
+   messages with an id below a cutoff fixed at activation. No message sent while recall was
+   disabled on the destination could have failed there before that point. This removes the
+   history of the bridge from the exposure; decide the cutoff with the messages that are
+   `RETRIABLE` at activation in mind, since their owners may want to fail and recall them.
+
+NFT vaults have no quota on any path. If recall is enabled for them, option 1 is the only one of
+these that covers them.
+
+### M-02: anyone can force a relayable vault message into `RETRIABLE` and take its relayer fee
+
+**Where.** `Bridge.processMessage` (`Bridge.sol:308-409`) and `_invokeMessageCall`
+(`Bridge.sol:571-599`), together with the `nonReentrant` modifier on the vaults'
+`onMessageInvocation` and on their `sendToken` functions.
+
+**What.** When a relayer processes a message and the invocation fails, the bridge sets the message
+to `RETRIABLE` and still pays the relayer. `_checkInvocationGas` stops a relayer from causing the
+failure by withholding gas. It does not stop a relayer from causing it through the recipient's own
+state. For the vaults that state is the reentrancy lock:
+
+1. The attacker calls `ERC20Vault.sendToken` with a token contract of their own. The vault takes
+   its lock and calls the token's `transferFrom`.
+2. Inside `transferFrom`, the token calls `Bridge.processMessage` for a pending message addressed
+   to that vault. The bridge is not locked at this point, because the vault has not called
+   `sendMessage` yet.
+3. The bridge invokes `ERC20Vault.onMessageInvocation`. It is `nonReentrant`, the lock is held,
+   and it reverts with `REENTRANT_CALL`. The gas check has passed, since the gas was supplied.
+4. The bridge records `RETRIABLE`, pays the fee share to `msg.sender`, the attacker's token, and
+   refunds the rest of the fee to the destination owner. The attacker's `sendToken` then completes
+   as a dust transfer of a worthless token.
+
+By the same mechanism, and from reading the code only, this also applies to
+`sendTokenWithPermit` (the `permit` call) and to `ERC721Vault` and `ERC1155Vault` with an attacker
+NFT contract, on both chains, and to any number of pending messages in one transaction.
+
+**Impact.** No funds are lost: anyone can call `retryMessage` afterwards, and it succeeds. What
+the owner loses is the delivery they paid for. They paid a relayer fee and now have to submit a
+transaction on the destination chain themselves, which a first-time depositor without gas there
+cannot do. The fee paid to the attacker follows the normal formula, so it covers most of the
+attacker's gas: in the run described below, with a 0.01 Ether fee, a 1,000,000 gas limit and a
+10 gwei base fee, the attacker's contract received 0.00185 Ether for a call that used about
+256,000 gas, or 0.00256 Ether at that base fee. A fee priced above the base fee narrows the gap.
+Done to every vault message, this turns relayed bridging of tokens into manual claiming. With
+recall enabled the owner gains the option to fail and recall a message that was forced into
+`RETRIABLE`; nobody else can fail it, so the attack does not escalate.
+
+Two other paths lead to the same result. Both are from reading the code and were not run:
+
+- **Token quota.** While a token's quota on L1 is exhausted, a relayed delivery of that token
+  reverts inside the vault, and the relayer is paid for a `RETRIABLE` result. Whoever exhausts the
+  quota can do this to every pending withdrawal of that token.
+- **`DelegateController`.** `acceptOwnershipOf` is permissionless, `nonReentrant`, and calls an
+  address chosen by the caller. A governance message can be forced into `RETRIABLE` from inside
+  that call. Anyone can retry it, so the effect is a delay. This contract is outside the scope of
+  this audit and is listed because the cause is the same.
+
+**Verification.** The four steps above were run once during the audit in a throwaway Foundry
+test, on the same harness as the other tests: a real `Bridge` and `ERC20Vault` behind proxies, and
+a token contract whose `transferFrom` calls `processMessage` for a pending Taiko to Ethereum
+delivery of 500 tokens to its owner. Result: the message ended `RETRIABLE`, no tokens were
+delivered, the token contract held 0.00185068 Ether of the 0.01 Ether fee and the owner was
+refunded the other 0.00814932 Ether. No regression test for this finding is included in this
+change.
+
+**Recommendation.** Do not let a third party move a message out of `NEW` except to `DONE`. In
+`processMessage`, when the caller is not the destination owner and the invocation fails, revert
+instead of recording `RETRIABLE`. The message stays `NEW`, a later relay delivers it, and the
+owner keeps the ability to process it into `RETRIABLE` themselves, which is the first step of a
+recall. This removes the lock vector, the token-quota vector and the governance delay together,
+and makes a token-quota shortage behave like an Ether-quota shortage. The cost is that a relayer
+whose simulation passed and whose transaction then failed is no longer compensated; the fee
+comment in `processMessage` already expects relayers to simulate.
+
+A narrower alternative is to have the bridge refuse a relayed call while the recipient reports
+`inNonReentrant()`. It closes the lock vector only.
+
+### L-01: a message blocked by the Ether quota can be neither delivered nor recalled
+
+**Where.** `Bridge.processMessage` (`Bridge.sol:362-365`), `Bridge._consumeEtherQuota`
+(`Bridge.sol:651-655`), `QuotaManager.consumeQuota` (`QuotaManager.sol:86-99`).
+
+**What.** If the quota manager cannot cover the amount, `processMessage` reverts and the message
+stays `NEW`. `failMessage` requires `RETRIABLE`, and only `processMessage` can produce that, so a
+message blocked this way can also not be failed, and a recall needs it to be failed. Two
+situations lead here.
+
+- **A message larger than the quota.** `availableQuota` never exceeds the configured quota, so an
+  L2 to L1 message with `value + fee` above it can never be delivered. If its recipient is an
+  account without code, the invocation cannot fail either, so the owner has no way to park the
+  message as `RETRIABLE`. A plain withdrawal of more than 250 Ether in one message, at the mainnet
+  setting, stays locked until the `QuotaManager` owner raises the quota.
+- **An exhausted quota.** The Ether quota is one global bucket. Whoever holds about a day's quota
+  on L2 can keep it empty by withdrawing and depositing again, at the cost of gas: at 250 Ether
+  per day the bucket refills by about 0.035 Ether per L1 block and by 10 Ether in about 58
+  minutes, so one withdrawal an hour keeps every withdrawal of 10 Ether or more from being
+  processed. This cycle is an analysis of the quota arithmetic and was not run. A fee counts
+  against the same bucket, so in any block where the bucket holds less than a message's fee, that
+  message reverts for the relayer and for the owner alike, whatever it carries, a token withdrawal
+  included.
+
+The ERC20 path behaves differently: a token-quota shortage fails inside the vault, the message
+becomes `RETRIABLE`, and its owner can fail and recall it.
+
+**Impact.** Funds are locked on L2's side of the bridge until the quota allows delivery. In the
+first case that requires a governance action. In the second it lasts as long as the attacker keeps
+cycling. With recall enabled, users would reasonably expect it to be the way out of both.
+
+**Evidence.** From the code; not run. `QuotaManager.consumeQuota` reverts when
+`available < _amount`, `availableQuota` returns at most `q.quota`, and `processMessage` calls
+`_consumeEtherQuota` before it writes any status, so the revert leaves the message `NEW`.
+`failMessage` begins with `_checkStatus(msgHash, Status.RETRIABLE)`.
+
+**Recommendation.** Let the destination owner, and only the owner, park a quota-blocked message:
+when the owner calls `processMessage` and the quota cannot cover the release, record `RETRIABLE`
+with the existing, currently unused `StatusReason.OUT_OF_ETH_QUOTA`, without invoking the
+recipient and without paying the fee. The owner can then retry once the quota allows, or fail and
+recall. The fee needs a decision in that design, because a recall returns the value and not the
+fee. Separately, have the UI and the relayer refuse or warn about a single message above the
+quota, since nothing on the source chain rejects it.
+
+## Observations
+
+These are not findings. They carry no exploit path under the trust model, and are recorded because
+they affect how the configuration should be operated.
+
+- **A quota of zero means unlimited, and unconfigured tokens are unlimited.**
+  `QuotaManager.availableQuota` returns `UNLIMITED_QUOTA` when `quota == 0`. Calling
+  `updateQuota(token, 0)` to stop a token therefore removes its limit; pausing is the way to stop
+  it. Every token without a configured quota, and every NFT, is unmetered on delivery as well as
+  on recall. `updateQuota` also refills the bucket to the new quota at once.
+- **`retryMessage` skips the owner check on one branch.** When `_unableToInvokeMessageCall` is
+  true, `retryMessage` does not require the caller to be the destination owner, even with
+  `_isLastAttempt` set (`Bridge.sol:426-435`). If the refund to the owner fails, any caller can
+  then set the message to `FAILED`. The current `processMessage` never leaves such a message
+  `RETRIABLE`, so this is reachable only for messages an earlier implementation parked that way.
+  With recall enabled it decides who may send a message down the recall path; applying the same
+  check on both branches removes the question.
+- **The ERC-165 probe in `recallMessage` is safe for the vaults by a margin worth knowing.** If
+  the `supportsInterface` call to `_message.from` runs out of gas, the bridge treats the sender as
+  not recallable, marks the message `RECALLED` and, when `value` is zero, pays nothing, which would
+  strand the sender's tokens. A caller can arrange that only if the gas left after the failed call
+  still completes the transaction. Measured on this code with a sender whose probe burns a set
+  amount of gas, the bridge could be made to skip `onMessageRecalled` at 40,000 gas and not at
+  30,000. A vault behind its proxy answers the probe in an estimated 5,500 gas, and no value in a
+  scan of transaction gas from 30,000 to 110,000, in steps of 11 and with the vault's accounts
+  cold, made the bridge skip a vault's `onMessageRecalled`. A recallable sender outside this
+  repository with an expensive probe, such as one behind several proxy layers, would be exposed.
+  ERC-165 caps the probe at 30,000 gas, which is just under the measured threshold.
+
+## Invariants checked
+
+Each was tested against the code paths listed, with authentic proofs assumed unless stated.
+
+| Invariant                                                               | Result | Basis                                                                                                                                          |
+| ----------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| A message is delivered or recalled, never both                          | Holds  | `FAILED` is reached only from `RETRIABLE`, is terminal, and its signal is sent in the same call; `DONE` is terminal; no path leaves `FAILED`   |
+| A message is recalled at most once                                      | Holds  | `RECALLED` is written before any external call in `recallMessage`; `_updateMessageStatus` reverts on a repeat                                  |
+| Only a message this bridge sent can be recalled                         | Holds  | `isSignalSent(address(this), msgHash)`; the hash covers every field, including `from`, `srcOwner` and `value`                                  |
+| A recall pays only the original sender                                  | Holds  | Value goes to `from.onMessageRecalled` or `srcOwner`; the vaults pay `srcOwner` from data they encoded themselves                              |
+| A failure signal cannot be confused with a message signal               | Holds  | `msgHash ^ 3` would have to equal the hash of a crafted message                                                                                |
+| The fee is paid once, on the destination, and never refunded by recall  | Holds  | `processMessage` pays or refunds the whole fee on every path that leaves `NEW`; recall returns `value` only                                    |
+| Ether leaving the L1 bridge through delivery is debited from the quota  | Holds  | `processMessage` debits `value + fee` on `DONE` and `fee` on `RETRIABLE`; `retryMessage` debits `value` on success                             |
+| Ether leaving the L1 bridge through recall is debited from the quota    | No     | M-01                                                                                                                                           |
+| Quota is consumed only when assets leave                                | Holds  | A quota revert rolls back the invocation, the status and the payouts; a failed retry consumes nothing                                          |
+| Only the bridge and the ERC20 vault consume quota, under their own keys | Holds  | `consumeQuota` checks the caller; the vault cannot be made to consume the Ether key, because a zero token address fails in `SafeERC20`         |
+| A third party cannot move a message to `FAILED`                         | Holds  | `failMessage` and the last-attempt branch of `retryMessage` require the destination owner, with the legacy exception noted in Observations     |
+| A third party cannot move a message to `RETRIABLE`                      | No     | M-02                                                                                                                                           |
+| Reentrancy cannot repeat a release                                      | Holds  | Every state-changing bridge and vault entry point is `nonReentrant`; statuses are final before payouts; a failed payout reverts the whole call |
+| The call context cannot be read as an authentic sender during a recall  | Holds  | During `onMessageRecalled` the context names the bridge itself as sender, which no vault or controller accepts                                 |
+
+## Trust assumptions
+
+Under the stated model these are by design. They are listed because the configuration depends on
+them.
+
+- **The `QuotaManager` owner sets every limit.** It can raise a quota, set it to unlimited, or
+  refill a bucket instantly through `updateQuota`. The contract is not upgradeable, and its bridge
+  and vault addresses are immutable.
+- **The pauser is the response to everything the quota slows down.** The quota limits the rate of
+  loss; only a pause stops it. For recall there is currently no rate limit to buy that time
+  (M-01).
+- **The bridge owner can rewrite message status.** `init3` marks any message hash `DONE`, and an
+  upgrade can change any rule above.
+- **The resolver decides which bridge and vault are peers.** Changing the bridge registered for
+  the other chain makes failure signals from the previous one unprovable, which blocks recalls of
+  messages that failed there.
+- **Recall trusts the destination bridge as much as the proof.** A bug in the destination's
+  status machine has the same effect on the source as a forged proof.
+
+## Reproducing
+
+The existing tests cited under M-01 run with the `shared` profile:
+
+```bash
+cd packages/protocol
+```
+
+```bash
+FOUNDRY_PROFILE=shared forge test --match-path "test/shared/bridge/Bridge2_quotaRecall.t.sol" -vv
+```
+
+They use `SignalService_WithoutProofVerification`, so no proof is authenticated in them. For M-01
+that stands in for the wrongly accepted failure proof the finding assumes.
+
+## Limitations
+
+- No test was run against deployed bytecode or live state, and no relayer code was reviewed. How
+  the relayer in this repository reacts to an exhausted quota or to `RETRIABLE` messages was not
+  checked.
+- The `SignalService` and its Merkle proof verification were treated as correct.
+- This change adds no tests. M-02 and the measurements in the ERC-165 observation come from
+  throwaway tests that are not part of it, so they cannot be re-run from the repository as it
+  stands; the M-02 steps are given in full in the finding. L-01 and the accumulation step of M-01
+  were not run.
+- The measurements in the ERC-165 observation were taken under the Osaka gas schedule with the
+  repository's compiler settings. A repricing of state access changes them.
+- Recommendations describe a direction. None was implemented or tested.
