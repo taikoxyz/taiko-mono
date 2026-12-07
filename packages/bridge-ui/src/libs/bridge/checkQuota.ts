@@ -151,6 +151,20 @@ async function getQuotaTokenOnDest(token: Token, srcChainId: number, destChainId
 }
 
 /**
+ * @dev The QuotaManager the destination's Bridge and ERC20Vault consult for transfers from
+ *      `srcChainId`. Both take it as an optional immutable and skip quota entirely while it is the
+ *      zero address (Bridge._consumeEtherQuota, ERC20Vault._consumeTokenQuota), so a route
+ *      configured with the zero address, an empty address or none at all has no quota.
+ * @param srcChainId The chain the transfer is sent from
+ * @param destChainId The chain the transfer is claimed on
+ * @return quotaManager_ The address, or null when the route has no quota manager
+ */
+function getQuotaManagerAddress(srcChainId: number, destChainId: number): Address | null {
+  const address = routingContractsMap[destChainId]?.[srcChainId]?.quotaManagerAddress;
+  return address && !/^0x0*$/i.test(address) ? address : null;
+}
+
+/**
  * @dev Reads a token's quota from the destination chain's QuotaManager.
  * @param quotaManagerAddress The QuotaManager on the destination chain
  * @param quotaToken The key the token is metered under
@@ -224,7 +238,7 @@ export async function getQuotaLimits(args: QuotaLookupArgs): Promise<QuotaLimits
  * @return limits_ As getQuotaLimits
  */
 async function lookUpQuotaLimits({ token, srcChainId, destChainId }: QuotaLookupArgs): Promise<QuotaLimits | null> {
-  const quotaManagerAddress = routingContractsMap[destChainId]?.[srcChainId]?.quotaManagerAddress;
+  const quotaManagerAddress = getQuotaManagerAddress(srcChainId, destChainId);
   if (!quotaManagerAddress) return null;
 
   const quotaToken = await getQuotaTokenOnDest(token, srcChainId, destChainId);
@@ -330,7 +344,7 @@ export async function isClaimBlockedByQuota(
 async function lookUpClaimBlock(bridgeTx: BridgeTransaction): Promise<boolean> {
   const srcChainId = Number(bridgeTx.srcChainId);
   const destChainId = Number(bridgeTx.destChainId);
-  const quotaManagerAddress = routingContractsMap[destChainId]?.[srcChainId]?.quotaManagerAddress;
+  const quotaManagerAddress = getQuotaManagerAddress(srcChainId, destChainId);
   if (!quotaManagerAddress) return false;
 
   const charge = await getClaimCharge(bridgeTx, srcChainId, destChainId);

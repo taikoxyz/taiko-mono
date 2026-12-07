@@ -42,6 +42,21 @@ vi.mock('$bridgeConfig', () => ({
         signalServiceAddress: '0x2000010000000000000000000000000000000005',
       },
     },
+    // Routes deployed without a quota manager: the contracts skip quota while it is the zero address
+    5: {
+      21: {
+        bridgeAddress: '0x5000010000000000000000000000000000000001',
+        erc20VaultAddress: '0x5000010000000000000000000000000000000002',
+        quotaManagerAddress: '0x0000000000000000000000000000000000000000',
+      },
+    },
+    6: {
+      21: {
+        bridgeAddress: '0x6000010000000000000000000000000000000001',
+        erc20VaultAddress: '0x6000010000000000000000000000000000000002',
+        quotaManagerAddress: '',
+      },
+    },
   },
 }));
 
@@ -301,6 +316,16 @@ describe('isClaimBlockedByQuota', () => {
     expect(readContract).not.toHaveBeenCalled();
   });
 
+  it('reads nothing on a route whose quota manager is the zero address or empty', async () => {
+    for (const destChainId of [5n, 6n]) {
+      await expect(isClaimBlockedByQuota(ethClaim(5n, { destChainId }))).resolves.toBe(false);
+      await expect(
+        isClaimBlockedByQuota({ ...erc20Claim({ chainId: 21, addr: L2_TOKEN }), destChainId }),
+      ).resolves.toBe(false);
+    }
+    expect(readContract).not.toHaveBeenCalled();
+  });
+
   it('applies no quota to NFTs', async () => {
     await expect(isClaimBlockedByQuota(bridgeTx({ tokenType: TokenType.ERC721 }))).resolves.toBe(false);
     expect(readContract).not.toHaveBeenCalled();
@@ -509,6 +534,15 @@ describe('getQuotaLimits', () => {
 
   it('reads nothing on a route without a quota manager', async () => {
     await expect(getQuotaLimits({ token: usdc, srcChainId: 1, destChainId: 21 })).resolves.toBeNull();
+    expect(getTokenAddresses).not.toHaveBeenCalled();
+    expect(readContract).not.toHaveBeenCalled();
+  });
+
+  it('reads nothing on a route whose quota manager is the zero address or empty', async () => {
+    for (const destChainId of [5, 6]) {
+      await expect(getQuotaLimits({ token: eth, srcChainId: 21, destChainId })).resolves.toBeNull();
+      await expect(getQuotaLimits({ token: usdc, srcChainId: 21, destChainId })).resolves.toBeNull();
+    }
     expect(getTokenAddresses).not.toHaveBeenCalled();
     expect(readContract).not.toHaveBeenCalled();
   });
