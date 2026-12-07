@@ -101,6 +101,8 @@ The `processMessage` call will first check that the message has not been process
 
 The `processMessage` call will then proceed to invoke the message call, which will actually take the Ether from the vault and send it to the specified address. If it succeeds, it will mark the message as "DONE" on the srcChain bridge state. If it fails, it will mark the message as "RETRIABLE" and send the Ether back to the vault. Later, `retryMessage` can be called **only** by the user (`processMessage` cannot be called again for this message by the relayer).
 
+One failure is not recorded. If a relayer's call fails while the recipient reports that it is inside one of its own non-reentrant functions (`inNonReentrant()`, which the vaults and every other `EssentialContract` expose), `processMessage` reverts with `B_RECIPIENT_LOCKED` and the message stays unprocessed. Otherwise a relayer could call `processMessage` from inside a call to the recipient, for example from a token callback during `ERC20Vault.sendToken`, make the delivery fail, and collect the fee for it.
+
 Finally, any unused funds are sent back to the user as a refund.
 
 ### Failed bridging

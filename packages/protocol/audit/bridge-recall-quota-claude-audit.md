@@ -6,7 +6,8 @@
 - **Subject:** the `Bridge` with `recallEnabled = true` and a `QuotaManager`. The current mainnet
   deploy scripts build both bridges with `recallEnabled = false`, so this is a configuration under
   consideration, not the one deployed.
-- **Result:** no Critical or High findings. 2 Medium, 1 Low, 3 observations.
+- **Result:** no Critical or High findings. 2 Medium, 1 Low, 3 observations. M-02 is fixed in the
+  change that carries this report; M-01 and L-01 are open.
 
 This is an AI audit. It does not replace a review by human auditors. Nothing here was checked
 against live chain state: every claim was verified on the source at the commit above. M-01 and
@@ -36,7 +37,8 @@ message that was already delivered.
 3. **Can a third party interfere with delivery? Yes (M-02).** Anyone can force a relayable message
    to a vault into `RETRIABLE` and collect its relayer fee, by calling `processMessage` while
    holding that vault's reentrancy lock. Funds are not lost, but the owner must retry by hand. This
-   does not depend on recall or on the quota.
+   does not depend on recall or on the quota, so it applies to the bridge as configured today. The
+   change that carries this report makes `processMessage` revert in that situation.
 4. **Does the quota create stuck funds? In two cases (L-01).** An Ether message larger than the
    quota, or one that arrives while the quota is exhausted, cannot be processed. Because it never
    leaves `NEW`, it cannot be failed, so recall is not available as a way out.
@@ -82,6 +84,8 @@ analyser was available in the audit environment.
 | M-01 | Medium   | Recall is not rate-limited, so the quota does not bound the loss from a wrongly accepted failure proof |
 | M-02 | Medium   | Anyone can force a relayable vault message into `RETRIABLE` and take its relayer fee                   |
 | L-01 | Low      | A message blocked by the Ether quota can be neither delivered nor recalled                             |
+
+M-02 is fixed in the change that carries this report. M-01 and L-01 are open.
 
 Severity is impact × likelihood. M-01 is high impact and low likelihood, because it needs a
 failure of the proof system or of the L2 bridge. If that failure is the threat the quota is sized
@@ -225,20 +229,41 @@ test, on the same harness as the other tests: a real `Bridge` and `ERC20Vault` b
 a token contract whose `transferFrom` calls `processMessage` for a pending Taiko to Ethereum
 delivery of 500 tokens to its owner. Result: the message ended `RETRIABLE`, no tokens were
 delivered, the token contract held 0.00185068 Ether of the 0.01 Ether fee and the owner was
-refunded the other 0.00814932 Ether. No regression test for this finding is included in this
-change.
+refunded the other 0.00814932 Ether. That test is not included in this change.
 
-**Recommendation.** Do not let a third party move a message out of `NEW` except to `DONE`. In
-`processMessage`, when the caller is not the destination owner and the invocation fails, revert
-instead of recording `RETRIABLE`. The message stays `NEW`, a later relay delivers it, and the
-owner keeps the ability to process it into `RETRIABLE` themselves, which is the first step of a
-recall. This removes the lock vector, the token-quota vector and the governance delay together,
-and makes a token-quota shortage behave like an Ether-quota shortage. The cost is that a relayer
-whose simulation passed and whose transaction then failed is no longer compensated; the fee
-comment in `processMessage` already expects relayers to simulate.
+**Recommendation.** Have the bridge refuse a relayed delivery that fails while the recipient
+reports that its reentrancy lock is held. Every `EssentialContract` exposes that as
+`inNonReentrant()`. The lock lives in transient storage, so it can be held only while the
+recipient is executing one of its non-reentrant functions further up the call stack. A failure in
+that state says nothing about the message, and the message should stay `NEW` for a later relay.
+This closes the lock path for the three vaults and for `DelegateController`, and changes nothing
+for a delivery that fails for any other reason.
 
-A narrower alternative is to have the bridge refuse a relayed call while the recipient reports
-`inNonReentrant()`. It closes the lock vector only.
+A broader rule was considered and is not recommended: revert whenever a non-owner's invocation
+fails. It would also close the token-quota path, but it has two costs. A relayer whose simulation
+passed and whose transaction then failed would no longer be compensated. And a relayer could no
+longer move a message whose gas limit is too low into `RETRIABLE`, where anyone can retry it with
+more gas. Such a message would depend on its destination owner, which may be a contract that
+cannot act on the destination chain.
+
+**Fix.** Implemented in `Bridge.processMessage` in the change that carries this report. When the
+invocation fails and the caller is not the destination owner, the bridge calls `inNonReentrant()`
+on the recipient with 30,000 gas and reads at most one word of the answer. If the answer is
+`true`, the call reverts with `B_RECIPIENT_LOCKED` and nothing is recorded or paid. A recipient
+without the function, one that answers anything else, or one whose answer runs out of gas counts
+as not locked, and the message becomes `RETRIABLE` as before. The owner's own call is not affected.
+
+Three properties of the fix are worth stating:
+
+- **The caller cannot starve the check.** The probe receives 63/64 of the gas left. To make it
+  fail for lack of gas, the caller would have to leave less than the probe needs, and the status
+  write and the event that follow need many times that.
+- **A recipient can use the check to make a relayer's call revert.** A recipient that fails and
+  claims to be locked costs the relayer its gas. This is not a new exposure: a destination owner
+  that rejects its fee refund already makes `processMessage` revert.
+- **The token-quota path stays open.** While a token's quota on L1 is exhausted, a relayed
+  delivery of that token still ends `RETRIABLE` with the relayer paid. Closing it needs the
+  broader rule above or a rule specific to the quota.
 
 ### L-01: a message blocked by the Ether quota can be neither delivered nor recalled
 
@@ -383,8 +408,13 @@ genuine proofs. For M-01 it stands in for the wrongly accepted failure proof the
 - M-02 and the measurements in the ERC-165 observation come from throwaway tests that are not
   part of this change, so they cannot be re-run from the repository as it stands. The M-02 steps
   are given in full in the finding.
+- The M-02 fix has not been run against the sequence in the finding, a token callback that
+  calls `processMessage` during `ERC20Vault.sendToken`.
+- The fix adds a custom error to the bridge's ABI and needs an upgrade of the bridge
+  implementation on each chain. Neither the relayer nor any generated binding was updated.
 - Only the new test file and `Bridge2_quotaRecall.t.sol` were run. The full protocol test suite
   was not.
 - The measurements in the ERC-165 observation were taken under the Osaka gas schedule with the
   repository's compiler settings. A repricing of state access changes them.
-- Recommendations describe a direction. None was implemented or tested.
+- Only the recommendation for M-02 was implemented. The others describe a direction and were not
+  implemented or tested.

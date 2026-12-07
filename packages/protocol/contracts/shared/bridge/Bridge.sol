@@ -93,6 +93,11 @@ contract Bridge is EssentialResolverContract, IBridge {
     // - For Gnosis Safe wallet, gas used is about 28000
     uint256 private constant _SEND_ETHER_GAS_LIMIT = 135_000;
 
+    /// @dev Gas forwarded to the `inNonReentrant()` probe in `_isRecipientLocked`. A proxied
+    /// EssentialContract answers in under 10,000 gas with its implementation slot and
+    /// implementation account cold. The rest is headroom for repricing.
+    uint256 private constant _LOCK_PROBE_GAS_LIMIT = 30_000;
+
     /// @dev Place holder value stored in the context slots between message invocations.
     uint256 private constant _PLACEHOLDER = type(uint256).max;
 
@@ -354,6 +359,13 @@ contract Bridge is EssentialResolverContract, IBridge {
                 status_ = Status.DONE;
                 reason_ = StatusReason.INVOCATION_OK;
             } else {
+                // A relayer must not be paid for a failure it caused. A recipient that is inside
+                // one of its non-reentrant functions was entered earlier in this transaction, and
+                // rejects the invocation for that reason alone. Leave the message NEW so that a
+                // later relay can deliver it.
+                if (stats.processedByRelayer && _isRecipientLocked(_message.to)) {
+                    revert B_RECIPIENT_LOCKED();
+                }
                 status_ = Status.RETRIABLE;
                 reason_ = StatusReason.INVOCATION_FAILED;
             }
@@ -788,6 +800,25 @@ contract Bridge is EssentialResolverContract, IBridge {
         if (available - available / 64 < _gas) revert B_INSUFFICIENT_INVOCATION_GAS();
     }
 
+    /// @dev Asks a recipient whether it is inside one of its non-reentrant functions, the way
+    /// contracts built on EssentialContract report it through `inNonReentrant()`. A recipient
+    /// without that function, or one that answers anything but true, counts as not locked.
+    /// The caller cannot obtain a false "not locked" by limiting gas: this probe receives 63/64
+    /// of the gas left, and the status write and event that follow it in `processMessage` need
+    /// far more than the remaining 1/64 share of what the probe uses.
+    /// @param _recipient The address to ask.
+    /// @return locked_ True if the recipient reports that its reentrancy lock is held.
+    function _isRecipientLocked(address _recipient) private view returns (bool locked_) {
+        bytes4 selector = EssentialContract.inNonReentrant.selector;
+        uint256 gasLimit = _LOCK_PROBE_GAS_LIMIT;
+        // Read at most one word of return data, whatever the recipient returns.
+        assembly ("memory-safe") {
+            mstore(0x00, selector)
+            let ok := staticcall(gasLimit, _recipient, 0x00, 0x04, 0x00, 0x20)
+            locked_ := and(and(ok, gt(returndatasize(), 0x1f)), eq(mload(0x00), 1))
+        }
+    }
+
     function _checkSameChain(uint64 _chainId) internal view {
         if (_chainId != block.chainid) revert B_INVALID_CHAINID();
     }
@@ -811,6 +842,7 @@ contract Bridge is EssentialResolverContract, IBridge {
     error B_MESSAGE_NOT_SENT();
     error B_PERMISSION_DENIED();
     error B_PROOF_TOO_LARGE();
+    error B_RECIPIENT_LOCKED();
     error B_RETRY_FAILED();
     error B_SIGNAL_NOT_RECEIVED();
 }
