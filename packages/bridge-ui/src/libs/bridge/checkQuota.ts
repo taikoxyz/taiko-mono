@@ -3,6 +3,7 @@ import { type Address, zeroAddress } from 'viem';
 
 import { quotaManagerAbi } from '$abi';
 import { routingContractsMap } from '$bridgeConfig';
+import { QuotaReadTimeoutError } from '$libs/error';
 import { getTokenAddresses } from '$libs/token/getTokenAddresses';
 import { type Token, TokenType } from '$libs/token/types';
 import { config } from '$libs/wagmi';
@@ -154,18 +155,40 @@ async function getQuotaTokenOnDest(
 }
 
 /**
+ * How long the whole quota lookup may take, token resolution included. viem's own request timeout
+ * ends once the response headers arrive, and the amount form and the Bridge button both wait on
+ * this lookup, so it carries its own deadline
+ */
+export const QUOTA_READ_TIMEOUT_MS = 10_000;
+
+type QuotaLookupArgs = { token: Token; srcChainId: number; destChainId: number };
+
+/**
  * @dev Reads the destination quota a transfer of `token` from `srcChainId` would be claimed against.
+ *      Rejects with QuotaReadTimeoutError once QUOTA_READ_TIMEOUT_MS has passed; callers treat a
+ *      rejection as no quota known, as for any other failed read.
  * @return limits_ Null when the route has no quota manager, or the token has no quota (unlimited)
  */
-export async function getQuotaLimits({
-  token,
-  srcChainId,
-  destChainId,
-}: {
-  token: Token;
-  srcChainId: number;
-  destChainId: number;
-}): Promise<QuotaLimits | null> {
+export async function getQuotaLimits(args: QuotaLookupArgs): Promise<QuotaLimits | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new QuotaReadTimeoutError(`Quota lookup took longer than ${QUOTA_READ_TIMEOUT_MS}ms`)),
+      QUOTA_READ_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([readQuotaLimits(args), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * @dev The lookup behind getQuotaLimits, without its deadline.
+ * @return limits_ As getQuotaLimits
+ */
+async function readQuotaLimits({ token, srcChainId, destChainId }: QuotaLookupArgs): Promise<QuotaLimits | null> {
   const quotaManagerAddress = routingContractsMap[destChainId]?.[srcChainId]?.quotaManagerAddress;
   if (!quotaManagerAddress) return null;
 

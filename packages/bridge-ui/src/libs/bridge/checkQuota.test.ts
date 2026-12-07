@@ -1,6 +1,7 @@
 import { readContract } from '@wagmi/core';
 import { zeroAddress } from 'viem';
 
+import { QuotaReadTimeoutError } from '$libs/error';
 import { getTokenAddresses } from '$libs/token/getTokenAddresses';
 import { type Token, TokenType } from '$libs/token/types';
 
@@ -12,6 +13,7 @@ import {
   getQuotaStatus,
   isClaimBlockedByQuota,
   isQuotaWarningWorse,
+  QUOTA_READ_TIMEOUT_MS,
   QuotaStatus,
 } from './checkQuota';
 import type { BridgeTransaction } from './types';
@@ -313,6 +315,46 @@ describe('getQuotaLimits', () => {
     await expect(getQuotaLimits({ token: usdc, srcChainId: 1, destChainId: 21 })).resolves.toBeNull();
     expect(getTokenAddresses).not.toHaveBeenCalled();
     expect(readContract).not.toHaveBeenCalled();
+  });
+
+  describe('a lookup that never answers', () => {
+    // viem's request timeout ends when the response headers arrive; a body that stalls after
+    // them leaves the read pending, and the amount form and Bridge button wait on it
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('gives up a stalled quota read at the deadline', async () => {
+      vi.mocked(readContract).mockReturnValue(new Promise(() => {}) as never);
+
+      const lookup = getQuotaLimits({ token: eth, ...withdrawal });
+      const outcome = expect(lookup).rejects.toBeInstanceOf(QuotaReadTimeoutError);
+      await vi.advanceTimersByTimeAsync(QUOTA_READ_TIMEOUT_MS);
+
+      await outcome;
+    });
+
+    it('gives up a stalled token resolution at the same deadline', async () => {
+      vi.mocked(getTokenAddresses).mockReturnValue(new Promise(() => {}));
+
+      const lookup = getQuotaLimits({ token: usdc, ...withdrawal });
+      const outcome = expect(lookup).rejects.toBeInstanceOf(QuotaReadTimeoutError);
+      await vi.advanceTimersByTimeAsync(QUOTA_READ_TIMEOUT_MS);
+
+      await outcome;
+      expect(readContract).not.toHaveBeenCalled();
+    });
+
+    it('answers normally before the deadline', async () => {
+      mockQuota(100n, 40n);
+
+      await expect(getQuotaLimits({ token: eth, ...withdrawal })).resolves.toEqual({
+        available: 40n,
+        max: 100n,
+        exactAmount: true,
+      });
+      // Nothing is left scheduled to fire after the lookup settled
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   it('applies no quota to NFTs', async () => {

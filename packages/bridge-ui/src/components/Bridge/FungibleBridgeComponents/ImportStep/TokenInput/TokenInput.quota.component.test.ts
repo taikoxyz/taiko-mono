@@ -57,6 +57,29 @@ vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
   getQuotaLimits: (...args: unknown[]) => getQuotaLimits(...args),
 }));
 
+// The route these tests withdraw on, given a quota manager so the real lookup can run against it
+vi.mock('$bridgeConfig', async (importOriginal) => {
+  const original = await importOriginal<typeof import('$bridgeConfig')>();
+  return {
+    ...original,
+    routingContractsMap: {
+      ...original.routingContractsMap,
+      1: {
+        ...original.routingContractsMap[1],
+        167000: { quotaManagerAddress: '0x1000000000000000000000000000000000000006' },
+      },
+    },
+  };
+});
+
+// Hoisted: the factory below runs while the imports load, before top-level constants exist
+const getTokenAddresses = vi.hoisted(() => vi.fn());
+vi.mock('$libs/token/getTokenAddresses', async (importOriginal) => {
+  const original = await importOriginal<typeof import('$libs/token/getTokenAddresses')>();
+  getTokenAddresses.mockImplementation(original.getTokenAddresses);
+  return { getTokenAddresses };
+});
+
 import {
   checkingQuota,
   destNetwork,
@@ -74,6 +97,9 @@ import { connectedSourceChain } from '$stores/network';
 
 import TokenInputHarness from '../../../../../tests/TokenInputHarness.svelte';
 
+const { getQuotaLimits: lookUpQuota, QUOTA_READ_TIMEOUT_MS } =
+  await vi.importActual<typeof import('$libs/bridge/checkQuota')>('$libs/bridge/checkQuota');
+
 const USDC = 1_000_000n;
 const ETH = 10n ** 18n;
 
@@ -83,16 +109,17 @@ const eth = { type: TokenType.ETH, symbol: 'ETH', name: 'Ether', decimals: 18, a
 let target: HTMLElement;
 let component: { $destroy: () => void } | null = null;
 
-const flush = async () => {
-  await new Promise((resolve) => setTimeout(resolve, 0));
+/** Lets `ms` pass, on the test clock when one is installed */
+const wait = async (ms: number) => {
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(ms);
+  else await new Promise((resolve) => setTimeout(resolve, ms));
   await tick();
 };
 
+const flush = () => wait(0);
+
 /** validateAmount is debounced by 300ms behind the input event */
-const settle = async () => {
-  await new Promise((resolve) => setTimeout(resolve, 350));
-  await tick();
-};
+const settle = () => wait(350);
 
 const type = async (value: string) => {
   const input = target.querySelector('input') as HTMLInputElement;
@@ -144,6 +171,7 @@ afterEach(() => {
   component?.$destroy();
   component = null;
   target.remove();
+  vi.useRealTimers();
 });
 
 describe('an ERC20 withdrawal against the destination quota', () => {
@@ -275,6 +303,43 @@ describe('while the quota is unknown', () => {
     await flush();
 
     expect(get(enteredAmount)).toBe(10n * USDC);
+  });
+
+  describe('with a lookup that never answers', () => {
+    // viem's request timeout ends once the response headers arrive, so a body that stalls after
+    // them leaves the read pending; here the token resolution stalls, which no request timeout covers
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      getQuotaLimits.mockImplementation(lookUpQuota);
+      getTokenAddresses.mockReturnValue(new Promise(() => {}));
+      await mount(usdc, 1_000n * USDC);
+    });
+
+    it('gives up at the deadline and allows the transfer', async () => {
+      await type('500');
+      expect(validInput()).toBe(false);
+
+      await wait(QUOTA_READ_TIMEOUT_MS);
+
+      expect(get(checkingQuota)).toBe(false);
+      expect(refusalShown()).toBe(false);
+      expect(warningShown()).toBe(false);
+      expect(validInput()).toBe(true);
+    });
+
+    it('fills in MAX once the deadline has passed', async () => {
+      getMaxAmountToBridge.mockResolvedValue(1_000n * USDC);
+
+      await clickMax();
+      expect(get(enteredAmount)).toBe(0n);
+
+      await wait(QUOTA_READ_TIMEOUT_MS);
+      await settle();
+
+      expect(inputValue()).toBe('1000');
+      expect(get(enteredAmount)).toBe(1_000n * USDC);
+      expect(validInput()).toBe(true);
+    });
   });
 
   it('allows the transfer when the quota cannot be read', async () => {

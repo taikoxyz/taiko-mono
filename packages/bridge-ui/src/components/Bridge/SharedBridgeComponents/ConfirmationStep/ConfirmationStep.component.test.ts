@@ -84,6 +84,26 @@ vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$libs/bridge/checkQuota')>()),
   getQuotaLimits: (...args: unknown[]) => getQuotaLimits(...args),
 }));
+// The route under test, given a quota manager so the real lookup can run against it
+vi.mock('$bridgeConfig', async (importOriginal) => {
+  const original = await importOriginal<typeof import('$bridgeConfig')>();
+  return {
+    ...original,
+    routingContractsMap: {
+      ...original.routingContractsMap,
+      1: {
+        2: { ...original.routingContractsMap[1][2], quotaManagerAddress: '0x1000010000000000000000000000000000000006' },
+      },
+    },
+  };
+});
+// Contract reads, as wagmi makes them; hoisted, since the factory runs before top-level constants exist
+const readContract = vi.hoisted(() => vi.fn());
+vi.mock('@wagmi/core', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@wagmi/core')>();
+  readContract.mockImplementation(original.readContract);
+  return { ...original, readContract };
+});
 // The wallet lookup, scripted per test: it resolves to the client that signs
 const connectWallet = vi.fn();
 vi.mock('$libs/util/getConnectedWallet', () => ({
@@ -131,6 +151,9 @@ import { connectedSourceChain } from '$stores/network';
 
 import ConfirmationStep from './ConfirmationStep.svelte';
 
+const { getQuotaLimits: lookUpQuota, QUOTA_READ_TIMEOUT_MS } =
+  await vi.importActual<typeof import('$libs/bridge/checkQuota')>('$libs/bridge/checkQuota');
+
 const TX_HASH = `0x${'ab'.repeat(32)}`;
 
 /** A token the user could switch to while a prompt is open; its bridge is not the ETH one */
@@ -142,10 +165,14 @@ const MAX = 2n ** 256n - 1n;
 let target: HTMLElement;
 let component: { $destroy: () => void } | null = null;
 
-const flush = async () => {
-  await new Promise((resolve) => setTimeout(resolve, 0));
+/** Lets `ms` pass, on the test clock when one is installed */
+const wait = async (ms: number) => {
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(ms);
+  else await new Promise((resolve) => setTimeout(resolve, ms));
   await tick();
 };
+
+const flush = () => wait(0);
 
 const startBridge = async () => {
   (target.querySelector('[data-testid="stub-bridge"]') as HTMLButtonElement).click();
@@ -186,6 +213,7 @@ afterEach(() => {
   component?.$destroy();
   component = null;
   target.remove();
+  vi.useRealTimers();
 });
 
 describe('the local record of a sent bridge', () => {
@@ -580,6 +608,24 @@ describe('the destination quota, read again before sending', () => {
 
     await startBridge();
 
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops waiting for a quota read that never answers, and sends', async () => {
+    // viem's request timeout ends once the response headers arrive; a body that stalls after
+    // them leaves the read pending
+    vi.useFakeTimers();
+    getQuotaLimits.mockImplementation(lookUpQuota);
+    readContract.mockReturnValue(new Promise(() => {}));
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+
+    await startBridge();
+    expect(readContract).toHaveBeenCalled();
+    expect(connectWallet).not.toHaveBeenCalled();
+
+    await wait(QUOTA_READ_TIMEOUT_MS);
+
+    expect(handleBridgeError).not.toHaveBeenCalled();
     expect(sendBridge).toHaveBeenCalledTimes(1);
   });
 });

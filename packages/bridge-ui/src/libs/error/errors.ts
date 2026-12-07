@@ -197,6 +197,10 @@ export class QuotaExceededError extends Error {
   name = 'QuotaExceededError';
 }
 
+export class QuotaReadTimeoutError extends Error {
+  name = 'QuotaReadTimeoutError';
+}
+
 export class TransactionTimeoutError extends Error {
   name = 'TransactionTimeoutError';
 }
