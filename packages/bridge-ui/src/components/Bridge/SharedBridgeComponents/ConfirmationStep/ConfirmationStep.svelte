@@ -28,7 +28,7 @@
   import { infoToast, warningToast } from '$components/NotificationToast/NotificationToast.svelte';
   import Spinner from '$components/Spinner/Spinner.svelte';
   import { type ApproveArgs, bridges, type BridgeTransaction, MessageStatus, type NFTApproveArgs } from '$libs/bridge';
-  import { getQuotaLimits, getQuotaStatus, QuotaStatus } from '$libs/bridge/checkQuota';
+  import { getQuotaLimits, getQuotaStatus, isQuotaWarningWorse, QuotaStatus } from '$libs/bridge/checkQuota';
   import type { ERC20Bridge } from '$libs/bridge/ERC20Bridge';
   import type { ERC721Bridge } from '$libs/bridge/ERC721Bridge';
   import type { ERC1155Bridge } from '$libs/bridge/ERC1155Bridge';
@@ -68,9 +68,6 @@
   let approving: boolean;
   let checking: boolean;
   let resetting: boolean;
-  // Set once a quota warning found by the check before sending has been put on screen: the next
-  // click on Bridge is the user going ahead with it
-  let quotaWarningSeen = false;
 
   let icon: IconType;
 
@@ -423,11 +420,11 @@
         submitted.fee,
         zeroGasLimit,
       );
-      // A shortage this read is the first to find is shown before anything is signed: another
-      // withdrawal may have used the quota since the review step. The transfer stays available,
-      // and the next click goes ahead with it
-      if (quotaStatusNow !== QuotaStatus.OK && quotaStatusShown === QuotaStatus.OK && !quotaWarningSeen) {
-        quotaWarningSeen = true;
+      // A warning this read is the first to find, or one more severe than the screen showed, is
+      // put on screen before anything is signed: other withdrawals use the quota too, and its
+      // maximum can change. The read published it, so the screen now shows it, and the next click
+      // with that same warning goes ahead. The transfer stays available
+      if (isQuotaWarningWorse(quotaStatusNow, quotaStatusShown)) {
         bridging = false;
         return;
       }

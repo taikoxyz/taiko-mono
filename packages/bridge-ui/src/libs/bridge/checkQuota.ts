@@ -51,6 +51,25 @@ export enum QuotaStatus {
   MAY_EXCEED_MAX = 'MAY_EXCEED_MAX',
 }
 
+// How much each status warns of: a refill covers EXCEEDS_AVAILABLE, only a transfer fee can cover
+// MAY_EXCEED_MAX, and nothing covers EXCEEDS_MAX
+const QUOTA_SEVERITY: Record<QuotaStatus, number> = {
+  [QuotaStatus.OK]: 0,
+  [QuotaStatus.EXCEEDS_AVAILABLE]: 1,
+  [QuotaStatus.MAY_EXCEED_MAX]: 2,
+  [QuotaStatus.EXCEEDS_MAX]: 3,
+};
+
+/**
+ * @dev Whether a fresh status warns of more than the one on screen did.
+ * @param status The status just read
+ * @param shown The status the user had on screen
+ * @return worse_ True when the fresh status is new or more severe
+ */
+export function isQuotaWarningWorse(status: QuotaStatus, shown: QuotaStatus): boolean {
+  return QUOTA_SEVERITY[status] > QUOTA_SEVERITY[shown];
+}
+
 export type QuotaLimits = {
   /** What a claim can consume right now: `QuotaManager.availableQuota(token, 0)` */
   available: bigint;

@@ -11,6 +11,7 @@ import {
   getQuotaLimits,
   getQuotaStatus,
   isClaimBlockedByQuota,
+  isQuotaWarningWorse,
   QuotaStatus,
 } from './checkQuota';
 import type { BridgeTransaction } from './types';
@@ -157,6 +158,21 @@ describe('getQuotaStatus', () => {
 
   it('does not count the processing fee against an ERC20 quota', () => {
     expect(getQuotaStatus({ ...erc20, fee: 5n, amount: 100n })).toBe(QuotaStatus.EXCEEDS_AVAILABLE);
+  });
+});
+
+describe('isQuotaWarningWorse', () => {
+  const { OK, EXCEEDS_AVAILABLE, MAY_EXCEED_MAX, EXCEEDS_MAX } = QuotaStatus;
+
+  it('treats a warning as worse only when it is new or more severe than the one shown', () => {
+    expect(isQuotaWarningWorse(EXCEEDS_AVAILABLE, OK)).toBe(true);
+    expect(isQuotaWarningWorse(MAY_EXCEED_MAX, EXCEEDS_AVAILABLE)).toBe(true);
+    expect(isQuotaWarningWorse(EXCEEDS_MAX, MAY_EXCEED_MAX)).toBe(true);
+
+    expect(isQuotaWarningWorse(OK, OK)).toBe(false);
+    expect(isQuotaWarningWorse(EXCEEDS_AVAILABLE, EXCEEDS_AVAILABLE)).toBe(false);
+    expect(isQuotaWarningWorse(EXCEEDS_AVAILABLE, MAY_EXCEED_MAX)).toBe(false);
+    expect(isQuotaWarningWorse(OK, EXCEEDS_AVAILABLE)).toBe(false);
   });
 });
 

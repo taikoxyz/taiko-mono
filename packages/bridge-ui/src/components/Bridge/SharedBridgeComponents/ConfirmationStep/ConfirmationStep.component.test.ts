@@ -504,6 +504,52 @@ describe('the destination quota, read again before sending', () => {
     expect(handleBridgeError).not.toHaveBeenCalled();
   });
 
+  it('pauses again for a shortage that returns after a declined signature', async () => {
+    // The screen showed enough quota for the 6 wei claim
+    quotaLimits.set({ available: 6n, max: 6n, exactAmount: true });
+    await tick();
+
+    // First click: the quota has dropped to 1, so the warning is shown and nothing is sent
+    getQuotaLimits.mockResolvedValueOnce({ available: 1n, max: 6n, exactAmount: true });
+    await startBridge();
+    expect(sendBridge).not.toHaveBeenCalled();
+
+    // Second click: it has refilled, so the send goes ahead, and the user declines to sign.
+    // The screen now shows enough quota again
+    getQuotaLimits.mockResolvedValueOnce({ available: 6n, max: 6n, exactAmount: true });
+    sendBridge.mockRejectedValueOnce(new Error('User rejected the request.'));
+    await startBridge();
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+    expect(target.textContent).not.toContain('bridge.alerts.quota_exceeds_available');
+
+    // Third click: it has dropped again. That is new on this screen, so it pauses again
+    getQuotaLimits.mockResolvedValueOnce({ available: 1n, max: 6n, exactAmount: true });
+    await startBridge();
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+    expect(target.textContent).toContain('bridge.alerts.quota_exceeds_available');
+  });
+
+  it('pauses when the warning on screen is replaced by a more severe one', async () => {
+    // A canonical token held by the source vault: the screen warns only that the quota must refill
+    selectedToken.set(usdc as never);
+    enteredAmount.set(BigInt(6));
+    quotaLimits.set({ available: 1n, max: 10n, exactAmount: false });
+    await tick();
+    expect(target.textContent).toContain('bridge.alerts.quota_exceeds_available');
+
+    // The maximum has dropped below the amount: a refill alone no longer covers it
+    getQuotaLimits.mockResolvedValue({ available: 1n, max: 5n, exactAmount: false });
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+    await startBridge();
+
+    expect(sendBridge).not.toHaveBeenCalled();
+    expect(target.textContent).toContain('bridge.alerts.quota_may_exceed_max');
+
+    // The same warning on the next click: the user is going ahead with it
+    await startBridge();
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+  });
+
   it('sends a transfer above the maximum when a transfer fee could bring it within', async () => {
     // A canonical token held by the source vault, which sends what it received after the fee
     selectedToken.set(usdc as never);
