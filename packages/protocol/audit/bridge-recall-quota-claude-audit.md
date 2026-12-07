@@ -9,10 +9,9 @@
 - **Result:** no Critical or High findings. 2 Medium, 1 Low, 3 observations.
 
 This is an AI audit. It does not replace a review by human auditors. Nothing here was checked
-against live chain state: every claim was verified on the source at the commit above. The
-behaviour behind M-01 is shown by tests that already exist in this repository. M-02 was confirmed
-in a throwaway test during the audit, which is not included. L-01 follows from the code and was
-not run ([Limitations](#limitations)).
+against live chain state: every claim was verified on the source at the commit above. M-01 and
+L-01 are backed by Foundry tests added with this report. M-02 was confirmed in a throwaway test
+during the audit, which is not included ([Limitations](#limitations)).
 
 ## Summary
 
@@ -25,10 +24,10 @@ message that was already delivered.
    `onMessageRecalled` consume no quota. A message stays recallable on its source chain forever,
    so everything the L1 bridge has ever sent to L2 is releasable by a failure proof, and the amount
    one party can recall is not limited to funds it still has at stake: the same capital can be sent,
-   withdrawn and sent again. Ten round trips of 250 Ether leave ten recallable messages worth
-   2,500 Ether, which a failure proof releases in one block whatever the state of the 250 Ether
-   per day quota. The quota keeps limiting `processMessage`, as before. It does nothing for
-   recall.
+   withdrawn and sent again. In the test for this finding, ten round trips of 250 Ether leave ten
+   recallable messages, and 2,500 Ether leaves the L1 bridge in one block with the 250 Ether per
+   day quota already exhausted. The quota keeps limiting `processMessage`, as before. It does
+   nothing for recall.
 2. **Is the recall state machine itself sound? Yes.** With authentic proofs, a message is either
    delivered or recalled, never both. `FAILED` is terminal on the destination, `RECALLED` is
    terminal on the source, the failure signal is written in the same call that sets `FAILED`, and
@@ -72,9 +71,9 @@ fails, so whether it does so for recall can only be judged by assuming that fail
 Method: a manual review of every state-changing entry point and of each path on which Ether or
 tokens leave the bridge or a vault, followed by an attempt to break each invariant in
 [Invariants checked](#invariants-checked). Candidate issues were kept only if a concrete sequence
-of calls reached an impact. The existing tests that show the behaviour behind M-01 were run
-([Reproducing](#reproducing)), and the sequence for M-02 was run in a test that is not included.
-No static analyser was available in the audit environment.
+of calls reached an impact. The sequences for M-01 and L-01 were then run as Foundry tests
+([Reproducing](#reproducing)), and the one for M-02 in a test that is not included. No static
+analyser was available in the audit environment.
 
 ## Findings
 
@@ -127,21 +126,21 @@ Recall can only return assets to the original sender, so an attacker profits fro
 messages. Other senders' messages can be refunded to them as well, which costs the bridge the same
 amount without paying the attacker.
 
-**Evidence.** The repository's own tests assert the behaviour, as intended design. In
-[Bridge2_quotaRecall.t.sol](../test/shared/bridge/Bridge2_quotaRecall.t.sol), which was run for
-this audit and passes:
+**Proof of concept.** `test_recallMessage_ReleasesTenTimesTheDailyQuotaInOneBlock` in
+[Bridge2_recallQuotaAudit.t.sol](../test/shared/bridge/Bridge2_recallQuotaAudit.t.sol). Bob sends
+250 Ether to L2 and withdraws it again ten times, one round per day, each withdrawal consuming the
+whole daily quota like any other. He ends with his 250 Ether and ten sent messages, and the
+bridge's balance is where it started. The quota is then exhausted, and a 1 Ether withdrawal is
+rejected with `QM_OUT_OF_QUOTA`. In the same block the ten recalls go through: the bridge pays Bob
+2,500 Ether and the available quota stays at zero. The test's signal service accepts any proof,
+which stands in for the wrongly accepted failure proof; the bridge and the quota manager are the
+real contracts.
 
-- `test_quota_recall_above_the_quota_succeeds` recalls 500 Ether against a 250 Ether quota and
-  leaves the quota untouched.
-- `test_quota_recall_cycle_leaves_quota_untouched` exhausts the quota, shows a 1 Ether withdrawal
-  rejected with `QM_OUT_OF_QUOTA`, and then recalls with the quota still at zero.
-
-Those tests use a signal service that accepts any proof, which is the condition this finding
-assumes. What they do not show is the accumulation: ten round trips of the same 250 Ether, each
-withdrawal consuming a day's quota like any other, leave the sender with 250 Ether and ten
-recallable messages, 2,500 Ether in total. That step is arithmetic on the two properties above
-and was not run. For the token path,
-`test_quota_recall_through_bridge_leaves_quota_untouched` in
+The existing tests assert the two properties this builds on, as intended design: in
+[Bridge2_quotaRecall.t.sol](../test/shared/bridge/Bridge2_quotaRecall.t.sol),
+`test_quota_recall_above_the_quota_succeeds` recalls 500 Ether against a 250 Ether quota and
+`test_quota_recall_cycle_leaves_quota_untouched` recalls with the quota at zero. For the token
+path, `test_quota_recall_through_bridge_leaves_quota_untouched` in
 [ERC20Vault_quotaRecall.t.sol](../test/shared/vault/ERC20Vault_quotaRecall.t.sol) asserts that a
 recall through the vault leaves the token quota untouched; it was read, not re-run.
 
@@ -272,10 +271,15 @@ becomes `RETRIABLE`, and its owner can fail and recall it.
 first case that requires a governance action. In the second it lasts as long as the attacker keeps
 cycling. With recall enabled, users would reasonably expect it to be the way out of both.
 
-**Evidence.** From the code; not run. `QuotaManager.consumeQuota` reverts when
-`available < _amount`, `availableQuota` returns at most `q.quota`, and `processMessage` calls
-`_consumeEtherQuota` before it writes any status, so the revert leaves the message `NEW`.
-`failMessage` begins with `_checkStatus(msgHash, Status.RETRIABLE)`.
+**Proof of concept.** In
+[Bridge2_recallQuotaAudit.t.sol](../test/shared/bridge/Bridge2_recallQuotaAudit.t.sol):
+
+- `test_processMessage_RevertWhen_ValueExceedsQuotaAndMessageCannotBeFailed`: a 300 Ether
+  withdrawal to an account without code reverts with `QM_OUT_OF_QUOTA` for its owner, does so
+  again a year later with the quota full, and `failMessage` reverts with `B_INVALID_STATUS`.
+- `test_processMessage_RevertWhen_QuotaExhaustedAndMessageCannotBeFailed`: with the quota used
+  up, a message carrying only a 0.001 Ether fee reverts for a relayer and for its owner, and
+  cannot be failed.
 
 **Recommendation.** Let the destination owner, and only the owner, park a quota-blocked message:
 when the owner calls `processMessage` and the quota cannot cover the release, record `RETRIABLE`
@@ -356,18 +360,19 @@ them.
 
 ## Reproducing
 
-The existing tests cited under M-01 run with the `shared` profile:
+The tests for M-01 and L-01 run with the `shared` profile:
 
 ```bash
 cd packages/protocol
 ```
 
 ```bash
-FOUNDRY_PROFILE=shared forge test --match-path "test/shared/bridge/Bridge2_quotaRecall.t.sol" -vv
+FOUNDRY_PROFILE=shared forge test --match-path "test/shared/bridge/Bridge2_recallQuotaAudit.t.sol" -vv
 ```
 
-They use `SignalService_WithoutProofVerification`, so no proof is authenticated in them. For M-01
-that stands in for the wrongly accepted failure proof the finding assumes.
+All three pass at the audited commit. They use `SignalService_WithoutProofVerification`, as the
+existing bridge tests do, so no proof is authenticated in them. For L-01 that stands in for
+genuine proofs. For M-01 it stands in for the wrongly accepted failure proof the finding assumes.
 
 ## Limitations
 
@@ -375,10 +380,11 @@ that stands in for the wrongly accepted failure proof the finding assumes.
   the relayer in this repository reacts to an exhausted quota or to `RETRIABLE` messages was not
   checked.
 - The `SignalService` and its Merkle proof verification were treated as correct.
-- This change adds no tests. M-02 and the measurements in the ERC-165 observation come from
-  throwaway tests that are not part of it, so they cannot be re-run from the repository as it
-  stands; the M-02 steps are given in full in the finding. L-01 and the accumulation step of M-01
-  were not run.
+- M-02 and the measurements in the ERC-165 observation come from throwaway tests that are not
+  part of this change, so they cannot be re-run from the repository as it stands. The M-02 steps
+  are given in full in the finding.
+- Only the new test file and `Bridge2_quotaRecall.t.sol` were run. The full protocol test suite
+  was not.
 - The measurements in the ERC-165 observation were taken under the Osaka gas schedule with the
   repository's compiler settings. A repricing of state access changes them.
 - Recommendations describe a direction. None was implemented or tested.
