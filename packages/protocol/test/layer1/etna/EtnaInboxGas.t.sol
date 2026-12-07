@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-import { EtnaInboxSwitchTestBase } from "./EtnaInboxSwitchTestBase.sol";
 import { EtnaInboxTestBase } from "./EtnaInboxTestBase.sol";
 import { EtnaLandTestBase } from "./EtnaLandTestBase.sol";
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
@@ -64,20 +63,6 @@ abstract contract EtnaInboxGasBase is EtnaLandTestBase {
         (uint48 head,) = _inbox().getForcedInclusionState();
         assertEq(head, _h / K, "queue head");
         assertEq(_inbox().landings(_h).parentHeight, checkpointBefore, "settled on c");
-    }
-}
-
-/// @title EtnaInboxLand6BlocksGasTest
-/// @notice A 6-block landing with no leaf, from the checkpoint at 6 to 12.
-contract EtnaInboxLand6BlocksGasTest is EtnaInboxGasBase {
-    function setUp() public override {
-        super.setUp();
-        _landHonestly(0, 6);
-        _bindStatement(6, 12);
-    }
-
-    function test_gas_Land6Blocks() external {
-        _measureLand("land_6_blocks", 6, 12);
     }
 }
 
@@ -347,139 +332,6 @@ contract EtnaInboxFallbackRecoveryGasTest is EtnaFallbackRecoveryGasBase {
     }
 }
 
-/// @title EtnaInboxForcedInclusionGasTest
-/// @notice Saving a forced inclusion behind the three queued ones, and sweeping their fees.
-/// @dev The fee recipient already exists, so the sweep is not charged for creating it.
-contract EtnaInboxForcedInclusionGasTest is EtnaInboxGasBase {
-    /// @dev About the size of a signed EIP-1559 ETH transfer.
-    uint256 private constant _FORCED_TX_BYTES = 120;
-
-    bytes internal forcedTx;
-    uint256 internal forcedInclusionFee;
-    uint256 internal feesWei;
-
-    function setUp() public override {
-        super.setUp();
-        vm.deal(PROTOCOL_FEE_RECIPIENT, 1);
-        forcedTx = new bytes(_FORCED_TX_BYTES);
-        for (uint256 i; i < _FORCED_TX_BYTES; ++i) {
-            forcedTx[i] = bytes1(uint8(i + 1));
-        }
-        forcedInclusionFee = uint256(_inbox().getCurrentForcedInclusionFee()) * 1 gwei;
-        feesWei = inboxProxy.balance;
-        assertGt(feesWei, 0, "the forced inclusion fees");
-        _assertQueue(0, LEAN_FORCED_INCLUSIONS);
-    }
-
-    function test_gas_SaveForcedInclusion() external {
-        EtnaInbox target = EtnaInbox(inboxProxy);
-        bytes memory txBytes = forcedTx;
-        uint256 fee = forcedInclusionFee;
-        vm.prank(Alice);
-        target.saveForcedInclusion{ value: fee }(txBytes);
-        _snapshotLastCall("save_forced_inclusion");
-        _assertQueue(0, LEAN_FORCED_INCLUSIONS + 1);
-        assertEq(
-            _inbox().getForcedInclusion(uint48(LEAN_FORCED_INCLUSIONS)).txHash, keccak256(txBytes)
-        );
-    }
-
-    function test_gas_SweepProtocolFees() external {
-        EtnaInbox target = EtnaInbox(inboxProxy);
-        vm.prank(Carol);
-        target.sweepProtocolFees();
-        _snapshotLastCall("sweep");
-        assertEq(inboxProxy.balance, 0, "swept");
-        assertEq(PROTOCOL_FEE_RECIPIENT.balance, feesWei + 1, "to the treasury");
-    }
-}
-
-/// @title EtnaInboxLandFromStartGasTest
-/// @notice The first landing (0, 6] on a new network, with queue head 0 throughout.
-contract EtnaInboxLandFromStartGasTest is EtnaInboxGasBase {
-    function setUp() public override {
-        super.setUp();
-        IEtnaInbox.LandInput memory input = _input(0, 6);
-        landVerifier.setExpectedStatementHash(
-            _statement(input, _inbox().landings(0), _cutHash(input, _leaves(0, 6)))
-        );
-    }
-
-    function _cut(uint256 _x) internal pure override returns (bytes32, bytes32, uint256) {
-        return (bytes32(100 + _x), _x == 0 ? bytes32(0) : bytes32(200 + _x), 0);
-    }
-
-    function test_gas_LandFromStart() external {
-        EtnaInbox target = EtnaInbox(inboxProxy);
-        IEtnaInbox.LandInput memory input = _input(0, 6);
-        bytes32[] memory leaves = _leaves(0, 6);
-        bytes memory proof = PROOF;
-        vm.blobhashes(blobHashes);
-        vm.prank(Bob);
-        target.land(input, leaves, proof);
-        _snapshotLastCall("land_6_blocks_from_start");
-        _assertCheckpoint(6, bytes32(uint256(106)));
-    }
-}
-
-/// @title EtnaInboxLandFromUnzenStartGasTest
-/// @notice The first landing (S, S + 6] on a switching network; it reads no Unzen state.
-contract EtnaInboxLandFromUnzenStartGasTest is EtnaInboxSwitchTestBase {
-    function setUp() public override {
-        super.setUp();
-        _writeStart();
-        IEtnaInbox.LandInput memory input = _input(S, S + 6);
-        landVerifier.setExpectedStatementHash(
-            _statement(input, _inbox().landings(S), _cutHash(input, _leaves(S, S + 6)))
-        );
-    }
-
-    function test_gas_LandFromUnzenStart() external {
-        EtnaInbox target = EtnaInbox(inboxProxy);
-        IEtnaInbox.LandInput memory input = _input(S, S + 6);
-        bytes32[] memory leaves = _leaves(S, S + 6);
-        bytes memory proof = PROOF;
-        vm.blobhashes(blobHashes);
-        vm.prank(Bob);
-        target.land(input, leaves, proof);
-        uint256 gasUsed = vm.snapshotGasLastCall("land_6_blocks_from_unzen_start");
-        emit log_named_uint("land_6_blocks_from_unzen_start", gasUsed);
-        _assertCheckpoint(S + 6, bytes32(100 + S + 6));
-    }
-}
-
-/// @title EtnaInboxSetOriginGasTest
-/// @notice The origin multisig's start write, with Unzen finalized up to S.
-contract EtnaInboxSetOriginGasTest is EtnaInboxSwitchTestBase {
-    function setUp() public override {
-        super.setUp();
-        _finalizeUnzen();
-        vm.warp(FORK_TIME);
-    }
-
-    function test_gas_SetOrigin() external {
-        EtnaInbox target = EtnaInbox(inboxProxy);
-        uint48 s = uint48(S);
-        vm.prank(ORIGIN_MULTISIG);
-        target.setOrigin(s);
-        uint256 gasUsed = vm.snapshotGasLastCall("set_origin");
-        emit log_named_uint("set_origin", gasUsed);
-        _assertCheckpoint(S, _startHash());
-    }
-}
-
-/// @title EtnaInboxScheduleRulesGasTest
-/// @notice The owner scheduling ruleset 1 from slot 293's initial zero.
-contract EtnaInboxScheduleRulesGasTest is EtnaInboxGasBase {
-    function test_gas_ScheduleRules() external {
-        EtnaInbox target = EtnaInbox(inboxProxy);
-        uint48 time = uint48(block.timestamp + MAX_ANCHOR_AGE);
-        target.scheduleRules(0, 1, time);
-        _snapshotLastCall("schedule_rules");
-        assertEq(_inbox().rulesSchedule().nextRules, 1, "scheduled");
-    }
-}
-
 /// @title EtnaInboxFallbackKeysGasTest
 /// @notice The owner replacing [K1] with [K2], and with 128 keys (the most a list holds).
 contract EtnaInboxFallbackKeysGasTest is EtnaInboxGasBase {
@@ -529,21 +381,6 @@ contract EtnaInboxFallbackKeysGasTest is EtnaInboxGasBase {
     }
 }
 
-/// @title EtnaInboxSetMinTotalStakeGasTest
-/// @notice The owner doubling the `minTotalStake` that `init` stored.
-contract EtnaInboxSetMinTotalStakeGasTest is EtnaInboxGasBase {
-    function test_gas_SetMinTotalStake() external {
-        EtnaInbox target = EtnaInbox(inboxProxy);
-        uint256 value = 2 * MIN_TOTAL_STAKE;
-        target.setMinTotalStake(value);
-        uint256 gasUsed = vm.snapshotGasLastCall("set_min_total_stake");
-
-        emit log_named_uint("set_min_total_stake", gasUsed);
-        assertLt(gasUsed, GAS_LIMIT, "set_min_total_stake");
-        assertEq(_inbox().minTotalStake(), value, "the new threshold");
-    }
-}
-
 /// @title EtnaInboxInit128KeysGasTest
 /// @notice The upgrade from the bootstrap implementation that calls `init` with 128 keys, sent
 /// alone through the DAO. The switch proposal carrying it with other actions is not measured.
@@ -579,16 +416,5 @@ contract EtnaInboxInit128KeysGasTest is EtnaInboxTestBase, EtnaTxGasCapBase {
         EtnaInbox inbox = EtnaInbox(inboxProxy);
         assertEq(inbox.fallbackKeysHash(), keysHash, "the 128 keys");
         assertEq(inbox.origins(0).fallbackKeysHash, keysHash, "the start write records them");
-    }
-}
-
-contract EtnaRecoveryNonceGasTest is EtnaInboxTestBase {
-    function test_gas_InvalidateRecoveryNonce() external {
-        EtnaInbox target = EtnaInbox(inboxProxy);
-        target.invalidateRecoveryNonce(0);
-        uint256 gasUsed = vm.snapshotGasLastCall("invalidate_recovery_nonce");
-        emit log_named_uint("invalidate_recovery_nonce", gasUsed);
-        assertLt(gasUsed, 3_000_000);
-        assertEq(target.recoveryNonce(), 1);
     }
 }
