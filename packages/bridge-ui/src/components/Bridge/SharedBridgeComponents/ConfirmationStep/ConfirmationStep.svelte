@@ -28,7 +28,13 @@
   import { infoToast, warningToast } from '$components/NotificationToast/NotificationToast.svelte';
   import Spinner from '$components/Spinner/Spinner.svelte';
   import { type ApproveArgs, bridges, type BridgeTransaction, MessageStatus, type NFTApproveArgs } from '$libs/bridge';
-  import { getQuotaLimits, getQuotaStatus, isQuotaWarningWorse, QuotaStatus } from '$libs/bridge/checkQuota';
+  import {
+    getQuotaLimits,
+    getQuotaStatus,
+    isQuotaWarningWorse,
+    type QuotaLimits,
+    QuotaStatus,
+  } from '$libs/bridge/checkQuota';
   import type { ERC20Bridge } from '$libs/bridge/ERC20Bridge';
   import type { ERC721Bridge } from '$libs/bridge/ERC721Bridge';
   import type { ERC1155Bridge } from '$libs/bridge/ERC1155Bridge';
@@ -362,7 +368,7 @@
     zeroGasLimit: boolean,
   ): Promise<QuotaStatus> {
     if (!isToken(token)) return QuotaStatus.OK;
-    let limits;
+    let limits: QuotaLimits | null;
     try {
       limits = await getQuotaLimits({ token, srcChainId, destChainId });
     } catch (error) {

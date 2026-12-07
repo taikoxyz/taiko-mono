@@ -80,6 +80,8 @@ function quotaFee({ tokenType, fee, gasLimitZero }: Omit<QuotaFeeArgs, 'limits'>
 /**
  * @dev Classifies an amount against the destination quota. Matches QuotaManager.consumeQuota,
  *      which reverts only when the available quota is below the amount.
+ *      For an amount being entered: an empty amount stays quiet. A received message is charged even
+ *      at zero (see getClaimCharge), so the claim check does not come through here.
  * @return status_ OK when there are no limits, the amount is zero, or it fits the available quota
  */
 export function getQuotaStatus({ amount, limits, ...feeArgs }: QuotaFeeArgs & { amount: bigint }): QuotaStatus {

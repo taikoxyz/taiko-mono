@@ -311,7 +311,8 @@ describe('while the quota is unknown', () => {
     beforeEach(async () => {
       vi.useFakeTimers();
       getQuotaLimits.mockImplementation(lookUpQuota);
-      getTokenAddresses.mockReturnValue(new Promise(() => {}));
+      // Once, for the one lookup the mount starts, so the stall does not outlive these tests
+      getTokenAddresses.mockReturnValueOnce(new Promise(() => {}));
       await mount(usdc, 1_000n * USDC);
     });
 
