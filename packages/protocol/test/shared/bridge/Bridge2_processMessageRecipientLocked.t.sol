@@ -90,8 +90,7 @@ contract NonReentrantHarness is EssentialContract {
 
 /// @dev A recipient built on EssentialContract the way the vaults are: it runs behind a proxy and
 /// its `onMessageInvocation` is non-reentrant. `enter` is a second non-reentrant function, which
-/// hands control to its caller while the lock is held. It stands in for the token call a vault
-/// makes.
+/// calls its caller back, so that a test can make a call while the recipient's lock is held.
 contract NonReentrantRecipient is EssentialContract, IMessageInvocable {
     uint256 public invocations;
 

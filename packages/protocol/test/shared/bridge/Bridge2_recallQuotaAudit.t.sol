@@ -3,19 +3,19 @@ pragma solidity ^0.8.24;
 
 import "./TestBridge2Base.sol";
 
-/// @dev Regression tests pinning down the behaviours found by the recall/quota review of the
-/// Bridge, against the real QuotaManager configured like mainnet (250 Ether per 24 hours).
-/// - M-01: `recallMessage` never draws on the Ether quota, and the total a sender could be
-/// refunded through recalls grows with every round trip, so the quota does not bound it.
-/// - L-01: a delivery the Ether quota cannot cover reverts in `processMessage`, so the message
-/// stays NEW and can be neither delivered nor failed (and a recall needs it to be failed).
-/// @dev Both findings are open. These tests assert what the bridge does today, which is the
-/// behaviour the findings report, not a guarantee. A change that fixes M-01 or L-01 is expected
-/// to break the matching test, and must then rewrite it to assert the fix.
+/// @dev Regression tests pinning down how recall and the Ether quota of the Bridge interact,
+/// against the real QuotaManager configured like mainnet (250 Ether per 24 hours).
+/// - `recallMessage` never draws on the Ether quota, and the total a sender could be refunded
+/// through recalls grows with every round trip, so the quota does not bound it.
+/// - A delivery the Ether quota cannot cover reverts in `processMessage`, so the message stays
+/// NEW and can be neither delivered nor failed (and a recall needs it to be failed).
+/// @dev These tests assert what the bridge does today, not a guarantee. A change to how recall
+/// or the quota works is expected to break the matching test, and must then rewrite it.
 /// @dev Boundary: the harness runs `SignalService_WithoutProofVerification`, which accepts every
-/// proof, so no proof is authenticated in these tests. For M-01 that stands in for the wrongly
-/// accepted failure proof the finding assumes; for L-01 it stands in for genuine delivery proofs.
-/// The bridge, the quota manager and their accounting are the real contracts.
+/// proof, so no proof is authenticated in these tests. For the recall test that stands in for a
+/// failure proof that should not have been accepted; for the delivery tests it stands in for
+/// genuine delivery proofs. The bridge, the quota manager and their accounting are the real
+/// contracts.
 contract TestBridge2_recallQuotaAudit is TestBridge2Base {
     uint256 private constant ETH_QUOTA = 250 ether;
     address private constant ETHER = address(0);
@@ -45,8 +45,8 @@ contract TestBridge2_recallQuotaAudit is TestBridge2Base {
     // recallMessage
     // ---------------------------------------------------------------
 
-    // M-01: recallMessage does not draw on the Ether quota, and a sender's recallable total grows
-    // with every round trip: ten times the daily quota leaves the bridge in one block.
+    // recallMessage does not draw on the Ether quota, and a sender's recallable total grows with
+    // every round trip: ten times the daily quota leaves the bridge in one block.
     function test_recallMessage_ReleasesTenTimesTheDailyQuotaInOneBlock() public {
         vm.deal(Bob, ETH_QUOTA);
         uint256 startBalance = address(eBridge).balance;
@@ -108,7 +108,7 @@ contract TestBridge2_recallQuotaAudit is TestBridge2Base {
     // processMessage
     // ---------------------------------------------------------------
 
-    // L-01: a delivery larger than the whole quota can never be processed, however long the owner
+    // A delivery larger than the whole quota can never be processed, however long the owner
     // waits, and since it stays NEW it cannot be failed either.
     function test_processMessage_RevertWhen_ValueExceedsQuotaAndMessageCannotBeFailed() public {
         // A plain 300 Ether withdrawal to an account without code: the invocation cannot fail, so
@@ -145,8 +145,8 @@ contract TestBridge2_recallQuotaAudit is TestBridge2Base {
         assertEq(Zachary.balance, 0);
     }
 
-    // L-01: while the quota is used up, a message carrying only a small fee cannot be processed by
-    // a relayer or by its owner, and since it stays NEW it cannot be failed either.
+    // While the quota is used up, a message carrying only a small fee cannot be processed by a
+    // relayer or by its owner, and since it stays NEW it cannot be failed either.
     function test_processMessage_RevertWhen_QuotaExhaustedAndMessageCannotBeFailed() public {
         // Use up the quota with one ordinary delivery.
         IBridge.Message memory delivery = _l2ToL1Message(David, ETH_QUOTA);

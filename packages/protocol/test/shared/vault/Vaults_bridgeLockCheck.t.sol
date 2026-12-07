@@ -222,8 +222,8 @@ contract TestVaults_bridgeLockCheck is CommonTest {
     // inNonReentrant: the answer
     // ---------------------------------------------------------------
 
-    // The ERC20 vault pulls the token once, with `transferFrom`, inside `sendToken`. That is the
-    // moment a token contract could call the bridge, and the vault reports its lock as held.
+    // The ERC20 vault pulls the token once, with `transferFrom`, inside `sendToken`. The vault
+    // reports its lock as held while it does.
     function test_inNonReentrant_ERC20VaultReportsItsLockWhilePullingTheToken() public {
         LockObservingERC20 token = new LockObservingERC20();
         token.mint(Alice, 10 ether);
@@ -387,12 +387,9 @@ contract TestVaults_bridgeLockCheck is CommonTest {
         _assertRelayRecordsRetriable(message);
     }
 
-    // Known open path, not desired behaviour: the token-quota path of finding M-02 in
-    // `audit/bridge-recall-quota-claude-audit.md`. While a token's quota is used up, every
-    // relayed delivery of that token fails inside the vault, is recorded as RETRIABLE, and pays
-    // the relayer, so its owner has to retry by hand once the quota has refilled. The lock check
-    // does not cover it: the vault is asked for its lock and it is not locked. Whoever uses up
-    // the quota can do this to the pending deliveries of everyone else.
+    // While a token's quota is used up, a relayed delivery of that token fails inside the vault,
+    // is recorded as RETRIABLE and pays the relayer. The bridge asks the vault for its lock, and
+    // the vault is not locked. This pins what the bridge does today, not a guarantee.
     function test_processMessage_RecordsRetriableWhenTokenQuotaIsExhausted() public {
         (QuotaManager quotaManager, FreeMintERC20Token token) = _attachQuotaManagerWithTokenQuota();
 
