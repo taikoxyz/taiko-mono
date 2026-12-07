@@ -47,7 +47,7 @@ export function isQuotaWarningWorse(status: QuotaStatus, shown: QuotaStatus): bo
 }
 
 export type QuotaLimits = {
-  /** What a claim can consume right now: `QuotaManager.availableQuota(token, 0)` */
+  /** What a claim can consume right now: `QuotaManager.availableQuota(token, 0)`, never above max */
   available: bigint;
   /** The quota once fully refilled: `QuotaManager.tokenQuota(token).quota` */
   max: bigint;
@@ -254,6 +254,8 @@ async function lookUpQuotaLimits({ token, srcChainId, destChainId }: QuotaLookup
  *      is a Bridge.retryMessage rather than a Bridge.processMessage.
  */
 function isRetriable(bridgeTx: BridgeTransaction): boolean {
+  // msgStatus is read from the destination Bridge, whose status decides which function runs;
+  // status can be the relayer's or a stored copy
   return (bridgeTx.msgStatus ?? bridgeTx.status) === MessageStatus.RETRIABLE;
 }
 

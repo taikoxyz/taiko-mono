@@ -118,6 +118,8 @@
   // to ETH was formatted with 18 decimals as 0.0000000001, while the bigint that would be
   // bridged stayed the USDC maximum. A typed amount and a reset supersede it too.
   let maxAmountGeneration = 0;
+  /** The generation of a MAX still waiting for the quota read, or 0 */
+  let maxAwaitingQuota = 0;
 
   // A MAX still out when this input is torn down must not land in the shared amount store
   // under a newly mounted one: continuing to the review step and coming back does exactly
@@ -133,6 +135,8 @@
       return;
 
     const generation = ++maxAmountGeneration;
+    // MAX waits for the quota read below, so the hint says what it waits for, as for a typed amount
+    maxAwaitingQuota = generation;
     // Captured before the await: what the estimate is for, and what its result is formatted with
     const token = $selectedToken;
     const srcChainId = $connectedSourceChain.id;
@@ -151,6 +155,7 @@
       // MAX must not fill in an amount the destination quota refuses, so it waits for the
       // quota read of this selection if that is still out. That read never rejects
       await pendingQuotaRead;
+      if (maxAwaitingQuota === generation) maxAwaitingQuota = 0;
 
       if (
         generation !== maxAmountGeneration ||
@@ -359,9 +364,12 @@
     !$checkingQuota &&
     $quotaStatus !== QuotaStatus.EXCEEDS_MAX;
 
-  // Continue waits for the quota read, so an entered amount says why
+  // Continue and MAX wait for the quota read, so an entered amount or a pending MAX says why
   $: showCheckingQuota =
-    $checkingQuota && $enteredAmount > 0n && !showInsufficientBalanceAlert && !showInvalidTokenAlert;
+    $checkingQuota &&
+    ($enteredAmount > 0n || maxAwaitingQuota > 0) &&
+    !showInsufficientBalanceAlert &&
+    !showInvalidTokenAlert;
 
   $: displayFeeMsg = !showInsufficientBalanceAlert && !showInvalidTokenAlert && !showQuotaAlert;
 

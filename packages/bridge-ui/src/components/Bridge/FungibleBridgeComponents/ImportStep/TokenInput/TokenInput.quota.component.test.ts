@@ -309,10 +309,13 @@ describe('while the quota is unknown', () => {
     await mount(usdc, 1_000n * USDC);
 
     await clickMax();
+    // The click is seen to be waiting, not lost
+    expect(text()).toContain('bridge.alerts.quota_checking');
     resolveQuota({ available: 2n * USDC, max: 10n * USDC, exactAmount: true });
     await flush();
 
     expect(get(enteredAmount)).toBe(10n * USDC);
+    expect(text()).not.toContain('bridge.alerts.quota_checking');
   });
 
   describe('with a lookup that never answers', () => {
