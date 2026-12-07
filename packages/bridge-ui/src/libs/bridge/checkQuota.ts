@@ -270,7 +270,7 @@ type ClaimCharge = { quotaToken: QuotaToken; amount: bigint };
  *
  *      For Ether, Bridge.processMessage debits value plus fee when the message call succeeds, but
  *      only the fee when it fails and the message stays RETRIABLE, as when a recipient contract
- *      cannot accept the value yet. Which of the two happens is the contract simulation's to find,
+ *      cannot accept the value yet: `_consumeEtherQuota(status_ == DONE ? value + fee : fee)`. Which of the two happens is the contract simulation's to find,
  *      so a first claim is only charged the fee here. Bridge.retryMessage debits the value, only
  *      when the retry succeeds.
  * @return charge_ The key and amount, or null when quota does not apply to the claim
@@ -410,6 +410,7 @@ async function lookUpOutOfQuotaAboveMax(bridgeTx: BridgeTransaction): Promise<bo
   if (!limits) return false;
 
   const { message } = bridgeTx;
+  // An ERC20 message's value is the Ether it carries besides the token, normally none
   const value = message?.value ?? (bridgeTx.tokenType === TokenType.ETH ? bridgeTx.amount : 0n);
   const debited = isRetriable(bridgeTx) ? value : value + (message?.fee ?? 0n);
   return debited > limits.max;
