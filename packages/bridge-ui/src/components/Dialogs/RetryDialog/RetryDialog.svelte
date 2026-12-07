@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { t } from 'svelte-i18n';
-  import { type Hash, UserRejectedRequestError } from 'viem';
+  import type { Hash } from 'viem';
 
   import { CloseButton } from '$components/Button';
   import { DesktopOrLarger } from '$components/DesktopOrLarger';
@@ -9,6 +9,7 @@
   import { errorToast, warningToast } from '$components/NotificationToast/NotificationToast.svelte';
   import { OnAccount } from '$components/OnAccount';
   import type { BridgeTransaction } from '$libs/bridge';
+  import { isUserRejection } from '$libs/bridge/permit';
   import { closeOnEscapeOrOutsideClick } from '$libs/customActions';
   import { getLogger } from '$libs/util/logger';
 
@@ -84,8 +85,9 @@
       }))
     ) {
       console.error(err);
-      // Every non-quota failure needs user-visible feedback, not just a console line
-      if (err instanceof UserRejectedRequestError) {
+      // Every non-quota failure needs user-visible feedback, not just a console line. viem
+      // wraps a wallet's refusal in errors of its own, so the whole cause chain is searched
+      if (isUserRejection(err)) {
         warningToast({ title: $t('transactions.actions.claim.rejected.title') });
       } else {
         errorToast({ title: $t('bridge.errors.retry_error') });

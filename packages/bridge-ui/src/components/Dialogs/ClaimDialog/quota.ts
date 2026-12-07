@@ -1,11 +1,10 @@
-import { BaseError, UserRejectedRequestError } from 'viem';
-
 import {
   type ClaimAttempt,
   ClaimQuotaVerdict,
   getClaimQuotaVerdict,
   isClaimRefusedByQuota,
 } from '$libs/bridge/checkQuota';
+import { isUserRejection } from '$libs/bridge/permit';
 import type { BridgeTransaction } from '$libs/bridge/types';
 
 import { isQuotaManagerOutOfQuotaError } from './error';
@@ -30,15 +29,6 @@ type ClaimWithQuotaGuardArgs = QuotaToastDeps &
     aboveMaxAcknowledged?: boolean;
   };
 
-/**
- * @dev Whether an error is the user turning the request down in their wallet: their own answer,
- *      never a quota failure, however the quota stands.
- */
-function isWalletRejection(error: unknown): boolean {
-  if (error instanceof UserRejectedRequestError) return true;
-  return error instanceof BaseError && !!error.walk((cause) => cause instanceof UserRejectedRequestError);
-}
-
 export async function showQuotaToastIfClaimIsRefused(
   bridgeTx: BridgeTransaction,
   { showQuotaReachedToast, onQuotaCheckError }: QuotaToastDeps,
@@ -59,7 +49,9 @@ export async function showQuotaToastForClaimError(
   bridgeTx: BridgeTransaction,
   deps: QuotaToastDeps,
 ): Promise<boolean> {
-  if (isWalletRejection(error)) return false;
+  // The user turning the request down in their wallet is their own answer, never a quota
+  // failure, however the quota stands
+  if (isUserRejection(error)) return false;
 
   if (isQuotaManagerOutOfQuotaError(error)) {
     deps.showQuotaReachedToast();

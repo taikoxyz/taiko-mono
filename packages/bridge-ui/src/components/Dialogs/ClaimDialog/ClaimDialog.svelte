@@ -1,13 +1,14 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { t } from 'svelte-i18n';
-  import { ContractFunctionExecutionError, type Hash, UserRejectedRequestError } from 'viem';
+  import { ContractFunctionExecutionError, type Hash } from 'viem';
 
   import { CloseButton } from '$components/Button';
   import DesktopOrLarger from '$components/DesktopOrLarger/DesktopOrLarger.svelte';
   import Claim from '$components/Dialogs/Claim.svelte';
   import { errorToast, warningToast } from '$components/NotificationToast/NotificationToast.svelte';
   import OnAccount from '$components/OnAccount/OnAccount.svelte';
+  import { isUserRejection } from '$libs/bridge/permit';
   import type { BridgeTransaction } from '$libs/bridge/types';
   import { closeOnEscapeOrOutsideClick } from '$libs/customActions';
   import {
@@ -159,7 +160,9 @@
       case err instanceof NotConnectedError:
         warningToast({ title: $t('messages.account.required') });
         break;
-      case err instanceof UserRejectedRequestError:
+      // Before the contract errors below: viem's writeContract wraps a wallet's refusal in a
+      // ContractFunctionExecutionError, which would otherwise read as an unknown error
+      case isUserRejection(err):
         warningToast({ title: $t('transactions.actions.claim.rejected.title') });
         break;
       case err instanceof InsufficientBalanceError:

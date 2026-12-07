@@ -8,7 +8,7 @@
  * second transaction that reverts.
  */
 import { tick } from 'svelte';
-import { UserRejectedRequestError } from 'viem';
+import { ContractFunctionExecutionError, TransactionExecutionError, UserRejectedRequestError } from 'viem';
 import { vi } from 'vitest';
 
 window.matchMedia = vi.fn().mockReturnValue({
@@ -228,12 +228,6 @@ describe('closing the claim dialog while a claim is in flight', () => {
   });
 });
 
-/**
- * A claim can be refused before any transaction exists: BridgeProver throws when the destination
- * chain has not synced the source block yet, or cannot build a proof against the state it has.
- * That is the same "not yet" a B_SIGNAL_NOT_RECEIVED revert reports, but it used to fall through
- * to "Unknown error - please try again", which reads as a failure rather than as a wait.
- */
 describe('a first claim above the maximum quota', () => {
   // The delivery can never succeed; claiming leaves the message retriable, the way toward recall
   beforeEach(() => {
@@ -278,6 +272,34 @@ describe('a first claim above the maximum quota', () => {
   });
 });
 
+describe('a claim turned down in the wallet', () => {
+  // Only MetaMask's wording is rewrapped as a bare UserRejectedRequestError (Bridge.ts); other
+  // wallets' refusals arrive inside viem's own errors, writeContract's outermost
+  it('is reported as cancelled, not as an unknown error, however viem wraps it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await mountAtConfirm();
+    claimControl.next = Promise.resolve({
+      error: new ContractFunctionExecutionError(
+        new TransactionExecutionError(rejectedByWallet().error, { account: { address: ADDRESS, type: 'json-rpc' } }),
+        { abi: [], functionName: 'processMessage' },
+      ),
+    });
+
+    claimButton()!.click();
+    await flush();
+
+    expect(warningToast).toHaveBeenCalledWith({ title: 'transactions.actions.claim.rejected.title' });
+    expect(errorToast).not.toHaveBeenCalled();
+    expect(claimButton()?.disabled).toBe(false);
+  });
+});
+
+/**
+ * A claim can be refused before any transaction exists: BridgeProver throws when the destination
+ * chain has not synced the source block yet, or cannot build a proof against the state it has.
+ * That is the same "not yet" a B_SIGNAL_NOT_RECEIVED revert reports, but it used to fall through
+ * to "Unknown error - please try again", which reads as a failure rather than as a wait.
+ */
 describe('a claim the prover refuses before any transaction', () => {
   const notSyncedToast = {
     title: 'bridge.errors.claim.not_synced.title',
