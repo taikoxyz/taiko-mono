@@ -12,6 +12,12 @@ over EIP-7825's 16,777,216 per-transaction cap (see [Gas](#gas)). The three part
 disjoint sets of proxies, carry unordered L2 messages (execution id 0), and can be created,
 executed and relayed in any order.
 
+A fourth, **Proposal0030D**, re-enables message recalls on both bridges, so that a user can
+cancel an L2 → L1 withdrawal whose delivery failed. It touches only the two bridge proxies, is
+independent of parts A–C, and must execute after Proposal0027. See
+[Part D: Re-enable Recalls](#part-d-re-enable-recalls), including its
+[quota impact](#quota-impact).
+
 | Part | Ethereum                                               | Taiko                                  | Aragon payload |
 | ---- | ------------------------------------------------------ | -------------------------------------- | -------------: |
 | A    | 13 BridgedERC20 (4 through `init2()`), 9 BridgedERC721 | 19 BridgedERC1155                      |       10,500 B |
@@ -222,4 +228,176 @@ cast storage <proxy> $SLOT --rpc-url <rpc>
 # Every ERC20 is at initializer version 2 with an EIP-712 domain named after the token.
 cast storage <erc20 proxy> 0 --rpc-url <rpc>
 cast call <erc20 proxy> "eip712Domain()(bytes1,string,string,uint256,address,bytes32,uint256[])" --rpc-url <rpc>
+```
+
+## Part D: Re-enable Recalls
+
+Proposal0025 built both bridges with `recallEnabled = false`, so no message can be failed or
+recalled: a withdrawal whose delivery fails stays `RETRIABLE` until a retry succeeds. Proposal0030D
+moves both bridge proxies to implementations built with `recallEnabled = true`, which turns
+`failMessage`, `recallMessage` and the `FAILED` branch of `retryMessage` back on. No contract
+source changes; the other four constructor arguments are the live ones.
+
+Cancelling an L2 → L1 withdrawal takes both bridges:
+
+1. On Ethereum, the message's `destOwner` fails the `RETRIABLE` message with `failMessage`, or with
+   a final `retryMessage(_, true)` that fails again. The L1 bridge marks it `FAILED` and sends the
+   failure signal.
+2. On Taiko, anyone calls `recallMessage` with a proof of that signal. The L2 bridge refunds the
+   Ether to `srcOwner`, and for a vault message the L2 vault returns or re-mints the tokens.
+
+The flag gates both halves on each bridge, so enabling Ethereum alone would let a withdrawal be
+failed but never recalled. Part D enables both, which also restores the opposite direction:
+an L1 → L2 deposit can be failed on Taiko and recalled on Ethereum.
+
+| Chain    | Bridge proxy                                 | Implementation (Proposal0027 → Part D)                   | Deployed by             |
+| -------- | -------------------------------------------- | -------------------------------------------------------- | ----------------------- |
+| Ethereum | `0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC` | `0x56438dC221456De95fBFAe0161AADF0384690882` → (pending) | `DeployProposal0030DL1` |
+| Taiko    | `0x1670000000000000000000000000000000000001` | `0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64` → (pending) | `DeployProposal0030DL2` |
+
+Part D executes **2 L1 actions** (the L1 upgrade and the `sendMessage` `BuildProposal` appends)
+and **1 L2 action**, the same shape as Proposal0027: a 1,312-byte Aragon payload, and a 388-byte
+L2 message with a 5,000,000 gas limit, which gives a relayer an invocation budget of 4,186,688
+gas. The L2 upgrade runs inside the bridge's own `processMessage` frame, which Proposal0024, 0025
+and 0027 already do (see `Proposal0030D.s.sol`).
+
+### Ordering with Proposal0027
+
+At Ethereum block 26,575,057 and Taiko block 14,981,402 both proxies still ran the Proposal0025
+implementations (`0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6`,
+`0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3`): Proposal0027 had not executed. **Part D must
+execute after Proposal0027.** Proposal0027's implementations carry `recallEnabled = false`, so if
+it executes after Part D it switches recalls off again
+(`test_l1_proposal0027AfterPartD_turnsRecallsOffAgain`).
+
+Part D's implementations are built from the same `Bridge.sol` as Proposal0027's: since
+`bd48a19f`, the bridge's dependency tree has changed only in comments
+(`ISignalService.sol`, `ICheckpointStore.sol`, `LibNames.sol`). If Proposal0027 is withdrawn
+instead, Part D ships its changes and inherits its Before Execution steps (relayers on
+`v0.14.0`, empty-proof consumers).
+
+### Quota impact
+
+Only Ethereum has a quota. The L1 bridge and ERC20 vault debit the `QuotaManager`
+(`0xBaCb003f0B13CeAF09Eb9Baf5915A640BD4Bc6cC`), whose quota restores over 24 hours: 250 ETH,
+250 WETH, 250,000 USDC, 250,000 USDT and 10,000,000 TAIKO. Taiko's bridge and vault have no quota
+manager. Part D changes neither the quota configuration nor any quota code. It only makes three
+paths reachable again, and none of them calls the quota manager: `failMessage`, the `FAILED`
+branch of `retryMessage`, and `recallMessage` (Proposal0025 removed its debit and the vault's).
+
+| L1 path                                                                    | Quota debited                                         |
+| -------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `Bridge.processMessage`                                                    | the fee always; the value only if the message is DONE |
+| `Bridge.retryMessage`, succeeding                                          | the value                                             |
+| `ERC20Vault.onMessageInvocation`                                           | the token amount, inside the invocation               |
+| `Bridge.failMessage`, `retryMessage` failing its last attempt (re-enabled) | nothing                                               |
+| `Bridge.recallMessage`, `ERC20Vault.onMessageRecalled` (re-enabled)        | nothing                                               |
+
+- **Cancelling an L2 → L1 withdrawal consumes no quota.** The value never leaves L1 custody: on
+  Ethereum the message only changes status and sends the failure signal, and the refund happens on
+  Taiko. Only a relayer fee paid when delivery was first attempted was debited, because that Ether
+  did leave. `test_l1_upgradeEnablesFailingAWithdrawal` checks that `failMessage` leaves the Ether
+  quota and the bridge balance unchanged, and that a delivery still debits its value.
+- **Token withdrawals over the remaining quota can now be cancelled.** The vault debits the quota
+  inside the invocation, so a token withdrawal over the remaining quota fails its invocation and
+  parks `RETRIABLE`. Today it can only wait for the quota to refill, or, if it exceeds a full
+  day's quota, for governance to raise it. After Part D its owner can fail it and recall it on
+  Taiko. `test_l1_overQuotaWithdrawalCanBeCancelled` replays a TAIKO withdrawal one unit over the
+  remaining quota: `RETRIABLE` with `QM_OUT_OF_QUOTA`, then `FAILED` on the final retry, with the
+  quota and the vault's custody unchanged.
+- **Ether withdrawals over the remaining quota cannot.** The bridge debits Ether after the
+  invocation, outside it, so an Ether delivery over the remaining quota reverts `processMessage`
+  with `QM_OUT_OF_QUOTA` and the message stays `NEW`. `failMessage` acts only on `RETRIABLE`
+  messages, so such a withdrawal still waits for the quota.
+- **Recalls cannot be used to grief the quota.** Proposal0025's defect was the quota debit in
+  `recallMessage` and `onMessageRecalled`: lock on Ethereum, fail on Taiko, recall on Ethereum,
+  and the shared quota shrank at no cost. Both debits are gone, so the cycle leaves the quota
+  untouched (`test_l1_recallRefundsADepositWithoutDebitingTheQuota`).
+- **The quota does not bound recalls. This is the risk Part D accepts.** Enabling both bridges
+  re-enables recalls of L1 → L2 deposits on Ethereum. A recall releases Ether from the L1 bridge
+  and tokens from the L1 vault on the strength of a failure signal proven from Taiko, and debits
+  no quota. For a genuine failure that is the right accounting: the depositor gets back what the
+  deposit locked on the same chain. But the quota is also the L1 bridge's circuit breaker against
+  forged proofs, and Ethereum never learns that a deposit was delivered. Whoever could forge a
+  Taiko failure proof (the June 2026 exploit forged signal proofs) could recall deposits that were
+  already delivered, at a rate the quota does not limit. Recalling their own deposits gives them
+  profit; recalling anyone's pays the original depositors and drains custody. The exposure is
+  bounded by past deposits, that is by L1 custody (at block 26,575,057: 824 ETH in the bridge;
+  137.8M TAIKO, 202,230 USDC, 33,605 USDT and 20.7 WETH in the vault), rather than by one day's
+  quota. Deliveries forged with the same capability stay capped by the quota. On Taiko nothing
+  changes: it has no quota, so forged proofs there were already unbounded for deliveries.
+
+Without code changes, the exposure can be watched and stopped. `recallMessage` is
+`whenNotPaused`, so `admin.taiko.eth` (the pauser) or the owner can pause the L1 bridge. A
+`MessageStatusChanged(msgHash, RECALLED)` on Ethereum whose message is not `FAILED` on Taiko can
+only come from a forged proof and is worth an alert. Capping recalls in code would take a recall quota
+separate from the withdrawal quota, so that a forged recall is bounded without reopening the
+griefing.
+
+### Messages stranded since Proposal0025
+
+Proposal0025's census (#22156, 2026-09-22) found 2 messages stranded `FAILED` (neither carrying
+Ether), which can be neither retried nor recalled, and 10 `RETRIABLE` ones (6 on Ethereum, 4 on
+Taiko) that lost the fail-then-recall exit. After Part D the 2 can be recalled on their source
+chains and the 10 can be failed and recalled. Re-run the census before submission.
+
+### Users and relayers
+
+The bridge UI reads `recallEnabled()` from the bridges (`packages/bridge-ui/src/libs/bridge/recall.ts`):
+it offers Release once the source bridge reports `true`, and "retry one final time" once both
+do. It follows the upgrade without a release, provided the deployment leaves
+`PUBLIC_BRIDGE_RECALL_ENABLED` unset or `"true"`. Relayers do not call `failMessage` or
+`recallMessage` and need no change.
+
+### Before Submitting Part D
+
+1. **Deploy** the two implementations. Each script first checks that the live proxy carries the
+   four address immutables with recalls off, and afterwards that the new implementation carries
+   them with `recallEnabled = true`:
+
+   ```bash
+   cd packages/protocol
+   export ETHERSCAN_API_KEY=<key>
+   PRIVATE_KEY=<deployer> FOUNDRY_PROFILE=layer1 forge script \
+     script/layer1/mainnet/DeployProposal0030DL1.s.sol:DeployProposal0030DL1 \
+     --rpc-url <L1_RPC> --broadcast --verify
+   PRIVATE_KEY=<deployer> FOUNDRY_PROFILE=layer2 forge script \
+     script/layer2/mainnet/DeployProposal0030DL2.s.sol:DeployProposal0030DL2 \
+     --rpc-url https://rpc.mainnet.taiko.xyz --broadcast --verify
+   ```
+
+2. **Record** both addresses in `Proposal0030D.s.sol` (`BRIDGE_NEW_IMPL_L1`, `BRIDGE_NEW_IMPL_L2`)
+   and as the `DEPLOYED_*` literals in `Proposal0030D.t.sol`. Add a codediff link to each constant
+   and to the table above, against Proposal0027's implementations:
+   `https://codediff.taiko.xyz/?addr=0x56438dC221456De95fBFAe0161AADF0384690882&newimpl=<new>&chainid=1`
+   and
+   `https://codediff.taiko.xyz/?addr=0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64&newimpl=<new>&chainid=167000`.
+   The diff must show only comments and the `recallEnabled` constructor argument.
+
+3. **Generate** the action file and run the checks:
+
+   ```bash
+   P=0030D pnpm proposal
+   FOUNDRY_PROFILE=layer1 forge test --match-path "test/layer1/proposals/Proposal0030D*.t.sol"
+   L1_FORK_URL=<l1 rpc> L2_FORK_URL=https://rpc.mainnet.taiko.xyz \
+     FOUNDRY_PROFILE=layer1 forge test --match-contract Proposal0030DForkTest -vv
+   P=0030D pnpm proposal:dryrun:l1 && P=0030D pnpm proposal:dryrun:l2
+   ```
+
+   `test_codediffLinks_NameTheNewImplementations` and `test_actionFileMatchesTheBuiltCalldata`
+   stop skipping once the constants are set. The fork rehearsal runs at the latest blocks; where
+   Proposal0027 has not executed, it executes Proposal0027 first.
+
+### Executing Part D
+
+Submit and execute Part D only after Proposal0027 has executed on Ethereum and its L2 message is
+`DONE` on Taiko. Then relay Part D's L2 message, or process it through `PERMISSIONLESS_EXECUTOR`,
+and confirm it is `DONE`.
+
+```bash
+# Both bridges report recalls on and name the new implementations.
+cast call 0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC "recallEnabled()(bool)" --rpc-url <l1 rpc>
+cast call 0x1670000000000000000000000000000000000001 "recallEnabled()(bool)" --rpc-url https://rpc.mainnet.taiko.xyz
+cast implementation 0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC --rpc-url <l1 rpc>
+cast implementation 0x1670000000000000000000000000000000000001 --rpc-url https://rpc.mainnet.taiko.xyz
 ```

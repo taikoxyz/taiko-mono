@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import { Script, console2 } from "forge-std/src/Script.sol";
+import { LibL2Addrs } from "src/layer2/mainnet/LibL2Addrs.sol";
+import { Bridge } from "src/shared/bridge/Bridge.sol";
+
+/// @title DeployProposal0030DL2
+/// @notice Deploys the L2 `Bridge` implementation that Proposal0030D upgrades the Taiko bridge
+/// proxy to.
+/// @dev Deploys a new implementation only. It does not upgrade the proxy and calls no
+/// initializer.
+///
+/// The first four constructor arguments reproduce the immutables the live implementation carries:
+/// the shared resolver, the signal service, no quota manager and no pauser. The fifth,
+/// `recallEnabled`, is `true`: it turns `failMessage`, `recallMessage` and the FAILED branch of
+/// `retryMessage` back on. `Bridge.sol` is otherwise unchanged from the build Proposal0027 ships
+/// (`bd48a19f`).
+/// @custom:security-contact security@taiko.xyz
+contract DeployProposal0030DL2 is Script {
+    error ImmutableMismatch();
+    error LiveProxyMismatch();
+
+    /// @notice Deploys the implementation and logs the address Proposal0030D needs.
+    function run() external {
+        uint256 privateKey = vm.envUint("PRIVATE_KEY");
+        require(privateKey != 0, "PRIVATE_KEY not set");
+
+        _checkLiveProxy();
+
+        vm.startBroadcast(privateKey);
+        Bridge bridgeImpl = new Bridge(
+            LibL2Addrs.SHARED_RESOLVER, LibL2Addrs.SIGNAL_SERVICE, address(0), address(0), true
+        );
+        vm.stopBroadcast();
+
+        _checkImmutables(bridgeImpl);
+
+        console2.log("BRIDGE_NEW_IMPL_L2:", address(bridgeImpl));
+    }
+
+    /// @dev Aborts unless the live bridge proxy answers the four address immutables this script is
+    /// about to bake in, with recalls still off.
+    function _checkLiveProxy() private view {
+        Bridge live = Bridge(payable(LibL2Addrs.BRIDGE));
+        require(_carriesMainnetAddresses(live) && !live.recallEnabled(), LiveProxyMismatch());
+    }
+
+    /// @dev Aborts if a constructor argument landed in the wrong position.
+    /// @param _bridgeImpl The freshly deployed implementation.
+    function _checkImmutables(Bridge _bridgeImpl) private view {
+        require(
+            _carriesMainnetAddresses(_bridgeImpl) && _bridgeImpl.recallEnabled(),
+            ImmutableMismatch()
+        );
+    }
+
+    /// @dev Reads the four address immutables of a bridge proxy or implementation.
+    /// @param _bridge The bridge to read.
+    /// @return True if `_bridge` carries the Taiko mainnet addresses.
+    function _carriesMainnetAddresses(Bridge _bridge) private view returns (bool) {
+        return _bridge.resolver() == LibL2Addrs.SHARED_RESOLVER
+            && address(_bridge.signalService()) == LibL2Addrs.SIGNAL_SERVICE
+            && address(_bridge.quotaManager()) == address(0) && _bridge.pauser() == address(0);
+    }
+}
