@@ -1,15 +1,31 @@
-import { zeroAddress } from 'viem';
+import { readContract } from '@wagmi/core';
+import { type Address, getAddress, zeroAddress } from 'viem';
 
 import { isClaimBlockedByQuota } from '$libs/bridge/checkQuota';
-import type { BridgeTransaction } from '$libs/bridge/types';
+import { type BridgeTransaction, MessageStatus } from '$libs/bridge/types';
 import { TokenType } from '$libs/token/types';
 
 import { ALICE } from '../../../tests/mocks/addresses';
-import { MOCK_MESSAGE_L2_L1 } from '../../../tests/mocks/messages';
+import { MOCK_MESSAGE_L2_L1, mockErc20InvocationData } from '../../../tests/mocks/messages';
 import { claimWithQuotaGuard, showQuotaToastForClaimError } from './quota';
 
 vi.mock('$libs/bridge/checkQuota', () => ({
   isClaimBlockedByQuota: vi.fn(),
+}));
+// For the tests that run the real check against mocked destination reads
+vi.mock('@wagmi/core');
+vi.mock('$libs/wagmi', () => ({ config: {} }));
+vi.mock('$libs/token/getTokenAddresses', () => ({ getTokenAddresses: vi.fn() }));
+vi.mock('$bridgeConfig', () => ({
+  routingContractsMap: {
+    1: {
+      21: {
+        bridgeAddress: '0x1000010000000000000000000000000000000001',
+        erc20VaultAddress: '0x1000010000000000000000000000000000000002',
+        quotaManagerAddress: '0x1000010000000000000000000000000000000006',
+      },
+    },
+  },
 }));
 
 const TOKEN = '0xA0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
@@ -127,5 +143,83 @@ describe('showQuotaToastForClaimError', () => {
     ).resolves.toBe(false);
 
     expect(showQuotaReachedToast).not.toHaveBeenCalled();
+  });
+});
+
+describe('claimWithQuotaGuard against the destination quota', () => {
+  const L1_ERC20_VAULT = '0x1000010000000000000000000000000000000002';
+  const L2_TOKEN = getAddress('0x0000000000000000000000000000000000000b0b');
+  const L1_BRIDGED = getAddress('0x0000000000000000000000000000000000000b1d');
+
+  // The quota available on chain 1 for each key; every quota here is configured at 1000
+  const mockDestination = (available: Record<Address, bigint>, bridged: Address = zeroAddress) =>
+    vi.mocked(readContract).mockImplementation((async (
+      _config: unknown,
+      { functionName, args }: { functionName: string; args: readonly unknown[] },
+    ) => {
+      if (functionName === 'tokenQuota') return [0, 1_000n, 0n];
+      if (functionName === 'availableQuota') return available[args[0] as Address] ?? 1_000n;
+      if (functionName === 'canonicalToBridged') return bridged;
+      throw new Error(`unexpected read: ${functionName}`);
+    }) as never);
+
+  // A withdrawal of 100 wei with a 5 wei processing fee
+  const ethTx = (overrides: Partial<BridgeTransaction> = {}) =>
+    bridgeTx({
+      tokenType: TokenType.ETH,
+      symbol: 'ETH',
+      canonicalTokenAddress: undefined,
+      processingFee: 5n,
+      message: { ...MOCK_MESSAGE_L2_L1, value: 100n, fee: 5n, gasLimit: 1_000_000 },
+      ...overrides,
+    });
+
+  const guard = async (tx: BridgeTransaction) => {
+    const claim = vi.fn().mockResolvedValue(undefined);
+    const showQuotaReachedToast = vi.fn();
+    await claimWithQuotaGuard({ bridgeTx: tx, claim, setClaiming: vi.fn(), showQuotaReachedToast });
+    return { claim, showQuotaReachedToast };
+  };
+
+  beforeEach(async () => {
+    const actual = await vi.importActual<typeof import('$libs/bridge/checkQuota')>('$libs/bridge/checkQuota');
+    vi.mocked(isClaimBlockedByQuota).mockReset().mockImplementation(actual.isClaimBlockedByQuota);
+    vi.mocked(readContract).mockReset();
+  });
+
+  it('stops an Ether claim whose value fits the available quota but whose value plus fee does not', async () => {
+    mockDestination({ [zeroAddress]: 104n });
+
+    const { claim, showQuotaReachedToast } = await guard(ethTx());
+
+    expect(showQuotaReachedToast).toHaveBeenCalledOnce();
+    expect(claim).not.toHaveBeenCalled();
+  });
+
+  it('lets a retry through when only the fee does not fit, since retryMessage debits the value alone', async () => {
+    mockDestination({ [zeroAddress]: 104n });
+
+    const { claim, showQuotaReachedToast } = await guard(ethTx({ msgStatus: MessageStatus.RETRIABLE }));
+
+    expect(showQuotaReachedToast).not.toHaveBeenCalled();
+    expect(claim).toHaveBeenCalledOnce();
+  });
+
+  it('stops an ERC20 claim against the quota of the bridged token the vault mints on the destination', async () => {
+    // Plenty is left under the canonical address; the bridged token's quota is what runs out
+    mockDestination({ [L2_TOKEN]: 1_000n, [L1_BRIDGED]: 99n }, L1_BRIDGED);
+    const tx = bridgeTx({
+      canonicalTokenAddress: L2_TOKEN,
+      message: {
+        ...MOCK_MESSAGE_L2_L1,
+        to: L1_ERC20_VAULT,
+        data: mockErc20InvocationData({ chainId: 21, addr: L2_TOKEN, amount: 100n }),
+      },
+    });
+
+    const { claim, showQuotaReachedToast } = await guard(tx);
+
+    expect(showQuotaReachedToast).toHaveBeenCalledOnce();
+    expect(claim).not.toHaveBeenCalled();
   });
 });
