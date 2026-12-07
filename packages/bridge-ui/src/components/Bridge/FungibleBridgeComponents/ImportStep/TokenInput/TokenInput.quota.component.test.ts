@@ -318,6 +318,21 @@ describe('while the quota is unknown', () => {
     expect(text()).not.toContain('bridge.alerts.quota_checking');
   });
 
+  it('does not carry the MAX wait hint over to a newly selected token', async () => {
+    getQuotaLimits.mockReturnValue(new Promise(() => {}));
+    getMaxAmountToBridge.mockResolvedValue(1_000n * USDC);
+    await mount(usdc, 1_000n * USDC);
+    await clickMax();
+    expect(text()).toContain('bridge.alerts.quota_checking');
+
+    // ETH's own quota read is pending too, but no MAX was clicked for it
+    selectedToken.set(eth as never);
+    await flush();
+
+    expect(get(enteredAmount)).toBe(0n);
+    expect(text()).not.toContain('bridge.alerts.quota_checking');
+  });
+
   it('drops the MAX wait hint when the balance estimate fails, since that click fills nothing', async () => {
     getQuotaLimits.mockReturnValue(new Promise(() => {}));
     getMaxAmountToBridge.mockRejectedValue(new Error('estimate failed'));

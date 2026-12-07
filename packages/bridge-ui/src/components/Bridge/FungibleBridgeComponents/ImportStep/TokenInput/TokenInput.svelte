@@ -366,10 +366,12 @@
     !$checkingQuota &&
     $quotaStatus !== QuotaStatus.EXCEEDS_MAX;
 
-  // Continue and MAX wait for the quota read, so an entered amount or a pending MAX says why
+  // Continue and MAX wait for the quota read, so an entered amount or a pending MAX says why. Only
+  // the latest MAX counts: one superseded by a new selection still waits on the old read
+  $: maxWaitingForQuota = maxAwaitingQuota > 0 && maxAwaitingQuota === maxAmountGeneration;
   $: showCheckingQuota =
     $checkingQuota &&
-    ($enteredAmount > 0n || maxAwaitingQuota > 0) &&
+    ($enteredAmount > 0n || maxWaitingForQuota) &&
     !showInsufficientBalanceAlert &&
     !showInvalidTokenAlert;
 
