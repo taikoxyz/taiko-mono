@@ -133,6 +133,9 @@
       setClaiming: (value) => (retrying = value),
       showQuotaReachedToast,
       onQuotaCheckError: logQuotaCheckError,
+      // As Claim.svelte decides it: a final retry can still end the message for recall when the
+      // quota refuses delivery, so the quota does not stop it before simulation
+      lastAttempt: $selectedRetryMethod === RETRY_OPTION.RETRY_ONCE,
     });
     // The attempt settled without a transaction - the quota refused it, or the error handler
     // has already reported it - unless one is pending now, which the gate leaves alone

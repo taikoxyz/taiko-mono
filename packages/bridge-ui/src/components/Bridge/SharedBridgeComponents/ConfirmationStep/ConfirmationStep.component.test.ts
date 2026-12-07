@@ -7,6 +7,9 @@
  * The confirmation copy is direction-aware for the same reason it is chain-aware: an
  * L2 -> L1 transfer is claimed on L1, hours later, not "on Taiko" in "a few minutes".
  */
+// The suite runs on the shared wagmi mock (src/tests/setup.ts): its readContract is a spy, and its
+// config never starts a wallet connector, which would reach out to the WalletConnect relay
+import { readContract } from '@wagmi/core';
 import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { vi } from 'vitest';
@@ -96,13 +99,6 @@ vi.mock('$bridgeConfig', async (importOriginal) => {
       },
     },
   };
-});
-// Contract reads, as wagmi makes them; hoisted, since the factory runs before top-level constants exist
-const readContract = vi.hoisted(() => vi.fn());
-vi.mock('@wagmi/core', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@wagmi/core')>();
-  readContract.mockImplementation(original.readContract);
-  return { ...original, readContract };
 });
 // The wallet lookup, scripted per test: it resolves to the client that signs
 const connectWallet = vi.fn();
@@ -214,6 +210,7 @@ afterEach(() => {
   component = null;
   target.remove();
   vi.useRealTimers();
+  vi.mocked(readContract).mockReset();
 });
 
 describe('the local record of a sent bridge', () => {
@@ -616,7 +613,7 @@ describe('the destination quota, read again before sending', () => {
     // them leaves the read pending
     vi.useFakeTimers();
     getQuotaLimits.mockImplementation(lookUpQuota);
-    readContract.mockReturnValue(new Promise(() => {}));
+    vi.mocked(readContract).mockReturnValue(new Promise(() => {}));
     sendBridge.mockResolvedValueOnce(TX_HASH);
 
     await startBridge();

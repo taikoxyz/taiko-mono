@@ -1,4 +1,4 @@
-import { isClaimBlockedByQuota } from '$libs/bridge/checkQuota';
+import { type ClaimAttempt, isClaimBlockedByQuota } from '$libs/bridge/checkQuota';
 import type { BridgeTransaction } from '$libs/bridge/types';
 
 import { isQuotaManagerOutOfQuotaError } from './error';
@@ -8,18 +8,20 @@ type QuotaToastDeps = {
   onQuotaCheckError?: (error: unknown) => void;
 };
 
-type ClaimWithQuotaGuardArgs = QuotaToastDeps & {
-  bridgeTx: BridgeTransaction;
-  claim: () => Promise<void>;
-  setClaiming: (claiming: boolean) => void;
-};
+type ClaimWithQuotaGuardArgs = QuotaToastDeps &
+  ClaimAttempt & {
+    bridgeTx: BridgeTransaction;
+    claim: () => Promise<void>;
+    setClaiming: (claiming: boolean) => void;
+  };
 
 export async function showQuotaToastIfClaimIsBlocked(
   bridgeTx: BridgeTransaction,
   { showQuotaReachedToast, onQuotaCheckError }: QuotaToastDeps,
+  attempt: ClaimAttempt = {},
 ): Promise<boolean> {
   try {
-    if (await isClaimBlockedByQuota(bridgeTx)) {
+    if (await isClaimBlockedByQuota(bridgeTx, attempt)) {
       showQuotaReachedToast();
       return true;
     }
@@ -48,10 +50,11 @@ export async function claimWithQuotaGuard({
   setClaiming,
   showQuotaReachedToast,
   onQuotaCheckError,
+  lastAttempt,
 }: ClaimWithQuotaGuardArgs): Promise<void> {
   setClaiming(true);
 
-  if (await showQuotaToastIfClaimIsBlocked(bridgeTx, { showQuotaReachedToast, onQuotaCheckError })) {
+  if (await showQuotaToastIfClaimIsBlocked(bridgeTx, { showQuotaReachedToast, onQuotaCheckError }, { lastAttempt })) {
     setClaiming(false);
     return;
   }

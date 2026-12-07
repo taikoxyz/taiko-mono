@@ -178,11 +178,32 @@ async function readQuotaLimits(
 }
 
 /**
- * How long the whole quota lookup may take, token resolution included. viem's own request timeout
- * ends once the response headers arrive, and the amount form and the Bridge button both wait on
- * this lookup, so it carries its own deadline
+ * How long a whole quota lookup may take, token resolution included. viem's own request timeout
+ * ends once the response headers arrive, and the amount form, the Bridge button and the Claim and
+ * Retry buttons all wait on a lookup, so each carries its own deadline
  */
 export const QUOTA_READ_TIMEOUT_MS = 10_000;
+
+/**
+ * @dev Bounds an optional quota lookup by QUOTA_READ_TIMEOUT_MS. Only the wait is bounded: a
+ *      lookup still running at the deadline settles unobserved.
+ * @param lookup The lookup, already started
+ * @return result_ The lookup's result; rejects with QuotaReadTimeoutError at the deadline
+ */
+async function withQuotaDeadline<T>(lookup: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new QuotaReadTimeoutError(`Quota lookup took longer than ${QUOTA_READ_TIMEOUT_MS}ms`)),
+      QUOTA_READ_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([lookup, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 type QuotaLookupArgs = { token: Token; srcChainId: number; destChainId: number };
 
@@ -193,18 +214,7 @@ type QuotaLookupArgs = { token: Token; srcChainId: number; destChainId: number }
  * @return limits_ Null when the route has no quota manager, or the token has no quota (unlimited)
  */
 export async function getQuotaLimits(args: QuotaLookupArgs): Promise<QuotaLimits | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new QuotaReadTimeoutError(`Quota lookup took longer than ${QUOTA_READ_TIMEOUT_MS}ms`)),
-      QUOTA_READ_TIMEOUT_MS,
-    );
-  });
-  try {
-    return await Promise.race([lookUpQuotaLimits(args), deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return withQuotaDeadline(lookUpQuotaLimits(args));
 }
 
 /**
@@ -221,14 +231,20 @@ async function lookUpQuotaLimits({ token, srcChainId, destChainId }: QuotaLookup
   return readQuotaLimits(quotaManagerAddress, quotaToken, destChainId);
 }
 
-/** What a claim debits from the destination quota, before the processing fee */
+/** What a claim or retry must be able to debit from the destination quota to go through */
 type ClaimCharge = { quotaToken: QuotaToken; amount: bigint };
 
 /**
- * @dev What a claim of `bridgeTx` debits, and under which QuotaManager key. Both come from the
- *      message itself: for an ERC20 the canonical token and amount are decoded as
- *      ERC20Vault.onMessageInvocation decodes them, rather than inferred from addresses or taken
- *      from the amount entered when sending.
+ * @dev What a claim or retry of `bridgeTx` must be able to debit, and under which QuotaManager
+ *      key. Both come from the message itself: for an ERC20 the canonical token and amount are
+ *      decoded as ERC20Vault.onMessageInvocation decodes them, rather than inferred from addresses
+ *      or taken from the amount entered when sending.
+ *
+ *      For Ether, Bridge.processMessage debits value plus fee when the message call succeeds, but
+ *      only the fee when it fails and the message stays RETRIABLE, as when a recipient contract
+ *      cannot accept the value yet. Which of the two happens is the contract simulation's to find,
+ *      so a first claim is only charged the fee here. Bridge.retryMessage debits the value, only
+ *      when the retry succeeds.
  * @return charge_ The key and amount, or null when quota does not apply to the claim
  */
 async function getClaimCharge(
@@ -238,7 +254,9 @@ async function getClaimCharge(
 ): Promise<ClaimCharge | null> {
   const { message } = bridgeTx;
   if (bridgeTx.tokenType === TokenType.ETH) {
-    return { quotaToken: { address: zeroAddress, exactAmount: true }, amount: message?.value ?? bridgeTx.amount };
+    const retrying = (bridgeTx.msgStatus ?? bridgeTx.status) === MessageStatus.RETRIABLE;
+    const amount = retrying ? (message?.value ?? bridgeTx.amount) : (message?.fee ?? 0n);
+    return { quotaToken: { address: zeroAddress, exactAmount: true }, amount };
   }
   // Without its message a transfer cannot be claimed at all
   if (bridgeTx.tokenType !== TokenType.ERC20 || !message) return null;
@@ -277,25 +295,37 @@ async function readBridgedToken(
   })) as Address;
 }
 
+/** What the user is about to send for a message */
+export type ClaimAttempt = {
+  /** A final retry, Bridge.retryMessage with `_isLastAttempt` set */
+  lastAttempt?: boolean;
+};
+
 /**
- * @dev The processing fee a claim of `bridgeTx` debits from the Ether quota. Bridge.processMessage
- *      debits value plus fee, whoever processes the message: the fee goes to the relayer or back
- *      to the owner, and leaves the bridge either way. Bridge.retryMessage debits only the value,
- *      since the fee left when the message first went RETRIABLE.
+ * @dev Whether the destination quota leaves a claim or retry of `bridgeTx` no way through, so that
+ *      sending it could only revert with QM_OUT_OF_QUOTA or fail the delivery for want of quota.
+ *      A final retry always has one: it delivers, or with recall enabled it marks the message
+ *      FAILED, debiting nothing, so the owner can recall it on the source chain. It is left to the
+ *      contract simulation, as is whatever depends on the message call (see getClaimCharge).
+ *      Rejects with QuotaReadTimeoutError once QUOTA_READ_TIMEOUT_MS has passed, like any other
+ *      failed read.
+ * @param bridgeTx The transfer about to be claimed or retried
+ * @param attempt What is about to be sent
+ * @return blocked_ False when no quota applies or the charge fits the quota available now
  */
-function getClaimFee(bridgeTx: BridgeTransaction): bigint {
-  if ((bridgeTx.msgStatus ?? bridgeTx.status) === MessageStatus.RETRIABLE) return 0n;
-  return bridgeTx.message?.fee ?? 0n;
+export async function isClaimBlockedByQuota(
+  bridgeTx: BridgeTransaction,
+  { lastAttempt = false }: ClaimAttempt = {},
+): Promise<boolean> {
+  if (lastAttempt) return false;
+  return withQuotaDeadline(lookUpClaimBlock(bridgeTx));
 }
 
 /**
- * @dev Whether claiming `bridgeTx` now would exceed the destination quota, so that the claim
- *      would revert with QM_OUT_OF_QUOTA. Applies the same quota key and fee rule as the
- *      send-time check.
- * @param bridgeTx The transfer about to be claimed or retried
- * @return blocked_ False when no quota applies or the claim fits the quota available now
+ * @dev The lookup behind isClaimBlockedByQuota, without its deadline.
+ * @return blocked_ As isClaimBlockedByQuota
  */
-export async function isClaimBlockedByQuota(bridgeTx: BridgeTransaction): Promise<boolean> {
+async function lookUpClaimBlock(bridgeTx: BridgeTransaction): Promise<boolean> {
   const srcChainId = Number(bridgeTx.srcChainId);
   const destChainId = Number(bridgeTx.destChainId);
   const quotaManagerAddress = routingContractsMap[destChainId]?.[srcChainId]?.quotaManagerAddress;
@@ -304,13 +334,8 @@ export async function isClaimBlockedByQuota(bridgeTx: BridgeTransaction): Promis
   const charge = await getClaimCharge(bridgeTx, srcChainId, destChainId);
   if (!charge) return false;
 
-  const status = getQuotaStatus({
-    amount: charge.amount,
-    limits: await readQuotaLimits(quotaManagerAddress, charge.quotaToken, destChainId),
-    tokenType: bridgeTx.tokenType,
-    fee: getClaimFee(bridgeTx),
-    // A sent message's fee is what processMessage debits, whatever its gas limit
-    gasLimitZero: false,
-  });
-  return status !== QuotaStatus.OK;
+  const limits = await readQuotaLimits(quotaManagerAddress, charge.quotaToken, destChainId);
+  // Unlike an amount being entered, a received message is charged even when its amount is zero:
+  // an empty Ether delivery still debits its fee
+  return !!limits && charge.amount > limits.available;
 }

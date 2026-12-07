@@ -111,14 +111,15 @@ describe('isClaimBlockedByQuota', () => {
       },
     });
 
-  // A withdrawal of 100 wei from chain 21 to chain 1
-  const ethClaim = (fee: bigint, overrides: Partial<BridgeTransaction> = {}) =>
+  // A withdrawal of `value` wei, 100 unless given, from chain 21 to chain 1
+  const ethClaim = (fee: bigint, overrides: Partial<BridgeTransaction> = {}, value = 100n) =>
     bridgeTx({
       tokenType: TokenType.ETH,
       symbol: 'ETH',
       canonicalTokenAddress: undefined,
+      amount: value,
       processingFee: fee,
-      message: { ...MOCK_MESSAGE_L2_L1, value: 100n, fee, gasLimit: fee ? 1_000_000 : 0 },
+      message: { ...MOCK_MESSAGE_L2_L1, value, fee, gasLimit: fee ? 1_000_000 : 0 },
       ...overrides,
     });
 
@@ -191,23 +192,102 @@ describe('isClaimBlockedByQuota', () => {
     await expect(isClaimBlockedByQuota(tx)).resolves.toBe(false);
   });
 
-  it('counts the processing fee of an Ether claim, as Bridge.processMessage debits value plus fee', async () => {
-    mockReads({ available: 104n });
-    await expect(isClaimBlockedByQuota(ethClaim(5n))).resolves.toBe(true);
+  it('leaves an Ether claim whose value plus fee does not fit to the contract simulation', async () => {
+    // Bridge.processMessage debits value plus fee only once the message call succeeds; a recipient
+    // contract that cannot accept the value yet leaves the message RETRIABLE for the fee alone
+    mockReads({ available: 100n });
+
+    await expect(isClaimBlockedByQuota(ethClaim(5n))).resolves.toBe(false);
     expect(readContract).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ address: QUOTA_MANAGER, chainId: 1, args: [zeroAddress, 0n] }),
     );
+  });
 
-    mockReads({ available: 105n });
+  it('blocks an Ether claim whose fee alone does not fit, as processMessage debits it either way', async () => {
+    mockReads({ available: 4n });
+    await expect(isClaimBlockedByQuota(ethClaim(5n))).resolves.toBe(true);
+
+    mockReads({ available: 5n });
     await expect(isClaimBlockedByQuota(ethClaim(5n))).resolves.toBe(false);
+  });
+
+  it('counts the fee of an Ether claim that delivers nothing', async () => {
+    mockReads({ available: 4n });
+
+    await expect(isClaimBlockedByQuota(ethClaim(5n, {}, 0n))).resolves.toBe(true);
   });
 
   it('counts only the value when retrying, as Bridge.retryMessage debits no fee', async () => {
     mockReads({ available: 100n });
-
     await expect(isClaimBlockedByQuota(ethClaim(5n, { msgStatus: MessageStatus.RETRIABLE }))).resolves.toBe(false);
     await expect(isClaimBlockedByQuota(ethClaim(5n, { status: MessageStatus.RETRIABLE }))).resolves.toBe(false);
+
+    mockReads({ available: 99n });
+    await expect(isClaimBlockedByQuota(ethClaim(5n, { msgStatus: MessageStatus.RETRIABLE }))).resolves.toBe(true);
+
+    // A retry of a message that delivers nothing is charged nothing
+    mockReads({ available: 4n });
+    await expect(isClaimBlockedByQuota(ethClaim(5n, { msgStatus: MessageStatus.RETRIABLE }, 0n))).resolves.toBe(false);
+  });
+
+  it('leaves a final retry to the contract simulation, which can still end the message for recall', async () => {
+    // retryMessage with _isLastAttempt marks a message whose delivery fails FAILED when recall is
+    // enabled, debiting nothing, so the owner can recall it on the source chain
+    mockReads({ available: 99n, bridged: L1_BRIDGED });
+    const retry = { ...erc20Claim({ chainId: 21, addr: L2_TOKEN }), msgStatus: MessageStatus.RETRIABLE };
+
+    await expect(isClaimBlockedByQuota(retry, { lastAttempt: true })).resolves.toBe(false);
+    expect(readContract).not.toHaveBeenCalled();
+
+    // An ordinary retry can only revert, so the quota still stops it
+    await expect(isClaimBlockedByQuota(retry)).resolves.toBe(true);
+  });
+
+  describe('a check that never answers', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const stall = (stalled: string, { available = 1_000n, bridged = L1_BRIDGED } = {}) =>
+      vi.mocked(readContract).mockImplementation((async (
+        _config: unknown,
+        { functionName }: { functionName: string },
+      ) => {
+        if (functionName === stalled) return new Promise(() => {});
+        if (functionName === 'tokenQuota') return [0, 1_000n, 0n];
+        if (functionName === 'availableQuota') return available;
+        if (functionName === 'canonicalToBridged') return bridged;
+        throw new Error(`unexpected read: ${functionName}`);
+      }) as never);
+
+    it('gives up a stalled quota read at the deadline', async () => {
+      // availableQuota answers at once; the maximum it is checked against never arrives
+      stall('tokenQuota');
+
+      const check = isClaimBlockedByQuota(ethClaim(0n, {}, 1n));
+      const outcome = expect(check).rejects.toBeInstanceOf(QuotaReadTimeoutError);
+      await vi.advanceTimersByTimeAsync(QUOTA_READ_TIMEOUT_MS);
+
+      await outcome;
+    });
+
+    it('gives up a stalled resolution of the destination token at the same deadline', async () => {
+      stall('canonicalToBridged');
+
+      const check = isClaimBlockedByQuota(erc20Claim({ chainId: 21, addr: L2_TOKEN }));
+      const outcome = expect(check).rejects.toBeInstanceOf(QuotaReadTimeoutError);
+      await vi.advanceTimersByTimeAsync(QUOTA_READ_TIMEOUT_MS);
+
+      await outcome;
+      expect(quotaReadsOf(L1_BRIDGED)).toHaveLength(0);
+    });
+
+    it('answers normally before the deadline, leaving nothing scheduled', async () => {
+      stall('none', { available: 99n });
+
+      await expect(isClaimBlockedByQuota(erc20Claim({ chainId: 21, addr: L2_TOKEN }))).resolves.toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   it('treats a zero quota as unlimited', async () => {

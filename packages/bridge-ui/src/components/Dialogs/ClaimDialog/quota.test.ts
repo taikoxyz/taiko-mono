@@ -1,15 +1,17 @@
 import { readContract } from '@wagmi/core';
 import { type Address, getAddress, zeroAddress } from 'viem';
 
-import { isClaimBlockedByQuota } from '$libs/bridge/checkQuota';
+import { isClaimBlockedByQuota, QUOTA_READ_TIMEOUT_MS } from '$libs/bridge/checkQuota';
 import { type BridgeTransaction, MessageStatus } from '$libs/bridge/types';
+import { QuotaReadTimeoutError } from '$libs/error';
 import { TokenType } from '$libs/token/types';
 
 import { ALICE } from '../../../tests/mocks/addresses';
 import { MOCK_MESSAGE_L2_L1, mockErc20InvocationData } from '../../../tests/mocks/messages';
 import { claimWithQuotaGuard, showQuotaToastForClaimError } from './quota';
 
-vi.mock('$libs/bridge/checkQuota', () => ({
+vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$libs/bridge/checkQuota')>()),
   isClaimBlockedByQuota: vi.fn(),
 }));
 // For the tests that run the real check against mocked destination reads
@@ -174,12 +176,24 @@ describe('claimWithQuotaGuard against the destination quota', () => {
       ...overrides,
     });
 
-  const guard = async (tx: BridgeTransaction) => {
+  const guard = async (tx: BridgeTransaction, lastAttempt?: boolean) => {
     const claim = vi.fn().mockResolvedValue(undefined);
     const showQuotaReachedToast = vi.fn();
-    await claimWithQuotaGuard({ bridgeTx: tx, claim, setClaiming: vi.fn(), showQuotaReachedToast });
+    await claimWithQuotaGuard({ bridgeTx: tx, claim, setClaiming: vi.fn(), showQuotaReachedToast, lastAttempt });
     return { claim, showQuotaReachedToast };
   };
+
+  // A withdrawal of 100 units of a token canonical on chain 21, minted on chain 1 as L1_BRIDGED
+  const erc20Tx = (overrides: Partial<BridgeTransaction> = {}) =>
+    bridgeTx({
+      canonicalTokenAddress: L2_TOKEN,
+      message: {
+        ...MOCK_MESSAGE_L2_L1,
+        to: L1_ERC20_VAULT,
+        data: mockErc20InvocationData({ chainId: 21, addr: L2_TOKEN, amount: 100n }),
+      },
+      ...overrides,
+    });
 
   beforeEach(async () => {
     const actual = await vi.importActual<typeof import('$libs/bridge/checkQuota')>('$libs/bridge/checkQuota');
@@ -187,8 +201,19 @@ describe('claimWithQuotaGuard against the destination quota', () => {
     vi.mocked(readContract).mockReset();
   });
 
-  it('stops an Ether claim whose value fits the available quota but whose value plus fee does not', async () => {
-    mockDestination({ [zeroAddress]: 104n });
+  it('leaves an Ether claim whose value plus fee does not fit to the contract simulation', async () => {
+    // A recipient contract that cannot accept the value yet leaves the message RETRIABLE, debiting
+    // only the fee; when the value would be delivered, the simulation reverts with QM_OUT_OF_QUOTA
+    mockDestination({ [zeroAddress]: 100n });
+
+    const { claim, showQuotaReachedToast } = await guard(ethTx());
+
+    expect(showQuotaReachedToast).not.toHaveBeenCalled();
+    expect(claim).toHaveBeenCalledOnce();
+  });
+
+  it('stops an Ether claim whose fee alone does not fit', async () => {
+    mockDestination({ [zeroAddress]: 4n });
 
     const { claim, showQuotaReachedToast } = await guard(ethTx());
 
@@ -208,18 +233,55 @@ describe('claimWithQuotaGuard against the destination quota', () => {
   it('stops an ERC20 claim against the quota of the bridged token the vault mints on the destination', async () => {
     // Plenty is left under the canonical address; the bridged token's quota is what runs out
     mockDestination({ [L2_TOKEN]: 1_000n, [L1_BRIDGED]: 99n }, L1_BRIDGED);
-    const tx = bridgeTx({
-      canonicalTokenAddress: L2_TOKEN,
-      message: {
-        ...MOCK_MESSAGE_L2_L1,
-        to: L1_ERC20_VAULT,
-        data: mockErc20InvocationData({ chainId: 21, addr: L2_TOKEN, amount: 100n }),
-      },
-    });
 
-    const { claim, showQuotaReachedToast } = await guard(tx);
+    const { claim, showQuotaReachedToast } = await guard(erc20Tx());
 
     expect(showQuotaReachedToast).toHaveBeenCalledOnce();
     expect(claim).not.toHaveBeenCalled();
+  });
+
+  it('lets a final retry reach the contract simulation when the quota cannot deliver', async () => {
+    // With recall enabled the final retry marks the message FAILED, so it can be recalled
+    mockDestination({ [L1_BRIDGED]: 99n }, L1_BRIDGED);
+    const retry = erc20Tx({ msgStatus: MessageStatus.RETRIABLE });
+
+    const final = await guard(retry, true);
+    expect(final.showQuotaReachedToast).not.toHaveBeenCalled();
+    expect(final.claim).toHaveBeenCalledOnce();
+
+    const ordinary = await guard(retry);
+    expect(ordinary.showQuotaReachedToast).toHaveBeenCalledOnce();
+    expect(ordinary.claim).not.toHaveBeenCalled();
+  });
+
+  describe('when the destination never answers', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('gives up the check at the deadline and submits the claim', async () => {
+      // A 1 wei claim: availableQuota answers at once, the maximum never arrives
+      vi.mocked(readContract).mockImplementation((async (
+        _config: unknown,
+        { functionName }: { functionName: string },
+      ) => (functionName === 'availableQuota' ? 100n : new Promise(() => {}))) as never);
+      const claim = vi.fn().mockResolvedValue(undefined);
+      const onQuotaCheckError = vi.fn();
+
+      const guarded = claimWithQuotaGuard({
+        bridgeTx: ethTx({ message: { ...MOCK_MESSAGE_L2_L1, value: 1n, fee: 0n, gasLimit: 0 } }),
+        claim,
+        setClaiming: vi.fn(),
+        showQuotaReachedToast: vi.fn(),
+        onQuotaCheckError,
+      });
+      await vi.advanceTimersByTimeAsync(QUOTA_READ_TIMEOUT_MS - 1);
+      expect(claim).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      await guarded;
+
+      expect(claim).toHaveBeenCalledOnce();
+      expect(onQuotaCheckError.mock.calls[0][0]).toBeInstanceOf(QuotaReadTimeoutError);
+    });
   });
 });
