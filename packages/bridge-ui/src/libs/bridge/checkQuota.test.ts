@@ -1,15 +1,23 @@
 import { readContract } from '@wagmi/core';
 import { zeroAddress } from 'viem';
 
-import { TokenType } from '$libs/token/types';
+import { getTokenAddresses } from '$libs/token/getTokenAddresses';
+import { type Token, TokenType } from '$libs/token/types';
 
 import { ALICE } from '../../tests/mocks/addresses';
 import { MOCK_MESSAGE_L2_L1 } from '../../tests/mocks/messages';
-import { isClaimBlockedByQuota } from './checkQuota';
+import {
+  getMaxAmountWithinQuota,
+  getQuotaLimits,
+  getQuotaStatus,
+  isClaimBlockedByQuota,
+  QuotaStatus,
+} from './checkQuota';
 import type { BridgeTransaction } from './types';
 
 vi.mock('@wagmi/core');
 vi.mock('$libs/wagmi', () => ({ config: {} }));
+vi.mock('$libs/token/getTokenAddresses', () => ({ getTokenAddresses: vi.fn() }));
 vi.mock('$bridgeConfig', () => ({
   routingContractsMap: {
     1: {
@@ -101,6 +109,173 @@ describe('isClaimBlockedByQuota', () => {
 
   it('returns false for NFTs because quota does not apply', async () => {
     await expect(isClaimBlockedByQuota(bridgeTx({ tokenType: TokenType.ERC721 }))).resolves.toBe(false);
+    expect(readContract).not.toHaveBeenCalled();
+  });
+});
+
+describe('getQuotaStatus', () => {
+  // X = 40 available now, Y = 100 once fully refilled
+  const limits = { available: 40n, max: 100n };
+  const erc20 = { tokenType: TokenType.ERC20, fee: 0n, gasLimitZero: false, limits };
+  const eth = { ...erc20, tokenType: TokenType.ETH, fee: 5n };
+
+  it.each([
+    [0n, QuotaStatus.OK],
+    [39n, QuotaStatus.OK],
+    // consumeQuota reverts only when the available quota is below the amount
+    [40n, QuotaStatus.OK],
+    [41n, QuotaStatus.EXCEEDS_AVAILABLE],
+    // Claimable once the quota has fully refilled
+    [100n, QuotaStatus.EXCEEDS_AVAILABLE],
+    [101n, QuotaStatus.EXCEEDS_MAX],
+  ])('classifies an amount of %s against X=40, Y=100 as %s', (amount, expected) => {
+    expect(getQuotaStatus({ ...erc20, amount })).toBe(expected);
+  });
+
+  it('reports OK when no quota applies', () => {
+    expect(getQuotaStatus({ ...erc20, amount: 10n ** 30n, limits: null })).toBe(QuotaStatus.OK);
+  });
+
+  it('counts the processing fee against the Ether quota, as Bridge.processMessage does', () => {
+    expect(getQuotaStatus({ ...eth, amount: 35n })).toBe(QuotaStatus.OK);
+    expect(getQuotaStatus({ ...eth, amount: 36n })).toBe(QuotaStatus.EXCEEDS_AVAILABLE);
+    expect(getQuotaStatus({ ...eth, amount: 95n })).toBe(QuotaStatus.EXCEEDS_AVAILABLE);
+    expect(getQuotaStatus({ ...eth, amount: 96n })).toBe(QuotaStatus.EXCEEDS_MAX);
+  });
+
+  it('ignores the fee of a zero gas limit message, which carries none', () => {
+    expect(getQuotaStatus({ ...eth, gasLimitZero: true, amount: 100n })).toBe(QuotaStatus.EXCEEDS_AVAILABLE);
+  });
+
+  it('does not count the processing fee against an ERC20 quota', () => {
+    expect(getQuotaStatus({ ...erc20, fee: 5n, amount: 100n })).toBe(QuotaStatus.EXCEEDS_AVAILABLE);
+  });
+});
+
+describe('getMaxAmountWithinQuota', () => {
+  const limits = { available: 40n, max: 100n };
+
+  it('is the maximum quota for an ERC20', () => {
+    expect(getMaxAmountWithinQuota({ tokenType: TokenType.ERC20, fee: 5n, gasLimitZero: false, limits })).toBe(100n);
+  });
+
+  it('leaves room for the processing fee for Ether', () => {
+    expect(getMaxAmountWithinQuota({ tokenType: TokenType.ETH, fee: 5n, gasLimitZero: false, limits })).toBe(95n);
+    expect(getMaxAmountWithinQuota({ tokenType: TokenType.ETH, fee: 5n, gasLimitZero: true, limits })).toBe(100n);
+  });
+
+  it('never goes below zero', () => {
+    expect(getMaxAmountWithinQuota({ tokenType: TokenType.ETH, fee: 500n, gasLimitZero: false, limits })).toBe(0n);
+  });
+
+  it('is null when no quota applies', () => {
+    expect(getMaxAmountWithinQuota({ tokenType: TokenType.ERC20, fee: 0n, gasLimitZero: false, limits: null })).toBe(
+      null,
+    );
+  });
+});
+
+describe('getQuotaLimits', () => {
+  const QUOTA_MANAGER = '0x1000010000000000000000000000000000000006';
+  const L1_USDC = '0xA0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+  const L2_TOKEN = '0x0000000000000000000000000000000000000b0b';
+  const L1_BRIDGED = '0x0000000000000000000000000000000000000b1d';
+
+  const eth = { type: TokenType.ETH, symbol: 'ETH', name: 'Ether', decimals: 18, addresses: {} } as Token;
+  const usdc = {
+    type: TokenType.ERC20,
+    symbol: 'USDC',
+    name: 'USD Coin',
+    decimals: 6,
+    addresses: { 1: L1_USDC, 21: L2_TOKEN },
+  } as Token;
+
+  // A withdrawal: sent from chain 21, claimed on chain 1, whose route has a quota manager
+  const withdrawal = { srcChainId: 21, destChainId: 1 };
+
+  const mockQuota = (quota: bigint, available: bigint) =>
+    vi
+      .mocked(readContract)
+      .mockImplementation((async (_config: unknown, { functionName }: { functionName: string }) =>
+        functionName === 'tokenQuota' ? [0, quota, 0n] : available) as never);
+
+  beforeEach(() => {
+    vi.mocked(readContract).mockReset();
+    vi.mocked(getTokenAddresses).mockReset();
+  });
+
+  it('reads the Ether quota under the zero address on the destination chain', async () => {
+    mockQuota(100n, 40n);
+
+    await expect(getQuotaLimits({ token: eth, ...withdrawal })).resolves.toEqual({ available: 40n, max: 100n });
+    for (const functionName of ['tokenQuota', 'availableQuota']) {
+      expect(readContract).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ address: QUOTA_MANAGER, chainId: 1, functionName }),
+      );
+    }
+    expect(readContract).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ functionName: 'availableQuota', args: [zeroAddress, 0n] }),
+    );
+    expect(getTokenAddresses).not.toHaveBeenCalled();
+  });
+
+  it('reads an ERC20 quota under its canonical address when the destination is its canonical chain', async () => {
+    vi.mocked(getTokenAddresses).mockResolvedValue({
+      canonical: { chainId: 1, address: L1_USDC },
+      bridged: { chainId: 21, address: L2_TOKEN },
+    });
+    mockQuota(100n, 40n);
+
+    await expect(getQuotaLimits({ token: usdc, ...withdrawal })).resolves.toEqual({ available: 40n, max: 100n });
+    expect(readContract).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ functionName: 'tokenQuota', args: [L1_USDC] }),
+    );
+  });
+
+  it('reads an ERC20 quota under the bridged token the vault mints on the destination', async () => {
+    vi.mocked(getTokenAddresses).mockResolvedValue({
+      canonical: { chainId: 21, address: L2_TOKEN },
+      bridged: { chainId: 1, address: L1_BRIDGED },
+    });
+    mockQuota(100n, 40n);
+
+    await getQuotaLimits({ token: usdc, ...withdrawal });
+    expect(readContract).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ functionName: 'tokenQuota', args: [L1_BRIDGED] }),
+    );
+  });
+
+  it('applies no quota to a token not yet deployed on the destination', async () => {
+    vi.mocked(getTokenAddresses).mockResolvedValue({ canonical: { chainId: 21, address: L2_TOKEN }, bridged: null });
+
+    await expect(getQuotaLimits({ token: usdc, ...withdrawal })).resolves.toBeNull();
+    expect(readContract).not.toHaveBeenCalled();
+  });
+
+  it('treats a zero quota as unlimited', async () => {
+    mockQuota(0n, 2n ** 256n - 1n);
+
+    await expect(getQuotaLimits({ token: eth, ...withdrawal })).resolves.toBeNull();
+  });
+
+  it('never reports more available than the maximum', async () => {
+    mockQuota(100n, 120n);
+
+    await expect(getQuotaLimits({ token: eth, ...withdrawal })).resolves.toEqual({ available: 100n, max: 100n });
+  });
+
+  it('reads nothing on a route without a quota manager', async () => {
+    await expect(getQuotaLimits({ token: usdc, srcChainId: 1, destChainId: 21 })).resolves.toBeNull();
+    expect(getTokenAddresses).not.toHaveBeenCalled();
+    expect(readContract).not.toHaveBeenCalled();
+  });
+
+  it('applies no quota to NFTs', async () => {
+    await expect(getQuotaLimits({ token: { ...usdc, type: TokenType.ERC721 }, ...withdrawal })).resolves.toBeNull();
     expect(readContract).not.toHaveBeenCalled();
   });
 });

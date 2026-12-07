@@ -78,6 +78,12 @@ vi.mock('$stores/pendingTransactions', () => ({
   pendingTransactions: { add: (...args: unknown[]) => waitForReceipt(...args) },
 }));
 vi.mock('$libs/bridge/handleBridgeErrors', () => ({ handleBridgeError: vi.fn() }));
+// The destination quota re-read before sending, scripted per test; no quota unless a test sets one
+const getQuotaLimits = vi.fn();
+vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$libs/bridge/checkQuota')>()),
+  getQuotaLimits: (...args: unknown[]) => getQuotaLimits(...args),
+}));
 // The wallet lookup, scripted per test: it resolves to the client that signs
 const connectWallet = vi.fn();
 vi.mock('$libs/util/getConnectedWallet', () => ({
@@ -109,12 +115,14 @@ import {
   erc20SendPlan,
   gasLimitZero,
   processingFee,
+  quotaLimits,
   recipientAddress,
   selectedNFTs,
   selectedToken,
 } from '$components/Bridge/state';
 import { getBridgeArgs } from '$libs/bridge/getBridgeArgs';
-import { InsufficientAllowanceError, PermitBridgeError } from '$libs/error';
+import { handleBridgeError } from '$libs/bridge/handleBridgeErrors';
+import { InsufficientAllowanceError, PermitBridgeError, QuotaExceededError } from '$libs/error';
 import { ETHToken, TokenType } from '$libs/token';
 import { ApprovalStatus } from '$libs/token/getTokenApprovalStatus';
 import { ALICE, BOB, L2_A_ADDRESSES } from '$mocks';
@@ -166,6 +174,8 @@ beforeEach(() => {
   selectedNFTs.set(null);
   erc20SendPlan.set(null);
   approveToken.mockResolvedValue(TX_HASH);
+  getQuotaLimits.mockResolvedValue(null);
+  quotaLimits.set(null);
 
   target = document.createElement('div');
   document.body.appendChild(target);
@@ -438,5 +448,52 @@ describe('after a failed ERC20 bridge', () => {
     await flush();
 
     expect(readApprovalStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe('the destination quota, read again before sending', () => {
+  // The transfer under test is 5 wei of ETH with a 1 wei fee: the claim consumes 6 wei of quota
+
+  it('refuses a transfer above the maximum quota before anything is signed', async () => {
+    getQuotaLimits.mockResolvedValue({ available: 5n, max: 5n });
+
+    await startBridge();
+
+    expect(getQuotaLimits).toHaveBeenCalledWith({ token: ETHToken, srcChainId: 2, destChainId: 1 });
+    expect(connectWallet).not.toHaveBeenCalled();
+    expect(sendBridge).not.toHaveBeenCalled();
+    expect(vi.mocked(handleBridgeError).mock.calls[0][0]).toBeInstanceOf(QuotaExceededError);
+    // Published, so the steps behind this one show the refusal on the way back
+    expect(get(quotaLimits)).toEqual({ available: 5n, max: 5n });
+    expect(target.querySelector('[data-testid="stub-flags"]')?.getAttribute('data-bridging')).toBe('false');
+  });
+
+  it('sends a transfer above the available quota but within the maximum', async () => {
+    getQuotaLimits.mockResolvedValue({ available: 1n, max: 6n });
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+
+    await startBridge();
+
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+    expect(handleBridgeError).not.toHaveBeenCalled();
+  });
+
+  it('does not count the fee of a zero gas limit message, which carries none', async () => {
+    gasLimitZero.set(true);
+    getQuotaLimits.mockResolvedValue({ available: 5n, max: 5n });
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+
+    await startBridge();
+
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends when the quota cannot be read', async () => {
+    getQuotaLimits.mockRejectedValue(new Error('rpc down'));
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+
+    await startBridge();
+
+    expect(sendBridge).toHaveBeenCalledTimes(1);
   });
 });

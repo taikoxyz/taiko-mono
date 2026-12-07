@@ -3,6 +3,7 @@ import { derived, writable } from 'svelte/store';
 import type { Address, Chain } from 'viem';
 
 import { bridges } from '$libs/bridge';
+import { getQuotaStatus, type QuotaLimits, QuotaStatus } from '$libs/bridge/checkQuota';
 import type { ERC20SendPlan } from '$libs/bridge/permit';
 import { chains } from '$libs/chain';
 import { ProcessingFeeMethod } from '$libs/fee';
@@ -59,6 +60,12 @@ export const needsApprovalReset = writable<boolean>(false);
 // signature first. Null for anything but an ERC20, and until the read has answered
 export const erc20SendPlan = writable<Maybe<ERC20SendPlan>>(null);
 
+// The destination chain's withdrawal quota for the selected token on the selected route, as
+// last read. Null when the route has no quota manager, the token is not rate-limited, or no
+// read has answered yet. Cleared with the selection, like the send plan below
+export const quotaLimits = writable<Maybe<QuotaLimits>>(null);
+export const checkingQuota = writable<boolean>(false);
+
 // A plan is read for one token and does not outlive the selection: the moment it moves to
 // another deployment, or to nothing, the plan is cleared - synchronously, before anything can
 // act on it - and the status read that follows publishes the new token's own. A refresh that
@@ -67,11 +74,23 @@ const sameSelection = (a: Token | NFT, b: Token | NFT) =>
   'tokenId' in a && 'tokenId' in b ? isSameNFT(a, b) : tokensAreSame(a, b);
 let plannedFor: Maybe<Token | NFT> = null;
 selectedToken.subscribe((token) => {
-  if (!(plannedFor && token && sameSelection(plannedFor, token))) erc20SendPlan.set(null);
+  if (!(plannedFor && token && sameSelection(plannedFor, token))) {
+    erc20SendPlan.set(null);
+    quotaLimits.set(null);
+  }
   plannedFor = token;
 });
 
 // Derived state
 export const bridgeService = derived(selectedToken, (token) => (token ? bridges[token.type] : null));
+
+// Where the entered amount stands against the quota. Above the maximum, the transfer could never
+// be claimed and is refused; above what is available now, the user may have to wait to claim.
+// Follows the fee too: an Ether claim consumes amount plus fee
+export const quotaStatus = derived(
+  [selectedToken, enteredAmount, processingFee, gasLimitZero, quotaLimits],
+  ([token, amount, fee, zeroGasLimit, limits]) =>
+    token ? getQuotaStatus({ tokenType: token.type, amount, fee, gasLimitZero: zeroGasLimit, limits }) : QuotaStatus.OK,
+);
 
 export const importDone = writable<boolean>(false);

@@ -15,6 +15,7 @@
     erc20SendPlan,
     gasLimitZero,
     processingFee,
+    quotaLimits,
     recipientAddress,
     selectedNFTs,
     selectedToken,
@@ -25,6 +26,7 @@
   import { infoToast, warningToast } from '$components/NotificationToast/NotificationToast.svelte';
   import Spinner from '$components/Spinner/Spinner.svelte';
   import { type ApproveArgs, bridges, type BridgeTransaction, MessageStatus, type NFTApproveArgs } from '$libs/bridge';
+  import { getQuotaLimits, getQuotaStatus, QuotaStatus } from '$libs/bridge/checkQuota';
   import type { ERC20Bridge } from '$libs/bridge/ERC20Bridge';
   import type { ERC721Bridge } from '$libs/bridge/ERC721Bridge';
   import type { ERC1155Bridge } from '$libs/bridge/ERC1155Bridge';
@@ -35,6 +37,7 @@
     BridgePausedError,
     InsufficientAllowanceError,
     PermitBridgeError,
+    QuotaExceededError,
     ReceiptUnavailableError,
     TransactionTimeoutError,
   } from '$libs/error';
@@ -335,6 +338,43 @@
     }
   }
 
+  /**
+   * @dev Re-reads the destination quota right before sending: it may have changed since the amount
+   *      step. Refuses a transfer above the maximum, which no claim could ever let through. A read
+   *      that fails lets the transfer go, as the amount step does.
+   * @param token The token being sent
+   * @param srcChainId The chain it is sent from
+   * @param destChainId The chain it is claimed on
+   * @param amount The amount being sent
+   * @param fee The processing fee
+   * @param zeroGasLimit Whether the message has a zero gas limit, and so no fee
+   */
+  async function assertWithinQuota(
+    token: Token | NFT,
+    srcChainId: number,
+    destChainId: number,
+    amount: bigint,
+    fee: bigint,
+    zeroGasLimit: boolean,
+  ) {
+    if (!isToken(token)) return;
+    let limits;
+    try {
+      limits = await getQuotaLimits({ token, srcChainId, destChainId });
+    } catch (error) {
+      console.error('Could not read the withdrawal quota', error);
+      return;
+    }
+    // Published only if the selection is still the one read for, so going back shows the result
+    if ($selectedToken === token && $connectedSourceChain?.id === srcChainId && $destNetwork?.id === destChainId) {
+      $quotaLimits = limits;
+    }
+    const status = getQuotaStatus({ tokenType: token.type, amount, fee, gasLimitZero: zeroGasLimit, limits });
+    if (status === QuotaStatus.EXCEEDS_MAX) {
+      throw new QuotaExceededError('The amount is above the destination withdrawal quota');
+    }
+  }
+
   async function bridge() {
     if (!$bridgeService || !$selectedToken || !$connectedSourceChain || !$destNetwork?.id || !$account?.address) return;
     bridging = true;
@@ -357,6 +397,15 @@
       const zeroGasLimit = $gasLimitZero;
       const nfts = $selectedNFTs ?? undefined;
       const service = $bridgeService;
+
+      await assertWithinQuota(
+        submitted.token,
+        submitted.srcChainId,
+        submitted.destChainId,
+        submitted.amount,
+        submitted.fee,
+        zeroGasLimit,
+      );
 
       const walletClient = await getConnectedWallet(submitted.srcChainId);
       const sent: SentBridge = { ...submitted, from: walletClient.account.address };

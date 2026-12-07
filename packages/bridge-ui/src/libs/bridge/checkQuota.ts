@@ -3,7 +3,8 @@ import { type Address, zeroAddress } from 'viem';
 
 import { quotaManagerAbi } from '$abi';
 import { routingContractsMap } from '$bridgeConfig';
-import { TokenType } from '$libs/token/types';
+import { getTokenAddresses } from '$libs/token/getTokenAddresses';
+import { type Token, TokenType } from '$libs/token/types';
 import { config } from '$libs/wagmi';
 
 import type { BridgeTransaction } from './types';
@@ -32,4 +33,112 @@ export async function isClaimBlockedByQuota(bridgeTx: BridgeTransaction): Promis
   })) as bigint;
 
   return bridgeTx.amount > availableQuota;
+}
+
+/** Where an amount stands against the destination chain's quota for its token */
+export enum QuotaStatus {
+  /** Within the quota available right now, or no quota applies to the route or token */
+  OK = 'OK',
+  /** Above what is available right now but within the maximum: claimable once the quota refills */
+  EXCEEDS_AVAILABLE = 'EXCEEDS_AVAILABLE',
+  /** Above the maximum quota: no claim on the destination can ever succeed */
+  EXCEEDS_MAX = 'EXCEEDS_MAX',
+}
+
+export type QuotaLimits = {
+  /** What a claim can consume right now: `QuotaManager.availableQuota(token, 0)` */
+  available: bigint;
+  /** The quota once fully refilled: `QuotaManager.tokenQuota(token).quota` */
+  max: bigint;
+};
+
+type QuotaFeeArgs = {
+  tokenType: TokenType;
+  /** The processing fee the message is meant to carry */
+  fee: bigint;
+  /** A zero gas limit message carries no fee, whatever the fee field says */
+  gasLimitZero: boolean;
+  limits: Maybe<QuotaLimits>;
+};
+
+/**
+ * @dev The part of the processing fee a claim debits from the token's quota. An Ether claim
+ *      debits value plus fee from the Ether quota (Bridge.processMessage); an ERC20 claim debits
+ *      only the token amount from the token's quota.
+ */
+function quotaFee({ tokenType, fee, gasLimitZero }: Omit<QuotaFeeArgs, 'limits'>): bigint {
+  return tokenType === TokenType.ETH && !gasLimitZero ? fee : 0n;
+}
+
+/**
+ * @dev Classifies an amount against the destination quota. Matches QuotaManager.consumeQuota,
+ *      which reverts only when the available quota is below the amount.
+ * @return status_ OK when there are no limits, the amount is zero, or it fits the available quota
+ */
+export function getQuotaStatus({ amount, limits, ...feeArgs }: QuotaFeeArgs & { amount: bigint }): QuotaStatus {
+  if (!limits || amount <= 0n) return QuotaStatus.OK;
+  const charged = amount + quotaFee(feeArgs);
+  if (charged > limits.max) return QuotaStatus.EXCEEDS_MAX;
+  if (charged > limits.available) return QuotaStatus.EXCEEDS_AVAILABLE;
+  return QuotaStatus.OK;
+}
+
+/**
+ * @dev The largest amount the destination quota could ever let through: the maximum quota, less
+ *      the fee for Ether.
+ * @return max_ The cap, or null when no quota applies
+ */
+export function getMaxAmountWithinQuota({ limits, ...feeArgs }: QuotaFeeArgs): bigint | null {
+  if (!limits) return null;
+  const max = limits.max - quotaFee(feeArgs);
+  return max > 0n ? max : 0n;
+}
+
+/**
+ * @dev The QuotaManager key for a token on its destination chain. The vault meters the token it
+ *      transfers or mints there (ERC20Vault.onMessageInvocation): the canonical token when the
+ *      destination is its canonical chain, otherwise the bridged token deployed there.
+ * @return token_ The address, or null when quota does not apply to the token
+ */
+async function getQuotaTokenOnDest(token: Token, srcChainId: number, destChainId: number): Promise<Address | null> {
+  if (token.type === TokenType.ETH) return zeroAddress;
+  if (token.type !== TokenType.ERC20) return null;
+
+  const info = await getTokenAddresses({ token, srcChainId, destChainId });
+  if (info?.canonical?.chainId === destChainId) return info.canonical.address;
+  // A bridged token not yet deployed on the destination has no quota configured for it
+  if (info?.bridged?.chainId === destChainId && info.bridged.address !== zeroAddress) return info.bridged.address;
+  return null;
+}
+
+/**
+ * @dev Reads the destination quota a transfer of `token` from `srcChainId` would be claimed against.
+ * @return limits_ Null when the route has no quota manager, or the token has no quota (unlimited)
+ */
+export async function getQuotaLimits({
+  token,
+  srcChainId,
+  destChainId,
+}: {
+  token: Token;
+  srcChainId: number;
+  destChainId: number;
+}): Promise<QuotaLimits | null> {
+  const quotaManagerAddress = routingContractsMap[destChainId]?.[srcChainId]?.quotaManagerAddress;
+  if (!quotaManagerAddress) return null;
+
+  const quotaToken = await getQuotaTokenOnDest(token, srcChainId, destChainId);
+  if (!quotaToken) return null;
+
+  const read = { address: quotaManagerAddress, abi: quotaManagerAbi, chainId: destChainId } as const;
+  const [tokenQuota, available] = await Promise.all([
+    readContract(config, { ...read, functionName: 'tokenQuota', args: [quotaToken] }),
+    readContract(config, { ...read, functionName: 'availableQuota', args: [quotaToken, 0n] }),
+  ]);
+  const [, max] = tokenQuota as readonly [number, bigint, bigint];
+
+  // QuotaManager treats a zero quota as "not rate-limited"
+  if (max === 0n) return null;
+  // Two reads may land on different blocks; the contract never reports more than the maximum
+  return { available: (available as bigint) < max ? (available as bigint) : max, max };
 }
