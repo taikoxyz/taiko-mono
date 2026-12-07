@@ -1,3 +1,5 @@
+import { setImmediate as realSetImmediate } from 'node:timers';
+
 import { readContract } from '@wagmi/core';
 import {
   type Abi,
@@ -256,6 +258,14 @@ describe('isClaimRefusedByQuota', () => {
     await expect(isClaimRefusedByQuota(ethClaim(5n, { msgStatus: MessageStatus.RETRIABLE }, 0n))).resolves.toBe(false);
   });
 
+  it('reads no quota for a claim charged nothing, which always fits', async () => {
+    mockReads({ available: 0n });
+
+    // A first Ether claim with no fee: only the value can be debited, and simulation checks that
+    await expect(getClaimQuotaVerdict(ethClaim(0n))).resolves.toBe(ClaimQuotaVerdict.ALLOWED);
+    expect(readContract).not.toHaveBeenCalled();
+  });
+
   it('leaves a final retry to the contract simulation, which can still end the message for recall', async () => {
     // retryMessage with _isLastAttempt marks a message whose delivery fails FAILED when recall is
     // enabled, debiting nothing, so the owner can recall it on the source chain
@@ -346,7 +356,7 @@ describe('isClaimRefusedByQuota', () => {
       // availableQuota answers at once; the maximum it is checked against never arrives
       stall('tokenQuota');
 
-      const check = isClaimRefusedByQuota(ethClaim(0n, {}, 1n));
+      const check = isClaimRefusedByQuota(ethClaim(1n, {}, 1n));
       const outcome = expect(check).rejects.toBeInstanceOf(QuotaReadTimeoutError);
       await vi.advanceTimersByTimeAsync(QUOTA_READ_TIMEOUT_MS);
 
@@ -659,6 +669,34 @@ describe('getQuotaLimits', () => {
 
       await outcome;
       expect(readContract).not.toHaveBeenCalled();
+    });
+
+    it('leaves no unhandled rejection when a read it gave up on fails later', async () => {
+      // Promise.race subscribes to the lookup, so its late failure is handled and dropped. Vitest
+      // fails the run on an unhandled rejection
+      vi.mocked(readContract).mockImplementation(
+        () =>
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('late RPC failure')), QUOTA_READ_TIMEOUT_MS + 1_000),
+          ) as never,
+      );
+      const unhandled = vi.fn();
+      process.on('unhandledRejection', unhandled);
+
+      try {
+        const lookup = getQuotaLimits({ token: eth, ...withdrawal });
+        const outcome = expect(lookup).rejects.toBeInstanceOf(QuotaReadTimeoutError);
+        await vi.advanceTimersByTimeAsync(QUOTA_READ_TIMEOUT_MS);
+        await outcome;
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        // Unhandled rejections are reported once the microtask queue drains; the fake timers
+        // replace only the global setImmediate
+        await new Promise((resolve) => realSetImmediate(resolve));
+        expect(unhandled).not.toHaveBeenCalled();
+      } finally {
+        process.off('unhandledRejection', unhandled);
+      }
     });
 
     it('answers normally before the deadline', async () => {

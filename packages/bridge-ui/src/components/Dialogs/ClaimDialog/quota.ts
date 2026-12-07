@@ -7,7 +7,7 @@ import {
 import { isUserRejection } from '$libs/bridge/permit';
 import type { BridgeTransaction } from '$libs/bridge/types';
 
-import { isQuotaManagerOutOfQuotaError } from './error';
+import { isQuotaManagerOutOfQuotaError, isRetryFailedError } from './error';
 
 type QuotaToastDeps = {
   showQuotaReachedToast: () => void;
@@ -72,9 +72,10 @@ export async function showQuotaToastForClaimError(
     return true;
   }
 
-  // A final retry is sent whatever the quota holds, so the quota as it stands now says nothing
-  // about why one failed: guessing from it would blame the quota for, say, missing gas funds
-  if (lastAttempt) return false;
+  // A final retry is sent whatever the quota holds, so the quota as it stands now explains only
+  // the contract's own verdict that the delivery failed again (B_RETRY_FAILED, recall disabled).
+  // A wallet, gas or transport failure says nothing about the quota
+  if (lastAttempt && !isRetryFailedError(error)) return false;
 
   return showQuotaToastIfClaimIsRefused(bridgeTx, deps);
 }

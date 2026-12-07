@@ -392,4 +392,16 @@ describe('an Ether withdrawal against the destination quota', () => {
 
     expect(get(enteredAmount)).toBe(ETH - ETH / 1000n);
   });
+
+  it('shows why MAX cannot fit when the fee alone is above the maximum, rather than filling in 0', async () => {
+    processingFee.set(2n * ETH);
+    getMaxAmountToBridge.mockResolvedValue(50n * ETH);
+    await flush();
+
+    await clickMax();
+
+    expect(get(enteredAmount)).toBe(50n * ETH);
+    expect(refusalShown()).toBe(true);
+    expect(validInput()).toBe(false);
+  });
 });

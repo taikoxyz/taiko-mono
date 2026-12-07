@@ -4,7 +4,12 @@ import { describe, expect, it } from 'vitest';
 import { bridgeAbi } from '$abi';
 import { RecallDisabledError, RecallStatusUnknownError } from '$libs/error';
 
-import { getRecallErrorKey, isMessageNotReceivedError, isQuotaManagerOutOfQuotaError } from './error';
+import {
+  getRecallErrorKey,
+  isMessageNotReceivedError,
+  isQuotaManagerOutOfQuotaError,
+  isRetryFailedError,
+} from './error';
 
 describe('recall error feedback', () => {
   it('decodes the protocol error with the generated ABI and maps nested causes to explanatory copy', () => {
@@ -100,5 +105,23 @@ describe('isQuotaManagerOutOfQuotaError', () => {
 
   it('returns false for unrelated quota manager errors', () => {
     expect(isQuotaManagerOutOfQuotaError(new Error('execution reverted: QM_INVALID_PARAM()'))).toBe(false);
+  });
+});
+
+describe('isRetryFailedError', () => {
+  it('recognizes B_RETRY_FAILED by name, decoded through the Bridge ABI', () => {
+    const data = encodeErrorResult({ abi: bridgeAbi, errorName: 'B_RETRY_FAILED' });
+    const cause = new ContractFunctionRevertedError({ abi: bridgeAbi, data, functionName: 'retryMessage' });
+
+    expect(isRetryFailedError({ cause })).toBe(true);
+  });
+
+  it('recognizes its selector when the error is not decoded', () => {
+    expect(isRetryFailedError({ cause: { data: '0x161e3ead' } })).toBe(true);
+  });
+
+  it('does not take a quota refusal or a wallet failure for it', () => {
+    expect(isRetryFailedError({ cause: { data: { errorName: 'QM_OUT_OF_QUOTA' } } })).toBe(false);
+    expect(isRetryFailedError(new Error('insufficient funds for gas * price + value'))).toBe(false);
   });
 });

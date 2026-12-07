@@ -250,6 +250,15 @@ describe('showQuotaToastForClaimError', () => {
     expect(isClaimRefusedByQuota).not.toHaveBeenCalled();
     expect(showQuotaReachedToast).not.toHaveBeenCalled();
 
+    // The contract's verdict that the delivery failed again, recall being disabled, is still
+    // explained by the quota as it stands
+    const retryFailed = { cause: { data: { errorName: 'B_RETRY_FAILED' } } };
+    await expect(showQuotaToastForClaimError(retryFailed, bridgeTx(), { showQuotaReachedToast }, final)).resolves.toBe(
+      true,
+    );
+    expect(isClaimRefusedByQuota).toHaveBeenCalledOnce();
+    showQuotaReachedToast.mockClear();
+
     // What the simulation itself put down to the quota still says so
     const quotaError = { cause: { data: { errorName: 'QM_OUT_OF_QUOTA' } } };
     await expect(showQuotaToastForClaimError(quotaError, bridgeTx(), { showQuotaReachedToast }, final)).resolves.toBe(
@@ -449,7 +458,7 @@ describe('claimWithQuotaGuard against the destination quota', () => {
     afterEach(() => vi.useRealTimers());
 
     it('gives up the check at the deadline and submits the claim', async () => {
-      // A 1 wei claim: availableQuota answers at once, the maximum never arrives
+      // A claim charged a 1 wei fee: availableQuota answers at once, the maximum never arrives
       vi.mocked(readContract).mockImplementation((async (
         _config: unknown,
         { functionName }: { functionName: string },
@@ -458,7 +467,7 @@ describe('claimWithQuotaGuard against the destination quota', () => {
       const onQuotaCheckError = vi.fn();
 
       const guarded = claimWithQuotaGuard({
-        bridgeTx: ethTx({ message: { ...MOCK_MESSAGE_L2_L1, value: 1n, fee: 0n, gasLimit: 0 } }),
+        bridgeTx: ethTx({ message: { ...MOCK_MESSAGE_L2_L1, value: 1n, fee: 1n, gasLimit: 1_000_000 } }),
         claim,
         setClaiming: vi.fn(),
         showQuotaReachedToast: vi.fn(),

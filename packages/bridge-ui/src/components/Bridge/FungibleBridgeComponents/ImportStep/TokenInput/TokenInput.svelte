@@ -169,7 +169,9 @@
         gasLimitZero: $gasLimitZero,
         limits: $quotaLimits,
       });
-      const maxAmount = quotaMax !== null && quotaMax < balanceMax ? quotaMax : balanceMax;
+      // A cap of zero means the fee alone is above the maximum: no amount fits, so MAX fills in the
+      // balance and the refusal says why, rather than leaving a silent 0
+      const maxAmount = quotaMax !== null && quotaMax > 0n && quotaMax < balanceMax ? quotaMax : balanceMax;
 
       // The displayed value is truncated for readability, so the entered amount is
       // re-derived from it: what the user sees is exactly what gets bridged. The

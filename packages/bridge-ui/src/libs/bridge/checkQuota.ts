@@ -392,7 +392,8 @@ async function lookUpClaimVerdict(bridgeTx: BridgeTransaction): Promise<ClaimQuo
   if (!quotaManagerAddress) return ClaimQuotaVerdict.ALLOWED;
 
   const charge = await getClaimCharge(bridgeTx, srcChainId, destChainId);
-  if (!charge) return ClaimQuotaVerdict.ALLOWED;
+  // Nothing charged always fits, so the quota need not be read: a first Ether claim with no fee
+  if (!charge || charge.amount === 0n) return ClaimQuotaVerdict.ALLOWED;
 
   const limits = await readQuotaLimits(quotaManagerAddress, charge.quotaToken, destChainId);
   // Unlike an amount being entered, a received message is charged even when its amount is zero:

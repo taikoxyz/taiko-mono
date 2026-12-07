@@ -218,6 +218,16 @@ describe('a failed retry, as the quota stands now', () => {
     expect(isClaimRefusedByQuota).not.toHaveBeenCalled();
   });
 
+  it('is put down to the quota for a final retry the contract says failed to deliver again', async () => {
+    // With recall disabled, a final retry whose delivery fails reverts with B_RETRY_FAILED
+    await mountAtConfirm();
+    selectedRetryMethod.set(RETRY_OPTION.RETRY_ONCE);
+
+    await retryAndFailWith({ cause: { data: { errorName: 'B_RETRY_FAILED' } } });
+
+    expect(errorToast).toHaveBeenCalledWith(quotaReached);
+  });
+
   it('still reports a final retry the simulation refused for the quota', async () => {
     await mountAtConfirm();
     // Chosen on the select step, which mounting resets
