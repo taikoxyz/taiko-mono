@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { Proposal0024Harness } from "./Proposal0024Harness.sol";
 import { Proposal0025Harness } from "./Proposal0025Harness.sol";
+import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { ERC1155 } from "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
 import { IERC1155 } from "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -351,11 +352,15 @@ contract Proposal0025ForkTest is Test {
                     false
                 )
             );
-            d_.erc20VaultImpl = address(new ERC20Vault(L1.SHARED_RESOLVER, L1.QUOTA_MANAGER));
-            d_.erc721VaultImpl = address(new ERC721Vault(L1.SHARED_RESOLVER));
-            d_.erc1155VaultImpl = address(new ERC1155Vault(L1.SHARED_RESOLVER));
+            // As in `DeployProposal0025L1`: the bridged NFT implementations come first, because
+            // each vault implementation names the bridged token implementation in an immutable.
             d_.bridgedErc721Impl = address(new BridgedERC721(L1.ERC721_VAULT));
             d_.bridgedErc1155Impl = address(new BridgedERC1155(L1.ERC1155_VAULT));
+            d_.erc20VaultImpl =
+                address(new ERC20Vault(L1.SHARED_RESOLVER, L1.QUOTA_MANAGER, L1.BRIDGED_ERC20));
+            d_.erc721VaultImpl = address(new ERC721Vault(L1.SHARED_RESOLVER, d_.bridgedErc721Impl));
+            d_.erc1155VaultImpl =
+                address(new ERC1155Vault(L1.SHARED_RESOLVER, d_.bridgedErc1155Impl));
         } else {
             _assertDeployed(d_.bridgeImpl, d_.erc20VaultImpl, d_.erc721VaultImpl);
             _assertDeployed(d_.erc1155VaultImpl, d_.bridgedErc721Impl, d_.bridgedErc1155Impl);
@@ -691,11 +696,15 @@ contract Proposal0025ForkTest is Test {
             d_.bridgeImpl = address(
                 new Bridge(L2.SHARED_RESOLVER, L2.SIGNAL_SERVICE, address(0), address(0), false)
             );
-            d_.erc20VaultImpl = address(new ERC20Vault(L2.SHARED_RESOLVER, address(0)));
-            d_.erc721VaultImpl = address(new ERC721Vault(L2.SHARED_RESOLVER));
-            d_.erc1155VaultImpl = address(new ERC1155Vault(L2.SHARED_RESOLVER));
+            // As in `DeployProposal0025L2`: the bridged NFT implementations come first, because
+            // each vault implementation names the bridged token implementation in an immutable.
             d_.bridgedErc721Impl = address(new BridgedERC721(L2.ERC721_VAULT));
             d_.bridgedErc1155Impl = address(new BridgedERC1155(L2.ERC1155_VAULT));
+            d_.erc20VaultImpl =
+                address(new ERC20Vault(L2.SHARED_RESOLVER, address(0), L2.BRIDGED_ERC20));
+            d_.erc721VaultImpl = address(new ERC721Vault(L2.SHARED_RESOLVER, d_.bridgedErc721Impl));
+            d_.erc1155VaultImpl =
+                address(new ERC1155Vault(L2.SHARED_RESOLVER, d_.bridgedErc1155Impl));
         } else {
             _assertDeployed(d_.bridgeImpl, d_.erc20VaultImpl, d_.erc721VaultImpl);
             _assertDeployed(d_.erc1155VaultImpl, d_.bridgedErc721Impl, d_.bridgedErc1155Impl);
@@ -942,7 +951,7 @@ contract Proposal0025ForkTest is Test {
         // A collection this chain has not seen: deployed behind the new implementation, which
         // authorises the vault through its immutable.
         address fresh = _deliverErc721(_s, _peerCollection(_s, "fresh ERC721"), 7, _holder);
-        assertEq(_implementationOf(fresh), _bridgedImpl);
+        _assertBridgedTokenRuns(fresh, _s.erc721Vault, _bridgedImpl);
         assertEq(BridgedERC721(fresh).erc721Vault(), _s.erc721Vault);
         _sendErc721(_s, fresh, 7, _holder);
         _assertBurned721(_s, fresh, _holder);
@@ -977,7 +986,7 @@ contract Proposal0025ForkTest is Test {
         _assertBurned1155(_s, _legacyToken, 2, _holder);
 
         address fresh = _deliverErc1155(_s, _peerCollection(_s, "fresh ERC1155"), 7, 4, _holder);
-        assertEq(_implementationOf(fresh), _bridgedImpl);
+        _assertBridgedTokenRuns(fresh, _s.erc1155Vault, _bridgedImpl);
         assertEq(BridgedERC1155(fresh).erc1155Vault(), _s.erc1155Vault);
         _sendErc1155(_s, fresh, 7, 4, _holder);
         _assertBurned1155(_s, fresh, 7, _holder);
@@ -1297,6 +1306,29 @@ contract Proposal0025ForkTest is Test {
         }
         vm.createSelectFork(url);
         return true;
+    }
+
+    /// @dev A bridged token `_vault` deployed runs `_bridgedImpl`. The vault implementations the
+    /// constants in `Proposal0025.s.sol` name deploy it as an ERC-1967 proxy. A vault implementation
+    /// built from this tree deploys it as a beacon proxy, which leaves the EIP-1967 implementation
+    /// slot empty and reads the implementation from the vault on every call.
+    /// @param _token The bridged token.
+    /// @param _vault The vault that deployed it.
+    /// @param _bridgedImpl The implementation it must run.
+    function _assertBridgedTokenRuns(
+        address _token,
+        address _vault,
+        address _bridgedImpl
+    )
+        private
+        view
+    {
+        address slotImpl = _implementationOf(_token);
+        if (slotImpl == address(0)) {
+            assertEq(IBeacon(_vault).implementation(), _bridgedImpl);
+        } else {
+            assertEq(slotImpl, _bridgedImpl);
+        }
     }
 
     /// @dev Reads a proxy's EIP-1967 implementation slot.
