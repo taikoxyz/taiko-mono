@@ -667,7 +667,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         _assertBound(_FIELD_NANOS, 1e9 - 1, true, "nanos 10^9 - 1");
         _assertBound(_FIELD_NANOS, 1e9, true, "nanos 10^9");
 
-        bytes4 invalidVote = IEtnaStaking.InvalidVote.selector;
+        bytes4 invalidSignature = LibEtnaKeys.InvalidSignature.selector;
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_CK_A);
         bytes memory sig = b.signature;
         bytes[3] memory badLengths = [bytes(""), _prefix(sig, 64), bytes.concat(sig, hex"00")];
@@ -675,8 +675,8 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
             b.signature = badLengths[i];
             string memory label =
                 string.concat("signature of ", vm.toString(badLengths[i].length), " bytes");
-            _assertSlashReverts(0, a, b, invalidVote, string.concat(label, ", second vote"));
-            _assertSlashReverts(0, b, a, invalidVote, string.concat(label, ", first vote"));
+            _assertSlashReverts(0, a, b, invalidSignature, string.concat(label, ", second vote"));
+            _assertSlashReverts(0, b, a, invalidSignature, string.concat(label, ", first vote"));
         }
     }
 

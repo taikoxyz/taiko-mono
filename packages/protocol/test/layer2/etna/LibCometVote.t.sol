@@ -345,14 +345,6 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         _assertInvalidVote(v, "round 2^31");
         v.round = type(uint32).max;
         _assertInvalidVote(v, "round 2^32 - 1");
-
-        v = _baseVote();
-        v.signature = new bytes(64);
-        _assertInvalidVote(v, "signature 64 bytes");
-        v.signature = new bytes(66);
-        _assertInvalidVote(v, "signature 66 bytes");
-        v.signature = "";
-        _assertInvalidVote(v, "signature empty");
     }
 
     function test_checkRanges_RejectsInvalidHashLengths() external view {

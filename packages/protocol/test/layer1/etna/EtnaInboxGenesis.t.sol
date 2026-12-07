@@ -370,62 +370,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(bytes32(_load(LAST_CHECKPOINT_HASH_SLOT)), GENESIS_BLOCK_HASH, "genesis kept");
     }
 
-    /// @dev An upgraded unrelated proxy's leftovers must not look like fresh Etna state.
-    function test_init_RevertWhen_ReliedOnInitialStorageIsDirty() external {
-        uint256[12] memory slots =
-            [uint256(258), 268, 269, 270, 271, 272, 273, 274, 281, 282, 292, 293];
-        for (uint256 i; i < slots.length; ++i) {
-            uint256 snapshot = vm.snapshotState();
-            vm.store(inboxProxy, bytes32(slots[i]), bytes32(uint256(1)));
-            vm.expectRevert(bytes4(keccak256("DirtyInitialState()")));
-            _upgradeAndInit(inboxImpl, _defaultInitParams());
-            assertEq(vm.load(inboxProxy, bytes32(slots[i])), bytes32(uint256(1)));
-            assertTrue(vm.revertToState(snapshot));
-        }
-    }
-
-    function test_init_RevertWhen_InitialOriginIsDirty() external {
-        for (uint256 generation; generation < 2; ++generation) {
-            uint256 originSlot = uint256(keccak256(abi.encode(generation, ORIGINS_SLOT)));
-            for (uint256 i; i < 5; ++i) {
-                vm.store(inboxProxy, bytes32(originSlot + i), bytes32(uint256(1)));
-                vm.expectRevert(bytes4(keccak256("DirtyInitialState()")));
-                _upgradeAndInit(inboxImpl, _defaultInitParams());
-                vm.store(inboxProxy, bytes32(originSlot + i), 0);
-            }
-            vm.store(inboxProxy, bytes32(originSlot + 4), bytes32(uint256(1) << 96));
-            vm.expectRevert(bytes4(keccak256("DirtyInitialState()")));
-            _upgradeAndInit(inboxImpl, _defaultInitParams());
-            vm.store(inboxProxy, bytes32(originSlot + 4), 0);
-        }
-    }
-
-    /// @dev The start write would not clear a stale bit above slot 272's two 48-bit fields.
-    function test_init_RevertWhen_StartWordPaddingIsDirty() external {
-        uint256[3] memory bits = [uint256(96), 200, 255];
-        for (uint256 i; i < bits.length; ++i) {
-            vm.store(inboxProxy, bytes32(GENESIS_PACKED_SLOT), bytes32(uint256(1) << bits[i]));
-            vm.expectRevert(bytes4(keccak256("DirtyInitialState()")));
-            _upgradeAndInit(inboxImpl, _defaultInitParams());
-        }
-        vm.store(inboxProxy, bytes32(GENESIS_PACKED_SLOT), 0);
-        _upgradeAndInit(inboxImpl, _defaultInitParams());
-        assertEq(_load(GENESIS_PACKED_SLOT) >> 96, 0, "272: every bit from 96 up is zero");
-    }
-
-    function test_init_RevertWhen_InitialFallbackStateIsDirty() external {
-        uint256[3] memory slots =
-            [FALLBACK_KEYS_SLOT, FALLBACK_KEYS_HASH_SLOT, MIN_TOTAL_STAKE_SLOT];
-        for (uint256 i; i < slots.length; ++i) {
-            vm.store(inboxProxy, bytes32(slots[i]), bytes32(uint256(1)));
-            vm.expectRevert(bytes4(keccak256("DirtyInitialState()")));
-            _upgradeAndInit(inboxImpl, _defaultInitParams());
-            vm.store(inboxProxy, bytes32(slots[i]), 0);
-        }
-        _upgradeAndInit(inboxImpl, _defaultInitParams());
-        assertTrue(IEtnaInbox(inboxProxy).isInitialized(), "clean state initializes");
-    }
-
     function test_init_RevertWhen_ForcedInclusionDelayZeroOrWide() external {
         IEtnaInbox.InitParams memory params = _defaultInitParams();
         params.forcedInclusionDelay = 0;

@@ -41,7 +41,7 @@ contract DeployEtnaDevnet is Script {
     /// @notice Deploys the Inbox proxy on its bootstrap and the L1 SignalService (step 1).
     /// @return proxy_ The Inbox proxy, owned by CONTRACT_OWNER or the deployer.
     /// @return signalService_ The L1 SignalService proxy, with the same owner.
-    function deployInboxProxy() external virtual returns (address proxy_, address signalService_) {
+    function deployInboxProxy() external returns (address proxy_, address signalService_) {
         uint256 privateKey = _privateKey();
         address owner = _owner(privateKey);
         require(vm.envUint("L1_CHAIN_ID") == block.chainid, L1ChainIdMismatch());
@@ -72,7 +72,7 @@ contract DeployEtnaDevnet is Script {
 
     /// @notice Deploys `EtnaInbox` and upgrades the proxy if the deployer owns it (step 3).
     /// @return inboxImpl_ The `EtnaInbox` implementation.
-    function deployInbox() external virtual returns (address inboxImpl_) {
+    function deployInbox() external returns (address inboxImpl_) {
         uint256 privateKey = _privateKey();
         address proxy = vm.envAddress("INBOX_PROXY");
         IEtnaInbox.Config memory config = _inboxConfig();
@@ -137,19 +137,23 @@ contract DeployEtnaDevnet is Script {
     /// @dev Reads CONTRACT_OWNER, falling back to the deployer when unset, empty or zero.
     /// @param _key The deployment key.
     /// @return The owner.
-    function _owner(uint256 _key) internal view virtual returns (address) {
+    function _owner(uint256 _key) internal view returns (address) {
         address owner = _isSet("CONTRACT_OWNER") ? vm.envAddress("CONTRACT_OWNER") : address(0);
         return owner == address(0) ? vm.addr(_key) : owner;
     }
 
-    /// @dev Reads the Inbox configuration.
+    /// @dev Reads the Inbox configuration. ETNA_STAKING must be the genesis predeploy for
+    /// L2_CHAIN_ID.
     /// @return The Inbox configuration.
-    function _inboxConfig() internal view virtual returns (IEtnaInbox.Config memory) {
+    function _inboxConfig() internal view returns (IEtnaInbox.Config memory) {
+        address etnaStaking = vm.envAddress("ETNA_STAKING");
+        uint64 l2ChainId = _envUint64("L2_CHAIN_ID");
+        require(etnaStaking == l2EtnaStakingAddress(l2ChainId), EtnaStakingMismatch());
         return IEtnaInbox.Config({
             proofVerifier: vm.envAddress("ETNA_PROOF_VERIFIER"),
             signalService: vm.envAddress("SIGNAL_SERVICE"),
-            etnaStaking: _etnaStaking(),
-            l2ChainId: _envUint64("L2_CHAIN_ID"),
+            etnaStaking: etnaStaking,
+            l2ChainId: l2ChainId,
             maxBatchBlocks: _envUint64("MAX_BATCH_BLOCKS"),
             forcedInclusionFeeInGwei: _envUint64("FORCED_INCLUSION_FEE_GWEI"),
             forcedInclusionFeeDoubleThreshold: _envUint64("FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD"),
@@ -159,13 +163,6 @@ contract DeployEtnaDevnet is Script {
             originMultisig: address(0),
             unsettledLimit: _unsettledLimit()
         });
-    }
-
-    /// @dev Reads ETNA_STAKING, which must be the genesis predeploy for L2_CHAIN_ID.
-    /// @return staking_ The EtnaStaking proxy.
-    function _etnaStaking() internal view virtual returns (address staking_) {
-        staking_ = vm.envAddress("ETNA_STAKING");
-        require(staking_ == l2EtnaStakingAddress(_envUint64("L2_CHAIN_ID")), EtnaStakingMismatch());
     }
 
     /// @dev Reads ETNA_UNSETTLED_LIMIT, defaulting to `DEFAULT_UNSETTLED_LIMIT` when unset or zero.
@@ -178,10 +175,9 @@ contract DeployEtnaDevnet is Script {
     /// @dev Encodes `init` over the genesis environment.
     /// @return The `init` calldata.
     function _initCall() internal view returns (bytes memory) {
-        (bytes32 genesisHash, bytes32 genesisRoot) = _genesisBlock();
         IEtnaInbox.InitParams memory params = IEtnaInbox.InitParams({
-            genesisBlockHash: genesisHash,
-            genesisStateRoot: genesisRoot,
+            genesisBlockHash: vm.envBytes32("GENESIS_BLOCK_HASH"),
+            genesisStateRoot: vm.envBytes32("GENESIS_STATE_ROOT"),
             fallbackKeys: _fallbackKeys(),
             minTotalStake: vm.envUint("ETNA_MIN_TOTAL_STAKE"),
             forcedInclusionDelay: vm.envUint("FORCED_INCLUSION_DELAY"),
@@ -204,13 +200,6 @@ contract DeployEtnaDevnet is Script {
             }
             keys_[i] = IEtnaInbox.FallbackKey({ ckPrefix: uint8(key[0]), ckX: x });
         }
-    }
-
-    /// @dev Reads the L2 block-0 hash and state root.
-    /// @return hash_ The genesis block hash.
-    /// @return root_ The genesis state root.
-    function _genesisBlock() internal view virtual returns (bytes32 hash_, bytes32 root_) {
-        return (vm.envBytes32("GENESIS_BLOCK_HASH"), vm.envBytes32("GENESIS_STATE_ROOT"));
     }
 
     /// @dev Reads an environment uint64.

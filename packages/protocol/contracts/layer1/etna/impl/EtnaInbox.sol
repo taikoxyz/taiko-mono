@@ -258,7 +258,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @inheritdoc IEtnaInbox
     function init(InitParams calldata _params) external reinitializer(2) onlyOwner {
-        _validateInitialState();
         _validateInitParams(_params);
         _checkFallbackKeys(_params.fallbackKeys);
 
@@ -942,42 +941,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         );
     }
 
-    /// @dev Rejects preexisting Etna state. It cannot prove every mapping entry empty; deployment
-    /// provenance must exclude historic writes.
-    function _validateInitialState() private view {
-        uint256 startWord;
-        assembly ("memory-safe") {
-            startWord := sload(_genesis.slot)
-        }
-        require(
-            _initStatus == 0 && _recoveryGeneration == 0 && _configHash == 0
-                && _lastCheckpoint.height == 0 && _lastCheckpoint.blockHash == 0 && startWord == 0
-                && _genesis.startBlockHash == 0 && _genesis.startStateRoot == 0,
-            DirtyInitialState()
-        );
-        require(
-            _fallbackKeys.length == 0 && _fallbackKeysHash == 0 && _minTotalStake == 0
-                && _forcedInclusions.head == 0 && _forcedInclusions.tail == 0
-                && _forcedInclusionConfig.forcedInclusionDelay == 0
-                && _forcedInclusionConfig.maxAnchorAge == 0 && _recoveryNonce == 0
-                && _rulesSchedule.activeRules == 0 && _rulesSchedule.nextRules == 0
-                && _rulesSchedule.rulesTime == 0 && _rulesSchedule.stopTime == 0,
-            DirtyInitialState()
-        );
-        for (uint256 generation; generation < 2; ++generation) {
-            Origin storage origin = _origins[generation];
-            uint256 fifthWord;
-            assembly ("memory-safe") {
-                fifthWord := sload(add(origin.slot, 4))
-            }
-            require(
-                origin.startHeight == 0 && origin.l1BlockNumber == 0 && origin.l1Timestamp == 0
-                    && origin.fallbackKeysHash == 0 && fifthWord == 0,
-                DirtyInitialState()
-            );
-        }
-    }
-
     /// @dev Spec 4.3.
     /// @param _keys The fallback key list.
     function _checkFallbackKeys(FallbackKey[] calldata _keys) private view {
@@ -1026,10 +989,4 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         if (_genesis.startBlockHash == 0) return _forcedInclusionConfig.maxAnchorAge;
         return _origins[_recoveryGeneration].forcedInclusionConfig.maxAnchorAge;
     }
-
-    // ---------------------------------------------------------------
-    // Custom Errors
-    // ---------------------------------------------------------------
-
-    error DirtyInitialState();
 }

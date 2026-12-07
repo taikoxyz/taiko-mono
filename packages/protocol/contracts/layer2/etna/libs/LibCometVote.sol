@@ -23,8 +23,6 @@ library LibCometVote {
     /// @dev 2^31: rounds are positive int32 values below it.
     uint32 private constant _TWO_POW_31 = uint32(1) << 31;
 
-    uint256 private constant _SIGNATURE_LENGTH = 65;
-
     // ---------------------------------------------------------------
     // Internal functions
     // ---------------------------------------------------------------
@@ -62,7 +60,6 @@ library LibCometVote {
         if (
             (_vote.voteType != 1 && _vote.voteType != 2) || _vote.height == 0
                 || _vote.height >= _TWO_POW_63 || _vote.round >= _TWO_POW_31
-                || _vote.signature.length != _SIGNATURE_LENGTH
                 || (_vote.blockHash.length != 0 && _vote.blockHash.length != 32)
                 || (_vote.partsHash.length != 0 && _vote.partsHash.length != 32)
         ) {
