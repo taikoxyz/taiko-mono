@@ -43,6 +43,16 @@ func (res *RaikoRequestProofBodyResponse) Validate() error {
 	if res.Data.Status == StatusRegistered {
 		return ErrRetry
 	}
+	// Raiko answers a failed or cancelled task with HTTP 200, no proof and the reason in data.error.
+	if res.Data.Status == StatusFailed || res.Data.Status == StatusCancelled {
+		return fmt.Errorf(
+			"%w, status: %s, err: %s, type: %s",
+			ErrProofFailed,
+			res.Data.Status,
+			res.Data.Error,
+			res.ProofType,
+		)
+	}
 	// Note: Since the single sp1 proof from raiko is null, we need to ignore the case.
 	if ProofTypeZKSP1 != res.ProofType &&
 		len(res.Data.Proof) == 0 {
@@ -56,6 +66,7 @@ func (res *RaikoRequestProofBodyResponse) Validate() error {
 type RaikoProofData struct {
 	Proof  string `json:"proof"`
 	Status string `json:"status"`
+	Error  string `json:"error"`
 }
 
 // raikoHTTPClient is the shared resty client used for all raiko HTTP requests.

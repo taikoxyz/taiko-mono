@@ -252,6 +252,8 @@ type raikoRequestRecorder struct {
 	mu                sync.Mutex
 	requests          []RaikoRequestProofBodyV4
 	proofs            map[ProofType]string
+	statuses          map[ProofType]string
+	taskErrors        map[ProofType]string
 	responseProofType ProofType
 }
 
@@ -277,7 +279,11 @@ func (r *raikoRequestRecorder) handler() http.HandlerFunc {
 		}
 		_ = json.NewEncoder(w).Encode(&RaikoRequestProofBodyResponse{
 			ProofType: responseProofType,
-			Data:      &RaikoProofData{Proof: r.proofs[body.ProofType]},
+			Data: &RaikoProofData{
+				Proof:  r.proofs[body.ProofType],
+				Status: r.statuses[body.ProofType],
+				Error:  r.taskErrors[body.ProofType],
+			},
 		})
 	}
 }
@@ -629,4 +635,84 @@ func TestComposeProducerZkOnlyAggregateRejectsMismatchedCompanionType(t *testing
 
 	require.ErrorContains(t, err, "requested risc0, got sp1")
 	require.False(t, opts.CompanionProofAggregationGenerated)
+}
+
+// TestComposeProducerRequestProofRejectsFailedSP1Task ensures a failed SP1 task is not taken as a
+// generated proof. Raiko answers a single SP1 request without proof bytes, so only the task status
+// tells a failure apart from a success.
+func TestComposeProducerRequestProofRejectsFailedSP1Task(t *testing.T) {
+	recorder := &raikoRequestRecorder{
+		proofs:     map[ProofType]string{ProofTypeSgxGeth: "0xbbbb"},
+		statuses:   map[ProofType]string{ProofTypeZKSP1: StatusFailed},
+		taskErrors: map[ProofType]string{ProofTypeZKSP1: "prover network rejected the request"},
+	}
+	server := httptest.NewServer(recorder.handler())
+	defer server.Close()
+
+	producer := &ComposeProofProducer{
+		RaikoHostEndpoint:   server.URL,
+		RaikoRequestTimeout: time.Second,
+	}
+	opts := &ProposalProofRequestOptions{
+		ProofType:          ProofTypeZKSP1,
+		CompanionProofType: ProofTypeSgxGeth,
+		L2BlockNums:        []*big.Int{common.Big1},
+	}
+
+	_, err := producer.RequestProof(
+		context.Background(),
+		opts,
+		common.Big1,
+		metadata.NewTaikoProposalMetadataShasta(&shastaBindings.ShastaInboxClientProposed{Id: common.Big1}, 0),
+		time.Now(),
+	)
+
+	require.ErrorIs(t, err, ErrProofFailed)
+	require.ErrorContains(t, err, "prover network rejected the request")
+	require.False(t, opts.RethProofGenerated)
+}
+
+// TestComposeProducerAggregateRejectsCancelledSP1Task ensures a cancelled SP1 aggregation task is
+// reported as a failed task instead of being decoded as a proof.
+func TestComposeProducerAggregateRejectsCancelledSP1Task(t *testing.T) {
+	recorder := &raikoRequestRecorder{
+		proofs:   map[ProofType]string{ProofTypeSgxGeth: "0xbbbb"},
+		statuses: map[ProofType]string{ProofTypeZKSP1: StatusCancelled},
+	}
+	server := httptest.NewServer(recorder.handler())
+	defer server.Close()
+
+	producer := &ComposeProofProducer{
+		VerifierIDs: map[ProofType]uint8{
+			ProofTypeSgxGeth: 1,
+			ProofTypeZKSP1:   6,
+		},
+		RaikoHostEndpoint:   server.URL,
+		RaikoRequestTimeout: time.Second,
+	}
+	opts := &ProposalProofRequestOptions{
+		ProofType:          ProofTypeZKSP1,
+		CompanionProofType: ProofTypeSgxGeth,
+		L2BlockNums:        []*big.Int{common.Big1},
+	}
+
+	_, err := producer.Aggregate(
+		context.Background(),
+		[]*ProofResponse{
+			{
+				BatchID:   common.Big1,
+				ProofType: ProofTypeZKSP1,
+				Meta: metadata.NewTaikoProposalMetadataShasta(
+					&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
+					0,
+				),
+				Opts: opts,
+			},
+		},
+		time.Now(),
+	)
+
+	require.ErrorIs(t, err, ErrProofFailed)
+	require.ErrorContains(t, err, "status: cancelled")
+	require.False(t, opts.RethProofAggregationGenerated)
 }
