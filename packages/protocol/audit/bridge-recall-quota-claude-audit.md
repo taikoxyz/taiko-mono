@@ -6,8 +6,8 @@
 - **Subject:** the `Bridge` with `recallEnabled = true` and a `QuotaManager`. The current mainnet
   deploy scripts build both bridges with `recallEnabled = false`, so this is a configuration under
   consideration, not the one deployed.
-- **Result:** no Critical or High findings. 2 Medium, 1 Low, 3 observations. M-02 is fixed in the
-  change that carries this report; M-01 and L-01 are open.
+- **Result:** no Critical or High findings. 2 Medium, 1 Low, 3 observations. The change that
+  carries this report fixes the main path of M-02; M-01, L-01 and one path of M-02 are open.
 
 This is an AI audit. It does not replace a review by human auditors. Nothing here was checked
 against live chain state: every claim was verified on the source at the commit above. M-01 and
@@ -38,7 +38,8 @@ message that was already delivered.
    to a vault into `RETRIABLE` and collect its relayer fee, by calling `processMessage` while
    holding that vault's reentrancy lock. Funds are not lost, but the owner must retry by hand. This
    does not depend on recall or on the quota, so it applies to the bridge as configured today. The
-   change that carries this report makes `processMessage` revert in that situation.
+   change that carries this report makes `processMessage` revert in that situation for the three
+   token vaults.
 4. **Does the quota create stuck funds? In two cases (L-01).** An Ether message larger than the
    quota, or one that arrives while the quota is exhausted, cannot be processed. Because it never
    leaves `NEW`, it cannot be failed, so recall is not available as a way out.
@@ -85,7 +86,8 @@ analyser was available in the audit environment.
 | M-02 | Medium   | Anyone can force a relayable vault message into `RETRIABLE` and take its relayer fee                   |
 | L-01 | Low      | A message blocked by the Ether quota can be neither delivered nor recalled                             |
 
-M-02 is fixed in the change that carries this report. M-01 and L-01 are open.
+The change that carries this report fixes M-02 for the three token vaults. Its token-quota path,
+M-01 and L-01 are open.
 
 Severity is impact × likelihood. M-01 is high impact and low likelihood, because it needs a
 failure of the proof system or of the L2 bridge. If that failure is the threat the quota is sized
@@ -232,13 +234,17 @@ delivered, the token contract held 0.00185068 Ether of the 0.01 Ether fee and th
 refunded the other 0.00814932 Ether. That test is not included in this change. The tests for the
 fix are described below.
 
-**Recommendation.** Have the bridge refuse a relayed delivery that fails while the recipient
-reports that its reentrancy lock is held. Every `EssentialContract` exposes that as
-`inNonReentrant()`. The lock lives in transient storage, so it can be held only while the
-recipient is executing one of its non-reentrant functions further up the call stack. A failure in
-that state says nothing about the message, and the message should stay `NEW` for a later relay.
-This closes the lock path for the three vaults and for `DelegateController`, and changes nothing
-for a delivery that fails for any other reason.
+**Recommendation.** Have the bridge refuse a relayed delivery that fails while the recipient is
+one of its token vaults and that vault reports that its reentrancy lock is held. Every
+`EssentialContract` exposes the lock as `inNonReentrant()`. The lock lives in transient storage,
+so it can be held only while the vault is executing one of its non-reentrant functions further up
+the call stack. A failure in that state says nothing about the message, and the message should
+stay `NEW` for a later relay.
+
+Ask only the vaults. An answer from an arbitrary recipient is not evidence of a lock: nothing in
+`IMessageInvocable` defines one, and a recipient that claimed to be locked could keep an ordinary
+failed delivery out of `RETRIABLE`, where anyone can retry it. The vaults are registered in the
+resolver and their lock semantics are known.
 
 A broader rule was considered and is not recommended: revert whenever a non-owner's invocation
 fails. It would also close the token-quota path, but it has two costs. A relayer whose simulation
@@ -248,48 +254,62 @@ more gas. Such a message would depend on its destination owner, which may be a c
 cannot act on the destination chain.
 
 **Fix.** Implemented in `Bridge.processMessage` in the change that carries this report. When the
-invocation fails and the caller is not the destination owner, the bridge calls `inNonReentrant()`
-on the recipient with 30,000 gas and reads at most one word of the answer. If the answer is
-`true`, the call reverts with `B_RECIPIENT_LOCKED` and nothing is recorded or paid. A recipient
-without the function, one whose answer does not start with a word equal to 1, or one whose answer
-runs out of gas counts as not locked, and the message becomes `RETRIABLE` as before. The owner's
-own call is not affected.
+invocation fails and the caller is not the destination owner, the bridge checks whether the
+recipient is the address the resolver holds for `erc20_vault`, `erc721_vault` or `erc1155_vault`
+on this chain. Only then does it call `inNonReentrant()` on the recipient, with at most 30,000
+gas, reading at most one word of the answer. If the answer is `true`, the call reverts with
+`B_RECIPIENT_LOCKED` and nothing is recorded or paid. In every other case the message becomes
+`RETRIABLE` as before: a recipient that is not a vault, which is never asked, and a vault that
+answers anything else or does not answer within the allowance. The owner's own call is not
+affected.
 
-Four properties of the fix are worth stating:
+Properties of the fix worth stating:
 
-- **The caller cannot starve the check.** The probe receives 63/64 of the gas left. To make it
-  fail for lack of gas, the caller would have to leave less than the probe needs, and the status
-  write and the event that follow need many times that.
-- **A recipient can use the check to make a relayer's call revert.** A recipient that fails and
-  claims to be locked costs the relayer its gas. This is not a new exposure: a destination owner
-  that rejects its fee refund already makes `processMessage` revert.
-- **A failed relayed delivery costs its owner slightly more.** The gas of the probe is part of
-  what the relayer is paid for. In the tests that is about 450 gas for a recipient without the
-  function, and about 30,400 gas for a recipient that burns the whole allowance.
+- **Recipients other than the vaults behave exactly as before.** The bridge does not call them
+  for their lock, so they can neither block a relay nor spend its gas through the check. A failed
+  relayed delivery to them still ends `RETRIABLE` and anyone can retry it. The other side of this
+  is that a recipient with a reentrancy lock of its own is not protected. That includes
+  `DelegateController`, where the effect is a delay.
+- **The caller cannot starve the check.** The vault is forwarded the lesser of 30,000 gas and
+  63/64 of the gas left. A locked vault has already run in the transaction and answers in under
+  1,000 gas, and the status write and the event that follow need many times that.
+- **The check fails open.** If a vault's `inNonReentrant()` ever needed more than 30,000 gas, the
+  vault would count as not locked and the finding would return without any signal. The three
+  vaults answer with at most 752 gas once they have run in the transaction, and at most 5,252
+  when they have not. Re-check this when gas costs are repriced.
+- **A failed relayed delivery costs its owner more gas.** The resolver lookups and the vault's
+  answer are part of what the relayer is paid for. Measured in the tests' harness: about 11,300
+  gas for a recipient that is not a vault, and between 9,400 and 16,700 gas for a proxied vault
+  that is not locked, depending on which of the three names it is registered under. A relayer
+  that sets its gas limit tightly for a delivery that fails needs that much more.
 - **The token-quota path stays open.** While a token's quota on L1 is exhausted, a relayed
   delivery of that token still ends `RETRIABLE` with the relayer paid. Closing it needs the
   broader rule above or a rule specific to the quota.
 
-**Tests.** Twelve tests in
+**Tests.** Sixteen tests in
 [Bridge2_processMessageRecipientLocked.t.sol](../test/shared/bridge/Bridge2_processMessageRecipientLocked.t.sol),
 all passing:
 
-- Nine drive the bridge with stand-in recipients that answer `inNonReentrant()` as the test tells
-  them to: locked, not locked, no such function, a word that is not a bool, an answer that never
-  returns, and a revert that carries `true`. They cover the relayer and the owner, and a delivery
-  that succeeds.
-- One runs the case the check exists for end to end. A contract calls `processMessage` from
-  inside a non-reentrant function of a proxied recipient built on `EssentialContract`. The call
-  reverts with `B_RECIPIENT_LOCKED`, the message stays `NEW`, nobody is paid, and an ordinary
-  relay then delivers the message.
-- Two pin what the check assumes about such recipients. They answer true only while one of their
-  non-reentrant functions runs. And they answer within 10,000 gas when nothing in the transaction
-  has touched them yet: 5,252 gas was the smallest allowance that worked, against 752 once the
-  recipient is warm, which is its state during a real re-entry.
+- **End to end, registered vault.** A proxied recipient built on `EssentialContract` is
+  registered as `erc20_vault`. A contract calls `processMessage` from inside one of the
+  recipient's non-reentrant functions. The call reverts with `B_RECIPIENT_LOCKED`, the message
+  stays `NEW`, nobody is paid, and an ordinary relay then delivers the message.
+- **End to end, any other recipient.** The same recipient, not registered. The message becomes
+  `RETRIABLE`, the caller is paid, the bridge never asks for the lock, and a third party then
+  completes the delivery with `retryMessage`.
+- **Stand-in recipients.** A recipient that rejects the invocation and claims to be locked is
+  refused under each of the three vault names, and is recorded as `RETRIABLE` without being asked
+  when it is not registered. A registered recipient that is not locked, has no
+  `inNonReentrant()`, answers with a word that is not a bool, never answers, or reverts with
+  `true` ends `RETRIABLE`. The owner's call and a successful delivery never ask.
+- **Assumptions.** An `EssentialContract` answers true only while one of its non-reentrant
+  functions runs, and a proxied one answers within 10,000 gas when nothing in the transaction has
+  touched it yet.
 
-Against a copy of the bridge without the check, the end-to-end test fails because the call does
-not revert. So do the two stand-in tests with a locked recipient and four of those with a
-recipient that is not locked.
+Against copies of the bridge with one part of the check removed, the matching tests fail:
+without the vault condition, the two tests for other recipients; without the lock check, ten
+tests including the first end-to-end one; without one of the three names, the tests for that
+name.
 
 ### L-01: a message blocked by the Ether quota can be neither delivered nor recalled
 
@@ -425,7 +445,7 @@ FOUNDRY_PROFILE=shared forge test --match-path "test/shared/bridge/Bridge2_recal
 FOUNDRY_PROFILE=shared forge test --match-path "test/shared/bridge/Bridge2_processMessageRecipientLocked.t.sol" -vv
 ```
 
-All fifteen pass. They use `SignalService_WithoutProofVerification`, as the existing bridge tests
+All nineteen pass. They use `SignalService_WithoutProofVerification`, as the existing bridge tests
 do, so no proof is authenticated in them. For L-01 and M-02 that stands in for genuine proofs. For
 M-01 it stands in for the wrongly accepted failure proof the finding assumes.
 
@@ -439,11 +459,12 @@ M-01 it stands in for the wrongly accepted failure proof the finding assumes.
   part of this change, so they cannot be re-run from the repository as it stands. The M-02 steps
   are given in full in the finding.
 - The end-to-end test for the M-02 fix re-enters through a recipient built on
-  `EssentialContract`, not through a vault. The sequence in the finding, a token callback that
-  calls `processMessage` during `ERC20Vault.sendToken`, was not re-run against the fixed bridge.
+  `EssentialContract` and registered under a vault's name, not through a vault. The sequence in
+  the finding, a token callback that calls `processMessage` during `ERC20Vault.sendToken`, was
+  not re-run against the fixed bridge.
 - The fix adds a custom error to the bridge's ABI and needs an upgrade of the bridge
   implementation on each chain. Neither the relayer nor any generated binding was updated.
-- After the fix, the bridge and vault test directories were run under the `shared` profile: 160
+- After the fix, the bridge and vault test directories were run under the `shared` profile: 164
   bridge tests passed, and 214 vault tests passed with 3 skipping themselves. The `layer1` and
   `layer2` profiles were not run.
 - The measurements in the ERC-165 observation were taken under the Osaka gas schedule with the

@@ -93,9 +93,11 @@ contract Bridge is EssentialResolverContract, IBridge {
     // - For Gnosis Safe wallet, gas used is about 28000
     uint256 private constant _SEND_ETHER_GAS_LIMIT = 135_000;
 
-    /// @dev Gas forwarded to the `inNonReentrant()` probe in `_isRecipientLocked`. A proxied
-    /// EssentialContract answers in under 10,000 gas with its implementation slot and
-    /// implementation account cold. The rest is headroom for repricing.
+    /// @dev The most gas forwarded to a vault's `inNonReentrant()` in `_isVaultLocked`. A locked
+    /// vault has already run in the transaction and answers in under 1,000 gas; a proxied
+    /// EssentialContract that has not run yet answers in under 10,000. The rest is headroom for
+    /// repricing. A vault whose answer needed more than this would count as not locked, so keep
+    /// `inNonReentrant()` this cheap in every vault implementation.
     uint256 private constant _LOCK_PROBE_GAS_LIMIT = 30_000;
 
     /// @dev Place holder value stored in the context slots between message invocations.
@@ -359,11 +361,13 @@ contract Bridge is EssentialResolverContract, IBridge {
                 status_ = Status.DONE;
                 reason_ = StatusReason.INVOCATION_OK;
             } else {
-                // A relayer must not be paid for a failure it caused. A recipient that is inside
-                // one of its non-reentrant functions was entered earlier in this transaction, and
-                // rejects the invocation for that reason alone. Leave the message NEW so that a
-                // later relay can deliver it.
-                if (stats.processedByRelayer && _isRecipientLocked(_message.to)) {
+                // A relayer must not be paid for a failure it caused. A token vault that is
+                // inside one of its non-reentrant functions was entered earlier in this
+                // transaction, and rejects the invocation for that reason alone. Leave the
+                // message NEW so that a later relay can deliver it. The owner is exempt: it is
+                // paid no relayer fee and may record a failure of its own message. Recipients
+                // other than the vaults are not asked, so their failures are recorded as before.
+                if (stats.processedByRelayer && _isVaultLocked(_message.to)) {
                     revert B_RECIPIENT_LOCKED();
                 }
                 status_ = Status.RETRIABLE;
@@ -800,18 +804,28 @@ contract Bridge is EssentialResolverContract, IBridge {
         if (available - available / 64 < _gas) revert B_INSUFFICIENT_INVOCATION_GAS();
     }
 
-    /// @dev Asks a recipient whether it is inside one of its non-reentrant functions, the way
-    /// contracts built on EssentialContract report it through `inNonReentrant()`. A recipient
-    /// without that function, or one that answers anything but true, counts as not locked.
-    /// The caller cannot obtain a false "not locked" by limiting gas: this probe receives 63/64
-    /// of the gas left, and the status write and event that follow it in `processMessage` need
-    /// far more than the remaining 1/64 share of what the probe uses.
-    /// @param _recipient The address to ask.
-    /// @return locked_ True if the recipient reports that its reentrancy lock is held.
-    function _isRecipientLocked(address _recipient) private view returns (bool locked_) {
+    /// @dev Returns true if `_recipient` is one of this chain's token vaults and reports, through
+    /// the `inNonReentrant()` view of EssentialContract, that it is inside one of its
+    /// non-reentrant functions. Only the vaults registered in the resolver are asked, because the
+    /// meaning of their answer is known. Any other recipient is not called and counts as not
+    /// locked, whatever it would answer. A vault whose answer is anything but true, or does not
+    /// arrive within `_LOCK_PROBE_GAS_LIMIT`, also counts as not locked.
+    /// The caller cannot obtain a false "not locked" by limiting gas. The vault is forwarded the
+    /// lesser of `_LOCK_PROBE_GAS_LIMIT` and 63/64 of the gas left, a locked vault answers in
+    /// under 1,000 gas, and the status write and event that follow in `processMessage` need many
+    /// times that.
+    /// @param _recipient The recipient of the message.
+    /// @return locked_ True if the recipient is a vault whose reentrancy lock is held.
+    function _isVaultLocked(address _recipient) private view returns (bool locked_) {
+        if (
+            _recipient != resolve(LibNames.B_ERC20_VAULT, true)
+                && _recipient != resolve(LibNames.B_ERC721_VAULT, true)
+                && _recipient != resolve(LibNames.B_ERC1155_VAULT, true)
+        ) return false;
+
         bytes4 selector = EssentialContract.inNonReentrant.selector;
         uint256 gasLimit = _LOCK_PROBE_GAS_LIMIT;
-        // Read at most one word of return data, whatever the recipient returns.
+        // Read at most one word of return data, whatever the vault returns.
         assembly ("memory-safe") {
             mstore(0x00, selector)
             let ok := staticcall(gasLimit, _recipient, 0x00, 0x04, 0x00, 0x20)
