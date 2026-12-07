@@ -14,8 +14,13 @@ import { Bridge } from "src/shared/bridge/Bridge.sol";
 /// The first four constructor arguments reproduce the immutables the live implementation carries:
 /// the shared resolver, the signal service, no quota manager and no pauser. The fifth,
 /// `recallEnabled`, is `true`: it turns `failMessage`, `recallMessage` and the FAILED branch of
-/// `retryMessage` back on. `Bridge.sol` is otherwise unchanged from the build Proposal0027 ships
-/// (`bd48a19f`).
+/// `retryMessage` back on.
+///
+/// The reason for the upgrade is the code, not the arguments: `Bridge.sol` differs from the build
+/// Proposal0027 ships (`bd48a19f`) by the vault-lock check of taikoxyz/taiko-mono#22482, under
+/// which a relayed delivery that fails while its recipient token vault is inside one of its
+/// non-reentrant functions reverts with `B_RECIPIENT_LOCKED` instead of being recorded
+/// `RETRIABLE`. Run this script from a commit that includes it.
 /// @custom:security-contact security@taiko.xyz
 contract DeployProposal0030DL2 is Script {
     error ImmutableMismatch();

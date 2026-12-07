@@ -38,6 +38,11 @@ contract Proposal0030DRejectingReceiver {
 /// `DeployProposal0030DL1` / `DeployProposal0030DL2` build them, and the batch is the harness's
 /// stand-in; once they name deployed contracts, those and the committed action file are used.
 ///
+/// Both chains first show why Part D upgrades the bridges: after the upgrade, a relayed delivery
+/// that fails while its recipient vault reports a held reentrancy lock reverts with
+/// `B_RECIPIENT_LOCKED` (taikoxyz/taiko-mono#22482), and ordinary failures are still recorded.
+///
+/// The implementations also carry `recallEnabled = true`, which the remaining tests cover.
 /// L1 shows the destination half of a cancelled L2 to L1 withdrawal and the quota around it:
 /// `failMessage` and a failing final `retryMessage` revert before the upgrade and mark the message
 /// `FAILED` after it, sending the failure signal, without moving the quota or the custody; a token
@@ -69,6 +74,38 @@ contract Proposal0030DForkTest is Test {
     // ---------------------------------------------------------------
     // L1
     // ---------------------------------------------------------------
+
+    /// @notice Why Part D upgrades the bridges: the new implementation carries the vault-lock check
+    /// of taikoxyz/taiko-mono#22482. A relayed delivery to a token vault that fails while the vault
+    /// reports that it is inside one of its non-reentrant functions reverts with
+    /// `B_RECIPIENT_LOCKED` and leaves the message `NEW`, where Proposal0027's implementation
+    /// records it `RETRIABLE` and pays the relayer. Ordinary failures are still recorded. The
+    /// vaults' lock is mocked: a fork test cannot hold a vault's transient lock across calls.
+    function test_l1_upgradeRejectsRelayedDeliveryToALockedVault() external {
+        if (!_forkL1(true)) return;
+        Bridge bridge = Bridge(payable(L1.BRIDGE));
+        address[3] memory vaults = [L1.ERC20_VAULT, L1.ERC721_VAULT, L1.ERC1155_VAULT];
+        _assertResolverNamesTheVaults(L1.SHARED_RESOLVER, 1, vaults);
+
+        // Before: Proposal0027's implementation never asks the vault.
+        for (uint256 i; i < vaults.length; ++i) {
+            _relayToVault(bridge, vaults[i], true, IBridge.Status.RETRIABLE);
+        }
+
+        _upgradeL1();
+
+        // After: the failure is not recorded and nobody is paid.
+        for (uint256 i; i < vaults.length; ++i) {
+            _relayToVault(bridge, vaults[i], true, IBridge.Status.NEW);
+        }
+
+        // Each live vault, answering for itself, is not locked, so ordinary failures are recorded.
+        vm.clearMockedCalls();
+        _mockSignalProofs(L1.SIGNAL_SERVICE, 167_000, L2.BRIDGE);
+        for (uint256 i; i < vaults.length; ++i) {
+            _relayToVault(bridge, vaults[i], false, IBridge.Status.RETRIABLE);
+        }
+    }
 
     /// @notice The upgrade turns on the destination half of a cancellation on Ethereum, and
     /// failing a message moves neither the Ether quota nor the bridge's balance.
@@ -224,9 +261,9 @@ contract Proposal0030DForkTest is Test {
         bridge.recallMessage(etherDeposit, "");
     }
 
-    /// @notice Proposal0027's implementation carries `recallEnabled = false`, so executing
-    /// Proposal0027 after Proposal0030D switches recalls off again. Skipped once Proposal0027 has
-    /// executed on Ethereum, when that order is no longer possible.
+    /// @notice Proposal0027's implementation predates the vault-lock check and carries
+    /// `recallEnabled = false`, so executing Proposal0027 after Proposal0030D undoes both. Skipped
+    /// once Proposal0027 has executed on Ethereum, when that order is no longer possible.
     function test_l1_proposal0027AfterPartD_turnsRecallsOffAgain() external {
         if (!_forkL1(false)) return;
         if (_implementationOf(L1.BRIDGE) != _P25_BRIDGE_IMPL_L1) {
@@ -246,6 +283,31 @@ contract Proposal0030DForkTest is Test {
     // ---------------------------------------------------------------
     // L2
     // ---------------------------------------------------------------
+
+    /// @notice The same check on Taiko, after the governance message upgrades the bridge.
+    function test_l2_upgradeRejectsRelayedDeliveryToALockedVault() external {
+        if (!_forkL2()) return;
+        Bridge bridge = Bridge(payable(L2.BRIDGE));
+        address[3] memory vaults = [L2.ERC20_VAULT, L2.ERC721_VAULT, L2.ERC1155_VAULT];
+        _assertResolverNamesTheVaults(L2.SHARED_RESOLVER, 167_000, vaults);
+
+        for (uint256 i; i < vaults.length; ++i) {
+            _relayToVault(bridge, vaults[i], true, IBridge.Status.RETRIABLE);
+        }
+
+        Proposal0030DHarness harness = new Proposal0030DHarness();
+        _deliverL2Batch(harness, _l2BridgeImpl(harness), L2.PERMISSIONLESS_EXECUTOR);
+
+        for (uint256 i; i < vaults.length; ++i) {
+            _relayToVault(bridge, vaults[i], true, IBridge.Status.NEW);
+        }
+
+        vm.clearMockedCalls();
+        _mockSignalProofs(L2.SIGNAL_SERVICE, 1, L1.BRIDGE);
+        for (uint256 i; i < vaults.length; ++i) {
+            _relayToVault(bridge, vaults[i], false, IBridge.Status.RETRIABLE);
+        }
+    }
 
     /// @notice The governance message upgrades the Taiko bridge from inside its own frame, then a
     /// withdrawal failed on Ethereum is recalled on Taiko: Ether is refunded and bridged tokens
@@ -415,6 +477,66 @@ contract Proposal0030DForkTest is Test {
     // ---------------------------------------------------------------
     // Messages
     // ---------------------------------------------------------------
+
+    /// @dev A relayer delivers to `_vault` a message the vault rejects for an ordinary reason, and
+    /// the outcome is checked: `RETRIABLE` with the relayer paid, or, for `Status.NEW`, a revert
+    /// with `B_RECIPIENT_LOCKED` that records nothing and pays nobody.
+    /// @param _bridge The bridge on the forked chain.
+    /// @param _vault The recipient, one of the chain's token vaults.
+    /// @param _locked Whether the vault is mocked to report that its reentrancy lock is held.
+    /// Otherwise the vault answers for itself.
+    /// @param _expected The status the message must be left in.
+    function _relayToVault(
+        Bridge _bridge,
+        address _vault,
+        bool _locked,
+        IBridge.Status _expected
+    )
+        private
+    {
+        if (_locked) {
+            vm.mockCall(
+                _vault, abi.encodeCall(EssentialContract.inNonReentrant, ()), abi.encode(true)
+            );
+        }
+        IBridge.Message memory message = _messageTheVaultRejects(_vault);
+        address relayer = makeAddr(string.concat("relayer of message ", vm.toString(message.id)));
+
+        vm.prank(relayer);
+        if (_expected == IBridge.Status.NEW) {
+            vm.expectRevert(Bridge.B_RECIPIENT_LOCKED.selector);
+            _bridge.processMessage(message, "");
+            assertEq(relayer.balance, 0, "a relayer was paid for a locked vault");
+        } else {
+            (IBridge.Status status, IBridge.StatusReason reason) =
+                _bridge.processMessage(message, "");
+            assertEq(uint8(status), uint8(_expected));
+            assertEq(uint8(reason), uint8(IBridge.StatusReason.INVOCATION_FAILED));
+            assertGt(relayer.balance, 0, "the relayer was not paid");
+        }
+        assertEq(uint8(_bridge.messageStatus(_bridge.hashMessage(message))), uint8(_expected));
+    }
+
+    /// @dev A message to `_vault` on the forked chain that every vault rejects for an ordinary
+    /// reason: its payload does not decode. It carries a fee, so a relayer is paid whenever the
+    /// bridge records the failure.
+    /// @param _vault The recipient.
+    /// @return message_ The message.
+    function _messageTheVaultRejects(address _vault)
+        private
+        returns (IBridge.Message memory message_)
+    {
+        message_.id = _nextMessageId++;
+        message_.from = makeAddr("sender on the peer chain");
+        message_.srcChainId = block.chainid == 1 ? 167_000 : 1;
+        message_.srcOwner = message_.from;
+        message_.destChainId = uint64(block.chainid);
+        message_.destOwner = makeAddr("owner of a message to a vault");
+        message_.to = _vault;
+        message_.fee = 0.01 ether;
+        message_.gasLimit = 1_000_000;
+        message_.data = abi.encodeCall(IMessageInvocable.onMessageInvocation, (""));
+    }
 
     /// @dev An L2 to L1 Ether withdrawal whose delivery failed, left `RETRIABLE` on L1.
     /// @return message_ The parked message.
@@ -631,6 +753,25 @@ contract Proposal0030DForkTest is Test {
         assertEq(address(_bridge.signalService()), L2.SIGNAL_SERVICE);
         assertEq(address(_bridge.quotaManager()), address(0));
         assertEq(_bridge.pauser(), address(0));
+    }
+
+    /// @dev The bridge's vault-lock check asks only the addresses the resolver holds under the
+    /// three vault names, so it covers the live vaults only if they are registered there.
+    /// @param _resolver The chain's shared resolver, which the bridge resolves names through.
+    /// @param _chainId The forked chain.
+    /// @param _vaults The chain's ERC20, ERC721 and ERC1155 vaults.
+    function _assertResolverNamesTheVaults(
+        address _resolver,
+        uint256 _chainId,
+        address[3] memory _vaults
+    )
+        private
+        view
+    {
+        DefaultResolver resolver = DefaultResolver(_resolver);
+        assertEq(resolver.resolve(_chainId, LibNames.B_ERC20_VAULT, true), _vaults[0]);
+        assertEq(resolver.resolve(_chainId, LibNames.B_ERC721_VAULT, true), _vaults[1]);
+        assertEq(resolver.resolve(_chainId, LibNames.B_ERC1155_VAULT, true), _vaults[2]);
     }
 
     /// @dev The quota available for `_token` on the L1 quota manager right now.

@@ -119,8 +119,8 @@ contract Proposal0030DTest is Test {
         );
     }
 
-    /// @dev A recall needs both bridges, so a batch that enables one chain while the other leg
-    /// still reverts cannot be built by accident.
+    /// @dev Both bridges need the vault-lock check, and a recall needs both, so a batch that
+    /// upgrades one chain while the other leg still reverts cannot be built by accident.
     function test_placeholders_AreFilledInTogether() external view {
         assertEq(
             proposal.BRIDGE_NEW_IMPL_L1() == address(0),

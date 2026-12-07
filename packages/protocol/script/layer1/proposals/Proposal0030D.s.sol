@@ -10,22 +10,21 @@ import { Controller } from "src/shared/governance/Controller.sol";
 // To dryrun the proposal on L1: `P=0030D pnpm proposal:dryrun:l1`
 // To dryrun the proposal on L2: `P=0030D pnpm proposal:dryrun:l2`
 /// @title Proposal0030D
-/// @notice Part D of Proposal0030. Re-enables message recalls on both bridges, so that a user can
-/// cancel a withdrawal whose delivery failed: fail it on the destination chain, then recall it on
-/// the source chain. Both bridges move to implementations built from the same `Bridge.sol` as
-/// Proposal0027's, with `recallEnabled = true`; nothing else changes.
-/// @dev A recall needs both bridges: `failMessage` (or a failing last-attempt `retryMessage`) on
-/// the destination chain sends the failure signal, and `recallMessage` on the source chain
-/// verifies it and refunds. With one bridge enabled and the other not, a message can be failed but
-/// never recalled, so the two constants are filled in together.
+/// @notice Part D of Proposal0030. Upgrades both bridges to implementations built from the current
+/// `Bridge.sol`, which hardens `processMessage` for relayed deliveries to the token vaults
+/// (taikoxyz/taiko-mono#22482). If a relayer's delivery to the ERC20, ERC721 or ERC1155 vault
+/// fails while that vault reports that it is inside one of its own non-reentrant functions,
+/// `processMessage` now reverts with `B_RECIPIENT_LOCKED` and the message stays `NEW` for a later
+/// relay. The live implementations record such a failure as `RETRIABLE` and pay the relayer fee,
+/// so the message's owner has to complete it by hand. No funds were at risk.
+/// @dev The constructor arguments reproduce the live implementations' immutables, except
+/// `recallEnabled`, which is `true`. Recalls are re-enabled so that a stuck L2 to L1 TAIKO
+/// withdrawal, larger than the `QuotaManager`'s TAIKO quota and so undeliverable, can be failed
+/// on Ethereum and recalled on Taiko. A recall needs both bridges, and both need the fix, so the
+/// two constants are filled in together.
 ///
-/// Why: the bridge UI does not yet refuse a withdrawal above a token's quota. One above the full
-/// quota can never be delivered, so its funds stay locked mid-flight unless it can be recalled.
-/// Recalls stay enabled until the UI's quota check (taikoxyz/taiko-mono#22478) is in production.
-///
-/// Proposal0030D must execute after Proposal0027, whose implementations carry
-/// `recallEnabled = false`: executed afterwards, Proposal0027 would switch recalls off again. See
-/// Proposal0030.md for that ordering and for the quota analysis.
+/// Proposal0030D must execute after Proposal0027, whose implementations predate the fix and carry
+/// `recallEnabled = false`: executed afterwards, Proposal0027 would undo both. See Proposal0030.md.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0030D is BuildProposal {
     // The codediff links compare each new implementation against the one Proposal0027 installs
@@ -55,9 +54,10 @@ contract Proposal0030D is BuildProposal {
 
         actions = new Controller.Action[](1);
 
-        // 0: Upgrade the mainnet bridge. The new implementation carries the resolver, signal
-        // service, quota manager and pauser the live one does, with `recallEnabled = true`, and the
-        // upgrade preserves the storage layout, so no initializer runs. The `sendMessage` that
+        // 0: Upgrade the mainnet bridge to the implementation with the vault-lock check. It carries
+        // the resolver, signal service, quota manager and pauser the live one does, with
+        // `recallEnabled = true`, and the upgrade preserves the storage layout, so no initializer
+        // runs. The `sendMessage` that
         // `BuildProposal` appends after this action leaves through the new implementation.
         actions[0] = buildUpgradeAction(L1.BRIDGE, BRIDGE_NEW_IMPL_L1);
     }
