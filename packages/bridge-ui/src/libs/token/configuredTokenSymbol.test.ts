@@ -33,28 +33,28 @@ const L1_TAIKO = '0x10dea67478c5F8C5E2D90e5E9B26dBe60c54d800';
 
 describe('getConfiguredTokenSymbol', () => {
   test('replaces a stale message symbol with the configured one', () => {
-    expect(getConfiguredTokenSymbol(L1_TAIKO, [1], 'TKO')).toBe('TAIKO');
+    expect(getConfiguredTokenSymbol(L1_TAIKO, 1, 'TKO')).toBe('TAIKO');
   });
 
   test('matches the address case-insensitively and accepts bigint chain ids', () => {
-    expect(getConfiguredTokenSymbol(L1_TAIKO.toLowerCase() as `0x${string}`, [167000n, 1n], 'TKO')).toBe('TAIKO');
+    expect(getConfiguredTokenSymbol(L1_TAIKO.toLowerCase() as `0x${string}`, 1n, 'TKO')).toBe('TAIKO');
   });
 
   test('does not match the address on a chain the token is not configured on', () => {
     // The same address can host an unrelated token elsewhere
-    expect(getConfiguredTokenSymbol(L1_TAIKO, [2], 'OTHER')).toBe('OTHER');
+    expect(getConfiguredTokenSymbol(L1_TAIKO, 2, 'OTHER')).toBe('OTHER');
   });
 
   test('keeps the message symbol for an unconfigured token', () => {
-    expect(getConfiguredTokenSymbol('0x00000000000000000000000000000000000000C1', [1], 'USDC')).toBe('USDC');
+    expect(getConfiguredTokenSymbol('0x00000000000000000000000000000000000000C1', 1, 'USDC')).toBe('USDC');
   });
 
   test('ignores configured NFTs', () => {
-    expect(getConfiguredTokenSymbol('0x0000000000000000000000000000000000000721', [1], 'MSG')).toBe('MSG');
+    expect(getConfiguredTokenSymbol('0x0000000000000000000000000000000000000721', 1, 'MSG')).toBe('MSG');
   });
 
   test('keeps the message symbol when there is no canonical address', () => {
-    expect(getConfiguredTokenSymbol(undefined, [1], 'ETH')).toBe('ETH');
-    expect(getConfiguredTokenSymbol('0x0000000000000000000000000000000000000000', [1], '')).toBe('');
+    expect(getConfiguredTokenSymbol(undefined, 1, 'ETH')).toBe('ETH');
+    expect(getConfiguredTokenSymbol('0x0000000000000000000000000000000000000000', 1, '')).toBe('');
   });
 });

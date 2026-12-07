@@ -1,5 +1,6 @@
 import { getTransactionReceipt, readContract } from '@wagmi/core';
 import axios from 'axios';
+import { Buffer } from 'buffer';
 import { type Address, encodeAbiParameters, encodeFunctionData, type Hash, type Hex } from 'viem';
 
 import { erc20VaultAbi, erc721VaultAbi, erc1155VaultAbi } from '$abi';
@@ -695,37 +696,61 @@ describe('RelayerAPIService', () => {
     );
   });
 
-  test('getAllBridgeTransactionByAddress shows the configured symbol over a stale relayer symbol without a receipt', async () => {
-    // Given: the same stale symbol, and a receipt fetch that fails so only the relayer row is left
-    const relayerAPIService = new RelayerAPIService('http://example.com');
-    const paginationParams = { page: 1, size: 10 };
-    const relayerItem = createRelayerItem({
-      id: 1553885,
-      messageId: '6274',
-      msgHash: BAD_MSG_HASH,
-      blockNumber: '0x7ba91d',
-      eventType: 1,
-      amount: '999',
-      canonicalTokenAddress: MOCK_ERC20.addresses[1],
-      canonicalTokenSymbol: 'TKO',
-      canonicalTokenDecimals: 18,
+  describe('getAllBridgeTransactionByAddress, for an ERC20 relayer row without a receipt', () => {
+    // Given: the same stale "TKO" in the relayer row, and a receipt fetch that fails so only the row is left
+    const getRowSymbol = async (messageData: Hex) => {
+      const relayerAPIService = new RelayerAPIService('http://example.com');
+      const relayerItem = createRelayerItem({
+        id: 1553885,
+        messageId: '6274',
+        msgHash: BAD_MSG_HASH,
+        blockNumber: '0x7ba91d',
+        eventType: 1,
+        amount: '999',
+        canonicalTokenAddress: MOCK_ERC20.addresses[1],
+        canonicalTokenSymbol: 'TKO',
+        canonicalTokenDecimals: 18,
+        // The relayer serves message data as base64
+        messageData: Buffer.from(messageData.slice(2), 'hex').toString('base64'),
+      });
+
+      mockedAxios.get.mockResolvedValue(createApiResponse([relayerItem]));
+      mockedGetTransactionReceipt.mockResolvedValue(null as never);
+      mockedReadContract.mockResolvedValue(MessageStatus.NEW);
+
+      const result = await relayerAPIService.getAllBridgeTransactionByAddress(
+        USER_ADDRESS,
+        { page: 1, size: 10 },
+        167000,
+      );
+
+      expect(result.txs).toHaveLength(1);
+      expect(result.txs[0].tokenType).toBe(TokenType.ERC20);
+      return result.txs[0].symbol;
+    };
+
+    const staleMessageData = (canonicalChainId: bigint) =>
+      createERC20MessageData({
+        canonicalChainId,
+        canonicalTokenAddress: MOCK_ERC20.addresses[1],
+        decimals: 18,
+        symbol: 'TKO',
+        amount: 999n,
+      });
+
+    test('shows the configured symbol when the message names the token on its configured chain', async () => {
+      expect(await getRowSymbol(staleMessageData(1n))).toBe(MOCK_ERC20.symbol);
     });
 
-    mockedAxios.get.mockResolvedValue(createApiResponse([relayerItem]));
-    mockedGetTransactionReceipt.mockResolvedValue(null as never);
-    mockedReadContract.mockResolvedValue(MessageStatus.NEW);
+    test('keeps the relayer symbol when the address is configured only on the other end of the transfer', async () => {
+      // The message's canonical token is on Taiko, where this address is not configured. The configured token at
+      // the same address on Ethereum, the destination, is unrelated
+      expect(await getRowSymbol(staleMessageData(167000n))).toBe('TKO');
+    });
 
-    // When
-    const result = await relayerAPIService.getAllBridgeTransactionByAddress(USER_ADDRESS, paginationParams, 167000);
-
-    // Then
-    expect(result.txs).toHaveLength(1);
-    expect(result.txs[0]).toEqual(
-      expect.objectContaining({
-        symbol: MOCK_ERC20.symbol,
-        tokenType: TokenType.ERC20,
-      }),
-    );
+    test('keeps the relayer symbol when the message data cannot be decoded', async () => {
+      expect(await getRowSymbol('0xdeadbeef')).toBe('TKO');
+    });
   });
 
   test('getAllBridgeTransactionByAddress gives ETH 18 decimals even when the receipt is unavailable', async () => {
@@ -1276,6 +1301,7 @@ function createRelayerItem({
   canonicalTokenAddress = '0x0000000000000000000000000000000000000000',
   canonicalTokenSymbol = 'ETH',
   canonicalTokenDecimals = 18,
+  messageData = '0x',
 }: {
   id: number;
   messageId: string;
@@ -1294,6 +1320,7 @@ function createRelayerItem({
   canonicalTokenAddress?: Address;
   canonicalTokenSymbol?: string;
   canonicalTokenDecimals?: number;
+  messageData?: string;
 }) {
   return {
     id,
@@ -1311,7 +1338,7 @@ function createRelayerItem({
         To: USER_ADDRESS,
         RefundTo: USER_ADDRESS,
         Value: '185000000000000000',
-        Data: '0x',
+        Data: messageData,
         Memo: '',
       },
       Raw: {

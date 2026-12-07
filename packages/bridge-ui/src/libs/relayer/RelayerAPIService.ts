@@ -345,7 +345,7 @@ export class RelayerAPIService {
           amount,
           tokenType: TokenType.ERC20,
           canonicalTokenAddress: canonicalToken.addr,
-          symbol: getConfiguredTokenSymbol(canonicalToken.addr, [canonicalToken.chainId], canonicalToken.symbol),
+          symbol: getConfiguredTokenSymbol(canonicalToken.addr, canonicalToken.chainId, canonicalToken.symbol),
           decimals: canonicalToken.decimals,
         };
       }
@@ -599,11 +599,9 @@ export class RelayerAPIService {
       const srcChainId = parseApiBigInt(tx.data.Message.SrcChainId);
       const destChainId = parseApiBigInt(tx.data.Message.DestChainId);
 
-      // The relayer row does not name the canonical token's chain, so match it on either end of the
-      // transfer. The receipt read below replaces this with an exact match on the message's chain
       const symbol =
         tokenType === TokenType.ERC20
-          ? getConfiguredTokenSymbol(tx.canonicalTokenAddress, [srcChainId, destChainId], tx.canonicalTokenSymbol)
+          ? _getRelayerRowErc20Symbol(data as Hex, tx.canonicalTokenSymbol, tx.msgHash)
           : tx.canonicalTokenSymbol;
 
       const transformedTx = {
@@ -806,6 +804,28 @@ export class RelayerAPIService {
     }
   }
 }
+
+/**
+ * @dev The symbol to show for an ERC20 relayer row. The row names the canonical token's address
+ *      but not its chain, and the same address can be an unrelated token on the other end of the
+ *      transfer, so the canonical token is read from the message's ERC20 vault invocation and
+ *      matched on the chain that names.
+ * @param data The row's message data, as hex
+ * @param relayerSymbol The symbol the relayer indexed from the message
+ * @param msgHash The row's message hash, for logging
+ * @return symbol_ The configured symbol, or relayerSymbol when no configured token matches or
+ *         the message data cannot be decoded
+ */
+const _getRelayerRowErc20Symbol = (data: Hex, relayerSymbol: string, msgHash: Hash): string => {
+  try {
+    const { args } = decodeFunctionData({ abi: onMessageInvocationAbi, data });
+    const [canonicalToken] = decodeAbiParameters(erc20InvocationParameters, args[0]);
+    return getConfiguredTokenSymbol(canonicalToken.addr, canonicalToken.chainId, relayerSymbol);
+  } catch (error) {
+    log('Error decoding relayer row canonical token', { error, msgHash });
+    return relayerSymbol;
+  }
+};
 
 const _eventToTokenType = (eventType: RelayerEventType): TokenType => {
   switch (eventType) {

@@ -18,21 +18,20 @@ import { testERC20Tokens } from './tokens';
  *      on different chains.
  *
  * @param canonicalTokenAddress The canonical token's address, as the message names it
- * @param chainIds The chains the canonical token may be deployed on
+ * @param canonicalChainId The canonical token's chain, as the message names it
  * @param fallbackSymbol The symbol the message carries
  * @return symbol_ The configured symbol, or fallbackSymbol when no configured token matches
  */
 export function getConfiguredTokenSymbol(
   canonicalTokenAddress: Maybe<Address>,
-  chainIds: Array<number | bigint>,
+  canonicalChainId: number | bigint,
   fallbackSymbol: string,
 ): string {
   if (!canonicalTokenAddress || canonicalTokenAddress === zeroAddress) return fallbackSymbol;
 
   const address = canonicalTokenAddress.toLowerCase();
-  const match = testERC20Tokens.find((token) =>
-    chainIds.some((chainId) => token.addresses?.[String(chainId)]?.toLowerCase() === address),
-  );
+  const chainId = String(canonicalChainId);
+  const match = testERC20Tokens.find((token) => token.addresses?.[chainId]?.toLowerCase() === address);
 
   return match?.symbol || fallbackSymbol;
 }
