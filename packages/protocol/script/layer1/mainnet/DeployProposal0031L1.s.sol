@@ -32,11 +32,9 @@ contract DeployProposal0031L1 is Script {
     error LiveProxyMismatch();
     error VerifierMismatch();
 
-    /// @notice Deploys the verifier and the implementation and logs both addresses.
+    /// @notice Deploys the verifier and the implementation and logs both addresses. The signer
+    /// comes from the command line, e.g. `--account <keystore> --sender <address>`.
     function run() external {
-        uint256 privateKey = vm.envUint("PRIVATE_KEY");
-        require(privateKey != 0, "PRIVATE_KEY not set");
-
         IInbox.Config memory live = IInbox(LibL1Addrs.INBOX).getConfig();
         _checkLiveProxy(live);
         require(
@@ -44,7 +42,7 @@ contract DeployProposal0031L1 is Script {
             LiveProxyMismatch()
         );
 
-        vm.startBroadcast(privateKey);
+        vm.startBroadcast();
         SgxAndZkVerifier verifier = new SgxAndZkVerifier(
             LibL1Addrs.SGXGETH_VERIFIER,
             LibL1Addrs.SGXRETH_VERIFIER,

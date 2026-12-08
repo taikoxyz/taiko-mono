@@ -54,8 +54,9 @@ Both addresses are placeholders until the deployment runs.
 ```bash
 cd packages/protocol
 export ETHERSCAN_API_KEY=<key>
-PRIVATE_KEY=<deployer> FOUNDRY_PROFILE=layer1 forge script \
+FOUNDRY_PROFILE=layer1 forge script \
   script/layer1/mainnet/DeployProposal0031L1.s.sol:DeployProposal0031L1 \
+  --account mainnet-deployer --sender $(cast wallet address --account mainnet-deployer) \
   --rpc-url <L1_RPC> --broadcast --verify
 ```
 
