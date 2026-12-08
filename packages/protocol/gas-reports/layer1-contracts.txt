@@ -283,6 +283,8 @@ Proposal0029Test:test_delegateBySig_RevertWhen_SignerIsNonVotingAccount() (gas: 
 Proposal0029Test:test_deployL1_RevertWhen_LiveConfigurationDiffers() (gas: 40586240)
 Proposal0029Test:test_dryrunL1Actions_WrapsAllSixL2Actions() (gas: 2450137)
 Proposal0029Test:test_execute_L1ActionsPreserveTokenAndInstallVaultBeacons() (gas: 67106577)
+Proposal0031Test:test_buildL1Actions_UpgradesTheInboxToTheDeployedImplementation() (gas: 14214)
+Proposal0031Test:test_fork_UpgradeRequiresAnSgxProof() (gas: 0)
 ProverWhitelistTest:test_init_setsOwner() (gas: 15531)
 ProverWhitelistTest:test_init_startsWithZeroProverCount() (gas: 15386)
 ProverWhitelistTest:test_isProverWhitelisted_returnsCorrectCount() (gas: 102391)
