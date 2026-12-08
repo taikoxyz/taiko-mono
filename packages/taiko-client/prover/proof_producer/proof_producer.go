@@ -16,7 +16,10 @@ var (
 	ErrInvalidLength   = errors.New("invalid items length")
 	ErrProofInProgress = errors.New("work_in_progress")
 	ErrRetry           = errors.New("retry")
+	ErrProofFailed     = errors.New("proof task failed")
 	StatusRegistered   = "registered"
+	StatusFailed       = "failed"
+	StatusCancelled    = "cancelled"
 )
 
 // ProofRequestBody represents a request body to generate a proof.
