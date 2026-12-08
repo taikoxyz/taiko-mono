@@ -246,7 +246,6 @@ func TestTryAggregateFlushesPartialBufferAtSP1ShareRunEnd(t *testing.T) {
 		name               string
 		sp1ProofPercentage uint64
 		forceSP1Proof      bool
-		zkOnlyProofs       bool
 		proofType          proofProducer.ProofType
 		lastProposalID     int64
 		expected           bool
@@ -259,7 +258,6 @@ func TestTryAggregateFlushesPartialBufferAtSP1ShareRunEnd(t *testing.T) {
 		{name: "share disabled", proofType: r0, lastProposalID: 199},
 		{name: "SP1 only", sp1ProofPercentage: 100, proofType: sp1, lastProposalID: 199},
 		{name: "force SP1", sp1ProofPercentage: 30, forceSP1Proof: true, proofType: sp1, lastProposalID: 129},
-		{name: "ZK-only", sp1ProofPercentage: 30, zkOnlyProofs: true, proofType: sp1, lastProposalID: 129},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			buffer := proofProducer.NewProofBuffer(5)
@@ -273,7 +271,6 @@ func TestTryAggregateFlushesPartialBufferAtSP1ShareRunEnd(t *testing.T) {
 				forceBatchProvingInterval: time.Hour,
 				sp1ProofPercentage:        tc.sp1ProofPercentage,
 				forceSP1Proof:             tc.forceSP1Proof,
-				zkOnlyProofs:              tc.zkOnlyProofs,
 			}
 
 			require.Equal(t, tc.expected, s.TryAggregate(buffer, tc.proofType))
@@ -328,4 +325,29 @@ func TestTryAggregateFlushesPartialBufferWhenNextProposalCachedAsOtherType(t *te
 			require.Equal(t, tc.expected, buffer.IsAggregating())
 		})
 	}
+}
+
+func TestNewProofSubmitterRequiresZKVMProducer(t *testing.T) {
+	_, err := NewProofSubmitter(
+		context.Background(),
+		nil,
+		nil,
+		nil,
+		nil,
+		&SenderOptions{},
+		nil,
+		0,
+		nil,
+		0,
+		nil,
+		nil,
+		nil,
+		nil,
+		false,
+		0,
+		false,
+		false,
+	)
+
+	require.ErrorContains(t, err, "proof submitter requires a ZKVM proof producer")
 }
