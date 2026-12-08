@@ -7,10 +7,8 @@ import { Test } from "forge-std/src/Test.sol";
 import { Proposal0031 } from "script/layer1/proposals/Proposal0031.s.sol";
 import { IInbox } from "src/layer1/core/iface/IInbox.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
-import { MainnetInbox } from "src/layer1/mainnet/MainnetInbox.sol";
 import { IProofVerifier } from "src/layer1/verifiers/IProofVerifier.sol";
 import { ComposeVerifier } from "src/layer1/verifiers/compose/ComposeVerifier.sol";
-import { SgxAndZkVerifier } from "src/layer1/verifiers/compose/SgxAndZkVerifier.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 
 contract Proposal0031Harness is Proposal0031 {
@@ -21,9 +19,11 @@ contract Proposal0031Harness is Proposal0031 {
 
 contract Proposal0031Test is Test {
     // The same two addresses as the constants in `Proposal0031.s.sol`, written out as literals so
-    // an edit to a constant there cannot be mirrored here. Placeholders until deployment.
-    address internal constant DEPLOYED_SGX_AND_ZK_VERIFIER = address(0);
-    address internal constant DEPLOYED_MAINNET_INBOX_NEW_IMPL = address(0);
+    // an edit to a constant there cannot be mirrored here.
+    address internal constant DEPLOYED_SGX_AND_ZK_VERIFIER =
+        0x07F6EaF2006728d4166542Df6FD0BB88D73F5B35;
+    address internal constant DEPLOYED_MAINNET_INBOX_NEW_IMPL =
+        0x568cd772d8d8e0893105C45F4946a032C0A34406;
 
     /// @dev The implementation Proposal0026 installed, which this proposal replaces.
     address internal constant LIVE_INBOX_IMPL = 0xA18431d42C8dF9778905fBEa912aCF1881b49D2e;
@@ -38,18 +38,7 @@ contract Proposal0031Test is Test {
         proposal = new Proposal0031Harness();
     }
 
-    function test_buildL1Actions_UpgradesTheInboxToTheDeployedImplementation() external {
-        if (_placeholdersPending()) {
-            vm.expectRevert(Proposal0031.ImplementationNotDeployed.selector);
-            proposal.exposedBuildL1Actions();
-            return;
-        }
-
-        assertTrue(
-            DEPLOYED_SGX_AND_ZK_VERIFIER != address(0)
-                && DEPLOYED_MAINNET_INBOX_NEW_IMPL != address(0),
-            "fill in the DEPLOYED_* literals"
-        );
+    function test_buildL1Actions_UpgradesTheInboxToTheDeployedImplementation() external view {
         assertEq(proposal.SGX_AND_ZK_VERIFIER(), DEPLOYED_SGX_AND_ZK_VERIFIER);
 
         Controller.Action[] memory actions = proposal.exposedBuildL1Actions();
@@ -63,9 +52,6 @@ contract Proposal0031Test is Test {
     /// CI configures no RPC endpoints:
     ///
     ///   L1_FORK_URL=<l1 rpc> FOUNDRY_PROFILE=layer1 forge test --match-contract Proposal0031Test -vv
-    ///
-    /// While the constants are placeholders, it deploys the verifier and the implementation on the
-    /// fork with `DeployProposal0031L1`'s constructor arguments.
     function test_fork_UpgradeRequiresAnSgxProof() external {
         string memory url = vm.envOr("L1_FORK_URL", string(""));
         if (bytes(url).length == 0) {
@@ -78,7 +64,9 @@ contract Proposal0031Test is Test {
         assertEq(_implementationOf(L1.INBOX), LIVE_INBOX_IMPL, "inbox is not pre-upgrade");
         assertEq(Ownable(L1.INBOX).owner(), L1.DAO_CONTROLLER);
 
-        (address verifier, address newImpl, Controller.Action memory action) = _verifierAndAction();
+        address verifier = DEPLOYED_SGX_AND_ZK_VERIFIER;
+        address newImpl = DEPLOYED_MAINNET_INBOX_NEW_IMPL;
+        Controller.Action memory action = proposal.exposedBuildL1Actions()[0];
 
         // The live sub-verifiers, each in its own slot, so their trusted IDs carry over.
         ComposeVerifier compose = ComposeVerifier(verifier);
@@ -124,47 +112,12 @@ contract Proposal0031Test is Test {
             );
     }
 
-    function _verifierAndAction()
-        private
-        returns (address verifier_, address newImpl_, Controller.Action memory action_)
-    {
-        if (_placeholdersPending()) {
-            verifier_ = address(
-                new SgxAndZkVerifier(
-                    L1.SGXGETH_VERIFIER,
-                    L1.SGXRETH_VERIFIER,
-                    L1.RISC0_RETH_VERIFIER,
-                    L1.SP1_RETH_VERIFIER
-                )
-            );
-            newImpl_ = address(
-                new MainnetInbox(
-                    verifier_,
-                    L1.PRECONF_WHITELIST,
-                    L1.PROVER_WHITELIST,
-                    L1.SIGNAL_SERVICE,
-                    L1.TAIKO_TOKEN
-                )
-            );
-            action_ = _upgradeAction(newImpl_);
-        } else {
-            verifier_ = DEPLOYED_SGX_AND_ZK_VERIFIER;
-            newImpl_ = DEPLOYED_MAINNET_INBOX_NEW_IMPL;
-            action_ = proposal.exposedBuildL1Actions()[0];
-        }
-    }
-
     function _mockSubVerifiersAccept() private {
         bytes memory selector = abi.encodePacked(IProofVerifier.verifyProof.selector);
         vm.mockCall(L1.SGXGETH_VERIFIER, selector, "");
         vm.mockCall(L1.SGXRETH_VERIFIER, selector, "");
         vm.mockCall(L1.RISC0_RETH_VERIFIER, selector, "");
         vm.mockCall(L1.SP1_RETH_VERIFIER, selector, "");
-    }
-
-    function _placeholdersPending() private view returns (bool) {
-        return proposal.SGX_AND_ZK_VERIFIER() == address(0)
-            || proposal.MAINNET_INBOX_NEW_IMPL() == address(0);
     }
 
     function _implementationOf(address _proxy) private view returns (address) {
