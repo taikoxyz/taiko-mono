@@ -236,7 +236,6 @@ func TestRequestProposalProofSGXRethCompanion(t *testing.T) {
 		name               string
 		sp1ProofPercentage uint64
 		forceSP1Proof      bool
-		zkOnlyProofs       bool
 		proposalID         int64
 		expectedPrimary    proofProducer.ProofType
 		expectedCompanion  proofProducer.ProofType
@@ -261,13 +260,6 @@ func TestRequestProposalProofSGXRethCompanion(t *testing.T) {
 			expectedPrimary:   proofProducer.ProofTypeZKSP1,
 			expectedCompanion: proofProducer.ProofTypeSgx,
 		},
-		{
-			name:              "ZK-only ignores it",
-			zkOnlyProofs:      true,
-			proposalID:        140,
-			expectedPrimary:   proofProducer.ProofTypeZKSP1,
-			expectedCompanion: proofProducer.ProofTypeZKR0,
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			producer := &recordingProofProducer{proofType: proofProducer.ProofTypeZKR0}
@@ -276,7 +268,6 @@ func TestRequestProposalProofSGXRethCompanion(t *testing.T) {
 				maxRisc0ProofProposalDistance: big.NewInt(30),
 				sp1ProofPercentage:            tc.sp1ProofPercentage,
 				forceSP1Proof:                 tc.forceSP1Proof,
-				zkOnlyProofs:                  tc.zkOnlyProofs,
 				sgxRethCompanionProof:         true,
 			}
 
