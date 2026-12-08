@@ -28,6 +28,9 @@ contract Proposal0031Test is Test {
     /// @dev The implementation Proposal0026 installed, which this proposal replaces.
     address internal constant LIVE_INBOX_IMPL = 0xA18431d42C8dF9778905fBEa912aCF1881b49D2e;
 
+    /// @dev After the deployment in block 26,582,150, while the proxy still runs `LIVE_INBOX_IMPL`.
+    uint256 internal constant DEFAULT_L1_FORK_BLOCK = 26_582_200;
+
     /// @dev EIP-1967 implementation slot.
     bytes32 internal constant IMPL_SLOT =
         0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
@@ -52,6 +55,10 @@ contract Proposal0031Test is Test {
     /// CI configures no RPC endpoints:
     ///
     ///   L1_FORK_URL=<l1 rpc> FOUNDRY_PROFILE=layer1 forge test --match-contract Proposal0031Test -vv
+    ///
+    /// Forks `DEFAULT_L1_FORK_BLOCK` so the rehearsal still runs after the proposal executes; this
+    /// needs an archive RPC. Set `L1_FORK_BLOCK` to use another pre-upgrade block.
+    /// `--fork-block-number` does not select the block of the fork this test creates.
     function test_fork_UpgradeRequiresAnSgxProof() external {
         string memory url = vm.envOr("L1_FORK_URL", string(""));
         if (bytes(url).length == 0) {
@@ -59,7 +66,7 @@ contract Proposal0031Test is Test {
             return;
         }
         vm.makePersistent(address(proposal));
-        vm.createSelectFork(url);
+        vm.createSelectFork(url, vm.envOr("L1_FORK_BLOCK", DEFAULT_L1_FORK_BLOCK));
 
         assertEq(_implementationOf(L1.INBOX), LIVE_INBOX_IMPL, "inbox is not pre-upgrade");
         assertEq(Ownable(L1.INBOX).owner(), L1.DAO_CONTROLLER);

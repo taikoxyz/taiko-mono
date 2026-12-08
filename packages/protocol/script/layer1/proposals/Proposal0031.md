@@ -40,9 +40,19 @@ image IDs, vkeys and SGX instances carry over.
 
 Proposal0031 does not upgrade raiko2. It does not touch the sub-verifiers or any trusted proof
 identity (RISC0 image IDs, SP1 vkeys, SGX enclave measurements or instances). Proposal0028
-(DAO #44) changes only those, and Proposal0031 changes only the inbox implementation. The two do
-not conflict, and either can execute first. Whatever Proposal0028 trusts applies to
-`SgxAndZkVerifier` unchanged, so Proposal0028's verification still holds and is not repeated here.
+(DAO #44) changes only those, and Proposal0031 changes only the inbox implementation, so neither
+proposal's actions depend on the other having executed.
+
+Proposal0028's checks carry over. `SgxAndZkVerifier` calls the same sub-verifiers, and each
+sub-verifier binds its own address, not the caller's, into the proof's public input. An
+`[SGX_GETH, SP1]` proof that `ZkRequiredVerifier` accepts is therefore also accepted after this
+upgrade. Proposal0028's acceptance evidence (a real v0.10.0 SGX-geth + SP1 proof through
+`Inbox.prove`) and its recovery route (restoring a v0.9.0 SGX-geth + SP1 pair) hold unchanged and
+are not repeated here.
+
+Execute Proposal0031 only after Proposal0028's cutover is confirmed: v0.10.0 SGX-geth + SP1 proofs
+must be landing on mainnet. Until then, a `[RISC0, SP1]` pair is the only path that needs no
+working SGX proof, and this proposal removes it.
 
 ## Before Execution
 
@@ -91,10 +101,14 @@ https://codediff.taiko.xyz/?addr=0xA18431d42C8dF9778905fBEa912aCF1881b49D2e&newi
 ```bash
 cd packages/protocol
 
-# Fork rehearsal. It executes the action as the DAO controller, then checks that only
-# proofVerifier changed and that the inbox's verifier rejects RISC0 + SP1 but accepts SGX + SP1.
+# Fork rehearsal at block 26,582,200 (after the deployment, before the upgrade); needs an archive
+# RPC. It executes the action as the DAO controller, then checks that only proofVerifier changed
+# and that the inbox's verifier rejects RISC0 + SP1 but accepts SGX + SP1.
 L1_FORK_URL=<L1_RPC> FOUNDRY_PROFILE=layer1 forge test --match-contract Proposal0031Test -vv
 
-# Dry run through the DAO controller. It must revert with DryrunSucceeded().
-P=0031 pnpm proposal:dryrun:l1
+# Read-only dry run of the committed calldata through the DAO controller. It must revert with
+# DryrunSucceeded() (0xac84770e).
+cast call 0x75Ba76403b13b26AD1beC70D6eE937314eeaCD0a "dryrun(bytes)" \
+  $(grep -oE '0x[0-9a-f]{64,}' script/layer1/proposals/Proposal0031.action.md) \
+  --rpc-url <L1_RPC>
 ```
