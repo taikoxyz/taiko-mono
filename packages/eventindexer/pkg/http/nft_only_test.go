@@ -43,7 +43,7 @@ func (r *queryNFTRepository) FindByAddress(ctx context.Context, req *http.Reques
 
 	return paginate.Page{
 		Items: []eventindexer.NFTBalance{{
-			ID: 1, ChainID: 167000, Address: address, Amount: 3, TokenID: 42,
+			ID: 1, ChainID: 167000, Address: address, Amount: "3", TokenID: "42",
 			ContractAddress: "0x456", ContractType: "ERC1155",
 		}},
 		Page: 2, Size: 10, Total: 21, TotalPages: 3, MaxPage: 2, Last: true, Visible: 1,
@@ -64,8 +64,8 @@ func TestNFTQueryReturnsPaginatedJSON(t *testing.T) {
 	require.Equal(t, float64(21), page["total"])
 	items := page["items"].([]interface{})
 	require.Equal(t, map[string]interface{}{
-		"id": float64(1), "chainID": float64(167000), "address": "0x123", "amount": float64(3),
-		"tokenID": float64(42), "contractAddress": "0x456", "contractType": "ERC1155",
+		"id": float64(1), "chainID": float64(167000), "address": "0x123", "amount": "3",
+		"tokenID": "42", "contractAddress": "0x456", "contractType": "ERC1155",
 	}, items[0])
 
 	for _, key := range []string{"items", "page", "size", "total", "total_pages", "max_page", "first", "last", "visible"} {

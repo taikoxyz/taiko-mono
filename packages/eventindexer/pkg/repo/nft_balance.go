@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"strings"
 	"time"
@@ -56,7 +57,10 @@ func (r *NFTBalanceRepository) increaseBalanceInDB(
 		}
 	}
 
-	b.Amount += opts.Amount
+	b.Amount, err = addAmount(b.Amount, opts.Amount, false)
+	if err != nil {
+		return nil, err
+	}
 
 	// update the row to reflect new balance
 	if err := db.Save(b).Error; err != nil {
@@ -98,10 +102,13 @@ func (r *NFTBalanceRepository) decreaseBalanceInDB(
 		}
 	}
 
-	b.Amount -= opts.Amount
+	b.Amount, err = addAmount(b.Amount, opts.Amount, true)
+	if err != nil {
+		return nil, err
+	}
 
 	// we can just delete the row, this user has no more of this NFT
-	if b.Amount == 0 {
+	if b.Amount == "0" {
 		if err := db.Delete(b).Error; err != nil {
 			return nil, errors.Wrap(err, "r.db.Delete")
 		}
@@ -113,6 +120,31 @@ func (r *NFTBalanceRepository) decreaseBalanceInDB(
 	}
 
 	return b, nil
+}
+
+// addAmount adds (or, with negate, subtracts) delta to balance. Both are
+// base-10 DECIMAL(65, 0) values; an empty balance is a row that does not exist
+// yet. big.Int keeps uint256 ERC1155 amounts from overflowing int64.
+func addAmount(balance, delta string, negate bool) (string, error) {
+	if balance == "" {
+		balance = "0"
+	}
+
+	sum, ok := new(big.Int).SetString(balance, 10)
+	if !ok {
+		return "", errors.Errorf("invalid nft balance %q", balance)
+	}
+
+	d, ok := new(big.Int).SetString(delta, 10)
+	if !ok {
+		return "", errors.Errorf("invalid nft amount %q", delta)
+	}
+
+	if negate {
+		d.Neg(d)
+	}
+
+	return sum.Add(sum, d).String(), nil
 }
 
 func (r *NFTBalanceRepository) IncreaseAndDecreaseBalancesInTx(
@@ -145,7 +177,8 @@ func (r *NFTBalanceRepository) IncreaseAndDecreaseBalancesInTx(
 				return err
 			}
 
-			if decreaseOpts.Amount != 0 {
+			// a zero-value opts (mint) or a zero-amount transfer has nothing to debit
+			if decreaseOpts.Amount != "" && decreaseOpts.Amount != "0" {
 				decreasedBalance, err = r.decreaseBalanceInDB(ctx, tx, decreaseOpts)
 			}
 

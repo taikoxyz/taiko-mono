@@ -129,7 +129,7 @@ func (i *Indexer) saveNFTTransfer(ctx context.Context, chainID *big.Int, vLog ty
 func (i *Indexer) saveERC721Transfer(ctx context.Context, chainID *big.Int, vLog types.Log) error {
 	from := fmt.Sprintf("0x%v", common.Bytes2Hex(vLog.Topics[1].Bytes()[12:]))
 	to := fmt.Sprintf("0x%v", common.Bytes2Hex(vLog.Topics[2].Bytes()[12:]))
-	tokenID := vLog.Topics[3].Big().Int64()
+	tokenID := vLog.Topics[3].Big().String()
 
 	slog.Info(
 		"erc721 transfer found",
@@ -147,7 +147,7 @@ func (i *Indexer) saveERC721Transfer(ctx context.Context, chainID *big.Int, vLog
 		TokenID:         tokenID,
 		ContractAddress: vLog.Address.Hex(),
 		ContractType:    "ERC721",
-		Amount:          1, // ERC721 is always 1
+		Amount:          "1", // ERC721 is always 1
 	}
 	decreaseOpts := eventindexer.UpdateNFTBalanceOpts{}
 
@@ -159,7 +159,7 @@ func (i *Indexer) saveERC721Transfer(ctx context.Context, chainID *big.Int, vLog
 			TokenID:         tokenID,
 			ContractAddress: vLog.Address.Hex(),
 			ContractType:    "ERC721",
-			Amount:          1, // ERC721 is always 1
+			Amount:          "1", // ERC721 is always 1
 		}
 	}
 
@@ -212,10 +212,10 @@ func (i *Indexer) saveERC1155Transfer(ctx context.Context, chainID *big.Int, vLo
 		increaseOpts := eventindexer.UpdateNFTBalanceOpts{
 			ChainID:         chainID.Int64(),
 			Address:         to,
-			TokenID:         t.Id.Int64(),
+			TokenID:         t.Id.String(),
 			ContractAddress: vLog.Address.Hex(),
 			ContractType:    "ERC1155",
-			Amount:          t.Value.Int64(),
+			Amount:          t.Value.String(),
 		}
 		decreaseOpts := eventindexer.UpdateNFTBalanceOpts{}
 
@@ -224,10 +224,10 @@ func (i *Indexer) saveERC1155Transfer(ctx context.Context, chainID *big.Int, vLo
 			decreaseOpts = eventindexer.UpdateNFTBalanceOpts{
 				ChainID:         chainID.Int64(),
 				Address:         from,
-				TokenID:         t.Id.Int64(),
+				TokenID:         t.Id.String(),
 				ContractAddress: vLog.Address.Hex(),
 				ContractType:    "ERC1155",
-				Amount:          t.Value.Int64(),
+				Amount:          t.Value.String(),
 			}
 		}
 
@@ -262,10 +262,10 @@ func (i *Indexer) saveERC1155Transfer(ctx context.Context, chainID *big.Int, vLo
 			increaseOpts := eventindexer.UpdateNFTBalanceOpts{
 				ChainID:         chainID.Int64(),
 				Address:         to,
-				TokenID:         id.Int64(),
+				TokenID:         id.String(),
 				ContractAddress: vLog.Address.Hex(),
 				ContractType:    "ERC1155",
-				Amount:          t.Values[idx].Int64(),
+				Amount:          t.Values[idx].String(),
 			}
 			decreaseOpts := eventindexer.UpdateNFTBalanceOpts{}
 
@@ -274,10 +274,10 @@ func (i *Indexer) saveERC1155Transfer(ctx context.Context, chainID *big.Int, vLo
 				decreaseOpts = eventindexer.UpdateNFTBalanceOpts{
 					ChainID:         chainID.Int64(),
 					Address:         from,
-					TokenID:         id.Int64(),
+					TokenID:         id.String(),
 					ContractAddress: vLog.Address.Hex(),
 					ContractType:    "ERC1155",
-					Amount:          t.Values[idx].Int64(),
+					Amount:          t.Values[idx].String(),
 				}
 			}
 

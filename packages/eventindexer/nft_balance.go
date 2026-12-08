@@ -8,13 +8,15 @@ import (
 )
 
 // NFTBalance represents a single contractAddress/tokenId pairing for a given holder
-// address
+// address. TokenID and Amount are uint256 on chain and DECIMAL(65, 0) in the
+// database, so they are carried as base-10 strings instead of being truncated
+// to int64.
 type NFTBalance struct {
 	ID              int    `json:"id"`
 	ChainID         int64  `json:"chainID"`
 	Address         string `json:"address"`
-	Amount          int64  `json:"amount"`
-	TokenID         int64  `json:"tokenID"`
+	Amount          string `json:"amount"`
+	TokenID         string `json:"tokenID"`
 	ContractAddress string `json:"contractAddress"`
 	ContractType    string `json:"contractType"`
 }
@@ -22,10 +24,10 @@ type NFTBalance struct {
 type UpdateNFTBalanceOpts struct {
 	ChainID         int64
 	Address         string
-	TokenID         int64
+	TokenID         string // base-10 uint256
 	ContractAddress string
 	ContractType    string
-	Amount          int64
+	Amount          string // base-10 uint256; empty in decrease opts means no debit
 }
 
 // NFTBalanceRepository is used to interact with nft balances in the store
