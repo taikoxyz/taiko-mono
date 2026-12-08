@@ -14,6 +14,15 @@ Proposal0031 upgrades the mainnet inbox to a `MainnetInbox` implementation whose
 After execution, every proof needs one SGX proof and one ZK proof. Two ZK proofs no longer finalize
 a proposal on their own.
 
+## Why
+
+On 2026-12-06 the Ethereum Foundation warned that
+[BN254 "should now be treated as insecure, including against classical, non-quantum attackers"](https://blog.ethereum.org/2026/12/06/bn254-security-warning),
+and asked rollups that use BN254 proofs to re-examine their defence in depth. Both mainnet ZK
+verifiers end in a BN254 SNARK: RISC0 in Groth16 and SP1 in PLONK. A `[RISC0, SP1]` pair therefore
+rests on one curve, and a BN254 break would forge both proofs. With an SGX proof required, a BN254
+break alone cannot finalize a proposal.
+
 ## Action
 
 | #   | Target                                                   | Call                                |
