@@ -1949,7 +1949,9 @@ version = "0.7.0"
 dependencies = [
  "alloy",
  "alloy-serde 0.11.1",
+ "async-trait",
  "axum",
+ "base64",
  "clap",
  "color-eyre",
  "dotenvy",

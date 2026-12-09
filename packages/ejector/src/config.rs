@@ -1,4 +1,9 @@
+use alloy::{network::EthereumWallet, primitives::Address, signers::local::PrivateKeySigner};
 use clap::{ArgAction, Parser};
+use eyre::eyre;
+use url::Url;
+
+use crate::remote_signer::RemoteSigner;
 
 #[derive(Parser, Debug, Clone)]
 #[command(name = "ejector", version)]
@@ -19,9 +24,22 @@ pub struct Config {
     #[arg(long, env = "EJECT_AFTER_SECONDS", default_value_t = 96u64)]
     pub eject_after_seconds: u64,
 
-    // private key for sending L1 txs, must be set as an ejector on the preconf whitelist contract
+    // private key for sending L1 txs, must be set as an ejector on the preconf whitelist contract.
+    // Set either this or REMOTE_SIGNER_URL with REMOTE_SIGNER_ADDRESS.
     #[arg(long, env = "PRIVATE_KEY")]
-    pub private_key: String,
+    pub private_key: Option<String>,
+
+    // JSON-RPC endpoint of a remote signer that signs L1 txs with eth_signTransaction
+    #[arg(long, env = "REMOTE_SIGNER_URL")]
+    pub remote_signer_url: Option<Url>,
+
+    // address the remote signer signs for, must be set as an ejector on the preconf whitelist
+    #[arg(long, env = "REMOTE_SIGNER_ADDRESS")]
+    pub remote_signer_address: Option<Address>,
+
+    // audience of the Google ID token sent to the remote signer; unset sends no auth header
+    #[arg(long, env = "REMOTE_SIGNER_ID_TOKEN_AUDIENCE")]
+    pub remote_signer_id_token_audience: Option<String>,
 
     // beacon client base URL
     #[arg(long, env = "BEACON_URL", default_value = "http://localhost:5052")]
@@ -55,6 +73,29 @@ pub struct Config {
     // list of preconfers that should be present
     #[arg(long, env = "PRECONFER_ADDRESSES")]
     pub preconfer_addresses: Option<String>,
+}
+
+impl Config {
+    pub fn l1_signer(&self) -> eyre::Result<EthereumWallet> {
+        match (
+            &self.private_key,
+            &self.remote_signer_url,
+            self.remote_signer_address,
+            &self.remote_signer_id_token_audience,
+        ) {
+            (Some(key), None, None, None) => {
+                let signer: PrivateKeySigner =
+                    key.parse().map_err(|_| eyre!("invalid PRIVATE_KEY"))?;
+                Ok(signer.into())
+            }
+            (None, Some(endpoint), Some(address), audience) => {
+                Ok(RemoteSigner::new(endpoint.clone(), address, audience.as_deref())?.into())
+            }
+            _ => {
+                Err(eyre!("set either PRIVATE_KEY, or REMOTE_SIGNER_URL and REMOTE_SIGNER_ADDRESS"))
+            }
+        }
+    }
 }
 
 // tests
@@ -96,7 +137,7 @@ mod tests {
         assert_eq!(config.l1_http_url, "http://test-l1-rpc.com");
         assert_eq!(config.eject_after_seconds, 10);
         assert_eq!(config.l2_http_url, "http://test-l2.com");
-        assert_eq!(config.private_key, "0x1234");
+        assert_eq!(config.private_key.as_deref(), Some("0x1234"));
         assert_eq!(config.beacon_url, "http://test-beacon.com");
         assert_eq!(config.handover_slots, 4);
         assert_eq!(config.server_port, 8081);
@@ -171,5 +212,72 @@ mod tests {
         ]);
 
         assert!(result.is_err());
+    }
+
+    const TEST_KEY: &str = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+    const REMOTE_URL: &str = "http://localhost:9000";
+
+    fn config_with_signer(signer_args: &[&str]) -> Config {
+        let mut args = vec!["ejector", "--preconf-whitelist-address", "0x1123"];
+        args.extend_from_slice(signer_args);
+        Config::parse_from(args)
+    }
+
+    fn signer_address(config: &Config) -> Address {
+        let wallet = config.l1_signer().expect("signer config should be valid");
+        alloy::network::NetworkWallet::<alloy::network::Ethereum>::default_signer_address(&wallet)
+    }
+
+    #[test]
+    fn l1_signer_from_private_key() {
+        let config = config_with_signer(&["--private-key", TEST_KEY]);
+
+        assert_eq!(
+            signer_address(&config),
+            alloy::primitives::address!("f39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+        );
+    }
+
+    #[test]
+    fn l1_signer_from_remote_signer_uses_configured_address() {
+        let address = Address::with_last_byte(0x42);
+        let config = config_with_signer(&[
+            "--remote-signer-url",
+            REMOTE_URL,
+            "--remote-signer-address",
+            &address.to_string(),
+            "--remote-signer-id-token-audience",
+            "https://signer.example",
+        ]);
+
+        assert_eq!(signer_address(&config), address);
+    }
+
+    #[test]
+    fn l1_signer_rejects_both_neither_or_partial_signer_config() {
+        let address = Address::with_last_byte(0x42).to_string();
+        let invalid: [&[&str]; 5] = [
+            &[
+                "--private-key",
+                TEST_KEY,
+                "--remote-signer-url",
+                REMOTE_URL,
+                "--remote-signer-address",
+                &address,
+            ],
+            &[],
+            &["--remote-signer-url", REMOTE_URL],
+            &["--remote-signer-address", &address],
+            &[
+                "--private-key",
+                TEST_KEY,
+                "--remote-signer-id-token-audience",
+                "https://signer.example",
+            ],
+        ];
+
+        for args in invalid {
+            assert!(config_with_signer(args).l1_signer().is_err(), "accepted {args:?}");
+        }
     }
 }

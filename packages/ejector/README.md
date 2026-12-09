@@ -20,7 +20,16 @@ development, copy `.env.example` to `.env` and fill in the required values.
 Required values:
 
 - `PRECONF_WHITELIST_ADDRESS`: Address of the preconfirmation whitelist contract.
-- `PRIVATE_KEY`: Private key used to send L1 ejection transactions.
+- `PRIVATE_KEY`: Private key used to send L1 ejection transactions. To sign through a remote
+  signer instead, leave it unset and set `REMOTE_SIGNER_URL` and `REMOTE_SIGNER_ADDRESS`.
+
+Remote signer values:
+
+- `REMOTE_SIGNER_URL`: JSON-RPC endpoint that signs L1 transactions with `eth_signTransaction`.
+- `REMOTE_SIGNER_ADDRESS`: Address the remote signer signs for. The ejector checks every signed
+  transaction against it.
+- `REMOTE_SIGNER_ID_TOKEN_AUDIENCE`: Optional. When set, each request carries a Google ID token
+  for this audience from the GCE metadata server (`GCE_METADATA_HOST` overrides the host).
 
 Common optional values:
 
