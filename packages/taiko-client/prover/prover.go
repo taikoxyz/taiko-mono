@@ -22,6 +22,7 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/metrics"
 	eventIterator "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/chain_iterator/event_iterator"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/config"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/remotesigner"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 	handler "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/event_handler"
 	proofProducer "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/proof_producer"
@@ -135,11 +136,13 @@ func InitFromConfig(
 	)
 	if txMgr != nil {
 		p.txmgr = txMgr
-	} else if p.txmgr, err = txmgr.NewSimpleTxManager(
+	} else if p.txmgr, err = remotesigner.NewTxManager(
+		ctx,
 		"prover",
 		log.Root(),
 		&metrics.TxMgrMetrics,
 		*cfg.TxmgrConfigs,
+		cfg.SignerIDTokenAudience,
 	); err != nil {
 		return err
 	}
@@ -148,11 +151,13 @@ func InitFromConfig(
 	case privateTxMgr != nil:
 		p.privateTxmgr = privateTxMgr
 	case cfg.PrivateTxmgrConfigs != nil && len(cfg.PrivateTxmgrConfigs.L1RPCURL) > 0:
-		if p.privateTxmgr, err = txmgr.NewSimpleTxManager(
+		if p.privateTxmgr, err = remotesigner.NewTxManager(
+			ctx,
 			"privateMempoolProver",
 			log.Root(),
 			&metrics.TxMgrMetrics,
 			*cfg.PrivateTxmgrConfigs,
+			cfg.SignerIDTokenAudience,
 		); err != nil {
 			return err
 		}

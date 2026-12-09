@@ -8,7 +8,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/urfave/cli/v2"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/flags"
@@ -31,6 +30,7 @@ type Config struct {
 	ProposeBatchTxGasLimit  uint64
 	TxmgrConfigs            *txmgr.CLIConfig
 	PrivateTxmgrConfigs     *txmgr.CLIConfig
+	SignerIDTokenAudience   string
 }
 
 // NewConfigFromCliContext initializes a Config instance from
@@ -41,7 +41,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		return nil, fmt.Errorf("invalid JWT secret file: %w", err)
 	}
 
-	l1ProposerPrivKey, err := crypto.ToECDSA(common.FromHex(c.String(flags.L1ProposerPrivKey.Name)))
+	l1ProposerPrivKey, err := pkgFlags.ReadL1PrivKey(c, flags.L1ProposerPrivKey.Name)
 	if err != nil {
 		return nil, fmt.Errorf("invalid L1 proposer private key: %w", err)
 	}
@@ -98,5 +98,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 			l1ProposerPrivKey,
 			c,
 		),
+		SignerIDTokenAudience: c.String(flags.SignerIDTokenAudienceFlagName),
 	}, nil
 }

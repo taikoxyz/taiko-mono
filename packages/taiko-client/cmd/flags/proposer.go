@@ -6,13 +6,6 @@ import (
 
 // Required flags used by proposer.
 var (
-	L1ProposerPrivKey = &cli.StringFlag{
-		Name:     "l1.proposerPrivKey",
-		Usage:    "Private key of the L1 proposer, who will send transactions to the inbox",
-		Required: true,
-		Category: proposerCategory,
-		EnvVars:  []string{"L1_PROPOSER_PRIV_KEY"},
-	}
 	L2SuggestedFeeRecipient = &cli.StringFlag{
 		Name:     "l2.suggestedFeeRecipient",
 		Usage:    "Address of the proposed block's suggested L2 fee recipient",
@@ -24,6 +17,13 @@ var (
 
 // Optional flags used by proposer.
 var (
+	L1ProposerPrivKey = &cli.StringFlag{
+		Name: "l1.proposerPrivKey",
+		Usage: "Private key of the L1 proposer, who will send transactions to the inbox. " +
+			"Set either this or the remote signer flags (--signer.endpoint and --signer.address)",
+		Category: proposerCategory,
+		EnvVars:  []string{"L1_PROPOSER_PRIV_KEY"},
+	}
 	// Proposing epoch related.
 	ProposeInterval = &cli.DurationFlag{
 		Name:     "epoch.interval",
@@ -74,4 +74,4 @@ var ProposerFlags = MergeFlags(CommonFlags, []cli.Flag{
 	MinProposingInternal,
 	AllowZeroTipInterval,
 	MaxTxListsPerEpoch,
-}, TxmgrFlags)
+}, signerFlags("PROPOSER", proposerCategory), TxmgrFlags)

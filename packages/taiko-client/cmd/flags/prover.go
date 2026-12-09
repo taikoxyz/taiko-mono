@@ -3,19 +3,11 @@ package flags
 import (
 	"time"
 
-	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
 	"github.com/urfave/cli/v2"
 )
 
 // Required flags used by prover.
 var (
-	L1ProverPrivKey = &cli.StringFlag{
-		Name:     "l1.proverPrivKey",
-		Usage:    "Private key of L1 prover, who will send transactions to the inbox",
-		Required: true,
-		Category: proverCategory,
-		EnvVars:  []string{"L1_PROVER_PRIV_KEY"},
-	}
 	RaikoHostEndpoint = &cli.StringFlag{
 		Name:     "raiko.host",
 		Usage:    "RPC endpoint of the Raiko 2 host service for post Unzen fork",
@@ -27,6 +19,13 @@ var (
 
 // Optional flags used by prover.
 var (
+	L1ProverPrivKey = &cli.StringFlag{
+		Name: "l1.proverPrivKey",
+		Usage: "Private key of L1 prover, who will send transactions to the inbox. " +
+			"Set either this or the remote signer flags (--signer.endpoint and --signer.address)",
+		Category: proverCategory,
+		EnvVars:  []string{"L1_PROVER_PRIV_KEY"},
+	}
 	RaikoApiKeyPath = &cli.StringFlag{
 		Name:     "raiko.apiKeyPath",
 		Usage:    "Path to an Api key for the Raiko service",
@@ -193,4 +192,4 @@ var ProverFlags = MergeFlags(CommonFlags, []cli.Flag{
 	SP1ProofPercentage,
 	ForceSGXProof,
 	SGXRethCompanionProof,
-}, opsigner.CLIFlags("PROVER", proverCategory), TxmgrFlags)
+}, signerFlags("PROVER", proverCategory), TxmgrFlags)

@@ -13,7 +13,6 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/urfave/cli/v2"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/manifest"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/metrics"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/config"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/remotesigner"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 	builder "github.com/taikoxyz/taiko-mono/packages/taiko-client/proposer/transaction_builder"
@@ -72,10 +72,6 @@ func (p *Proposer) InitFromConfig(
 	txMgr *txmgr.SimpleTxManager,
 	privateTxMgr *txmgr.SimpleTxManager,
 ) (err error) {
-	p.proposerAddress = crypto.PubkeyToAddress(cfg.L1ProposerPrivKey.PublicKey)
-
-	log.Info("Proposer address", "address", p.proposerAddress.Hex())
-
 	p.ctx = ctx
 	p.Config = cfg
 	p.lastProposedAt = time.Now()
@@ -92,24 +88,30 @@ func (p *Proposer) InitFromConfig(
 	config.ReportProtocolConfigs(p.protocolConfigs)
 
 	if txMgr == nil {
-		if txMgr, err = txmgr.NewSimpleTxManager(
+		if txMgr, err = remotesigner.NewTxManager(
+			ctx,
 			"proposer",
 			log.Root(),
 			&metrics.TxMgrMetrics,
 			*cfg.TxmgrConfigs,
+			cfg.SignerIDTokenAudience,
 		); err != nil {
 			return err
 		}
 	}
+	p.proposerAddress = txMgr.From()
+	log.Info("Proposer address", "address", p.proposerAddress.Hex())
 
 	if privateTxMgr == nil &&
 		cfg.PrivateTxmgrConfigs != nil &&
 		len(cfg.PrivateTxmgrConfigs.L1RPCURL) > 0 {
-		if privateTxMgr, err = txmgr.NewSimpleTxManager(
+		if privateTxMgr, err = remotesigner.NewTxManager(
+			ctx,
 			"privateMempoolProposer",
 			log.Root(),
 			&metrics.TxMgrMetrics,
 			*cfg.PrivateTxmgrConfigs,
+			cfg.SignerIDTokenAudience,
 		); err != nil {
 			return err
 		}

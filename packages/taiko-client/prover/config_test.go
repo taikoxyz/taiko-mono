@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
+	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
@@ -321,4 +323,66 @@ func runTestConfigFromCLIWithConfig(t *testing.T, cfg **Config, extraArgs ...str
 	args = append(args, extraArgs...)
 
 	return app.Run(args)
+}
+
+func TestNewConfigFromCliContextL1Signer(t *testing.T) {
+	const endpoint = "https://signer.example.com"
+	remote := []string{
+		"--" + opsigner.EndpointFlagName, endpoint,
+		"--" + opsigner.AddressFlagName, "0x00000000000000000000000000000000000000cc",
+		"--" + flags.SignerIDTokenAudienceFlagName, endpoint,
+	}
+	key := []string{"--" + flags.L1ProverPrivKey.Name, encoding.GoldenTouchPrivKey}
+
+	t.Run("remote signer", func(t *testing.T) {
+		cfg, err := newConfigFromProverFlags(t, remote...)
+		require.NoError(t, err)
+		require.Nil(t, cfg.L1ProverPrivKey)
+		require.Equal(t, endpoint, cfg.SignerIDTokenAudience)
+		for _, txmgrCfg := range []*txmgr.CLIConfig{cfg.TxmgrConfigs, cfg.PrivateTxmgrConfigs} {
+			require.Empty(t, txmgrCfg.PrivateKey)
+			require.Equal(t, endpoint, txmgrCfg.SignerCLIConfig.Endpoint)
+		}
+	})
+
+	t.Run("private key and remote signer", func(t *testing.T) {
+		_, err := newConfigFromProverFlags(t, append(key, remote...)...)
+		require.ErrorContains(t, err, "cannot both be set")
+	})
+
+	t.Run("neither", func(t *testing.T) {
+		_, err := newConfigFromProverFlags(t)
+		require.ErrorContains(t, err, "must be set")
+	})
+}
+
+// newConfigFromProverFlags runs NewConfigFromCliContext under the prover's full flag set.
+func newConfigFromProverFlags(t *testing.T, signerArgs ...string) (*Config, error) {
+	t.Helper()
+
+	jwtSecret := t.TempDir() + "/jwt-secret.txt"
+	require.NoError(t, os.WriteFile(
+		jwtSecret,
+		[]byte("0x1000000000000000000000000000000000000000000000000000000000000000"),
+		0o600,
+	))
+
+	var cfg *Config
+	app := cli.NewApp()
+	app.Flags = flags.ProverFlags
+	app.Action = func(c *cli.Context) (err error) {
+		cfg, err = NewConfigFromCliContext(c)
+		return err
+	}
+	err := app.Run(append([]string{
+		"prover",
+		"--" + flags.L1WSEndpoint.Name, "ws://localhost:8546",
+		"--" + flags.L2WSEndpoint.Name, "ws://localhost:9546",
+		"--" + flags.L2AuthEndpoint.Name, "http://localhost:8551",
+		"--" + flags.JWTSecret.Name, jwtSecret,
+		"--" + flags.InboxAddress.Name, "0x00000000000000000000000000000000000000aa",
+		"--" + flags.TaikoAnchorAddress.Name, "0x00000000000000000000000000000000000000bb",
+		"--" + flags.RaikoHostEndpoint.Name, "http://raiko.host",
+	}, signerArgs...))
+	return cfg, err
 }
