@@ -233,6 +233,14 @@ func TestNewConfigFromCliContext_Signer(t *testing.T) {
 			wantErr: "invalid processorRemoteSignerAddress",
 		},
 		{
+			// It would pass the startup health check, and op-signer would refuse every signature.
+			name: "remote signer with the zero address",
+			args: slices.Concat(remote[:2], []string{
+				"--" + flags.ProcessorRemoteSignerAddress.Name, "0x0000000000000000000000000000000000000000",
+			}, remote[4:]),
+			wantErr: "invalid processorRemoteSignerAddress",
+		},
+		{
 			name:    "remote signer whose files do not exist",
 			args:    remote,
 			wantErr: "remote signer CA",
