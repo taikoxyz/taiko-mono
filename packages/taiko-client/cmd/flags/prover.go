@@ -3,6 +3,7 @@ package flags
 import (
 	"time"
 
+	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
 	"github.com/urfave/cli/v2"
 )
 
@@ -192,4 +193,4 @@ var ProverFlags = MergeFlags(CommonFlags, []cli.Flag{
 	SP1ProofPercentage,
 	ForceSGXProof,
 	SGXRethCompanionProof,
-}, signerFlags("PROVER", proverCategory), TxmgrFlags)
+}, opsigner.CLIFlags("PROVER", proverCategory), TxmgrFlags)

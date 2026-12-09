@@ -30,7 +30,6 @@ type Config struct {
 	ProposeBatchTxGasLimit  uint64
 	TxmgrConfigs            *txmgr.CLIConfig
 	PrivateTxmgrConfigs     *txmgr.CLIConfig
-	SignerIDTokenAudience   string
 }
 
 // NewConfigFromCliContext initializes a Config instance from
@@ -98,6 +97,5 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 			l1ProposerPrivKey,
 			c,
 		),
-		SignerIDTokenAudience: c.String(flags.SignerIDTokenAudienceFlagName),
 	}, nil
 }

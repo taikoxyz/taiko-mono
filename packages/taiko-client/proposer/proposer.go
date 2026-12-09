@@ -89,12 +89,10 @@ func (p *Proposer) InitFromConfig(
 
 	if txMgr == nil {
 		if txMgr, err = remotesigner.NewTxManager(
-			ctx,
 			"proposer",
 			log.Root(),
 			&metrics.TxMgrMetrics,
 			*cfg.TxmgrConfigs,
-			cfg.SignerIDTokenAudience,
 		); err != nil {
 			return err
 		}
@@ -106,12 +104,10 @@ func (p *Proposer) InitFromConfig(
 		cfg.PrivateTxmgrConfigs != nil &&
 		len(cfg.PrivateTxmgrConfigs.L1RPCURL) > 0 {
 		if privateTxMgr, err = remotesigner.NewTxManager(
-			ctx,
 			"privateMempoolProposer",
 			log.Root(),
 			&metrics.TxMgrMetrics,
 			*cfg.PrivateTxmgrConfigs,
-			cfg.SignerIDTokenAudience,
 		); err != nil {
 			return err
 		}

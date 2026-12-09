@@ -42,7 +42,6 @@ type Config struct {
 	BlockConfirmations            uint64
 	TxmgrConfigs                  *txmgr.CLIConfig
 	PrivateTxmgrConfigs           *txmgr.CLIConfig
-	SignerIDTokenAudience         string
 	ZKVMProofBufferSize           uint64
 	ForceBatchProvingInterval     time.Duration
 	ProofPollingInterval          time.Duration
@@ -154,7 +153,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 			l1ProverPrivKey,
 			c,
 		),
-		SignerIDTokenAudience:     c.String(flags.SignerIDTokenAudienceFlagName),
 		ZKVMProofBufferSize:       c.Uint64(flags.ZKVMBatchSize.Name),
 		ForceBatchProvingInterval: c.Duration(flags.ForceBatchProvingInterval.Name),
 		ProofPollingInterval:      c.Duration(flags.ProofPollingInterval.Name),

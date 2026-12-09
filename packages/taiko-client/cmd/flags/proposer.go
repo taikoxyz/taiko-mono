@@ -1,6 +1,7 @@
 package flags
 
 import (
+	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
 	"github.com/urfave/cli/v2"
 )
 
@@ -74,4 +75,4 @@ var ProposerFlags = MergeFlags(CommonFlags, []cli.Flag{
 	MinProposingInternal,
 	AllowZeroTipInterval,
 	MaxTxListsPerEpoch,
-}, signerFlags("PROPOSER", proposerCategory), TxmgrFlags)
+}, opsigner.CLIFlags("PROPOSER", proposerCategory), TxmgrFlags)

@@ -2,26 +2,19 @@ package remotesigner
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"encoding/base64"
-	"fmt"
 	"math/big"
-	"net/http"
 	"net/http/httptest"
-	"strings"
-	"sync"
+	"path/filepath"
 	"testing"
 	"time"
 
 	opcrypto "github.com/ethereum-optimism/optimism/op-service/crypto"
 	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
-	optls "github.com/ethereum-optimism/optimism/op-service/tls"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr/metrics"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/crypto/kzg4844"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rpc"
@@ -29,133 +22,50 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var testChainID = big.NewInt(1)
-
-// fakeSigner is an in-process remote signer that signs every eth_signTransaction request with key,
-// after tamper (when set) edits the request.
-type fakeSigner struct {
-	key    *ecdsa.PrivateKey
-	tamper func(*opsigner.TransactionArgs)
-}
-
-func (f *fakeSigner) SignTransaction(args opsigner.TransactionArgs) (hexutil.Bytes, error) {
-	if err := args.Check(); err != nil {
-		return nil, err
-	}
-	// Read the calldata from "data", the field name the remote signer contract uses.
-	args.Input = nil
-	if f.tamper != nil {
-		f.tamper(&args)
-	}
-	data, err := args.ToTransactionData()
-	if err != nil {
-		return nil, err
-	}
-	tx, err := types.SignNewTx(f.key, types.LatestSignerForChainID(testChainID), data)
-	if err != nil {
-		return nil, err
-	}
-	return tx.MarshalBinary()
-}
-
-type fakeHealth struct{}
-
-func (fakeHealth) Status() string { return "ok" }
-
 type fakeL1 struct{}
 
 func (fakeL1) ChainId() *hexutil.Big { return (*hexutil.Big)(testChainID) }
 
-// recordingServer serves a JSON-RPC server over HTTP and records the Authorization header of each request.
-type recordingServer struct {
-	url string
-
-	mu   sync.Mutex
-	auth []string
-}
-
-func (s *recordingServer) authHeaders() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]string(nil), s.auth...)
-}
-
-func startRPCServer(t *testing.T, services map[string]any) *recordingServer {
+func startFakeL1(t *testing.T) string {
 	t.Helper()
 	srv := rpc.NewServer()
-	for namespace, service := range services {
-		require.NoError(t, srv.RegisterName(namespace, service))
-	}
-	s := new(recordingServer)
-	httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.mu.Lock()
-		s.auth = append(s.auth, r.Header.Get("Authorization"))
-		s.mu.Unlock()
-		srv.ServeHTTP(w, r)
-	}))
+	require.NoError(t, srv.RegisterName("eth", fakeL1{}))
+	httpSrv := httptest.NewServer(srv)
 	t.Cleanup(httpSrv.Close)
 	t.Cleanup(srv.Stop)
-	s.url = httpSrv.URL
-	return s
+	return httpSrv.URL
 }
 
-func startFakeSigner(t *testing.T, f *fakeSigner) *recordingServer {
-	return startRPCServer(t, map[string]any{"eth": f, "health": fakeHealth{}})
-}
-
-// startFakeMetadata serves ID tokens for audience that expire expiresIn after they are issued, and
-// returns a function listing the tokens issued so far.
-func startFakeMetadata(t *testing.T, audience string, expiresIn time.Duration) func() []string {
-	t.Helper()
-	var (
-		mu     sync.Mutex
-		issued []string
-	)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/computeMetadata/v1/instance/service-accounts/default/identity" ||
-			r.URL.Query().Get("audience") != audience ||
-			r.URL.Query().Get("format") != "full" ||
-			r.Header.Get("Metadata-Flavor") != "Google" {
-			http.Error(w, "bad metadata request", http.StatusBadRequest)
-			return
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		payload := fmt.Sprintf(`{"exp":%d,"n":%d}`, time.Now().Add(expiresIn).Unix(), len(issued))
-		token := "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".sig"
-		issued = append(issued, token)
-		_, _ = fmt.Fprint(w, token)
-	}))
-	t.Cleanup(srv.Close)
-	t.Setenv("GCE_METADATA_HOST", strings.TrimPrefix(srv.URL, "http://"))
-	return func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]string(nil), issued...)
+func txmgrConfig(t *testing.T, signer opsigner.CLIConfig) txmgr.CLIConfig {
+	return txmgr.CLIConfig{
+		L1RPCURL:                  startFakeL1(t),
+		SignerCLIConfig:           signer,
+		SafeAbortNonceTooLowCount: txmgr.DefaultBatcherFlagValues.SafeAbortNonceTooLowCount,
+		FeeLimitMultiplier:        txmgr.DefaultBatcherFlagValues.FeeLimitMultiplier,
+		FeeLimitThresholdGwei:     txmgr.DefaultBatcherFlagValues.FeeLimitThresholdGwei,
+		MinBaseFeeGwei:            txmgr.DefaultBatcherFlagValues.MinBaseFeeGwei,
+		MinTipCapGwei:             txmgr.DefaultBatcherFlagValues.MinTipCapGwei,
+		ResubmissionTimeout:       txmgr.DefaultBatcherFlagValues.ResubmissionTimeout,
+		ReceiptQueryInterval:      time.Second,
+		NetworkTimeout:            time.Second,
+		TxNotInMempoolTimeout:     txmgr.DefaultBatcherFlagValues.TxNotInMempoolTimeout,
 	}
 }
 
-func remoteConfig(endpoint string, address common.Address) opsigner.CLIConfig {
-	return opsigner.CLIConfig{
-		Endpoint:  endpoint,
-		Address:   address.Hex(),
-		Headers:   http.Header{},
-		TLSConfig: optls.CLIConfig{Enabled: false},
-	}
+// newRemoteSigner builds the signer txmgr uses for a client of server presenting a fresh certificate.
+func newRemoteSigner(t *testing.T, server *signerServer, address common.Address) *txmgr.Config {
+	t.Helper()
+	certFile, keyFile := server.ca.newClientCert(t)
+	conf, err := newRemoteConfig(txmgrConfig(t, server.remoteConfig(address, certFile, keyFile)), log.Root())
+	require.NoError(t, err)
+	return conf
 }
 
-func newTestSigner(t *testing.T, endpoint string, address common.Address, audience string) *signer {
-	t.Helper()
-	s, err := newSigner(log.Root(), remoteConfig(endpoint, address), audience, testChainID)
-	require.NoError(t, err)
-	return s
-}
-
-func newKey(t *testing.T) (*ecdsa.PrivateKey, common.Address) {
-	t.Helper()
-	key, err := crypto.GenerateKey()
-	require.NoError(t, err)
-	return key, crypto.PubkeyToAddress(key.PublicKey)
+// sign calls the signer the way txmgr does, with a context bounded by the network timeout.
+func sign(conf *txmgr.Config, tx *types.Transaction) (*types.Transaction, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), conf.NetworkTimeout)
+	defer cancel()
+	return conf.Signer(ctx, conf.From, tx)
 }
 
 func dynamicFeeTx() *types.Transaction {
@@ -196,14 +106,14 @@ func blobTx() *types.Transaction {
 
 func TestSignTransactionMatchesLocalKey(t *testing.T) {
 	key, address := newKey(t)
-	remote := newTestSigner(t, startFakeSigner(t, &fakeSigner{key: key}).url, address, "")
+	remote := newRemoteSigner(t, startSignerServer(t, newTestCA(t), &fakeSigner{key: key}), address)
 	local := opcrypto.PrivateKeySignerFn(key, testChainID)
 
 	for name, tx := range map[string]*types.Transaction{"eip1559": dynamicFeeTx(), "eip4844": blobTx()} {
 		t.Run(name, func(t *testing.T) {
 			want, err := local(address, tx)
 			require.NoError(t, err)
-			got, err := remote.signTransaction(context.Background(), address, tx)
+			got, err := sign(remote, tx)
 			require.NoError(t, err)
 
 			wantBytes, err := want.MarshalBinary()
@@ -227,80 +137,94 @@ func TestSignTransactionRejectsMismatchedResponse(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			remote := newTestSigner(t, startFakeSigner(t, fake).url, address, "")
+			remote := newRemoteSigner(t, startSignerServer(t, newTestCA(t), fake), address)
 			for _, tx := range []*types.Transaction{dynamicFeeTx(), blobTx()} {
-				_, err := remote.signTransaction(context.Background(), address, tx)
+				_, err := sign(remote, tx)
 				require.Error(t, err)
 			}
 		})
 	}
 }
 
-func TestSignTransactionIDTokenAuth(t *testing.T) {
+func TestRemoteSignerNeedsTrustedClientCertificate(t *testing.T) {
 	key, address := newKey(t)
+	server := startSignerServer(t, newTestCA(t), &fakeSigner{key: key})
 
-	t.Run("audience set", func(t *testing.T) {
-		const audience = "https://signer.example.com"
-		issued := startFakeMetadata(t, audience, time.Hour)
-		server := startFakeSigner(t, &fakeSigner{key: key})
-		remote := newTestSigner(t, server.url, address, audience)
-
-		for range 2 {
-			_, err := remote.signTransaction(context.Background(), address, dynamicFeeTx())
-			require.NoError(t, err)
-		}
-		tokens := issued()
-		require.Len(t, tokens, 1)
-		require.Equal(t, []string{"Bearer " + tokens[0], "Bearer " + tokens[0]}, server.authHeaders())
+	t.Run("no client certificate", func(t *testing.T) {
+		dir := t.TempDir()
+		certFile, keyFile := filepath.Join(dir, "missing.crt"), filepath.Join(dir, "missing.key")
+		_, err := newRemoteConfig(txmgrConfig(t, server.remoteConfig(address, certFile, keyFile)), log.Root())
+		require.ErrorContains(t, err, "load remote signer client certificate")
 	})
 
-	t.Run("no audience", func(t *testing.T) {
-		server := startFakeSigner(t, &fakeSigner{key: key})
-		remote := newTestSigner(t, server.url, address, "")
-
-		_, err := remote.signTransaction(context.Background(), address, dynamicFeeTx())
-		require.NoError(t, err)
-		require.Equal(t, []string{""}, server.authHeaders())
+	t.Run("certificate from another CA", func(t *testing.T) {
+		certFile, keyFile := newTestCA(t).newClientCert(t)
+		_, err := newRemoteConfig(txmgrConfig(t, server.remoteConfig(address, certFile, keyFile)), log.Root())
+		require.ErrorContains(t, err, "failed to create the signer client")
 	})
 }
 
-func TestIDTokenRefreshedNearExpiry(t *testing.T) {
-	const audience = "https://signer.example.com"
-	issued := startFakeMetadata(t, audience, 4*time.Minute)
-	source := newIDTokenSource(audience)
+func TestRemoteSignerPresentsRotatedCertificate(t *testing.T) {
+	key, address := newKey(t)
+	ca := newTestCA(t)
+	server := startSignerServer(t, ca, &fakeSigner{key: key})
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	first := ca.issue(t, certFile, keyFile, "client")
+	remote, err := newRemoteConfig(txmgrConfig(t, server.remoteConfig(address, certFile, keyFile)), log.Root())
+	require.NoError(t, err)
 
-	var headers []string
-	for range 2 {
-		h := http.Header{}
-		require.NoError(t, source.setAuthHeader(h))
-		headers = append(headers, h.Get("Authorization"))
-	}
-	tokens := issued()
-	require.Len(t, tokens, 2)
-	require.Equal(t, []string{"Bearer " + tokens[0], "Bearer " + tokens[1]}, headers)
+	_, err = sign(remote, dynamicFeeTx())
+	require.NoError(t, err)
+	require.Equal(t, first, server.lastSerial())
+
+	rotated := ca.issue(t, certFile, keyFile, "client")
+	require.Eventually(t, func() bool {
+		_, err := sign(remote, dynamicFeeTx())
+		return err == nil && server.lastSerial().Cmp(rotated) == 0
+	}, 15*time.Second, 250*time.Millisecond)
+}
+
+func TestRemoteSignerCallsHaveDeadline(t *testing.T) {
+	key, address := newKey(t)
+
+	t.Run("signing", func(t *testing.T) {
+		server := startSignerServer(t, newTestCA(t), &fakeSigner{key: key})
+		remote := newRemoteSigner(t, server, address)
+		server.hang.Store(true)
+
+		start := time.Now()
+		_, err := sign(remote, dynamicFeeTx())
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Less(t, time.Since(start), remote.NetworkTimeout+time.Second)
+	})
+
+	t.Run("startup health_status", func(t *testing.T) {
+		server := startSignerServer(t, newTestCA(t), &fakeSigner{key: key})
+		server.hang.Store(true)
+		certFile, keyFile := server.ca.newClientCert(t)
+
+		start := time.Now()
+		_, err := newRemoteConfig(txmgrConfig(t, server.remoteConfig(address, certFile, keyFile)), log.Root())
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		// op-service's signer client gives health_status 3 seconds.
+		require.Less(t, time.Since(start), 5*time.Second)
+	})
 }
 
 func TestNewTxManagerSignsAsConfiguredAddress(t *testing.T) {
 	key, address := newKey(t)
-	l1 := startRPCServer(t, map[string]any{"eth": fakeL1{}})
-	signerServer := startFakeSigner(t, &fakeSigner{key: key})
+	fake := &fakeSigner{key: key}
+	server := startSignerServer(t, newTestCA(t), fake)
+	certFile, keyFile := server.ca.newClientCert(t)
 
-	cfg := txmgr.CLIConfig{
-		L1RPCURL:                  l1.url,
-		SignerCLIConfig:           remoteConfig(signerServer.url, address),
-		SafeAbortNonceTooLowCount: txmgr.DefaultBatcherFlagValues.SafeAbortNonceTooLowCount,
-		FeeLimitMultiplier:        txmgr.DefaultBatcherFlagValues.FeeLimitMultiplier,
-		FeeLimitThresholdGwei:     txmgr.DefaultBatcherFlagValues.FeeLimitThresholdGwei,
-		MinBaseFeeGwei:            txmgr.DefaultBatcherFlagValues.MinBaseFeeGwei,
-		MinTipCapGwei:             txmgr.DefaultBatcherFlagValues.MinTipCapGwei,
-		ResubmissionTimeout:       txmgr.DefaultBatcherFlagValues.ResubmissionTimeout,
-		ReceiptQueryInterval:      time.Second,
-		NetworkTimeout:            txmgr.DefaultBatcherFlagValues.NetworkTimeout,
-		TxNotInMempoolTimeout:     txmgr.DefaultBatcherFlagValues.TxNotInMempoolTimeout,
-	}
-	txMgr, err := NewTxManager(context.Background(), "test", log.Root(), new(metrics.NoopTxMetrics), cfg, "")
+	txMgr, err := NewTxManager(
+		"test",
+		log.Root(),
+		new(metrics.NoopTxMetrics),
+		txmgrConfig(t, server.remoteConfig(address, certFile, keyFile)),
+	)
 	require.NoError(t, err)
 	require.Equal(t, address, txMgr.From())
-	// The startup health_status check reached the signer.
-	require.Len(t, signerServer.authHeaders(), 1)
+	require.EqualValues(t, 1, fake.health.Load())
 }

@@ -119,7 +119,6 @@ func TestNewConfigFromCliContextL1Signer(t *testing.T) {
 	remote := []string{
 		"--" + opsigner.EndpointFlagName, endpoint,
 		"--" + opsigner.AddressFlagName, "0x00000000000000000000000000000000000000cc",
-		"--" + flags.SignerIDTokenAudienceFlagName, endpoint,
 	}
 	key := []string{"--" + flags.L1ProposerPrivKey.Name, encoding.GoldenTouchPrivKey}
 
@@ -127,7 +126,6 @@ func TestNewConfigFromCliContextL1Signer(t *testing.T) {
 		cfg, err := newConfigFromProposerFlags(t, remote...)
 		require.NoError(t, err)
 		require.Nil(t, cfg.L1ProposerPrivKey)
-		require.Equal(t, endpoint, cfg.SignerIDTokenAudience)
 		for _, txmgrCfg := range []*txmgr.CLIConfig{cfg.TxmgrConfigs, cfg.PrivateTxmgrConfigs} {
 			require.Empty(t, txmgrCfg.PrivateKey)
 			require.Equal(t, endpoint, txmgrCfg.SignerCLIConfig.Endpoint)
@@ -142,6 +140,11 @@ func TestNewConfigFromCliContextL1Signer(t *testing.T) {
 	t.Run("neither", func(t *testing.T) {
 		_, err := newConfigFromProposerFlags(t)
 		require.ErrorContains(t, err, "must be set")
+	})
+
+	t.Run("endpoint without address", func(t *testing.T) {
+		_, err := newConfigFromProposerFlags(t, remote[:2]...)
+		require.ErrorContains(t, err, "must both be set")
 	})
 }
 

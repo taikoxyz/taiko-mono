@@ -3,6 +3,7 @@ package flags
 import (
 	"crypto/ecdsa"
 	"fmt"
+	"net/url"
 
 	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
@@ -13,28 +14,49 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/flags"
 )
 
-// ReadL1PrivKey reads how one L1 key role signs: with the private key in privKeyFlag, or through the
-// remote signer flags. Exactly one of the two must be set. The key is nil when the role signs remotely.
-func ReadL1PrivKey(c *cli.Context, privKeyFlag string) (*ecdsa.PrivateKey, error) {
+// ReadSigner reads how one key role signs: with the private key in keyFlag, or through the remote
+// signer of the --signer.* flags, which needs an https endpoint, mutual TLS and a nonzero address.
+// Setting both is an error. It returns the private key (nil for a remote signer) and the address that
+// signs, or a nil key and the zero address when neither is set.
+func ReadSigner(c *cli.Context, keyFlag string) (*ecdsa.PrivateKey, common.Address, error) {
+	key := c.String(keyFlag)
 	remote := opsigner.ReadCLIConfig(c)
 	if err := remote.Check(); err != nil {
-		return nil, err
+		return nil, common.Address{}, err
 	}
-	key := c.String(privKeyFlag)
 	switch {
 	case key != "" && remote.Enabled():
-		return nil, fmt.Errorf("--%s and --%s cannot both be set", privKeyFlag, opsigner.EndpointFlagName)
+		return nil, common.Address{}, fmt.Errorf("--%s and --%s cannot both be set", keyFlag, opsigner.EndpointFlagName)
 	case remote.Enabled():
-		if !common.IsHexAddress(remote.Address) {
-			return nil, fmt.Errorf("invalid --%s: %s", opsigner.AddressFlagName, remote.Address)
+		address := common.HexToAddress(remote.Address)
+		if !common.IsHexAddress(remote.Address) || address == (common.Address{}) {
+			return nil, common.Address{}, fmt.Errorf("invalid --%s: %q", opsigner.AddressFlagName, remote.Address)
 		}
-		return nil, nil
-	case key == "":
-		return nil, fmt.Errorf("either --%s or --%s must be set", privKeyFlag, opsigner.EndpointFlagName)
-	case c.String(flags.SignerIDTokenAudienceFlagName) != "":
-		return nil, fmt.Errorf("--%s needs --%s", flags.SignerIDTokenAudienceFlagName, opsigner.EndpointFlagName)
+		endpoint, err := url.Parse(remote.Endpoint)
+		if err != nil || endpoint.Scheme != "https" || !remote.TLSConfig.Enabled {
+			return nil, common.Address{}, fmt.Errorf(
+				"the remote signer needs an https --%s and --signer.tls.enabled", opsigner.EndpointFlagName,
+			)
+		}
+		return nil, address, nil
+	case key != "":
+		privKey, err := crypto.ToECDSA(common.FromHex(key))
+		if err != nil {
+			return nil, common.Address{}, err
+		}
+		return privKey, crypto.PubkeyToAddress(privKey.PublicKey), nil
 	}
-	return crypto.ToECDSA(common.FromHex(key))
+	return nil, common.Address{}, nil
+}
+
+// ReadL1PrivKey is ReadSigner for an L1 key role, which must set one of the two. The key is nil when
+// the role signs remotely.
+func ReadL1PrivKey(c *cli.Context, privKeyFlag string) (*ecdsa.PrivateKey, error) {
+	key, address, err := ReadSigner(c, privKeyFlag)
+	if err == nil && address == (common.Address{}) {
+		err = fmt.Errorf("either --%s or --%s must be set", privKeyFlag, opsigner.EndpointFlagName)
+	}
+	return key, err
 }
 
 // InitTxmgrConfigsFromCli initializes the transaction manager configs from the command line flags.
