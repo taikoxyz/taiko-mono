@@ -100,6 +100,9 @@ impl Config {
                     key.parse().map_err(|_| eyre!("invalid PRIVATE_KEY"))?;
                 Ok(signer.into())
             }
+            (None, Some(_), Some(address), Some(_), Some(_), Some(_)) if address.is_zero() => {
+                Err(eyre!("REMOTE_SIGNER_ADDRESS must not be the zero address"))
+            }
             (None, Some(endpoint), Some(address), Some(ca), Some(cert), Some(key)) => {
                 let tls = TlsFiles { ca: ca.clone(), cert: cert.clone(), key: key.clone() };
                 Ok(RemoteSigner::connect(endpoint.clone(), address, tls).await?.into())
@@ -274,5 +277,24 @@ mod tests {
             let err = config_with_signer(&args).l1_signer().await.expect_err("must be rejected");
             assert!(err.to_string().starts_with("set either PRIVATE_KEY"), "{args:?}: {err}");
         }
+    }
+
+    #[tokio::test]
+    async fn l1_signer_rejects_zero_remote_signer_address() {
+        let args = [
+            "--remote-signer-url",
+            "https://localhost:9",
+            "--remote-signer-address",
+            "0x0000000000000000000000000000000000000000",
+            "--remote-signer-tls-ca",
+            "ca.crt",
+            "--remote-signer-tls-cert",
+            "tls.crt",
+            "--remote-signer-tls-key",
+            "tls.key",
+        ];
+
+        let err = config_with_signer(&args).l1_signer().await.expect_err("must be rejected");
+        assert_eq!(err.to_string(), "REMOTE_SIGNER_ADDRESS must not be the zero address");
     }
 }
