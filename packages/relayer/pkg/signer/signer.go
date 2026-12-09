@@ -1,23 +1,36 @@
 // Package signer signs the transactions of one relayer key role, either with a private key held in
-// process or through a remote JSON-RPC signer.
+// process or through a remote JSON-RPC signer such as op-signer.
 package signer
 
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
+	"net/http"
+	"net/url"
+	"os"
+	"time"
 
 	opcrypto "github.com/ethereum-optimism/optimism/op-service/crypto"
 	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
+	"github.com/ethereum-optimism/optimism/op-service/tls/certman"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rpc"
 )
+
+// callTimeout bounds each call to a remote signer: connecting, the TLS handshake, the request and
+// the response together.
+const callTimeout = 10 * time.Second
 
 // errBadSignedTx means the remote signer answered with something other than the requested
 // transaction signed by the configured address. Such an answer is never returned to the caller.
@@ -30,6 +43,14 @@ type Signer struct {
 	ForChain opcrypto.SignerFactory
 }
 
+// TLSFiles are the PEM files of the connection to a remote signer: the CA that issued the signer's
+// server certificate, and the client certificate and key the signer identifies this process by.
+type TLSFiles struct {
+	CA   string
+	Cert string
+	Key  string
+}
+
 // NewLocal signs with key in process.
 func NewLocal(key *ecdsa.PrivateKey) *Signer {
 	return &Signer{
@@ -40,18 +61,57 @@ func NewLocal(key *ecdsa.PrivateKey) *Signer {
 	}
 }
 
-// NewRemote signs through eth_signTransaction on the JSON-RPC signer at endpoint, which signs as
-// address. With an idTokenAudience, every request carries a Google ID token for that audience.
-// An http or https endpoint is not contacted until the first transaction is signed.
-func NewRemote(endpoint string, address common.Address, idTokenAudience string) (*Signer, error) {
-	var opts []rpc.ClientOption
-	if idTokenAudience != "" {
-		opts = append(opts, rpc.WithHTTPAuth(newIDTokenSource(idTokenAudience).authorize))
+// NewRemote signs through eth_signTransaction on the JSON-RPC signer at the https endpoint, which
+// signs as address. The connection trusts only files.CA and presents the client certificate in
+// files; when those files are replaced, new connections present the new certificate. NewRemote
+// fails unless the signer answers health_status.
+func NewRemote(ctx context.Context, endpoint string, address common.Address, files TLSFiles) (*Signer, error) {
+	if u, err := url.Parse(endpoint); err != nil || u.Scheme != "https" {
+		return nil, fmt.Errorf("remote signer endpoint %q is not an https URL", endpoint)
 	}
 
-	client, err := rpc.DialOptions(context.Background(), endpoint, opts...)
+	caPEM, err := os.ReadFile(files.CA)
+	if err != nil {
+		return nil, fmt.Errorf("remote signer CA: %w", err)
+	}
+
+	rootCAs := x509.NewCertPool()
+	if !rootCAs.AppendCertsFromPEM(caPEM) {
+		return nil, fmt.Errorf("remote signer CA %s holds no PEM certificate", files.CA)
+	}
+
+	// certman reloads the certificate and key a few seconds after either file changes.
+	certs, err := certman.New(log.NewLogger(slog.Default().Handler()), files.Cert, files.Key)
+	if err != nil {
+		return nil, fmt.Errorf("remote signer client certificate: %w", err)
+	}
+
+	if err := certs.Watch(); err != nil {
+		return nil, fmt.Errorf("remote signer client certificate: %w", err)
+	}
+
+	client, err := rpc.DialOptions(ctx, endpoint, rpc.WithHTTPClient(&http.Client{
+		Timeout: callTimeout,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS13,
+			RootCAs:    rootCAs,
+			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				// certman has no certificate until a load succeeds, and tls panics on a nil one.
+				cert, _ := certs.GetClientCertificate(nil)
+				if cert == nil {
+					return nil, fmt.Errorf("no client certificate loaded from %s and %s", files.Cert, files.Key)
+				}
+
+				return cert, nil
+			},
+		}},
+	}))
 	if err != nil {
 		return nil, fmt.Errorf("remote signer: %w", err)
+	}
+
+	if err := client.CallContext(ctx, nil, "health_status"); err != nil {
+		return nil, fmt.Errorf("remote signer health_status: %w", err)
 	}
 
 	return &Signer{

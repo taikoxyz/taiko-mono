@@ -9,14 +9,14 @@ import (
 var (
 	ProcessorPrivateKey = &cli.StringFlag{
 		Name:     "processorPrivateKey",
-		Usage:    "Private key to process messages on the destination chain. Set this or processorRemoteSignerEndpoint",
+		Usage:    "Private key to process messages on the destination chain. Set this or the processorRemoteSigner flags",
 		Category: processorCategory,
 		EnvVars:  []string{"PROCESSOR_PRIVATE_KEY"},
 	}
 	ProcessorRemoteSignerEndpoint = &cli.StringFlag{
 		Name: "processorRemoteSignerEndpoint",
-		Usage: "JSON-RPC endpoint of a remote signer that signs the processor's transactions with " +
-			"eth_signTransaction, in place of processorPrivateKey",
+		Usage: "https JSON-RPC endpoint of a remote signer, such as op-signer, that signs the processor's " +
+			"transactions with eth_signTransaction, in place of processorPrivateKey",
 		Category: processorCategory,
 		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_ENDPOINT"},
 	}
@@ -26,12 +26,24 @@ var (
 		Category: processorCategory,
 		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_ADDRESS"},
 	}
-	ProcessorRemoteSignerIDTokenAudience = &cli.StringFlag{
-		Name: "processorRemoteSignerIdTokenAudience",
-		Usage: "When set, every request to the remote signer carries a Google ID token for this audience, " +
-			"fetched from the instance metadata server",
+	ProcessorRemoteSignerTLSCA = &cli.StringFlag{
+		Name:     "processorRemoteSignerTlsCa",
+		Usage:    "PEM file of the CA that issued the remote signer's server certificate, the only CA trusted for it",
 		Category: processorCategory,
-		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_ID_TOKEN_AUDIENCE"},
+		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_TLS_CA"},
+	}
+	ProcessorRemoteSignerTLSCert = &cli.StringFlag{
+		Name: "processorRemoteSignerTlsCert",
+		Usage: "PEM file of the client certificate presented to the remote signer, which identifies the " +
+			"processor by its first DNS SAN. It is reloaded a few seconds after it changes",
+		Category: processorCategory,
+		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_TLS_CERT"},
+	}
+	ProcessorRemoteSignerTLSKey = &cli.StringFlag{
+		Name:     "processorRemoteSignerTlsKey",
+		Usage:    "PEM file of the private key of processorRemoteSignerTlsCert",
+		Category: processorCategory,
+		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_TLS_KEY"},
 	}
 	DestTaikoAddress = &cli.StringFlag{
 		Name:     "destTaikoAddress",
@@ -181,7 +193,9 @@ var ProcessorFlags = MergeFlags(CommonFlags, QueueFlags, TxmgrFlags, []cli.Flag{
 	ProcessorPrivateKey,
 	ProcessorRemoteSignerEndpoint,
 	ProcessorRemoteSignerAddress,
-	ProcessorRemoteSignerIDTokenAudience,
+	ProcessorRemoteSignerTLSCA,
+	ProcessorRemoteSignerTLSCert,
+	ProcessorRemoteSignerTLSKey,
 	// optional
 	HeaderSyncInterval,
 	Confirmations,

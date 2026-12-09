@@ -220,14 +220,32 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	}, nil
 }
 
+// processorRemoteSignerFlags configure the processor's remote signer, which needs all of them.
+var processorRemoteSignerFlags = []*cli.StringFlag{
+	flags.ProcessorRemoteSignerEndpoint,
+	flags.ProcessorRemoteSignerAddress,
+	flags.ProcessorRemoteSignerTLSCA,
+	flags.ProcessorRemoteSignerTLSCert,
+	flags.ProcessorRemoteSignerTLSKey,
+}
+
 // newProcessorSigner returns the signer that exactly one of processorPrivateKey and the
-// processorRemoteSigner flags configures.
+// processorRemoteSigner flags configures. A remote signer must answer before the processor starts.
 func newProcessorSigner(c *cli.Context) (*signer.Signer, error) {
 	privateKey := c.String(flags.ProcessorPrivateKey.Name)
-	endpoint := c.String(flags.ProcessorRemoteSignerEndpoint.Name)
 	address := c.String(flags.ProcessorRemoteSignerAddress.Name)
-	audience := c.String(flags.ProcessorRemoteSignerIDTokenAudience.Name)
-	remote := endpoint != "" || address != "" || audience != ""
+
+	var remoteNames, missing []string
+
+	for _, f := range processorRemoteSignerFlags {
+		remoteNames = append(remoteNames, f.Name)
+
+		if c.String(f.Name) == "" {
+			missing = append(missing, f.Name)
+		}
+	}
+
+	remote := len(missing) < len(processorRemoteSignerFlags)
 
 	switch {
 	case privateKey != "" && remote:
@@ -241,19 +259,24 @@ func newProcessorSigner(c *cli.Context) (*signer.Signer, error) {
 		}
 
 		return signer.NewLocal(key), nil
-	case remote:
-		if endpoint == "" || !common.IsHexAddress(address) {
-			return nil, fmt.Errorf(
-				"a remote signer needs %s and a valid %s",
-				flags.ProcessorRemoteSignerEndpoint.Name,
-				flags.ProcessorRemoteSignerAddress.Name,
-			)
-		}
-
-		return signer.NewRemote(endpoint, common.HexToAddress(address), audience)
-	default:
+	case !remote:
 		return nil, fmt.Errorf(
-			"set %s or %s", flags.ProcessorPrivateKey.Name, flags.ProcessorRemoteSignerEndpoint.Name,
+			"set %s, or all of %s", flags.ProcessorPrivateKey.Name, strings.Join(remoteNames, ", "),
+		)
+	case len(missing) > 0:
+		return nil, fmt.Errorf("a remote signer also needs %s", strings.Join(missing, ", "))
+	case !common.IsHexAddress(address):
+		return nil, fmt.Errorf("invalid %s %q", flags.ProcessorRemoteSignerAddress.Name, address)
+	default:
+		return signer.NewRemote(
+			c.Context,
+			c.String(flags.ProcessorRemoteSignerEndpoint.Name),
+			common.HexToAddress(address),
+			signer.TLSFiles{
+				CA:   c.String(flags.ProcessorRemoteSignerTLSCA.Name),
+				Cert: c.String(flags.ProcessorRemoteSignerTLSCert.Name),
+				Key:  c.String(flags.ProcessorRemoteSignerTLSKey.Name),
+			},
 		)
 	}
 }

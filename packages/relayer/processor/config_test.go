@@ -186,61 +186,65 @@ func TestNewConfigFromCliContext_Signer(t *testing.T) {
 	key, err := crypto.HexToECDSA(dummyEcdsaKey)
 	require.NoError(t, err)
 
-	remoteAddr := "0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
+	localKey := []string{"--" + flags.ProcessorPrivateKey.Name, dummyEcdsaKey}
+
+	// remote is a complete remote signer config whose files do not exist. Its flags are in the order
+	// of processorRemoteSignerFlags.
 	remote := []string{
-		"--" + flags.ProcessorRemoteSignerEndpoint.Name, "http://localhost:9000",
-		"--" + flags.ProcessorRemoteSignerAddress.Name, remoteAddr,
+		"--" + flags.ProcessorRemoteSignerEndpoint.Name, "https://127.0.0.1:1",
+		"--" + flags.ProcessorRemoteSignerAddress.Name, "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+		"--" + flags.ProcessorRemoteSignerTLSCA.Name, "missing/ca.crt",
+		"--" + flags.ProcessorRemoteSignerTLSCert.Name, "missing/tls.crt",
+		"--" + flags.ProcessorRemoteSignerTLSKey.Name, "missing/tls.key",
 	}
 
-	tests := []struct {
+	type signerCase struct {
 		name        string
 		args        []string
 		wantAddress common.Address
 		wantErr     string
-	}{
+	}
+
+	tests := []signerCase{
 		{
 			name:        "local key",
-			args:        []string{"--" + flags.ProcessorPrivateKey.Name, dummyEcdsaKey},
+			args:        localKey,
 			wantAddress: crypto.PubkeyToAddress(key.PublicKey),
 		},
 		{
-			name:        "remote signer",
-			args:        remote,
-			wantAddress: common.HexToAddress(remoteAddr),
-		},
-		{
-			name: "remote signer with an ID token audience",
-			args: append(slices.Clone(remote),
-				"--"+flags.ProcessorRemoteSignerIDTokenAudience.Name, "https://signer.example"),
-			wantAddress: common.HexToAddress(remoteAddr),
-		},
-		{
 			name:    "both a key and a remote signer",
-			args:    append([]string{"--" + flags.ProcessorPrivateKey.Name, dummyEcdsaKey}, remote...),
+			args:    append(slices.Clone(localKey), remote...),
 			wantErr: "not both",
 		},
 		{
-			name: "a key and only a remote signer audience",
-			args: []string{
-				"--" + flags.ProcessorPrivateKey.Name, dummyEcdsaKey,
-				"--" + flags.ProcessorRemoteSignerIDTokenAudience.Name, "https://signer.example",
-			},
+			name:    "a key and one remote signer flag",
+			args:    append(slices.Clone(localKey), remote[8:]...),
 			wantErr: "not both",
 		},
 		{
 			name:    "neither a key nor a remote signer",
-			wantErr: "set processorPrivateKey or processorRemoteSignerEndpoint",
+			wantErr: "set processorPrivateKey, or all of processorRemoteSignerEndpoint",
 		},
 		{
-			name:    "remote signer without an address",
-			args:    remote[:2],
-			wantErr: "a remote signer needs",
+			name: "remote signer with an invalid address",
+			args: slices.Concat(remote[:2], []string{
+				"--" + flags.ProcessorRemoteSignerAddress.Name, "0x1234",
+			}, remote[4:]),
+			wantErr: "invalid processorRemoteSignerAddress",
 		},
 		{
-			name:    "remote signer address without an endpoint",
-			args:    remote[2:],
-			wantErr: "a remote signer needs",
+			name:    "remote signer whose files do not exist",
+			args:    remote,
+			wantErr: "remote signer CA",
 		},
+	}
+
+	for i, f := range processorRemoteSignerFlags {
+		tests = append(tests, signerCase{
+			name:    "remote signer without " + f.Name,
+			args:    slices.Delete(slices.Clone(remote), 2*i, 2*i+2),
+			wantErr: "a remote signer also needs " + f.Name,
+		})
 	}
 
 	for _, tt := range tests {
