@@ -9,10 +9,29 @@ import (
 var (
 	ProcessorPrivateKey = &cli.StringFlag{
 		Name:     "processorPrivateKey",
-		Usage:    "Private key to process messages on the destination chain",
-		Required: true,
+		Usage:    "Private key to process messages on the destination chain. Set this or processorRemoteSignerEndpoint",
 		Category: processorCategory,
 		EnvVars:  []string{"PROCESSOR_PRIVATE_KEY"},
+	}
+	ProcessorRemoteSignerEndpoint = &cli.StringFlag{
+		Name: "processorRemoteSignerEndpoint",
+		Usage: "JSON-RPC endpoint of a remote signer that signs the processor's transactions with " +
+			"eth_signTransaction, in place of processorPrivateKey",
+		Category: processorCategory,
+		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_ENDPOINT"},
+	}
+	ProcessorRemoteSignerAddress = &cli.StringFlag{
+		Name:     "processorRemoteSignerAddress",
+		Usage:    "Address the remote signer signs the processor's transactions as",
+		Category: processorCategory,
+		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_ADDRESS"},
+	}
+	ProcessorRemoteSignerIDTokenAudience = &cli.StringFlag{
+		Name: "processorRemoteSignerIdTokenAudience",
+		Usage: "When set, every request to the remote signer carries a Google ID token for this audience, " +
+			"fetched from the instance metadata server",
+		Category: processorCategory,
+		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_ID_TOKEN_AUDIENCE"},
 	}
 	DestTaikoAddress = &cli.StringFlag{
 		Name:     "destTaikoAddress",
@@ -160,6 +179,9 @@ var ProcessorFlags = MergeFlags(CommonFlags, QueueFlags, TxmgrFlags, []cli.Flag{
 	DestERC20VaultAddress,
 	DestTaikoAddress,
 	ProcessorPrivateKey,
+	ProcessorRemoteSignerEndpoint,
+	ProcessorRemoteSignerAddress,
+	ProcessorRemoteSignerIDTokenAudience,
 	// optional
 	HeaderSyncInterval,
 	Confirmations,

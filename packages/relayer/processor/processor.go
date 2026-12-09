@@ -2,7 +2,6 @@ package processor
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +42,7 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/queue"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/repo"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/rpcclient"
+	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/signer"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/utils"
 )
 
@@ -76,8 +76,6 @@ type Processor struct {
 	srcEthClient  ethClient
 	destEthClient ethClient
 	srcCaller     relayer.Caller
-
-	ecdsaKey *ecdsa.PrivateKey
 
 	srcSignalService relayer.SignalService
 
@@ -240,15 +238,6 @@ func InitFromConfig(ctx context.Context, p *Processor, cfg *Config) error {
 		return err
 	}
 
-	publicKey := cfg.ProcessorPrivateKey.Public()
-
-	publicKeyECDSA, ok := publicKey.(*ecdsa.PublicKey)
-	if !ok {
-		return errors.New("unable to convert public key")
-	}
-
-	relayerAddr := crypto.PubkeyToAddress(*publicKeyECDSA)
-
 	var taikoL2 *taikol2.TaikoL2
 	if cfg.EnableTaikoL2 {
 		taikoL2, err = taikol2.NewTaikoL2(cfg.DestTaikoAddress, destEthClient)
@@ -291,7 +280,7 @@ func InitFromConfig(ctx context.Context, p *Processor, cfg *Config) error {
 		)
 	}
 
-	txmgrConfig, err := txmgr.NewConfig(*cfg.TxmgrConfigs, log.Root())
+	txmgrConfig, err := newTxmgrConfig(*cfg.TxmgrConfigs, cfg.ProcessorSigner)
 	if err != nil {
 		return err
 	}
@@ -353,8 +342,7 @@ func InitFromConfig(ctx context.Context, p *Processor, cfg *Config) error {
 	p.destERC20Vault = destERC20Vault
 	p.destERC721Vault = destERC721Vault
 
-	p.ecdsaKey = cfg.ProcessorPrivateKey
-	p.relayerAddr = relayerAddr
+	p.relayerAddr = cfg.ProcessorSigner.Address
 
 	p.profitableOnly = cfg.ProfitableOnly
 
@@ -387,6 +375,30 @@ func InitFromConfig(ctx context.Context, p *Processor, cfg *Config) error {
 	slog.Info("minFeeToProcess", "minFeeToProcess", p.minFeeToProcess)
 
 	return nil
+}
+
+// newTxmgrConfig builds the transaction manager's config with s as its signer, so it sends from
+// s.Address whether that key is held in process or by a remote signer.
+//
+// txmgr.NewConfig only builds a signer from a key it is given, and fails without one. It is given
+// a throwaway key, and the signer it builds from that is replaced before anything is signed.
+func newTxmgrConfig(cliConfig txmgr.CLIConfig, s *signer.Signer) (*txmgr.Config, error) {
+	throwaway, err := crypto.GenerateKey()
+	if err != nil {
+		return nil, err
+	}
+
+	cliConfig.PrivateKey = common.Bytes2Hex(crypto.FromECDSA(throwaway))
+
+	txmgrConfig, err := txmgr.NewConfig(cliConfig, log.Root())
+	if err != nil {
+		return nil, err
+	}
+
+	txmgrConfig.Signer = s.ForChain(txmgrConfig.ChainID)
+	txmgrConfig.From = s.Address
+
+	return txmgrConfig, nil
 }
 
 // dialPrivateSenders opens a client for each private endpoint, preserving the configured failover

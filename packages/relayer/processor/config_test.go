@@ -1,10 +1,12 @@
 package processor
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
@@ -154,6 +156,11 @@ func TestNewConfigFromCliContext_PrivKeyError(t *testing.T) {
 // baseProcessorArgs returns the arguments every processor config needs, so a test can append the
 // flags it actually cares about.
 func baseProcessorArgs(name string) []string {
+	return append(processorArgsWithoutSigner(name), "--"+flags.ProcessorPrivateKey.Name, dummyEcdsaKey)
+}
+
+// processorArgsWithoutSigner is baseProcessorArgs without the flags that configure the signer.
+func processorArgsWithoutSigner(name string) []string {
 	return []string{
 		name,
 		"--" + flags.DatabaseUsername.Name, "dbuser",
@@ -172,7 +179,90 @@ func baseProcessorArgs(name string) []string {
 		"--" + flags.DestERC20VaultAddress.Name, destBridgeAddr,
 		"--" + flags.DestERC1155VaultAddress.Name, destBridgeAddr,
 		"--" + flags.DestTaikoAddress.Name, destBridgeAddr,
-		"--" + flags.ProcessorPrivateKey.Name, dummyEcdsaKey,
+	}
+}
+
+func TestNewConfigFromCliContext_Signer(t *testing.T) {
+	key, err := crypto.HexToECDSA(dummyEcdsaKey)
+	require.NoError(t, err)
+
+	remoteAddr := "0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
+	remote := []string{
+		"--" + flags.ProcessorRemoteSignerEndpoint.Name, "http://localhost:9000",
+		"--" + flags.ProcessorRemoteSignerAddress.Name, remoteAddr,
+	}
+
+	tests := []struct {
+		name        string
+		args        []string
+		wantAddress common.Address
+		wantErr     string
+	}{
+		{
+			name:        "local key",
+			args:        []string{"--" + flags.ProcessorPrivateKey.Name, dummyEcdsaKey},
+			wantAddress: crypto.PubkeyToAddress(key.PublicKey),
+		},
+		{
+			name:        "remote signer",
+			args:        remote,
+			wantAddress: common.HexToAddress(remoteAddr),
+		},
+		{
+			name: "remote signer with an ID token audience",
+			args: append(slices.Clone(remote),
+				"--"+flags.ProcessorRemoteSignerIDTokenAudience.Name, "https://signer.example"),
+			wantAddress: common.HexToAddress(remoteAddr),
+		},
+		{
+			name:    "both a key and a remote signer",
+			args:    append([]string{"--" + flags.ProcessorPrivateKey.Name, dummyEcdsaKey}, remote...),
+			wantErr: "not both",
+		},
+		{
+			name: "a key and only a remote signer audience",
+			args: []string{
+				"--" + flags.ProcessorPrivateKey.Name, dummyEcdsaKey,
+				"--" + flags.ProcessorRemoteSignerIDTokenAudience.Name, "https://signer.example",
+			},
+			wantErr: "not both",
+		},
+		{
+			name:    "neither a key nor a remote signer",
+			wantErr: "set processorPrivateKey or processorRemoteSignerEndpoint",
+		},
+		{
+			name:    "remote signer without an address",
+			args:    remote[:2],
+			wantErr: "a remote signer needs",
+		},
+		{
+			name:    "remote signer address without an endpoint",
+			args:    remote[2:],
+			wantErr: "a remote signer needs",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got *Config
+
+			app := setupApp()
+			app.Action = func(ctx *cli.Context) (err error) {
+				got, err = NewConfigFromCliContext(ctx)
+				return err
+			}
+
+			err := app.Run(append(processorArgsWithoutSigner(tt.name), tt.args...))
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantAddress, got.ProcessorSigner.Address)
+		})
 	}
 }
 
