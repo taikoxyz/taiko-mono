@@ -1,7 +1,7 @@
-//! A transaction signer that signs through a remote JSON-RPC signer with `eth_signTransaction`,
-//! so the signing key can live in a KMS-backed signing service.
+//! A transaction signer that signs through op-signer's `eth_signTransaction` over mTLS, so the
+//! signing key can live in a KMS-backed signing service.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{path::PathBuf, time::Duration};
 
 use alloy::{
     consensus::{SignableTransaction, TxEnvelope, transaction::SignerRecoverable},
@@ -10,40 +10,47 @@ use alloy::{
     primitives::{Address, B256, Bytes, Signature, U64, U128, U256},
 };
 use async_trait::async_trait;
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use eyre::{WrapErr, bail, eyre};
-use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use reqwest::{Certificate, Identity};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
 
-const DEFAULT_METADATA_HOST: &str = "metadata.google.internal";
-const ID_TOKEN_REFRESH_MARGIN_SECS: u64 = 5 * 60;
+/// Deadline for one signer call: TLS handshake, request and response together.
+pub const REMOTE_SIGNER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// PEM files for the mTLS connection. `ca` is the only trust root for the signer's server
+/// certificate; `cert` and `key` are the client certificate the signer identifies us by.
+#[derive(Debug, Clone)]
+pub struct TlsFiles {
+    pub ca: PathBuf,
+    pub cert: PathBuf,
+    pub key: PathBuf,
+}
 
 pub struct RemoteSigner {
-    client: reqwest::Client,
     endpoint: Url,
     address: Address,
-    id_token: Option<IdTokenSource>,
+    tls: TlsFiles,
 }
 
 impl RemoteSigner {
-    /// With `id_token_audience` set, every request carries a Google ID token for that audience
-    /// from the metadata server at `GCE_METADATA_HOST` (default `metadata.google.internal`).
-    pub fn new(
-        endpoint: Url,
-        address: Address,
-        id_token_audience: Option<&str>,
-    ) -> eyre::Result<Self> {
-        Ok(Self {
-            client: reqwest::Client::new(),
-            endpoint,
-            address,
-            id_token: id_token_audience.map(IdTokenSource::new).transpose()?,
-        })
+    /// Fails unless the signer answers `health_status`, so a wrong endpoint, CA or client
+    /// certificate is a startup error.
+    pub async fn connect(endpoint: Url, address: Address, tls: TlsFiles) -> eyre::Result<Self> {
+        if endpoint.scheme() != "https" {
+            bail!("remote signer URL must be https, got {endpoint}");
+        }
+        let signer = Self { endpoint, address, tls };
+        signer
+            .call::<serde_json::Value>("health_status", serde_json::json!([]))
+            .await
+            .wrap_err("remote signer health check failed")?;
+        Ok(signer)
     }
 
     async fn sign(&self, tx: &dyn SignableTransaction<Signature>) -> eyre::Result<Signature> {
-        let raw = self.sign_remotely(&TransactionArgs::new(self.address, tx)).await?;
+        let args = TransactionArgs::new(self.address, tx);
+        let raw: Bytes = self.call("eth_signTransaction", serde_json::json!([args])).await?;
         let signed = TxEnvelope::decode_2718_exact(&raw)
             .wrap_err("remote signer returned an undecodable transaction")?;
         if signed.signature_hash() != tx.signature_hash() {
@@ -57,23 +64,48 @@ impl RemoteSigner {
         Ok(*signed.signature())
     }
 
-    async fn sign_remotely(&self, args: &TransactionArgs<'_>) -> eyre::Result<Bytes> {
-        let mut request = self.client.post(self.endpoint.clone()).json(&serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "eth_signTransaction",
-            "params": [args],
-        }));
-        if let Some(id_token) = &self.id_token {
-            request = request.bearer_auth(id_token.get(&self.client).await?);
-        }
-        let response = request.send().await?;
+    async fn call<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> eyre::Result<T> {
+        let response = self
+            .client()?
+            .post(self.endpoint.clone())
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": method,
+                "params": params,
+            }))
+            .send()
+            .await?;
         let status = response.status();
-        let body: JsonRpcResponse = serde_json::from_slice(&response.bytes().await?)
+        let body: JsonRpcResponse<T> = serde_json::from_slice(&response.bytes().await?)
             .wrap_err_with(|| format!("remote signer returned HTTP {status}"))?;
         body.result.ok_or_else(|| {
             eyre!("remote signer returned an error: {}", body.error.unwrap_or_default())
         })
+    }
+
+    /// Builds a new client for every call, so each call's TLS handshake presents the
+    /// certificate currently on disk.
+    fn client(&self) -> eyre::Result<reqwest::Client> {
+        let read = |path: &PathBuf| {
+            std::fs::read(path).wrap_err_with(|| format!("cannot read {}", path.display()))
+        };
+        let mut identity = read(&self.tls.cert)?;
+        identity.push(b'\n');
+        identity.extend(read(&self.tls.key)?);
+        let mut builder = reqwest::Client::builder()
+            .use_rustls_tls()
+            .tls_built_in_root_certs(false)
+            .identity(Identity::from_pem(&identity)?)
+            .timeout(REMOTE_SIGNER_TIMEOUT);
+        for ca in Certificate::from_pem_bundle(&read(&self.tls.ca)?)? {
+            builder = builder.add_root_certificate(ca);
+        }
+        Ok(builder.build()?)
     }
 }
 
@@ -140,64 +172,7 @@ impl<'a> TransactionArgs<'a> {
 }
 
 #[derive(Deserialize)]
-struct JsonRpcResponse {
-    result: Option<Bytes>,
+struct JsonRpcResponse<T> {
+    result: Option<T>,
     error: Option<serde_json::Value>,
-}
-
-struct IdTokenSource {
-    url: Url,
-    cached: Mutex<Option<IdToken>>,
-}
-
-struct IdToken {
-    value: String,
-    expires_at: u64,
-}
-
-impl IdTokenSource {
-    fn new(audience: &str) -> eyre::Result<Self> {
-        let host =
-            std::env::var("GCE_METADATA_HOST").unwrap_or_else(|_| DEFAULT_METADATA_HOST.to_owned());
-        let mut url = Url::parse(&format!(
-            "http://{host}/computeMetadata/v1/instance/service-accounts/default/identity"
-        ))
-        .wrap_err("invalid GCE_METADATA_HOST")?;
-        url.query_pairs_mut().append_pair("audience", audience).append_pair("format", "full");
-        Ok(Self { url, cached: Mutex::new(None) })
-    }
-
-    async fn get(&self, client: &reqwest::Client) -> eyre::Result<String> {
-        let mut cached = self.cached.lock().await;
-        let refresh_after = unix_now() + ID_TOKEN_REFRESH_MARGIN_SECS;
-        if let Some(token) = cached.as_ref().filter(|token| token.expires_at > refresh_after) {
-            return Ok(token.value.clone());
-        }
-        let value = client
-            .get(self.url.clone())
-            .header("Metadata-Flavor", "Google")
-            .send()
-            .await?
-            .error_for_status()?
-            .text()
-            .await?;
-        let expires_at = jwt_expiry(&value)?;
-        Ok(cached.insert(IdToken { value, expires_at }).value.clone())
-    }
-}
-
-/// Reads the `exp` claim without verifying the signature; the remote signer verifies it.
-fn jwt_expiry(token: &str) -> eyre::Result<u64> {
-    #[derive(Deserialize)]
-    struct Claims {
-        exp: u64,
-    }
-    let payload = token.split('.').nth(1).ok_or_else(|| eyre!("ID token is not a JWT"))?;
-    let claims: Claims = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)
-        .wrap_err("ID token has no exp claim")?;
-    Ok(claims.exp)
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }

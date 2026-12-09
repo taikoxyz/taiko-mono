@@ -62,7 +62,7 @@ async fn main() -> Result<()> {
     let l1_http_url = Url::parse(&config.l1_http_url).expect("Invalid L1 RPC URL");
     let l2_http_url = Url::parse(&config.l2_http_url).expect("Invalid L2 HTTP URL");
 
-    let signer = config.l1_signer()?;
+    let signer = config.l1_signer().await?;
 
     let whitelist_address =
         Address::from_str(&config.preconf_whitelist_address).expect("Invalid whitelist address");

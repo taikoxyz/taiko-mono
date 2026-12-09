@@ -1,5 +1,7 @@
 mod common;
 
+use std::time::Instant;
+
 use alloy::{
     consensus::{TxEip1559, TxEip4844, TxEnvelope, TxLegacy, TypedTransaction},
     eips::{
@@ -9,9 +11,12 @@ use alloy::{
     network::{Ethereum, EthereumWallet, NetworkWallet},
     primitives::{Address, B256, Bytes, TxKind, U256},
 };
-use common::{FakeSigner, TEST_KEY, key};
-use ejector::remote_signer::RemoteSigner;
-use wiremock::{Mock, MockServer, matchers::method};
+use clap::Parser;
+use common::{Behavior, FakeSigner, TEST_KEY, TestCa, TlsDir, key};
+use ejector::{
+    config::Config,
+    remote_signer::{REMOTE_SIGNER_TIMEOUT, TlsFiles},
+};
 
 const OTHER_KEY: &str = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 
@@ -60,6 +65,11 @@ fn unsigned_txs() -> [TypedTransaction; 3] {
     ]
 }
 
+fn eip1559() -> TypedTransaction {
+    let [eip1559, ..] = unsigned_txs();
+    eip1559
+}
+
 async fn sign(
     wallet: &EthereumWallet,
     tx: TypedTransaction,
@@ -68,67 +78,56 @@ async fn sign(
     NetworkWallet::<Ethereum>::sign_transaction_from(wallet, sender, tx).await
 }
 
-fn remote_wallet(server: &MockServer) -> EthereumWallet {
-    let endpoint = server.uri().parse().expect("mock server URI should parse");
-    RemoteSigner::new(endpoint, key(TEST_KEY).address(), None)
-        .expect("remote signer should build")
-        .into()
+/// Builds the wallet the way the ejector does at startup, from its config.
+async fn remote_wallet(signer: &FakeSigner, tls: &TlsFiles) -> eyre::Result<EthereumWallet> {
+    let address = key(TEST_KEY).address().to_string();
+    let [ca, cert, tls_key] = [&tls.ca, &tls.cert, &tls.key].map(|path| path.display().to_string());
+    Config::parse_from([
+        "ejector",
+        "--preconf-whitelist-address",
+        "0x1123",
+        "--remote-signer-url",
+        signer.url.as_str(),
+        "--remote-signer-address",
+        &address,
+        "--remote-signer-tls-ca",
+        &ca,
+        "--remote-signer-tls-cert",
+        &cert,
+        "--remote-signer-tls-key",
+        &tls_key,
+    ])
+    .l1_signer()
+    .await
+}
+
+async fn sign_eip1559_with(behavior: Behavior) -> Result<TxEnvelope, alloy::signers::Error> {
+    let ca = TestCa::new();
+    let (tls, _) = TlsDir::new(&ca, &ca);
+    let fake = FakeSigner::start(&ca, behavior).await;
+    let wallet = remote_wallet(&fake, &tls.files).await.expect("remote signer should start");
+    sign(&wallet, eip1559()).await
 }
 
 #[tokio::test]
 async fn remote_signer_matches_local_key_byte_for_byte() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(FakeSigner::honest(key(TEST_KEY)))
-        .mount(&server)
-        .await;
+    let ca = TestCa::new();
+    let (tls, _) = TlsDir::new(&ca, &ca);
+    let fake = FakeSigner::start(&ca, Behavior::Sign(key(TEST_KEY))).await;
     let local = EthereumWallet::from(key(TEST_KEY));
-    let remote = remote_wallet(&server);
+    let remote = remote_wallet(&fake, &tls.files).await.expect("remote signer should start");
 
+    assert_eq!(NetworkWallet::<Ethereum>::default_signer_address(&remote), key(TEST_KEY).address());
     for tx in unsigned_txs() {
         let local_raw = sign(&local, tx.clone()).await.expect("local signing").encoded_2718();
         let remote_raw = sign(&remote, tx.clone()).await.expect("remote signing").encoded_2718();
         assert_eq!(remote_raw, local_raw, "{tx:?}");
     }
-
-    let requests = server.received_requests().await.expect("request recording is on");
-    assert_eq!(requests.len(), 3);
-    assert!(requests.iter().all(|request| !request.headers.contains_key("authorization")));
-    let body: serde_json::Value = requests[0].body_json().expect("request should be JSON");
-    let mut fields: Vec<&str> = body["params"][0]
-        .as_object()
-        .expect("params[0] should be an object")
-        .keys()
-        .map(String::as_str)
-        .collect();
-    fields.sort_unstable();
-    assert_eq!(
-        fields,
-        [
-            "accessList",
-            "chainId",
-            "data",
-            "from",
-            "gas",
-            "maxFeePerGas",
-            "maxPriorityFeePerGas",
-            "nonce",
-            "to",
-            "value"
-        ]
-    );
-}
-
-async fn sign_eip1559_with(fake: FakeSigner) -> Result<TxEnvelope, alloy::signers::Error> {
-    let server = MockServer::start().await;
-    Mock::given(method("POST")).respond_with(fake).expect(1).mount(&server).await;
-    let [eip1559, ..] = unsigned_txs();
-    sign(&remote_wallet(&server), eip1559).await
 }
 
 #[tokio::test]
 async fn rejects_transaction_signed_by_another_key() {
-    let err = sign_eip1559_with(FakeSigner::honest(key(OTHER_KEY)))
+    let err = sign_eip1559_with(Behavior::Sign(key(OTHER_KEY)))
         .await
         .expect_err("another sender must be rejected");
 
@@ -137,10 +136,88 @@ async fn rejects_transaction_signed_by_another_key() {
 
 #[tokio::test]
 async fn rejects_transaction_with_different_fields() {
-    let fake =
-        FakeSigner { key: key(TEST_KEY), tamper: |args| args.nonce = args.nonce.map(|n| n + 1) };
-
-    let err = sign_eip1559_with(fake).await.expect_err("a different transaction must be rejected");
+    let err = sign_eip1559_with(Behavior::SignOtherNonce(key(TEST_KEY)))
+        .await
+        .expect_err("a different transaction must be rejected");
 
     assert!(err.to_string().contains("signed a different transaction"), "{err}");
+}
+
+#[tokio::test]
+async fn fake_signer_refuses_a_client_without_certificate() {
+    let ca = TestCa::new();
+    let (tls, _) = TlsDir::new(&ca, &ca);
+    let fake = FakeSigner::start(&ca, Behavior::Sign(key(TEST_KEY))).await;
+    let ca_pem = std::fs::read(&tls.files.ca).expect("read ca.crt");
+    let client = reqwest::Client::builder()
+        .use_rustls_tls()
+        .add_root_certificate(reqwest::Certificate::from_pem(&ca_pem).expect("CA"))
+        .build()
+        .expect("client");
+
+    let result = client
+        .post(fake.url.clone())
+        .body(r#"{"jsonrpc":"2.0","id":1,"method":"health_status","params":[]}"#)
+        .send()
+        .await;
+
+    assert!(result.is_err(), "{result:?}");
+}
+
+#[tokio::test]
+async fn startup_fails_with_a_client_certificate_from_another_ca() {
+    let (ca, other) = (TestCa::new(), TestCa::new());
+    let (tls, _) = TlsDir::new(&ca, &other);
+    let fake = FakeSigner::start(&ca, Behavior::Sign(key(TEST_KEY))).await;
+
+    let err = remote_wallet(&fake, &tls.files).await.expect_err("wrong client cert must fail");
+
+    assert!(err.to_string().contains("health check failed"), "{err}");
+    assert!(fake.client_certs().is_empty());
+}
+
+#[tokio::test]
+async fn startup_fails_when_the_server_certificate_is_not_from_the_configured_ca() {
+    let (ca, other) = (TestCa::new(), TestCa::new());
+    let (tls, _) = TlsDir::new(&other, &ca);
+    let fake = FakeSigner::start(&ca, Behavior::Sign(key(TEST_KEY))).await;
+
+    let err = remote_wallet(&fake, &tls.files).await.expect_err("untrusted server must fail");
+
+    assert!(err.to_string().contains("health check failed"), "{err}");
+    assert!(fake.client_certs().is_empty());
+}
+
+#[tokio::test]
+async fn next_handshake_presents_the_client_certificate_replaced_on_disk() {
+    let ca = TestCa::new();
+    let (tls, first) = TlsDir::new(&ca, &ca);
+    let fake = FakeSigner::start(&ca, Behavior::Sign(key(TEST_KEY))).await;
+    let wallet = remote_wallet(&fake, &tls.files).await.expect("remote signer should start");
+    sign(&wallet, eip1559()).await.expect("signing with the first certificate");
+
+    let second = tls.replace_client_cert(&ca);
+    sign(&wallet, eip1559()).await.expect("signing with the replaced certificate");
+
+    let presented = fake.client_certs();
+    assert_eq!(presented.first(), Some(&first));
+    assert_eq!(presented.last(), Some(&second));
+    assert_ne!(first, second);
+}
+
+#[tokio::test]
+async fn signing_fails_within_the_deadline_when_the_signer_never_answers() {
+    let ca = TestCa::new();
+    let (tls, _) = TlsDir::new(&ca, &ca);
+    let fake = FakeSigner::start(&ca, Behavior::NeverAnswerSign).await;
+    let wallet = remote_wallet(&fake, &tls.files).await.expect("health check should pass");
+
+    let started = Instant::now();
+    let result = tokio::time::timeout(REMOTE_SIGNER_TIMEOUT * 2, sign(&wallet, eip1559()))
+        .await
+        .expect("signing must fail before twice the deadline");
+    let elapsed = started.elapsed();
+
+    assert!(result.is_err(), "{result:?}");
+    assert!(elapsed >= REMOTE_SIGNER_TIMEOUT, "failed after {elapsed:?}, before the deadline");
 }
