@@ -40,6 +40,9 @@
     },
     "alerts": {
       "not_enough_funds": "You do not have enough ETH to cover the processing fee and transaction fee. Please add more ETH to your wallet (>= 0.0015 ETH).",
+      "quota_checking": "Checking the withdrawal quota on {chain}…",
+      "quota_exceeds_available": "This is more than the withdrawal quota currently available on {chain}. You may have to wait for the quota to refill before you can claim.",
+      "quota_may_exceed_max": "This is more than the withdrawal quota on {chain}, which allows at most {max} {symbol} per claim. It can only be claimed if this token's transfer fee brings the amount bridged within that limit.",
       "slow_bridging": "Please note: Bridging to L1 will take around 4hs!",
       "smart_contract_wallet": "It seems you are using a smart contract wallet. Please double check that the recipient matches your wallet on the destination or change it accordingly.",
       "wrapped_eth": "You are bridging wrapped ETH. Please be aware that un-wrapping will only work on the original chain of the token, <span class=\"font-bold\">NOT</span> on the destination."
@@ -95,6 +98,22 @@
           "message": "The destination chain has not synced this message yet, so it cannot be claimed right now. Your funds are safe; wait a few minutes and try again.",
           "title": "Not synced yet"
         },
+        "quota_above_max": {
+          "message": "This transfer is larger than the most this asset's withdrawal quota ever allows, so it cannot be delivered. Click Claim again to proceed anyway: the delivery will fail and the transfer can then be retried. Choosing the final retry marks it failed so you can recall it on the source chain, where recall is enabled.",
+          "title": "Above the withdrawal quota"
+        },
+        "quota_above_max_refused": {
+          "message": "This transfer needs more than the most this asset's withdrawal quota ever allows, so it cannot be delivered however long you wait, unless the quota is raised. Your funds are safe.",
+          "title": "Above the withdrawal quota"
+        },
+        "quota_above_max_retry": {
+          "message": "This transfer is larger than the most this asset's withdrawal quota ever allows, so retrying cannot deliver it however long you wait. Choose the final retry instead: it marks the transfer failed so you can recall it on the source chain, where recall is enabled.",
+          "title": "Above the withdrawal quota"
+        },
+        "quota_exceeded": {
+          "message": "The destination chain's withdrawal quota cannot cover this claim right now. Your funds are safe.",
+          "title": "Withdrawal quota exceeded"
+        },
         "quota_reached": {
           "message": "This asset's withdrawal quota is currently used up. Your funds are safe; wait for the quota to replenish, then try claiming again.",
           "title": "Withdrawal quota reached"
@@ -130,6 +149,12 @@
         "title": "Signature transfer failed"
       },
       "process_message_error": "Unable to process message",
+      "quota_exceeded": {
+        "message": "This transfer is above the destination chain's withdrawal quota and could not be claimed. Lower the amount and try again.",
+        "title": "Withdrawal quota exceeded"
+      },
+      "quota_exceeds_max": "Above the withdrawal quota on {chain}: at most {max} {symbol} can be claimed in one transfer.",
+      "quota_fee_exceeds_max": "Above the withdrawal quota on {chain}: the processing fee alone uses up all it allows in one transfer. Choose a lower processing fee to bridge.",
       "release": {
         "not_received": {
           "message": "The failed message is not proven on the source chain yet, so the funds cannot be released right now. Wait a few minutes and try again.",

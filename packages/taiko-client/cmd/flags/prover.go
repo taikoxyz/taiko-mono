@@ -80,8 +80,7 @@ var (
 	ForceSP1Proof = &cli.BoolFlag{
 		Name: "prover.forceSP1Proof",
 		Usage: "Always request SP1 proofs from the ZKVM proof producer, even when a positive " +
-			"--prover.maxRisc0ProofProposalDistance would select RISC0. " +
-			"Ignored when --prover.zkOnlyProofs is set. Post Shasta fork only.",
+			"--prover.maxRisc0ProofProposalDistance would select RISC0. Post Shasta fork only.",
 		Value:    false,
 		Category: proverCategory,
 		EnvVars:  []string{"PROVER_FORCE_SP1_PROOF"},
@@ -93,8 +92,8 @@ var (
 			"changes proof selection with a positive --prover.maxRisc0ProofProposalDistance; at the default 0 " +
 			"every proposal uses SP1. For 0 < X < 100, both X and 100 - X must be multiples of " +
 			"--prover.zkvm.batchSize. 0 disables it, 100 behaves like " +
-			"--prover.forceSP1Proof. Ignored (but still validated) when --prover.forceSP1Proof, " +
-			"--prover.forceSGXProof or --prover.zkOnlyProofs is set. Post Shasta fork only.",
+			"--prover.forceSP1Proof. Ignored (but still validated) when --prover.forceSP1Proof " +
+			"or --prover.forceSGXProof is set. Post Shasta fork only.",
 		Value:    0,
 		Category: proverCategory,
 		EnvVars:  []string{"PROVER_SP1_PROOF_PERCENTAGE"},
@@ -102,7 +101,7 @@ var (
 	ForceSGXProof = &cli.BoolFlag{
 		Name: "prover.forceSGXProof",
 		Usage: "Always request SGX_RETH proofs from the Raiko proof producer instead of using the " +
-			"RISC0-to-SP1 selection and fallback flow. Ignored when --prover.zkOnlyProofs is set. " +
+			"RISC0-to-SP1 selection and fallback flow. " +
 			"The inbox's proof verifier must accept the [SGX_GETH, SGX_RETH] sub-proof pair. " +
 			"When set, --prover.forceSP1Proof, --prover.sp1ProofPercentage and " +
 			"--prover.maxRisc0ProofProposalDistance are ignored. " +
@@ -115,26 +114,11 @@ var (
 		Name: "prover.sgxRethCompanionProof",
 		Usage: "Pair each RISC0 or SP1 proof with an SGX_RETH proof instead of an SGX_GETH proof. " +
 			"The Raiko host must serve sgx (SGX_RETH) proofs, and the inbox's proof verifier must accept " +
-			"the [SGX_RETH, RISC0] and [SGX_RETH, SP1] sub-proof pairs. Ignored when --prover.zkOnlyProofs " +
-			"is set. Cannot be combined with --prover.forceSGXProof. Post Shasta fork only.",
+			"the [SGX_RETH, RISC0] and [SGX_RETH, SP1] sub-proof pairs. " +
+			"Cannot be combined with --prover.forceSGXProof. Post Shasta fork only.",
 		Value:    false,
 		Category: proverCategory,
 		EnvVars:  []string{"PROVER_SGX_RETH_COMPANION_PROOF"},
-	}
-	ZkOnlyProofs = &cli.BoolFlag{
-		Name: "prover.zkOnlyProofs",
-		Usage: "Prove every proposal with both RISC0 and SP1 proofs and submit the [RISC0, SP1] sub-proof pair, " +
-			"instead of pairing a single ZK proof with an SGX proof. The " +
-			"inbox's proof verifier must accept the [RISC0, SP1] pair — i.e. ZkRequiredVerifier, live with the " +
-			"Unzen hardfork; on the pre-Unzen MainnetVerifier every submission reverts. " +
-			"Intended for provers running without a TEE (sgx-geth) service or during SGX outages; " +
-			"note that it generates proofs on both ZKVMs for every proposal. " +
-			"When set, --prover.forceSP1Proof, --prover.sp1ProofPercentage and " +
-			"--prover.maxRisc0ProofProposalDistance are ignored. " +
-			"Post Shasta fork only.",
-		Value:    false,
-		Category: proverCategory,
-		EnvVars:  []string{"PROVER_ZK_ONLY_PROOFS"},
 	}
 	// Special flags for testing.
 	Dummy = &cli.BoolFlag{
@@ -209,5 +193,4 @@ var ProverFlags = MergeFlags(CommonFlags, []cli.Flag{
 	SP1ProofPercentage,
 	ForceSGXProof,
 	SGXRethCompanionProof,
-	ZkOnlyProofs,
 }, opsigner.CLIFlags("PROVER", proverCategory), TxmgrFlags)

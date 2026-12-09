@@ -53,7 +53,6 @@ type Config struct {
 	SP1ProofPercentage            uint64
 	ForceSGXProof                 bool
 	SGXRethCompanionProof         bool
-	ZkOnlyProofs                  bool
 }
 
 // NewConfigFromCliContext creates a new config instance from command line flags.
@@ -96,7 +95,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		return nil, fmt.Errorf("--%s is required", flags.RaikoHostEndpoint.Name)
 	}
 
-	zkOnlyProofs := c.Bool(flags.ZkOnlyProofs.Name)
 	sgxRethCompanionProof := c.Bool(flags.SGXRethCompanionProof.Name)
 	if sgxRethCompanionProof && c.Bool(flags.ForceSGXProof.Name) {
 		return nil, fmt.Errorf(
@@ -146,7 +144,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		SP1ProofPercentage:     sp1ProofPercentage,
 		ForceSGXProof:          c.Bool(flags.ForceSGXProof.Name),
 		SGXRethCompanionProof:  sgxRethCompanionProof,
-		ZkOnlyProofs:           zkOnlyProofs,
 		RPCTimeout:             c.Duration(flags.RPCTimeout.Name),
 		ProveBatchesGasLimit:   c.Uint64(flags.TxGasLimit.Name),
 		LocalProposerAddresses: localProposerAddresses,

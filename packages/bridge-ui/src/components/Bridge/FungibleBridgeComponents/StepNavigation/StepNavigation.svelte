@@ -1,11 +1,12 @@
 <script lang="ts">
   import { t } from 'svelte-i18n';
 
-  import { calculatingProcessingFee, importDone } from '$components/Bridge/state';
+  import { calculatingProcessingFee, importDone, quotaStatus } from '$components/Bridge/state';
   import { BridgeSteps, BridgingStatus } from '$components/Bridge/types';
   import { ActionButton } from '$components/Button';
   import { Icon } from '$components/Icon';
   import { StepBack } from '$components/Stepper';
+  import { QuotaStatus } from '$libs/bridge/checkQuota';
   import { account, connectedSmartContractWallet } from '$stores/account';
 
   export let activeStep: BridgeSteps = BridgeSteps.IMPORT;
@@ -72,6 +73,9 @@
   $: reviewConfirmed = !needsManualReviewConfirmation || manuallyConfirmedReviewStep;
 
   $: recipientConfirmed = !needsManualRecipientConfirmation || manuallyConfirmedRecipientStep;
+
+  // A fee edited after the amount step can push an Ether transfer over the maximum quota
+  $: quotaExceeded = $quotaStatus === QuotaStatus.EXCEEDS_MAX;
 </script>
 
 <div class="f-col w-full justify-content-center gap-4">
@@ -102,7 +106,7 @@
 
     <ActionButton
       priority="primary"
-      disabled={disabled || !reviewConfirmed || !hasEnoughFundsToContinue}
+      disabled={disabled || !reviewConfirmed || !hasEnoughFundsToContinue || quotaExceeded}
       on:click={() => handleNextStep()}>
       <span class="body-bold">{nextStepButtonText}</span>
     </ActionButton>

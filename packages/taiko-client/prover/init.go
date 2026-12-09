@@ -32,8 +32,8 @@ func verifierIDsByProofType() map[producer.ProofType]uint8 {
 	}
 }
 
-func enabledProofTypes(forceSGXProof bool, zkOnlyProofs bool) []producer.ProofType {
-	if forceSGXProof && !zkOnlyProofs {
+func enabledProofTypes(forceSGXProof bool) []producer.ProofType {
+	if forceSGXProof {
 		return []producer.ProofType{producer.ProofTypeSgx}
 	}
 	return []producer.ProofType{producer.ProofTypeZKR0, producer.ProofTypeZKSP1}
@@ -43,28 +43,11 @@ func enabledProofTypes(forceSGXProof bool, zkOnlyProofs bool) []producer.ProofTy
 func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.ProveBatchesTxBuilder) error {
 	var (
 		// All activated proof types in protocol.
-		proofTypes = enabledProofTypes(p.cfg.ForceSGXProof, p.cfg.ZkOnlyProofs)
+		proofTypes = enabledProofTypes(p.cfg.ForceSGXProof)
 		err        error
 	)
 
-	// A ZK-only prover can only finalize against a proof verifier that accepts the
-	// [RISC0, SP1] sub-proof pair (ZkRequiredVerifier, live with the Unzen hardfork).
-	// That is not checkable on-chain (areVerifiersSufficient is internal), so surface the
-	// configured verifier loudly for the operator to check: on the pre-Unzen
-	// MainnetVerifier every ZK-only submission reverts with CV_VERIFIERS_INSUFFICIENT.
-	if p.cfg.ZkOnlyProofs {
-		if inboxConfig, err := p.rpc.ShastaClients.Inbox.GetConfig(&bind.CallOpts{Context: ctx}); err != nil {
-			log.Warn("ZK-only proof mode is enabled, but fetching the inbox's proof verifier failed", "error", err)
-		} else {
-			log.Warn(
-				"ZK-only proof mode is enabled: the inbox's proof verifier must accept the [RISC0, SP1] "+
-					"sub-proof pair (ZkRequiredVerifier, live with the Unzen hardfork), "+
-					"otherwise every proof submission will revert",
-				"proofVerifier", inboxConfig.ProofVerifier,
-			)
-		}
-	}
-	if p.cfg.ForceSGXProof && !p.cfg.ZkOnlyProofs {
+	if p.cfg.ForceSGXProof {
 		if inboxConfig, err := p.rpc.ShastaClients.Inbox.GetConfig(&bind.CallOpts{Context: ctx}); err != nil {
 			log.Warn("Force SGX proof mode is enabled, but fetching the inbox's proof verifier failed", "error", err)
 		} else {
@@ -75,7 +58,7 @@ func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.
 			)
 		}
 	}
-	if p.cfg.SGXRethCompanionProof && !p.cfg.ZkOnlyProofs {
+	if p.cfg.SGXRethCompanionProof {
 		if inboxConfig, err := p.rpc.ShastaClients.Inbox.GetConfig(&bind.CallOpts{Context: ctx}); err != nil {
 			log.Warn("SGX_RETH companion proofs are enabled, but fetching the inbox's proof verifier failed", "error", err)
 		} else {
@@ -87,7 +70,7 @@ func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.
 		}
 	}
 
-	if p.cfg.SP1ProofPercentage > 0 && !p.cfg.ForceSP1Proof && !p.cfg.ForceSGXProof && !p.cfg.ZkOnlyProofs {
+	if p.cfg.SP1ProofPercentage > 0 && !p.cfg.ForceSP1Proof && !p.cfg.ForceSGXProof {
 		if p.cfg.MaxRisc0ProofProposalDistance > 0 {
 			log.Info(
 				"SP1 proof share enabled",
@@ -157,7 +140,6 @@ func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.
 		p.cfg.SP1ProofPercentage,
 		p.cfg.ForceSGXProof,
 		p.cfg.SGXRethCompanionProof,
-		p.cfg.ZkOnlyProofs,
 	); err != nil {
 		return fmt.Errorf("failed to initialize proof submitter: %w", err)
 	}

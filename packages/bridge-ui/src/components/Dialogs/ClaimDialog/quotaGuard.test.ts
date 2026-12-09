@@ -3,7 +3,7 @@ import type { BridgeTransaction } from '$libs/bridge/types';
 import { claimWithQuotaGuard } from './quota';
 
 vi.mock('$libs/bridge/checkQuota', () => ({
-  isClaimBlockedByQuota: vi.fn().mockResolvedValue(false),
+  isClaimRefusedByQuota: vi.fn().mockResolvedValue(false),
 }));
 
 const bridgeTx = { srcTxHash: '0xabc' } as unknown as BridgeTransaction;
