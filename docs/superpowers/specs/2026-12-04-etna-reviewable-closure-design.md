@@ -7,6 +7,11 @@ Use main `5d4f33e88b8843d208172077f93d24ff46d7f852` and Etna SPEC SHA-256
 `9e9c6b0ac263b34ece41eb2bb04bde46b3f696cc814216eb72055ee60a1d8b91`.
 The source is `packages/protocol/docs/etna/SPEC.md` at that commit.
 
+This is the original delivery baseline. The directly authorized 2026-12-09
+follow-up in the [plan](../plans/2026-12-04-etna-reviewable-closure.md) reviews
+source drift before refreshing `source.json`; earlier receipts keep their
+original source identities.
+
 ## Delivery choice
 
 Keep PR #22387 and its historical worktree intact. Build a separate small draft

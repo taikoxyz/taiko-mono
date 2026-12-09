@@ -1,7 +1,7 @@
 {
-  "source_commit": "5d4f33e88b8843d208172077f93d24ff46d7f852",
+  "source_commit": "adbfaf8f4b5997ba0a1b762aa5ca06bcac976a52",
   "spec_path": "packages/protocol/docs/etna/SPEC.md",
-  "spec_sha256": "9e9c6b0ac263b34ece41eb2bb04bde46b3f696cc814216eb72055ee60a1d8b91",
+  "spec_sha256": "0d7557ac484ac267c987c1b2ea2ff975653c97c1c9af926edd59b541a50c9c8e",
   "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
   "cases": [
     "CommitteePipeline--normal",

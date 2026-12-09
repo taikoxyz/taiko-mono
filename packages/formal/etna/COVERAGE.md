@@ -8,13 +8,13 @@ jointly provide evidence. This table is not itself a proof.
 
 ## Source correspondence
 
-| Selected claim                                                                                                                                                                                  | SPEC rules                                                                   | Model               | Explicit external premises                                                                                                                                                                |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The block-start snapshot precedes that block's transactions; H determines H+2, and a transaction in X first affects X+3                                                                         | STAKE-4.2-4..7; COMM-4.3-1/3/13                                              | `CommitteePipeline` | L1 anchor inputs are authenticated; stock CometBFT applies the supplied validator updates.                                                                                                |
-| A failed call retains the old snapshot and selects fallback; misses use the parent's live seats, penalties precede release, and a top-up can reacquire a seat                                   | CONS-3.4-7a; STAKE-4.1-13b/14a/14c/16; STAKE-4.2-5/6/6a; COMM-4.3-3a/8b/9/16 | `CommitteePipeline` | A small integer stake/power instance; signature propagation and voting rounds are excluded. Missing-signature inputs must satisfy the power threshold for a valid commit.                 |
-| A captured job retains its original full range after a competing landing; its interior cut at actual c must match EL, Comet and FI identity                                                     | LAND-6.1-2..13; PROOF-6.2-8..10; BATCH-6.3-8..14                             | `LandingRecovery`   | Proofs, full data and identity authentication are trusted interfaces; hashing and actual guests are not verified.                                                                         |
-| Recovery checks generation/c/nonce/deadline/authorized arguments at execution; authorization does not freeze landing, and successful recovery preserves the checkpoint and fixes the new origin | RECOV-8.3-3/7..19; RECOV-8.4-3/4                                             | `LandingRecovery`   | DAO authorization and payload validity are premises. EVM revert, list validation and reentrancy implementations are outside this small model.                                             |
-| Restart preserves durable anti-double-sign state; pending trust or lost continuity closes admission; the new generation is authenticated through the node's own finalized L1 view               | RECOV-8.2-1..6; SYNC-9-4..14; START-10-6                                     | `SignerAdmission`   | WAL, predecessor and restored-state verification are explicit external certificate interfaces. Stock replay, RPC/process attribution and authentication implementations are not verified. |
+| Selected claim                                                                                                                                                                                  | SPEC rules                                                                   | Model               | Explicit external premises                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The block-start snapshot precedes that block's transactions; H determines H+2, and a transaction in X first affects X+3                                                                         | STAKE-4.2-4..7; COMM-4.3-1/3/13                                              | `CommitteePipeline` | L1 anchor inputs are authenticated; stock CometBFT applies the supplied validator updates.                                                                                                                                                          |
+| With conforming staking writes, a failed call retains the old snapshot and selects fallback; misses use the parent's live seats, penalties precede release, and a top-up can reacquire a seat   | CONS-3.4-7a; STAKE-4.1-13b/14a/14c/16; STAKE-4.2-5/6/6a; COMM-4.3-3a/8b/9/16 | `CommitteePipeline` | A small integer stake/power instance with conforming staking snapshot writes; arbitrary faulty-contract writes, signature propagation and voting rounds are excluded. Missing-signature inputs must satisfy the power threshold for a valid commit. |
+| A captured job retains its original full range after a competing landing; its interior cut at actual c must match EL, Comet and FI identity                                                     | LAND-6.1-2..13; PROOF-6.2-8..10; BATCH-6.3-8..14                             | `LandingRecovery`   | Proofs, full data and identity authentication are trusted interfaces; hashing and actual guests are not verified.                                                                                                                                   |
+| Recovery checks generation/c/nonce/deadline/authorized arguments at execution; authorization does not freeze landing, and successful recovery preserves the checkpoint and fixes the new origin | RECOV-8.3-3/7..19; RECOV-8.4-3/4                                             | `LandingRecovery`   | DAO authorization and payload validity are premises. EVM revert, list validation and reentrancy implementations are outside this small model.                                                                                                       |
+| Restart preserves durable anti-double-sign state; pending trust or lost continuity closes admission; the new generation is authenticated through the node's own finalized L1 view               | RECOV-8.2-1..6; SYNC-9-4..14; START-10-6                                     | `SignerAdmission`   | WAL, predecessor and restored-state verification are explicit external certificate interfaces. Stock replay, RPC/process attribution and authentication implementations are not verified.                                                           |
 
 ## Acceptance criteria
 
@@ -31,6 +31,10 @@ jointly provide evidence. This table is not itself a proof.
 
 ## Measured results
 
+### Original source run
+
+The original source was main `5d4f33e88b8843d208172077f93d24ff46d7f852`,
+SPEC SHA-256 `9e9c6b0ac263b34ece41eb2bb04bde46b3f696cc814216eb72055ee60a1d8b91`.
 All 21 configurations ran with Java 17, pinned TLC 1.7.4, one worker, seed 1,
 a 512 MiB heap and a 45-second deadline per case. The independent verifier and
 reviewer separately checked 26 input hashes, normal logs and raw witnesses.
@@ -60,6 +64,49 @@ The first published commit, `4dcb87a0`, passed its
 The official artifact's download digest was checked; its 21 raw outcomes and
 26 input hashes match both the commit and the local execution. This result
 remains limited to the finite scope declared here.
+
+### Source refresh (2026-12-09)
+
+The current source is main `adbfaf8f4b5997ba0a1b762aa5ca06bcac976a52`,
+SPEC SHA-256 `0d7557ac484ac267c987c1b2ea2ff975653c97c1c9af926edd59b541a50c9c8e`.
+The original source and receipts above remain historical; this refresh does not
+rewrite them. The old profile rejected the new SPEC with a digest mismatch
+before invoking Java.
+
+An independent source review compared both SPEC versions with all three models
+and the 21 CFGs. The substantive SPEC changes concern `CONS-3.4-12`, the Comet
+header Time table and `LIMIT-12-35`: v0.40.1 proposes with a strict weighted
+median and validates either the strict or legacy median. The other changed rule
+segments replace the stock version or upstream source links.
+
+| Model             | Correspondence after the source change                                                                                                         | What this refresh does not establish                                                                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CommitteePipeline | Block-start snapshots, parent-live miss ownership, penalties, fallback and H+2/X+3 rules are unchanged.                                        | Valid-commit inputs are assumed; real clock/median behavior and validator-update application are not exercised.                                             |
+| LandingRecovery   | Full captured jobs, actual-c identity, suffix settlement and execution-time recovery checks are unchanged.                                     | The bounded deadline clock is an authorization input, not a model of Comet time, guest execution or EVM revert.                                             |
+| SignerAdmission   | Per-session trust, durable HRS/floor and own-finalized origin/checkpoint admission rules are unchanged; stock-version references were updated. | Process/store authentication, handover and stock WAL replay remain external certificates. A version substitution is not verification of those certificates. |
+
+No model, CFG, runner, regression test or workflow behavior changes in this
+refresh. Native v0.40.0 observations do not qualify v0.40.1 behavior. The
+[conformance handoff](CONFORMANCE.md) identifies the real implementations and
+observations still required.
+
+The 13 literal source-edit experiments described below retain their original
+source profile; this refresh does not rerun them. The unchanged bank's 11 CFG
+fault controls are rerun under the new profile and reported separately.
+
+The independent current-source run completed all 21 configurations: three normal
+graphs exhausted with the same generated/distinct counts shown above and empty
+queues, 11 controls violated their exact named properties, and seven witnesses
+reached their histories. There were no timeouts or unexpected errors. All 12
+runner regressions passed. The 26 receipt input hashes match the executed copy
+and the refreshed package; the copied SPEC and jar match their pins. All 27
+model/CFG/runner/test/workflow files are byte-identical to `bbb4af6c0`.
+
+Current-source local receipt SHA-256:
+`aaf1e60a10ae90445a069bfcda76153fc431f37da9c8cd22647ac1e88def8306`.
+The earlier sandbox run failed on TLC's local RMI socket and is retained as
+ERROR evidence. The successful offline run used the same copied inputs with
+permission for that local socket. Neither run executes a native Etna consumer.
 
 ## Finite instances and review-discovered blind spots
 

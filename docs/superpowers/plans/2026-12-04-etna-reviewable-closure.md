@@ -66,3 +66,32 @@ Publication: draft PR #22467; first implementation commit `4dcb87a0b1231ca65bb91
 Its hosted run `47288251260` passed; the official artifact digest, 21 raw outcomes
 and all 26 executed input hashes were read back. Subsequent closure prose does
 not change the executed models, CFGs, runner or source profile.
+
+## Current-source follow-up (2026-12-09)
+
+The user directly requested continuation after the English documentation update.
+The original delivery above is complete. This follow-up qualifies the selected
+claims against main `adbfaf8f4b5997ba0a1b762aa5ca06bcac976a52`; it does not
+restart the historical monitor or expand the finite state spaces.
+
+**Files:** update `packages/formal/etna/{source.json,README.md,COVERAGE.md}`;
+add `packages/formal/etna/CONFORMANCE.md`; annotate this plan and its original
+design with the new source boundary. Production code and protocol documentation
+are inherited from main without authored changes. Preserve prior receipts.
+
+- [x] Independently compare the old and current SPEC, including the CometBFT
+      version change, before changing the source pin. Record which new behavior
+      is outside the models and which selected rules remain applicable.
+- [x] Observe the old pin reject the new SPEC, update the pin, then independently
+      run the same 21 configurations and 12 gate regressions. Compare every
+      model, CFG, runner and regression input to the published English-doc head.
+- [x] Map the three claims to actual source entry points and existing acceptance
+      vectors at the pinned main. For unavailable implementations, record the
+      missing consumer and required observation; do not count an analogous older
+      implementation or another model as a conformance test.
+- [x] Independently review the complete effective PR diff and the new evidence,
+      fix confirmed findings, and prepare the existing draft branch for
+      publication. The vector 3a.c/3a.i expectation mismatch and FI-cursor wording
+      were corrected and rechecked by their reviewer. Publication readback
+      belongs in the PR description and execution ledger; keep the old monitor
+      paused.

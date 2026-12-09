@@ -1,18 +1,24 @@
 # Etna: three reviewable finite interface checks
 
 Start with the [review walkthrough](REVIEW_GUIDE.md), then inspect
-the [claim and limitation table](COVERAGE.md). This package checks selected Etna
+the [claim and limitation table](COVERAGE.md) and
+[implementation conformance handoff](CONFORMANCE.md). This package checks selected Etna
 interfaces at explicit finite bounds. It is not a whole-protocol proof or a
 certification of contracts, clients, guests, signatures or CometBFT replay.
 
 ## Authority and historical evidence
 
 The source is `packages/protocol/docs/etna/SPEC.md` at main
-`5d4f33e88b8843d208172077f93d24ff46d7f852`, SHA-256
-`9e9c6b0ac263b34ece41eb2bb04bde46b3f696cc814216eb72055ee60a1d8b91`.
+`adbfaf8f4b5997ba0a1b762aa5ca06bcac976a52`, SHA-256
+`0d7557ac484ac267c987c1b2ea2ff975653c97c1c9af926edd59b541a50c9c8e`.
 `source.json` records this identity and the exact case inventory. The gate rejects
 different SPEC bytes before running TLC. A source change requires a reviewed
 correspondence update; changing the hash alone does not establish correspondence.
+
+The [source refresh review](COVERAGE.md#source-refresh-2026-12-09) records the
+CometBFT v0.40.1 change and the unchanged scope of these interface models.
+Earlier receipts retain their original SPEC identity. The version update does
+not establish that a real v0.40.1 node implements the assumed interfaces.
 
 PR [#22387](https://github.com/taikoxyz/taiko-mono/pull/22387) remains historical
 evidence with its original source pins and larger experiments. Nothing here
