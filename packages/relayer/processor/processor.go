@@ -802,6 +802,10 @@ func isTransientProcessMessageError(err error) bool {
 		// dead-lettered, and the dead-letter queue has no consumer. A claim nobody had processed
 		// was parked there for good. The sentinel is %w-wrapped, so this matches it exactly.
 		errors.Is(err, core.ErrNonceTooLow) ||
+		// The remote signer could not sign the claim: it is down, misconfigured, or refused under
+		// its policy. A claim is a value-0 processMessage call to the bridge, so none of this says
+		// anything about the claim, which waits until the signer or its config is fixed.
+		errors.Is(err, signer.ErrRemoteSigner) ||
 		isTransientRPCError(err) ||
 		strings.Contains(err.Error(), "timeout") ||
 		strings.Contains(err.Error(), "i/o") ||

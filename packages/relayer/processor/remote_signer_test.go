@@ -46,6 +46,7 @@ func remoteSignerAnswering(
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 		}
+
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

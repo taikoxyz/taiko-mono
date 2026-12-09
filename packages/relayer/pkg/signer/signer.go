@@ -32,9 +32,14 @@ import (
 // the response together.
 const callTimeout = 10 * time.Second
 
+// ErrRemoteSigner wraps every error a remote signer returns for a transaction it was asked to sign:
+// the signer could not be reached, refused or failed the request, or answered with something other
+// than that transaction. None of these says anything about the transaction itself.
+var ErrRemoteSigner = errors.New("remote signer")
+
 // errBadSignedTx means the remote signer answered with something other than the requested
 // transaction signed by the configured address. Such an answer is never returned to the caller.
-var errBadSignedTx = errors.New("remote signer returned an unexpected transaction")
+var errBadSignedTx = errors.New("unexpected signed transaction")
 
 // Signer is the address a key role sends from and the way its transactions get signed.
 type Signer struct {
@@ -122,7 +127,12 @@ func NewRemote(ctx context.Context, endpoint string, address common.Address, fil
 					return nil, bind.ErrNotAuthorized
 				}
 
-				return signRemote(ctx, client, chainID, address, tx)
+				signed, err := signRemote(ctx, client, chainID, address, tx)
+				if err != nil {
+					return nil, fmt.Errorf("%w: %w", ErrRemoteSigner, err)
+				}
+
+				return signed, nil
 			}
 		},
 	}, nil
@@ -144,7 +154,7 @@ func signRemote(
 		"eth_signTransaction",
 		opsigner.NewTransactionArgsFromTransaction(chainID, &address, tx),
 	); err != nil {
-		return nil, fmt.Errorf("remote signer eth_signTransaction: %w", err)
+		return nil, fmt.Errorf("eth_signTransaction: %w", err)
 	}
 
 	signed := new(types.Transaction)

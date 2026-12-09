@@ -265,7 +265,9 @@ func newProcessorSigner(c *cli.Context) (*signer.Signer, error) {
 		)
 	case len(missing) > 0:
 		return nil, fmt.Errorf("a remote signer also needs %s", strings.Join(missing, ", "))
-	case !common.IsHexAddress(address):
+	// The zero address passes the startup health check, and then op-signer refuses every
+	// transaction with "unexpected from address".
+	case !common.IsHexAddress(address) || common.HexToAddress(address) == (common.Address{}):
 		return nil, fmt.Errorf("invalid %s %q", flags.ProcessorRemoteSignerAddress.Name, address)
 	default:
 		return signer.NewRemote(

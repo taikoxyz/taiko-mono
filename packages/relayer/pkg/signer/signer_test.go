@@ -365,6 +365,7 @@ func TestRemoteRejectsAnUnexpectedTransaction(t *testing.T) {
 			signed, err := remote.ForChain(testChainID)(t.Context(), address, testTxs()["processMessage call"])
 
 			require.ErrorIs(t, err, errBadSignedTx)
+			require.ErrorIs(t, err, ErrRemoteSigner)
 			assert.Nil(t, signed)
 		})
 	}
