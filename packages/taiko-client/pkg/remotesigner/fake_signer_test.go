@@ -253,6 +253,20 @@ func (l *hangListener) Accept() (net.Conn, error) {
 	}
 }
 
+// returnsWithin runs call and fails the test when it has not returned within limit.
+func returnsWithin(t *testing.T, limit time.Duration, call func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- call() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(limit):
+		t.Fatalf("call did not return within %s", limit)
+		return nil
+	}
+}
+
 func newKey(t *testing.T) (*ecdsa.PrivateKey, common.Address) {
 	t.Helper()
 	key, err := crypto.GenerateKey()

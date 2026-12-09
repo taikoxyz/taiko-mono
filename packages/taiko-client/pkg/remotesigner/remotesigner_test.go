@@ -193,10 +193,11 @@ func TestRemoteSignerCallsHaveDeadline(t *testing.T) {
 		remote := newRemoteSigner(t, server, address)
 		server.hang.Store(true)
 
-		start := time.Now()
-		_, err := sign(remote, dynamicFeeTx())
+		err := returnsWithin(t, remote.NetworkTimeout+time.Second, func() error {
+			_, err := sign(remote, dynamicFeeTx())
+			return err
+		})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		require.Less(t, time.Since(start), remote.NetworkTimeout+time.Second)
 	})
 
 	t.Run("startup health_status", func(t *testing.T) {
@@ -204,11 +205,12 @@ func TestRemoteSignerCallsHaveDeadline(t *testing.T) {
 		server.hang.Store(true)
 		certFile, keyFile := server.ca.newClientCert(t)
 
-		start := time.Now()
-		_, err := newRemoteConfig(txmgrConfig(t, server.remoteConfig(address, certFile, keyFile)), log.Root())
-		require.ErrorIs(t, err, context.DeadlineExceeded)
 		// op-service's signer client gives health_status 3 seconds.
-		require.Less(t, time.Since(start), 5*time.Second)
+		err := returnsWithin(t, 5*time.Second, func() error {
+			_, err := newRemoteConfig(txmgrConfig(t, server.remoteConfig(address, certFile, keyFile)), log.Root())
+			return err
+		})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 }
 

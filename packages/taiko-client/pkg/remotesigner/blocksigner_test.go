@@ -49,8 +49,9 @@ func TestBlockSignerCallsHaveDeadline(t *testing.T) {
 	remote := setupBlockSigner(t, server, address, timeout)
 	server.hang.Store(true)
 
-	start := time.Now()
-	_, err := remote.Sign(context.Background(), p2p.SigningDomainBlocksV1, testChainID, testBlockHash[:])
+	err := returnsWithin(t, timeout+time.Second, func() error {
+		_, err := remote.Sign(context.Background(), p2p.SigningDomainBlocksV1, testChainID, testBlockHash[:])
+		return err
+	})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.Less(t, time.Since(start), timeout+time.Second)
 }
