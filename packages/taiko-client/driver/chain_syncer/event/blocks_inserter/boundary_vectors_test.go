@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -265,48 +266,59 @@ func deriveBoundaryVector(t *testing.T, c boundaryCase, blobs *boundaryBlobServe
 	// The production anchor signer/RPC boundary is represented by one distinctive input transaction.
 	// Its contents are outside the contract; its position and the candidates following it are not.
 	anchorTx := types.NewTx(&types.LegacyTx{Nonce: 0xfeed, Gas: 1_000_000, Data: []byte("boundary-anchor")})
-	for sourceIndex := range c.Sources {
-		payload, err := fetcher.Fetch(ctx, meta, sourceIndex)
-		require.NoError(t, err, c.Name)
-		got.ExtractedManifests = append(got.ExtractedManifests, boundaryManifestRLP(t, payload))
-		derivation.PrepareSourcePayload(
-			cli, payload, parent, meta, anchorState, meta.GetEventData().Sources[sourceIndex].IsForcedInclusion,
-		)
-		got.SourceBlockCounts = append(got.SourceBlockCounts, len(payload.BlockPayloads))
-		for blockIndex := range payload.BlockPayloads {
-			plan, err := assembleShastaBlockPlan(meta, payload, parent.Header(), blockIndex)
-			require.NoError(t, err, c.Name)
-			candidates, err := rlp.EncodeToBytes(plan.payload.Txs)
-			require.NoError(t, err)
-			got.Blocks = append(got.Blocks, boundaryBlock{
-				Number: plan.payload.BlockID.Uint64(), Timestamp: plan.payload.Timestamp,
-				Coinbase: hex.EncodeToString(plan.payload.SuggestedFeeRecipient[:]), AnchorBlockNumber: plan.anchorBlockID.Uint64(),
-				GasLimit: plan.payload.GasLimit, TransactionsRLP: hex.EncodeToString(candidates),
-				// This is event classification; forced behavior is checked through prepared fields/candidates.
-				Forced: meta.GetEventData().Sources[sourceIndex].IsForcedInclusion,
-			})
-			txListBytes, err := preparePayloadTransactions(plan.payload, anchorTx)
-			require.NoError(t, err)
-			var txList types.Transactions
-			require.NoError(t, rlp.DecodeBytes(txListBytes, &txList))
-			require.NotEmpty(t, txList)
-			anchorFirst := txList[0].Hash() == anchorTx.Hash()
-			// Normalize the actual assembly result, removing the distinguished first anchor only.
-			assembledCandidates, err := rlp.EncodeToBytes(txList[1:])
-			require.NoError(t, err)
-			got.Headers = append(got.Headers, boundaryHeader{
-				GasLimit: plan.payload.GasLimit, ExtraData: hex.EncodeToString(plan.payload.ExtraData),
-				AnchorBlockNumber: plan.anchorBlockID.Uint64(),
-				TransactionsRLP:   hex.EncodeToString(assembledCandidates), AnchorFirst: anchorFirst,
-			})
-			parent = types.NewBlockWithHeader(&types.Header{
-				Number: plan.payload.BlockID, Time: plan.payload.Timestamp, GasLimit: plan.payload.GasLimit,
-				Extra: plan.payload.ExtraData, Coinbase: plan.payload.SuggestedFeeRecipient, Difficulty: new(big.Int),
-			})
-			// Real Anchor state is trusted at this layer; the modeled state never decreases.
-			anchorState = max(anchorState, plan.anchorBlockID.Uint64())
-		}
-	}
+	parent, err := derivation.ProcessSources(cli, meta, parent,
+		func(index int) (*derivation.DerivationSourcePayload, error) {
+			payload, err := fetcher.Fetch(ctx, meta, index)
+			if err == nil {
+				got.ExtractedManifests = append(got.ExtractedManifests, boundaryManifestRLP(t, payload))
+			}
+			return payload, err
+		},
+		func(block *types.Block) (uint64, error) {
+			require.Equal(t, parent.Hash(), block.Hash())
+			return anchorState, nil
+		},
+		func(sourceIndex int, payload *derivation.DerivationSourcePayload) (*types.Block, error) {
+			require.Equal(t, parent.Hash(), payload.ParentBlock.Hash())
+			got.SourceBlockCounts = append(got.SourceBlockCounts, len(payload.BlockPayloads))
+			for blockIndex := range payload.BlockPayloads {
+				plan, err := assembleShastaBlockPlan(meta, payload, parent.Header(), blockIndex)
+				require.NoError(t, err, c.Name)
+				candidates, err := rlp.EncodeToBytes(plan.payload.Txs)
+				require.NoError(t, err)
+				got.Blocks = append(got.Blocks, boundaryBlock{
+					Number: plan.payload.BlockID.Uint64(), Timestamp: plan.payload.Timestamp,
+					Coinbase:          hex.EncodeToString(plan.payload.SuggestedFeeRecipient[:]),
+					AnchorBlockNumber: plan.anchorBlockID.Uint64(),
+					GasLimit:          plan.payload.GasLimit, TransactionsRLP: hex.EncodeToString(candidates),
+					// This is event classification; forced behavior is checked through prepared fields/candidates.
+					Forced: meta.GetEventData().Sources[sourceIndex].IsForcedInclusion,
+				})
+				txListBytes, err := preparePayloadTransactions(plan.payload, anchorTx)
+				require.NoError(t, err)
+				var txList types.Transactions
+				require.NoError(t, rlp.DecodeBytes(txListBytes, &txList))
+				require.NotEmpty(t, txList)
+				anchorFirst := txList[0].Hash() == anchorTx.Hash()
+				// Normalize the actual assembly result, removing the distinguished first anchor only.
+				assembledCandidates, err := rlp.EncodeToBytes(txList[1:])
+				require.NoError(t, err)
+				got.Headers = append(got.Headers, boundaryHeader{
+					GasLimit: plan.payload.GasLimit, ExtraData: hex.EncodeToString(plan.payload.ExtraData),
+					AnchorBlockNumber: plan.anchorBlockID.Uint64(),
+					TransactionsRLP:   hex.EncodeToString(assembledCandidates), AnchorFirst: anchorFirst,
+				})
+				parent = types.NewBlockWithHeader(&types.Header{
+					Number: plan.payload.BlockID, Time: plan.payload.Timestamp, GasLimit: plan.payload.GasLimit,
+					Extra: plan.payload.ExtraData, Coinbase: plan.payload.SuggestedFeeRecipient, Difficulty: new(big.Int),
+				})
+				// Real Anchor state is trusted at this layer; the modeled state never decreases.
+				anchorState = max(anchorState, plan.anchorBlockID.Uint64())
+			}
+			return parent, nil
+		})
+	require.NoError(t, err)
+
 	got.NextParent = boundaryParent{
 		Number: parent.NumberU64(), Timestamp: parent.Time(), GasLimit: parent.GasLimit(), AnchorBlockNumber: anchorState,
 	}
@@ -344,6 +356,23 @@ func compareBoundaryOutput(want, got boundaryOutput) error {
 
 // Removing an extraction/metadata check, changing inheritance order, candidate order,
 // anchor prepending, header gas reservation or extraData encoding must fail a vector.
+func TestDerivationPrefetchFailure(t *testing.T) {
+	c := boundaryCase{}
+	c.Sources = make([]boundarySource, 2)
+	meta := boundaryMetadata(c, nil)
+	want := errors.New("second source unavailable")
+	var fetched []int
+	_, err := derivation.ProcessSources(nil, meta, nil, func(index int) (*derivation.DerivationSourcePayload, error) {
+		fetched = append(fetched, index)
+		if index == 1 {
+			return nil, want
+		}
+		return &derivation.DerivationSourcePayload{}, nil
+	}, nil, nil)
+	require.ErrorIs(t, err, want)
+	require.Equal(t, []int{0, 1}, fetched)
+}
+
 func TestDerivationBoundaryVectors(t *testing.T) {
 	cases := loadBoundaryVectors(t)
 	blobs := newBoundaryBlobServer(t, cases)

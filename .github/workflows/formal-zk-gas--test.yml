@@ -76,4 +76,13 @@ jobs:
           base="$RUNNER_TEMP/base"
           mkdir -p "$base"
           git -C "$GITHUB_WORKSPACE" archive HEAD^1 packages/formal/zk-gas | tar -x -C "$base"
-          python3 ../scripts/statement_gate.py compare "$base/packages/formal/zk-gas" .
+          package="$base/packages/formal/zk-gas"
+          if [[ ! -e "$package/statements.lock.json" ]]; then
+            # The pre-lock main revision has seven headlines. Rebuild its reviewed lock
+            # from the archived base before comparing the width model's eight-headline lock.
+            cp lean-toolchain "$package/"
+            python3 ../scripts/statement_gate.py lock "$package" --write
+            bootstrap_sha=aee37db1409437acceb03bdc97f68f8719434f3f6116112a9a8f0bb9ef7f2368
+            printf '%s  %s\n' "$bootstrap_sha" "$package/statements.lock.json" | sha256sum --check
+          fi
+          python3 ../scripts/statement_gate.py compare "$package" .

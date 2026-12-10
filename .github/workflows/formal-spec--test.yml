@@ -111,7 +111,7 @@ jobs:
         run: |
           go test ./packages/taiko-client/driver/chain_syncer/event/derivation -run '^TestManifestVectors' -count=1
           go test ./packages/taiko-client/driver/chain_syncer/event/blocks_inserter -count=1
-          go test ./packages/taiko-client/driver/chain_syncer/event -run '^TestProcessProposalSkipsActivationProposal$' -count=1
+          go test ./packages/taiko-client/driver/chain_syncer/event -run '^(TestProcessProposalSkipsActivationProposal|TestProposalParent|TestSourceParentAnchor)$' -count=1
       - name: Compare production Go derivation with the Lean model
         env:
           TAIKO_DERIVATION_BOUNDARY_VECTORS: ${{ github.workspace }}/testdata/derivation_vectors/expected.json
