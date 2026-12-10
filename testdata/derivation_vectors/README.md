@@ -225,3 +225,34 @@ The signed control and forced-source counterexample share a nonce-zero transacti
 Run `signed_control` at most once and after every `forced_type2_parity_2` case;
 invalid custom ordering is rejected before either driver starts.
 Use only local disposable test chains.
+
+## Nightly four-client replay
+
+The nightly job samples 64 post-Unzen Inbox proposals, each with up to three forced sources and one
+final proposer source. It varies chain, parent metadata, candidate counts, signed transactions,
+framing, offsets and extraction or metadata fallback. Python builds inputs. Lean computes every
+expected manifest, block, header and next parent. Both drivers and both provers consume the same
+artifact. Raiko2 requires every proposal to reach its native guest's accepted path.
+
+The job runs at 03:23 UTC on the default branch. It records both external main SHAs before testing.
+A manual dispatch accepts a decimal uint64 seed and optional full prover SHAs. The initial stacked
+PR uses the two companion adapter revisions. The 30-day `derivation-replay` artifact contains
+`seed.txt`, `revisions.json`, `inputs.json` and `expected.json`.
+
+To reproduce, check out the three commits in `revisions.json` and run the adapter for the affected
+repository. For example, from the taiko-mono checkout:
+
+```sh
+python3 testdata/derivation_vectors/replay_seeded.py go-driver . /tmp/replay/expected.json
+python3 testdata/derivation_vectors/replay_seeded.py rust-driver . /tmp/replay/expected.json
+python3 testdata/derivation_vectors/replay_seeded.py gaiko2 ../gaiko2 /tmp/replay/expected.json
+python3 testdata/derivation_vectors/replay_seeded.py raiko2 ../raiko2 /tmp/replay/expected.json
+```
+
+To regenerate the artifact, use Python 3.12, an empty output directory and the pinned Lean toolchain:
+
+```sh
+python3 testdata/derivation_vectors/generate_seeded_inputs.py --seed "$(cat /tmp/replay/seed.txt)" --output /tmp/inputs.json
+(cd packages/formal/derivation && lake exe vectors --emit-boundaries /tmp/inputs.json /tmp/expected.json)
+cmp /tmp/expected.json /tmp/replay/expected.json
+```
