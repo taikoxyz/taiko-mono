@@ -205,7 +205,7 @@ implementation result.
 
 ### Protocol obligations still open
 
-Conformance of actual contracts, ABCI/client, EL and guests to these interfaces;
+Full conformance of actual contracts, ABCI/client, EL and guests to these interfaces;
 sign bytes and cryptography; full WAL replay and process/session authentication;
 arbitrary-amount rounding and the complete staking lifecycle; dynamic fallback
 sets and arbitrary committee sizes; all FI paths and resource budgets; freely
@@ -216,3 +216,39 @@ CI and these small instances do not close those obligations.
 Finding no counterexample under the stated trust premises does not prove that
 the protocol has no defects. A fault violating a model property does not by
 itself identify a defect in the actual protocol.
+
+## Selected Inbox implementation replay
+
+The main-branch availability result remains qualified to its original revision.
+The separate `inbox_conformance/` lane targets unmerged contracts PR #22286 at
+`d543d2f16946be91a1989953edc6f36688f498d9`. Its branch SPEC differs from this
+package only in the reviewed clock/median passages; the selected land/recover
+rules are unchanged. The fixture compiles the actual 20-file protocol import
+closure and 44 public dependency files, with exact hashes, Foundry 1.4.2 and
+Solidity 0.8.30/Osaka. It does not reuse older client fixture bytecode.
+
+The independent execution passed these five exact synthetic scenarios:
+
+| Test                                    | Direct observation                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `testOverlapPreservesStatement`         | A captured `(0,3]` call survives competing landing to c=1; original calldata, statement, proof and ordered blob-hash inputs reach the real Inbox. The final landing records parent=1, terminal EL/Comet/FI identity and the actual SignalService root. Truncated/reversed blob-hash lists cannot satisfy the registered statement. |
+| `testFrontierIdentity`                  | EL, Comet and FI cursor mismatches at c independently return `FrontierLeafMismatch`, with no verifier call.                                                                                                                                                                                                                        |
+| `testRecoveryCoordinatesAndOrigin`      | Live coordinate/nonce/deadline refusals and inclusive-deadline success; after successful recovery to g=1, an isolated old-g=0 request also fails. Checkpoint/FI/SignalService state and old origin persist, and the new origin binds current c/time/block.                                                                         |
+| `testRecoveryListAndRulesAtomicity`     | Three invalid FI/rules requests leave the 642-word fixture storage projection unchanged, including both words of all three FI entries; traces show zero persistent Inbox writes.                                                                                                                                                   |
+| `testCheckpointFailureRollsBackLanding` | A synthetic zero-root statement admitted only by the verifier double reaches real SignalService rejection. The trace records eight reverted Inbox writes, including the checkpoint-height update, and an unchanged fixture fingerprint.                                                                                            |
+
+An independent audit checked all 70 input hashes, six raw log hashes, the
+64-file import closure, exact tool binaries and the 608-byte statement against
+the actual verifier calls. A source digest mismatch was refused before Foundry.
+Three Inbox gate regression groups and eight native gate regressions passed;
+the existing CometBFT normal/control/restoration bank passed after sharing its
+namespace launcher. An independent reviewer found and rechecked the added
+old-generation refusal; the original fixture tested only a future generation.
+
+Independent Inbox receipt SHA-256:
+`a8629cf77aa08bfc9d6a0a141620dc9147a87891dd2f7c3310de5c21033c80c8`.
+The fixture projection is explicit, not a proof about arbitrary EVM storage or
+all transaction histories. Proof soundness, full blob data/KZG/DA, exact DAO
+authorization of calldata and current-head contract/client pairing remain open.
+The [implementation handoff](CONFORMANCE.md#unmerged-implementation-snapshots)
+separates the source mappings and restricted real-backend FI profile.

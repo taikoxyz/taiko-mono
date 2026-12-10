@@ -45,6 +45,59 @@ Do not count these near-matches as implementations of the selected interfaces:
   exercise those behaviors and upgrade storage compatibility. Authorizing a
   syncer to write a root does not verify the syncer's landing/recovery decisions.
 
+## Unmerged implementation snapshots
+
+The main-branch availability result above is not a claim about every branch.
+The next inspection found real consumers in two open implementation PRs:
+
+| Implementation                                                        | Exact revision                             | Evidence boundary                                                                                                                                    |
+| --------------------------------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Contracts #22286](https://github.com/taikoxyz/taiko-mono/pull/22286) | `d543d2f16946be91a1989953edc6f36688f498d9` | Actual Inbox/SignalService landing and recovery code is available; L2 staking is also present but is not exercised in this increment.                |
+| [Client #22280](https://github.com/taikoxyz/taiko-mono/pull/22280)    | `f412fed338791f9e8e97a2ac3e558c5edf1eef63` | Lander capture, retry, full-cut checks and transaction construction were source-inspected. The ABCI/signer components require separate verification. |
+
+The contract branch's own SPEC has older clock/median wording. Comparing its
+rule segments with this package's SPEC found no changes to the selected
+landing/recovery rules; the common content pin remains the expectation source.
+Neither PR's existence nor a test result means it is merged, deployed or enabled.
+
+### Actual landing and recovery enforcement
+
+[EtnaInbox](https://github.com/taikoxyz/taiko-mono/blob/d543d2f16946be91a1989953edc6f36688f498d9/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol)
+checks `start <= p <= c < h`, requires all `h-p-1` leaves, and compares the
+actual-c leaf's EL/Comet/FI identity before proof verification. Its statement
+keeps original p/h and the complete ordered transaction blob-hash list; settlement
+records the new landing's parent as actual c and calls the L1 SignalService.
+
+`recover` checks the current generation, c, nonce and inclusive deadline. It
+validates rules and the complete sorted, in-range FI list before writing. The
+exact authorization of those arguments is an upstream DAO premise: Inbox stores
+no approved-arguments hash. An otherwise valid owner-supplied rules/list change
+must not be tested as though an Inbox guard independently rejects it.
+
+Existing implementation tests observe useful selected state. Their recovery
+refusal projection omits some fixed words and each FI entry's timestamp/block
+word. The separate replay therefore observes its complete fixture projection
+and actual accesses; it does not relabel selected getters as arbitrary storage
+coverage. Proof soundness, full blob bodies/KZG/DA and EL execution remain
+external to a statement-bound verifier double.
+
+### Actual client mapping and remaining pairing gap
+
+At the client revision, `crates/lander/src/batch.rs` captures original p, all
+blocks/leaves/blobs and the statement into `ProofRequest`; `runner.rs` owns that
+request through proving/retry and checks the actual-c cut before submission.
+`raiko2.rs` and `tx.rs` project the captured origin and all original blob inputs.
+The runner's mock sender records only statement hash and proof, so its competing
+progress test does not directly observe equality of the complete sent request.
+
+The Docker contract fixtures are pinned to
+`b3a56b7efd8c71ae2bed541bf0172cbc43365ed2`, not the inspected contracts head.
+The selected land/recover logic and ABI were compared without finding a material
+change, but old fixture bytecode is not current-head execution evidence. A full
+contract/client pairing has not been executed. The real Raiko2 backend also
+explicitly rejects consumed or pending FI in this client profile; builder/mock
+coverage does not qualify real-backend FI proving.
+
 ## First implementation checks
 
 Reuse the existing normative [rule vectors](../../protocol/docs/etna/rules/vectors/)

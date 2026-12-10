@@ -133,3 +133,36 @@ each raw Go log and source restoration in the receipt. In the median fixture,
 110 and 120 seconds are both accepted, 120 is proposed, and 115 must be rejected
 specifically as an invalid block time. This is an observable dependency rule,
 not a theorem about the Etna protocol.
+
+## Selected Inbox implementation replay
+
+`inbox_conformance/` executes a standalone synthetic fixture on the actual
+Inbox/SignalService source at contracts PR #22286 revision
+`d543d2f16946be91a1989953edc6f36688f498d9`. Read its
+[test source](inbox_conformance/test/InboxConformance.t.sol) and
+[qualified observations](COVERAGE.md#selected-inbox-implementation-replay).
+The verifier is an explicit statement-bound double and blob hashes are synthetic;
+this does not generate or verify real proofs or run an L1 node.
+
+Use the public preparation steps in
+[the Inbox workflow](../../../.github/workflows/formal-etna-inbox--test.yml)
+to obtain the exact protocol source, four dependency archives, Linux amd64
+Foundry 1.4.2 and Solidity 0.8.30 binaries. No package hooks or installer are run.
+Set `INBOX_PROTOCOL` to that checkout's `packages/protocol/contracts`,
+`INBOX_DEPS` to the prepared dependency root, `INBOX_FORGE`/`INBOX_SOLC` to the
+verified tools, and `INBOX_EVIDENCE` to a fresh output directory outside Git:
+
+```sh
+"$PYTHON" -I -S -B packages/formal/etna/inbox_conformance/test_run.py
+"$PYTHON" -I -S -B packages/formal/etna/inbox_conformance/run.py \
+  --protocol "$INBOX_PROTOCOL" --deps "$INBOX_DEPS" \
+  --forge "$INBOX_FORGE" --solc "$INBOX_SOLC" --output "$INBOX_EVIDENCE"
+```
+
+Execution uses the shared namespace launcher with read-only source/tool mounts,
+no inherited host environment or home, FFI disabled, and no network/fork/key
+operation. Read `receipt.json`, copied `inputs`, version logs and raw Foundry
+JSON. The five-case inventory must be complete and successful. Inspect the
+actual `RefusalObserved` events and storage comparisons: invalid recovery inputs
+have no persistent writes; downstream failure reaches and reverts actual Inbox
+writes. Neither result closes external DAO authorization or client/prover pairing.

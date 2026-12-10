@@ -1,4 +1,4 @@
-"""Run the native Go commands in a private Linux filesystem and network namespace."""
+"""Run pinned test commands in a private Linux filesystem and network namespace."""
 
 import json
 import os
@@ -30,13 +30,23 @@ COMMAND_TIMEOUT = 240
 
 
 def run(sdk, cache, work, build_cache, scratch, arguments, stdout, stderr):
-    with tempfile.TemporaryDirectory(prefix="native-jail-", dir=scratch.parent) as directory:
+    return run_command(
+        read={"/tmp/go": sdk, "/tmp/module-cache": cache, "/tmp/native": work},
+        write={"/tmp/build-cache": build_cache, "/tmp/scratch": scratch},
+        argv=["/tmp/go/bin/go", *arguments], env=GO_ENV, cwd="/tmp/native/test",
+        jail_parent=scratch.parent, stdout=stdout, stderr=stderr,
+    )
+
+
+def run_command(*, read, write, argv, env, cwd, jail_parent, stdout, stderr):
+    """Launch a trusted, explicit mount map and command without inheriting the host environment."""
+    with tempfile.TemporaryDirectory(prefix="native-jail-", dir=jail_parent) as directory:
         root = Path(directory)
         config = root / "launch.json"
         config.write_text(json.dumps({
-            "read": {"/tmp/go": str(sdk), "/tmp/module-cache": str(cache), "/tmp/native": str(work)},
-            "write": {"/tmp/build-cache": str(build_cache), "/tmp/scratch": str(scratch)},
-            "arguments": arguments,
+            "read": {target: str(source) for target, source in read.items()},
+            "write": {target: str(source) for target, source in write.items()},
+            "argv": argv, "env": env, "cwd": cwd,
         }))
         command = [
             "/usr/bin/unshare", "--user", "--map-root-user", "--mount", "--net", "--pid",
@@ -56,7 +66,7 @@ def run(sdk, cache, work, build_cache, scratch, arguments, stdout, stderr):
                     pass
                 child.wait()
                 if isinstance(error, subprocess.TimeoutExpired):
-                    print("isolated Go command timed out", file=stderr, flush=True)
+                    print("isolated command timed out", file=stderr, flush=True)
                     return 124
                 raise
 
@@ -107,12 +117,12 @@ def _inside(config):
     config.unlink()
     _mount("-o", "remount,bind,ro,nosuid,nodev", root)
     os.chroot(root)
-    os.chdir("/tmp/native/test")
+    os.chdir(spec["cwd"])
     command = [
         "/usr/bin/setpriv", "--no-new-privs", "--bounding-set=-all", "--inh-caps=-all",
-        "--ambient-caps=-all", "--", "/tmp/go/bin/go", *spec["arguments"],
+        "--ambient-caps=-all", "--", *spec["argv"],
     ]
-    os.execve(command[0], command, GO_ENV)
+    os.execve(command[0], command, spec["env"])
 
 
 if __name__ == "__main__":
