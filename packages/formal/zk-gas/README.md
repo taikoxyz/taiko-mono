@@ -253,21 +253,26 @@ whose header records each source file's SHA-256 hash:
   charge, opcode and precompile multipliers, spawn estimates), `schedule.rs` (the fail-safe
   multiplier and the precompile lookup) and `meter.rs` (the opcode of each spawn estimate);
   `spec.rs` maps Unzen to revm `SpecId::OSAKA`;
-- revm-interpreter 43.0.1 `src/instructions.rs` (`gas_table_spec`), revm-context-interface
-  43.0.1 `src/cfg/gas.rs` (its named constants), revm-primitives 43.0.0 `src/hardfork.rs` (fork
-  order) and revm-bytecode 43.0.0 `src/opcode.rs` (opcode numbers and `OpCode::inputs()`). The
-  generator checks that alethia-reth's `Cargo.lock` selects these versions.
+- revm-interpreter `src/instructions.rs` (`gas_table_spec`), revm-context-interface
+  `src/cfg/gas.rs` (its named constants), revm-primitives `src/hardfork.rs` (fork order) and
+  revm-bytecode `src/opcode.rs` (opcode numbers and `OpCode::inputs()`), each at the one version
+  alethia-reth's `Cargo.lock` selects. The header records those versions.
 
 The parsers accept only the statement shapes these sources use and fail on anything else. The
-alethia-reth files must be those of the commit `testdata/zk_gas_vectors/reference.json` names as
-the one that wrote the vectors (the generator compares them with that commit through git) and the
-header names it. The sources are outside this repository, so CI cannot regenerate the file. Run the generator locally
-with `--check` to confirm the committed file still matches them:
+header pins the sources by content, not by alethia-reth commit, so `--check` passes on any
+alethia-reth checkout whose sources regenerate the file exactly. The commit that wrote the
+corpus's expected values and traces stays recorded in `testdata/zk_gas_vectors/reference.json`.
+The sources are outside this repository, so this repository's CI cannot regenerate the file;
+alethia-reth's CI runs the check against its own checkout, and you can run it locally:
 
 ```bash
 python3 scripts/gen_tables.py --reth <alethia-reth checkout> \
   --registry ~/.cargo/registry/src/index.crates.io-<hash> --check
 ```
+
+Every table is part of what the headline statements use, so a regenerated table that changes a
+cost also changes `statements.lock.json` and fails the comparison with the base branch until that
+lock declares the revision (see [Statement lock and base comparison](#statement-lock-and-base-comparison)).
 
 In CI, the gate tests compare the committed multipliers, spawn estimates, block limit and
 intrinsic charge with the specification's protocol constants, pseudocode and Appendix B.
@@ -366,6 +371,8 @@ The full gate combines independent checks:
    proof-valued declarations in Model and Statements. [`scripts/AuditTests.lean`](scripts/AuditTests.lean)
    checks that it rejects weakened or missing headlines, extra axioms and erased dependencies.
 5. `leanchecker` replays all five libraries in Lean's kernel.
+6. `statements.lock.json` pins what the headline theorems mean, and pull requests compare them
+   with the base branch's (see [Statement lock and base comparison](#statement-lock-and-base-comparison)).
 
 Mechanical limits: the source gate is a bounded lexer, not a complete Lean parser or adversarial
 sandbox. Named dependency anchors catch accidental erasure but not arbitrary weakening of
@@ -374,6 +381,32 @@ edit visible as a repin). Neither these checks nor kernel replay
 prove that the model matches the prose, the clients or the generated tables' sources. Executable
 tests also trust Lean's compiler and runtime; theorem checking trusts the Lean kernel and the
 three standard axioms.
+
+## Statement lock and base comparison
+
+`statements.lock.json` holds the SHA-256 hash of the `leanexport` of the seven headline
+statements: each statement and every definition it uses, down to Lean's core library. The gate
+recomputes it with [`../scripts/statement_gate.py`](../scripts/statement_gate.py) and fails when
+it is stale, so any change to what a headline theorem means, through a statement or a model
+definition, shows up as an edit to that file. Every table in `ZkGasModel/Tables.lean` is among
+those definitions.
+
+On pull requests, CI also checks this branch against the base branch with `lake comparator`,
+which Lean 4.35 bundles. `statement_gate.py compare` builds the base branch's package with this
+branch's toolchain and takes the headline theorem names from it. The comparator then builds this
+branch inside its bubblewrap sandbox and checks that each theorem proves the same statement, that
+every definition the statements use is unchanged, that the proofs use only `propext`,
+`Classical.choice` and `Quot.sound`, and that Lean's kernel accepts them. A difference fails
+unless `statements.lock.json` differs from the base branch's, which declares an intentional
+revision. Code owners review that file with the rest of the package, and this branch must then
+still pass the comparator's axiom and kernel checks on its own.
+
+To revise a statement on purpose, change it, repin its hash in `STATEMENTS` in `scripts/check.py`,
+and rewrite the lock:
+
+```bash
+python3 ../scripts/statement_gate.py lock . --write
+```
 
 ## Layout and validation
 
@@ -385,8 +418,9 @@ three standard axioms.
 | `ZkGasWitnesses`  | Regressions                       | Witnesses, Proofs, Statements, Model, Traces |
 | `ZkGasTraces`     | Trace parser and checker          | Traces, Model                                |
 
-Audit tooling is outside these libraries in `scripts/`. Lean is pinned to 4.34.1, with no
-third-party Lean packages. Install that toolchain through elan and use Python 3.11 or later.
+Audit tooling is outside these libraries in `scripts/`. Lean is pinned to 4.35.0, with no
+third-party Lean packages. Install that toolchain through elan, and use Python 3.11 or later and
+bubblewrap (`bwrap`), the sandbox `lake comparator` runs in.
 From `packages/formal/zk-gas`, the complete local and CI validation command is:
 
 ```bash
@@ -399,6 +433,8 @@ To inspect individual stages:
 python3 scripts/check.py
 python3 -m unittest discover -s scripts/tests -v
 lake build
+python3 ../scripts/statement_gate.py lock .
+python3 -m unittest discover -s ../scripts/tests -v
 python3 scripts/test_meter_generator.py
 lake exe generate-meter-vectors --check ../../../testdata/zk_gas_vectors/meter-vectors.json
 mkdir -p .lake/audit
@@ -413,8 +449,8 @@ lake exe check-traces ../../../testdata/zk_gas_vectors  # traces, then the cover
 
 In CI, [`.github/workflows/formal-zk-gas--test.yml`](../../../.github/workflows/formal-zk-gas--test.yml)
 runs `python3 scripts/check.py` before building, then `bash scripts/gate.sh`. It runs on pull
-requests (drafts included) and pushes to `main` that change this package, the shared vector
-corpus, the pinned specification or the workflow. The corpus's own format checks
-(`testdata/zk_gas_vectors/check.py`) run in `.github/workflows/repo--zk-gas-vectors.yml`, and the
-clients run the vectors in their own CI against a pinned taiko-mono commit (see the
+requests (drafts included) and pushes to `main` that change this package, the shared statement
+gate, the shared vector corpus, the pinned specification or the workflow. The corpus's own format
+checks (`testdata/zk_gas_vectors/check.py`) run in `.github/workflows/repo--zk-gas-vectors.yml`,
+and the clients run the vectors in their own CI against a pinned taiko-mono commit (see the
 [corpus README](../../../testdata/zk_gas_vectors/README.md#continuous-integration)).
