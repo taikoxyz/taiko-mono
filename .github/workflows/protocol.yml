@@ -40,6 +40,7 @@ jobs:
     # read-only token. Generated artifacts are handed to commit-generated-artifacts as a patch.
     permissions:
       contents: read
+      pull-requests: read # the storage layout check reads the PR's labels
     outputs:
       changes: ${{ steps.export.outputs.changes }}
       build_sha: ${{ steps.export.outputs.build_sha }}
@@ -83,6 +84,10 @@ jobs:
         working-directory: ./packages/protocol
         run: pnpm clean && pnpm fmt:sol
 
+      - name: Check Solidity conventions
+        working-directory: ./packages/protocol
+        run: python3 script/test_check_conventions.py && python3 script/check_conventions.py
+
       - name: Test Shared contracts
         working-directory: ./packages/protocol
         run: pnpm test:shared && pnpm layout:shared
@@ -94,6 +99,24 @@ jobs:
       - name: Test L1 contracts
         working-directory: ./packages/protocol
         run: pnpm snapshot:l1 && pnpm layout:l1
+
+      # Compares the layouts just regenerated with the ones at the merge base. A deliberate break
+      # (no live proxy uses the layout) carries the `storage-layout-break` label; rerun after adding it.
+      - name: Check storage layout compatibility
+        working-directory: ./packages/protocol
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          python3 script/test_check_layout_compat.py
+          if gh pr view "$PR_NUMBER" --repo "$BASE_REPO" --json labels --jq '.labels[].name' | grep -qx storage-layout-break; then
+            echo "storage-layout-break label set: reporting only"
+            ALLOW=1
+          fi
+          git fetch --no-tags --quiet "https://github.com/${BASE_REPO}" "$BASE_SHA"
+          python3 script/check_layout_compat.py "$(git merge-base FETCH_HEAD HEAD)" || [ -n "${ALLOW:-}" ]
 
       # Compile-time size warnings (3860/5574) are ignored in foundry.toml because large test and
       # script contracts are never deployed. Deployable contracts must still fit EIP-170/EIP-3860.

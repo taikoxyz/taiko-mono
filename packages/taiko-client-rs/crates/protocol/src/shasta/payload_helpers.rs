@@ -4,7 +4,7 @@ use alethia_reth_primitives::{
     SHASTA_EXTRA_DATA_LEN,
     payload::{
         attributes::{RpcL1Origin, TaikoBlockMetadata, TaikoPayloadAttributes},
-        builder::payload_id_taiko,
+        builder::{PAYLOAD_ID_VERSION_V2, payload_id_taiko},
     },
 };
 use alloy::{
@@ -14,11 +14,6 @@ use alloy::{
 use alloy_consensus::TxEnvelope;
 use alloy_rlp::{BytesMut, encode_list};
 use alloy_rpc_types_engine_2::{PayloadAttributes as EthPayloadAttributes, PayloadId};
-
-/// Engine API `engine_getPayloadV2` discriminator.
-///
-/// The 8-byte payload identifier prepends this version byte to match the Execution API spec.
-const PAYLOAD_ID_VERSION_V2: u8 = 2;
 
 alloy::sol! {
     struct ShastaMixHashInput {

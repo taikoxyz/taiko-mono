@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Fail when a module-level `const` name is defined in more than one crate.
+
+Scans the workspace members and the alethia-reth crates they depend on. A protocol constant
+that already exists upstream (for example `alethia_reth_primitives::SHASTA_EXTRA_DATA_LEN`)
+must be imported, not redefined with a copied literal.
+
+Usage: check_duplicate_consts.py   (run from packages/taiko-client-rs)
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+from collections import defaultdict
+
+# Module-level only: associated constants in `impl` blocks are indented and are not matched.
+CONST_RE = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Z][A-Z0-9_]*)\s*:", re.M)
+UPSTREAM_PREFIX = "alethia-reth-"
+
+
+def crate_consts(src_dir):
+    """Map each module-level const name under `src_dir` to the files defining it."""
+    found = defaultdict(list)
+    for root, _, files in os.walk(src_dir):
+        for name in sorted(files):
+            if name.endswith(".rs"):
+                path = os.path.join(root, name)
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    for const in CONST_RE.findall(f.read()):
+                        found[const].append(path)
+    return found
+
+
+def duplicates(crates):
+    """`crates` maps crate name to its src dir. Returns {const: [(crate, path), ...]} for names
+    defined in more than one crate."""
+    defs = defaultdict(list)
+    for crate, src in sorted(crates.items()):
+        for const, paths in crate_consts(src).items():
+            defs[const].extend((crate, p) for p in paths)
+    return {c: v for c, v in sorted(defs.items()) if len({crate for crate, _ in v}) > 1}
+
+
+def scanned_crates():
+    out = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked"],
+                         check=True, capture_output=True, text=True).stdout
+    meta = json.loads(out)
+    members = set(meta["workspace_members"])
+    return {p["name"]: os.path.join(os.path.dirname(p["manifest_path"]), "src")
+            for p in meta["packages"]
+            if p["id"] in members or p["name"].startswith(UPSTREAM_PREFIX)}
+
+
+def main():
+    crates = scanned_crates()
+    dups = duplicates(crates)
+    cwd = os.getcwd()
+
+    def shown(crate, path):
+        base = cwd if path.startswith(cwd + os.sep) else os.path.dirname(crates[crate])
+        return f"{crate} ({os.path.relpath(path, base)})"
+
+    for const, defs in dups.items():
+        where = ", ".join(shown(crate, path) for crate, path in defs)
+        print(f"error: const {const} is defined in more than one crate: {where}. "
+              "Import the existing definition instead of copying its value.", file=sys.stderr)
+    return 1 if dups else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
