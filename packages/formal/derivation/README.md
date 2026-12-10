@@ -137,9 +137,9 @@ fail CI until the model, claims, exclusions and pins are reviewed together.
 
 The formal gate additionally generates 214 model-based vectors from input-only cases: the
 151 independent boundary inputs plus 63 source/state combinations. The executable Lean model
-computes the expected extraction results, derived blocks, header plans and next parents. CI
-shares one generated artifact with both production client adapters, after their independent
-corpus checks. The independent fixtures remain unchanged and still check the model. See the
+computes the expected extraction results, derived blocks, header plans and next parents. The gate
+checks the published `testdata/derivation_vectors/expected.json` byte for byte. Both
+production client adapters read that file after their independent corpus checks. See the
 [corpus README](../../../testdata/derivation_vectors/README.md#lean-generated-expected-outputs)
 for generation and native comparison commands. This is additional differential testing, not a
 proof of client/model equivalence; the existing model claims and trust boundary are unchanged.

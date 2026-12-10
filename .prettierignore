@@ -22,5 +22,6 @@ CHANGELOG.md
 testdata/derivation_vectors/boundary_cases.json
 testdata/derivation_vectors/fork_selection_cases.json
 
-# Byte-for-byte output of the Lean meter generator, checked by the formal gate.
+# Byte-for-byte Lean output, checked by the formal gates.
+testdata/derivation_vectors/expected.json
 testdata/zk_gas_vectors/meter-vectors.json

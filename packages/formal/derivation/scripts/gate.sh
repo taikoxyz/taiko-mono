@@ -22,3 +22,4 @@ mkdir -p .lake/model_vectors
 rm -f .lake/model_vectors/inputs.json .lake/model_vectors/expected.json
 python3 ../../../testdata/derivation_vectors/generate_model_inputs.py --output .lake/model_vectors/inputs.json
 lake exe vectors --emit-boundaries .lake/model_vectors/inputs.json .lake/model_vectors/expected.json
+cmp .lake/model_vectors/expected.json ../../../testdata/derivation_vectors/expected.json
