@@ -159,7 +159,7 @@ type raikoRequestRecorder struct {
 	responseProofType ProofType
 }
 
-func (r *raikoRequestRecorder) handler() http.HandlerFunc {
+func (r *raikoRequestRecorder) handler(t *testing.T) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodPost || req.URL.Path != "/v4/proof/proposal" {
 			w.WriteHeader(http.StatusNotFound)
@@ -179,14 +179,16 @@ func (r *raikoRequestRecorder) handler() http.HandlerFunc {
 		if r.responseProofType != "" {
 			responseProofType = r.responseProofType
 		}
-		_ = json.NewEncoder(w).Encode(&RaikoRequestProofBodyResponse{
+		if err := json.NewEncoder(w).Encode(&RaikoRequestProofBodyResponse{
 			ProofType: responseProofType,
 			Data: &RaikoProofData{
 				Proof:  r.proofs[body.ProofType],
 				Status: r.statuses[body.ProofType],
 				Error:  r.taskErrors[body.ProofType],
 			},
-		})
+		}); err != nil {
+			t.Errorf("encode proof response: %v", err)
+		}
 	}
 }
 
@@ -205,7 +207,7 @@ func TestComposeProducerRequestProofRequestsSGXRethAndSgxGethCompanion(t *testin
 		ProofTypeSgx:     "0xaaaa",
 		ProofTypeSgxGeth: "0xbbbb",
 	}}
-	server := httptest.NewServer(recorder.handler())
+	server := httptest.NewServer(recorder.handler(t))
 	defer server.Close()
 
 	producer := &ComposeProofProducer{
@@ -237,7 +239,7 @@ func TestComposeProducerRequestProofRequestsPrimaryAndSgxGethCompanion(t *testin
 		ProofTypeZKR0:    "0xaaaa",
 		ProofTypeSgxGeth: "0xbbbb",
 	}}
-	server := httptest.NewServer(recorder.handler())
+	server := httptest.NewServer(recorder.handler(t))
 	defer server.Close()
 
 	producer := &ComposeProofProducer{
@@ -271,7 +273,7 @@ func TestComposeProducerAggregateRequestsPrimaryAndSgxGethCompanion(t *testing.T
 		ProofTypeZKR0:    "0xaaaa",
 		ProofTypeSgxGeth: "0xbbbb",
 	}}
-	server := httptest.NewServer(recorder.handler())
+	server := httptest.NewServer(recorder.handler(t))
 	defer server.Close()
 
 	producer := &ComposeProofProducer{
@@ -319,7 +321,7 @@ func TestComposeProducerAggregateRequestsPrimaryAndSGXRethCompanion(t *testing.T
 		ProofTypeZKSP1: "0xaaaa",
 		ProofTypeSgx:   "0xbbbb",
 	}}
-	server := httptest.NewServer(recorder.handler())
+	server := httptest.NewServer(recorder.handler(t))
 	defer server.Close()
 
 	producer := &ComposeProofProducer{
@@ -368,7 +370,7 @@ func TestComposeProducerRequestProofRejectsMismatchedCompanionType(t *testing.T)
 		},
 		responseProofType: ProofTypeZKSP1,
 	}
-	server := httptest.NewServer(recorder.handler())
+	server := httptest.NewServer(recorder.handler(t))
 	defer server.Close()
 
 	producer := &ComposeProofProducer{
@@ -405,7 +407,7 @@ func TestComposeProducerAggregateRejectsMismatchedCompanionType(t *testing.T) {
 		},
 		responseProofType: ProofTypeZKSP1,
 	}
-	server := httptest.NewServer(recorder.handler())
+	server := httptest.NewServer(recorder.handler(t))
 	defer server.Close()
 
 	producer := &ComposeProofProducer{
@@ -450,7 +452,7 @@ func TestComposeProducerAggregateRejectsEmptySP1Proof(t *testing.T) {
 		ProofTypeZKSP1: "",
 		ProofTypeZKR0:  "0xbbbb",
 	}}
-	server := httptest.NewServer(recorder.handler())
+	server := httptest.NewServer(recorder.handler(t))
 	defer server.Close()
 
 	producer := &ComposeProofProducer{
@@ -492,7 +494,7 @@ func TestComposeProducerAggregateRejectsEmptySP1CompanionProof(t *testing.T) {
 		ProofTypeZKR0:  "0xaaaa",
 		ProofTypeZKSP1: "",
 	}}
-	server := httptest.NewServer(recorder.handler())
+	server := httptest.NewServer(recorder.handler(t))
 	defer server.Close()
 
 	producer := &ComposeProofProducer{
@@ -536,7 +538,7 @@ func TestComposeProducerRequestProofRejectsFailedSP1Task(t *testing.T) {
 		statuses:   map[ProofType]string{ProofTypeZKSP1: StatusFailed},
 		taskErrors: map[ProofType]string{ProofTypeZKSP1: "prover network rejected the request"},
 	}
-	server := httptest.NewServer(recorder.handler())
+	server := httptest.NewServer(recorder.handler(t))
 	defer server.Close()
 
 	producer := &ComposeProofProducer{
@@ -569,7 +571,7 @@ func TestComposeProducerAggregateRejectsCancelledSP1Task(t *testing.T) {
 		proofs:   map[ProofType]string{ProofTypeSgxGeth: "0xbbbb"},
 		statuses: map[ProofType]string{ProofTypeZKSP1: StatusCancelled},
 	}
-	server := httptest.NewServer(recorder.handler())
+	server := httptest.NewServer(recorder.handler(t))
 	defer server.Close()
 
 	producer := &ComposeProofProducer{
