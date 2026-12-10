@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'ZkGasModel' / 'Tables.lean'
 # The revm crates the tables come from, at the one version alethia-reth's Cargo.lock selects.
 CRATES = ['revm-interpreter', 'revm-bytecode', 'revm-context-interface', 'revm-primitives']
+CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index'
 RETH_FILES = {
     'unzen': 'crates/evm/src/zk_gas/unzen.rs',
     'schedule': 'crates/evm/src/zk_gas/schedule.rs',
@@ -34,7 +35,7 @@ RETH_FILES = {
     'spec': 'crates/evm/src/spec.rs',
 }
 # spec.rs and Cargo.lock change for unrelated reasons, so only the facts read from them (Unzen's
-# SpecId and the crate versions) are checked; the files that define the tables are also hashed.
+# SpecId and the crates' versions and sources) are checked; the files defining the tables are hashed.
 # The header pins sources by content, not by alethia-reth commit: the commit that wrote the
 # corpus's expected values and traces is recorded in testdata/zk_gas_vectors/reference.json.
 RETH_HASHED = {'unzen', 'schedule', 'meter'}
@@ -275,10 +276,16 @@ def load(reth, registry):
     lock = tomllib.loads((reth / 'Cargo.lock').read_text())
     versions = {}
     for crate in CRATES:
-        locked = sorted(p['version'] for p in lock['package'] if p['name'] == crate)
+        locked = [p for p in lock['package'] if p['name'] == crate]
         if len(locked) != 1:
-            raise SourceError(f'alethia-reth Cargo.lock selects {crate} {locked}, not exactly one version')
-        versions[crate] = locked[0]
+            found = sorted(p['version'] for p in locked)
+            raise SourceError(f'alethia-reth Cargo.lock selects {crate} {found}, not exactly one version')
+        package = locked[0]
+        source = package.get('source')
+        if source != CRATES_IO:
+            raise SourceError(f'alethia-reth Cargo.lock must select {crate} {package["version"]} '
+                              f'from crates.io (source: {source!r})')
+        versions[crate] = package['version']
     files, src = [], {}
     for key, rel in RETH_FILES.items():
         path = reth / rel
