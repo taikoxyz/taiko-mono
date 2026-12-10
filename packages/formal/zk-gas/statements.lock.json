@@ -1,0 +1,13 @@
+{
+  "toolchain": "leanprover/lean4:v4.35.0",
+  "statements": [
+    "TaikoSpec.ZkGas.Statements.BlockWithinLimit",
+    "TaikoSpec.ZkGas.Statements.AbortContributesNothing",
+    "TaikoSpec.ZkGas.Statements.TotalIsSum",
+    "TaikoSpec.ZkGas.Statements.FitCommits",
+    "TaikoSpec.ZkGas.Statements.BranchesComplete",
+    "TaikoSpec.ZkGas.Statements.StepGasMonotone",
+    "TaikoSpec.ZkGas.Statements.SpawnOnlyForSpawnOps"
+  ],
+  "sha256": "d25632fdda5817f9525bc167a714fbf0f61f204841637852f3080f77f1a58e3a"
+}

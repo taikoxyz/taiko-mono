@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - "packages/formal/zk-gas/**"
+      - "packages/formal/scripts/**"
       - "testdata/zk_gas_vectors/**"
       - "packages/protocol/docs/zk_gas_spec.md"
       - ".github/workflows/formal-zk-gas--test.yml"
@@ -15,6 +16,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "packages/formal/zk-gas/**"
+      - "packages/formal/scripts/**"
       - "testdata/zk_gas_vectors/**"
       - "packages/protocol/docs/zk_gas_spec.md"
       - ".github/workflows/formal-zk-gas--test.yml"
@@ -36,6 +38,7 @@ jobs:
       - name: Checkout the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Set up Python
@@ -52,5 +55,25 @@ jobs:
           lake-package-directory: packages/formal/zk-gas
           use-mathlib-cache: false
 
+      - name: Install bubblewrap, the sandbox lake comparator runs in
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor; bwrap needs them.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          bwrap --ro-bind / / --unshare-all --die-with-parent true
+
       - name: Audit claims and axioms, replay all libraries and check traces
         run: bash scripts/gate.sh
+
+      # The checkout is the test merge commit, whose first parent is the base branch. The base
+      # supplies the trusted statements and theorem names; lake comparator judges this branch.
+      - name: Compare the headline statements with the base branch
+        if: github.event_name == 'pull_request'
+        run: |
+          base="$RUNNER_TEMP/base"
+          mkdir -p "$base"
+          git -C "$GITHUB_WORKSPACE" archive HEAD^1 packages/formal/zk-gas | tar -x -C "$base"
+          python3 ../scripts/statement_gate.py compare "$base/packages/formal/zk-gas" .
