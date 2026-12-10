@@ -1,0 +1,17 @@
+package state
+
+import (
+	abci "github.com/cometbft/cometbft/abci/types"
+	"github.com/cometbft/cometbft/types"
+)
+
+// EtnaNativeUpdateState forwards the upstream validator-state transition.
+func EtnaNativeUpdateState(s State, id types.BlockID, header *types.Header, response *abci.ResponseFinalizeBlock, updates []*types.Validator) (State, error) {
+	return updateState(s, id, header, response, updates)
+}
+
+// EtnaNativeValidateUnsignedBlock uses the real block validation path without
+// LastCommit verification. Each call runs validation without a block cache.
+func EtnaNativeValidateUnsignedBlock(s State, block *types.Block) error {
+	return validateBlock(s, block, withSkipLastCommit)
+}

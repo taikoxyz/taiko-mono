@@ -156,6 +156,55 @@ actual trace were independently reviewed.
 
 ## Remaining open obligations
 
+### Selected native dependency checks
+
+The separate `native_comet/` lane executes official CometBFT v0.40.1 source,
+commit `22a34944f1b94d090d8a485433716cea8029a596`. Its upstream module ZIP is
+SHA-256 `07ce788725a4cf39f4a0721c1bf12fb3c7a897b12c78cfb023e20796a2c3ec39`.
+A forwarding bridge exposes real `updateState` and `validateBlock` in a
+disposable copy. Tests also call real `MakeGenesisState`, `State.MakeBlock`,
+`MedianTime` and `MedianTimeLegacy`.
+
+- `TestValidatorUpdateDelay`: eight literal state transitions at initial heights
+  1 and 11 check Last/current/next members and powers and change-height metadata,
+  including replacement and adjacent updates. This checks the generic H+2
+  transition, not Etna's production of the update or arbitrary proposer priority.
+- `TestStrictMedianProposal`: equal-power commit records at 110/120 seconds
+  distinguish strict and legacy medians and require the proposer to choose 120.
+- `TestCompatibleMedianValidation`: the real structural/time validation path
+  accepts 110 and 120 and rejects 115 specifically as invalid block time. The
+  `LastValidators.VerifyCommit` call is bypassed, including signature, quorum,
+  count and expected commit height/BlockID checks; no executor cache is used.
+- `TestMedianExcludesNonCommitVotes`: a high-power nil vote and an absent record
+  do not affect the median. These structural records do not form a quorum-valid
+  signed commit.
+
+Fixtures use public Ed25519 points; no key generation or signing occurs. The
+lane does not test Etna's secp256k1eth encoding. It runs offline in namespaces
+that hide host home/Git and bind source, SDK and verified dependency cache
+read-only. The receipt binds executed inputs, raw Go results, tool identities
+and source restorations. `profile_source_commit` is the common profile's
+declaration; the runner enforces SPEC identity by its exact content hash, not a
+runtime Git-lineage check.
+
+The independent run on Go 1.27.4 completed seven native suites: the four-test
+baseline passed, each of three isolated source edits failed only its intended
+assertion, and the four-test suite passed after each restoration in the same
+copied source directory. The controls separately activate validators early,
+propose the legacy median, and reject legacy time in validation. Eight Python
+gate regressions passed. All 1,660 upstream/bridge files and each mutation and
+restoration were independently compared with the official ZIP and bridge.
+The audit also checked 17 input hashes, 22 raw log hashes and 35 used module sums;
+a deliberately modified extracted dependency was refused before tests ran.
+
+Independent native receipt SHA-256:
+`b5ceec902437c2b3b26af6c86f28c723d7a60f0311914352d0efdfbe23006f5e`.
+These native suites are separate from the 21 finite TLC outcomes. They neither
+expand the finite graphs nor turn an upstream dependency check into an Etna
+implementation result.
+
+### Protocol obligations still open
+
 Conformance of actual contracts, ABCI/client, EL and guests to these interfaces;
 sign bytes and cryptography; full WAL replay and process/session authentication;
 arbitrary-amount rounding and the complete staking lifecycle; dynamic fallback

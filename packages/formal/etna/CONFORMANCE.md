@@ -88,6 +88,12 @@ signer restart/timeout bound, WAL rotation/repair, process attribution or a
 deployed executable's identity. These remain separate implementation/runtime
 obligations.
 
+The selected `native_comet/` lane calls the actual v0.40.1 update and median
+operations with public structural inputs. Its source is pinned separately from
+the TLA evidence. It does not call any Etna consumer, validate signed commits,
+exercise local-clock tolerance or verify the rest of the operational obligations
+above. The Etna implementation rows remain open even when this lane passes.
+
 ## Evidence required to close a row
 
 For each available consumer, record its repository, exact source revision,

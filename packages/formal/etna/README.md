@@ -83,3 +83,53 @@ protocol correctness. Even an exhausted graph requires review of its source
 mapping, abstractions, assumptions and excluded inputs. The next implementation
 step is conformance against the same claims and vectors, not increasing a
 percentage based on the number of models or passing cases.
+
+## Selected native CometBFT prerequisites
+
+`native_comet/` separately checks the official v0.40.1 source: real validator
+updates apply at H+2, and proposing uses the strict weighted median while
+validation accepts strict or legacy time. Its small forwarding bridge runs only
+in a disposable source copy. LastCommit verification is deliberately skipped in the time check, including
+signatures, quorum/count and expected commit height/BlockID checks. Structural
+`Block.ValidateBasic` and header/time checks remain; no key generation or signing
+takes place. These are upstream
+dependency contracts, not Etna staking/ABCI/EL or guarded-signer conformance.
+Fixtures use public Ed25519 points for these generic operations; they do not
+test Etna's secp256k1eth encoding. The nil/absent-vote fixture does not claim
+to form a quorum-valid commit.
+
+Use Linux with working user/mount/network/PID namespaces, existing Go 1.25+
+and the managed Python 3.11+. Set `NATIVE_GO`, `PYTHON`, `MODULE_CACHE`,
+`DOWNLOAD_DIR` and `NATIVE_EVIDENCE_DIR` to your existing tool and fresh locations
+outside Git. Prepare dependencies separately, without executing upstream code:
+
+```sh
+mkdir -p "$DOWNLOAD_DIR"
+cp packages/formal/etna/native_comet/go.mod packages/formal/etna/native_comet/go.sum "$DOWNLOAD_DIR/"
+(
+  cd "$DOWNLOAD_DIR"
+  env GOTOOLCHAIN=local GOENV=off GOWORK=off GOMODCACHE="$MODULE_CACHE" \
+    GOPATH="$DOWNLOAD_DIR/gopath" GOCACHE="$DOWNLOAD_DIR/download-cache" \
+    GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
+    "$NATIVE_GO" mod download
+)
+"$PYTHON" -I -S -B packages/formal/etna/native_comet/test_run.py
+"$PYTHON" -I -S -B packages/formal/etna/native_comet/run.py \
+  --go "$NATIVE_GO" \
+  --module-zip "$MODULE_CACHE/cache/download/github.com/cometbft/cometbft/@v/v0.40.1.zip" \
+  --module-cache "$MODULE_CACHE" --output-dir "$NATIVE_EVIDENCE_DIR"
+```
+
+The runner installs/downloads nothing, verifies the upstream ZIP, and executes
+offline in a private namespace with read-only source/dependencies and no host
+home or original Git metadata. It verifies the prepared module cache, records
+raw Go JSON, and checks three isolated source faults plus each same-copy
+restoration. A compile error, timeout, skipped/missing test or wrong assertion
+does not satisfy a fault control. Unavailable isolation fails the run.
+
+Review `native_test.go` first: its expected sets and times are literals. Then
+read the forwarding bridge and the named upstream functions. Finally inspect
+each raw Go log and source restoration in the receipt. In the median fixture,
+110 and 120 seconds are both accepted, 120 is proposed, and 115 must be rejected
+specifically as an invalid block time. This is an observable dependency rule,
+not a theorem about the Etna protocol.
