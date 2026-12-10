@@ -177,8 +177,11 @@ The full gate combines independent checks:
 1. Python lexes the accepted source subset, ignoring nested comments and escaped strings,
    and rejects proof escapes, metaprogramming commands and unreviewed compiler options.
    `#guard` is allowed only in those four regression modules. Model/Statements forbid source
-   theorem/example commands. Built declarations additionally reject proof-valued definitions
-   in these layers, while permitting generated lemmas and structure projections.
+   theorem/example commands. The statement files (`DerivationStatements.lean` and
+   `DerivationStatements/Claims.lean`) are pinned by their SHA-256 hashes in `scripts/check.py`,
+   so editing a statement fails the gate until it is reviewed and repinned. Built declarations
+   additionally reject proof-valued definitions in these layers, while permitting generated
+   lemmas and structure projections.
 2. The import graph enforces downward library dependencies, existing modules and reachability
    from every library root. `Init`/`Std` imports are permitted; the sole explicit `Lean` import
    is `Lean.Data.Json` in `DerivationVectors.Main` for JSON IO.
@@ -190,6 +193,8 @@ The full gate combines independent checks:
    field names, rejection of `True` premise fields, and live premise projections through package
    theorem calls.
 5. `leanchecker` replays all five roots in Lean's kernel; the vector runner checks the corpus.
+6. `statements.lock.json` pins what the headline theorems mean, and pull requests compare them
+   with the base branch's (see [Statement lock and base comparison](#statement-lock-and-base-comparison)).
 
 Mechanical limits: the source gate is a bounded lexer, not a complete Lean parser or adversarial
 sandbox. Standard imports and the audit/CI scripts remain reviewable trusted tooling. The audit
@@ -203,6 +208,31 @@ kernel replay prove that the model matches the prose, clients, authenticated inp
 Executable tests also trust Lean's compiler/runtime; theorem checking trusts the Lean kernel
 and the three standard axioms.
 
+## Statement lock and base comparison
+
+`statements.lock.json` holds the SHA-256 hash of the `leanexport` of the four headline
+statements: each statement and every definition it uses, down to Lean's core library. The gate
+recomputes it with [`../scripts/statement_gate.py`](../scripts/statement_gate.py) and fails when
+it is stale, so any change to what a headline theorem means, through a statement or a model
+definition, shows up as an edit to that file.
+
+On pull requests, CI also checks this branch against the base branch with `lake comparator`,
+which Lean 4.35 bundles. `statement_gate.py compare` builds the base branch's package with this
+branch's toolchain and takes the headline theorem names from it. The comparator then builds this
+branch inside its bubblewrap sandbox and checks that each theorem proves the same statement, that
+every definition the statements use is unchanged, that the proofs use only `propext`,
+`Classical.choice` and `Quot.sound`, and that Lean's kernel accepts them. A difference fails
+unless `statements.lock.json` differs from the base branch's, which declares an intentional
+revision. Code owners review that file with the rest of the package, and this branch must then
+still pass the comparator's axiom and kernel checks on its own.
+
+To revise a statement on purpose, change it, repin its hash in `STATEMENTS` in `scripts/check.py`,
+and rewrite the lock:
+
+```bash
+python3 ../scripts/statement_gate.py lock . --write
+```
+
 ## Layout and validation
 
 | Library                | Responsibility                   | Allowed package imports              |
@@ -213,8 +243,9 @@ and the three standard axioms.
 | `DerivationWitnesses`  | Examples and regressions         | Witnesses, Proofs, Statements, Model |
 | `DerivationVectors`    | JSON manifest-vector runner      | Vectors, Model                       |
 
-Audit tooling is outside these libraries in `scripts/`. Lean is pinned to 4.34.1, with no
-third-party Lean packages. Install that toolchain through elan and use Python 3.11 or later.
+Audit tooling is outside these libraries in `scripts/`. Lean is pinned to 4.35.0, with no
+third-party Lean packages. Install that toolchain through elan, and use Python 3.11 or later and
+bubblewrap (`bwrap`), the sandbox `lake comparator` runs in.
 From `packages/formal/derivation`, the complete local and CI validation command is:
 
 ```bash
@@ -230,6 +261,8 @@ python3 -m unittest discover -s scripts/tests -v
 python3 ../../../testdata/derivation_vectors/generate_boundaries.py --check
 python3 -m unittest discover -s ../../../testdata/derivation_vectors -p 'test_boundary_vectors.py' -v
 lake build
+python3 ../scripts/statement_gate.py lock .
+python3 -m unittest discover -s ../scripts/tests -v
 mkdir -p .lake/audit
 lake env lean -o .lake/audit/Audit.olean scripts/Audit.lean
 LEAN_PATH="$PWD/.lake/audit" lake env lean scripts/AuditTests.lean
@@ -244,8 +277,9 @@ lake exe vectors --boundaries ../../../testdata/derivation_vectors/boundary_case
 Python mutations exercise malformed manifests, proof escapes, imports/reachability and spec drift.
 Lean mutations exercise weakened/missing headlines, extra axioms, erased claim dependencies,
 trivial/changed premise shapes, and live/transitive/dead/unused premise reads. CI runs on drafts
-and watches the pinned specification, the package, both clients, dependency inputs, the Anchor
-contract, shared corpora and workflow.
+and watches the pinned specification, the package, the shared statement gate, both clients,
+dependency inputs, the Anchor and Inbox contracts (`Inbox.sol`, `IInbox.sol`, `LibBlobs.sol`),
+shared corpora and workflow.
 
 The HTML gate verifies exact Lean excerpts, complete public-property entries and theorem line
 links. English explanations still require review. Rust conformance CI uses

@@ -203,8 +203,8 @@ def check(root):
             errors.append('lakefile: expected the trace checker and the meter and width generators')
         if set(config.get('defaultTargets', [])) != set(LIBRARIES) | {x['name'] for x in EXECUTABLES}:
             errors.append('lakefile: all libraries and executables must be default targets')
-        if (root / 'lean-toolchain').read_text().strip() != 'leanprover/lean4:v4.34.1':
-            errors.append('Lean toolchain must remain 4.34.1')
+        if (root / 'lean-toolchain').read_text().strip() != 'leanprover/lean4:v4.35.0':
+            errors.append('Lean toolchain must remain 4.35.0')
         modules = {}
         for lib in LIBRARIES:
             files = [root / (lib + '.lean'), *sorted((root / lib).rglob('*.lean'))]

@@ -1,0 +1,10 @@
+{
+  "toolchain": "leanprover/lean4:v4.35.0",
+  "statements": [
+    "TaikoSpec.Derivation.Statements.DerivationSafety",
+    "TaikoSpec.Derivation.Statements.HeaderSafety",
+    "TaikoSpec.Derivation.Statements.ForcedInclusionSafety",
+    "TaikoSpec.Derivation.Statements.Claims"
+  ],
+  "sha256": "266298ee7adc60f3ef5265570181d0397a311b1e2704298e165fb748a429915f"
+}

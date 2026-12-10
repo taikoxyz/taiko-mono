@@ -1,37 +1,32 @@
 #!/usr/bin/env python3
 """Generate ZkGasModel/Tables.lean from alethia-reth's Unzen schedule and revm's Osaka tables.
 
-Python 3.11+, standard library only. The sources are outside this repository, so CI cannot run
-this script. Run it locally, and use --check to confirm that the committed file still matches:
+Python 3.11+, standard library only. The sources are outside this repository, so this
+repository's CI cannot run this script; alethia-reth's CI runs it with --check against its own
+checkout. Use --check to confirm that the committed file still matches:
 
     python3 scripts/gen_tables.py --reth <alethia-reth checkout> --registry <crates.io src dir> [--check]
 
 <crates.io src dir> is Cargo's registry source directory, for example
-~/.cargo/registry/src/index.crates.io-<hash>. The revm crate versions are pinned below and must be
-the ones alethia-reth's Cargo.lock selects. The parsers accept only the statement shapes these
-sources use today and fail on anything else, so a changed source cannot be misread silently.
+~/.cargo/registry/src/index.crates.io-<hash>. The revm crate versions are the ones alethia-reth's
+Cargo.lock selects, and the header records them with each source file's SHA-256 hash, so --check
+passes on any alethia-reth checkout whose sources regenerate this file exactly. The parsers accept
+only the statement shapes these sources use today and fail on anything else, so a changed source
+cannot be misread silently.
 """
 import argparse
+import difflib
 import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'ZkGasModel' / 'Tables.lean'
-# The alethia-reth commit that wrote the corpus's expected values and traces. The tables must come
-# from the same alethia-reth sources, so the generator names that commit in the header and checks
-# that each alethia-reth file it reads is that commit's file.
-REFERENCE = ROOT.parents[2] / 'testdata' / 'zk_gas_vectors' / 'reference.json'
-CRATES = {
-    'revm-interpreter': '43.0.1',
-    'revm-bytecode': '43.0.0',
-    'revm-context-interface': '43.0.1',
-    'revm-primitives': '43.0.0',
-}
+# The revm crates the tables come from, at the one version alethia-reth's Cargo.lock selects.
+CRATES = ['revm-interpreter', 'revm-bytecode', 'revm-context-interface', 'revm-primitives']
 RETH_FILES = {
     'unzen': 'crates/evm/src/zk_gas/unzen.rs',
     'schedule': 'crates/evm/src/zk_gas/schedule.rs',
@@ -40,6 +35,8 @@ RETH_FILES = {
 }
 # spec.rs and Cargo.lock change for unrelated reasons, so only the facts read from them (Unzen's
 # SpecId and the crate versions) are checked; the files that define the tables are also hashed.
+# The header pins sources by content, not by alethia-reth commit: the commit that wrote the
+# corpus's expected values and traces is recorded in testdata/zk_gas_vectors/reference.json.
 RETH_HASHED = {'unzen', 'schedule', 'meter'}
 REVM_FILES = {
     'instructions': ('revm-interpreter', 'src/instructions.rs'),
@@ -196,7 +193,9 @@ def parse_reth(src):
     if {number(x.strip()) for x in spawn_set.split('|')} != set(spawn_by_op):
         raise SourceError('is_spawn_opcode and spawn_estimate disagree')
 
-    spec = single(r'Self::UNZEN => SpecId::(\w+),', strip_comments(src['spec']), 'UNZEN SpecId mapping')
+    # One match arm maps Unzen, alone or with later forks that share its SpecId.
+    spec = single(r'Self::UNZEN(?:\s*\|\s*Self::\w+)*\s*=>\s*SpecId::(\w+),', strip_comments(src['spec']),
+                  'UNZEN SpecId mapping')
     return {'limit': limit, 'intrinsic': intrinsic, 'failsafe': failsafe, 'opcode_mult': opcode_mult,
             'precompiles': precompiles, 'precompile_names': precompile_names, 'spawn': spawn_by_op, 'spec': spec}
 
@@ -272,28 +271,14 @@ def parse_revm(src, spec):
 
 # --- sources and rendering ------------------------------------------------------------------
 
-def reth_commit(reth):
-    """The alethia-reth commit reference.json names; every alethia-reth file the generator reads
-    must be that commit's file."""
-    commit = json.loads(REFERENCE.read_text())['alethia_reth']['commit']
-    for rel in ['Cargo.lock', *RETH_FILES.values()]:
-        try:
-            pinned = subprocess.run(['git', '-C', str(reth), 'show', f'{commit}:{rel}'],
-                                    capture_output=True, check=True).stdout
-        except (OSError, subprocess.CalledProcessError) as exc:
-            raise SourceError(f'cannot read {rel} at alethia-reth commit {commit}: {exc}') from exc
-        if (reth / rel).read_bytes() != pinned:
-            raise SourceError(f'alethia-reth {rel} differs from commit {commit}, which '
-                              f'{REFERENCE.relative_to(ROOT.parents[2])} names; check that commit out')
-    return commit
-
-
 def load(reth, registry):
     lock = tomllib.loads((reth / 'Cargo.lock').read_text())
-    for crate, version in CRATES.items():
-        versions = sorted(p['version'] for p in lock['package'] if p['name'] == crate)
-        if versions != [version]:
-            raise SourceError(f'alethia-reth Cargo.lock selects {crate} {versions}, not {version}')
+    versions = {}
+    for crate in CRATES:
+        locked = sorted(p['version'] for p in lock['package'] if p['name'] == crate)
+        if len(locked) != 1:
+            raise SourceError(f'alethia-reth Cargo.lock selects {crate} {locked}, not exactly one version')
+        versions[crate] = locked[0]
     files, src = [], {}
     for key, rel in RETH_FILES.items():
         path = reth / rel
@@ -301,13 +286,13 @@ def load(reth, registry):
         if key in RETH_HASHED:
             files.append((f'alethia-reth `{rel}`', path))
     for key, (crate, rel) in REVM_FILES.items():
-        crate_dir = registry / f'{crate}-{CRATES[crate]}'
+        crate_dir = registry / f'{crate}-{versions[crate]}'
         manifest = tomllib.loads((crate_dir / 'Cargo.toml').read_text())['package']
-        if (manifest['name'], manifest['version']) != (crate, CRATES[crate]):
-            raise SourceError(f'{crate_dir} is not {crate} {CRATES[crate]}')
+        if (manifest['name'], manifest['version']) != (crate, versions[crate]):
+            raise SourceError(f'{crate_dir} is not {crate} {versions[crate]}')
         path = crate_dir / rel
         src[key] = path.read_text()
-        files.append((f'{crate} {CRATES[crate]} `{rel}`', path))
+        files.append((f'{crate} {versions[crate]} `{rel}`', path))
     return src, [(label, hashlib.sha256(path.read_bytes()).hexdigest()) for label, path in files]
 
 
@@ -321,7 +306,7 @@ def entries(pairs, names=None):
     return '\n'.join(lines)
 
 
-def render(reth, revm, hashes, commit):
+def render(reth, revm, hashes):
     ops = revm['ops']
     names = {op: name for op, (name, _) in ops.items()}
     defined = sorted(ops)
@@ -336,9 +321,8 @@ Generated by `scripts/gen_tables.py`; do not edit by hand. To regenerate, or to 
 python3 scripts/gen_tables.py --reth <alethia-reth checkout> --registry <crates.io src dir> [--check]
 ```
 
-Sources and their SHA-256 hashes (alethia-reth's `Cargo.lock` selects these crate versions; the
-alethia-reth files are those of commit `{commit}`, which
-`testdata/zk_gas_vectors/reference.json` names as the commit that wrote the vectors):
+Sources and their SHA-256 hashes (alethia-reth's `Cargo.lock` selects these crate versions; any
+alethia-reth checkout whose files have these hashes regenerates this file exactly):
 {sources}
 
 The Unzen values come from `UNZEN_ZK_GAS_SCHEDULE` in `unzen.rs`, the fail-safe multiplier from
@@ -429,18 +413,21 @@ def main():
     parser.add_argument('--output', type=Path, default=OUTPUT)
     args = parser.parse_args()
     try:
-        commit = reth_commit(args.reth)
         src, hashes = load(args.reth, args.registry)
         reth = parse_reth(src)
         revm = parse_revm(src, reth['spec'])
     except (OSError, KeyError, ValueError) as exc:
         print(f'gen_tables: {exc}', file=sys.stderr)
         return 1
-    text = render(reth, revm, hashes, commit)
+    text = render(reth, revm, hashes)
     for note in check_consistency(reth, revm):
         print(f'note: {note}')
     if args.check:
-        if not args.output.is_file() or args.output.read_text() != text:
+        committed = args.output.read_text() if args.output.is_file() else ''
+        if committed != text:
+            diff = difflib.unified_diff(committed.splitlines(), text.splitlines(), 'committed',
+                                        'regenerated', lineterm='', n=0)
+            print('\n'.join(list(diff)[:60]), file=sys.stderr)
             print(f'{args.output.name} differs from its sources; regenerate it', file=sys.stderr)
             return 1
         print(f'{args.output.name}: matches its sources')
