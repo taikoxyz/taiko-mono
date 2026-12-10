@@ -94,3 +94,13 @@ regexes = ['''^[a-fA-F0-9]{64}$''']
 paths = [
   '''^packages/protocol/docs/preconfirmation-v2/.*''',
 ]
+
+# SHA-256 of the public LibEtnaKeys.sol source at the manifest's pinned revision.
+# Match only this complete manifest row, path and rule, including historical diffs.
+[[allowlists]]
+description = "Selected Inbox source manifest: exact public file checksum"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+regexes = ['''^\s*"shared/etna/LibEtnaKeys\.sol": "bc55156261381488753bae77ddd230152326487a02093165d4d61090cf572f63",\s*$''']
+paths = ['''^packages/formal/etna/inbox_conformance/sources\.json$''']
