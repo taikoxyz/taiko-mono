@@ -64,6 +64,22 @@ def blank_comments(src: str) -> str:
     return "".join(out)
 
 
+def blank_strings(code: str) -> str:
+    """Returns `code` with the contents of string literals replaced by spaces, keeping the quotes."""
+    out = list(code)
+    i, n = 0, len(code)
+    while i < n:
+        if code[i] in "\"'":
+            j = i + 1
+            while j < n and code[j] != code[i]:
+                j += 2 if code[j] == "\\" else 1
+            out[i + 1 : min(j, n)] = " " * (min(j, n) - i - 1)
+            i = j + 1
+        else:
+            i += 1
+    return "".join(out)
+
+
 def balanced(code: str, open_at: int) -> int:
     """Returns the index of the parenthesis that closes the one at `open_at`."""
     depth = 0
@@ -169,8 +185,9 @@ def check_contract_file(path: str, src: str) -> list[tuple[str, str]]:
     for m in re.finditer(r"^[ \t]*error\s+(\w+)", code, re.M):
         if doc_block(src, m.start()):
             found.append(("error-natspec", f"{path}:{m.group(1)}"))
-    for m in re.finditer(r"\brequire\s*\(", code):
-        args = split_top(code[m.end() : balanced(code, m.end() - 1)])
+    unquoted = blank_strings(code)
+    for m in re.finditer(r"\brequire\s*\(", unquoted):
+        args = split_top(unquoted[m.end() : balanced(unquoted, m.end() - 1)])
         if len(args) > 1 and REASON_STRING.match(args[1]):
             fn = re.findall(r"\bfunction\s+(\w+)|\b(constructor)\b", code[: m.start()])
             found.append(("require-string", f"{path}:{''.join(fn[-1]) if fn else '-'}"))

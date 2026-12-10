@@ -107,6 +107,19 @@ contract X {
 """
         self.assertEqual(rules(src), [("require-string", "contracts/X.sol:f")])
 
+    def test_require_ignores_commas_and_parens_inside_strings(self):
+        src = HEADER + CONTACT + """
+contract X {
+    function f(bytes32 _code) external pure {
+        require(_code == "a, 'b");
+    }
+    function g(bytes32 _code) external pure {
+        require(_code == "ready)", "wrong");
+    }
+}
+"""
+        self.assertEqual(rules(src), [("require-string", "contracts/X.sol:g")])
+
     def test_comments_are_ignored(self):
         src = HEADER + CONTACT + '// import "./A.sol";\n/* function f(uint256 a) external {} */\n'
         self.assertEqual(rules(src), [])
