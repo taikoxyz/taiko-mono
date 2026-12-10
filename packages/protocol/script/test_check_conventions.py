@@ -99,6 +99,8 @@ contract X {
     function f(bool _ok) external {
         require(_ok, "not ok");
         require(_ok, E());
+        require(keccak256(bytes("a, b")) != bytes32(0), E());
+        require(_ok);
     }
     error E();
 }

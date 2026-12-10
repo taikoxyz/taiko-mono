@@ -10,7 +10,7 @@ Rules, by id:
   internal-notice    internal and private functions in contracts/ use `@dev`, never `@notice`
   error-natspec      custom errors in contracts/ carry no NatSpec
   error-placement    custom errors are declared after the last function of a contract, never in an interface
-  require-string     contracts/ revert with custom errors, not `require(cond, "reason")`
+  require-string     contracts/ revert with custom errors: the second argument of `require` is not a string
   test-name          test functions are named `test_<function>_<Description>` or `testFuzz_<function>_<Description>`
 
 Violations that predate a rule are listed in script/conventions_baseline.txt. The check fails on
@@ -35,6 +35,7 @@ SPDX = "// SPDX-License-Identifier: MIT"
 CONTACT = "/// @custom:security-contact security@taiko.xyz"
 DATA_LOCATIONS = {"memory", "calldata", "storage", "payable", "indexed"}
 TEST_NAME = re.compile(r"^test(?:Fuzz)?_[A-Za-z0-9]+_\w+$")
+REASON_STRING = re.compile(r"(?:unicode\s*)?[\"']|string\s*[.(]")
 
 
 def blank_comments(src: str) -> str:
@@ -169,7 +170,8 @@ def check_contract_file(path: str, src: str) -> list[tuple[str, str]]:
         if doc_block(src, m.start()):
             found.append(("error-natspec", f"{path}:{m.group(1)}"))
     for m in re.finditer(r"\brequire\s*\(", code):
-        if '"' in code[m.end() : balanced(code, m.end() - 1)]:
+        args = split_top(code[m.end() : balanced(code, m.end() - 1)])
+        if len(args) > 1 and REASON_STRING.match(args[1]):
             fn = re.findall(r"\bfunction\s+(\w+)|\b(constructor)\b", code[: m.start()])
             found.append(("require-string", f"{path}:{''.join(fn[-1]) if fn else '-'}"))
     return found + check_error_placement(path, code)

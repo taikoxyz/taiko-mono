@@ -77,6 +77,20 @@ class Compare(unittest.TestCase):
         head = [e._replace(name="_deprecatedPaused") if e.name == "_paused" else e for e in BASE]
         self.assertEqual(compare(BASE, head), ([], ["`_paused` renamed to `_deprecatedPaused` at slot 0 offset 20"]))
 
+    def test_swapping_two_fields_of_one_type_fails(self):
+        base = layout(("_a", "uint256", 0, 0, 32), ("_b", "uint256", 1, 0, 32))
+        head = layout(("_b", "uint256", 0, 0, 32), ("_a", "uint256", 1, 0, 32))
+        self.assertEqual(
+            compare(base, head),
+            (
+                [
+                    "`_b` moved from slot 1 offset 0 to slot 0 offset 0",
+                    "`_a` moved from slot 0 offset 0 to slot 1 offset 0",
+                ],
+                [],
+            ),
+        )
+
     def test_insert_into_a_packed_slot_fails(self):
         # `_flag` declared before `_paused` takes its bytes; `_paused` moves one byte up.
         head = layout(

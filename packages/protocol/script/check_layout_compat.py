@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Fails when a regenerated `*_Layout.sol` breaks the storage of an upgradeable contract.
+"""Reports storage layout changes in regenerated `*_Layout.sol` files that break an upgradeable contract.
 
 For every layout file that exists both at <base-ref> and in the working tree:
   - every entry that is not a `__gap` keeps its slot, offset and type (a rename is reported, not failed);
+  - no kept entry moves, including two entries of one type that swap places;
   - every new entry takes only bytes that were a `__gap` or lay past the old end of storage.
-Layout files that are new or deleted are skipped. Run from packages/protocol after `pnpm layout:<profile>`:
+Layout files that are new or deleted are skipped.
 
-  python3 script/check_layout_compat.py origin/main
-  python3 script/check_layout_compat.py origin/main --allow Bridge   # a deliberate break, named in the PR
+This is a review aid, not an upgrade gate: the generated files list top-level variables only, so a
+change inside a struct (a member added, removed or reordered) is not visible here. Run from
+packages/protocol after `pnpm layout:<profile>`:
+
+  python3 script/check_layout_compat.py origin/main          # exits 1 when it finds a break
+  python3 script/check_layout_compat.py origin/main --warn   # CI: GitHub warnings, exits 0
 """
 
 from __future__ import annotations
@@ -59,6 +64,9 @@ def compare(base: list[Entry], head: list[Entry]) -> tuple[list[str], list[str]]
     errors, notes = [], []
     head_at = {(e.slot, e.offset): e for e in head if not e.is_gap}
     kept = [e for e in base if not e.is_gap]
+    base_at = {}
+    for b in kept:
+        base_at.setdefault(b.name, set()).add((b.slot, b.offset))
     matched = set()
     for b in kept:
         h = head_at.get((b.slot, b.offset))
@@ -68,11 +76,13 @@ def compare(base: list[Entry], head: list[Entry]) -> tuple[list[str], list[str]]
             matched.add((b.slot, b.offset))  # reported once, here
             continue
         matched.add((h.slot, h.offset))
-        if h.name != b.name:
+        if h.name != b.name and h.name in base_at:
+            old_slot, old_offset = min(base_at[h.name])
+            errors.append(
+                f"`{h.name}` moved from slot {old_slot} offset {old_offset} to slot {b.slot} offset {b.offset}"
+            )
+        elif h.name != b.name:
             notes.append(f"`{b.name}` renamed to `{h.name}` at slot {b.slot} offset {b.offset}")
-    base_at = {}
-    for b in kept:
-        base_at.setdefault(b.name, set()).add((b.slot, b.offset))
     for h in head:
         if h.is_gap or (h.slot, h.offset) in matched:
             continue
@@ -98,7 +108,7 @@ def git(root: Path, *args: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("base", help="git ref to compare against, e.g. origin/main")
-    parser.add_argument("--allow", action="append", default=[], help="contract whose break is deliberate")
+    parser.add_argument("--warn", action="store_true", help="print GitHub warning annotations and exit 0")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     top = Path(git(root, "rev-parse", "--show-toplevel").strip())
@@ -115,14 +125,16 @@ def main() -> int:
         for n in notes:
             print(f"note: {contract}: {n}")
         for e in errors:
-            tag = "allowed" if contract in args.allow else "error"
-            print(f"{tag}: {contract}: {e}")
-        failed |= bool(errors) and contract not in args.allow
+            if args.warn:
+                print(f"::warning file={repo_path},title=Storage layout::{contract}: {e}")
+            else:
+                print(f"error: {contract}: {e}")
+        failed |= bool(errors)
     if failed:
         print("\nStorage layout changed under an upgradeable contract. Append new state, or take slots from")
-        print("a `__gap` and shrink it by the same count. If the break is deliberate (no live proxy uses this")
-        print("layout), say so in the PR and rerun with --allow <Contract>.")
-        return 1
+        print("a `__gap` and shrink it by the same count. A break is fine only where no live proxy uses this")
+        print("layout; say so in the PR.")
+        return 0 if args.warn else 1
     print("storage layouts compatible")
     return 0
 

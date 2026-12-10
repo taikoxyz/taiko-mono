@@ -232,7 +232,6 @@ param-underscore contracts/shared/vault/IPermit2.sol:permitTransferFrom:owner
 param-underscore contracts/shared/vault/IPermit2.sol:permitTransferFrom:permit
 param-underscore contracts/shared/vault/IPermit2.sol:permitTransferFrom:signature
 param-underscore contracts/shared/vault/IPermit2.sol:permitTransferFrom:transferDetails
-require-string contracts/shared/libs/LibAddress.sol:sendEtherAndVerify
 return-underscore contracts/layer1/verifiers/SgxVerifier.sol:_addInstances:ids
 return-underscore contracts/shared/signal/SignalService.sol:getCheckpoint:checkpoint
 return-underscore contracts/shared/vault/BridgedERC20V2.sol:_useNonce:current
