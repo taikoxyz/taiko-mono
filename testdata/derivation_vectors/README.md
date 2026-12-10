@@ -124,8 +124,10 @@ Inbox ordering: forced sources followed by one proposer source. Other sequence c
 abstract model inputs (such as multiple proposer sources or no final proposer) to exercise the
 model's general append/isolation claims; they do not assert that the Inbox emits those shapes.
 
-The Go adapter calls the actual blob fetch/decode and metadata functions plus header helpers
-also used in production. Its anchor input is substituted at the RPC/signing boundary. The
+The Go adapter runs the same prefetch, prepare and insert loop as the event syncer. It uses
+production blob decoding and header assembly, supplies anchor state by parent hash and returns
+projected headers at the engine boundary. Event tests also cover genesis and previous-proposal
+parent lookup and the historical anchor transaction fallback. The
 Rust adapter uses production sidecar decoding, source validation, manifest preparation,
 payload/anchor construction and parent advancement, with in-process RPC responses. Lean calls
 the executable model. Signed-anchor equality, engine execution, authenticated parent reads,
@@ -163,7 +165,7 @@ Run Go from the repository root:
 ```bash
 go test ./packages/taiko-client/driver/chain_syncer/event/derivation -run '^TestManifestVectors' -count=1
 go test ./packages/taiko-client/driver/chain_syncer/event/blocks_inserter -count=1
-go test ./packages/taiko-client/driver/chain_syncer/event -run '^TestProcessProposalSkipsActivationProposal$' -count=1
+go test ./packages/taiko-client/driver/chain_syncer/event -run '^(TestProcessProposalSkipsActivationProposal|TestProposalParent|TestSourceParentAnchor)$' -count=1
 ```
 
 Run Rust from `packages/taiko-client-rs`:
