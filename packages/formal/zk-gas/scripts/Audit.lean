@@ -75,7 +75,8 @@ def headlines : List (Name × Name) :=
   [(`block_within_limit, `BlockWithinLimit),
    (`abort_contributes_nothing, `AbortContributesNothing), (`total_is_sum, `TotalIsSum),
    (`fit_commits, `FitCommits), (`branches_complete, `BranchesComplete),
-   (`step_gas_monotone, `StepGasMonotone), (`spawn_only_for_spawn_ops, `SpawnOnlyForSpawnOps)]
+   (`step_gas_monotone, `StepGasMonotone), (`spawn_only_for_spawn_ops, `SpawnOnlyForSpawnOps),
+   (`width_agrees_when_operands_fit, `WidthAgreesWhenOperandsFit)]
 
 def checkAll : CoreM Unit := do
   let env ← getEnv
@@ -105,5 +106,10 @@ def checkAll : CoreM Unit := do
     [`TaikoSpec.ZkGas.stepOutcome, `TaikoSpec.ZkGas.callStep, `TaikoSpec.ZkGas.createStep,
      `TaikoSpec.ZkGas.StepResult.outcome, `TaikoSpec.ZkGas.Outcome.newFrame,
      `TaikoSpec.ZkGas.Schedule.spawnEstimate, `TaikoSpec.ZkGas.unzen]
+  checkAnchors `TaikoSpec.ZkGas.Statements.WidthAgreesWhenOperandsFit
+    [`TaikoSpec.ZkGas.stepOutcomeOn, `TaikoSpec.ZkGas.stepOutcome,
+     `TaikoSpec.ZkGas.Statements.usizeOperands, `TaikoSpec.ZkGas.classify,
+     `TaikoSpec.ZkGas.usizeBound, `TaikoSpec.ZkGas.satUsize, `TaikoSpec.ZkGas.widenLength,
+     `TaikoSpec.ZkGas.Target.usize32, `TaikoSpec.ZkGas.Target.alethia32]
   logInfo m!"audit: {decls.size} package declarations, {headlines.length} exact headlines and claim anchors OK"
 end ZkGasAudit

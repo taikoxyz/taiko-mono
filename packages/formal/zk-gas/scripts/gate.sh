@@ -7,6 +7,9 @@ python3 -m unittest discover -s scripts/tests -v
 lake build
 python3 scripts/test_meter_generator.py
 lake exe generate-meter-vectors --check ../../../testdata/zk_gas_vectors/meter-vectors.json
+python3 scripts/test_width_generator.py
+lake exe generate-width-vectors --check ../../../testdata/zk_gas_vectors \
+  ../../../testdata/zk_gas_vectors/guest-width-vectors.json
 mkdir -p .lake/audit
 lake env lean -o .lake/audit/Audit.olean scripts/Audit.lean
 LEAN_PATH="$(pwd)/.lake/audit${LEAN_PATH:+:$LEAN_PATH}" lake env lean scripts/AuditTests.lean
