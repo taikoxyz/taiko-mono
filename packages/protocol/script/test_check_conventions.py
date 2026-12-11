@@ -120,6 +120,7 @@ contract Late {
 contract X {
     function f(bool _ok) external {
         require(_ok, "not ok");
+        require(_ok, string.concat("not ", "ok"));
         require(_ok, E());
         require(keccak256(bytes("a, b")) != bytes32(0), E());
         require(_ok);
@@ -127,7 +128,7 @@ contract X {
     error E();
 }
 """
-        self.assertEqual(rules(src), [("require-string", "contracts/X.sol:f")])
+        self.assertEqual(rules(src), [("require-string", "contracts/X.sol:f")] * 2)
 
     def test_require_ignores_commas_and_parens_inside_strings(self):
         src = HEADER + CONTACT + """

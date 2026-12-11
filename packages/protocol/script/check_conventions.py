@@ -10,7 +10,8 @@ Rules, by id:
   internal-notice    internal and private functions in contracts/ use `@dev`, never `@notice`
   error-natspec      custom errors in contracts/ carry no NatSpec
   error-placement    custom errors are declared after the last function of a contract, never in an interface
-  require-string     contracts/ revert with custom errors: the second argument of `require` is not a string
+  require-string     the second argument of `require` in contracts/ is not a string literal, `string(...)`
+                     or `string.concat(...)`. A string constant or variable is not detected.
   test-name          test functions are named `test_<function>_<Description>` or `testFuzz_<function>_<Description>`
 
 Violations that predate a rule are listed in script/conventions_baseline.txt. The check fails on
