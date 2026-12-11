@@ -59,6 +59,28 @@ contract X {
             ],
         )
 
+    def test_unnamed_function_type_parameters(self):
+        src = HEADER + CONTACT + """
+contract X {
+    function f(function() external, function(uint256) external view) external {}
+    function _g(function() internal pure) internal pure returns (function() external) {}
+    function h(function() external _cb) external {}
+    function k(function() external cb) external {}
+}
+"""
+        self.assertEqual(rules(src), [("param-underscore", "contracts/X.sol:k:cb")])
+
+    def test_string_contents_are_ignored(self):
+        src = HEADER + CONTACT + """
+contract X {
+    string public constant SIG = "function register(uint256 amount) returns (uint256 out)";
+    string public constant MSG = "error occurred";
+
+    function f() external {}
+}
+"""
+        self.assertEqual(rules(src), [])
+
     def test_notice_on_internal_function(self):
         src = HEADER + CONTACT + """
 library L {
@@ -137,6 +159,7 @@ class TestRules(unittest.TestCase):
     def test_names(self):
         src = """
 contract T {
+    string constant S = "function testPropose()";
     function test_propose_EmitsEvent() external {}
     function test_propose_RevertWhen_NotOwner() external {}
     function testFuzz_pack_RoundTrips(uint8 _v) external {}

@@ -33,7 +33,7 @@ from pathlib import Path
 BASELINE = Path(__file__).with_name("conventions_baseline.txt")
 SPDX = "// SPDX-License-Identifier: MIT"
 CONTACT = "/// @custom:security-contact security@taiko.xyz"
-DATA_LOCATIONS = {"memory", "calldata", "storage", "payable", "indexed"}
+UNNAMED_ENDINGS = {"memory", "calldata", "storage", "payable", "indexed", "external", "internal", "pure", "view"}
 TEST_NAME = re.compile(r"^test(?:Fuzz)?_[A-Za-z0-9]+_\w+$")
 REASON_STRING = re.compile(r"(?:unicode\s*)?[\"']|string\s*[.(]")
 
@@ -111,7 +111,7 @@ def split_top(text: str) -> list[str]:
 def param_name(param: str) -> str | None:
     """Returns the declared name of a parameter, or None when it is unnamed."""
     tokens = param.split()
-    if len(tokens) < 2 or tokens[-1] in DATA_LOCATIONS or tokens[-1].endswith(")"):
+    if len(tokens) < 2 or tokens[-1] in UNNAMED_ENDINGS or tokens[-1].endswith(")"):
         return None
     return tokens[-1]
 
@@ -163,6 +163,7 @@ def check_contract_file(path: str, src: str) -> list[tuple[str, str]]:
     code = blank_comments(src)
     for m in re.finditer(r'^\s*import\s+"([^"]+)"', code, re.M):
         found.append(("named-import", f"{path}:{m.group(1)}"))
+    code = blank_strings(code)
     for m in re.finditer(r"\b(function\s+(\w+)|constructor)\s*\(", code):
         name = m.group(2) or "constructor"
         close = balanced(code, m.end() - 1)
@@ -185,9 +186,8 @@ def check_contract_file(path: str, src: str) -> list[tuple[str, str]]:
     for m in re.finditer(r"^[ \t]*error\s+(\w+)", code, re.M):
         if doc_block(src, m.start()):
             found.append(("error-natspec", f"{path}:{m.group(1)}"))
-    unquoted = blank_strings(code)
-    for m in re.finditer(r"\brequire\s*\(", unquoted):
-        args = split_top(unquoted[m.end() : balanced(unquoted, m.end() - 1)])
+    for m in re.finditer(r"\brequire\s*\(", code):
+        args = split_top(code[m.end() : balanced(code, m.end() - 1)])
         if len(args) > 1 and REASON_STRING.match(args[1]):
             fn = re.findall(r"\bfunction\s+(\w+)|\b(constructor)\b", code[: m.start()])
             found.append(("require-string", f"{path}:{''.join(fn[-1]) if fn else '-'}"))
@@ -195,7 +195,7 @@ def check_contract_file(path: str, src: str) -> list[tuple[str, str]]:
 
 
 def check_test_file(path: str, src: str) -> list[tuple[str, str]]:
-    code = blank_comments(src)
+    code = blank_strings(blank_comments(src))
     return [
         ("test-name", f"{path}:{m.group(1)}")
         for m in re.finditer(r"\bfunction\s+(test\w*)\s*\(", code)
