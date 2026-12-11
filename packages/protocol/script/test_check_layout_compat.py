@@ -101,8 +101,7 @@ class Compare(unittest.TestCase):
             ("__gap", "uint256[48]", 2, 0, 1536),
             ("_last", "uint256", 50, 0, 32),
         )
-        errors, _ = compare(BASE, head)
-        self.assertEqual(errors, ["`_paused` moved from slot 0 offset 20 to slot 0 offset 21"])
+        self.assertEqual(compare(BASE, head), (["`_paused` moved from slot 0 offset 20 to slot 0 offset 21"], []))
 
     def test_new_entry_overlapping_kept_bytes_fails(self):
         head = [e for e in BASE if e.name != "_last"] + layout(("_wide", "uint256[2]", 49, 0, 64))

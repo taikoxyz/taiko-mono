@@ -4,7 +4,8 @@
 SHARED_CONSTS lists the protocol constants that more than one crate uses, each with the crate that
 defines it. Every other crate must import it, not copy its value into a new constant (for example
 `const SHASTA_EXTRA_DATA_LEN: usize = 7;` instead of `alethia_reth_primitives::SHASTA_EXTRA_DATA_LEN`).
-Add a constant here when a second crate starts to use it.
+Add a constant here when a second crate starts to use it. A listed name is a copy at any scope
+(module, inline module, impl or function body); comments and string literals are not code.
 
 Usage: check_duplicate_consts.py   (run from packages/taiko-client-rs)
 """
@@ -43,8 +44,48 @@ SHARED_CONSTS = {
     "PROPOSAL_MAX_BLOB_BYTES": "protocol",
 }
 
-# Module-level only: associated constants in `impl` blocks are indented and are not matched.
-CONST_RE = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Z][A-Z0-9_]*)\s*:", re.M)
+CONST_RE = re.compile(r"\bconst\s+([A-Z][A-Z0-9_]*)\s*:")
+# A raw string opener (r, br or cr, then N hashes and a quote); it closes at a quote and N hashes.
+RAW_STR_RE = re.compile(r'(?<![A-Za-z0-9_])[bc]?r(#*)"')
+# A char or byte literal; a lifetime or label ('a) has no closing quote after one character.
+CHAR_RE = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F_]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'")
+
+
+def code_only(src):
+    """Returns `src` with comments and string/char literals blanked (newlines kept)."""
+    out, i, n = [], 0, len(src)
+    while i < n:
+        if src.startswith("//", i):
+            end = src.find("\n", i)
+            end = n if end < 0 else end
+        elif src.startswith("/*", i):  # block comments nest
+            depth, end = 0, i
+            while end < n:
+                if src.startswith("/*", end):
+                    depth, end = depth + 1, end + 2
+                elif src.startswith("*/", end):
+                    depth, end = depth - 1, end + 2
+                    if depth == 0:
+                        break
+                else:
+                    end += 1
+        elif m := RAW_STR_RE.match(src, i):
+            close = src.find('"' + m[1], m.end())
+            end = n if close < 0 else close + 1 + len(m[1])
+        elif src[i] == '"':
+            end = i + 1
+            while end < n and src[end] != '"':
+                end += 2 if src[end] == "\\" else 1
+            end += 1
+        elif m := CHAR_RE.match(src, i):
+            end = m.end()
+        else:
+            out.append(src[i])
+            i += 1
+            continue
+        out.append(re.sub(r"[^\n]", " ", src[i:end]))
+        i = end
+    return "".join(out)
 
 
 def copies(crates, shared=SHARED_CONSTS):
@@ -58,7 +99,7 @@ def copies(crates, shared=SHARED_CONSTS):
                     continue
                 path = os.path.join(root, name)
                 with open(path, encoding="utf-8", errors="replace") as f:
-                    for const in CONST_RE.findall(f.read()):
+                    for const in CONST_RE.findall(code_only(f.read())):
                         owner = shared.get(const)
                         if owner and owner != crate:
                             found.append((const, owner, crate, path))

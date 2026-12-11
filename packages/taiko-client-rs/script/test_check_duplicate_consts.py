@@ -40,9 +40,30 @@ class CopiesTest(unittest.TestCase):
         }
         self.assertEqual(copies(crates), [])
 
-    def test_associated_constants_are_ignored(self):
-        crates = {"driver": self.crate("driver", "impl Stub {\n    pub const MAX_BASE_FEE: u64 = 1;\n}\n")}
+    def test_copies_in_inline_modules_impls_and_functions_are_reported(self):
+        source = (
+            "mod limits {\n    pub const MAX_BASE_FEE: u64 = 1;\n}\n"
+            "impl Stub {\n    const MIN_BASE_FEE: u64 = 1;\n}\n"
+            "fn f() {\n    const BLOCK_TIME_TARGET: u64 = 2;\n}\n"
+        )
+        crates = {"driver": self.crate("driver", source)}
+        self.assertEqual([c[0] for c in copies(crates)], ["MAX_BASE_FEE", "MIN_BASE_FEE", "BLOCK_TIME_TARGET"])
+
+    def test_comments_and_string_literals_are_not_code(self):
+        source = (
+            'pub const EXAMPLE: &str = r#"\nconst MAX_BASE_FEE: u64 = 1;\n"#;\n'
+            'pub const QUOTED: &str = "\\"\nconst MIN_BASE_FEE: u64 = 1;\n";\n'
+            "/* outer /* nested */\nconst BLOCK_TIME_TARGET: u64 = 2;\n*/\n"
+            "/// const MAX_ANCHOR_OFFSET: u64 = 128;\n"
+            "// const MIN_BLOCK_GAS_LIMIT: u64 = 1;\n"
+        )
+        crates = {"driver": self.crate("driver", source)}
         self.assertEqual(copies(crates), [])
+
+    def test_char_literals_and_lifetimes_do_not_hide_code(self):
+        source = "fn f<'a>(s: &'a str) -> bool {\n    s.contains('\"')\n}\nconst MAX_BASE_FEE: u64 = 1;\n"
+        crates = {"driver": self.crate("driver", source)}
+        self.assertEqual([c[0] for c in copies(crates)], ["MAX_BASE_FEE"])
 
 
 if __name__ == "__main__":

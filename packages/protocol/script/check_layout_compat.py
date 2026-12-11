@@ -81,7 +81,7 @@ def compare(base: list[Entry], head: list[Entry]) -> tuple[list[str], list[str]]
             errors.append(
                 f"`{h.name}` moved from slot {old_slot} offset {old_offset} to slot {b.slot} offset {b.offset}"
             )
-        elif h.name != b.name:
+        elif h.name != b.name and not any(e.name == b.name for e in head):
             notes.append(f"`{b.name}` renamed to `{h.name}` at slot {b.slot} offset {b.offset}")
     for h in head:
         if h.is_gap or (h.slot, h.offset) in matched:
