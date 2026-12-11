@@ -5,7 +5,7 @@ The Etna fork includes two designs, both in this directory:
 - **Anchorless blocks**: L2 blocks carry no anchor transaction. Each block
   header commits to its L1 anchor block instead: the anchor block's execution
   state root in `parentBeaconBlockRoot` and its number in `extraData`.
-- **PoS + ZK**: a committee of TAIKO stakers on L2, updated at every block,
+- **PoS + ZK**: a committee of TAIKO stakers on L2, updated every 128 blocks,
   produces blocks with stock CometBFT and finalizes them instantly; while their
   total stake is below a threshold the DAO sets on L1, a fallback key set the DAO
   also sets there signs instead. Anyone can land a proven batch on L1, and funds
@@ -58,7 +58,7 @@ The Etna block-production and validation rules are in
 | [9. Sync and weak subjectivity](SPEC.md#9-sync-and-weak-subjectivity)                      | L1 checkpoint trust, guarded signing and consensus-history availability                                                                           |
 | [10. Startup and deployment](SPEC.md#10-startup-and-deployment)                            | Genesis, deployment constraints and protocol upgrades                                                                                             |
 | [11. Parameters](SPEC.md#11-parameters)                                                    | Parameter sources, constraints and reference values                                                                                               |
-| [12. Known limitations and open items](SPEC.md#12-known-limitations-and-open-items)        | All 34 limitations and open items                                                                                                                 |
+| [12. Known limitations and open items](SPEC.md#12-known-limitations-and-open-items)        | All 48 limitations and open items                                                                                                                 |
 | [Appendix A: Encodings](SPEC.md#appendix-a-encodings)                                      | Domains, encodings, ABI and reference examples                                                                                                    |
 | [Appendix B: Storage layout](SPEC.md#appendix-b-storage-layout)                            | Inbox slots and the L2 staking storage that nodes and guests read, packing and namespaces                                                         |
 | [Appendix C: Operating funding](SPEC.md#appendix-c-operating-funding-and-cost-assumptions) | DAO operating funding and worst-case cost assumptions                                                                                             |
@@ -66,12 +66,12 @@ The Etna block-production and validation rules are in
 
 ### Key review points
 
-- **Snapshot startup:** EL-only backends, validators and full nodes may start from authenticated checkpoint snapshots at launch or later. App nodes also install the proposer priorities from the validator state that the checkpoint header's `app_hash` commits and authenticate only a bounded window of consensus history ending at the checkpoint, without pre-checkpoint EL execution or a scan from genesis, then use stock CometBFT P2P from s+1. Validators also retain the external signer state. When consensus stores are rebuilt, the signer automatically fences the last signed height H and resumes above it after verifying a commit covering H. Same-height restart requires the bound stores and verified replay through the last durable signing decision (8.2). The import window reaches back to the latest block that carries an anchor witness and covers the recent Comet headers, commits and validator sets used to validate evidence gossip. Blocks carry zero evidence bytes; vote collectors retain conflicting votes for slashing in the L2 staking contract (3.1, 9.1). The validator state is not settled on L1: the app computes it at every height (never from stock CometBFT's historical lookup) and commits it in `app_hash`, which stock CometBFT compares at every block. Keep genesis and the current origin publicly recoverable, keep the full consensus history archived so fixed-genesis replay stays possible, and preserve complete EL/app snapshot-to-latest paths; full genesis blob replay is optional (5.3, 5.4, 6.2, 8.4, 9.1).
-- **Consensus and signing:** stock CometBFT v0.40.1 with secp256k1eth keys, a
+- **Snapshot startup:** EL-only backends, validators and full nodes may start from authenticated checkpoint snapshots at launch or later. App nodes also install the proposer priorities from the validator state that the checkpoint header's `app_hash` commits and authenticate only a bounded window of consensus history ending at the checkpoint, without pre-checkpoint EL execution or a scan from genesis, then use stock CometBFT P2P from s+1. Validators also retain the external signer state. When consensus stores are rebuilt, the signer automatically fences the last signed height H and resumes above it after verifying a commit covering H. Same-height restart requires the bound stores and verified replay through the last durable signing decision (8.2). The import window reaches back to the latest block that carries an anchor witness and covers the recent Comet headers, commits and validator sets used to validate evidence gossip. Blocks carry zero evidence bytes; vote collectors retain conflicting votes with their signatures and report them to the L2 staking contract with a signature proof (3.1, 9.1). The validator state is not settled on L1: the app computes it at every height (never from stock CometBFT's historical lookup) and commits it in `app_hash`, which stock CometBFT compares at every block. Keep genesis and the current origin publicly recoverable, keep the full consensus history archived so fixed-genesis replay stays possible, and preserve complete EL/app snapshot-to-latest paths; full genesis blob replay is optional (5.3, 5.4, 6.2, 8.4, 9.1).
+- **Consensus and signing:** stock CometBFT v0.40.1 with `ml_dsa_65` keys, a
   signing domain bound to the deployment and recovery generation, and an
   external signer that signs only after the node authenticates the latest L1
   checkpoint. Every block H decides the set that signs H + 2 (4.3): the bonds
-  seated in the candidate snapshot that H's block-start staking call stores,
+  in the candidate snapshot, which the block-start staking call stores every 128 blocks,
   when their total stake reaches the Inbox's `minTotalStake`, and otherwise
   the DAO's fallback key set, each key with power 1. The origin record's
   fallback keys sign each generation's first two blocks, and a switch between
@@ -95,8 +95,8 @@ The Etna block-production and validation rules are in
   against the current FI head; the other leaves are bound only through cutHash
   in the proofs. The guests derive every signing set under 4.3 and check each
   block's `missBitmap` against its LastCommit. They verify commit signatures
-  for h and for every block whose successor has a different signing set, which
-  can be every block, with up to 128 signatures each; every other block is
+  for h and for every block whose successor has a different signing set, with
+  up to 128 signatures each, at most 4 more from staking changes in 300 blocks; every other block is
   bound to those through the headers' `last_block_id` links.
 - **Fees:** all L2 base fees and tips go to each block's beneficiary. Forced
   inclusion fees stay in the Inbox, and anyone may sweep its ETH balance to the
@@ -105,12 +105,12 @@ The Etna block-production and validation rules are in
   `EtnaStaking`, an upgradeable L2 contract the DAO owns. A bond holds one of
   n_max ≤ 128 seats while it has no exit set and at least minStake, unless
   missed signatures released its seat (4.2); owner
-  top-ups and exits take effect at once, and no bond is moved or removed to
+  top-ups and exits take effect on the seats at once and on the signing set at the next snapshot, and no bond is moved or removed to
   admit another. Seats go to bonds in the order their calls execute, and minStake
   (reference 1,000,000 TAIKO) does not limit how many bonds qualify, so every
   seat can be held at once; a registration or a top-up that would take a seat
   then reverts until a seat is released (section 12, item 11). Withdrawal waits
-  `withdrawalDelay` L2 blocks, at least U + 2 plus an evidence window, so that,
+  `withdrawalDelay` L2 blocks, at least U + 129 plus an evidence window, so that,
   except after a verifier-failure rollback, a landed checkpoint covers the last
   block a bond's seat let its key sign before the stake leaves (4.1). While
   blocks are produced, a seated bond that misses `missLimit` consecutive blocks
@@ -133,6 +133,12 @@ The Etna block-production and validation rules are in
   message, the DAO may immediately forfeit a fixed fraction of a bond's
   remaining principal once and force exit; this has an expiry and lifetime
   replay flag, but no forfeiture nonce or revocation entry point.
+  The staking contract verifies no signature itself: a registration and a
+  double-sign report each carry a signature proof, a RISC0 and an SP1 proof of
+  a small signature program, checked through a verifier on L2 whose image lists
+  the DAO keeps for each generation, and both succeed only in a block whose
+  block-start call succeeded; a report pays its bounty to the `recipient` its
+  proof names (2, 4.1, 11).
 - **Recovery:** the owner calls `recover` with the expected generation, c and
   recovery nonce, an authorization deadline, an atomic FI-blanking list and an
   optional ruleset for the new generation. For recovery, the Inbox keeps only
@@ -168,11 +174,14 @@ The Etna block-production and validation rules are in
   remain to be pinned
   before launch. The
   proving capacity that lets one worst-case block be proven on its own
-  (section 1), including a commit of up to 128 signatures at every block
-  (item 32), is established by the checklist's resource acceptance, as are the
+  (section 1), including the commits of up to 128 signatures that changes of
+  signing set add (item 32), is established by the checklist's resource acceptance, as are the
   real-guest, signer, recovery and launch checks. Gas acceptance covers the
   staking contract's entry points with every seat occupied and the block-start
   staking call's worst case within the 30,000,000 gas its frame has.
+  Signature checks through signature proofs stand only once a `register` and a report
+  each succeed through forced inclusion with the real verifier contracts and
+  real proofs under the pinned gas and zk gas limits.
 
 These points are reading aids. SPEC.md holds the validity rules, and
 ACCEPTANCE.md holds the acceptance and launch requirements.
