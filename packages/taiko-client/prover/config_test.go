@@ -32,6 +32,7 @@ func (s *ProverTestSuite) TestProverConfigShastaOnlySurface() {
 		&cli.StringFlag{Name: flags.RaikoHostEndpoint.Name},
 		&cli.StringFlag{Name: flags.RaikoApiKeyPath.Name},
 		&cli.DurationFlag{Name: flags.RaikoRequestTimeout.Name},
+		&cli.Uint64Flag{Name: flags.ZKVMBatchSize.Name, Value: flags.ZKVMBatchSize.Value},
 	}
 
 	app.Action = func(ctx *cli.Context) error {
