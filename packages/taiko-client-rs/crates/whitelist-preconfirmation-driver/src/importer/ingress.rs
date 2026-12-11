@@ -41,12 +41,12 @@ pub(super) fn is_stale_at_confirmed_tip(block_number: u64, confirmed_tip: Option
 impl WhitelistPreconfirmationImporter {
     /// Cache a validated envelope and persist EOS epoch mapping when applicable.
     ///
-    /// The admission-time staleness check is a best-effort filter: the authoritative
-    /// WLP-INV-003 boundary checks run again at cache drain, response serving, and driver
-    /// ingress. A transient confirmed-tip read failure therefore admits the envelope instead
-    /// of dropping it — gossipsub dedupe suppresses redelivery of the same message and a tip
-    /// or EOS envelope with no later child never triggers a parent request, so a dropped
-    /// envelope would be unrecoverable until L1 confirmation catches up.
+    /// The admission-time staleness check is a best-effort filter: the authoritative stale-boundary
+    /// checks (`block_number <= head_l1_origin`) run again at cache drain, response serving, and
+    /// driver ingress. A transient confirmed-tip read failure therefore admits the envelope instead
+    /// of dropping it — gossipsub dedupe suppresses redelivery of the same message and a tip or EOS
+    /// envelope with no later child never triggers a parent request, so a dropped envelope would be
+    /// unrecoverable until L1 confirmation catches up.
     async fn ingest_validated_envelope(
         &mut self,
         envelope: Arc<WhitelistExecutionPayloadEnvelope>,

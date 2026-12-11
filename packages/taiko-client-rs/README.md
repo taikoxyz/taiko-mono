@@ -13,6 +13,7 @@ A Rust implementation of the Taiko Alethia protocol client, designed as an alter
 | `crates/protocol/`     | Core protocol types and data structures                      |
 | `crates/rpc/`          | RPC client utilities and helper functions                    |
 | `crates/test-harness/` | Test utilities and harness for integration tests             |
+| `docs/`                | Maintainer notes, such as the alethia-reth custom tables     |
 | `script/`              | Helpful scripts for development and deployment               |
 | `tests/`               | Integration and end-to-end tests                             |
 

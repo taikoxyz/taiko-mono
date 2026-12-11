@@ -1778,8 +1778,9 @@ impl SyncStage for EventSyncer {
         let mut scanner_started_once = false;
         // Keep successful proposal identities across scanner generations. A reconnect rewinds
         // to a safe overlap, but exact replayed logs do not need another blob fetch and full
-        // derivation. Changed log identities still take the normal reorg path (WLP-INV-004,
-        // WLP-INV-009).
+        // derivation. Changed log identities still take the event reorg path, which is separate
+        // from preconfirmation branch handling and never lets a preconfirmation reorg an
+        // event-confirmed block.
         let mut processed_proposal_logs = ProcessedProposalLogCache::default();
         // Retain reconnect failures until a generation processes successful live activity. Merely
         // receiving `SwitchingToLive` is insufficient because event-scanner emits it before the
@@ -1790,7 +1791,7 @@ impl SyncStage for EventSyncer {
             // Every reconnect re-enters historical sync with a fresh scanner, so the previous
             // generation's live state must not leak forward: (re)opening ingress requires a
             // fresh `SwitchingToLive` from the scanner actually streaming plus a passed
-            // confirmed-sync probe (WLP-INV-002).
+            // confirmed-sync probe; a live scanner alone never opens ingress.
             scanner_reconnect_state.begin_generation();
             let mut scanner = match self
                 .cfg
@@ -1930,7 +1931,7 @@ impl SyncStage for EventSyncer {
                         // continuing would silently skip proposals; all other errors halt the
                         // stream on their own, and waiting for the trailing `None` would let
                         // the probe-retry timer reopen ingress on a generation whose scanner is
-                        // already dead (WLP-INV-002).
+                        // already dead.
                         if matches!(err, ScannerError::Lagged(_)) {
                             warn!(
                                 ?err,

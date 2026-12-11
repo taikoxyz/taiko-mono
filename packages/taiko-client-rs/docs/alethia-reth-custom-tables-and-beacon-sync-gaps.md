@@ -4,7 +4,7 @@ This document records the custom-table model that preconfirmation and event-sync
 
 Scope includes `crates/driver`, `crates/whitelist-preconfirmation-driver`, and `crates/rpc`.
 
-Before checking `alethia-reth` code, ask for the local path in the current environment.
+Paths that start with `alethia-reth/` are in the [alethia-reth repository](https://github.com/taikoxyz/alethia-reth).
 
 ## Table Model (Separate Concerns)
 
@@ -20,7 +20,7 @@ Behavior anchors:
   - Declares the three Taiko custom tables as separate storage concerns.
 - `alethia-reth/crates/rpc/src/eth/eth.rs`
   - Exposes public queries for per-block origin and head origin.
-- `alethia-reth/crates/rpc/src/eth/auth.rs`
+- `alethia-reth/crates/rpc/src/eth/auth/mod.rs`
   - Exposes authenticated writes/reads for head pointer, per-block origin, and batch mapping.
 
 Implication: these tables are related but independent. Do not assume one table implies another is populated.
@@ -54,7 +54,7 @@ Behavior anchors:
 - `alethia-reth/crates/primitives/src/payload/attributes.rs`
   - Defines preconf-block classification via L1-origin metadata shape.
 
-## Canonical Gap Statement (Must Preserve)
+## Canonical Gap Statement
 
 When beacon sync is triggered by the driver, the node can sync event-confirmed block bodies while still missing custom-table rows for those same blocks.
 
@@ -77,7 +77,7 @@ Behavior anchors:
 - `crates/whitelist-preconfirmation-driver/src/importer/cache_import.rs`
   - Whitelist importer drops outdated cached preconf payloads against confirmed boundary.
 
-## Agent Rules For Table-Gap Safety
+## Rules For Table-Gap Safety
 
 - Never infer confirmed-sync readiness from block height alone.
 - Always check table-backed signals (`head_l1_origin`, `last_block_id_by_batch_id`) before opening preconf ingress.

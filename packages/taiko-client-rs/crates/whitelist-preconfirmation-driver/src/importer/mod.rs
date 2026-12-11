@@ -73,7 +73,7 @@ pub(crate) struct WhitelistPreconfirmationImporter {
     /// reset lowers it or skips the write), and the pinned alethia-reth EE persists it as an
     /// unconditional put at a fixed key with no unwind/prune path. So once observed it can
     /// never revert to absent, and readiness derived from it is permanent and needs no
-    /// further RPC re-checks (WLP-INV-002/003). Re-confirm this put-only guarantee if the
+    /// further RPC re-checks. Re-confirm this put-only guarantee if the
     /// alethia-reth pin is bumped.
     head_origin_written: bool,
     /// Shasta anchor contract address used to validate the first transaction.
@@ -199,7 +199,7 @@ impl WhitelistPreconfirmationImporter {
     /// Ready when the confirmed head-origin pointer is written, or — at genesis only —
     /// when no real proposal exists yet (`nextProposalId == 1`). Core state is read lazily,
     /// only while the origin pointer is absent. During beacon-sync custom-table gaps
-    /// (`nextProposalId > 1`, origin unwritten) this stays fail-closed (WLP-INV-002).
+    /// (`nextProposalId > 1`, origin unwritten) this stays fail-closed.
     ///
     /// Once the origin pointer has been observed the gate is latched open without further
     /// RPCs: the row is never deleted, so recomputing it cannot change the outcome. Only

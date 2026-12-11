@@ -83,6 +83,10 @@ jobs:
         working-directory: ./packages/protocol
         run: pnpm clean && pnpm fmt:sol
 
+      - name: Check Solidity conventions
+        working-directory: ./packages/protocol
+        run: python3 script/test_check_conventions.py && python3 script/check_conventions.py
+
       - name: Test Shared contracts
         working-directory: ./packages/protocol
         run: pnpm test:shared && pnpm layout:shared
@@ -94,6 +98,19 @@ jobs:
       - name: Test L1 contracts
         working-directory: ./packages/protocol
         run: pnpm snapshot:l1 && pnpm layout:l1
+
+      # Advisory: annotates the PR where the layouts just regenerated break the ones at the merge
+      # base. The layout files hold top-level variables only (no struct members), so this aids the
+      # storage review rather than replacing it; only a failure of the script itself fails the step.
+      - name: Check storage layout compatibility
+        working-directory: ./packages/protocol
+        env:
+          BASE_REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 script/test_check_layout_compat.py
+          git fetch --no-tags --quiet "https://github.com/${BASE_REPO}" "$BASE_SHA"
+          python3 script/check_layout_compat.py --warn "$(git merge-base FETCH_HEAD HEAD)"
 
       # Compile-time size warnings (3860/5574) are ignored in foundry.toml because large test and
       # script contracts are never deployed. Deployable contracts must still fit EIP-170/EIP-3860.
