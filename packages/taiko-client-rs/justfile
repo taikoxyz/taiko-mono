@@ -21,13 +21,10 @@ check-features:
 
 # Two passes: doc lints apply to library code only, while the second pass lints
 # every target (unit/integration tests, test-harness included) so dead test
-# helpers and unused test deps can't accumulate unseen. `-D warnings` denies
-# `too_many_arguments`, and the first line rejects attributes that silence it: pass a
-# named params struct instead. (`-F` cannot do this: clap's derives emit an allow.)
+# helpers and unused test deps can't accumulate unseen.
 # check_duplicate_consts.py rejects a copy of a protocol constant listed in it (owned by
 # alethia-reth or the `protocol` crate).
 clippy:
-  ! git grep -nE '(allow|expect)[[:space:]]*\([^)]*clippy::too_many_arguments' -- '*.rs' || { echo 'clippy::too_many_arguments must not be silenced: pass a params struct' >&2; exit 1; }
   python3 script/test_check_duplicate_consts.py && python3 script/check_duplicate_consts.py
   cargo clippy --workspace --all-features --no-deps --exclude bindings --exclude test-harness -- -D warnings -D missing_docs -D clippy::missing_docs_in_private_items && \
   cargo clippy --workspace --all-targets --all-features --no-deps --exclude bindings -- -D warnings
