@@ -164,7 +164,8 @@ class GateTests(unittest.TestCase):
     def test_json_only_in_trace_parser_and_checker(self):
         allowed = 'import Lean.Data.Json\ndef f (j : Lean.Json) (n : Lean.JsonNumber) := Lean.Json.parse'
         self.assertEqual(gate.JSON_MODULES,
-                         {'ZkGasTraces.Json', 'ZkGasTraces.Check', 'ZkGasTraces.MeterVectors'})
+                         {'ZkGasTraces.Json', 'ZkGasTraces.Check', 'ZkGasTraces.MeterVectors',
+                          'ZkGasTraces.WidthVectors'})
         for module in sorted(gate.JSON_MODULES):
             with self.subTest(module=module):
                 self.assertEqual(gate.source_errors(module, allowed), [])
@@ -173,7 +174,7 @@ class GateTests(unittest.TestCase):
                              'def f := Lean.Json.partial', 'def f := Lean.Data.Json']:
                     self.assertTrue(gate.source_errors(module, text), text)
         for module in ['ZkGasModel.Pre', 'ZkGasStatements.Claims', 'ZkGasProofs.Claims',
-                       'ZkGasWitnesses.Tests', 'ZkGasTraces.Main']:
+                       'ZkGasWitnesses.Tests', 'ZkGasTraces.Main', 'ZkGasTraces.GenerateWidth']:
             with self.subTest(module=module):
                 self.assertTrue(gate.source_errors(module, 'import Lean.Data.Json'))
                 self.assertTrue(gate.source_errors(module, 'def f := Lean.Json.parse'))

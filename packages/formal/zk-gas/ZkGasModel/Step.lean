@@ -11,13 +11,17 @@ import ZkGasModel.Step.Account
 import ZkGasModel.Step.Storage
 import ZkGasModel.Step.Call
 import ZkGasModel.Step.Create
+import ZkGasModel.Step.Wide
 
 /-!
 # The step model
 
-`stepOutcome f pre` is the outcome of the one interpreter step that runs from `pre`: the
-frame's gas after it, how it ended and the model branch that decided it. Every opcode is
-modeled. It is an error when `pre` lacks a fact or stack item the model reads.
+`stepOutcomeOn t f pre` is the outcome of the one interpreter step that runs from `pre` on build
+`t`: the frame's gas after it, how it ended and the model branch that decided it. Every opcode is
+modeled. It is an error when `pre` lacks a fact or stack item the model reads. `stepOutcome` is
+the 64-bit build's, which the traces record and the step claims are about; the build only
+changes the bound of the offsets and lengths a step converts (`usizeBound`), where `usize`
+arithmetic saturates (`satUsize`), and on `alethia32` the adapters of `ZkGasModel.Step.Wide`.
 The result types are in `ZkGasModel.Step.Basic`; each opcode category's instruction body
 is in its own file `ZkGasModel/Step/<Category>.lean`.
 
@@ -32,7 +36,8 @@ step goes through the same stages:
    instruction runs (`interpreter.rs:314`), and `Interpreter::halt` spends all remaining gas
    (`interpreter.rs:207-209`): gas after 0, branch `static_step_static_oog_spend_all`. Static
    gas comes before any stack, fork or jump check.
-3. The instruction body runs with the gas left after the static charge (`body`). Its checks
+3. The instruction body runs with the gas left after the static charge (`instruction`); on
+   `alethia32`, through alethia-reth's adapter where it has one (`body`). Its checks
    return `StackUnderflow`, `StackOverflow`, `InvalidJump`, `NotActivated`, `InvalidFEOpcode`,
    `OpcodeNotFound`, `InvalidOperandOOG`, `MemoryOOG`, `OutOfOffset`, `ReentrancySentryOOG`,
    `StateChangeDuringStaticCall`, `CallNotAllowedInsideStatic` or `CreateInitCodeSizeLimit`,
@@ -42,8 +47,8 @@ step goes through the same stages:
    that passes its checks installs `NewFrame` and returns `Suspend`: the step opens a new
    frame.
 
-Each category has a `Category` constructor, its `classify` case, a body file and a `body` case;
-the stages above are the same for all of them.
+Each category has a `Category` constructor, its `classify` case, a body file and an
+`instruction` case; the stages above are the same for all of them.
 -/
 namespace TaikoSpec.ZkGas
 
@@ -172,10 +177,10 @@ def classify (op : Nat) : Category :=
   else if op = 0xfe then .halt .undefined_invalid_zero_gas_halt
   else .halt .undefined_opcode_zero_gas_halt
 
-/-- Stage 3: the instruction body of category `c` on `pre`, with `gas` left after the static
-charge. The arithmetic and bitwise opcodes pop `inputs op` items, the number revm-bytecode
-gives them. -/
-def body (pre : Pre) (gas : Nat) : Category → Except String StepResult
+/-- Stage 3: revm's instruction body of category `c` on build `t` and `pre`, with `gas` left
+after the static charge. The arithmetic and bitwise opcodes pop `inputs op` items, the number
+revm-bytecode gives them. -/
+def instruction (t : Target) (pre : Pre) (gas : Nat) : Category → Except String StepResult
   | .stop => pure (stopStep gas)
   | .arith =>
     pure (popStep pre gas (inputs pre.op) .static_arith_underflow_halt .static_arith_success)
@@ -199,31 +204,60 @@ def body (pre : Pre) (gas : Nat) : Category → Except String StepResult
   | .jump => jumpStep pre gas
   | .jumpi => jumpiStep pre gas
   | .jumpdest => pure (jumpdestStep gas)
-  | .memoryAccess len => memoryAccessStep pre gas len
-  | .mcopy => mcopyStep pre gas
-  | .keccak => keccakStep pre gas
-  | .dataCopy => dataCopyStep pre gas
-  | .returndatacopy => returndatacopyStep pre gas
-  | .extcodecopy => extcodecopyStep pre gas
-  | .ret revert => returnStep pre gas revert
-  | .log n => logStep pre gas n
+  | .memoryAccess len => memoryAccessStep t pre gas len
+  | .mcopy => mcopyStep t pre gas
+  | .keccak => keccakStep t pre gas
+  | .dataCopy => dataCopyStep t pre gas
+  | .returndatacopy => returndatacopyStep t pre gas
+  | .extcodecopy => extcodecopyStep t pre gas
+  | .ret revert => returnStep t pre gas revert
+  | .log n => logStep t pre gas n
   | .accountAccess => accountAccessStep pre gas
   | .selfdestruct => selfdestructStep pre gas
   | .sload => sloadStep pre gas
   | .sstore => sstoreStep pre gas
   | .tload => pure (tloadStep pre gas)
   | .tstore => pure (tstoreStep pre gas)
-  | .call => callStep pre gas
-  | .create create2 => createStep pre gas create2
+  | .call => callStep t pre gas
+  | .create create2 => createStep t pre gas create2
   | .halt branch => pure (haltStep gas branch)
 
-/-- The outcome of the step that runs from `pre` on fork `f`. Stage 2, the static gas charge, is
-the same for every opcode. -/
-def stepOutcome : Fork → Pre → Except String StepResult
+/-- The instructions alethia-reth's `install_wide_lengths` replaces (`operands.rs`), by category:
+KECCAK256, CALLDATACOPY and CODECOPY, EXTCODECOPY, MCOPY and LOG0..LOG4, with the stack item
+that is their length (`skipped_charge`'s `index`) and what the 64-bit instruction charges for
+it. -/
+def wideLength : Category → Option WideLength
+  | .keccak => some ⟨1, wordCost keccakWordGas, .keccak_keccak256_size_above_u64_preserve,
+      .keccak_keccak256_word_oog_spend_all⟩
+  | .dataCopy => some ⟨2, wordCost copyWordGas, .copy_datacopy_size_above_u64_preserve,
+      .copy_datacopy_copy_oog_spend_all⟩
+  | .extcodecopy => some ⟨3, wordCost copyWordGas, .copy_extcodecopy_size_above_u64_preserve,
+      .copy_extcodecopy_copy_oog_spend_all⟩
+  | .mcopy => some ⟨2, wordCost copyWordGas, .memory_mcopy_size_above_u64_preserve,
+      .memory_mcopy_copy_oog_spend_all⟩
+  | .log n => some ⟨1, logCost n, .log_logn_size_above_u64_preserve,
+      .log_logn_cost_oog_spend_all⟩
+  | _ => none
+
+/-- Stage 3 on build `t`: revm's instruction, which on `alethia32` runs inside alethia-reth's
+wide-length adapter where it has one (`widenLength`). -/
+def body (t : Target) (pre : Pre) (gas : Nat) (c : Category) : Except String StepResult := do
+  let r ← instruction t pre gas c
+  match t, wideLength c with
+  | .alethia32, some w => return widenLength pre gas w r
+  | _, _ => return r
+
+/-- The outcome of the step that runs from `pre` on build `t` and fork `f`. Stage 2, the static
+gas charge, is the same for every opcode and build. -/
+def stepOutcomeOn (t : Target) : Fork → Pre → Except String StepResult
   | .unzen, pre =>
     let staticCost := staticGas pre.op
     if pre.gas < staticCost then pure (haltSpendingAll .static_step_static_oog_spend_all)
-    else body pre (pre.gas - staticCost) (classify pre.op)
+    else body t pre (pre.gas - staticCost) (classify pre.op)
+
+/-- The outcome of the step that runs from `pre` on fork `f` on alethia-reth's 64-bit hosts,
+whose traces the corpus records. -/
+def stepOutcome : Fork → Pre → Except String StepResult := stepOutcomeOn .usize64
 
 /-- The branches no execution reaches on Unzen, each with the reason. The coverage gate
 (`lake exe check-traces`) requires the corpus to reach every other branch of `allBranches`, and

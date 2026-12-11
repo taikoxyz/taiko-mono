@@ -30,6 +30,17 @@ class GateTests(unittest.TestCase):
     def test_current_package(self):
         self.assertEqual(gate.check(self.root), [])
 
+    def test_statement_drift(self):
+        self.assertEqual(gate.statement_errors(self.root), [])
+        self.mutate('DerivationStatements/Claims.lean', '-- a changed comment')
+        errors = gate.check(self.root)
+        self.assertTrue(any('statement drift: DerivationStatements/Claims.lean' in e for e in errors), errors)
+
+    def test_unpinned_statement_module(self):
+        (self.root / 'DerivationStatements/More.lean').write_text('def more := 1')
+        errors = gate.statement_errors(self.root)
+        self.assertTrue(any('DerivationStatements/More.lean is not pinned' in e for e in errors), errors)
+
     def test_escape_mutations(self):
         for token in ['sorry', 'admit', 'native_decide', 'axiom', 'unsafe', 'partial',
                       'implemented_by', 'extern', 'debug.skipKernelTC', 'run_elab',

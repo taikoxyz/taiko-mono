@@ -24,4 +24,5 @@ testdata/derivation_vectors/fork_selection_cases.json
 
 # Byte-for-byte Lean output, checked by the formal gates.
 testdata/derivation_vectors/expected.json
+testdata/zk_gas_vectors/guest-width-vectors.json
 testdata/zk_gas_vectors/meter-vectors.json

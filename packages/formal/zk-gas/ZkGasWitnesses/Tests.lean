@@ -1,5 +1,6 @@
 import ZkGasModel
 import ZkGasTraces.Check
+import ZkGasStatements
 
 /-!
 # Table and metering regressions
@@ -2119,3 +2120,66 @@ def selfDelegateResult (op gas : Nat) (warm : Bool) (value : Nat := 0)
   "{\"account_warm\":false,\"delegate_is_target\":true}") "not allowed"
 #guard failsWith (parsedCallStep 0xfa 3000 [0, 0x42, 0, 0, 0]
   "{\"delegate_is_target\":true}") "not allowed"
+
+/-! ## `usize` width
+
+The step on each build of `Target`. The adapter cases follow alethia-reth's tests of
+`crates/evm/src/zk_gas/operands.rs`: a length of 2^32 − 1 fits a 32-bit `usize` and is charged
+on every build; 2^32 and 2^64 − 1 halt revm's own 32-bit instructions keeping gas, while the
+adapters charge them as a 64-bit host does; 2^64 halts every build keeping gas. -/
+
+/-- A pre-state of opcode `op` with `gas` whose stack items are all 0 except `len` at index `i`,
+with a warm account for EXTCODECOPY. -/
+def widePre (op i len gas : Nat) (static : Bool := false) : Pre :=
+  let stack := (List.range (inputs op)).map fun j => if j = i then len else 0
+  { op, depth := 1, pc := 0, gas, static, stackLen := stack.length, stack, mem := 0,
+    facts := if op = 0x3c then { accountWarm := some true } else {} }
+
+/-- The opcodes alethia-reth adapts, with the stack index of their length. -/
+def wideCases : List (Nat × Nat) :=
+  [(0x20, 1), (0x37, 2), (0x39, 2), (0x3c, 3), (0x5e, 2),
+   (0xa0, 1), (0xa1, 1), (0xa2, 1), (0xa3, 1), (0xa4, 1)]
+
+/-- The step on build `t`. -/
+def stepOn (t : Target) (pre : Pre) : Except String StepResult := stepOutcomeOn t .unzen pre
+
+-- The adapted opcodes are exactly those of `wideCases`.
+#guard (List.range 256).filter (fun op => (wideLength (classify op)).isSome) = wideCases.map (·.1)
+#guard wideCases.all fun (op, i) =>
+  [2^32 - 1, 2^32, 2^64 - 1].all (fun len =>
+    let pre := widePre op i len 79000
+    match stepOn .usize64 pre with
+    | .ok r => r.gasAfter == 0 && r.outcome == .haltSpendAll && stepOn .alethia32 pre == .ok r &&
+      (stepOn .usize32 pre == .ok r) == (len < 2^32)
+    | .error _ => false) &&
+  [2^32, 2^64 - 1, 2^64].all (fun len =>
+    match stepOn .usize32 (widePre op i len 79000) with
+    | .ok r => r.gasAfter == 79000 - staticGas op && r.outcome == .haltKeep &&
+      some r.branch == (wideLength (classify op)).map (·.sizeAbove)
+    | .error _ => false) &&
+  stepOn .alethia32 (widePre op i (2^64) 79000) == stepOn .usize32 (widePre op i (2^64) 79000) &&
+  stepOn .usize64 (widePre op i (2^64) 79000) == stepOn .usize32 (widePre op i (2^64) 79000)
+-- A length charge the frame can pay stays charged and the step keeps the rest: CALLDATACOPY of
+-- 2^32 bytes costs 3 · 2^27 = 402,653,184. A 64-bit host pays it, then fails the memory expansion.
+#guard stepOn .alethia32 (widePre 0x37 2 (2^32) (10^9 + 3)) =
+  .ok { gasAfter := 597346816, outcome := .haltKeep,
+        branch := .copy_datacopy_size_above_u64_preserve }
+#guard stepOn .usize64 (widePre 0x37 2 (2^32) (10^9 + 3)) =
+  .ok { gasAfter := 597346816, outcome := .haltKeep, branch := .copy_datacopy_memory_oog_preserve }
+#guard stepOn .usize32 (widePre 0x37 2 (2^32) (10^9 + 3)) =
+  .ok { gasAfter := 10^9, outcome := .haltKeep, branch := .copy_datacopy_size_above_u64_preserve }
+-- An earlier failure stays: LOG0 in a static frame halts before its length is converted.
+#guard [Target.usize64, .usize32, .alethia32].all fun t =>
+  stepOn t (widePre 0xa0 1 (2^32) 79000 (static := true)) ==
+    .ok { gasAfter := 78625, outcome := .haltKeep, branch := .log_static_frame_halt_preserve }
+-- An offset counts too: KECCAK256 of 32 bytes at 2^32 is a range end of 2^32 + 32, outside
+-- `usizeOperands`' bound. Both builds charge the 6 word gas; the 64-bit host then fails the
+-- memory expansion and the 32-bit build the offset, which the adapters leave alone.
+#guard Statements.usizeOperands { widePre 0x20 1 32 79000 with stack := [2^32, 32] } =
+  [32, 2^32 + 32]
+#guard stepOn .usize64 { widePre 0x20 1 32 79000 with stack := [2^32, 32] } =
+  .ok { gasAfter := 78964, outcome := .haltKeep, branch := .keccak_keccak256_memory_oog_preserve }
+#guard [Target.usize32, .alethia32].all fun t =>
+  stepOn t { widePre 0x20 1 32 79000 with stack := [2^32, 32] } ==
+    .ok { gasAfter := 78964, outcome := .haltKeep,
+          branch := .keccak_keccak256_offset_above_u64_preserve }

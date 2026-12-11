@@ -39,8 +39,8 @@ open Statements
 /-! ## Memory -/
 
 /-- A memory expansion leaves at most the gas it had. -/
-theorem resizeMemory_le {current gas offset len gas' words : Nat}
-    (h : resizeMemory current gas offset len = some (gas', words)) : gas' ≤ gas := by
+theorem resizeMemory_le {t : Target} {current gas offset len gas' words : Nat}
+    (h : resizeMemory t current gas offset len = some (gas', words)) : gas' ≤ gas := by
   unfold resizeMemory at h
   dsimp only at h
   split at h
@@ -52,15 +52,15 @@ theorem resizeMemory_le {current gas offset len gas' words : Nat}
       omega
 
 /-- An expansion of the step's memory leaves at most the gas it had. -/
-theorem expandMemory_le {pre : Pre} {gas offset len gas' : Nat}
-    (h : expandMemory pre gas offset len = .ok (some gas')) : gas' ≤ gas := by
+theorem expandMemory_le {t : Target} {pre : Pre} {gas offset len gas' : Nat}
+    (h : expandMemory t pre gas offset len = .ok (some gas')) : gas' ≤ gas := by
   unfold expandMemory at h
   simp only [bind, Except.bind, pure, Except.pure] at h
   split at h
   · simp at h
   · rename_i words _
     simp only [Except.ok.injEq] at h
-    cases hr : resizeMemory words gas offset len with
+    cases hr : resizeMemory t words gas offset len with
     | none => simp [hr] at h
     | some p =>
       obtain ⟨g, w⟩ := p
@@ -120,8 +120,8 @@ theorem jumpiStep_spec (pre : Pre) (gas : Nat) (r : StepResult) (h : jumpiStep p
     | (simp at h; done)
     | (injection h with h; subst h; simp)
 
-theorem memoryAccessStep_spec (pre : Pre) (gas len : Nat) (r : StepResult)
-    (h : memoryAccessStep pre gas len = .ok r) :
+theorem memoryAccessStep_spec (t : Target) (pre : Pre) (gas len : Nat) (r : StepResult)
+    (h : memoryAccessStep t pre gas len = .ok r) :
     r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
   unfold memoryAccessStep at h
   simp only [bind, Except.bind, pure, Except.pure] at h
@@ -131,7 +131,8 @@ theorem memoryAccessStep_spec (pre : Pre) (gas len : Nat) (r : StepResult)
     | (injection h with h; subst h; simp; done)
     | (injection h with h; subst h; have := expandMemory_le ‹_›; simp; omega)
 
-theorem mcopyStep_spec (pre : Pre) (gas : Nat) (r : StepResult) (h : mcopyStep pre gas = .ok r) :
+theorem mcopyStep_spec (t : Target) (pre : Pre) (gas : Nat) (r : StepResult)
+    (h : mcopyStep t pre gas = .ok r) :
     r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
   unfold mcopyStep at h
   simp only [bind, Except.bind, pure, Except.pure] at h
@@ -141,7 +142,8 @@ theorem mcopyStep_spec (pre : Pre) (gas : Nat) (r : StepResult) (h : mcopyStep p
     | (injection h with h; subst h; (try simp) <;> omega)
     | (injection h with h; subst h; have := expandMemory_le ‹_›; simp; omega)
 
-theorem keccakStep_spec (pre : Pre) (gas : Nat) (r : StepResult) (h : keccakStep pre gas = .ok r) :
+theorem keccakStep_spec (t : Target) (pre : Pre) (gas : Nat) (r : StepResult)
+    (h : keccakStep t pre gas = .ok r) :
     r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
   unfold keccakStep at h
   simp only [bind, Except.bind, pure, Except.pure] at h
@@ -151,8 +153,8 @@ theorem keccakStep_spec (pre : Pre) (gas : Nat) (r : StepResult) (h : keccakStep
     | (injection h with h; subst h; (try simp) <;> omega)
     | (injection h with h; subst h; have := expandMemory_le ‹_›; simp; omega)
 
-theorem copyCostAndResize_spec (pre : Pre) (gas memOffset len : Nat) (b : CopyBranches)
-    (r : StepResult) (h : copyCostAndResize pre gas memOffset len b = .ok r) :
+theorem copyCostAndResize_spec (t : Target) (pre : Pre) (gas memOffset len : Nat)
+    (b : CopyBranches) (r : StepResult) (h : copyCostAndResize t pre gas memOffset len b = .ok r) :
     r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
   unfold copyCostAndResize at h
   simp only [bind, Except.bind, pure, Except.pure] at h
@@ -162,25 +164,25 @@ theorem copyCostAndResize_spec (pre : Pre) (gas memOffset len : Nat) (b : CopyBr
     | (injection h with h; subst h; (try simp) <;> omega)
     | (injection h with h; subst h; have := expandMemory_le ‹_›; simp; omega)
 
-theorem dataCopyStep_spec (pre : Pre) (gas : Nat) (r : StepResult)
-    (h : dataCopyStep pre gas = .ok r) : r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
+theorem dataCopyStep_spec (t : Target) (pre : Pre) (gas : Nat) (r : StepResult)
+    (h : dataCopyStep t pre gas = .ok r) : r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
   unfold dataCopyStep at h
   simp only [bind, Except.bind, pure, Except.pure] at h
   repeat' split at h
   all_goals first
     | (simp at h; done)
     | (injection h with h; subst h; simp)
-    | exact copyCostAndResize_spec _ _ _ _ _ _ h
+    | exact copyCostAndResize_spec _ _ _ _ _ _ _ h
 
-theorem returndatacopyStep_spec (pre : Pre) (gas : Nat) (r : StepResult)
-    (h : returndatacopyStep pre gas = .ok r) : r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
+theorem returndatacopyStep_spec (t : Target) (pre : Pre) (gas : Nat) (r : StepResult)
+    (h : returndatacopyStep t pre gas = .ok r) : r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
   unfold returndatacopyStep at h
   simp only [bind, Except.bind, pure, Except.pure] at h
   repeat' split at h
   all_goals first
     | (simp at h; done)
     | (injection h with h; subst h; simp)
-    | exact copyCostAndResize_spec _ _ _ _ _ _ h
+    | exact copyCostAndResize_spec _ _ _ _ _ _ _ h
 
 theorem loadAccount_spec (pre : Pre) (gas : Nat) (b : LoadBranches) (r : StepResult)
     (h : loadAccount pre gas b = .ok r) : r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
@@ -191,8 +193,8 @@ theorem loadAccount_spec (pre : Pre) (gas : Nat) (b : LoadBranches) (r : StepRes
     | (simp at h; done)
     | (injection h with h; subst h; (try simp) <;> omega)
 
-theorem extcodecopyStep_spec (pre : Pre) (gas : Nat) (r : StepResult)
-    (h : extcodecopyStep pre gas = .ok r) : r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
+theorem extcodecopyStep_spec (t : Target) (pre : Pre) (gas : Nat) (r : StepResult)
+    (h : extcodecopyStep t pre gas = .ok r) : r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
   unfold extcodecopyStep at h
   dsimp only at h
   simp only [bind, Except.bind, pure, Except.pure] at h
@@ -205,8 +207,8 @@ theorem extcodecopyStep_spec (pre : Pre) (gas : Nat) (r : StepResult)
        exact ⟨by have := expandMemory_le ‹_›; omega, h2⟩)
     | (obtain ⟨h1, h2⟩ := loadAccount_spec _ _ _ _ h; exact ⟨by omega, h2⟩)
 
-theorem returnStep_spec (pre : Pre) (gas : Nat) (revert : Bool) (r : StepResult)
-    (h : returnStep pre gas revert = .ok r) : r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
+theorem returnStep_spec (t : Target) (pre : Pre) (gas : Nat) (revert : Bool) (r : StepResult)
+    (h : returnStep t pre gas revert = .ok r) : r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
   unfold returnStep at h
   simp only [bind, Except.bind, pure, Except.pure] at h
   repeat' split at h
@@ -215,7 +217,8 @@ theorem returnStep_spec (pre : Pre) (gas : Nat) (revert : Bool) (r : StepResult)
     | (injection h with h; subst h; simp; done)
     | (injection h with h; subst h; have := expandMemory_le ‹_›; simp; omega)
 
-theorem logStep_spec (pre : Pre) (gas n : Nat) (r : StepResult) (h : logStep pre gas n = .ok r) :
+theorem logStep_spec (t : Target) (pre : Pre) (gas n : Nat) (r : StepResult)
+    (h : logStep t pre gas n = .ok r) :
     r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
   unfold logStep at h
   simp only [bind, Except.bind, pure, Except.pure] at h
@@ -273,8 +276,8 @@ theorem callSpawn_spec (pre : Pre) (gas : Nat) (b : BranchId) (r : StepResult)
     subst h
     exact ⟨Nat.sub_le _ _, rfl⟩
 
-theorem callRange_inl {gas words offset len : Nat} {a b c : BranchId} {r : StepResult}
-    (h : callRange gas words offset len a b c = .inl r) :
+theorem callRange_inl {t : Target} {gas words offset len : Nat} {a b c : BranchId}
+    {r : StepResult} (h : callRange t gas words offset len a b c = .inl r) :
     r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
   unfold callRange at h
   repeat' split at h
@@ -282,8 +285,8 @@ theorem callRange_inl {gas words offset len : Nat} {a b c : BranchId} {r : StepR
     | (simp at h; done)
     | (injection h with h; subst h; simp)
 
-theorem callRange_inr {gas words offset len gas' words' : Nat} {a b c : BranchId}
-    (h : callRange gas words offset len a b c = .inr (gas', words')) : gas' ≤ gas := by
+theorem callRange_inr {t : Target} {gas words offset len gas' words' : Nat} {a b c : BranchId}
+    (h : callRange t gas words offset len a b c = .inr (gas', words')) : gas' ≤ gas := by
   unfold callRange at h
   repeat' split at h
   all_goals first
@@ -291,8 +294,8 @@ theorem callRange_inr {gas words offset len gas' words' : Nat} {a b c : BranchId
     | (simp only [Sum.inr.injEq, Prod.mk.injEq] at h; omega)
     | (simp only [Sum.inr.injEq] at h; subst h; exact resizeMemory_le ‹_›)
 
-theorem callRanges_inl {gas words inOffset inLen outOffset outLen : Nat} {r : StepResult}
-    (h : callRanges gas words inOffset inLen outOffset outLen = .inl r) :
+theorem callRanges_inl {t : Target} {gas words inOffset inLen outOffset outLen : Nat}
+    {r : StepResult} (h : callRanges t gas words inOffset inLen outOffset outLen = .inl r) :
     r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
   unfold callRanges at h
   split at h
@@ -310,8 +313,8 @@ theorem callRanges_inl {gas words inOffset inLen outOffset outLen : Nat} {r : St
       exact ⟨by omega, h4⟩
     · simp at h
 
-theorem callRanges_inr {gas words inOffset inLen outOffset outLen gas' : Nat}
-    (h : callRanges gas words inOffset inLen outOffset outLen = .inr gas') : gas' ≤ gas := by
+theorem callRanges_inr {t : Target} {gas words inOffset inLen outOffset outLen gas' : Nat}
+    (h : callRanges t gas words inOffset inLen outOffset outLen = .inr gas') : gas' ≤ gas := by
   unfold callRanges at h
   split at h
   · simp at h
@@ -335,8 +338,8 @@ theorem callTarget_le (pre : Pre) (gas : Nat) (transfer : Bool) (r : StepResult)
     | (injection h with h; subst h; simp)
     | (have := (callSpawn_spec _ _ _ _ h).1; omega)
 
-theorem callStep_le (pre : Pre) (gas : Nat) (r : StepResult) (h : callStep pre gas = .ok r) :
-    r.gasAfter ≤ gas := by
+theorem callStep_le (t : Target) (pre : Pre) (gas : Nat) (r : StepResult)
+    (h : callStep t pre gas = .ok r) : r.gasAfter ≤ gas := by
   unfold callStep at h
   simp only [bind, Except.bind, pure, Except.pure] at h
   repeat' split at h
@@ -348,8 +351,8 @@ theorem callStep_le (pre : Pre) (gas : Nat) (r : StepResult) (h : callStep pre g
 
 /-! ## CREATE and CREATE2 -/
 
-theorem createInitcode_inl {pre : Pre} {gas offset len : Nat} {r : StepResult}
-    (h : createInitcode pre gas offset len = .ok (.inl r)) :
+theorem createInitcode_inl {t : Target} {pre : Pre} {gas offset len : Nat} {r : StepResult}
+    (h : createInitcode t pre gas offset len = .ok (.inl r)) :
     r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame := by
   unfold createInitcode at h
   simp only [bind, Except.bind, pure, Except.pure] at h
@@ -358,8 +361,8 @@ theorem createInitcode_inl {pre : Pre} {gas offset len : Nat} {r : StepResult}
     | (simp at h; done)
     | (simp only [Except.ok.injEq, Sum.inl.injEq] at h; subst h; (try simp) <;> omega)
 
-theorem createInitcode_inr {pre : Pre} {gas offset len gas' : Nat}
-    (h : createInitcode pre gas offset len = .ok (.inr gas')) : gas' ≤ gas := by
+theorem createInitcode_inr {t : Target} {pre : Pre} {gas offset len gas' : Nat}
+    (h : createInitcode t pre gas offset len = .ok (.inr gas')) : gas' ≤ gas := by
   unfold createInitcode at h
   simp only [bind, Except.bind, pure, Except.pure] at h
   repeat' split at h
@@ -388,8 +391,8 @@ theorem createBase_inr {pre : Pre} {gas len gas' : Nat} {create2 : Bool}
     | (simp at h; done)
     | (simp only [Sum.inr.injEq] at h; omega)
 
-theorem createStep_le (pre : Pre) (gas : Nat) (create2 : Bool) (r : StepResult)
-    (h : createStep pre gas create2 = .ok r) : r.gasAfter ≤ gas := by
+theorem createStep_le (t : Target) (pre : Pre) (gas : Nat) (create2 : Bool) (r : StepResult)
+    (h : createStep t pre gas create2 = .ok r) : r.gasAfter ≤ gas := by
   unfold createStep at h
   simp only [bind, Except.bind, pure, Except.pure] at h
   repeat' split at h
@@ -407,68 +410,117 @@ theorem createStep_le (pre : Pre) (gas : Nat) (create2 : Bool) (r : StepResult)
 /-- The categories whose body opens a frame: the CALL and CREATE families. -/
 def SpawnCategory (c : Category) : Prop := c = .call ∨ c = .create true ∨ c = .create false
 
-/-- Every body leaves at most the gas it gets, and only the CALL and CREATE families' open a
-frame. -/
-theorem body_spec (pre : Pre) (gas : Nat) (c : Category) (r : StepResult)
-    (h : body pre gas c = .ok r) :
+/-- Every instruction leaves at most the gas it gets, and only the CALL and CREATE families' open
+a frame. -/
+theorem instruction_spec (t : Target) (pre : Pre) (gas : Nat) (c : Category) (r : StepResult)
+    (h : instruction t pre gas c = .ok r) :
     r.gasAfter ≤ gas ∧ (r.outcome = .newFrame → SpawnCategory c) := by
   have noSpawn : r.gasAfter ≤ gas ∧ r.outcome ≠ .newFrame →
       r.gasAfter ≤ gas ∧ (r.outcome = .newFrame → SpawnCategory c) :=
     fun ⟨hg, hn⟩ => ⟨hg, fun e => absurd e hn⟩
   cases c with
-  | call => exact ⟨callStep_le _ _ _ h, fun _ => Or.inl rfl⟩
+  | call => exact ⟨callStep_le _ _ _ _ h, fun _ => Or.inl rfl⟩
   | create create2 =>
-    refine ⟨createStep_le _ _ _ _ h, fun _ => ?_⟩
+    refine ⟨createStep_le _ _ _ _ _ h, fun _ => ?_⟩
     cases create2
     · exact Or.inr (Or.inr rfl)
     · exact Or.inr (Or.inl rfl)
   | exp => exact noSpawn (expStep_spec _ _ _ h)
   | jump => exact noSpawn (jumpStep_spec _ _ _ h)
   | jumpi => exact noSpawn (jumpiStep_spec _ _ _ h)
-  | memoryAccess len => exact noSpawn (memoryAccessStep_spec _ _ _ _ h)
-  | mcopy => exact noSpawn (mcopyStep_spec _ _ _ h)
-  | keccak => exact noSpawn (keccakStep_spec _ _ _ h)
-  | dataCopy => exact noSpawn (dataCopyStep_spec _ _ _ h)
-  | returndatacopy => exact noSpawn (returndatacopyStep_spec _ _ _ h)
-  | extcodecopy => exact noSpawn (extcodecopyStep_spec _ _ _ h)
-  | ret revert => exact noSpawn (returnStep_spec _ _ _ _ h)
-  | log n => exact noSpawn (logStep_spec _ _ _ _ h)
+  | memoryAccess len => exact noSpawn (memoryAccessStep_spec _ _ _ _ _ h)
+  | mcopy => exact noSpawn (mcopyStep_spec _ _ _ _ h)
+  | keccak => exact noSpawn (keccakStep_spec _ _ _ _ h)
+  | dataCopy => exact noSpawn (dataCopyStep_spec _ _ _ _ h)
+  | returndatacopy => exact noSpawn (returndatacopyStep_spec _ _ _ _ h)
+  | extcodecopy => exact noSpawn (extcodecopyStep_spec _ _ _ _ h)
+  | ret revert => exact noSpawn (returnStep_spec _ _ _ _ _ h)
+  | log n => exact noSpawn (logStep_spec _ _ _ _ _ h)
   | accountAccess => exact noSpawn (accountAccessStep_spec _ _ _ h)
   | selfdestruct => exact noSpawn (selfdestructStep_spec _ _ _ h)
   | sload => exact noSpawn (sloadStep_spec _ _ _ h)
   | sstore => exact noSpawn (sstoreStep_spec _ _ _ h)
   | arith | bitwise | pop | calldataload | blobhash | blockhash | tload =>
-    simp only [body, tloadStep, pure, Except.pure, Except.ok.injEq] at h
+    simp only [instruction, tloadStep, pure, Except.pure, Except.ok.injEq] at h
     subst h
     exact noSpawn (popStep_spec _ _ _ _ _)
   | push | env | selfbalance =>
-    simp only [body, pure, Except.pure, Except.ok.injEq] at h
+    simp only [instruction, pure, Except.pure, Except.ok.injEq] at h
     subst h
     exact noSpawn (pushStep_spec _ _ _ _)
   | dup n =>
-    simp only [body, pure, Except.pure, Except.ok.injEq] at h
+    simp only [instruction, pure, Except.pure, Except.ok.injEq] at h
     subst h
     exact noSpawn (dupStep_spec _ _ _)
   | swap n =>
-    simp only [body, pure, Except.pure, Except.ok.injEq] at h
+    simp only [instruction, pure, Except.pure, Except.ok.injEq] at h
     subst h
     exact noSpawn (swapStep_spec _ _ _)
   | tstore =>
-    simp only [body, pure, Except.pure, Except.ok.injEq] at h
+    simp only [instruction, pure, Except.pure, Except.ok.injEq] at h
     subst h
     exact noSpawn (tstoreStep_spec _ _)
   | stop =>
-    simp only [body, stopStep, pure, Except.pure, Except.ok.injEq] at h
+    simp only [instruction, stopStep, pure, Except.pure, Except.ok.injEq] at h
     subst h
     exact noSpawn (by simp)
   | jumpdest =>
-    simp only [body, jumpdestStep, pure, Except.pure, Except.ok.injEq] at h
+    simp only [instruction, jumpdestStep, pure, Except.pure, Except.ok.injEq] at h
     subst h
     exact noSpawn (by simp)
   | halt b =>
-    simp only [body, haltStep, pure, Except.pure, Except.ok.injEq] at h
+    simp only [instruction, haltStep, pure, Except.pure, Except.ok.injEq] at h
     subst h
     exact noSpawn (by simp)
+
+/-- alethia-reth's adapter leaves at most the gas it gets and returns either a halt or the
+instruction's own result. -/
+theorem widenLength_spec (pre : Pre) (gas : Nat) (w : WideLength) (r : StepResult) :
+    (widenLength pre gas w r).gasAfter ≤ max gas r.gasAfter ∧
+      ((widenLength pre gas w r).outcome = .newFrame → widenLength pre gas w r = r) := by
+  unfold widenLength
+  split
+  · split
+    · split <;> simp <;> omega
+    · exact ⟨by omega, fun _ => rfl⟩
+  · exact ⟨by omega, fun _ => rfl⟩
+
+/-- Every body, on every build, leaves at most the gas it gets, and only the CALL and CREATE
+families' open a frame. -/
+theorem body_spec (t : Target) (pre : Pre) (gas : Nat) (c : Category) (r : StepResult)
+    (h : body t pre gas c = .ok r) :
+    r.gasAfter ≤ gas ∧ (r.outcome = .newFrame → SpawnCategory c) := by
+  unfold body at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · simp at h
+  · rename_i r' hr'
+    have := instruction_spec _ _ _ _ _ hr'
+    split at h
+    · rename_i w _
+      simp only [pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      obtain ⟨h1, h2⟩ := widenLength_spec pre gas w r'
+      refine ⟨by simp only [Nat.max_def] at h1; split at h1 <;> omega, fun e => ?_⟩
+      have h3 := h2 e
+      rw [h3] at e
+      exact this.2 e
+    · simp only [pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      exact this
+
+/-- Every step, on every build, leaves at most the gas it had, and only a CALL or CREATE family
+step opens a frame. -/
+theorem stepOutcomeOn_spec (t : Target) (pre : Pre) (r : StepResult)
+    (h : stepOutcomeOn t .unzen pre = .ok r) :
+    r.gasAfter ≤ pre.gas ∧ (r.outcome = .newFrame → SpawnCategory (classify pre.op)) := by
+  simp only [stepOutcomeOn] at h
+  split at h
+  · simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    simp
+  · have := body_spec _ _ _ _ _ h
+    exact ⟨by omega, this.2⟩
 
 /-! ## Headlines -/
 
@@ -478,15 +530,8 @@ theorem branches_complete : BranchesComplete := by
   cases b <;> decide
 
 /-- No step on Unzen leaves its frame more gas than it had. -/
-theorem step_gas_monotone : StepGasMonotone := by
-  intro pre r h
-  simp only [stepOutcome] at h
-  split at h
-  · simp only [pure, Except.pure, Except.ok.injEq] at h
-    subst h
-    simp
-  · have := (body_spec _ _ _ _ h).1
-    omega
+theorem step_gas_monotone : StepGasMonotone :=
+  fun pre r h => (stepOutcomeOn_spec .usize64 pre r h).1
 
 /-- An `if` equals `x` exactly when its taken branch does. -/
 theorem ite_eq_iff' {c : Prop} [Decidable c] {α : Sort _} {a b x : α} :
@@ -508,12 +553,7 @@ theorem classify_create {op : Nat} {create2 : Bool} (h : classify op = .create c
 /-- On Unzen, only an opcode with a spawn estimate opens a frame. -/
 theorem spawn_only_for_spawn_ops : SpawnOnlyForSpawnOps := by
   intro pre r h hnew
-  simp only [stepOutcome] at h
-  split at h
-  · simp only [pure, Except.pure, Except.ok.injEq] at h
-    subst h
-    simp at hnew
-  · rcases (body_spec _ _ _ _ h).2 hnew with hc | hc | hc
+  · rcases (stepOutcomeOn_spec .usize64 pre r h).2 hnew with hc | hc | hc
     · rcases classify_call hc with h1 | h1 | h1 | h1 <;> rw [h1] <;> decide
     · rcases classify_create hc with h1 | h1 <;> rw [h1] <;> decide
     · rcases classify_create hc with h1 | h1 <;> rw [h1] <;> decide
