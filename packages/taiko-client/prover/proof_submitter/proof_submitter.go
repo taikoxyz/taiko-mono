@@ -62,7 +62,6 @@ type ProofSubmitter struct {
 	sp1ProofPercentage            uint64
 	forceSGXProof                 bool
 	sgxRethCompanionProof         bool
-	zkOnlyProofs                  bool
 	// RISC0-to-SP1 fallback state machine (see risc0_sp1_fallback.go).
 	risc0Backlog proofProducer.Risc0BacklogController
 	sp1Fallback  sp1Fallback
@@ -91,7 +90,6 @@ func NewProofSubmitter(
 	sp1ProofPercentage uint64,
 	forceSGXProof bool,
 	sgxRethCompanionProof bool,
-	zkOnlyProofs bool,
 ) (*ProofSubmitter, error) {
 	if zkvmProofProducer == nil {
 		return nil, fmt.Errorf("proof submitter requires a ZKVM proof producer")
@@ -121,7 +119,6 @@ func NewProofSubmitter(
 		sp1ProofPercentage:            sp1ProofPercentage,
 		forceSGXProof:                 forceSGXProof,
 		sgxRethCompanionProof:         sgxRethCompanionProof,
-		zkOnlyProofs:                  zkOnlyProofs,
 		ctx:                           ctx,
 	}
 
@@ -245,7 +242,11 @@ func (s *ProofSubmitter) RequestProof(ctx context.Context, meta metadata.TaikoPr
 			startAt,
 			lastFinalizedProposalID,
 		); err != nil {
-			log.Debug("Got error, retrying", "err", err)
+			if errors.Is(err, proofProducer.ErrProofFailed) {
+				log.Error("Raiko proof task failed, retrying", "proposalID", proposalID, "error", err)
+			} else {
+				log.Debug("Got error, retrying", "err", err)
+			}
 			return err
 		}
 		return s.handleProofResponse(meta, fromID, proofResponse)
@@ -289,20 +290,12 @@ func (s *ProofSubmitter) requestProposalProof(
 		return nil, fmt.Errorf("proof submitter requires a ZKVM proof producer")
 	}
 
-	// In ZK-only mode every proposal needs both ZK proofs: SP1 is the primary lane and the
-	// producer requests RISC0 as the companion leg, so the RISC0/SP1 selection machine (and
-	// its backlog-clearing side effects, which would cancel RISC0 tasks this mode depends
-	// on) must not run.
-	proofType := proofProducer.ProofTypeZKSP1
-	if s.forceSGXProof && !s.zkOnlyProofs {
-		proofType = proofProducer.ProofTypeSgx
-	} else if !s.zkOnlyProofs {
+	proofType := proofProducer.ProofTypeSgx
+	if !s.forceSGXProof {
 		proofType = s.decideZKProofType(ctx, proposalID, lastFinalizedProposalID)
 	}
 	companionProofType := proofProducer.ProofTypeSgxGeth
-	if s.zkOnlyProofs {
-		companionProofType = proofProducer.ProofTypeZKR0
-	} else if s.sgxRethCompanionProof {
+	if s.sgxRethCompanionProof {
 		companionProofType = proofProducer.ProofTypeSgx
 	}
 

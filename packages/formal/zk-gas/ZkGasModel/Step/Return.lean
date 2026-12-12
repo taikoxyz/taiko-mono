@@ -15,15 +15,16 @@ halt.
 namespace TaikoSpec.ZkGas
 
 /-- RETURN (`revert` false) or REVERT (`revert` true). -/
-def returnStep (pre : Pre) (gas : Nat) (revert : Bool) : Except String StepResult := do
+def returnStep (t : Target) (pre : Pre) (gas : Nat) (revert : Bool) :
+    Except String StepResult := do
   if pre.stackLen < 2 then return haltKeeping gas .memory_step_underflow_halt
   let offset ← stackItem pre 0
   let len ← stackItem pre 1
-  if len ≥ usizeBound then return haltKeeping gas .return_inner_size_above_u64_halt
+  if len ≥ usizeBound t then return haltKeeping gas .return_inner_size_above_u64_halt
   let mut gas := gas
   if len ≠ 0 then
-    if offset ≥ usizeBound then return haltKeeping gas .return_inner_offset_above_u64_halt
-    match ← expandMemory pre gas offset len with
+    if offset ≥ usizeBound t then return haltKeeping gas .return_inner_offset_above_u64_halt
+    match ← expandMemory t pre gas offset len with
     | none => return haltKeeping gas .return_inner_memory_oog_halt
     | some left => gas := left
   if revert then return revertWith gas .return_revert_expansion_revert

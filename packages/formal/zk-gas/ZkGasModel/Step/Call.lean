@@ -70,28 +70,30 @@ def callSpawn (pre : Pre) (gas : Nat) (branch : BranchId) : Except String StepRe
   let forwarded := min (allButOne64th gas) gasLimit
   return { gasAfter := gas - forwarded, outcome := .newFrame, branch, forwarded }
 
-/-- One memory range of `get_memory_input_and_out_ranges` (`call_helpers.rs:42-45`), `len`
-bytes at `offset` of a memory of `words` words with `gas` left: a length of 2^64 or more halts
-(branch `size`); only a non-zero length checks its offset (`offset`) and expansion (`oog`). These
-halts keep the gas. Otherwise the gas and the memory size in words after the range. -/
-def callRange (gas words offset len : Nat) (size offsetAbove oog : BranchId) :
+/-- One memory range of `get_memory_input_and_out_ranges` (`call_helpers.rs:42-45`) on build
+`t`, `len` bytes at `offset` of a memory of `words` words with `gas` left: a length of
+`usizeBound t` or more halts (branch `size`); only a non-zero length checks its offset (`offset`)
+and expansion (`oog`). These halts keep the gas. Otherwise the gas and the memory size in words
+after the range. -/
+def callRange (t : Target) (gas words offset len : Nat) (size offsetAbove oog : BranchId) :
     StepResult ⊕ (Nat × Nat) :=
-  if len ≥ usizeBound then .inl (haltKeeping gas size)
+  if len ≥ usizeBound t then .inl (haltKeeping gas size)
   else if len = 0 then .inr (gas, words)
-  else if offset ≥ usizeBound then .inl (haltKeeping gas offsetAbove)
-  else match resizeMemory words gas offset len with
+  else if offset ≥ usizeBound t then .inl (haltKeeping gas offsetAbove)
+  else match resizeMemory t words gas offset len with
     | none => .inl (haltKeeping gas oog)
     | some left => .inr left
 
-/-- `get_memory_input_and_out_ranges` (`call_helpers.rs:16`) on a memory of `words` words with
-`gas` left: the input range (`:22`), then the output range from the memory size the input range
-leaves (`:29`). The step's halt, or the gas left after both. -/
-def callRanges (gas words inOffset inLen outOffset outLen : Nat) : StepResult ⊕ Nat :=
-  match callRange gas words inOffset inLen .call_family_input_size_above_u64_preserve
+/-- `get_memory_input_and_out_ranges` (`call_helpers.rs:16`) on build `t` and a memory of `words`
+words with `gas` left: the input range (`:22`), then the output range from the memory size the
+input range leaves (`:29`). The step's halt, or the gas left after both. -/
+def callRanges (t : Target) (gas words inOffset inLen outOffset outLen : Nat) :
+    StepResult ⊕ Nat :=
+  match callRange t gas words inOffset inLen .call_family_input_size_above_u64_preserve
       .call_family_input_offset_above_u64_preserve .call_family_input_memory_oog_preserve with
   | .inl r => .inl r
   | .inr (gas, words) =>
-    match callRange gas words outOffset outLen
+    match callRange t gas words outOffset outLen
         .call_family_output_size_above_u64_keeps_input_charge
         .call_family_output_offset_above_u64_keeps_input_charge
         .call_family_output_memory_oog_keeps_input_charge with
@@ -146,7 +148,7 @@ gate of STATICCALL pass on Unzen):
 4. `load_acc_and_calc_gas` (`call_helpers.rs:61`): a non-zero value pays the 9,000 transfer
    cost (`:69-74`), a `gas!` whose shortfall spends all gas; then the target (`callTarget`).
 5. The step opens its frame (`callSpawn`). -/
-def callStep (pre : Pre) (gas : Nat) : Except String StepResult := do
+def callStep (t : Target) (pre : Pre) (gas : Nat) : Except String StepResult := do
   let pops := if pre.op = 0xf1 ∨ pre.op = 0xf2 then 3 else 2
   if pre.stackLen < pops then return haltKeeping gas .call_family_underflow_preserve
   let value ← if pops = 3 then stackItem pre 2 else pure 0
@@ -158,7 +160,7 @@ def callStep (pre : Pre) (gas : Nat) : Except String StepResult := do
   let inLen ← stackItem pre (pops + 1)
   let outOffset ← stackItem pre (pops + 2)
   let outLen ← stackItem pre (pops + 3)
-  match callRanges gas (← memoryWords pre) inOffset inLen outOffset outLen with
+  match callRanges t gas (← memoryWords pre) inOffset inLen outOffset outLen with
   | .inl r => return r
   | .inr gas =>
     if !transfer then return ← callTarget pre gas false
