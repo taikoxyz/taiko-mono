@@ -4,31 +4,31 @@
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
     "revision": "2026-12-12",
-    "commit": "95e50df3f7febdbe01733de1c34f4d1e9b2565e7",
-    "sha256": "f552a74d1b000ece5a9b1b1da718db14fd385b3def5b2b2c9d56b8e50070f5f1"
+    "commit": "d90ee307804c5bb7b52706646b5af4441f5de9ab",
+    "sha256": "deb025c9f689d0b05e0de8e2c012ed632b56fd8d29e8a7bd4bacab90670b7bd5"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
     "revision": "2026-12-12",
-    "commit": "95e50df3f7febdbe01733de1c34f4d1e9b2565e7",
+    "commit": "d90ee307804c5bb7b52706646b5af4441f5de9ab",
     "sha256": "7b8327747993d1e6f7647f1d15f0d6a2cc8e968b2474591d21decb2ad28c38d2"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
     "revision": "2026-12-12",
-    "commit": "95e50df3f7febdbe01733de1c34f4d1e9b2565e7",
+    "commit": "d90ee307804c5bb7b52706646b5af4441f5de9ab",
     "sha256": "2934587b2cd29d9a6f00f54c8f2ae5786f9034cdda39bb916801e9f0106a1969"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
     "revision": "2026-12-12",
-    "commit": "95e50df3f7febdbe01733de1c34f4d1e9b2565e7",
+    "commit": "d90ee307804c5bb7b52706646b5af4441f5de9ab",
     "sha256": "67f36639ec96321b93309672ad31c6a26d2a9be8cc408cdd7205185bbd0cbe33"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
     "revision": "2026-12-12",
-    "commit": "95e50df3f7febdbe01733de1c34f4d1e9b2565e7",
+    "commit": "d90ee307804c5bb7b52706646b5af4441f5de9ab",
     "sha256": "ed76d1a6f921fd92326ca683a3d70180c8f11643a21265b0b6a358d733d27bc7"
   },
   "boundaries": {
