@@ -13,6 +13,7 @@ import {
   SendPlanChangedError,
 } from '$libs/error';
 import type { BridgeProver } from '$libs/proof';
+import { tokenNeedsAllowanceReset } from '$libs/token/approvalReset';
 import { getConnectedWallet } from '$libs/util/getConnectedWallet';
 import { getLogger } from '$libs/util/logger';
 import { config } from '$libs/wagmi';
@@ -280,14 +281,22 @@ export class ERC20Bridge extends Bridge {
   }
 
   async bridge(args: ERC20BridgeArgs) {
-    const { amount, token, wallet, tokenVaultAddress, srcChainId } = args;
+    const { amount, token, wallet, tokenVaultAddress, srcChainId, tokenObject } = args;
 
     if (!wallet || !wallet.account || !wallet.chain) throw new Error('Wallet is not connected');
     const owner = wallet.account.address;
 
     // Decided here, from the arguments, rather than carried over from the confirm step: an
     // allowance can change while that step is open, and the plan is cheap to make again
-    const plan = await planErc20Send({ chainId: srcChainId, token, owner, wallet, vault: tokenVaultAddress, amount });
+    const plan = await planErc20Send({
+      chainId: srcChainId,
+      token,
+      owner,
+      wallet,
+      vault: tokenVaultAddress,
+      amount,
+      resetsAllowance: tokenNeedsAllowanceReset(tokenObject, srcChainId),
+    });
     log('Send plan', plan);
 
     // The capability can change between the review and the send. Ask for a fresh

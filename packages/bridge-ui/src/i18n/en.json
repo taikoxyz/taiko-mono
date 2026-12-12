@@ -246,8 +246,8 @@
         },
         "approved": {
           "description_eth": "You can now continue to bridge your funds",
-          "description_atomic": "Your wallet will approve the exact amount for the vault and bridge it in one batch. If either call fails, both are reverted.",
-          "description_atomic_reset": "Your wallet will reset the vault's current allowance to zero, approve the exact amount and bridge it in one batch. If any call fails, all are reverted.",
+          "description_atomic": "Your wallet will approve the exact amount for the vault and bridge it in one batch. If any call fails, none of them take effect, but the network fee is still charged.",
+          "description_atomic_reset": "Your wallet will reset the vault's current allowance to zero, approve the exact amount and bridge it in one batch. If any call fails, none of them take effect, but the network fee is still charged.",
           "description_permit": "No approval transaction is needed. Your wallet will ask you to sign a permit and then to confirm the bridge transaction.",
           "description_token": "All tokens are approved, you can now bridge your assets",
           "title": "Proceed to bridge"

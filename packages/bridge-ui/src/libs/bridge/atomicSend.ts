@@ -1,3 +1,4 @@
+import { get } from 'svelte/store';
 import {
   type Address,
   encodeEventTopics,
@@ -14,6 +15,7 @@ import { erc20Abi, erc20VaultAbi } from '$abi';
 import { pendingTransaction } from '$config';
 import { BatchUnconfirmedError, BatchUnsupportedError, SendERC20Error } from '$libs/error';
 import { getConnectedWallet } from '$libs/util/getConnectedWallet';
+import { account } from '$stores/account';
 
 import { isUserRejection } from './permit/sendFailure';
 import type { ERC20BridgeTransferOp, SubmittedBatch } from './types';
@@ -27,18 +29,21 @@ type BatchStatus = {
   chainId?: Hex;
   atomic?: boolean;
   status: number;
-  receipts?: { transactionHash: Hash; status: Hex; logs: { address: Address; topics: Hex[] }[] }[];
+  receipts?: { transactionHash: Hash; status?: Hex; logs?: { address: Address; topics: Hex[] }[] }[];
 };
 
-/** How long a wallet capability answer is reused. Every status read plans the send again. */
-const CAPABILITY_TTL = 10_000;
+/** How long a capability request the wallet did not answer counts as "unsupported". An answer is kept for the session. */
+const CAPABILITY_RETRY_AFTER = 10_000;
 /** How often the confirm step polls a pending batch */
 const POLL_INTERVAL = 2_000;
 /** How long, and how often, a batch is followed in the background after the confirm step stops waiting */
 const TRACK_TIMEOUT = 60 * 60_000;
 const TRACK_INTERVAL = 10_000;
-/** Consecutive failed status reads after which the background tracker gives up */
-const TRACK_MAX_FAILURES = 5;
+/**
+ * Consecutive failed status reads after which the background tracker gives up. Generous: after
+ * a lost response the wallet may not know the batch (5730) until the user confirms the prompt.
+ */
+const TRACK_MAX_FAILURES = 30;
 
 /**
  * JSON-RPC (-32700 to -32600), EIP-1474 (-32000 to -32006), execution reverted (3), EIP-1193
@@ -56,7 +61,13 @@ const CANNOT_BATCH = new Set([-32601, -32602, -32004, 4200, 5700, 5710, 5740, 57
 
 const capabilityAnswers = new Map<string, { expires: number; supported: Promise<boolean> }>();
 const unusable = new Set<string>();
-const keyOf = (chainId: number, owner: Address) => `${chainId}:${owner.toLowerCase()}`;
+/** Per connector as well: the same address can be connected through a wallet that batches and one that does not */
+const keyOf = (chainId: number, owner: Address) =>
+  `${get(account)?.connector?.uid ?? ''}:${chainId}:${owner.toLowerCase()}`;
+
+/** @dev Whether a hex chain ID names the chain. Compared as numbers: EIP-5792's own example writes 0x01. */
+const isChain = (hex: unknown, chainId: number) =>
+  typeof hex === 'string' && /^0x[0-9a-f]+$/i.test(hex) && BigInt(hex) === BigInt(chainId);
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -92,17 +103,18 @@ function walletErrorCode(error: unknown): number | undefined {
  *      next plan falls through to the approval flows, and any other refusal is a plain failure
  *      a retry may fix. Anything else may have followed a submitted batch and stays unconfirmed.
  */
-function submissionFailure(error: unknown, chainId: number, owner: Address): unknown {
+function submissionFailure(error: unknown, batch: SubmittedBatch): unknown {
   if (isUserRejection(error)) return error;
   const code = walletErrorCode(error);
   if (code !== undefined && CANNOT_BATCH.has(code)) {
-    markAtomicBatchUnusable(chainId, owner);
+    markAtomicBatchUnusable(batch.chainId, batch.from);
     return new BatchUnsupportedError('Wallet cannot batch this transfer', { cause: error });
   }
   if (code !== undefined && REFUSED.has(code)) {
     return new SendERC20Error('Wallet refused the atomic bridge', { cause: error });
   }
-  return new BatchUnconfirmedError('Wallet batch outcome unknown', { cause: error });
+  // Followed under the app's own ID, which the wallet must use if it took the batch
+  return new BatchUnconfirmedError('Wallet batch outcome unknown', { cause: error, batch });
 }
 
 /**
@@ -121,21 +133,27 @@ export function resetAtomicBatchSupport() {
   unusable.clear();
 }
 
-async function readAtomicCapability(client: WalletClient, owner: Address, chainId: number): Promise<boolean> {
+/** @return supported_ The wallet's answer, or undefined if it gave none */
+async function readAtomicCapability(
+  client: WalletClient,
+  owner: Address,
+  chainId: number,
+): Promise<boolean | undefined> {
   try {
-    const chain = toHex(chainId);
     const capabilities = await withTimeout(
       client.request<{ Parameters: [Address, Hex[]]; ReturnType: Capabilities }>(
-        { method: 'wallet_getCapabilities', params: [owner, [chain]] },
+        { method: 'wallet_getCapabilities', params: [owner, [toHex(chainId)]] },
         { retryCount: 0 },
       ),
       3000,
     );
-    const local = Object.entries(capabilities).find(([id]) => id.toLowerCase() === chain)?.[1];
-    return (local?.atomic ?? capabilities['0x0']?.atomic)?.status === 'supported';
+    const entries = Object.entries(capabilities ?? {});
+    const local = entries.find(([id]) => isChain(id, chainId))?.[1];
+    const anyChain = entries.find(([id]) => isChain(id, 0))?.[1];
+    return (local?.atomic ?? anyChain?.atomic)?.status === 'supported';
   } catch {
-    // Legacy connectors may not implement wallet_getCapabilities.
-    return false;
+    // Legacy connectors may not implement wallet_getCapabilities, and a slow one may time out.
+    return undefined;
   }
 }
 
@@ -149,15 +167,21 @@ export async function supportsAtomicBatch(owner: Address, chainId: number, walle
   } catch {
     return false;
   }
-  if (client.chain?.id !== chainId || !client.account || !isAddressEqual(client.account.address, owner)) return false;
+  // The client's chain is the one asked for, not the wallet's: the request names the chain instead
+  if (!client.account || !isAddressEqual(client.account.address, owner)) return false;
 
-  // Shared by the status reads and the send, which plan within seconds of each other. A
-  // wallet that changes its answer meanwhile refuses the batch, which rules batching out.
+  // Shared by the status reads and the send. An answer is kept for the session, so a slow read
+  // cannot flip the plan between the review and the send. No answer is retried after a while.
+  // A wallet that changes its mind refuses the batch, which rules batching out.
   const cached = capabilityAnswers.get(key);
   if (cached && cached.expires > Date.now()) return cached.supported;
-  const supported = readAtomicCapability(client, owner, chainId);
-  capabilityAnswers.set(key, { expires: Date.now() + CAPABILITY_TTL, supported });
-  return supported;
+  const entry = { expires: Date.now() + CAPABILITY_RETRY_AFTER, supported: Promise.resolve(false) };
+  entry.supported = readAtomicCapability(client, owner, chainId).then((answer) => {
+    if (answer !== undefined) entry.expires = Infinity;
+    return answer ?? false;
+  });
+  capabilityAnswers.set(key, entry);
+  return entry.supported;
 }
 
 /** @dev One status read, bounded. Reads are idempotent, so the transport may retry them. */
@@ -171,46 +195,56 @@ const readBatchStatus = (batch: SubmittedBatch, ms: number) =>
   );
 
 /**
- * @dev The vault transaction of a settled batch, or null while it is pending.
+ * @dev The transaction carrying the vault's TokenSent log for this transfer, if any receipt has it.
  *
- *      Only the vault's own successful TokenSent log proves the transfer. EIP-5792 allows
- *      several receipts even for an atomic batch, and a wallet may report the batch as
- *      non-atomic or partially reverted (600). The approval hash and the batch ID are never
- *      tracked. 400 (not included) and 500 (reverted completely) leave nothing on chain.
- *
- * @throws SendERC20Error when nothing of the batch landed
- * @throws BatchUnconfirmedError when it settled without a transfer this can recognise
+ *      The log is the proof, not the receipt's status. A reverted call leaves no logs, and an
+ *      EIP-8141 batch that fails discards the logs of its frames. How a wallet folds per-frame
+ *      statuses into one EIP-5792 receipt status is unspecified, so a 0x0 from a frame outside
+ *      the batch must not hide a transfer that happened. EIP-5792 allows several receipts even
+ *      for an atomic batch. The approval hash and the batch ID are never tracked.
  */
-function settledTxHash(batch: SubmittedBatch, status: BatchStatus): Hash | null {
-  const chain = toHex(batch.chainId);
-  // Fields older drafts did not return are not required, but another batch or chain is not this one
-  if (
-    (status.id !== undefined && status.id !== batch.id) ||
-    (status.chainId !== undefined && status.chainId.toLowerCase() !== chain)
-  ) {
-    throw new BatchUnconfirmedError('Wallet reported another batch');
-  }
-  if (status.status >= 100 && status.status < 200) return null;
-  if (status.status === 400 || status.status === 500) throw new SendERC20Error('Atomic bridge failed');
-
+function transferTxHash(batch: SubmittedBatch, status: BatchStatus): Hash | null {
   const topics = encodeEventTopics({
     abi: erc20VaultAbi,
     eventName: 'TokenSent',
     args: { from: batch.from, to: batch.to },
   });
-  const receipt = status.receipts?.find(
-    (r) =>
-      r.status === '0x1' &&
-      r.logs.some(
-        (log) =>
-          isAddressEqual(log.address, batch.vault) &&
-          topics.every((topic, i) => topic === null || log.topics[i]?.toLowerCase() === topic),
-      ),
+  const receipt = status.receipts?.find((r) =>
+    r.logs?.some(
+      (log) =>
+        isAddressEqual(log.address, batch.vault) &&
+        topics.every((topic, i) => topic === null || log.topics[i]?.toLowerCase() === topic),
+    ),
   );
-  if (!receipt || !isHash(receipt.transactionHash)) {
-    throw new BatchUnconfirmedError('Wallet batch settled without a matching transfer');
+  return receipt && isHash(receipt.transactionHash) ? receipt.transactionHash : null;
+}
+
+/**
+ * @dev The vault transaction of a settled batch, or null while it is pending.
+ *
+ *      A batch that carries the transfer is a transfer, whatever its status says: non-atomic,
+ *      partially reverted (600), or any 2xx. Without it, every 4xx means the batch was not
+ *      included and will not be retried, and 500 means it reverted completely, so nothing
+ *      landed. Anything else is left unconfirmed rather than offered again.
+ *
+ * @throws SendERC20Error when nothing of the batch landed
+ * @throws BatchUnconfirmedError when it settled without a transfer this can recognise
+ */
+function settledTxHash(batch: SubmittedBatch, status: BatchStatus): Hash | null {
+  // Fields older drafts did not return are not required, but another batch or chain is not this one
+  if (
+    (status.id !== undefined && status.id !== batch.id) ||
+    (status.chainId !== undefined && !isChain(status.chainId, batch.chainId))
+  ) {
+    throw new BatchUnconfirmedError('Wallet reported another batch');
   }
-  return receipt.transactionHash;
+  const code = status.status;
+  if (code >= 100 && code < 200) return null;
+
+  const txHash = transferTxHash(batch, status);
+  if (txHash) return txHash;
+  if ((code >= 400 && code < 500) || code === 500) throw new SendERC20Error('Atomic bridge failed');
+  throw new BatchUnconfirmedError('Wallet batch settled without a matching transfer');
 }
 
 /**
@@ -272,8 +306,10 @@ export async function sendAtomicBatch(
   op: ERC20BridgeTransferOp,
   reset: boolean,
 ): Promise<Hash> {
-  // Checked before anything is requested, so this is a plain failure
-  if (!wallet.account || wallet.chain?.id !== chainId) throw new SendERC20Error('Wallet or source chain changed');
+  // Checked before anything is requested, so this is a plain failure. The chain is not checked
+  // here: the client's chain is the one asked for. The request names it, and EIP-5792 requires
+  // the wallet to send on it or refuse (5710).
+  if (!wallet.account) throw new SendERC20Error('Wallet is not connected');
   const from = wallet.account.address;
   const approve = (amount: bigint): Call => ({
     to: op.token,
@@ -289,22 +325,25 @@ export async function sendAtomicBatch(
       value: toHex(op.fee),
     },
   ];
-  const batch = { version: '2.0.0', from, chainId: toHex(chainId), atomicRequired: true, calls };
+  // The app's own ID, which the wallet must keep (EIP-5792). The batch can then be followed even
+  // when the wallet's answer is lost.
+  const id = toHex(crypto.getRandomValues(new Uint8Array(32)));
+  const request = { version: '2.0.0', id, from, chainId: toHex(chainId), atomicRequired: true, calls };
+  const submitted: SubmittedBatch = { wallet, chainId, id, vault, from, to: op.to };
 
   // Never retry a write or downgrade it to a standalone approval on a lost response. Not bounded
   // by a timeout either: the wallet's prompt stays open for as long as the user takes to read it.
   let result: { id: string } | string;
   try {
-    result = await wallet.request<{ Parameters: [typeof batch]; ReturnType: { id: string } | string }>(
-      { method: 'wallet_sendCalls', params: [batch] },
+    result = await wallet.request<{ Parameters: [typeof request]; ReturnType: { id: string } | string }>(
+      { method: 'wallet_sendCalls', params: [request] },
       { retryCount: 0 },
     );
   } catch (error) {
-    throw submissionFailure(error, chainId, from);
+    throw submissionFailure(error, submitted);
   }
-  // The final EIP-5792 answer is { id }. Earlier drafts returned the ID alone.
-  const id = typeof result === 'string' ? result : result?.id;
-  if (!id || typeof id !== 'string') throw new BatchUnconfirmedError('Wallet returned no batch ID');
-
-  return waitForAtomicBatch({ wallet, chainId, id, vault, from, to: op.to });
+  // The final EIP-5792 answer is { id }. Earlier drafts returned the ID alone. A wallet that
+  // answers with an ID of its own is followed by that one.
+  const returned = typeof result === 'string' ? result : result?.id;
+  return waitForAtomicBatch(typeof returned === 'string' && returned ? { ...submitted, id: returned } : submitted);
 }

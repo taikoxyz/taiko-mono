@@ -71,10 +71,14 @@ describe('trackAtomicBatch', () => {
     expect(await track(50_000)).toEqual({ value: txHash });
   });
 
-  it('gives up after five failed status reads in a row', async () => {
-    request.mockRejectedValue(new Error('unknown bundle id'));
-    expect(await track(60_000)).toEqual({ value: null });
-    expect(request).toHaveBeenCalledTimes(5);
+  it('waits out a wallet that does not know the batch yet, then gives up after thirty failed reads', async () => {
+    // After a lost response the prompt may still be open: the wallet answers 5730 until it is confirmed
+    request.mockRejectedValueOnce(new Error('unknown bundle id')).mockResolvedValueOnce(confirmed);
+    expect(await track(20_000)).toEqual({ value: txHash });
+
+    request.mockReset().mockRejectedValue(new Error('unknown bundle id'));
+    expect(await track(310_000)).toEqual({ value: null });
+    expect(request).toHaveBeenCalledTimes(30);
   });
 
   it('reports a batch that left nothing on chain', async () => {

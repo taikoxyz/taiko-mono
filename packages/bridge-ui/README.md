@@ -128,8 +128,9 @@ it batches approval and bridging only if the wallet reports atomic support on th
 source chain. The wallet chooses how to execute the batch. A wallet that then refuses
 the batch is not asked again for the session, and the approval flows take over. A
 batch the wallet has not settled after the usual wait is followed in the background
-and added to the transaction history once it confirms. Apply changes to the
-deployment's runtime environment and reload the page.
+and added to the transaction history once it confirms. Expect this for multisig
+accounts such as Safe, which keep the batch pending until the co-signers sign. Apply
+changes to the deployment's runtime environment and reload the page.
 
 #### Bridge recall availability
 

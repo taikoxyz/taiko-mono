@@ -42,6 +42,8 @@ export type PlanErc20SendArgs = {
   wallet?: WalletClient;
   vault: Address;
   amount: bigint;
+  /** Whether the token must have a non-zero allowance reset to zero before raising it (USDT-style) */
+  resetsAllowance?: boolean;
 };
 
 /**
@@ -91,6 +93,7 @@ export async function planErc20Send({
   wallet,
   vault,
   amount,
+  resetsAllowance = false,
 }: PlanErc20SendArgs): Promise<ERC20SendPlan> {
   const allowanceFor = (spender: Address) =>
     readContract(config, {
@@ -105,7 +108,9 @@ export async function planErc20Send({
   if (vaultAllowance >= amount) return { method: 'sendToken' };
 
   if (env.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED === 'true' && (await supportsAtomicBatch(owner, chainId, wallet))) {
-    return { method: 'atomic', reset: vaultAllowance > 0n };
+    // Only the tokens the approval flow resets: any other approve() overwrites the allowance,
+    // and some tokens (BNB on Ethereum) revert on a zero approval
+    return { method: 'atomic', reset: resetsAllowance && vaultAllowance > 0n };
   }
 
   const approveVault: ERC20SendPlan = {

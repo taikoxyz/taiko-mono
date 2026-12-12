@@ -99,6 +99,7 @@ export const getTokenApprovalStatus = async (token: Maybe<Token | NFT>): Promise
         owner: ownerAddress,
         vault: tokenVaultAddress,
         amount: get(enteredAmount),
+        resetsAllowance: tokenNeedsAllowanceReset(token, currentChainId),
       });
       const requiresApproval = plan.method === 'approve';
       log('erc20 send plan', plan);

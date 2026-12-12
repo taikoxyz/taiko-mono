@@ -160,6 +160,7 @@ describe('ERC20Bridge.bridge', () => {
       wallet,
       vault: VAULT,
       amount: BigInt(5),
+      resetsAllowance: false,
     });
   });
 
@@ -364,6 +365,8 @@ describe('atomic ERC20 bridge', () => {
     const [batch] = request.mock.calls[0][0].params;
     expect(request.mock.calls[0]).toEqual([{ method: 'wallet_sendCalls', params: [batch] }, { retryCount: 0 }]);
     expect(batch).toMatchObject({ from: ALICE, chainId: '0x1', version: '2.0.0', atomicRequired: true });
+    // The app's own batch ID, unique per send
+    expect(batch.id).toMatch(/^0x[0-9a-f]{64}$/);
     expect(batch.calls).toHaveLength(2);
     const [approve, bridge] = batch.calls;
     expect(approve.to).toBe(TOKEN);
@@ -413,7 +416,22 @@ describe('atomic ERC20 bridge', () => {
     expect(request).toHaveBeenLastCalledWith({ method: 'wallet_getCallsStatus', params: [id] });
   });
 
-  it.each([400, 500])(
+  it('sends its own batch ID, and follows it when the wallet returns none', async () => {
+    request.mockResolvedValueOnce({}).mockResolvedValueOnce({ ...confirmed, id: undefined });
+    expect(await send()).toBe(txHash);
+    const [{ id: own }] = request.mock.calls[0][0].params;
+    expect(request).toHaveBeenLastCalledWith({ method: 'wallet_getCallsStatus', params: [own] });
+  });
+
+  it('names the source chain in the request, whatever chain the client reports', async () => {
+    // The client's chain is the one asked for, not the wallet's, so it is not checked:
+    // EIP-5792 binds the wallet to the chain the request names
+    request.mockResolvedValueOnce({ id }).mockResolvedValueOnce(confirmed);
+    expect(await send(false, { id: L2_CHAIN_ID })).toBe(txHash);
+    expect(request.mock.calls[0][0].params[0].chainId).toBe('0x1');
+  });
+
+  it.each([400, 422, 500])(
     'reports a batch that left nothing on chain (%s) as failed, without a fallback',
     async (status) => {
       request.mockResolvedValueOnce({ id }).mockResolvedValueOnce({ ...confirmed, status, receipts: [] });
@@ -424,21 +442,31 @@ describe('atomic ERC20 bridge', () => {
 
   it.each([
     { atomic: false },
+    { status: 202 },
     { status: 600 },
+    { status: 500 },
     { status: 600, receipts: [{ ...approval, status: '0x0' }, receipt] },
+    // How a wallet folds per-frame statuses into one is unspecified: the log is the proof
+    { receipts: [{ ...receipt, status: '0x0' }] },
+    { receipts: [{ ...receipt, status: undefined }] },
+    { chainId: '0x01' },
     { id: undefined, chainId: undefined, atomic: undefined },
-  ])('takes the vault transfer from its own successful receipt, whatever else is reported (%#)', async (overrides) => {
-    request.mockResolvedValueOnce({ id }).mockResolvedValueOnce({ ...confirmed, ...overrides });
-    expect(await send()).toBe(txHash);
-  });
+  ])(
+    'takes the vault transfer from the receipt carrying its log, whatever else is reported (%#)',
+    async (overrides) => {
+      request.mockResolvedValueOnce({ id }).mockResolvedValueOnce({ ...confirmed, ...overrides });
+      expect(await send()).toBe(txHash);
+    },
+  );
 
   it.each([
     { id: '0xother' },
     { chainId: '0x2' },
     { status: 600, receipts: [approval] },
+    { status: 503, receipts: [] },
     { receipts: undefined },
     { receipts: [] },
-    { receipts: [{ ...receipt, status: '0x0' }] },
+    { receipts: [{ ...receipt, logs: undefined }] },
     { receipts: [{ ...receipt, logs: [{ address: OTHER, topics }] }] },
     { receipts: [{ ...receipt, transactionHash: 'invalid' }] },
   ])('does not treat ambiguous receipts as a successful bridge (%#)', async (overrides) => {
@@ -451,15 +479,13 @@ describe('atomic ERC20 bridge', () => {
     expect(writeContract).not.toHaveBeenCalled();
   });
 
-  it('reports a wallet or chain change before submission as a plain failure', async () => {
-    await expect(send(false, { id: L2_CHAIN_ID })).rejects.toBeInstanceOf(SendERC20Error);
-    expect(request).not.toHaveBeenCalled();
-  });
-
   it.each([
     ['atomicity not supported', coded(5760, 'Atomicity not supported')],
     ['unsupported non-optional capability', coded(5700, 'Unsupported capability')],
     ['unsupported chain', coded(5710, 'Unsupported chain id')],
+    ['bundle too large', coded(5740, 'Bundle too large')],
+    ['upgrade rejected', coded(5750, 'Atomic-ready wallet rejected upgrade')],
+    ['unsupported method', coded(4200, 'Unsupported method')],
     ['method not found', new MethodNotFoundRpcError(new Error('wallet_sendCalls'))],
     ['method not supported', new MethodNotSupportedRpcError(new Error('wallet_sendCalls'))],
   ])('rules batching out for the session when the wallet cannot batch: %s', async (_, refusal) => {
@@ -478,6 +504,7 @@ describe('atomic ERC20 bridge', () => {
     ['execution reverted', coded(3, 'execution reverted')],
     ['invalid input', new InvalidInputRpcError(new Error('insufficient funds'))],
     ['internal error', new InternalRpcError(new Error('internal'))],
+    ['unauthorized', coded(4100, 'Unauthorized')],
   ])('reports a refused batch (%s) as a plain failure, never as an unknown outcome', async (_, refusal) => {
     request.mockRejectedValueOnce(refusal);
     await expect(send()).rejects.toBeInstanceOf(SendERC20Error);
@@ -492,9 +519,12 @@ describe('atomic ERC20 bridge', () => {
     ['a lost response', new Error('connection lost')],
     ['a disconnect', new ProviderDisconnectedError(new Error('disconnected'))],
     ['an SDK error code', coded(8000, 'Request expired')],
-  ])('never resubmits on %s or marks a permit unusable', async (_, lost) => {
+  ])('never resubmits on %s or marks a permit unusable, and keeps its own batch ID', async (_, lost) => {
     request.mockRejectedValueOnce(lost);
-    await expect(send()).rejects.toBeInstanceOf(BatchUnconfirmedError);
+    const error = await send().catch((e) => e);
+    expect(error).toBeInstanceOf(BatchUnconfirmedError);
+    // The wallet must keep the app's ID, so the batch can be followed even without its answer
+    expect(error.batch).toMatchObject({ id: request.mock.calls[0][0].params[0].id, chainId: L1_CHAIN_ID });
     expect(request).toHaveBeenCalledTimes(1);
     expect(writeContract).not.toHaveBeenCalled();
     expect(markPermitUnusable).not.toHaveBeenCalled();

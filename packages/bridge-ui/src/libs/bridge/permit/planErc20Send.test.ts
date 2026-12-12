@@ -84,7 +84,7 @@ describe('planErc20Send', () => {
     getPermitDomain.mockResolvedValue(DOMAIN);
     allowances({ vault: 1n, permit2: maxUint256 });
 
-    expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: true });
+    expect(await planErc20Send({ ...args, wallet, resetsAllowance: true })).toEqual({ method: 'atomic', reset: true });
     expect(request).toHaveBeenCalledWith(
       { method: 'wallet_getCapabilities', params: [ALICE, ['0x1']] },
       { retryCount: 0 },
@@ -92,6 +92,27 @@ describe('planErc20Send', () => {
     expect(getVaultPermit2).not.toHaveBeenCalled();
     expect(getPermitDomain).not.toHaveBeenCalled();
     expect(readContract).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets a partial allowance in the batch only for a token that needs it', async () => {
+    // Any other approve() overwrites the allowance, and some tokens revert on approve(0)
+    publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = 'true';
+    const request = vi.fn().mockResolvedValue({ '0x1': { atomic: { status: 'supported' } } });
+    const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+    allowances({ vault: 1n });
+
+    expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
+    expect(await planErc20Send({ ...args, wallet, resetsAllowance: true })).toEqual({ method: 'atomic', reset: true });
+    allowances({ vault: 0n });
+    expect(await planErc20Send({ ...args, wallet, resetsAllowance: true })).toEqual({ method: 'atomic', reset: false });
+  });
+
+  it('reads chain IDs as numbers, as EIP-5792 writes them with leading zeros', async () => {
+    publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = 'true';
+    const request = vi.fn().mockResolvedValue({ '0x01': { atomic: { status: 'supported' } } });
+    const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+
+    expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
   });
 
   it('checks support on the source chain and never upgrades a wallet to batch calls', async () => {
@@ -113,7 +134,7 @@ describe('planErc20Send', () => {
     expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
   });
 
-  it('asks the wallet once for plans made seconds apart, and again once the answer is stale', async () => {
+  it("keeps the wallet's answer for the session, so a slow read cannot flip the plan", async () => {
     vi.useFakeTimers();
     try {
       publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = 'true';
@@ -121,13 +142,29 @@ describe('planErc20Send', () => {
       const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
 
       expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      request.mockRejectedValue(new Error('timed out'));
       expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
+      expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks again a while after a capability request that got no answer', async () => {
+    vi.useFakeTimers();
+    try {
+      publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = 'true';
+      const request = vi.fn().mockRejectedValueOnce(new Error('timed out'));
+      const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+
+      expect((await planErc20Send({ ...args, wallet })).method).not.toBe('atomic');
+      expect((await planErc20Send({ ...args, wallet })).method).not.toBe('atomic');
       expect(request).toHaveBeenCalledTimes(1);
 
       await vi.advanceTimersByTimeAsync(10_000);
-      request.mockResolvedValueOnce({});
-      expect((await planErc20Send({ ...args, wallet })).method).not.toBe('atomic');
+      request.mockResolvedValueOnce({ '0x1': { atomic: { status: 'supported' } } });
+      expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
       expect(request).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
