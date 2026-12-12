@@ -71,10 +71,10 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
         _forwarderCodehash = address(forwarder).codehash;
         targetContract(address(new ForwardedTokenFuzzer(this)));
         // The fuzzer takes the senders of its calls from the addresses it has seen, those of the
-        // contracts deployed here among them, and gives them ether to pay for the call: sent by
-        // the forwarder, a step would leave the forwarder with ether no call gave it. Who sends a
-        // step does not matter, its caller is an argument, so one account outside the system
-        // sends them all.
+        // contracts deployed here among them, and with the gas price of foundry.toml it leaves
+        // each sender with ether, whatever the call does: sent by the forwarder, a step would
+        // leave the forwarder with ether no call gave it. Who sends a step does not matter, its
+        // caller is an argument, so one account outside the system sends them all.
         targetSender(makeAddr("sender of steps"));
     }
 
@@ -197,10 +197,8 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
     /// forwarded token stays behind its forwarder and with its owner, it holds what the beacon
     /// proxy token holds, both run the implementation the vault names, and the forwarder holds
     /// nothing.
-    /// forge-config: default.invariant.runs = 24
-    /// forge-config: default.invariant.depth = 48
-    /// forge-config: shared.invariant.runs = 24
-    /// forge-config: shared.invariant.depth = 48
+    /// @dev How long the fuzzer goes on is set on each of the contracts that run this, at the end
+    /// of this file: forge does not read the configuration of a function a contract inherits.
     function invariant_ForwardedTokenStaysBehindForwarderAndMatchesBeaconProxyToken() public view {
         assertEq(violation, "", "a step broke a rule");
 
@@ -253,8 +251,10 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
     function _callForwarder(address _caller, bytes calldata _data, uint256 _value) private {
         if (_caller == address(forwarder) || _isForgeAddress(_caller)) return;
 
+        // The caller may be anybody, a vault or a bridge included: the ether is added to what
+        // it has.
         _value = bound(_value, 0, 1 ether);
-        vm.deal(_caller, _value);
+        vm.deal(_caller, _caller.balance + _value);
         vm.prank(_caller);
         (bool success,) = address(forwarder).call{ value: _value }(_data);
         if (success && _value != 0) _record("the forwarder took ether");
@@ -272,6 +272,8 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
 
 /// @dev `ForwarderDifferentialTests` for a legacy ERC20 at initializer version 1: the legacy token
 /// it is compared with runs the plain `BridgedERC20`.
+/// forge-config: default.invariant.runs = 64
+/// forge-config: default.invariant.depth = 100
 contract TestBridgedTokenForwarder_differential_ERC20V1 is
     ForwarderERC20V1Kit,
     ForwarderDifferentialTests
@@ -291,6 +293,8 @@ contract TestBridgedTokenForwarder_differential_ERC20V1 is
 }
 
 /// @dev `ForwarderDifferentialTests` for a legacy ERC20 at initializer version 2.
+/// forge-config: default.invariant.runs = 64
+/// forge-config: default.invariant.depth = 100
 contract TestBridgedTokenForwarder_differential_ERC20V2 is
     ForwarderERC20V2Kit,
     ForwarderDifferentialTests
@@ -310,6 +314,8 @@ contract TestBridgedTokenForwarder_differential_ERC20V2 is
 }
 
 /// @dev `ForwarderDifferentialTests` for a legacy ERC721.
+/// forge-config: default.invariant.runs = 64
+/// forge-config: default.invariant.depth = 100
 contract TestBridgedTokenForwarder_differential_ERC721 is
     ForwarderERC721Kit,
     ForwarderDifferentialTests
@@ -329,6 +335,8 @@ contract TestBridgedTokenForwarder_differential_ERC721 is
 }
 
 /// @dev `ForwarderDifferentialTests` for a legacy ERC1155.
+/// forge-config: default.invariant.runs = 64
+/// forge-config: default.invariant.depth = 100
 contract TestBridgedTokenForwarder_differential_ERC1155 is
     ForwarderERC1155Kit,
     ForwarderDifferentialTests

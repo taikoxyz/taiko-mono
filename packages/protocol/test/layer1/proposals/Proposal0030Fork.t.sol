@@ -11,10 +11,10 @@ import { console2 } from "forge-std/src/console2.sol";
 import {
     DeployProposal0030ForwardersL1
 } from "script/layer1/mainnet/DeployProposal0030ForwardersL1.s.sol";
+import { Proposal0030Tokens as Tokens } from "script/layer1/proposals/Proposal0030Tokens.sol";
 import {
     DeployProposal0030ForwardersL2
 } from "script/layer2/mainnet/DeployProposal0030ForwardersL2.s.sol";
-import { Proposal0030Tokens as Tokens } from "script/layer1/proposals/Proposal0030Tokens.sol";
 import { DeployProposal0030Forwarders } from "script/shared/DeployProposal0030Forwarders.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { MainnetDAOController } from "src/layer1/mainnet/MainnetDAOController.sol";
@@ -331,7 +331,6 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         }
     }
 
-
     // ---------------------------------------------------------------
     // Why the batches use `upgradeTo`
     // ---------------------------------------------------------------
@@ -549,7 +548,6 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         }
     }
 
-
     // ---------------------------------------------------------------
     // Gas
     // ---------------------------------------------------------------
@@ -737,7 +735,9 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _assertForwarded(c, proxies, stateBefore, forwarders);
 
         console2.log("Taiko block", block.number);
-        console2.log(string.concat("part ", _partName(_part), ": proxies moved on Taiko"), proxies.length);
+        console2.log(
+            string.concat("part ", _partName(_part), ": proxies moved on Taiko"), proxies.length
+        );
         console2.log("processMessage gas", delivery.gasUsed);
     }
 
@@ -757,7 +757,8 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         IBridge.Message memory message = _l2Message(_part, _swapped);
         string memory id = string.concat("part ", _partName(_part));
 
-        (bool ok, bytes memory ret, Vm.AccountAccess[] memory accesses) = _tryInvokeAsBridge(message);
+        (bool ok, bytes memory ret, Vm.AccountAccess[] memory accesses) =
+            _tryInvokeAsBridge(message);
         assertFalse(ok, string.concat(id, ": executed with swapped forwarders"));
         assertEq(
             ret,
@@ -828,7 +829,9 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
             assertTrue(implBefore != forwarder, string.concat(id, ": already forwarded"));
 
             (bool ok, bytes memory ret) = _callAs(
-                _c.controller, token, abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (forwarder, ""))
+                _c.controller,
+                token,
+                abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (forwarder, ""))
             );
             assertFalse(ok, string.concat(id, ": upgradeToAndCall with empty data passed"));
             assertEq(ret, delegateCallFailed, string.concat(id, ": revert"));
@@ -836,9 +839,8 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
 
             vm.prank(_c.controller);
             if (_proxies[i].init2) {
-                UUPSUpgradeable(token).upgradeToAndCall(
-                    forwarder, abi.encodeCall(BridgedERC20V2.init2, ())
-                );
+                UUPSUpgradeable(token)
+                    .upgradeToAndCall(forwarder, abi.encodeCall(BridgedERC20V2.init2, ()));
             } else {
                 UUPSUpgradeable(token).upgradeTo(forwarder);
             }
@@ -1112,9 +1114,8 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         string[3] memory names = ["ERC20Vault", "ERC721Vault", "ERC1155Vault"];
         for (uint256 k; k < 3; ++k) {
             address vault = _c.vaults[k];
-            Proxy[] memory listed = _c.isL1
-                ? _ofKind(_l1Proxies(), Kind(k))
-                : _l2Proxies(_l2PartOf(Kind(k)));
+            Proxy[] memory listed =
+                _c.isL1 ? _ofKind(_l1Proxies(), Kind(k)) : _l2Proxies(_l2PartOf(Kind(k)));
             uint256 nonce = vm.getNonce(vault);
             uint256 legacy;
             uint256 beaconProxies;
@@ -1130,17 +1131,25 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
 
                 bytes32 beacon = vm.load(created, _BEACON_SLOT);
                 if (beacon != bytes32(0)) {
-                    assertEq(beacon, bytes32(uint256(uint160(vault))), string.concat(id, ": beacon"));
-                    assertEq(_indexOf(listed, created), listed.length, string.concat(id, ": listed"));
+                    assertEq(
+                        beacon, bytes32(uint256(uint160(vault))), string.concat(id, ": beacon")
+                    );
+                    assertEq(
+                        _indexOf(listed, created), listed.length, string.concat(id, ": listed")
+                    );
                     ++beaconProxies;
                     continue;
                 }
 
-                assertTrue(_implementationOf(created) != address(0), string.concat(id, ": no proxy"));
+                assertTrue(
+                    _implementationOf(created) != address(0), string.concat(id, ": no proxy")
+                );
                 assertLt(
                     _indexOf(listed, created),
                     listed.length,
-                    string.concat(id, ": legacy proxy missing from Proposal0030: ", vm.toString(created))
+                    string.concat(
+                        id, ": legacy proxy missing from Proposal0030: ", vm.toString(created)
+                    )
                 );
                 ++legacy;
             }
@@ -1150,7 +1159,9 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
             assertEq(legacy, listed.length, string.concat(names[k], ": a listed proxy is not its"));
             assertEq(legacy, _expected[k], string.concat(names[k], ": legacy proxies"));
             console2.log(string.concat(_c.name, " ", names[k], ": nonce"), nonce);
-            console2.log(string.concat(_c.name, " ", names[k], ": legacy proxies, all listed"), legacy);
+            console2.log(
+                string.concat(_c.name, " ", names[k], ": legacy proxies, all listed"), legacy
+            );
             console2.log(string.concat(_c.name, " ", names[k], ": beacon proxies"), beaconProxies);
         }
     }
