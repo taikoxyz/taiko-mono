@@ -192,7 +192,7 @@ What integrators and operators will notice:
 - **Per-token upgrades.** `upgradeTo` and `upgradeToAndCall` on a token are now the forwarder's.
   They are still owner-only and still require a UUPS implementation.
 
-Two rules for every later bridged-token implementation, which the forwarder relies on:
+Three rules for every later vault and bridged-token implementation, which the forwarder relies on:
 
 1. `OwnableUpgradeable._owner` stays at storage slot 51, where every bridged token has had it
    since genesis (see the `*_Layout.sol` files). The forwarder authorizes a per-token upgrade by
@@ -202,6 +202,13 @@ Two rules for every later bridged-token implementation, which the forwarder reli
 2. No function shares a selector with the forwarder's `beacon()`, `checkBeacon(address)`,
    `proxiableUUID()`, `upgradeTo(address)` or `upgradeToAndCall(address,bytes)`; such a function
    would be unreachable through a forwarded token.
+3. No vault names a forwarder as its token implementation. A forwarder refuses to run itself,
+   but it cannot tell another forwarder from a token implementation, and the vault's
+   constructor accepts one because it answers `proxiableUUID()`. Tokens of such a vault would
+   run whatever the other forwarder's vault names, with that vault as the one allowed to mint,
+   or fail on every call if two forwarders end up naming each other. The unit tests pin these
+   cases as known limitations; reviewers of a vault upgrade check the token implementation it
+   names.
 
 ## Upgrade Safety
 

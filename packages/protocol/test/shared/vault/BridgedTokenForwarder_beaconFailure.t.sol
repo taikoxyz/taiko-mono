@@ -4,7 +4,8 @@ pragma solidity ^0.8.24;
 import {
     BridgedTokenBeaconTestBase,
     EssentialContract,
-    IVersioned
+    IVersioned,
+    Vm
 } from "./BridgedTokenBeacon.h.sol";
 import {
     ForwarderERC1155Kit,
@@ -16,7 +17,9 @@ import {
     TokenCall
 } from "./BridgedTokenForwarder.h.sol";
 import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
+import { UpgradeableBeacon } from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
+import { BaseVault } from "src/shared/vault/BaseVault.sol";
 import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
 
 /// @dev Covers what becomes of a forwarded token when the beacon of its forwarder does not name a
@@ -24,6 +27,8 @@ import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.so
 /// `implementation()`, it is no beacon at all, or it names the forwarder itself. In every case the
 /// token stops, instead of doing something else than a token does, its storage is untouched, its
 /// owner can still take it elsewhere, and it is as it was once the beacon answers again.
+/// @dev The tests named `KnownLimitation` pin what the forwarder does not catch: a beacon that
+/// names another forwarder.
 /// @dev The tests are written once, against what the kinds of bridged tokens have in common, and
 /// run for each kind by the contracts at the end of this file.
 abstract contract ForwarderBeaconFailureTests is ForwarderKit {
@@ -260,6 +265,11 @@ abstract contract ForwarderBeaconFailureTests is ForwarderKit {
         address namingNothing =
             address(new BridgedTokenForwarder(_beaconNaming(makeAddr("no code"))));
         address notOfBeacon = address(new BridgedTokenForwarder(address(resolver)));
+        // A beacon that is made to name its own forwarder once the forwarder exists.
+        UpgradeableBeacon ownBeacon = _newBeacon(legacyImpl);
+        address namingItself = address(new BridgedTokenForwarder(address(ownBeacon)));
+        vm.prank(beaconOwner);
+        ownBeacon.upgradeTo(namingItself);
 
         // The beacon names an address without code: the error of the forwarder reaches the
         // caller.
@@ -267,6 +277,15 @@ abstract contract ForwarderBeaconFailureTests is ForwarderKit {
             token,
             TokenCall(
                 deployer, abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (namingNothing, paused))
+            ),
+            _error(BridgedTokenForwarder.BTF_INVALID_IMPL.selector)
+        );
+
+        // The beacon names the forwarder itself: the same.
+        _assertReverts(
+            token,
+            TokenCall(
+                deployer, abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (namingItself, paused))
             ),
             _error(BridgedTokenForwarder.BTF_INVALID_IMPL.selector)
         );
@@ -302,30 +321,215 @@ abstract contract ForwarderBeaconFailureTests is ForwarderKit {
     // A vault that names the forwarder
     // ---------------------------------------------------------------
 
-    /// @dev Pins a way for the owner of a vault to stop every token of the vault: the forwarder
-    /// answers `proxiableUUID()` as a UUPS logic contract does, so a vault implementation can be
-    /// built that names the forwarder as the bridged token implementation, and `checkBeacon` has
-    /// nothing against it. The forwarder then forwards to itself until the call runs out of depth
-    /// or gas.
+    /// @dev Why the forwarder has to look out for itself: the guard of a vault takes for a bridged
+    /// token implementation any contract that answers `proxiableUUID()` when called directly, and
+    /// the forwarder answers it, as it has to for a token to be able to move to it. The vault
+    /// implementations built here are the real ones.
+    function test_vaultConstructor_AcceptsForwarderAsBridgedTokenImplementation() public {
+        address token = _deployForwardedToken(0);
+        address vault = _vault();
+
+        // The guard is there: it turns down an address without code and a proxy, a token behind
+        // the forwarder included.
+        vm.expectRevert(BaseVault.VAULT_INVALID_BTOKEN_IMPL.selector);
+        _newVaultImpl(makeAddr("no code"));
+        vm.expectRevert(bytes(MUST_NOT_DELEGATE));
+        _newVaultImpl(token);
+
+        // It takes the forwarder.
+        address vaultImpl = _newVaultImpl(address(forwarder));
+        assertEq(IBeacon(vaultImpl).implementation(), address(forwarder));
+
+        // And nothing keeps the owner of the vault from upgrading the vault to it.
+        vm.prank(deployer);
+        UUPSUpgradeable(vault).upgradeTo(vaultImpl);
+        assertEq(EssentialContract(vault).impl(), vaultImpl);
+        assertEq(IBeacon(vault).implementation(), address(forwarder));
+    }
+
+    /// @dev A vault that names the forwarder of its tokens stops every token it has, the beacon
+    /// proxies as well, at once and for little gas. A forwarder that delegated to itself would
+    /// send each call round in a circle until its gas ran out.
     function test_fallback_RevertWhen_VaultNamesForwarderAsImplementation() public {
-        address staying = _deployForwardedToken(0);
-        address leaving = _deployForwardedToken(1);
-        address viaBeacon = _bridgeInToken(2);
-        address dedicated = _newImpl(9);
-        bytes memory stayingState = _state(staying);
+        address forwarded = _deployForwardedToken(0);
+        address viaBeacon = _bridgeInToken(1);
+        bytes memory state = _state(forwarded);
         bytes memory beaconState = _state(viaBeacon);
-        TokenCall[] memory calls = _calls(staying);
+        TokenCall[] memory calls = _calls(forwarded);
+        TokenCall[] memory beaconCalls = _calls(viaBeacon);
 
         _upgradeVaultTo(address(forwarder));
         assertEq(IBeacon(_vault()).implementation(), address(forwarder));
+
+        // Transfers, approvals, views, mints, pauses.
+        for (uint256 i; i < calls.length; ++i) {
+            _assertRefusedCheaply(forwarded, calls[i]);
+            _assertRefusedCheaply(viaBeacon, beaconCalls[i]);
+        }
+        _assertRefusedCheaply(
+            forwarded, TokenCall(Emma, abi.encodeCall(EssentialContract.impl, ()))
+        );
+        // A view as a contract or a node calls it.
+        vm.expectRevert(BridgedTokenForwarder.BTF_INVALID_IMPL.selector);
+        EssentialContract(forwarded).paused();
+        // What the forwarder answers without its beacon still works.
+        assertEq(BridgedTokenForwarder(payable(forwarded)).beacon(), _vault());
+
+        // Once the vault names an implementation again, the tokens are as they were.
+        _upgradeVaultTo(_newImpl(7));
+        assertEq(_state(forwarded), state);
+        assertEq(_state(viaBeacon), beaconState);
+        assertEq(IVersioned(forwarded).version(), 7);
+        _mintAndBurnThroughVault(forwarded);
+        _mintAndBurnThroughVault(viaBeacon);
+    }
+
+    /// @dev The check before a move tells, on the forwarder and through a token that is behind it
+    /// already.
+    function test_checkBeacon_RevertWhen_VaultNamesForwarderAsImplementation() public {
+        address token = _deployForwardedToken(0);
+        address vault = _vault();
+        TokenCall memory checkBeacon =
+            TokenCall(Emma, abi.encodeCall(BridgedTokenForwarder.checkBeacon, (vault)));
+        forwarder.checkBeacon(vault);
+        _assertSucceeds(token, checkBeacon);
+
+        _upgradeVaultTo(address(forwarder));
+
+        vm.expectRevert(BridgedTokenForwarder.BTF_INVALID_IMPL.selector);
+        forwarder.checkBeacon(vault);
+        _assertRefusedCheaply(address(forwarder), checkBeacon);
+        _assertRefusedCheaply(token, checkBeacon);
+
+        // A beacon that is not the forwarder's is still turned down for that.
+        vm.expectRevert(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector);
+        forwarder.checkBeacon(_otherVault());
+    }
+
+    /// @dev The way out of a forwarder does not ask the beacon, so it is open while the beacon
+    /// names the forwarder: the owner of a token gives it an implementation of its own, and the
+    /// token works again.
+    function test_upgradeTo_LeavesForwarderThatVaultNamesAsImplementation() public {
+        address leaving = _deployForwardedToken(0);
+        address staying = _deployForwardedToken(1);
+        address dedicated = _newImpl(9);
+        bytes memory leavingState = _state(leaving);
+        bytes memory stayingState = _state(staying);
+        TokenCall[] memory calls = _calls(leaving);
+        bytes memory upgradeTo = abi.encodeCall(UUPSUpgradeable.upgradeTo, (dedicated));
+
+        _upgradeVaultTo(address(forwarder));
+        _assertRefusedCheaply(leaving, calls[0]);
+
+        // Nobody but the owner of the token takes it out.
+        _assertReverts(
+            leaving,
+            TokenCall(Emma, upgradeTo),
+            _error(BridgedTokenForwarder.BTF_ACCESS_DENIED.selector)
+        );
+
+        // The owner does, and the vault is not asked.
+        vm.startStateDiffRecording();
+        _assertSucceeds(leaving, TokenCall(deployer, upgradeTo));
+        Vm.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
+        assertEq(_callsTo(accesses, _vault()), 0, "the beacon was asked");
+        assertEq(_implementationSlot(leaving), dedicated);
+
+        // The token is as it was and takes every sort of call again: a transfer, an approval, a
+        // view, a mint by the vault and a pause by its owner.
+        assertEq(IVersioned(leaving).version(), 9);
+        assertEq(_state(leaving), leavingState);
+        for (uint256 i; i < calls.length; ++i) {
+            _assertSucceeds(leaving, calls[i]);
+        }
+        vm.prank(deployer);
+        EssentialContract(leaving).unpause();
+        // The token that stayed is stopped still.
+        _assertRefusedCheaply(staying, calls[0]);
+
+        // Once the vault names an implementation again, the token that stayed is as it was, and
+        // the one that left comes back.
+        _upgradeVaultTo(_newImpl(7));
+        assertEq(_state(staying), stayingState);
+        _mintAndBurnThroughVault(staying);
+
+        vm.prank(deployer);
+        UUPSUpgradeable(leaving).upgradeTo(address(forwarder));
+        _assertIsForwardedBy(leaving, forwarder);
+        assertEq(IVersioned(leaving).version(), 7);
+        _mintAndBurnThroughVault(leaving);
+    }
+
+    // ---------------------------------------------------------------
+    // A vault that names another forwarder: known limitations
+    // ---------------------------------------------------------------
+
+    /// @dev Known limitation: the forwarder tells when its beacon names the forwarder itself, not
+    /// when it names another one, which the guard of a vault takes as well. Named the forwarder
+    /// of another vault, the vault makes every token it has run the implementation of that other
+    /// vault, for which the other vault is the one that mints and burns. `checkBeacon` has
+    /// nothing against it.
+    function test_fallback_KnownLimitation_FollowsForwarderOfAnotherVaultToItsImplementation()
+        public
+    {
+        address token = _deployForwardedToken(0);
+        address otherVault = _otherVault();
+        address otherImpl = IBeacon(otherVault).implementation();
+        assertTrue(otherImpl != IBeacon(_vault()).implementation());
+        BridgedTokenForwarder ofOtherVault = new BridgedTokenForwarder(otherVault);
+        TokenCall[] memory calls = _calls(token);
+        bytes memory holdings = _holdings(token);
+        // What a mint by somebody who is not the vault of the token reverts with.
+        (bool minted, bytes memory denied) = _perform(token, TokenCall(Emma, calls[3].data));
+        assertFalse(minted);
+
+        _upgradeVaultTo(address(ofOtherVault));
         forwarder.checkBeacon(_vault());
+
+        // A transfer goes through both forwarders to the implementation of the other vault, and
+        // happens.
+        vm.startStateDiffRecording();
+        _assertSucceeds(token, calls[0]);
+        Vm.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
+        assertEq(_delegatecallsTo(accesses, address(forwarder)), 1);
+        assertEq(_delegatecallsTo(accesses, address(ofOtherVault)), 1);
+        assertEq(_delegatecallsTo(accesses, otherImpl), 1);
+        assertTrue(keccak256(_holdings(token)) != keccak256(holdings), "nothing was transferred");
+
+        // The vault of the token is a stranger to the token now, and the other vault is not.
+        _assertReverts(token, calls[3], denied);
+        _assertSucceeds(token, TokenCall(otherVault, calls[3].data));
+    }
+
+    /// @dev Known limitation: a circle through a second forwarder is not caught. Here the vault
+    /// names the forwarder of another beacon, and that beacon names the forwarder of the vault:
+    /// neither forwarder is named by its own beacon, both checks pass, and every call to a token
+    /// of the vault goes round until the gas passed on runs out, to fail without revert data. It
+    /// takes two beacons set wrongly, by the owners of both.
+    function test_fallback_KnownLimitation_GoesRoundInCircleThroughForwarderOfAnotherBeacon()
+        public
+    {
+        address staying = _deployForwardedToken(0);
+        address leaving = _deployForwardedToken(1);
+        address viaBeacon = _bridgeInToken(2);
+        bytes memory stayingState = _state(staying);
+        bytes memory beaconState = _state(viaBeacon);
+        TokenCall[] memory calls = _calls(staying);
+        TokenCall[] memory beaconCalls = _calls(viaBeacon);
+        UpgradeableBeacon otherBeacon = _newBeacon(address(forwarder));
+        BridgedTokenForwarder ofOtherBeacon = new BridgedTokenForwarder(address(otherBeacon));
+
+        _upgradeVaultTo(address(ofOtherBeacon));
+        forwarder.checkBeacon(_vault());
+        ofOtherBeacon.checkBeacon(address(otherBeacon));
 
         for (uint256 i; i < calls.length; ++i) {
             _assertRunsOut(staying, calls[i]);
-            _assertRunsOut(viaBeacon, calls[i]);
+            _assertRunsOut(viaBeacon, beaconCalls[i]);
         }
 
         // The owner of a forwarded token still takes it elsewhere.
+        address dedicated = _newImpl(9);
         vm.prank(deployer);
         UUPSUpgradeable(leaving).upgradeTo(dedicated);
         assertEq(IVersioned(leaving).version(), 9);
@@ -340,17 +544,61 @@ abstract contract ForwarderBeaconFailureTests is ForwarderKit {
         _mintAndBurnThroughVault(viaBeacon);
     }
 
+    /// @dev Known limitation: where a vault has a second forwarder, the check of the one does not
+    /// tell that the vault names the other. Its tokens are stopped all the same, one hop later,
+    /// by the forwarder that is named.
+    function test_checkBeacon_KnownLimitation_PassesOnAnotherForwarderOfVaultThatNamesForwarder()
+        public
+    {
+        address vault = _vault();
+        BridgedTokenForwarder second = new BridgedTokenForwarder(vault);
+        address token = _deployLegacyToken(0);
+        assertEq(_bridgeInToken(0), token);
+        _migrateAs(deployer, token, address(second));
+        _assertIsForwardedBy(token, second);
+        TokenCall[] memory calls = _calls(token);
+
+        _upgradeVaultTo(address(forwarder));
+
+        vm.expectRevert(BridgedTokenForwarder.BTF_INVALID_IMPL.selector);
+        forwarder.checkBeacon(vault);
+        second.checkBeacon(vault);
+        for (uint256 i; i < calls.length; ++i) {
+            _assertRefusedCheaply(token, calls[i]);
+        }
+    }
+
     // ---------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev Makes `_call` to `_token` with a bounded amount of gas and requires it to fail
-    /// without data, as a call that ran out of call depth or out of gas does.
+    /// @dev Makes `_call` to `_target` with 1,000,000 gas and requires it to revert with
+    /// `BTF_INVALID_IMPL` for a small part of that gas: the call did not go round in a circle.
+    function _assertRefusedCheaply(address _target, TokenCall memory _call) private {
+        vm.prank(_call.caller);
+        uint256 gasBefore = gasleft();
+        (bool success, bytes memory returnData) = _target.call{ gas: 1_000_000 }(_call.data);
+        uint256 gasUsed = gasBefore - gasleft();
+
+        assertFalse(success, "call did not revert");
+        assertEq(returnData, _error(BridgedTokenForwarder.BTF_INVALID_IMPL.selector));
+        assertLt(gasUsed, 50_000, "the call burnt gas");
+    }
+
+    /// @dev Makes `_call` to `_token` with 3,000,000 gas and requires it to fail without data, as
+    /// a call that went round in a circle does. Each round passes on 63/64 of the gas it has
+    /// left, so the circle ends some five hundred rounds down, where the gas does run out, and
+    /// every round gets back what it kept: the call fails for a few hundred thousand gas, many
+    /// times what a refusal costs, not for all it was given.
     function _assertRunsOut(address _token, TokenCall memory _call) private {
         vm.prank(_call.caller);
+        uint256 gasBefore = gasleft();
         (bool success, bytes memory returnData) = _token.call{ gas: 3_000_000 }(_call.data);
+        uint256 gasUsed = gasBefore - gasleft();
+
         assertFalse(success, "call did not revert");
         assertEq(returnData, "");
+        assertGt(gasUsed, 200_000, "the call did not go round in a circle");
     }
 }
 

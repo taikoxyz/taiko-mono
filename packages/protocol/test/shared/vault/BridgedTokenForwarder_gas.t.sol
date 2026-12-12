@@ -49,12 +49,13 @@ abstract contract ForwarderGasTests is ForwarderKit {
     /// @dev The worst case for the check of a vault: nothing on the way was touched before in
     /// the transaction, neither the forwarder nor the vault, its implementation or the bridged
     /// token implementation. In a call of a vault, the vault and its implementation are warm.
-    function test_supportsInterface_FitsGasOfERC165CheckerWhenEveryAccountIsCold() public view {
+    function test_supportsInterface_FitsGasOfERC165CheckerWhenEveryAccountIsCold() public {
         bytes memory data = abi.encodeCall(IERC165.supportsInterface, (type(IERC165).interfaceId));
 
         (bool success, bytes memory returnData) = forwarded.staticcall{ gas: ERC165_GAS }(data);
         uint256 gasUsed = vm.lastCallGas().gasTotalUsed;
 
+        emit log_named_uint("MEASURED cold supportsInterface", gasUsed);
         assertTrue(success, "out of gas");
         assertTrue(abi.decode(returnData, (bool)));
         // Had the four accounts behind the token been warm, the call would have taken less than
@@ -93,12 +94,14 @@ abstract contract ForwarderGasTests is ForwarderKit {
         _assertSucceeds(third, transfer);
 
         uint256 hop = _gasOf(forwarded, transfer) - _gasOf(viaBeacon, transfer);
+        emit log_named_uint("MEASURED cold hop", hop);
         assertGt(hop, COLD_ACCOUNT_ACCESS, "the forwarder was not cold");
         assertLt(hop, 2 * COLD_ACCOUNT_ACCESS, "more than one account more, or a costly hop");
 
         // Once everything is warm, the hop alone is left.
         bytes memory view_ = abi.encodeCall(IERC165.supportsInterface, (type(IERC165).interfaceId));
         hop = _gasOfView(forwarded, view_) - _gasOfView(viaBeacon, view_);
+        emit log_named_uint("MEASURED warm hop", hop);
         assertGt(hop, 0);
         assertLt(hop, COLD_ACCOUNT_ACCESS / 2, "a costly hop");
     }
