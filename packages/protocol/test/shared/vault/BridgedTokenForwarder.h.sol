@@ -145,7 +145,8 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
     function _calls(address _token) internal view virtual returns (TokenCall[] memory);
 
     /// @dev A call derived from `_seed` that Alice, Bob, Carol or David makes to `_token`: a
-    /// transfer or an approval, valid or not. Two tokens with the same holdings get the same call.
+    /// transfer or an approval, valid or not. Two tokens with the same holdings get the same call,
+    /// except that a transfer to the token itself, which reverts, names each token.
     function _fuzzedCall(
         address _token,
         uint256 _seed
@@ -319,6 +320,34 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
             assertEq(logsA[i].topics, logsB[i].topics, "different event topics");
             assertEq(logsA[i].data, logsB[i].data, "different event data");
         }
+    }
+
+    /// @dev `_assertSameOutcome` for where a failed assertion would go unnoticed: makes the two
+    /// calls and returns whether they had the same outcome.
+    function _hasSameOutcome(
+        address _tokenA,
+        TokenCall memory _callA,
+        address _tokenB,
+        TokenCall memory _callB
+    )
+        internal
+        returns (bool)
+    {
+        (bool successA, bytes memory returnDataA, Vm.Log[] memory logsA) =
+            _performRecorded(_tokenA, _callA);
+        (bool successB, bytes memory returnDataB, Vm.Log[] memory logsB) =
+            _performRecorded(_tokenB, _callB);
+
+        if (successA != successB || keccak256(returnDataA) != keccak256(returnDataB)) return false;
+        if (logsA.length != logsB.length) return false;
+        for (uint256 i; i < logsA.length; ++i) {
+            if (logsA[i].emitter != _tokenA || logsB[i].emitter != _tokenB) return false;
+            if (keccak256(abi.encode(logsA[i].topics)) != keccak256(abi.encode(logsB[i].topics))) {
+                return false;
+            }
+            if (keccak256(logsA[i].data) != keccak256(logsB[i].data)) return false;
+        }
+        return true;
     }
 
     /// @dev The number of delegatecalls to `_target` among `_accesses`, which
@@ -539,7 +568,7 @@ abstract contract ForwarderERC20Kit is BridgedERC20BeaconTestBase, ForwarderKit 
             if (affordable) amount = bound(amount, 0, token.balanceOf(call_.caller));
             call_.data = abi.encodeCall(IERC20.transfer, (to, amount));
         } else if (kind == 1) {
-            call_.data = abi.encodeCall(IERC20.approve, (to, amount));
+            call_.data = abi.encodeCall(IERC20.approve, (other, amount));
         } else if (kind == 2) {
             if (affordable) {
                 uint256 balance = token.balanceOf(other);
@@ -812,12 +841,16 @@ abstract contract ForwarderERC721Kit is BridgedERC721BeaconTestBase, ForwarderKi
             call_.caller = from;
         }
 
+        // Approvals are given to one of the four.
+        address approved = actors[(_seed >> 16) % 4];
+
         if (kind == 0) {
             call_.data = abi.encodeCall(IERC721.transferFrom, (from, to, tokenId));
         } else if (kind == 1) {
-            call_.data = abi.encodeCall(IERC721.approve, (to, tokenId));
+            call_.data = abi.encodeCall(IERC721.approve, (approved, tokenId));
         } else if (kind == 2) {
-            call_.data = abi.encodeCall(IERC721.setApprovalForAll, (to, (_seed >> 48) % 2 == 0));
+            call_.data =
+                abi.encodeCall(IERC721.setApprovalForAll, (approved, (_seed >> 48) % 2 == 0));
         } else if (kind == 3) {
             call_.data =
                 abi.encodeWithSignature("safeTransferFrom(address,address,uint256)", from, to, tokenId);
@@ -1021,7 +1054,10 @@ abstract contract ForwarderERC1155Kit is BridgedERC1155BeaconTestBase, Forwarder
             if (affordable) amount = bound(amount, 0, token.balanceOf(from, tokenId));
             call_.data = abi.encodeCall(IERC1155.safeTransferFrom, (from, to, tokenId, amount, ""));
         } else if (kind == 1) {
-            call_.data = abi.encodeCall(IERC1155.setApprovalForAll, (to, (_seed >> 41) % 2 == 0));
+            // Approvals are given to one of the four.
+            call_.data = abi.encodeCall(
+                IERC1155.setApprovalForAll, (actors[(_seed >> 16) % 4], (_seed >> 41) % 2 == 0)
+            );
         } else if (kind == 2) {
             uint256[] memory tokenIds = new uint256[](2);
             tokenIds[0] = 1;

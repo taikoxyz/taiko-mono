@@ -10,6 +10,8 @@ import {
 } from "./Proposal0030Harness.sol";
 import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
+import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { Test } from "forge-std/src/Test.sol";
 import { Vm, VmSafe } from "forge-std/src/Vm.sol";
 import { console2 } from "forge-std/src/console2.sol";
@@ -35,6 +37,7 @@ import { BaseVault } from "src/shared/vault/BaseVault.sol";
 import { BridgedERC1155 } from "src/shared/vault/BridgedERC1155.sol";
 import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
 import { BridgedERC721 } from "src/shared/vault/BridgedERC721.sol";
+import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
 import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
 import { ERC1155Vault } from "src/shared/vault/ERC1155Vault.sol";
 import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
@@ -247,6 +250,17 @@ abstract contract Proposal0030ForkBase is Test {
     bytes32 internal constant _STORED_VERSION_1 =
         0x3100000000000000000000000000000000000000000000000000000000000002;
 
+    // For how long the tests of one run keep forking the block the first of them took. Ethereum
+    // endpoints without archive state serve about 128 blocks, some 25 minutes.
+    uint256 internal constant _FORK_REUSE_MS = 8 minutes * 1000;
+
+    bytes32 internal constant _PERMIT_TYPEHASH =
+        keccak256("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)");
+    bytes32 internal constant _EIP712_DOMAIN_TYPEHASH = keccak256(
+        "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
+    );
+
+    uint256 internal constant _PERMIT_VALUE = 7;
     address internal constant _STRANGER = address(0xBEEF);
     // Ids for the rehearsed L1 to L2 messages, far above the live bridge's counter.
     uint64 internal constant _MESSAGE_ID = 9_300_000;
@@ -1108,6 +1122,261 @@ abstract contract Proposal0030ForkBase is Test {
     }
 
     // ---------------------------------------------------------------
+    // Forwarded tokens
+    // ---------------------------------------------------------------
+
+    /// @dev Moves every legacy proxy of one standard on the chain to its forwarder, by the batch
+    /// that does so: part A on Ethereum, the standard's part on Taiko.
+    /// @return proxies_ The proxies of that standard, now behind their forwarder.
+    function _moveLegacyProxies(
+        Network memory _c,
+        Kind _kind,
+        address[3] memory _forwarders_
+    )
+        internal
+        returns (Proxy[] memory proxies_)
+    {
+        if (_c.isL1) {
+            _executeAsDao(_l1PartAActions(_forwarders_));
+            proxies_ = _ofKind(_l1Proxies(), _kind);
+        } else {
+            _relayPart(_l2PartOf(_kind), _forwarders_, false);
+            proxies_ = _l2Proxies(_l2PartOf(_kind));
+        }
+        assertGt(proxies_.length, 1, "no legacy proxies of this standard on this chain");
+        _assertAtForwarders(proxies_, _forwarders_);
+    }
+
+    /// @dev Behind its forwarder, each token runs the implementation its vault names: a call to
+    /// the token reaches that implementation's code, the token knows the vault it belongs to, and
+    /// it has `upgradeBeaconTo`, which no legacy implementation had and which tells the owner
+    /// that this token is not a beacon proxy. ERC20s also take a signed `permit`.
+    function _assertRunTheVaultsImplementation(
+        Network memory _c,
+        Proxy[] memory _proxies,
+        address[3] memory _forwarders_
+    )
+        internal
+    {
+        for (uint256 i; i < _proxies.length; ++i) {
+            address token = _proxies[i].addr;
+            uint256 k = uint256(_proxies[i].kind);
+            address vault = _c.vaults[k];
+            string memory id = vm.toString(token);
+
+            // Answered by the forwarder itself, in the token's context.
+            assertEq(
+                BridgedTokenForwarder(payable(token)).beacon(), vault, string.concat(id, ": beacon")
+            );
+            // `impl()` reads the token's implementation slot, which holds the forwarder.
+            assertEq(
+                EssentialContract(token).impl(), _forwarders_[k], string.concat(id, ": impl()")
+            );
+
+            // Forwarded: the call is executed by the code of the vault's implementation.
+            vm.expectCall(IBeacon(vault).implementation(), abi.encodeWithSignature("symbol()"));
+            _view(token, "symbol()");
+            assertEq(
+                _vaultOf(token, _proxies[i].kind), vault, string.concat(id, ": built for its vault")
+            );
+
+            vm.expectRevert(BridgedTokenBase.BTOKEN_NOT_BEACON_PROXY.selector);
+            vm.prank(_c.controller);
+            BridgedTokenBase(token).upgradeBeaconTo(vault);
+
+            if (_proxies[i].kind == Kind.ERC20) _assertPermitEndToEnd(token, vault);
+        }
+    }
+
+    /// @dev A `permit` signed off-chain against a domain separator computed here, from the
+    /// token's name, version "1", the chain and the token's address, is accepted from a third
+    /// party, grants exactly the signed allowance, cannot be replayed, and the allowance moves
+    /// tokens. The token's supply is left as it was.
+    function _assertPermitEndToEnd(address _token, address _vault) internal {
+        BridgedERC20V2 token = BridgedERC20V2(_token);
+        string memory id = vm.toString(_token);
+        (address signer, uint256 key) = makeAddrAndKey("Proposal0030 permit signer");
+        address spender = makeAddr("Proposal0030 permit spender");
+        uint256 deadline = block.timestamp + 1 hours;
+        uint256 nonce = token.nonces(signer);
+
+        (uint8 v, bytes32 r, bytes32 s) = _signPermit(_token, key, spender, nonce, deadline);
+
+        vm.expectEmit(_token);
+        emit IERC20.Approval(signer, spender, _PERMIT_VALUE);
+        vm.prank(_STRANGER);
+        token.permit(signer, spender, _PERMIT_VALUE, deadline, v, r, s);
+        assertEq(token.allowance(signer, spender), _PERMIT_VALUE, string.concat(id, ": allowance"));
+        assertEq(token.nonces(signer), nonce + 1, string.concat(id, ": permit nonce"));
+
+        // The signature is spent.
+        vm.expectRevert(BridgedERC20V2.BTOKEN_INVALID_SIG.selector);
+        token.permit(signer, spender, _PERMIT_VALUE, deadline, v, r, s);
+
+        // A token that is migrating out mints nothing, so the allowance cannot be exercised.
+        if (token.paused() || token.isMigratingOut()) return;
+
+        uint256 supply = token.totalSupply();
+        vm.prank(_vault);
+        token.mint(signer, _PERMIT_VALUE);
+        vm.prank(spender);
+        assertTrue(token.transferFrom(signer, spender, _PERMIT_VALUE), "transferFrom");
+        assertEq(token.balanceOf(spender), _PERMIT_VALUE, string.concat(id, ": spender balance"));
+        assertEq(token.allowance(signer, spender), 0, string.concat(id, ": allowance left"));
+
+        vm.prank(spender);
+        assertTrue(token.transfer(_vault, _PERMIT_VALUE), "transfer");
+        vm.prank(_vault);
+        token.burn(_PERMIT_VALUE);
+        assertEq(token.totalSupply(), supply, string.concat(id, ": supply"));
+    }
+
+    /// @dev Signs a permit of `_PERMIT_VALUE` to `_spender` by the holder of `_key`.
+    function _signPermit(
+        address _token,
+        uint256 _key,
+        address _spender,
+        uint256 _nonce,
+        uint256 _deadline
+    )
+        internal
+        view
+        returns (uint8 v_, bytes32 r_, bytes32 s_)
+    {
+        bytes32 domainSeparator = keccak256(
+            abi.encode(
+                _EIP712_DOMAIN_TYPEHASH,
+                keccak256(bytes(BridgedERC20V2(_token).name())),
+                keccak256("1"),
+                block.chainid,
+                _token
+            )
+        );
+        assertEq(
+            BridgedERC20V2(_token).DOMAIN_SEPARATOR(),
+            domainSeparator,
+            string.concat(vm.toString(_token), ": domain separator")
+        );
+        bytes32 structHash = keccak256(
+            abi.encode(
+                _PERMIT_TYPEHASH, vm.addr(_key), _spender, _PERMIT_VALUE, _nonce, _deadline
+            )
+        );
+        return vm.sign(_key, keccak256(abi.encodePacked("\x19\x01", domainSeparator, structHash)));
+    }
+
+    /// @dev The forwarder's own upgrade path, on every proxy given: nobody but the owner can use
+    /// it; the owner moves the token to the implementation its vault names today, where the token
+    /// answers as before; and the owner moves it back behind the forwarder.
+    function _assertEveryProxyCanLeaveAndReturn(
+        Network memory _c,
+        Proxy[] memory _proxies,
+        address[3] memory _forwarders_
+    )
+        internal
+    {
+        for (uint256 i; i < _proxies.length; ++i) {
+            address token = _proxies[i].addr;
+            Kind kind = _proxies[i].kind;
+            address forwarder = _forwarders_[uint256(kind)];
+            address direct = IBeacon(_c.vaults[uint256(kind)]).implementation();
+            string memory id = vm.toString(token);
+            TokenState memory stateBefore = _read(token, kind);
+            assertEq(stateBefore.implementation, forwarder, string.concat(id, ": not forwarded"));
+            assertEq(stateBefore.owner, _c.controller, string.concat(id, ": owner"));
+
+            _assertUpgradeDenied(token, _STRANGER, direct);
+
+            vm.expectEmit(token);
+            emit IERC1967.Upgraded(direct);
+            vm.prank(_c.controller);
+            UUPSUpgradeable(token).upgradeTo(direct);
+            assertEq(_implementationOf(token), direct, string.concat(id, ": did not leave"));
+            _assertSameState(stateBefore, _read(token, kind), id);
+            _assertOwnerStorage(token);
+
+            vm.expectEmit(token);
+            emit IERC1967.Upgraded(forwarder);
+            vm.prank(_c.controller);
+            UUPSUpgradeable(token).upgradeTo(forwarder);
+            assertEq(_implementationOf(token), forwarder, string.concat(id, ": did not return"));
+            _assertSameState(stateBefore, _read(token, kind), id);
+            _assertOwnerStorage(token);
+        }
+    }
+
+    /// @dev `_sender` can use neither upgrade function of a forwarded token, and the token stays
+    /// where it is.
+    function _assertUpgradeDenied(address _token, address _sender, address _newImpl) internal {
+        address implBefore = _implementationOf(_token);
+
+        vm.expectRevert(BridgedTokenForwarder.BTF_ACCESS_DENIED.selector);
+        vm.prank(_sender);
+        UUPSUpgradeable(_token).upgradeTo(_newImpl);
+
+        vm.expectRevert(BridgedTokenForwarder.BTF_ACCESS_DENIED.selector);
+        vm.prank(_sender);
+        UUPSUpgradeable(_token).upgradeToAndCall(_newImpl, "");
+
+        assertEq(
+            _implementationOf(_token),
+            implBefore,
+            string.concat(vm.toString(_token), ": moved without its owner")
+        );
+    }
+
+    /// @dev What `_holder` holds of a token: the balance (ERC20), the number of tokens (ERC721),
+    /// or the balance of `_id` (ERC1155).
+    function _balanceOf(
+        address _token,
+        Kind _kind,
+        address _holder,
+        uint256 _id
+    )
+        internal
+        view
+        returns (uint256)
+    {
+        if (_kind == Kind.ERC20) return BridgedERC20V2(_token).balanceOf(_holder);
+        if (_kind == Kind.ERC721) return BridgedERC721(_token).balanceOf(_holder);
+        return BridgedERC1155(_token).balanceOf(_holder, _id);
+    }
+
+    /// @dev Mints to `_to` as the vault does: `_amount` (ERC20), token `_id` (ERC721), or
+    /// `_amount` of `_id` (ERC1155).
+    function _mintAsVault(
+        address _token,
+        Kind _kind,
+        address _vault,
+        address _to,
+        uint256 _id,
+        uint256 _amount
+    )
+        internal
+    {
+        uint256[] memory ids = _one(_id);
+        uint256[] memory amounts = _one(_amount);
+        vm.prank(_vault);
+        if (_kind == Kind.ERC20) BridgedERC20V2(_token).mint(_to, _amount);
+        else if (_kind == Kind.ERC721) BridgedERC721(_token).mint(_to, _id);
+        else BridgedERC1155(_token).mintBatch(_to, ids, amounts);
+    }
+
+    /// @dev Calls `_target` as `_sender` and returns the outcome instead of reverting, for
+    /// assertions on the exact revert data.
+    function _callAs(
+        address _sender,
+        address _target,
+        bytes memory _data
+    )
+        internal
+        returns (bool ok_, bytes memory ret_)
+    {
+        vm.prank(_sender);
+        (ok_, ret_) = _target.call(_data);
+    }
+
+    // ---------------------------------------------------------------
     // Recorded storage accesses
     // ---------------------------------------------------------------
 
@@ -1436,13 +1705,33 @@ abstract contract Proposal0030ForkBase is Test {
         }
     }
 
+    /// @dev Forks the chain behind `_urlVar` at its latest block. The tests of one forge run that
+    /// start within `_FORK_REUSE_MS` of each other fork the same block: the first one takes the
+    /// latest block and leaves its number in the environment of the forge process, and the ones
+    /// after it fork that block. They then share one cached copy of the chain's state instead of
+    /// each fetching the state of 134 proxies again, which keeps a run within the rate limits of
+    /// a public endpoint, and the numbers one run logs are measured on one block. The block is
+    /// never older than `_FORK_REUSE_MS`, so an endpoint that serves recent state only is enough.
     function _select(string memory _urlVar, uint256 _chainId) private returns (bool forked_) {
         string memory url = vm.envOr(_urlVar, string(""));
         if (bytes(url).length == 0) {
             vm.skip(true, string.concat(_urlVar, " is not set"));
             return false;
         }
-        vm.createSelectFork(url);
+
+        string memory blockVar = string.concat("PROPOSAL0030_", _urlVar, "_BLOCK");
+        string memory takenVar = string.concat("PROPOSAL0030_", _urlVar, "_BLOCK_TAKEN_AT");
+        uint256 forkBlock = vm.envOr(blockVar, uint256(0));
+        uint256 takenAt = vm.envOr(takenVar, uint256(0));
+        uint256 nowMs = vm.unixTime();
+
+        if (forkBlock != 0 && nowMs >= takenAt && nowMs - takenAt < _FORK_REUSE_MS) {
+            vm.createSelectFork(url, forkBlock);
+        } else {
+            vm.createSelectFork(url);
+            vm.setEnv(blockVar, vm.toString(block.number));
+            vm.setEnv(takenVar, vm.toString(nowMs));
+        }
         assertEq(block.chainid, _chainId, string.concat(_urlVar, " is not the expected chain"));
         return true;
     }
