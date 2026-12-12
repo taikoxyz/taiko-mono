@@ -1,4 +1,5 @@
 import EtnaProofs.Accountability
+import EtnaModel.Handover
 
 namespace Etna.AccountabilityRegression
 open Etna.Design Etna.Design.PerBlockCommittee Etna.Design.PerBlockGuest
@@ -342,23 +343,29 @@ example : L2Staking.doubleSign started.state adapters 0 (reportOf (guestVote 741
     ⟨rfl, rfl, Or.inr rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩ (by decide)
     (by decide +kernel) (by decide +kernel)
 
--- LIMIT-12-19 and RECOV-8-21. A slash after the store in 128 leaves the key with a third
--- of the power for 130. If that key stops signing, recovery at 129 has no eligible target
--- for a forfeiture. The new generation's first full store already excludes the key.
-private def afterSlash : L2Staking.State :=
+-- The transaction follows the full store. The key still holds a third of the power for 130.
+private def recorded : L2Staking.State :=
   let registrations := [11, 12, 13, 14, 15].map fun x ↦
     (127, L2Staking.Call.transaction 227 x
       (.register ⟨x, 2, x⟩ (if x = 11 then 2 * unit else unit) 0))
+  L2Staking.runCalls adapters (L2Staking.State.empty { config with nMax := 5 })
+    (registrations ++ [(128, .blockStart 0 0 true)])
+
+private def afterSlash : L2Staking.State :=
   let evidence := L2Staking.Action.slashDoubleSign 0
     { voteAt 0 741 with height := 127 } { voteAt 0 742 with height := 127 } 11 11
-  L2Staking.runCalls adapters (L2Staking.State.empty { config with nMax := 5 })
-    (registrations ++ [(128, .blockStart 0 0 true), (128, .transaction 228 5 evidence)])
+  L2Staking.runCalls adapters recorded [(128, .transaction 228 5 evidence)]
 
 private def remaining : List Member := [12, 13, 14, 15].map fun x ↦ ⟨compressedKey 2 x, 1⟩
 private def beforeHalt : List Member := ⟨compressedKey 2 11, 2⟩ :: remaining
-private def atRecovery : L2Staking.State :=
-  let checkpoint := L2Staking.onBlockStart afterSlash 129 L2Staking.systemCaller 0 0 true
+private def recovered (state : L2Staking.State) : L2Staking.State :=
+  let checkpoint := L2Staking.onBlockStart state 129 L2Staking.systemCaller 0 0 true
   L2Staking.onBlockStart checkpoint 130 L2Staking.systemCaller 1 0 true
+
+-- RECOV-8-21.p. The generation starts at 129 and no forfeiture is needed.
+private def atRecovery := recovered afterSlash
+private def observation (s : L2Staking.State) : Handover.Observation :=
+  ⟨s.snapshot, none, fun _ ↦ true, id⟩
 
 example : decision stakingRules 128 (L2StakingProtocol.snapshotWords afterSlash.snapshot)
       anchor [a] = some beforeHalt ∧
@@ -367,6 +374,24 @@ example : decision stakingRules 128 (L2StakingProtocol.snapshotWords afterSlash.
     L2Staking.execute atRecovery adapters ⟨130, 230, config.dao, false⟩
       (.forfeit 0 777 300) = none ∧
     usableCandidate stakingRules 130 unit (L2StakingProtocol.snapshotWords atRecovery.snapshot) =
-      some remaining := by decide +kernel
+      some remaining ∧
+    Handover.check stakingRules 129 (some (observation afterSlash)) = false ∧
+    Handover.mayLowerThreshold stakingRules 129 (some (observation atRecovery))
+      (some (observation atRecovery)) = true := by decide +kernel
+
+-- FORF-4.4-4 and 4.4-11. A 25% forfeiture at or below c leaves a positive balance,
+-- but the lifetime flag rules out a second call even for a different incident.
+private def forfeited := L2Staking.runCalls adapters recorded
+  [(128, .transaction 228 config.dao (.forfeit 0 776 300))]
+
+example : decision stakingRules 128 (L2StakingProtocol.snapshotWords forfeited.snapshot)
+      anchor [a] = some beforeHalt ∧
+    (L2Staking.bondAt (recovered forfeited) 0).map (fun b ↦ (b.effStake, b.forfeited, b.seat)) =
+      some (3 * unit / 2, true, none) ∧
+    L2Staking.execute (recovered forfeited) adapters ⟨130, 230, config.dao, false⟩
+      (.forfeit 0 777 300) = none ∧
+    usableCandidate stakingRules 130 unit
+      (L2StakingProtocol.snapshotWords (recovered forfeited).snapshot) = some remaining := by
+  decide +kernel
 
 end Etna.AccountabilityRegression

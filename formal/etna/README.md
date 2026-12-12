@@ -2,7 +2,7 @@
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
 `ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[the reviewed revision of #22512, `54994dc92`](https://github.com/taikoxyz/taiko-mono/commit/54994dc92ba3367fd98820ab2b5334936438dfca).
+[the reviewed revision of #22512, `8ca36a975`](https://github.com/taikoxyz/taiko-mono/commit/8ca36a975d442519fc5f22f395e6107aa88ca16d).
 [`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
@@ -111,9 +111,11 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   `validCommit_needs_blocking_group` proves that any commit includes positive signed power
   from each group holding at least one third of that height's power. For a waiting group,
   this only rules out a commit if none of its previous votes can count (LIMIT-12-2).
-  The [handover at heights 42 and 43](tests/LandingSegment.lean) changes the signing set
-  completely. A wait in FinalizeBlock at 42 would affect the next decision only through
-  voting power at 43. ABCI waits and retries need the network test in ACCEPTANCE section 2.
+  The [handover regressions](tests/LandingSegment.lean) check the strict quorum boundary.
+  A validator with one third of the power must appear in the commit. A validator waiting
+  in FinalizeBlock at 42 can have no power at 43 and be required again at 44. The examples
+  check committees and commits. ABCI waits and retries need the network test in ACCEPTANCE
+  section 2.
 - [`LandingSegment`](EtnaModel/LandingSegment.lean) models a landing's blocks (p,h]. Each block
   carries its Comet header with the last_block_id hash, the hash that opens the header, its EL
   hash, the 4.3 decision words of its post-state and an optional commit. `acceptSegment` checks
@@ -148,15 +150,18 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   The fallback regression tracks misses across both switches. The first fallback block uses
   its candidate-signed parent, and the first block back on the candidate still uses its
   fallback-signed parent. Processing the zero bit resets the count only when the call applies.
-- [`Handover`](EtnaModel/Handover.lean) checks the DAO procedure in RECOV-8-20a and RECOV-8-21
-  after a forfeiture. The DAO needs a full store strictly after the last forfeiture, since
-  transactions follow the block-start call. It checks the latest candidate before scheduling
-  and again before execution. Each check requires more than two thirds of the recorded power
-  ready and less than one third under each party's control. Unverified observations fail.
-  The adapter supplies readiness and common control. The contract does not enforce this policy.
-  [`powerChecks_minimum_size`](EtnaProofs/Handover.lean) proves that at least four keys are
-  necessary. [The regressions](tests/Handover.lean) cover both equalities, changes between
-  checks, penalties and a top-up that offsets a release at the next full store.
+- [`Handover`](EtnaModel/Handover.lean) checks the DAO procedure in RECOV-8-20a and RECOV-8-21.
+  The latest full store must follow the current generation's origin and any last forfeiture.
+  A store in the forfeiture block precedes that transaction. The DAO checks the latest
+  candidate before scheduling and again before execution. Each check requires more than
+  two thirds of the recorded power ready and less than one third under each party's control.
+  [`powerChecks_minimum_controllers`](EtnaProofs/Handover.lean) proves that at least four
+  distinct parties are necessary even if each controls several keys. The adapter supplies
+  the current chain's observations, including the last forfeiture if any, readiness and
+  common control. Unverified observations fail. The contract does not enforce this policy.
+  [Handover tests](tests/Handover.lean) cover both equalities, changes between checks and a
+  top-up offsetting a release. [Recovery tests](tests/Accountability.lean) cover a prior slash
+  and a prior partial forfeiture. Both remove the seat before the new generation's first store.
 - [`NodeRun`](EtnaModel/NodeRun.lean) models a node's run of one generation: the CometBFT genesis
   at the origin o, whose sets for o + 1 and o + 2 are the origin's fallback keys at power 1, then
   for each block H its block start on the parent's post-state and the update list

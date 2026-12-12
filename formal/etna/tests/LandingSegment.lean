@@ -208,6 +208,25 @@ example : accepts bothLandings firstLanding = true ∧
     validCommit committeeRules verify chainId 43 743 candidate (commitBy b 43) = true ∧
     signingMembers verify chainId initial (commitBy b 43) = [] := by decide +kernel
 
+-- RECOV-8-6a.j. Without a's vote the other key must have strictly more than two thirds.
+example : validCommit committeeRules verify chainId 42 742 [⟨a, 1⟩, ⟨b, 2⟩] (commitBy b 42) =
+      false ∧
+    validCommit committeeRules verify chainId 42 742 [⟨a, 1⟩, ⟨b, 3⟩] (commitBy b 42) =
+      true := by decide +kernel
+
+-- A failed block start at 42 leaves the snapshot stamped 41. The fallback key a
+-- has no power at 43 but is needed again at 44 if its wait lasts that long.
+private def backToFallback : List SegmentBlock :=
+  let prior := { freshAt 41 with anchor := ⟨120, 10⟩, fallbackKeys := [a] }
+  [{ b41 with input := prior }, { b42 with input := prior },
+    block 43 (some 742) candidate initial prior (some (commitBy b 43))]
+
+example : accepts backToFallback (atOrigin backToFallback) = true ∧
+    signingSet committeeRules origin [a] (landedInput backToFallback) 43 = some candidate ∧
+    signingSet committeeRules origin [a] (landedInput backToFallback) 44 = some initial ∧
+    validCommit committeeRules verify chainId 44 744 initial (commitBy b 44) = false := by
+  decide +kernel
+
 example : accepts bothLandings secondLanding = true ∧
     consecutive [firstLanding, secondLanding] = true ∧
     consecutive [firstLanding, { secondLanding with checkpoint := ⟨43, 643, 742⟩ }] = false ∧

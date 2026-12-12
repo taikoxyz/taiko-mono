@@ -972,7 +972,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-afc9245c5dc00135",
+        "CURRENT_EN-20d9fc18accca1dd",
         "CURRENT_EN-878734c056159cec",
         "CURRENT_EN-343bb2508ac3f3a9"
       ],
@@ -1004,7 +1004,7 @@
       "role": "property",
       "sources": [
         "CURRENT_EN-fc045f02233caaf1",
-        "CURRENT_EN-afc9245c5dc00135",
+        "CURRENT_EN-20d9fc18accca1dd",
         "CURRENT_EN-52d518c836e2f6a0",
         "CURRENT_EN-dd9eee0393a15160",
         "CURRENT_EN-343bb2508ac3f3a9",
@@ -1024,7 +1024,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-afc9245c5dc00135",
+        "CURRENT_EN-20d9fc18accca1dd",
         "CURRENT_EN-dd9eee0393a15160",
         "CURRENT_EN-7f2fb0362cc5d6fa",
         "CURRENT_EN-45bb80e864aafc05",
@@ -1268,7 +1268,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-6079af03fe4c3a10"],
+      "sources": ["CURRENT_EN-a325b7f3b2f4dc4b"],
       "scope": "A valid commit must include positive signed power from every group with at least a third of the voting power at that height. Previously cast votes can count. ABCI waits and retries are outside this result."
     },
     {
@@ -1280,8 +1280,20 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-b2265ad2341b5420", "CURRENT_EN-afc9245c5dc00135"],
+      "sources": ["CURRENT_EN-b2265ad2341b5420", "CURRENT_EN-20d9fc18accca1dd"],
       "scope": "The DAO power checks require at least four candidate members. This is a necessary condition for the operator to lower the threshold after recovery."
+    },
+    {
+      "module": "EtnaProofs.Handover",
+      "declaration": "Etna.Design.Handover.powerChecks_minimum_controllers",
+      "type": "∀ {members : List Etna.Design.PerBlockCommittee.Member}\n  {ready : Etna.Design.Hash → Bool} {controller : Etna.Design.Hash → Nat},\n  Etna.Design.Handover.powerChecks members ready controller = Bool.true →\n    4 ≤ (List.map (fun m => controller m.key) members).eraseDups.length",
+      "assumptions": [
+        "The adapter identifies the controller of each registered key and whether that key is ready to sign."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-b2265ad2341b5420", "CURRENT_EN-20d9fc18accca1dd"],
+      "scope": "The strict concentration check requires at least four distinct controllers across all candidate keys. It does not establish their real-world identities."
     }
   ]
 }

@@ -12,6 +12,7 @@ Ready means online, synced to this generation and able to sign through a guarded
 An unverifiable observation is represented by none at the call site. -/
 structure Observation where
   snapshot : L2Staking.Snapshot
+  lastForfeiture : Option Nat
   ready : Hash → Bool
   controller : Hash → Nat
 
@@ -23,14 +24,15 @@ def powerChecks (members : List Member) (ready : Hash → Bool) (controller : Ha
     decide (3 * votingPower controlled < total)
 
 /-- A forfeiture is a transaction, so a full store in its own block precedes it. -/
-def check (rules : Rules) (lastForfeiture : Nat) (observation : Option Observation) : Bool :=
+def check (rules : Rules) (originHeight : Nat) (observation : Option Observation) : Bool :=
   observation.any fun o ↦
-    decide (lastForfeiture < o.snapshot.lastFullStoreHeight) &&
+    let store := o.snapshot.lastFullStoreHeight
+    decide (originHeight < store) && o.lastForfeiture.all (fun h ↦ decide (h < store)) &&
       (candidateMembers rules (L2StakingProtocol.snapshotWords o.snapshot).seats).any
         (fun members ↦ powerChecks members o.ready o.controller)
 
-def mayLowerThreshold (rules : Rules) (lastForfeiture : Nat)
+def mayLowerThreshold (rules : Rules) (originHeight : Nat)
     (scheduling execution : Option Observation) : Bool :=
-  check rules lastForfeiture scheduling && check rules lastForfeiture execution
+  check rules originHeight scheduling && check rules originHeight execution
 
 end Etna.Design.Handover
