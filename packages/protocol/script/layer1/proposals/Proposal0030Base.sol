@@ -2,174 +2,206 @@
 pragma solidity ^0.8.24;
 
 import { BuildProposal } from "../governance/BuildProposal.sol";
+import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
 
 /// @title Proposal0030Base
-/// @notice Shared by Proposal0030A, Proposal0030B and Proposal0030C, which together
-/// move every bridged-token proxy on Ethereum and Taiko (`Proposal0030Tokens`) onto one new
-/// `BridgedERC20V2`, `BridgedERC721` or `BridgedERC1155` implementation per chain.
-/// @dev Proposal0030 is three DAO proposals rather than one because of EIP-7825's 16,777,216 gas
+/// @notice Shared by Proposal0030A, Proposal0030B and Proposal0030C, which together point every
+/// legacy bridged-token proxy on Ethereum and Taiko (`Proposal0030Tokens`) at the
+/// `BridgedTokenForwarder` of its vault.
+/// @dev A legacy proxy is an ERC-1967 proxy with an implementation of its own, so it had to be
+/// upgraded token by token. Behind a forwarder it runs whatever implementation its vault names,
+/// like the beacon proxies the vaults deploy since Proposal0029. From then on a vault upgrade
+/// switches every bridged token of that vault, legacy or not, and this is the last proposal that
+/// has to touch the proxies one by one.
+///
+/// Proposal0030 is three DAO proposals rather than one because of EIP-7825's 16,777,216 gas
 /// cap per transaction. The Standard Multisig stores a proposal's actions, and
 /// `Multisig.execute` reads them back and stores them again in the Optimistic Token Voting
 /// plugin, all in one transaction: measured at about 600 gas per byte of payload. All 134
 /// upgrades in one proposal would be about 33 KB, roughly 20,000,000 gas for that transaction.
-/// Split three ways, the largest part's measures 8,944,963, about half the cap. Proposal0030.md
-/// has the measured numbers for each part. The parts are independent: each
+/// Proposal0030.md has the measured numbers for each part. The parts are independent: each
 /// upgrades a disjoint set of proxies, every L2 message carries execution id 0, and the parts can
 /// be created, executed and relayed in any order.
+///
+/// Every part depends on Proposal0029, which makes the vaults beacons: a forwarder can only run
+/// a token once its vault answers `implementation()`. Each batch therefore starts by calling
+/// `implementation()` on every vault whose tokens it moves, and reverts as a whole while one of
+/// them does not answer.
 /// @custom:security-contact security@taiko.xyz
 abstract contract Proposal0030Base is BuildProposal {
-    /// @dev The implementations one chain's proxies upgrade to. Named fields rather than
-    /// positional parameters: every member is an address, so a transposed pair would compile.
-    struct Implementations {
-        // `BridgedERC20V2`, constructed with this chain's ERC20Vault as `erc20Vault`.
-        address bridgedErc20;
-        // `BridgedERC721`, constructed with this chain's ERC721Vault as `erc721Vault`.
-        address bridgedErc721;
-        // `BridgedERC1155`, constructed with this chain's ERC1155Vault as `erc1155Vault`.
-        address bridgedErc1155;
+    /// @dev The forwarders of one chain. Named fields rather than positional parameters: every
+    /// member is an address, so a transposed pair would compile.
+    struct Forwarders {
+        // `BridgedTokenForwarder` whose beacon is this chain's ERC20Vault.
+        address erc20;
+        // `BridgedTokenForwarder` whose beacon is this chain's ERC721Vault.
+        address erc721;
+        // `BridgedTokenForwarder` whose beacon is this chain's ERC1155Vault.
+        address erc1155;
     }
 
-    // The six implementations Proposal0029 deployed (Ethereum block 26,540,199, Taiko block
-    // 14,771,640), whose vaults it makes their beacons. Each codediff link compares one with the
-    // implementation most of the proxies it replaces run today. While any constant is zero, every
-    // builder reverts with `ImplementationNotDeployed`.
+    // The six forwarders, deployed by `DeployProposal0030ForwardersL1` (Ethereum) and
+    // `DeployProposal0030ForwardersL2` (Taiko). While any constant is zero, every builder reverts
+    // with `ForwarderNotDeployed`.
+    //
+    // TODO: deploy the forwarders (see "Before Submission" in Proposal0030.md), set the six
+    // constants below, and run `P=0030A pnpm proposal`, `P=0030B pnpm proposal` and
+    // `P=0030C pnpm proposal` to generate the action files.
 
-    /// @dev `BridgedERC20V2` on Ethereum; immutable `erc20Vault` = `LibL1Addrs.ERC20_VAULT`.
-    /// https://codediff.taiko.xyz/?addr=0x65666141a541423606365123Ed280AB16a09A2e1&newimpl=0xA51B040b4E6eBB1c484131eF42589b26deCe74B9&chainid=1
-    address public constant BRIDGED_ERC20_NEW_IMPL_L1 = 0xA51B040b4E6eBB1c484131eF42589b26deCe74B9;
+    /// @dev On Ethereum; `beacon()` = `LibL1Addrs.ERC20_VAULT`.
+    address public constant BRIDGED_ERC20_FORWARDER_L1 = address(0);
 
-    /// @dev `BridgedERC721` on Ethereum; immutable `erc721Vault` = `LibL1Addrs.ERC721_VAULT`.
-    /// https://codediff.taiko.xyz/?addr=0xC3310905E2BC9Cfb198695B75EF3e5B69C6A1Bf7&newimpl=0x94563F84f8B5Bb5d54695a4b875e64856b5e592A&chainid=1
-    address public constant BRIDGED_ERC721_NEW_IMPL_L1 = 0x94563F84f8B5Bb5d54695a4b875e64856b5e592A;
+    /// @dev On Ethereum; `beacon()` = `LibL1Addrs.ERC721_VAULT`.
+    address public constant BRIDGED_ERC721_FORWARDER_L1 = address(0);
 
-    /// @dev `BridgedERC1155` on Ethereum; immutable `erc1155Vault` = `LibL1Addrs.ERC1155_VAULT`.
-    /// Ethereum has no bridged ERC1155 proxy today, so no part upgrades to it. It is declared so
-    /// that the six implementations are deployed and reviewed together.
-    /// https://codediff.taiko.xyz/?addr=0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e&newimpl=0x10050d29cD19a7B18D0A34106965FAf318694ABF&chainid=1
-    address public constant BRIDGED_ERC1155_NEW_IMPL_L1 =
-        0x10050d29cD19a7B18D0A34106965FAf318694ABF;
+    /// @dev On Ethereum; `beacon()` = `LibL1Addrs.ERC1155_VAULT`. Ethereum has no bridged ERC1155
+    /// proxy today, so no part upgrades to it. It is declared so that the six forwarders are
+    /// deployed and reviewed together.
+    address public constant BRIDGED_ERC1155_FORWARDER_L1 = address(0);
 
-    /// @dev `BridgedERC20V2` on Taiko; immutable `erc20Vault` = `LibL2Addrs.ERC20_VAULT`.
-    /// https://codediff.taiko.xyz/?addr=0x98161D67f762A9E589E502348579FA38B1Ac47A8&newimpl=0x9A871574295b07d00afDbC3c4cFe26D230fa7810&chainid=167000
-    address public constant BRIDGED_ERC20_NEW_IMPL_L2 = 0x9A871574295b07d00afDbC3c4cFe26D230fa7810;
+    /// @dev On Taiko; `beacon()` = `LibL2Addrs.ERC20_VAULT`.
+    address public constant BRIDGED_ERC20_FORWARDER_L2 = address(0);
 
-    /// @dev `BridgedERC721` on Taiko; immutable `erc721Vault` = `LibL2Addrs.ERC721_VAULT`.
-    /// https://codediff.taiko.xyz/?addr=0x0167000000000000000000000000000000010097&newimpl=0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB&chainid=167000
-    address public constant BRIDGED_ERC721_NEW_IMPL_L2 = 0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB;
+    /// @dev On Taiko; `beacon()` = `LibL2Addrs.ERC721_VAULT`.
+    address public constant BRIDGED_ERC721_FORWARDER_L2 = address(0);
 
-    /// @dev `BridgedERC1155` on Taiko; immutable `erc1155Vault` = `LibL2Addrs.ERC1155_VAULT`.
-    /// https://codediff.taiko.xyz/?addr=0x0167000000000000000000000000000000010098&newimpl=0xA51B040b4E6eBB1c484131eF42589b26deCe74B9&chainid=167000
-    address public constant BRIDGED_ERC1155_NEW_IMPL_L2 =
-        0xA51B040b4E6eBB1c484131eF42589b26deCe74B9;
+    /// @dev On Taiko; `beacon()` = `LibL2Addrs.ERC1155_VAULT`.
+    address public constant BRIDGED_ERC1155_FORWARDER_L2 = address(0);
 
-    error ImplementationNotDeployed();
+    error ForwarderNotDeployed();
 
+    /// @inheritdoc BuildProposal
     function buildL1Actions() internal pure override returns (Controller.Action[] memory) {
-        return buildL1Actions(_l1Implementations());
+        return buildL1Actions(_l1Forwarders());
     }
 
+    /// @inheritdoc BuildProposal
     function buildL2Actions()
         internal
         pure
         override
         returns (uint64 l2ExecutionId, uint32 l2GasLimit, Controller.Action[] memory actions)
     {
-        return buildL2Actions(_l2Implementations());
+        return buildL2Actions(_l2Forwarders());
     }
 
-    /// @dev This part's L1 actions against injectable implementations, so tests can rehearse
-    /// the encoding while the constants above are placeholders.
-    /// @param _impls The Ethereum implementations.
+    /// @dev This part's L1 actions against injectable forwarders, so tests can rehearse the
+    /// encoding while the constants above are placeholders.
+    /// @param _forwarders The Ethereum forwarders.
     /// @return The L1 actions, in execution order.
-    function buildL1Actions(Implementations memory _impls)
+    function buildL1Actions(Forwarders memory _forwarders)
         internal
         pure
         virtual
         returns (Controller.Action[] memory);
 
-    /// @dev This part's L2 leg against injectable implementations.
-    /// @param _impls The Taiko implementations.
+    /// @dev This part's L2 leg against injectable forwarders.
+    /// @param _forwarders The Taiko forwarders.
     /// @return l2ExecutionId The DelegateController execution id; zero means unordered.
     /// @return l2GasLimit The gas limit carried by the L1 to L2 message.
     /// @return actions The L2 actions, in execution order.
-    function buildL2Actions(Implementations memory _impls)
+    function buildL2Actions(Forwarders memory _forwarders)
         internal
         pure
         virtual
         returns (uint64 l2ExecutionId, uint32 l2GasLimit, Controller.Action[] memory actions);
 
-    /// @dev The Ethereum implementations the no-argument builders encode.
-    /// @return The implementations.
-    function _l1Implementations() internal pure returns (Implementations memory) {
-        return Implementations({
-            bridgedErc20: BRIDGED_ERC20_NEW_IMPL_L1,
-            bridgedErc721: BRIDGED_ERC721_NEW_IMPL_L1,
-            bridgedErc1155: BRIDGED_ERC1155_NEW_IMPL_L1
+    /// @dev The Ethereum forwarders the no-argument builders encode.
+    /// @return The forwarders.
+    function _l1Forwarders() internal pure returns (Forwarders memory) {
+        return Forwarders({
+            erc20: BRIDGED_ERC20_FORWARDER_L1,
+            erc721: BRIDGED_ERC721_FORWARDER_L1,
+            erc1155: BRIDGED_ERC1155_FORWARDER_L1
         });
     }
 
-    /// @dev The Taiko implementations the no-argument builders encode.
-    /// @return The implementations.
-    function _l2Implementations() internal pure returns (Implementations memory) {
-        return Implementations({
-            bridgedErc20: BRIDGED_ERC20_NEW_IMPL_L2,
-            bridgedErc721: BRIDGED_ERC721_NEW_IMPL_L2,
-            bridgedErc1155: BRIDGED_ERC1155_NEW_IMPL_L2
+    /// @dev The Taiko forwarders the no-argument builders encode.
+    /// @return The forwarders.
+    function _l2Forwarders() internal pure returns (Forwarders memory) {
+        return Forwarders({
+            erc20: BRIDGED_ERC20_FORWARDER_L2,
+            erc721: BRIDGED_ERC721_FORWARDER_L2,
+            erc1155: BRIDGED_ERC1155_FORWARDER_L2
         });
     }
 
-    /// @dev Reverts unless all three implementations are set. Every part checks all three, so a
-    /// part cannot be generated while any implementation of its chain is still a placeholder.
-    /// @param _impls The implementations to check.
-    function _requireDeployed(Implementations memory _impls) internal pure {
+    /// @dev Reverts unless all three forwarders are set. Every part checks all three, so a part
+    /// cannot be generated while any forwarder of its chain is still a placeholder.
+    /// @param _forwarders The forwarders to check.
+    function _requireDeployed(Forwarders memory _forwarders) internal pure {
         require(
-            _impls.bridgedErc20 != address(0) && _impls.bridgedErc721 != address(0)
-                && _impls.bridgedErc1155 != address(0),
-            ImplementationNotDeployed()
+            _forwarders.erc20 != address(0) && _forwarders.erc721 != address(0)
+                && _forwarders.erc1155 != address(0),
+            ForwarderNotDeployed()
         );
     }
 
-    /// @dev Writes one `upgradeTo(_impl)` per proxy into `_actions`, starting at `_at`.
+    /// @dev Writes one `implementation()` call on `_vault` into `_actions` at `_at`. The call
+    /// changes nothing. It reverts, and the batch with it, unless the vault is already the beacon
+    /// Proposal0029 makes it: a proxy pointed at a forwarder before that would revert on every
+    /// call until the vault upgrade lands.
+    /// @param _actions The array being filled.
+    /// @param _at The index to write.
+    /// @param _vault The vault whose tokens the following actions move to a forwarder.
+    /// @return next_ The index after the one written.
+    function _writeBeaconCheck(
+        Controller.Action[] memory _actions,
+        uint256 _at,
+        address _vault
+    )
+        internal
+        pure
+        returns (uint256 next_)
+    {
+        _actions[_at] = Controller.Action({
+            target: _vault, value: 0, data: abi.encodeCall(IBeacon.implementation, ())
+        });
+        return _at + 1;
+    }
+
+    /// @dev Writes one `upgradeTo(_forwarder)` per proxy into `_actions`, starting at `_at`.
     /// @param _actions The array being filled.
     /// @param _at The first index to write.
     /// @param _proxies The proxies to upgrade, in order.
-    /// @param _impl The implementation every proxy moves to.
+    /// @param _forwarder The forwarder every proxy moves to.
     /// @return next_ The index after the last one written.
     function _writeUpgrades(
         Controller.Action[] memory _actions,
         uint256 _at,
         address[] memory _proxies,
-        address _impl
+        address _forwarder
     )
         internal
         pure
         returns (uint256 next_)
     {
         for (uint256 i; i < _proxies.length; ++i) {
-            _actions[_at + i] = buildUpgradeAction(_proxies[i], _impl);
+            _actions[_at + i] = buildUpgradeAction(_proxies[i], _forwarder);
         }
         return _at + _proxies.length;
     }
 
-    /// @dev Writes one `upgradeToAndCall(_impl, init2())` per proxy into `_actions`, starting at
-    /// `_at`. For ERC20 proxies still at initializer version 1: `init2()` is
-    /// `reinitializer(2)` and sets the EIP-712 domain (the token's name, version "1") that
-    /// `permit` signs against. Upgrading without it would leave the domain name empty, so
-    /// permits signed for the token's real name would fail. `init2()` reverts on a proxy already
-    /// at version 2, so a misfiled proxy fails the batch instead of being skipped.
+    /// @dev Writes one `upgradeToAndCall(_forwarder, init2())` per proxy into `_actions`, starting
+    /// at `_at`. For ERC20 proxies still at initializer version 1. The forwarder passes `init2()`
+    /// on to the vault's `BridgedERC20V2`, where it is `reinitializer(2)` and sets the EIP-712
+    /// domain (the token's name, version "1") that `permit` signs against. A vault upgrade runs no
+    /// per-token initializer, so this is the moment these proxies reach the storage every later
+    /// implementation can assume. `init2()` reverts on a proxy already at version 2, so a misfiled
+    /// proxy fails the batch instead of being skipped.
     /// @param _actions The array being filled.
     /// @param _at The first index to write.
     /// @param _proxies The version-1 ERC20 proxies to upgrade, in order.
-    /// @param _impl The `BridgedERC20V2` implementation every proxy moves to.
+    /// @param _forwarder The ERC20 forwarder every proxy moves to.
     /// @return next_ The index after the last one written.
     function _writeUpgradesWithInit2(
         Controller.Action[] memory _actions,
         uint256 _at,
         address[] memory _proxies,
-        address _impl
+        address _forwarder
     )
         internal
         pure
@@ -180,7 +212,7 @@ abstract contract Proposal0030Base is BuildProposal {
             _actions[_at + i] = Controller.Action({
                 target: _proxies[i],
                 value: 0,
-                data: abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (_impl, init2))
+                data: abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (_forwarder, init2))
             });
         }
         return _at + _proxies.length;
