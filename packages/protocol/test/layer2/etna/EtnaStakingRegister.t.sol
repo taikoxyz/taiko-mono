@@ -536,12 +536,12 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
 
         uint256 exitAt = block.number;
         _requestExit(bondId);
-        vm.roll(exitAt + 302_401);
+        vm.roll(exitAt + WITHDRAWAL_DELAY - 1);
         vm.expectRevert(IEtnaStaking.WithdrawalNotReady.selector);
         vm.prank(Carol);
         staking.withdraw(bondId, Carol);
 
-        vm.roll(exitAt + 302_402);
+        vm.roll(exitAt + WITHDRAWAL_DELAY);
         vm.prank(Carol);
         staking.withdraw(bondId, Carol);
         assertEq(token.balanceOf(Carol), amount, "paid");

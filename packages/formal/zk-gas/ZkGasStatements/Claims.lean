@@ -11,7 +11,9 @@ They range over every schedule, so they hold for `unzen` in particular.
 
 The step propositions are about the step model `stepOutcome` (`ZkGasModel.Step`) on Unzen: the
 branch list the coverage gate uses is complete, no step raises the frame's gas, and only a spawn
-opcode opens a frame.
+opcode opens a frame. The last one relates the 64-bit hosts' `stepOutcome` to the same step on a
+32-bit build (`stepOutcomeOn`): they agree whenever the values the step hands to `usize` fit
+32 bits.
 -/
 namespace TaikoSpec.ZkGas.Statements
 
@@ -63,5 +65,38 @@ charged a spawn estimate instead of its gas has one. -/
 def SpawnOnlyForSpawnOps : Prop :=
   ∀ (pre : Pre) (r : StepResult), stepOutcome .unzen pre = .ok r → r.outcome = .newFrame →
     unzen.spawnEstimate pre.op ≠ none
+
+/-- The values a step from `pre` converts to `usize`, or adds in `usize`, where the width of
+`usize` can change its outcome. For each memory range the opcode reads: its length, which
+`as_usize_or_fail!` converts, and, when the length is not zero, the range's end, offset plus
+length, which `resize_memory` adds with `saturating_add` and which also bounds the offset that
+`as_usize_or_fail!` converts. A zero length converts no offset. RETURNDATACOPY also adds its
+source offset, saturated to `usize`, to its length. MLOAD, MSTORE and MSTORE8 access 32, 32 and
+1 bytes. A stack item the step does not record counts as 0. -/
+def usizeOperands (pre : Pre) : List Nat :=
+  let s := fun i => pre.stack.getD i 0
+  let range := fun (offset len : Nat) => if len = 0 then [] else [len, offset + len]
+  match classify pre.op with
+  | .memoryAccess len => [s 0 + len]
+  | .mcopy => range (max (s 0) (s 1)) (s 2)
+  | .keccak => range (s 0) (s 1)
+  | .dataCopy => range (s 0) (s 2)
+  | .returndatacopy => range (s 0) (s 2) ++ [s 1 + s 2]
+  | .extcodecopy => range (s 1) (s 3)
+  | .ret _ => range (s 0) (s 1)
+  | .log _ => range (s 0) (s 1)
+  | .call =>
+    let k := if pre.op = 0xf1 ∨ pre.op = 0xf2 then 3 else 2
+    range (s k) (s (k + 1)) ++ range (s (k + 2)) (s (k + 3))
+  | .create _ => range (s 1) (s 2)
+  | _ => []
+
+/-- On Unzen, a step whose `usizeOperands` are all below 2^32 has the same result on every build:
+a 32-bit build, with or without alethia-reth's wide-length adapters, gives the gas after, outcome,
+branch and forwarded gas of the 64-bit hosts the corpus records, or the same error. So the builds
+can differ only on a step with a length or range end of 2^32 or more. -/
+def WidthAgreesWhenOperandsFit : Prop :=
+  ∀ (t : Target) (pre : Pre), (∀ v ∈ usizeOperands pre, v < 2 ^ 32) →
+    stepOutcomeOn t .unzen pre = stepOutcome .unzen pre
 
 end TaikoSpec.ZkGas.Statements

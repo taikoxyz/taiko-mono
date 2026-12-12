@@ -208,18 +208,13 @@ abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
             Action({
                 to: L1.DAO_CONTROLLER,
                 value: 0,
-                data: abi.encodeCall(
-                    MainnetDAOController.execute, (abi.encode(_recoveryActions(_blanks())))
-                )
+                data: abi.encodeCall(MainnetDAOController.execute, (abi.encode(_recoveryActions())))
             })
         );
         assertEq(METADATA_URI.length, 128, "metadata URI length");
         _resolveVoters();
         _prepare();
     }
-
-    /// @dev The number of queued forced inclusions the measured recovery blanks.
-    function _blanks() internal pure virtual returns (uint256);
 
     /// @dev Prepares the path up to the measured transaction.
     function _prepare() internal virtual;
@@ -252,7 +247,7 @@ abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
 
     function _assertRecoveryFits(string memory _label) internal {
         _assertStepFits(_label);
-        _assertRecovered(_blanks());
+        _assertRecovered();
     }
 
     /// @dev Sends the measured transaction with the execution gas a 2^24 limit leaves after its
@@ -299,10 +294,10 @@ abstract contract EtnaRecoveryDaoPathGasBase is EtnaFallbackRecoveryGasBase {
     }
 }
 
-/// @title EtnaRecoveryEmergencyPathGasBase
+/// @title EtnaRecoveryEmergencyGasTest
 /// @notice The Emergency Multisig's `execute`: the costliest step of either path, carrying the
 /// actions in calldata, storing them in a plugin proposal and executing it.
-abstract contract EtnaRecoveryEmergencyPathGasBase is EtnaRecoveryDaoPathGasBase {
+contract EtnaRecoveryEmergencyGasTest is EtnaRecoveryDaoPathGasBase {
     function _prepare() internal override {
         IEtnaGasEmergencyMultisig emergency = IEtnaGasEmergencyMultisig(L1.DAO_EMERGENCY_MULTISIG);
         (, uint16 minApprovals,,) = emergency.multisigSettings();
@@ -324,45 +319,18 @@ abstract contract EtnaRecoveryEmergencyPathGasBase is EtnaRecoveryDaoPathGasBase
         txTo = L1.DAO_EMERGENCY_MULTISIG;
         txData = abi.encodeCall(IEtnaGasEmergencyMultisig.execute, (id, METADATA_URI, actions));
     }
-}
 
-/// @title EtnaRecoveryEmergencyNoBlankGasTest
-/// @notice Emergency execute with no blank.
-contract EtnaRecoveryEmergencyNoBlankGasTest is EtnaRecoveryEmergencyPathGasBase {
-    function _blanks() internal pure override returns (uint256) {
-        return 0;
-    }
-
-    function test_gas_EmergencyExecuteSet128KeysAndRecoverWithNoBlankFitsTheTransactionCap()
+    function test_gas_EmergencyExecuteSet128KeysAndRecoverFitsTheTransactionCap()
         external
         whenForked
     {
-        _assertRecoveryFits("emergency_execute_no_blank");
-    }
-}
-
-/// @title EtnaRecoveryEmergencySixteenBlanksGasTest
-/// @notice Emergency execute with `FI_TO_CLEAR_MEASURED` blanks: the costliest transaction.
-contract EtnaRecoveryEmergencySixteenBlanksGasTest is EtnaRecoveryEmergencyPathGasBase {
-    function _blanks() internal pure override returns (uint256) {
-        return FI_TO_CLEAR_MEASURED;
-    }
-
-    function test_gas_EmergencyExecuteSet128KeysAndRecoverWithSixteenBlanksFitsTheTransactionCap()
-        external
-        whenForked
-    {
-        _assertRecoveryFits("emergency_execute_16_blanks");
+        _assertRecoveryFits("emergency_execute");
     }
 }
 
 /// @title EtnaRecoveryStandardCreateGasTest
 /// @notice Standard `createProposal`, approved by its creator; it stores the actions.
 contract EtnaRecoveryStandardCreateGasTest is EtnaRecoveryDaoPathGasBase {
-    function _blanks() internal pure override returns (uint256) {
-        return FI_TO_CLEAR_MEASURED;
-    }
-
     function _prepare() internal override {
         txFrom = voters[0];
         txTo = L1.DAO_STANDARD_MULTISIG;
@@ -376,7 +344,7 @@ contract EtnaRecoveryStandardCreateGasTest is EtnaRecoveryDaoPathGasBase {
         external
         whenForked
     {
-        _assertStepFits("standard_create_16_blanks");
+        _assertStepFits("standard_create");
     }
 }
 
@@ -385,10 +353,6 @@ contract EtnaRecoveryStandardCreateGasTest is EtnaRecoveryDaoPathGasBase {
 /// new plugin proposal, which stores them again.
 contract EtnaRecoveryStandardForwardGasTest is EtnaRecoveryDaoPathGasBase {
     uint256 internal pluginProposalsBefore;
-
-    function _blanks() internal pure override returns (uint256) {
-        return FI_TO_CLEAR_MEASURED;
-    }
 
     function _prepare() internal override {
         uint256 id = _createStandardProposal();
@@ -405,7 +369,7 @@ contract EtnaRecoveryStandardForwardGasTest is EtnaRecoveryDaoPathGasBase {
         external
         whenForked
     {
-        _assertStepFits("standard_forward_16_blanks");
+        _assertStepFits("standard_forward");
         assertEq(
             IEtnaGasOptimisticPlugin(L1.DAO_OPTIMISTIC_TOKEN_VOTING_PLUGIN).proposalCount(),
             pluginProposalsBefore + 1,
@@ -417,10 +381,6 @@ contract EtnaRecoveryStandardForwardGasTest is EtnaRecoveryDaoPathGasBase {
 /// @title EtnaRecoveryStandardExecuteGasTest
 /// @notice The plugin's `execute` of the forwarded recovery after the veto period and timelock.
 contract EtnaRecoveryStandardExecuteGasTest is EtnaRecoveryDaoPathGasBase {
-    function _blanks() internal pure override returns (uint256) {
-        return FI_TO_CLEAR_MEASURED;
-    }
-
     function _prepare() internal override {
         uint256 id = _createStandardProposal();
         uint256 min = _standardMinApprovals();
@@ -446,6 +406,6 @@ contract EtnaRecoveryStandardExecuteGasTest is EtnaRecoveryDaoPathGasBase {
         external
         whenForked
     {
-        _assertRecoveryFits("standard_execute_16_blanks");
+        _assertRecoveryFits("standard_execute");
     }
 }

@@ -151,20 +151,12 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         }
     }
 
-    /// @notice The snapshot is what the seat table implied at the last block-start call, and only
-    /// a block-start call changes it.
-    function invariant_snapshotMatchesSeatTableAfterEachBlockStart() external view {
+    /// @notice The height tracks each call and the candidate tracks the latest full store.
+    function invariant_snapshotMatchesTheLastFullStore() external view {
         _assertNoViolation();
-        if (!handler.captured()) {
-            for (uint256 i; i < handler.SNAPSHOT_WORDS(); ++i) {
-                assertEq(_snapshotWord(i), 0, "no snapshot before the first call");
-            }
-            return;
-        }
-        (bytes32[] memory written, bytes32[] memory expected) = handler.capturedSnapshot();
-        for (uint256 i; i < written.length; ++i) {
-            assertEq(written[i], expected[i], "the call wrote the seat table");
-            assertEq(_snapshotWord(i), written[i], "only the block-start call writes it");
+        bytes32[] memory expected = handler.expectedSnapshot();
+        for (uint256 i; i < expected.length; ++i) {
+            assertEq(_word(i < 2 ? i : i + 1), uint256(expected[i]), "snapshot word");
         }
 
         (uint256 height, uint256 totalStake, IEtnaStaking.SeatMember[] memory members) =
@@ -225,9 +217,5 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
 
     function _word(uint256 _offset) internal view returns (uint256) {
         return uint256(vm.load(address(staking), bytes32(uint256(T) + _offset)));
-    }
-
-    function _snapshotWord(uint256 _index) internal view returns (bytes32) {
-        return vm.load(address(staking), handler.snapshotSlot(_index));
     }
 }

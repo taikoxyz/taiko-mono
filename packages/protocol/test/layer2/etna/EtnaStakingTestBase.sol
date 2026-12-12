@@ -29,7 +29,7 @@ abstract contract EtnaStakingTestBase is CommonTest {
     uint256 internal constant MISS_LIMIT = 3600;
     uint256 internal constant MISS_SLASH_BPS = 1000;
     uint256 internal constant MISS_RELEASE_LIMIT = 10_800;
-    uint256 internal constant WITHDRAWAL_DELAY = 302_402;
+    uint256 internal constant WITHDRAWAL_DELAY = 302_529;
     uint256 internal constant SLASH_BOUNTY_BPS = 1000;
     address internal constant SLASH_SINK = address(0x5151);
     uint256 internal constant FORFEIT_BPS = 1000;

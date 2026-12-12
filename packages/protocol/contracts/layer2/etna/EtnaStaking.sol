@@ -51,6 +51,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint16[128] missCounts;
         uint128 occupied;
         uint48 lastGeneration;
+        uint48 lastFullStoreHeight;
         mapping(uint256 bondId => bool forfeited) forfeited;
     }
 
@@ -66,6 +67,9 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
 
     /// @notice The number of snapshot seat records, and the largest `nMax`.
     uint256 public constant MAX_SEATS = 128;
+
+    /// @dev Absolute block interval between full candidate stores (spec 4.2).
+    uint256 private constant _STORE_INTERVAL = 128;
 
     /// @dev `erc7201("taiko.etna.staking")`.
     bytes32 private constant _STORAGE_SLOT =
@@ -334,11 +338,15 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     function onBlockStart(uint48 _generation, uint128 _missBitmap) external nonReentrant {
         require(msg.sender == SYSTEM_CALLER, NotSystemCaller());
         StakingStorage storage $ = _stakingStorage();
+        uint256 last = $.lastFullStoreHeight;
+        bool due = last == 0 || $.lastGeneration != _generation
+            || block.number / _STORE_INTERVAL > last / _STORE_INTERVAL;
         $.lastGeneration = _generation;
 
         _countMisses($, _missBitmap);
         uint256 penalties = _penalizeAndRelease($);
-        _writeSnapshot($);
+        $.snapshotHeight = block.number;
+        if (due) _writeSnapshot($);
         if (penalties != 0) IERC20(token).safeTransfer(slashSink, penalties);
     }
 
@@ -589,7 +597,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
             });
         }
         $.snapshotTotalStake = totalStake;
-        $.snapshotHeight = block.number;
+        $.lastFullStoreHeight = SafeCast.toUint48(block.number);
     }
 
     /// @dev Sets a bond's exit height to min(exitHeight, block.number).

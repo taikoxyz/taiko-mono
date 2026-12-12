@@ -24,15 +24,11 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
     uint256 public constant KEY_COUNT = 40;
 
     /// @dev T, T + 1 and the 256 record words at T + 3 to T + 258.
-    uint256 public constant SNAPSHOT_WORDS = 258;
+    uint256 internal constant SNAPSHOT_WORDS = 258;
 
     uint48 internal constant NO_EXIT = type(uint48).max;
 
     address internal constant SYSTEM_CALLER = 0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE;
-
-    /// @dev ERC-7201 base of `taiko.etna.staking`.
-    bytes32 internal constant T =
-        0x5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19e00;
 
     uint256 internal constant BPS = 10_000;
 
@@ -80,9 +76,8 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
     mapping(uint256 bondId => bool forfeited) public ghostForfeited;
     mapping(uint256 bondId => bool released) public releasedByBlockStart;
 
-    bool public captured;
-    bytes32[] internal _capturedWords;
-    bytes32[] internal _expectedWords;
+    uint48 internal _generationAtStore;
+    bytes32[] internal _expectedWords = new bytes32[](SNAPSHOT_WORDS);
 
     uint256 public violations;
     string public firstViolation;
@@ -302,6 +297,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
 
     /// @notice Rolls one block and makes its block-start call, which must never revert.
     function blockStart(uint48 _generation, uint128 _missBitmap) external {
+        if (_generation % 2 == 0) _generation = _generationAtStore;
         vm.roll(block.number + 1);
         uint256[] memory seated = new uint256[](nMax);
         uint256[] memory counts = new uint256[](nMax);
@@ -340,7 +336,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
             for (uint256 seat; seat < nMax; ++seat) {
                 if (released[seat]) releasedByBlockStart[seated[seat] - 1] = true;
             }
-            _capture();
+            _capture(_generation);
         } catch {
             _violate("blockStart: reverted");
         }
@@ -383,18 +379,9 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         return ghostSlashed - ghostBounties + ghostForfeitPenalties + ghostMissPenalties;
     }
 
-    /// @notice The snapshot words the last block-start call wrote and those its seat table implies.
-    function capturedSnapshot()
-        external
-        view
-        returns (bytes32[] memory written_, bytes32[] memory expected_)
-    {
-        return (_capturedWords, _expectedWords);
-    }
-
-    /// @notice The slot of snapshot word `_index`: T and T + 1, then T + 3 onwards.
-    function snapshotSlot(uint256 _index) public pure returns (bytes32) {
-        return bytes32(uint256(T) + (_index < 2 ? _index : _index + 1));
+    /// @notice Expected height of the last call and candidate of the last full store.
+    function expectedSnapshot() external view returns (bytes32[] memory) {
+        return _expectedWords;
     }
 
     // ---------------------------------------------------------------
@@ -556,7 +543,17 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         }
     }
 
-    function _capture() internal {
+    function _capture(uint48 _generation) internal {
+        uint256 previous = uint256(_expectedWords[0]);
+        if (
+            previous != 0 && _generation == _generationAtStore
+                && block.number / 128 == previous / 128
+        ) {
+            _expectedWords[0] = bytes32(block.number);
+            return;
+        }
+
+        _generationAtStore = _generation;
         bytes32[] memory expected = new bytes32[](SNAPSHOT_WORDS);
         expected[0] = bytes32(block.number);
         uint256 total;
@@ -571,13 +568,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         }
         expected[1] = bytes32(total);
 
-        delete _capturedWords;
-        delete _expectedWords;
-        for (uint256 i; i < SNAPSHOT_WORDS; ++i) {
-            _capturedWords.push(vm.load(address(staking), snapshotSlot(i)));
-            _expectedWords.push(expected[i]);
-        }
-        captured = true;
+        _expectedWords = expected;
     }
 
     function _afterAction() internal {

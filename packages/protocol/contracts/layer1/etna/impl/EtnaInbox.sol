@@ -3,12 +3,10 @@ pragma solidity ^0.8.26;
 
 import { IEtnaInbox } from "../iface/IEtnaInbox.sol";
 import { IUnzenProposeCutoff } from "../iface/IUnzenProposeCutoff.sol";
-import { LibEtnaForcedInclusion } from "../libs/LibEtnaForcedInclusion.sol";
 import { IInbox } from "src/layer1/core/iface/IInbox.sol";
 import { IProofVerifier } from "src/layer1/verifiers/IProofVerifier.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
-import { LibAddress } from "src/shared/libs/LibAddress.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { ISignalService } from "src/shared/signal/ISignalService.sol";
 
@@ -19,9 +17,6 @@ import "./EtnaInbox_Layout.sol"; // DO NOT DELETE
 /// @custom:security-contact security@taiko.xyz
 // solhint-disable-next-line max-states-count
 contract EtnaInbox is IEtnaInbox, EssentialContract {
-    using LibAddress for address;
-    using LibEtnaForcedInclusion for LibEtnaForcedInclusion.Storage;
-
     // ---------------------------------------------------------------
     // Structs
     // ---------------------------------------------------------------
@@ -44,8 +39,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         uint256 l1ReferenceBlockNumber;
         bytes32 l1ReferenceBlockHash;
         bytes32 blobHashesHash;
-        uint256 forcedInclusionHeadBefore;
-        uint256 forcedInclusionHeadAfter;
         bytes32 cutHash;
     }
 
@@ -55,9 +48,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @notice The landing statement version emitted by `Landed`.
     uint8 public constant VERSION = 1;
-
-    /// @notice The maximum byte length of a forced transaction (spec 7.1).
-    uint256 public constant MAX_FORCED_TX_BYTES = 8192;
 
     /// @notice The maximum number of blobs of a landing (spec 6.1).
     uint256 public constant MAX_BLOBS = 6;
@@ -83,7 +73,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @dev The maximum `maxBatchBlocks` (spec 11): the largest B whose landing calldata (4 KiB
     /// proof plus B - 1 leaves) fits the EIP-7825 2^24 gas cap at the EIP-7623 floor of 40 gas
     /// per byte.
-    uint256 private constant _MAX_BATCH_BLOCKS_LIMIT = 12_952;
+    uint256 private constant _MAX_BATCH_BLOCKS_LIMIT = 12_953;
 
     /// @dev The domain tag of the landing statement (appendix A).
     bytes32 private constant _LAND_STATEMENT_TAG = bytes32("TAIKO_ETNA_LAND_V1");
@@ -99,8 +89,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     address private constant _HISTORY_STORAGE_ADDRESS = 0x0000F90827F1C53a10cb7A02335B175320002935;
 
     uint256 private constant _HISTORY_SERVE_WINDOW = 8191;
-
-    bytes32 private constant _BLANK_TX_HASH = keccak256("");
 
     // ---------------------------------------------------------------
     // Immutable Variables
@@ -118,15 +106,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @inheritdoc IEtnaInbox
     uint64 public immutable override maxBatchBlocks;
-
-    /// @inheritdoc IEtnaInbox
-    uint64 public immutable override forcedInclusionFeeInGwei;
-
-    /// @inheritdoc IEtnaInbox
-    uint64 public immutable override forcedInclusionFeeDoubleThreshold;
-
-    /// @inheritdoc IEtnaInbox
-    address public immutable override protocolFeeRecipient;
 
     /// @inheritdoc IEtnaInbox
     address public immutable override unzenInbox;
@@ -177,11 +156,11 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @dev Slot 279.
     uint256 private _minTotalStake;
 
-    /// @dev Slots 280-281.
-    LibEtnaForcedInclusion.Storage private _forcedInclusions;
+    /// @dev Slots 280-281: reserved.
+    uint256[2] private __reserved280;
 
     /// @dev Slot 282.
-    ForcedInclusionConfig private _forcedInclusionConfig;
+    uint48 private _maxAnchorAge;
 
     /// @dev Slots 283-284: reserved.
     uint256[2] private __reserved283;
@@ -227,15 +206,10 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(_config.proofVerifier != address(0), ZERO_ADDRESS());
         require(_config.signalService != address(0), ZERO_ADDRESS());
         require(_config.etnaStaking != address(0), ZERO_ADDRESS());
-        require(_config.protocolFeeRecipient != address(0), ZERO_ADDRESS());
         require(_config.l2ChainId != 0, ZERO_VALUE());
         require(
             _config.maxBatchBlocks != 0 && _config.maxBatchBlocks <= _MAX_BATCH_BLOCKS_LIMIT,
             InvalidMaxBatchBlocks()
-        );
-        require(_config.forcedInclusionFeeInGwei != 0, ForcedInclusionFeeZero());
-        require(
-            _config.forcedInclusionFeeDoubleThreshold != 0, ForcedInclusionFeeDoubleThresholdZero()
         );
 
         _proofVerifier = IProofVerifier(_config.proofVerifier);
@@ -243,9 +217,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         etnaStaking = _config.etnaStaking;
         l2ChainId = _config.l2ChainId;
         maxBatchBlocks = _config.maxBatchBlocks;
-        forcedInclusionFeeInGwei = _config.forcedInclusionFeeInGwei;
-        forcedInclusionFeeDoubleThreshold = _config.forcedInclusionFeeDoubleThreshold;
-        protocolFeeRecipient = _config.protocolFeeRecipient;
         unzenInbox = _config.unzenInbox;
         etnaForkTime = _config.etnaForkTime;
         originMultisig = _config.originMultisig;
@@ -267,10 +238,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
         _initStatus = INITIALIZED_STATUS;
         _configHash = hash;
-        _forcedInclusionConfig = ForcedInclusionConfig({
-            forcedInclusionDelay: uint48(_params.forcedInclusionDelay),
-            maxAnchorAge: uint48(_params.maxAnchorAge)
-        });
+        _maxAnchorAge = uint48(_params.maxAnchorAge);
         _storeFallbackKeys(_params.fallbackKeys);
         _minTotalStake = _params.minTotalStake;
         emit MinTotalStakeUpdated(_params.minTotalStake);
@@ -337,11 +305,11 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         uint48 generation = _recoveryGeneration;
         uint256 c = _lastCheckpoint.height;
 
-        // Steps 1-4.
+        // Steps 1-3.
         Landing memory origin = _checkRangeAndOrigin(_input, c, generation);
-        uint256 headAfter = _checkLeavesAndHead(_input, _leaves, c);
+        _checkLeaves(_input, _leaves, c);
 
-        // Steps 5 and 6.
+        // Steps 4 and 5.
         bytes32 cutHash = keccak256(
             abi.encode(
                 _LAND_CUTS_TAG,
@@ -355,41 +323,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             0, _hashLandStatement(_input, origin, generation, cutHash), _proof
         );
 
-        // Step 7.
-        _settle(_input, c, generation, headAfter, cutHash);
-    }
-
-    /// @inheritdoc IEtnaInbox
-    function saveForcedInclusion(bytes calldata _tx) external payable nonReentrant {
-        require(_genesis.startBlockHash != 0, StartNotWritten());
-        require(_tx.length <= MAX_FORCED_TX_BYTES, ForcedTransactionTooLarge());
-
-        uint256 feeWei =
-            uint256(
-                    _forcedInclusions.currentFee(
-                        forcedInclusionFeeInGwei, forcedInclusionFeeDoubleThreshold
-                    )
-                ) * 1 gwei;
-        require(msg.value >= feeWei, InsufficientFee());
-
-        uint48 index = _forcedInclusions.tail;
-        _forcedInclusions.queue[index] = ForcedInclusion({
-            txHash: keccak256(_tx),
-            timestamp: _toUint48(block.timestamp),
-            l1Block: _toUint48(block.number)
-        });
-        _forcedInclusions.tail = index + 1;
-
-        emit ForcedInclusionSaved(index, _tx, feeWei);
-
-        msg.sender.sendEtherAndVerify(msg.value - feeWei);
-    }
-
-    /// @inheritdoc IEtnaInbox
-    function sweepProtocolFees() external nonReentrant {
-        uint256 amount = address(this).balance;
-        emit ProtocolFeesSwept(amount);
-        protocolFeeRecipient.sendEtherAndVerify(amount);
+        // Step 6.
+        _settle(_input, c, generation, cutHash);
     }
 
     /// @inheritdoc IEtnaInbox
@@ -398,7 +333,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         uint256 _expectedC,
         uint256 _expectedRecoveryNonce,
         uint256 _validUntil,
-        uint256[] calldata _fiToClear,
         uint48 _rules
     )
         external
@@ -409,12 +343,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             _expectedGeneration, _expectedC, _expectedRecoveryNonce, _validUntil
         );
         RulesSchedule memory schedule = _recoveredRulesSchedule(_rules);
-        _checkFiToClear(_fiToClear);
         uint256 nextNonce = _expectedRecoveryNonce + 1;
 
-        for (uint256 i; i < _fiToClear.length; ++i) {
-            _forcedInclusions.queue[_fiToClear[i]].txHash = _BLANK_TX_HASH;
-        }
         bytes32 keysHash = _fallbackKeysHash;
         _recoveryGeneration = newGeneration;
         _recoveryNonce = nextNonce;
@@ -423,10 +353,10 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,
             fallbackKeysHash: keysHash,
-            forcedInclusionConfig: _forcedInclusionConfig
+            maxAnchorAge: _maxAnchorAge
         });
 
-        emit Recovered(newGeneration, c, block.number, block.timestamp, keysHash, _fiToClear);
+        emit Recovered(newGeneration, c, block.number, block.timestamp, keysHash);
         _setRulesSchedule(schedule);
     }
 
@@ -563,13 +493,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    function forcedInclusionDelay() external view returns (uint48) {
-        return _forcedInclusionConfig.forcedInclusionDelay;
-    }
-
-    /// @inheritdoc IEtnaInbox
     function maxAnchorAge() external view returns (uint48) {
-        return _forcedInclusionConfig.maxAnchorAge;
+        return _maxAnchorAge;
     }
 
     /// @inheritdoc IEtnaInbox
@@ -586,36 +511,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     function generationStartHeight() external view returns (uint256) {
         require(_genesis.startBlockHash != 0, StartNotWritten());
         return _origins[_recoveryGeneration].startHeight;
-    }
-
-    /// @inheritdoc IEtnaInbox
-    function getForcedInclusionState() external view returns (uint48 head_, uint48 tail_) {
-        return (_forcedInclusions.head, _forcedInclusions.tail);
-    }
-
-    /// @inheritdoc IEtnaInbox
-    function getForcedInclusion(uint48 _index) external view returns (ForcedInclusion memory) {
-        return _forcedInclusions.queue[_index];
-    }
-
-    /// @inheritdoc IEtnaInbox
-    function getForcedInclusions(
-        uint48 _start,
-        uint48 _maxCount
-    )
-        external
-        view
-        returns (ForcedInclusion[] memory)
-    {
-        return _forcedInclusions.getForcedInclusions(_start, _maxCount);
-    }
-
-    /// @inheritdoc IEtnaInbox
-    function getCurrentForcedInclusionFee() external view returns (uint64 feeInGwei_) {
-        return
-            _forcedInclusions.currentFee(
-                forcedInclusionFeeInGwei, forcedInclusionFeeDoubleThreshold
-            );
     }
 
     /// @inheritdoc IEtnaInbox
@@ -678,40 +573,29 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(origin_.generation == _generation || p == startHeight, ForeignGeneration());
     }
 
-    /// @dev Spec 6.1 steps 3 and 4.
+    /// @dev Spec 6.1 step 3.
     /// @param _input The landing inputs.
     /// @param _leaves The cut leaves of the heights p + 1, ..., h - 1.
     /// @param _c The checkpoint height.
-    /// @return headAfter_ The new queue head.
-    function _checkLeavesAndHead(
+    function _checkLeaves(
         LandInput calldata _input,
         bytes32[] calldata _leaves,
         uint256 _c
     )
         private
         view
-        returns (uint256 headAfter_)
     {
         uint256 p = _input.parentHeight;
         uint256 h = _input.lastHeight;
         require(_leaves.length == h - p - 1, LeafCountMismatch());
 
-        Landing storage cur = _landings[_c];
-        uint256 head = cur.head;
-        require(head == _forcedInclusions.head, ForcedInclusionHeadMismatch());
         if (_c > p) {
+            Landing storage cur = _landings[_c];
             require(
-                _leaves[_c - p - 1] == keccak256(abi.encode(_c, cur.elHash, cur.cometHash, head)),
+                _leaves[_c - p - 1] == keccak256(abi.encode(_c, cur.elHash, cur.cometHash)),
                 FrontierLeafMismatch()
             );
         }
-
-        headAfter_ = _input.forcedInclusionHead;
-        require(
-            head <= headAfter_ && headAfter_ <= _forcedInclusions.tail
-                && headAfter_ - head <= h - _c,
-            InvalidForcedInclusionHead()
-        );
     }
 
     /// @param _height The Etna start S.
@@ -730,11 +614,11 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,
             fallbackKeysHash: _fallbackKeysHash,
-            forcedInclusionConfig: _forcedInclusionConfig
+            maxAnchorAge: _maxAnchorAge
         });
         _lastCheckpoint = LandedCheckpoint({ height: s, blockHash: _blockHash });
         _landings[_height] =
-            Landing({ parentHeight: s, generation: 0, head: 0, elHash: _blockHash, cometHash: 0 });
+            Landing({ parentHeight: s, generation: 0, elHash: _blockHash, cometHash: 0 });
         emit StartWritten(_height, _blockHash, _stateRoot);
     }
 
@@ -763,7 +647,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(_expectedC == c_, CheckpointMismatch());
         require(_expectedRecoveryNonce == _recoveryNonce, RecoveryNonceMismatch());
         require(block.timestamp <= _validUntil, AuthorizationExpired());
-        newGeneration_ = _toUint48(uint256(generation) + 1);
+        require(generation < type(uint48).max, ValueOverflow());
+        newGeneration_ = generation + 1;
         // RECOV-8.4-4.
         require(_origins[newGeneration_].l1BlockNumber == 0, OriginAlreadyWritten());
         require(
@@ -796,21 +681,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
                 << 48 | uint256(_schedule.rulesTime) << 96 | uint256(_schedule.stopTime) << 144);
     }
 
-    /// @param _fiToClear The queue indices to blank.
-    function _checkFiToClear(uint256[] calldata _fiToClear) private view {
-        uint256 count = _fiToClear.length;
-        if (count == 0) return;
-        for (uint256 i = 1; i < count; ++i) {
-            require(_fiToClear[i - 1] < _fiToClear[i], FiToClearNotSorted());
-        }
-        require(
-            _fiToClear[0] >= _forcedInclusions.head
-                && _fiToClear[count - 1] < _forcedInclusions.tail,
-            FiIndexOutOfRange()
-        );
-    }
-
-    /// @dev Spec 6.1 step 5.
+    /// @dev Spec 6.1 steps 4 and 5.
     /// @param _input The landing inputs.
     /// @param _origin The landing record at p.
     /// @param _generation The recovery generation.
@@ -843,23 +714,19 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         statement.l1ReferenceBlockNumber = _input.l1ReferenceBlockNumber;
         statement.l1ReferenceBlockHash = _readL1ReferenceBlockHash(_input.l1ReferenceBlockNumber);
         statement.blobHashesHash = _hashBlobHashes();
-        statement.forcedInclusionHeadBefore = _origin.head;
-        statement.forcedInclusionHeadAfter = _input.forcedInclusionHead;
         statement.cutHash = _cutHash;
         return keccak256(abi.encode(statement));
     }
 
-    /// @dev Spec 6.1 step 7.
+    /// @dev Spec 6.1 step 6.
     /// @param _input The landing inputs.
     /// @param _c The checkpoint height the landing settles on.
     /// @param _generation The recovery generation.
-    /// @param _headAfter The new queue head.
     /// @param _cutHash The cut hash.
     function _settle(
         LandInput calldata _input,
         uint256 _c,
         uint48 _generation,
-        uint256 _headAfter,
         bytes32 _cutHash
     )
         private
@@ -868,11 +735,9 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         bytes32 lastBlockHash = _input.lastBlockHash;
 
         _lastCheckpoint = LandedCheckpoint({ height: h, blockHash: lastBlockHash });
-        _forcedInclusions.head = uint48(_headAfter);
         _landings[h] = Landing({
             parentHeight: uint48(_c),
             generation: _generation,
-            head: uint48(_headAfter),
             elHash: lastBlockHash,
             cometHash: _input.lastCometHash
         });
@@ -929,10 +794,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             InvalidGenesis()
         );
         require(
-            _params.forcedInclusionDelay != 0 && _params.forcedInclusionDelay <= type(uint48).max,
-            InvalidForcedInclusionDelay()
-        );
-        require(
             _params.maxAnchorAge >= _MIN_MAX_ANCHOR_AGE && _params.maxAnchorAge <= type(uint48).max,
             InvalidMaxAnchorAge()
         );
@@ -971,13 +832,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         emit FallbackKeysUpdated(hash, _keys);
     }
 
-    /// @param _value The value to store.
-    /// @return The value as a `uint48`.
-    function _toUint48(uint256 _value) private pure returns (uint48) {
-        require(_value <= type(uint48).max, ValueOverflow());
-        return uint48(_value);
-    }
-
     /// @param _expectedGeneration The recovery generation the call was authorized for.
     function _checkScheduleCall(uint48 _expectedGeneration) private view {
         require(_initStatus == INITIALIZED_STATUS, NotInitialized());
@@ -986,7 +840,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @return The maximum anchor age in seconds.
     function _scheduleMaxAnchorAge() private view returns (uint256) {
-        if (_genesis.startBlockHash == 0) return _forcedInclusionConfig.maxAnchorAge;
-        return _origins[_recoveryGeneration].forcedInclusionConfig.maxAnchorAge;
+        if (_genesis.startBlockHash == 0) return _maxAnchorAge;
+        return _origins[_recoveryGeneration].maxAnchorAge;
     }
 }

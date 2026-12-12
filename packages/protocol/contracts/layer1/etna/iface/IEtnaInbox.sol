@@ -16,13 +16,8 @@ interface IEtnaInbox {
         address signalService;
         address etnaStaking;
         uint64 l2ChainId;
-        /// @notice The maximum `h - p` of one landing, in [1, 12,952].
+        /// @notice The maximum `h - p` of one landing, in [1, 12,953].
         uint64 maxBatchBlocks;
-        /// @notice The forced inclusion fee in Gwei with an empty queue; non-zero.
-        uint64 forcedInclusionFeeInGwei;
-        /// @notice The number of pending forced inclusions at which the fee doubles; non-zero.
-        uint64 forcedInclusionFeeDoubleThreshold;
-        address protocolFeeRecipient;
         /// @notice The live Unzen Inbox proxy on a switching network; zero on a new network.
         address unzenInbox;
         /// @notice `ETNA_FORK_TIME` in L1 Unix seconds; zero on a new network.
@@ -49,8 +44,6 @@ interface IEtnaInbox {
         bytes32 genesisStateRoot;
         FallbackKey[] fallbackKeys;
         uint256 minTotalStake;
-        /// @notice In seconds, in [1, 2^48).
-        uint256 forcedInclusionDelay;
         /// @notice In seconds, in [1152, 2^48).
         uint256 maxAnchorAge;
     }
@@ -67,8 +60,6 @@ interface IEtnaInbox {
         bytes32 lastStateRoot;
         /// @notice The L1 block whose header chain holds every anchor and proving root used.
         uint256 l1ReferenceBlockNumber;
-        /// @notice The forced-inclusion cursor at `h`.
-        uint256 forcedInclusionHead;
     }
 
     /// @notice The landed checkpoint `c` (slots 270/271).
@@ -105,18 +96,10 @@ interface IEtnaInbox {
         /// @notice The checkpoint `c` the landing settled on, not the proof origin.
         uint48 parentHeight;
         uint48 generation;
-        /// @notice The forced-inclusion cursor at this height.
-        uint48 head;
         /// @notice The EL block hash; never zero once written.
         bytes32 elHash;
         /// @notice The CometBFT block hash; zero for the start S.
         bytes32 cometHash;
-    }
-
-    /// @notice The forced inclusion delay and maximum anchor age in seconds (slot 282).
-    struct ForcedInclusionConfig {
-        uint48 forcedInclusionDelay;
-        uint48 maxAnchorAge;
     }
 
     /// @notice The per-generation origin record (slot 290; spec 8.4). Written once.
@@ -129,15 +112,7 @@ interface IEtnaInbox {
         /// @notice Slot 278 when the record was written.
         bytes32 fallbackKeysHash;
         /// @notice Slot 282 when the record was written.
-        ForcedInclusionConfig forcedInclusionConfig;
-    }
-
-    /// @notice A forced inclusion queue entry (slot 280).
-    struct ForcedInclusion {
-        /// @notice keccak256 of the submitted bytes; recovery may replace it with keccak256("").
-        bytes32 txHash;
-        uint48 timestamp;
-        uint48 l1Block;
+        uint48 maxAnchorAge;
     }
 
     // ---------------------------------------------------------------
@@ -183,16 +158,6 @@ interface IEtnaInbox {
         uint8 version
     );
 
-    /// @notice Emitted when a transaction enters the forced inclusion queue.
-    /// @param index The assigned queue index.
-    /// @param tx The submitted bytes; the entry stores only their hash.
-    /// @param feeWei The fee charged in wei, excluding the refunded overpayment.
-    event ForcedInclusionSaved(uint48 indexed index, bytes tx, uint256 feeWei);
-
-    /// @notice Emitted when the Inbox's ETH balance is swept to `protocolFeeRecipient`.
-    /// @param amount The amount swept in wei.
-    event ProtocolFeesSwept(uint256 amount);
-
     /// @notice Emitted when the owner invalidates unexecuted recovery authorizations.
     /// @param oldNonce The previous nonce.
     /// @param newNonce The new nonce, oldNonce + 1.
@@ -204,14 +169,12 @@ interface IEtnaInbox {
     /// @param l1BlockNumber The number of the execution block `R`.
     /// @param l1Timestamp The timestamp of `R`.
     /// @param fallbackKeysHash The fallback key hash the new origin record holds.
-    /// @param fiToClear The blanked forced inclusion indices, strictly increasing.
     event Recovered(
         uint48 indexed newGeneration,
         uint256 checkpointHeight,
         uint256 l1BlockNumber,
         uint256 l1Timestamp,
-        bytes32 fallbackKeysHash,
-        uint256[] fiToClear
+        bytes32 fallbackKeysHash
     );
 
     // ---------------------------------------------------------------
@@ -242,29 +205,18 @@ interface IEtnaInbox {
     )
         external;
 
-    /// @notice Appends a forced transaction to the queue and charges the current fee (spec 7.1).
-    /// @dev At most 8,192 bytes, encoding not checked; overpayment is refunded to the caller.
-    /// @param _tx The raw transaction bytes, published in `ForcedInclusionSaved`.
-    function saveForcedInclusion(bytes calldata _tx) external payable;
-
-    /// @notice Sends the Inbox's whole ETH balance to `protocolFeeRecipient` (spec 7.1).
-    /// @dev Permissionless.
-    function sweepProtocolFees() external;
-
     /// @notice Starts a new recovery generation at the current checkpoint `c` (spec 8).
     /// @dev Only the owner.
     /// @param _expectedGeneration The recovery generation the call was authorized for.
     /// @param _expectedC The checkpoint height the call was authorized for.
     /// @param _expectedRecoveryNonce The exact current authorization nonce (slot 292).
     /// @param _validUntil The inclusive L1 Unix timestamp deadline in seconds.
-    /// @param _fiToClear The queue indices to blank, strictly increasing.
     /// @param _rules Zero, or the ruleset the new generation runs from its first block.
     function recover(
         uint48 _expectedGeneration,
         uint256 _expectedC,
         uint256 _expectedRecoveryNonce,
         uint256 _validUntil,
-        uint256[] calldata _fiToClear,
         uint48 _rules
     )
         external;
@@ -349,11 +301,6 @@ interface IEtnaInbox {
     /// @return The threshold in token base units.
     function minTotalStake() external view returns (uint256);
 
-    /// @notice Returns the forced inclusion delay in seconds (slot 282).
-    /// @dev The value the next origin record copies; a generation uses its own record's value.
-    /// @return The forced inclusion delay; zero before initialization.
-    function forcedInclusionDelay() external view returns (uint48);
-
     /// @notice Returns the maximum anchor age in seconds (slot 282).
     /// @dev The value the next origin record copies; a generation uses its own record's value.
     /// @return The maximum anchor age; zero before initialization.
@@ -374,34 +321,6 @@ interface IEtnaInbox {
     /// @return The start height.
     function generationStartHeight() external view returns (uint256);
 
-    /// @notice Returns the forced inclusion queue pointers (slot 281).
-    /// @return head_ The index of the next entry to consume.
-    /// @return tail_ The index of the next submission.
-    function getForcedInclusionState() external view returns (uint48 head_, uint48 tail_);
-
-    /// @notice Returns a stored queue entry, consumed or not.
-    /// @param _index The queue index.
-    /// @return The entry; all zero at or beyond the tail.
-    function getForcedInclusion(uint48 _index) external view returns (ForcedInclusion memory);
-
-    /// @notice Returns pending queue entries starting at `_start`.
-    /// @dev Empty if `_start` is outside [head, tail).
-    /// @param _start The first queue index.
-    /// @param _maxCount The maximum number of entries.
-    /// @return At most min(_maxCount, tail - _start) entries.
-    function getForcedInclusions(
-        uint48 _start,
-        uint48 _maxCount
-    )
-        external
-        view
-        returns (ForcedInclusion[] memory);
-
-    /// @notice Returns the fee in Gwei of the next forced inclusion (spec 7.1).
-    /// @dev Capped at type(uint64).max.
-    /// @return feeInGwei_ The fee in Gwei.
-    function getCurrentForcedInclusionFee() external view returns (uint64 feeInGwei_);
-
     /// @notice Returns the `EtnaStaking` proxy on L2.
     /// @return The EtnaStaking proxy address.
     function etnaStaking() external view returns (address);
@@ -421,18 +340,6 @@ interface IEtnaInbox {
     /// @notice Returns the maximum `h - p` of one landing.
     /// @return The maximum batch size in L2 blocks.
     function maxBatchBlocks() external view returns (uint64);
-
-    /// @notice Returns the forced inclusion fee in Gwei with an empty queue.
-    /// @return The base fee in Gwei.
-    function forcedInclusionFeeInGwei() external view returns (uint64);
-
-    /// @notice Returns the number of pending forced inclusions at which the fee doubles.
-    /// @return The doubling threshold.
-    function forcedInclusionFeeDoubleThreshold() external view returns (uint64);
-
-    /// @notice Returns the DAO treasury that receives the swept forced inclusion fees.
-    /// @return The protocol fee recipient.
-    function protocolFeeRecipient() external view returns (address);
 
     /// @notice Returns the live Unzen Inbox; zero on a new network.
     /// @return The Unzen Inbox proxy.
@@ -476,10 +383,7 @@ interface IEtnaInbox {
     error RecoveryNonceMismatch();
     error AuthorizationExpired();
     error InvalidMaxBatchBlocks();
-    error ForcedInclusionFeeZero();
-    error ForcedInclusionFeeDoubleThresholdZero();
     error InvalidGenesis();
-    error InvalidForcedInclusionDelay();
     error InvalidMaxAnchorAge();
     error ValueOverflow();
     error AlreadySettled();
@@ -488,17 +392,11 @@ interface IEtnaInbox {
     error MissingOrigin();
     error ForeignGeneration();
     error LeafCountMismatch();
-    error ForcedInclusionHeadMismatch();
     error FrontierLeafMismatch();
-    error InvalidForcedInclusionHead();
     error ReferenceBlockUnavailable();
     error InvalidBlobCount();
-    error ForcedTransactionTooLarge();
-    error InsufficientFee();
     error GenerationMismatch();
     error CheckpointMismatch();
-    error FiToClearNotSorted();
-    error FiIndexOutOfRange();
     error EtherNotAccepted();
     error InvalidFallbackKeys();
 }

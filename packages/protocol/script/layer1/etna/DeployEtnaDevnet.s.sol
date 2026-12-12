@@ -20,11 +20,10 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 /// - PRIVATE_KEY; CONTRACT_OWNER (optional, defaults to the deployer).
 /// - L1_CHAIN_ID, L2_CHAIN_ID, REMOTE_SIGNAL_SERVICE (the L2 SignalService), ETNA_STAKING.
 /// - INBOX_PROXY, SIGNAL_SERVICE: outputs of step 1.
-/// - ETNA_PROOF_VERIFIER, MAX_BATCH_BLOCKS, FORCED_INCLUSION_FEE_GWEI,
-///   FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD, PROTOCOL_FEE_RECIPIENT (DAO treasury).
+/// - ETNA_PROOF_VERIFIER, MAX_BATCH_BLOCKS.
 /// - GENESIS_BLOCK_HASH, GENESIS_STATE_ROOT: L2 block 0.
 /// - ETNA_FALLBACK_KEYS: comma-separated 33-byte compressed keys in hex, ascending.
-/// - ETNA_MIN_TOTAL_STAKE (token base units), FORCED_INCLUSION_DELAY (seconds).
+/// - ETNA_MIN_TOTAL_STAKE (token base units).
 /// - MAX_ANCHOR_AGE: seconds; must exceed the L1 finality delay plus 1,024 L2 blocks
 ///   (PARAM-11-5), which nothing on chain checks.
 /// - ETNA_UNSETTLED_LIMIT: optional U; defaults to `DEFAULT_UNSETTLED_LIMIT`.
@@ -155,9 +154,6 @@ contract DeployEtnaDevnet is Script {
             etnaStaking: etnaStaking,
             l2ChainId: l2ChainId,
             maxBatchBlocks: _envUint64("MAX_BATCH_BLOCKS"),
-            forcedInclusionFeeInGwei: _envUint64("FORCED_INCLUSION_FEE_GWEI"),
-            forcedInclusionFeeDoubleThreshold: _envUint64("FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD"),
-            protocolFeeRecipient: vm.envAddress("PROTOCOL_FEE_RECIPIENT"),
             unzenInbox: address(0),
             etnaForkTime: 0,
             originMultisig: address(0),
@@ -180,7 +176,6 @@ contract DeployEtnaDevnet is Script {
             genesisStateRoot: vm.envBytes32("GENESIS_STATE_ROOT"),
             fallbackKeys: _fallbackKeys(),
             minTotalStake: vm.envUint("ETNA_MIN_TOTAL_STAKE"),
-            forcedInclusionDelay: vm.envUint("FORCED_INCLUSION_DELAY"),
             maxAnchorAge: vm.envUint("MAX_ANCHOR_AGE")
         });
         return abi.encodeCall(EtnaInbox.init, (params));

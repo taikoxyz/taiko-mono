@@ -65,7 +65,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
 
         _assertCheckpoint(1, bytes32(uint256(101)));
         uint256 slot = _landingSlot(1);
-        assertEq(_inboxWord(slot), _landingWord1(0, 0, 0), "word 1: parent, generation, head");
+        assertEq(_inboxWord(slot), _landingWord1(0, 0), "word 1: parent, generation");
         assertEq(_inboxWord(slot + 1), bytes32(uint256(101)), "word 2: EL hash");
         assertEq(_inboxWord(slot + 2), bytes32(uint256(201)), "word 3: Comet hash");
         assertEq(_inboxWord(slot + 3), 0, "no fourth word");
@@ -73,7 +73,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
 
         _land(1, 2);
         _assertCheckpoint(2, bytes32(uint256(102)));
-        assertEq(_inboxWord(_landingSlot(2)), _landingWord1(1, 0, 0), "parent 1");
+        assertEq(_inboxWord(_landingSlot(2)), _landingWord1(1, 0), "parent 1");
     }
 
     /// @dev A competitor settles p + 1 first; the original (p, p + 3] still lands unchanged.
@@ -90,14 +90,14 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         IEtnaInbox.Landing memory atC = _inbox().landings(p + 1);
         assertEq(
             leaves[0],
-            LibEtnaLandStatement.cutLeaf(p + 1, atC.elHash, atC.cometHash, atC.head),
+            LibEtnaLandStatement.cutLeaf(p + 1, atC.elHash, atC.cometHash),
             "leaves[0] is cutLeaf(p + 1)"
         );
 
         landVerifier.setExpectedStatementHash(statement);
         assertEq(_land(original, leaves), statement, "the original statement");
         _assertCheckpoint(p + 3, bytes32(uint256(100 + p + 3)));
-        assertEq(_inboxWord(_landingSlot(p + 3)), _landingWord1(p + 1, 0, 0), "parent is c");
+        assertEq(_inboxWord(_landingSlot(p + 3)), _landingWord1(p + 1, 0), "parent is c");
     }
 
     function test_land_sameBatchFromEveryCheckpoint() external {
@@ -114,7 +114,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
             _assertCheckpoint(c, bytes32(uint256(100 + c)));
             assertEq(_land(batch, leaves), statement, "the same statement from every c");
             _assertCheckpoint(h, bytes32(uint256(100 + h)));
-            assertEq(_inboxWord(_landingSlot(h)), _landingWord1(c, 0, h / K), "parent is c");
+            assertEq(_inboxWord(_landingSlot(h)), _landingWord1(c, 0), "parent is c");
             vm.revertToState(beforeC);
         }
     }
@@ -201,7 +201,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
             assertEq(_inboxWord(_landingSlot(6) + w), 0, "record rolled back");
         }
         _assertCheckpoint(0, bytes32(uint256(100)));
-        _assertQueue(0, LEAN_FORCED_INCLUSIONS);
     }
 
     function test_land_LandsFirstBatch() external {
@@ -213,9 +212,8 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _land(input, leaves);
 
         _assertCheckpoint(6, bytes32(uint256(106)));
-        _assertLanding(6, _record(0, 0, 1, 6));
-        _assertLanding(0, _record(0, 0, 0, 0));
-        _assertQueue(1, LEAN_FORCED_INCLUSIONS);
+        _assertLanding(6, _record(0, 0, 6));
+        _assertLanding(0, _record(0, 0, 0));
         assertEq(_inboxWord(RECOVERY_GENERATION_SLOT), 0, "generation");
         ICheckpointStore.Checkpoint memory saved = signalService.getCheckpoint(6);
         assertEq(saved.blockNumber, 6, "signal height");
@@ -237,32 +235,9 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         landVerifier.setExpectedStatementHash(fromOrigin);
 
         assertEq(_land(input, leaves), fromOrigin, "statement over landings(0)");
-        _assertLanding(12, _record(6, 0, 2, 12));
+        _assertLanding(12, _record(6, 0, 12));
         _assertCheckpoint(12, bytes32(uint256(112)));
-        _assertQueue(2, LEAN_FORCED_INCLUSIONS);
-        _assertLanding(6, _record(0, 0, 1, 6));
-    }
-
-    /// @dev With four entries saved, landing (0, 6] consumes one and moves no ETH.
-    function test_land_DoesNotMoveFees() external {
-        uint256 fees = inboxProxy.balance;
-        fees += _saveForcedInclusions(1);
-        _assertQueue(0, 4);
-        assertEq(inboxProxy.balance, fees, "the Inbox holds every fee");
-        uint256 landerBefore = Bob.balance;
-        uint256 treasuryBefore = PROTOCOL_FEE_RECIPIENT.balance;
-
-        _land(0, 6);
-
-        _assertQueue(1, 4);
-        assertEq(inboxProxy.balance, fees, "fees stay in the Inbox");
-        assertEq(Bob.balance, landerBefore, "nothing to the lander");
-        assertEq(PROTOCOL_FEE_RECIPIENT.balance, treasuryBefore, "nothing to the treasury");
-        assertEq(
-            _inbox().getForcedInclusion(0).txHash,
-            keccak256(abi.encodePacked("forced", uint256(0))),
-            "the consumed entry is kept"
-        );
+        _assertLanding(6, _record(0, 0, 6));
     }
 
     // ---------------------------------------------------------------
@@ -291,7 +266,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _expectLandRevert(_input(0, 12), _leaves(0, 12), IEtnaInbox.InvalidRange.selector);
 
         _land(6, 12);
-        _assertLanding(12, _record(6, 1, 2, 12));
+        _assertLanding(12, _record(6, 1, 12));
         _expectLandRevert(_input(0, 18), _leaves(0, 18), IEtnaInbox.InvalidRange.selector);
     }
 
@@ -306,7 +281,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         IEtnaInbox.Landing memory near = IEtnaInbox.Landing({
             parentHeight: 0,
             generation: 0,
-            head: 0,
             elHash: keccak256("el near 2^48"),
             cometHash: keccak256("comet near 2^48")
         });
@@ -318,7 +292,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _assertCheckpoint(p, near.elHash);
 
         IEtnaInbox.LandInput memory input = _input(p, _TWO_POW_48 - 1);
-        input.forcedInclusionHead = 0;
         _land(input, _leaves(p, _TWO_POW_48 - 1));
         _assertCheckpoint(_TWO_POW_48 - 1, input.lastBlockHash);
         _assertLanding(
@@ -326,7 +299,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
             IEtnaInbox.Landing({
                 parentHeight: uint48(p),
                 generation: 0,
-                head: 0,
                 elHash: input.lastBlockHash,
                 cometHash: input.lastCometHash
             })
@@ -351,7 +323,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
 
         _upgradeWithMaxBatchBlocks(MAX_BATCH_BLOCKS);
         IEtnaInbox.LandInput memory input = _input(0, 1000);
-        input.forcedInclusionHead = LEAN_FORCED_INCLUSIONS;
         bytes32[] memory leaves = _leaves(0, 1000);
         assertEq(leaves.length, 999, "999 leaves");
         _land(input, leaves);
@@ -365,7 +336,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _upgradeWithMaxBatchBlocks(MAX_BATCH_BLOCKS_CAP);
         _setBlobCount(6);
         IEtnaInbox.LandInput memory input = _input(0, h);
-        input.forcedInclusionHead = LEAN_FORCED_INCLUSIONS;
         bytes32[] memory leaves = _leaves(0, h);
         assertEq(leaves.length, h - 1, "B - 1 leaves");
         bytes memory proof = new bytes(4096);
@@ -407,42 +377,27 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _expectLandRevert(_input(12, 18), new bytes32[](0), IEtnaInbox.ForeignGeneration.selector);
 
         _land(6, 18);
-        _assertLanding(18, _record(12, 1, 3, 18));
+        _assertLanding(18, _record(12, 1, 18));
     }
 
     // ---------------------------------------------------------------
     // Step 3: leaves
     // ---------------------------------------------------------------
 
-    /// @dev Unreachable through `land` and `recover`, so the queue head is planted.
-    function test_land_RevertWhen_ForcedInclusionHeadMismatch() external {
-        _land(0, 6);
-        _plantQueue(0, LEAN_FORCED_INCLUSIONS);
-        _expectLandRevert(
-            _input(6, 12), _leaves(6, 12), IEtnaInbox.ForcedInclusionHeadMismatch.selector
-        );
-        _plantQueue(2, LEAN_FORCED_INCLUSIONS);
-        _expectLandRevert(
-            _input(6, 12), _leaves(6, 12), IEtnaInbox.ForcedInclusionHeadMismatch.selector
-        );
-    }
-
     /// @dev The verifier rejects everything, so the leaf check must run before the proof.
     function test_land_RevertWhen_FrontierLeafDiffers() external {
         _land(0, 6);
         landVerifier.setRejects(true);
         IEtnaInbox.LandInput memory input = _input(0, 12);
-        (bytes32 el, bytes32 comet, uint256 head) = _cut(6);
+        (bytes32 el, bytes32 comet) = _cut(6);
         bytes32 wrong = bytes32(uint256(999));
         bytes32[] memory leaves = _leaves(0, 12);
 
-        leaves[5] = _leafOf(6, el, wrong, head);
+        leaves[5] = _leafOf(6, el, wrong);
         _expectLandRevert(input, leaves, IEtnaInbox.FrontierLeafMismatch.selector);
-        leaves[5] = _leafOf(6, wrong, comet, head);
+        leaves[5] = _leafOf(6, wrong, comet);
         _expectLandRevert(input, leaves, IEtnaInbox.FrontierLeafMismatch.selector);
-        leaves[5] = _leafOf(7, el, comet, head);
-        _expectLandRevert(input, leaves, IEtnaInbox.FrontierLeafMismatch.selector);
-        leaves[5] = _leafOf(6, el, comet, head + 1);
+        leaves[5] = _leafOf(7, el, comet);
         _expectLandRevert(input, leaves, IEtnaInbox.FrontierLeafMismatch.selector);
 
         leaves[5] = _leaf(6);
@@ -474,61 +429,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // Step 4: forced inclusion head
-    // ---------------------------------------------------------------
-
-    function test_land_RevertWhen_ForcedInclusionHeadOutOfBounds() external {
-        bytes32[] memory leaves = _leaves(6, 12);
-        _land(0, 6);
-        IEtnaInbox.LandInput memory input = _input(6, 12);
-
-        input.forcedInclusionHead = 0;
-        _expectLandRevert(input, leaves, IEtnaInbox.InvalidForcedInclusionHead.selector);
-        input.forcedInclusionHead = LEAN_FORCED_INCLUSIONS + 1;
-        _expectLandRevert(input, leaves, IEtnaInbox.InvalidForcedInclusionHead.selector);
-
-        uint256 beforeLanding = vm.snapshotState();
-        input.forcedInclusionHead = 1;
-        _land(input, leaves);
-        _assertQueue(1, LEAN_FORCED_INCLUSIONS);
-        vm.revertToState(beforeLanding);
-        input.forcedInclusionHead = LEAN_FORCED_INCLUSIONS;
-        _land(input, leaves);
-        _assertQueue(LEAN_FORCED_INCLUSIONS, LEAN_FORCED_INCLUSIONS);
-        vm.revertToState(beforeLanding);
-
-        // Beyond h - c = 6 with enough entries queued.
-        _saveForcedInclusions(5);
-        input.forcedInclusionHead = 8;
-        _expectLandRevert(input, leaves, IEtnaInbox.InvalidForcedInclusionHead.selector);
-        input.forcedInclusionHead = 7;
-        _land(input, leaves);
-        _assertQueue(7, 8);
-    }
-
-    /// @dev Proved from p = 0 with c = 6: bounded by h - c = 6, not h - p = 12.
-    function test_land_HeadAdvanceIsBoundedByHMinusC() external {
-        _saveForcedInclusions(7);
-        IEtnaInbox.LandInput memory first = _input(0, 6);
-        first.forcedInclusionHead = 0;
-        _land(first, _leaves(0, 6));
-        _assertQueue(0, 10);
-
-        IEtnaInbox.LandInput memory input = _input(0, 12);
-        (bytes32 el, bytes32 comet,) = _cut(6);
-        bytes32[] memory leaves = _leaves(0, 12);
-        leaves[5] = _leafOf(6, el, comet, 0);
-
-        input.forcedInclusionHead = 7;
-        _expectLandRevert(input, leaves, IEtnaInbox.InvalidForcedInclusionHead.selector);
-        input.forcedInclusionHead = 6;
-        _land(input, leaves);
-        _assertQueue(6, 10);
-        _assertLanding(12, _record(6, 0, 6, 12));
-    }
-
-    // ---------------------------------------------------------------
-    // Step 5: reference block and blobs
+    // Step 4: reference block and blobs
     // ---------------------------------------------------------------
 
     function test_land_ReadsTheReferenceFromBlockhash() external {
@@ -662,7 +563,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // Step 6: proof, atomicity, lock and calls
+    // Step 5: proof, atomicity, lock and calls
     // ---------------------------------------------------------------
 
     function test_land_RevertWhen_ProofRejected_RollsBackEverything() external {
@@ -671,10 +572,8 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _expectLandRevert(input, _leaves(0, 6), MockLandProofVerifier.ProofRejected.selector);
 
         _assertCheckpoint(0, bytes32(uint256(100)));
-        _assertQueue(0, LEAN_FORCED_INCLUSIONS);
         _assertLanding(
-            6,
-            IEtnaInbox.Landing({ parentHeight: 0, generation: 0, head: 0, elHash: 0, cometHash: 0 })
+            6, IEtnaInbox.Landing({ parentHeight: 0, generation: 0, elHash: 0, cometHash: 0 })
         );
         vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
         signalService.getCheckpoint(6);
@@ -772,11 +671,5 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     function _plantHistory(uint256 _number, bytes32 _hash) private {
         vm.etch(HISTORY_STORAGE, HISTORY_STORAGE_CODE);
         vm.store(HISTORY_STORAGE, bytes32(_number % 8191), _hash);
-    }
-
-    function _word(bytes memory _data, uint256 _i) private pure returns (bytes32 word_) {
-        assembly {
-            word_ := mload(add(_data, add(32, mul(_i, 32))))
-        }
     }
 }

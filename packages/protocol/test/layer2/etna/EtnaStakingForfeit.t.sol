@@ -279,8 +279,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
     // Seats
     // ---------------------------------------------------------------
 
-    /// @dev X's snapshot stays as X's block-start call wrote it; X + 1's call drops the record.
-    function test_forfeit_SeatChangesLiveRecordsAtNextCall() external {
+    function test_forfeit_SeatChangesImmediatelyAndPowerAtNextFullStore() external {
         assertEq(_register(_PK_B, Bob, 2 * MIN_STAKE), 1, "bond 1 in seat 1");
         _blockStart(0, 0);
         uint256 x = block.number;
@@ -296,10 +295,15 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         assertEq(_word(0), x, "height X");
 
         _blockStart(0, 0);
-        assertEq(_word(3), 0, "record 0 word 1 cleared at X + 1");
-        assertEq(_word(4), 0, "record 0 word 2 cleared at X + 1");
-        assertEq(_word(1), 2 * MIN_STAKE, "total without bond 0 at X + 1");
         assertEq(_word(0), x + 1, "height X + 1");
+        assertEq(bytes32(_word(3)), ckX, "forfeited key stays in the candidate");
+        assertEq(_word(1), 3 * MIN_STAKE, "forfeited stake stays in the total");
+
+        vm.roll(127);
+        _blockStart(0, 0);
+        assertEq(_word(3), 0, "record 0 word 1 cleared");
+        assertEq(_word(4), 0, "record 0 word 2 cleared");
+        assertEq(_word(1), 2 * MIN_STAKE, "total without bond 0");
     }
 
     /// @dev The lifetime flag is keyed by bond id, not seat.

@@ -78,17 +78,10 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         );
         vm.setEnv("L1_CHAIN_ID", vm.toString(block.chainid));
         vm.setEnv("MAX_BATCH_BLOCKS", vm.toString(MAX_BATCH_BLOCKS));
-        vm.setEnv("FORCED_INCLUSION_FEE_GWEI", vm.toString(FORCED_INCLUSION_FEE_GWEI));
-        vm.setEnv(
-            "FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD",
-            vm.toString(FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD)
-        );
-        vm.setEnv("PROTOCOL_FEE_RECIPIENT", vm.toString(PROTOCOL_FEE_RECIPIENT));
         vm.setEnv("GENESIS_BLOCK_HASH", vm.toString(GENESIS_BLOCK_HASH));
         vm.setEnv("GENESIS_STATE_ROOT", vm.toString(GENESIS_STATE_ROOT));
         vm.setEnv("ETNA_FALLBACK_KEYS", _hexKey(_defaultFallbackKeys()[0]));
         vm.setEnv("ETNA_MIN_TOTAL_STAKE", vm.toString(MIN_TOTAL_STAKE));
-        vm.setEnv("FORCED_INCLUSION_DELAY", vm.toString(FORCED_INCLUSION_DELAY));
         vm.setEnv("MAX_ANCHOR_AGE", vm.toString(MAX_ANCHOR_AGE));
     }
 
@@ -391,13 +384,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(_inbox.etnaStaking(), ETNA_STAKING, "EtnaStaking proxy");
         assertEq(_inbox.l2ChainId(), L2_CHAIN_ID, "L2 chain id");
         assertEq(_inbox.maxBatchBlocks(), MAX_BATCH_BLOCKS, "max batch blocks");
-        assertEq(_inbox.forcedInclusionFeeInGwei(), FORCED_INCLUSION_FEE_GWEI, "fee");
-        assertEq(
-            _inbox.forcedInclusionFeeDoubleThreshold(),
-            FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD,
-            "fee threshold"
-        );
-        assertEq(_inbox.protocolFeeRecipient(), PROTOCOL_FEE_RECIPIENT, "protocol fee recipient");
         assertEq(_inbox.unsettledLimit(), _deployment.DEFAULT_UNSETTLED_LIMIT(), "default U");
         assertEq(_inbox.unzenInbox(), address(0), "no Unzen Inbox");
         assertEq(_inbox.etnaForkTime(), 0, "no fork time");
@@ -411,7 +397,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(record.startBlockHash, GENESIS_BLOCK_HASH, "genesis hash");
         assertEq(record.startStateRoot, GENESIS_STATE_ROOT, "genesis state root");
         assertEq(_inbox.configHash(), _configHash(), "config hash");
-        assertEq(_inbox.forcedInclusionDelay(), FORCED_INCLUSION_DELAY, "forced inclusion delay");
         assertEq(_inbox.maxAnchorAge(), MAX_ANCHOR_AGE, "maximum anchor age");
         assertEq(_inbox.fallbackKeysHash(), DEFAULT_FALLBACK_KEYS_HASH, "fallback keys [K1]");
         assertEq(_inbox.origins(0).fallbackKeysHash, DEFAULT_FALLBACK_KEYS_HASH, "origins(0)");
@@ -429,8 +414,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
             lastBlockHash: keccak256("Etna L2 block 6"),
             lastCometHash: keccak256("Etna Comet block 6"),
             lastStateRoot: keccak256("Etna L2 state 6"),
-            l1ReferenceBlockNumber: block.number - 1,
-            forcedInclusionHead: 0
+            l1ReferenceBlockNumber: block.number - 1
         });
         bytes32[] memory blobs = new bytes32[](1);
         blobs[0] = bytes32((uint256(1) << 248) | 6);

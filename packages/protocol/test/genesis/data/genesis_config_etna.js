@@ -26,7 +26,7 @@ module.exports = Object.assign({}, base, {
     missLimit: "3600",
     missSlashBps: "1000",
     missReleaseLimit: "10800",
-    withdrawalDelay: "302402",
+    withdrawalDelay: "302529",
     unsettledLimit: "151200",
     evidenceWindowBlocks: "151200",
     slashBountyBps: "1000",

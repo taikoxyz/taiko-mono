@@ -31,12 +31,12 @@ abstract contract EtnaStakingOnBlockStartGasBase is EtnaStakingTestBase {
         }
     }
 
-    /// @dev Measures the next block's call with every bit set; all 128 bonds must be penalized.
+    /// @dev Measures the boundary block's call with every bit set; all 128 bonds must be penalized.
     function _measure(string memory _label, uint256 _stake) internal {
         bytes memory data =
             abi.encodeCall(IEtnaStaking.onBlockStart, (uint48(1), type(uint128).max));
         address target = address(staking);
-        vm.roll(block.number + 1);
+        vm.roll(128);
         vm.prank(SYSTEM_CALLER);
         (bool ok,) = target.call{ gas: FRAME_GAS }(data);
         uint256 gasUsed = vm.snapshotGasLastCall(_label);

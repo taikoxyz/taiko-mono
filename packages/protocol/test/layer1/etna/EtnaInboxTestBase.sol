@@ -64,9 +64,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
     uint256 internal constant FALLBACK_KEYS_SLOT = 275;
     uint256 internal constant FALLBACK_KEYS_HASH_SLOT = 278;
     uint256 internal constant MIN_TOTAL_STAKE_SLOT = 279;
-    uint256 internal constant FORCED_INCLUSION_QUEUE_SLOT = 280;
-    uint256 internal constant FORCED_INCLUSION_HEAD_TAIL_SLOT = 281;
-    uint256 internal constant FORCED_INCLUSION_CONFIG_SLOT = 282;
+    uint256 internal constant MAX_ANCHOR_AGE_SLOT = 282;
     uint256 internal constant RESERVED_SLOT_283 = 283;
     uint256 internal constant RESERVED_SLOT_284 = 284;
     uint256 internal constant LANDINGS_SLOT = 285;
@@ -88,10 +86,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
     uint64 internal constant UNSETTLED_LIMIT = 151_200;
     uint64 internal constant MAX_BATCH_BLOCKS = 1000;
     /// @dev PARAM-11-6.
-    uint64 internal constant MAX_BATCH_BLOCKS_CAP = 12_952;
-    uint64 internal constant FORCED_INCLUSION_FEE_GWEI = 10_000_000;
-    uint64 internal constant FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD = 50;
-    address internal constant PROTOCOL_FEE_RECIPIENT = address(0xfee);
+    uint64 internal constant MAX_BATCH_BLOCKS_CAP = 12_953;
     address internal constant REMOTE_SIGNAL_SERVICE = address(0xdead);
 
     // ---------------------------------------------------------------
@@ -100,11 +95,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
 
     bytes32 internal constant GENESIS_BLOCK_HASH = keccak256("Etna L2 genesis block");
     bytes32 internal constant GENESIS_STATE_ROOT = keccak256("Etna L2 genesis state");
-    uint256 internal constant FORCED_INCLUSION_DELAY = 1 hours;
     uint256 internal constant MAX_ANCHOR_AGE = 2 hours;
-    /// @dev The slot 282 word every origin record copies unless a test rewrites slot 282 first.
-    uint256 internal constant FORCED_INCLUSION_CONFIG_WORD =
-        FORCED_INCLUSION_DELAY | (MAX_ANCHOR_AGE << 48);
     /// @dev K1, the compressed key of private key 1.
     uint8 internal constant K1_PREFIX = 0x02;
     bytes32 internal constant K1_X =
@@ -193,9 +184,6 @@ abstract contract EtnaInboxTestBase is CommonTest {
             etnaStaking: ETNA_STAKING,
             l2ChainId: L2_CHAIN_ID,
             maxBatchBlocks: MAX_BATCH_BLOCKS,
-            forcedInclusionFeeInGwei: FORCED_INCLUSION_FEE_GWEI,
-            forcedInclusionFeeDoubleThreshold: FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD,
-            protocolFeeRecipient: PROTOCOL_FEE_RECIPIENT,
             unzenInbox: address(0),
             etnaForkTime: 0,
             originMultisig: address(0),
@@ -209,7 +197,6 @@ abstract contract EtnaInboxTestBase is CommonTest {
             genesisStateRoot: GENESIS_STATE_ROOT,
             fallbackKeys: _defaultFallbackKeys(),
             minTotalStake: MIN_TOTAL_STAKE,
-            forcedInclusionDelay: FORCED_INCLUSION_DELAY,
             maxAnchorAge: MAX_ANCHOR_AGE
         });
     }

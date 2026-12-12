@@ -62,11 +62,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         cfg.etnaStaking = address(0);
         vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
         _newInboxImpl(cfg);
-
-        cfg = _defaultConfig();
-        cfg.protocolFeeRecipient = address(0);
-        vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
-        _newInboxImpl(cfg);
     }
 
     function test_constructor_RevertWhen_L2ChainIdIsZero() external {
@@ -103,24 +98,12 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(_newInboxImpl(cfg).maxBatchBlocks(), MAX_BATCH_BLOCKS_CAP);
     }
 
-    /// @dev PARAM-11-6: with a 4 KiB proof and every byte at the EIP-7623 floor, B = 12,952 fits
+    /// @dev PARAM-11-6: with a 4 KiB proof and every byte at the EIP-7623 floor, B = 12,953 fits
     /// 2^24 and B + 1 does not. `EtnaInboxLandTest` shows the floor, not execution, sets the gas.
     function test_maxBatchBlocksLimit_FitsOneTransaction() external pure {
         assertEq(_landFloorGas(MAX_BATCH_BLOCKS_CAP - 1), 16_776_360, "floor at the cap");
         assertLt(_landFloorGas(MAX_BATCH_BLOCKS_CAP - 1), 2 ** 24, "the cap fits");
         assertGt(_landFloorGas(MAX_BATCH_BLOCKS_CAP), 2 ** 24, "one more block does not");
-    }
-
-    function test_constructor_RevertWhen_ForcedInclusionFeeOrThresholdIsZero() external {
-        IEtnaInbox.Config memory cfg = _defaultConfig();
-        cfg.forcedInclusionFeeInGwei = 0;
-        vm.expectRevert(IEtnaInbox.ForcedInclusionFeeZero.selector);
-        _newInboxImpl(cfg);
-
-        cfg = _defaultConfig();
-        cfg.forcedInclusionFeeDoubleThreshold = 0;
-        vm.expectRevert(IEtnaInbox.ForcedInclusionFeeDoubleThresholdZero.selector);
-        _newInboxImpl(cfg);
     }
 
     // ---------------------------------------------------------------
@@ -194,14 +177,13 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(bytes32(_load(278)), IEtnaInbox(inboxProxy).fallbackKeysHash(), "278 view");
         assertEq(_load(279), _defaultInitParams().minTotalStake, "279");
         assertEq(_load(279), IEtnaInbox(inboxProxy).minTotalStake(), "279 view");
-        assertEq(_load(FORCED_INCLUSION_HEAD_TAIL_SLOT), 0, "281");
-        assertEq(_load(FORCED_INCLUSION_CONFIG_SLOT), 3600 | 7200 << 48, "282");
+        assertEq(_load(MAX_ANCHOR_AGE_SLOT), MAX_ANCHOR_AGE, "282");
         assertEq(_load(RESERVED_SLOT_284), 0, "284");
         for (uint256 slot = 251; slot < 301; ++slot) {
             if (slot == INITIALIZATION_STATUS_SLOT || slot == CONFIG_HASH_SLOT) continue;
             if (slot >= LAST_CHECKPOINT_HASH_SLOT && slot <= FALLBACK_KEYS_SLOT) continue;
             if (slot == FALLBACK_KEYS_HASH_SLOT || slot == MIN_TOTAL_STAKE_SLOT) continue;
-            if (slot == FORCED_INCLUSION_CONFIG_SLOT) continue;
+            if (slot == MAX_ANCHOR_AGE_SLOT) continue;
             assertEq(_load(slot), 0, string.concat("slot ", vm.toString(slot)));
         }
         // `reinitializer(2)`: the bootstrap's `initializer` left version 1.
@@ -211,7 +193,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         IEtnaInbox.Landing memory landing = inbox.landings(0);
         assertEq(landing.parentHeight, 0, "landings(0).parentHeight");
         assertEq(landing.generation, 0, "landings(0).generation");
-        assertEq(landing.head, 0, "landings(0).head");
         assertEq(landing.elHash, GENESIS_BLOCK_HASH, "landings(0).elHash");
         assertEq(landing.cometHash, 0, "landings(0).cometHash");
         assertEq(
@@ -226,21 +207,12 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(origin.l1BlockNumber, l1Block, "origins(0).l1BlockNumber");
         assertEq(origin.l1Timestamp, block.timestamp, "origins(0).l1Timestamp");
         assertEq(origin.fallbackKeysHash, keysHash, "origins(0).fallbackKeysHash");
-        assertEq(
-            origin.forcedInclusionConfig.forcedInclusionDelay,
-            3600,
-            "origins(0).forcedInclusionConfig.forcedInclusionDelay"
-        );
-        assertEq(
-            origin.forcedInclusionConfig.maxAnchorAge,
-            7200,
-            "origins(0).forcedInclusionConfig.maxAnchorAge"
-        );
+        assertEq(origin.maxAnchorAge, 7200, "origins(0).maxAnchorAge");
         assertEq(
             vm.load(
                 inboxProxy, bytes32(uint256(keccak256(abi.encode(uint256(0), ORIGINS_SLOT))) + 4)
             ),
-            bytes32(_load(FORCED_INCLUSION_CONFIG_SLOT)),
+            bytes32(_load(MAX_ANCHOR_AGE_SLOT)),
             "origins(0) word 5 is the slot 282 word"
         );
         assertEq(inbox.generationStartHeight(), 0, "generationStartHeight");
@@ -280,6 +252,30 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertTrue(IEtnaInbox(inboxProxy).isInitialized(), "initialized by the owner");
     }
 
+    function test_inbox_rejectsEther() external {
+        _upgradeAndInit(inboxImpl, _defaultInitParams());
+        IEtnaInbox.LandInput memory input;
+        _assertRejectsEther(abi.encodeCall(IEtnaInbox.land, (input, new bytes32[](0), "")), "land");
+        _assertRejectsEther(
+            abi.encodeCall(IEtnaInbox.recover, (0, 0, 0, type(uint256).max, 0)), "recover"
+        );
+        _assertRejectsEther(abi.encodeCall(IEtnaInbox.setOrigin, (1)), "setOrigin");
+        _assertRejectsEther(abi.encodeCall(IEtnaInbox.scheduleRules, (0, 1, 0)), "scheduleRules");
+        _assertRejectsEther(abi.encodeCall(IEtnaInbox.scheduleStop, (0, 0)), "scheduleStop");
+        _assertRejectsEther("", "plain transfer");
+        _assertRejectsEther(hex"deadbeef", "unknown selector");
+
+        EtnaInbox newImpl = _newInboxImpl(_defaultConfig());
+        bytes memory call = abi.encodeCall(IEtnaInbox.isInitialized, ());
+        vm.expectRevert(IEtnaInbox.EtherNotAccepted.selector);
+        EssentialContract(inboxProxy).upgradeToAndCall{ value: 1 }(address(newImpl), call);
+        assertEq(EssentialContract(inboxProxy).impl(), address(inboxImpl), "implementation kept");
+        assertEq(inboxProxy.balance, 0, "no ETH kept");
+
+        EssentialContract(inboxProxy).upgradeToAndCall(address(newImpl), call);
+        assertEq(EssentialContract(inboxProxy).impl(), address(newImpl), "upgraded");
+    }
+
     function test_init_RevertWhen_ImplementationIsCalledDirectly() external {
         vm.expectRevert("Initializable: contract is already initialized");
         inboxImpl.init(_defaultInitParams());
@@ -297,18 +293,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         _upgradeAndInit(newImpl, params);
 
         assertEq(bytes32(_load(LAST_CHECKPOINT_HASH_SLOT)), GENESIS_BLOCK_HASH, "genesis kept");
-    }
-
-    function test_init_RevertWhen_ForcedInclusionDelayZeroOrWide() external {
-        IEtnaInbox.InitParams memory params = _defaultInitParams();
-        params.forcedInclusionDelay = 0;
-        _assertInitRejects(params, IEtnaInbox.InvalidForcedInclusionDelay.selector);
-        params.forcedInclusionDelay = _TWO_POW_48;
-        _assertInitRejects(params, IEtnaInbox.InvalidForcedInclusionDelay.selector);
-        params.forcedInclusionDelay = 1;
-        _assertInitAccepts(params);
-        params.forcedInclusionDelay = _TWO_POW_48 - 1;
-        _assertInitAccepts(params);
     }
 
     function test_init_RevertWhen_MaxAnchorAgeOutOfRange() external {
@@ -378,7 +362,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertTrue(IEtnaInbox(inboxProxy).isInitialized(), "initialized after the fix");
     }
 
-    /// @dev Spec 7.1.
     function test_init_RevertWhen_EtherSent() external {
         address bootstrap = EssentialContract(inboxProxy).impl();
         bytes memory initCall = abi.encodeCall(EtnaInbox.init, (_defaultInitParams()));
@@ -424,7 +407,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         IEtnaInbox inbox = IEtnaInbox(inboxProxy);
         assertTrue(inbox.isInitialized(), "initialized");
         assertEq(inbox.configHash(), _DEFAULT_CONFIG_HASH, "config hash");
-        assertEq(inbox.forcedInclusionDelay(), _params.forcedInclusionDelay, "delay");
         assertEq(inbox.maxAnchorAge(), _params.maxAnchorAge, "max anchor age");
         assertEq(inbox.minTotalStake(), _params.minTotalStake, "minTotalStake");
         assertEq(
@@ -437,5 +419,12 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
 
     function _load(uint256 _slot) private view returns (uint256) {
         return uint256(vm.load(inboxProxy, bytes32(_slot)));
+    }
+
+    function _assertRejectsEther(bytes memory _data, string memory _entryPoint) private {
+        (bool ok, bytes memory reason) = inboxProxy.call{ value: 1 }(_data);
+        assertFalse(ok, _entryPoint);
+        assertEq(reason.length, 0, string.concat(_entryPoint, ": nonpayable"));
+        assertEq(inboxProxy.balance, 0, string.concat(_entryPoint, ": no ETH kept"));
     }
 }

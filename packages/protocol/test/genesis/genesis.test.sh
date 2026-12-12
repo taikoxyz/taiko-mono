@@ -204,8 +204,8 @@ echo ""
 echo "Testing the genesis generator's Etna configuration checks..."
 
 expectGeneratorRejects "usesBeaconRoots must be a boolean" 'delete config.usesBeaconRoots;'
-expectGeneratorRejects "etna.withdrawalDelay 302401 is below" \
-  'config.etna.withdrawalDelay = "302401";'
+expectGeneratorRejects "etna.withdrawalDelay 302528 is below" \
+  'config.etna.withdrawalDelay = "302528";'
 expectGeneratorRejects "etna.premint needs etna.devnet true" 'config.etna.devnet = false;'
 expectGeneratorRejects "etna.devnet is refused on chain 167000" 'config.chainId = 167000;'
 expectGeneratorRejects "etna.premint totals 1000000000000000000000000001" \

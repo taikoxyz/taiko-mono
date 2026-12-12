@@ -22,7 +22,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
 
     uint256 private constant _FRAME_GAS = 30_000_000;
 
-    /// @dev Fixed staking words T to T + 398: snapshot, seats, miss counts, bitmap, generation.
+    /// @dev Fixed staking words through T + 398, including the generation and full store height.
     uint256 private constant _FIXED_WORDS = 399;
 
     /// @dev Snapshot words T to T + 258: the height, the total and the records.
@@ -72,7 +72,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         assertEq(staking.lastGeneration(), type(uint48).max, "the largest generation");
         _blockStart(0, 0);
         assertEq(staking.lastGeneration(), 0, "zero");
-        assertEq(_word(398), 1, "the occupancy bitmap shares the generation's word");
+        assertEq(uint128(_word(398)), 1, "occupancy bitmap");
         _assertBondInSeat(0, true, 0, "seat kept");
     }
 
@@ -80,7 +80,6 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
     // Miss counting
     // ---------------------------------------------------------------
 
-    /// @dev The records name the new bond only from the next block-start call.
     function test_onBlockStart_SeatVacatedAndRetakenInTheParentCarriesNoOldMisses() external {
         for (uint256 pk = 11; pk < 15; ++pk) {
             _register(pk, Bob, _M);
@@ -103,7 +102,10 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
 
         _blockStart(0, 0);
         assertEq(staking.missCount(4), 0, "a clear bit leaves count 0");
-        _assertRecord(4, _K2, _M / VP_UNIT, "record 4 holds B after the next call");
+        _assertRecord(4, _K1, _M / VP_UNIT, "record 4 still holds A");
+        vm.roll(127);
+        _blockStart(0, 0);
+        _assertRecord(4, _K2, _M / VP_UNIT, "record 4 holds B at the boundary");
         assertEq(bytes32(_word(3 + 2 * 4)), xB, "record 4 word 1 is B's X");
         _blockStart(0, 1 << 4);
         assertEq(staking.missCount(4), 1, "B's own first miss");
@@ -122,6 +124,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         uint256 a = _register(_K1, Bob, 10 * _M);
         uint256 b = _register(_K2, Carol, 10 * _M + 1);
         uint256 c = _register(_K3, David, 2 * _M);
+        vm.roll(128 - 10);
         for (uint256 i; i < 9; ++i) {
             _blockStart(0, 0x3);
         }
@@ -238,6 +241,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         staking = _deploy(cfg);
         uint256 a = _register(_K1, Bob, 19 * _M / 10);
         _register(_K2, Carol, _M);
+        vm.roll(126);
         _blockStart(1, 0);
         bytes32[] memory recordsBefore = _words(3, 2 * N_MAX);
         _assertRecord(0, _K1, 1, "record 0 at power 1 in H - 1");
@@ -273,6 +277,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         _deployMissLimits(10, 30);
         uint256 a = _register(_K1, Bob, 10 * _M);
         uint256 b = _register(_K2, Carol, 2 * _M);
+        vm.roll(128 - 30);
         _blockStarts(29, 1);
         uint256 stake = 10 * _M - _M - 9 * _M / 10;
         assertEq(staking.bondAt(a).effStake, stake, "penalized at 10 and 20");
@@ -387,10 +392,10 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         _assertSeatOfBond(b, true, 1, "B kept");
     }
 
-    /// @dev H's snapshot is already written, so the top-up shows only at H + 1.
     function test_onBlockStart_TopUpInTheReleasingBlockReachesTheNextSnapshot() external {
         _deployMissLimits(10, 30);
         uint256 a = _register(_K1, Bob, 10 * _M);
+        vm.roll(128 - 30);
         _blockStarts(30, 1);
         _assertSeatOfBond(a, false, 0, "released in H's call");
         _assertSnapshotEmpty("H's snapshot");
@@ -403,8 +408,11 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
 
         uint256 stake = staking.bondAt(a).effStake;
         _blockStart(1, 0);
-        _assertRecord(0, _K1, stake / VP_UNIT, "record 0 holds A at H + 1");
-        assertEq(_word(1), stake, "the total at H + 1");
+        _assertSnapshotEmpty("still absent in the next block");
+        vm.roll(255);
+        _blockStart(1, 0);
+        _assertRecord(0, _K1, stake / VP_UNIT, "record 0 holds A at the next full store");
+        assertEq(_word(1), stake, "the total at the next full store");
     }
 
     /// @dev H's post-state maps A's key to no seat, so A's further misses set no bit at H + 1.
@@ -425,7 +433,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         _blockStart(1, 0);
         assertEq(staking.missCount(4), 0, "no miss of A reaches B");
         assertEq(staking.bondAt(b).effStake, _M, "B is charged nothing");
-        _assertRecord(4, _K2, _M / VP_UNIT, "record 4 holds B");
+        _assertRecord(4, _K1, 10 * _M / VP_UNIT, "A still holds the candidate power");
         _blockStart(1, 1 << 4);
         assertEq(staking.missCount(4), 1, "B's own first miss");
     }
@@ -455,14 +463,16 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         _assertSnapshotEmpty("a contract with no bond");
 
         uint256 a = _register(_K1, Bob, _M);
+        vm.roll(127);
         _blockStart(0, 0);
         assertEq(_word(1), _M, "one bond");
         _requestExit(a);
+        vm.roll(255);
         _blockStart(0, 0);
         _assertSnapshotEmpty("after the only bond exits");
     }
 
-    function test_onBlockStart_TransactionsReachTheSnapshotAtTheNextCall() external {
+    function test_onBlockStart_TransactionsWaitForTheNextFullStore() external {
         uint256 a = _register(_K1, Bob, _M);
         uint256 b = _register(_K2, Carol, _M);
         _blockStart(0, 0);
@@ -473,9 +483,35 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         assertEq(_words(0, _SNAPSHOT_WORDS), atX, "X's transactions leave X's snapshot");
 
         _blockStart(0, 0);
-        _assertRecord(0, _K1, _M / VP_UNIT + 3, "the top-up at X + 1");
-        _assertEmptyRecord(1, "the exit at X + 1");
-        assertEq(_word(1), _M + 3 * VP_UNIT, "the total at X + 1");
+        assertEq(_word(0), block.number, "each successful call stamps the height");
+        assertEq(_word(1), 2 * _M, "the total waits");
+        _assertRecord(0, _K1, _M / VP_UNIT, "old power");
+        _assertRecord(1, _K2, _M / VP_UNIT, "exited member");
+        vm.roll(127);
+        _blockStart(0, 0);
+        _assertRecord(0, _K1, _M / VP_UNIT + 3, "the top-up at 128");
+        _assertEmptyRecord(1, "the exit at 128");
+        assertEq(_word(1), _M + 3 * VP_UNIT, "the total at 128");
+    }
+
+    function test_onBlockStart_RetriesFailedBoundaryWithoutShiftingTheNextOne() external {
+        uint256 a = _register(_K1, Bob, _M);
+        vm.roll(126);
+        _blockStart(0, 0);
+        _topUp(a, VP_UNIT);
+        _assertBlockStartFailsWithoutChange(0, 0, 1000);
+        assertEq(_word(0), 127, "failed boundary");
+        _topUp(a, VP_UNIT);
+        _blockStart(0, 0);
+        assertEq(_word(0), 129, "successful retry");
+        _assertRecord(0, _K1, _M / VP_UNIT + 2, "retry sees the latest stake");
+
+        _requestExit(a);
+        vm.roll(254);
+        _blockStart(0, 0);
+        _assertRecord(0, _K1, _M / VP_UNIT + 2, "still present at 255");
+        _blockStart(0, 0);
+        _assertSnapshotEmpty("absolute boundary at 256");
     }
 
     function test_snapshot_ReturnsTheWholeHeightWordAndOccupiedRecords() external {
@@ -588,6 +624,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
 
         _blockStart(2, 1 << 1);
         assertEq(staking.missCount(1), 1, "D's own first miss");
+        _assertRecord(1, _K9, _M / VP_UNIT, "new generation retries the full store");
     }
 
     // ---------------------------------------------------------------

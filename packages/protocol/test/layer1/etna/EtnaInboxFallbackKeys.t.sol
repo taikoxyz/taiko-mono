@@ -21,10 +21,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     bytes32 private constant _MIN_TOTAL_STAKE_UPDATED =
         0xfd570c3cd5a2dd2e25a4647876d87fd36c533b77efb87ca66499f6cec64a25a1;
 
-    /// @dev keccak256("Recovered(uint48,uint256,uint256,uint256,bytes32,uint256[])").
-    bytes32 private constant _RECOVERED =
-        0x2fa5000c19d2065a9cdcfe817f524045106390f8c8e86dd3621fb190e273b16a;
-
     /// @dev The spec's literal hash of [K1].
     bytes32 private constant _HASH_K1 =
         0x9dd1f7298a08cbe8d9579af09f0c713fc35137e6c534a74f8c439b63252f046f;
@@ -326,14 +322,10 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     function _recoverAfterSettingK2() private returns (bytes32 hash_) {
         _inbox().setFallbackKeys(_list(2));
         hash_ = _inbox().fallbackKeysHash();
-        uint256[] memory none = new uint256[](0);
 
         vm.expectEmit(inboxProxy);
-        emit IEtnaInbox.Recovered(1, 0, block.number, block.timestamp, hash_, none);
-        vm.recordLogs();
-        _inbox().recover(0, 0, 0, type(uint256).max, none, 0);
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        assertEq(logs[0].topics[0], _RECOVERED, "Recovered topic0");
+        emit IEtnaInbox.Recovered(1, 0, block.number, block.timestamp, hash_);
+        _inbox().recover(0, 0, 0, type(uint256).max, 0);
     }
 
     function _expectSetFallbackKeysRevert(

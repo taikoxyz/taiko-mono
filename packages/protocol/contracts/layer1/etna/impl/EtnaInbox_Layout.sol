@@ -29,8 +29,8 @@ pragma solidity ^0.8.26;
 //   __reserved276                  | uint256[2]                                         | Slot: 276  | Offset: 0    | Bytes: 64  
 //   _fallbackKeysHash              | bytes32                                            | Slot: 278  | Offset: 0    | Bytes: 32  
 //   _minTotalStake                 | uint256                                            | Slot: 279  | Offset: 0    | Bytes: 32  
-//   _forcedInclusions              | struct LibEtnaForcedInclusion.Storage              | Slot: 280  | Offset: 0    | Bytes: 64  
-//   _forcedInclusionConfig         | struct IEtnaInbox.ForcedInclusionConfig            | Slot: 282  | Offset: 0    | Bytes: 32  
+//   __reserved280                  | uint256[2]                                         | Slot: 280  | Offset: 0    | Bytes: 64  
+//   _maxAnchorAge                  | uint48                                             | Slot: 282  | Offset: 0    | Bytes: 6   
 //   __reserved283                  | uint256[2]                                         | Slot: 283  | Offset: 0    | Bytes: 64  
 //   _landings                      | mapping(uint256 => struct IEtnaInbox.Landing)      | Slot: 285  | Offset: 0    | Bytes: 32  
 //   __reserved286                  | uint256[4]                                         | Slot: 286  | Offset: 0    | Bytes: 128 

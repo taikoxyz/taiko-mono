@@ -37,10 +37,8 @@ abstract contract EtnaInboxGasBase is EtnaLandTestBase {
         _assertCheckpoint(_h, bytes32(100 + _h));
     }
 
-    /// @dev Saves the forced inclusions `(_p, _h]` needs and binds the verifier to its statement.
+    /// @dev Binds the verifier to its statement.
     function _bindStatement(uint256 _p, uint256 _h) internal {
-        (, uint48 tail) = _inbox().getForcedInclusionState();
-        if (tail < _h / K) _saveForcedInclusions(_h / K - tail);
         IEtnaInbox.LandInput memory input = _input(_p, _h);
         landVerifier.setExpectedStatementHash(
             _statement(input, _inbox().landings(_p), _cutHash(input, _leaves(_p, _h)))
@@ -60,8 +58,6 @@ abstract contract EtnaInboxGasBase is EtnaLandTestBase {
         _snapshotLastCall(_label);
 
         _assertCheckpoint(_h, bytes32(100 + _h));
-        (uint48 head,) = _inbox().getForcedInclusionState();
-        assertEq(head, _h / K, "queue head");
         assertEq(_inbox().landings(_h).parentHeight, checkpointBefore, "settled on c");
     }
 }
@@ -112,28 +108,22 @@ contract EtnaInboxLand3600BlocksGasTest is EtnaInboxGasBase {
 }
 
 /// @title EtnaInboxRecoverGasTest
-/// @notice The owner's recovery at c = 6 blanking queued forced inclusion 2.
+/// @notice The owner's recovery at c = 6.
 contract EtnaInboxRecoverGasTest is EtnaInboxGasBase {
-    uint256[] internal fiToClear;
-
     function setUp() public override {
         super.setUp();
         _landHonestly(0, 6);
         vm.roll(block.number + 1);
 
-        fiToClear.push(2);
         assertEq(_inbox().owner(), address(this), "this test is the owner");
-        _assertQueue(1, LEAN_FORCED_INCLUSIONS);
     }
 
-    function test_gas_RecoverWithOneBlank() external {
+    function test_gas_Recover() external {
         EtnaInbox target = EtnaInbox(inboxProxy);
-        uint256[] memory blanks = fiToClear;
-        target.recover(0, 6, 0, type(uint256).max, blanks, 0);
-        _snapshotLastCall("recover_1_blank");
+        target.recover(0, 6, 0, type(uint256).max, 0);
+        _snapshotLastCall("recover");
 
         assertEq(_inbox().recoveryGeneration(), 1, "generation");
-        assertEq(_inbox().getForcedInclusion(2).txHash, keccak256(""), "blanked");
     }
 }
 
@@ -145,8 +135,6 @@ contract EtnaInboxRecoverGasTest is EtnaInboxGasBase {
 abstract contract EtnaTxGasCapBase is Test {
     uint256 internal constant TX_GAS_CAP = 2 ** 24;
 
-    /// @dev Rounded up from the costliest DAO path step on a mainnet fork at block 26,460,000: the
-    /// Emergency Multisig's 16-blank recovery adds 7,163,187 to the controller-only transaction.
     uint256 internal constant DAO_PATH_EXTRA = 7_250_000;
 
     /// @dev Execution gas left by a 2^24 limit after the intrinsic cost (21,000 + 4 per token).
@@ -204,31 +192,16 @@ abstract contract EtnaTxGasCapBase is Test {
 
 /// @title EtnaFallbackRecoveryGasBase
 /// @notice The DAO recovery that sets 128 fallback keys (the most a list holds), then recovers at
-/// c = 6 blanking none or all `FI_TO_CLEAR_MEASURED` queued forced inclusions. Shared with
-/// `EtnaRecoveryDaoPathGas.t.sol`.
+/// c = 6.
 abstract contract EtnaFallbackRecoveryGasBase is EtnaInboxGasBase, EtnaTxGasCapBase {
-    /// @dev The longest blank list measured, and the number of forced inclusions queued.
-    uint256 internal constant FI_TO_CLEAR_MEASURED = 16;
-
     function setUp() public virtual override {
         super.setUp();
         _landHonestly(0, 6);
-        (uint48 head, uint48 tail) = _inbox().getForcedInclusionState();
-        _saveForcedInclusions(head + FI_TO_CLEAR_MEASURED - tail);
-        _assertQueue(head, head + FI_TO_CLEAR_MEASURED);
     }
 
     /// @dev Reads the Inbox, so only `setUp` calls it (the measured call must find slots cold).
-    function _recoveryActions(uint256 _blanks)
-        internal
-        returns (Controller.Action[] memory actions_)
-    {
+    function _recoveryActions() internal returns (Controller.Action[] memory actions_) {
         EtnaInbox inbox = _inbox();
-        (uint48 head,) = inbox.getForcedInclusionState();
-        uint256[] memory fiToClear = new uint256[](_blanks);
-        for (uint256 i; i < _blanks; ++i) {
-            fiToClear[i] = head + i;
-        }
         actions_ = new Controller.Action[](2);
         actions_[0] = Controller.Action({
             target: inboxProxy,
@@ -245,28 +218,18 @@ abstract contract EtnaFallbackRecoveryGasBase is EtnaInboxGasBase, EtnaTxGasCapB
                     inbox.lastCheckpoint().height,
                     inbox.recoveryNonce(),
                     type(uint256).max,
-                    fiToClear,
                     0
                 )
             )
         });
     }
 
-    function _assertRecovered(uint256 _blanks) internal {
+    function _assertRecovered() internal {
         bytes32 keysHash = _fallbackKeysHash(_sortedKeys(128));
         EtnaInbox inbox = _inbox();
         assertEq(inbox.recoveryGeneration(), 1, "recovered");
         assertEq(inbox.fallbackKeysHash(), keysHash, "the 128 keys");
         assertEq(inbox.origins(1).fallbackKeysHash, keysHash, "the new origin records them");
-        (uint48 head, uint48 tail) = inbox.getForcedInclusionState();
-        assertEq(tail - head, FI_TO_CLEAR_MEASURED, "the queue kept");
-        for (uint48 i = head; i < tail; ++i) {
-            assertEq(
-                inbox.getForcedInclusion(i).txHash == keccak256(""),
-                i < head + _blanks,
-                "only the listed entries blanked"
-            );
-        }
     }
 }
 
@@ -276,8 +239,7 @@ abstract contract EtnaFallbackRecoveryGasBase is EtnaInboxGasBase, EtnaTxGasCapB
 contract EtnaInboxFallbackRecoveryGasTest is EtnaFallbackRecoveryGasBase {
     MainnetDAOController internal controller;
 
-    bytes internal noBlankData;
-    bytes internal sixteenBlanksData;
+    bytes internal recoveryData;
 
     function setUp() public override {
         super.setUp();
@@ -293,42 +255,22 @@ contract EtnaInboxFallbackRecoveryGasTest is EtnaFallbackRecoveryGasBase {
         controller.acceptOwnershipOf(inboxProxy);
         assertEq(_inbox().owner(), address(controller), "the controller owns the Inbox");
 
-        noBlankData = _executeCall(0);
-        sixteenBlanksData = _executeCall(FI_TO_CLEAR_MEASURED);
+        recoveryData =
+            abi.encodeCall(MainnetDAOController.execute, (abi.encode(_recoveryActions())));
     }
 
-    function test_gas_Set128FallbackKeysThenRecoverThroughTheControllerWithNoBlank() external {
-        _measureRecovery("controller_set_128_keys_recover_no_blank", noBlankData, 0);
-    }
-
-    function test_gas_Set128FallbackKeysThenRecoverThroughTheControllerWithSixteenBlanks()
-        external
-    {
-        _measureRecovery(
-            "controller_set_128_keys_recover_16_blanks", sixteenBlanksData, FI_TO_CLEAR_MEASURED
-        );
-    }
-
-    function _executeCall(uint256 _blanks) private returns (bytes memory) {
-        return abi.encodeCall(MainnetDAOController.execute, (abi.encode(_recoveryActions(_blanks))));
-    }
-
-    function _measureRecovery(
-        string memory _label,
-        bytes memory _data,
-        uint256 _blanks
-    )
-        private
-    {
+    function test_gas_Set128FallbackKeysThenRecoverThroughTheController() external {
+        string memory label = "controller_set_128_keys_recover";
+        bytes memory data = recoveryData;
         address target = address(controller);
-        uint256 budget = _executionBudget(_data);
-        (bool ok,) = target.call{ gas: budget }(_data);
-        uint256 gasUsed = vm.snapshotGasLastCall(_label);
+        uint256 budget = _executionBudget(data);
+        (bool ok,) = target.call{ gas: budget }(data);
+        uint256 gasUsed = vm.snapshotGasLastCall(label);
 
         assertTrue(ok, "succeeds with a 2^24 gas limit");
-        emit log_named_uint(_label, gasUsed);
-        _assertFitsTxGasCapThroughTheDao(_label, _data, gasUsed);
-        _assertRecovered(_blanks);
+        emit log_named_uint(label, gasUsed);
+        _assertFitsTxGasCapThroughTheDao(label, data, gasUsed);
+        _assertRecovered();
     }
 }
 

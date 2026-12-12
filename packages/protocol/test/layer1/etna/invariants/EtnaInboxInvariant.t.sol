@@ -14,16 +14,11 @@ import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 /// forge-config: default.invariant.depth = 50
 /// forge-config: default.invariant.fail_on_revert = true
 contract EtnaInboxInvariantTest is EtnaInboxTestBase {
-    /// @dev Height step; 1 since a landing may end at any height above the checkpoint.
-    uint256 internal constant K = 1;
-
     /// @dev High enough that EIP-2935 references of up to 8191 blocks exist.
     uint256 internal constant L1_HEAD = 20_000;
 
     /// @dev Small, so landings reach back over several checkpoints.
     uint64 internal constant BATCH_LIMIT = 64;
-
-    bytes32 internal constant BLANK_TX_HASH = keccak256("");
 
     EtnaInbox internal inbox;
     EtnaInboxHandler internal handler;
@@ -55,36 +50,26 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
                 owner: address(this),
                 l2ChainId: L2_CHAIN_ID,
                 maxBatchBlocks: BATCH_LIMIT,
-                forcedInclusionFeeInGwei: FORCED_INCLUSION_FEE_GWEI,
-                forcedInclusionFeeDoubleThreshold: FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD,
                 configHash: configHash,
                 genesisBlockHash: GENESIS_BLOCK_HASH,
                 genesisStateRoot: GENESIS_STATE_ROOT,
                 fallbackKeys: _defaultFallbackKeys(),
                 minTotalStake: MIN_TOTAL_STAKE,
-                forcedInclusionConfig: IEtnaInbox.ForcedInclusionConfig({
-                    forcedInclusionDelay: uint48(FORCED_INCLUSION_DELAY),
-                    maxAnchorAge: uint48(MAX_ANCHOR_AGE)
-                }),
+                maxAnchorAge: uint48(MAX_ANCHOR_AGE),
                 keyPool: _sortedKeys(8)
             })
         );
 
-        bytes4[] memory selectors = new bytes4[](10);
-        selectors[0] = EtnaInboxHandler.saveForcedInclusion.selector;
-        selectors[1] = EtnaInboxHandler.land.selector;
-        selectors[2] = EtnaInboxHandler.recover.selector;
-        selectors[3] = EtnaInboxHandler.sweep.selector;
-        selectors[4] = EtnaInboxHandler.forceEther.selector;
-        selectors[5] = EtnaInboxHandler.advanceBlocks.selector;
-        selectors[6] = EtnaInboxHandler.invalidateRecoveryNonce.selector;
-        selectors[7] = EtnaInboxHandler.setFallbackKeys.selector;
-        selectors[8] = EtnaInboxHandler.setMinTotalStake.selector;
-        selectors[9] = EtnaInboxHandler.rewriteForcedInclusionConfig.selector;
+        bytes4[] memory selectors = new bytes4[](7);
+        selectors[0] = EtnaInboxHandler.land.selector;
+        selectors[1] = EtnaInboxHandler.recover.selector;
+        selectors[2] = EtnaInboxHandler.advanceBlocks.selector;
+        selectors[3] = EtnaInboxHandler.invalidateRecoveryNonce.selector;
+        selectors[4] = EtnaInboxHandler.setFallbackKeys.selector;
+        selectors[5] = EtnaInboxHandler.setMinTotalStake.selector;
+        selectors[6] = EtnaInboxHandler.rewriteMaxAnchorAge.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector({ addr: address(handler), selectors: selectors }));
-        // Foundry refunds unused gas to the sender; a fuzzed sender could be a tracked account.
-        targetSender(makeAddr("invariant sender"));
     }
 
     function _initializeOnSetUp() internal pure override returns (bool) {
@@ -128,13 +113,13 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
             _assertRecord(x, record, handler.recordAt(x));
             if (x == 0) break;
             assertLt(record.parentHeight, x, "parent below the record");
-            for (uint256 y = record.parentHeight + K; y < x; y += K) {
+            for (uint256 y = record.parentHeight + 1; y < x; ++y) {
                 assertEq(inbox.landings(y).elHash, 0, "no record between landed heights");
             }
             x = record.parentHeight;
         }
         assertEq(remaining, 0, "the chain reaches block 0 through every landing");
-        for (uint256 y = c + K; y <= c + BATCH_LIMIT; y += K) {
+        for (uint256 y = c + 1; y <= c + BATCH_LIMIT; ++y) {
             assertEq(inbox.landings(y).elHash, 0, "no record above c");
         }
     }
@@ -157,72 +142,19 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertLe(inbox.generationStartHeight(), inbox.lastCheckpoint().height, "start <= c");
     }
 
-    /// @notice 4. Balance = fees + forced ETH - swept; the treasury holds exactly what was swept.
-    function invariant_balanceIsFeesPlusForcedMinusSwept() external view {
-        _assertModelHeld();
-        assertEq(
-            address(inbox).balance,
-            handler.feesCharged() + handler.forcedEther() - handler.swept(),
-            "balance = fees + forced - swept"
-        );
-        assertEq(PROTOCOL_FEE_RECIPIENT.balance, handler.swept(), "the treasury got every sweep");
-    }
-
-    /// @notice 5. The queue pointers, every entry and slot 282 match the model; blanked entries
-    /// hold keccak256(""); nothing is stored at the tail.
-    function invariant_forcedInclusionQueueFollowsSavesLandingsAndBlanking() external view {
-        _assertModelHeld();
-        (uint48 head, uint48 tail) = inbox.getForcedInclusionState();
-        assertLe(head, tail, "head <= tail");
-        assertEq(head, handler.ghostHead(), "the head moves only with landings");
-        assertEq(tail, handler.ghostTail(), "the tail counts the saves");
-        assertEq(
-            head, inbox.landings(inbox.lastCheckpoint().height).head, "c's record holds the head"
-        );
-        assertEq(
-            uint256(_word(FORCED_INCLUSION_HEAD_TAIL_SLOT)),
-            uint256(head) | (uint256(tail) << 48),
-            "slot 281"
-        );
-
-        for (uint256 i; i <= tail; ++i) {
-            EtnaInboxHandler.SavedInclusion memory saved = handler.savedAt(i);
-            bytes32 txHash = saved.blanked ? BLANK_TX_HASH : saved.txHash;
-            IEtnaInbox.ForcedInclusion memory entry = inbox.getForcedInclusion(uint48(i));
-            assertEq(entry.txHash, txHash, "entry hash");
-            assertEq(entry.timestamp, saved.timestamp, "entry timestamp");
-            assertEq(entry.l1Block, saved.l1Block, "entry L1 block");
-            uint256 slot = uint256(keccak256(abi.encode(i, FORCED_INCLUSION_QUEUE_SLOT)));
-            assertEq(_word(slot), txHash, "slot 280 word 1");
-            assertEq(
-                uint256(_word(slot + 1)),
-                uint256(saved.timestamp) | (uint256(saved.l1Block) << 48),
-                "slot 280 word 2"
-            );
-        }
-
-        uint256 fee = uint256(FORCED_INCLUSION_FEE_GWEI)
-            * (FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD + tail - head)
-            / FORCED_INCLUSION_FEE_DOUBLE_THRESHOLD;
-        assertEq(inbox.getCurrentForcedInclusionFee(), fee, "fee follows the pending count");
-
-        IEtnaInbox.ForcedInclusionConfig memory current = handler.ghostForcedInclusionConfig();
-        assertEq(inbox.forcedInclusionDelay(), current.forcedInclusionDelay, "slot 282 delay");
-        assertEq(inbox.maxAnchorAge(), current.maxAnchorAge, "slot 282 maxAnchorAge");
-    }
-
-    /// @notice 6. The unused and reserved slots stay zero.
+    /// @notice 4. The unused and reserved slots stay zero.
     function invariant_reservedSlotsStayZero() external view {
         _assertModelHeld();
         _assertZero(251, 257);
         _assertZero(259, 267);
         _assertZero(276, 277);
+        _assertZero(280, 281);
         _assertZero(RESERVED_SLOT_283, RESERVED_SLOT_284);
         _assertZero(RESERVED_SLOT_286, RESERVED_SLOT_289);
         _assertZero(RESERVED_SLOT_291, RESERVED_SLOT_291);
     }
 
-    /// @notice 7. Slot 278 hashes the stored list; the list and `minTotalStake` match the model.
+    /// @notice 5. Slot 278 hashes the stored list; the list and `minTotalStake` match the model.
     function invariant_slot278IsTheHashOfTheStoredList() external view {
         _assertModelHeld();
         IEtnaInbox.FallbackKey[] memory stored = inbox.getFallbackKeys();
@@ -237,6 +169,7 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
     }
 
     function _assertModelHeld() internal view {
+        assertEq(inbox.maxAnchorAge(), handler.ghostMaxAnchorAge(), "slot 282");
         assertEq(inbox.recoveryNonce(), handler.ghostRecoveryNonce(), "modelled recovery nonce");
         assertEq(uint256(_word(292)), handler.ghostRecoveryNonce(), "slot 292 nonce");
         for (uint8 p; p <= uint8(type(EtnaInboxHandler.Property).max); ++p) {
@@ -255,14 +188,12 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
     {
         assertEq(_record.parentHeight, _expected.parentHeight, "record parentHeight");
         assertEq(_record.generation, _expected.generation, "record generation");
-        assertEq(_record.head, _expected.head, "record head");
         assertEq(_record.elHash, _expected.elHash, "record elHash");
         assertEq(_record.cometHash, _expected.cometHash, "record cometHash");
         uint256 slot = uint256(keccak256(abi.encode(_height, LANDINGS_SLOT)));
         assertEq(
             uint256(_word(slot)),
-            uint256(_expected.parentHeight) | (uint256(_expected.generation) << 48)
-                | (uint256(_expected.head) << 96),
+            uint256(_expected.parentHeight) | (uint256(_expected.generation) << 48),
             "slot 285 word 1"
         );
         assertEq(_word(slot + 1), _expected.elHash, "slot 285 word 2");
@@ -282,29 +213,13 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(origin.l1BlockNumber, _expected.l1BlockNumber, "origin l1BlockNumber");
         assertEq(origin.l1Timestamp, _expected.l1Timestamp, "origin l1Timestamp");
         assertEq(origin.fallbackKeysHash, _expected.fallbackKeysHash, "origin fallbackKeysHash");
-        assertEq(
-            _configWord(origin.forcedInclusionConfig),
-            _configWord(_expected.forcedInclusionConfig),
-            "origin forcedInclusionConfig"
-        );
+        assertEq(origin.maxAnchorAge, _expected.maxAnchorAge, "origin maxAnchorAge");
         uint256 slot = uint256(keccak256(abi.encode(_generation, ORIGINS_SLOT)));
         assertEq(uint256(_word(slot)), _expected.startHeight, "slot 290 word 1");
         assertEq(uint256(_word(slot + 1)), _expected.l1BlockNumber, "slot 290 word 2");
         assertEq(uint256(_word(slot + 2)), _expected.l1Timestamp, "slot 290 word 3");
         assertEq(_word(slot + 3), _expected.fallbackKeysHash, "slot 290 word 4");
-        assertEq(
-            uint256(_word(slot + 4)),
-            _configWord(_expected.forcedInclusionConfig),
-            "slot 290 word 5"
-        );
-    }
-
-    function _configWord(IEtnaInbox.ForcedInclusionConfig memory _config)
-        internal
-        pure
-        returns (uint256)
-    {
-        return uint256(_config.forcedInclusionDelay) | (uint256(_config.maxAnchorAge) << 48);
+        assertEq(uint256(_word(slot + 4)), _expected.maxAnchorAge, "slot 290 word 5");
     }
 
     function _assertZero(uint256 _first, uint256 _last) internal view {

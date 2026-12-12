@@ -23,14 +23,11 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
 
     uint256 private constant _VALID_UNTIL = 1_700_000_123;
 
-    bytes private constant _FI_TX = hex"c0";
-    uint256 private constant _FI_FEE_WEI = 1_000_000_000;
-
     function test_vectors_InboxSelectorsAndCalldataMatchSolidityAbi() external view {
         string memory j = LibEtnaVectors.load();
         (uint256 inboxCalls,, uint256 unzenCalls) =
             LibEtnaVectorAbi.labelCounts(j, ".governance_abi");
-        assertEq(inboxCalls, 9, "inbox calls");
+        assertEq(inboxCalls, 7, "inbox calls");
         assertEq(unzenCalls, 0, "unzen_inbox calls");
         (uint256 inboxViews,, uint256 unzenViews) = LibEtnaVectorAbi.labelCounts(j, ".view_abi");
         assertEq(inboxViews, 7, "inbox views");
@@ -41,7 +38,7 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
             ".governance_abi.recover",
             "inbox",
             IEtnaInbox.recover.selector,
-            abi.encodeCall(IEtnaInbox.recover, (2, 12, 7, _VALID_UNTIL, _fiToClear(), 4))
+            abi.encodeCall(IEtnaInbox.recover, (2, 12, 7, _VALID_UNTIL, 4))
         );
         LibEtnaVectorAbi.assertCall(
             j,
@@ -70,20 +67,6 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
             "inbox",
             IEtnaInbox.setOrigin.selector,
             abi.encodeCall(IEtnaInbox.setOrigin, (1000))
-        );
-        LibEtnaVectorAbi.assertCall(
-            j,
-            ".governance_abi.save_forced_inclusion",
-            "inbox",
-            IEtnaInbox.saveForcedInclusion.selector,
-            abi.encodeCall(IEtnaInbox.saveForcedInclusion, (_FI_TX))
-        );
-        LibEtnaVectorAbi.assertCall(
-            j,
-            ".governance_abi.sweep_protocol_fees",
-            "inbox",
-            IEtnaInbox.sweepProtocolFees.selector,
-            abi.encodeCall(IEtnaInbox.sweepProtocolFees, ())
         );
         LibEtnaVectorAbi.assertCall(
             j,
@@ -125,7 +108,7 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         string memory j = LibEtnaVectors.load();
         (uint256 inboxEvents,, uint256 unzenEvents) =
             LibEtnaVectorAbi.labelCounts(j, ".governance_events");
-        assertEq(inboxEvents, 10, "inbox events");
+        assertEq(inboxEvents, 8, "inbox events");
         assertEq(unzenEvents, 0, "every event names the Inbox or the staking contract");
 
         vm.recordLogs();
@@ -142,12 +125,10 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
             LibEtnaVectors.bytes32At(j, ".config.hash"), ETNA_STAKING, UNSETTLED_LIMIT
         );
         emit IEtnaInbox.Landed(0, 6, 12, bytes32(uint256(0x77)), 1);
-        emit IEtnaInbox.ForcedInclusionSaved(3, _FI_TX, _FI_FEE_WEI);
-        emit IEtnaInbox.ProtocolFeesSwept(_FI_FEE_WEI);
-        emit IEtnaInbox.Recovered(2, 12, 50, _VALID_UNTIL, _TWO_KEYS_HASH, _fiToClear());
+        emit IEtnaInbox.Recovered(2, 12, 50, _VALID_UNTIL, _TWO_KEYS_HASH);
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
-        string[10] memory names = [
+        string[8] memory names = [
             "fallback_keys_updated",
             "min_total_stake_updated",
             "recovery_nonce_invalidated",
@@ -155,8 +136,6 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
             "start_written",
             "etna_initialized",
             "landed",
-            "forced_inclusion_saved",
-            "protocol_fees_swept",
             "recovered"
         ];
         assertEq(logs.length, names.length, "one log per event");
@@ -206,11 +185,6 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
     function _call(bytes memory _calldata) private {
         (bool ok, bytes memory reason) = inboxProxy.call(_calldata);
         assertTrue(ok, string(reason));
-    }
-
-    function _fiToClear() private pure returns (uint256[] memory list_) {
-        list_ = new uint256[](2);
-        (list_[0], list_[1]) = (3, 5);
     }
 
     /// @dev [K1, K2]: both prefixes are 0x02 and K1's X is smaller.

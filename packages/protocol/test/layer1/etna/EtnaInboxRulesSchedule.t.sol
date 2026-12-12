@@ -144,7 +144,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     /// @dev 5c.h: the stop is far ahead, so only the generation rejects the cancellation.
     function test_scheduleStop_RevertWhen_CancellationIsForAnEarlierGeneration() external {
         _plant([uint256(0), 0, 0, _NOW + 10 * _M]);
-        _inbox().recover(0, 0, 0, _NOW, new uint256[](0), 0);
+        _inbox().recover(0, 0, 0, _NOW, 0);
         _plant([uint256(0), 0, 0, _NOW + 10 * _M]);
         _expectScheduleStopRevert(0, IEtnaInbox.GenerationMismatch.selector);
         _expectScheduleRulesRevert(0, _MAX, IEtnaInbox.GenerationMismatch.selector);
@@ -166,13 +166,13 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     /// @dev 5c.j, 5c.l, 8.4 3.f, 11 5.k.
     function test_schedule_KeepsTheOriginRecordMaxAnchorAgeAfterSlot282IsRewritten() external {
         // Longer: the record's M admits what 3M would refuse.
-        _rewriteSlot282(FORCED_INCLUSION_DELAY, 3 * _M);
+        _rewriteSlot282(3 * _M);
         _scheduleRules(1, _NOW + _M, [uint256(0), 1, _NOW + _M, 0]);
         _expectScheduleStopRevert(_NOW + _M - 1, IEtnaInbox.InvalidStop.selector);
         _scheduleStop(_NOW + _M, [uint256(0), 1, _NOW + _M, _NOW + _M]);
 
         // Shorter: the record's M refuses what 1152 s would admit, and still locks.
-        _rewriteSlot282(FORCED_INCLUSION_DELAY, 1152);
+        _rewriteSlot282(1152);
         _plant([uint256(0), 0, 0, 0]);
         _expectScheduleStopRevert(_NOW + 1152, IEtnaInbox.InvalidStop.selector);
         _expectScheduleRulesRevert(1, _NOW + 1152, IEtnaInbox.InvalidScheduleTime.selector);
@@ -181,42 +181,35 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         _plant([uint256(0), 0, 0, _NOW + _M]);
         _expectScheduleStopRevert(0, IEtnaInbox.StopLocked.selector);
 
-        IEtnaInbox.ForcedInclusionConfig memory kept = _inbox().origins(0).forcedInclusionConfig;
-        assertEq(kept.forcedInclusionDelay, FORCED_INCLUSION_DELAY, "record keeps its delay");
-        assertEq(kept.maxAnchorAge, _M, "record keeps its maxAnchorAge");
+        assertEq(_inbox().origins(0).maxAnchorAge, _M, "record keeps its maxAnchorAge");
         assertEq(_inbox().maxAnchorAge(), 1152, "slot 282 holds the rewrite");
     }
 
     /// @dev 8 47.f, 47.g, 10 16a.g, B 13.k, 13.l.
     function test_recover_CopiesTheRewrittenSlot282ForTheNextGeneration() external {
-        uint256 delay = 2 * FORCED_INCLUSION_DELAY;
         uint256 m1 = 3 * _M;
-        _rewriteSlot282(delay, m1);
+        _rewriteSlot282(m1);
         _scheduleStop(_NOW + _M, [uint256(0), 0, 0, _NOW + _M]);
 
         _recover(0, [uint256(0), 0, 0, 0]);
         _g = 1;
-        IEtnaInbox.ForcedInclusionConfig memory one = _inbox().origins(1).forcedInclusionConfig;
-        assertEq(one.forcedInclusionDelay, delay, "origins(1) delay");
-        assertEq(one.maxAnchorAge, m1, "origins(1) maxAnchorAge");
+        assertEq(_inbox().origins(1).maxAnchorAge, m1, "origins(1) maxAnchorAge");
         assertEq(
             _inboxWord(_originSlot(1) + 4),
-            _inboxWord(FORCED_INCLUSION_CONFIG_SLOT),
+            _inboxWord(MAX_ANCHOR_AGE_SLOT),
             "origins(1) word 5 is slot 282 at the recovery"
         );
         assertEq(
             uint256(_inboxWord(_originSlot(0) + 4)),
-            FORCED_INCLUSION_CONFIG_WORD,
+            MAX_ANCHOR_AGE,
             "origins(0) keeps the word of the start write"
         );
         _expectScheduleStopRevert(_NOW + m1 - 1, IEtnaInbox.InvalidStop.selector);
         _scheduleStop(_NOW + m1, [uint256(0), 0, 0, _NOW + m1]);
 
-        _rewriteSlot282(FORCED_INCLUSION_DELAY, _M);
+        _rewriteSlot282(_M);
         assertEq(
-            uint256(_inboxWord(_originSlot(1) + 4)),
-            delay | (m1 << 48),
-            "origins(1) keeps the word of the recovery"
+            uint256(_inboxWord(_originSlot(1) + 4)), m1, "origins(1) keeps the word of the recovery"
         );
         _plant([uint256(0), 0, 0, 0]);
         _expectScheduleStopRevert(_NOW + _M, IEtnaInbox.InvalidStop.selector);
@@ -318,7 +311,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     function _recover(uint48 _rules, uint256[4] memory _expected) private {
         vm.expectEmit(inboxProxy);
         emit IEtnaInbox.RulesScheduleUpdated(_pack(_expected));
-        _inbox().recover(0, 0, 0, _NOW, new uint256[](0), _rules);
+        _inbox().recover(0, 0, 0, _NOW, _rules);
         assertEq(_inbox().recoveryGeneration(), 1, "recovered");
         _assertSchedule(_expected);
     }
@@ -326,7 +319,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     function _expectRecoverRevert(uint48 _rules) private {
         bytes32 before = _inboxWord(RULES_SCHEDULE_SLOT);
         vm.expectRevert(IEtnaInbox.InvalidRules.selector);
-        _inbox().recover(0, 0, 0, _NOW, new uint256[](0), _rules);
+        _inbox().recover(0, 0, 0, _NOW, _rules);
         assertEq(_inboxWord(RULES_SCHEDULE_SLOT), before, "slot 293 unchanged");
         assertEq(_inbox().recoveryGeneration(), 0, "no recovery");
     }

@@ -39,13 +39,9 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         vm.expectRevert(IEtnaInbox.StartNotWritten.selector);
         _inbox().generationStartHeight();
 
-        vm.deal(Alice, 1 ether);
-        vm.expectRevert(IEtnaInbox.StartNotWritten.selector);
-        vm.prank(Alice);
-        _inbox().saveForcedInclusion{ value: 1 ether }(hex"c0");
         _expectLandRevert(_input(0, 6), _leaves(0, 6), IEtnaInbox.MissingOrigin.selector);
         vm.expectRevert(IEtnaInbox.StartNotWritten.selector);
-        _inbox().recover(0, 0, 0, type(uint256).max, new uint256[](0), 0);
+        _inbox().recover(0, 0, 0, type(uint256).max, 0);
 
         _inbox().invalidateRecoveryNonce(0);
         _inbox().scheduleStop(0, uint48(block.timestamp + MAX_ANCHOR_AGE));
@@ -135,13 +131,9 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertEq(_inboxWord(_originSlot(0) + 3), DEFAULT_FALLBACK_KEYS_HASH, "slot 278 at S");
         assertEq(_inbox().generationStartHeight(), S, "generationStartHeight");
         _assertCheckpoint(S, _startHash());
-        _assertLanding(S, _record(S, 0, 0, S));
+        _assertLanding(S, _record(S, 0, S));
         _assertStart(S, _startHash());
         _assertSignalCheckpoint(S, _startStateRoot());
-
-        vm.deal(Alice, 1 ether);
-        _saveForcedInclusions(1);
-        _assertQueue(0, 1);
     }
 
     /// @dev 5a.f; the caller is checked first, before the fork time and initialization.
@@ -179,15 +171,13 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
 
     /// @dev 5b.i, 5b.j, 16a.f, 8.4 3.b, 3.d: slot 282 is copied at the start write, not at `init`.
     function test_setOrigin_RecordsTheSlot282WordAtTheStartWrite() external {
-        _rewriteSlot282(2 * FORCED_INCLUSION_DELAY, 3 * MAX_ANCHOR_AGE);
-        bytes32 word = _inboxWord(FORCED_INCLUSION_CONFIG_SLOT);
-        assertTrue(uint256(word) != FORCED_INCLUSION_CONFIG_WORD, "a rewritten word");
+        _rewriteSlot282(3 * MAX_ANCHOR_AGE);
+        bytes32 word = _inboxWord(MAX_ANCHOR_AGE_SLOT);
+        assertTrue(uint256(word) != MAX_ANCHOR_AGE, "a rewritten word");
 
         _writeStart();
 
-        IEtnaInbox.ForcedInclusionConfig memory config = _inbox().origins(0).forcedInclusionConfig;
-        assertEq(config.forcedInclusionDelay, 2 * FORCED_INCLUSION_DELAY, "origins(0) delay");
-        assertEq(config.maxAnchorAge, 3 * MAX_ANCHOR_AGE, "origins(0) maxAnchorAge");
+        assertEq(_inbox().origins(0).maxAnchorAge, 3 * MAX_ANCHOR_AGE, "origins(0) maxAnchorAge");
         assertEq(_inboxWord(_originSlot(0) + 4), word, "origin word 5");
     }
 
@@ -196,13 +186,13 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         uint256 m = MAX_ANCHOR_AGE;
         _assertStopLead(block.timestamp + m);
         _assertRulesLead(block.timestamp + m);
-        _rewriteSlot282(FORCED_INCLUSION_DELAY, 3 * m);
+        _rewriteSlot282(3 * m);
         _assertStopLead(block.timestamp + 3 * m);
         _assertRulesLead(block.timestamp + 3 * m);
 
         _writeStart();
-        assertEq(_inbox().origins(0).forcedInclusionConfig.maxAnchorAge, 3 * m, "copied");
-        _rewriteSlot282(FORCED_INCLUSION_DELAY, m);
+        assertEq(_inbox().origins(0).maxAnchorAge, 3 * m, "copied");
+        _rewriteSlot282(m);
         _assertStopLead(FORK_TIME + 3 * m);
         _assertRulesLead(FORK_TIME + 3 * m);
     }
@@ -332,11 +322,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         );
         _expectSetOriginRevert(S, IEtnaInbox.InvalidStart.selector);
         vm.clearMockedCalls();
-
-        vm.deal(Alice, 1 ether);
-        vm.expectRevert(IEtnaInbox.StartNotWritten.selector);
-        vm.prank(Alice);
-        _inbox().saveForcedInclusion{ value: 1 ether }(hex"c0");
     }
 
     // ---------------------------------------------------------------
@@ -409,7 +394,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _land(S, S + 2);
         _land(S + 2, S + 8);
         _land(S + 8, S + 18);
-        _assertLanding(S + 18, _record(S + 8, 0, 0, S + 18));
+        _assertLanding(S + 18, _record(S + 8, 0, S + 18));
     }
 
     /// @dev 8a.e.
@@ -430,7 +415,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
             _inboxWord(GENESIS_BLOCK_HASH_SLOT),
             _inboxWord(GENESIS_STATE_ROOT_SLOT)
         ];
-        _inbox().recover(0, S, 0, type(uint256).max, new uint256[](0), 0);
+        _inbox().recover(0, S, 0, type(uint256).max, 0);
         assertEq(_inbox().generationStartHeight(), S, "generation 1 starts at S");
         unzen.setCoreState(9, 7, bytes32(uint256(1)));
         vm.expectCall(address(unzen), "", 0);

@@ -154,10 +154,10 @@ export function checkEtnaConfig(config: Config): EtnaParams {
             "genesis config: etna.evidenceWindowBlocks must be positive",
         );
     }
-    const leastDelay = unsettledLimit.add(2).add(evidenceWindowBlocks);
+    const leastDelay = unsettledLimit.add(128 + 1).add(evidenceWindowBlocks);
     if (withdrawalDelay.lt(leastDelay)) {
         throw new Error(
-            `genesis config: etna.withdrawalDelay ${withdrawalDelay} is below etna.unsettledLimit + 2 + etna.evidenceWindowBlocks = ${leastDelay}`,
+            `genesis config: etna.withdrawalDelay ${withdrawalDelay} is below etna.unsettledLimit + 129 + etna.evidenceWindowBlocks = ${leastDelay}`,
         );
     }
 

@@ -18,14 +18,13 @@ library LibEtnaLandStatement {
     function cutLeaf(
         uint256 _x,
         bytes32 _blockHash,
-        bytes32 _cometHash,
-        uint256 _forcedHead
+        bytes32 _cometHash
     )
         internal
         pure
         returns (bytes32)
     {
-        return keccak256(abi.encode(_x, _blockHash, _cometHash, _forcedHead));
+        return keccak256(abi.encode(_x, _blockHash, _cometHash));
     }
 
     function cutHash(
@@ -49,7 +48,7 @@ library LibEtnaLandStatement {
         );
     }
 
-    /// @dev The 19-word (608-byte) preimage; parent hashes and headBefore come from `_origin`.
+    /// @dev The 17-word (544-byte) preimage; parent hashes come from `_origin`.
     function statement(
         Context memory _ctx,
         IEtnaInbox.LandInput memory _in,
@@ -65,7 +64,7 @@ library LibEtnaLandStatement {
         return bytes.concat(
             _words0To5(_ctx, _in),
             _words6To12(_ctx, _in, _origin),
-            _words13To18(_in, _origin, _referenceHash, _blobHashes, _cutHash)
+            _words13To16(_in, _referenceHash, _blobHashes, _cutHash)
         );
     }
 
@@ -107,9 +106,8 @@ library LibEtnaLandStatement {
         );
     }
 
-    function _words13To18(
+    function _words13To16(
         IEtnaInbox.LandInput memory _in,
-        IEtnaInbox.Landing memory _origin,
         bytes32 _referenceHash,
         bytes32[] memory _blobHashes,
         bytes32 _cutHash
@@ -122,8 +120,6 @@ library LibEtnaLandStatement {
             _in.l1ReferenceBlockNumber,
             _referenceHash,
             keccak256(abi.encodePacked(_blobHashes)),
-            uint256(_origin.head),
-            _in.forcedInclusionHead,
             _cutHash
         );
     }

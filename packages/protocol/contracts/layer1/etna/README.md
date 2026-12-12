@@ -7,14 +7,12 @@ Section numbers refer to the [Etna specification][spec].
 L1, in this directory:
 
 - `iface/IEtnaInbox.sol`, `impl/EtnaInbox.sol`: `init` and the Etna start write (spec 10), `land`
-  (6.1), the forced inclusion queue and the protocol fee sweep (7.1), governance `recover` (8, 8.3,
-  8.4), the DAO fallback key set and `minTotalStake` (4.3), the rules schedule (10.1) and Inbox
-  slots 258–293 (appendix B).
+  (6.1), governance `recover` (8, 8.3, 8.4), the DAO fallback key set and `minTotalStake` (4.3),
+  the rules schedule (10.1) and Inbox slots 258–293 (appendix B).
 - `iface/IUnzenProposeCutoff.sol`: the `proposeCutoff()` getter the upgraded Unzen Inbox exposes
   and `setOrigin` reads.
 - `impl/EtnaInboxBootstrap.sol`: the Inbox proxy's first implementation; it only sets the owner, so
   the proxy address exists before the L2 `EtnaStaking` that fixes it (10 step 1).
-- `libs/LibEtnaForcedInclusion.sol`: the forced inclusion queue storage and fee (7.1).
 
 L2 and shared, under `contracts/`:
 
@@ -42,7 +40,7 @@ L2 and shared, under `contracts/`:
 - The events: `FallbackKeysUpdated(bytes32 indexed fallbackKeysHash, FallbackKey[] keys)` and
   `MinTotalStakeUpdated(uint256 value)`, which `init` emits in that order, as the setters would;
   `Landed` carries `VERSION = 1`; `Recovered` carries the new generation, c, R's number and
-  timestamp, the new origin's fallback key hash and the blanked indices.
+  timestamp and the new origin's fallback key hash.
 - Both setters require initialization, take the Inbox lock, ignore pause and are nonpayable.
 - `originMultisig` is an Inbox immutable that the config hash does not commit, so a new Inbox
   implementation can replace it before the start write.
@@ -51,17 +49,19 @@ L2 and shared, under `contracts/`:
   stored.
 - The first three fields of a slot 290 origin record are each below 2^48.
 - `onBlockStart` adds up the penalties of one call and sends them to `slashSink` in one transfer,
-  made last. A failing transfer reverts the whole call, which is the spec's failure path.
-- `withdrawalDelay ≥ U + 2 + the evidence window` is a deployment bound that no contract checks,
-  since no single contract sees both U and the delay.
+  made last. A failing transfer reverts the whole call. Each success updates the snapshot height.
+  The first call of a generation and every 128th block also copy the live seats and stake. A failed
+  refresh retries on the next successful call without shifting later boundaries.
+- `withdrawalDelay ≥ U + 129 + the evidence window` is a deployment bound that no contract checks,
+  since no single contract sees both U and the delay. The genesis generator checks it.
 - Evidence votes have type 1 or 2, a height in [1, 2^63), a round below 2^31 and a 65-byte low-s
   signature with V in {0, 1}. Their timestamp seconds are an int64 and their nanoseconds an int32,
   each with any value and no range check, so double-sign evidence is accepted even at a timestamp
   stock CometBFT would not sign.
 - The staking storage that appendix B does not name (bond records, the key-to-bond lookup, the bond
-  count, the seat table, the miss counts, the occupancy bitmap, the last generation and the
-  forfeiture flags) follows the named words in the same namespace.
-- `maxBatchBlocks` is in [1, 12,952]. A landing of B blocks carries B − 1 leaves, and 12,952 is the
+  count, the seat table, the miss counts, the occupancy bitmap, the last generation, the last full
+  store height and the forfeiture flags) follows the named words in the same namespace.
+- `maxBatchBlocks` is in [1, 12,953]. A landing of B blocks carries B − 1 leaves, and 12,953 is the
   largest B whose calldata, with a 4 KiB proof and every byte priced at today's EIP-7623 floor of 40
   gas, fits EIP-7825's 2^24 per-transaction gas cap. The cap is an immutable while the calldata
   price is not: a higher floor fits fewer blocks, so leave headroom; a landing of one block carries
@@ -117,8 +117,8 @@ and the `etna` block. It holds INBOX_PROXY as `inbox`, the L1 TAIKO token as `l1
 staking owner (the DAO's execution address on L2), the slash sink, every staking parameter as a
 decimal string, `unsettledLimit` (U) and `evidenceWindowBlocks`. The example uses the reference
 values `minStake` 1,000,000 TAIKO (10^24 base units), `vpUnit` 10^9 and `nMax` 128, `slashBountyBps`
-and `forfeitBps` 1,000, U 151,200, a 151,200-block evidence window and `withdrawalDelay` 302,402 L2
-blocks, U + 2 + the window. Its `missLimit` 3,600, `missSlashBps` 1,000 and `missReleaseLimit`
+and `forfeitBps` 1,000, U 151,200, a 151,200-block evidence window and `withdrawalDelay` 302,529 L2
+blocks, U + 129 + the window. Its `missLimit` 3,600, `missSlashBps` 1,000 and `missReleaseLimit`
 10,800, which the shared vectors also use, are not the specification's references, 21,600 (about one
 day at 4 s blocks), 100 and 64,800 (about three days). Then run
 `GENESIS_CONFIG=<config> pnpm genesis:gen` and build the genesis from the base JSON:
@@ -146,13 +146,13 @@ cast call --rpc-url "$L2_RPC" --block 0 "$ETNA_STAKING" 'inbox()(address)'
 with the fallback keys (ETNA_FALLBACK_KEYS) and ETNA_MIN_TOTAL_STAKE if the deployer owns it, or
 logs that call for the owner. Use the same U for the genesis and the Inbox: the config hash commits
 it, and the withdrawal bound depends on it. No contract checks two spec 11 bounds. The operator must
-set `withdrawalDelay` to at least U + 2 + an evidence window that covers getting a double-sign
-report included through forced inclusion and detecting a bad landing and executing its rollback
-(suggested no less than seven days). The operator must also set `MAX_ANCHOR_AGE` above the L1
-finality delay. That delay is the age the newest finalized L1 block reaches just before the next
-finalization while L1 finalizes on schedule (three epochs, 1152 s, on Ethereum), plus the
-deployment's allowance for slots missed at an epoch boundary and for nodes' delay in importing that
-finalization; `init` checks only the 1152 s floor, and on Ethereum 1152 s itself is too low. So that
+set `withdrawalDelay` to at least U + 129 + an evidence window that covers getting a double-sign
+report included, detecting a bad landing and executing its rollback (suggested no less than seven
+days). The operator must also set `MAX_ANCHOR_AGE` above the L1 finality delay. That delay is the
+age the newest finalized L1 block reaches just before the next finalization while L1 finalizes on
+schedule (three epochs, 1152 s, on Ethereum), plus the deployment's allowance for slots missed at
+an epoch boundary and for nodes' delay in importing that finalization.
+`init` checks only the 1152 s floor, and on Ethereum 1152 s itself is too low. So that
 proposers can keep an anchor until the next multiple of 1,024 (CONS-3.3-4), a deployment also adds
 the time 1,024 blocks take (4,096 s at 4-second blocks), with an allowance for slower blocks and for
 a proposer that picks an earlier finalized block (spec 11, PARAM-11-5); a value without this

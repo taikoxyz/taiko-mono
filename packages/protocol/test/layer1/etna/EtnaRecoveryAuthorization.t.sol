@@ -96,6 +96,6 @@ contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
     )
         private
     {
-        _inbox().recover(_generation, _c, _nonce, _deadline, new uint256[](0), 0);
+        _inbox().recover(_generation, _c, _nonce, _deadline, 0);
     }
 }

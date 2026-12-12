@@ -224,7 +224,7 @@ interface IEtnaStaking {
     function forfeit(uint256 _bondId, bytes32 _incidentId, uint256 _validUntil) external;
 
     /// @notice The block-start call: counts missed signatures, applies their penalties and
-    /// releases, and writes the candidate snapshot (spec 4.2).
+    /// releases, updates the snapshot height and refreshes the candidate when due (spec 4.2).
     /// @dev Only the system caller 0xfffffffffffffffffffffffffffffffffffffffe, at the start of
     /// every Etna block. Emits no events. A revert leaves the block valid.
     /// @param _generation The block's recovery generation.

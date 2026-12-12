@@ -34,15 +34,9 @@ abstract contract EtnaInboxSwitchTestBase is EtnaLandTestBase {
         _setBlobCount(2);
     }
 
-    /// @dev The base's chain with forced inclusion head and the start's Comet hash zero.
-    function _cut(uint256 _x)
-        internal
-        pure
-        virtual
-        override
-        returns (bytes32 el_, bytes32 comet_, uint256 head_)
-    {
-        return (bytes32(100 + _x), _x == S ? bytes32(0) : bytes32(200 + _x), 0);
+    /// @dev The base's chain with the start's Comet hash zero.
+    function _cut(uint256 _x) internal pure virtual override returns (bytes32 el_, bytes32 comet_) {
+        return (bytes32(100 + _x), _x == S ? bytes32(0) : bytes32(200 + _x));
     }
 
     function _switchConfig() internal view returns (IEtnaInbox.Config memory config_) {
@@ -57,7 +51,7 @@ abstract contract EtnaInboxSwitchTestBase is EtnaLandTestBase {
     }
 
     function _startHash() internal pure returns (bytes32 hash_) {
-        (hash_,,) = _cut(S);
+        (hash_,) = _cut(S);
     }
 
     function _startStateRoot() internal pure returns (bytes32) {
