@@ -14,7 +14,8 @@ import {
 import {
     ForwarderERC20Kit,
     ForwarderERC20V1Kit,
-    ForwarderERC20V2Kit
+    ForwarderERC20V2Kit,
+    TokenCall
 } from "./BridgedTokenForwarder.h.sol";
 import { LibBridgedToken } from "src/shared/vault/LibBridgedToken.sol";
 
@@ -157,17 +158,23 @@ abstract contract ForwardedERC20Tests is ForwarderERC20Kit {
 
         // The custom error of a library the implementation uses: `address(this)` in the
         // implementation is the token.
-        vm.prank(Alice);
-        vm.expectRevert(LibBridgedToken.BTOKEN_INVALID_TO_ADDR.selector);
-        token.transfer(address(token), 1 ether);
+        _assertReverts(
+            address(token),
+            TokenCall(Alice, abi.encodeCall(IERC20.transfer, (address(token), 1 ether))),
+            _error(LibBridgedToken.BTOKEN_INVALID_TO_ADDR.selector)
+        );
 
         // The revert strings of OpenZeppelin's ERC20.
-        vm.prank(Bob);
-        vm.expectRevert("ERC20: transfer amount exceeds balance");
-        token.transfer(Alice, 25 ether + 1);
-        vm.prank(Alice);
-        vm.expectRevert("ERC20: transfer to the zero address");
-        token.transfer(address(0), 1 ether);
+        _assertReverts(
+            address(token),
+            TokenCall(Bob, abi.encodeCall(IERC20.transfer, (Alice, 25 ether + 1))),
+            _reason("ERC20: transfer amount exceeds balance")
+        );
+        _assertReverts(
+            address(token),
+            TokenCall(Alice, abi.encodeCall(IERC20.transfer, (address(0), 1 ether))),
+            _reason("ERC20: transfer to the zero address")
+        );
 
         assertEq(token.balanceOf(Alice), 75 ether);
         assertEq(token.balanceOf(Bob), 25 ether);
@@ -222,16 +229,23 @@ abstract contract ForwardedERC20Tests is ForwarderERC20Kit {
     function test_transferFrom_RevertWhen_AllowanceOfForwardedTokenIsInsufficient() public {
         BridgedERC20V2 token = BridgedERC20V2(_deployForwardedToken(0));
 
-        vm.prank(Bob);
-        vm.expectRevert("ERC20: insufficient allowance");
-        token.transferFrom(Alice, Bob, 10 ether + 1);
+        bytes memory insufficient = _reason("ERC20: insufficient allowance");
+        _assertReverts(
+            address(token),
+            TokenCall(Bob, abi.encodeCall(IERC20.transferFrom, (Alice, Bob, 10 ether + 1))),
+            insufficient
+        );
 
         // Somebody Alice never approved, the vault and the owner of the token included.
         address[3] memory spenders = [Emma, address(tVault), deployer];
         for (uint256 i; i < spenders.length; ++i) {
-            vm.prank(spenders[i]);
-            vm.expectRevert("ERC20: insufficient allowance");
-            token.transferFrom(Alice, spenders[i], 1);
+            _assertReverts(
+                address(token),
+                TokenCall(
+                    spenders[i], abi.encodeCall(IERC20.transferFrom, (Alice, spenders[i], 1))
+                ),
+                insufficient
+            );
         }
 
         assertEq(token.balanceOf(Alice), 75 ether);
@@ -358,12 +372,17 @@ abstract contract ForwardedERC20Tests is ForwarderERC20Kit {
         assertTrue(token.paused());
 
         // Nothing moves, whoever asks.
-        vm.prank(Alice);
-        vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
-        token.transfer(Bob, 1 ether);
-        vm.prank(Bob);
-        vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
-        token.transferFrom(Alice, Bob, 1 ether);
+        bytes memory paused = _error(EssentialContract.INVALID_PAUSE_STATUS.selector);
+        _assertReverts(
+            address(token),
+            TokenCall(Alice, abi.encodeCall(IERC20.transfer, (Bob, 1 ether))),
+            paused
+        );
+        _assertReverts(
+            address(token),
+            TokenCall(Bob, abi.encodeCall(IERC20.transferFrom, (Alice, Bob, 1 ether))),
+            paused
+        );
         vm.prank(address(tVault));
         vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
         token.mint(Alice, 1 ether);

@@ -581,7 +581,13 @@ abstract contract Proposal0030ForkBase is Test {
 
     /// @dev Whether the code at `_forwarder` is this repository's `BridgedTokenForwarder` built
     /// for `_vault` at that address.
-    function _isRepositoryForwarder(address _forwarder, address _vault) internal returns (bool) {
+    function _isRepositoryForwarder(
+        address _forwarder,
+        address _vault
+    )
+        internal
+        returns (bool)
+    {
         (bytes memory live, bytes memory built) = _forwarderCode(_forwarder, _vault);
         return live.length == built.length && keccak256(live) == keccak256(built);
     }
