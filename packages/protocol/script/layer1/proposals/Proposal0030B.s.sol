@@ -44,7 +44,7 @@ contract Proposal0030B is Proposal0030Base {
         address[] memory erc20V2 = Tokens.l2Erc20V2();
 
         actions = new Controller.Action[](1 + erc20V1.length + erc20V2.length);
-        uint256 next = _writeBeaconCheck(actions, 0, L2.ERC20_VAULT);
+        uint256 next = _writeForwarderCheck(actions, 0, _forwarders.erc20, L2.ERC20_VAULT);
         next = _writeUpgradesWithInit2(actions, next, erc20V1, _forwarders.erc20);
         _writeUpgrades(actions, next, erc20V2, _forwarders.erc20);
 

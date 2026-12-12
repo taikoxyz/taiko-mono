@@ -40,7 +40,7 @@ contract Proposal0030C is Proposal0030Base {
         address[] memory erc721 = Tokens.l2Erc721();
 
         actions = new Controller.Action[](1 + erc721.length);
-        uint256 next = _writeBeaconCheck(actions, 0, L2.ERC721_VAULT);
+        uint256 next = _writeForwarderCheck(actions, 0, _forwarders.erc721, L2.ERC721_VAULT);
         _writeUpgrades(actions, next, erc721, _forwarders.erc721);
 
         return (0, L2_GAS_LIMIT, actions);

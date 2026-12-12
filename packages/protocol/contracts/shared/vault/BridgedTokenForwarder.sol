@@ -20,14 +20,15 @@ import { StorageSlot } from "@openzeppelin/contracts/utils/StorageSlot.sol";
 /// A token moves here through the `upgradeTo` or `upgradeToAndCall` of its running implementation,
 /// which accepts this contract because it answers `proxiableUUID()`.
 ///
-/// The forwarder answers four functions itself instead of forwarding them: `upgradeTo`,
-/// `upgradeToAndCall`, `proxiableUUID` and `beacon`. An implementation function with the same
-/// selector as one of them is unreachable through a forwarded token. The implementation's own
-/// upgrade functions cannot work behind a forwarder, because they require the token's
-/// implementation slot to hold the implementation itself. Through the forwarder's, the token's
-/// owner can still move a single token to another implementation or forwarder, and back. They
-/// read the owner from the token's storage and never call the beacon, so they keep working when
-/// the beacon does not.
+/// The forwarder answers five functions itself instead of forwarding them: `upgradeTo`,
+/// `upgradeToAndCall`, `proxiableUUID`, `beacon` and `checkBeacon`. An implementation function
+/// with the same selector as one of them is unreachable through a forwarded token.
+///
+/// The implementation's own upgrade functions cannot work behind a forwarder, because they
+/// require the token's implementation slot to hold the implementation itself. Through the
+/// forwarder's, the token's owner can still move a single token to another implementation or
+/// forwarder, and back. They read the owner from the token's storage and never call the beacon,
+/// so they keep working when the beacon does not.
 ///
 /// What the forwarder relies on:
 /// - every bridged token implementation keeps OpenZeppelin's `OwnableUpgradeable._owner` at
@@ -62,6 +63,21 @@ contract BridgedTokenForwarder is Proxy, UUPSUpgradeable {
     }
 
     // ---------------------------------------------------------------
+    // External & Public Functions
+    // ---------------------------------------------------------------
+
+    /// @notice Reverts unless this forwarder follows `_beacon` and `_beacon` names an
+    /// implementation with code right now.
+    /// @dev For whoever is about to point tokens at this forwarder: called first in the same
+    /// batch, it stops the batch when the forwarder belongs to another vault, or when its vault
+    /// cannot run a token yet.
+    /// @param _beacon The vault whose tokens are about to move to this forwarder.
+    function checkBeacon(address _beacon) external view {
+        if (_beacon != beacon) revert BTF_BEACON_MISMATCH();
+        _implementation();
+    }
+
+    // ---------------------------------------------------------------
     // Internal Functions
     // ---------------------------------------------------------------
 
@@ -92,6 +108,7 @@ contract BridgedTokenForwarder is Proxy, UUPSUpgradeable {
     // ---------------------------------------------------------------
 
     error BTF_ACCESS_DENIED();
+    error BTF_BEACON_MISMATCH();
     error BTF_INVALID_BEACON();
     error BTF_INVALID_IMPL();
     error BTF_NOT_DELEGATED();

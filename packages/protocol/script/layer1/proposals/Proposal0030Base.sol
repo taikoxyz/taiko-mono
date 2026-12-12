@@ -2,10 +2,10 @@
 pragma solidity ^0.8.24;
 
 import { BuildProposal } from "../governance/BuildProposal.sol";
-import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
+import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
 
 /// @title Proposal0030Base
 /// @notice Shared by Proposal0030A, Proposal0030B and Proposal0030C, which together point every
@@ -28,8 +28,9 @@ import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
 ///
 /// Every part depends on Proposal0029, which makes the vaults beacons: a forwarder can only run
 /// a token once its vault answers `implementation()`. Each batch therefore starts by calling
-/// `implementation()` on every vault whose tokens it moves, and reverts as a whole while one of
-/// them does not answer.
+/// `checkBeacon(vault)` on every forwarder it installs, with the vault whose tokens it moves
+/// there. The batch reverts as a whole when a forwarder follows another vault, or while its vault
+/// does not name an implementation with code.
 /// @custom:security-contact security@taiko.xyz
 abstract contract Proposal0030Base is BuildProposal {
     /// @dev The forwarders of one chain. Named fields rather than positional parameters: every
@@ -140,17 +141,21 @@ abstract contract Proposal0030Base is BuildProposal {
         );
     }
 
-    /// @dev Writes one `implementation()` call on `_vault` into `_actions` at `_at`. The call
-    /// changes nothing. It reverts, and the batch with it, unless the vault is already the beacon
-    /// Proposal0029 makes it: a proxy pointed at a forwarder before that would revert on every
-    /// call until the vault upgrade lands.
+    /// @dev Writes one `checkBeacon(_vault)` call on `_forwarder` into `_actions` at `_at`. The
+    /// call changes nothing. It reverts, and the batch with it, in two cases. One is a forwarder
+    /// that follows another vault than `_vault`: two forwarder addresses swapped in this file
+    /// would otherwise put, say, every ERC721 proxy on ERC1155 logic. The other is a vault that
+    /// is not yet the beacon Proposal0029 makes it: a proxy pointed at a forwarder before that
+    /// would revert on every call until the vault upgrade lands.
     /// @param _actions The array being filled.
     /// @param _at The index to write.
-    /// @param _vault The vault whose tokens the following actions move to a forwarder.
+    /// @param _forwarder The forwarder the following actions move proxies to.
+    /// @param _vault The vault that deployed those proxies.
     /// @return next_ The index after the one written.
-    function _writeBeaconCheck(
+    function _writeForwarderCheck(
         Controller.Action[] memory _actions,
         uint256 _at,
+        address _forwarder,
         address _vault
     )
         internal
@@ -158,7 +163,9 @@ abstract contract Proposal0030Base is BuildProposal {
         returns (uint256 next_)
     {
         _actions[_at] = Controller.Action({
-            target: _vault, value: 0, data: abi.encodeCall(IBeacon.implementation, ())
+            target: _forwarder,
+            value: 0,
+            data: abi.encodeCall(BridgedTokenForwarder.checkBeacon, (_vault))
         });
         return _at + 1;
     }
