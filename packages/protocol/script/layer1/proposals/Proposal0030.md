@@ -290,7 +290,8 @@ calldata the proposal carries.
   original message, whose hash covers its calldata. Correct `Proposal0030Base.sol` and send the
   batch again in a new proposal. If part A's Ethereum actions have executed by then, the new
   proposal carries only part A's L2 message: its Ethereum actions would revert at the first
-  `init2()`, which cannot run twice.
+  `init2()`, which cannot run twice. Record the hash of the superseded message next to that of
+  its replacement: the superseded one stays `RETRIABLE` after the corrected batch has succeeded.
 
 The check does not prove which implementation the vault names. That each vault names the
 bridged-token implementation of its own standard, built for that vault, is what Proposal0029's
@@ -655,6 +656,11 @@ Before executing Part D on Ethereum, confirm both:
    Taiko. Part D's Ethereum execution sends its L2 message, which anyone can relay; once that
    has turned recalls on, an A–C message still `RETRIABLE` can be marked `FAILED` for good (see
    [Ordering with Part D](#ordering-with-part-d)).
+
+   One exception: a message that was sent again after a confirmed `BTF_BEACON_MISMATCH` (see
+   [Ordering with Proposal0029](#ordering-with-proposal0029)) never becomes `DONE`. Check `DONE`
+   on its recorded replacement instead. This applies to a confirmed mismatch only: a message
+   that is `RETRIABLE` for any other reason can still execute, and has to be `DONE` itself.
 
 Then execute Part D, relay its L2 message, or process it through `PERMISSIONLESS_EXECUTOR`, and
 confirm it is `DONE`.
