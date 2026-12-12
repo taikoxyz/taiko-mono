@@ -1,7 +1,6 @@
 package processor
 
 import (
-	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"net"
@@ -23,6 +22,7 @@ import (
 	pkgFlags "github.com/taikoxyz/taiko-mono/packages/relayer/pkg/flags"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/queue"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/queue/rabbitmq"
+	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/signer"
 )
 
 // Config is a struct used to initialize a processor.
@@ -36,8 +36,8 @@ type Config struct {
 	DestTaikoAddress        common.Address
 	DestQuotaManagerAddress common.Address
 
-	// private key
-	ProcessorPrivateKey *ecdsa.PrivateKey
+	// ProcessorSigner signs processMessage transactions, with a local key or through a remote signer.
+	ProcessorSigner *signer.Signer
 
 	TargetTxHash *common.Hash
 
@@ -93,11 +93,9 @@ type Config struct {
 
 // NewConfigFromCliContext creates a new config instance from command line flags.
 func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
-	processorPrivateKey, err := crypto.ToECDSA(
-		common.Hex2Bytes(c.String(flags.ProcessorPrivateKey.Name)),
-	)
+	processorSigner, err := newProcessorSigner(c)
 	if err != nil {
-		return nil, fmt.Errorf("invalid processorPrivateKey: %w", err)
+		return nil, err
 	}
 
 	var targetTxHash *common.Hash
@@ -140,7 +138,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	}
 
 	return &Config{
-		ProcessorPrivateKey:                processorPrivateKey,
+		ProcessorSigner:                    processorSigner,
 		SrcSignalServiceAddress:            common.HexToAddress(c.String(flags.SrcSignalServiceAddress.Name)),
 		DestTaikoAddress:                   common.HexToAddress(c.String(flags.DestTaikoAddress.Name)),
 		DestBridgeAddress:                  common.HexToAddress(c.String(flags.DestBridgeAddress.Name)),
@@ -176,7 +174,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		TransientErrorQueueExpiration:      &transientErrorQueueExpiration,
 		TxmgrConfigs: pkgFlags.InitTxmgrConfigsFromCli(
 			c.String(flags.DestRPCUrl.Name),
-			processorPrivateKey,
 			c,
 		),
 		DestPrivateRPCUrls:      privateRPCUrls,
@@ -221,6 +218,69 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 			return q, nil
 		},
 	}, nil
+}
+
+// processorRemoteSignerFlags configure the processor's remote signer, which needs all of them.
+var processorRemoteSignerFlags = []*cli.StringFlag{
+	flags.ProcessorRemoteSignerEndpoint,
+	flags.ProcessorRemoteSignerAddress,
+	flags.ProcessorRemoteSignerTLSCA,
+	flags.ProcessorRemoteSignerTLSCert,
+	flags.ProcessorRemoteSignerTLSKey,
+}
+
+// newProcessorSigner returns the signer that exactly one of processorPrivateKey and the
+// processorRemoteSigner flags configures. A remote signer must answer before the processor starts.
+func newProcessorSigner(c *cli.Context) (*signer.Signer, error) {
+	privateKey := c.String(flags.ProcessorPrivateKey.Name)
+	address := c.String(flags.ProcessorRemoteSignerAddress.Name)
+
+	var remoteNames, missing []string
+
+	for _, f := range processorRemoteSignerFlags {
+		remoteNames = append(remoteNames, f.Name)
+
+		if c.String(f.Name) == "" {
+			missing = append(missing, f.Name)
+		}
+	}
+
+	remote := len(missing) < len(processorRemoteSignerFlags)
+
+	switch {
+	case privateKey != "" && remote:
+		return nil, fmt.Errorf(
+			"set %s or the processorRemoteSigner flags, not both", flags.ProcessorPrivateKey.Name,
+		)
+	case privateKey != "":
+		key, err := crypto.ToECDSA(common.Hex2Bytes(privateKey))
+		if err != nil {
+			return nil, fmt.Errorf("invalid processorPrivateKey: %w", err)
+		}
+
+		return signer.NewLocal(key), nil
+	case !remote:
+		return nil, fmt.Errorf(
+			"set %s, or all of %s", flags.ProcessorPrivateKey.Name, strings.Join(remoteNames, ", "),
+		)
+	case len(missing) > 0:
+		return nil, fmt.Errorf("a remote signer also needs %s", strings.Join(missing, ", "))
+	// The zero address passes the startup health check, and then op-signer refuses every
+	// transaction with "unexpected from address".
+	case !common.IsHexAddress(address) || common.HexToAddress(address) == (common.Address{}):
+		return nil, fmt.Errorf("invalid %s %q", flags.ProcessorRemoteSignerAddress.Name, address)
+	default:
+		return signer.NewRemote(
+			c.Context,
+			c.String(flags.ProcessorRemoteSignerEndpoint.Name),
+			common.HexToAddress(address),
+			signer.TLSFiles{
+				CA:   c.String(flags.ProcessorRemoteSignerTLSCA.Name),
+				Cert: c.String(flags.ProcessorRemoteSignerTLSCert.Name),
+				Key:  c.String(flags.ProcessorRemoteSignerTLSKey.Name),
+			},
+		)
+	}
 }
 
 // parsePrivateRPCUrls trims and validates the configured private endpoints, preserving order and

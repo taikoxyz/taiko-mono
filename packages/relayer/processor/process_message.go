@@ -405,13 +405,8 @@ func (p *Processor) sendProcessMessageCall(
 
 	// Estimate the complete destination transaction since a fork can reprice the proof,
 	// state writes, or payouts independently of the message gas limit.
-	auth, err := bind.NewKeyedTransactorWithChainID(p.ecdsaKey, p.destChainId)
-	if err != nil {
-		return nil, err
-	}
-
 	gasUsed, err := p.destEthClient.EstimateGas(ctx, ethereum.CallMsg{
-		From: auth.From,
+		From: p.relayerAddr,
 		To:   &p.cfg.DestBridgeAddress,
 		Data: data,
 	})

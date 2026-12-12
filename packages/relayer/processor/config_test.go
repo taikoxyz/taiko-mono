@@ -1,10 +1,12 @@
 package processor
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
@@ -154,6 +156,11 @@ func TestNewConfigFromCliContext_PrivKeyError(t *testing.T) {
 // baseProcessorArgs returns the arguments every processor config needs, so a test can append the
 // flags it actually cares about.
 func baseProcessorArgs(name string) []string {
+	return append(processorArgsWithoutSigner(name), "--"+flags.ProcessorPrivateKey.Name, dummyEcdsaKey)
+}
+
+// processorArgsWithoutSigner is baseProcessorArgs without the flags that configure the signer.
+func processorArgsWithoutSigner(name string) []string {
 	return []string{
 		name,
 		"--" + flags.DatabaseUsername.Name, "dbuser",
@@ -172,7 +179,102 @@ func baseProcessorArgs(name string) []string {
 		"--" + flags.DestERC20VaultAddress.Name, destBridgeAddr,
 		"--" + flags.DestERC1155VaultAddress.Name, destBridgeAddr,
 		"--" + flags.DestTaikoAddress.Name, destBridgeAddr,
-		"--" + flags.ProcessorPrivateKey.Name, dummyEcdsaKey,
+	}
+}
+
+func TestNewConfigFromCliContext_Signer(t *testing.T) {
+	key, err := crypto.HexToECDSA(dummyEcdsaKey)
+	require.NoError(t, err)
+
+	localKey := []string{"--" + flags.ProcessorPrivateKey.Name, dummyEcdsaKey}
+
+	// remote is a complete remote signer config whose files do not exist. Its flags are in the order
+	// of processorRemoteSignerFlags.
+	remote := []string{
+		"--" + flags.ProcessorRemoteSignerEndpoint.Name, "https://127.0.0.1:1",
+		"--" + flags.ProcessorRemoteSignerAddress.Name, "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+		"--" + flags.ProcessorRemoteSignerTLSCA.Name, "missing/ca.crt",
+		"--" + flags.ProcessorRemoteSignerTLSCert.Name, "missing/tls.crt",
+		"--" + flags.ProcessorRemoteSignerTLSKey.Name, "missing/tls.key",
+	}
+
+	type signerCase struct {
+		name        string
+		args        []string
+		wantAddress common.Address
+		wantErr     string
+	}
+
+	tests := []signerCase{
+		{
+			name:        "local key",
+			args:        localKey,
+			wantAddress: crypto.PubkeyToAddress(key.PublicKey),
+		},
+		{
+			name:    "both a key and a remote signer",
+			args:    append(slices.Clone(localKey), remote...),
+			wantErr: "not both",
+		},
+		{
+			name:    "a key and one remote signer flag",
+			args:    append(slices.Clone(localKey), remote[8:]...),
+			wantErr: "not both",
+		},
+		{
+			name:    "neither a key nor a remote signer",
+			wantErr: "set processorPrivateKey, or all of processorRemoteSignerEndpoint",
+		},
+		{
+			name: "remote signer with an invalid address",
+			args: slices.Concat(remote[:2], []string{
+				"--" + flags.ProcessorRemoteSignerAddress.Name, "0x1234",
+			}, remote[4:]),
+			wantErr: "invalid processorRemoteSignerAddress",
+		},
+		{
+			// It would pass the startup health check, and op-signer would refuse every signature.
+			name: "remote signer with the zero address",
+			args: slices.Concat(remote[:2], []string{
+				"--" + flags.ProcessorRemoteSignerAddress.Name, "0x0000000000000000000000000000000000000000",
+			}, remote[4:]),
+			wantErr: "invalid processorRemoteSignerAddress",
+		},
+		{
+			name:    "remote signer whose files do not exist",
+			args:    remote,
+			wantErr: "remote signer CA",
+		},
+	}
+
+	for i, f := range processorRemoteSignerFlags {
+		tests = append(tests, signerCase{
+			name:    "remote signer without " + f.Name,
+			args:    slices.Delete(slices.Clone(remote), 2*i, 2*i+2),
+			wantErr: "a remote signer also needs " + f.Name,
+		})
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got *Config
+
+			app := setupApp()
+			app.Action = func(ctx *cli.Context) (err error) {
+				got, err = NewConfigFromCliContext(ctx)
+				return err
+			}
+
+			err := app.Run(append(processorArgsWithoutSigner(tt.name), tt.args...))
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantAddress, got.ProcessorSigner.Address)
+		})
 	}
 }
 

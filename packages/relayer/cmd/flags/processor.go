@@ -9,10 +9,41 @@ import (
 var (
 	ProcessorPrivateKey = &cli.StringFlag{
 		Name:     "processorPrivateKey",
-		Usage:    "Private key to process messages on the destination chain",
-		Required: true,
+		Usage:    "Private key to process messages on the destination chain. Set this or the processorRemoteSigner flags",
 		Category: processorCategory,
 		EnvVars:  []string{"PROCESSOR_PRIVATE_KEY"},
+	}
+	ProcessorRemoteSignerEndpoint = &cli.StringFlag{
+		Name: "processorRemoteSignerEndpoint",
+		Usage: "https JSON-RPC endpoint of a remote signer, such as op-signer, that signs the processor's " +
+			"transactions with eth_signTransaction, in place of processorPrivateKey",
+		Category: processorCategory,
+		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_ENDPOINT"},
+	}
+	ProcessorRemoteSignerAddress = &cli.StringFlag{
+		Name:     "processorRemoteSignerAddress",
+		Usage:    "Address the remote signer signs the processor's transactions as",
+		Category: processorCategory,
+		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_ADDRESS"},
+	}
+	ProcessorRemoteSignerTLSCA = &cli.StringFlag{
+		Name:     "processorRemoteSignerTlsCa",
+		Usage:    "PEM file of the CA that issued the remote signer's server certificate, the only CA trusted for it",
+		Category: processorCategory,
+		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_TLS_CA"},
+	}
+	ProcessorRemoteSignerTLSCert = &cli.StringFlag{
+		Name: "processorRemoteSignerTlsCert",
+		Usage: "PEM file of the client certificate presented to the remote signer, which identifies the " +
+			"processor by its first DNS SAN. It is reloaded a few seconds after it changes",
+		Category: processorCategory,
+		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_TLS_CERT"},
+	}
+	ProcessorRemoteSignerTLSKey = &cli.StringFlag{
+		Name:     "processorRemoteSignerTlsKey",
+		Usage:    "PEM file of the private key of processorRemoteSignerTlsCert",
+		Category: processorCategory,
+		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_TLS_KEY"},
 	}
 	DestTaikoAddress = &cli.StringFlag{
 		Name:     "destTaikoAddress",
@@ -160,6 +191,11 @@ var ProcessorFlags = MergeFlags(CommonFlags, QueueFlags, TxmgrFlags, []cli.Flag{
 	DestERC20VaultAddress,
 	DestTaikoAddress,
 	ProcessorPrivateKey,
+	ProcessorRemoteSignerEndpoint,
+	ProcessorRemoteSignerAddress,
+	ProcessorRemoteSignerTLSCA,
+	ProcessorRemoteSignerTLSCert,
+	ProcessorRemoteSignerTLSKey,
 	// optional
 	HeaderSyncInterval,
 	Confirmations,
