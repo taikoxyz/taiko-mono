@@ -102,7 +102,8 @@ contract BridgedTokenForwarder is Proxy, UUPSUpgradeable {
 
     /// @dev The implementation the beacon names. A delegatecall to an address without code
     /// succeeds without doing anything, which a token must never report as a transfer. A beacon
-    /// that named this forwarder would send every call round in a circle until its gas ran out.
+    /// that named this forwarder would send every call round in a circle, to fail without revert
+    /// data once the gas passed on ran out.
     /// @return impl_ The implementation to delegate the current call to.
     function _implementation() internal view override returns (address impl_) {
         impl_ = IBeacon(beacon).implementation();
