@@ -278,14 +278,22 @@ abstract contract CommonTest is Test, Script {
 
     /// @dev Deploys an ERC20Vault without quota manager whose bridged tokens run `BridgedERC20V2`.
     function deployERC20Vault() internal returns (ERC20Vault) {
-        return deployERC20Vault(address(0));
+        return deployERC20Vault(address(0), type(BridgedERC20V2).creationCode);
     }
 
-    /// @dev Mirrors the L1 and L2 permit policies in the deployment scripts.
+    /// @dev Deploys an ERC20Vault with a specific quota manager and bridged token implementation.
     /// @param _quotaManager The quota manager, or zero for none.
-    function deployERC20Vault(address _quotaManager) internal returns (ERC20Vault vault_) {
+    /// @param _bridgedImplCreationCode The creation code of the bridged token implementation, e.g.
+    /// `type(BridgedERC20).creationCode`. Its only constructor argument must be the vault.
+    function deployERC20Vault(
+        address _quotaManager,
+        bytes memory _bridgedImplCreationCode
+    )
+        internal
+        returns (ERC20Vault vault_)
+    {
         address proxy = predictVaultProxy();
-        address bridgedImpl = address(new BridgedERC20V2(proxy, block.chainid == ethereumChainId));
+        address bridgedImpl = _deployBridgedTokenImpl(_bridgedImplCreationCode, proxy);
         vault_ = ERC20Vault(
             deploy({
                 name: "erc20_vault",

@@ -30,7 +30,7 @@ contract TestERC20Vault_quota is CommonTest {
         qm = new CountingQuotaManager();
         // The bridged refund branch deploys a bridged token, which runs the implementation the
         // vault is built with.
-        eVault = deployERC20Vault(address(qm));
+        eVault = deployERC20Vault(address(qm), type(BridgedERC20V2).creationCode);
 
         eERC20Token1 = new FreeMintERC20Token("ERC20", "ERC20");
         eERC20Token1.mint(address(eVault));

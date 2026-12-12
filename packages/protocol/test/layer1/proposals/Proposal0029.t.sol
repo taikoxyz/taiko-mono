@@ -198,14 +198,12 @@ contract Proposal0029Test is Test, DeployProposal0029Vaults {
             .execute(abi.encode(_proposal.l1Actions(tokenImpl, release)));
 
         assertEq(token.impl(), tokenImpl);
-        assertTrue(token.restrictECDSA());
         assertEq(token.owner(), L1.DAO_CONTROLLER);
         assertEq(token.balanceOf(address(this)), balance);
         assertEq(BaseVault(L1.ERC20_VAULT).implementation(), release.bridgedERC20);
         assertEq(BaseVault(L1.ERC721_VAULT).implementation(), release.bridgedERC721);
         assertEq(BaseVault(L1.ERC1155_VAULT).implementation(), release.bridgedERC1155);
         assertEq(BridgedERC20V2(release.bridgedERC20).erc20Vault(), L1.ERC20_VAULT);
-        assertTrue(BridgedERC20V2(release.bridgedERC20).restrictECDSA());
         assertEq(BridgedERC721(release.bridgedERC721).erc721Vault(), L1.ERC721_VAULT);
         assertEq(BridgedERC1155(release.bridgedERC1155).erc1155Vault(), L1.ERC1155_VAULT);
         assertEq(resolver.resolve(1, LibNames.B_BRIDGED_ERC20, true), address(0));
@@ -320,12 +318,7 @@ contract Proposal0029Test is Test, DeployProposal0029Vaults {
     /// @dev Deploys real vault/token pairs with the same arguments as the L1 deployment script.
     function _deployL1Vaults() private returns (Proposal0029.VaultImplementations memory) {
         return _deployVaults(
-            L1.SHARED_RESOLVER,
-            L1.QUOTA_MANAGER,
-            L1.ERC20_VAULT,
-            L1.ERC721_VAULT,
-            L1.ERC1155_VAULT,
-            true
+            L1.SHARED_RESOLVER, L1.QUOTA_MANAGER, L1.ERC20_VAULT, L1.ERC721_VAULT, L1.ERC1155_VAULT
         );
     }
 

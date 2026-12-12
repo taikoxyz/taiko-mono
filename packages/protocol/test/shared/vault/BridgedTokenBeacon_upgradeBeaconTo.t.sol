@@ -698,7 +698,7 @@ contract TestBridgedERC20_upgradeBeaconTo is BridgedERC20BeaconTestBase, Upgrade
 
         // The plain `BridgedERC20` has `upgradeBeaconTo` as well.
         UpgradeableBeacon beacon =
-            _pointAt(address(a), address(new BridgedERC20V2(address(tVault), false)));
+            _pointAt(address(a), address(new BridgedERC20V2(address(tVault))));
         vm.prank(deployer);
         a.init2();
 
@@ -796,8 +796,7 @@ contract TestBridgedERC20_upgradeBeaconTo is BridgedERC20BeaconTestBase, Upgrade
 
     function _deployLegacyToken() internal override returns (address) {
         vm.chainId(taikoChainId);
-        return
-            _deployLegacyBridgedToken(eTokenA, address(new BridgedERC20V2(address(tVault), false)));
+        return _deployLegacyBridgedToken(eTokenA, address(new BridgedERC20V2(address(tVault))));
     }
 
     function _bridgeInFuzzed(

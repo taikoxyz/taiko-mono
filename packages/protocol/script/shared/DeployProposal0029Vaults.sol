@@ -24,7 +24,6 @@ abstract contract DeployProposal0029Vaults is Script {
     /// @param _erc721Proxy Local ERC721 vault proxy.
     /// @param _erc1155Proxy Local ERC1155 vault proxy.
     /// @param _owner Controller authorized to clear the local resolver entries.
-    /// @param _restrictECDSA Restrict permits for accounts with code on this chain.
     /// @return impls_ Addresses of the six deployments.
     function _deployCheckedVaults(
         address _resolver,
@@ -32,8 +31,7 @@ abstract contract DeployProposal0029Vaults is Script {
         address _erc20Proxy,
         address _erc721Proxy,
         address _erc1155Proxy,
-        address _owner,
-        bool _restrictECDSA
+        address _owner
     )
         internal
         returns (Proposal0029.VaultImplementations memory impls_)
@@ -42,9 +40,7 @@ abstract contract DeployProposal0029Vaults is Script {
             _resolver, _quotaManager, _erc20Proxy, _erc721Proxy, _erc1155Proxy, _owner
         );
         vm.startBroadcast();
-        impls_ = _deployVaults(
-            _resolver, _quotaManager, _erc20Proxy, _erc721Proxy, _erc1155Proxy, _restrictECDSA
-        );
+        impls_ = _deployVaults(_resolver, _quotaManager, _erc20Proxy, _erc721Proxy, _erc1155Proxy);
         vm.stopBroadcast();
     }
 
@@ -89,20 +85,18 @@ abstract contract DeployProposal0029Vaults is Script {
     /// @param _erc20Proxy Local ERC20 vault proxy.
     /// @param _erc721Proxy Local ERC721 vault proxy.
     /// @param _erc1155Proxy Local ERC1155 vault proxy.
-    /// @param _restrictECDSA Restrict permits for accounts with code on this chain.
     /// @return impls_ Addresses to record in the proposal for this chain.
     function _deployVaults(
         address _resolver,
         address _quotaManager,
         address _erc20Proxy,
         address _erc721Proxy,
-        address _erc1155Proxy,
-        bool _restrictECDSA
+        address _erc1155Proxy
     )
         internal
         returns (Proposal0029.VaultImplementations memory impls_)
     {
-        BridgedERC20V2 token20 = new BridgedERC20V2(_erc20Proxy, _restrictECDSA);
+        BridgedERC20V2 token20 = new BridgedERC20V2(_erc20Proxy);
         BridgedERC721 token721 = new BridgedERC721(_erc721Proxy);
         BridgedERC1155 token1155 = new BridgedERC1155(_erc1155Proxy);
         ERC20Vault vault20 = new ERC20Vault(_resolver, _quotaManager, address(token20));
@@ -111,7 +105,7 @@ abstract contract DeployProposal0029Vaults is Script {
 
         require(
             vault20.implementation() == address(token20) && token20.erc20Vault() == _erc20Proxy
-                && token20.restrictECDSA() == _restrictECDSA && vault20.resolver() == _resolver
+                && vault20.resolver() == _resolver
                 && address(vault20.quotaManager()) == _quotaManager,
             ImmutableMismatch()
         );

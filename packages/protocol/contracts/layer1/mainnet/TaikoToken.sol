@@ -8,12 +8,11 @@ import "./TaikoToken_Layout.sol"; // DO NOT DELETE
 /// @title TaikoToken
 /// @notice The TaikoToken (TKO), in the protocol is used for prover collateral
 /// in the form of bonds. It is an ERC20 token with 18 decimal places of precision.
-/// @dev This L1 token always restricts ECDSA permits and delegations to signers with empty code.
 /// @dev Labeled in address resolver as "taiko_token"
 /// @dev On Ethereum, this contract is deployed behind a proxy at
 /// 0x10dea67478c5F8C5E2D90e5E9B26dBe60c54d800 (token.taiko.eth)
 /// @custom:security-contact security@taiko.xyz
-contract TaikoToken is TaikoTokenBase(true) {
+contract TaikoToken is TaikoTokenBase {
     // treasury.taiko.eth
     address public constant TAIKO_FOUNDATION_TREASURY = 0x363e846B91AF677Fb82f709b6c35BD1AaFc6B3Da;
     // daocontroller.taiko.eth

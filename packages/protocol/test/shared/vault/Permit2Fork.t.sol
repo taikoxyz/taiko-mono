@@ -105,7 +105,7 @@ contract TestPermit2Fork is Test {
         // implementation names the bridged token implementation in an immutable, so the proxy
         // address is computed before the three contracts are deployed.
         address proxy = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 2);
-        address bridgedTokenImpl = address(new BridgedERC20V2(proxy, true));
+        address bridgedTokenImpl = address(new BridgedERC20V2(proxy));
         vault_ = ERC20Vault(
             address(
                 new ERC1967Proxy(

@@ -65,7 +65,7 @@ contract CanonicalERC1155Token is ERC1155 {
 
 /// @dev A later `BridgedERC20V2`: same storage, one more function.
 contract BridgedERC20V2_Versioned is BridgedERC20V2 {
-    constructor(address _erc20Vault) BridgedERC20V2(_erc20Vault, false) { }
+    constructor(address _erc20Vault) BridgedERC20V2(_erc20Vault) { }
 
     function version() external pure returns (uint256) {
         return 3;
@@ -95,7 +95,7 @@ contract BridgedERC1155_Versioned is BridgedERC1155 {
 contract BridgedERC20V2_VersionedAs is BridgedERC20V2 {
     uint256 public immutable version;
 
-    constructor(address _erc20Vault, uint256 _version) BridgedERC20V2(_erc20Vault, false) {
+    constructor(address _erc20Vault, uint256 _version) BridgedERC20V2(_erc20Vault) {
         version = _version;
     }
 }

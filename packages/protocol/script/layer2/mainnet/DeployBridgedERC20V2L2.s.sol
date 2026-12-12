@@ -13,7 +13,7 @@ import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
 /// implementation: the July 2024 implementation the legacy L2 registry names supports EIP-2612
 /// `permit`, and the vault's new `sendTokenWithPermit` relies on it, so bridged tokens deployed after
 /// the proposal should keep that capability. `BridgedERC20V2` is `BridgedERC20` plus `permit`, with
-/// the same six-argument `init` the vault calls. The `erc20Vault` immutable
+/// the same constructor and the same six-argument `init` the vault calls. The `erc20Vault` immutable
 /// is the vault PROXY, so tokens deployed from it survive future vault upgrades.
 /// @custom:security-contact security@taiko.xyz
 contract DeployBridgedERC20V2L2 is Script {
@@ -25,14 +25,10 @@ contract DeployBridgedERC20V2L2 is Script {
         require(privateKey != 0, "PRIVATE_KEY not set");
 
         vm.startBroadcast(privateKey);
-        BridgedERC20V2 impl =
-            new BridgedERC20V2({ _erc20Vault: LibL2Addrs.ERC20_VAULT, _restrictECDSA: false });
+        BridgedERC20V2 impl = new BridgedERC20V2(LibL2Addrs.ERC20_VAULT);
         vm.stopBroadcast();
 
-        require(
-            impl.erc20Vault() == LibL2Addrs.ERC20_VAULT && !impl.restrictECDSA(),
-            ImmutableMismatch()
-        );
+        require(impl.erc20Vault() == LibL2Addrs.ERC20_VAULT, ImmutableMismatch());
 
         console2.log("LibL2Addrs.BRIDGED_ERC20:", address(impl));
     }

@@ -13,9 +13,7 @@ import "./BridgedTaikoToken_Layout.sol"; // DO NOT DELETE
 contract BridgedTaikoToken is TaikoTokenBase, IBridgedERC20 {
     address public immutable erc20Vault;
 
-    /// @param _erc20Vault The local vault proxy.
-    /// @param _restrictECDSA Restrict ECDSA permits and delegations to signers with empty code.
-    constructor(address _erc20Vault, bool _restrictECDSA) TaikoTokenBase(_restrictECDSA) {
+    constructor(address _erc20Vault) {
         erc20Vault = _erc20Vault;
     }
 

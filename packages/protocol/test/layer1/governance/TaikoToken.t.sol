@@ -290,23 +290,6 @@ contract TaikoTokenTest is CommonTest {
         assertEq(token.getPastTotalSupply(block.timestamp - 1), supplyBefore);
     }
 
-    function test_delegateBySig_RevertWhen_SignerHasCode() public {
-        address signer = vm.addr(_SIGNER_PK);
-        _seed(signer, 100 ether);
-        uint256 expiry = block.timestamp + 1 hours;
-        (uint8 v, bytes32 r, bytes32 s) = _signDelegation(_SIGNER_PK, Bob, 0, expiry);
-        vm.etch(signer, hex"00");
-
-        vm.expectRevert(TaikoTokenBase.TT_SIGNER_HAS_CODE.selector);
-        token.delegateBySig(Bob, 0, expiry, v, r, s);
-        assertEq(token.nonces(signer), 0);
-        assertEq(token.delegates(signer), signer);
-
-        vm.prank(signer);
-        token.delegate(Bob);
-        assertEq(token.getVotes(Bob), 100 ether);
-    }
-
     function test_delegateBySig_MovesVotesToVotingAccount() public {
         address signer = vm.addr(_SIGNER_PK);
         _seed(signer, 100 ether);

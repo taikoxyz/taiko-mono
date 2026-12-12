@@ -17,15 +17,7 @@ abstract contract TaikoTokenBase0 is EssentialContract {
 /// @notice The base contract for both the canonical and the bridged Taiko token.
 /// @custom:security-contact security@taiko.xyz
 abstract contract TaikoTokenBase is TaikoTokenBase0, ERC20VotesUpgradeable {
-    /// @notice Whether ECDSA permits and delegations require a signer with empty code.
-    bool public immutable restrictECDSA;
-
     uint256[50] private __gap;
-
-    /// @param _restrictECDSA Reject signature authorizations for accounts with code on this chain.
-    constructor(bool _restrictECDSA) {
-        restrictECDSA = _restrictECDSA;
-    }
 
     function clock() public view override returns (uint48) {
         return SafeCastUpgradeable.toUint48(block.timestamp);
@@ -40,15 +32,4 @@ abstract contract TaikoTokenBase is TaikoTokenBase0, ERC20VotesUpgradeable {
     function symbol() public pure override returns (string memory) {
         return "TAIKO";
     }
-
-    /// @dev Both permit and delegateBySig consume this nonce. An account with code may have
-    /// retired its ECDSA key. In restricted mode it must call approve or delegate directly.
-    /// @param _owner The permit owner or the recovered delegation signer.
-    /// @return current_ The nonce consumed by the signature.
-    function _useNonce(address _owner) internal override returns (uint256 current_) {
-        if (restrictECDSA && _owner.code.length != 0) revert TT_SIGNER_HAS_CODE();
-        return super._useNonce(_owner);
-    }
-
-    error TT_SIGNER_HAS_CODE();
 }
