@@ -66,6 +66,15 @@ describe('pendingTransactions.add', () => {
     expect(get(pendingTransactions)).toEqual([]);
   });
 
+  it.each([null, undefined])('treats a receipt without a status (%s) as unknown, never as failed', async (status) => {
+    // An EIP-8141 frame transaction has per-frame statuses only. Reported as failed, a
+    // transfer that went through would be left out of the history and offered again
+    waitForTransactionReceipt.mockResolvedValue({ status });
+
+    await expect(pendingTransactions.add(HASH, 1)).rejects.toBeInstanceOf(ReceiptUnavailableError);
+    expect(get(pendingTransactions)).toEqual([]);
+  });
+
   it('rejects with TransactionTimeoutError when the wait times out', async () => {
     // Dialogs branch on this to tell "still in the mempool" from "reverted"; a plain
     // FailedTransactionError here re-enables their action button for a live transaction

@@ -188,6 +188,43 @@ describe('getTokenApprovalStatus answers for the token it was given', () => {
     expect(planErc20Send).toHaveBeenCalledWith(expect.objectContaining({ token: erc20.addresses[1] }));
   });
 
+  it('lets Bridge through for a wallet batch, which carries its own approval', async () => {
+    const erc20 = {
+      type: TokenType.ERC20,
+      symbol: 'TKN',
+      name: 'Token',
+      decimals: 18,
+      addresses: { 1: '0x0000000000000000000000000000000000000aaa' },
+    } as unknown as Token;
+    selectedToken.set(erc20);
+    allApproved.set(false);
+    planErc20Send.mockResolvedValue({ method: 'atomic', reset: false });
+
+    expect(await getTokenApprovalStatus(erc20)).toBe(ApprovalStatus.NO_APPROVAL_REQUIRED);
+    expect(get(allApproved)).toBe(true);
+    expect(get(erc20SendPlan)).toEqual({ method: 'atomic', reset: false });
+  });
+
+  it('asks for an allowance reset in a wallet batch only for a token the approval flow resets', async () => {
+    const plain = {
+      type: TokenType.ERC20,
+      symbol: 'TKN',
+      name: 'Token',
+      decimals: 18,
+      addresses: { 1: '0x0000000000000000000000000000000000000aaa' },
+    } as unknown as Token;
+    const usdtStyle = { ...plain, symbol: 'tUSDT' } as unknown as Token;
+    planErc20Send.mockResolvedValue(approveVault);
+
+    selectedToken.set(plain);
+    await getTokenApprovalStatus(plain);
+    expect(planErc20Send).toHaveBeenLastCalledWith(expect.objectContaining({ resetsAllowance: false }));
+
+    selectedToken.set(usdtStyle);
+    await getTokenApprovalStatus(usdtStyle);
+    expect(planErc20Send).toHaveBeenLastCalledWith(expect.objectContaining({ resetsAllowance: true }));
+  });
+
   it('does not publish a late answer for a token that is no longer selected', async () => {
     // A store write describes "the selected token"; a stale answer landing in it hands the
     // new token an approval nothing read for it

@@ -1,13 +1,15 @@
 /**
  * The plan is what both the buttons and the send are driven off, so its order is the
- * product's order: spend a standing allowance, keep the old flow where nothing better is
- * possible, sign a permit where the token has one, sign through Permit2 for the rest.
+ * product's order: spend a standing allowance, use an atomic wallet batch when enabled
+ * and supported, sign a permit where the token has one, sign through Permit2 for the rest.
  */
-import { type Address, maxUint256 } from 'viem';
+import { type Address, maxUint256, type WalletClient } from 'viem';
 import { vi } from 'vitest';
 
 import { ALICE } from '$mocks';
 
+const { publicEnv } = vi.hoisted(() => ({ publicEnv: {} as Record<string, string | undefined> }));
+vi.mock('$env/dynamic/public', () => ({ env: publicEnv }));
 const readContract = vi.fn();
 vi.mock('@wagmi/core', () => ({ readContract: (...args: unknown[]) => readContract(...args) }));
 vi.mock('$libs/wagmi', () => ({ config: {} }));
@@ -24,6 +26,7 @@ vi.mock('./capabilities', () => ({
   isPermitUnusable: (...args: unknown[]) => isPermitUnusable(...args),
 }));
 
+import { resetAtomicBatchSupport } from '../atomicSend';
 import { planErc20Send } from './planErc20Send';
 
 const VAULT = '0x1000010000000000000000000000000000000002' as Address;
@@ -41,6 +44,8 @@ const allowances = ({ vault = 0n, permit2 = 0n }: { vault?: bigint; permit2?: bi
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetAtomicBatchSupport();
+  delete publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED;
   allowances({});
   getVaultPermit2.mockResolvedValue(PERMIT2);
   isSmartContract.mockResolvedValue(false);
@@ -51,10 +56,119 @@ beforeEach(() => {
 
 describe('planErc20Send', () => {
   it('spends a standing vault allowance without asking anything else', async () => {
+    publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = 'true';
     allowances({ vault: 100n });
 
     expect(await planErc20Send(args)).toEqual({ method: 'sendToken' });
     expect(getVaultPermit2).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'false', '', '1'])(
+    'skips wallet capability checks and keeps permits when the flag is %s',
+    async (flag) => {
+      publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = flag;
+      const request = vi.fn().mockResolvedValue({ '0x1': { atomic: { status: 'supported' } } });
+      const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+      getPermitDomain.mockResolvedValue(DOMAIN);
+
+      expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'permit', domain: DOMAIN });
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it('prefers an atomic vault approval over permits, including for accounts with code', async () => {
+    publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = 'true';
+    const request = vi.fn().mockResolvedValue({ '0x1': { atomic: { status: 'supported' } } });
+    const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+    isSmartContract.mockResolvedValue(true);
+    getPermitDomain.mockResolvedValue(DOMAIN);
+    allowances({ vault: 1n, permit2: maxUint256 });
+
+    expect(await planErc20Send({ ...args, wallet, resetsAllowance: true })).toEqual({ method: 'atomic', reset: true });
+    expect(request).toHaveBeenCalledWith(
+      { method: 'wallet_getCapabilities', params: [ALICE, ['0x1']] },
+      { retryCount: 0 },
+    );
+    expect(getVaultPermit2).not.toHaveBeenCalled();
+    expect(getPermitDomain).not.toHaveBeenCalled();
+    expect(readContract).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets a partial allowance in the batch only for a token that needs it', async () => {
+    // Any other approve() overwrites the allowance, and some tokens revert on approve(0)
+    publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = 'true';
+    const request = vi.fn().mockResolvedValue({ '0x1': { atomic: { status: 'supported' } } });
+    const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+    allowances({ vault: 1n });
+
+    expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
+    expect(await planErc20Send({ ...args, wallet, resetsAllowance: true })).toEqual({ method: 'atomic', reset: true });
+    allowances({ vault: 0n });
+    expect(await planErc20Send({ ...args, wallet, resetsAllowance: true })).toEqual({ method: 'atomic', reset: false });
+  });
+
+  it('reads chain IDs as numbers, as EIP-5792 writes them with leading zeros', async () => {
+    publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = 'true';
+    const request = vi.fn().mockResolvedValue({ '0x01': { atomic: { status: 'supported' } } });
+    const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+
+    expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
+  });
+
+  it('checks support on the source chain and never upgrades a wallet to batch calls', async () => {
+    publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = 'true';
+    const request = vi.fn();
+    const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+    const supported = { atomic: { status: 'supported' } };
+    isSmartContract.mockResolvedValue(true);
+    for (const answer of [{ '0x2': supported }, { '0x0': supported, '0x1': { atomic: { status: 'ready' } } }, {}]) {
+      resetAtomicBatchSupport();
+      request.mockResolvedValueOnce(answer);
+      expect(await planErc20Send({ ...args, wallet })).toMatchObject({ method: 'approve', target: 'vault' });
+    }
+    resetAtomicBatchSupport();
+    request.mockRejectedValueOnce(new Error('method unavailable'));
+    expect(await planErc20Send({ ...args, wallet })).toMatchObject({ method: 'approve', target: 'vault' });
+    resetAtomicBatchSupport();
+    request.mockResolvedValueOnce({ '0x0': supported });
+    expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
+  });
+
+  it("keeps the wallet's answer for the session, so a slow read cannot flip the plan", async () => {
+    vi.useFakeTimers();
+    try {
+      publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = 'true';
+      const request = vi.fn().mockResolvedValue({ '0x1': { atomic: { status: 'supported' } } });
+      const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+
+      expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      request.mockRejectedValue(new Error('timed out'));
+      expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
+      expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks again a while after a capability request that got no answer', async () => {
+    vi.useFakeTimers();
+    try {
+      publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = 'true';
+      const request = vi.fn().mockRejectedValueOnce(new Error('timed out'));
+      const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+
+      expect((await planErc20Send({ ...args, wallet })).method).not.toBe('atomic');
+      expect((await planErc20Send({ ...args, wallet })).method).not.toBe('atomic');
+      expect(request).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      request.mockResolvedValueOnce({ '0x1': { atomic: { status: 'supported' } } });
+      expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the exact-amount vault approval on a vault without permit support', async () => {

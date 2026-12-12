@@ -40,6 +40,19 @@ const nft = {
   addresses: { 1: '0x0000000000000000000000000000000000000abc' },
 } as unknown as NFT;
 
+describe('getBridgeArgs for ERC20', () => {
+  it('passes the token through, which decides whether an allowance must be reset first', async () => {
+    const token = {
+      type: TokenType.ERC20,
+      symbol: 'USDT',
+      addresses: { 1: '0x0000000000000000000000000000000000000abc' },
+    };
+    const args = await getBridgeArgs(token as never, 5n, { ...commonArgs, tokenObject: token as never });
+
+    expect(args.tokenObject).toBe(token);
+  });
+});
+
 describe('getBridgeArgs for ERC1155', () => {
   it('carries the quantity through as a bigint', async () => {
     const args = (await getBridgeArgs(nft, 5n, commonArgs, [nft])) as ERC1155BridgeArgs;

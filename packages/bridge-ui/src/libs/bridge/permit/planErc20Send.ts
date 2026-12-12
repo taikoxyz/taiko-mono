@@ -1,10 +1,12 @@
 import { readContract } from '@wagmi/core';
-import { type Address, maxUint256 } from 'viem';
+import { type Address, maxUint256, type WalletClient } from 'viem';
 
+import { env } from '$env/dynamic/public';
 import { isSmartContract } from '$libs/util/isSmartContract';
 import { getLogger } from '$libs/util/logger';
 import { config } from '$libs/wagmi';
 
+import { supportsAtomicBatch } from '../atomicSend';
 import { erc20PermitAbi } from './abi';
 import {
   getPermitDomain,
@@ -20,6 +22,8 @@ const log = getLogger('bridge:permit:planErc20Send');
 export type ERC20SendPlan =
   /** A standing allowance for the vault covers the amount: plain `sendToken`, nothing to sign */
   | { method: 'sendToken' }
+  /** Approve the vault for the exact amount and call sendToken in one atomic wallet batch */
+  | { method: 'atomic'; reset: boolean }
   /** The token has EIP-2612: one signature, then `sendTokenWithPermit` */
   | { method: 'permit'; domain: PermitDomain }
   /** Permit2 already holds an allowance: one signature, then `sendTokenWithPermit2` */
@@ -35,8 +39,11 @@ export type PlanErc20SendArgs = {
   chainId: number;
   token: Address;
   owner: Address;
+  wallet?: WalletClient;
   vault: Address;
   amount: bigint;
+  /** Whether the token must have a non-zero allowance reset to zero before raising it (USDT-style) */
+  resetsAllowance?: boolean;
 };
 
 /**
@@ -58,18 +65,19 @@ async function isContractWallet(owner: Address, chainId: number): Promise<boolea
 }
 
 /**
- * @dev Picks the send flow for an ERC20, in the order that costs the user least.
+ * @dev Prefer an existing allowance, then atomic execution, then the legacy approval flows.
  *
  *      1. A standing vault allowance is spent as before. It is the cheapest path, and the
  *         vault itself prefers it: an EIP-2612 permit *sets* the allowance, so it would
  *         replace a larger standing one with the amount and spend it to zero.
- *      2. A vault without permit support - every deployment until its proxy is upgraded - or
- *         a contract wallet, which cannot produce the ECDSA signature `permit` recovers, gets
- *         the plain approval it always got.
- *      3. EIP-2612 next: no approval of anything, ever. Bridged tokens on `BridgedERC20V2`
+ *      2. When enabled, batch approval with sendToken where the wallet guarantees atomicity.
+ *         No permit is needed, even on a vault that predates the permit entrypoints.
+ *      3. Use a direct approval for older vaults or code-bearing accounts. A delegated
+ *         account may have retired its ECDSA key.
+ *      4. EIP-2612 next: no approval of anything, ever. Bridged tokens on `BridgedERC20V2`
  *         have it (USDC and TAIKO on Taiko mainnet today); those still on the V1
  *         `BridgedERC20` (USDT, DAI, WBTC, WETH) do not, and take the Permit2 route below.
- *      4. Permit2 for the rest, against an allowance the user may already hold from another
+ *      5. Permit2 for the rest, against an allowance the user may already hold from another
  *         app; failing that, one unlimited approval of Permit2 so it never comes up again.
  *
  *      Both the buttons and the send itself are driven off this, from the same arguments,
@@ -82,8 +90,10 @@ export async function planErc20Send({
   chainId,
   token,
   owner,
+  wallet,
   vault,
   amount,
+  resetsAllowance = false,
 }: PlanErc20SendArgs): Promise<ERC20SendPlan> {
   const allowanceFor = (spender: Address) =>
     readContract(config, {
@@ -96,6 +106,12 @@ export async function planErc20Send({
 
   const vaultAllowance = await allowanceFor(vault);
   if (vaultAllowance >= amount) return { method: 'sendToken' };
+
+  if (env.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED === 'true' && (await supportsAtomicBatch(owner, chainId, wallet))) {
+    // Only the tokens the approval flow resets: any other approve() overwrites the allowance,
+    // and some tokens (BNB on Ethereum) revert on a zero approval
+    return { method: 'atomic', reset: resetsAllowance && vaultAllowance > 0n };
+  }
 
   const approveVault: ERC20SendPlan = {
     method: 'approve',

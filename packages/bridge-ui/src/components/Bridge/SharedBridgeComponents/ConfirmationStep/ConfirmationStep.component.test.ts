@@ -10,8 +10,9 @@
 // The suite runs on the shared wagmi mock (src/tests/setup.ts): its readContract is a spy, and its
 // config never starts a wallet connector, which would reach out to the WalletConnect relay
 import { readContract } from '@wagmi/core';
-import { tick } from 'svelte';
+import { mount, tick, unmount } from 'svelte';
 import { get } from 'svelte/store';
+import { type Address, encodeEventTopics } from 'viem';
 import { vi } from 'vitest';
 
 window.matchMedia = vi.fn().mockReturnValue({
@@ -81,6 +82,11 @@ vi.mock('$stores/pendingTransactions', () => ({
   pendingTransactions: { add: (...args: unknown[]) => waitForReceipt(...args) },
 }));
 vi.mock('$libs/bridge/handleBridgeErrors', () => ({ handleBridgeError: vi.fn() }));
+// The background follow-up of a wallet batch, scripted per test
+const trackAtomicBatch = vi.fn();
+vi.mock('$libs/bridge/atomicSend', () => ({
+  trackAtomicBatch: (...args: unknown[]) => trackAtomicBatch(...args),
+}));
 // The destination quota re-read before sending, scripted per test; no quota unless a test sets one
 const getQuotaLimits = vi.fn();
 vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
@@ -123,6 +129,7 @@ vi.mock('$components/NotificationToast/NotificationToast.svelte', () => ({
   errorToast: vi.fn(),
 }));
 
+import { erc20VaultAbi } from '$abi';
 import {
   allApproved,
   destNetwork,
@@ -136,9 +143,20 @@ import {
   selectedNFTs,
   selectedToken,
 } from '$components/Bridge/state';
+import { BridgingStatus } from '$components/Bridge/types';
 import { getBridgeArgs } from '$libs/bridge/getBridgeArgs';
 import { handleBridgeError } from '$libs/bridge/handleBridgeErrors';
-import { InsufficientAllowanceError, PermitBridgeError, QuotaExceededError } from '$libs/error';
+import {
+  BatchUnconfirmedError,
+  BatchUnmatchedError,
+  BatchUnsupportedError,
+  InsufficientAllowanceError,
+  PermitBridgeError,
+  QuotaExceededError,
+  ReceiptUnavailableError,
+  SendERC20Error,
+  TransactionTimeoutError,
+} from '$libs/error';
 import { ETHToken, TokenType } from '$libs/token';
 import { ApprovalStatus } from '$libs/token/getTokenApprovalStatus';
 import { ALICE, BOB, L2_A_ADDRESSES } from '$mocks';
@@ -151,6 +169,19 @@ const { getQuotaLimits: lookUpQuota, QUOTA_READ_TIMEOUT_MS } =
   await vi.importActual<typeof import('$libs/bridge/checkQuota')>('$libs/bridge/checkQuota');
 
 const TX_HASH = `0x${'ab'.repeat(32)}`;
+
+/** The log a vault leaves for a transfer to ALICE */
+const tokenSent = (vault: string, from: Address = ALICE) => ({
+  address: vault,
+  topics: encodeEventTopics({
+    abi: erc20VaultAbi,
+    eventName: 'TokenSent',
+    args: { msgHash: `0x${'cd'.repeat(32)}`, from, to: ALICE },
+  }),
+});
+/** A mined receipt without a transaction-level status, as an EIP-8141 frame transaction has */
+const statusless = (logs: unknown[]) =>
+  new ReceiptUnavailableError('carries no status', { cause: { transactionHash: TX_HASH, status: null, logs } });
 
 /** A token the user could switch to while a prompt is open; its bridge is not the ETH one */
 const usdc = { type: TokenType.ERC20, symbol: 'USDC', name: 'USDC', decimals: 6, addresses: {} };
@@ -169,6 +200,30 @@ const wait = async (ms: number) => {
 };
 
 const flush = () => wait(0);
+
+/**
+ * Mounts the step the way the wizard does, with its status bound, and returns every status
+ * written to the binding. A write after the step is left would move the wizard's screen.
+ */
+const mountBound = () => {
+  component?.$destroy();
+  const written: BridgingStatus[] = [];
+  let status = BridgingStatus.PENDING;
+  const instance = mount(ConfirmationStep as never, {
+    target,
+    props: {
+      get bridgingStatus() {
+        return status;
+      },
+      set bridgingStatus(value: BridgingStatus) {
+        status = value;
+        written.push(value);
+      },
+    },
+  });
+  component = { $destroy: () => unmount(instance) };
+  return written;
+};
 
 const startBridge = async () => {
   (target.querySelector('[data-testid="stub-bridge"]') as HTMLButtonElement).click();
@@ -353,6 +408,68 @@ describe('the local record of a sent bridge', () => {
   });
 });
 
+describe('a receipt that arrives after the step was left', () => {
+  type Deferred = { resolve: (receipt: unknown) => void; reject: (error: unknown) => void };
+
+  it.each([
+    ['confirms', (wait: Deferred) => wait.resolve({ transactionHash: TX_HASH, status: 'success' })],
+    ['times out', (wait: Deferred) => wait.reject(new TransactionTimeoutError('timed out'))],
+  ])('records a transfer whose receipt %s, without moving the wizard', async (_, settle) => {
+    const written = mountBound();
+    let wait!: Deferred;
+    waitForReceipt.mockReturnValueOnce(new Promise((resolve, reject) => (wait = { resolve, reject })));
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+    await startBridge();
+    expect(waitForReceipt).toHaveBeenCalledWith(TX_HASH, 2);
+
+    component?.$destroy();
+    component = null;
+    const before = written.length;
+    settle(wait);
+    await flush();
+
+    expect(recordBridgeTx).toHaveBeenCalledWith(ALICE, expect.objectContaining({ srcTxHash: TX_HASH }));
+    expect(written).toHaveLength(before);
+  });
+});
+
+describe('an ERC20 receipt that carries no status', () => {
+  const erc20 = { ...usdc, addresses: { 2: USDC_ON_L2 } };
+  const VAULT = L2_A_ADDRESSES.erc20VaultAddress;
+
+  beforeEach(() => {
+    selectedToken.set(erc20 as never);
+    vi.mocked(getBridgeArgs).mockImplementationOnce(
+      async (_token, amount, commonArgs) => ({ ...commonArgs, amount, tokenVaultAddress: VAULT }) as never,
+    );
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+  });
+
+  it('confirms the transfer when the receipt carries the vault log', async () => {
+    waitForReceipt.mockRejectedValueOnce(statusless([tokenSent(VAULT)]));
+    await startBridge();
+    await flush();
+
+    expect(target.textContent).toContain('bridge.actions.bridge.success.title');
+    expect(recordBridgeTx).toHaveBeenCalledWith(ALICE, expect.objectContaining({ srcTxHash: TX_HASH }));
+    expect(successToast).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no log', []],
+    ["another sender's log", [tokenSent(VAULT, BOB)]],
+    ['the log of another contract', [tokenSent(USDC_ON_L2)]],
+  ])('keeps a receipt with %s unknown: recorded, not reported as a success', async (_, logs) => {
+    waitForReceipt.mockRejectedValueOnce(statusless(logs));
+    await startBridge();
+    await flush();
+
+    expect(target.textContent).toContain('bridge.actions.bridge.timeout.title');
+    expect(target.textContent).not.toContain('bridge.actions.bridge.success.title');
+    expect(recordBridgeTx).toHaveBeenCalledWith(ALICE, expect.objectContaining({ srcTxHash: TX_HASH }));
+  });
+});
+
 describe('the confirmation copy', () => {
   it('names the chain the funds will be claimed on', async () => {
     sendBridge.mockResolvedValueOnce(TX_HASH);
@@ -392,6 +509,26 @@ describe('the ERC20 approval', () => {
   const erc20 = { ...usdc, addresses: { 2: USDC_ON_L2 } };
 
   beforeEach(() => selectedToken.set(erc20 as never));
+
+  it('carries the reviewed batch choice through the wallet lookup', async () => {
+    erc20SendPlan.set({ method: 'atomic', reset: false });
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+    await startBridge();
+    await flush();
+    expect(sendBridge).toHaveBeenCalledWith(expect.objectContaining({ atomicReviewed: true }));
+  });
+
+  it('says when the batch also resets a partial allowance', async () => {
+    erc20SendPlan.set({ method: 'atomic', reset: true });
+    allApproved.set(true);
+    await flush();
+    expect(target.textContent).toContain('bridge.step.confirm.approved.description_atomic_reset');
+
+    erc20SendPlan.set({ method: 'atomic', reset: false });
+    await flush();
+    expect(target.textContent).not.toContain('description_atomic_reset');
+    expect(target.textContent).toContain('bridge.step.confirm.approved.description_atomic');
+  });
 
   it('approves what the plan asked for: Permit2, once, for everything', async () => {
     erc20SendPlan.set({ method: 'approve', spender: PERMIT2, amount: MAX, currentAllowance: 0n, target: 'permit2' });
@@ -465,6 +602,14 @@ describe('after a failed ERC20 bridge', () => {
     expect(get(allApproved)).toBe(false);
     answer(ApprovalStatus.APPROVAL_REQUIRED);
     await flush();
+  });
+
+  it('re-reads it when the wallet refused to batch, so Approve comes back', async () => {
+    sendBridge.mockRejectedValueOnce(new BatchUnsupportedError('cannot batch'));
+    await startBridge();
+    await flush();
+
+    expect(readApprovalStatus).toHaveBeenCalledWith(erc20);
   });
 
   it('leaves it alone on any other failure', async () => {
@@ -624,5 +769,136 @@ describe('the destination quota, read again before sending', () => {
 
     expect(handleBridgeError).not.toHaveBeenCalled();
     expect(sendBridge).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a wallet batch with an unknown outcome', () => {
+  const erc20 = { ...usdc, addresses: { 2: USDC_ON_L2 } };
+  const SENT_AT = 1_700_000_000_000;
+  const batch = { id: '0xbadc0de', chainId: 2, vault: USDC_ON_L2, from: ALICE, to: ALICE, submittedAt: SENT_AT };
+  const bridgeButton = () => target.querySelector('[data-testid="stub-bridge"]');
+
+  beforeEach(() => {
+    selectedToken.set(erc20 as never);
+    erc20SendPlan.set({ method: 'atomic', reset: false });
+    trackAtomicBatch.mockReturnValue(new Promise(() => {}));
+  });
+
+  it('does not offer Bridge again while the batch may still land', async () => {
+    sendBridge.mockRejectedValueOnce(new BatchUnconfirmedError('still pending', { batch: batch as never }));
+    await startBridge();
+    await flush();
+
+    expect(bridgeButton()).toBeNull();
+    expect(target.textContent).toContain('bridge.step.confirm.bridge.batch_unconfirmed.message');
+    expect(readApprovalStatus).not.toHaveBeenCalled();
+    expect(sendBridge).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows the batch and records the transfer once it confirms', async () => {
+    let settle!: (hash: string | null) => void;
+    trackAtomicBatch.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+    sendBridge.mockRejectedValueOnce(new BatchUnconfirmedError('still pending', { batch: batch as never }));
+    await startBridge();
+    await flush();
+    expect(trackAtomicBatch).toHaveBeenCalledWith(batch);
+    expect(recordBridgeTx).not.toHaveBeenCalled();
+
+    settle(TX_HASH);
+    await flush();
+
+    expect(waitForReceipt).toHaveBeenCalledWith(TX_HASH, 2);
+    // Dated when it was sent, not when the wallet got round to settling it
+    expect(recordBridgeTx).toHaveBeenCalledWith(
+      ALICE,
+      expect.objectContaining({ srcTxHash: TX_HASH, from: ALICE, timestamp: SENT_AT }),
+    );
+    expect(target.textContent).toContain('bridge.actions.bridge.success.title');
+  });
+
+  it('records a transfer that confirms after the step was left, without moving the wizard', async () => {
+    const written = mountBound();
+    let settle!: (hash: string | null) => void;
+    trackAtomicBatch.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+    sendBridge.mockRejectedValueOnce(new BatchUnconfirmedError('still pending', { batch: batch as never }));
+    await startBridge();
+    await flush();
+
+    component?.$destroy();
+    component = null;
+    const before = written.length;
+    settle(TX_HASH);
+    await flush();
+
+    // Checked on chain like any other bridge before it is recorded
+    expect(waitForReceipt).toHaveBeenCalledWith(TX_HASH, 2);
+    expect(recordBridgeTx).toHaveBeenCalledWith(
+      ALICE,
+      expect.objectContaining({ srcTxHash: TX_HASH, timestamp: SENT_AT }),
+    );
+    expect(successToast).toHaveBeenCalled();
+    expect(written).toHaveLength(before);
+  });
+
+  it('confirms a tracked transfer whose receipt carries no status but the vault log', async () => {
+    trackAtomicBatch.mockResolvedValueOnce(TX_HASH);
+    waitForReceipt.mockRejectedValueOnce(statusless([tokenSent(batch.vault)]));
+    sendBridge.mockRejectedValueOnce(new BatchUnconfirmedError('still pending', { batch: batch as never }));
+    await startBridge();
+    await flush();
+
+    expect(target.textContent).toContain('bridge.actions.bridge.success.title');
+    expect(recordBridgeTx).toHaveBeenCalledWith(
+      ALICE,
+      expect.objectContaining({ srcTxHash: TX_HASH, timestamp: SENT_AT }),
+    );
+  });
+
+  it('only follows a batch whose send outlasted the step, without moving the wizard', async () => {
+    const written = mountBound();
+    let fail!: (error: unknown) => void;
+    sendBridge.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    await startBridge();
+
+    component?.$destroy();
+    component = null;
+    const before = written.length;
+    fail(new BatchUnconfirmedError('still pending', { batch: batch as never }));
+    await flush();
+
+    expect(written).toHaveLength(before);
+    expect(trackAtomicBatch).toHaveBeenCalledWith(batch);
+  });
+
+  it('says so when the wallet later reports that nothing landed', async () => {
+    const failure = new SendERC20Error('Atomic bridge failed');
+    trackAtomicBatch.mockRejectedValueOnce(failure);
+    sendBridge.mockRejectedValueOnce(new BatchUnconfirmedError('still pending', { batch: batch as never }));
+    await startBridge();
+    await flush();
+
+    expect(handleBridgeError).toHaveBeenLastCalledWith(failure);
+    expect(target.textContent).toContain('bridge.step.confirm.bridge.batch_failed.message');
+    expect(recordBridgeTx).not.toHaveBeenCalled();
+  });
+
+  it('does not follow a batch the wallet has already settled, or say it may still confirm', async () => {
+    sendBridge.mockRejectedValueOnce(new BatchUnmatchedError('no matching transfer'));
+    await startBridge();
+    await flush();
+
+    expect(bridgeButton()).toBeNull();
+    expect(trackAtomicBatch).not.toHaveBeenCalled();
+    expect(target.textContent).toContain('bridge.step.confirm.bridge.batch_unmatched.message');
+    expect(target.textContent).not.toContain('batch_unconfirmed');
+  });
+
+  it('never passes the batch choice to a token without one', async () => {
+    selectedToken.set(ETHToken as never);
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+    await startBridge();
+    await flush();
+
+    expect(sendBridge.mock.calls[0][0]).not.toHaveProperty('atomicReviewed');
   });
 });
