@@ -127,8 +127,7 @@ contract TestBridgedTokenForwarder_erc721 is ForwarderERC721Kit {
 
         // A contract that refuses the token does not get it: the message stays retriable.
         ERC721ReceiverRefusingTokens refusing = new ERC721ReceiverRefusingTokens();
-        IBridge.Message memory message =
-            _sendToTaiko(eNftA, Emma, address(refusing), _toArray(11));
+        IBridge.Message memory message = _sendToTaiko(eNftA, Emma, address(refusing), _toArray(11));
         vm.chainId(taikoChainId);
         vm.prank(address(refusing));
         (IBridge.Status status,) = tBridge.processMessage(message, "");

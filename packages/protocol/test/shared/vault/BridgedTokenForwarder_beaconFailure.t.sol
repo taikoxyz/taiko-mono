@@ -102,9 +102,7 @@ abstract contract ForwarderBeaconFailureTests is ForwarderKit {
         vm.mockCall(
             _vault(), abi.encodeCall(IBeacon.implementation, ()), abi.encode(makeAddr("no code"))
         );
-        _assertReverts(
-            forwarded, transfer, _error(BridgedTokenForwarder.BTF_INVALID_IMPL.selector)
-        );
+        _assertReverts(forwarded, transfer, _error(BridgedTokenForwarder.BTF_INVALID_IMPL.selector));
         (bool success, bytes memory returnData) = _perform(viaBeacon, transfer);
         assertTrue(success, "the beacon proxy token reverted");
         assertEq(returnData, "");
@@ -145,9 +143,7 @@ abstract contract ForwarderBeaconFailureTests is ForwarderKit {
             _assertReverts(viaBeacon, calls[i], "");
         }
         _assertReverts(
-            staying,
-            TokenCall(Emma, abi.encodeCall(BridgedTokenForwarder.checkBeacon, (vault))),
-            ""
+            staying, TokenCall(Emma, abi.encodeCall(BridgedTokenForwarder.checkBeacon, (vault))), ""
         );
         assertEq(BridgedTokenForwarder(payable(staying)).beacon(), vault);
 
@@ -443,10 +439,7 @@ contract TestBridgedTokenForwarder_beaconFailure_ERC1155 is
     ForwarderERC1155Kit,
     ForwarderBeaconFailureTests
 {
-    function setUpOnEthereum()
-        internal
-        override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase)
-    {
+    function setUpOnEthereum() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
         ForwarderERC1155Kit.setUpOnEthereum();
     }
 

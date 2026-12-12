@@ -213,9 +213,8 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
         address token = _deployForwardedToken(0);
         address vaultImpl = tVault.impl();
         address notBeaconImpl = resolver.impl();
-        TokenCall memory checkBeacon = TokenCall(
-            Emma, abi.encodeCall(BridgedTokenForwarder.checkBeacon, (address(tVault)))
-        );
+        TokenCall memory checkBeacon =
+            TokenCall(Emma, abi.encodeCall(BridgedTokenForwarder.checkBeacon, (address(tVault))));
         _assertSucceeds(address(forwarder), checkBeacon);
 
         vm.prank(deployer);
@@ -239,9 +238,7 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
             BridgedTokenForwarder other = new BridgedTokenForwarder(notBeacons[i]);
             _assertReverts(
                 address(other),
-                TokenCall(
-                    Emma, abi.encodeCall(BridgedTokenForwarder.checkBeacon, (notBeacons[i]))
-                ),
+                TokenCall(Emma, abi.encodeCall(BridgedTokenForwarder.checkBeacon, (notBeacons[i]))),
                 ""
             );
         }
@@ -266,9 +263,10 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
     function test_checkBeacon_RevertWhen_EtherIsSent() public {
         vm.deal(Emma, 1 ether);
         vm.prank(Emma);
-        (bool success, bytes memory returnData) = address(forwarder).call{ value: 1 ether }(
-            abi.encodeCall(BridgedTokenForwarder.checkBeacon, (address(tVault)))
-        );
+        (bool success, bytes memory returnData) = address(forwarder)
+        .call{
+            value: 1 ether
+        }(abi.encodeCall(BridgedTokenForwarder.checkBeacon, (address(tVault))));
 
         assertFalse(success, "ether taken");
         assertEq(returnData, "");
@@ -461,7 +459,8 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
             assertTrue(_has(compiled, own[i]), "the forwarder lacks a function");
         }
 
-        string[4] memory names = ["BridgedERC20", "BridgedERC20V2", "BridgedERC721", "BridgedERC1155"];
+        string[4] memory names =
+            ["BridgedERC20", "BridgedERC20V2", "BridgedERC721", "BridgedERC1155"];
         bytes4[][4] memory implementations = [
             _compiledSelectors(type(BridgedERC20).creationCode),
             _compiledSelectors(type(BridgedERC20V2).creationCode),
@@ -532,7 +531,13 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
 
     /// @dev Asserts that the forwarder, called directly by `_caller` with `_data` and `_value`,
     /// reverts with `BTF_NOT_DELEGATED`, writes no storage and keeps no ether.
-    function _assertNotForwarded(address _caller, bytes memory _data, uint256 _value) private {
+    function _assertNotForwarded(
+        address _caller,
+        bytes memory _data,
+        uint256 _value
+    )
+        private
+    {
         vm.deal(_caller, _value);
 
         vm.record();

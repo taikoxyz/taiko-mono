@@ -179,7 +179,13 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
     /// @dev Asserts that `_token` is an ERC-1967 proxy whose implementation is `_forwarder` and
     /// that answers `beacon()` with the beacon of that forwarder. It has neither an ERC-1967
     /// beacon nor an admin.
-    function _assertIsForwardedBy(address _token, BridgedTokenForwarder _forwarder) internal view {
+    function _assertIsForwardedBy(
+        address _token,
+        BridgedTokenForwarder _forwarder
+    )
+        internal
+        view
+    {
         assertEq(_token.codehash, keccak256(type(ERC1967Proxy).runtimeCode), "not ERC1967Proxy");
         assertEq(_implementationSlot(_token), address(_forwarder), "wrong implementation slot");
         assertEq(vm.load(_token, BEACON_SLOT), bytes32(0), "beacon slot set");
@@ -625,7 +631,14 @@ abstract contract ForwarderERC20V1Kit is ForwarderERC20Kit {
         return address(new BridgedERC20(address(tVault)));
     }
 
-    function _migrateAs(address _caller, address _token, address _forwarder) internal override {
+    function _migrateAs(
+        address _caller,
+        address _token,
+        address _forwarder
+    )
+        internal
+        override
+    {
         vm.prank(_caller);
         BridgedERC20(_token).upgradeToAndCall(_forwarder, abi.encodeCall(BridgedERC20V2.init2, ()));
     }
@@ -653,7 +666,14 @@ abstract contract ForwarderERC20V2Kit is ForwarderERC20Kit {
         return address(new BridgedERC20V2(address(tVault)));
     }
 
-    function _migrateAs(address _caller, address _token, address _forwarder) internal override {
+    function _migrateAs(
+        address _caller,
+        address _token,
+        address _forwarder
+    )
+        internal
+        override
+    {
         vm.prank(_caller);
         BridgedERC20V2(_token).upgradeTo(_forwarder);
     }
@@ -758,7 +778,14 @@ abstract contract ForwarderERC721Kit is BridgedERC721BeaconTestBase, ForwarderKi
         token.setApprovalForAll(Carol, true);
     }
 
-    function _migrateAs(address _caller, address _token, address _forwarder) internal override {
+    function _migrateAs(
+        address _caller,
+        address _token,
+        address _forwarder
+    )
+        internal
+        override
+    {
         vm.prank(_caller);
         BridgedERC721(_token).upgradeTo(_forwarder);
     }
@@ -852,8 +879,9 @@ abstract contract ForwarderERC721Kit is BridgedERC721BeaconTestBase, ForwarderKi
             call_.data =
                 abi.encodeCall(IERC721.setApprovalForAll, (approved, (_seed >> 48) % 2 == 0));
         } else if (kind == 3) {
-            call_.data =
-                abi.encodeWithSignature("safeTransferFrom(address,address,uint256)", from, to, tokenId);
+            call_.data = abi.encodeWithSignature(
+                "safeTransferFrom(address,address,uint256)", from, to, tokenId
+            );
         } else if (kind == 4) {
             call_.data = abi.encodeWithSignature(
                 "safeTransferFrom(address,address,uint256,bytes)", from, to, tokenId, "data"
@@ -961,7 +989,14 @@ abstract contract ForwarderERC1155Kit is BridgedERC1155BeaconTestBase, Forwarder
         token.setApprovalForAll(Carol, true);
     }
 
-    function _migrateAs(address _caller, address _token, address _forwarder) internal override {
+    function _migrateAs(
+        address _caller,
+        address _token,
+        address _forwarder
+    )
+        internal
+        override
+    {
         vm.prank(_caller);
         BridgedERC1155(_token).upgradeTo(_forwarder);
     }
