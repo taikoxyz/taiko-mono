@@ -15,6 +15,9 @@ import {
     ForwarderKit,
     TokenCall
 } from "./BridgedTokenForwarder.h.sol";
+import {
+    OwnableUpgradeable
+} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
@@ -92,7 +95,7 @@ abstract contract ForwarderForwardingTests is ForwarderKit {
         (bool success, bytes memory viewed) = token.staticcall(calls[2].data);
         assertTrue(success, "view reverted");
         assertEq(viewed, _assertSucceeds(token, calls[2]));
-        (success, viewed) = token.staticcall(abi.encodeCall(BridgedTokenBase.owner, ()));
+        (success, viewed) = token.staticcall(abi.encodeCall(OwnableUpgradeable.owner, ()));
         assertTrue(success, "owner() reverted");
         assertEq(viewed, abi.encode(deployer));
 
