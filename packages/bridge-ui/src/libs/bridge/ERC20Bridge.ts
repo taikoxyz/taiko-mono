@@ -5,6 +5,7 @@ import { erc20Abi, erc20VaultAbi } from '$abi';
 import {
   ApproveError,
   BatchUnconfirmedError,
+  BatchUnsupportedError,
   InsufficientAllowanceError,
   NoAllowanceRequiredError,
   PermitBridgeError,
@@ -327,8 +328,9 @@ export class ERC20Bridge extends Bridge {
       }
 
       if (plan.method === 'atomic') {
-        if (err instanceof SendERC20Error) throw err;
-        // A transport error may have occurred after submission. Never prompt for a second send.
+        // sendAtomicBatch has already told a refusal, where nothing was sent, from a lost answer
+        if (err instanceof SendERC20Error || err instanceof BatchUnsupportedError) throw err;
+        // Anything else may have occurred after submission. Never prompt for a second send.
         throw new BatchUnconfirmedError('Wallet batch outcome unknown', { cause: err });
       }
 

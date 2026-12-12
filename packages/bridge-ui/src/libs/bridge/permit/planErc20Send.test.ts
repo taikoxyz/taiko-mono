@@ -26,6 +26,7 @@ vi.mock('./capabilities', () => ({
   isPermitUnusable: (...args: unknown[]) => isPermitUnusable(...args),
 }));
 
+import { resetAtomicBatchSupport } from '../atomicSend';
 import { planErc20Send } from './planErc20Send';
 
 const VAULT = '0x1000010000000000000000000000000000000002' as Address;
@@ -43,6 +44,7 @@ const allowances = ({ vault = 0n, permit2 = 0n }: { vault?: bigint; permit2?: bi
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetAtomicBatchSupport();
   delete publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED;
   allowances({});
   getVaultPermit2.mockResolvedValue(PERMIT2);
@@ -99,13 +101,37 @@ describe('planErc20Send', () => {
     const supported = { atomic: { status: 'supported' } };
     isSmartContract.mockResolvedValue(true);
     for (const answer of [{ '0x2': supported }, { '0x0': supported, '0x1': { atomic: { status: 'ready' } } }, {}]) {
+      resetAtomicBatchSupport();
       request.mockResolvedValueOnce(answer);
       expect(await planErc20Send({ ...args, wallet })).toMatchObject({ method: 'approve', target: 'vault' });
     }
+    resetAtomicBatchSupport();
     request.mockRejectedValueOnce(new Error('method unavailable'));
     expect(await planErc20Send({ ...args, wallet })).toMatchObject({ method: 'approve', target: 'vault' });
+    resetAtomicBatchSupport();
     request.mockResolvedValueOnce({ '0x0': supported });
     expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
+  });
+
+  it('asks the wallet once for plans made seconds apart, and again once the answer is stale', async () => {
+    vi.useFakeTimers();
+    try {
+      publicEnv.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED = 'true';
+      const request = vi.fn().mockResolvedValue({ '0x1': { atomic: { status: 'supported' } } });
+      const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+
+      expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
+      expect(request).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      request.mockResolvedValueOnce({});
+      expect((await planErc20Send({ ...args, wallet })).method).not.toBe('atomic');
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the exact-amount vault approval on a vault without permit support', async () => {

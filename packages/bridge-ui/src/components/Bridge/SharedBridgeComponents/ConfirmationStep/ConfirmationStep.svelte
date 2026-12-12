@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { t } from 'svelte-i18n';
   import type { Address, Hash, Hex } from 'viem';
 
@@ -27,7 +27,16 @@
   import { successToast } from '$components/NotificationToast';
   import { infoToast, warningToast } from '$components/NotificationToast/NotificationToast.svelte';
   import Spinner from '$components/Spinner/Spinner.svelte';
-  import { type ApproveArgs, bridges, type BridgeTransaction, MessageStatus, type NFTApproveArgs } from '$libs/bridge';
+  import {
+    type ApproveArgs,
+    type BridgeArgs,
+    bridges,
+    type BridgeTransaction,
+    type ERC20BridgeArgs,
+    MessageStatus,
+    type NFTApproveArgs,
+  } from '$libs/bridge';
+  import { trackAtomicBatch } from '$libs/bridge/atomicSend';
   import {
     getQuotaLimits,
     getQuotaStatus,
@@ -42,6 +51,8 @@
   import { handleBridgeError } from '$libs/bridge/handleBridgeErrors';
   import { isSlowL1Bridging } from '$libs/chain';
   import {
+    BatchUnconfirmedError,
+    BatchUnsupportedError,
     BridgePausedError,
     InsufficientAllowanceError,
     PermitBridgeError,
@@ -102,24 +113,40 @@
     fee: bigint;
   };
 
+  /** Whether the step has been left. Its status is bound to the wizard, which a late write would move. */
+  let destroyed = false;
+
+  /** The local history entry for a sent bridge */
+  const bridgeRecord = (txHash: Hash, sent: SentBridge) =>
+    ({
+      srcTxHash: txHash,
+      from: sent.from,
+      amount: sent.amount,
+      symbol: sent.token.symbol,
+      decimals: isToken(sent.token) ? sent.token.decimals : undefined,
+      srcChainId: BigInt(sent.srcChainId),
+      destChainId: BigInt(sent.destChainId),
+      tokenType: sent.token.type,
+      msgStatus: MessageStatus.NEW,
+      // Needed later to decide whether the manual "try claim" entry applies
+      processingFee: sent.fee,
+      timestamp: Date.now(),
+    }) as BridgeTransaction;
+
+  const bridgedToast = (sent: SentBridge) =>
+    // The funds are claimed on the destination, which is only Taiko in one direction. The
+    // name is interpolated into a string rendered with {@html}, so it is escaped like every
+    // other interpolated value
+    successToast({
+      title: $t('bridge.actions.bridge.success.title'),
+      message: $t('bridge.actions.bridge.success.message', { values: { chain: escapeHtml(sent.destChainName) } }),
+    });
+
   const handleBridgeTxHash = async (txHash: Hash, sent: SentBridge) => {
     try {
       const explorer = chainConfig[sent.srcChainId]?.blockExplorers?.default.url;
 
-      const bridgeTx = {
-        srcTxHash: txHash,
-        from: sent.from,
-        amount: sent.amount,
-        symbol: sent.token.symbol,
-        decimals: isToken(sent.token) ? sent.token.decimals : undefined,
-        srcChainId: BigInt(sent.srcChainId),
-        destChainId: BigInt(sent.destChainId),
-        tokenType: sent.token.type,
-        msgStatus: MessageStatus.NEW,
-        // Needed later to decide whether the manual "try claim" entry applies
-        processingFee: sent.fee,
-        timestamp: Date.now(),
-      } as BridgeTransaction;
+      const bridgeTx = bridgeRecord(txHash, sent);
 
       // The wallet may have repriced the transaction, in which case this is the hash that
       // mined and the one the local record must carry - the original never will
@@ -145,14 +172,9 @@
       // Confirmed on-chain: record it in the local history
       recordBridgeTx(sent.from, { ...bridgeTx, srcTxHash: minedTxHash });
 
-      // The funds are claimed on the destination, which is only Taiko in one direction. The
-      // name is interpolated into a string rendered with {@html}, so it is escaped like every
-      // other interpolated value
-      successToast({
-        title: $t('bridge.actions.bridge.success.title'),
-        message: $t('bridge.actions.bridge.success.message', { values: { chain: escapeHtml(sent.destChainName) } }),
-      });
+      bridgedToast(sent);
       icon = successIcon;
+      iconFill = '';
       bridgingStatus = BridgingStatus.DONE;
       statusTitle = $t('bridge.actions.bridge.success.title');
       // An L2 -> L1 transfer is claimable hours later, not in a few minutes. The review step
@@ -210,6 +232,40 @@
     statusDescription = $t('bridge.step.confirm.bridge.timeout.message', {
       values: { url: `${explorer}/tx/${txHash}` },
     });
+  };
+
+  /**
+   * @dev Reports a wallet batch whose outcome is not known. Terminal, like a timed-out
+   *      transaction: Bridge is not offered again, since a second click would plan the same
+   *      batch while the first may still land. A batch the wallet may still settle is followed
+   *      in the background, and recorded like any other bridge once its transfer confirms.
+   * @param error What the send rejected with
+   * @param sent What the wallet was asked to sign
+   */
+  const handleUnconfirmedBatch = (error: BatchUnconfirmedError, sent: SentBridge) => {
+    icon = timeoutIcon;
+    iconFill = 'fill-warning-sentiment';
+    bridgingStatus = BridgingStatus.DONE;
+    statusTitle = $t('bridge.errors.batch_unconfirmed.title');
+    statusDescription = $t('bridge.step.confirm.bridge.batch_unconfirmed.message');
+
+    if (!error.batch) return;
+    trackAtomicBatch(error.batch)
+      .then((txHash) => {
+        if (!txHash) return;
+        if (!destroyed) return handleBridgeTxHash(txHash, sent);
+        // The step was left, and another transfer may be on screen. Only the history and a
+        // toast hear about it. The wallet already reported the transfer's successful receipt.
+        recordBridgeTx(sent.from, bridgeRecord(txHash, sent));
+        bridgedToast(sent);
+      })
+      .catch((failure) => {
+        console.error(failure);
+        handleBridgeError(failure as Error);
+        if (destroyed) return;
+        statusTitle = $t('bridge.errors.send_erc20_error.title');
+        statusDescription = $t('bridge.step.confirm.bridge.batch_failed.message');
+      });
   };
 
   /**
@@ -401,6 +457,7 @@
     bridging = true;
     // What the user had on screen when they clicked, before the quota is read again
     const quotaStatusShown = $quotaStatus;
+    let sent: SentBridge | undefined;
     try {
       // Read once, before the first await, and used for the transaction, the wallet lookup
       // and the record alike: see SentBridge. The bridge service is derived from the token,
@@ -420,7 +477,8 @@
       const zeroGasLimit = $gasLimitZero;
       const nfts = $selectedNFTs ?? undefined;
       const service = $bridgeService;
-      const atomicReviewed = $erc20SendPlan?.method === 'atomic';
+      // Only the ERC20 send chooses between a wallet batch and a separate approval
+      const atomicReviewed = submitted.token.type === TokenType.ERC20 && $erc20SendPlan?.method === 'atomic';
 
       const quotaStatusNow = await checkQuotaBeforeSend(
         submitted.token,
@@ -440,7 +498,7 @@
       }
 
       const walletClient = await getConnectedWallet(submitted.srcChainId);
-      const sent: SentBridge = { ...submitted, from: walletClient.account.address };
+      sent = { ...submitted, from: walletClient.account.address };
       const to = recipient || sent.from;
       const commonArgs = {
         to,
@@ -451,10 +509,11 @@
         tokenObject: sent.token,
         destOwner: destOwner || to,
         gasLimitZero: zeroGasLimit,
-        atomicReviewed,
       };
 
-      const bridgeArgs = await getBridgeArgs(sent.token, sent.amount, commonArgs, nfts);
+      const args = await getBridgeArgs(sent.token, sent.amount, commonArgs, nfts);
+      const bridgeArgs: BridgeArgs =
+        sent.token.type === TokenType.ERC20 ? ({ ...args, atomicReviewed } as ERC20BridgeArgs) : args;
       bridgeTxHash = await service.bridge(bridgeArgs);
 
       if (bridgeTxHash) {
@@ -464,11 +523,16 @@
       bridging = false;
       console.error(err);
       handleBridgeError(err as Error);
-      // The buttons no longer describe the token: the signed flow has been ruled out, or an
-      // allowance that was there when the status was read is gone. Re-read, so the Approve
-      // button comes back instead of a Bridge button that fails the same way again
+      if (err instanceof BatchUnconfirmedError && sent) {
+        handleUnconfirmedBatch(err, sent);
+        return;
+      }
+      // The buttons no longer describe the token: the signed flow or the wallet batch has been
+      // ruled out, or an allowance that was there when the status was read is gone. Re-read, so
+      // the Approve button comes back instead of a Bridge button that fails the same way again
       if (
         (err instanceof SendPlanChangedError ||
+          err instanceof BatchUnsupportedError ||
           err instanceof PermitBridgeError ||
           err instanceof InsufficientAllowanceError) &&
         $selectedToken
@@ -487,12 +551,14 @@
   $: signatureFlow =
     $selectedToken?.type === TokenType.ERC20 &&
     ($erc20SendPlan?.method === 'permit' || $erc20SendPlan?.method === 'permit2');
+  $: atomicReset = $erc20SendPlan?.method === 'atomic' && $erc20SendPlan.reset;
   $: approveIcon = `approve-${$theme}` as IconType;
   $: bridgeIcon = `bridge-${$theme}` as IconType;
   $: successIcon = `success-${$theme}` as IconType;
   $: timeoutIcon = `exclamation-circle` as IconType;
 
   onMount(() => (bridgingStatus = BridgingStatus.PENDING));
+  onDestroy(() => (destroyed = true));
 </script>
 
 <div class="mt-[30px]">
@@ -531,7 +597,12 @@
           {#if $selectedToken?.type === TokenType.ETH}
             <span>{$t('bridge.step.confirm.approved.description_eth')}</span>
           {:else if $selectedToken?.type === TokenType.ERC20 && $erc20SendPlan?.method === 'atomic'}
-            <span>{$t('bridge.step.confirm.approved.description_atomic')}</span>
+            <span
+              >{$t(
+                atomicReset
+                  ? 'bridge.step.confirm.approved.description_atomic_reset'
+                  : 'bridge.step.confirm.approved.description_atomic',
+              )}</span>
           {:else if signatureFlow}
             <span>{$t('bridge.step.confirm.approved.description_permit')}</span>
           {:else}

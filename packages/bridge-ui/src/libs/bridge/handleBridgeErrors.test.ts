@@ -21,6 +21,7 @@ vi.mock('$components/NotificationToast', () => ({
 
 import {
   BatchUnconfirmedError,
+  BatchUnsupportedError,
   BridgePausedError,
   InvalidMessageError,
   PermitBridgeError,
@@ -71,6 +72,16 @@ describe('handleBridgeError', () => {
       message: 'bridge.errors.batch_unconfirmed.message',
     });
     expect(errorToast).not.toHaveBeenCalled();
+  });
+
+  it('tells the user to approve when the wallet refused to batch', () => {
+    handleBridgeError(new BatchUnsupportedError());
+
+    expect(errorToast).toHaveBeenCalledWith({
+      title: 'bridge.errors.batch_unsupported.title',
+      message: 'bridge.errors.batch_unsupported.message',
+    });
+    expect(warningToast).not.toHaveBeenCalled();
   });
 
   it('still classifies a timeout as a warning', () => {

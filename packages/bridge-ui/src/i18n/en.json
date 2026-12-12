@@ -89,6 +89,10 @@
         "message": "The transfer may still confirm. Check your wallet activity before trying again.",
         "title": "Could not confirm the wallet batch"
       },
+      "batch_unsupported": {
+        "message": "Your wallet could not run the approval and transfer as one batch. Nothing was sent. Approve the token, then bridge again.",
+        "title": "Wallet batch not available"
+      },
       "bridge_paused": {
         "message": "Bridging is paused on this network right now. Please try again later.",
         "title": "Bridge paused"
@@ -243,11 +247,18 @@
         "approved": {
           "description_eth": "You can now continue to bridge your funds",
           "description_atomic": "Your wallet will approve the exact amount for the vault and bridge it in one batch. If either call fails, both are reverted.",
+          "description_atomic_reset": "Your wallet will reset the vault's current allowance to zero, approve the exact amount and bridge it in one batch. If any call fails, all are reverted.",
           "description_permit": "No approval transaction is needed. Your wallet will ask you to sign a permit and then to confirm the bridge transaction.",
           "description_token": "All tokens are approved, you can now bridge your assets",
           "title": "Proceed to bridge"
         },
         "bridge": {
+          "batch_failed": {
+            "message": "Your wallet reports that the batch failed. Nothing was transferred, so you can bridge again."
+          },
+          "batch_unconfirmed": {
+            "message": "Your wallet has not confirmed the batch yet. Check your wallet activity before you bridge again. If the transfer confirms while this page is open, it is added to your transactions."
+          },
           "success": {
             "message": "Your bridge transaction was confirmed. The transaction can take a few minutes to complete, track it <a class='link' href=\"{url}\" target=\"_blank\" rel=\"noopener noreferrer\"><b>here</b></a>.",
             "message_slow_l1": "Your bridge transaction was confirmed. Bridging to L1 can take a few hours to complete, track it <a class='link' href=\"{url}\" target=\"_blank\" rel=\"noopener noreferrer\"><b>here</b></a>."

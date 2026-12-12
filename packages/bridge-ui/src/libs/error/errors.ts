@@ -1,3 +1,5 @@
+import type { SubmittedBatch } from '$libs/bridge/types';
+
 export class NotConnectedError extends Error {
   name = 'NotConnectedError';
 }
@@ -54,8 +56,23 @@ export class SendPlanChangedError extends Error {
   name = 'SendPlanChangedError';
 }
 
+/**
+ * The wallet may hold an atomic batch whose outcome is not known yet. Never answered with a
+ * second send. `batch` is set while the wallet may still settle it, so it can be followed.
+ */
 export class BatchUnconfirmedError extends Error {
   name = 'BatchUnconfirmedError';
+  readonly batch?: SubmittedBatch;
+
+  constructor(message = 'Wallet batch outcome unknown', options?: ErrorOptions & { batch?: SubmittedBatch }) {
+    super(message, options);
+    this.batch = options?.batch;
+  }
+}
+
+/** The wallet refused the atomic batch outright. Nothing was sent, and the approval flow takes over. */
+export class BatchUnsupportedError extends Error {
+  name = 'BatchUnsupportedError';
 }
 
 export class SendERC20Error extends Error {

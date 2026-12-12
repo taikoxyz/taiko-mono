@@ -134,6 +134,17 @@ export type ERC20BridgeTransferOp = BaseBridgeTransferOp & {
   amount: bigint;
 };
 
+/** An atomic batch the wallet accepted, and what identifies the vault transfer inside it */
+export type SubmittedBatch = {
+  wallet: WalletClient;
+  chainId: number;
+  /** The wallet's opaque batch ID */
+  id: string;
+  vault: Address;
+  from: Address;
+  to: Address;
+};
+
 export interface NFTBridgeTransferOp {
   destChainId: bigint;
   destOwner: Address;

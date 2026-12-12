@@ -5,6 +5,7 @@ import { TransactionExecutionError, UserRejectedRequestError } from 'viem';
 import { errorToast, warningToast } from '$components/NotificationToast';
 import {
   BatchUnconfirmedError,
+  BatchUnsupportedError,
   BridgePausedError,
   InsufficientAllowanceError,
   InvalidMessageError,
@@ -43,6 +44,12 @@ export const handleBridgeError = (error: Error) => {
       warningToast({
         title: get(t)('bridge.errors.plan_changed.title'),
         message: get(t)('bridge.errors.plan_changed.message'),
+      });
+      break;
+    case error instanceof BatchUnsupportedError:
+      errorToast({
+        title: get(t)('bridge.errors.batch_unsupported.title'),
+        message: get(t)('bridge.errors.batch_unsupported.message'),
       });
       break;
     case error instanceof BatchUnconfirmedError:
