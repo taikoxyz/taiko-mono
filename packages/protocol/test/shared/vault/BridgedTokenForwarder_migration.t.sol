@@ -12,6 +12,7 @@ import {
 } from "./BridgedTokenBeacon.h.sol";
 import {
     ForwarderERC1155Kit,
+    ForwarderERC20Kit,
     ForwarderERC20V1Kit,
     ForwarderERC20V2Kit,
     ForwarderERC721Kit,
@@ -43,8 +44,6 @@ abstract contract ForwarderMigrationTests is ForwarderKit {
 
         vm.recordLogs();
         vm.record();
-        vm.expectEmit(token);
-        emit IERC1967.Upgraded(address(forwarder));
         _migrateAs(deployer, token, address(forwarder));
 
         // The implementation slot is the one slot the move itself writes. A token that has to be
@@ -63,7 +62,9 @@ abstract contract ForwarderMigrationTests is ForwarderKit {
         // further emits anything else.
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assertEq(logs.length, extraWrites.length == 0 ? 1 : 2);
+        assertEq(logs[0].topics.length, 2);
         assertEq(logs[0].topics[0], IERC1967.Upgraded.selector);
+        assertEq(logs[0].topics[1], bytes32(uint256(uint160(address(forwarder)))));
         for (uint256 i; i < logs.length; ++i) {
             assertEq(logs[i].emitter, token);
         }
@@ -244,15 +245,12 @@ contract TestBridgedTokenForwarder_migration_ERC20V1 is
     ForwarderERC20V1Kit,
     ForwarderMigrationTests
 {
-    function setUpOnEthereum()
-        internal
-        override(ForwarderERC20V1Kit, BridgedTokenBeaconTestBase)
-    {
-        ForwarderERC20V1Kit.setUpOnEthereum();
+    function setUpOnEthereum() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
+        ForwarderERC20Kit.setUpOnEthereum();
     }
 
-    function setUpOnTaiko() internal override(ForwarderERC20V1Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20V1Kit.setUpOnTaiko();
+    function setUpOnTaiko() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
+        ForwarderERC20Kit.setUpOnTaiko();
     }
 
     /// @dev The plain `BridgedERC20` has no EIP-712 domain. `init2()`, run as part of the upgrade
@@ -403,15 +401,12 @@ contract TestBridgedTokenForwarder_migration_ERC20V2 is
     ForwarderERC20V2Kit,
     ForwarderMigrationTests
 {
-    function setUpOnEthereum()
-        internal
-        override(ForwarderERC20V2Kit, BridgedTokenBeaconTestBase)
-    {
-        ForwarderERC20V2Kit.setUpOnEthereum();
+    function setUpOnEthereum() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
+        ForwarderERC20Kit.setUpOnEthereum();
     }
 
-    function setUpOnTaiko() internal override(ForwarderERC20V2Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20V2Kit.setUpOnTaiko();
+    function setUpOnTaiko() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
+        ForwarderERC20Kit.setUpOnTaiko();
     }
 
     /// @dev A version 2 token moves with `upgradeTo`. The call a version 1 token moves with
