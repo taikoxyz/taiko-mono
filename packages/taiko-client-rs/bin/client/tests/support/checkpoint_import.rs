@@ -107,8 +107,7 @@ async fn checkpoint_import_latest_full_node_restarts_and_retries() -> Result<()>
     scenario(Scenario::Latest).await
 }
 
-/// Four fallback-key validators at power 1; validator 0 imports an s whose s - 1 preimage the
-/// source has pruned, while the other three keep the quorum.
+/// Validator 0 rejoins from checkpoint s after the source has pruned the preimage at s - 1.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn checkpoint_import_older_validator_signs_proposes_and_lands() -> Result<()> {
@@ -141,15 +140,14 @@ enum Scenario {
 
 async fn scenario(kind: Scenario) -> Result<()> {
     test_harness::init_tracing();
-    // Four validators keep a quorum while validator 0 stops.
-    let count = if matches!(kind, Scenario::Older | Scenario::AcrossSwitch) { 4 } else { 1 };
-    // Hold the source at s for Latest. AcrossSwitch first lands after the store at 128,
-    // then back-pressure moves the anchor to pick up the new minimum.
-    let unsettled = match kind {
-        Scenario::Latest => 6,
-        Scenario::Older => 64,
-        Scenario::AcrossSwitch => 160,
-        _ => 120,
+    let (count, unsettled) = match kind {
+        Scenario::Latest => (1, 6),
+        // Stock Comet leaves blocksync early at power >= floor(total / 3). Six unit-power
+        // validators let the importing validator catch up before it enters consensus.
+        Scenario::Older => (6, 64),
+        // Land after the store at 128, then let back-pressure advance the anchor.
+        Scenario::AcrossSwitch => (4, 160),
+        Scenario::FixedOrigin => (1, 120),
     };
     let f = ContractFixture::deploy_config(count, unsettled).await?;
     set_interval_mining(&f.anvil.provider, 1).await?;

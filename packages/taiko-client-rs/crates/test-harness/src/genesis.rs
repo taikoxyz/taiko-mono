@@ -326,15 +326,16 @@ fn is_initial_port_conflict(error: &anyhow::Error, ports: (u16, u16)) -> bool {
         return false;
     };
     [ports.0, ports.1].into_iter().any(|port| {
+        let bind = format!("listen tcp4 127.0.0.1:{port}: bind: address already in use");
         stderr.contains(&format!(
             "failed to bind host port 127.0.0.1:{port}/tcp: address already in use"
-        )) || (stderr.contains(&format!(
-            "ports are not available: exposing port TCP 127.0.0.1:{port} -> "
-        )) && stderr.contains(&format!(
-            "listen tcp4 127.0.0.1:{port}: bind: address already in use"
-        ))) || stderr.contains(&format!(
-            "Bind for 127.0.0.1:{port} failed: port is already allocated"
-        ))
+        )) || stderr.contains(&format!("RootlessKit PortManager.AddPort(): {bind}")) ||
+            (stderr.contains(&format!(
+                "ports are not available: exposing port TCP 127.0.0.1:{port} -> "
+            )) && stderr.contains(&bind)) ||
+            stderr.contains(&format!(
+                "Bind for 127.0.0.1:{port} failed: port is already allocated"
+            ))
     })
 }
 
@@ -346,10 +347,13 @@ mod tests {
     fn initial_port_conflicts_are_narrowly_classified() {
         let bridge = "failed to set up container networking: driver failed programming external connectivity on endpoint etna: failed to bind host port 127.0.0.1:58107/tcp: address already in use";
         let desktop = "ports are not available: exposing port TCP 127.0.0.1:58106 -> 127.0.0.1:0: listen tcp4 127.0.0.1:58106: bind: address already in use";
+        let rootless = "error while calling RootlessKit PortManager.AddPort(): listen tcp4 127.0.0.1:58107: bind: address already in use";
         let allocated = "Bind for 127.0.0.1:58107 failed: port is already allocated";
         for (status, stderr, expected) in [
             (125, bridge.to_owned(), true),
             (125, desktop.to_owned(), true),
+            (125, rootless.to_owned(), true),
+            (125, rootless.replace("58107", "58108"), false),
             (125, allocated.to_owned(), true),
             (125, bridge.replace("58107", "58108"), false),
             (125, bridge.replace("127.0.0.1", "0.0.0.0"), false),
