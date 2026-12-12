@@ -141,14 +141,7 @@ contract TestBridgedTokenForwarder_erc1155 is ForwarderERC1155Kit {
         emit IERC1155.TransferBatch(address(tVault), address(0), Emma, tokenIds, amounts);
         vm.expectEmit(address(tVault));
         emit BaseNFTVault.TokenReceived(
-            msgHash,
-            Emma,
-            Emma,
-            ethereumChainId,
-            address(eNftA),
-            address(token),
-            tokenIds,
-            amounts
+            msgHash, Emma, Emma, ethereumChainId, address(eNftA), address(token), tokenIds, amounts
         );
         _deliver(message);
 

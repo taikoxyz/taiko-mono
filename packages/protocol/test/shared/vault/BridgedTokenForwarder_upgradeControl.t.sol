@@ -155,7 +155,9 @@ abstract contract ForwarderUpgradeControlTests is ForwarderKit {
         // into a token this way.
         vm.deal(deployer, 1 ether);
         vm.prank(deployer);
-        (bool success,) = token.call{ value: 1 ether }(
+        (bool success,) = token.call{
+            value: 1 ether
+        }(
             abi.encodeCall(
                 UUPSUpgradeable.upgradeToAndCall,
                 (dedicated, abi.encodeCall(EssentialContract.paused, ()))
@@ -636,10 +638,7 @@ contract TestBridgedTokenForwarder_upgradeControl_ERC1155 is
     ForwarderERC1155Kit,
     ForwarderUpgradeControlTests
 {
-    function setUpOnEthereum()
-        internal
-        override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase)
-    {
+    function setUpOnEthereum() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
         ForwarderERC1155Kit.setUpOnEthereum();
     }
 

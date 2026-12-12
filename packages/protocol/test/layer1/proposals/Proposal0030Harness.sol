@@ -43,7 +43,11 @@ abstract contract Proposal0030HarnessBase is Proposal0030Base {
 
     /// @notice This part's L2 leg as `P=0030x pnpm proposal` builds it, from the Taiko forwarder
     /// constants. Reverts while one of them is a placeholder.
-    function exposedBuildL2Actions() external pure returns (uint64, uint32, Controller.Action[] memory) {
+    function exposedBuildL2Actions()
+        external
+        pure
+        returns (uint64, uint32, Controller.Action[] memory)
+    {
         return buildL2Actions();
     }
 

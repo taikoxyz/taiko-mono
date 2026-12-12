@@ -255,10 +255,7 @@ contract TestBridgedTokenForwarder_followVault_ERC1155 is
     ForwarderERC1155Kit,
     ForwarderFollowVaultTests
 {
-    function setUpOnEthereum()
-        internal
-        override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase)
-    {
+    function setUpOnEthereum() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
         ForwarderERC1155Kit.setUpOnEthereum();
     }
 

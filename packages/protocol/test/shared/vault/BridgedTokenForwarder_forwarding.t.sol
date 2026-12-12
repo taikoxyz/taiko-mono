@@ -129,8 +129,7 @@ abstract contract ForwarderForwardingTests is ForwarderKit {
         uint256[3] memory values = [uint256(1 ether), 0, 1 ether];
         for (uint256 i; i < datas.length; ++i) {
             vm.prank(transfer.caller);
-            (bool success, bytes memory returnData) =
-                forwarded.call{ value: values[i] }(datas[i]);
+            (bool success, bytes memory returnData) = forwarded.call{ value: values[i] }(datas[i]);
             assertFalse(success, "forwarded token took the call");
             assertEq(returnData, "");
 
@@ -154,12 +153,8 @@ abstract contract ForwarderForwardingTests is ForwarderKit {
 
         // A selector no implementation has, a function the vault's implementation does not have
         // yet, and calldata too short to hold a selector.
-        bytes[4] memory datas = [
-            bytes(hex"deadbeef"),
-            abi.encodeCall(IVersioned.version, ()),
-            hex"01",
-            hex"a9059c"
-        ];
+        bytes[4] memory datas =
+            [bytes(hex"deadbeef"), abi.encodeCall(IVersioned.version, ()), hex"01", hex"a9059c"];
         for (uint256 i; i < datas.length; ++i) {
             _assertReverts(forwarded, TokenCall(Alice, datas[i]), "");
             _assertReverts(viaBeacon, TokenCall(Alice, datas[i]), "");
@@ -323,10 +318,7 @@ contract TestBridgedTokenForwarder_forwarding_ERC1155 is
     ForwarderERC1155Kit,
     ForwarderForwardingTests
 {
-    function setUpOnEthereum()
-        internal
-        override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase)
-    {
+    function setUpOnEthereum() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
         ForwarderERC1155Kit.setUpOnEthereum();
     }
 

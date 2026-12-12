@@ -200,7 +200,9 @@ contract Proposal0030Test is Test {
             uint256 found;
             for (uint256 j; j < batches[i].actions.length; ++j) {
                 if (_isForwarderCheck(batches[i].actions[j])) {
-                    assertLt(j, guards[i], string.concat(batches[i].name, ": guard after an upgrade"));
+                    assertLt(
+                        j, guards[i], string.concat(batches[i].name, ": guard after an upgrade")
+                    );
                     ++found;
                 }
             }
@@ -548,9 +550,8 @@ contract Proposal0030Test is Test {
     /// their vault.
     function _assertChecked(Batch memory _batch, bool[3] memory _expected) private pure {
         for (uint256 s; s < 3; ++s) {
-            bytes32 check = keccak256(
-                abi.encodeCall(BridgedTokenForwarder.checkBeacon, (_batch.vaults[s]))
-            );
+            bytes32 check =
+                keccak256(abi.encodeCall(BridgedTokenForwarder.checkBeacon, (_batch.vaults[s])));
             bool checked;
             for (uint256 i; i < _batch.actions.length; ++i) {
                 Controller.Action memory action = _batch.actions[i];
@@ -585,7 +586,12 @@ contract Proposal0030Test is Test {
         return ((_dataLength + 31) / 32 * 32 + 416) * 16 + 800_000;
     }
 
-    function _assertActionFile(string memory _part, Proposal0030HarnessBase _harness) private {
+    function _assertActionFile(
+        string memory _part,
+        Proposal0030HarnessBase _harness
+    )
+        private
+    {
         string memory path =
             string.concat("script/layer1/proposals/Proposal0030", _part, ".action.md");
         string memory file = vm.readFile(path);
@@ -623,9 +629,7 @@ contract Proposal0030Test is Test {
     function _assertDistinct(Proposal0030Base.Forwarders memory _forwarders) private pure {
         assertTrue(_forwarders.erc20 != _forwarders.erc721, "ERC20 and ERC721 forwarder equal");
         assertTrue(_forwarders.erc20 != _forwarders.erc1155, "ERC20 and ERC1155 forwarder equal");
-        assertTrue(
-            _forwarders.erc721 != _forwarders.erc1155, "ERC721 and ERC1155 forwarder equal"
-        );
+        assertTrue(_forwarders.erc721 != _forwarders.erc1155, "ERC721 and ERC1155 forwarder equal");
     }
 
     /// @dev The calldata that points a proxy at `_forwarder`.
@@ -694,7 +698,14 @@ contract Proposal0030Test is Test {
     }
 
     /// @dev The standard under which `_proxy` is listed for the batch's chain, or 3.
-    function _standardOfProxy(Batch memory _batch, address _proxy) private pure returns (uint256) {
+    function _standardOfProxy(
+        Batch memory _batch,
+        address _proxy
+    )
+        private
+        pure
+        returns (uint256)
+    {
         for (uint256 s; s < 3; ++s) {
             if (_indexOf(_batch.proxies[s], _proxy) < _batch.proxies[s].length) return s;
         }
@@ -702,7 +713,14 @@ contract Proposal0030Test is Test {
     }
 
     /// @dev The index of `_item` in `_list`, or the list's length.
-    function _indexOf(address[] memory _list, address _item) private pure returns (uint256 i_) {
+    function _indexOf(
+        address[] memory _list,
+        address _item
+    )
+        private
+        pure
+        returns (uint256 i_)
+    {
         while (i_ < _list.length && _list[i_] != _item) {
             ++i_;
         }
