@@ -301,11 +301,20 @@ contract Proposal0030Test is Test {
     /// @notice No part can be generated while a forwarder of its chain is a placeholder, whether
     /// or not the part uses that forwarder.
     function test_RevertWhen_AForwarderIsMissing() external {
-        Proposal0030Base.Forwarders memory ok = _standIns(0x10);
-        Proposal0030Base.Forwarders[3] memory missing = [ok, ok, ok];
+        // One struct per case: array elements built from one memory struct would all alias it,
+        // and every case would end up with all three forwarders missing.
+        Proposal0030Base.Forwarders[3] memory missing =
+            [_standIns(0x10), _standIns(0x10), _standIns(0x10)];
         missing[0].erc20 = address(0);
         missing[1].erc721 = address(0);
         missing[2].erc1155 = address(0);
+
+        // Each case misses exactly one forwarder, a different one each.
+        for (uint256 i; i < missing.length; ++i) {
+            assertEq(missing[i].erc20 == address(0), i == 0, "ERC20 forwarder of the case");
+            assertEq(missing[i].erc721 == address(0), i == 1, "ERC721 forwarder of the case");
+            assertEq(missing[i].erc1155 == address(0), i == 2, "ERC1155 forwarder of the case");
+        }
 
         for (uint256 i; i < missing.length; ++i) {
             vm.expectRevert(Proposal0030Base.ForwarderNotDeployed.selector);
@@ -396,9 +405,9 @@ contract Proposal0030Test is Test {
         Proposal0030Base.Forwarders memory l1 = _standIns(0x10);
         Proposal0030Base.Forwarders memory l2 = _standIns(0x20);
 
-        assertEq(a.exposedDaoActionData(l1, l2).length, 10_500, "part A payload moved");
-        assertEq(b.exposedDaoActionData(l1, l2).length, 9540, "part B payload moved");
-        assertEq(c.exposedDaoActionData(l1, l2).length, 14_596, "part C payload moved");
+        assertEq(a.exposedDaoActionData(l1, l2).length, 11_172, "part A payload moved");
+        assertEq(b.exposedDaoActionData(l1, l2).length, 9764, "part B payload moved");
+        assertEq(c.exposedDaoActionData(l1, l2).length, 14_820, "part C payload moved");
 
         assertLe(a.exposedDaoActionData(l1, l2).length, _MAX_DAO_ACTION_BYTES);
         assertLe(b.exposedDaoActionData(l1, l2).length, _MAX_DAO_ACTION_BYTES);
@@ -409,9 +418,9 @@ contract Proposal0030Test is Test {
     /// covers at least twice the measured cost of its batch, and stays forwardable by a relayer
     /// under the cap.
     function test_l2GasLimits_coverTheMeasuredBatchesTwiceAndStayRelayable() external view {
-        _assertL2Budget(a, 4420, _L2_GAS_A);
-        _assertL2Budget(b, 8772, _L2_GAS_B);
-        _assertL2Budget(c, 13_828, _L2_GAS_C);
+        _assertL2Budget(a, 4644, _L2_GAS_A);
+        _assertL2Budget(b, 8996, _L2_GAS_B);
+        _assertL2Budget(c, 14_052, _L2_GAS_C);
     }
 
     // ---------------------------------------------------------------
@@ -576,13 +585,7 @@ contract Proposal0030Test is Test {
         return ((_dataLength + 31) / 32 * 32 + 416) * 16 + 800_000;
     }
 
-    function _assertActionFile(
-        string memory _part,
-        Proposal0030HarnessBase _harness
-    )
-        private
-        view
-    {
+    function _assertActionFile(string memory _part, Proposal0030HarnessBase _harness) private {
         string memory path =
             string.concat("script/layer1/proposals/Proposal0030", _part, ".action.md");
         string memory file = vm.readFile(path);

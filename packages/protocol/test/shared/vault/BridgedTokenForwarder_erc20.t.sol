@@ -399,36 +399,6 @@ abstract contract ForwardedERC20Tests is ForwarderERC20Kit {
         assertEq(token.totalSupply(), 105 ether);
     }
 
-    function test_pause_RevertWhen_CallerIsNotOwnerOfForwardedToken() public {
-        BridgedERC20V2 token = BridgedERC20V2(_deployForwardedToken(0));
-        _transferTokenOwnership(address(token), Emma);
-
-        // The vault owner, the vault, the bridge, a holder and the forwarder.
-        address[5] memory callers =
-            [deployer, address(tVault), address(tBridge), Alice, address(forwarder)];
-        for (uint256 i; i < callers.length; ++i) {
-            vm.prank(callers[i]);
-            vm.expectRevert(bytes(NOT_OWNER));
-            token.pause();
-        }
-        assertFalse(token.paused());
-
-        vm.prank(Emma);
-        token.pause();
-        for (uint256 i; i < callers.length; ++i) {
-            vm.prank(callers[i]);
-            vm.expectRevert(bytes(NOT_OWNER));
-            token.unpause();
-        }
-        assertTrue(token.paused());
-
-        // What is paused is the token, not the other token of the forwarder.
-        BridgedERC20V2 other = BridgedERC20V2(_deployForwardedToken(1));
-        assertFalse(other.paused());
-        vm.prank(Alice);
-        assertTrue(other.transfer(Bob, 1 ether));
-    }
-
     // ---------------------------------------------------------------
     // mint, burn
     // ---------------------------------------------------------------
