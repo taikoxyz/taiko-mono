@@ -182,10 +182,11 @@ vault        ERC1967Proxy [impl = vault implementation] ══▶ ERC20Vault imp
 What integrators and operators will notice:
 
 - **Gas.** Every call to one of these tokens makes one more delegatecall and one call to the
-  vault: on the order of 11,000 gas more for a transfer with all accounts cold and 1,500 with
-  them warm, as measured with a prototype on a Taiko fork. Tokens the vaults deploy as beacon
-  proxies pay a similar price for asking the vault. The figures for the final contract are added
-  with the fork rehearsal.
+  vault. `Proposal0030Fork.t.sol` measures a transfer of a live Taiko ERC20 at block 15,205,460:
+  33,879 gas behind the forwarder against 22,588 for the same implementation without it when
+  every account is cold, and 5,779 against 3,988 when they are warm, so 11,291 and 1,791 gas
+  more. A token the vault deploys as a beacon proxy pays most of that as well, 30,670 and 5,070
+  gas for the same transfer, because it asks the vault too.
 - **Explorers.** A block explorer reads the EIP-1967 slot and will show the forwarder as each
   token's implementation, with the forwarder's five functions under "Read/Write as Proxy". The
   token's ABI is the one of `vault.implementation()`. `impl()` on a token returns the forwarder.
@@ -299,8 +300,9 @@ the batch if the ERC20Vault names an implementation without `init2()`.
 
 `Proposal0030Fork.t.sol` rehearses these outcomes: the batches fail before Proposal0029, fail
 with two forwarders swapped, and succeed after Proposal0029 with the forwarders in place.
-At Ethereum block 26,611,690 and Taiko block 15,202,280 Proposal0029 had not executed: no vault
-answered `implementation()`.
+At the blocks of the last rehearsal, Ethereum 26,612,227 and Taiko 15,205,460, Proposal0029 had
+not executed: no vault answered `implementation()`, so the rehearsal first executes Proposal0029's
+own batch on the fork, through the real controllers.
 
 ### Ordering with Part D
 
@@ -341,6 +343,10 @@ A's `Multisig.execute` and 135,000 for the others, which leaves part C, the larg
 9,100,000 gas, 54% of the cap. **These three transactions have not been replayed with the new
 payloads yet; replay them before submission.**
 
+What the DAO controller itself uses for part A, the only part with Ethereum actions, is measured
+with the forwarders by `Proposal0030Fork.t.sol`: 916,219 gas at Ethereum block 26,612,227 for
+its two forwarder checks, 22 upgrades and the `sendMessage`.
+
 `Multisig.execute` is the largest at about 600 gas per byte of payload. A single proposal
 carrying all 134 upgrades would be about 33 KB, roughly 20,000,000 gas, which is why Proposal0030
 is split. A council member who approves with `_tryExecution = true` pays the `Multisig.execute`
@@ -359,17 +365,16 @@ correspondingly high transaction gas limit. Measure again if that fork is schedu
 ### Taiko: the L2 messages
 
 Each message's invocation receives its gas limit minus `Bridge.getMessageMinGasLimit(data
-length)`. The table below was measured by `Proposal0030Fork.t.sol` for the earlier draft, which
-upgraded the proxies directly, with every proxy cold at Taiko block 14,770,690. Each batch now
-carries one more action, the forwarder check, and 224 more bytes of message data (4,644, 8,996
-and 14,052 bytes). **The batches are being measured again for the forwarder; the table is replaced
-with those numbers.**
+length)`. `Proposal0030Fork.t.sol` measures each batch as the DelegateController executes it,
+forwarder check included, with every proxy cold at Taiko block 15,205,460:
 
 | Part | L2 actions | Message data |      Used | Budget (limit)         | Headroom |
 | ---- | ---------: | -----------: | --------: | ---------------------- | -------: |
-| A    |         19 |      4,420 B |   399,828 | 5,122,176 (6,000,000)  |    12.8× |
-| B    |         32 |      8,772 B | 1,587,519 | 9,052,544 (10,000,000) |     5.7× |
-| C    |         61 |     13,828 B | 1,241,070 | 4,971,648 (6,000,000)  |     4.0× |
+| A    |         20 |      4,644 B |   413,060 | 5,118,592 (6,000,000)  |    12.4× |
+| B    |         33 |      8,996 B | 1,622,161 | 9,048,960 (10,000,000) |     5.6× |
+| C    |         62 |     14,052 B | 1,244,287 | 4,968,064 (6,000,000)  |     4.0× |
+
+`Proposal0030.t.sol` fails if a budget stops covering twice the measured gas of its batch.
 
 Part B's limit is higher because its 15 `init2()` calls write 30 fresh slots, the one cost here
 that rises sharply (to about 110,000 gas a slot) if Taiko adopts EIP-8037 before the message is
@@ -402,7 +407,9 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
    standard would run tokens on another standard's implementation. Each batch checks this on
    chain before it moves a proxy. Once the constants are set, the fork tests also compare the
    code at each recorded address with this repository's `BridgedTokenForwarder` built for that
-   vault, so deploy from the commit under review and do not change the contract afterwards.
+   vault. The compared code ends in the compiler's hash of the source text, so the comparison
+   holds only for a forwarder built from exactly this source: deploy from the commit under
+   review, and do not edit `BridgedTokenForwarder.sol` afterwards, not even a comment.
 
 3. **Review** what the tokens will run: for each implementation in [Scope](#scope),
    `https://codediff.taiko.xyz/?addr=<running>&newimpl=<the vault's implementation>&chainid=<1|167000>`,
@@ -446,6 +453,12 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
 
    `test_actionFilesMatchTheBuiltCalldata` stops skipping once the constants are set, and fails
    if an action file is stale.
+
+   The fork tests read about 2,300 storage slots from Taiko, and the public endpoint limits
+   `eth_getStorageAt`. If tests fail with HTTP 429, add `L2_FORK_BLOCK=<recent block>` (and
+   `L1_FORK_BLOCK` for Ethereum) to the command: forge then keeps what it has fetched on disk
+   and the next run continues from there. The endpoint must serve state at that block, which a
+   node that is not an archive node does for about the last 128 blocks only.
 
 ## Execution
 
