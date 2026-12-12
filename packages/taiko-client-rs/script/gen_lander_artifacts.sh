@@ -46,6 +46,13 @@ checkout, client, revision = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]
 protocol = checkout / "packages/protocol"
 output = client / "crates/lander/tests/fixtures/contracts"
 output.mkdir(parents=True, exist_ok=True)
+
+def write_fixture(path, data):
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    # The client may live in a worktree ignored by the protocol checkout's .gitignore.
+    subprocess.run(["pnpm", "exec", "prettier", "--ignore-path", ".prettierignore",
+                    "--write", str(path)], cwd=checkout, check=True)
+
 # Name -> (Foundry profile, artifact path under that profile's output).
 artifacts = {
     "EtnaInbox": ("layer1", "EtnaInbox.sol/EtnaInbox.json"),
@@ -99,14 +106,11 @@ for name, (profile, relative) in artifacts.items():
         "bytecode": {"object": artifact["bytecode"]["object"]},
         "deployedBytecode": {"object": artifact["deployedBytecode"]["object"]},
     }
-    encoded = (json.dumps(exported, indent=2, sort_keys=True) + "\n").encode()
     destination = output / f"{name}.json"
-    destination.write_bytes(encoded)
-    subprocess.run(["pnpm", "exec", "prettier", "--write", str(destination)], cwd=checkout, check=True)
-    encoded = destination.read_bytes()
+    write_fixture(destination, exported)
     manifest["artifacts"][name] = {
         "sourceArtifact": f"packages/protocol/out/{profile}/{relative}",
-        "sha256": hashlib.sha256(encoded).hexdigest(),
+        "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
         "compiler": metadata["compiler"],
         "settings": settings,
         "sources": sources,
@@ -134,7 +138,6 @@ for relative in relative_vectors:
     destination.write_bytes(contents)
     vector_files[relative.as_posix()] = hashlib.sha256(contents).hexdigest()
 manifest["vectors"] = {"source": vectors_dir, "files": vector_files}
-(output / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-subprocess.run(["pnpm", "exec", "prettier", "--write", str(output / "manifest.json")], cwd=checkout, check=True)
+write_fixture(output / "manifest.json", manifest)
 print(f"exported {len(artifacts)} artifacts and {len(vector_files)} vector files from {revision}")
 PYTHON
