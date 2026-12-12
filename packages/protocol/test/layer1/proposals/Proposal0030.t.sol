@@ -48,10 +48,11 @@ contract Proposal0030Test is Test {
     address private constant _L2_NATIVE_USDC = 0x07d83526730c7438048D55A4fc0b850e2aaB6f0b;
     address private constant _L2_BRIDGED_TAIKO = 0xA9d23408b9bA935c230493c40C73824Df71A0975;
 
-    // Cold-state gas of each part's L2 actions, measured by `test_l2_gas_part*` in
-    // `Proposal0030Fork.t.sol` (Taiko block 14,770,690) and rounded up.
-    uint256 private constant _L2_GAS_A = 400_000;
-    uint256 private constant _L2_GAS_B = 1_600_000;
+    // Cold-state gas of each part's L2 actions, `checkBeacon` guard included, measured by
+    // `test_l2_gas_part*` in `Proposal0030Fork.t.sol` at Taiko block 15,205,460 (413,060,
+    // 1,622,161 and 1,244,287) and rounded up to the next 50,000.
+    uint256 private constant _L2_GAS_A = 450_000;
+    uint256 private constant _L2_GAS_B = 1_650_000;
     uint256 private constant _L2_GAS_C = 1_250_000;
 
     // The most invocation gas a relayer can forward under the cap with a real proof, per
