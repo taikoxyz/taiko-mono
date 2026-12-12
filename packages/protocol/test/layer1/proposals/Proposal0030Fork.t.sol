@@ -34,9 +34,11 @@ import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.so
 /// @notice Rehearses Proposal0030's three parts against live Ethereum and Taiko state, through the
 /// contracts that will execute them: the DAO controller on Ethereum, and the bridge and the
 /// DelegateController on Taiko. `Proposal0030.t.sol` pins the encoding without an RPC.
-/// @dev Skipped unless `L1_FORK_URL` (Ethereum tests) or `L2_FORK_URL` (Taiko tests) is set. Every
-/// test forks the latest block. Proposal0030 requires Proposal0029: where that has not executed
-/// on the forked chain, a test executes Proposal0029's own batch first and logs that it did.
+/// @dev Skipped unless `L1_FORK_URL` (Ethereum tests) or `L2_FORK_URL` (Taiko tests) is set. The
+/// tests fork the latest block, or the block `L1_FORK_BLOCK` or `L2_FORK_BLOCK` names: a named
+/// block lets forge's RPC cache serve repeated runs, which a rate-limited public endpoint needs.
+/// Proposal0030 requires Proposal0029: where that has not executed on the forked chain, a test
+/// executes Proposal0029's own batch first and logs that it did.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// @dev One standard on one chain after its batch: every legacy proxy of the standard behind

@@ -288,14 +288,16 @@ abstract contract Proposal0030ForkBase is Test {
     // Forks and chains
     // ---------------------------------------------------------------
 
-    /// @dev Forks Ethereum at the latest block, or skips the test when no endpoint is configured.
+    /// @dev Forks Ethereum at block `L1_FORK_BLOCK`, or at the latest block when that is not set,
+    /// or skips the test when no endpoint is configured.
     function _selectL1() internal returns (bool forked_) {
-        return _select("L1_FORK_URL", 1);
+        return _select("L1_FORK_URL", "L1_FORK_BLOCK", 1);
     }
 
-    /// @dev Forks Taiko at the latest block, or skips the test when no endpoint is configured.
+    /// @dev Forks Taiko at block `L2_FORK_BLOCK`, or at the latest block when that is not set, or
+    /// skips the test when no endpoint is configured.
     function _selectL2() internal returns (bool forked_) {
-        return _select("L2_FORK_URL", 167_000);
+        return _select("L2_FORK_URL", "L2_FORK_BLOCK", 167_000);
     }
 
     function _l1() internal pure returns (Network memory) {
@@ -1827,32 +1829,51 @@ abstract contract Proposal0030ForkBase is Test {
         }
     }
 
-    /// @dev Forks the chain behind `_urlVar` at its latest block. The tests of one forge run that
-    /// start within `_FORK_REUSE_MS` of each other fork the same block: the first one takes the
-    /// latest block and leaves its number in the environment of the forge process, and the ones
-    /// after it fork that block. They then share one cached copy of the chain's state instead of
-    /// each fetching the state of 134 proxies again, which keeps a run within the rate limits of
-    /// a public endpoint, and the numbers one run logs are measured on one block. The block is
-    /// never older than `_FORK_REUSE_MS`, so an endpoint that serves recent state only is enough.
-    function _select(string memory _urlVar, uint256 _chainId) private returns (bool forked_) {
+    /// @dev Forks the chain behind `_urlVar`, at the block `_blockVar` names when it is set and at
+    /// the latest block otherwise.
+    ///
+    /// A named block is forked by every test of every run, so forge keeps the state it fetched
+    /// in its RPC cache on disk, and a run that a rate-limited public endpoint cut short picks up
+    /// from that cache instead of fetching everything again. The endpoint has to serve state at
+    /// that block: any block for an archive node, about the last 128 blocks otherwise.
+    ///
+    /// Without a named block, the tests of one forge run that start within `_FORK_REUSE_MS` of
+    /// each other fork the same block: the first one takes the latest block and leaves its number
+    /// in the environment of the forge process, and the ones after it fork that block. They then
+    /// share one copy of the chain's state instead of each fetching the state of 134 proxies
+    /// again, and the numbers one run logs are measured on one block. That block is never older
+    /// than `_FORK_REUSE_MS`, so an endpoint that serves recent state only is enough.
+    function _select(
+        string memory _urlVar,
+        string memory _blockVar,
+        uint256 _chainId
+    )
+        private
+        returns (bool forked_)
+    {
         string memory url = vm.envOr(_urlVar, string(""));
         if (bytes(url).length == 0) {
             vm.skip(true, string.concat(_urlVar, " is not set"));
             return false;
         }
 
-        string memory blockVar = string.concat("PROPOSAL0030_", _urlVar, "_BLOCK");
-        string memory takenVar = string.concat("PROPOSAL0030_", _urlVar, "_BLOCK_TAKEN_AT");
-        uint256 forkBlock = vm.envOr(blockVar, uint256(0));
-        uint256 takenAt = vm.envOr(takenVar, uint256(0));
-        uint256 nowMs = vm.unixTime();
-
-        if (forkBlock != 0 && nowMs >= takenAt && nowMs - takenAt < _FORK_REUSE_MS) {
-            vm.createSelectFork(url, forkBlock);
+        uint256 pinned = vm.envOr(_blockVar, uint256(0));
+        if (pinned != 0) {
+            vm.createSelectFork(url, pinned);
         } else {
-            vm.createSelectFork(url);
-            vm.setEnv(blockVar, vm.toString(block.number));
-            vm.setEnv(takenVar, vm.toString(nowMs));
+            string memory takenVar = string.concat("PROPOSAL0030_", _urlVar, "_BLOCK");
+            string memory takenAtVar = string.concat("PROPOSAL0030_", _urlVar, "_BLOCK_TAKEN_AT");
+            uint256 taken = vm.envOr(takenVar, uint256(0));
+            uint256 takenAt = vm.envOr(takenAtVar, uint256(0));
+            uint256 nowMs = vm.unixTime();
+
+            if (taken != 0 && nowMs >= takenAt && nowMs - takenAt < _FORK_REUSE_MS) {
+                vm.createSelectFork(url, taken);
+            } else {
+                vm.createSelectFork(url);
+                vm.setEnv(takenVar, vm.toString(block.number));
+                vm.setEnv(takenAtVar, vm.toString(nowMs));
+            }
         }
         assertEq(block.chainid, _chainId, string.concat(_urlVar, " is not the expected chain"));
         return true;
