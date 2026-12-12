@@ -20,14 +20,14 @@ import { StorageSlot } from "@openzeppelin/contracts/utils/StorageSlot.sol";
 /// A token moves here through the `upgradeTo` or `upgradeToAndCall` of its running implementation,
 /// which accepts this contract because it answers `proxiableUUID()`.
 ///
-/// The forwarder answers three functions itself instead of forwarding them: `upgradeTo`,
-/// `upgradeToAndCall` and `proxiableUUID`. The implementation's own upgrade functions cannot work
-/// behind a forwarder, because they require the token's implementation slot to hold the
-/// implementation itself. Through the forwarder's, the token's owner can still move a single
-/// token to another implementation or forwarder, and back. They read the owner from the token's
-/// storage and never call the beacon, so they keep working when the beacon does not.
-/// `beacon()` is a fourth function answered here. An implementation function with the same
-/// selector as one of these four is unreachable through a forwarded token.
+/// The forwarder answers four functions itself instead of forwarding them: `upgradeTo`,
+/// `upgradeToAndCall`, `proxiableUUID` and `beacon`. An implementation function with the same
+/// selector as one of them is unreachable through a forwarded token. The implementation's own
+/// upgrade functions cannot work behind a forwarder, because they require the token's
+/// implementation slot to hold the implementation itself. Through the forwarder's, the token's
+/// owner can still move a single token to another implementation or forwarder, and back. They
+/// read the owner from the token's storage and never call the beacon, so they keep working when
+/// the beacon does not.
 ///
 /// What the forwarder relies on:
 /// - every bridged token implementation keeps OpenZeppelin's `OwnableUpgradeable._owner` at

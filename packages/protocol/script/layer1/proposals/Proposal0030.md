@@ -242,7 +242,14 @@ nothing. While a vault is not a beacon it reverts, and with it the whole batch:
 - On Taiko, the message ends `RETRIABLE` with no proxy moved. Retry it once Proposal0029's L2
   message is `DONE`.
 
-`Proposal0030Fork.t.sol` rehearses both: the batches fail before Proposal0029 and succeed after it.
+The check proves that the vault answers `implementation()`, not which implementation it names.
+That each vault names the bridged-token implementation of its own standard, built for that vault,
+is what Proposal0029's review establishes. `Proposal0030Fork.t.sol` asserts it again for the six
+vaults before it rehearses the parts. For the ERC20 batches the 19 `init2()` calls are a second
+check: they revert the batch if the ERC20Vault names an implementation without `init2()`.
+
+`Proposal0030Fork.t.sol` rehearses both outcomes: the batches fail before Proposal0029 and succeed
+after it.
 At Ethereum block 26,611,690 and Taiko block 15,202,280 Proposal0029 had not executed: no vault
 answered `implementation()`.
 
@@ -418,6 +425,9 @@ cast call <erc20 proxy> "eip712Domain()(bytes1,string,string,uint256,address,byt
   `buildUpgradeAction(token, implementation)`. The token leaves the forwarder and stops following
   the vault. `upgradeTo(<forwarder>)` brings it back. For a beacon-proxy token the equivalent is
   `upgradeBeaconTo`.
+- **Use `upgradeTo` when the upgrade needs no call.** `upgradeToAndCall` always makes the call,
+  also with empty data, and the tokens reject a call with empty calldata. This is OpenZeppelin 4.9
+  behaviour, the same for a token behind a forwarder as for one that is not.
 
 ## Part D: Upgrade the Bridges
 

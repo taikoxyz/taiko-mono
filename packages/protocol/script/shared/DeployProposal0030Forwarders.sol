@@ -52,9 +52,9 @@ abstract contract DeployProposal0030Forwarders is Script {
         console2.log("erc20 forwarder:", forwarders_.erc20);
         console2.log("erc721 forwarder:", forwarders_.erc721);
         console2.log("erc1155 forwarder:", forwarders_.erc1155);
-        _logBeacon("erc20 vault", _erc20Vault);
-        _logBeacon("erc721 vault", _erc721Vault);
-        _logBeacon("erc1155 vault", _erc1155Vault);
+        _checkBeacon("erc20 vault", _erc20Vault);
+        _checkBeacon("erc721 vault", _erc721Vault);
+        _checkBeacon("erc1155 vault", _erc1155Vault);
     }
 
     /// @dev Aborts unless this chain's resolver names the three vaults. A forwarder's beacon is an
@@ -75,9 +75,10 @@ abstract contract DeployProposal0030Forwarders is Script {
     {
         DefaultResolver registry = DefaultResolver(_resolver);
         require(
-            registry.resolve(block.chainid, LibNames.B_ERC20_VAULT, true) == _erc20Vault
-                && registry.resolve(block.chainid, LibNames.B_ERC721_VAULT, true) == _erc721Vault
-                && registry.resolve(block.chainid, LibNames.B_ERC1155_VAULT, true) == _erc1155Vault,
+            registry.resolve(block.chainid, LibNames.B_ERC20_VAULT, false) == _erc20Vault
+                && registry.resolve(block.chainid, LibNames.B_ERC721_VAULT, false) == _erc721Vault
+                && registry.resolve(block.chainid, LibNames.B_ERC1155_VAULT, false)
+                    == _erc1155Vault,
             LiveVaultMismatch()
         );
     }
@@ -94,18 +95,21 @@ abstract contract DeployProposal0030Forwarders is Script {
         );
     }
 
-    /// @dev Logs the token implementation `_vault` names, or that it names none yet. Before
-    /// Proposal0029 executes the vaults are not beacons, which does not stop the deployment.
+    /// @dev Logs the token implementation `_vault` names and aborts if it has no code, or logs
+    /// that the vault names none yet. Before Proposal0029 executes the vaults are not beacons,
+    /// which does not stop the deployment.
     /// @param _name Label for the log line.
     /// @param _vault The vault to query.
-    function _logBeacon(string memory _name, address _vault) private view {
+    function _checkBeacon(string memory _name, address _vault) private view {
         try IBeacon(_vault).implementation() returns (address impl_) {
+            require(impl_.code.length != 0, BeaconNamesNoCode());
             console2.log(string.concat(_name, " implementation():"), impl_);
         } catch {
             console2.log(string.concat(_name, " is not a beacon yet (Proposal0029 pending)"));
         }
     }
 
+    error BeaconNamesNoCode();
     error ImmutableMismatch();
     error LiveVaultMismatch();
     error WrongChain();
