@@ -12,11 +12,12 @@ import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 
 /// @dev Exposes a Proposal0030 part's builders to `Proposal0030.t.sol` and
-/// `Proposal0030Fork.t.sol`, against injectable implementations.
+/// `Proposal0030Fork.t.sol`: against injectable forwarders, and as production builds them from
+/// the `BRIDGED_*_FORWARDER_*` constants.
 /// @custom:security-contact security@taiko.xyz
 abstract contract Proposal0030HarnessBase is Proposal0030Base {
     /// @notice This part's L1 actions.
-    function exposedBuildL1Actions(Implementations memory _l1)
+    function exposedBuildL1Actions(Forwarders memory _l1)
         external
         pure
         returns (Controller.Action[] memory)
@@ -24,8 +25,15 @@ abstract contract Proposal0030HarnessBase is Proposal0030Base {
         return buildL1Actions(_l1);
     }
 
+    /// @notice This part's L1 actions as `P=0030x pnpm proposal` builds them, from the Ethereum
+    /// forwarder constants. Reverts while one of them is a placeholder and the part has L1
+    /// actions.
+    function exposedBuildL1Actions() external pure returns (Controller.Action[] memory) {
+        return buildL1Actions();
+    }
+
     /// @notice This part's L2 leg.
-    function exposedBuildL2Actions(Implementations memory _l2)
+    function exposedBuildL2Actions(Forwarders memory _l2)
         external
         pure
         returns (uint64, uint32, Controller.Action[] memory)
@@ -33,9 +41,29 @@ abstract contract Proposal0030HarnessBase is Proposal0030Base {
         return buildL2Actions(_l2);
     }
 
+    /// @notice This part's L2 leg as `P=0030x pnpm proposal` builds it, from the Taiko forwarder
+    /// constants. Reverts while one of them is a placeholder.
+    function exposedBuildL2Actions()
+        external
+        pure
+        returns (uint64, uint32, Controller.Action[] memory)
+    {
+        return buildL2Actions();
+    }
+
+    /// @notice The Ethereum forwarders recorded in `Proposal0030Base`; zero while not deployed.
+    function exposedL1Forwarders() external pure returns (Forwarders memory) {
+        return _l1Forwarders();
+    }
+
+    /// @notice The Taiko forwarders recorded in `Proposal0030Base`; zero while not deployed.
+    function exposedL2Forwarders() external pure returns (Forwarders memory) {
+        return _l2Forwarders();
+    }
+
     /// @notice The message the part's `sendMessage` action carries, as `sendMessage` receives
     /// it. Empty for a part without an L2 leg.
-    function exposedBuildL2Message(Implementations memory _l2)
+    function exposedBuildL2Message(Forwarders memory _l2)
         external
         pure
         returns (IBridge.Message memory)
@@ -48,8 +76,8 @@ abstract contract Proposal0030HarnessBase is Proposal0030Base {
     /// `_buildAllActions` is private to `BuildProposal`, so the wrapping is reproduced here
     /// verbatim. `Proposal0030.t.sol` compares a committed action file against this.
     function exposedBuildAllActions(
-        Implementations memory _l1,
-        Implementations memory _l2
+        Forwarders memory _l1,
+        Forwarders memory _l2
     )
         external
         pure
@@ -61,8 +89,8 @@ abstract contract Proposal0030HarnessBase is Proposal0030Base {
     /// @notice The calldata of the one action the Aragon proposal carries: `execute` on the DAO
     /// controller. Its length is what the Standard Multisig and the optimistic plugin each store.
     function exposedDaoActionData(
-        Implementations memory _l1,
-        Implementations memory _l2
+        Forwarders memory _l1,
+        Forwarders memory _l2
     )
         external
         pure
@@ -73,8 +101,8 @@ abstract contract Proposal0030HarnessBase is Proposal0030Base {
 
     /// @dev Mirrors `BuildProposal._buildAllActions`.
     function _allActions(
-        Implementations memory _l1,
-        Implementations memory _l2
+        Forwarders memory _l1,
+        Forwarders memory _l2
     )
         private
         pure
@@ -96,7 +124,7 @@ abstract contract Proposal0030HarnessBase is Proposal0030Base {
     }
 
     /// @dev Mirrors the message `BuildProposal._buildAllActions` wraps the L2 batch into.
-    function _l2Message(Implementations memory _l2)
+    function _l2Message(Forwarders memory _l2)
         private
         pure
         returns (IBridge.Message memory message_)

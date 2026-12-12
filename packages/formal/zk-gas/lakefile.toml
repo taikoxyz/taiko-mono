@@ -1,6 +1,6 @@
 name = "zk_gas"
 version = "0.1.0"
-defaultTargets = ["ZkGasModel", "ZkGasStatements", "ZkGasProofs", "ZkGasWitnesses", "ZkGasTraces", "check-traces", "generate-meter-vectors"]
+defaultTargets = ["ZkGasModel", "ZkGasStatements", "ZkGasProofs", "ZkGasWitnesses", "ZkGasTraces", "check-traces", "generate-meter-vectors", "generate-width-vectors"]
 
 [[lean_lib]]
 name = "ZkGasModel"
@@ -24,3 +24,7 @@ root = "ZkGasTraces.Main"
 [[lean_exe]]
 name = "generate-meter-vectors"
 root = "ZkGasTraces.GenerateMeter"
+
+[[lean_exe]]
+name = "generate-width-vectors"
+root = "ZkGasTraces.GenerateWidth"

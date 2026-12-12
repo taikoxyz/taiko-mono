@@ -26,18 +26,18 @@ def logCost (n len : Nat) : Nat := satU64 (satU64 (logDataGas * len) + logTopicG
 does it check the offset (`:344`) and resize memory to offset + len (`:348`); it pops the `n`
 topics last (`:351`), so a missing topic halts with `StackUnderflow` after every charge. The
 halts other than the `log_cost` charge keep the gas. -/
-def logStep (pre : Pre) (gas n : Nat) : Except String StepResult := do
+def logStep (t : Target) (pre : Pre) (gas n : Nat) : Except String StepResult := do
   if pre.static then return haltKeeping gas .log_static_frame_halt_preserve
   if pre.stackLen < 2 then return haltKeeping gas .log_logn_stack_underflow_preserve
   let offset ← stackItem pre 0
   let len ← stackItem pre 1
-  if len ≥ usizeBound then return haltKeeping gas .log_logn_size_above_u64_preserve
+  if len ≥ usizeBound t then return haltKeeping gas .log_logn_size_above_u64_preserve
   let cost := logCost n len
   if gas < cost then return haltSpendingAll .log_logn_cost_oog_spend_all
   let mut gas := gas - cost
   if len ≠ 0 then
-    if offset ≥ usizeBound then return haltKeeping gas .log_logn_offset_above_u64_preserve
-    match ← expandMemory pre gas offset len with
+    if offset ≥ usizeBound t then return haltKeeping gas .log_logn_offset_above_u64_preserve
+    match ← expandMemory t pre gas offset len with
     | none => return haltKeeping gas .log_logn_memory_oog_preserve
     | some left => gas := left
   if pre.stackLen < 2 + n then return haltKeeping gas .log_topics_underflow_preserve

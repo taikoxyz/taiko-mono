@@ -6,17 +6,17 @@ This directory adds **stable rule references** to [SPEC.md](../SPEC.md) so that 
 
 ## Why
 
-A review comment like "section 7.2 has a problem" cannot be resolved, tested or closed. One like "FI-7.2-10 contradicts FI-7.2-8" can. Stable IDs are the cheapest upgrade to a specification that is meant to be argued about.
+Use IDs to identify the exact claims under review. For example, a question about retrying after a failed boundary call can cite `STAKE-4.2-7a` alongside the fallback rule `COMM-4.3-3a`.
 
 ## ID format
 
-`<FAMILY>-<section>-<n>` — for example `FI-7.2-1`.
+`<FAMILY>-<section>-<n>` — for example `STAKE-4.2-7`.
 
 - **FAMILY** groups statements by subject so they can be cited across sections:
   `MODEL` positioning and security model · `COMP` components · `CONS` consensus and blocks ·
   `STAKE` staking contract and missed signatures · `COMM` committee derivation · `FORF` DAO forfeiture ·
   `DATA` data formats and DA · `LAND` landing · `PROOF` proofs · `BATCH` batches · `BACKP` back-pressure ·
-  `FI` forced inclusion · `RECOV` halts and recovery · `SYNC` sync and weak subjectivity ·
+  `RECOV` halts and recovery · `SYNC` sync and weak subjectivity ·
   `START` startup and deployment · `PARAM` parameters · `LIMIT` limitations ·
   `ENC` Appendix A encodings · `STOR` Appendix B storage layout · `COST` Appendix C assumptions.
 - **section** is the section the rule lives in. It locates the reader; it is not the primary key.
@@ -24,7 +24,7 @@ A review comment like "section 7.2 has a problem" cannot be resolved, tested or 
 
 ### Insertions, deletions, moves
 
-- **Never renumber to make room.** Insert a suffix letter on the preceding ID: `FI-7.2-3a` sits between `FI-7.2-3` and `FI-7.2-4`.
+- **Never renumber to make room.** Insert a suffix letter on the preceding ID: `STAKE-4.2-7a` sits between `STAKE-4.2-7` and `STAKE-4.2-8`.
 - A deleted rule's ID is **retired, never reused**; `INDEX.md` keeps the row marked `retired`, so a stale external reference fails visibly instead of pointing at a different rule.
 - If a rule moves to another section its ID stays intact and `INDEX.md` records the move. **An ID is a citation, not a coordinate.**
 
@@ -39,13 +39,13 @@ A review comment like "section 7.2 has a problem" cannot be resolved, tested or 
 | `assumption` | no      | Appendix C. Operating funding and cost assumptions                                          | none — an assumption is falsified by measurement, not by an implementation     |
 | `retired`    | n/a     | a deleted rule's row, kept in `INDEX.md`                                                    | none — nothing to conform to; the row exists so a stale citation fails visibly |
 
-A statement with **no** ID is explanatory, contextual, or guidance. Explanation, reasons and advice that sit inside an ID's text (see [How far an ID extends](#how-far-an-id-extends)) are part of that ID but impose nothing on their own; for example, 7.2's "an FI transaction should set `maxFeePerGas` to at least 1 gwei" is advice inside FI-7.2-4. Vectors test the requirements.
+A statement with **no** ID is explanatory, contextual, or guidance. Explanation, reasons and advice that sit inside an ID's text (see [How far an ID extends](#how-far-an-id-extends)) are part of that ID but impose nothing on their own. Vectors test the requirements.
 
 **A rule can also be an assumption.** MODEL-1-1 and MODEL-1-2 (proof completeness) appear in section 1 among the security assumptions, and they also state what every deployment must provide. They are typed `rule`: they bind implementations and deployments, and ACCEPTANCE.md's resource and proving gates check them. The protocol cannot enforce them at run time, which is why section 1 also lists them as assumptions.
 
 **Scope.** This distinction applies to sections that have been annotated. Text that is un-numbered because its section has not been converted yet keeps its original normative status — do not read an un-annotated requirement as guidance. Annotate the section before relying on the ID/guidance split, and list the sentences you deliberately leave without an ID in that section's _Normativity boundary_ note.
 
-Why a type column and not an RFC-2119 keyword convention: repeating MUST/MUST NOT through prose written to be read would hurt readability without adding precision. The real problem was never a missing "must" — it was that **binding and non-binding statements are indistinguishable**. A citation handle plus a declared type fixes that, is greppable (`[FI-7.2-`), and leaves the prose alone.
+Why a type column and not an RFC-2119 keyword convention: repeating MUST/MUST NOT through prose written to be read would hurt readability without adding precision. The real problem was never a missing "must" — it was that **binding and non-binding statements are indistinguishable**. A citation handle plus a declared type fixes that, is greppable (`[STAKE-4.2-`), and leaves the prose alone.
 
 ## How far an ID extends
 
@@ -89,9 +89,9 @@ Why not restructure the blocks into tables now: that is a change to the specific
 ### `vectors/<section>.md` — how to write it
 
 - **One entry per rule ID.** Every ID needs at least one **accept** vector and, where meaningful, one **reject** vector. If a rule has no observable reject case, say why in the file rather than leaving it blank.
-- **Assert only what the text states.** This is the hard rule. If the text states a _requirement_ but not the _consequence of violating it_, the vector says **"violates FI-7.2-X"** — it does **not** invent "block invalid", "reverted", "slashed" or any other outcome. Inventing the consequence is a guess, and a guess in a vector becomes a test that locks in an interpretation nobody decided.
+- **Assert only what the text states.** This is the hard rule. If the text states a _requirement_ but not the _consequence of violating it_, the vector says **"violates STAKE-4.2-X"** — it does **not** invent "block invalid", "reverted", "slashed" or any other outcome. Inventing the consequence is a guess, and a guess in a vector becomes a test that locks in an interpretation nobody decided.
 - **Unclear ⇒ `review/`.** If you cannot tell what the expected result is, you do not write a vector for it. You open a question in `review/<section>.md` and leave a pointer in the vectors file's "Not covered" table. This is why the vectors file has that table.
-- **Sub-labels.** Sub-claims of one rule use `.a`, `.b`, … (`FI-7.2-1.a`). The rule ID stays the citation; the sub-label names the case.
+- **Sub-labels.** Sub-claims of one rule use `.a`, `.b`, … (`STAKE-4.2-7.a`). The rule ID stays the citation; the sub-label names the case.
 - **Ownership on change.** The spec author is the content authority; whoever changes a rule must update its vectors in the same change. A vector that changes is a signal that dependent code and the guests' shared vectors must change too — that coupling is the point, not overhead.
 
 ### `review/<section>.md` — how to write it, and who does what
@@ -111,13 +111,13 @@ python3 rules/tools/check.py --base <revision-before-IDs>
 
 Five checks, and what each one actually proves:
 
-| Check     | What it proves                                                                                                                                                       | When it applies                                                                                                                                                                                                                             |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `purity`  | stripping every marker from `SPEC.md` reproduces `--base` after normalising line ends and markdown table padding                                                     | **Only when you pass `--base`**: it is a migration check, not an invariant. The repository's prettier hook owns whitespace, so a byte-exact comparison would fail by design; the normalisation tolerates re-padding but not a changed word. |
-| `markers` | IDs are unique, in document order, and contiguous per section; a suffix ID (`FI-7.2-3a`) attaches to its parent number, and a gap left by a `retired` row is allowed | always                                                                                                                                                                                                                                      |
-| `index`   | every marker has exactly one `INDEX.md` row and every live row has a marker; a `retired` row must not still carry a marker                                           | always                                                                                                                                                                                                                                      |
-| `assets`  | every section has a vectors and a review file; every live `rule` has a vector heading; no heading names an unknown ID                                                | always                                                                                                                                                                                                                                      |
-| `links`   | relative links and `#fragments` resolve; tables have consistent columns (pipes inside code spans and escaped pipes are not separators)                               | always                                                                                                                                                                                                                                      |
+| Check     | What it proves                                                                                                                                                          | When it applies                                                                                                                                                                                                                             |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `purity`  | stripping every marker from `SPEC.md` reproduces `--base` after normalising line ends and markdown table padding                                                        | **Only when you pass `--base`**: it is a migration check, not an invariant. The repository's prettier hook owns whitespace, so a byte-exact comparison would fail by design; the normalisation tolerates re-padding but not a changed word. |
+| `markers` | IDs are unique, in document order, and contiguous per section; a suffix ID (`STAKE-4.2-7a`) attaches to its parent number, and a gap left by a `retired` row is allowed | always                                                                                                                                                                                                                                      |
+| `index`   | every marker has exactly one `INDEX.md` row and every live row has a marker; a `retired` row must not still carry a marker                                              | always                                                                                                                                                                                                                                      |
+| `assets`  | every section has a vectors and a review file; every live `rule` has a vector heading, headings name known IDs, and vector IDs are unique within each rule              | always                                                                                                                                                                                                                                      |
+| `links`   | relative links and `#fragments` resolve; tables have consistent columns (pipes inside code spans and escaped pipes are not separators)                                  | always                                                                                                                                                                                                                                      |
 
 Exit code is non-zero if any check fails, one line per problem. **Omitting `--base` skips `purity` and runs the other four** — the normal mode after the ID migration and after any intentional rule amendment.
 
@@ -151,11 +151,11 @@ Every question ends with an attribution line:
 rule in SPEC.md
       │ add ID
       ▼
-   FI-7.2-N ──────► INDEX.md row
+   STAKE-4.2-N ──────► INDEX.md row
       │
-      ├────► vectors/7.2.md   (determined; durable; feeds ACCEPTANCE §3)
+      ├────► vectors/4.2.md   (determined; durable; feeds ACCEPTANCE §3)
       │
-      └────► (if unclear) review/7.2.md question
+      └────► (if unclear) review/4.2.md question
                     │
                     ▼  decision by spec author
              SPEC.md rule amended (or "no change" justified)
