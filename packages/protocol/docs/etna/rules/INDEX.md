@@ -351,11 +351,11 @@
 | FI-7.3-5       | retired    | No share of successful landings lets an attacker recover F                                                                                           | 7.3     | —                                     |
 | RECOV-8-1      | rule       | Liveness pause loses no blocks                                                                                                                       | 8       | [8](vectors/8.md#recov-8-1)           |
 | RECOV-8-2      | rule       | Governance recovery discards the suffix above c                                                                                                      | 8       | [8](vectors/8.md#recov-8-2)           |
-| RECOV-8-3      | rule       | Liveness pause: process runs, auto-resumes, loses no blocks                                                                                          | 8       | [8](vectors/8.md#recov-8-3)           |
+| RECOV-8-3      | rule       | Liveness pause: process runs, auto-resumes, loses no blocks; CometBFT rounds while ProcessProposal rejects, not on a node whose ABCI call waits      | 8       | [8](vectors/8.md#recov-8-3)           |
 | RECOV-8-4      | rule       | Liveness-pause causes: stale anchor, back-pressure, fallback key list, unsupported ruleset                                                           | 8       | [8](vectors/8.md#recov-8-4)           |
 | RECOV-8-5      | rule       | Lagging or unreachable local L1 node is a liveness pause; an anchor not yet finalized locally: ProcessProposal rejects, FinalizeBlock waits          | 8       | [8](vectors/8.md#recov-8-5)           |
 | RECOV-8-6      | rule       | Unparsable canonical anchor header: reject, retry, upgrade                                                                                           | 8       | [8](vectors/8.md#recov-8-6)           |
-| RECOV-8-6a     | rule       | Transient EL failures are not results: wait and retry, never reject or judge invalid; halt if the EL cannot execute                                  | 8       | [8](vectors/8.md#recov-8-6a)          |
+| RECOV-8-6a     | rule       | Transient EL failures are not results: wait and retry, never reject or judge invalid; ≥1/3 waiting: no commits; halt if the EL cannot execute        | 8       | [8](vectors/8.md#recov-8-6a)          |
 | RECOV-8-7      | rule       | ABCI: never return error; Query/snapshots return codes or empty                                                                                      | 8       | [8](vectors/8.md#recov-8-7)           |
 | RECOV-8-8      | rule       | ProcessProposal returns only ACCEPT or REJECT                                                                                                        | 8       | [8](vectors/8.md#recov-8-8)           |
 | RECOV-8-9      | rule       | PrepareProposal stays within max_tx_bytes                                                                                                            | 8       | [8](vectors/8.md#recov-8-9)           |
@@ -782,7 +782,7 @@
 | 7.1     | 0   | 0       | 0                |
 | 7.2     | 0   | 0       | 0                |
 | 7.3     | 0   | 0       | 0                |
-| 8       | 49  | 200     | 10               |
+| 8       | 49  | 205     | 10               |
 | 8.1     | 12  | 56      | 6                |
 | 8.2     | 6   | 34      | 3                |
 | 8.3     | 18  | 47      | 5                |
