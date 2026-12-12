@@ -112,14 +112,24 @@ More could be configured manually in `scripts/exportJsonToEnv.js`
 
 #### Atomic ERC20 bridging
 
-Leave `PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED=false` until the frame transaction rollout.
-Only the exact value `true` enables batching. When unset or disabled, the UI skips
-wallet capability checks and uses the existing ERC20 approval and permit flows.
+`PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED` is not limited to frame transactions. Once set to
+`true`, every wallet that reports EIP-5792 atomic support on the source chain takes the
+batch path, on L1 and L2 alike. That already includes EIP-7702 and ERC-4337 smart
+accounts, as well as wallets that use EIP-8141 frames. Turning it on changes the flow
+for existing smart-account users.
+
+Leave it `false` until the flow has been exercised end to end on a test network with
+an atomic-capable wallet. That run does not need to wait for frame transactions. Only
+the exact value `true` enables batching. When unset or disabled, the UI skips wallet
+capability checks and uses the existing ERC20 approval and permit flows.
 
 When enabled, the UI still spends a sufficient vault allowance directly. Otherwise,
-it batches approval and bridging only if the wallet reports EIP-5792 atomic support
-on the source chain. The wallet chooses how to execute the batch. Apply changes to
-the deployment's runtime environment and reload the page.
+it batches approval and bridging only if the wallet reports atomic support on the
+source chain. The wallet chooses how to execute the batch. A wallet that then refuses
+the batch is not asked again for the session, and the approval flows take over. A
+batch the wallet has not settled after the usual wait is followed in the background
+and added to the transaction history once it confirms. Apply changes to the
+deployment's runtime environment and reload the page.
 
 #### Bridge recall availability
 
