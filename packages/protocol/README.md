@@ -41,6 +41,34 @@ pnpm compile
 pnpm layout
 ```
 
+## Token authorization during the frame transaction rollout
+
+Choose the signature policy for each **local token implementation** at deployment.
+The constructor flag is immutable and uses no proxy storage.
+
+| Deployment | Constructor arguments | `restrictECDSA()` |
+| --- | --- | --- |
+| Ethereum TAIKO | `TaikoToken(true)` | `true` |
+| Ethereum bridged ERC20 | `BridgedERC20V2(l1VaultProxy, true)` | `true` |
+| Bridged TAIKO on Taiko | `BridgedTaikoToken(l2VaultProxy, false)` | `false` |
+| Taiko bridged ERC20 | `BridgedERC20V2(l2VaultProxy, false)` | `false` |
+
+When enabled, `permit` and TAIKO's `delegateBySig` reject signers with code, including
+EIP-7702 delegations. A delegated account may have retired its original ECDSA key.
+Direct `approve` and `delegate` calls still work. The check uses the signer's code at
+execution time. It leaves existing allowances, nonces and third-party tokens unchanged.
+
+To enable the policy later on L2, deploy new implementations with `true` and upgrade
+the relevant proxies. Tokens following the ERC20 vault beacon inherit its selected
+implementation. Independently managed token proxies need their own upgrade. Verify
+`restrictECDSA()` through each proxy after the upgrade.
+
+A wallet can batch an exact vault approval and `ERC20Vault.sendToken` using
+[atomic execution](https://eips.ethereum.org/EIPS/eip-5792). For
+[frame transactions](https://eips.ethereum.org/EIPS/eip-8141), the wallet must place
+both calls in the same atomic group of `SENDER` frames. The vault continues to pull
+tokens from `msg.sender`.
+
 ## Contract Size Checks
 
 Compile-time contract size warnings are disabled in `foundry.toml`, because large test and script

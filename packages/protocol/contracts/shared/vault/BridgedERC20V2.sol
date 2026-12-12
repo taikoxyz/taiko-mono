@@ -24,6 +24,9 @@ contract BridgedERC20V2 is BridgedERC20, IERC20PermitUpgradeable, EIP712Upgradea
         "Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)"
     );
 
+    /// @notice Whether permits are restricted to owners with empty code on this deployment.
+    bool public immutable restrictECDSA;
+
     mapping(address account => CountersUpgradeable.Counter counter) private _nonces;
     uint256[49] private __gap;
 
@@ -37,7 +40,11 @@ contract BridgedERC20V2 is BridgedERC20, IERC20PermitUpgradeable, EIP712Upgradea
         _;
     }
 
-    constructor(address _erc20Vault) BridgedERC20(_erc20Vault) { }
+    /// @param _erc20Vault The local vault proxy.
+    /// @param _restrictECDSA Reject ECDSA permits for accounts with code on this chain.
+    constructor(address _erc20Vault, bool _restrictECDSA) BridgedERC20(_erc20Vault) {
+        restrictECDSA = _restrictECDSA;
+    }
 
     /// @inheritdoc IBridgedERC20Initializable
     /// @dev This function is called when the bridge deploys a new bridged ERC20 token, so this
@@ -84,6 +91,8 @@ contract BridgedERC20V2 is BridgedERC20, IERC20PermitUpgradeable, EIP712Upgradea
     }
 
     /// @inheritdoc IERC20PermitUpgradeable
+    /// @dev When restricted, delegated accounts must approve directly. Their current validation
+    /// rules may no longer authorize the original ECDSA key.
     function permit(
         address owner,
         address spender,
@@ -98,6 +107,7 @@ contract BridgedERC20V2 is BridgedERC20, IERC20PermitUpgradeable, EIP712Upgradea
         override
     {
         if (block.timestamp > deadline) revert BTOKEN_DEADLINE_EXPIRED();
+        if (restrictECDSA && owner.code.length != 0) revert BTOKEN_INVALID_SIG();
 
         bytes memory encoded =
             abi.encode(_PERMIT_TYPEHASH, owner, spender, value, _useNonce(owner), deadline);

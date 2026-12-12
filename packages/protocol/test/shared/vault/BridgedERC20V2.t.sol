@@ -129,7 +129,7 @@ contract TestBridgedERC20V2 is CommonTest {
         BridgedERC20 v1 =
             deployBridgedERC20(vault, randAddress(), taikoChainId, 11, "OLD", "Old Token");
         // Upgrade without a call, leaving the proxy at initializer version 1.
-        v1.upgradeTo(address(new BridgedERC20V2(vault)));
+        v1.upgradeTo(address(new BridgedERC20V2(vault, true)));
         vm.stopPrank();
         BridgedERC20V2 btoken = BridgedERC20V2(address(v1));
         assertEq(_initializedVersion(address(btoken)), 1);
@@ -160,7 +160,7 @@ contract TestBridgedERC20V2 is CommonTest {
         address srcToken = randAddress();
         vm.startPrank(deployer);
         BridgedERC20 v1 = deployBridgedERC20(vault, srcToken, taikoChainId, 11, "OLD", "Old Token");
-        BridgedERC20V2 v2Impl = new BridgedERC20V2(vault);
+        BridgedERC20V2 v2Impl = new BridgedERC20V2(vault, true);
         vm.stopPrank();
 
         vm.prank(vault);
@@ -256,7 +256,7 @@ contract TestBridgedERC20V2 is CommonTest {
         return BridgedERC20V2(
             deploy({
                 name: name,
-                impl: address(new BridgedERC20V2(erc20Vault)),
+                impl: address(new BridgedERC20V2(erc20Vault, true)),
                 data: abi.encodeCall(
                     BridgedERC20V2.init,
                     (deployer, srcToken, taikoChainId, srcDecimals, _name, _name)

@@ -29,10 +29,13 @@ contract DeployBridgedERC20V2L1 is Script {
         require(privateKey != 0, "PRIVATE_KEY not set");
 
         vm.startBroadcast(privateKey);
-        BridgedERC20V2 impl = new BridgedERC20V2(LibL1Addrs.ERC20_VAULT);
+        BridgedERC20V2 impl =
+            new BridgedERC20V2({ _erc20Vault: LibL1Addrs.ERC20_VAULT, _restrictECDSA: true });
         vm.stopBroadcast();
 
-        require(impl.erc20Vault() == LibL1Addrs.ERC20_VAULT, ImmutableMismatch());
+        require(
+            impl.erc20Vault() == LibL1Addrs.ERC20_VAULT && impl.restrictECDSA(), ImmutableMismatch()
+        );
 
         console2.log("LibL1Addrs.BRIDGED_ERC20:", address(impl));
     }

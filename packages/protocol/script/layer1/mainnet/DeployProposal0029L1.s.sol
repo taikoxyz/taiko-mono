@@ -19,7 +19,8 @@ contract DeployProposal0029L1 is DeployProposal0029Vaults {
             L1.ERC20_VAULT,
             L1.ERC721_VAULT,
             L1.ERC1155_VAULT,
-            L1.DAO_CONTROLLER
+            L1.DAO_CONTROLLER,
+            true // _restrictECDSA
         );
     }
 }

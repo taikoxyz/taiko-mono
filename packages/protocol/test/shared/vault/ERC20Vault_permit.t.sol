@@ -800,6 +800,52 @@ contract TestERC20VaultPermit is CommonTest {
         assertEq(message.srcOwner, Alice);
     }
 
+    /// @dev A signature made before delegation cannot grant the vault an allowance afterwards.
+    /// The account can still approve and send directly, as in a pair of SENDER frames.
+    function test_permit_RevertWhen_BridgedTokenOwnerHasCode() public {
+        (BridgedERC20V2 btoken,) = _registerBridgedTokenV2();
+        assertTrue(btoken.restrictECDSA());
+        uint256 amount = 3 ether;
+        vm.prank(address(eVault));
+        btoken.mint(Alice, amount);
+
+        uint256 deadline = block.timestamp + 1 hours;
+        (uint8 v, bytes32 r, bytes32 s) =
+            _signPermitFor(AlicePK, address(btoken), Alice, amount, deadline);
+        vm.etch(Alice, abi.encodePacked(hex"ef0100", address(this)));
+        vm.expectRevert(BridgedERC20V2.BTOKEN_INVALID_SIG.selector);
+        btoken.permit(Alice, address(eVault), amount, deadline, v, r, s);
+        assertEq(btoken.nonces(Alice), 0);
+        assertEq(btoken.allowance(Alice, address(eVault)), 0);
+
+        vm.startPrank(Alice);
+        btoken.approve(address(eVault), amount);
+        IBridge.Message memory message = eVault.sendToken(_op(address(btoken), amount));
+        vm.stopPrank();
+
+        assertEq(message.srcOwner, Alice);
+        assertEq(btoken.balanceOf(Alice), 0);
+        assertEq(btoken.allowance(Alice, address(eVault)), 0);
+    }
+
+    function test_permit_RevertWhen_TaikoTokenOwnerAcquiresCode() public {
+        vm.startPrank(deployer);
+        TaikoToken token = deployTaikoToken();
+        vm.stopPrank();
+        uint256 deadline = block.timestamp + 1 hours;
+        (uint8 v, bytes32 r, bytes32 s) =
+            _signPermitFor(AlicePK, address(token), Alice, 1 ether, deadline);
+        token.permit(Alice, address(eVault), 1 ether, deadline, v, r, s);
+        assertEq(token.nonces(Alice), 1);
+
+        (v, r, s) = _signPermitFor(AlicePK, address(token), Alice, 2 ether, deadline);
+        vm.etch(Alice, abi.encodePacked(hex"ef0100", address(this)));
+        vm.expectRevert(TaikoTokenBase.TT_SIGNER_HAS_CODE.selector);
+        token.permit(Alice, address(eVault), 2 ether, deadline, v, r, s);
+        assertEq(token.nonces(Alice), 1);
+        assertEq(token.allowance(Alice, address(eVault)), 1 ether);
+    }
+
     // ---------------------------------------------------------------------------------------
     // Modifiers, fee and value
     // ---------------------------------------------------------------------------------------
@@ -944,7 +990,7 @@ contract TestERC20VaultPermit is CommonTest {
         btoken_ = BridgedERC20V2(
             deploy({
                 name: "",
-                impl: address(new BridgedERC20V2(address(eVault))),
+                impl: address(new BridgedERC20V2(address(eVault), true)),
                 data: abi.encodeCall(
                     BridgedERC20V2.init, (deployer, address(origin), 999, 18, "ORIGV2", "ORIGV2")
                 )

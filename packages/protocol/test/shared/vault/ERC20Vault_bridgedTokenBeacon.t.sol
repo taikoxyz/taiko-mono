@@ -88,7 +88,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         vm.chainId(taikoChainId);
 
         // On an implementation...
-        address tokenImpl = address(new BridgedERC20V2(address(tVault)));
+        address tokenImpl = address(new BridgedERC20V2(address(tVault), false));
         ERC20Vault vaultImpl = new ERC20Vault(address(resolver), address(0), tokenImpl);
         assertEq(vaultImpl.implementation(), tokenImpl);
 
@@ -885,6 +885,15 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
     // ERC20 specifics: permit, init2, migration
     // ---------------------------------------------------------------
 
+    function test_permit_DelegatedOwnerWhenUnrestricted() public {
+        BridgedERC20V2 btoken = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
+        assertFalse(btoken.restrictECDSA());
+        vm.etch(Alice, abi.encodePacked(hex"ef0100", address(this)));
+        _permit(btoken, Bob, 1 ether, 0);
+        assertEq(btoken.allowance(Alice, Bob), 1 ether);
+        assertEq(btoken.nonces(Alice), 1);
+    }
+
     function test_permit_WorksOnBeaconProxyToken() public {
         BridgedERC20V2 btoken = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
 
@@ -966,7 +975,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         BridgedERC20V2 newToken = BridgedERC20V2(
             address(
                 new ERC1967Proxy(
-                    address(new BridgedERC20V2(address(tVault))),
+                    address(new BridgedERC20V2(address(tVault), false)),
                     abi.encodeCall(
                         IBridgedERC20Initializable.init,
                         (Emma, address(eTokenA), ethereumChainId, 18, "TKA", "Token A")
@@ -1113,7 +1122,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
     /// of its own, the way the vault deployed bridged tokens before it became a beacon.
     function _deployLegacyToken() private returns (BridgedERC20V2 legacy_, address legacyImpl_) {
         vm.chainId(taikoChainId);
-        legacyImpl_ = address(new BridgedERC20V2(address(tVault)));
+        legacyImpl_ = address(new BridgedERC20V2(address(tVault), false));
         legacy_ = BridgedERC20V2(_deployLegacyBridgedToken(eTokenA, legacyImpl_));
 
         assertEq(tVault.canonicalToBridged(ethereumChainId, address(eTokenA)), address(legacy_));

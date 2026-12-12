@@ -342,7 +342,7 @@ contract DeployProtocolOnL1 is DeployCapability {
         if (taikoToken == address(0)) {
             taikoToken = deployProxy({
                 name: "taiko_token",
-                impl: address(new TaikoToken()),
+                impl: address(new TaikoToken({ _restrictECDSA: true })),
                 data: abi.encodeCall(
                     TaikoToken.init, (config.contractOwner, config.taikoTokenPremintRecipient)
                 ),

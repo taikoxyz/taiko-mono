@@ -19,7 +19,8 @@ contract DeployProposal0029L2 is DeployProposal0029Vaults {
             L2.ERC20_VAULT,
             L2.ERC721_VAULT,
             L2.ERC1155_VAULT,
-            L2.DELEGATE_CONTROLLER
+            L2.DELEGATE_CONTROLLER,
+            false // _restrictECDSA
         );
     }
 }
