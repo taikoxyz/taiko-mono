@@ -21,6 +21,7 @@ import {
   MethodNotFoundRpcError,
   MethodNotSupportedRpcError,
   ProviderDisconnectedError,
+  ResourceUnavailableRpcError,
   UnknownRpcError,
   UserRejectedRequestError,
   type WalletClient,
@@ -529,6 +530,7 @@ describe('atomic ERC20 bridge', () => {
     // Generic errors count only when they report the wallet's simulation of a revert
     ['a reverting simulation (-32000)', new InvalidInputRpcError(new Error('execution reverted: VAULT_PAUSED'))],
     ['a reverting simulation (-32603)', new InternalRpcError(new Error('Execution reverted'))],
+    ['a reverting simulation (-32002)', new ResourceUnavailableRpcError(new Error('execution reverted'))],
     ['unauthorized', coded(4100, 'Unauthorized')],
   ])('reports a refused batch (%s) as a plain failure, never as an unknown outcome', async (_, refusal) => {
     request.mockRejectedValueOnce(refusal);
@@ -547,6 +549,10 @@ describe('atomic ERC20 bridge', () => {
     // May follow a broadcast
     ['an internal error', new InternalRpcError(new Error('internal'))],
     ['a server error', new InvalidInputRpcError(new Error('upstream unavailable'))],
+    // go-ethereum answers a request that timed out with -32002, also after the pool took it
+    ['a node timeout', new ResourceUnavailableRpcError(new Error('request timed out'))],
+    // The ID is generated for this request, so a wallet that knows it already holds the batch
+    ['a duplicate ID', coded(5720, 'Duplicate ID')],
   ])('never resubmits on %s or marks a permit unusable, and keeps its own batch ID', async (_, lost) => {
     request.mockRejectedValueOnce(lost);
     const error = await send().catch((e) => e);

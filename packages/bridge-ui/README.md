@@ -119,9 +119,12 @@ accounts, as well as wallets that use EIP-8141 frames. Turning it on changes the
 for existing smart-account users.
 
 Leave it `false` until the flow has been exercised end to end on a test network with
-an atomic-capable wallet. That run does not need to wait for frame transactions. Only
-the exact value `true` enables batching. When unset or disabled, the UI skips wallet
-capability checks and uses the existing ERC20 approval and permit flows.
+an atomic-capable wallet. That run does not need to wait for frame transactions. It
+should also confirm that the wallet accepts the app's own batch `id`: a wallet that
+refuses the request for it is moved to the approval flows for the session, and batching
+never engages for it. Only the exact value `true` enables batching. When unset or
+disabled, the UI skips wallet capability checks and uses the existing ERC20 approval
+and permit flows.
 
 When enabled, the UI still spends a sufficient vault allowance directly. Otherwise,
 it batches approval and bridging only if the wallet reports atomic support on the

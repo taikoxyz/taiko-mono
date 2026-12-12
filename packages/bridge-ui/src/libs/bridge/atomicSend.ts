@@ -54,21 +54,22 @@ const TRACK_MAX_FAILURES = 30;
 
 /**
  * Codes a wallet refuses a request with before anything is sent: a malformed or unknown request
- * (-32700 to -32602), EIP-1474's resource unavailable, transaction rejected, method not
- * supported, limit exceeded and version unsupported (-32002 to -32006), execution reverted (3),
- * and the EIP-1193 and EIP-5792 refusals. A dropped connection (4900, 4901), a timeout or an
- * SDK's own code may follow a batch the wallet already took, so those are never a refusal.
+ * (-32700 to -32602), EIP-1474's transaction rejected, method not supported, limit exceeded and
+ * version unsupported (-32003 to -32006), execution reverted (3), and the EIP-1193 and EIP-5792
+ * refusals. A dropped connection (4900, 4901), a timeout or an SDK's own code may follow a batch
+ * the wallet already took, so those are never a refusal. Nor is EIP-5792's duplicate ID (5720):
+ * the ID is generated for this one request, so a wallet that knows it already holds the batch.
  */
 const REFUSED = new Set([
-  -32700, -32600, -32601, -32602, -32002, -32003, -32004, -32005, -32006, 3, 4100, 4200, 5700, 5710, 5720, 5740, 5750,
-  5760,
+  -32700, -32600, -32601, -32602, -32003, -32004, -32005, -32006, 3, 4100, 4200, 5700, 5710, 5740, 5750, 5760,
 ]);
 
 /**
- * Generic internal and server errors. They can also follow a broadcast, so they count as a
- * refusal only when they report that the batch would revert, as a wallet's simulation does.
+ * Generic internal and server errors, and EIP-1474's resource unavailable, which go-ethereum
+ * also answers a timed-out request with. They can follow a broadcast, so they count as a refusal
+ * only when they report that the batch would revert, as a wallet's simulation does.
  */
-const REFUSED_IF_REVERTED = new Set([-32603, -32000]);
+const REFUSED_IF_REVERTED = new Set([-32603, -32000, -32002]);
 
 /** Refusals that say the wallet cannot batch for this account, whatever the batch holds */
 const CANNOT_BATCH = new Set([-32601, -32602, -32004, 4200, 5700, 5710, 5740, 5750, 5760]);
