@@ -7,6 +7,7 @@ This package contains the Bridge UI built with svelte and wagmi
     - [Set up environment variables](#set-up-environment-variables)
     - [Set up configurations](#set-up-configurations)
       - [Optional flags](#optional-flags)
+      - [Atomic ERC20 bridging](#atomic-erc20-bridging)
       - [Bridge recall availability](#bridge-recall-availability)
       - [Regenerate contract ABIs](#regenerate-contract-abis)
     - [Start a development server:](#start-a-development-server)
@@ -108,6 +109,17 @@ config/
 
 More could be configured manually in `scripts/exportJsonToEnv.js`
 <br>
+
+#### Atomic ERC20 bridging
+
+Leave `PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED=false` until the frame transaction rollout.
+Only the exact value `true` enables batching. When unset or disabled, the UI skips
+wallet capability checks and uses the existing ERC20 approval and permit flows.
+
+When enabled, the UI still spends a sufficient vault allowance directly. Otherwise,
+it batches approval and bridging only if the wallet reports EIP-5792 atomic support
+on the source chain. The wallet chooses how to execute the batch. Apply changes to
+the deployment's runtime environment and reload the page.
 
 #### Bridge recall availability
 

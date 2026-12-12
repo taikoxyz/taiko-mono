@@ -1,6 +1,7 @@
 import { readContract } from '@wagmi/core';
 import { type Address, maxUint256, type WalletClient } from 'viem';
 
+import { env } from '$env/dynamic/public';
 import { isSmartContract } from '$libs/util/isSmartContract';
 import { getLogger } from '$libs/util/logger';
 import { config } from '$libs/wagmi';
@@ -67,7 +68,7 @@ async function isContractWallet(owner: Address, chainId: number): Promise<boolea
  *      1. A standing vault allowance is spent as before. It is the cheapest path, and the
  *         vault itself prefers it: an EIP-2612 permit *sets* the allowance, so it would
  *         replace a larger standing one with the amount and spend it to zero.
- *      2. Batch a direct vault approval with sendToken where the wallet guarantees atomicity.
+ *      2. When enabled, batch approval with sendToken where the wallet guarantees atomicity.
  *         No permit is needed, even on a vault that predates the permit entrypoints.
  *      3. Use a direct approval for older vaults or code-bearing accounts. A delegated
  *         account may have retired its ECDSA key.
@@ -103,7 +104,7 @@ export async function planErc20Send({
   const vaultAllowance = await allowanceFor(vault);
   if (vaultAllowance >= amount) return { method: 'sendToken' };
 
-  if (await supportsAtomicBatch(owner, chainId, wallet)) {
+  if (env.PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED === 'true' && (await supportsAtomicBatch(owner, chainId, wallet))) {
     return { method: 'atomic', reset: vaultAllowance > 0n };
   }
 
