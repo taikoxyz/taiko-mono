@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { t } from 'svelte-i18n';
-  import type { Address, Hash, Hex } from 'viem';
+  import { type Address, type Hash, type Hex, isHash } from 'viem';
 
   import { routingContractsMap } from '$bridgeConfig';
   import { chainConfig } from '$chainConfig';
@@ -49,6 +49,7 @@
   import type { ERC1155Bridge } from '$libs/bridge/ERC1155Bridge';
   import { getBridgeArgs } from '$libs/bridge/getBridgeArgs';
   import { handleBridgeError } from '$libs/bridge/handleBridgeErrors';
+  import { type ERC20Transfer, hasTokenSentLog } from '$libs/bridge/tokenSentLog';
   import { isSlowL1Bridging } from '$libs/chain';
   import {
     BatchUnconfirmedError,
@@ -143,7 +144,18 @@
       message: $t('bridge.actions.bridge.success.message', { values: { chain: escapeHtml(sent.destChainName) } }),
     });
 
-  const handleBridgeTxHash = async (txHash: Hash, sent: SentBridge, sentAt?: number) => {
+  /**
+   * @param txHash The bridge transaction
+   * @param sent What the wallet was asked to sign
+   * @param sentAt When it was sent, if not now
+   * @param transfer The vault's TokenSent log an ERC20 transfer leaves, which confirms it
+   *        where the receipt carries no status
+   */
+  const handleBridgeTxHash = async (
+    txHash: Hash,
+    sent: SentBridge,
+    { sentAt, transfer }: { sentAt?: number; transfer?: ERC20Transfer } = {},
+  ) => {
     try {
       const explorer = chainConfig[sent.srcChainId]?.blockExplorers?.default.url;
 
@@ -158,16 +170,21 @@
         const receipt = await pendingTransactions.add(txHash, sent.srcChainId);
         minedTxHash = receipt.transactionHash;
       } catch (error) {
-        if (waitGaveUp(error)) {
-          // Only the wait gave up - a timeout, or a receipt that could not be read. The
-          // transaction may still confirm, so keep it in the local history
-          recordBridgeTx(sent.from, bridgeTx);
-          handleTimeout(txHash, sent.srcChainId);
+        const proven = transferWithoutStatus(error, transfer);
+        if (proven) {
+          minedTxHash = proven;
         } else {
-          // Reverted: recording it would leave a phantom pending transaction
-          handleBridgeError(error as Error);
+          if (waitGaveUp(error)) {
+            // Only the wait gave up - a timeout, or a receipt that could not be read. The
+            // transaction may still confirm, so keep it in the local history
+            recordBridgeTx(sent.from, bridgeTx);
+            handleTimeout(txHash, sent.srcChainId);
+          } else {
+            // Reverted: recording it would leave a phantom pending transaction
+            handleBridgeError(error as Error);
+          }
+          return;
         }
-        return;
       }
 
       // Confirmed on-chain: record it in the local history
@@ -191,6 +208,23 @@
     } finally {
       bridging = false;
     }
+  };
+
+  /**
+   * @dev The mined hash of a receipt that carries no status but does carry the transfer's log.
+   *      An EIP-8141 frame transaction has no status of its own, only per-frame ones, and a
+   *      failed batch discards its logs, so the log confirms the transfer.
+   * @param error What pendingTransactions.add rejected with
+   * @param transfer The log an ERC20 transfer leaves, if this is one
+   * @return txHash_ The mined hash, or undefined if the receipt does not prove the transfer
+   */
+  const transferWithoutStatus = (error: unknown, transfer?: ERC20Transfer): Hash | undefined => {
+    if (!transfer || !(error instanceof ReceiptUnavailableError)) return undefined;
+    const receipt = error.cause as { transactionHash?: unknown; logs?: unknown } | undefined;
+    const minedTxHash = receipt?.transactionHash;
+    return typeof minedTxHash === 'string' && isHash(minedTxHash) && hasTokenSentLog(receipt?.logs, transfer)
+      ? minedTxHash
+      : undefined;
   };
 
   /**
@@ -248,23 +282,27 @@
    * @param sent What the wallet was asked to sign
    */
   const handleUnconfirmedBatch = (error: BatchUnconfirmedError, sent: SentBridge) => {
-    icon = timeoutIcon;
-    iconFill = 'fill-warning-sentiment';
-    bridgingStatus = BridgingStatus.DONE;
-    // A report without the transfer is final, unlike a batch that may still land
-    const unmatched = error instanceof BatchUnmatchedError;
-    statusTitle = $t(unmatched ? 'bridge.errors.batch_unmatched.title' : 'bridge.errors.batch_unconfirmed.title');
-    statusDescription = $t(
-      unmatched
-        ? 'bridge.step.confirm.bridge.batch_unmatched.message'
-        : 'bridge.step.confirm.bridge.batch_unconfirmed.message',
-    );
+    // The send can outlast the step: a batch is waited on for as long as a transaction. Once
+    // the step is left, another transfer may be on screen, so only the batch is followed
+    if (!destroyed) {
+      icon = timeoutIcon;
+      iconFill = 'fill-warning-sentiment';
+      bridgingStatus = BridgingStatus.DONE;
+      // A report without the transfer is final, unlike a batch that may still land
+      const unmatched = error instanceof BatchUnmatchedError;
+      statusTitle = $t(unmatched ? 'bridge.errors.batch_unmatched.title' : 'bridge.errors.batch_unconfirmed.title');
+      statusDescription = $t(
+        unmatched
+          ? 'bridge.step.confirm.bridge.batch_unmatched.message'
+          : 'bridge.step.confirm.bridge.batch_unconfirmed.message',
+      );
+    }
 
     const { batch } = error;
     if (!batch) return;
     trackAtomicBatch(batch).then(
       // Confirmed and recorded like any other bridge, also once the step has been left
-      (txHash) => txHash && handleBridgeTxHash(txHash, sent, batch.submittedAt),
+      (txHash) => txHash && handleBridgeTxHash(txHash, sent, { sentAt: batch.submittedAt, transfer: batch }),
       (failure) => {
         console.error(failure);
         handleBridgeError(failure as Error);
@@ -519,12 +557,14 @@
       };
 
       const args = await getBridgeArgs(sent.token, sent.amount, commonArgs, nfts);
-      const bridgeArgs: BridgeArgs =
-        sent.token.type === TokenType.ERC20 ? ({ ...args, atomicReviewed } as ERC20BridgeArgs) : args;
+      const erc20 = sent.token.type === TokenType.ERC20;
+      const bridgeArgs: BridgeArgs = erc20 ? ({ ...args, atomicReviewed } as ERC20BridgeArgs) : args;
+      // The vault's log for this transfer, which confirms it where a receipt carries no status
+      const transfer = erc20 ? { vault: (args as ERC20BridgeArgs).tokenVaultAddress, from: sent.from, to } : undefined;
       bridgeTxHash = await service.bridge(bridgeArgs);
 
       if (bridgeTxHash) {
-        await handleBridgeTxHash(bridgeTxHash, sent);
+        await handleBridgeTxHash(bridgeTxHash, sent, { transfer });
       }
     } catch (err) {
       bridging = false;

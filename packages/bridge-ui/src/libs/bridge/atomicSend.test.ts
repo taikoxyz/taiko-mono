@@ -97,6 +97,11 @@ describe('trackAtomicBatch', () => {
     expect(request).toHaveBeenCalledTimes(3);
   });
 
+  it('gives up quietly on a status it cannot read, without saying nothing landed', async () => {
+    request.mockResolvedValueOnce({ ...confirmed, receipts: [{ ...receipt, logs: [{ address: 'nope', topics }] }] });
+    expect(await track(10_000)).toEqual({ value: null });
+  });
+
   it('reports a batch that left nothing on chain', async () => {
     request.mockResolvedValueOnce({ ...pending, status: 400 });
     const { error } = (await track(10_000)) as { error: unknown };

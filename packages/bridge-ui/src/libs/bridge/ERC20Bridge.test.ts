@@ -494,6 +494,11 @@ describe('atomic ERC20 bridge', () => {
     { receipts: [{ ...receipt, logs: undefined }] },
     { receipts: [{ ...receipt, logs: [{ address: OTHER, topics }] }] },
     { receipts: [{ ...receipt, transactionHash: 'invalid' }] },
+    // Whatever a wallet answers with is read, never thrown on
+    { receipts: {} },
+    { receipts: [null] },
+    { receipts: [{ ...receipt, logs: [null, { address: 'not an address', topics }] }] },
+    { receipts: [{ ...receipt, logs: [{ address: VAULT, topics: 'not a list' }] }] },
   ])('does not treat ambiguous receipts as a successful bridge (%#)', async (overrides) => {
     request.mockResolvedValueOnce({ id }).mockResolvedValueOnce({ ...confirmed, ...overrides });
     const error = await send().catch((e) => e);

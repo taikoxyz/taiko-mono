@@ -1,7 +1,6 @@
 import { get } from 'svelte/store';
 import {
   type Address,
-  encodeEventTopics,
   encodeFunctionData,
   type Hash,
   type Hex,
@@ -18,6 +17,7 @@ import { getConnectedWallet } from '$libs/util/getConnectedWallet';
 import { account } from '$stores/account';
 
 import { isUserRejection } from './permit/sendFailure';
+import { hasTokenSentLog } from './tokenSentLog';
 import type { ERC20BridgeTransferOp, SubmittedBatch } from './types';
 
 // The pinned viem's experimental actions implement the old EIP-5792 draft.
@@ -30,7 +30,8 @@ type BatchStatus = {
   atomic?: boolean;
   /** A number in EIP-5792 v2. Older drafts and some wallets answer otherwise, which is not a settlement. */
   status: unknown;
-  receipts?: { transactionHash: Hash; status?: Hex; logs?: { address: Address; topics: Hex[] }[] }[];
+  /** Read defensively: a wallet may answer with anything */
+  receipts?: unknown;
 };
 
 /**
@@ -234,25 +235,14 @@ const isSettled = (code: unknown): code is number =>
 /**
  * @dev The transaction carrying the vault's TokenSent log for this transfer, if any receipt has it.
  *
- *      The log is the proof, not the receipt's status. A reverted call leaves no logs, and an
- *      EIP-8141 batch that fails discards the logs of its frames. How a wallet folds per-frame
- *      statuses into one EIP-5792 receipt status is unspecified, so a 0x0 from a frame outside
- *      the batch must not hide a transfer that happened. EIP-5792 allows several receipts even
- *      for an atomic batch. The approval hash and the batch ID are never tracked.
+ *      The log is the proof, not the receipt's status. How a wallet folds per-frame statuses
+ *      into one EIP-5792 receipt status is unspecified, so a 0x0 from a frame outside the batch
+ *      must not hide a transfer that happened. EIP-5792 allows several receipts even for an
+ *      atomic batch. The approval hash and the batch ID are never tracked.
  */
 function transferTxHash(batch: SubmittedBatch, status: BatchStatus): Hash | null {
-  const topics = encodeEventTopics({
-    abi: erc20VaultAbi,
-    eventName: 'TokenSent',
-    args: { from: batch.from, to: batch.to },
-  });
-  const receipt = status.receipts?.find((r) =>
-    r.logs?.some(
-      (log) =>
-        isAddressEqual(log.address, batch.vault) &&
-        topics.every((topic, i) => topic === null || log.topics[i]?.toLowerCase() === topic),
-    ),
-  );
+  if (!Array.isArray(status.receipts)) return null;
+  const receipt = status.receipts.find((r: { logs?: unknown } | null) => hasTokenSentLog(r?.logs, batch));
   return receipt && isHash(receipt.transactionHash) ? receipt.transactionHash : null;
 }
 
@@ -283,7 +273,7 @@ function settledTxHash(batch: SubmittedBatch, status: BatchStatus): Hash | null 
 
   const code = status.status;
   if (!isSettled(code)) return null;
-  if ((code >= 400 && code < 500) || (code === 500 && status.receipts?.length)) {
+  if ((code >= 400 && code < 500) || (code === 500 && Array.isArray(status.receipts) && status.receipts.length)) {
     throw new SendERC20Error('Atomic bridge failed');
   }
   throw new BatchUnmatchedError('Wallet batch settled without a matching transfer');
@@ -342,8 +332,11 @@ export async function trackAtomicBatch(batch: SubmittedBatch): Promise<Hash | nu
         const txHash = settledTxHash(batch, status);
         if (txHash) return txHash;
       } catch (error) {
-        if (error instanceof BatchUnconfirmedError) return null;
-        throw error;
+        // Only a report that nothing landed is passed on. Anything else, a batch settled
+        // without a recognisable transfer included, leaves the warning already shown standing
+        if (error instanceof SendERC20Error) throw error;
+        console.error(error);
+        return null;
       }
     }
     if (Date.now() + TRACK_INTERVAL > deadline) return null;
