@@ -35,6 +35,7 @@ import {
     ERC20Upgradeable
 } from "@openzeppelin/contracts-upgradeable/token/ERC20/ERC20Upgradeable.sol";
 import { UpgradeableBeacon } from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
+import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
 import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
@@ -54,11 +55,15 @@ struct TokenCall {
 /// every kind: a legacy ERC20 at initializer version 1, a legacy ERC20 at version 2, a legacy
 /// ERC721 and a legacy ERC1155 (see the kits below).
 /// @dev Tokens are deployed, minted and burned by the real vaults for messages delivered through
-/// the real bridges, see `BridgedTokenBeaconTestBase`. A test starts on Taiko.
+/// the real bridges, see `BridgedTokenBeaconTestBase`.
 abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
     /// @dev The storage slot of OZ `OwnableUpgradeable._owner` in every bridged token, which the
     /// forwarder reads (see the `*_Layout.sol` files).
     bytes32 internal constant OWNER_SLOT = bytes32(uint256(51));
+
+    /// @dev The selector of `beacon()`, the one function of the forwarder that is not a UUPS
+    /// function.
+    bytes4 internal constant BEACON_SELECTOR = bytes4(keccak256("beacon()"));
 
     string internal constant NOT_DELEGATED = "Function must be called through delegatecall";
     string internal constant MUST_NOT_DELEGATE =
@@ -73,9 +78,8 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
     /// @dev Owns the beacons that are not a vault. It owns no token and no vault.
     address internal beaconOwner = Grace;
 
-    function setUp() public virtual override {
-        super.setUp();
-        vm.chainId(taikoChainId);
+    /// @dev Deploys the forwarder of the Taiko vault. A kit calls it once its vaults exist.
+    function _deployForwarder() internal {
         // Anybody can deploy the forwarder: it has no owner and no state.
         forwarder = new BridgedTokenForwarder(_vault());
     }
@@ -202,7 +206,7 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
     function _assertUpgradeRefused(
         address _token,
         address _caller,
-        address _newImpl,
+        address _implementation,
         bytes memory _revertData
     )
         internal
@@ -214,7 +218,7 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
         vm.record();
         _assertReverts(
             _token,
-            TokenCall(_caller, abi.encodeCall(BridgedTokenBase.upgradeTo, (_newImpl))),
+            TokenCall(_caller, abi.encodeCall(UUPSUpgradeable.upgradeTo, (_implementation))),
             _revertData
         );
         _assertReverts(
@@ -222,8 +226,8 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
             TokenCall(
                 _caller,
                 abi.encodeCall(
-                    BridgedTokenBase.upgradeToAndCall,
-                    (_newImpl, abi.encodeCall(EssentialContract.paused, ()))
+                    UUPSUpgradeable.upgradeToAndCall,
+                    (_implementation, abi.encodeCall(EssentialContract.paused, ()))
                 )
             ),
             _revertData
@@ -386,6 +390,7 @@ abstract contract ForwarderERC20Kit is BridgedERC20BeaconTestBase, ForwarderKit 
         override(BridgedERC20BeaconTestBase, BridgedTokenBeaconTestBase)
     {
         BridgedERC20BeaconTestBase.setUpOnTaiko();
+        _deployForwarder();
     }
 
     function _vault() internal view override returns (address) {
@@ -638,6 +643,7 @@ abstract contract ForwarderERC721Kit is BridgedERC721BeaconTestBase, ForwarderKi
         override(BridgedERC721BeaconTestBase, BridgedTokenBeaconTestBase)
     {
         BridgedERC721BeaconTestBase.setUpOnTaiko();
+        _deployForwarder();
     }
 
     function _vault() internal view override returns (address) {
@@ -836,6 +842,7 @@ abstract contract ForwarderERC1155Kit is BridgedERC1155BeaconTestBase, Forwarder
         override(BridgedERC1155BeaconTestBase, BridgedTokenBeaconTestBase)
     {
         BridgedERC1155BeaconTestBase.setUpOnTaiko();
+        _deployForwarder();
     }
 
     function _vault() internal view override returns (address) {
