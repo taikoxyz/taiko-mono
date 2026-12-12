@@ -70,6 +70,12 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
 
         _forwarderCodehash = address(forwarder).codehash;
         targetContract(address(new ForwardedTokenFuzzer(this)));
+        // The fuzzer takes the senders of its calls from the addresses it has seen, those of the
+        // contracts deployed here among them, and gives them ether to pay for the call: sent by
+        // the forwarder, a step would leave the forwarder with ether no call gave it. Who sends a
+        // step does not matter, its caller is an argument, so one account outside the system
+        // sends them all.
+        targetSender(makeAddr("sender of steps"));
     }
 
     // ---------------------------------------------------------------
