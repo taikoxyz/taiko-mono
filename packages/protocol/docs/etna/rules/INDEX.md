@@ -181,7 +181,7 @@
 | FORF-4.4-17    | rule       | Unexecuted authorization survives DAO change; expiry reverts                                                                                         | 4.4     | [4.4](vectors/4.4.md#forf-44-17)      |
 | FORF-4.4-18    | rule       | Landing, generation change and recover do not invalidate                                                                                             | 4.4     | [4.4](vectors/4.4.md#forf-44-18)      |
 | FORF-4.4-19    | rule       | Atomic ordering, reentrancy rejection and event fields                                                                                               | 4.4     | [4.4](vectors/4.4.md#forf-44-19)      |
-| FORF-4.4-20    | rule       | Forfeit must precede lawful withdrawal; check the remaining stake; forfeit after a planned recovery                                                  | 4.4     | [4.4](vectors/4.4.md#forf-44-20)      |
+| FORF-4.4-20    | rule       | Forfeit before withdrawal and after a planned recovery. Check remaining stake and recheck the stored candidate before lowering minTotalStake         | 4.4     | [4.4](vectors/4.4.md#forf-44-20)      |
 | FORF-4.4-21    | rule       | A forfeited bond never holds a seat again; recovery discards forfeitures in the discarded suffix                                                     | 4.4     | [4.4](vectors/4.4.md#forf-44-21)      |
 | DATA-5.1-1     | rule       | Envelope = 0x06 \|\| rlp([block, anchor])                                                                                                            | 5.1     | [5.1](vectors/5.1.md#data-51-1)       |
 | DATA-5.1-2     | rule       | The CometBFT header's data_hash commits to the envelope                                                                                              | 5.1     | [5.1](vectors/5.1.md#data-51-2)       |
@@ -370,8 +370,8 @@
 | RECOV-8-18     | retired    | Do not locally scale, add members or skip rotation                                                                                                   | 8       | —                                     |
 | RECOV-8-19     | retired    | Recovery may reselect from new R snapshot; candidates still needed                                                                                   | 8       | —                                     |
 | RECOV-8-20     | rule       | <1/3 offline: consensus continues; missing members are penalized and, at missReleaseLimit, lose their seats; the set changes after a full store      | 8       | [8](vectors/8.md#recov-8-20)          |
-| RECOV-8-20a    | rule       | A coalition turns the penalty on signing members: DAO sets minTotalStake to 2^256-1 (its wait is in block time), forfeits, members top up, lowers it | 8       | [8](vectors/8.md#recov-8-20a)         |
-| RECOV-8-21     | rule       | ≥1/3 of the candidate offline: halt, no penalties; DAO sets minTotalStake to 2^256-1 and recovers, forfeits the offline bonds, lowers it             | 8       | [8](vectors/8.md#recov-8-21)          |
+| RECOV-8-20a    | rule       | When a coalition omits signatures, the DAO plans for the earliest penalty and seat release, including any misses counted in the first fallback block | 8       | [8](vectors/8.md#recov-8-20a)         |
+| RECOV-8-21     | rule       | ≥1/3 offline. Recover on fallback keys, forfeit, then recheck online power and concentration before lowering minTotalStake                           | 8       | [8](vectors/8.md#recov-8-21)          |
 | RECOV-8-22     | rule       | ≥1/3 of the fallback key set offline: halt; DAO calls setFallbackKeys, then recovers                                                                 | 8       | [8](vectors/8.md#recov-8-22)          |
 | RECOV-8-23     | rule       | Settlement stall: at most U more blocks, then back-pressure                                                                                          | 8       | [8](vectors/8.md#recov-8-23)          |
 | RECOV-8-23a    | rule       | Planned stop: placeholder and reject past the stop point; only recover ends it; a decided block is a halt                                            | 8       | [8](vectors/8.md#recov-8-23a)         |
@@ -576,7 +576,7 @@
 | PARAM-11-7     | rule       | vp_unit, minStake, n_max: L2 staking immutables; n_max at most 128, vp_unit at least 867,361,738, minStake at least vp_unit                          | 11      | [11](vectors/11.md#param-11-7)        |
 | PARAM-11-7a    | rule       | missLimit: 1 to missReleaseLimit, above the consecutive misses of an honest validator, refusals and late precommits included                         | 11      | [11](vectors/11.md#param-11-7a)       |
 | PARAM-11-7b    | rule       | missSlashBps: above 0 and at most 10000; paid once per missLimit until the seat is released; the only cost of holding a seat without signing         | 11      | [11](vectors/11.md#param-11-7b)       |
-| PARAM-11-7c    | rule       | missReleaseLimit: missLimit to 65,535; the consecutive misses after which a bond releases its seat                                                   | 11      | [11](vectors/11.md#param-11-7c)       |
+| PARAM-11-7c    | rule       | missReleaseLimit ranges from missLimit to 65,535. A penalty can release the seat sooner                                                              | 11      | [11](vectors/11.md#param-11-7c)       |
 | PARAM-11-7d    | rule       | E = 128 L2 blocks between regular snapshot boundaries                                                                                                | 11      | [11](vectors/11.md#param-11-7d)       |
 | PARAM-11-8     | rule       | U: 1 at most U at most 262,144; target 151,200                                                                                                       | 11      | [11](vectors/11.md#param-11-8)        |
 | PARAM-11-9     | retired    | K: 1 to 6; K worst-case blocks provable in one landing two proofs                                                                                    | 11      | [11](vectors/11.md#param-11-9)        |
@@ -770,7 +770,7 @@
 | 4.1     | 37  | 193     | 2                |
 | 4.2     | 7   | 64      | 0                |
 | 4.3     | 17  | 91      | 0                |
-| 4.4     | 20  | 79      | 3                |
+| 4.4     | 20  | 80      | 3                |
 | 5.1     | 3   | 11      | 2                |
 | 5.2     | 9   | 35      | 1                |
 | 5.3     | 10  | 70      | 4                |
@@ -782,7 +782,7 @@
 | 7.1     | 0   | 0       | 0                |
 | 7.2     | 0   | 0       | 0                |
 | 7.3     | 0   | 0       | 0                |
-| 8       | 49  | 205     | 10               |
+| 8       | 49  | 214     | 9                |
 | 8.1     | 12  | 56      | 6                |
 | 8.2     | 6   | 34      | 3                |
 | 8.3     | 18  | 47      | 5                |
