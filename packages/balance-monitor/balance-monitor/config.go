@@ -1,6 +1,7 @@
 package balanceMonitor
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -17,14 +18,14 @@ type Config struct {
 }
 
 func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
-	var addresses []common.Address
-	for _, addressStr := range c.StringSlice(flags.Addresses.Name) {
-		addresses = append(addresses, common.HexToAddress(addressStr))
+	addresses, err := parseAddresses(c.StringSlice(flags.Addresses.Name), flags.Addresses.Name)
+	if err != nil {
+		return nil, err
 	}
 
-	var erc20Addresses []common.Address
-	for _, addressStr := range c.StringSlice(flags.ERC20Addresses.Name) {
-		erc20Addresses = append(erc20Addresses, common.HexToAddress(addressStr))
+	erc20Addresses, err := parseAddresses(c.StringSlice(flags.ERC20Addresses.Name), flags.ERC20Addresses.Name)
+	if err != nil {
+		return nil, err
 	}
 
 	return &Config{
@@ -34,4 +35,15 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		ERC20Addresses: erc20Addresses,
 		Interval:       c.Duration(flags.Interval.Name),
 	}, nil
+}
+
+func parseAddresses(values []string, flagName string) ([]common.Address, error) {
+	var addresses []common.Address
+	for _, value := range values {
+		if !common.IsHexAddress(value) {
+			return nil, fmt.Errorf("invalid Ethereum address %q for --%s", value, flagName)
+		}
+		addresses = append(addresses, common.HexToAddress(value))
+	}
+	return addresses, nil
 }
