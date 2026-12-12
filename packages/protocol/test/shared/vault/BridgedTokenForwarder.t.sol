@@ -16,7 +16,7 @@ import {
     IERC20,
     IERC721
 } from "./BridgedTokenBeacon.h.sol";
-import { ForwarderERC20V2Kit } from "./BridgedTokenForwarder.h.sol";
+import { ForwarderERC20V2Kit, TokenCall } from "./BridgedTokenForwarder.h.sol";
 import {
     Ownable2StepUpgradeable
 } from "@openzeppelin/contracts-upgradeable/access/Ownable2StepUpgradeable.sol";
@@ -30,7 +30,7 @@ import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
 import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
 
 /// @dev Covers the `BridgedTokenForwarder` contract itself, called directly instead of through a
-/// token: its deployment, the four functions it answers and that it refuses to forward. It also
+/// token: its deployment, the five functions it answers and that it refuses to forward. It also
 /// guards the one thing a forwarder takes away from the implementations behind it, the selectors
 /// of its own functions.
 /// @dev What a token does once it runs through the forwarder is covered by the other
@@ -110,6 +110,170 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
 
         vm.expectRevert(bytes(MUST_NOT_DELEGATE));
         UUPSUpgradeable(token).proxiableUUID();
+    }
+
+    // ---------------------------------------------------------------
+    // checkBeacon
+    // ---------------------------------------------------------------
+
+    function test_checkBeacon_PassesForVaultOfForwarder() public {
+        // Called on the forwarder itself, by anybody. It reads and writes no storage.
+        vm.record();
+        vm.prank(Emma);
+        forwarder.checkBeacon(address(tVault));
+        (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(forwarder));
+        assertEq(reads.length, 0, "storage read");
+        assertEq(writes.length, 0, "storage written");
+
+        // Called through a token, it is answered by the forwarder: no implementation has it.
+        address token = _deployForwardedToken(0);
+        vm.record();
+        vm.prank(Emma);
+        BridgedTokenForwarder(payable(token)).checkBeacon(address(tVault));
+        _assertNoStorageWrites(token);
+
+        // It is a view and returns nothing.
+        bytes memory checkBeacon =
+            abi.encodeCall(BridgedTokenForwarder.checkBeacon, (address(tVault)));
+        (bool success, bytes memory returnData) = address(forwarder).staticcall(checkBeacon);
+        assertTrue(success, "reverted under staticcall");
+        assertEq(returnData.length, 0);
+        (success, returnData) = token.staticcall(checkBeacon);
+        assertTrue(success, "reverted under staticcall through the token");
+        assertEq(returnData.length, 0);
+
+        // It asks the vault for its implementation, as a forwarded call does.
+        vm.expectCall(address(tVault), abi.encodeCall(IBeacon.implementation, ()), 1);
+        forwarder.checkBeacon(address(tVault));
+    }
+
+    function test_checkBeacon_PassesWhateverImplementationVaultNames() public {
+        address token = _deployForwardedToken(0);
+
+        // The check is about the vault naming a contract, not about which one.
+        _upgradeVault(_newImpl(7));
+        forwarder.checkBeacon(address(tVault));
+        BridgedTokenForwarder(payable(token)).checkBeacon(address(tVault));
+
+        // A forwarder of another beacon passes for that beacon.
+        address otherBeacon = address(_newBeacon(_newImpl(8)));
+        BridgedTokenForwarder other = new BridgedTokenForwarder(otherBeacon);
+        other.checkBeacon(otherBeacon);
+    }
+
+    function test_checkBeacon_RevertWhen_BeaconMismatch() public {
+        address token = _deployForwardedToken(0);
+        address otherBeacon = address(_newBeacon(tVault.implementation()));
+
+        // The vault of the other chain, a beacon that names the very same implementation, no
+        // address, the forwarder itself, the implementation of the vault, the implementation the
+        // vault names, and a token.
+        address[7] memory others = [
+            address(eVault),
+            otherBeacon,
+            address(0),
+            address(forwarder),
+            tVault.impl(),
+            tVault.implementation(),
+            token
+        ];
+        for (uint256 i; i < others.length; ++i) {
+            vm.expectRevert(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector);
+            forwarder.checkBeacon(others[i]);
+
+            vm.expectRevert(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector);
+            BridgedTokenForwarder(payable(token)).checkBeacon(others[i]);
+        }
+
+        // The mismatch is found without asking anybody anything.
+        vm.expectCall(address(eVault), abi.encodeCall(IBeacon.implementation, ()), 0);
+        vm.expectCall(address(tVault), abi.encodeCall(IBeacon.implementation, ()), 0);
+        vm.expectRevert(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector);
+        forwarder.checkBeacon(address(eVault));
+    }
+
+    function testFuzz_checkBeacon_RevertWhen_BeaconMismatch(
+        address _beacon,
+        address _caller
+    )
+        public
+    {
+        vm.assume(_beacon != address(tVault));
+        assumeNotForgeAddress(_caller);
+
+        vm.prank(_caller);
+        vm.expectRevert(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector);
+        forwarder.checkBeacon(_beacon);
+    }
+
+    /// @dev The case the check exists for: a vault that is not a beacon yet. `DefaultResolver`
+    /// stands for the implementation such a vault runs: a UUPS logic contract the vault proxy can
+    /// be upgraded to and back from, which has no `implementation()`.
+    function test_checkBeacon_RevertWhen_BeaconDoesNotAnswerImplementation() public {
+        address token = _deployForwardedToken(0);
+        address vaultImpl = tVault.impl();
+        address notBeaconImpl = resolver.impl();
+        TokenCall memory checkBeacon = TokenCall(
+            Emma, abi.encodeCall(BridgedTokenForwarder.checkBeacon, (address(tVault)))
+        );
+        _assertSucceeds(address(forwarder), checkBeacon);
+
+        vm.prank(deployer);
+        tVault.upgradeTo(notBeaconImpl);
+
+        // The call to the vault reverts without data, and so does the check, on the forwarder and
+        // through a token.
+        _assertReverts(address(forwarder), checkBeacon, "");
+        _assertReverts(token, checkBeacon, "");
+
+        // The forwarder was right about its beacon all along: it passes once the vault names an
+        // implementation again.
+        vm.prank(deployer);
+        tVault.upgradeTo(vaultImpl);
+        _assertSucceeds(address(forwarder), checkBeacon);
+        _assertSucceeds(token, checkBeacon);
+
+        // A forwarder bound to a contract that never was a beacon.
+        address[3] memory notBeacons = [address(resolver), address(tBridge), address(eTokenA)];
+        for (uint256 i; i < notBeacons.length; ++i) {
+            BridgedTokenForwarder other = new BridgedTokenForwarder(notBeacons[i]);
+            _assertReverts(
+                address(other),
+                TokenCall(
+                    Emma, abi.encodeCall(BridgedTokenForwarder.checkBeacon, (notBeacons[i]))
+                ),
+                ""
+            );
+        }
+    }
+
+    function test_checkBeacon_RevertWhen_BeaconNamesImplementationWithoutCode() public {
+        // An account without code, and no address at all.
+        address[2] memory implementations = [makeAddr("no code"), address(0)];
+        for (uint256 i; i < implementations.length; ++i) {
+            address namingNothing = _beaconNaming(implementations[i]);
+            BridgedTokenForwarder other = new BridgedTokenForwarder(namingNothing);
+
+            vm.expectRevert(BridgedTokenForwarder.BTF_INVALID_IMPL.selector);
+            other.checkBeacon(namingNothing);
+
+            // Which beacon it is comes first.
+            vm.expectRevert(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector);
+            other.checkBeacon(address(tVault));
+        }
+    }
+
+    function test_checkBeacon_RevertWhen_EtherIsSent() public {
+        vm.deal(Emma, 1 ether);
+        vm.prank(Emma);
+        (bool success, bytes memory returnData) = address(forwarder).call{ value: 1 ether }(
+            abi.encodeCall(BridgedTokenForwarder.checkBeacon, (address(tVault)))
+        );
+
+        assertFalse(success, "ether taken");
+        assertEq(returnData, "");
+        assertEq(address(forwarder).balance, 0);
+        assertEq(Emma.balance, 1 ether);
     }
 
     // ---------------------------------------------------------------
@@ -245,8 +409,8 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
     {
         vm.assume(_caller != address(forwarder));
         assumeNotForgeAddress(_caller);
-        bytes4[4] memory selectors = _forwarderSelectors();
-        bytes4 selector = selectors[_selector % 4];
+        bytes4[5] memory selectors = _forwarderSelectors();
+        bytes4 selector = selectors[_selector % selectors.length];
         _value = bound(_value, 0, 100 ether);
         vm.deal(_caller, _value);
 
@@ -258,11 +422,14 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
         (, bytes32[] memory writes) = vm.accesses(address(forwarder));
         assertEq(writes.length, 0, "storage written");
         assertEq(address(forwarder).balance, 0, "ether kept");
-        // Only the two views succeed, and only without ether.
+        // Only the three views succeed, and only without ether.
         if (success) {
             assertEq(_value, 0);
             if (selector == BEACON_SELECTOR) {
                 assertEq(returnData, abi.encode(address(tVault)));
+            } else if (selector == CHECK_BEACON_SELECTOR) {
+                assertEq(abi.decode(_arguments, (address)), address(tVault));
+                assertEq(returnData.length, 0);
             } else {
                 assertEq(selector, UUPSUpgradeable.proxiableUUID.selector);
                 assertEq(returnData, abi.encode(IMPLEMENTATION_SLOT));
@@ -276,13 +443,18 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
 
     /// @dev A function of the vault's implementation whose selector is one of the forwarder's
     /// cannot be reached through a forwarded token. This reads the selectors the compiler wrote
-    /// down for each contract: the forwarder has exactly four functions, the bridged token
+    /// down for each contract: the forwarder has exactly five functions, the bridged token
     /// implementations have the three UUPS ones among them, which is the point of the forwarder,
-    /// and none has a `beacon()`.
-    /// @dev A new implementation with a function that collides with one of the four makes this
+    /// and none has a `beacon()` or a `checkBeacon(address)`.
+    /// @dev A new implementation with a function that collides with one of the five makes this
     /// test fail, provided it is added to the list.
     function test_selectors_ForwarderShadowsOnlyUUPSFunctionsOfImplementations() public view {
-        bytes4[4] memory own = _forwarderSelectors();
+        // The selectors are what anybody computes from the signatures.
+        assertEq(BEACON_SELECTOR, bytes4(0x59659e90));
+        assertEq(CHECK_BEACON_SELECTOR, bytes4(keccak256("checkBeacon(address)")));
+        assertEq(CHECK_BEACON_SELECTOR, bytes4(0x26a2541a));
+
+        bytes4[5] memory own = _forwarderSelectors();
         bytes4[] memory compiled = _compiledSelectors(type(BridgedTokenForwarder).creationCode);
         assertEq(compiled.length, own.length, "the forwarder has another function");
         for (uint256 i; i < own.length; ++i) {
@@ -343,6 +515,7 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
             assertTrue(_has(selectors, UUPSUpgradeable.upgradeToAndCall.selector), names[i]);
             assertTrue(_has(selectors, UUPSUpgradeable.proxiableUUID.selector), names[i]);
             assertFalse(_has(selectors, BEACON_SELECTOR), names[i]);
+            assertFalse(_has(selectors, CHECK_BEACON_SELECTOR), names[i]);
 
             // Nothing else is shared.
             uint256 shared;
@@ -373,18 +546,19 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
         assertEq(_caller.balance, _value, "ether not returned");
     }
 
-    /// @dev The selectors of the four functions the forwarder answers itself.
-    function _forwarderSelectors() private pure returns (bytes4[4] memory) {
+    /// @dev The selectors of the five functions the forwarder answers itself.
+    function _forwarderSelectors() private pure returns (bytes4[5] memory) {
         return [
             UUPSUpgradeable.upgradeTo.selector,
             UUPSUpgradeable.upgradeToAndCall.selector,
             UUPSUpgradeable.proxiableUUID.selector,
-            BEACON_SELECTOR
+            BEACON_SELECTOR,
+            CHECK_BEACON_SELECTOR
         ];
     }
 
     function _isForwarderSelector(bytes4 _selector) private pure returns (bool) {
-        bytes4[4] memory selectors = _forwarderSelectors();
+        bytes4[5] memory selectors = _forwarderSelectors();
         for (uint256 i; i < selectors.length; ++i) {
             if (selectors[i] == _selector) return true;
         }

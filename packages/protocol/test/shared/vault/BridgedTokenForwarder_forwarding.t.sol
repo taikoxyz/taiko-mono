@@ -103,6 +103,10 @@ abstract contract ForwarderForwardingTests is ForwarderKit {
         (success, viewed) = token.staticcall(abi.encodeWithSelector(BEACON_SELECTOR));
         assertTrue(success, "beacon() reverted");
         assertEq(viewed, abi.encode(_vault()));
+        (success, viewed) =
+            token.staticcall(abi.encodeCall(BridgedTokenForwarder.checkBeacon, (_vault())));
+        assertTrue(success, "checkBeacon() reverted");
+        assertEq(viewed, "");
 
         // A call that changes the token does not get through a staticcall. The attempt burns
         // the gas it is given.
@@ -229,9 +233,14 @@ abstract contract ForwarderForwardingTests is ForwarderKit {
         assertEq(EssentialContract(forwarded).impl(), address(forwarder));
         assertEq(EssentialContract(viaBeacon).impl(), address(0));
 
-        // 2. `beacon()`: the forwarder answers it, no implementation does.
+        // 2. `beacon()` and `checkBeacon(address)`: the forwarder answers them, no implementation
+        // does.
+        TokenCall memory checkBeacon =
+            TokenCall(Emma, abi.encodeCall(BridgedTokenForwarder.checkBeacon, (_vault())));
         assertEq(BridgedTokenForwarder(payable(forwarded)).beacon(), _vault());
         _assertReverts(viaBeacon, TokenCall(Emma, abi.encodeWithSelector(BEACON_SELECTOR)), "");
+        assertEq(_assertSucceeds(forwarded, checkBeacon), "");
+        _assertReverts(viaBeacon, checkBeacon, "");
 
         // 3. `upgradeTo`: refused to anybody but the owner on the one, to everybody on the other.
         _assertReverts(

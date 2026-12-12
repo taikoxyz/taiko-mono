@@ -62,9 +62,10 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
     /// forwarder reads (see the `*_Layout.sol` files).
     bytes32 internal constant OWNER_SLOT = bytes32(uint256(51));
 
-    /// @dev The selector of `beacon()`, the one function of the forwarder that is not a UUPS
-    /// function.
+    /// @dev The selectors of `beacon()` and `checkBeacon(address)`, the two functions the forwarder
+    /// answers itself that are not UUPS functions.
     bytes4 internal constant BEACON_SELECTOR = bytes4(keccak256("beacon()"));
+    bytes4 internal constant CHECK_BEACON_SELECTOR = BridgedTokenForwarder.checkBeacon.selector;
 
     string internal constant NOT_DELEGATED = "Function must be called through delegatecall";
     string internal constant MUST_NOT_DELEGATE =
