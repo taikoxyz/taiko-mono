@@ -113,11 +113,15 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _expectUpgradeEvents(proxies, forwarders);
         Vm.AccountAccess[] memory accesses = _executeAsDao(actions);
 
-        // Besides the proxies, only the bridge and its signal service change: they take the
-        // message that carries the Taiko batch.
-        _assertOnlyForwardingWrites(
+        // Besides the proxies, only the bridge and its signal service change, by one slot each:
+        // the bridge's message counter and the signal of the message that carries the Taiko batch.
+        SlotChange[] memory carried = _assertOnlyForwardingWrites(
             accesses, c, proxies, stateBefore, forwarders, _addresses(L1.BRIDGE, L1.SIGNAL_SERVICE)
         );
+        assertEq(carried.length, 2, "slots changed outside the proxies");
+        assertEq(carried[0].account, L1.BRIDGE, "first: not the bridge");
+        assertEq(carried[1].account, L1.SIGNAL_SERVICE, "second: not the signal service");
+        assertEq(carried[1].valueBefore, bytes32(0), "signal already sent");
         assertEq(Bridge(payable(L1.BRIDGE)).nextMessageId(), messageId + 1, "one message sent");
         _assertForwarded(c, proxies, stateBefore, forwarders);
 
@@ -720,9 +724,15 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
 
         Delivery memory delivery = _relayPart(_part, forwarders, true);
 
-        // Besides the proxies, only the bridge changes: it records the message as done.
-        _assertOnlyForwardingWrites(
+        // Besides the proxies, one slot changes: the bridge records the message as done.
+        SlotChange[] memory carried = _assertOnlyForwardingWrites(
             delivery.accesses, c, proxies, stateBefore, forwarders, _addresses(L2.BRIDGE)
+        );
+        assertEq(carried.length, 1, "slots changed outside the proxies");
+        assertEq(carried[0].account, L2.BRIDGE, "not the bridge");
+        assertEq(carried[0].valueBefore, bytes32(0), "message status before");
+        assertEq(
+            carried[0].valueAfter, bytes32(uint256(uint8(IBridge.Status.DONE))), "message status"
         );
         _assertForwarded(c, proxies, stateBefore, forwarders);
 

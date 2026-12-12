@@ -1389,6 +1389,7 @@ abstract contract Proposal0030ForkBase is Test {
     /// - nothing else changed anywhere, except in `_infrastructure`, the contracts that carry the
     ///   batch (the bridge and its signal service);
     /// - no Ether moved and nothing was created or destroyed.
+    /// @return carried_ The slots that changed in `_infrastructure`, for the caller to pin.
     function _assertOnlyForwardingWrites(
         Vm.AccountAccess[] memory _accesses,
         Network memory _c,
@@ -1398,12 +1399,15 @@ abstract contract Proposal0030ForkBase is Test {
         address[] memory _infrastructure
     )
         internal
+        returns (SlotChange[] memory carried_)
     {
         _assertNoWritesToLogicOrVaults(_accesses, _c, _forwarders_);
         _assertNoValueMovedOrCodeCreated(_accesses);
 
         SlotChange[] memory changes = _netStorageChanges(_accesses);
         uint256[] memory changed = new uint256[](_proxies.length);
+        carried_ = new SlotChange[](changes.length);
+        uint256 carried;
         for (uint256 i; i < changes.length; ++i) {
             uint256 at = _indexOf(_proxies, changes[i].account);
             if (at == _proxies.length) {
@@ -1416,6 +1420,7 @@ abstract contract Proposal0030ForkBase is Test {
                         vm.toString(changes[i].slot)
                     )
                 );
+                carried_[carried++] = changes[i];
                 continue;
             }
             _assertExpectedChange(
@@ -1430,6 +1435,9 @@ abstract contract Proposal0030ForkBase is Test {
                 _expectedChanges(_proxies[i], _before[i]),
                 string.concat(vm.toString(_proxies[i].addr), ": a slot the batch sets is unchanged")
             );
+        }
+        assembly {
+            mstore(carried_, carried)
         }
     }
 
