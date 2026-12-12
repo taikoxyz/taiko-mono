@@ -54,11 +54,18 @@ sequences:
   it.** The committee is healthy only if the bonds seated in c's L2 state have more than 2/3 of
   their power online and no party at or above 1/3 (RECOV-8.1-7). In one proposal, the DAO calls
   `setMinTotalStake` with `2^256 - 1` and then `recover`. Every anchor of the new generation is
-  at or after R, so no candidate is usable and the fallback key set signs from c+1 on. While it
-  signs, the DAO forfeits the offline bonds through L1 → L2 governance messages. Wait for a
-  full store that reflects those releases. Check again that more than two thirds of candidate
-  power is online and no party holds a third or more before lowering `minTotalStake`
-  (RECOV-8-21). A lower threshold can let an old snapshot sign again. Without the override,
+  at or after R, so the fallback key set signs from c+1 on. For offline bonds, use L1 → L2
+  governance messages to call `forfeit` only on bonds that still have a balance and have never
+  been forfeited. Check the recovered state at execution. Recovery discards penalties above c.
+
+  Wait for a full store in the new generation, in a block after the last forfeiture if any.
+  Check the latest stored candidate before scheduling a lower `minTotalStake` and again just
+  before execution. More than two thirds of its power must be online, in sync and ready to sign
+  with guarded signers. Count all keys of each party together. Each party must hold less than
+  one third, so at least four parties are needed. Keep the maximum threshold if either check
+  fails or cannot be verified. The DAO performs both checks (RECOV-8-21).
+
+  A lower threshold can let an old snapshot sign again. Without the override,
   the candidate from c's live seats signs c+3 whenever it is
   usable. The new generation's first block, c+1, has no LastCommit, so its `missBitmap` is 0.
   When that block's block-start call runs the staking contract's code and succeeds, every
@@ -73,6 +80,7 @@ sequences:
   block up to that call's block, so the bit can be set only for the seat of a bond whose key is
   also a fallback key; if that bond has held the seat since c, its count continues from the one
   c's state holds, so it can be penalized or released after fewer further misses.
+
 - **At least 1/3 of the fallback key set is offline while it signs.** The DAO first replaces
   the keys with `setFallbackKeys` and then calls `recover`. The new origin record holds the new
   keys' hash, so the new keys sign c+1 and c+2 and every later block that the fallback key set

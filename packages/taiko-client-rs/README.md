@@ -257,8 +257,11 @@ A safety halt (a committed block or the execution engine contradicting the app s
 process with status 2. Investigate before restarting. An expired anchor or back-pressure can
 prevent a proposal or cause a validator to reject it. On an EL timeout, a dropped connection
 or a `SYNCING` response, `ProcessProposal` and `FinalizeBlock` both wait and retry. The local
-CometBFT node cannot process votes or advance rounds until the call returns. Query `/status`
-for the head, generation, the next two signing sets and the current `halt_reason`.
+CometBFT node cannot process votes or advance rounds until the call returns. At the lowest
+undecided height, if waiting validators hold at least a third of that signing set's power,
+the others cannot form a new quorum. Earlier votes can still decide the block. A wait in
+`FinalizeBlock(H)` starts after H is decided and affects only later sets that include the key.
+Query `/status` for the head, generation, the next two signing sets and the current `halt_reason`.
 
 A superseded generation is permanent. A proposal whose anchor shows a higher Inbox `recoveryGeneration` is refused and trust
 is revoked while the process keeps running. A decided block carrying such an anchor, or a startup
@@ -616,7 +619,8 @@ enough of them return or governance recovery replaces them.
    precommits after a block before the next height starts: a precommit it processes after that
    counts as a miss, and a candidate member that misses `missLimit` consecutive blocks this way is
    penalized like an offline one, again at every further `missLimit` blocks, and releases its
-   seat at `missReleaseLimit`. Comet reads the value as a Go duration string (`"4s"`,
+   seat at `missReleaseLimit` or earlier if a penalty leaves it below `minStake`.
+   Comet reads the value as a Go duration string (`"4s"`,
    `"4000ms"`) or a bare integer in nanoseconds, and uses its stock `1s` when it is unset, which
    the shipped floor refuses. Full nodes do not check the floor.
 
