@@ -243,7 +243,8 @@ func (p *Processor) processMessage(
 // proof generation service to generate the source-chain proof.
 func (p *Processor) generateEncodedSignalProof(ctx context.Context,
 	event *bridge.BridgeMessageSent) ([]byte, error) {
-	if _, err := p.waitHeaderSynced(ctx, p.srcEthClient, p.destChainId.Uint64(), event.Raw.BlockNumber); err != nil {
+	target, err := p.waitHeaderSynced(ctx, event.Raw.BlockNumber)
+	if err != nil {
 		return nil, err
 	}
 
@@ -259,32 +260,14 @@ func (p *Processor) generateEncodedSignalProof(ctx context.Context,
 		return nil, err
 	}
 
-	latestBlockID, err := p.eventRepo.LatestCheckpointSyncedEvent(ctx, p.destChainId.Uint64(), p.srcChainId.Uint64())
-	if err != nil {
-		return nil, err
-	}
-
-	if latestBlockID == 0 {
-		latestBlockID = event.Raw.BlockNumber
-		slog.Warn("no synced header found; using message block number",
-			"fallbackBlockNum", latestBlockID,
-			"srcChainId", p.srcChainId.Uint64(),
-			"destChainId", p.destChainId.Uint64(),
-		)
-	}
-
-	encodedSignalProof, err := p.prover.EncodedSignalProof(
-		ctx,
-		proof.SignalProofParams{
-			ChainID:              p.destChainId,
-			SignalServiceAddress: p.srcSignalServiceAddress,
-			Blocker:              p.srcEthClient,
-			Caller:               p.srcCaller,
-			Key:                  key,
-			BlockNumber:          latestBlockID,
-		},
-	)
-
+	encodedSignalProof, err := p.prover.EncodedSignalProof(ctx, proof.SignalProofParams{
+		ChainID:              p.destChainId,
+		SignalServiceAddress: p.srcSignalServiceAddress,
+		Blocker:              p.srcEthClient,
+		Caller:               p.srcCaller,
+		Key:                  key,
+		Target:               *target,
+	})
 	if err != nil {
 		slog.Error("error encoding signal proof",
 			"srcChainID", event.Message.SrcChainId,
@@ -295,7 +278,8 @@ func (p *Processor) generateEncodedSignalProof(ctx context.Context,
 			"srcOwner", event.Message.SrcOwner.Hex(),
 			"destOwner", event.Message.DestOwner.Hex(),
 			"error", err,
-			"blockNumber", latestBlockID,
+			"blockNumber", target.BlockNumber,
+			"blockID", target.BlockID,
 		)
 
 		return nil, err
@@ -328,7 +312,7 @@ func (p *Processor) sendProcessMessageCall(
 
 		relayer.MessagesNotReceivedOnDestChain.Inc()
 
-		return nil, errors.New("message not received")
+		return nil, p.checkFailedSignalProof(ctx, event, proof, errors.New("message not received"))
 	}
 
 	baseFee, blockGasLimit, err := p.getBaseFeeAndBlockGasLimit(ctx)
@@ -416,7 +400,7 @@ func (p *Processor) sendProcessMessageCall(
 		Data: data,
 	})
 	if err != nil {
-		return nil, err
+		return nil, p.checkFailedSignalProof(ctx, event, proof, err)
 	}
 
 	// The RPC may have estimated against a newer block with a different gas limit.
@@ -483,7 +467,7 @@ func (p *Processor) sendProcessMessageCall(
 			"srcTxHash", event.Raw.TxHash.Hex(),
 			"status", receipt.Status)
 
-		return nil, errTxReverted
+		return nil, p.checkFailedSignalProof(ctx, event, proof, errTxReverted)
 	}
 
 	relayer.MessageSentEventsProcessed.Inc()

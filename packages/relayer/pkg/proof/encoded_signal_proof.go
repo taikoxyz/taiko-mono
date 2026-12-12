@@ -2,6 +2,7 @@ package proof
 
 import (
 	"context"
+	"fmt"
 	"math/big"
 
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
@@ -9,8 +10,18 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/pkg/errors"
 )
+
+// ErrProofUnavailable asks the processor to select a fresh proof target on retry.
+var ErrProofUnavailable = errors.New("signal proof unavailable")
+
+type Target struct {
+	BlockNumber uint64      // Source height for eth_getProof.
+	BlockID     uint64      // Checkpoint height or Etna L2 timestamp.
+	StateRoot   common.Hash // Expected source root, when supplied by the destination.
+}
 
 type SignalProofParams struct {
 	ChainID              *big.Int
@@ -18,72 +29,67 @@ type SignalProofParams struct {
 	Key                  [32]byte
 	Blocker              blocker
 	Caller               relayer.Caller
-	BlockNumber          uint64
+	Target
 }
 
 func (p *Prover) EncodedSignalProof(ctx context.Context,
 	params SignalProofParams,
 ) ([]byte, error) {
+	pinned := params.StateRoot != (common.Hash{})
+
 	block, err := params.Blocker.BlockByNumber(
 		ctx,
 		new(big.Int).SetUint64(params.BlockNumber),
 	)
 	if err != nil {
+		if pinned {
+			return nil, fmt.Errorf("%w: source block %d: %w", ErrProofUnavailable, params.BlockNumber, err)
+		}
+
 		return nil, errors.Wrap(err, "p.blockHeader")
 	}
 
-	ethProof, err := p.getProof(
-		ctx,
-		params.Caller,
-		params.SignalServiceAddress,
-		common.Bytes2Hex(params.Key[:]),
-		int64(params.BlockNumber),
-	)
+	// Pin the proof to the block we checked, even if the source reorgs between RPCs.
+	var blockRef any = hexutil.EncodeUint64(params.BlockNumber)
+
+	if pinned {
+		if block.Root() != params.StateRoot {
+			return nil, fmt.Errorf("%w: source root mismatch at %d", ErrProofUnavailable, params.BlockNumber)
+		}
+
+		blockRef = rpc.BlockNumberOrHashWithHash(block.Hash(), true)
+	}
+
+	var ethProof StorageProof
+
+	err = params.Caller.CallContext(ctx, &ethProof, "eth_getProof", params.SignalServiceAddress,
+		[]string{common.Bytes2Hex(params.Key[:])}, blockRef)
+
+	slots := ethProof.StorageProof
+	if err == nil && (len(slots) != 1 || new(big.Int).SetBytes(slots[0].Value).Sign() == 0) {
+		err = errors.New("missing or empty signal storage proof")
+	}
+
 	if err != nil {
-		return nil, errors.Wrap(err, "p.getProof")
+		// An anchor can outlive the source RPC's proof history.
+		if pinned {
+			return nil, fmt.Errorf("%w: eth_getProof: %w", ErrProofUnavailable, err)
+		}
+
+		return nil, errors.Wrap(err, "eth_getProof")
 	}
 
 	encodedSignalProof, err := encoding.EncodeHopProofs([]encoding.HopProof{{
-		BlockID:      block.NumberU64(),
+		BlockID:      params.BlockID,
 		ChainID:      params.ChainID.Uint64(),
 		RootHash:     block.Root(),
 		CacheOption:  0,
 		AccountProof: ethProof.AccountProof,
-		StorageProof: ethProof.StorageProof[0].Proof,
+		StorageProof: slots[0].Proof,
 	}})
 	if err != nil {
 		return nil, errors.Wrap(err, "encoding.EncodeHopProofs")
 	}
 
 	return encodedSignalProof, nil
-}
-
-// getProof rlp and abi encodes a proof for SignalService,
-// where `proof` is an rlp and abi encoded (bytes, bytes) consisting of storageProof.Proofs[0]
-// response from `eth_getProof`, and returns the storageHash to be used as the signalRoot.
-func (p *Prover) getProof(
-	ctx context.Context,
-	c relayer.Caller,
-	signalServiceAddress common.Address,
-	key string,
-	blockNumber int64,
-) (*StorageProof, error) {
-	var ethProof StorageProof
-
-	err := c.CallContext(ctx,
-		&ethProof,
-		"eth_getProof",
-		signalServiceAddress,
-		[]string{key},
-		hexutil.EncodeBig(new(big.Int).SetInt64(blockNumber)),
-	)
-	if err != nil {
-		return nil, errors.Wrap(err, "c.CallContext")
-	}
-
-	if new(big.Int).SetBytes(ethProof.StorageProof[0].Value).Int64() == int64(0) {
-		return nil, errors.New("proof will not be valid, expected storageProof to not be 0 but was not")
-	}
-
-	return &ethProof, nil
 }

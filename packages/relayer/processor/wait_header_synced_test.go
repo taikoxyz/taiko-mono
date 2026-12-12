@@ -2,59 +2,22 @@ package processor
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"math/big"
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/mock"
+	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/proof"
 )
-
-func TestWaitHeaderSyncedUsesCheckpointSaved(t *testing.T) {
-	ethc := &mock.EthClient{}
-	repo := &mock.EventRepository{}
-
-	p := &Processor{
-		eventRepo:                 repo,
-		headerSyncIntervalSeconds: 1,
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-
-	ev, err := p.waitHeaderSynced(ctx, ethc, 2, 1)
-	if err != nil {
-		t.Fatalf("waitHeaderSynced err: %v", err)
-	}
-
-	if ev == nil || ev.ChainID != mock.MockChainID.Int64() {
-		t.Fatalf("unexpected event: %#v", ev)
-	}
-}
-
-// chainIDErrClient fails the chain ID lookup, which is the first thing the wait needs.
-type chainIDErrClient struct {
-	mock.EthClient
-}
-
-func (c *chainIDErrClient) ChainID(_ context.Context) (*big.Int, error) {
-	return nil, errors.New("dial tcp: connect: connection refused")
-}
-
-func TestWaitHeaderSyncedReturnsTheChainIDError(t *testing.T) {
-	p := newTestProcessor(false)
-
-	// Without a chain ID the checkpoint lookup would be against the wrong chain, so this has to
-	// fail rather than fall through to the poll loop.
-	ev, err := p.waitHeaderSynced(context.Background(), &chainIDErrClient{}, 2, 1)
-
-	require.ErrorContains(t, err, "connection refused")
-	assert.Nil(t, ev)
-}
 
 func TestWaitHeaderSyncedReturnsTheRepositoryError(t *testing.T) {
 	repo := &mock.EventRepository{}
@@ -67,7 +30,7 @@ func TestWaitHeaderSyncedReturnsTheRepositoryError(t *testing.T) {
 	p := newTestProcessor(false)
 	p.eventRepo = repo
 
-	ev, err := p.waitHeaderSynced(context.Background(), &mock.EthClient{}, 2, 1)
+	ev, err := p.waitHeaderSynced(context.Background(), 1)
 
 	require.ErrorContains(t, err, "db is down")
 	assert.Nil(t, ev)
@@ -98,7 +61,7 @@ func TestWaitHeaderSyncedPollsUntilTheCheckpointAppears(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	ev, err := p.waitHeaderSynced(ctx, &mock.EthClient{}, 2, 1)
+	ev, err := p.waitHeaderSynced(ctx, 1)
 
 	require.NoError(t, err)
 	require.NotNil(t, ev)
@@ -129,7 +92,7 @@ func TestWaitHeaderSyncedReturnsTheRepositoryErrorFromThePollLoop(t *testing.T) 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	ev, err := p.waitHeaderSynced(ctx, &mock.EthClient{}, 2, 1)
+	ev, err := p.waitHeaderSynced(ctx, 1)
 
 	require.ErrorContains(t, err, "db went away")
 	assert.Nil(t, ev)
@@ -151,8 +114,167 @@ func TestWaitHeaderSyncedGivesUpWhenTheContextIsCancelled(t *testing.T) {
 	defer cancel()
 
 	// A shutdown must not be blocked by a checkpoint that is never going to arrive.
-	ev, err := p.waitHeaderSynced(ctx, &mock.EthClient{}, 2, 1)
+	ev, err := p.waitHeaderSynced(ctx, 1)
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Nil(t, ev)
+}
+
+const testAnchor = uint64(0x010203040506)
+
+type signalProofRevert string
+
+func (e signalProofRevert) Error() string  { return "execution reverted" }
+func (e signalProofRevert) ErrorData() any { return string(e) }
+
+type etnaDestination struct {
+	mock.EthClient
+	head        *types.Header
+	flag        []byte
+	flagErr     error
+	roots       []uint64
+	root        []byte
+	verify      func([]byte) error
+	estimateErr error
+}
+
+func (d *etnaDestination) EstimateGas(context.Context, ethereum.CallMsg) (uint64, error) {
+	return 1, d.estimateErr
+}
+
+func (d *etnaDestination) HeaderByNumber(context.Context, *big.Int) (*types.Header, error) {
+	return d.head, nil
+}
+
+func (d *etnaDestination) CallContract(_ context.Context, msg ethereum.CallMsg, _ *big.Int) ([]byte, error) {
+	switch common.Bytes2Hex(msg.Data[:4]) {
+	case "62d09453": // Bridge.signalService()
+		return common.HexToHash("0x200").Bytes(), nil
+	case "4446d266": // usesBeaconRoots()
+		return d.flag, d.flagErr
+	case "758db216": // getStateRoot(uint64)
+		if len(msg.Data) != 36 || *msg.To != common.HexToAddress("0x200") {
+			return nil, errors.New("unexpected getStateRoot call")
+		}
+
+		d.roots = append(d.roots, binary.BigEndian.Uint64(msg.Data[28:]))
+
+		return d.root, nil
+	case "ce9d0820": // verifySignalReceived
+		return nil, d.verify(msg.Data)
+	default:
+		return nil, errors.New("unexpected contract call")
+	}
+}
+
+func etnaFixture() (*Processor, *etnaDestination) {
+	// Nonzero generation and miss bitmap surround the six-byte anchor.
+	extra := make([]byte, 29)
+	copy(extra, []byte{100, 0, 0, 0, 0, 0, 7, 1, 2, 3, 4, 5, 6, 0xff})
+
+	root := mock.Header.Root
+	dest := &etnaDestination{
+		head: &types.Header{Extra: extra, Time: 1_800_000_000, ParentBeaconRoot: &root},
+		flag: common.BigToHash(common.Big1).Bytes(),
+		root: root.Bytes(),
+	}
+
+	p := newTestProcessor(false)
+	p.destEthClient = dest
+
+	return p, dest
+}
+
+func TestCheckpointOnlyDestinations(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		flag []byte
+		err  error
+	}{
+		{"L1", make([]byte, 32), nil},
+		{"legacy", nil, errors.New("execution reverted")},
+		{"empty", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, d := etnaFixture()
+			d.head, d.flag, d.flagErr = nil, tc.flag, tc.err
+			p.eventRepo = &mock.EventRepository{CheckpointSyncedEventByBlockNumberOrGreaterFunc: func(
+				context.Context, uint64, uint64, uint64,
+			) (*relayer.Event, error) {
+				return &relayer.Event{BlockID: 42}, nil
+			}}
+
+			target, err := p.waitHeaderSynced(t.Context(), 41)
+			require.NoError(t, err)
+			assert.Equal(t, &proof.Target{BlockNumber: 42, BlockID: 42}, target)
+			assert.Empty(t, d.roots)
+		})
+	}
+}
+
+func TestWaitAcrossEtnaFork(t *testing.T) {
+	p, d := etnaFixture()
+	root := d.head.ParentBeaconRoot
+	d.head.ParentBeaconRoot = &common.Hash{}
+	p.eventRepo = &mock.EventRepository{CheckpointSyncedEventByBlockNumberOrGreaterFunc: func(
+		context.Context, uint64, uint64, uint64,
+	) (*relayer.Event, error) {
+		d.head.ParentBeaconRoot = root
+		return nil, nil
+	}}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	target, err := p.waitHeaderSynced(ctx, testAnchor)
+	require.NoError(t, err)
+	assert.Equal(t, &proof.Target{BlockNumber: testAnchor, BlockID: d.head.Time, StateRoot: *root}, target)
+	assert.Equal(t, []uint64{d.head.Time}, d.roots)
+}
+
+func TestWaitRejectsUnavailableRoots(t *testing.T) {
+	for name, change := range map[string]func(*etnaDestination){
+		"old namespace":    func(d *etnaDestination) { d.head.ParentBeaconRoot, d.root = nil, nil },
+		"unreadable root":  func(d *etnaDestination) { d.root = nil },
+		"different root":   func(d *etnaDestination) { d.root = common.HexToHash("0x12").Bytes() },
+		"wrong layout":     func(d *etnaDestination) { d.head.Extra = d.head.Extra[:13] },
+		"wrong percentage": func(d *etnaDestination) { d.head.Extra[0] = 99 },
+		"anchor behind":    func(d *etnaDestination) { d.head.Extra[12]-- },
+		"RPC failure":      func(d *etnaDestination) { d.flagErr = errors.New("connection lost") },
+		"invalid flag":     func(d *etnaDestination) { d.flag = common.HexToHash("0x2").Bytes() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, d := etnaFixture()
+			change(d)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+
+			_, err := p.waitHeaderSynced(ctx, testAnchor)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		})
+	}
+}
+
+func TestSignalServiceUpgrade(t *testing.T) {
+	p, dest := etnaFixture()
+	dest.flagErr = errors.New("connection lost")
+	_, _, err := p.destSignalService(t.Context())
+	require.Error(t, err)
+
+	// A transient read must not mask the next result. A legacy getter is cached.
+	dest.flagErr = errors.New("execution reverted")
+	_, enabled, err := p.destSignalService(t.Context())
+	require.NoError(t, err)
+	require.False(t, enabled)
+
+	dest.flagErr = nil
+	_, enabled, err = p.destSignalService(t.Context())
+	require.NoError(t, err)
+	require.False(t, enabled)
+
+	p.destService.until = time.Time{}
+	_, enabled, err = p.destSignalService(t.Context())
+	require.NoError(t, err)
+	require.True(t, enabled)
 }
