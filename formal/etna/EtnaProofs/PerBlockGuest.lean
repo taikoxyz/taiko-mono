@@ -115,6 +115,19 @@ theorem validCommits_overlap {rules : Rules} {verify : VerifyVote} {chainId : St
   simp only [signingMembers] at firstQuorum secondQuorum ⊢
   omega
 
+/-- A commit at the undecided height must include a vote from any group holding a
+third of that height's power. A waiting validator may already have voted (LIMIT-12-2). -/
+theorem validCommit_needs_blocking_group {rules : Rules} {verify : VerifyVote} {chainId : String}
+    {height headerHash : Nat} {members : List Member} {commit : Commit} (waiting : Member → Bool)
+    (blocked : votingPower members ≤ 3 * votingPower (members.filter waiting))
+    (accepted : validCommit rules verify chainId height headerHash members commit = true) :
+    0 < votingPower ((signingMembers verify chainId members commit).filter waiting) := by
+  have quorum := (validCommit_quorum accepted).2.2.2
+  have bound := filter_power_overlap members
+    (fun m ↦ commit.votes.any (fun v ↦ v.key == m.key && counts verify chainId commit v)) waiting
+  simp only [signingMembers] at quorum ⊢
+  omega
+
 /-- A change in order alone leaves the same signing set. -/
 theorem sameSigningSet_iff (current next : List Member) : sameSigningSet current next = true ↔
     ∀ member : Member, member ∈ current ↔ member ∈ next := by

@@ -102,7 +102,7 @@ class RuleCoverageTests(unittest.TestCase):
     def test_marker_only_edit_is_rejected(self):
         def edit(repo):
             path = repo/rules.SPEC_PATH
-            path.write_text(path.read_text().replace('**[FI-7.2-1]**','**[FI-7.2-1a]**',1))
+            path.write_text(path.read_text().replace('**[LAND-6.1-1]**','**[LAND-6.1-1a]**',1))
         with self.assertRaisesRegex(ValueError, 'spec digest mismatch'):
             self.rows(edit_docs=edit)
 
@@ -110,7 +110,7 @@ class RuleCoverageTests(unittest.TestCase):
         def edit(repo):
             path = repo/rules.INDEX_PATH
             text = path.read_text()
-            row = next(line for line in text.splitlines() if line.startswith('| FI-7.2-1 '))
+            row = next(line for line in text.splitlines() if line.startswith('| LAND-6.1-1 '))
             path.write_text(text.replace(row+'\n','',1))
         with self.assertRaisesRegex(ValueError, 'markers and INDEX rows differ'):
             self.rows(edit_docs=edit, repin=True)

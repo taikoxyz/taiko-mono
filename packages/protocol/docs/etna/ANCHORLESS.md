@@ -16,7 +16,7 @@ Several parts of the stack exist only to support it:
 
 - **Key and signing**: the published golden touch key, the fixed-k signers in both clients with their retry on a second k value, and the matching test signer.
 - **Execution engine exceptions**: for the anchor transaction, the execution engines skip the balance check, the fee-cap check, the base-fee split and the gas refund, and they pin its type, selector, gas limit (1,000,000), fee cap and sender. Block import treats transaction 0 as the anchor.
-- **Block-shape rules**: the zk gas limit never aborts the anchor transaction, and the block gas limit carries a 1,000,000 gas reserve for it.
+- **Block-shape rules**: the block gas limit carries a 1,000,000 gas reserve for the anchor transaction.
 - **Provers**: the guests re-derive the fixed-k signature and compare bytes.
 
 Security does not come from the key, which is public. It comes from three rules: the anchor must be transaction 0, a second `anchorV4` in the same block reverts on the ancestors-hash check, and the guests check the anchor calldata against values derived from L1. This design keeps those guarantees with fewer parts. Nothing is executed on anyone's behalf, so there is no payer, fee exemption or gas accounting to special-case.
@@ -40,7 +40,7 @@ A block that keeps its parent's anchor carries the parent's number and root. The
 
 Other derivation changes at the fork:
 
-- Nothing is prepended to a block's transactions, so the first transaction is treated like any other: the proposer leaves it out of the block it builds when it would exceed the zk gas limit, and a block that lists a transaction over that limit is invalid ([SPEC.md 3.4](SPEC.md#34-block-validity)).
+- Nothing is prepended to the transaction list. The EL executes every listed transaction in order and rejects an invalid list ([SPEC.md 3.4](SPEC.md#34-block-validity)).
 - In Unzen’s based derivation a default source manifest yields one block containing only the `anchorV4` transaction and no user transactions. Etna’s ABCI application validates the CometBFT proposal under SPEC §3.
 - Transactions from the golden touch address are ordinary transactions.
 - The 1,000,000 gas reserve applies only before the fork.
@@ -124,7 +124,7 @@ A proof must be rebuilt once its timestamp leaves the EIP-4788 window. The check
 
 ## 5. Liveness
 
-While L2 produces blocks, a recent root is always inside the EIP-4788 window. A newer L1 state root proves everything an older one did, because L1 signal slots are never cleared, so old roots are never needed. If L2 stops producing blocks, nothing is bridged anyway. Etna's application and guests validate its blocks, including FI blocks, under SPEC §§3 and 7. Default manifests belong to the earlier based derivation. The EIP-4788 contract is in place before the fork, because the L2 `SignalService` upgrade cannot execute without it (section 8).
+While L2 produces blocks, a recent root is always inside the EIP-4788 window. A newer L1 state root proves everything an older one did, because L1 signal slots are never cleared, so old roots are never needed. If L2 stops producing blocks, nothing is bridged anyway. Etna's application and guests validate its blocks under SPEC §3. Default manifests belong to the earlier based derivation. The EIP-4788 contract is in place before the fork, because the L2 `SignalService` upgrade cannot execute without it (section 8).
 
 ## 6. Why the state root rather than the block hash
 

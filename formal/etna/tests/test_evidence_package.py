@@ -17,11 +17,11 @@ spec.loader.exec_module(coverage)
 class EvidencePackageTests(unittest.TestCase):
     def test_claim_pairs_have_reviewed_edges(self):
         rows = coverage.inventory()
-        self.assertEqual(len([r for r in rows if r['language'] == 'current_en']),375)
-        self.assertEqual(len([r for r in rows if r['language'] == 'current_acceptance']),72)
+        self.assertEqual(len([r for r in rows if r['language'] == 'current_en']),354)
+        self.assertEqual(len([r for r in rows if r['language'] == 'current_acceptance']),76)
         self.assertEqual(len([r for r in rows if r['language'] == 'current_anchorless']),101)
-        self.assertEqual(len([r for r in rows if r['language'] == 'current_switch']),82)
-        self.assertEqual(len(rows),630)
+        self.assertEqual(len([r for r in rows if r['language'] == 'current_switch']),85)
+        self.assertEqual(len(rows),616)
         # inventory() checks each explicit claim edge and its general-property role.
 
     def test_clause_ids_survive_line_insertion(self):
@@ -51,7 +51,7 @@ class EvidencePackageTests(unittest.TestCase):
                             coverage.clauses('- Rule B','en')[0]['id'])
 
     def test_rule_reference_markers_are_not_clause_text(self):
-        marked = '- **[FI-7.2-1]** Rule A\n```txt\n// [ENC-A-6]\nx = 1\n```\n'
+        marked = '- **[LAND-6.1-1]** Rule A\n```txt\n// [ENC-A-6]\nx = 1\n```\n'
         plain = '- Rule A\n```txt\nx = 1\n```\n'
         stripped = coverage.strip_markers(marked)
         self.assertEqual(stripped, plain)

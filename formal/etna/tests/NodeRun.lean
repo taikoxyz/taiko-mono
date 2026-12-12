@@ -38,7 +38,7 @@ private def key (x : Nat) : Hash := compressedKey 2 x
 
 private def floor : Nat := 10^27 / 4
 private def config : L2Staking.Config :=
-  ⟨4, floor, floor, 3, 9, 1000, 302402, 100, 21, 20, 1000⟩
+  ⟨4, floor, floor, 3, 9, 1000, 302529, 100, 21, 20, 1000⟩
 private def adapters : L2Staking.Adapters := ⟨fun _ _ _ ↦ true, fun _ _ ↦ none, fun _ ↦ true⟩
 
 private def bytesBE (width value : Nat) : List UInt8 :=
@@ -51,7 +51,7 @@ private def extraData (generation missBitmap : Nat) : List UInt8 :=
 private def originKeys : List Hash := [key 5]
 private def anchorKeys : List Hash := [key 2]
 private def origin : GenerationOrigin :=
-  ⟨100, 20, 200, rules.hashFallbackKeys originKeys, ⟨60, 1152⟩⟩
+  ⟨100, 20, 200, rules.hashFallbackKeys originKeys, ⟨1152⟩⟩
 private def anchor : Anchor := ⟨floor, rules.hashFallbackKeys anchorKeys⟩
 
 /-- Keys 3, 1, 2 and 4 bond 3, 1, 2 and 1 voting-power units, in that seat order. -/

@@ -1,7 +1,6 @@
 import EtnaModel.Land
 import EtnaProofs.L2StakingProtocol
 import EtnaProofs.Encoding
-import EtnaProofs.Forced
 import EtnaProofs.PerBlockCommittee
 import EtnaProofs.NodeRun
 
@@ -9,8 +8,8 @@ namespace Etna.Design.Land
 open PerBlockCommittee PerBlockGuest LandingSegment L2StakingProtocol
 
 /-- `land` accepts exactly when the current generation, its start height and the records at p
-and c exist, every check of steps 1 to 6 passes and SignalService accepts the checkpoint.
-It then makes step 7's update and nothing else: lastCheckpoint, the FI head, h's record with parent c, and
+and c exist, every check of steps 1 to 5 passes and SignalService accepts the checkpoint.
+Step 6 updates lastCheckpoint and writes h's slot 285 record with the actual parent c and
 h's SignalService checkpoint. The call takes no caller or value. -/
 theorem land_spec {rules : LandRules} {env : L1Env} {inbox next : Inbox} {input : LandInput}
     {leaves : List Hash} {proof : List UInt8} :
@@ -24,12 +23,9 @@ theorem land_spec {rules : LandRules} {env : L1Env} {inbox next : Inbox} {input 
           input.lastHeight - input.parentHeight ≤ rules.maxBatchBlocks ∧
           origin.elHash ≠ 0 ∧ (origin.generation = generation ∨ input.parentHeight = start) ∧
           leaves.length = input.lastHeight - input.parentHeight - 1 ∧
-          current.cursor = inbox.fiHead ∧
           (inbox.checkpoint ≤ input.parentHeight ∨
             leaves[inbox.checkpoint - input.parentHeight - 1]? = some
-              (rules.cutLeaf inbox.checkpoint current.elHash current.cometHash current.cursor)) ∧
-          inbox.fiHead ≤ input.forcedInclusionHead ∧ input.forcedInclusionHead ≤ inbox.fiTail ∧
-          input.forcedInclusionHead - inbox.fiHead ≤ input.lastHeight - inbox.checkpoint ∧
+              (rules.cutLeaf inbox.checkpoint current.elHash current.cometHash)) ∧
           input.l1ReferenceBlockNumber < env.blockNumber ∧
           env.blockHash input.l1ReferenceBlockNumber ≠ 0 ∧
           1 ≤ env.blobs.length ∧ env.blobs.length ≤ 6 ∧
@@ -38,9 +34,8 @@ theorem land_spec {rules : LandRules} {env : L1Env} {inbox next : Inbox} {input 
               true ∧ input.lastStateRoot ≠ 0 ∧ env.signalServiceWriteOK = true) ∧
         next = { inbox with
           checkpoint := input.lastHeight, checkpointHash := input.lastBlockHash,
-          fiHead := input.forcedInclusionHead,
           landings := ⟨input.lastHeight, input.lastBlockHash, input.lastCometHash,
-            input.forcedInclusionHead, generation, inbox.checkpoint⟩ :: inbox.landings,
+            generation, inbox.checkpoint⟩ :: inbox.landings,
           signals := ⟨input.lastHeight, input.lastBlockHash, input.lastStateRoot⟩ ::
             inbox.signals } := by
   unfold land
@@ -69,7 +64,7 @@ theorem land_checkpoint_write_reverts {rules : LandRules} {env : L1Env} {inbox :
   | none => rfl
   | some next =>
     obtain ⟨_, _, _, _, _, _, _, _, checks, _⟩ := land_spec.mp result
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, root, writer⟩ := checks
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, root, writer⟩ := checks
     rcases failed with zero | denied
     · exact (root zero).elim
     · rw [denied] at writer
@@ -93,9 +88,9 @@ theorem land_reuses_proof_at_cut {rules : LandRules} {preparedEnv env : L1Env}
     ∃ next, land rules env inbox input leaves proof = some next := by
   obtain ⟨generation, start, origin, _, hGen, hStart, hOrigin, _, checks, _⟩ :=
     land_spec.mp preparedOK
-  obtain ⟨startLe, -, -, bounded, batch, elNonzero, originGen, length, -, -, -, -, -, -, readable,
+  obtain ⟨startLe, -, -, bounded, batch, elNonzero, originGen, length, -, -, readable,
     blobsLow, blobsHigh, verified, rootNonzero, -⟩ := checks
-  obtain ⟨atTip, overlap, beforeEnd, tipCursor, cut, headLow, headHigh, headDelta⟩ := frontier
+  obtain ⟨atTip, overlap, beforeEnd, cut⟩ := frontier
   have sameStatement : statement rules env generation input origin leaves =
       statement rules preparedEnv generation input origin leaves := by
     simp only [statement, sameReference, sameBlobs]
@@ -105,29 +100,9 @@ theorem land_reuses_proof_at_cut {rules : LandRules} {preparedEnv env : L1Env}
   refine ⟨_, land_spec.mpr ⟨generation, start, origin, tip, sameGeneration.trans hGen,
     sameStart.trans hStart, sameOrigin.trans hOrigin, atTip, ?_, rfl⟩⟩
   exact ⟨startLe, Nat.le_of_lt overlap, beforeEnd, bounded, batch, elNonzero, originGen, length,
-    tipCursor, Or.inr cut, headLow, headHigh, headDelta, past, by simpa only [sameReference] using readable,
-    by simpa only [sameBlobs] using blobsLow, by simpa only [sameBlobs] using blobsHigh, accepted, rootNonzero, writer⟩
-
-/-- A guest using the real client's two-stage decoded FI checks can discharge `ExecutionChecksFI`
-by supplying the validated block trace from that same execution. -/
-theorem executionChecksFI_of_clientRun {guest : GuestRules} {valid : ExecutionValid}
-    {forcedInput : Statement → SegmentBlock → Forced.Block}
-    (checked : ∀ st segment cursors origin,
-      guest.openOrigin st.referenceHash st.generation = some origin → valid st segment cursors →
-      Forced.clientRun origin st.origin.cursor (segment.blocks.map (forcedInput st)) =
-        some cursors) :
-    ExecutionChecksFI guest valid forcedInput := by
-  intro st segment cursors origin opened accepted
-  exact Forced.clientRun_refines_run (checked st segment cursors origin opened accepted)
-
-/-- The pinned Raiko2 native/SGX acceptance checks are sufficient for the current no-witness path. -/
-theorem executionChecksFI_of_phaseOne {guest : GuestRules} {valid : ExecutionValid}
-    {forcedInput : Statement → SegmentBlock → Forced.Block}
-    (checked : ∀ st segment cursors, valid st segment cursors →
-      Forced.PhaseOneChecks st.origin.cursor (segment.blocks.map (forcedInput st)) cursors) :
-    ExecutionChecksFI guest valid forcedInput := by
-  intro st segment cursors origin _ accepted
-  exact Forced.phaseOne_refines_run (checked st segment cursors accepted)
+    Or.inr cut, past, by simpa only [sameReference] using readable,
+    by simpa only [sameBlobs] using blobsLow, by simpa only [sameBlobs] using blobsHigh,
+    accepted, rootNonzero, writer⟩
 
 /-- Derive the overlap binding from the exact ABI and three local Keccak assumptions.
 The commitments being opened are the frontier leaf, the outer cut and its packed inner list. -/
@@ -136,7 +111,6 @@ theorem landingCutBinding_of_keccak {rules : LandRules} {keccak : Encoding.Kecca
     (enc : CutEncodingMatches rules keccak)
     (leavesFit : ∀ leaf ∈ leaves, leaf < limit256)
     (elFits : tip.elHash < limit256) (cometFits : tip.cometHash < limit256)
-    (cursorFits : tip.cursor < limit256)
     (binding : CutKeccakBinding keccak generation input c leaves tip) :
     LandingCutBinding rules generation input c leaves tip := by
   obtain ⟨leafEncoding, cutEncoding⟩ := enc
@@ -147,10 +121,10 @@ theorem landingCutBinding_of_keccak {rules : LandRules} {keccak : Encoding.Kecca
     have outer := outerHash (Fin.ext same)
     have inner := Encoding.cutHashPreimage_inner (Fin.isLt _) (Fin.isLt _) outer
     exact Encoding.packedCutLeaves_injective leavesFit otherFits (packedHash (Fin.ext inner))
-  · intro elHash cometHash cursor elFits' cometFits' cursorFits' same
+  · intro elHash cometHash elFits' cometFits' same
     rw [leafEncoding, Encoding.hashCutLeaf, Encoding.hashCutLeaf] at same
-    exact Encoding.cutLeafPreimage_fields elFits cometFits cursorFits elFits' cometFits' cursorFits'
-      (binding.2 _ _ _ elFits' cometFits' cursorFits' (Fin.ext same))
+    exact Encoding.cutLeafPreimage_fields elFits cometFits elFits' cometFits'
+      (binding.2 _ _ elFits' cometFits' (Fin.ext same))
 
 private theorem landingAt_height {inbox : Inbox} {height : Nat} {record : Checkpoint}
     (found : inbox.landingAt height = some record) : record.height = height := by
@@ -163,8 +137,7 @@ private def Invariant (strict : Prop) (inbox : Inbox) : Prop :=
   ∃ generation record, inbox.generation = some generation ∧
     (∀ entry ∈ inbox.origins, entry.1 ≤ generation) ∧
     inbox.timing.fitsStorage = true ∧ inbox.checkpoint < limit48 ∧
-    inbox.landingAt inbox.checkpoint = some record ∧ record.cursor = inbox.fiHead ∧
-    (strict → record.elHash ≠ 0) ∧ inbox.fiHead ≤ inbox.fiTail
+    inbox.landingAt inbox.checkpoint = some record ∧ (strict → record.elHash ≠ 0)
 
 private theorem start_invariant {strict : Prop} {owner : Nat} {settings : FallbackSettings}
     {timing : GenerationTiming} {nonce height l1Block timestamp hash : Nat} {inbox : Inbox}
@@ -180,9 +153,8 @@ private theorem start_invariant {strict : Prop} {owner : Nat} {settings : Fallba
       cases Option.some.inj recorded
       simp only [Bool.and_eq_true, decide_eq_true_eq] at fits
       simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at checks
-      exact ⟨0, ⟨height, hash, 0, 0, 0, height⟩, rfl, by simp, fits.1.2, fits.2.1,
-        by simp [Inbox.landingAt], rfl,
-        fun _ ↦ checks.2, Nat.le_refl 0⟩
+      exact ⟨0, ⟨height, hash, 0, 0, height⟩, rfl, by simp, fits.1.2, fits.2.1,
+        by simp [Inbox.landingAt], fun _ ↦ checks.2⟩
     next => contradiction
   next => contradiction
 
@@ -191,19 +163,18 @@ private theorem land_invariant {strict : Prop} {rules : LandRules} {env : L1Env}
     (hashes : strict → LandedHashNonzero rules) (inv : Invariant strict inbox)
     (accepted : land rules env inbox input leaves proof = some next) : Invariant strict next := by
   obtain ⟨generation, _, origin, _, hGen, -, -, -, checks, rfl⟩ := land_spec.mp accepted
-  obtain ⟨-, -, -, bound, -, -, -, -, -, -, -, headTail, -, -, -, -, -, verified, -, -⟩ := checks
-  obtain ⟨g, _, hg, origins, fits, -, -, -, -, -⟩ := inv
+  obtain ⟨-, -, -, bound, -, -, -, -, -, -, -, -, -, verified, -, -⟩ := checks
+  obtain ⟨g, _, hg, origins, fits, -, -, -⟩ := inv
   exact ⟨g, ⟨input.lastHeight, input.lastBlockHash, input.lastCometHash,
-    input.forcedInclusionHead, generation, inbox.checkpoint⟩, hg, origins, fits, bound,
-    by simp [Inbox.landingAt], rfl,
-    fun s ↦ hashes s _ _ verified, headTail⟩
+    generation, inbox.checkpoint⟩, hg, origins, fits, bound,
+    by simp [Inbox.landingAt], fun s ↦ hashes s _ _ verified⟩
 
 private theorem recover_invariant {strict : Prop} {inbox next : Inbox}
     {caller l1Block timestamp : Nat} {authorization : RecoveryAuthorization}
     (inv : Invariant strict inbox)
     (accepted : recover inbox caller l1Block timestamp authorization = some next) :
     Invariant strict next := by
-  obtain ⟨g, record, hg, origins, fits, bound, recordAt, cursor, nonzero, headTail⟩ := inv
+  obtain ⟨g, record, hg, origins, fits, bound, recordAt, nonzero⟩ := inv
   unfold recover at accepted
   rw [hg] at accepted
   simp only [Option.bind_eq_bind, Option.bind_some] at accepted
@@ -215,7 +186,7 @@ private theorem recover_invariant {strict : Prop} {inbox next : Inbox}
     split at written
     next =>
       cases Option.some.inj written
-      refine ⟨g + 1, record, rfl, ?_, fits, bound, recordAt, cursor, nonzero, headTail⟩
+      refine ⟨g + 1, record, rfl, ?_, fits, bound, recordAt, nonzero⟩
       intro entry listed
       rcases List.mem_cons.mp listed with same | old
       · simp [same]
@@ -233,16 +204,6 @@ private theorem invalidate_invariant {strict : Prop} {inbox next : Inbox} {calle
     exact inv
   · contradiction
 
-private theorem save_invariant {strict : Prop} {inbox next : Inbox} (inv : Invariant strict inbox)
-    (accepted : saveForcedInclusion inbox = some next) : Invariant strict next := by
-  unfold saveForcedInclusion at accepted
-  split at accepted
-  · cases Option.some.inj accepted
-    obtain ⟨g, record, hg, origins, fits, bound, recordAt, cursor, nonzero, headTail⟩ := inv
-    exact ⟨g, record, hg, origins, fits, bound, recordAt, cursor, nonzero,
-      Nat.le_succ_of_le headTail⟩
-  · contradiction
-
 private theorem reachable_invariant {rules : LandRules} {strict : Prop}
     {genesisHeight startHash : Nat} {inbox : Inbox} (hashes : strict → LandedHashNonzero rules)
     (reachable : Reachable rules genesisHeight startHash inbox) : Invariant strict inbox := by
@@ -255,7 +216,6 @@ private theorem reachable_invariant {rules : LandRules} {strict : Prop}
     | setMinTotalStake _ => exact ih
     | setFallbackKeys _ => exact ih
     | invalidateRecoveryNonce accepted => exact invalidate_invariant ih accepted
-    | saveForcedInclusion accepted => exact save_invariant ih accepted
 
 /-- With every recorded generation at most the current one, recovery records the next. -/
 private theorem recover_succeeds {inbox : Inbox} {settings : FallbackSettings}
@@ -341,11 +301,11 @@ theorem reachable_setFallbackKeys_recover {rules : LandRules} {genesisHeight sta
     fresh, rfl, by simp [Inbox.originAt], ?_⟩
   simp [fallback, hashBound, valid]
 
-/-- A recovery keeps c, the slot 285 records and the FI queue. -/
+/-- A recovery keeps the slot 285 records. -/
 private theorem recover_frame {inbox next : Inbox} {caller l1Block timestamp : Nat}
     {authorization : RecoveryAuthorization}
     (accepted : recover inbox caller l1Block timestamp authorization = some next) :
-    next.landings = inbox.landings ∧ next.fiHead = inbox.fiHead ∧ next.fiTail = inbox.fiTail := by
+    next.landings = inbox.landings := by
   unfold recover at accepted
   obtain ⟨generation, _, rest⟩ := Option.bind_eq_some_iff.mp accepted
   split at rest
@@ -356,7 +316,7 @@ private theorem recover_frame {inbox next : Inbox} {caller l1Block timestamp : N
     split at written
     next =>
       cases Option.some.inj written
-      exact ⟨rfl, rfl, rfl⟩
+      rfl
     next => contradiction
   next => contradiction
 
@@ -367,22 +327,20 @@ private theorem recover_keeps {inbox recovered : Inbox} {settings : FallbackSett
     recovered.generation = some (authorization.generation + 1) ∧
     (∃ origin, recovered.originAt (authorization.generation + 1) = some origin ∧
       origin.height = inbox.checkpoint) ∧
-    recovered.checkpoint = inbox.checkpoint ∧ recovered.landings = inbox.landings ∧
-    recovered.fiHead = inbox.fiHead ∧ recovered.fiTail = inbox.fiTail := by
+    recovered.checkpoint = inbox.checkpoint ∧ recovered.landings = inbox.landings := by
   obtain ⟨generation, origin, checkpoint, -⟩ := recover_origin_at_checkpoint accepted
-  obtain ⟨landings, head, tail⟩ := recover_frame accepted
-  exact ⟨generation, ⟨_, origin, rfl⟩, checkpoint, landings, head, tail⟩
+  have records := recover_frame accepted
+  exact ⟨generation, ⟨_, origin, rfl⟩, checkpoint, records⟩
 
-/-- Either recovery path moves to the next generation, whose origin is at c, and keeps c, the
-slot 285 records and the FI queue. -/
+/-- Either recovery path moves to the next generation, whose origin is at c, and keeps c
+and the slot 285 records. -/
 private theorem recovery_keeps {committee : Rules} {inbox recovered : Inbox}
     {l1Block timestamp : Nat} {authorization : RecoveryAuthorization}
     (recovery : Recovery committee inbox l1Block timestamp authorization recovered) :
     recovered.generation = some (authorization.generation + 1) ∧
     (∃ origin, recovered.originAt (authorization.generation + 1) = some origin ∧
       origin.height = inbox.checkpoint) ∧
-    recovered.checkpoint = inbox.checkpoint ∧ recovered.landings = inbox.landings ∧
-    recovered.fiHead = inbox.fiHead ∧ recovered.fiTail = inbox.fiTail := by
+    recovered.checkpoint = inbox.checkpoint ∧ recovered.landings = inbox.landings := by
   cases recovery with
   | withFallback accepted =>
     obtain ⟨settings, -, accepted⟩ := Option.bind_eq_some_iff.mp accepted
@@ -414,9 +372,9 @@ theorem recovery_lands_again {rules : LandRules} {guest : GuestRules} {valid : E
       land rules env recovered (next.input inbox.checkpoint) [] proof = some landed ∧
       landed.checkpoint = inbox.checkpoint + 1 ∧
       landed.generation = some (authorization.generation + 1) := by
-  obtain ⟨-, record, -, -, -, -, recordAt, cursor, nonzero, -⟩ :=
+  obtain ⟨-, record, -, -, -, -, recordAt, nonzero⟩ :=
     reachable_invariant (strict := LandedHashNonzero rules) id reachable
-  obtain ⟨recGen, ⟨origin, recOrigin, originHeight⟩, recC, recLandings, recHead, recTail⟩ :=
+  obtain ⟨recGen, ⟨origin, recOrigin, originHeight⟩, recC, recLandings⟩ :=
     recovery_keeps recovery
   have recordAt' : recovered.landingAt recovered.checkpoint = some record := by
     simpa [Inbox.landingAt, recC, recLandings] using recordAt
@@ -425,7 +383,7 @@ theorem recovery_lands_again {rules : LandRules} {guest : GuestRules} {valid : E
     signs
   rw [recOrigin] at origin'At
   cases origin'At
-  obtain ⟨record', record'At, low, high, step, executed, nonzeroRoot⟩ := executes
+  obtain ⟨record', record'At, executed, nonzeroRoot⟩ := executes
   rw [recordAt'] at record'At
   cases record'At
   obtain ⟨past, readable, holds, blobsLow, blobsHigh, writer⟩ := l1
@@ -434,7 +392,7 @@ theorem recovery_lands_again {rules : LandRules} {guest : GuestRules} {valid : E
   rw [originHeight] at quorum
   have certified : Certified rules guest valid origin
       (statement rules env (authorization.generation + 1) (next.input inbox.checkpoint) record []) := by
-    refine ⟨originKeys, next.segment record, [next.cursor], ?_, ?_, ?_, rfl, rfl, ?_, executed⟩
+    refine ⟨originKeys, next.segment record, ?_, ?_, ?_, ?_, executed⟩
     · simp [acceptSegment, acceptBlocks, acceptBlock, NextBlock.segment, header, headerOpens,
         segmentSet, boundarySets, originHeight, recordHeight, opened, checkRequiredCommit,
         commitRequired, commitAt, statement, quorum]
@@ -448,16 +406,12 @@ theorem recovery_lands_again {rules : LandRules} {guest : GuestRules} {valid : E
   have originRecord : recovered.landingAt (next.input inbox.checkpoint).parentHeight =
       some record := by
     simpa [NextBlock.input, recC] using recordAt'
-  rw [recHead] at low step
-  rw [recTail] at high
   refine ⟨proof, _, land_spec.mpr ⟨authorization.generation + 1, inbox.checkpoint, record,
     record, recGen, start, originRecord, recordAt', ?_, rfl⟩, rfl, recGen⟩
-  rw [recC, recHead, recTail]
+  rw [recC]
   exact ⟨Nat.le_refl _, Nat.le_refl _, Nat.lt_succ_self _, heightBound,
     show inbox.checkpoint + 1 - inbox.checkpoint ≤ _ by omega, nonzero hashes, Or.inr rfl,
-    show 0 = inbox.checkpoint + 1 - inbox.checkpoint - 1 by omega, cursor,
-    Or.inl (Nat.le_refl _), low, high,
-    show next.cursor - inbox.fiHead ≤ inbox.checkpoint + 1 - inbox.checkpoint by omega,
+    show 0 = inbox.checkpoint + 1 - inbox.checkpoint - 1 by omega, Or.inl (Nat.le_refl _),
     past, readable, blobsLow, blobsHigh, verified, nonzeroRoot, writer⟩
 
 private theorem landedInput_some {blocks : List SegmentBlock} {height : Nat}

@@ -62,7 +62,7 @@ example : fallback rules 11 [keyA, keyC] = some [⟨keyA, 1⟩, ⟨keyC, 1⟩] �
     fallback rules 11 [] = none ∧ fallback rules 11 [keyA, keyA] = none ∧
     fallback rules 11 [keyC, keyA] = none ∧ fallback rules 10 [keyC] = none := by decide +kernel
 
-private def origin : GenerationOrigin := ⟨40, 100, 200, 10, ⟨60, 1152⟩⟩
+private def origin : GenerationOrigin := ⟨40, 100, 200, 10, ⟨1152⟩⟩
 
 private def inputAt (height : Nat) : Option DecisionInput :=
   match height with

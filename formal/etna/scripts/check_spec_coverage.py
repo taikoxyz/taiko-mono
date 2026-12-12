@@ -32,8 +32,8 @@ ANCHORLESS_PATH = SPEC_DIR+'/ANCHORLESS.md'
 SWITCH_PATH = SPEC_DIR+'/SWITCH.md'
 INDEX_PATH = SPEC_DIR+'/rules/INDEX.md'
 CONFIG = 'current-coverage.json'
-CURRENT_COMMIT = 'b48e8c39e31c5d8c23b34dbeca3eaa1976988c34'
-CURRENT_REVISION = '2026-12-07'
+CURRENT_COMMIT = '54994dc92ba3367fd98820ab2b5334936438dfca'
+CURRENT_REVISION = '2026-12-12'
 SOURCE_INPUTS = (('source', 'spec', SPEC_PATH, 'current_en'),
                  ('acceptance_source', 'acceptance', ACCEPTANCE_PATH, 'current_acceptance'),
                  ('anchorless_source', 'anchorless', ANCHORLESS_PATH, 'current_anchorless'),
@@ -52,7 +52,7 @@ def normalized(text):
 
 
 # Rule-reference markers (packages/protocol/docs/etna/rules/README.md) are citation
-# handles, not clause text: an inline `**[FI-7.2-1]** ` prefix, or a `// [ENC-A-6]` line above
+# handles, not clause text: an inline `**[LAND-6.1-1]** ` prefix, or a `// [ENC-A-6]` line above
 # a definition-block line. They are removed before clauses are read, so adding or moving a
 # marker changes neither a clause identity nor a `spec L…` line number. The pin covers the raw
 # bytes, markers included.

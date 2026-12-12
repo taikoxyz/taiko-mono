@@ -12,7 +12,7 @@ private def c : Hash := compressedKey 3 23
 
 private def committeeRules : Rules :=
   ⟨fun _ ↦ true, fun keys ↦ if keys = [a] then 10 else if keys = [c] then 11 else 12⟩
-private def origin : GenerationOrigin := ⟨40, 100, 200, 10, ⟨60, 1152⟩⟩
+private def origin : GenerationOrigin := ⟨40, 100, 200, 10, ⟨1152⟩⟩
 
 private def initial : List Member := [⟨a, 1⟩]
 private def candidate : List Member := [⟨b, 3⟩]
@@ -197,7 +197,18 @@ private def b43Signed := { b43 with commit := some (commitBy b 43) }
 private def firstLanding := atOrigin [b41, b42, b43Signed]
 private def secondLanding : Segment := ⟨⟨43, 643, 743⟩, ⟨candidate, candidate⟩, [b44, b45, b46]⟩
 private def bothLandings := [b41, b42, b43Signed, b44, b45, b46]
-example : accepts bothLandings firstLanding = true ∧ accepts bothLandings secondLanding = true ∧
+
+-- The threshold in RECOV-8-6a depends on voting power at the undecided height. If a waits
+-- in FinalizeBlock(42) after its vote, it has all of 42's power but none of 43's. This checks
+-- the committees and commits only. It does not simulate the ABCI wait.
+example : accepts bothLandings firstLanding = true ∧
+    segmentSet (rulesFor bothLandings) origin [a] firstLanding 42 = some initial ∧
+    segmentSet (rulesFor bothLandings) origin [a] firstLanding 43 = some candidate ∧
+    validCommit committeeRules verify chainId 42 742 initial (commitBy a 42) = true ∧
+    validCommit committeeRules verify chainId 43 743 candidate (commitBy b 43) = true ∧
+    signingMembers verify chainId initial (commitBy b 43) = [] := by decide +kernel
+
+example : accepts bothLandings secondLanding = true ∧
     consecutive [firstLanding, secondLanding] = true ∧
     consecutive [firstLanding, { secondLanding with checkpoint := ⟨43, 643, 742⟩ }] = false ∧
     accepts bothLandings (atOrigin bothLandings) = true := by decide +kernel

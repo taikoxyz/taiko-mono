@@ -1,5 +1,4 @@
 import EtnaProofs.L2StakingProtocol
-import EtnaModel.Forced
 
 namespace Etna.Design.L2StakingProtocol.Tests
 
@@ -19,7 +18,7 @@ private def identity : ValidatorIdentity where
   address := (· % limit256)
 
 private def initialInbox : Inbox :=
-  { owner := 20, settings := ⟨[initialKey], 1, 1⟩, timing := ⟨60, 1152⟩ }
+  { owner := 20, settings := ⟨[initialKey], 1, 1⟩, timing := ⟨1152⟩ }
 
 private def switchKey (inbox : Inbox) : Option Inbox := do
   let settings ← setFallbackKeys rules inbox.owner inbox.owner inbox.settings [laterKey]
@@ -29,7 +28,7 @@ private def switchKey (inbox : Inbox) : Option Inbox := do
 private def landed : Option Inbox := do
   let started ← start initialInbox 100 20 200 1
   let changed ← switchKey started
-  return { changed with timing := ⟨120, 1800⟩, checkpoint := 111 }
+  return { changed with timing := ⟨1800⟩, checkpoint := 111 }
 
 private def restarted : Option Inbox := do
   let inbox ← landed
@@ -52,18 +51,17 @@ example : (do
 -- Rewriting slot 282 changes the next origin and leaves the running generation fixed.
 example : (do
     let started ← start initialInbox 100 20 200 1
-    let updated := { started with timing := ⟨120, 1800⟩ }
+    let updated := { started with timing := ⟨1800⟩ }
     let inbox ← restarted
     let old ← inbox.originAt 0
     let new ← inbox.originAt 1
     return ((initialInbox.scheduleMaxAnchorAge, updated.scheduleMaxAnchorAge,
       inbox.scheduleMaxAnchorAge),
-      (anchorFresh old 1252 100, anchorFresh old 1253 100, anchorFresh new 1253 100),
-      (Forced.due old 160 100, Forced.due new 160 100, Forced.due new 220 100))) =
-    some ((some 1152, some 1152, some 1800), (true, false, true), (true, false, true)) :=
+      (anchorFresh old 1252 100, anchorFresh old 1253 100, anchorFresh new 1253 100))) =
+    some ((some 1152, some 1152, some 1800), (true, false, true)) :=
   by decide
 
-example : start { initialInbox with timing := ⟨limit48, 1152⟩ } 100 20 200 1 = none :=
+example : start { initialInbox with timing := ⟨limit48⟩ } 100 20 200 1 = none :=
   by decide
 
 example : (do
@@ -80,7 +78,7 @@ example : (do
 private def stakeFloor : Nat := 10^27 / 2
 
 private def stakeConfig : L2Staking.Config :=
-  ⟨2, stakeFloor, stakeFloor, 3, 9, 1000, 302402, 100, 21, 20, 1000⟩
+  ⟨2, stakeFloor, stakeFloor, 3, 9, 1000, 302529, 100, 21, 20, 1000⟩
 
 private def adapters : L2Staking.Adapters :=
   ⟨fun _ _ _ ↦ true, fun _ _ ↦ none, fun _ ↦ true⟩
@@ -163,7 +161,7 @@ private def recoveryMissCounts (firstCall : StakingCallOutcome) (miss : Bool) :
     Option (Option Nat × Option Nat × Bool) := do
   let keys := fallbackKeys
   let origin : PerBlockCommittee.GenerationOrigin :=
-    ⟨100, 20, 200, rules.hashFallbackKeys keys, ⟨60, 1152⟩⟩
+    ⟨100, 20, 200, rules.hashFallbackKeys keys, ⟨1152⟩⟩
   let settings : FallbackSettings := ⟨keys, rules.hashFallbackKeys keys, stakeFloor⟩
   let validators ← genesisValidators rules identity origin keys
   let checkpoint ← checkpointWithMiss
@@ -196,16 +194,17 @@ private def reseatBeforeRetry : Option (Option Nat × Option Nat × Option Nat) 
 -- A new occupant starts at zero even before the first applied call in the new generation.
 example : reseatBeforeRetry = some (some 1, some 1, some 0) := by decide +kernel
 
-private def finalizeSecond (miss : Bool) (fallbackKey : Hash := laterKey) :
+private def finalizeSecond (miss : Bool) (startHeight : Nat := 100)
+    (fallbackKey : Hash := laterKey) :
     Option ((List Nat × List Nat) × Option Nat) := do
   let keys := fallbackKeys
   let origin : PerBlockCommittee.GenerationOrigin :=
-    ⟨100, 20, 200, rules.hashFallbackKeys keys, ⟨60, 1152⟩⟩
+    ⟨startHeight, 20, 200, rules.hashFallbackKeys keys, ⟨1152⟩⟩
   let settings : FallbackSettings :=
     ⟨[fallbackKey], rules.hashFallbackKeys [fallbackKey], stakeFloor⟩
   let validators ← genesisValidators rules identity origin keys
   let config := { stakeConfig with missLimit := 1, missReleaseLimit := 1 }
-  let registered ← L2Staking.execute (L2Staking.State.empty config) adapters ⟨100, 200, 1, false⟩
+  let registered ← L2Staking.execute (L2Staking.State.empty config) adapters ⟨startHeight, 200, 1, false⟩
     (.register ⟨3, 2, candidateKey % limit256⟩ (2 * stakeFloor) 0)
   let first ← blockStart rules registered.state origin validators 0
     ⟨extraData 0 0, settings.anchor, settings.keys, [], .applied⟩
@@ -217,31 +216,32 @@ private def finalizeSecond (miss : Bool) (fallbackKey : Hash := laterKey) :
   let advanced ← advanceValidators identity validators second.target
   return (setKeys advanced, L2Staking.seatForKey second.staking 3)
 
--- At H=102 one of four parent signers misses. Its penalty leaves it above minStake, but
--- the release removes its whole stake from the snapshot. H+1 stays on the candidate.
-example : finalizeSecond true = some (([3], [2]), none) := by decide +kernel
-example : finalizeSecond false = some (([3], [3]), some 0) := by decide +kernel
+-- A release changes the live seat immediately. At H=102 the old full store still
+-- selects the candidate for H+2. At H=128 the same release enters the new snapshot.
+example : finalizeSecond true = some (([3], [3]), none) := by decide +kernel
+example : finalizeSecond true 126 = some (([3], [2]), none) := by decide +kernel
+example : finalizeSecond false 126 = some (([3], [3]), some 0) := by decide +kernel
 -- A released bond's key can still sign H+2 as a fallback key.
-example : finalizeSecond true candidateKey = some (([3], [3]), none) := by decide +kernel
+example : finalizeSecond true 126 candidateKey = some (([3], [3]), none) := by decide +kernel
 
 private def penaltyUpdates (stake : Nat) (previousCallApplied : Bool := true) :
     Option (Nat × List ValidatorState.Change) := do
   let config := { stakeConfig with missLimit := 1 }
   let registered ← L2Staking.execute (L2Staking.State.empty config) adapters
     ⟨99, 199, 1, false⟩ (.register ⟨3, 2, candidateKey % limit256⟩ stake 0)
-  let stored := L2Staking.onBlockStart registered.state 100 L2Staking.systemCaller 0 0 true
-  let before := L2Staking.onBlockStart stored 101 L2Staking.systemCaller 0 0 previousCallApplied
-  let after := L2Staking.onBlockStart before 102 L2Staking.systemCaller 0 1 true
+  let stored := L2Staking.onBlockStart registered.state 126 L2Staking.systemCaller 0 0 true
+  let before := L2Staking.onBlockStart stored 127 L2Staking.systemCaller 0 0 previousCallApplied
+  let after := L2Staking.onBlockStart before 128 L2Staking.systemCaller 0 1 true
   let settings : FallbackSettings := ⟨[laterKey], 2, stakeFloor⟩
-  let next ← PerBlockCommittee.decision rules 101 (snapshotWords before.snapshot)
+  let next ← PerBlockCommittee.decision rules 127 (snapshotWords before.snapshot)
     settings.anchor settings.keys
-  let target ← PerBlockCommittee.decision rules 102 (snapshotWords after.snapshot)
+  let target ← PerBlockCommittee.decision rules 128 (snapshotWords after.snapshot)
     settings.anchor settings.keys
   return (after.snapshot.totalStake,
     ValidatorState.changesFor (identity.validators next) (identity.validators target))
 
 -- Hold the anchor settings fixed and keep the candidate usable on both heights.
--- A penalty changes the snapshot total even if both snapshots yield the same voting power.
+-- At the boundary a penalty changes the snapshot total even if both snapshots yield the same voting power.
 example : penaltyUpdates (5 * stakeFloor / 4) = some (9 * stakeFloor / 8, []) ∧
     penaltyUpdates (2 * stakeFloor) = some (9 * stakeFloor / 5, [⟨3, 3, 1⟩]) := by
   decide +kernel
@@ -254,7 +254,7 @@ private def fallbackMissCounts (childCall : StakingCallOutcome) :
     Option (List (List Nat) × List (Option Nat)) := do
   let keys := fallbackKeys
   let origin : PerBlockCommittee.GenerationOrigin :=
-    ⟨100, 20, 200, rules.hashFallbackKeys keys, ⟨60, 1152⟩⟩
+    ⟨100, 20, 200, rules.hashFallbackKeys keys, ⟨1152⟩⟩
   let floor := 10^27 / 4
   let config := { stakeConfig with nMax := 4, minStake := floor, vpUnit := floor }
   let settings : FallbackSettings := ⟨[laterKey], 2, floor⟩
@@ -294,7 +294,7 @@ example : fallbackMissCounts .applied = some ([[2], [2], [1, 2, 3, 4]], [some 2,
 example :
     (validUnsettled 0, validUnsettled 262144, validUnsettled 262145,
       withinUnsettled targetUnsettled 100 151300, withinUnsettled targetUnsettled 100 151301,
-      { stakeConfig with withdrawalDelay := 302401 }.valid 151200 151200,
+      { stakeConfig with withdrawalDelay := 302528 }.valid 151200 151200,
       stakeConfig.valid 151200 151200) =
     (false, true, false, true, false, false, true) := by decide
 

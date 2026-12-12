@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth"
 	"github.com/ethereum/go-ethereum/log"
@@ -18,6 +19,7 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/encoding"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/manifest"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
+	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
 	anchorTxConstructor "github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/anchor_tx_constructor"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/beaconsync"
 	blocksInserter "github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/event/blocks_inserter"
@@ -161,11 +163,7 @@ func (s *Syncer) processProposal(
 	metadata metadata.TaikoProposalMetaData,
 	endIter eventIterator.EndProposalEventIterFunc,
 ) error {
-	var (
-		meta   = metadata.Shasta()
-		parent *types.Block
-		err    error
-	)
+	meta := metadata.Shasta()
 
 	// We simply ignore the genesis L2 block's `Proposed` event.
 	if meta.GetEventData().Id.Cmp(common.Big0) == 0 {
@@ -232,120 +230,28 @@ func (s *Syncer) processProposal(
 		time.Sleep(time.Until(time.Unix(int64(meta.GetTimestamp()), 0)))
 	}
 
-	if meta.GetEventData().Id.Cmp(common.Big1) == 0 {
-		// For the first proposal, its parent block is the genesis block.
-		log.Info(
-			"First proposal, fetch genesis block as parent",
-			"proposalID", meta.GetEventData().Id,
-			"proposer", meta.GetEventData().Proposer,
-		)
-		if parent, err = s.rpc.L2.BlockByNumber(ctx, common.Big0); err != nil {
-			return fmt.Errorf("failed to fetch genesis block: %w", err)
-		}
-	} else {
-		// For other proposals, fetch the parent block by getting the last block in the previous proposal.
-		blockID, err := s.rpc.L2Engine.LastBlockIDByBatchID(ctx, new(big.Int).Sub(meta.GetEventData().Id, common.Big1))
-		if err != nil {
-			return fmt.Errorf("failed to fetch last L1 origin for proposal: %w", err)
-		}
-		if blockID == nil {
-			return fmt.Errorf(
-				"no last L1 origin found for proposal %s",
-				new(big.Int).Sub(meta.GetEventData().Id, common.Big1),
-			)
-		}
-
-		if parent, err = s.rpc.L2.BlockByNumber(ctx, blockID.ToInt()); err != nil {
-			return err
-		}
+	id := meta.GetEventData().Id
+	parent, err := proposalParent(ctx, id, s.rpc.L2.BlockByNumber, s.rpc.L2Engine.LastBlockIDByBatchID)
+	if err != nil {
+		return err
 	}
-
-	// Prefetch all derivation source payloads.
-	sourcePayloads := make([]*derivation.DerivationSourcePayload, len(meta.GetEventData().Sources))
-	// Fetch all derivation source payloads.
-	for i := range meta.GetEventData().Sources {
-		p, err := s.derivationSourceFetcher.Fetch(ctx, meta, i)
-		if err != nil {
-			return fmt.Errorf("failed to fetch derivation payload for index %d: %w", i, err)
-		}
-		sourcePayloads[i] = p
-	}
-
-	for derivationIdx := range meta.GetEventData().Sources {
-		log.Info(
-			"Processing derivation source",
-			"proposalID", meta.GetEventData().Id,
-			"proposer", meta.GetEventData().Proposer,
-			"index", derivationIdx,
-			"l1Height", meta.GetRawBlockHeight(),
-			"l1Hash", meta.GetRawBlockHash(),
-		)
-		// Reuse the prefetched derivation payload.
-		sourcePayload := sourcePayloads[derivationIdx]
-		if sourcePayload == nil {
-			return fmt.Errorf("missing derivation payload for index %d", derivationIdx)
-		}
-		isForcedInclusion := meta.GetEventData().Sources[derivationIdx].IsForcedInclusion
-
-		log.Info(
-			"Parent block info for derivation payload",
-			"proposalID", meta.GetEventData().Id,
-			"blocks", len(sourcePayload.BlockPayloads),
-			"parentBlockID", parent.Number(),
-			"parentHash", parent.Hash(),
-			"parentGasLimit", parent.GasLimit(),
-			"parentTimestamp", parent.Time(),
-		)
-
-		var lastAnchorBlockNumber uint64
-		if s.rpc.L2.ChainID.Cmp(params.TaikoMainnetNetworkID) == 0 &&
-			meta.GetEventData().Id.Uint64() <= manifest.MainnetAnchorCheckSkipProposalOffset {
-			if _, lastAnchorBlockNumber, _, err = s.rpc.GetSyncedL1SnippetFromAnchor(
-				parent.Transactions()[0],
-			); err != nil {
-				return err
-			}
-		} else {
-			latestBlockState, err := s.rpc.GetAnchorState(
-				&bind.CallOpts{BlockHash: parent.Hash(), Context: ctx},
-			)
+	_, err = derivation.ProcessSources(s.rpc, meta, parent,
+		func(index int) (*derivation.DerivationSourcePayload, error) {
+			return s.derivationSourceFetcher.Fetch(ctx, meta, index)
+		},
+		func(parent *types.Block) (uint64, error) {
+			return parentAnchorNumber(ctx, s.rpc.L2.ChainID, id, parent,
+				s.rpc.GetAnchorState, s.rpc.GetSyncedL1SnippetFromAnchor)
+		},
+		func(_ int, payload *derivation.DerivationSourcePayload) (*types.Block, error) {
+			lastID, err := s.blocksInserter.InsertBlocksWithManifest(ctx, metadata, payload, endIter)
 			if err != nil {
-				return err
+				return nil, fmt.Errorf("failed to insert proposal blocks: %w", err)
 			}
-
-			lastAnchorBlockNumber = latestBlockState.AnchorBlockNumber.Uint64()
-			if meta.GetEventData().Id.Cmp(common.Big1) == 0 && parent.Number().Cmp(common.Big0) != 0 {
-				if _, lastAnchorBlockNumber, _, err = s.rpc.GetSyncedL1SnippetFromAnchor(
-					parent.Transactions()[0],
-				); err != nil {
-					return err
-				}
-			}
-		}
-
-		derivation.PrepareSourcePayload(
-			s.rpc,
-			sourcePayload,
-			parent,
-			meta,
-			lastAnchorBlockNumber,
-			isForcedInclusion,
-		)
-
-		// Insert new blocks to L2 EE's chain.
-		lastInsertedBlockID, err := s.blocksInserter.InsertBlocksWithManifest(
-			ctx,
-			metadata,
-			sourcePayload,
-			endIter,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to insert proposal blocks: %w", err)
-		}
-		if parent, err = s.rpc.WaitL2Block(ctx, lastInsertedBlockID); err != nil {
-			log.Warn("Failed to fetch the new parent block", "error", err)
-			return err
-		}
+			return s.rpc.WaitL2Block(ctx, lastID)
+		})
+	if err != nil {
+		return err
 	}
 	metrics.DriverL1CurrentHeightGauge.Set(float64(meta.GetRawBlockHeight().Uint64()))
 	s.lastInsertedProposalID = meta.GetEventData().Id
@@ -354,6 +260,48 @@ func (s *Syncer) processProposal(
 		s.progressTracker.ClearMeta()
 	}
 	return nil
+}
+
+func proposalParent(ctx context.Context, id *big.Int,
+	blockByNumber func(context.Context, *big.Int) (*types.Block, error),
+	lastBlockID func(context.Context, *big.Int) (*hexutil.Big, error),
+) (*types.Block, error) {
+	if id.Cmp(common.Big1) == 0 {
+		parent, err := blockByNumber(ctx, common.Big0)
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch genesis block: %w", err)
+		}
+		return parent, nil
+	}
+	previous := new(big.Int).Sub(id, common.Big1)
+	last, err := lastBlockID(ctx, previous)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch last L1 origin for proposal: %w", err)
+	}
+	if last == nil {
+		return nil, fmt.Errorf("no last L1 origin found for proposal %s", previous)
+	}
+	return blockByNumber(ctx, last.ToInt())
+}
+
+func parentAnchorNumber(ctx context.Context, chainID, proposalID *big.Int, parent *types.Block,
+	getState func(*bind.CallOpts) (*shastaBindings.AnchorBlockState, error),
+	readTx func(*types.Transaction) (common.Hash, uint64, uint32, error),
+) (uint64, error) {
+	if chainID.Cmp(params.TaikoMainnetNetworkID) == 0 &&
+		proposalID.Uint64() <= manifest.MainnetAnchorCheckSkipProposalOffset {
+		_, n, _, err := readTx(parent.Transactions()[0])
+		return n, err
+	}
+	state, err := getState(&bind.CallOpts{BlockHash: parent.Hash(), Context: ctx})
+	if err != nil {
+		return 0, err
+	}
+	if proposalID.Cmp(common.Big1) == 0 && parent.Number().Sign() != 0 {
+		_, n, _, err := readTx(parent.Transactions()[0])
+		return n, err
+	}
+	return state.AnchorBlockNumber.Uint64(), nil
 }
 
 // checkLastVerifiedBlockMismatch checks if there is a mismatch between protocol's last verified block hash and

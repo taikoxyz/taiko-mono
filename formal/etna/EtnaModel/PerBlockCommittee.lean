@@ -111,12 +111,11 @@ def decision (rules : Rules) (height : Nat) (snapshot : Snapshot) (anchor : Anch
 
 /-- The decoded slot 282 word copied into word five of the generation origin. -/
 structure GenerationTiming where
-  forcedInclusionDelay : Nat
   maxAnchorAge : Nat
   deriving DecidableEq, Repr
 
 def GenerationTiming.fitsStorage (timing : GenerationTiming) : Bool :=
-  decide (timing.forcedInclusionDelay < limit48 ∧ timing.maxAnchorAge < limit48)
+  decide (timing.maxAnchorAge < limit48)
 
 structure GenerationOrigin where
   height : Nat

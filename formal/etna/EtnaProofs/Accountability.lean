@@ -534,25 +534,86 @@ private theorem run_tracks {adapters : L2Staking.Adapters} {config : L2Staking.C
       · rw [configIs] at late
         omega
 
-/-- Candidate signers are slashable in time (section 1, "Slashing scope"; STAKE-4.1-28a). Let
-the block start at `decided` record the snapshot, and let decision at `decided` choose that
-snapshot's candidate set, which then signs `decided + 2`. Then:
+/-- The snapshot either records this call's live seats or retains the last store's data. -/
+private theorem snapshot_step (adapters : L2Staking.Adapters) (s : L2Staking.State)
+    (call : Nat × L2Staking.Call) :
+    let next := L2Staking.applyCall adapters s call
+    next.snapshot = L2Staking.buildSnapshot next call.1 ∨
+      next.snapshot = { s.snapshot with height := next.snapshot.height } := by
+  obtain ⟨height, call⟩ := call
+  cases call with
+  | blockStart generation bitmap success =>
+    simp only [L2Staking.applyCall, L2Staking.callResult]
+    cases started : L2Staking.blockStartTransition s height L2Staking.systemCaller
+        generation bitmap success with
+    | none => exact Or.inr rfl
+    | some result =>
+      obtain ⟨-, -, -, -, snapshot⟩ := L2Staking.successful_block_start_snapshot started
+      split at snapshot
+      · exact Or.inl snapshot.1
+      · exact Or.inr (by simp only [Option.getD_some, snapshot])
+  | transaction timestamp caller action =>
+    simp only [L2Staking.applyCall, L2Staking.callResult]
+    cases done : L2Staking.execute s adapters ⟨height, timestamp, caller, false⟩ action with
+    | none => exact Or.inr rfl
+    | some result =>
+      have snapshot := (L2Staking.transaction_preserves_snapshot done).1
+      exact Or.inr (by rw [Option.getD_some, snapshot])
 
-* each member of that set is a bond in a live seat with voting power at least 1, so its stake
-  is positive;
-* take any calls at heights from `decided` up to a report below
-  `decided + 2 + unsettled + evidenceWindow`. Through them the bond stays registered to the
-  member's address and unwithdrawn. If it still holds principal, `slashDoubleSign` with any
-  evidence that passes `doubleSign` takes all of it;
-* under back-pressure, L1 has landed the block at `decided + 2` before L2 passes
-  `decided + 2 + unsettled`.
+/-- A nonzero full-store height identifies a reachable state whose live seats supplied the
+records. The calls since that store cannot backdate an exit to a height before the store. -/
+private def SnapshotSource (adapters : L2Staking.Adapters) (s : L2Staking.State)
+    (bound : Nat) : Prop :=
+  s.snapshot.lastFullStoreHeight ≠ 0 →
+  ∃ stored calls, L2Staking.Reachable adapters stored ∧ stored.config = s.config ∧
+    stored.snapshot = L2Staking.buildSnapshot stored s.snapshot.lastFullStoreHeight ∧
+    s.snapshot = { stored.snapshot with height := s.snapshot.height } ∧
+    s = runCalls adapters stored calls ∧ s.snapshot.lastFullStoreHeight ≤ bound ∧
+    ∀ call ∈ calls, s.snapshot.lastFullStoreHeight ≤ call.1 ∧ call.1 ≤ bound
 
-Only `withdraw` releases a bond, and only `withdrawalDelay` blocks after its exit, which falls no
-earlier than `decided`. The window rests on the deployment bound
-`unsettled + 2 + evidenceWindow ≤ withdrawalDelay` of `Config.valid` and on nothing else. The
-premises: registration accepts only canonical keys whose ckAddr is `address` of the key
-(STAKE-4.1-4), token payments of held principal succeed, and the ledger is reachable from its
-empty state through `L2Staking.Reachable`. -/
+private theorem trace_snapshot {adapters : L2Staking.Adapters} {bound : Nat}
+    (calls : List (Nat × L2Staking.Call)) (s : L2Staking.State)
+    (reachable : L2Staking.Reachable adapters s) (source : SnapshotSource adapters s bound)
+    (ordered : calls.Pairwise (fun a b ↦ a.1 ≤ b.1))
+    (within : ∀ call ∈ calls, s.snapshot.lastFullStoreHeight ≤ call.1 ∧ call.1 ≤ bound) :
+    SnapshotSource adapters (runCalls adapters s calls) bound := by
+  induction calls generalizing s with
+  | nil => exact source
+  | cons call rest ih =>
+    let next := L2Staking.applyCall adapters s call
+    have nextReachable := reachable_step reachable call
+    have range := within call List.mem_cons_self
+    obtain ⟨later, sorted⟩ := List.pairwise_cons.mp ordered
+    have step : next.snapshot.lastFullStoreHeight ≤ call.1 ∧
+        SnapshotSource adapters next bound := by
+      rcases snapshot_step adapters s call with fresh | retained
+      · have same : next.snapshot.lastFullStoreHeight = call.1 := by
+          rw [show next.snapshot = _ from fresh]; rfl
+        exact ⟨Nat.le_of_eq same, fun _ ↦ ⟨next, [], nextReachable, rfl, by rw [same]; exact fresh,
+          rfl, rfl, by rw [same]; exact range.2, fun _ h ↦ nomatch h⟩⟩
+      · have same : next.snapshot.lastFullStoreHeight = s.snapshot.lastFullStoreHeight :=
+          by rw [show next.snapshot = _ from retained]
+        refine ⟨Nat.le_trans (Nat.le_of_eq same) range.1, fun nonzero ↦ ?_⟩
+        obtain ⟨stored, suffix, reached, config, copied, kept, ran, upper, between⟩ :=
+          source (same ▸ nonzero)
+        refine ⟨stored, suffix ++ [call], reached, config.trans
+          (L2Staking.reachable_call_bond_step reachable call).1.symm, same.symm ▸ copied,
+          ?_, ?_, same.symm ▸ upper, fun other listed ↦ ?_⟩
+        · exact retained.trans (by rw [kept])
+        · simp only [next, runCalls, List.foldl_append, List.foldl_cons, List.foldl_nil]
+          exact congrArg (fun t ↦ L2Staking.applyCall adapters t call) ran
+        · rw [same]
+          rcases List.mem_append.mp listed with prev | last
+          · exact between other prev
+          · exact List.mem_singleton.mp last ▸ range
+    exact ih next nextReachable step.2 sorted fun other listed ↦
+      ⟨Nat.le_trans step.1 (later other listed), (within other (List.mem_cons_of_mem _ listed)).2⟩
+
+/-- Candidate signers remain accountable even when the decision uses a retained snapshot.
+For a nondecreasing call history, each member held its seat at the last full store. It can
+sign through exit + 129 at the latest. Before the signing height plus the unsettled limit
+and evidence window, withdrawal cannot have succeeded. Valid evidence takes any principal left.
+Registration, token payments and back-pressure have their stated premises (STAKE-4.1-28a). -/
 theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address : Hash → Nat}
     {rules : Rules} {origin : GenerationOrigin} {originKeys : List Hash}
     {inputAt : Nat → Option DecisionInput} {unsettled evidenceWindow : Nat}
@@ -560,7 +621,8 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
     {decided generation missBitmap : Nat} {anchor : Anchor} {fallbackKeys : List Hash}
     {members : List Member}
     (canonical : CanonicalRegistration adapters address) (paysOut : PaysOut adapters)
-    (reachable : L2Staking.Reachable adapters parent)
+    (history : ∃ config calls, parent = runCalls adapters (L2Staking.State.empty config) calls ∧
+      calls.Pairwise (fun a b ↦ a.1 ≤ b.1) ∧ ∀ call ∈ calls, call.1 ≤ decided)
     (deployed : parent.config.valid unsettled evidenceWindow = true)
     (blockStart : L2Staking.blockStartTransition parent decided L2Staking.systemCaller generation
       missBitmap true = some started)
@@ -574,16 +636,20 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
     (∀ checkpoint height, decided + 2 + unsettled ≤ height →
       L2StakingProtocol.withinUnsettled unsettled checkpoint height = true →
         decided + 2 ≤ checkpoint) ∧
-    ∀ member ∈ members, 0 < member.power ∧
+    ∃ stored since, L2Staking.Reachable adapters stored ∧
+      started.state = runCalls adapters stored since ∧
+      stored.snapshot = L2Staking.buildSnapshot stored started.state.snapshot.lastFullStoreHeight ∧
+      started.state.snapshot = { stored.snapshot with height := decided } ∧
+      ∀ member ∈ members, 0 < member.power ∧
       ∃ id seat bond, bondForKey started.state (address member.key) = some id ∧
-        L2Staking.bondInSeat started.state seat = some id ∧
-        L2Staking.bondAt started.state id = some bond ∧
-        member.power = bond.effStake / started.state.config.vpUnit ∧
+        L2Staking.bondInSeat stored seat = some id ∧ L2Staking.bondAt stored id = some bond ∧
+        member.power = bond.effStake / stored.config.vpUnit ∧
         ∀ (calls : List (Nat × L2Staking.Call)) (report : L2Staking.Context),
           (∀ call ∈ calls, decided ≤ call.1 ∧ call.1 ≤ report.height) →
           report.height < decided + 2 + unsettled + evidenceWindow → report.entered = false →
           ∃ held, L2Staking.bondAt (runCalls adapters started.state calls) id = some held ∧
             held.withdrawn = false ∧
+            decided + 2 ≤ held.exitHeight + L2Staking.storeInterval + 1 ∧
             bondForKey (runCalls adapters started.state calls) (address member.key) = some id ∧
             (0 < held.effStake → ∀ a b sigA sigB,
               L2Staking.doubleSign (runCalls adapters started.state calls) adapters id a b sigA
@@ -592,6 +658,8 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
                   (.slashDoubleSign id a b sigA sigB) = some result ∧
                 (L2Staking.bondAt result.state id).map Bond.effStake = some 0 ∧
                 paidOut result.transfers = held.effStake) := by
+  obtain ⟨config, prior, built, ordered, before⟩ := history
+  have reachable : L2Staking.Reachable adapters parent := ⟨config, prior, built⟩
   have startedIs : L2Staking.applyCall adapters parent
       (decided, .blockStart generation missBitmap true) = started.state := by
     simp only [L2Staking.applyCall, L2Staking.callResult, blockStart, Option.getD_some]
@@ -601,10 +669,33 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
   have startedConfig : started.state.config = parent.config := by
     rw [← startedIs]
     exact (L2Staking.reachable_call_bond_step reachable _).1
-  obtain ⟨-, -, recordedAt, decidedFits⟩ := L2Staking.successful_block_start_snapshot blockStart
+  obtain ⟨stamp, decidedFits, hasStore, age, -⟩ :=
+    L2Staking.successful_block_start_snapshot blockStart
+  have source : SnapshotSource adapters started.state decided := by
+    let last : Nat × L2Staking.Call := (decided, .blockStart generation missBitmap true)
+    have ran : runCalls adapters (L2Staking.State.empty config) (prior ++ [last]) =
+        started.state := by
+      simp only [runCalls, List.foldl_append, List.foldl_cons, List.foldl_nil]
+      rw [← startedIs, built]
+      rfl
+    rw [← ran]
+    refine trace_snapshot _ _ ⟨config, [], rfl⟩ (fun nonzero ↦ absurd rfl nonzero) ?_ ?_
+    · rw [List.pairwise_append]
+      refine ⟨ordered, List.pairwise_singleton _ _, fun call listed other atLast ↦ ?_⟩
+      rw [List.mem_singleton.mp atLast]
+      exact before call listed
+    · intro call listed
+      refine ⟨Nat.zero_le _, ?_⟩
+      rcases List.mem_append.mp listed with earlier | atLast
+      · exact before call earlier
+      · rw [List.mem_singleton.mp atLast]
+        exact Nat.le_refl _
+  obtain ⟨stored, since, reached, configIs, copied, kept, ran, upper, between⟩ :=
+    source (Nat.ne_of_gt (hasStore (by omega)))
+  rw [stamp] at kept
   have bounds := deployed
   simp only [L2Staking.Config.valid, decide_eq_true_eq] at bounds
-  refine ⟨?_, ?_, fun member listed ↦ ?_⟩
+  refine ⟨?_, ?_, stored, since, reached, ran, copied, kept, fun member listed ↦ ?_⟩
   · rw [signingSet_at_hplus2 _ _ _ _ afterOrigin, opened]
     show decision rules decided (L2StakingProtocol.snapshotWords started.state.snapshot) anchor
       fallbackKeys = some members
@@ -619,34 +710,42 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
     have own := valid.2 member listed
     simp only [bne_iff_ne, ne_eq] at own
     exact own.1
-  rw [recordedAt] at candidate
-  have small : ∀ id bond, L2Staking.bondAt started.state id = some bond →
-      bond.key.ckPrefix < 2^8 := by
+  have atStore : usableCandidate rules decided anchor.minTotalStake
+      (L2StakingProtocol.snapshotWords (L2Staking.buildSnapshot stored decided)) =
+        some members := by
+    rw [kept, copied] at candidate
+    exact candidate
+  have small : ∀ id bond, L2Staking.bondAt stored id = some bond → bond.key.ckPrefix < 2^8 := by
     intro id bond found
-    obtain ⟨⟨caller, pop, accepted⟩, -⟩ :=
-      L2Staking.reachable_keys_registered startedReachable found
+    obtain ⟨⟨caller, pop, accepted⟩, -⟩ := L2Staking.reachable_keys_registered reached found
     exact (canonical caller bond.key pop accepted).1
-  obtain ⟨seat, id, bond, inSeat, found, keyIs, powerIs⟩ := candidate_member small candidate listed
-  obtain ⟨⟨caller, pop, accepted⟩, ownIndex⟩ :=
-    L2Staking.reachable_keys_registered startedReachable found
+  obtain ⟨seat, id, bond, inSeat, found, keyIs, powerIs⟩ := candidate_member small atStore listed
+  obtain ⟨⟨caller, pop, accepted⟩, -⟩ := L2Staking.reachable_keys_registered reached found
   have addressIs := (canonical caller bond.key pop accepted).2
-  obtain ⟨unwithdrawn, open', -⟩ := L2Staking.reachable_seated_eligible startedReachable
-    (((L2Staking.reachable_seat_bijection startedReachable).1 seat id).mp inSeat) found
+  obtain ⟨unwithdrawn, open', -⟩ := L2Staking.reachable_seated_eligible reached
+    (((L2Staking.reachable_seat_bijection reached).1 seat id).mp inSeat) found
+  obtain ⟨-, -, current, currentAt, currentKey, lower, late⟩ :=
+    run_tracks (key := bond.key) since stored between reached (configIs.trans startedConfig)
+      ⟨bond, found, rfl, by rw [open']; unfold L2Staking.noExit; omega,
+        fun withdrawn ↦ by rw [unwithdrawn] at withdrawn; cases withdrawn⟩
+  rw [← ran] at currentAt
   refine ⟨Nat.pos_of_ne_zero positive, id, seat, bond, ?_, inSeat, found, powerIs,
     fun calls report inRange early notEntered ↦ ?_⟩
-  · rw [keyIs, ← addressIs]
-    exact ownIndex
+  · rw [keyIs, ← addressIs, ← currentKey]
+    exact (L2Staking.reachable_keys_registered startedReachable currentAt).2
   obtain ⟨finalReachable, finalConfig, held, heldAt, heldKey, after, withdrawnLate⟩ :=
-    run_tracks (key := bond.key) calls started.state inRange startedReachable
-      startedConfig ⟨bond, found, rfl, by rw [open']; simp only [L2Staking.noExit]; omega,
-        fun withdrawn ↦ by rw [unwithdrawn] at withdrawn; cases withdrawn⟩
+    run_tracks (key := bond.key) (decided := started.state.snapshot.lastFullStoreHeight)
+      (bound := report.height) calls started.state
+      (fun call listed ↦ ⟨Nat.le_trans upper (inRange call listed).1, (inRange call listed).2⟩)
+      startedReachable startedConfig ⟨current, currentAt, currentKey, lower,
+        fun withdrawn ↦ by have := late withdrawn; omega⟩
   have notWithdrawn : held.withdrawn = false := by
     cases withdrawn : held.withdrawn
     · rfl
     · have := withdrawnLate withdrawn
       omega
   have finalIndex := (L2Staking.reachable_keys_registered finalReachable heldAt).2
-  refine ⟨held, heldAt, notWithdrawn, ?_, fun staked a b sigA sigB evidence ↦
+  refine ⟨held, heldAt, notWithdrawn, by omega, ?_, fun staked a b sigA sigB evidence ↦
     slash_succeeds paysOut notEntered (by rw [finalConfig]; omega) heldAt notWithdrawn staked
       evidence⟩
   rw [keyIs, ← addressIs, ← heldKey]

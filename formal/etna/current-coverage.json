@@ -3,42 +3,41 @@
   "scope": "conditional decoded specification property only",
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
-    "revision": "2026-12-07",
-    "commit": "b48e8c39e31c5d8c23b34dbeca3eaa1976988c34",
-    "sha256": "c3d400aac59b2cb100b08186a5faeaa6bb1a7d2ee20021eff488d9b1fde059d5"
+    "revision": "2026-12-12",
+    "commit": "54994dc92ba3367fd98820ab2b5334936438dfca",
+    "sha256": "fdc16f156db7cdf870d8888bf16f1a5a03db3db6ab89ce222baaecc4a962978c"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
-    "revision": "2026-12-07",
-    "commit": "b48e8c39e31c5d8c23b34dbeca3eaa1976988c34",
-    "sha256": "3d4c53ece50068d69afa8784174b8ecf45d69e9e9a198ee1c344f8ee4e04f51e"
+    "revision": "2026-12-12",
+    "commit": "54994dc92ba3367fd98820ab2b5334936438dfca",
+    "sha256": "44dcaac399952721bdb0829cb6330956da32eb157d49e0c7f005df201c7f11f6"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
-    "revision": "2026-12-07",
-    "commit": "b48e8c39e31c5d8c23b34dbeca3eaa1976988c34",
-    "sha256": "eb6f3738ebf51f724bbc5aae5c628eddd0229ce918ef222e2552b1582a5bc212"
+    "revision": "2026-12-12",
+    "commit": "54994dc92ba3367fd98820ab2b5334936438dfca",
+    "sha256": "2934587b2cd29d9a6f00f54c8f2ae5786f9034cdda39bb916801e9f0106a1969"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
-    "revision": "2026-12-07",
-    "commit": "b48e8c39e31c5d8c23b34dbeca3eaa1976988c34",
-    "sha256": "8a74a2ff1f2e2d0f530b6193d13729771c60100a4a9cd44d4e6ebc70821afb12"
+    "revision": "2026-12-12",
+    "commit": "54994dc92ba3367fd98820ab2b5334936438dfca",
+    "sha256": "67f36639ec96321b93309672ad31c6a26d2a9be8cc408cdd7205185bbd0cbe33"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
-    "revision": "2026-12-07",
-    "commit": "b48e8c39e31c5d8c23b34dbeca3eaa1976988c34",
-    "sha256": "ee26ccf8bc7a6777fea92fe3a73ee306dfaaf5c35092caccca045d579de79006"
+    "revision": "2026-12-12",
+    "commit": "54994dc92ba3367fd98820ab2b5334936438dfca",
+    "sha256": "db03347baf2746470466254ba71796afac4b6bb9fed397336c0f2cd900a48e9c"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
     "weighted_quorum": "Both commits are checked against one supplied list of members and their voting powers. Signature verification, committee authentication and stake backing are external.",
     "fund_safety": "VerifierSound is a premise: both proof systems, their guests and the statement encoding are sound. No premise is about consensus. The root is the start write’s (S, hash), which the DAO’s initialization (START-10-5) or setOrigin’s reads of the Unzen Inbox (LAND-6.1-8a) authenticate. Hashing, the verifier, Merkle checks, EL execution and L1 reads are adapters, and the L1 SignalService holds exactly the checkpoints the Inbox saved, with usesBeaconRoots false.",
-    "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings, nonce invalidation and forced-inclusion enqueue. Upgrades, including the settlement rollback after verifier failure (RECOV-8-27), are outside them.",
+    "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings and nonce invalidation. Upgrades, including the settlement rollback after verifier failure (RECOV-8-27), are outside them.",
     "accountable_finality": "The validator-set hash is injective on valid sets and a terminal block’s post-state opening returns its executed post-state, the premises of landed_run_covered; vote verification is an adapter. Agreement also takes Byzantine power below a third in every signing set and honest members that never precommit two blocks that conflict at one height. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
-    "candidate_slashing": "The ledger is reachable from its empty state, registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-4), token payments of held principal succeed, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23).",
-    "forced_inclusion": "Canonical EIP-2718 parsing and signatures, the raw bytes’ hash, transaction 0 of the execution block, the storage proof of the witness’s entry under the block’s anchor and the given-list build result are adapter outputs. Each block’s anchor timestamp and queue tail are inputs, and one origin record, the generation’s, judges every block of a run. Certified landings are not tied to the run.",
+    "candidate_slashing": "Calls from the empty ledger through the decision have nondecreasing heights. Later calls lie between the decision and the report. The ledger is reachable from its empty state, registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-4), token payments of held principal succeed, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23).",
     "staking_ledger": "The ledger is reachable from its empty state through modeled staking calls and block starts, whose heights and timestamps are inputs that need not increase. Registration checks, vote recovery and token transfers are adapters, and a rejected token transfer reverts its call. Forfeiture ends the seat only for calls below height 2^48 − 1. Snapshot powers are not linked to the supply check of validMembers (total power, distinct keys, key validity), the uint256 bound of snapshotTotalStake is not shown, and tokens sent to the contract outside the modeled calls are not counted. The verifier-failure rollback and governance recovery are not modeled."
   },
   "design_pending": [],
@@ -110,27 +109,13 @@
       "id": "ETNA-22425-CANDIDATE-SLASHABLE",
       "status": "proved",
       "scope": "conditional decoded specification property only",
-      "description": "A same-round double sign by a candidate member is slashable in time: its bond stays unwithdrawn until U + 2 + the evidence window after the decision that seated it, and slashDoubleSign then takes all remaining principal.",
+      "description": "A candidate member signed at most 129 blocks after exit. Its bond remains unwithdrawn until U plus the evidence window after the signing height. A valid same-round double-sign report before that bound takes all remaining principal.",
       "assumptions": ["candidate_slashing"],
       "evidence": {
-        "CURRENT_EN-75284aea975b2543": [
+        "CURRENT_EN-f0494e20f505e8af": [
           "Etna.Design.Accountability.candidate_double_sign_slashable",
           "Etna.Design.Accountability.same_round_double_sign"
         ]
-      }
-    },
-    {
-      "id": "ETNA-22425-FI-QUEUE-ORDER",
-      "status": "proved",
-      "scope": "conditional decoded specification property only",
-      "description": "Along a run of one generation’s blocks that no block waits on or rejects, the forced-inclusion cursor moves by 0 or 1 per block, the run consumes exactly the entries from its first cursor up to its last, each once and in queue order, and every block whose anchor shows the head entry due under the generation’s origin record consumes it.",
-      "assumptions": ["forced_inclusion"],
-      "evidence": {
-        "CURRENT_EN-2e7fa6e510a4d3cb": [
-          "Etna.Design.Forced.run_consumes_in_order",
-          "Etna.Design.Forced.run_cursor_steps"
-        ],
-        "CURRENT_EN-1ee6db9f8ebb8410": ["Etna.Design.Forced.run_serves_due_head"]
       }
     },
     {
@@ -145,15 +130,25 @@
           "Etna.Design.L2Staking.reachable_seat_bijection",
           "Etna.Design.L2Staking.reachable_seated_eligible"
         ],
-        "CURRENT_EN-2b1be00e41f255ca": ["Etna.Design.L2Staking.reachable_seat_bijection"],
-        "CURRENT_EN-55c77105b653743e": ["Etna.Design.L2Staking.reachable_snapshot_power"],
-        "CURRENT_EN-c0aaee57a0c3d0b2": ["Etna.Design.L2Staking.run_conserves_principal"],
+        "CURRENT_EN-b7db5cf4ad187665": [
+          "Etna.Design.L2Staking.reachable_seat_bijection"
+        ],
+        "CURRENT_EN-55c77105b653743e": [
+          "Etna.Design.L2Staking.reachable_snapshot_power"
+        ],
+        "CURRENT_EN-5634a9d2b2df6bec": [
+          "Etna.Design.L2Staking.run_conserves_principal"
+        ],
         "CURRENT_EN-940f282c2842edb5": [
           "Etna.Design.L2Staking.block_start_releases_missed",
           "Etna.Design.L2Staking.run_conserves_principal"
         ],
-        "CURRENT_EN-4c6772a85c3ff307": ["Etna.Design.L2Staking.forfeited_never_seated"],
-        "CURRENT_EN-1e892ac45fd3c3a7": ["Etna.Design.L2Staking.reachable_snapshot_power"]
+        "CURRENT_EN-4c6772a85c3ff307": [
+          "Etna.Design.L2Staking.forfeited_never_seated"
+        ],
+        "CURRENT_EN-eb984017a8768d9a": [
+          "Etna.Design.L2Staking.reachable_snapshot_power"
+        ]
       }
     }
   ],
@@ -169,6 +164,13 @@
     "BACKP-6.4-4": {
       "reason": "The modeled target U = 151200 passes the range check. Deployment selection and time estimates remain external.",
       "theorems": ["Etna.Design.L2StakingProtocol.target_unsettled_valid"]
+    },
+    "BATCH-6.3-10": {
+      "reason": "The same submitted input, leaves, blobs and proof succeed at an eligible overlapping frontier and the execution settles only the new suffix. The result assumes the reference remains readable, the cut matches, and the checkpoint write succeeds.",
+      "theorems": [
+        "Etna.Design.Funds.overlap_settles_suffix",
+        "Etna.Design.Land.land_reuses_proof_at_cut"
+      ]
     },
     "COMM-4.3-1": {
       "reason": "In a node’s run of one generation the CometBFT set that signs each height is signingSet’s, read over the run’s own post-states: the origin’s fallback keys for o + 1 and o + 2, and the decision at H for H + 2, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Over consecutive accepted decoded landings from the origin the landed sets are signingSet’s over the landed post-states, under the two premises of PROOF-6.2-12, and under execution equivalence they equal the node’s. The results hold for any generation’s origin; the hand-over at a recovery (COMM-4.3-14) is not modeled.",
@@ -309,8 +311,12 @@
         "Etna.Design.PerBlockCommittee.decodeExtraData_iff"
       ]
     },
+    "ENC-A-10c": {
+      "reason": "Bit s of missBitmap is bit s mod 8 of extraData byte 28 − s/8 for every seat s below 128.",
+      "theorems": ["Etna.Design.PerBlockCommittee.encodeExtraData_missBit"]
+    },
     "ENC-A-29": {
-      "reason": "The four decoded ABI words at the cut fix the EL hash, Comet hash and FI cursor when the words fit. The byte regression uses vectors verified by EtnaInbox tests; hash binding uses separate Keccak assumptions.",
+      "reason": "For a fixed height, the three ABI words bind the EL and Comet hashes when both hashes fit. The byte tests use three-word preimages. Hash binding requires the separate Keccak assumptions.",
       "theorems": [
         "Etna.Design.Encoding.cutLeafPreimage_fields",
         "Etna.Design.Land.landingCutBinding_of_keccak"
@@ -323,10 +329,6 @@
         "Etna.Design.Encoding.packedCutLeaves_injective",
         "Etna.Design.Land.landingCutBinding_of_keccak"
       ]
-    },
-    "ENC-A-10c": {
-      "reason": "Bit s of missBitmap is bit s mod 8 of extraData byte 28 − s/8 for every seat s below 128.",
-      "theorems": ["Etna.Design.PerBlockCommittee.encodeExtraData_missBit"]
     },
     "ENC-A-36a": {
       "reason": "The preimage of n keys is 3 + 2n words, and with fallbackKeysHash keccak256 over it and keccak256 collision-free, two accepted key lists under one hash are equal. The exact bytes are pinned by the conformance vectors.",
@@ -347,99 +349,6 @@
       "theorems": [
         "Etna.Design.Encoding.cometChainId_ascii",
         "Etna.Design.Encoding.cometChainId_injective"
-      ]
-    },
-    "FI-7.2-1": {
-      "reason": "The decoded ABCI decisions with the EL given-list check produce the same cursor list as Forced.run. Raiko2 phase-one checks require no pending queue entry or witness and preserve the origin cursor. A successful overlapping land resumes its certified trace at the actual onchain head. Witness-capable guest wiring is still an implementation obligation.",
-      "theorems": [
-        "Etna.Design.Forced.clientRun_refines_run",
-        "Etna.Design.Forced.phaseOne_refines_run",
-        "Etna.Design.Forced.run_consumes_in_order",
-        "Etna.Design.Forced.run_cursor_steps",
-        "Etna.Design.Forced.run_drop",
-        "Etna.Design.Forced.step_consumes_head",
-        "Etna.Design.Funds.overlap_settles_suffix"
-      ]
-    },
-    "BATCH-6.3-10": {
-      "reason": "The same submitted input, leaves, blobs and proof succeed at an eligible overlapping frontier and the execution settles only the new suffix. The result assumes the reference remains readable, the cut matches, and the FI and checkpoint write checks pass.",
-      "theorems": [
-        "Etna.Design.Funds.overlap_settles_suffix",
-        "Etna.Design.Land.land_reuses_proof_at_cut"
-      ]
-    },
-    "FI-7.2-10": {
-      "reason": "With c below the tail and entry c due under the origin record no block keeps c, and along a run every block whose anchor shows the head due consumes it. Inclusion counts only as transaction 0 of the execution block, which an adapter reads.",
-      "theorems": [
-        "Etna.Design.Forced.run_serves_due_head",
-        "Etna.Design.Forced.step_due_head_moves"
-      ]
-    },
-    "FI-7.2-11": {
-      "reason": "A skip requires raw bytes whose hash equals the stored hash. Empty raw bytes skip only an entry whose stored hash the raw-hash adapter gives for the empty string; regressions reject nonempty raw bytes of another hash and empty raw bytes for a nonempty submission.",
-      "theorems": ["Etna.Design.Forced.step_skip_requires"]
-    },
-    "FI-7.2-13": {
-      "reason": "An entry whose stored hash is the empty string’s, with empty and ineligible raw bytes of that hash, is skipped once due whatever the build returns, and only once due. That it can never be transaction 0 rests on the hash adapter, not on the model. Regressions run a blanked entry before and after due.",
-      "theorems": [
-        "Etna.Design.Forced.step_ineligible_due_skipped",
-        "Etna.Design.Forced.step_skip_requires"
-      ]
-    },
-    "FI-7.2-2": {
-      "reason": "With c at or above the tail under the block’s anchor, an accepted block carries no witness and keeps c; otherwise it carries entry c’s witness. The storage proof under A’s stateRoot is the storageAuthenticated adapter.",
-      "theorems": ["Etna.Design.Forced.step_witness_matches_queue"]
-    },
-    "FI-7.2-3": {
-      "reason": "Due is one definition, which reads forcedInclusionDelay from the origin record step receives for the block’s generation, in natural-number arithmetic. With c below the tail and entry c due under that record no block keeps c, and the block-time bound takes forcedInclusionDelay and maxAnchorAge from the same record. Regressions show one entry and anchor due under one generation’s record and not under another’s. That the record is the block’s generation’s is an input.",
-      "theorems": [
-        "Etna.Design.Forced.due_at_block_time",
-        "Etna.Design.Forced.step_due_head_moves"
-      ]
-    },
-    "FI-7.2-5": {
-      "reason": "With c below the tail and a witness of entry c that passes the storage and raw-byte checks, an entry that is transaction 0 (the stored hash, canonical, at most 8,192 bytes) moves c to c + 1 before or after due and whatever the build returns. Reading transaction 0 of the final body, including reverts and zk aborts, is the adapter’s.",
-      "theorems": ["Etna.Design.Forced.step_inclusion_advances"]
-    },
-    "FI-7.2-6": {
-      "reason": "A block that moves c to c + 1 while entry c is not due has the entry as transaction 0, so a block that does not include an entry that is not yet due does not consume it.",
-      "theorems": ["Etna.Design.Forced.step_advance_before_due"]
-    },
-    "FI-7.2-7": {
-      "reason": "A skip without inclusion requires entry c due and raw bytes of the stored hash with at most 8,192 bytes. When those raw bytes are ineligible the block skips to c + 1 whatever the build returns, so no EL is consulted. Canonical parsing is an adapter.",
-      "theorems": [
-        "Etna.Design.Forced.step_ineligible_due_skipped",
-        "Etna.Design.Forced.step_skip_requires"
-      ]
-    },
-    "FI-7.2-8": {
-      "reason": "A skip of an eligible due entry requires the given-list build to have completed empty; a completed build that keeps the transaction, or an inconsistent one, rejects the block. The build, its attributes and the block-start staking call are adapter outputs.",
-      "theorems": ["Etna.Design.Forced.step_skip_requires"]
-    },
-    "FI-7.2-9": {
-      "reason": "A block waits exactly when the build is unavailable and entry c is below the tail, due, not included and eligible, with a witness that passes the checks. Otherwise an unavailable build gives the result every completed build gives, so a transient failure never rejects or skips. The retries in ProcessProposal and FinalizeBlock, the halt on a definitive build failure and the build budgets are outside the model.",
-      "theorems": [
-        "Etna.Design.Forced.step_unavailable_never_decides",
-        "Etna.Design.Forced.step_waiting_iff"
-      ]
-    },
-    "FI-7.3-1": {
-      "reason": "With the head below the tail and due, no block keeps it, and a block that moves past it without including it meets the skip conditions of 7.2, so age alone never removes an entry. Along a run, every block whose anchor shows the head due consumes it.",
-      "theorems": [
-        "Etna.Design.Forced.run_serves_due_head",
-        "Etna.Design.Forced.step_due_head_moves",
-        "Etna.Design.Forced.step_skip_requires"
-      ]
-    },
-    "FI-7.3-2": {
-      "reason": "Under an anchor fresh for the origin record’s maxAnchorAge, block time at least entry.timestamp + forcedInclusionDelay + maxAnchorAge, both from that record, makes the entry due at that anchor, in natural-number arithmetic. A block-time bound only; anchor freshness is a premise.",
-      "theorems": ["Etna.Design.Forced.due_at_block_time"]
-    },
-    "FI-7.3-4": {
-      "reason": "Each accepted block moves the cursor by at most one, and along a run of one generation the cursor moves by 0 or 1 per block. The fee’s linear rise with queue length is not part of these theorems.",
-      "theorems": [
-        "Etna.Design.Forced.run_cursor_steps",
-        "Etna.Design.Forced.step_consumes_head"
       ]
     },
     "FORF-4.4-11": {
@@ -477,11 +386,11 @@
       "theorems": ["Etna.Design.Land.land_spec"]
     },
     "LAND-6.1-2": {
-      "reason": "The statement land verifies binds the generation, all seven input fields from p to h, the record at p, the reference block hash, the blobs hash and cutHash. That an accepted proof covers every block of (p,h] is the verifier premise (VerifierSound), which no theorem here uses.",
+      "reason": "The statement land verifies binds the generation, all six input fields from p to h, the record at p, the reference block hash, the blobs hash and cutHash. That an accepted proof covers every block of (p,h] is the verifier premise (VerifierSound).",
       "theorems": ["Etna.Design.Land.land_spec"]
     },
     "LAND-6.1-3": {
-      "reason": "land reads c from the Inbox when it runs, requires p ≤ c < h and writes the checkpoint, FI head, slot 285 record and SignalService checkpoint of h only. From every reachable state no modeled call changes a record at or below c or a saved checkpoint.",
+      "reason": "land reads c from the Inbox when it runs, requires p ≤ c < h and writes the checkpoint, slot 285 record and SignalService checkpoint of h only. From every reachable state no modeled call changes a record at or below c or a saved checkpoint.",
       "theorems": [
         "Etna.Design.Funds.checkpoints_only_grow",
         "Etna.Design.Land.land_spec"
@@ -502,7 +411,7 @@
       ]
     },
     "LAND-6.1-6": {
-      "reason": "land_spec lists the checks in the reference order: range and origin record, leaves, FI head, reference block and blobs, then statement verification. In the model no check writes state, so the order does not change the outcome.",
+      "reason": "land_spec lists the checks in the reference order: range and origin record, leaves, reference block and blobs, then statement verification. In the model no check writes state, so the order does not change the outcome.",
       "theorems": ["Etna.Design.Land.land_spec"]
     },
     "LAND-6.1-7": {
@@ -510,11 +419,11 @@
       "theorems": ["Etna.Design.Land.land_spec"]
     },
     "LAND-6.1-8": {
-      "reason": "When p < c, land requires the leaf at index c − p − 1 to equal cutLeaf of c’s record (height, EL hash, Comet hash, FI cursor); when p = c that record is the origin. Skipping the check breaks land_spec and a regression.",
+      "reason": "When p < c, land requires the leaf at index c − p − 1 to equal cutLeaf of c’s record (height, EL hash, Comet hash); when p = c that record is the origin. Skipping the check breaks land_spec and a regression.",
       "theorems": ["Etna.Design.Land.land_spec"]
     },
     "LAND-6.1-9": {
-      "reason": "An accepted land atomically updates the checkpoint and FI head, adds the slot 285 record with actual parent c and writes the new SignalService root. If the write fails, the entire pre-call state stays in place. An overlapping successful call preserves prior records and roots.",
+      "reason": "An accepted land atomically updates the checkpoint, adds the slot 285 record with actual parent c and writes the new SignalService root. If the write fails, the entire pre-call state stays in place. An overlapping successful call preserves prior records and roots.",
       "theorems": [
         "Etna.Design.Funds.checkpoints_only_grow",
         "Etna.Design.Funds.overlap_settles_suffix",
@@ -599,13 +508,6 @@
         "Etna.Design.LandingSegment.landed_run_covered"
       ]
     },
-    "PROOF-6.2-24": {
-      "reason": "A decoded two-stage trace of the certified blocks discharges ExecutionChecksFI under the same authenticated origin and gives the cursor steps used for the consumed interval. The native/SGX guest discharges this for its stationary no-witness fragment. The witness-bearing guest path is pending.",
-      "theorems": [
-        "Etna.Design.Land.executionChecksFI_of_clientRun",
-        "Etna.Design.Land.executionChecksFI_of_phaseOne"
-      ]
-    },
     "PROOF-6.2-33a": {
       "reason": "The decoded floor applies to the reference block and every supplied ordinary ancestor. Header authentication and the proof-origin anchor exception remain adapter inputs.",
       "theorems": [
@@ -613,10 +515,8 @@
       ]
     },
     "PROOF-6.2-41": {
-      "reason": "In an overlapping landing the authenticated interior cut at actual c matches that record’s EL hash, Comet hash and FI cursor. The suffix reuses this cursor and advances according to Forced.run under ExecutionChecksFI and cut binding.",
-      "theorems": [
-        "Etna.Design.Funds.overlap_settles_suffix"
-      ]
+      "reason": "Under verifier soundness and cut binding, the interior cut at the actual checkpoint c matches its saved EL and Comet hashes. The first block of the new suffix links to that Comet hash.",
+      "theorems": ["Etna.Design.Funds.overlap_settles_suffix"]
     },
     "PROOF-6.2-47": {
       "reason": "The decoded boundary opens the parent snapshot and the two fallback settings of its anchor at the checkpoint EL hash, for p + 2 only. L1 root authentication and inherited-anchor ancestry checks remain external.",
@@ -626,12 +526,17 @@
       "reason": "Under VerifierSound, the one statement land verifies, cutHash included, certifies the landing: a segment the guest accepts from p’s record, whose interior leaves hash to cutHash, with valid execution. Every retained record and saved checkpoint ends a chain of such landings. That each sub-proof authenticates the whole statement is the verifier premise, not proved.",
       "theorems": ["Etna.Design.Funds.reachable_checkpoints_certified"]
     },
+    "RECOV-8-20a": {
+      "theorems": ["Etna.Design.Handover.powerChecks_minimum_size"],
+      "reason": "The final handover checks require at least four candidate members. Regressions cover penalties at consecutive multiples, release, the first fallback block’s parent miss and the two DAO observations. The coalition’s timing and the complete response plan remain outside the proof."
+    },
     "RECOV-8-21": {
-      "reason": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While the landed anchors prove the sentinel, every landed height of the new generation is signed by that fallback key set, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. That the anchors carry the sentinel is a premise; forfeit and lowering minTotalStake again are not modeled.",
+      "reason": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While the landed anchors prove the sentinel, every landed height of the new generation is signed by that fallback key set, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. The sentinel in the anchors is a premise. The DAO power checks for a later handover require at least four candidate members. Availability, operator identity and execution of the governance actions are external.",
       "theorems": [
         "Etna.Design.Land.reachable_recoverWithFallback",
         "Etna.Design.Land.recovered_run_signed_by_fallback",
-        "Etna.Design.Land.recovery_lands_again"
+        "Etna.Design.Land.recovery_lands_again",
+        "Etna.Design.Handover.powerChecks_minimum_size"
       ]
     },
     "RECOV-8-22": {
@@ -669,6 +574,12 @@
         "Etna.Design.Land.recovery_lands_again"
       ]
     },
+    "RECOV-8-6a": {
+      "theorems": [
+        "Etna.Design.PerBlockGuest.validCommit_needs_blocking_group"
+      ],
+      "reason": "At an undecided height every valid commit must include a vote from a group holding at least a third of that height’s power. This covers a wait only if that group has no usable prior votes. ABCI retry and scheduling behavior remain outside the model."
+    },
     "RECOV-8.3-1": {
       "reason": "An accepted decoded recovery requires the Inbox owner as caller.",
       "theorems": ["Etna.Design.L2StakingProtocol.recover_checks_current_state"]
@@ -700,9 +611,8 @@
       ]
     },
     "RECOV-8.4-3": {
-      "reason": "A successful decoded origin write copies the Inbox fallback hash and the two timing fields present at that write. An accepted recovery records (c, the L1 block, its timestamp, that hash, that word) for the next generation, with c read from the Inbox. Regressions check that freshness, forced-inclusion due time and post-start scheduling use the latched values. Landings of the new generation start at the record retained at c, through which every later record’s chain of certified landings reaches the start record. The forced-inclusion block-time bound takes forcedInclusionDelay and maxAnchorAge from one origin record.",
+      "reason": "The origin stores the Inbox fallback hash and maxAnchorAge in effect at the write. Recovery records c, the L1 block and its timestamp. Freshness and post-start scheduling use the recorded age. The new generation’s landing chain starts at the record retained at c.",
       "theorems": [
-        "Etna.Design.Forced.due_at_block_time",
         "Etna.Design.Funds.reachable_checkpoints_certified",
         "Etna.Design.L2StakingProtocol.recorded_origin_uses_fallback_hash",
         "Etna.Design.L2StakingProtocol.recorded_origin_uses_timing",
@@ -754,7 +664,11 @@
       "theorems": ["Etna.Design.L2Staking.run_conserves_principal"]
     },
     "STAKE-4.1-21": {
-      "reason": "From a reachable ledger, a candidate member’s bond stays registered to its key and unwithdrawn through every modeled call up to a report below d + 2 + U + EW, and while it holds principal, slashDoubleSign with evidence that passes doubleSign takes all of its effStake, later top-ups included. That missed-signature penalties and forfeiture draw on the same principal is not part of this result.",
+      "reason": "From a ledger with nondecreasing heights through the decision at d, a candidate member’s bond stays registered to its key and unwithdrawn through every modeled call up to a report below d + 2 + U + EW, and while it holds principal, slashDoubleSign with evidence that passes doubleSign takes all of its effStake, later top-ups included. That missed-signature penalties and forfeiture draw on the same principal is not part of this result.",
+      "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
+    },
+    "STAKE-4.1-23a": {
+      "reason": "For an ordered history through the decision, a candidate member can sign no later than 129 blocks after exit. The member need only have held its seat at the last full store. Validator availability and tool displays are outside the proof.",
       "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
     },
     "STAKE-4.1-24": {
@@ -776,7 +690,7 @@
       ]
     },
     "STAKE-4.1-28a": {
-      "reason": "Trace level: let decision at d choose the snapshot recorded by d’s block start, so its members sign d + 2. Through any modeled calls at heights from d up to a report below d + 2 + U + EW, each member’s bond stays unwithdrawn: only withdraw sets withdrawn, at exit + withdrawalDelay or later, every exit set from d on is at or above d, and Config.valid gives withdrawalDelay ≥ U + 2 + EW. Under back-pressure the block at d + 2 is landed before L2 passes d + 2 + U. The verifier-failure rollback is not modeled, and a fallback key’s signature is not covered (COMM-4.3-8c).",
+      "reason": "For a candidate decision at d with a nondecreasing ledger history, the signing bond held its seat at the last full store. It can sign through exit + 129 at the latest. The delay of at least U + 129 + EW prevents withdrawal before d + 2 + U + EW. A withdrawal at equality can precede the report. This excludes fallback signatures and verifier-failure rollback.",
       "theorems": [
         "Etna.Design.Accountability.candidate_double_sign_slashable",
         "Etna.Design.L2StakingProtocol.delay_covers_unsettled_and_evidence"
@@ -823,12 +737,16 @@
       "theorems": ["Etna.Design.L2Staking.block_start_releases_missed"]
     },
     "STAKE-4.2-7": {
-      "reason": "A successful block start writes the current height and 128 records, the snapshot of the state it leaves. Successful decoded transactions leave that snapshot unchanged. In a reachable ledger of a validated deployment every recorded member has power at least 1 and below 2^64. snapshotTotalStake’s uint256 bound is not shown.",
+      "reason": "Each successful block start writes the current height. A full store copies all 128 records after penalties and releases. Other successful calls keep the old total and records. Transactions preserve the snapshot. In a reachable ledger under Config.valid, every recorded member has positive power below 2^64. The uint256 bound on total stake remains open.",
       "theorems": [
         "Etna.Design.L2Staking.reachable_snapshot_power",
         "Etna.Design.L2Staking.successful_block_start_snapshot",
         "Etna.Design.L2Staking.transaction_preserves_snapshot"
       ]
+    },
+    "STAKE-4.2-7a": {
+      "theorems": ["Etna.Design.L2Staking.successful_block_start_snapshot"],
+      "reason": "On success the snapshot follows the full-store predicate and H is below lastFullStoreHeight + 128. Regressions exercise the first call, generation changes, missed boundaries, retries and the next absolute boundary."
     },
     "START-10-13": {
       "reason": "The decoded deployment validates the miss limits, rate and withdrawal delay.",
@@ -838,7 +756,7 @@
       ]
     },
     "START-10-5b": {
-      "reason": "The start write leaves S’s slot 285 record with the start’s hash, Comet hash 0, FI head 0, generation 0 and parent S, and under VerifierSound every record and saved checkpoint of every reachable state ends a chain of certified landings from that record. The start’s stateRoot, its SignalService checkpoint and the authenticity of S and the hash are not modeled.",
+      "reason": "The start write leaves S’s slot 285 record with the start’s hash, Comet hash 0, generation 0 and parent S, and under VerifierSound every record and saved checkpoint of every reachable state ends a chain of certified landings from that record. The start’s stateRoot, its SignalService checkpoint and the authenticity of S and the hash are not modeled.",
       "theorems": ["Etna.Design.Funds.reachable_checkpoints_certified"]
     },
     "STOR-B-21": {

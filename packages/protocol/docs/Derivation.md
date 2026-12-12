@@ -341,16 +341,16 @@ Note: Fields like `stateRoot`, `transactionsRoot`, `receiptsRoot`, `logsBloom`, 
 
 #### Fork-Dependent Header Fields
 
-| Header Field                   | Before Unzen | Unzen                    | Etna                                                            |
-| ------------------------------ | ------------ | ------------------------ | --------------------------------------------------------------- |
-| `parentBeaconBlockRoot`        | Absent       | `0x0`                    | `metadata.anchorStateRoot`, never zero for non-genesis blocks   |
-| `blobGasUsed`, `excessBlobGas` | Absent       | `0`                      | `0`                                                             |
-| `requestsHash`                 | Absent       | `sha256("")`             | `sha256("")`                                                    |
-| `difficulty` (after execution) | `0`          | zk gas used by the block | zk gas used by the block (`0` for a block without transactions) |
+| Header Field                   | Before Unzen | Unzen                    | Etna                                                          |
+| ------------------------------ | ------------ | ------------------------ | ------------------------------------------------------------- |
+| `parentBeaconBlockRoot`        | Absent       | `0x0`                    | `metadata.anchorStateRoot`, never zero for non-genesis blocks |
+| `blobGasUsed`, `excessBlobGas` | Absent       | `0`                      | `0`                                                           |
+| `requestsHash`                 | Absent       | `sha256("")`             | `sha256("")`                                                  |
+| `difficulty` (after execution) | `0`          | zk gas used by the block | `0`                                                           |
 
 ### zk Gas
 
-From Unzen on, execution meters zk gas as specified in [the zk gas spec](./zk_gas_spec.md), and the header's `difficulty` records the zk gas used. A transaction that would exceed `BLOCK_ZK_GAS_LIMIT` is not included in the block. Before Etna, derivation aborts it and skips every later transaction of the list, and the anchor transaction is metered but never aborted. From Etna on, nothing is prepended to a block's transactions, so the first transaction is metered like any other; the proposer leaves a transaction that would exceed the limit out of the block it builds, and a block that lists one is invalid (the Etna PoS + ZK spec, [3.1](./etna/SPEC.md#31-consensus-engine) and [3.4](./etna/SPEC.md#34-block-validity)).
+In Unzen, execution meters zk gas as specified in [the zk gas spec](./zk_gas_spec.md), and the header's `difficulty` records the zk gas used. A transaction that would exceed `BLOCK_ZK_GAS_LIMIT` is not included in the block: derivation aborts it and skips every later transaction of the list, and the anchor transaction is metered but never aborted. Etna does not meter zk gas: the EL executes every listed transaction under the EVM gas limit, and `difficulty` is zero in every Etna block (the Etna PoS + ZK spec, [3.1](./etna/SPEC.md#31-consensus-engine) and [3.2](./etna/SPEC.md#32-block-header)).
 
 ### Anchor Transaction
 

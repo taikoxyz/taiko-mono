@@ -138,18 +138,16 @@ theorem packedCutLeaves_injective {left right : List Hash}
         ih (fun leaf member ↦ leftFits leaf (by simp [member]))
           (fun leaf member ↦ rightFits leaf (by simp [member])) tails]
 
-/-- Equality of the four ABI words at a given height binds the EL hash, Comet hash and cursor. -/
-theorem cutLeafPreimage_fields {height el comet cursor el' comet' cursor' : Nat}
-    (elFits : el < limit256) (cometFits : comet < limit256) (cursorFits : cursor < limit256)
-    (elFits' : el' < limit256) (cometFits' : comet' < limit256) (cursorFits' : cursor' < limit256)
-    (same : cutLeafPreimage height el comet cursor = cutLeafPreimage height el' comet' cursor') :
-    el' = el ∧ comet' = comet ∧ cursor' = cursor := by
+/-- At a given height the three ABI words bind both checkpoint hashes. -/
+theorem cutLeafPreimage_fields {height el comet el' comet' : Nat}
+    (elFits : el < limit256) (cometFits : comet < limit256)
+    (elFits' : el' < limit256) (cometFits' : comet' < limit256)
+    (same : cutLeafPreimage height el comet = cutLeafPreimage height el' comet') :
+    el' = el ∧ comet' = comet := by
   simp only [cutLeafPreimage, List.append_assoc, List.append_right_inj] at same
-  obtain ⟨elEq, tail⟩ := List.append_inj same (by simp [word_length])
-  obtain ⟨cometEq, cursorEq⟩ := List.append_inj tail (by simp [word_length])
+  obtain ⟨elEq, cometEq⟩ := List.append_inj same (by simp [word_length])
   exact ⟨word_fits_injective elFits' elFits elEq.symm,
-    word_fits_injective cometFits' cometFits cometEq.symm,
-    word_fits_injective cursorFits' cursorFits cursorEq.symm⟩
+    word_fits_injective cometFits' cometFits cometEq.symm⟩
 
 /-- For fixed generation and range, equality of the outer ABI preimages binds the inner digest. -/
 theorem cutHashPreimage_inner {generation p h inner inner' : Nat}

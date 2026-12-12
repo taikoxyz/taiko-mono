@@ -8,6 +8,7 @@ namespace Etna.Design.L2Staking
 def noExit : Nat := limit48 - 1
 def systemCaller : Nat := 2^160 - 2
 def seatLimit : Nat := 128
+def storeInterval : Nat := 128
 
 structure Config where
   nMax : Nat
@@ -30,7 +31,7 @@ def Config.valid (c : Config) (unsettled evidenceWindow : Nat) : Bool :=
     867361738 ≤ c.vpUnit ∧ c.vpUnit ≤ c.minStake ∧
     1 ≤ c.missLimit ∧ c.missLimit ≤ c.missReleaseLimit ∧ c.missReleaseLimit < 2^16 ∧
     0 < c.missSlashBps ∧ c.missSlashBps ≤ 10000 ∧
-    unsettled + 2 + evidenceWindow ≤ c.withdrawalDelay ∧ c.slashBountyBps < 10000 ∧
+    unsettled + storeInterval + 1 + evidenceWindow ≤ c.withdrawalDelay ∧ c.slashBountyBps < 10000 ∧
     c.slashSink ≠ 0 ∧ 0 < c.forfeitBps ∧ c.forfeitBps ≤ 10000)
 
 structure Key where
@@ -65,6 +66,7 @@ structure Snapshot where
   height : Nat := 0
   totalStake : Nat := 0
   seats : List (Option SeatMember) := List.replicate seatLimit none
+  lastFullStoreHeight : Nat := 0
   deriving DecidableEq, Repr
 
 /-- `snapshot()`'s occupied entries with their seat numbers in ascending order. -/
@@ -323,12 +325,23 @@ def buildSnapshot (s : State) (height : Nat) : Snapshot :=
   let totalStake := (bonds.map fun bond ↦ (bond.map Bond.effStake).getD 0).sum
   let records := bonds.map fun bond ↦ bond.map fun member ↦
     ⟨member.key.ckPrefix, member.key.ckX, member.effStake / s.config.vpUnit⟩
-  { height, totalStake, seats := records ++ List.replicate (seatLimit - count) none }
+  { height, totalStake, seats := records ++ List.replicate (seatLimit - count) none,
+    lastFullStoreHeight := height }
+
+/-- The old generation and the absolute L2 height determine whether a store is due.
+A retry after a failed call leaves later boundaries unchanged (STAKE-4.2-7a). -/
+def fullStoreDue (s : State) (height generation : Nat) : Bool :=
+  decide (s.snapshot.lastFullStoreHeight = 0 ∨ generation ≠ s.generation ∨
+    s.snapshot.lastFullStoreHeight / storeInterval < height / storeInterval)
+
+def updateSnapshot (previous : Snapshot) (released : State) (height : Nat) (due : Bool) :
+    Snapshot :=
+  if due then buildSnapshot released height else { previous with height }
 
 /-- The decoded system call over the parent's live seats. Count first, apply sink-only
-penalties and release seats, then record the snapshot at this height. A power wider than its
-field fails the call. `systemSucceeded` means the EL committed the staking code's changes,
-including token calls and storage writes. -/
+penalties and release seats, then stamp the height. Only a full store copies the new records
+and checks their power widths. `systemSucceeded` means the EL committed the staking code's
+changes, including token calls and storage writes. -/
 def blockStartTransition (s : State) (height caller generation missBitmap : Nat)
     (systemSucceeded : Bool) : Option Result :=
   if systemSucceeded && decide (caller = systemCaller ∧ height < limit48 ∧
@@ -337,8 +350,9 @@ def blockStartTransition (s : State) (height caller generation missBitmap : Nat)
     let counted := seats.foldl (countMiss missBitmap) { s with generation }
     let (penalized, transfers) := seats.foldl penalize (counted, [])
     let released := seats.foldl releaseMissedSeat penalized
-    let snapshot := buildSnapshot released height
-    if snapshot.fits then
+    let due := fullStoreDue s height generation
+    let snapshot := updateSnapshot s.snapshot released height due
+    if !due || snapshot.fits then
       some { state := { released with snapshot }, transfers := transfers.reverse }
     else none
   else none

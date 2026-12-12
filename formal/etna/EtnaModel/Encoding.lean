@@ -27,9 +27,9 @@ def word (n : Nat) : List UInt8 := bytesBE 32 n
 def tagWord (tag : String) : List UInt8 :=
   ((tag.toList.map fun c : Char ↦ UInt8.ofNat c.toNat) ++ List.replicate 32 0).take 32
 
-/-- ENC-A-29: Solidity `abi.encode(height, blockHash, cometHash, forcedHead)`. -/
-def cutLeafPreimage (height blockHash cometHash forcedHead : Nat) : List UInt8 :=
-  word height ++ word blockHash ++ word cometHash ++ word forcedHead
+/-- ENC-A-29: Solidity `abi.encode(height, blockHash, cometHash)`. -/
+def cutLeafPreimage (height blockHash cometHash : Nat) : List UInt8 :=
+  word height ++ word blockHash ++ word cometHash
 
 /-- ENC-A-30: `abi.encodePacked(bytes32[])`, in order, with no offset or length word. -/
 def packedCutLeaves (leaves : List Hash) : List UInt8 := leaves.flatMap word
@@ -45,9 +45,9 @@ abbrev Keccak256 := List UInt8 → Fin limit256
 def KeccakBinds (keccak : Keccak256) (committed candidate : List UInt8) : Prop :=
   keccak committed = keccak candidate → committed = candidate
 
-/-- Hash of the four words of one Solidity cut leaf. -/
-def hashCutLeaf (keccak : Keccak256) (height blockHash cometHash forcedHead : Nat) : Hash :=
-  keccak (cutLeafPreimage height blockHash cometHash forcedHead)
+/-- Hash of the three words of one Solidity cut leaf. -/
+def hashCutLeaf (keccak : Keccak256) (height blockHash cometHash : Nat) : Hash :=
+  keccak (cutLeafPreimage height blockHash cometHash)
 
 /-- The outer cut hash over the inner hash of the packed bytes32 array. -/
 def hashCut (keccak : Keccak256) (generation p h : Nat) (leaves : List Hash) : Hash :=

@@ -13,7 +13,7 @@ theorem target_unsettled_valid : validUnsettled targetUnsettled = true := by dec
 theorem delay_covers_unsettled_and_evidence (config : L2Staking.Config)
     (unsettled evidenceWindow : Nat)
     (accepted : config.valid unsettled evidenceWindow = true) :
-    unsettled + 2 + evidenceWindow ≤ config.withdrawalDelay := by
+    unsettled + L2Staking.storeInterval + 1 + evidenceWindow ≤ config.withdrawalDelay := by
   simp only [L2Staking.Config.valid, decide_eq_true_eq] at accepted
   omega
 

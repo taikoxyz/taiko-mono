@@ -12,7 +12,7 @@ private def d : Hash := compressedKey 3 29
 
 private def committeeRules : Rules :=
   ⟨fun _ ↦ true, fun keys ↦ if keys = [a] then 10 else 11⟩
-private def origin : GenerationOrigin := ⟨40, 100, 200, 10, ⟨60, 1152⟩⟩
+private def origin : GenerationOrigin := ⟨40, 100, 200, 10, ⟨1152⟩⟩
 
 example : ordinaryHeadersFitOrigin origin 104 [103, 100] = true ∧
     ordinaryHeadersFitOrigin origin 104 [103, 99] = false ∧

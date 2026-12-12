@@ -54,9 +54,6 @@ structure Inbox where
   /-- Slot 285 landing records, newest first. No record is voided: only a verifier-failure
   rollback (RECOV-8-27), an upgrade outside the model, voids one. -/
   landings : List Checkpoint := []
-  /-- Slot 281: the forced inclusion queue head and tail. -/
-  fiHead : Nat := 0
-  fiTail : Nat := 0
   /-- The SignalService checkpoints that landings saved, newest first. -/
   signals : List Signal := []
   deriving DecidableEq, Repr
@@ -95,26 +92,19 @@ def recordOrigin (inbox : Inbox) (generation height l1Block timestamp : Nat) : O
 
 /-- Called after the decoded start write's authorization and start-data checks. It writes
 generation 0's origin, lastCheckpoint = (S, the start's hash) and S's slot 285 record: parent S,
-generation 0, FI head 0, the start's hash and Comet hash 0 (START-10-5b, STOR-B-9). The start
+generation 0, the start's hash and Comet hash 0 (START-10-5b, STOR-B-9). The start
 is written exactly when its hash is nonzero. -/
 def start (inbox : Inbox) (height l1Block timestamp hash : Nat) : Option Inbox :=
   if inbox.generation.isNone && hash != 0 then
     (recordOrigin inbox 0 height l1Block timestamp).map fun next ↦
       { next with checkpoint := height, checkpointHash := hash,
-                  landings := ⟨height, hash, 0, 0, 0, height⟩ :: next.landings }
+                  landings := ⟨height, hash, 0, 0, height⟩ :: next.landings }
   else none
 
 /-- `invalidateRecoveryNonce(expectedRecoveryNonce)` (RECOV-8.3-9). -/
 def invalidateRecoveryNonce (inbox : Inbox) (caller expected : Nat) : Option Inbox :=
   if caller = inbox.owner ∧ expected = inbox.recoveryNonce ∧ inbox.recoveryNonce + 1 < limit256 then
     some { inbox with recoveryNonce := inbox.recoveryNonce + 1 }
-  else none
-
-/-- The queue-tail part of `saveForcedInclusion`, which reverts until the start is written
-(START-10-5b). Entries and fees are outside this slice (`Forced.enqueue`). -/
-def saveForcedInclusion (inbox : Inbox) : Option Inbox :=
-  if inbox.generation.isSome && decide (inbox.fiTail + 1 < limit48) then
-    some { inbox with fiTail := inbox.fiTail + 1 }
   else none
 
 structure RecoveryAuthorization where
@@ -125,8 +115,7 @@ structure RecoveryAuthorization where
   deriving DecidableEq, Repr
 
 /-- The origin and nonce transition for a plain recovery, which starts the next generation
-at the Inbox's current checkpoint c. Branches that edit the FI queue or replace a verifier
-are outside this projection. -/
+at the Inbox's current checkpoint c. Verifier replacement is outside this projection. -/
 def recover (inbox : Inbox) (caller l1Block timestamp : Nat)
     (authorization : RecoveryAuthorization) : Option Inbox := do
   let generation ← inbox.generation

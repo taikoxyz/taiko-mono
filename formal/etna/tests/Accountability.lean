@@ -14,7 +14,7 @@ private def b : Hash := compressedKey 2 19
 
 private def committeeRules : Rules :=
   ⟨fun _ ↦ true, fun keys ↦ if keys = [a] then 10 else 12⟩
-private def origin : GenerationOrigin := ⟨40, 100, 200, 10, ⟨60, 1152⟩⟩
+private def origin : GenerationOrigin := ⟨40, 100, 200, 10, ⟨1152⟩⟩
 private def initial : List Member := [⟨a, 1⟩]
 private def candidate : List Member := [⟨b, 3⟩]
 
@@ -208,9 +208,9 @@ example : ∀ height, ¬ ConflictAt [left] [left] height :=
       subst xIn yIn
       exact absurd rfl differ)
 
-/-! Candidate signers. Three bonds register at 9, the block start at 10 records them, and
-decision at 10 chooses that snapshot for 12. U = 3, EW = 2 and withdrawalDelay = 7 = 3 + 2 + 2,
-so the last admissible report is at 10 + 2 + 3 + 2 - 1 = 16. -/
+/-! Three bonds register at 127. A full store records them at 128, then bond 0 exits.
+The decision at 255 still selects it for 257, exactly 129 blocks after exit. With U = 3 and
+an evidence window of 2, withdrawal first succeeds at 128 + 129 + 3 + 2 = 262. -/
 
 private def address (key : Hash) : Nat := key % 2^160
 
@@ -221,33 +221,35 @@ private def adapters : L2Staking.Adapters :=
     transfersOK := fun _ ↦ true }
 
 private def unit : Nat := 867361738
-private def config : L2Staking.Config := ⟨3, unit, unit, 1, 1, 10000, 7, 1000, 99, 9, 2500⟩
+private def config : L2Staking.Config := ⟨3, unit, unit, 1, 1, 10000, 134, 1000, 99, 9, 2500⟩
 
-private def registrations : List (Nat × L2Staking.Call) :=
-  [(9, .transaction 109 1 (.register ⟨11, 2, 11⟩ (2 * unit) 0)),
-   (9, .transaction 109 2 (.register ⟨12, 3, 12⟩ (3 * unit) 0)),
-   (9, .transaction 109 3 (.register ⟨13, 2, 13⟩ unit 0))]
+private def history : List (Nat × L2Staking.Call) :=
+  [(127, .transaction 227 1 (.register ⟨11, 2, 11⟩ (2 * unit) 0)),
+   (127, .transaction 227 2 (.register ⟨12, 3, 12⟩ (3 * unit) 0)),
+   (127, .transaction 227 3 (.register ⟨13, 2, 13⟩ unit 0)),
+   (128, .blockStart 0 0 true), (128, .transaction 228 1 (.requestExit 0)),
+   (129, .blockStart 0 0 true)]
 
 private def parent : L2Staking.State :=
-  L2Staking.runCalls adapters (L2Staking.State.empty config) registrations
+  L2Staking.runCalls adapters (L2Staking.State.empty config) history
 private def started : L2Staking.Result :=
-  { state := L2Staking.onBlockStart parent 10 L2Staking.systemCaller 0 0 true }
+  { state := L2Staking.onBlockStart parent 255 L2Staking.systemCaller 0 0 true }
 
 private def stakingRules : Rules := ⟨fun _ ↦ true, fun _ ↦ 7⟩
-private def stakingOrigin : GenerationOrigin := ⟨0, 0, 0, 7, ⟨60, 1152⟩⟩
+private def stakingOrigin : GenerationOrigin := ⟨0, 0, 0, 7, ⟨1152⟩⟩
 private def anchor : Anchor := ⟨unit, 7⟩
 private def candidateSet : List Member :=
   [⟨compressedKey 2 11, 2⟩, ⟨compressedKey 3 12, 3⟩, ⟨compressedKey 2 13, 1⟩]
 private def inputAt (height : Nat) : Option DecisionInput :=
-  if height = 10 then
+  if height = 255 then
     some ⟨L2StakingProtocol.snapshotWords started.state.snapshot, anchor, [compressedKey 2 5]⟩
   else none
 
 -- The deployment bound holds at EW = 2 and fails at EW = 3.
 example : config.valid 3 2 = true ∧ config.valid 3 3 = false := by decide +kernel
-example : L2Staking.blockStartTransition parent 10 L2Staking.systemCaller 0 0 true =
+example : L2Staking.blockStartTransition parent 255 L2Staking.systemCaller 0 0 true =
     some started := by decide +kernel
-example : usableCandidate stakingRules 10 anchor.minTotalStake
+example : usableCandidate stakingRules 255 anchor.minTotalStake
     (L2StakingProtocol.snapshotWords started.state.snapshot) = some candidateSet := by
   decide +kernel
 
@@ -257,53 +259,57 @@ private theorem canonical : CanonicalRegistration adapters address := by
 
 private theorem paysOut : PaysOut adapters := fun _ _ ↦ rfl
 
-/-- The member with key prefix 2 and x 11 exits at 10. -/
-private def exitCalls : List (Nat × L2Staking.Call) := [(10, .transaction 110 1 (.requestExit 0))]
-private def exited : L2Staking.State := L2Staking.runCalls adapters started.state exitCalls
+-- The exit already cleared the live seat. Only the next boundary removes its stored power.
+example : (L2Staking.seatOfBond started.state 0, started.state.snapshot.lastFullStoreHeight,
+    started.state.snapshot.height, started.state.snapshot.totalStake,
+    (L2Staking.onBlockStart started.state 256 L2Staking.systemCaller 0 0 true).snapshot.totalStake)
+    = (none, 128, 255, 6 * unit, 4 * unit) := by decide +kernel
+
 private def report (height : Nat) : L2Staking.Context := ⟨height, 100 + height, 5, false⟩
 private def voteAt (round : Nat) (hash : Hash) : L2Staking.Vote :=
-  ⟨2, 12, round, ⟨some hash, 1, some 900⟩, 0, 0, 0⟩
+  ⟨2, 257, round, ⟨some hash, 1, some 900⟩, 0, 0, 0⟩
 private def slash (round : Nat) : L2Staking.Action :=
   .slashDoubleSign 0 (voteAt 0 741) (voteAt round 742) 11 11
 
--- Theorem 3's premises hold together, and at report height 16 its window applies to the
--- exited member: the bond is still registered and unwithdrawn.
-example : ∃ held, L2Staking.bondAt exited 0 = some held ∧ held.withdrawn = false := by
-  obtain ⟨-, -, signers⟩ := candidate_double_sign_slashable (origin := stakingOrigin)
-    (originKeys := [compressedKey 2 5]) (inputAt := inputAt) (unsettled := 3)
-    (evidenceWindow := 2) (parent := parent) (started := started) (decided := 10)
-    (generation := 0) (missBitmap := 0) (anchor := anchor)
+-- At the end of the window the exited member is still registered and unwithdrawn.
+example : ∃ held, L2Staking.bondAt started.state 0 = some held ∧ held.withdrawn = false ∧
+    257 ≤ held.exitHeight + 129 := by
+  obtain ⟨-, -, _, _, -, -, -, -, signers⟩ := candidate_double_sign_slashable
+    (origin := stakingOrigin) (originKeys := [compressedKey 2 5]) (inputAt := inputAt)
+    (unsettled := 3) (evidenceWindow := 2) (parent := parent) (started := started)
+    (decided := 255) (generation := 0) (missBitmap := 0) (anchor := anchor)
     (fallbackKeys := [compressedKey 2 5]) (members := candidateSet) (rules := stakingRules)
-    canonical paysOut ⟨config, registrations, rfl⟩ (by decide +kernel) (by decide +kernel)
-    (by decide) rfl (by decide) (by decide +kernel)
+    canonical paysOut ⟨config, history, rfl, by decide +kernel, by decide +kernel⟩
+    (by decide +kernel) (by decide +kernel) (by decide) rfl (by decide) (by decide +kernel)
   obtain ⟨-, id, -, -, registered, -, -, -, run⟩ := signers _ List.mem_cons_self
   have first : L2Staking.bondForKey started.state (address (compressedKey 2 11)) = some 0 := by
     decide +kernel
   rw [first] at registered
   cases registered
-  obtain ⟨held, heldAt, unwithdrawn, -, -⟩ :=
-    run exitCalls (report 16) (by decide) (by decide) rfl
-  exact ⟨held, heldAt, unwithdrawn⟩
+  obtain ⟨held, heldAt, unwithdrawn, last, -, -⟩ :=
+    run [] (report 261) (by decide) (by decide) rfl
+  exact ⟨held, heldAt, unwithdrawn, last⟩
 
--- At 16, the last admissible height, the report takes all principal: the bounty and the rest
--- to the sink. The owner's withdrawal at 16 is still rejected.
-example : (L2Staking.bondAt exited 0).map L2Staking.Bond.exitHeight = some 10 := by
+-- At 261, the last guaranteed height, the report takes all principal: the bounty and the rest
+-- to the sink. The owner's withdrawal at 261 is still rejected.
+example : (L2Staking.bondAt started.state 0).map L2Staking.Bond.exitHeight = some 128 := by
   decide +kernel
-example : (L2Staking.execute exited adapters (report 16) (slash 0)).map (fun result ↦
+example : (L2Staking.execute started.state adapters (report 261) (slash 0)).map (fun result ↦
       ((L2Staking.bondAt result.state 0).map L2Staking.Bond.effStake,
         L2Staking.paidOut result.transfers, result.transfers)) =
     some (some 0, 2 * unit, [.pay 5 173472347, .pay 99 1561251129]) := by decide +kernel
-example : L2Staking.execute exited adapters ⟨16, 116, 1, false⟩ (.withdraw 0 1) = none := by
+example : L2Staking.execute started.state adapters ⟨261, 361, 1, false⟩ (.withdraw 0 1) = none := by
   decide +kernel
 
--- One block too late: at 17 the owner withdraws first and the report is rejected.
-private def withdrawnAt17 : L2Staking.State :=
-  L2Staking.runCalls adapters exited [(17, .transaction 117 1 (.withdraw 0 1))]
-example : (L2Staking.bondAt withdrawnAt17 0).map L2Staking.Bond.withdrawn = some true ∧
-    L2Staking.execute withdrawnAt17 adapters (report 17) (slash 0) = none := by decide +kernel
+-- One block too late: at 262 the owner withdraws first and the report is rejected.
+private def withdrawnAt262 : L2Staking.State :=
+  L2Staking.runCalls adapters started.state [(262, .transaction 362 1 (.withdraw 0 1))]
+example : (L2Staking.bondAt withdrawnAt262 0).map L2Staking.Bond.withdrawn = some true ∧
+    L2Staking.execute withdrawnAt262 adapters (report 262) (slash 0) = none := by decide +kernel
 
 -- Cross-round evidence, rounds 0 and 1, is rejected.
-example : L2Staking.execute exited adapters (report 16) (slash 1) = none := by decide +kernel
+example : L2Staking.execute started.state adapters (report 261) (slash 1) = none := by
+  decide +kernel
 
 /-- Guest votes reported field for field, with the vote key's address as the signature. -/
 private def encode : Option BlockId → L2Staking.VoteBlockId
@@ -325,15 +331,42 @@ private theorem encode_injective : ∀ {x y : Option BlockId}, encode x = encode
 private theorem reports : ReportsVotes verify chainId 0 address adapters.recoverVote reportOf :=
   ⟨fun _ _ ↦ ⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ _ _ same ↦ encode_injective same⟩
 
--- The evidence link's premises hold together: the guest pair of `compressedKey 2 11` at 12,
+-- The evidence link's premises hold together: the guest pair of `compressedKey 2 11` at 257,
 -- reported, passes `doubleSign` against bond 0.
 private def guestVote (hash : Hash) : Vote :=
-  ⟨compressedKey 2 11, 2, 12, 0, some ⟨hash, 1, 900⟩, 92, [38]⟩
-example : L2Staking.doubleSign exited adapters 0 (reportOf (guestVote 741)).vote
+  ⟨compressedKey 2 11, 2, 257, 0, some ⟨hash, 1, 900⟩, 92, [38]⟩
+example : L2Staking.doubleSign started.state adapters 0 (reportOf (guestVote 741)).vote
     (reportOf (guestVote 742)).vote (reportOf (guestVote 741)).signature
     (reportOf (guestVote 742)).signature = true :=
   double_sign_reported reports
     ⟨rfl, rfl, Or.inr rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩ (by decide)
     (by decide +kernel) (by decide +kernel)
+
+-- LIMIT-12-19 and RECOV-8-21. A slash after the store in 128 leaves the key with a third
+-- of the power for 130. If that key stops signing, recovery at 129 has no eligible target
+-- for a forfeiture. The new generation's first full store already excludes the key.
+private def afterSlash : L2Staking.State :=
+  let registrations := [11, 12, 13, 14, 15].map fun x ↦
+    (127, L2Staking.Call.transaction 227 x
+      (.register ⟨x, 2, x⟩ (if x = 11 then 2 * unit else unit) 0))
+  let evidence := L2Staking.Action.slashDoubleSign 0
+    { voteAt 0 741 with height := 127 } { voteAt 0 742 with height := 127 } 11 11
+  L2Staking.runCalls adapters (L2Staking.State.empty { config with nMax := 5 })
+    (registrations ++ [(128, .blockStart 0 0 true), (128, .transaction 228 5 evidence)])
+
+private def remaining : List Member := [12, 13, 14, 15].map fun x ↦ ⟨compressedKey 2 x, 1⟩
+private def beforeHalt : List Member := ⟨compressedKey 2 11, 2⟩ :: remaining
+private def atRecovery : L2Staking.State :=
+  let checkpoint := L2Staking.onBlockStart afterSlash 129 L2Staking.systemCaller 0 0 true
+  L2Staking.onBlockStart checkpoint 130 L2Staking.systemCaller 1 0 true
+
+example : decision stakingRules 128 (L2StakingProtocol.snapshotWords afterSlash.snapshot)
+      anchor [a] = some beforeHalt ∧
+    3 * votingPower remaining = 2 * votingPower beforeHalt ∧
+    (L2Staking.bondAt atRecovery 0).map L2Staking.Bond.effStake = some 0 ∧
+    L2Staking.execute atRecovery adapters ⟨130, 230, config.dao, false⟩
+      (.forfeit 0 777 300) = none ∧
+    usableCandidate stakingRules 130 unit (L2StakingProtocol.snapshotWords atRecovery.snapshot) =
+      some remaining := by decide +kernel
 
 end Etna.AccountabilityRegression

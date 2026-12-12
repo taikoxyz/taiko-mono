@@ -45,9 +45,9 @@ class LibraryGraphTests(unittest.TestCase):
             self.assertTrue((ROOT/f'{library}.lean').exists(), library)
 
     def test_model_importing_proofs_rejected(self):
-        errors = self.errors(lambda r: edit(r/'EtnaModel/Common.lean', 'import Init', 'import Init\nimport EtnaProofs.Forced'))
+        errors = self.errors(lambda r: edit(r/'EtnaModel/Common.lean', 'import Init', 'import Init\nimport EtnaProofs.Encoding'))
         self.assertIn('EtnaModel/Common.lean:2: EtnaModel may import only Init, Std and EtnaModel; '
-                      '`EtnaProofs.Forced` is not allowed', errors)
+                      '`EtnaProofs.Encoding` is not allowed', errors)
 
     def test_theorem_in_model_rejected(self):
         def mutate(root):
@@ -102,9 +102,9 @@ class LibraryGraphTests(unittest.TestCase):
         self.assertIn('EtnaProofs/Orphan.lean: not imported from EtnaProofs.lean', errors)
 
     def test_lint_reports_graph_errors(self):
-        errors = self.errors(lambda r: edit(r/'EtnaModel/Common.lean', 'import Init', 'import Init\nimport EtnaProofs.Forced'),
+        errors = self.errors(lambda r: edit(r/'EtnaModel/Common.lean', 'import Init', 'import Init\nimport EtnaProofs.Encoding'),
                              LINT.lint)
-        self.assertIn('`EtnaProofs.Forced` is not allowed', errors)
+        self.assertIn('`EtnaProofs.Encoding` is not allowed', errors)
 
     def test_audit_library_list_matches(self):
         # scripts/EtnaAudit.lean enumerates package modules by these library prefixes, and checks

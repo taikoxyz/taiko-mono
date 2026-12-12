@@ -527,7 +527,7 @@ class PackageCheckTests(unittest.TestCase):
         source = ('import Lean\nimport EtnaModel\nrun_elab Lean.addDecl (.thmDecl { name := `Etna.Design.Common.ghost, '
                   'levelParams := [], type := Lean.mkConst ``True, value := Lean.mkConst ``True.intro })\n')
         ghost = {**SOURCED, 'declaration': 'Etna.Design.Common.ghost',
-                 'module': 'EtnaProofs.Forced', 'type': 'True', 'role': 'constant'}
+                 'module': 'EtnaProofs.Encoding', 'type': 'True', 'role': 'constant'}
         self.rejected(self.package(source, MANIFEST['theorems']+[ghost]), 'manifest module mismatch')
 
     def test_declarations_outside_etna_namespace_rejected(self):
@@ -600,10 +600,10 @@ class FreshReplayTests(unittest.TestCase):
             (root/'Helper.lean').write_text(
                 'import Lean\nset_option debug.skipKernelTC true in\nrun_elab Lean.addDecl (.thmDecl { name := `Helper.bad, '
                 'levelParams := [], type := Lean.mkConst ``False, value := Lean.mkConst ``True.intro })\n')
-            proofs = root/'EtnaProofs/Forced.lean'
-            edit(proofs, 'import EtnaModel.Forced', 'import Helper\nimport EtnaModel.Forced')
-            proofs.write_text(proofs.read_text()+'\nnamespace Etna.Design.Forced\n'
-                              'theorem pwned : False := Helper.bad\nend Etna.Design.Forced\n')
+            proofs = root/'EtnaProofs/Bridge.lean'
+            edit(proofs, 'import EtnaModel.Bridge', 'import Helper\nimport EtnaModel.Bridge')
+            proofs.write_text(proofs.read_text()+'\nnamespace Etna.Design.Bridge\n'
+                              'theorem pwned : False := Helper.bad\nend Etna.Design.Bridge\n')
             self.assertTrue(LINT.lint(root))
             AUDIT.run(['lake', 'build', 'Helper', *AUDIT.GRAPH.declared_libraries(root)], cwd=root)
             plain = subprocess.run(['lake', 'env', 'leanchecker', 'EtnaProofs'], cwd=root, capture_output=True)

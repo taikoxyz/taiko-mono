@@ -26,7 +26,7 @@ func (s *ProofSubmitter) inSP1ProofShare(proposalID *big.Int) bool {
 // of the cycle. It only applies while a cycle mixes both proof types and no other mode
 // overrides the RISC0/SP1 selection.
 func (s *ProofSubmitter) endsProofShareRun(proposalID uint64, proofType proofProducer.ProofType) bool {
-	if s.forceSP1Proof || s.forceSGXProof || s.zkOnlyProofs ||
+	if s.forceSP1Proof || s.forceSGXProof ||
 		s.sp1ProofPercentage == 0 || s.sp1ProofPercentage >= SP1ProofShareCycle {
 		return false
 	}

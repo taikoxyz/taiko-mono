@@ -25,14 +25,20 @@ theorem valid_miss_parameters (config : Config) (unsettled evidenceWindow : Nat)
   simp only [Config.valid, decide_eq_true_eq] at accepted
   omega
 
-/-- A successful block start records the snapshot of the state it leaves at its height, which
-fits 48 bits, with one record for each of the 128 seat numbers (STAKE-4.2-7). -/
+/-- A successful block start stamps H. A full store captures all 128 seats after penalties
+and releases. Otherwise only the height changes. Even a late retry cannot let H select a
+snapshot more than 127 blocks old (STAKE-4.2-7, STAKE-4.2-7a). -/
 theorem successful_block_start_snapshot {s : State} {height caller generation missBitmap : Nat}
     {systemSucceeded : Bool} {result : Result}
     (ok : blockStartTransition s height caller generation missBitmap systemSucceeded =
       some result) :
-    result.state.snapshot.height = height ∧ result.state.snapshot.seats.length = seatLimit ∧
-      result.state.snapshot = buildSnapshot result.state height ∧ height < limit48 := by
+    result.state.snapshot.height = height ∧ height < limit48 ∧
+      (0 < height → 0 < result.state.snapshot.lastFullStoreHeight) ∧
+      height < result.state.snapshot.lastFullStoreHeight + storeInterval ∧
+      (if fullStoreDue s height generation then
+        result.state.snapshot = buildSnapshot result.state height ∧
+          result.state.snapshot.seats.length = seatLimit
+       else result.state.snapshot = { s.snapshot with height }) := by
   unfold blockStartTransition at ok
   split at ok
   next checks =>
@@ -40,8 +46,19 @@ theorem successful_block_start_snapshot {s : State} {height caller generation mi
     dsimp only at ok
     split at ok
     · cases Option.some.inj ok
-      refine ⟨rfl, ?_, rfl, checks.2.2.1⟩
-      simp [buildSnapshot, Nat.add_sub_of_le (Nat.min_le_right _ _)]
+      cases due : fullStoreDue s height generation with
+      | true =>
+        refine ⟨rfl, checks.2.2.1, id,
+          Nat.lt_add_of_pos_right (by decide : 0 < storeInterval), rfl, ?_⟩
+        simp [updateSnapshot, buildSnapshot, Nat.add_sub_of_le (Nat.min_le_right _ _)]
+      | false =>
+        unfold fullStoreDue at due
+        have within := of_decide_eq_false due
+        refine ⟨rfl, checks.2.2.1, fun _ ↦ Nat.pos_of_ne_zero (fun h ↦ within (.inl h)),
+          ?_, rfl⟩
+        show height < s.snapshot.lastFullStoreHeight + storeInterval
+        unfold storeInterval at within ⊢
+        omega
     · cases ok
   · cases ok
 
@@ -947,7 +964,7 @@ private theorem blockStart_spec {adapters : Adapters} {s : State}
       paidIn result.transfers = 0 ∧
       (∀ seat occupant, liveSeat result.state seat = some occupant →
         occupant.misses < s.config.missReleaseLimit) ∧
-      SnapshotOK result.state := by
+      (SnapshotOK s → SnapshotOK result.state) := by
   unfold blockStartTransition at started
   split at started
   next checks =>
@@ -982,7 +999,7 @@ private theorem blockStart_spec {adapters : Adapters} {s : State}
         release_fold _ penalizedCore s.config.nMax
       refine ⟨core_frame releasedCore rfl rfl rfl, releasedConfig.trans penalizedConfig,
         kept_trans penalizedKept releasedKept, fun bounded ↦ ?_, ?_,
-        fun seat occupant live ↦ ?_, fun member listed ↦ ?_⟩
+        fun seat occupant live ↦ ?_, fun previous member listed ↦ ?_⟩
       · rw [paidOut_reverse]
         show _ + principal (List.foldl releaseMissedSeat _ _) = _
         rw [releasedStake]
@@ -993,7 +1010,13 @@ private theorem blockStart_spec {adapters : Adapters} {s : State}
         rw [releasedCore.size, releasedConfig, penalizedConfig] at below
         rw [← penalizedConfig]
         exact releasedMisses seat occupant below live
-      · simp only [Snapshot.fits, List.all_eq_true] at fits
+      · cases due : fullStoreDue s height generation
+        · simp only [due, updateSnapshot, Bool.false_eq_true, ite_false] at listed
+          rw [releasedConfig, penalizedConfig]
+          exact previous member listed
+        simp only [due, updateSnapshot, ite_true] at listed
+        simp only [due, Bool.not_true, Bool.false_or, updateSnapshot, ite_true, Snapshot.fits,
+          List.all_eq_true] at fits
         have fitsMember := fits (some member) listed
         simp only [Option.all_some, decide_eq_true_eq] at fitsMember
         refine ⟨?_, fitsMember⟩
@@ -1042,7 +1065,7 @@ private theorem call_spec {adapters : Adapters} {s : State} (call : Nat × Call)
       obtain ⟨resultCore, config, kept, balance, received, misses, snapshot⟩ :=
         blockStart_spec core started
       refine ⟨resultCore, config, grows_of_kept kept, fun bounded ↦ ?_,
-        fun _ seat occupant live ↦ Or.inr (config ▸ misses seat occupant live), fun _ ↦ snapshot⟩
+        fun _ seat occupant live ↦ Or.inr (config ▸ misses seat occupant live), snapshot⟩
       rw [received, balance bounded.2.2]
       omega
   | transaction timestamp caller action =>

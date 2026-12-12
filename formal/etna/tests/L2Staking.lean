@@ -8,7 +8,7 @@ namespace L2StakingTests
 -- Small balances keep the seat and rounding cases readable. Validate deployment units separately.
 def config : Config := ⟨2, 10, 3, 2, 5, 2000, 5, 2000, 99, 9, 2500⟩
 def deployment : Config :=
-  { config with minStake := 10^24, vpUnit := 867361738, withdrawalDelay := 12 }
+  { config with minStake := 10^24, vpUnit := 867361738, withdrawalDelay := 139 }
 
 example : deployment.valid 5 5 = true := by decide +kernel
 example : deployment.valid 5 6 = false := by decide +kernel
@@ -79,10 +79,15 @@ example : (balance penalized 1, seatForKey penalized 102, misses penalized 1) =
     (some 21, some 1, some 2) := by decide +kernel
 example : (blockStartTransition firstMiss 21 systemCaller 2 3 true).map Result.transfers =
     some [.pay 99 3, .pay 99 6] := by decide +kernel
-example : (penalized.snapshot.height, penalized.snapshot.totalStake,
-    penalized.snapshot.seats.length, penalized.snapshot.seats[0]?, penalized.snapshot.seats[127]?) =
-    (21, 21, 128, some none, some none) := by decide +kernel
-example : penalized.snapshot.members = [(1, ⟨3, 1002, 7⟩)] := by decide +kernel
+example : penalized.snapshot = { firstMiss.snapshot with height := 21 } := by decide +kernel
+
+-- The same misses at an absolute boundary take effect in that call's full store.
+def boundaryPenalty : State := start (start both 127 3) 128 3
+example : (boundaryPenalty.snapshot.height, boundaryPenalty.snapshot.totalStake,
+    boundaryPenalty.snapshot.seats.length, boundaryPenalty.snapshot.seats[0]?,
+    boundaryPenalty.snapshot.seats[127]?) = (128, 21, 128, some none, some none) := by
+  decide +kernel
+example : boundaryPenalty.snapshot.members = [(1, ⟨3, 1002, 7⟩)] := by decide +kernel
 example : onBlockStart firstMiss 21 systemCaller 3 3 false = firstMiss := by decide +kernel
 example : onBlockStart firstMiss 21 1 3 3 true = firstMiss := by decide +kernel
 
@@ -95,19 +100,19 @@ example : (balance (start penalized 22 0) 1, misses (start penalized 22 0) 1) =
     (some 21, some 0) := by decide +kernel
 example : misses (onBlockStart penalized 22 systemCaller 3 0 false) 1 = some 2 := by decide +kernel
 
--- Release at a nonmultiple removes the whole stake from the snapshot without taking a payment.
+-- Release between stores clears the live seat without taking a payment or changing its record.
 def released : State := start fourthMiss 24 2
 
 example : (balance released 1, (bondAt released 1).map Bond.exitHeight,
     seatForKey released 102, misses released 1, released.snapshot.totalStake) =
-    (some 16, some noExit, none, none, 0) := by decide +kernel
+    (some 16, some noExit, none, none, 38) := by decide +kernel
 example : (blockStartTransition fourthMiss 24 systemCaller 2 2 true).map Result.transfers =
     some [] := by decide +kernel
 example : (balance (start fourthMiss 24 0) 1, misses (start fourthMiss 24 0) 1) =
     (some 16, some 0) := by decide +kernel
 
 -- At a shared threshold the payment is still due. A positive top-up reseats the eligible
--- bond immediately, but the frozen snapshot changes only at the next block start.
+-- bond immediately, but the stored records and total wait for a full store.
 def sameLimit : State := { firstMiss with config := { config with missReleaseLimit := 2 } }
 def sameLimitReleased : State := start sameLimit 21 2
 def releasedTopUp : State := after released (atBlock 24 2) (.topUp 1 1)
@@ -115,10 +120,12 @@ def releasedTopUp : State := after released (atBlock 24 2) (.topUp 1 1)
 example : (blockStartTransition sameLimit 21 systemCaller 2 2 true).map Result.transfers =
     some [.pay 99 6] := by decide +kernel
 example : (balance sameLimitReleased 1, seatForKey sameLimitReleased 102,
-    sameLimitReleased.snapshot.members) = (some 21, none, [(0, ⟨2, 1001, 3⟩)]) := by decide +kernel
+    sameLimitReleased.snapshot.members) = (some 21, none, firstMiss.snapshot.members) := by
+  decide +kernel
 example : (balance releasedTopUp 1, seatForKey releasedTopUp 102, misses releasedTopUp 0,
-    releasedTopUp.snapshot.totalStake, (start releasedTopUp 25 0).snapshot.totalStake) =
-    (some 17, some 0, some 0, 0, 17) := by decide +kernel
+    releasedTopUp.snapshot.totalStake, (start releasedTopUp 25 0).snapshot.totalStake,
+    (start releasedTopUp 128 0).snapshot.totalStake) =
+    (some 17, some 0, some 0, 38, 38, 17) := by decide +kernel
 
 -- Topping up an occupied seat keeps its miss count. A seatless bond readmits only at the
 -- minimum and needs a vacancy in that same call. The new occupant starts at zero misses.
@@ -133,7 +140,7 @@ example : (balance shortTopUp 0, seatForKey shortTopUp 101) = (some 9, none) := 
 example : (seatForKey reseated 101, bondInSeat reseated 0, misses reseated 0) =
     (some 0, some 0, some 0) := by decide +kernel
 example : reseated.snapshot = penalized.snapshot := by decide +kernel
-example : (start reseated 22 0).snapshot.members =
+example : (start reseated 128 0).snapshot.members =
     [(0, ⟨2, 1001, 3⟩), (1, ⟨3, 1002, 7⟩)] := by decide +kernel
 example : (bondForKey filled 103, seatForKey filled 103, misses filled 0) =
     (some 2, some 0, some 0) := by decide +kernel
@@ -148,8 +155,9 @@ def withdrawn : State := after exited (atBlock 26 2) (.withdraw 1 4)
 
 example : (seatOfBond exited 1, bondInSeat exited 1, exited.snapshot) =
     (none, none, penalized.snapshot) := by decide +kernel
-example : ((start exited 22 2).snapshot.members, misses (start exited 22 2) 1) =
-    ([], none) := by decide +kernel
+example : ((start exited 22 2).snapshot.members, misses (start exited 22 2) 1,
+    (start exited 128 0).snapshot.members) = (firstMiss.snapshot.members, none, []) := by
+  decide +kernel
 example : execute exited auth (atBlock 22 2) (.topUp 1 1) = none := by decide +kernel
 example : execute exited auth (atBlock 25 2) (.withdraw 1 4) = none := by decide +kernel
 example : execute exited auth (atBlock 26 4) (.withdraw 1 4) = none := by decide +kernel
@@ -160,6 +168,28 @@ example : bondAt withdrawn 1 = some {
   by decide +kernel
 example : bondForKey withdrawn 102 = some 1 := by decide +kernel
 example : execute withdrawn auth (atBlock 26 2) (.register keyB 11 2) = none := by decide +kernel
+
+-- The boundary call and the first retry fail. The store at 130 copies the latest live
+-- seats. The next boundary stays at 256 even if another call fails in between.
+def failed128 : State := onBlockStart released 128 systemCaller 2 0 false
+def failed129 : State := onBlockStart failed128 129 systemCaller 2 0 false
+def retried : State := start (after failed129 (atBlock 129 2) (.topUp 1 1)) 130 0
+def resumed : State := start (onBlockStart retried 140 systemCaller 2 0 false) 141 0
+
+example : (failed129.snapshot.height, retried.snapshot.height, retried.snapshot.totalStake,
+    retried.snapshot.lastFullStoreHeight) = (24, 130, 17, 130) := by decide +kernel
+example : (resumed.snapshot.height, resumed.snapshot.lastFullStoreHeight,
+    (start resumed 255 0).snapshot.lastFullStoreHeight,
+    (start resumed 256 0).snapshot.lastFullStoreHeight) = (141, 130, 130, 256) := by decide +kernel
+
+-- Recovery refreshes the store on its first success, including at 127 just before 128.
+def recovered : State := onBlockStart firstMiss 127 systemCaller 3 0 true
+def failedRecovery : State := onBlockStart boundaryPenalty 140 systemCaller 3 0 false
+example : (recovered.snapshot.lastFullStoreHeight,
+    (onBlockStart recovered 128 systemCaller 3 0 true).snapshot.lastFullStoreHeight,
+    failedRecovery.generation,
+    (onBlockStart failedRecovery 141 systemCaller 3 0 true).snapshot.lastFullStoreHeight) =
+    (127, 128, 2, 141) := by decide +kernel
 
 -- Evidence may be historical. The part-set header is part of the signed block identity.
 def voteA : Vote := ⟨2, 18, 1, ⟨some 71, 2, some 72⟩, -1, 10, 1⟩

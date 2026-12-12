@@ -7,16 +7,16 @@ with the L1 Bridge, whose SignalService holds exactly the checkpoints the Inbox 
 namespace Etna.Design.Funds
 open Land L2StakingProtocol SignalService
 
-/-- The slot 285 record the start write leaves at S: the start's hash, Comet hash 0, FI head 0,
+/-- The slot 285 record the start write leaves at S: the start's hash, Comet hash 0,
 generation 0 and parent S (START-10-5b, STOR-B-9). -/
 def startRecord (genesisHeight startHash : Nat) : Checkpoint :=
-  ⟨genesisHeight, startHash, 0, 0, 0, genesisHeight⟩
+  ⟨genesisHeight, startHash, 0, 0, genesisHeight⟩
 
-/-- The slot 285 record a landing of `st` leaves with actual parent c (6.1 step 7): its terminal
-height, EL hash and Comet hash, its FI head and its generation. -/
+/-- The slot 285 record a landing of `st` leaves with actual parent c (6.1 step 6): its terminal
+height, EL hash, Comet hash and generation. -/
 def landedRecord (st : Statement) (parent : Nat) : Checkpoint :=
   ⟨st.input.lastHeight, st.input.lastBlockHash, st.input.lastCometHash,
-    st.input.forcedInclusionHead, st.generation, parent⟩
+    st.generation, parent⟩
 
 /-- The SignalService checkpoint a landing of `st` saves: its terminal height, EL hash and state
 root. -/
