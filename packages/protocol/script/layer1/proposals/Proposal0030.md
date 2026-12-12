@@ -190,10 +190,13 @@ What integrators and operators will notice:
 Two rules for every later bridged-token implementation, which the forwarder relies on:
 
 1. `OwnableUpgradeable._owner` stays at storage slot 51, where every bridged token has had it
-   since genesis (see the `*_Layout.sol` files).
-2. No function shares a selector with the forwarder's `beacon()`, `proxiableUUID()`,
-   `upgradeTo(address)` or `upgradeToAndCall(address,bytes)`; such a function would be unreachable
-   through a forwarded token.
+   since genesis (see the `*_Layout.sol` files). The forwarder authorizes a per-token upgrade by
+   reading that slot, so an implementation that kept anything else there would give the upgrade,
+   and with it the token, to whichever address that value names. Check this on the layout file
+   of every new implementation before a vault names it.
+2. No function shares a selector with the forwarder's `beacon()`, `checkBeacon(address)`,
+   `proxiableUUID()`, `upgradeTo(address)` or `upgradeToAndCall(address,bytes)`; such a function
+   would be unreachable through a forwarded token.
 
 ## Upgrade Safety
 

@@ -32,7 +32,9 @@ import { StorageSlot } from "@openzeppelin/contracts/utils/StorageSlot.sol";
 ///
 /// What the forwarder relies on:
 /// - every bridged token implementation keeps OpenZeppelin's `OwnableUpgradeable._owner` at
-///   storage slot 51, where all of them have had it since genesis (see the `*_Layout.sol` files);
+///   storage slot 51, where all of them have had it since genesis (see the `*_Layout.sol` files).
+///   An implementation that kept anything else there would give the per-token upgrade, and so
+///   the token, to whichever address that value names;
 /// - the beacon keeps answering `implementation()` with a deployed bridged token implementation.
 ///   While it does not, every forwarded call reverts.
 /// @custom:security-contact security@taiko.xyz
