@@ -104,10 +104,11 @@ abstract contract ForwarderForwardingTests is ForwarderKit {
         assertTrue(success, "beacon() reverted");
         assertEq(viewed, abi.encode(_vault()));
 
-        // A call that changes the token does not get through a staticcall.
+        // A call that changes the token does not get through a staticcall. The attempt burns
+        // the gas it is given.
         bytes memory state = _state(token);
         vm.prank(calls[0].caller);
-        (success,) = token.staticcall(calls[0].data);
+        (success,) = token.staticcall{ gas: 200_000 }(calls[0].data);
         assertFalse(success, "transfer under staticcall");
         assertEq(_state(token), state);
     }
