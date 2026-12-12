@@ -64,6 +64,12 @@ func (p *Prover) EncodedSignalProof(ctx context.Context,
 
 	err = params.Caller.CallContext(ctx, &ethProof, "eth_getProof", params.SignalServiceAddress,
 		[]string{common.Bytes2Hex(params.Key[:])}, blockRef)
+
+	slots := ethProof.StorageProof
+	if err == nil && (len(slots) != 1 || new(big.Int).SetBytes(slots[0].Value).Sign() == 0) {
+		err = errors.New("missing or empty signal storage proof")
+	}
+
 	if err != nil {
 		// An anchor can outlive the source RPC's proof history.
 		if pinned {
@@ -73,17 +79,13 @@ func (p *Prover) EncodedSignalProof(ctx context.Context,
 		return nil, errors.Wrap(err, "eth_getProof")
 	}
 
-	if len(ethProof.StorageProof) != 1 || new(big.Int).SetBytes(ethProof.StorageProof[0].Value).Sign() == 0 {
-		return nil, errors.New("missing or empty signal storage proof")
-	}
-
 	encodedSignalProof, err := encoding.EncodeHopProofs([]encoding.HopProof{{
 		BlockID:      params.BlockID,
 		ChainID:      params.ChainID.Uint64(),
 		RootHash:     block.Root(),
 		CacheOption:  0,
 		AccountProof: ethProof.AccountProof,
-		StorageProof: ethProof.StorageProof[0].Proof,
+		StorageProof: slots[0].Proof,
 	}})
 	if err != nil {
 		return nil, errors.Wrap(err, "encoding.EncodeHopProofs")

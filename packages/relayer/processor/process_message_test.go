@@ -1196,14 +1196,20 @@ func TestProcessMessageRebuildsAStaleProof(t *testing.T) {
 
 type recordingCaller struct {
 	mock.Caller
-	blocks []any
-	err    error
+	blocks  []any
+	err     error
+	storage []proof.StorageResult
 }
 
 func (c *recordingCaller) CallContext(ctx context.Context, result any, method string, args ...any) error {
 	c.blocks = append(c.blocks, args[2])
 	if c.err != nil {
 		return c.err
+	}
+
+	if c.storage != nil {
+		result.(*proof.StorageProof).StorageProof = c.storage
+		return nil
 	}
 
 	return c.Caller.CallContext(ctx, result, method, args...)
@@ -1240,12 +1246,21 @@ func TestEtnaSignalProof(t *testing.T) {
 	require.ErrorIs(t, err, proof.ErrProofUnavailable)
 	assert.True(t, isTransientProcessMessageError(err))
 
+	// A re-included transaction can move beyond the current anchor.
+	caller.err = nil
+	for _, storage := range [][]proof.StorageResult{{}, {{Value: proof.Bytes{0}}}} {
+		caller.storage = storage
+		_, err = p.generateEncodedSignalProof(ctx, event)
+		require.ErrorIs(t, err, proof.ErrProofUnavailable)
+	}
+
 	// The destination still agrees with its own header after a source reorg.
+	caller.storage = nil
 	other := common.HexToHash("0xff")
 	d.head.ParentBeaconRoot, d.root = &other, other.Bytes()
 	_, err = p.generateEncodedSignalProof(ctx, event)
 	require.ErrorIs(t, err, proof.ErrProofUnavailable)
-	assert.Len(t, caller.blocks, 2)
+	assert.Len(t, caller.blocks, 4)
 }
 
 func TestFailedClaimOnlyRetriesStaleRoots(t *testing.T) {
