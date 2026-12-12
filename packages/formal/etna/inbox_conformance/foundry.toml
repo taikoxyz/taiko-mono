@@ -1,0 +1,21 @@
+[profile.default]
+src = "empty"
+test = "test"
+libs = []
+out = "/tmp/scratch/out"
+cache_path = "/tmp/scratch/cache"
+solc = "/tmp/solc"
+evm_version = "osaka"
+optimizer = true
+optimizer_runs = 200
+offline = true
+ffi = false
+fs_permissions = []
+auto_detect_remappings = false
+remappings = [
+    "src/=protocol/",
+    "forge-std/=deps/forge-std/src/",
+    "@optimism/=deps/optimism/",
+    "@openzeppelin/=deps/@openzeppelin/",
+    "@openzeppelin-upgrades/contracts/=deps/@openzeppelin/contracts-upgradeable/",
+]

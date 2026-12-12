@@ -1,0 +1,87 @@
+name: Etna Native CometBFT Contracts
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "packages/formal/etna/native_comet/**"
+      - "packages/formal/etna/source.json"
+      - "packages/protocol/docs/etna/SPEC.md"
+      - ".github/workflows/formal-etna-native--test.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/formal/etna/native_comet/**"
+      - "packages/formal/etna/source.json"
+      - "packages/protocol/docs/etna/SPEC.md"
+      - ".github/workflows/formal-etna-native--test.yml"
+
+concurrency:
+  group: etna-native-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    name: Native update delay and median contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - name: Native evidence gate regressions
+        run: python3 -I -S -B packages/formal/etna/native_comet/test_run.py
+      - name: Prepare dependencies without executing upstream code
+        env:
+          GOTOOLCHAIN: local
+          GOENV: "off"
+          GOWORK: "off"
+          GOMODCACHE: ${{ runner.temp }}/etna-native-modules
+          GOPATH: ${{ runner.temp }}/etna-native-gopath
+          GOCACHE: ${{ runner.temp }}/etna-native-download-cache
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p "${RUNNER_TEMP}/etna-native-deps"
+          cp packages/formal/etna/native_comet/go.mod packages/formal/etna/native_comet/go.sum "${RUNNER_TEMP}/etna-native-deps/"
+          cd "${RUNNER_TEMP}/etna-native-deps"
+          timeout 300s go mod download
+          timeout 300s go mod verify
+          cmp go.mod "${GITHUB_WORKSPACE}/packages/formal/etna/native_comet/go.mod"
+          cmp go.sum "${GITHUB_WORKSPACE}/packages/formal/etna/native_comet/go.sum"
+      - name: Permit private validation namespaces on this ephemeral runner
+        run: |
+          if test -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Run the isolated offline native bank
+        run: |
+          python3 -I -S -B packages/formal/etna/native_comet/run.py \
+            --go "$(command -v go)" \
+            --module-zip "${RUNNER_TEMP}/etna-native-modules/cache/download/github.com/cometbft/cometbft/@v/v0.40.1.zip" \
+            --module-cache "${RUNNER_TEMP}/etna-native-modules" \
+            --output-dir "${RUNNER_TEMP}/etna-native-evidence"
+      - name: Retain source-qualified native evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: etna-native-evidence
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/etna-native-evidence/**/receipt.json
+            ${{ runner.temp }}/etna-native-evidence/**/*.jsonl
+            ${{ runner.temp }}/etna-native-evidence/**/*.stdout
+            ${{ runner.temp }}/etna-native-evidence/**/*.stderr
+            ${{ runner.temp }}/etna-native-evidence/**/inputs/**

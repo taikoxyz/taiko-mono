@@ -1,0 +1,29 @@
+{
+  "source_commit": "adbfaf8f4b5997ba0a1b762aa5ca06bcac976a52",
+  "spec_path": "packages/protocol/docs/etna/SPEC.md",
+  "spec_sha256": "0d7557ac484ac267c987c1b2ea2ff975653c97c1c9af926edd59b541a50c9c8e",
+  "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "cases": [
+    "CommitteePipeline--normal",
+    "CommitteePipeline--early-snapshot",
+    "CommitteePipeline--stale-candidate",
+    "CommitteePipeline--snapshot-bitmap",
+    "CommitteePipeline--early-update",
+    "CommitteePipeline--release-reacquire",
+    "CommitteePipeline--valid-failed-call",
+    "LandingRecovery--normal",
+    "LandingRecovery--el-only-cut",
+    "LandingRecovery--rebase-job",
+    "LandingRecovery--stale-recovery",
+    "LandingRecovery--overlap-landing",
+    "LandingRecovery--stale-rejection-recovery",
+    "SignerAdmission--normal",
+    "SignerAdmission--restart-reset",
+    "SignerAdmission--pending-target",
+    "SignerAdmission--continuity-floor",
+    "SignerAdmission--shared-generation",
+    "SignerAdmission--lost-reply-replay",
+    "SignerAdmission--own-authenticated-generation",
+    "SignerAdmission--unused-session-progress"
+  ]
+}

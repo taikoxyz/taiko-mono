@@ -1,0 +1,95 @@
+{
+  "archives": {
+    "forge-std.tgz": {
+      "reference": "github:foundry-rs/forge-std@b93cf4bc34ff214c099dc970b153f85ade8c9f66",
+      "sha256": "c25f61df68d0d178f13fc7ae80f1cbcd4cf17f63e020e69b03e41ffec577491d"
+    },
+    "openzeppelin-contracts.tgz": {
+      "reference": "npm:@openzeppelin/contracts@4.9.6",
+      "sha256": "32b6b5c684c48ad0260baeffe61105b74f390115dbdc0d8853c6ceca8a8610bb"
+    },
+    "openzeppelin-upgradeable.tgz": {
+      "reference": "npm:@openzeppelin/contracts-upgradeable@4.9.6",
+      "sha256": "5f68facafdcdf34b2f1e8582f1ccfe1de710ba088ebf02d2e2c640775f850b4d"
+    },
+    "optimism.tgz": {
+      "reference": "github:ethereum-optimism/optimism@ddc37daa49558c2fb5c1a92e694eeb7de5942e00",
+      "sha256": "b946a5a44eedf66556ea76d69ce7f7c7e2dc97e0e4ebc5af54715f2b4883533c"
+    }
+  },
+  "files": {
+    "deps": {
+      "@openzeppelin/contracts-upgradeable/access/Ownable2StepUpgradeable.sol": "5b09a7e7eff282611c720db320b07279eeb8093f3e03df65c011c727d5c3bfaa",
+      "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol": "2d9e57d2a4b0775334be2968019c1939377d45b69e8b724fe6bb80af47e28419",
+      "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol": "a2c4e5c274a586f145d278293ae33198cd8f412ab7e6d26f2394c8949b32b24b",
+      "@openzeppelin/contracts-upgradeable/utils/AddressUpgradeable.sol": "db92fc1b515decad3a783b1422190877d2d70b907c6e36fb0998d9465aee42db",
+      "@openzeppelin/contracts-upgradeable/utils/ContextUpgradeable.sol": "2d3d7dc6e116cb8ebb8517208141cb3d0950b337a285f15f8476ec3df29d824e",
+      "@openzeppelin/contracts/interfaces/IERC1967.sol": "dddc79fd955a7dbf954b63358f67be734da61a406bc610a90c91821a2ff84bc6",
+      "@openzeppelin/contracts/interfaces/draft-IERC1822.sol": "38728bce05e2b518d0ef66d514dbfcdee5555aeac2d57729480bf1409ee63630",
+      "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol": "f64dc961f262436fc9fd3235f16a8495fd43c8f1d98d0a750a376ea8c8d5365d",
+      "@openzeppelin/contracts/proxy/ERC1967/ERC1967Upgrade.sol": "05f8710ad6a17e156b51e2c5baa87fd6281c4be50a891ad717d6cfa628301da8",
+      "@openzeppelin/contracts/proxy/Proxy.sol": "b3b79c95884570b4d01629e13985aea8a3c71bc37c257e1ea7fae9f23cffe8c4",
+      "@openzeppelin/contracts/proxy/beacon/IBeacon.sol": "6afea1d83856ed8e0495fe78109f674f925cfdc79fe2e24e854b1237e742f011",
+      "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol": "81fd7eff33a96b439a265d21a3244b4cfc2b674493420ae02e1f44088a8c84fc",
+      "@openzeppelin/contracts/utils/Address.sol": "8b85a2463eda119c2f42c34fa3d942b61aee65df381f48ed436fe8edb3a7d602",
+      "@openzeppelin/contracts/utils/StorageSlot.sol": "51c993d87ee6096af06f8701d8497272751c8cc9c9c2b31e67a3087d5f2302df",
+      "@openzeppelin/contracts/utils/introspection/IERC165.sol": "701e025d13ec6be09ae892eb029cd83b3064325801d73654847a5fb11c58b1e5",
+      "forge-std/src/Base.sol": "d5a2918c9ba38629bcf1c8b5206a0b779eb92576bbebec2024ec6438562ecf74",
+      "forge-std/src/StdAssertions.sol": "d4c89eec70d267dec6188461fbc74d3dc8c47e518d176a23417533a232ed9780",
+      "forge-std/src/StdChains.sol": "ea677f924a6cecdaa4e28002cc8a013698e35813072ae79e4dcb9330f4f32928",
+      "forge-std/src/StdCheats.sol": "59096bc044d1df394fd787a262d922f926e0ea7ace09bb34691f243f65be4e4e",
+      "forge-std/src/StdError.sol": "82ca17e33a03775e95b4612bd604a8732c73b2982a0278d214e06c68a886dc11",
+      "forge-std/src/StdInvariant.sol": "f572e991cfe874844b3b75a540e38e2161c29b5d9ab1635a3c4f1a16c548f987",
+      "forge-std/src/StdJson.sol": "0211b47e93dbeb6a7de6112470a77137038ed73b79b015847f013e49fcd7511f",
+      "forge-std/src/StdMath.sol": "f04fc0616741563eb32d66c11af7fdca55a7202221e14282268c7be851fc63ab",
+      "forge-std/src/StdStorage.sol": "c6dbb05b29be5bcbfabf06ea46b64fe9fbdb7542681795614ca3dee248214215",
+      "forge-std/src/StdStyle.sol": "324c2b0e100e88edbdb75f60f8a4c42f056f8d618ae5f56b1c404df64e8280a7",
+      "forge-std/src/StdToml.sol": "de3fb35af79a1fd2a2de9bc4ca7866e4102f9d3fbf11f66f3fe82696412d47e2",
+      "forge-std/src/StdUtils.sol": "8bb419a63d92061cf943160bf35e164a425910f46efd8516869e07d2ab71d534",
+      "forge-std/src/Test.sol": "242f2494d264bf00515b7bfcb5a3e6cbc3e737d03795105cbf19f68d8b640dd9",
+      "forge-std/src/Vm.sol": "e28a2568e23a34ee85bedc60b181122d15dd0470ead9414659210d6996e49481",
+      "forge-std/src/console.sol": "896c5a5a5c235cb11a39876d430e1fc2c621e7950c4637ca58251b84b053f178",
+      "forge-std/src/console2.sol": "3bbe2e07ec53d8cf9c091667fe10234fcb3e2b45eab2c711002188806f46e779",
+      "forge-std/src/interfaces/IERC165.sol": "9bdab733bba2df028853aef1f5e06871fb4157d15c3c6a670be13f9b614c193b",
+      "forge-std/src/interfaces/IERC20.sol": "283cedb0cf82640370b77b8a42175bc417c69a02d8989ac6d6a99be2157acd4d",
+      "forge-std/src/interfaces/IERC721.sol": "f44e47686226be0889c4a21f782d653c2ebba509c0c13197edf6a5f1567c52a6",
+      "forge-std/src/interfaces/IMulticall3.sol": "6620d9c5ea2e2291440e1dcce5072f948b7ec4d65075876a0d0ac9267d3342e3",
+      "forge-std/src/mocks/MockERC20.sol": "6d200d98f43e9090138c66589f2c65e5e30ffc150b48547ebf6de93bcdc00183",
+      "forge-std/src/mocks/MockERC721.sol": "f66d07f09db8532278c9d4a3c63feafc86a38ea0e0d94b761e9aba3326433e81",
+      "forge-std/src/safeconsole.sol": "ed11aa2efc83fa8e575215a11dd7a9be385cf49dacbc379630168d7334899e46",
+      "optimism/packages/contracts-bedrock/src/libraries/Bytes.sol": "c766c5343b32068e893f81d2f5dbe8e7c48bb8680d1c9b5e1368c74538500cf1",
+      "optimism/packages/contracts-bedrock/src/libraries/rlp/RLPErrors.sol": "c775036bad8a0e00beeeae9fd20c733dcfdc2ddc57464d70299cb5c148aeec60",
+      "optimism/packages/contracts-bedrock/src/libraries/rlp/RLPReader.sol": "22442da9dd37265ed8d2e4be8ae7db02445ed841b93fae6555b5b1448893b367",
+      "optimism/packages/contracts-bedrock/src/libraries/rlp/RLPWriter.sol": "b8cfaea3c14d42152fb63fd73262d1454ce8717bd4901a2fa07b947d7326ae5d",
+      "optimism/packages/contracts-bedrock/src/libraries/trie/MerkleTrie.sol": "20032d733b9ba7eef71bfdaade1b08991e9766f792dda675c1420bb9bc91b09d",
+      "optimism/packages/contracts-bedrock/src/libraries/trie/SecureMerkleTrie.sol": "d12c9cf8d20681bd38d6ca8d6baf37344fbb489a042e14544b10f78451dcecec"
+    },
+    "protocol": {
+      "layer1/core/iface/IInbox.sol": "b499ff07a5d518424c3eabda35f073794e8d493dba4f0fbe3a6fc3cec0f86b0c",
+      "layer1/core/libs/LibBlobs.sol": "f824d7bb2e221920ae308757382f5451266ac48239fd20e3f7b92f5b289bcad9",
+      "layer1/etna/iface/IEtnaInbox.sol": "785e373f7ede660e1e69f8fdd30ae5dee53761847bd93ee550a57942cc3950e9",
+      "layer1/etna/iface/IUnzenProposeCutoff.sol": "30c54c8d6ec0df3c880df81705b1f43224dd2ec347a424c7e0bbb1904841f291",
+      "layer1/etna/impl/EtnaInbox.sol": "c086a45b86efa4e816e021d6b1787e037c58f44bdd5f9934f0ca3ad7c03fe0ca",
+      "layer1/etna/impl/EtnaInboxBootstrap.sol": "41aa8b03e3e796ad01cc9e4da0a927c12e50fd7ac7b8b5db8d36efdc942102a5",
+      "layer1/etna/impl/EtnaInbox_Layout.sol": "ead101208b7d2c837ac8054d801f335db1b322d912ce7cd35d8ff225c356342b",
+      "layer1/etna/libs/LibEtnaForcedInclusion.sol": "f5b1ac18649c7741d70ba742fd98c63f2518f207202e7a1ef9f6010b2c39c531",
+      "layer1/verifiers/IProofVerifier.sol": "57e6c47171f9148e34b576418540232db48343d562d1878a120c3e5d7d53620b",
+      "shared/common/EssentialContract.sol": "7f727d9b16b1580f444c76de785c678953751209fbc26dbeec24fd552df92561",
+      "shared/common/IResolver.sol": "fa56bf3205f0f8a1f777452b3110fc6a92b3adb3aef365d56bbeaede731c6104",
+      "shared/etna/LibEtnaKeys.sol": "bc55156261381488753bae77ddd230152326487a02093165d4d61090cf572f63",
+      "shared/libs/LibAddress.sol": "be9603f82e79228affdac1660353e1ff99f08c9c8b28db0ab55e7c7981a0b39c",
+      "shared/libs/LibMath.sol": "984aa96de7b2345c65a51e3134d1fe9aec247ac7052b027a666b699d6026bac9",
+      "shared/libs/LibTrieProof.sol": "45b4e8ee0d0bec7ef33ee6f59a568a3a5f44bc9c780e66ea0e6f767ccf7a250e",
+      "shared/signal/EtnaSignalService.sol": "0db83833f1184564cf7b03f253b6fabeca09fe63addd6965069090076f45b6c0",
+      "shared/signal/ICheckpointStore.sol": "038b8fbfa02535793f0e284c55dc913b5aeb56f65f11ca96cd24b49275487f3d",
+      "shared/signal/ISignalService.sol": "8085d6cdad0b3475bb613bd76454bfa78e2976dd8c960417e3450846b6a29778",
+      "shared/signal/SignalService.sol": "e836d4791a607c8286176711d569714035ce3f398e57cf6b1e6aff6d481eb80c",
+      "shared/signal/SignalService_Layout.sol": "880345245d6e8a343eb4f5109ae1bdbdc826bbfe92f7344ae70c942df1ffdbec"
+    }
+  },
+  "protocol_revision": "d543d2f16946be91a1989953edc6f36688f498d9",
+  "tools": {
+    "forge": "4a8c9a3e1954c8afb8a3021c07bf5a4a89a8940c7e78079baff82c547240774b",
+    "solc": "f3e987dc6ecebd4bd350c48edcbc320b46cf9e3109bd3fc3d88f1acaf4c428f7"
+  }
+}

@@ -1,0 +1,117 @@
+name: Etna Selected Inbox Conformance
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "packages/formal/etna/inbox_conformance/**"
+      - "packages/formal/etna/native_comet/isolate.py"
+      - "packages/protocol/docs/etna/SPEC.md"
+      - ".github/workflows/formal-etna-inbox--test.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/formal/etna/inbox_conformance/**"
+      - "packages/formal/etna/native_comet/isolate.py"
+      - "packages/protocol/docs/etna/SPEC.md"
+      - ".github/workflows/formal-etna-inbox--test.yml"
+
+concurrency:
+  group: etna-inbox-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    name: Pinned Inbox source and synthetic histories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: taikoxyz/taiko-mono
+          ref: d543d2f16946be91a1989953edc6f36688f498d9
+          path: .etna-contract-source
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Evidence gate regressions
+        run: python3 -I -S -B packages/formal/etna/inbox_conformance/test_run.py
+      - name: Prepare pinned public tools and dependencies without hooks
+        run: |
+          set -euo pipefail
+          prepared="${RUNNER_TEMP}/etna-inbox-prepared"
+          mkdir -p "$prepared/tools" "$prepared/deps"
+          cd "$prepared"
+          curl --silent --show-error --fail --location --connect-timeout 15 --max-time 120 \
+            https://binaries.soliditylang.org/linux-amd64/solc-linux-amd64-v0.8.30+commit.73712a01 -o tools/solc
+          echo "f3e987dc6ecebd4bd350c48edcbc320b46cf9e3109bd3fc3d88f1acaf4c428f7  tools/solc" | sha256sum --check --strict
+          curl --silent --show-error --fail --location --connect-timeout 15 --max-time 120 \
+            https://github.com/foundry-rs/foundry/releases/download/v1.4.2/foundry_v1.4.2_linux_amd64.tar.gz -o foundry.tgz
+          echo "d75b0b3f6c4f8b7e6ffca8f13a237be3b285038ce657ce597645db6b9cec23f2  foundry.tgz" | sha256sum --check --strict
+          tar -xzf foundry.tgz -C tools forge
+          chmod 555 tools/forge tools/solc
+          curl --silent --show-error --fail --location --connect-timeout 15 --max-time 120 \
+            https://registry.npmjs.org/@openzeppelin/contracts/-/contracts-4.9.6.tgz -o openzeppelin-contracts.tgz
+          curl --silent --show-error --fail --location --connect-timeout 15 --max-time 120 \
+            https://registry.npmjs.org/@openzeppelin/contracts-upgradeable/-/contracts-upgradeable-4.9.6.tgz -o openzeppelin-upgradeable.tgz
+          curl --silent --show-error --fail --location --connect-timeout 15 --max-time 120 \
+            https://codeload.github.com/foundry-rs/forge-std/tar.gz/b93cf4bc34ff214c099dc970b153f85ade8c9f66 -o forge-std.tgz
+          curl --silent --show-error --fail --location --connect-timeout 15 --max-time 120 \
+            https://codeload.github.com/ethereum-optimism/optimism/tar.gz/ddc37daa49558c2fb5c1a92e694eeb7de5942e00 -o optimism.tgz
+          python3 -I -S -B - <<'PY'
+          import hashlib, json, os, tarfile
+          from pathlib import Path, PurePosixPath
+          pins = json.loads((Path(os.environ['GITHUB_WORKSPACE']) / 'packages/formal/etna/inbox_conformance/sources.json').read_text())
+          prefixes = {
+              'openzeppelin-contracts.tgz': ('package/', '@openzeppelin/contracts'),
+              'openzeppelin-upgradeable.tgz': ('package/', '@openzeppelin/contracts-upgradeable'),
+              'forge-std.tgz': ('forge-std-b93cf4bc34ff214c099dc970b153f85ade8c9f66/', 'forge-std'),
+              'optimism.tgz': ('optimism-ddc37daa49558c2fb5c1a92e694eeb7de5942e00/', 'optimism'),
+          }
+          for name, (prefix, destination) in prefixes.items():
+              archive = Path(name)
+              assert hashlib.sha256(archive.read_bytes()).hexdigest() == pins['archives'][name]['sha256']
+              with tarfile.open(archive) as source:
+                  for member in source:
+                      if member.isdir(): continue
+                      assert member.name.startswith(prefix)
+                      relative = member.name.removeprefix(prefix)
+                      if name == 'optimism.tgz' and not relative.startswith('packages/contracts-bedrock/src/'): continue
+                      assert member.isfile() and not relative.startswith('/') and '..' not in PurePosixPath(relative).parts
+                      target = Path('deps') / destination / relative
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with source.extractfile(member) as incoming, target.open('xb') as outgoing:
+                          outgoing.write(incoming.read())
+          PY
+      - name: Permit private validation namespaces on this ephemeral runner
+        run: |
+          if test -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Run the fixed offline Inbox fixture
+        run: |
+          python3 -I -S -B packages/formal/etna/inbox_conformance/run.py \
+            --protocol .etna-contract-source/packages/protocol/contracts \
+            --deps "${RUNNER_TEMP}/etna-inbox-prepared/deps" \
+            --forge "${RUNNER_TEMP}/etna-inbox-prepared/tools/forge" \
+            --solc "${RUNNER_TEMP}/etna-inbox-prepared/tools/solc" \
+            --output "${RUNNER_TEMP}/etna-inbox-evidence"
+      - name: Retain source, fixture and execution evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: etna-inbox-evidence
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/etna-inbox-evidence/receipt.json
+            ${{ runner.temp }}/etna-inbox-evidence/*.stdout
+            ${{ runner.temp }}/etna-inbox-evidence/*.stderr
+            ${{ runner.temp }}/etna-inbox-evidence/inputs/**
