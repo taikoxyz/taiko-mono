@@ -270,11 +270,26 @@ The call changes nothing. It reverts, and with it the whole batch, in three case
 - **The vault is not a beacon yet**, because Proposal0029 has not executed on that chain.
 - **The vault names an address without code.**
 
-What a reverted batch leaves behind:
+What a reverted batch leaves behind depends on why it reverted. No proxy has moved in either
+case.
+
+**The vault was not ready**: Proposal0029 had not executed on that chain, or the vault named an
+address without code. Nothing has to change in the proposal:
 
 - On Ethereum, part A's DAO execution reverts, and the proposal stays executable.
-- On Taiko, the message ends `RETRIABLE` with no proxy moved. Retry it once Proposal0029's L2
-  message is `DONE`.
+- On Taiko, the message ends `RETRIABLE`. Retry it once Proposal0029's L2 message is `DONE`.
+
+**A forwarder address is recorded under the wrong vault** (`BTF_BEACON_MISMATCH`). Waiting and
+retrying cannot repair this: a forwarder's vault is immutable, and the address is part of the
+calldata the proposal carries.
+
+- On Ethereum, part A's DAO execution reverts every time. Correct `Proposal0030Base.sol` and
+  submit part A as a new proposal.
+- On Taiko, the message stays `RETRIABLE` and can never succeed: `retryMessage` accepts only the
+  original message, whose hash covers its calldata. Correct `Proposal0030Base.sol` and send the
+  batch again in a new proposal. If part A's Ethereum actions have executed by then, the new
+  proposal carries only part A's L2 message: its Ethereum actions would revert at the first
+  `init2()`, which cannot run twice.
 
 The check does not prove which implementation the vault names. That each vault names the
 bridged-token implementation of its own standard, built for that vault, is what Proposal0029's
@@ -293,8 +308,10 @@ Part D turns recalls on for both bridges. With recalls on, a message that is `RE
 can be marked `FAILED` by its destination owner, and `FAILED` is final: the batch could then only
 be sent again with a new proposal. The governance messages name `PERMISSIONLESS_EXECUTOR` as
 destination owner, which acts for any caller. **Relay the L2 messages of parts A, B and C until
-they are `DONE` before Part D's L2 leg executes.** A part executed after Part D relies on its
-message being delivered at the first attempt.
+they are `DONE` before Part D is executed on Ethereum.** That execution sends Part D's L2
+message, which anyone can relay from then on, so the order can only be controlled before it.
+[Executing Part D](#executing-part-d) lists the check. A part executed after Part D relies on
+its message being delivered at the first attempt.
 
 ## Gas
 
@@ -618,9 +635,16 @@ changes and inherits its Before Execution steps (relayers on `v0.14.0`, empty-pr
 
 ### Executing Part D
 
-Submit and execute Part D only after Proposal0027 has executed on Ethereum and its L2 message is
-`DONE` on Taiko. Then relay Part D's L2 message, or process it through `PERMISSIONLESS_EXECUTOR`,
-and confirm it is `DONE`.
+Before executing Part D on Ethereum, confirm both:
+
+1. Proposal0027 has executed on Ethereum and its L2 message is `DONE` on Taiko.
+2. The L2 message of every one of parts A, B and C that has executed on Ethereum is `DONE` on
+   Taiko. Part D's Ethereum execution sends its L2 message, which anyone can relay; once that
+   has turned recalls on, an A–C message still `RETRIABLE` can be marked `FAILED` for good (see
+   [Ordering with Part D](#ordering-with-part-d)).
+
+Then execute Part D, relay its L2 message, or process it through `PERMISSIONLESS_EXECUTOR`, and
+confirm it is `DONE`.
 
 ```bash
 # Both bridges report recalls on and name the new implementations.
