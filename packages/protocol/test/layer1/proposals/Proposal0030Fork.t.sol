@@ -520,7 +520,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// @notice If Ethereum's ERC20Vault named an address without code, every forwarded call would
     /// revert with `BTF_INVALID_IMPL` rather than succeed without doing anything, and the owner
     /// could still move a token to a working implementation: the forwarder's upgrade functions
-    /// never ask the vault.
+    /// never ask the vault. Naming the forwarder itself fails the same way.
     function test_l1_erc20_ownerCanLeaveWhenTheVaultNamesNoImplementation() external {
         _rehearseBeaconFailure(true, Kind.ERC20);
     }
@@ -1121,6 +1121,16 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         vm.prank(s.c.controller);
         UUPSUpgradeable(s.token).upgradeTo(s.forwarder);
         _assertSameState(stateBefore, _read(s.token, _kind), "token back behind the forwarder");
+
+        // The vault names the forwarder itself. Forwarding there would go round in a circle
+        // until the gas ran out; the forwarder refuses, and so does its guard.
+        vm.mockCall(s.vault, abi.encodeCall(IBeacon.implementation, ()), abi.encode(s.forwarder));
+        _assertForwardedCallsFail(s, s.token, invalidImpl);
+        _assertForwardedCallsFail(s, s.sibling, invalidImpl);
+        vm.expectRevert(BridgedTokenForwarder.BTF_INVALID_IMPL.selector);
+        BridgedTokenForwarder(payable(s.forwarder)).checkBeacon(s.vault);
+        vm.clearMockedCalls();
+        _assertSameState(stateBefore, _read(s.token, _kind), "token after the circle");
 
         // The vault does not answer at all: forwarded calls revert as the vault does, and the
         // owner can leave all the same.
