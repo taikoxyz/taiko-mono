@@ -21,7 +21,7 @@ use alloy_rpc_types_engine::{
 };
 use anyhow::anyhow;
 use rpc::{
-    client::{Client, connect_http_with_timeout},
+    client::{Client, DEFAULT_HTTP_TIMEOUT, connect_http_with_timeout},
     error::RpcClientError,
 };
 use tokio::time::{MissedTickBehavior, interval};
@@ -65,8 +65,10 @@ impl BeaconSyncer {
         rpc: Client,
         checkpoint_resume_head: Arc<CheckpointResumeHead>,
     ) -> Self {
-        let checkpoint =
-            config.l2_checkpoint_url.as_ref().map(|url| connect_http_with_timeout(url.clone()));
+        let checkpoint = config
+            .l2_checkpoint_url
+            .as_ref()
+            .map(|url| connect_http_with_timeout(url.clone(), DEFAULT_HTTP_TIMEOUT));
 
         Self { retry_interval: config.retry_interval, rpc, checkpoint, checkpoint_resume_head }
     }
@@ -147,6 +149,7 @@ impl BeaconSyncer {
             taiko_block: Some(true),
             block_access_list: None,
             slot_number: None,
+            osaka: None,
         };
 
         let payload_status = self.rpc.engine_new_payload_v2(&payload_input, &sidecar).await?;

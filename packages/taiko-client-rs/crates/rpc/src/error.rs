@@ -24,6 +24,10 @@ pub enum RpcClientError {
     #[error("provider error: {0}")]
     Provider(String),
 
+    /// Contract call failure.
+    #[error("contract error: {0}")]
+    Contract(String),
+
     /// Typed RPC error from the transport stack.
     #[error("RPC error: {0}")]
     Rpc(#[from] TransportError),
@@ -32,9 +36,14 @@ pub enum RpcClientError {
     #[error("RPC error: {0}")]
     RpcMessage(String),
 
-    /// Contract error
-    #[error("contract error: {0}")]
-    Contract(String),
+    /// The execution engine lacks a method required by Etna.
+    #[error("Etna requires the Osaka Engine API. Missing {missing:?}, advertised {advertised:?}")]
+    EngineMethodsUnsupported {
+        /// Required methods missing from the engine's list.
+        missing: Vec<&'static str>,
+        /// Methods the engine advertised through `engine_exchangeCapabilities`.
+        advertised: Vec<String>,
+    },
 
     /// Generic error
     #[error(transparent)]
@@ -66,7 +75,7 @@ mod tests {
 
     #[test]
     fn test_error_display() {
-        let err = RpcClientError::JwtSecretReadFailed("/path/to/jwt.hex".to_string());
-        assert_eq!(err.to_string(), "failed to read JWT secret from /path/to/jwt.hex");
+        let err = RpcClientError::RpcMessage("eth_chainId failed".to_string());
+        assert_eq!(err.to_string(), "RPC error: eth_chainId failed");
     }
 }

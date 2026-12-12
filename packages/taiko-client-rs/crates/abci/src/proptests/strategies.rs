@@ -1,0 +1,175 @@
+//! Generators of the values the properties encode and decode.
+//!
+//! Integers have a uniformly random bit length and byte strings cross RLP's length forms, so
+//! every RLP encoding form occurs often.
+
+use alloy_consensus::Header;
+use alloy_primitives::{Address, B64, B256, Bloom, Bytes, U256};
+use proptest::{collection::vec, option, prelude::*};
+
+use crate::{
+    envelope::{AnchorWitness, EtnaEnvelope, ExecutionBlock},
+    l1::header::RawL1Header,
+    types::{AccountWitness, StorageProof},
+};
+
+/// A `u64` of uniformly random bit length (0 to 64).
+pub(super) fn uint() -> impl Strategy<Value = u64> {
+    (0u32..=64, any::<u64>()).prop_map(|(bits, x)| if bits == 0 { 0 } else { x >> (64 - bits) })
+}
+
+/// A `U256` of uniformly random bit length (0 to 256).
+pub(super) fn word() -> impl Strategy<Value = U256> {
+    (0usize..=256, any::<[u8; 32]>()).prop_map(|(bits, bytes)| {
+        if bits == 0 { U256::ZERO } else { U256::from_be_bytes(bytes) >> (256 - bits) }
+    })
+}
+
+pub(super) fn hash() -> impl Strategy<Value = B256> {
+    any::<[u8; 32]>().prop_map(B256::from)
+}
+
+pub(super) fn address() -> impl Strategy<Value = Address> {
+    any::<[u8; 20]>().prop_map(Address::from)
+}
+
+pub(super) fn bytes(max: usize) -> impl Strategy<Value = Bytes> {
+    vec(any::<u8>(), 0..=max).prop_map(Bytes::from)
+}
+
+/// A logs bloom: 256 bytes expanded from 32 arbitrary ones.
+fn bloom() -> impl Strategy<Value = Bloom> {
+    any::<[u8; 32]>()
+        .prop_map(|seed| Bloom::new(std::array::from_fn(|i| seed[i % 32] ^ (i / 32) as u8)))
+}
+
+pub(super) fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
+    let payload = items.concat();
+    let mut out = Vec::with_capacity(payload.len() + 9);
+    alloy_rlp::Header { list: true, payload_length: payload.len() }.encode(&mut out);
+    out.extend_from_slice(&payload);
+    out
+}
+
+/// One canonical RLP item: a byte string or a list nested at most `depth` deep.
+pub(super) fn rlp_item(depth: u32) -> impl Strategy<Value = Vec<u8>> {
+    bytes(70)
+        .prop_map(|bytes| alloy_rlp::encode(&bytes))
+        .prop_recursive(depth, 16, 4, |inner| vec(inner, 0..=4).prop_map(|items| rlp_list(&items)))
+}
+
+/// An execution header with arbitrary fields and a prefix of the optional fields, as alloy
+/// decodes only a prefix of them.
+pub(super) fn el_header() -> impl Strategy<Value = Header> {
+    let roots = (hash(), hash(), address(), hash(), hash(), hash(), bloom());
+    let values = (word(), uint(), uint(), uint(), uint(), bytes(97), hash(), any::<[u8; 8]>());
+    let forks = (0usize..=6, uint(), hash(), uint(), uint(), hash(), hash());
+    (roots, values, forks).prop_map(
+        |(
+            (
+                parent_hash,
+                ommers_hash,
+                beneficiary,
+                state_root,
+                transactions_root,
+                receipts_root,
+                logs_bloom,
+            ),
+            (difficulty, number, gas_limit, gas_used, timestamp, extra_data, mix_hash, nonce),
+            (forks, base_fee, withdrawals_root, blob_gas_used, excess_blob_gas, beacon, requests),
+        )| Header {
+            block_access_list_hash: None,
+            slot_number: None,
+            parent_hash,
+            ommers_hash,
+            beneficiary,
+            state_root,
+            transactions_root,
+            receipts_root,
+            logs_bloom,
+            difficulty,
+            number,
+            gas_limit,
+            gas_used,
+            timestamp,
+            extra_data,
+            mix_hash,
+            nonce: B64::from(nonce),
+            base_fee_per_gas: (forks >= 1).then_some(base_fee),
+            withdrawals_root: (forks >= 2).then_some(withdrawals_root),
+            blob_gas_used: (forks >= 3).then_some(blob_gas_used),
+            excess_blob_gas: (forks >= 4).then_some(excess_blob_gas),
+            parent_beacon_block_root: (forks >= 5).then_some(beacon),
+            requests_hash: (forks >= 6).then_some(requests),
+        },
+    )
+}
+
+/// `header`'s RLP list with `extra` items appended, as a newer L1 fork serves it.
+pub(super) fn raw_with_fields(header: &Header, extra: &[Vec<u8>]) -> Vec<u8> {
+    let encoded = alloy_rlp::encode(header);
+    let fields = alloy_rlp::Header::decode_bytes(&mut encoded.as_slice(), true)
+        .expect("an alloy header encodes as a list");
+    rlp_list(&[[fields.to_vec()].as_slice(), extra].concat())
+}
+
+/// An arbitrary alloy header with up to three arbitrary RLP items appended.
+fn raw_l1_header() -> impl Strategy<Value = RawL1Header> {
+    (el_header(), vec(rlp_item(2), 0..=3)).prop_map(|(header, extra)| {
+        RawL1Header::from_raw(raw_with_fields(&header, &extra).into())
+            .expect("an alloy header with appended items is an L1 header")
+    })
+}
+
+fn storage_proof() -> impl Strategy<Value = StorageProof> {
+    (hash(), word(), vec(bytes(300), 0..=2)).prop_map(|(slot, value, proof)| StorageProof {
+        slot,
+        value,
+        proof,
+    })
+}
+
+pub(super) fn account_witness() -> impl Strategy<Value = AccountWitness> {
+    (address(), uint(), word(), hash(), hash(), vec(bytes(300), 0..=3), vec(storage_proof(), 0..=3))
+        .prop_map(|(address, nonce, balance, storage_root, code_hash, account_proof, storage)| {
+            AccountWitness {
+                address,
+                nonce,
+                balance,
+                storage_root,
+                code_hash,
+                account_proof,
+                storage,
+            }
+        })
+}
+
+fn anchor_witness() -> impl Strategy<Value = AnchorWitness> {
+    (raw_l1_header(), account_witness())
+        .prop_map(|(l1_header, inbox)| AnchorWitness { l1_header, inbox })
+}
+
+fn execution_block() -> impl Strategy<Value = ExecutionBlock> {
+    (el_header(), vec(bytes(200), 0..=4))
+        .prop_map(|(header, transactions)| ExecutionBlock { header, transactions })
+}
+
+pub(super) fn envelope() -> impl Strategy<Value = EtnaEnvelope> {
+    (execution_block(), option::of(anchor_witness()))
+        .prop_map(|(block, anchor)| EtnaEnvelope { block, anchor })
+}
+
+/// A valid block followed by an arbitrary anchor field.
+pub(super) fn envelope_shaped_bytes() -> impl Strategy<Value = Vec<u8>> {
+    let optional = prop_oneof![
+        Just(rlp_list(&[])),
+        rlp_item(2).prop_map(|item| rlp_list(&[item])),
+        (rlp_item(2), rlp_item(2)).prop_map(|(a, b)| rlp_list(&[a, b])),
+        rlp_item(2),
+    ];
+
+    (execution_block(), optional).prop_map(|(block, anchor)| {
+        let body = rlp_list(&[alloy_rlp::encode(&block), anchor]);
+        [vec![crate::envelope::ENVELOPE_VERSION], body].concat()
+    })
+}

@@ -1,0 +1,310 @@
+//! Validated operator configuration shared by the CLI and landing components.
+
+use std::{path::PathBuf, time::Duration};
+
+use url::Url;
+
+pub use base_tx_manager::TxManagerConfig;
+
+use crate::{
+    Limits,
+    error::{LanderError, Result},
+    raiko2::Raiko2Config,
+};
+
+/// Upper bound on configurable call deadlines, in seconds.
+pub const MAX_TIMEOUT_SECS: u64 = 3600;
+
+/// The fixed CometBFT `block.max_bytes` of every Etna genesis (2,097,152).
+pub const COMET_BLOCK_MAX_BYTES: usize = abci::genesis::BLOCK_MAX_BYTES as usize;
+
+/// Deadlines applied to network calls and the pluggable proof provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timeouts {
+    /// Deadline of one read-only RPC operation.
+    pub rpc: Duration,
+    /// Deadline of one proof request.
+    pub proof: Duration,
+}
+
+impl Timeouts {
+    /// Reject zero or excessive deadlines.
+    pub fn validate(&self) -> Result<()> {
+        for (name, deadline) in [("RPC", self.rpc), ("proof", self.proof)] {
+            if deadline.is_zero() || deadline > Duration::from_secs(MAX_TIMEOUT_SECS) {
+                return Err(LanderError::Configuration(format!(
+                    "{name} deadline must be positive and at most {MAX_TIMEOUT_SECS} seconds"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Default for Timeouts {
+    /// Conservative independent deadlines; all may be overridden explicitly.
+    fn default() -> Self {
+        Self { rpc: Duration::from_secs(30), proof: Duration::from_secs(300) }
+    }
+}
+
+/// Collection threshold and bounded wait for a complete authenticated batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BatchPolicy {
+    /// Minimum complete blocks before submission, unless the wait expires or back-pressure.
+    pub min_blocks: usize,
+    /// Maximum collection wait for a below-threshold batch, measured by the runner's clock.
+    pub max_wait: Duration,
+}
+
+impl BatchPolicy {
+    /// Reject a zero threshold or a collection wait outside the positive one-hour bound.
+    pub fn validate(&self) -> Result<()> {
+        if self.min_blocks == 0 {
+            return Err(LanderError::Configuration("minimum batch blocks must be positive".into()));
+        }
+        if self.max_wait.is_zero() || self.max_wait > Duration::from_secs(MAX_TIMEOUT_SECS) {
+            return Err(LanderError::Configuration(format!(
+                "maximum batch wait must be positive and at most {MAX_TIMEOUT_SECS} seconds"
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Default for BatchPolicy {
+    /// Preserve immediate submission of any complete block with a bounded collection wait.
+    fn default() -> Self {
+        Self { min_blocks: 1, max_wait: Duration::from_secs(30) }
+    }
+}
+
+/// Complete operator input, containing paths to secrets rather than their contents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LanderConfig {
+    /// Public HTTP(S) endpoint of the operator's L1 node.
+    pub l1_http: Url,
+    /// Public HTTP(S) endpoint of the operator's L2 execution node.
+    pub l2_http: Url,
+    /// HTTP(S) RPC endpoint of its CometBFT node.
+    pub comet_http: Url,
+    /// File containing a hex-encoded signing key.
+    pub signing_key: PathBuf,
+    /// Optional existing chain-parameter TOML override.
+    pub chain_config: Option<PathBuf>,
+    /// Explicit batch, blob and codec limits.
+    pub limits: Limits,
+    /// Collection threshold and maximum wait before a batch becomes eligible.
+    pub batch_policy: BatchPolicy,
+    /// Transaction manager settings: resubmission and the send deadline.
+    pub tx: TxManagerConfig,
+    /// Required canonical depth of a landing, counting its own block as one.
+    pub confirmations: u64,
+    /// Raiko2 SGX proofs; the dummy 0x00 proof when absent.
+    pub raiko2: Option<Raiko2Config>,
+    /// Independent RPC and proof deadlines.
+    pub timeouts: Timeouts,
+    /// Idle polling and minimum retry delay.
+    pub poll_interval: Duration,
+    /// Land exactly one batch ending at this height, then exit
+    /// ([`crate::batch::BatchBuilder::with_land_to`]).
+    pub land_to: Option<u64>,
+}
+
+impl LanderConfig {
+    /// Validate every local invariant before opening RPCs or reading a signing key.
+    pub fn validate(&self) -> Result<()> {
+        self.limits.validate()?;
+        self.batch_policy.validate()?;
+        if self.batch_policy.min_blocks > self.limits.max_blocks {
+            return Err(LanderError::Configuration(
+                "minimum batch blocks cannot exceed maximum batch blocks".into(),
+            ));
+        }
+        self.tx.validate().map_err(|e| LanderError::Configuration(e.to_string()))?;
+        self.timeouts.validate()?;
+        for (name, endpoint) in
+            [("L1", &self.l1_http), ("L2", &self.l2_http), ("CometBFT", &self.comet_http)]
+                .into_iter()
+                .chain(self.raiko2.as_ref().map(|raiko2| ("Raiko2", &raiko2.url)))
+        {
+            if !matches!(endpoint.scheme(), "http" | "https") || endpoint.host_str().is_none() {
+                return Err(LanderError::Configuration(format!(
+                    "{name} endpoint requires HTTP(S) and a host"
+                )));
+            }
+        }
+        if self.signing_key.as_os_str().is_empty() {
+            return Err(LanderError::Configuration("signing-key path must be nonempty".into()));
+        }
+        if self.poll_interval.is_zero() ||
+            self.poll_interval > Duration::from_secs(MAX_TIMEOUT_SECS) ||
+            self.confirmations == 0
+        {
+            return Err(LanderError::Configuration(
+                "poll interval must be positive and at most one hour; confirmations must be nonzero"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid() -> LanderConfig {
+        LanderConfig {
+            l1_http: Url::parse("http://l1:8545").unwrap(),
+            l2_http: Url::parse("https://l2.example/rpc").unwrap(),
+            comet_http: Url::parse("http://comet:26657").unwrap(),
+            signing_key: PathBuf::from("/keys/lander.hex"),
+            chain_config: None,
+            limits: Limits {
+                max_blocks: 16,
+                max_blobs: 6,
+                max_payload_bytes: 700_000,
+                max_message_bytes: COMET_BLOCK_MAX_BYTES,
+                max_decompressed_bytes: 16 * COMET_BLOCK_MAX_BYTES,
+            },
+            batch_policy: BatchPolicy::default(),
+            tx: TxManagerConfig::default(),
+            confirmations: 1,
+            raiko2: None,
+            timeouts: Timeouts::default(),
+            poll_interval: Duration::from_secs(1),
+            land_to: None,
+        }
+    }
+
+    /// LAND-6.1-5: a one-block batch limit is valid; only zero is refused.
+    #[test]
+    fn operator_limit_of_one_block_is_valid() {
+        for max_blocks in 1..=7 {
+            let mut config = valid();
+            config.limits.max_blocks = max_blocks;
+            config.batch_policy.min_blocks = 1;
+            config.validate().unwrap();
+        }
+        let mut config = valid();
+        config.limits.max_blocks = 0;
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn default_policy_keeps_single_complete_blocks_eligible() {
+        let config = valid();
+        assert_eq!(config.batch_policy.min_blocks, 1);
+        assert_eq!(config.batch_policy.max_wait, Duration::from_secs(30));
+        config.validate().unwrap();
+    }
+
+    #[test]
+    fn rejects_zero_minimum_batch_blocks() {
+        let policy = BatchPolicy { min_blocks: 0, ..BatchPolicy::default() };
+        assert!(matches!(policy.validate(), Err(LanderError::Configuration(_))));
+        assert!(LanderConfig { batch_policy: policy, ..valid() }.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_zero_and_excessive_collection_waits() {
+        for max_wait in [Duration::ZERO, Duration::from_secs(3600) + Duration::from_nanos(1)] {
+            let policy = BatchPolicy { max_wait, ..BatchPolicy::default() };
+            assert!(matches!(policy.validate(), Err(LanderError::Configuration(_))));
+            assert!(LanderConfig { batch_policy: policy, ..valid() }.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn validates_minimum_against_maximum_blocks_with_inclusive_boundaries() {
+        let mut config = valid();
+        config.batch_policy = BatchPolicy { min_blocks: 16, max_wait: Duration::from_secs(3600) };
+        config.validate().unwrap();
+        config.batch_policy.min_blocks = 17;
+        assert!(matches!(config.validate(), Err(LanderError::Configuration(_))));
+    }
+
+    #[test]
+    fn rejects_zero_limits_and_confirmations() {
+        let mut configs = Vec::new();
+        let mut c = valid();
+        c.limits.max_blocks = 0;
+        configs.push(c);
+        let mut c = valid();
+        c.limits.max_blobs = 0;
+        configs.push(c);
+        let mut c = valid();
+        c.limits.max_payload_bytes = 0;
+        configs.push(c);
+        let mut c = valid();
+        c.limits.max_message_bytes = 0;
+        configs.push(c);
+        let mut c = valid();
+        c.limits.max_decompressed_bytes = 0;
+        configs.push(c);
+        let mut c = valid();
+        c.confirmations = 0;
+        configs.push(c);
+        for c in configs {
+            assert!(c.validate().is_err(), "configuration accepted: {c:?}");
+        }
+    }
+
+    /// The V6 payload compresses, so one envelope may exceed the compressed payload bound.
+    #[test]
+    fn accepts_messages_larger_than_the_compressed_payload() {
+        let c = valid();
+        assert!(c.limits.max_message_bytes > c.limits.max_payload_bytes);
+        c.validate().unwrap();
+    }
+
+    #[test]
+    fn rejects_zero_deadlines_and_polling() {
+        let mut configs = Vec::new();
+        let mut c = valid();
+        c.timeouts.rpc = Duration::ZERO;
+        configs.push(c);
+        let mut c = valid();
+        c.timeouts.proof = Duration::ZERO;
+        configs.push(c);
+        let mut c = valid();
+        c.poll_interval = Duration::ZERO;
+        configs.push(c);
+        let mut c = valid();
+        c.timeouts.rpc = Duration::from_secs(MAX_TIMEOUT_SECS + 1);
+        configs.push(c);
+        for c in configs {
+            assert!(c.validate().is_err(), "configuration accepted: {c:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_unsupported_urls_and_empty_paths() {
+        let mut configs = Vec::new();
+        let mut c = valid();
+        c.l1_http = Url::parse("ws://l1/rpc").unwrap();
+        configs.push(c);
+        let mut c = valid();
+        c.l2_http = Url::parse("file:///tmp/socket").unwrap();
+        configs.push(c);
+        let mut c = valid();
+        c.comet_http = Url::parse("ftp://comet/rpc").unwrap();
+        configs.push(c);
+        let mut c = valid();
+        c.signing_key = PathBuf::new();
+        configs.push(c);
+        let mut c = valid();
+        c.raiko2 = Some(Raiko2Config {
+            url: Url::parse("unix:///raiko2.sock").unwrap(),
+            api_key: None,
+            sgx_verifier: Default::default(),
+            poll_interval: Duration::from_secs(1),
+            request_timeout: Duration::from_secs(30),
+        });
+        configs.push(c);
+        for c in configs {
+            assert!(c.validate().is_err(), "configuration accepted: {c:?}");
+        }
+    }
+}

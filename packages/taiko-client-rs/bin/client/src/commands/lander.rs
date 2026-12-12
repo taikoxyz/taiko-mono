@@ -1,0 +1,246 @@
+//! Thin CLI entry point for the permissionless Etna lander.
+
+use std::{future::Future, sync::Arc, time::Duration};
+
+use alloy_provider::Provider;
+use clap::Parser;
+use lander::{
+    DummyProofProvider, LanderError, ProofProvider, SidecarMode,
+    batch::{BatchBuilder, BatchBuilderConfig},
+    comet::HttpCometSource,
+    l1::{LandingSource, RpcLandingSource},
+    metrics::LanderMetrics,
+    raiko2::Raiko2ProofProvider,
+    runner::{Runner, RunnerConfig},
+    tx::{LandingSender, TxSender, signer_from_file},
+};
+use rpc::client::connect_http_with_timeout;
+use tracing::{info, warn};
+
+use crate::{
+    commands::{init_logs, init_metrics, load_chain_params},
+    error::Result,
+    flags::{common::ObservabilityArgs, lander::LanderArgs},
+};
+
+/// Independent lander.
+#[derive(Parser, Clone, Debug)]
+#[command(about = "Runs the permissionless Etna lander with Raiko2 SGX or dummy (0x00) proofs")]
+pub struct LanderSubCommand {
+    /// Shared logging and exporter flags.
+    #[command(flatten)]
+    pub observability_flags: ObservabilityArgs,
+    /// Public endpoints, transaction and proof flags.
+    #[command(flatten)]
+    pub lander_flags: LanderArgs,
+}
+
+impl LanderSubCommand {
+    /// Validate options, then drive the runner. Startup outages
+    /// are retried; safety and configuration errors stop.
+    pub async fn run(&self) -> Result<()> {
+        let config = self.lander_flags.config()?;
+        init_logs(&self.observability_flags)?;
+        LanderMetrics::init(config.raiko2.is_none());
+        init_metrics(&self.observability_flags)?;
+        let l1 = connect_http_with_timeout(config.l1_http.clone(), config.timeouts.rpc);
+        let l2 = connect_http_with_timeout(config.l2_http.clone(), config.timeouts.rpc);
+        let signer = signer_from_file(&config.signing_key)?;
+        let retry_max_delay = config.poll_interval.max(Duration::from_secs(30));
+        let chain_id = retry_bootstrap(config.poll_interval, retry_max_delay, || async {
+            let id: alloy_primitives::U256 =
+                l2.raw_request("eth_chainId".into(), ()).await.map_err(|_| {
+                    LanderError::Temporary("public L2 endpoint chain id is unavailable".into())
+                })?;
+            id.try_into().map_err(|_| {
+                LanderError::Configuration(
+                    "L2 chain id exceeds the supported uint64 EVM chain range".into(),
+                )
+            })
+        })
+        .await?;
+        let (mut params, expected_l1) =
+            load_chain_params(chain_id, config.chain_config.as_deref())?;
+        let actual_l1 = retry_bootstrap(config.poll_interval, retry_max_delay, || async {
+            l1.raw_request("eth_chainId".into(), ()).await.map_err(|_| {
+                LanderError::Temporary("public L1 endpoint uint256 chain id is unavailable".into())
+            })
+        })
+        .await?;
+        super::bind_l1_chain_id(&mut params, expected_l1, actual_l1)?;
+        let landing = Arc::new(RpcLandingSource::new(l1.clone(), l2, params.clone()));
+        let snapshot =
+            retry_bootstrap(config.poll_interval, retry_max_delay, || landing.snapshot()).await?;
+        // Refuses an Inbox this client cannot land on before anything else starts.
+        let deployment = retry_bootstrap(config.poll_interval, retry_max_delay, || {
+            landing.deployment(&snapshot)
+        })
+        .await?;
+        let batch_cap =
+            lander::batch::batch_cap(config.limits.max_blocks, deployment.max_batch_blocks)?;
+        lander::batch::check_min_blocks(config.batch_policy.min_blocks, batch_cap)?;
+        if deployment.max_batch_blocks < config.limits.max_blocks as u64 {
+            info!(
+                max_blocks = config.limits.max_blocks,
+                max_batch_blocks = deployment.max_batch_blocks,
+                batch_cap,
+                "the Inbox maxBatchBlocks caps batches below --max-blocks"
+            );
+        }
+        let l1_chain_id = snapshot.l1_chain_id.try_into().map_err(|_| {
+            LanderError::Configuration("L1 chain id exceeds the uint64 signing range".into())
+        })?;
+        let sender = Arc::new(
+            retry_bootstrap(config.poll_interval, retry_max_delay, || {
+                TxSender::new(l1.clone(), signer.clone(), config.tx.clone(), l1_chain_id)
+            })
+            .await?,
+        );
+        let proofs: Arc<dyn ProofProvider> = match config.raiko2.clone() {
+            Some(raiko2) => Arc::new(Raiko2ProofProvider::new(raiko2)?),
+            None => Arc::new(DummyProofProvider),
+        };
+        // JSON carries base64 transaction bytes plus structural overhead.
+        let max_response_bytes = config
+            .limits
+            .max_message_bytes
+            .checked_mul(4)
+            .and_then(|bytes| bytes.checked_add(1024 * 1024))
+            .ok_or_else(|| {
+                LanderError::Configuration("Comet response capacity overflows usize".into())
+            })?;
+        let comet = Arc::new(HttpCometSource::new(
+            config.comet_http,
+            config.timeouts.rpc,
+            max_response_bytes,
+        )?);
+        let batches = Arc::new(
+            BatchBuilder::new(
+                comet,
+                landing.clone(),
+                BatchBuilderConfig {
+                    params: params.clone(),
+                    limits: config.limits,
+                    // The transaction manager builds the network sidecar.
+                    mode: SidecarMode::Eip4844,
+                    max_batch_blocks: deployment.max_batch_blocks,
+                },
+            )?
+            .with_land_to(config.land_to),
+        );
+        info!(
+            chain_id,
+            inbox = %snapshot.inbox,
+            sender = %sender.sender(),
+            proof_provider = if config.raiko2.is_some() { "raiko2-sgx" } else { "dummy" },
+            land_to = config.land_to,
+            "running the permissionless Etna lander"
+        );
+        let mut runner = Runner::new(
+            batches,
+            landing,
+            sender,
+            proofs,
+            RunnerConfig {
+                batch_policy: config.batch_policy,
+                poll_interval: config.poll_interval,
+                proof_timeout: config.timeouts.proof,
+                retry_max_delay,
+                confirmations: config.confirmations,
+            },
+        )?;
+        runner.run().await?;
+        Ok(())
+    }
+}
+
+/// Retry retryable startup reads with exponential backoff; fatal errors return at once.
+async fn retry_bootstrap<T, F, Fut>(
+    base_delay: Duration,
+    max_delay: Duration,
+    mut read: F,
+) -> lander::Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = lander::Result<T>>,
+{
+    let mut retry_delay = base_delay;
+    loop {
+        match read().await {
+            Ok(value) => return Ok(value),
+            Err(error) if error.is_retryable() => {
+                LanderMetrics::retry(&error);
+                warn!(%error, retry_seconds=retry_delay.as_secs_f64(), "lander retrying startup RPC");
+                tokio::time::sleep(retry_delay).await;
+                retry_delay = retry_delay.saturating_mul(2).min(max_delay);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::time::{Instant, sleep};
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_retries_increase_then_cap_despite_delayed_rpc_failures() {
+        let base = Duration::from_millis(100);
+        let maximum = Duration::from_millis(350);
+        let started = Instant::now();
+        let attempts = Arc::new(Mutex::new(Vec::new()));
+        let observed = attempts.clone();
+        let result = retry_bootstrap(base, maximum, move || {
+            let observed = observed.clone();
+            async move {
+                let attempt = {
+                    let mut trace = observed.lock().unwrap();
+                    trace.push(Instant::now().duration_since(started));
+                    trace.len()
+                };
+                sleep(Duration::from_millis(10)).await;
+                if attempt < 5 {
+                    Err(LanderError::Temporary("delayed test endpoint outage".into()))
+                } else {
+                    Ok(123u64)
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(result, 123);
+        assert_eq!(*attempts.lock().unwrap(), [0, 110, 320, 680, 1040].map(Duration::from_millis));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_fatal_errors_return_without_another_read_or_backoff() {
+        for error in [
+            LanderError::Configuration("bad configuration".into()),
+            LanderError::Safety("wrong authenticated chain".into()),
+            LanderError::Journal("corrupt state".into()),
+        ] {
+            let calls = AtomicUsize::new(0);
+            let expected = error.to_string();
+            let mut error = Some(error);
+            let started = Instant::now();
+            let result = retry_bootstrap(Duration::from_secs(1), Duration::from_secs(30), || {
+                calls.fetch_add(1, Ordering::Relaxed);
+                let failure = error.take().expect("fatal error must be returned only once");
+                async move {
+                    sleep(Duration::from_millis(10)).await;
+                    Err::<u64, _>(failure)
+                }
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(result.to_string(), expected);
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+            assert_eq!(started.elapsed(), Duration::from_millis(10));
+        }
+    }
+}

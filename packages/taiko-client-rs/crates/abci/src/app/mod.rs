@@ -1,0 +1,1116 @@
+//! The ABCI++ application.
+//!
+//! Errors returned by [`App::handle`] are fatal to the connection; [`AbciError::SafetyHalt`]
+//! marks the ones where the node must stop signing and an operator must investigate.
+
+use crate::wire::{Request, Response, response};
+use std::{
+    collections::VecDeque,
+    future::Future,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use alloy_primitives::B256;
+use rpc::client::http_timeout_for;
+use serde::{Deserialize, Serialize};
+use tendermint::{AppHash, Hash, Time, block::Height};
+
+use crate::{
+    config::{ChainParams, ConfigError},
+    elsync::{ElSyncError, ensure_block},
+    engine::{Engine, EngineError},
+    genesis::GenesisError,
+    l1::{L1Error, L1Source},
+    metrics::{AbciMetrics, publish_signers, set_u64},
+    rules::{RuleViolation, check_chain_id},
+    server::ConnectionEpoch,
+    store::{AppState, STATE_SCHEMA_VERSION, Signers, Store, StoreError},
+};
+
+/// Checkpoint ancestry of anchor witnesses against the local chain.
+mod checkpoint;
+/// Recovery of committed execution payloads after an EL restart.
+mod execution_recovery;
+/// The `FinalizeBlock` and `Commit` handlers.
+mod finalize;
+/// `Info`, `Query` and `CheckTx` handlers.
+mod info;
+/// The `InitChain` handler.
+mod init;
+/// A block's LastCommit against the validator-state replica, and the `missBitmap` it gives.
+mod last_commit;
+/// The own L1 source, noting when its finalized head first showed each number.
+mod own_l1;
+/// Completed proposal reads retained across timed-out rounds at the same height.
+mod preparation_cache;
+/// The `PrepareProposal` handler.
+mod prepare;
+/// The `ProcessProposal` handler.
+mod process;
+/// Switching-network origin authentication before first-landing trust.
+mod switch;
+/// Node-local startup checkpoint authentication and signing readiness.
+pub mod trust;
+/// Deterministic block validation shared by `ProcessProposal`, `FinalizeBlock` and the lander.
+mod validate;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+pub(crate) use switch::etnaForkTimeCall;
+
+pub use info::{CHECK_TX_LOG, CODE_REJECTED};
+pub use last_commit::LastCommitError;
+pub use own_l1::OwnL1;
+pub use validate::{
+    ChainContext, Rejection, Validated, check_execution_size, select_block_rules, validate_block,
+    validate_selected_block,
+};
+
+/// The application name reported in `Info.data`.
+pub const APP_NAME: &str = "taiko-abci";
+
+/// The ABCI application version; must equal genesis `consensus_params.version.app`.
+pub const APP_VERSION: u64 = 1;
+
+/// Interval between EL polls while waiting for an EL sync to a trusted head.
+pub const ELSYNC_POLL: Duration = Duration::from_secs(1);
+
+/// First pause of every retry schedule on missing data (SYNC-9-7); doubles per retry up to
+/// [`FINALIZE_RETRY_MAX`]. Only retryable engine errors ([`EngineError::is_retryable`]) retry;
+/// any other engine error is the EL's deterministic answer and halts.
+pub const FINALIZE_RETRY_INITIAL: Duration = Duration::from_millis(100);
+
+/// Cap of the doubling pause between retries.
+pub const FINALIZE_RETRY_MAX: Duration = Duration::from_secs(5);
+
+/// How long `FinalizeBlock` retries one decided block before logging retries at ERROR instead
+/// of WARN. Startup retries never escalate: their normal waits last far longer.
+pub const FINALIZE_RETRY_ESCALATE: Duration = Duration::from_secs(60);
+
+/// The least deadline of one own-L1 fallback key list read: one `eth_getLogs` query over
+/// [`LOG_CHUNK_BLOCKS`](crate::fallback::LOG_CHUNK_BLOCKS) blocks.
+pub const MIN_LIST_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How many `ProcessProposal` ACCEPT verdicts the app keeps for `FinalizeBlock` at one height.
+///
+/// Bounded because each round can add one; an evicted verdict only costs a cold re-validation.
+pub const MAX_VERDICTS: usize = 4;
+
+/// The height interval at which the proposer moves its anchor (CONS-3.3-4).
+pub const ANCHOR_INTERVAL: u64 = 1024;
+
+/// Deadlines of the app's external calls, and the proposer's anchor policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppOptions {
+    /// Deadline of one L1 operation (a finality check, a header or proof read).
+    pub l1_timeout: Duration,
+    /// Deadline of one Engine API or EL RPC call.
+    pub engine_timeout: Duration,
+    /// Deadline of an EL sync to a trusted head (devp2p download included).
+    pub elsync_timeout: Duration,
+    /// Overall deadline of one `PrepareProposal`. Must stay below CometBFT's `timeout_propose`.
+    pub prepare_timeout: Duration,
+    /// How long after the own L1 first shows a block as finalized the proposer waits before
+    /// anchoring to it, so lagging validators do not reject (CONS-3.3-4). Proposer policy only.
+    pub anchor_hold: Duration,
+    /// Proposer anchor-move interval (CONS-3.3-4); policy only. Tests and the devnet use 1.
+    /// Must be nonzero.
+    pub anchor_interval: u64,
+}
+
+impl Default for AppOptions {
+    /// `prepare_timeout` stays below CometBFT's default `timeout_propose` (3 s); `anchor_hold`
+    /// is one L1 slot.
+    fn default() -> Self {
+        Self {
+            l1_timeout: Duration::from_secs(3),
+            engine_timeout: Duration::from_secs(5),
+            elsync_timeout: Duration::from_secs(600),
+            prepare_timeout: Duration::from_secs(2),
+            anchor_hold: Duration::from_secs(12),
+            anchor_interval: ANCHOR_INTERVAL,
+        }
+    }
+}
+
+impl AppOptions {
+    /// Deadline of each own-L1 read of a fallback key list fetch (the fetch as a whole has
+    /// none). The own L1's HTTP transport must allow it.
+    pub fn list_read_timeout(&self) -> Duration {
+        self.l1_timeout.max(MIN_LIST_READ_TIMEOUT)
+    }
+}
+
+/// The app's status as served by the `/status` query.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    /// The checkpoint import height ([`AppState::execution_floor`]); absent after `InitChain`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_floor: Option<u64>,
+    /// Last committed height (== L2 block number); the Etna start S right after `InitChain`.
+    pub head: u64,
+    /// Recovery generation of the running chain.
+    pub generation: u64,
+    /// `lastCheckpoint.height` proven by the head's anchor.
+    pub last_checkpoint_height: u64,
+    /// L1 block number of the head's anchor.
+    pub anchor: u64,
+    /// Where the sets that sign `head + 1` and `head + 2` come from ([`AppState::signers`]).
+    pub signers: Signers,
+    /// The label of the last refused proposal or failed build (a liveness pause). Despite the
+    /// name, a safety halt is never reported here: it stops the node.
+    pub halt_reason: Option<String>,
+    /// Whether L1 records a larger recovery generation than the running chain's.
+    pub superseded: bool,
+    /// Node-local checkpoint phase; only [`trust::TrustPhase::Ready`] is trusted (SYNC-9-15).
+    pub trust_phase: trust::TrustPhase,
+    /// Own-finalized checkpoint pinned for this startup attempt.
+    pub trust_target: Option<trust::CheckpointTarget>,
+    /// Durable trusted head; absent while closed.
+    pub trusted_consensus_head: Option<trust::BlockRef>,
+    /// Local checkpoint acquisition or ancestry retry reason.
+    pub trust_reason: Option<String>,
+}
+
+/// Why an ABCI request failed. Every variant is fatal to the request; see the module docs.
+#[derive(Debug, thiserror::Error)]
+pub enum AbciError {
+    /// Local checkpoint control or acquisition failed without authenticating a contradiction.
+    #[error("checkpoint trust: {0}")]
+    TrustControl(String),
+    /// A committed block or the EL contradicts the app's verified state: the process must exit.
+    #[error("safety halt: {0}")]
+    SafetyHalt(String),
+    /// `Commit` arrived without a `FinalizeBlock` result to persist.
+    #[error("Commit without a finalized block")]
+    NothingToCommit,
+    /// A block-level method (named by the value) arrived before `InitChain`.
+    #[error("{0} before InitChain")]
+    Uninitialized(&'static str),
+    /// `InitChain` arrived although the app already holds (or persisted) a state.
+    #[error("InitChain on an already initialized app")]
+    AlreadyInitialized,
+    /// The genesis `app_state` does not decode or its authenticated facts do not verify.
+    /// Recovery evidence errors convert as [`AbciError::Recovery`] does instead.
+    #[error(transparent)]
+    Genesis(GenesisError),
+    /// Recovery evidence is unavailable, superseded, or invalid.
+    #[error(transparent)]
+    Recovery(crate::recovery::RecoveryError),
+    /// The genesis L1 header is not final and canonical in the node's own L1 view.
+    #[error("genesis L1 block {number} ({hash}) is not final and canonical in the own L1 view")]
+    GenesisNotFinal {
+        /// The genesis header's L1 block number.
+        number: u64,
+        /// The genesis header's hash.
+        hash: B256,
+    },
+    /// A CometBFT `chain_id` differs from this chain's 48-byte `etna-` deployment-domain digest.
+    #[error(transparent)]
+    ChainId(#[from] RuleViolation),
+    /// The first consensus height differs from the authenticated generation origin plus one.
+    #[error("initial_height {got} must be {expected} for this generation")]
+    InitialHeight {
+        /// The requested initial height.
+        got: u64,
+        /// The authenticated origin plus one: 1 for genesis, c+1 for recovery.
+        expected: u64,
+    },
+    /// The request time differs from the authenticated L1 initialization timestamp.
+    #[error("genesis time {got} differs from the authenticated initialization time {expected}")]
+    GenesisTimeMismatch {
+        /// Genesis time supplied by CometBFT.
+        got: Time,
+        /// Whole-second timestamp of the authenticated initialization header.
+        expected: Time,
+    },
+    /// The request's representable consensus parameters differ from the canonical Etna values.
+    #[error("genesis consensus parameters differ from the canonical Etna parameters")]
+    GenesisConsensusParamsMismatch,
+    /// The genesis validators are not the origin fallback keys each at power 1.
+    #[error("genesis validators are not the generation's initial validator set: {0}")]
+    GenesisValidatorsMismatch(String),
+    /// The EL has no canonical block at a height it must serve.
+    #[error("execution engine has no canonical block at height {0}")]
+    ElBlockMissing(u64),
+    /// The EL lacks the committed head and the input to re-execute `missing` is unavailable
+    /// (CONS-3.1-9).
+    #[error(
+        "execution engine lacks committed block {head}; the input to re-execute height {missing} \
+         is unavailable: {detail}"
+    )]
+    ExecutionInputMissing {
+        /// The committed head the EL must serve.
+        head: u64,
+        /// The lowest height whose execution input is unavailable.
+        missing: u64,
+        /// What the node is waiting for.
+        detail: String,
+    },
+    /// An external call exceeded its deadline.
+    #[error("{what} timed out after {after:?}")]
+    Timeout {
+        /// The operation that timed out.
+        what: &'static str,
+        /// The deadline that elapsed.
+        after: Duration,
+    },
+    /// An L1 read failed.
+    #[error(transparent)]
+    L1(#[from] L1Error),
+    /// An Engine API or EL RPC call failed.
+    #[error(transparent)]
+    Engine(#[from] EngineError),
+    /// An EL sync to a trusted head failed without contradicting it.
+    #[error(transparent)]
+    ElSync(ElSyncError),
+    /// The state could not be loaded or persisted.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// The chain parameters are invalid.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    /// The persisted state is internally inconsistent; the value says how.
+    #[error("persisted app state is inconsistent: {0}")]
+    StoredState(String),
+}
+
+impl From<ElSyncError> for AbciError {
+    /// A rejected or conflicting trusted head is a safety halt; other errors stay `ElSync`.
+    fn from(e: ElSyncError) -> Self {
+        match e {
+            ElSyncError::Rejected { .. } | ElSyncError::Conflict { .. } => {
+                Self::SafetyHalt(e.to_string())
+            }
+            other => Self::ElSync(other),
+        }
+    }
+}
+
+/// The ABCI++ application over an L1 source `L` and an execution engine `E`.
+#[derive(Debug)]
+pub struct App<L: L1Source, E: Engine> {
+    /// The node's own L1 view. `FinalizeBlock` uses it only to confirm an unjudged block's anchor
+    /// and to fetch a missing fallback key list by its proven hash.
+    l1: Arc<OwnL1<L>>,
+    /// The execution engine.
+    engine: Arc<E>,
+    /// The chain parameters (validated).
+    params: ChainParams,
+    /// Where [`App::state`] is persisted.
+    store: Store,
+    /// Deadlines of external calls.
+    opts: AppOptions,
+    /// The committed state; `None` before `InitChain`.
+    state: Option<AppState>,
+    /// The state `FinalizeBlock` derived for the decided block; `Commit` persists it.
+    pending: Option<AppState>,
+    /// The validator updates for [`App::pending`]; `Commit` records them before the state.
+    pending_val_updates: Vec<(crate::key::ConsensusKey, u64)>,
+    /// The latest `ProcessProposal` ACCEPT verdicts by block hash; cleared at `Commit`.
+    verdicts: Verdicts,
+    /// Proposer-independent proposal reads kept across timed-out rounds, keyed by root/hash so
+    /// they are never reused for different facts.
+    preparation_cache: Mutex<preparation_cache::PreparationCache>,
+    /// One context-bound Prepare parent replay surviving cancellation of its waiting round.
+    execution_repair: Mutex<Option<execution_recovery::OwnedExecutionRepair>>,
+    /// The liveness-pause label reported by `/status`; cleared by an accepted or built proposal
+    /// and by `Commit`.
+    halt: Option<String>,
+    /// Whether L1 records a larger recovery generation than the running chain's.
+    superseded: bool,
+    /// The [`App::connections`] count read when the last successful EL reconcile started
+    /// ([`App::reconcile_el_once`]). While it is current, `Info` answers without EL I/O.
+    el_reconciled_epoch: Option<u64>,
+    /// The count of ABCI connections the server accepted.
+    connections: ConnectionEpoch,
+    /// Process-local trust and session state, never serialized into AppState.
+    trust: trust::TrustHandle,
+    /// Last Unzen block independently derived by the complete driver from own finalized L1.
+    switch_origin: Option<crate::switch::SwitchOrigin>,
+    /// The pause of a ready session's latest-checkpoint reads after failed ones.
+    follow_backoff: trust::FollowBackoff,
+    /// Revokes shared authorization on worker destruction, including panic/cancellation.
+    _trust_lifetime: trust::TrustLifetime,
+}
+
+impl From<GenesisError> for AbciError {
+    /// Recovery evidence keeps its [`RecoveryError`](crate::recovery::RecoveryError) class.
+    fn from(error: GenesisError) -> Self {
+        match error {
+            GenesisError::Recovery(error) => error.into(),
+            error => Self::Genesis(error),
+        }
+    }
+}
+
+impl From<crate::recovery::RecoveryError> for AbciError {
+    /// Unavailability stays retryable; authenticated recovery contradictions halt durably.
+    fn from(error: crate::recovery::RecoveryError) -> Self {
+        use crate::recovery::RecoveryError;
+        match error {
+            RecoveryError::Unavailable(_) | RecoveryError::OriginNotHeld { .. } => {
+                Self::Recovery(error)
+            }
+            _ => Self::SafetyHalt(error.to_string()),
+        }
+    }
+}
+
+/// What a failed startup step or trust refresh does next (SYNC-9-7), from [`classify`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ErrorClass {
+    /// Unavailable or transient input: stay untrusted and retry. An authenticated L1 header this
+    /// client cannot parse is here too: it needs an upgrade, not a halt (SYNC-9-8).
+    MissingData,
+    /// An authenticated contradiction, or own-source data indistinguishable from forgery: a
+    /// safety halt ([`contradiction_halt`]).
+    Contradiction,
+    /// Neither: startup fails with the error; the trust worker retries with it as the reason.
+    Other,
+}
+
+/// The SYNC-9-7 class of `error`.
+///
+/// Startup and trust read only the own EL, so [`EngineError::BlockHashMismatch`] is an own-EL
+/// contradiction here, not a peer's invalid payload.
+pub(super) fn classify(error: &AbciError) -> ErrorClass {
+    use crate::recovery::RecoveryError;
+    match error {
+        AbciError::SafetyHalt(_) => ErrorClass::Contradiction,
+        AbciError::Recovery(
+            RecoveryError::Unavailable(_) | RecoveryError::OriginNotHeld { .. },
+        ) |
+        AbciError::Timeout { .. } |
+        AbciError::ElBlockMissing(_) |
+        AbciError::ExecutionInputMissing { .. } |
+        AbciError::GenesisNotFinal { .. } |
+        AbciError::ElSync(ElSyncError::Timeout { .. }) => ErrorClass::MissingData,
+        AbciError::Recovery(
+            RecoveryError::Invalid(_) |
+            RecoveryError::Superseded { .. } |
+            RecoveryError::ConfigMismatch { .. },
+        ) |
+        AbciError::Store(
+            StoreError::Corrupt { .. } |
+            StoreError::CometConflict(_) |
+            StoreError::CometCorrupt { .. } |
+            StoreError::SegmentDamaged { .. } |
+            StoreError::ExecutionConflict(_) |
+            StoreError::ValStateConflict(_) |
+            StoreError::ValUpdatesConflict(_) |
+            StoreError::BootstrapConflict,
+        ) => ErrorClass::Contradiction,
+        AbciError::L1(error) if error.is_integrity_failure() => ErrorClass::Contradiction,
+        AbciError::L1(_) => ErrorClass::MissingData,
+        AbciError::Engine(error) | AbciError::ElSync(ElSyncError::Engine(error)) => {
+            if error.is_retryable() {
+                ErrorClass::MissingData
+            } else if matches!(
+                error,
+                EngineError::ErrorReply { code: -38100 | -38002, .. } |
+                    EngineError::BlockHashMismatch { .. } |
+                    EngineError::HeaderHashMismatch { .. } |
+                    EngineError::HeaderNumberMismatch { .. } |
+                    EngineError::BadReply(_)
+            ) {
+                ErrorClass::Contradiction
+            } else {
+                ErrorClass::Other
+            }
+        }
+        _ => ErrorClass::Other,
+    }
+}
+
+/// The safety halt of an [`ErrorClass::Contradiction`]; a raised halt is kept as it is.
+pub(super) fn contradiction_halt(error: AbciError) -> AbciError {
+    match error {
+        halt @ AbciError::SafetyHalt(_) => halt,
+        error => AbciError::SafetyHalt(format!("checkpoint source integrity failure: {error}")),
+    }
+}
+
+impl<L: L1Source, E: Engine> App<L, E> {
+    /// Creates the app, validating `params` and loading any persisted state from `store`.
+    ///
+    /// The loaded state's consistency checks do not authenticate a coherently rewritten state
+    /// file. Repair is a fresh checkpoint import or clearing all three stores; before a validator
+    /// runs on a new app store, the operator checks the old one for the supervisor's latch and
+    /// signer-unsafe record (uncertain signing state, resolved through governance).
+    pub fn new(
+        l1: L,
+        engine: E,
+        params: ChainParams,
+        store: Store,
+        opts: AppOptions,
+    ) -> Result<Self, AbciError> {
+        params.validate().map_err(ConfigError::from)?;
+        if let Some(reason) = store.fatal_evidence()? {
+            return Err(AbciError::SafetyHalt(format!(
+                "persisted fatal evidence requires operator repair: {reason}"
+            )));
+        }
+        let state = store.load()?;
+        if let Some(state) = &state {
+            check_stored_state(state, &params)?;
+            if let Some(origin) = &state.recovery {
+                let evidence = store.load_recovery_bootstrap()?.ok_or_else(|| {
+                    AbciError::StoredState("missing immutable recovery bootstrap".into())
+                })?;
+                let history = evidence.verify(&params)?;
+                if *origin != history.origin ||
+                    state.genesis != history.genesis ||
+                    (!state.has_generation_commit() &&
+                        (state.anchor != history.anchor ||
+                            state.parent !=
+                                crate::recovery::recovery_parent(&history.witness) ||
+                            state.last_comet_hash != alloy_primitives::B256::ZERO))
+                {
+                    return Err(AbciError::StoredState(
+                        "recovery bootstrap contradicts stored state".into(),
+                    ));
+                }
+            } else if store.load_recovery_bootstrap()?.is_some() {
+                return Err(AbciError::StoredState(
+                    "recovery bootstrap beside generation-zero state".into(),
+                ));
+            }
+        }
+        let trust = trust::TrustHandle::new(state.as_ref())?;
+        let app = Self {
+            l1: Arc::new(OwnL1::new(l1)),
+            engine: Arc::new(engine),
+            params,
+            store,
+            opts,
+            state,
+            pending: None,
+            pending_val_updates: Vec::new(),
+            verdicts: Verdicts::default(),
+            preparation_cache: Mutex::default(),
+            execution_repair: Mutex::default(),
+            halt: None,
+            superseded: false,
+            el_reconciled_epoch: None,
+            connections: ConnectionEpoch::default(),
+            _trust_lifetime: trust::TrustLifetime(trust.clone()),
+            trust,
+            switch_origin: None,
+            follow_backoff: trust::FollowBackoff::default(),
+        };
+        app.publish_state_metrics();
+        Ok(app)
+    }
+
+    /// Installs the complete driver's independently authenticated last Unzen block.
+    ///
+    /// It must come from complete derivation over finalized L1, never from a peer, an operator
+    /// checkpoint or the EL's latest head.
+    pub fn with_switch_origin(mut self, origin: crate::switch::SwitchOrigin) -> Self {
+        self.switch_origin = Some(origin);
+        self
+    }
+
+    /// The committed state; `None` before `InitChain`.
+    pub fn state(&self) -> Option<&AppState> {
+        self.state.as_ref()
+    }
+
+    /// The count of accepted ABCI connections this app shares with its server.
+    pub(crate) fn connections(&self) -> &ConnectionEpoch {
+        &self.connections
+    }
+
+    /// Whether the EL was reconciled since the server accepted its latest ABCI connection.
+    fn el_reconciled(&self) -> bool {
+        self.el_reconciled_epoch == Some(self.connections.current())
+    }
+
+    /// The node's own L1 source, which derefs to `L`.
+    pub fn l1(&self) -> &OwnL1<L> {
+        &self.l1
+    }
+
+    /// The execution engine.
+    pub fn engine(&self) -> &E {
+        self.engine.as_ref()
+    }
+
+    /// The chain parameters.
+    pub fn params(&self) -> &ChainParams {
+        &self.params
+    }
+
+    /// The `/status` view of the app; `None` before `InitChain`.
+    pub fn status(&self) -> Option<Status> {
+        let state = self.state.as_ref()?;
+        let trust = self.trust.snapshot();
+        Some(Status {
+            execution_floor: state.execution_floor.map(|floor| floor.number),
+            head: state.last_height,
+            generation: state.generation,
+            last_checkpoint_height: state.anchor.inbox.last_checkpoint_height,
+            anchor: state.anchor.number,
+            signers: state.signers,
+            halt_reason: self.halt.clone(),
+            superseded: self.superseded,
+            trust_phase: trust.phase,
+            trust_target: trust.target,
+            trusted_consensus_head: trust.trusted_consensus_head,
+            trust_reason: trust.reason,
+        })
+    }
+
+    /// Answers one ABCI request.
+    ///
+    /// Vote extensions and state sync are disabled. A safety halt or store failure revokes trust
+    /// and is recorded as fatal evidence.
+    pub async fn handle(&mut self, req: Request) -> Result<Response, AbciError> {
+        let result = self.dispatch(req).await;
+        if let Err(error) = &result &&
+            !self.record_fatal_failure(error)
+        {
+            // Non-fatal failures close authorization but let a later handshake recover.
+            self.trust.begin_session();
+        }
+        result
+    }
+
+    /// Revokes trust and records fatal evidence when `error` is a safety halt or store failure,
+    /// and says whether it was. A failure to persist the evidence is only logged.
+    fn record_fatal_failure(&self, error: &AbciError) -> bool {
+        if !matches!(error, AbciError::SafetyHalt(_) | AbciError::Store(_)) {
+            return false;
+        }
+        self.trust.revoke(error.to_string());
+        if let Err(persist) = self.store.record_fatal(&error.to_string()) {
+            tracing::error!(
+                %error,
+                persist_error = %persist,
+                "could not persist the fatal evidence; the halt stands"
+            );
+        }
+        true
+    }
+
+    /// Dispatches sequential consensus requests; the outer handler revokes trust on failure.
+    async fn dispatch(&mut self, req: Request) -> Result<Response, AbciError> {
+        Ok(match req {
+            Request::Echo(r) => Response::Echo(response::Echo { message: r.message }),
+            Request::Flush => Response::Flush,
+            Request::Info(r) => Response::Info(self.info(r).await?),
+            Request::Query(r) => Response::Query(self.query(r)),
+            Request::CheckTx(r) => Response::CheckTx(self.check_tx(r)),
+            Request::InitChain(r) => Response::InitChain(self.init_chain(r).await?),
+            Request::Commit => Response::Commit(self.commit()?),
+            Request::ListSnapshots => Response::ListSnapshots(Default::default()),
+            Request::OfferSnapshot(_) => Response::OfferSnapshot(Default::default()),
+            Request::LoadSnapshotChunk(_) => Response::LoadSnapshotChunk(Default::default()),
+            Request::ApplySnapshotChunk(_) => Response::ApplySnapshotChunk(Default::default()),
+            Request::ExtendVote(_) => {
+                Response::ExtendVote(response::ExtendVote { vote_extension: Default::default() })
+            }
+            Request::VerifyVoteExtension(_) => {
+                Response::VerifyVoteExtension(response::VerifyVoteExtension::Accept)
+            }
+            Request::PrepareProposal(r) => {
+                Response::PrepareProposal(self.prepare_proposal(r).await?)
+            }
+            Request::ProcessProposal(r) => {
+                Response::ProcessProposal(self.process_proposal(r).await?)
+            }
+            Request::FinalizeBlock(r) => Response::FinalizeBlock(self.finalize_block(r).await?),
+        })
+    }
+
+    /// Records a refused proposal: logs it, keeps its label for `/status`, and marks a proven
+    /// later generation as superseded.
+    ///
+    /// A [`Rejection::PlaceholderProposal`] never replaces a recorded reason: the earlier reason
+    /// explains the pause.
+    fn note_rejection(&mut self, method: &'static str, height: u64, rejection: &Rejection) {
+        let reason = rejection.label();
+        if rejection.logs_at_error() {
+            tracing::error!(method, height, reason, error = %rejection, "proposal refused");
+        } else {
+            tracing::warn!(method, height, reason, error = %rejection, "proposal refused");
+        }
+        if matches!(rejection, Rejection::Superseded { .. }) {
+            // RECOV-8-15: revoke but keep running; the fatal record refuses restart (RECOV-8-16).
+            self.superseded = true;
+            let reason = "authenticated higher recovery generation";
+            if self.trust.revoke(reason) &&
+                let Err(error) = self.store.record_fatal(reason)
+            {
+                tracing::error!(%error, "could not persist the supersession fatal evidence; the halt stands");
+            }
+        }
+        if matches!(rejection, Rejection::PlaceholderProposal) && self.halt.is_some() {
+            return;
+        }
+        self.halt = Some(reason.to_string());
+        AbciMetrics::halted().set(1);
+    }
+
+    /// Makes the EL serve block `hash` at `number`.
+    ///
+    /// The outer deadline adds one HTTP timeout so a poll in flight ends with the sync's own
+    /// timeout error.
+    async fn sync_el_to(
+        &self,
+        what: &'static str,
+        number: u64,
+        hash: B256,
+    ) -> Result<(), AbciError> {
+        let opts = self.opts;
+        within(
+            what,
+            opts.elsync_timeout.saturating_add(http_timeout_for(opts.engine_timeout)),
+            ensure_block(self.engine(), number, hash, opts.elsync_timeout, ELSYNC_POLL),
+        )
+        .await
+    }
+
+    /// Clears the liveness-pause reason after an accepted or built proposal or a commit.
+    fn clear_halt(&mut self) {
+        self.halt = None;
+        AbciMetrics::halted().set(0);
+    }
+
+    /// Publishes the committed state's gauges (no-op before `InitChain`).
+    fn publish_state_metrics(&self) {
+        let Some(status) = self.status() else { return };
+        set_u64(AbciMetrics::head(), status.head);
+        set_u64(AbciMetrics::generation(), status.generation);
+        set_u64(
+            AbciMetrics::unsettled_depth(),
+            status.head.saturating_sub(status.last_checkpoint_height),
+        );
+        publish_signers(&status.signers);
+    }
+}
+
+/// The latest `ProcessProposal` ACCEPT verdicts by CometBFT block hash, oldest first.
+///
+/// Reuse is sound because the block hash commits to every request input [`validate_block`]
+/// reads and only `Commit` (which clears the cache) changes the committed state (CONS-3.4-1).
+/// This trusts the local CometBFT to send the fields its block hash commits to.
+#[derive(Debug, Default)]
+struct Verdicts(VecDeque<(Hash, Validated)>);
+
+impl Verdicts {
+    /// Records `validated` as the newest verdict for `hash`, evicting the oldest beyond the cap.
+    fn insert(&mut self, hash: Hash, validated: Validated) {
+        self.0.retain(|(kept, _)| *kept != hash);
+        if self.0.len() >= MAX_VERDICTS {
+            self.0.pop_front();
+        }
+        self.0.push_back((hash, validated));
+    }
+
+    /// Takes the verdict for `hash`, if kept.
+    fn remove(&mut self, hash: &Hash) -> Option<Validated> {
+        let index = self.0.iter().position(|(kept, _)| kept == hash)?;
+        self.0.remove(index).map(|(_, validated)| validated)
+    }
+
+    /// The verdict for `hash`, if kept.
+    #[cfg(test)]
+    fn get(&self, hash: &Hash) -> Option<&Validated> {
+        self.0.iter().find(|(kept, _)| kept == hash).map(|(_, validated)| validated)
+    }
+
+    /// How many verdicts are kept.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether no verdict is kept.
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Forgets every verdict.
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+/// Whether no Comet block has been committed in this generation.
+///
+/// CometBFT re-sends `InitChain` while the app reports height 0, so it is idempotent here.
+fn at_generation_origin(state: &AppState) -> bool {
+    !state.has_generation_commit()
+}
+
+/// Rejects a persisted state that `params` or the state itself contradicts (see [`App::new`]).
+fn check_stored_state(state: &AppState, params: &ChainParams) -> Result<(), AbciError> {
+    if state.schema_version != STATE_SCHEMA_VERSION {
+        return Err(AbciError::StoredState(format!(
+            "unsupported app state schema {} (expected {STATE_SCHEMA_VERSION})",
+            state.schema_version
+        )));
+    }
+    if state.app_version != APP_VERSION {
+        return Err(AbciError::StoredState(format!(
+            "unsupported app version {} (expected {APP_VERSION})",
+            state.app_version
+        )));
+    }
+    if state.inbox != params.inbox {
+        return Err(AbciError::StoredState(format!(
+            "Inbox {} differs from the authenticated genesis account {}",
+            params.inbox, state.inbox
+        )));
+    }
+    if state.genesis.genesis_height > etna_core::params::UINT48_MAX ||
+        state.last_height < state.genesis.genesis_height
+    {
+        return Err(AbciError::StoredState("invalid Etna start height".into()));
+    }
+    match &state.recovery {
+        None if state.generation != 0 => {
+            return Err(AbciError::StoredState(
+                "nonzero generation requires an authenticated recovery origin".into(),
+            ))
+        }
+        Some(origin)
+            if origin.generation == 0 ||
+                origin.generation != state.generation ||
+                origin.height > state.last_height ||
+                origin.l1_number < state.genesis.l1_0 ||
+                origin.max_anchor_age != state.max_anchor_age ||
+                !state.fallback_keys.contains_key(&origin.fallback_keys_hash) =>
+        {
+            return Err(AbciError::StoredState("inconsistent recovery origin".into()));
+        }
+        _ => {}
+    }
+    if !(crate::MIN_MAX_ANCHOR_AGE..=crate::UINT48_MAX).contains(&state.max_anchor_age) {
+        return Err(AbciError::StoredState(format!(
+            "invalid maximum anchor age {} s",
+            state.max_anchor_age
+        )));
+    }
+    if let Some(hash) = state.fallback_keys.iter().find(|(hash, keys)| keys.hash() != **hash) {
+        return Err(AbciError::StoredState(format!(
+            "the fallback key list stored under {} hashes elsewhere",
+            hash.0
+        )));
+    }
+    check_chain_id(&state.chain_id, params, state.generation)?;
+    if state.genesis.config_hash != params.config_hash() {
+        return Err(AbciError::StoredState(
+            "the built-in configuration hash differs from the genesis one".into(),
+        ));
+    }
+    if state.parent.number != state.last_height {
+        return Err(AbciError::StoredState(format!(
+            "last height {} differs from the parent block number {}",
+            state.last_height, state.parent.number
+        )));
+    }
+    if state.val_state.height != state.last_height {
+        return Err(AbciError::StoredState(format!(
+            "last height {} differs from the validator state's height {}",
+            state.last_height, state.val_state.height
+        )));
+    }
+    if Height::try_from(state.last_height).is_err() {
+        return Err(AbciError::StoredState(format!(
+            "last height {} exceeds the CometBFT height range",
+            state.last_height
+        )));
+    }
+    if let Some(floor) = &state.execution_floor &&
+        !(state.origin_height() < floor.number && floor.number <= state.last_height)
+    {
+        return Err(AbciError::StoredState(format!(
+            "execution floor {} is not above the origin {} and at or below the last height {}",
+            floor.number,
+            state.origin_height(),
+            state.last_height
+        )));
+    }
+    Ok(())
+}
+
+/// Runs `fut` with a deadline of `limit`, timing out as [`AbciError::Timeout`].
+async fn within<T, Err>(
+    what: &'static str,
+    limit: Duration,
+    fut: impl Future<Output = Result<T, Err>>,
+) -> Result<T, AbciError>
+where
+    AbciError: From<Err>,
+{
+    match tokio::time::timeout(limit, fut).await {
+        Ok(result) => result.map_err(AbciError::from),
+        Err(_) => Err(AbciError::Timeout { what, after: limit }),
+    }
+}
+
+/// Runs `fut` with a deadline of `limit`, timing out as [`Rejection::Timeout`].
+async fn deadline<T, Err>(
+    what: &'static str,
+    limit: Duration,
+    fut: impl Future<Output = Result<T, Err>>,
+) -> Result<T, Rejection>
+where
+    Rejection: From<Err>,
+{
+    match tokio::time::timeout(limit, fut).await {
+        Ok(result) => result.map_err(Rejection::from),
+        Err(_) => Err(Rejection::Timeout(what)),
+    }
+}
+
+/// `time` in whole seconds since the Unix epoch (`floor(time_H)`); earlier times map to 0.
+fn unix_secs(time: Time) -> u64 {
+    u64::try_from(time.unix_timestamp()).unwrap_or(0)
+}
+
+/// `h` as a CometBFT height; every stored height fits (checked at `InitChain` and load).
+fn cometbft_height(h: u64) -> Height {
+    Height::try_from(h).expect("stored heights fit a CometBFT height (checked at InitChain/load)")
+}
+
+/// The `app_hash` of `state` (CONS-3.1-8, ENC-A-29b).
+fn app_hash(state: &AppState) -> AppHash {
+    let report = AppHashReport::of(state);
+    AppHash::try_from(report.app_hash.to_vec()).expect("any byte string is a valid AppHash")
+}
+
+/// The app hash and its preimages, logged for an operator to diagnose an AppHash mismatch
+/// (SYNC-9-5c).
+///
+/// The header's AppHash is not here: no ABCI 2.0 request carries it; CometBFT compares it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct AppHashReport {
+    /// The committed height whose state the app hash commits.
+    pub height: u64,
+    /// The app's own app hash for `height`.
+    pub app_hash: B256,
+    /// The local EL block hash at `height`.
+    pub el_hash: B256,
+    /// The hash of the validator state after `height`.
+    pub val_state_hash: B256,
+}
+
+impl AppHashReport {
+    /// The report of `state`'s head.
+    pub fn of(state: &AppState) -> Self {
+        let val_state_hash = state.val_state.hash();
+        Self {
+            height: state.last_height,
+            app_hash: crate::valstate::app_hash(state.parent.hash, val_state_hash),
+            el_hash: state.parent.hash,
+            val_state_hash,
+        }
+    }
+}
+
+impl std::fmt::Display for AppHashReport {
+    /// One line naming every value.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "height {}: app hash {}, local EL hash {}, validator-state hash {}",
+            self.height, self.app_hash, self.el_hash, self.val_state_hash
+        )
+    }
+}
+
+#[cfg(test)]
+mod classify_tests {
+    use std::{io, path::PathBuf};
+
+    use alloy_eips::BlockNumberOrTag;
+    use alloy_primitives::Address;
+
+    use super::*;
+    use crate::{genesis::GenesisError, l1::L1HeaderError, recovery::RecoveryError};
+
+    #[test]
+    fn classification_follows_sync_9_7() {
+        for (error, expected) in &cases() {
+            assert_eq!(classify(error), *expected, "{error:?}");
+        }
+    }
+
+    fn cases() -> Vec<(AbciError, ErrorClass)> {
+        use ErrorClass::{Contradiction, MissingData, Other};
+        let reply = |code| EngineError::ErrorReply {
+            call: "engine_x at http://el.test/".into(),
+            code,
+            message: "m".into(),
+        };
+        let json = || serde_json::from_str::<u8>("x").unwrap_err();
+        let header = || L1HeaderError::TrailingBytes(1);
+        let (hash, other) = (B256::ZERO, B256::repeat_byte(1));
+        let el_hash_mismatch =
+            || EngineError::HeaderHashMismatch { number: 1, reported: hash, computed: other };
+        vec![
+            // Missing data: unavailable, not yet final, timed out or transient.
+            (RecoveryError::Unavailable("history".into()).into(), MissingData),
+            (RecoveryError::OriginNotHeld { height: 6, el_hash: hash }.into(), MissingData),
+            // `init.rs` converts bootstrap evidence errors with `?` through this `From`.
+            (
+                GenesisError::Recovery(RecoveryError::Unavailable("history".into())).into(),
+                MissingData,
+            ),
+            (AbciError::Timeout { what: "w", after: Duration::from_secs(1) }, MissingData),
+            (AbciError::ElBlockMissing(7), MissingData),
+            (
+                AbciError::ExecutionInputMissing { head: 7, missing: 6, detail: "sync".into() },
+                MissingData,
+            ),
+            (AbciError::GenesisNotFinal { number: 1, hash }, MissingData),
+            (
+                AbciError::ElSync(ElSyncError::Timeout {
+                    number: 1,
+                    hash,
+                    timeout: Duration::from_secs(1),
+                    last_error: None,
+                }),
+                MissingData,
+            ),
+            (EngineError::Transport("down".into()).into(), MissingData),
+            (reply(-32603).into(), MissingData),
+            (reply(-32000).into(), MissingData),
+            (reply(1).into(), MissingData),
+            (
+                AbciError::ElSync(ElSyncError::Engine(EngineError::Transport("t".into()))),
+                MissingData,
+            ),
+            (AbciError::ElSync(ElSyncError::Engine(reply(-32603))), MissingData),
+            (L1Error::Rpc("transport".into()).into(), MissingData),
+            (L1Error::DataUnavailable("pruned".into()).into(), MissingData),
+            (L1Error::BlockNotFound(BlockNumberOrTag::Finalized).into(), MissingData),
+            (L1Error::UnsupportedHeaderFormat { number: 1, error: header() }.into(), MissingData),
+            (L1Error::UnknownHeaderFields { number: 1, fields: vec![] }.into(), MissingData),
+            // Contradictions and malformed or unverifiable own-source data.
+            (AbciError::SafetyHalt("halt".into()), Contradiction),
+            (L1Error::MalformedResponse("shape".into()).into(), Contradiction),
+            (L1Error::MalformedHeader { number: 1, error: header() }.into(), Contradiction),
+            (
+                L1Error::HeaderHashMismatch { number: 1, reported: hash, computed: other }.into(),
+                Contradiction,
+            ),
+            (L1Error::HeaderNumberMismatch { requested: 1, got: 2 }.into(), Contradiction),
+            (
+                L1Error::ProofAddressMismatch { requested: Address::ZERO, got: Address::ZERO }
+                    .into(),
+                Contradiction,
+            ),
+            (
+                L1Error::ProofSlotMismatch { requested: vec![], got: vec![hash] }.into(),
+                Contradiction,
+            ),
+            (
+                StoreError::Corrupt { path: PathBuf::from("s"), source: json() }.into(),
+                Contradiction,
+            ),
+            (StoreError::CometConflict(1).into(), Contradiction),
+            (StoreError::CometCorrupt { height: 1, reason: "x".into() }.into(), Contradiction),
+            (
+                StoreError::SegmentDamaged { path: PathBuf::from("s"), offset: 0 }.into(),
+                Contradiction,
+            ),
+            (StoreError::ValStateConflict(1).into(), Contradiction),
+            (StoreError::ValUpdatesConflict(1).into(), Contradiction),
+            (StoreError::BootstrapConflict.into(), Contradiction),
+            (AbciError::Recovery(RecoveryError::Invalid("forged".into())), Contradiction),
+            (GenesisError::Recovery(RecoveryError::Invalid("forged".into())).into(), Contradiction),
+            (
+                AbciError::Recovery(RecoveryError::Superseded { requested: 1, current: 2 }),
+                Contradiction,
+            ),
+            (
+                AbciError::Recovery(RecoveryError::ConfigMismatch { local: hash, proven: other }),
+                Contradiction,
+            ),
+            (reply(-38100).into(), Contradiction),
+            (reply(-38002).into(), Contradiction),
+            (el_hash_mismatch().into(), Contradiction),
+            (
+                EngineError::BlockHashMismatch { expected: hash, computed: other }.into(),
+                Contradiction,
+            ),
+            (EngineError::HeaderNumberMismatch { requested: 1, got: 2 }.into(), Contradiction),
+            (EngineError::BadReply("shape".into()).into(), Contradiction),
+            (AbciError::ElSync(ElSyncError::Engine(reply(-38100))), Contradiction),
+            (AbciError::ElSync(ElSyncError::Engine(reply(-38002))), Contradiction),
+            (AbciError::ElSync(ElSyncError::Engine(el_hash_mismatch())), Contradiction),
+            (
+                AbciError::ElSync(ElSyncError::Engine(EngineError::BadReply("x".into()))),
+                Contradiction,
+            ),
+            // Neither: startup fails the request, the trust worker retries with the reason.
+            (AbciError::TrustControl("not final".into()), Other),
+            (AbciError::NothingToCommit, Other),
+            (AbciError::Uninitialized("FinalizeBlock"), Other),
+            (AbciError::AlreadyInitialized, Other),
+            (GenesisError::UnsupportedRecovery("x".into()).into(), Other),
+            (RuleViolation::UnsupportedRuleset { rules: 9 }.into(), Other),
+            (AbciError::InitialHeight { got: 2, expected: 1 }, Other),
+            (
+                AbciError::GenesisTimeMismatch {
+                    got: Time::unix_epoch(),
+                    expected: Time::unix_epoch(),
+                },
+                Other,
+            ),
+            (AbciError::GenesisConsensusParamsMismatch, Other),
+            (AbciError::GenesisValidatorsMismatch("x".into()), Other),
+            (ConfigError::NotConfigured { chain_id: 1 }.into(), Other),
+            (AbciError::StoredState("x".into()), Other),
+            (StoreError::Import("x").into(), Other),
+            (
+                StoreError::Io {
+                    op: "read",
+                    path: PathBuf::from("s"),
+                    source: io::Error::other("x"),
+                }
+                .into(),
+                Other,
+            ),
+            (StoreError::Encode(json()).into(), Other),
+            (reply(-38001).into(), Other),
+            (reply(-38003).into(), Other),
+            (reply(-38005).into(), Other),
+            (reply(-32700).into(), Other),
+            (reply(-32602).into(), Other),
+            (EngineError::Setup("jwt".into()).into(), Other),
+            (EngineError::Withdrawals(1).into(), Other),
+            (AbciError::ElSync(ElSyncError::Engine(reply(-38001))), Other),
+            (AbciError::ElSync(ElSyncError::Rejected { hash, reason: "bad".into() }), Other),
+            (
+                AbciError::ElSync(ElSyncError::Conflict {
+                    number: 1,
+                    expected: hash,
+                    found: other,
+                }),
+                Other,
+            ),
+        ]
+    }
+
+    #[test]
+    fn contradiction_halt_keeps_a_raised_halt() {
+        let halt = contradiction_halt(AbciError::SafetyHalt("EL contradicts".into()));
+        assert_eq!(halt.to_string(), "safety halt: EL contradicts");
+        let halt = contradiction_halt(StoreError::BootstrapConflict.into());
+        assert_eq!(
+            halt.to_string(),
+            "safety halt: checkpoint source integrity failure: conflicting immutable recovery \
+             bootstrap"
+        );
+    }
+}

@@ -1,0 +1,459 @@
+//! The planter: writes Etna Inbox state into anvil following `abci::l1::layout`.
+//!
+//! Writes are transactions to a setter contract at the Inbox address, not `anvil_setStorageAt`,
+//! which would leak into the previous block's state and break `eth_getProof` against its root.
+
+use std::{sync::Arc, time::Duration};
+
+use abci::{GenesisRecord, fallback::FallbackKeys, l1::layout::inbox};
+use alloy::sol_types::SolCall;
+use alloy_eips::{BlockId, BlockNumberOrTag};
+alloy::sol!(InboxSetter, "contracts/InboxSetter.json");
+use alloy_primitives::{Address, B256, Bytes, U256, address};
+use alloy_provider::{Provider, RootProvider};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use tokio::sync::{Mutex, OwnedMutexGuard};
+
+use crate::{
+    l1::{anvil_request, block_number, mine_l1_blocks, set_interval_mining},
+    wait::wait_until,
+};
+
+/// Generated runtime for the Inbox setter.
+fn setter_code() -> Bytes {
+    let artifact: Value = serde_json::from_str(include_str!("../contracts/InboxSetter.json"))
+        .expect("generated artifact");
+    artifact["deployedBytecode"]["object"].as_str().expect("runtime").parse().expect("runtime hex")
+}
+
+/// The setter's `plantFallbackKeys(keys)` calldata.
+fn fallback_keys_input(keys: &FallbackKeys) -> Bytes {
+    [&InboxSetter::plantFallbackKeysCall::SELECTOR[..], &keys.abi_encode()].concat().into()
+}
+
+/// anvil's first dev account (unlocked), the sender of every planting transaction.
+const SENDER: Address = address!("f39Fd6e51aad88F6F4ce6aB8827279cffFb92266");
+
+/// Deadline for a planting transaction's receipt.
+const RECEIPT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Inbox values to write; `None` / empty fields are left untouched.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InboxValues {
+    /// `status` (slot 258).
+    pub status: Option<u8>,
+    /// `recoveryGeneration` (slot 268).
+    pub recovery_generation: Option<u64>,
+    /// `lastCheckpoint` `(height, blockHash)` (slots 270, 271).
+    pub last_checkpoint: Option<(u64, B256)>,
+    /// Native Comet hash in the checkpoint landing record.
+    pub checkpoint_comet_hash: Option<B256>,
+    /// The genesis record: slots 272–274 and 269, and generation 0's origin record (slot 290).
+    pub genesis: Option<GenesisRecord>,
+    /// Slot 282; with `genesis`, also generation 0's fifth origin word.
+    pub max_anchor_age: Option<u64>,
+    /// Planted through the setter (slot 278); with `genesis`, also the fourth origin word.
+    pub fallback_keys: Option<FallbackKeys>,
+    /// `minTotalStake` at slot 279, the whole word, as anchor witnesses prove it.
+    pub min_total_stake: Option<U256>,
+}
+
+impl InboxValues {
+    /// The raw `(slot, value)` writes of the present fields, except the fallback key list.
+    fn writes(&self) -> Vec<(B256, U256)> {
+        let slot = inbox::slot;
+        let mut w = Vec::new();
+        if let Some(state) = self.status {
+            w.push((slot(inbox::STATUS), U256::from(state)));
+        }
+        if let Some(generation) = self.recovery_generation {
+            w.push((slot(inbox::RECOVERY_GENERATION), U256::from(generation)));
+        }
+        if let Some((height, hash)) = self.last_checkpoint {
+            w.push((slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(height)));
+            w.push((slot(inbox::LAST_CHECKPOINT_HASH), hash.into()));
+            let slots = inbox::landing_record_slots(height);
+            w.push((slots[1], hash.into()));
+            if let Some(hash) = self.checkpoint_comet_hash {
+                w.push((slots[2], hash.into()));
+            }
+        }
+        if let Some(a) = &self.genesis {
+            let packed = U256::from(a.genesis_height) | (U256::from(a.l1_0) << 48);
+            let origin = inbox::origin_slots(0);
+            w.push((slot(inbox::GENESIS_PACKED), packed));
+            w.push((origin[0], U256::from(a.genesis_height)));
+            w.push((origin[1], U256::from(a.l1_0)));
+            if let Some(keys) = &self.fallback_keys {
+                w.push((origin[3], keys.hash().into()));
+            }
+            if let Some(age) = self.max_anchor_age {
+                w.push((origin[4], U256::from(age)));
+            }
+            w.push((slot(inbox::START_BLOCK_HASH), a.genesis_hash.into()));
+            w.push((slot(inbox::START_STATE_ROOT), a.genesis_state_root.into()));
+            w.push((slot(inbox::CONFIG_HASH), a.config_hash.into()));
+        }
+        if let Some(age) = self.max_anchor_age {
+            w.push((slot(inbox::MAX_ANCHOR_AGE), U256::from(age)));
+        }
+        if let Some(value) = self.min_total_stake {
+            w.push((slot(inbox::MIN_TOTAL_STAKE), value));
+        }
+        w
+    }
+}
+
+/// Writes Inbox storage into anvil (see the module docs).
+#[derive(Clone, Debug)]
+pub struct Planter {
+    /// The anvil provider.
+    l1: RootProvider,
+    /// The Inbox address.
+    inbox: Address,
+    /// Serializes [`NextBlock`] sections (pause / write / mine / resume).
+    mining: Arc<Mutex<()>>,
+}
+
+impl Planter {
+    /// A planter writing the Inbox at `inbox` through `l1`.
+    pub fn new(l1: RootProvider, inbox: Address) -> Self {
+        Self { l1, inbox, mining: Arc::new(Mutex::new(())) }
+    }
+
+    /// Places [`setter_code`] at the Inbox address and mines one block, before any planted state.
+    pub async fn install(&self) -> Result<()> {
+        anvil_request::<serde_json::Value>(
+            &self.l1,
+            "anvil_setCode",
+            json!([self.inbox, setter_code()]),
+        )
+        .await?;
+        mine_l1_blocks(&self.l1, 1).await
+    }
+
+    /// Pauses interval mining and returns the section whose writes land in exactly the next
+    /// block.
+    pub async fn next_block(&self) -> Result<NextBlock> {
+        let guard = self.mining.clone().lock_owned().await;
+        // The number must be read while paused, or a block could be mined in between.
+        let paused = async {
+            set_interval_mining(&self.l1, 0).await?;
+            block_number(&self.l1).await
+        }
+        .await;
+        match paused {
+            Ok(latest) => Ok(NextBlock {
+                planter: self.clone(),
+                number: latest + 1,
+                sent: Vec::new(),
+                guard: Some(guard),
+            }),
+            Err(e) => {
+                if let Err(resume) = set_interval_mining(&self.l1, 1).await {
+                    eprintln!("resuming L1 interval mining: {resume:#}");
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Writes `v` into the Inbox and waits until mined (interval mining must be running); returns
+    /// the last block.
+    pub async fn plant_inbox(&self, v: &InboxValues) -> Result<Option<u64>> {
+        let mut landed = None;
+        for tx in self.send_inbox(&v.writes(), v.fallback_keys.as_ref()).await? {
+            landed = landed.max(Some(self.mined_in(tx).await?));
+        }
+        Ok(landed)
+    }
+
+    /// Plants `keys` as the Inbox's fallback key list; returns the block it was mined in.
+    pub async fn plant_fallback_keys(&self, keys: &FallbackKeys) -> Result<u64> {
+        let tx = self.send_fallback_keys(keys).await?;
+        self.mined_in(tx).await
+    }
+
+    /// The raw storage word of the Inbox at `slot` in the latest block.
+    pub async fn inbox_word(&self, slot: B256) -> Result<U256> {
+        self.word(self.inbox, slot).await
+    }
+
+    /// The raw storage word of `address` at `slot` in the latest block.
+    async fn word(&self, address: Address, slot: B256) -> Result<U256> {
+        self.l1
+            .get_storage_at(address, U256::from_be_bytes(slot.0))
+            .block_id(BlockId::latest())
+            .await
+            .with_context(|| format!("reading {address} slot {slot}"))
+    }
+
+    /// Sends the setter transactions for `writes`, then `keys`.
+    async fn send_inbox(
+        &self,
+        writes: &[(B256, U256)],
+        keys: Option<&FallbackKeys>,
+    ) -> Result<Vec<B256>> {
+        let mut sent = Vec::from_iter(self.submit(self.inbox, writes).await?);
+        if let Some(keys) = keys {
+            sent.push(self.send_fallback_keys(keys).await?);
+        }
+        Ok(sent)
+    }
+
+    /// Sends the setter's `plantFallbackKeys(keys)` transaction.
+    async fn send_fallback_keys(&self, keys: &FallbackKeys) -> Result<B256> {
+        // Two fresh words per key, the list length, slot 278 and the event.
+        let gas = 100_000 + 60_000 * keys.keys().len() as u64;
+        let tx = json!([{
+            "from": SENDER,
+            "to": self.inbox,
+            "data": fallback_keys_input(keys),
+            "gas": format!("{gas:#x}"),
+        }]);
+        anvil_request(&self.l1, "eth_sendTransaction", tx).await
+    }
+
+    /// Sends one setter transaction writing `writes` to `to`; `None` when there is nothing to
+    /// write. anvil keeps zero `SSTORE`s as zero leaves that proofs reject, so zeros are skipped
+    /// and clearing a non-zero slot is refused.
+    async fn submit(&self, to: Address, writes: &[(B256, U256)]) -> Result<Option<B256>> {
+        let mut kept = Vec::with_capacity(writes.len());
+        for &(slot, value) in writes {
+            if value.is_zero() {
+                let current = self.word(to, slot).await?;
+                ensure!(
+                    current.is_zero(),
+                    "cannot clear {to} slot {slot} ({current}): anvil would keep a zero leaf"
+                );
+                continue;
+            }
+            kept.push((slot, value));
+        }
+        if kept.is_empty() {
+            return Ok(None);
+        }
+        let mut data = Vec::with_capacity(64 * kept.len());
+        for (slot, value) in &kept {
+            data.extend_from_slice(slot.as_slice());
+            data.extend_from_slice(&value.to_be_bytes::<32>());
+        }
+        let gas = 100_000 + 30_000 * kept.len() as u64;
+        let tx = json!([{
+            "from": SENDER,
+            "to": to,
+            "data": Bytes::from(data),
+            "gas": format!("{gas:#x}"),
+        }]);
+        Ok(Some(anvil_request(&self.l1, "eth_sendTransaction", tx).await?))
+    }
+
+    /// Waits for `tx`'s receipt, requires success and returns its block number.
+    async fn mined_in(&self, tx: B256) -> Result<u64> {
+        let receipt = wait_until(
+            &format!("receipt of {tx}"),
+            RECEIPT_TIMEOUT,
+            Duration::from_millis(100),
+            || async move { Ok(self.l1.get_transaction_receipt(tx).await?) },
+        )
+        .await?;
+        if !receipt.status() {
+            bail!("planting transaction {tx} reverted");
+        }
+        receipt.block_number.with_context(|| format!("receipt of {tx} has no block number"))
+    }
+}
+
+/// A section with interval mining paused whose writes land in block [`NextBlock::number`].
+#[derive(Debug)]
+pub struct NextBlock {
+    /// The planter.
+    planter: Planter,
+    /// The number the next mined block will have.
+    number: u64,
+    /// The section's transactions.
+    sent: Vec<B256>,
+    /// Keeps other sections out until this one ends.
+    guard: Option<OwnedMutexGuard<()>>,
+}
+
+impl NextBlock {
+    /// The number of the block the section's writes land in.
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+
+    /// Queues the Inbox writes of `v` into the block.
+    pub async fn plant_inbox(&mut self, v: &InboxValues) -> Result<()> {
+        let mut writes = v.writes();
+        if v.genesis.is_some() {
+            // The origin timestamp must equal the initialization block's; mining is paused.
+            let parent = self
+                .planter
+                .l1
+                .get_block_by_number(BlockNumberOrTag::Latest)
+                .await?
+                .context("initialization parent")?;
+            let timestamp = parent.header.timestamp + 1;
+            anvil_request::<Value>(
+                &self.planter.l1,
+                "evm_setNextBlockTimestamp",
+                json!([timestamp]),
+            )
+            .await?;
+            writes.push((inbox::origin_slots(0)[2], U256::from(timestamp)));
+        }
+        let sent = self.planter.send_inbox(&writes, v.fallback_keys.as_ref()).await?;
+        self.sent.extend(sent);
+        Ok(())
+    }
+
+    /// Mines the block, checks every queued transaction landed in it, and resumes mining.
+    pub async fn commit(mut self) -> Result<u64> {
+        let planter = self.planter.clone();
+        let mined = async {
+            mine_l1_blocks(&planter.l1, 1).await?;
+            for tx in &self.sent {
+                let block = planter.mined_in(*tx).await?;
+                ensure!(block == self.number, "{tx} landed in block {block}, not {}", self.number);
+            }
+            let latest = block_number(&planter.l1).await?;
+            ensure!(latest == self.number, "mined block {latest}, expected {}", self.number);
+            Ok(latest)
+        }
+        .await;
+        let resumed = set_interval_mining(&planter.l1, 1).await;
+        self.guard.take();
+        let number = mined?;
+        resumed?;
+        Ok(number)
+    }
+}
+
+impl Drop for NextBlock {
+    /// Resumes interval mining when the section was abandoned.
+    fn drop(&mut self) {
+        if let Some(guard) = self.guard.take() {
+            let l1 = self.planter.l1.clone();
+            tokio::spawn(async move {
+                if let Err(e) = set_interval_mining(&l1, 1).await {
+                    eprintln!("resuming L1 interval mining: {e:#}");
+                }
+                drop(guard);
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use abci::fallback::{FALLBACK_KEYS_UPDATED, getFallbackKeysCall};
+    use alloy::sol_types::SolEvent;
+    use alloy_primitives::keccak256;
+
+    use super::*;
+
+    /// The artifact matches its source and the Inbox's fallback key ABI.
+    #[test]
+    fn generated_setter_matches_source_provenance() {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../contracts/manifest.json")).unwrap();
+        assert_eq!(
+            manifest["source"]["keccak256"],
+            keccak256(include_bytes!("../contracts/InboxSetter.sol")).to_string()
+        );
+        assert_eq!(manifest["settings"]["evmVersion"], "osaka");
+        assert_eq!(manifest["settings"]["optimizer"]["runs"], 200);
+        use sha2::{Digest, Sha256};
+        assert_eq!(
+            manifest["artifact"]["sha256"],
+            format!("{:x}", Sha256::digest(include_bytes!("../contracts/InboxSetter.json")))
+        );
+        assert_eq!(manifest["compiler"]["version"], "0.8.30+commit.73712a01");
+        assert!(!setter_code().is_empty());
+
+        assert_eq!(InboxSetter::getFallbackKeysCall::SELECTOR, getFallbackKeysCall::SELECTOR);
+        assert_eq!(InboxSetter::FallbackKeysUpdated::SIGNATURE_HASH, FALLBACK_KEYS_UPDATED);
+        let keys = k1_list();
+        let entries: Vec<_> = keys
+            .keys()
+            .iter()
+            .map(|key| InboxSetter::FallbackKey { ckPrefix: key.prefix(), ckX: key.x() })
+            .collect();
+        assert_eq!(
+            InboxSetter::getFallbackKeysCall::abi_encode_returns(&entries),
+            keys.abi_encode()
+        );
+        assert_eq!(
+            InboxSetter::plantFallbackKeysCall { _keys: entries }.abi_encode(),
+            fallback_keys_input(&keys)
+        );
+    }
+
+    #[test]
+    fn inbox_values_write_only_present_fields() {
+        // The write list keeps zeros; `submit` drops the no-op ones against L1.
+        let v = InboxValues { recovery_generation: Some(0), ..Default::default() };
+        assert_eq!(v.writes(), vec![(inbox::slot(inbox::RECOVERY_GENERATION), U256::ZERO)]);
+        assert!(InboxValues::default().writes().is_empty());
+    }
+
+    #[test]
+    fn inbox_values_write_the_minimum_total_stake_whole() {
+        let v = InboxValues { min_total_stake: Some(U256::MAX), ..Default::default() };
+        assert_eq!(v.writes(), vec![(inbox::slot(279), U256::MAX)]);
+    }
+
+    /// The one-key list of the compressed public key of private key 1.
+    fn k1_list() -> FallbackKeys {
+        let k1 = abci::key::ConsensusKey::from_slice(&alloy_primitives::hex!(
+            "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ))
+        .unwrap();
+        FallbackKeys::new(vec![k1]).unwrap()
+    }
+
+    #[test]
+    fn fallback_keys_are_planted_through_the_setter() {
+        let v = InboxValues { fallback_keys: Some(k1_list()), ..Default::default() };
+        assert!(v.writes().is_empty());
+    }
+
+    #[test]
+    fn inbox_values_write_the_genesis_with_its_origin_and_max_anchor_age() {
+        let genesis = GenesisRecord {
+            config_hash: B256::repeat_byte(9),
+            genesis_height: 1,
+            l1_0: 2,
+            genesis_hash: B256::repeat_byte(5),
+            genesis_state_root: B256::repeat_byte(6),
+        };
+        let keys = k1_list();
+        let v = InboxValues {
+            genesis: Some(genesis),
+            fallback_keys: Some(keys.clone()),
+            max_anchor_age: Some(11),
+            ..Default::default()
+        };
+        let packed = U256::from(1u64) | U256::from(2u64) << 48;
+        let origin = inbox::origin_slots(0);
+        assert_eq!(
+            v.writes(),
+            vec![
+                (inbox::slot(272), packed),
+                (origin[0], U256::from(1u64)),
+                (origin[1], U256::from(2u64)),
+                (origin[3], keys.hash().into()),
+                (origin[4], U256::from(11)),
+                (inbox::slot(273), U256::from_be_bytes([5; 32])),
+                (inbox::slot(274), U256::from_be_bytes([6; 32])),
+                (inbox::slot(269), U256::from_be_bytes([9; 32])),
+                (inbox::slot(282), U256::from(11)),
+            ]
+        );
+        // Without the genesis record no origin record changes.
+        let rewrite = InboxValues { max_anchor_age: Some(13), ..Default::default() };
+        assert_eq!(rewrite.writes(), vec![(inbox::slot(282), U256::from(13))]);
+    }
+}

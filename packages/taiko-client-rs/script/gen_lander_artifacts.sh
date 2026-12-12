@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Reproduce the Etna contract artifacts (the lander's Inbox bindings and the actual-contract
+# integration fixtures), and copy the Etna vectors shared with the contracts (testdata/etna_vectors)
+# from the same protocol revision. `PINNED_REVISION` is the only protocol pin: a re-pin edits it
+# and regenerates.
+# `script/check_lander_artifacts.sh` (`just check-lander-artifacts`) checks that this reproduces
+# the committed files.
+set -euo pipefail
+
+PINNED_REVISION=2396d63389b19f9cf4d516084a4390a7aa8d0caa
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLIENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+PROTOCOL_CHECKOUT="$(cd "${1:?usage: gen_lander_artifacts.sh <taiko-mono-checkout>}" && pwd)"
+ACTUAL_REVISION="$(git -C "$PROTOCOL_CHECKOUT" rev-parse HEAD)"
+if [[ "$ACTUAL_REVISION" != "$PINNED_REVISION" ]]; then
+    echo "protocol checkout must be $PINNED_REVISION (found $ACTUAL_REVISION)" >&2
+    exit 1
+fi
+git -C "$PROTOCOL_CHECKOUT" diff --quiet HEAD -- packages/protocol/contracts packages/protocol/test packages/protocol/foundry.toml pnpm-lock.yaml testdata/etna_vectors
+# Dependencies must be installed before invoking Foundry. Offline regeneration is supported
+# with PNPM_OFFLINE=1 after the pinned lockfile's dependencies have been cached.
+INSTALL_FLAGS=(--filter @taiko/protocol --frozen-lockfile --ignore-scripts)
+if [[ "${PNPM_OFFLINE:-0}" == 1 ]]; then INSTALL_FLAGS+=(--offline); fi
+(cd "$PROTOCOL_CHECKOUT" && pnpm install "${INSTALL_FLAGS[@]}")
+(cd "$PROTOCOL_CHECKOUT/packages/protocol" && FOUNDRY_PROFILE=layer1 forge build \
+    contracts/layer1/etna/impl/EtnaInbox.sol \
+    contracts/layer1/etna/impl/EtnaInboxBootstrap.sol \
+    contracts/shared/signal/EtnaSignalService.sol test/layer1/etna/EtnaInboxTestBase.sol \
+    test/layer1/etna/MockUnzenInbox.sol \
+    --build-info)
+# The L2 staking contract, the proxy it is deployed behind and the L2 TAIKO token it stakes.
+(cd "$PROTOCOL_CHECKOUT/packages/protocol" && FOUNDRY_PROFILE=layer2 forge build \
+    contracts/layer2/etna/EtnaStaking.sol \
+    node_modules/@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol \
+    contracts/layer2/mainnet/BridgedTaikoToken.sol \
+    --build-info)
+
+python3 - "$PROTOCOL_CHECKOUT" "$CLIENT_DIR" "$PINNED_REVISION" <<'PYTHON'
+import hashlib
+import json
+import pathlib
+import subprocess
+import sys
+
+checkout, client, revision = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+protocol = checkout / "packages/protocol"
+output = client / "crates/lander/tests/fixtures/contracts"
+output.mkdir(parents=True, exist_ok=True)
+
+def write_fixture(path, data):
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    # The client may live in a worktree ignored by the protocol checkout's .gitignore.
+    subprocess.run(["pnpm", "exec", "prettier", "--ignore-path", ".prettierignore",
+                    "--write", str(path)], cwd=checkout, check=True)
+
+# Name -> (Foundry profile, artifact path under that profile's output).
+artifacts = {
+    "EtnaInbox": ("layer1", "EtnaInbox.sol/EtnaInbox.json"),
+    "EtnaInboxBootstrap": ("layer1", "EtnaInboxBootstrap.sol/EtnaInboxBootstrap.json"),
+    # The root-only SignalService that L1 runs on an Etna network.
+    "EtnaSignalService": ("layer1", "EtnaSignalService.sol/EtnaSignalService.json"),
+    "MockLandProofVerifier": ("layer1", "EtnaInboxTestBase.sol/MockLandProofVerifier.json"),
+    "MockUnzenInbox": ("layer1", "MockUnzenInbox.sol/MockUnzenInbox.json"),
+    "EtnaStaking": ("layer2", "EtnaStaking.sol/EtnaStaking.json"),
+    "ERC1967Proxy": ("layer2", "ERC1967Proxy.sol/ERC1967Proxy.json"),
+    "BridgedTaikoToken": ("layer2", "BridgedTaikoToken.sol/BridgedTaikoToken.json"),
+}
+# An artifact the list no longer names is removed, so the committed set is exactly the list.
+for stale in output.glob("*.json"):
+    if stale.stem not in artifacts and stale.name != "manifest.json":
+        stale.unlink()
+manifest = {
+    "protocolRevision": revision,
+    "generator": "script/gen_lander_artifacts.sh",
+    # The commit only: build timestamps differ between platforms' binaries, and release channels
+    # print different version lines for the same commit (`1.5.1-stable`, `1.5.1-v1.5.1`).
+    "foundryVersion": [
+        line
+        for line in subprocess.check_output(["forge", "--version"], text=True).splitlines()
+        if line.startswith("Commit SHA:")
+    ],
+    "artifacts": {},
+}
+for name, (profile, relative) in artifacts.items():
+    source = protocol / f"out/{profile}" / relative
+    artifact = json.loads(source.read_text())
+    metadata = json.loads(artifact["rawMetadata"])
+    if metadata["compiler"]["version"] != "0.8.30+commit.73712a01":
+        raise SystemExit(f"unexpected Solidity compiler for {name}")
+    settings = metadata["settings"]
+    if settings["evmVersion"] != "osaka" or settings["optimizer"] != {"enabled": True, "runs": 200}:
+        raise SystemExit(f"unexpected compiler settings for {name}")
+    sources = {}
+    for source_path, info in metadata["sources"].items():
+        contents = (protocol / source_path).read_bytes()
+        digest = subprocess.check_output(["cast", "keccak"], input="0x" + contents.hex(), text=True).strip()
+        if digest.lower() != info["keccak256"].lower():
+            raise SystemExit(f"stale compiled source: {source_path}")
+        sources[source_path] = {"keccak256": digest, "sha256": hashlib.sha256(contents).hexdigest()}
+    for bytecode in [artifact["bytecode"], artifact["deployedBytecode"]]:
+        if bytecode.get("linkReferences"):
+            raise SystemExit(f"unresolved library links in {name}")
+    exported = {
+        "contractName": name,
+        "abi": artifact["abi"],
+        "bytecode": {"object": artifact["bytecode"]["object"]},
+        "deployedBytecode": {"object": artifact["deployedBytecode"]["object"]},
+    }
+    destination = output / f"{name}.json"
+    write_fixture(destination, exported)
+    manifest["artifacts"][name] = {
+        "sourceArtifact": f"packages/protocol/out/{profile}/{relative}",
+        "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+        "compiler": metadata["compiler"],
+        "settings": settings,
+        "sources": sources,
+    }
+# The shared vectors: a byte-identical copy at the same repository path, stale files removed.
+vectors_dir = "testdata/etna_vectors"
+source_vectors, client_vectors = checkout / vectors_dir, client.parents[1] / vectors_dir
+client_vectors.mkdir(parents=True, exist_ok=True)
+# Include tracked generator helpers such as valgen/, not build/cache files left in the
+# checkout. Relative names keep the manifest reproducible as the vector suite grows.
+tracked_vectors = subprocess.check_output(
+    ["git", "ls-files", "-z", "--", vectors_dir], cwd=checkout
+).decode().split("\0")
+relative_vectors = sorted(
+    pathlib.Path(name).relative_to(vectors_dir) for name in tracked_vectors if name
+)
+for stale in client_vectors.rglob("*"):
+    if stale.is_file() and stale.relative_to(client_vectors) not in relative_vectors:
+        stale.unlink()
+vector_files = {}
+for relative in relative_vectors:
+    contents = (source_vectors / relative).read_bytes()
+    destination = client_vectors / relative
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(contents)
+    vector_files[relative.as_posix()] = hashlib.sha256(contents).hexdigest()
+manifest["vectors"] = {"source": vectors_dir, "files": vector_files}
+write_fixture(output / "manifest.json", manifest)
+print(f"exported {len(artifacts)} artifacts and {len(vector_files)} vector files from {revision}")
+PYTHON

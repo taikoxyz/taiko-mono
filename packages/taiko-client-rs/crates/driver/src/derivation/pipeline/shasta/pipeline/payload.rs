@@ -180,6 +180,11 @@ impl ShastaDerivationPipeline {
         let Some(last_finalized_proposal_id) = maybe_last_finalized_proposal_id else {
             return Ok(None);
         };
+        if let Some(parent) = &self.replay_parent &&
+            last_finalized_proposal_id <= parent.proposal_id
+        {
+            return Ok(Some(NumHash::new(parent.block.header.number, parent.block.header.hash)));
+        }
 
         let block_number = match self
             .rpc

@@ -6,13 +6,12 @@ use alethia_reth_primitives::{
     engine::types::TaikoExecutionDataSidecar,
     payload::attributes::{RpcL1Origin, TaikoPayloadAttributes},
 };
-use alethia_reth_rpc_types::PreBuiltTxList as TaikoPreBuiltTxList;
 use alloy::rpc::json_rpc::RpcSend;
-use alloy_primitives::{Address, B256, FixedBytes, U256};
+use alloy_primitives::{B256, Bytes, FixedBytes, U256};
 use alloy_provider::{Provider, RootProvider};
 use alloy_rpc_types_engine::{
-    ExecutionPayloadEnvelopeV2, ExecutionPayloadInputV2, ForkchoiceState, ForkchoiceUpdated,
-    PayloadId, PayloadStatus,
+    ExecutionPayloadEnvelopeV2, ExecutionPayloadEnvelopeV5, ExecutionPayloadInputV2,
+    ExecutionPayloadV3, ForkchoiceState, ForkchoiceUpdated, PayloadId, PayloadStatus,
 };
 use anyhow::anyhow;
 use serde_json::Value;
@@ -23,25 +22,77 @@ use crate::{
     l1_origin::EngineRpcL1Origin,
 };
 
-/// Re-export of Taiko's pre-built transaction list type using untyped transactions.
-pub type PreBuiltTxList = TaikoPreBuiltTxList<Value>;
+/// Methods required for Etna block production and import.
+pub const REQUIRED_ENGINE_METHODS: [&str; 3] =
+    ["engine_forkchoiceUpdatedV3", "engine_getPayloadV5", "engine_newPayloadV4"];
 
-/// Parameters for fetching pre-built transaction lists with minimum tip.
-pub struct TxPoolContentParams {
-    /// Beneficiary used for txpool list filtering on the engine side.
-    pub beneficiary: Address,
-    /// Optional base fee hint used by the txpool prebuild endpoint.
-    pub base_fee: Option<u64>,
-    /// Block gas limit used when building candidate tx lists.
-    pub block_max_gas_limit: u64,
-    /// Maximum encoded bytes permitted per returned tx list.
-    pub max_bytes_per_tx_list: u64,
-    /// Local addresses to prioritize in txpool prebuild.
-    pub locals: Vec<String>,
-    /// Maximum number of tx lists requested from the engine.
-    pub max_transactions_lists: u64,
-    /// Minimum tip (wei) required for transactions in returned lists.
-    pub min_tip: u64,
+/// Reports missing Etna Engine API methods.
+fn check_engine_capabilities(advertised: Vec<String>) -> Result<()> {
+    let missing = REQUIRED_ENGINE_METHODS
+        .into_iter()
+        .filter(|method| !advertised.iter().any(|advertised| advertised == method))
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(RpcClientError::EngineMethodsUnsupported { missing, advertised })
+    }
+}
+
+/// Engine API client over one JWT-authenticated provider.
+#[derive(Clone, Debug)]
+pub struct EngineClient {
+    /// JWT-authenticated provider for the execution engine's auth RPC endpoint.
+    provider: RootProvider,
+}
+
+impl EngineClient {
+    /// Wrap an already-authenticated provider (see [`crate::client::build_jwt_http_provider`]).
+    pub const fn new(provider: RootProvider) -> Self {
+        Self { provider }
+    }
+
+    /// Verify that the execution engine advertises every method required by Etna.
+    pub async fn check_engine_capabilities(&self) -> Result<()> {
+        let advertised = self
+            .provider
+            .raw_request(Cow::Borrowed("engine_exchangeCapabilities"), (REQUIRED_ENGINE_METHODS,))
+            .await?;
+        check_engine_capabilities(advertised)
+    }
+
+    /// Start an Etna build or update forkchoice with null attributes.
+    pub async fn engine_forkchoice_updated_v3(
+        &self,
+        state: ForkchoiceState,
+        attributes: Option<TaikoPayloadAttributes>,
+    ) -> Result<ForkchoiceUpdated> {
+        self.provider
+            .raw_request(Cow::Borrowed("engine_forkchoiceUpdatedV3"), (state, attributes))
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Retrieve the Osaka envelope. Its block value is beneficiary revenue.
+    pub async fn engine_get_payload_v5(&self, id: PayloadId) -> Result<ExecutionPayloadEnvelopeV5> {
+        self.provider
+            .raw_request(Cow::Borrowed("engine_getPayloadV5"), (id,))
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Import the payload with its build root. Etna has no blobs or execution requests.
+    pub async fn engine_new_payload_v4(
+        &self,
+        payload: &ExecutionPayloadV3,
+        parent_beacon_block_root: B256,
+    ) -> Result<PayloadStatus> {
+        let params = (payload, Vec::<B256>::new(), parent_beacon_block_root, Vec::<Bytes>::new());
+        self.provider
+            .raw_request(Cow::Borrowed("engine_newPayloadV4"), params)
+            .await
+            .map_err(Into::into)
+    }
 }
 
 /// JSON payload submitted to Taiko's `engine_newPayloadV2` endpoint.
@@ -108,28 +159,6 @@ impl Client {
             .await
             .or_else(handle_ignorable_origin_error)
             .map(|origin| origin.map(Into::into))
-    }
-
-    /// Fetch pre-built transaction lists from the authenticated L2 execution engine.
-    pub async fn tx_pool_content_with_min_tip(
-        &self,
-        params: TxPoolContentParams,
-    ) -> Result<Vec<PreBuiltTxList>> {
-        self.l2_auth_provider
-            .raw_request(
-                Cow::Borrowed("taikoAuth_txPoolContentWithMinTip"),
-                (
-                    params.beneficiary,
-                    params.base_fee,
-                    params.block_max_gas_limit,
-                    params.max_bytes_per_tx_list,
-                    params.locals,
-                    params.max_transactions_lists,
-                    params.min_tip,
-                ),
-            )
-            .await
-            .map_err(Into::into)
     }
 
     /// Update the execution engine's L1 origin metadata for a given block.
@@ -258,7 +287,7 @@ impl Client {
 
     /// Retrieve a built payload from the execution engine.
     ///
-    /// The wire shape stays the standard `ExecutionPayloadEnvelopeV2`, but Taiko Unzen and later
+    /// The wire shape stays the standard `ExecutionPayloadEnvelopeV2`, but Taiko Unzen blocks
     /// reuse `blockValue` to carry the original `header.difficulty` back to the client so
     /// `getPayloadV2`/`newPayloadV2` round trips remain hash-stable.
     pub async fn engine_get_payload_v2(
@@ -346,6 +375,7 @@ mod tests {
             taiko_block: Some(true),
             block_access_list: None,
             slot_number: None,
+            osaka: None,
         };
 
         let value = engine_new_payload_v2_value(&payload, &sidecar).unwrap();
@@ -381,6 +411,7 @@ mod tests {
             taiko_block: Some(true),
             block_access_list: None,
             slot_number: None,
+            osaka: None,
         };
 
         let err = engine_new_payload_v2_value(&payload, &sidecar)
@@ -399,6 +430,7 @@ mod tests {
             taiko_block: Some(true),
             block_access_list: None,
             slot_number: None,
+            osaka: None,
         };
 
         let value = engine_new_payload_v2_value(&payload, &sidecar).unwrap();
@@ -418,11 +450,40 @@ mod tests {
             taiko_block: Some(true),
             block_access_list: None,
             slot_number: None,
+            osaka: None,
         };
 
         let value = engine_new_payload_v2_value(&payload, &sidecar).unwrap();
         let obj = value.as_object().expect("payload should serialize to a JSON object");
 
         assert_eq!(obj.get("withdrawals"), Some(&serde_json::json!([])));
+    }
+
+    fn advertised(methods: &[&str]) -> Vec<String> {
+        methods.iter().map(|method| method.to_string()).collect()
+    }
+
+    #[test]
+    fn engine_capabilities_require_every_osaka_method() {
+        assert!(check_engine_capabilities(advertised(&REQUIRED_ENGINE_METHODS)).is_ok());
+        let mut superset = advertised(&REQUIRED_ENGINE_METHODS);
+        superset.push("engine_getBlobsV1".to_string());
+        assert!(check_engine_capabilities(superset).is_ok());
+
+        let v2 = ["engine_forkchoiceUpdatedV2", "engine_getPayloadV2", "engine_newPayloadV2"];
+        let err = check_engine_capabilities(advertised(&v2)).unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                RpcClientError::EngineMethodsUnsupported { missing, advertised: list }
+                    if missing == &REQUIRED_ENGINE_METHODS && list == &advertised(&v2)
+            ),
+            "unexpected error: {err:?}"
+        );
+
+        let err = check_engine_capabilities(advertised(&REQUIRED_ENGINE_METHODS[..2]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(r#"["engine_newPayloadV4"]"#), "{err}");
     }
 }
