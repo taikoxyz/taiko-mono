@@ -47,6 +47,7 @@
     PermitBridgeError,
     QuotaExceededError,
     ReceiptUnavailableError,
+    SendPlanChangedError,
     TransactionTimeoutError,
   } from '$libs/error';
   import { recordBridgeTx } from '$libs/storage/recordBridgeTx';
@@ -419,6 +420,7 @@
       const zeroGasLimit = $gasLimitZero;
       const nfts = $selectedNFTs ?? undefined;
       const service = $bridgeService;
+      const atomicReviewed = $erc20SendPlan?.method === 'atomic';
 
       const quotaStatusNow = await checkQuotaBeforeSend(
         submitted.token,
@@ -449,6 +451,7 @@
         tokenObject: sent.token,
         destOwner: destOwner || to,
         gasLimitZero: zeroGasLimit,
+        atomicReviewed,
       };
 
       const bridgeArgs = await getBridgeArgs(sent.token, sent.amount, commonArgs, nfts);
@@ -464,7 +467,12 @@
       // The buttons no longer describe the token: the signed flow has been ruled out, or an
       // allowance that was there when the status was read is gone. Re-read, so the Approve
       // button comes back instead of a Bridge button that fails the same way again
-      if ((err instanceof PermitBridgeError || err instanceof InsufficientAllowanceError) && $selectedToken) {
+      if (
+        (err instanceof SendPlanChangedError ||
+          err instanceof PermitBridgeError ||
+          err instanceof InsufficientAllowanceError) &&
+        $selectedToken
+      ) {
         // Lowered for the length of the re-read, as Actions does before its own: Bridge is
         // gated on it, and a second click meanwhile would re-run the same doomed send
         $allApproved = false;
@@ -522,6 +530,8 @@
           <h1 class="mb-[16px]">{$t('bridge.step.confirm.approved.title')}</h1>
           {#if $selectedToken?.type === TokenType.ETH}
             <span>{$t('bridge.step.confirm.approved.description_eth')}</span>
+          {:else if $selectedToken?.type === TokenType.ERC20 && $erc20SendPlan?.method === 'atomic'}
+            <span>{$t('bridge.step.confirm.approved.description_atomic')}</span>
           {:else if signatureFlow}
             <span>{$t('bridge.step.confirm.approved.description_permit')}</span>
           {:else}

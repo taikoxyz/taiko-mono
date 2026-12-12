@@ -1,9 +1,9 @@
 /**
  * The plan is what both the buttons and the send are driven off, so its order is the
- * product's order: spend a standing allowance, keep the old flow where nothing better is
+ * product's order: spend a standing allowance, use an atomic wallet batch when it is
  * possible, sign a permit where the token has one, sign through Permit2 for the rest.
  */
-import { type Address, maxUint256 } from 'viem';
+import { type Address, maxUint256, type WalletClient } from 'viem';
 import { vi } from 'vitest';
 
 import { ALICE } from '$mocks';
@@ -55,6 +55,38 @@ describe('planErc20Send', () => {
 
     expect(await planErc20Send(args)).toEqual({ method: 'sendToken' });
     expect(getVaultPermit2).not.toHaveBeenCalled();
+  });
+
+  it('prefers an atomic vault approval over permits, including for accounts with code', async () => {
+    const request = vi.fn().mockResolvedValue({ '0x1': { atomic: { status: 'supported' } } });
+    const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+    isSmartContract.mockResolvedValue(true);
+    getPermitDomain.mockResolvedValue(DOMAIN);
+    allowances({ vault: 1n, permit2: maxUint256 });
+
+    expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: true });
+    expect(request).toHaveBeenCalledWith(
+      { method: 'wallet_getCapabilities', params: [ALICE, ['0x1']] },
+      { retryCount: 0 },
+    );
+    expect(getVaultPermit2).not.toHaveBeenCalled();
+    expect(getPermitDomain).not.toHaveBeenCalled();
+    expect(readContract).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks support on the source chain and never upgrades a wallet to batch calls', async () => {
+    const request = vi.fn();
+    const wallet = { account: { address: ALICE }, chain: { id: 1 }, request } as unknown as WalletClient;
+    const supported = { atomic: { status: 'supported' } };
+    isSmartContract.mockResolvedValue(true);
+    for (const answer of [{ '0x2': supported }, { '0x0': supported, '0x1': { atomic: { status: 'ready' } } }, {}]) {
+      request.mockResolvedValueOnce(answer);
+      expect(await planErc20Send({ ...args, wallet })).toMatchObject({ method: 'approve', target: 'vault' });
+    }
+    request.mockRejectedValueOnce(new Error('method unavailable'));
+    expect(await planErc20Send({ ...args, wallet })).toMatchObject({ method: 'approve', target: 'vault' });
+    request.mockResolvedValueOnce({ '0x0': supported });
+    expect(await planErc20Send({ ...args, wallet })).toEqual({ method: 'atomic', reset: false });
   });
 
   it('keeps the exact-amount vault approval on a vault without permit support', async () => {

@@ -4,16 +4,19 @@ import { type Address, type Hash, UserRejectedRequestError, type WalletClient } 
 import { erc20Abi, erc20VaultAbi } from '$abi';
 import {
   ApproveError,
+  BatchUnconfirmedError,
   InsufficientAllowanceError,
   NoAllowanceRequiredError,
   PermitBridgeError,
   SendERC20Error,
+  SendPlanChangedError,
 } from '$libs/error';
 import type { BridgeProver } from '$libs/proof';
 import { getConnectedWallet } from '$libs/util/getConnectedWallet';
 import { getLogger } from '$libs/util/logger';
 import { config } from '$libs/wagmi';
 
+import { sendAtomicBatch } from './atomicSend';
 import { Bridge } from './Bridge';
 import { assertNoViolations, checkERC20Message } from './messageInvariants';
 import {
@@ -189,7 +192,9 @@ export class ERC20Bridge extends Bridge {
   }
 
   /**
-   * @dev Signs where the plan needs it, then simulates and sends the vault call it picked.
+   * @dev For atomic sends the wallet executes the approval and vault call together. Simulating
+   *      sendToken alone would fail because the approval has not executed yet. Other paths
+   *      simulate and send the vault call directly.
    *
    *      Three entrypoints, one message: `sendToken` against a standing allowance,
    *      `sendTokenWithPermit` with an EIP-2612 signature the vault consumes, and
@@ -214,6 +219,8 @@ export class ERC20Bridge extends Bridge {
     // no business in a console even before it becomes public calldata on broadcast
 
     switch (plan.method) {
+      case 'atomic':
+        return sendAtomicBatch(wallet, chainId, address, op, plan.reset);
       case 'permit': {
         const { deadline, v, r, s } = await signPermit({
           wallet,
@@ -279,8 +286,18 @@ export class ERC20Bridge extends Bridge {
 
     // Decided here, from the arguments, rather than carried over from the confirm step: an
     // allowance can change while that step is open, and the plan is cheap to make again
-    const plan = await planErc20Send({ chainId: srcChainId, token, owner, vault: tokenVaultAddress, amount });
+    const plan = await planErc20Send({ chainId: srcChainId, token, owner, wallet, vault: tokenVaultAddress, amount });
     log('Send plan', plan);
+
+    // The capability can change between the review and the send. Ask for a fresh
+    // confirmation before switching between a batch and a separate signature.
+    if (
+      args.atomicReviewed !== undefined &&
+      plan.method !== 'sendToken' &&
+      args.atomicReviewed !== (plan.method === 'atomic')
+    ) {
+      throw new SendPlanChangedError();
+    }
 
     if (plan.method === 'approve') {
       throw new InsufficientAllowanceError(`Insufficient allowance for the amount ${amount}`);
@@ -304,8 +321,15 @@ export class ERC20Bridge extends Bridge {
     } catch (err) {
       console.error(err);
 
+      if (err instanceof BatchUnconfirmedError) throw err;
       if (isUserRejection(err)) {
         throw new UserRejectedRequestError(err as Error);
+      }
+
+      if (plan.method === 'atomic') {
+        if (err instanceof SendERC20Error) throw err;
+        // A transport error may have occurred after submission. Never prompt for a second send.
+        throw new BatchUnconfirmedError('Wallet batch outcome unknown', { cause: err });
       }
 
       if (plan.method !== 'sendToken') {

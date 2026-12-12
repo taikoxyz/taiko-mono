@@ -182,6 +182,8 @@ export type ETHBridgeArgs = BridgeArgs & {
 };
 
 export type ERC20BridgeArgs = BridgeArgs & {
+  /** Whether the confirmation screen offered an atomic approval and send. */
+  atomicReviewed?: boolean;
   amount: bigint;
   token: Address;
   tokenVaultAddress: Address;

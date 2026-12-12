@@ -50,6 +50,14 @@ export class SendMessageError extends Error {
   name = 'SendMessageError';
 }
 
+export class SendPlanChangedError extends Error {
+  name = 'SendPlanChangedError';
+}
+
+export class BatchUnconfirmedError extends Error {
+  name = 'BatchUnconfirmedError';
+}
+
 export class SendERC20Error extends Error {
   name = 'SendERC20Error';
 }

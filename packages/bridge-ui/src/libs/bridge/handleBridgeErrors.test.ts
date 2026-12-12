@@ -19,7 +19,13 @@ vi.mock('$components/NotificationToast', () => ({
   infoToast: vi.fn(),
 }));
 
-import { BridgePausedError, InvalidMessageError, PermitBridgeError, TransactionTimeoutError } from '$libs/error';
+import {
+  BatchUnconfirmedError,
+  BridgePausedError,
+  InvalidMessageError,
+  PermitBridgeError,
+  TransactionTimeoutError,
+} from '$libs/error';
 
 import { handleBridgeError } from './handleBridgeErrors';
 
@@ -55,6 +61,16 @@ describe('handleBridgeError', () => {
       title: 'bridge.errors.permit_failed.title',
       message: 'bridge.errors.permit_failed.message',
     });
+  });
+
+  it('warns about an uncertain batch outcome instead of reporting a failed transfer', () => {
+    handleBridgeError(new BatchUnconfirmedError());
+
+    expect(warningToast).toHaveBeenCalledWith({
+      title: 'bridge.errors.batch_unconfirmed.title',
+      message: 'bridge.errors.batch_unconfirmed.message',
+    });
+    expect(errorToast).not.toHaveBeenCalled();
   });
 
   it('still classifies a timeout as a warning', () => {

@@ -393,6 +393,14 @@ describe('the ERC20 approval', () => {
 
   beforeEach(() => selectedToken.set(erc20 as never));
 
+  it('carries the reviewed batch choice through the wallet lookup', async () => {
+    erc20SendPlan.set({ method: 'atomic', reset: false });
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+    await startBridge();
+    await flush();
+    expect(sendBridge).toHaveBeenCalledWith(expect.objectContaining({ atomicReviewed: true }));
+  });
+
   it('approves what the plan asked for: Permit2, once, for everything', async () => {
     erc20SendPlan.set({ method: 'approve', spender: PERMIT2, amount: MAX, currentAllowance: 0n, target: 'permit2' });
     await click('stub-approve');

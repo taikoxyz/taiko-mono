@@ -50,6 +50,7 @@
     "button": {
       "approve": "Approve",
       "approved": "Approved",
+      "atomic_approval": "Approval included in bridge",
       "approving": "Approving",
       "bridge": "Bridge",
       "bridging": "Bridging",
@@ -83,6 +84,10 @@
       },
       "approve_rejected": {
         "title": "Request to approve rejected by user"
+      },
+      "batch_unconfirmed": {
+        "message": "The transfer may still confirm. Check your wallet activity before trying again.",
+        "title": "Could not confirm the wallet batch"
       },
       "bridge_paused": {
         "message": "Bridging is paused on this network right now. Please try again later.",
@@ -147,6 +152,10 @@
       "permit_failed": {
         "message": "The signed transfer could not be sent. Please approve the token and bridge again.",
         "title": "Signature transfer failed"
+      },
+      "plan_changed": {
+        "message": "Review the updated approval steps before you confirm.",
+        "title": "Wallet batching support changed"
       },
       "process_message_error": "Unable to process message",
       "quota_exceeded": {
@@ -233,6 +242,7 @@
         },
         "approved": {
           "description_eth": "You can now continue to bridge your funds",
+          "description_atomic": "Your wallet will approve the exact amount for the vault and bridge it in one batch. If either call fails, both are reverted.",
           "description_permit": "No approval transaction is needed. Your wallet will ask you to sign a permit and then to confirm the bridge transaction.",
           "description_token": "All tokens are approved, you can now bridge your assets",
           "title": "Proceed to bridge"

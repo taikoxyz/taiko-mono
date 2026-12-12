@@ -4,6 +4,7 @@ import { TransactionExecutionError, UserRejectedRequestError } from 'viem';
 
 import { errorToast, warningToast } from '$components/NotificationToast';
 import {
+  BatchUnconfirmedError,
   BridgePausedError,
   InsufficientAllowanceError,
   InvalidMessageError,
@@ -11,6 +12,7 @@ import {
   QuotaExceededError,
   SendERC20Error,
   SendMessageError,
+  SendPlanChangedError,
   TransactionTimeoutError,
 } from '$libs/error';
 
@@ -35,6 +37,18 @@ export const handleBridgeError = (error: Error) => {
       errorToast({
         title: get(t)('bridge.errors.permit_failed.title'),
         message: get(t)('bridge.errors.permit_failed.message'),
+      });
+      break;
+    case error instanceof SendPlanChangedError:
+      warningToast({
+        title: get(t)('bridge.errors.plan_changed.title'),
+        message: get(t)('bridge.errors.plan_changed.message'),
+      });
+      break;
+    case error instanceof BatchUnconfirmedError:
+      warningToast({
+        title: get(t)('bridge.errors.batch_unconfirmed.title'),
+        message: get(t)('bridge.errors.batch_unconfirmed.message'),
       });
       break;
     case error instanceof SendERC20Error:
