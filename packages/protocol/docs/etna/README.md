@@ -5,21 +5,21 @@ The Etna fork includes two designs, both in this directory:
 - **Anchorless blocks**: L2 blocks carry no anchor transaction. Each block
   header commits to its L1 anchor block instead: the anchor block's execution
   state root in `parentBeaconBlockRoot` and its number in `extraData`.
-- **PoS + ZK**: a committee of TAIKO stakers on L2, updated at every block,
+- **PoS + ZK**: a committee of TAIKO stakers on L2, refreshed every 128 blocks,
   produces blocks with stock CometBFT and finalizes them instantly; while their
   total stake is below a threshold the DAO sets on L1, a fallback key set the DAO
   also sets there signs instead. Anyone can land a proven batch on L1, and funds
   on L1 recognize only landed checkpoints. The target is Stage 0.
 
-| File                           | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [ANCHORLESS.md](ANCHORLESS.md) | The anchorless design: header, contract changes, fork and upgrade order                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| [SPEC.md](SPEC.md)             | The PoS + ZK design specification, sections 1–12 and appendices A–C                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| [SWITCH.md](SWITCH.md)         | The one-time switch from Unzen to Etna: readiness and scheduling proposals, switch day, first landing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| [ACCEPTANCE.md](ACCEPTANCE.md) | The acceptance and launch checklist for SPEC.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| [rules/](rules/README.md)      | Stable rule references for SPEC.md, with vectors and review questions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| [CLAUDE.md](CLAUDE.md)         | Guidance for AI agents editing SPEC.md and rules/; `AGENTS.md` is a symlink to it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| [deck/](deck/)                 | A slide deck that introduces Etna to engineers who know the based design. It shows an earlier revision, with staking on L1 and committees that rotate by epoch: its switch slides still show a multisig origin written before the final Unzen proof, its bridge and upgrade-order slides still show `land` writing a block hash into the L1 `SignalService`, guests that read both layouts of the L2 `SignalService`, an L2 `Anchor` upgraded to read EIP-4788 and a rollback that revokes cached signals, and other slides have the landing grid, registry displacement and the landed validator-state hash, which SPEC.md no longer has |
+| File                           | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ANCHORLESS.md](ANCHORLESS.md) | The anchorless design: header, contract changes, fork and upgrade order                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| [SPEC.md](SPEC.md)             | The PoS + ZK design specification, sections 1–12 and appendices A–C                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| [SWITCH.md](SWITCH.md)         | The one-time switch from Unzen to Etna: readiness and scheduling proposals, switch day, first landing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| [ACCEPTANCE.md](ACCEPTANCE.md) | The acceptance and launch checklist for SPEC.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| [rules/](rules/README.md)      | Stable rule references for SPEC.md, with vectors and review questions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| [CLAUDE.md](CLAUDE.md)         | Guidance for AI agents editing SPEC.md and rules/; `AGENTS.md` is a symlink to it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| [deck/](deck/)                 | A slide deck that introduces Etna to engineers who know the based design. It shows an earlier revision, with different execution and inclusion rules, staking on L1 and committees that rotate by epoch: its switch slides still show a multisig origin written before the final Unzen proof, its bridge and upgrade-order slides still show `land` writing a block hash into the L1 `SignalService`, guests that read both layouts of the L2 `SignalService`, an L2 `Anchor` upgraded to read EIP-4788 and a rollback that revokes cached signals, and other slides have the landing grid, registry displacement and the landed validator-state hash, which SPEC.md no longer has |
 
 The Etna block-production and validation rules are in
 [SPEC.md section 3](SPEC.md#3-consensus-and-blocks). Its header encoding is also recorded in
@@ -45,24 +45,23 @@ The Etna block-production and validation rules are in
 
 ### Reading map
 
-| Section                                                                                    | Covers                                                                                                                                            |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [1. Positioning and security model](SPEC.md#1-positioning-and-security-model)              | Security model and trust assumptions                                                                                                              |
-| [2. Components](SPEC.md#2-components)                                                      | Roles and components                                                                                                                              |
-| [3. Consensus and blocks](SPEC.md#3-consensus-and-blocks)                                  | Stock CometBFT, EL integration, anchors, validity and size limits                                                                                 |
-| [4. Staking and committees](SPEC.md#4-staking-and-committees)                              | The L2 staking contract and its seats, missed-signature penalties, per-block committee derivation with the DAO's fallback key set, DAO forfeiture |
-| [5. Data formats and DA](SPEC.md#5-data-formats-and-da)                                    | Private envelopes, public blobs, authenticated EL/app snapshot sync and optional full blob replay                                                 |
-| [6. Landing and settlement](SPEC.md#6-landing-and-settlement)                              | Landing checks, two proofs, per-height cuts, overlapping jobs and back-pressure                                                                   |
-| [7. Forced inclusion](SPEC.md#7-forced-inclusion)                                          | Queue admission, singleton builds, legal skipping and protocol fees                                                                               |
-| [8. Halts and recovery](SPEC.md#8-halts-and-recovery)                                      | Pauses, safety halts, verifier failure and DAO recovery                                                                                           |
-| [9. Sync and weak subjectivity](SPEC.md#9-sync-and-weak-subjectivity)                      | L1 checkpoint trust, guarded signing and consensus-history availability                                                                           |
-| [10. Startup and deployment](SPEC.md#10-startup-and-deployment)                            | Genesis, deployment constraints and protocol upgrades                                                                                             |
-| [11. Parameters](SPEC.md#11-parameters)                                                    | Parameter sources, constraints and reference values                                                                                               |
-| [12. Known limitations and open items](SPEC.md#12-known-limitations-and-open-items)        | All 34 limitations and open items                                                                                                                 |
-| [Appendix A: Encodings](SPEC.md#appendix-a-encodings)                                      | Domains, encodings, ABI and reference examples                                                                                                    |
-| [Appendix B: Storage layout](SPEC.md#appendix-b-storage-layout)                            | Inbox slots and the L2 staking storage that nodes and guests read, packing and namespaces                                                         |
-| [Appendix C: Operating funding](SPEC.md#appendix-c-operating-funding-and-cost-assumptions) | DAO operating funding and worst-case cost assumptions                                                                                             |
-| [Acceptance and launch checklist](ACCEPTANCE.md)                                           | Resource, latency and recovery acceptance, shared vectors, launch gate, checkpoint snapshot sync (§7)                                             |
+| Section                                                                                    | Covers                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [1. Positioning and security model](SPEC.md#1-positioning-and-security-model)              | Security model and trust assumptions                                                                                                                                  |
+| [2. Components](SPEC.md#2-components)                                                      | Roles and components                                                                                                                                                  |
+| [3. Consensus and blocks](SPEC.md#3-consensus-and-blocks)                                  | Stock CometBFT, EL integration, anchors, validity and size limits                                                                                                     |
+| [4. Staking and committees](SPEC.md#4-staking-and-committees)                              | The L2 staking contract and its seats, missed-signature penalties, 128-block snapshots and per-block signer selection with the DAO's fallback key set, DAO forfeiture |
+| [5. Data formats and DA](SPEC.md#5-data-formats-and-da)                                    | Private envelopes, public blobs, authenticated EL/app snapshot sync and optional full blob replay                                                                     |
+| [6. Landing and settlement](SPEC.md#6-landing-and-settlement)                              | Landing checks, two proofs, per-height cuts, overlapping jobs and back-pressure                                                                                       |
+| [8. Halts and recovery](SPEC.md#8-halts-and-recovery)                                      | Pauses, safety halts, verifier failure and DAO recovery                                                                                                               |
+| [9. Sync and weak subjectivity](SPEC.md#9-sync-and-weak-subjectivity)                      | L1 checkpoint trust, guarded signing and consensus-history availability                                                                                               |
+| [10. Startup and deployment](SPEC.md#10-startup-and-deployment)                            | Genesis, deployment constraints and protocol upgrades                                                                                                                 |
+| [11. Parameters](SPEC.md#11-parameters)                                                    | Parameter sources, constraints and reference values                                                                                                                   |
+| [12. Known limitations and open items](SPEC.md#12-known-limitations-and-open-items)        | Security, availability and operating limits                                                                                                                           |
+| [Appendix A: Encodings](SPEC.md#appendix-a-encodings)                                      | Domains, encodings, ABI and reference examples                                                                                                                        |
+| [Appendix B: Storage layout](SPEC.md#appendix-b-storage-layout)                            | Inbox slots and the L2 staking storage that nodes and guests read, packing and namespaces                                                                             |
+| [Appendix C: Operating funding](SPEC.md#appendix-c-operating-funding-and-cost-assumptions) | DAO operating funding and worst-case cost assumptions                                                                                                                 |
+| [Acceptance and launch checklist](ACCEPTANCE.md)                                           | Resource, latency and recovery acceptance, shared vectors, launch gate, checkpoint snapshot sync (§7)                                                                 |
 
 ### Key review points
 
@@ -71,15 +70,19 @@ The Etna block-production and validation rules are in
   signing domain bound to the deployment and recovery generation, and an
   external signer that signs only after the node authenticates the latest L1
   checkpoint. Every block H decides the set that signs H + 2 (4.3): the bonds
-  seated in the candidate snapshot that H's block-start staking call stores,
-  when their total stake reaches the Inbox's `minTotalStake`, and otherwise
+  in the latest candidate snapshot sign when the snapshot is usable,
+  including meeting the Inbox’s `minTotalStake` threshold. Otherwise the signers are
   the DAO's fallback key set, each key with power 1. The origin record's
   fallback keys sign each generation's first two blocks, and a switch between
   the two sources replaces the whole set at once.
+  The staking contract refreshes the candidate at each multiple of 128 and
+  the first block of each generation, retrying at the first successful call.
+  A failed call at H selects fallback for H + 2. Misses and the live seat
+  mapping still update between snapshots.
 - **Anchors:** every block reads L1 through its anchor, a finalized L1 block.
   Proposers move the anchor at heights that are multiples of 1,024 and keep
   it in between while it still serves the block (3.3), so L1 → L2 messages,
-  forced-inclusion entries, DAO changes and landed checkpoints reach L2 about
+  DAO changes and landed checkpoints reach L2 about
   once per 1,024 blocks. This is the proposer's rule, not a validity rule. The
   guests authenticate every anchor on a chain of L1 headers that ends at the
   landing's reference block. Headers are joined by parent hashes or by the
@@ -89,31 +92,33 @@ The Etna block-production and validation rules are in
   the range (p,h], from its proof origin p to its terminal height h. When `land`
   executes it reads c, the latest checkpoint height, and settles only the new
   suffix (c,h]. A landing may end at any height, and `land` carries one leaf for
-  every height strictly inside (p,h); each leaf binds its height, EL hash, Comet
-  hash and FI cursor. Before proof verification, `land` checks the
-  leaf at c (when c > p) against c's slot 285 record and that record's FI cursor
-  against the current FI head; the other leaves are bound only through cutHash
+  every height strictly inside (p,h); each leaf binds its height, EL hash and Comet
+  hash. Before checking proofs, `land` compares the leaf at c (when c > p)
+  with c's slot 285 record. The other leaves are bound through cutHash
   in the proofs. The guests derive every signing set under 4.3 and check each
   block's `missBitmap` against its LastCommit. They verify commit signatures
-  for h and for every block whose successor has a different signing set, which
-  can be every block, with up to 128 signatures each; every other block is
+  for h and each block whose successor has a different signing set.
+  Staking alone adds at most four commits for 300 blocks. Each remaining block is
   bound to those through the headers' `last_block_id` links.
-- **Fees:** all L2 base fees and tips go to each block's beneficiary. Forced
-  inclusion fees stay in the Inbox, and anyone may sweep its ETH balance to the
-  fixed DAO treasury. Landing earns no protocol reward.
+- **Execution and fees:** the EL executes every listed transaction in order
+  under the EVM gas limit. Etna headers have zero `difficulty`.
+  All L2 base fees and tips go to each block's beneficiary.
+  Landing earns no protocol reward. Proposers can omit transactions indefinitely.
 - **Staking and economic security:** stake is TAIKO bridged to L2 and held by
   `EtnaStaking`, an upgradeable L2 contract the DAO owns. A bond holds one of
   n_max ≤ 128 seats while it has no exit set and at least minStake, unless
   missed signatures released its seat (4.2); owner
-  top-ups and exits take effect at once, and no bond is moved or removed to
-  admit another. Seats go to bonds in the order their calls execute, and minStake
+  top-ups and exits update live stake or seats at once. No bond is moved or
+  removed to admit another. Seats go to bonds in the order their calls execute, and minStake
   (reference 1,000,000 TAIKO) does not limit how many bonds qualify, so every
   seat can be held at once; a registration or a top-up that would take a seat
   then reverts until a seat is released (section 12, item 11). Withdrawal waits
-  `withdrawalDelay` L2 blocks, at least U + 2 plus an evidence window, so that,
+  `withdrawalDelay` L2 blocks, at least U + 129 plus an evidence window, so that,
   except after a verifier-failure rollback, a landed checkpoint covers the last
-  block a bond's seat let its key sign before the stake leaves (4.1). While
-  blocks are produced, a seated bond that misses `missLimit` consecutive blocks
+  block a bond's seat let its key sign before the stake leaves (4.1).
+  An exiting member keeps signing when selected through one block after the
+  next boundary, at most 129 blocks after exit. Stopping sooner can halt consensus.
+  While blocks are produced, a seated bond that misses `missLimit` consecutive blocks
   loses `missSlashBps` basis points of its stake, and loses them again at every
   further `missLimit` blocks of the same run; after `missReleaseLimit`
   consecutive blocks it releases its seat, with no exit set, until its owner
@@ -134,19 +139,19 @@ The Etna block-production and validation rules are in
   remaining principal once and force exit; this has an expiry and lifetime
   replay flag, but no forfeiture nonce or revocation entry point.
 - **Recovery:** the owner calls `recover` with the expected generation, c and
-  recovery nonce, an authorization deadline, an atomic FI-blanking list and an
+  recovery nonce, an authorization deadline and an
   optional ruleset for the new generation. For recovery, the Inbox keeps only
   the authorization nonce, with no recovery queue or stall timer; explicit
   invalidation and verifier-failure rollback advance it. The settled prefix
   stays; the unsettled suffix is discarded with the staking operations in it,
   and the new generation starts from a fixed, authenticated origin whose
   fallback key set signs its first two blocks. The origin record also fixes the
-  generation's `forcedInclusionDelay` and `maxAnchorAge`: nodes and guests take
-  them from it, not from the Inbox's current values. When a third or more of the
+  generation's `maxAnchorAge`. Nodes and guests read that record even if the
+  current Inbox value differs. When a third or more of the
   candidate's power is offline, the DAO sets `minTotalStake` to 2^256 − 1, which
   forces the fallback key set, and recovers in one proposal, forfeits the
-  offline bonds while the fallback key set signs and then lowers the threshold
-  again; when a third or more of the fallback key set
+  offline bonds while the fallback key set signs and waits for a full store
+  reflecting the forfeitures before lowering the threshold. When a third or more of the fallback key set
   is offline, it replaces the keys and recovers (8). A verifier
   failure is not handled by `recover`: its
   settlement rollback runs in the same DAO upgrade that replaces the verifier.
