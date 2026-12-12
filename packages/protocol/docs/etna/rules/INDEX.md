@@ -49,7 +49,7 @@
 | CONS-3.2-9     | rule       | mixHash: parent difficulty and height with the Unzen formula                                                                                         | 3.2     | [3.2](vectors/3.2.md#cons-32-9)       |
 | CONS-3.2-10    | rule       | Other header fields: empty withdrawals, zero blob gas, empty requests and ommers                                                                     | 3.2     | [3.2](vectors/3.2.md#cons-32-10)      |
 | CONS-3.2-11    | rule       | Etna difficulty is zero, including the first Etna height                                                                                             | 3.2     | [3.2](vectors/3.2.md#cons-32-11)      |
-| CONS-3.2-12    | rule       | Block-start system processing, exactly the two system writes and the staking call, is not rolled back with an aborted transaction                    | 3.2     | [3.2](vectors/3.2.md#cons-32-12)      |
+| CONS-3.2-12    | rule       | Block-start system processing, the two system writes and the staking call, persists across transaction reverts                                       | 3.2     | [3.2](vectors/3.2.md#cons-32-12)      |
 | CONS-3.2-13    | rule       | onBlockStart: one call after the 4788/2935 writes, built-in address, 30,000,000 frame gas, no intrinsic gas; uncounted; a failure changes nothing    | 3.2     | [3.2](vectors/3.2.md#cons-32-13)      |
 | CONS-3.3-1     | rule       | Every block has an anchor, carried as a witness or inherited from the parent                                                                         | 3.3     | [3.3](vectors/3.3.md#cons-33-1)       |
 | CONS-3.3-2     | rule       | Anchor witness presence: required on generation start and anchor moves                                                                               | 3.3     | [3.3](vectors/3.3.md#cons-33-2)       |
@@ -217,6 +217,7 @@
 | DATA-5.4-7     | rule       | Preserve signer HRS and gate signing on recovered locks or a certified chain above the signing floor                                                 | 5.4     | [5.4](vectors/5.4.md#data-54-7)       |
 | DATA-5.4-8     | rule       | Available import path checked against CometBFT's own state, archived history and where replay stops, independent evidence                            | 5.4     | [5.4](vectors/5.4.md#data-54-8)       |
 | LAND-6.1-1     | rule       | land is permissionless and nonpayable                                                                                                                | 6.1     | [6.1](vectors/6.1.md#land-61-1)       |
+| LAND-6.1-1a    | rule       | Every other Inbox entry point rejects ETH                                                                                                            | 6.1     | [6.1](vectors/6.1.md#land-61-1a)      |
 | LAND-6.1-2     | rule       | Proofs and blobs cover all of (p,h], origin p to terminal h                                                                                          | 6.1     | [6.1](vectors/6.1.md#land-61-2)       |
 | LAND-6.1-3     | rule       | c is read atomically at execution; only suffix (c,h] settles                                                                                         | 6.1     | [6.1](vectors/6.1.md#land-61-3)       |
 | LAND-6.1-4     | rule       | Concurrent landing that advances c does not invalidate the transaction                                                                               | 6.1     | [6.1](vectors/6.1.md#land-61-4)       |
@@ -351,9 +352,10 @@
 | RECOV-8-1      | rule       | Liveness pause loses no blocks                                                                                                                       | 8       | [8](vectors/8.md#recov-8-1)           |
 | RECOV-8-2      | rule       | Governance recovery discards the suffix above c                                                                                                      | 8       | [8](vectors/8.md#recov-8-2)           |
 | RECOV-8-3      | rule       | Liveness pause: process runs, auto-resumes, loses no blocks                                                                                          | 8       | [8](vectors/8.md#recov-8-3)           |
-| RECOV-8-4      | rule       | Liveness-pause causes: stale anchor, back-pressure, bytes, fallback key list, unsupported ruleset                                                    | 8       | [8](vectors/8.md#recov-8-4)           |
+| RECOV-8-4      | rule       | Liveness-pause causes: stale anchor, back-pressure, fallback key list, unsupported ruleset                                                           | 8       | [8](vectors/8.md#recov-8-4)           |
 | RECOV-8-5      | rule       | Lagging or unreachable local L1 node is a liveness pause; an anchor not yet finalized locally: ProcessProposal rejects, FinalizeBlock waits          | 8       | [8](vectors/8.md#recov-8-5)           |
 | RECOV-8-6      | rule       | Unparsable canonical anchor header: reject, retry, upgrade                                                                                           | 8       | [8](vectors/8.md#recov-8-6)           |
+| RECOV-8-6a     | rule       | Transient EL failures are not results: wait and retry, never reject or judge invalid; halt if the EL cannot execute                                  | 8       | [8](vectors/8.md#recov-8-6a)          |
 | RECOV-8-7      | rule       | ABCI: never return error; Query/snapshots return codes or empty                                                                                      | 8       | [8](vectors/8.md#recov-8-7)           |
 | RECOV-8-8      | rule       | ProcessProposal returns only ACCEPT or REJECT                                                                                                        | 8       | [8](vectors/8.md#recov-8-8)           |
 | RECOV-8-9      | rule       | PrepareProposal stays within max_tx_bytes                                                                                                            | 8       | [8](vectors/8.md#recov-8-9)           |
@@ -367,7 +369,7 @@
 | RECOV-8-17     | retired    | Derivation failure rejects S(t) and may persistently halt production                                                                                 | 8       | —                                     |
 | RECOV-8-18     | retired    | Do not locally scale, add members or skip rotation                                                                                                   | 8       | —                                     |
 | RECOV-8-19     | retired    | Recovery may reselect from new R snapshot; candidates still needed                                                                                   | 8       | —                                     |
-| RECOV-8-20     | rule       | <1/3 offline: consensus continues; missing candidate members are penalized and, at missReleaseLimit, lose their seats, from H + 2                    | 8       | [8](vectors/8.md#recov-8-20)          |
+| RECOV-8-20     | rule       | <1/3 offline: consensus continues; missing members are penalized and, at missReleaseLimit, lose their seats; the set changes after a full store      | 8       | [8](vectors/8.md#recov-8-20)          |
 | RECOV-8-20a    | rule       | A coalition turns the penalty on signing members: DAO sets minTotalStake to 2^256-1 (its wait is in block time), forfeits, members top up, lowers it | 8       | [8](vectors/8.md#recov-8-20a)         |
 | RECOV-8-21     | rule       | ≥1/3 of the candidate offline: halt, no penalties; DAO sets minTotalStake to 2^256-1 and recovers, forfeits the offline bonds, lowers it             | 8       | [8](vectors/8.md#recov-8-21)          |
 | RECOV-8-22     | rule       | ≥1/3 of the fallback key set offline: halt; DAO calls setFallbackKeys, then recovers                                                                 | 8       | [8](vectors/8.md#recov-8-22)          |
@@ -531,7 +533,7 @@
 | START-10.1-2a  | rule       | Deployment core changes only through a new Inbox/genesis; L1-fork decoding follows L1's schedule                                                     | 10.1    | [10.1](vectors/10.1.md#start-101-2a)  |
 | START-10.1-2b  | rule       | A ruleset that changes EL execution is scheduled only once its definition states how the EL selects it for exactly its blocks                        | 10.1    | [10.1](vectors/10.1.md#start-101-2b)  |
 | START-10.1-3   | retired    | Section 10 immutables need a new Inbox/genesis; 10.1 cannot bypass them                                                                              | 10.1    | —                                     |
-| START-10.1-3a  | rule       | A ruleset is a complete published per-block definition; sections 3-7 and appendix A are ruleset 0                                                    | 10.1    | [10.1](vectors/10.1.md#start-101-3a)  |
+| START-10.1-3a  | rule       | A ruleset is a complete published per-block definition; sections 3-6 and appendix A are ruleset 0                                                    | 10.1    | [10.1](vectors/10.1.md#start-101-3a)  |
 | START-10.1-3b  | rule       | Later rulesets are published before scheduling; a number names only one definition                                                                   | 10.1    | [10.1](vectors/10.1.md#start-101-3b)  |
 | START-10.1-3c  | rule       | A rule upgrade switches rulesets from an L2 timestamp without stopping production                                                                    | 10.1    | [10.1](vectors/10.1.md#start-101-3c)  |
 | START-10.1-3d  | rule       | A scheduled ruleset keeps the deployment core and L1, framing, size and CometBFT rules                                                               | 10.1    | [10.1](vectors/10.1.md#start-101-3d)  |
@@ -567,7 +569,7 @@
 | PARAM-11-2     | rule       | Table values are references only; deployment follows L1 and section 10                                                                               | 11      | [11](vectors/11.md#param-11-2)        |
 | PARAM-11-3     | rule       | Voting power is computed under 4.3, not from node-local configuration                                                                                | 11      | [11](vectors/11.md#param-11-3)        |
 | PARAM-11-4     | retired    | L and genesisCutoff: L chosen independently of U; reference values                                                                                   | 11      | —                                     |
-| PARAM-11-5     | rule       | maxAnchorAge at least 1152 s and above the finality delay, sized to cover 1,024 blocks; both fixed per generation                                    | 11      | [11](vectors/11.md#param-11-5)        |
+| PARAM-11-5     | rule       | maxAnchorAge at least 1152 s and above the finality delay, sized to cover 1,024 blocks; fixed per generation                                         | 11      | [11](vectors/11.md#param-11-5)        |
 | PARAM-11-6     | rule       | maxBatchBlocks at least 1 and calldata-bounded                                                                                                       | 11      | [11](vectors/11.md#param-11-6)        |
 | PARAM-11-6a    | rule       | fallbackKeys: 1 to 128 distinct compressed keys, strictly ascending; Inbox storage changed only by the DAO                                           | 11      | [11](vectors/11.md#param-11-6a)       |
 | PARAM-11-6b    | rule       | minTotalStake: any uint256 in Inbox storage changed only by the DAO; at 2^256-1 the fallback key set signs                                           | 11      | [11](vectors/11.md#param-11-6b)       |
@@ -711,7 +713,7 @@
 | STOR-B-4       | rule       | Slots 272/273/274: packed [genesisHeight = S, L1_0], start hash, start stateRoot, all from the start write                                           | B       | [B](vectors/B.md#stor-b-4)            |
 | STOR-B-5       | rule       | Slots 278/279: fallbackKeysHash and minTotalStake, in every anchor witness; the key list itself is in no witness                                     | B       | [B](vectors/B.md#stor-b-5)            |
 | STOR-B-6       | rule       | Slots 280 and 281 are reserved                                                                                                                       | B       | [B](vectors/B.md#stor-b-6)            |
-| STOR-B-7       | rule       | Slot 282: maxAnchorAge, in seconds; each origin record copies the word, and blocks use the record's values                                           | B       | [B](vectors/B.md#stor-b-7)            |
+| STOR-B-7       | rule       | Slot 282: maxAnchorAge, in seconds; each origin record copies the word, and blocks use the record's value                                            | B       | [B](vectors/B.md#stor-b-7)            |
 | STOR-B-8       | rule       | Slots 283/284: reserved, no reads, writes or reuse                                                                                                   | B       | [B](vectors/B.md#stor-b-8)            |
 | STOR-B-9       | rule       | Slot 285: landing record, three words per height, start record and retention                                                                         | B       | [B](vectors/B.md#stor-b-9)            |
 | STOR-B-10      | rule       | Slots 286/287: reserved, no reads, writes or reuse                                                                                                   | B       | [B](vectors/B.md#stor-b-10)           |
@@ -773,14 +775,14 @@
 | 5.2     | 9   | 35      | 1                |
 | 5.3     | 10  | 70      | 4                |
 | 5.4     | 8   | 84      | 2                |
-| 6.1     | 14  | 52      | 4                |
+| 6.1     | 15  | 54      | 4                |
 | 6.2     | 46  | 234     | 6                |
 | 6.3     | 14  | 54      | 3                |
 | 6.4     | 14  | 54      | 4                |
 | 7.1     | 0   | 0       | 0                |
 | 7.2     | 0   | 0       | 0                |
 | 7.3     | 0   | 0       | 0                |
-| 8       | 48  | 194     | 10               |
+| 8       | 49  | 200     | 10               |
 | 8.1     | 12  | 56      | 6                |
 | 8.2     | 6   | 34      | 3                |
 | 8.3     | 18  | 47      | 5                |
