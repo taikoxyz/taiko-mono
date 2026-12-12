@@ -43,12 +43,12 @@ pnpm layout
 
 ## Token authorization during the frame transaction rollout
 
-Choose the signature policy for each **local token implementation** at deployment.
-The constructor flag is immutable and uses no proxy storage.
+The L1 `TaikoToken` always enforces the signature restriction. For bridged tokens,
+choose the policy at deployment. The flag is immutable and uses no proxy storage.
 
 | Deployment | Constructor arguments | `restrictECDSA()` |
 | --- | --- | --- |
-| Ethereum TAIKO | `TaikoToken(true)` | `true` |
+| Ethereum TAIKO | `TaikoToken()` | `true` |
 | Ethereum bridged ERC20 | `BridgedERC20V2(l1VaultProxy, true)` | `true` |
 | Bridged TAIKO on Taiko | `BridgedTaikoToken(l2VaultProxy, false)` | `false` |
 | Taiko bridged ERC20 | `BridgedERC20V2(l2VaultProxy, false)` | `false` |

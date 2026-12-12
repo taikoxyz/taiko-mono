@@ -36,8 +36,6 @@ contract Proposal0029DryrunRecorder {
 
 /// @dev Replaces the treasury exclusion with the EOA for test key 1 so it can sign a delegation.
 contract Proposal0029TokenWithExcludedSigner is TaikoToken {
-    constructor() TaikoToken(true) { }
-
     /// @inheritdoc TaikoToken
     function getNonVotingAccounts() public pure override returns (address[] memory accounts_) {
         accounts_ = super.getNonVotingAccounts();
@@ -185,7 +183,7 @@ contract Proposal0029Test is Test, DeployProposal0029Vaults {
         );
         _placeProxy(
             L1.TAIKO_TOKEN,
-            address(new TaikoToken(true)),
+            address(new TaikoToken()),
             abi.encodeCall(TaikoToken.init, (L1.DAO_CONTROLLER, address(this)))
         );
         _installLocalL1Vaults();
@@ -194,7 +192,7 @@ contract Proposal0029Test is Test, DeployProposal0029Vaults {
         TaikoToken token = TaikoToken(L1.TAIKO_TOKEN);
         token.init2();
         uint256 balance = token.balanceOf(address(this));
-        address tokenImpl = address(new TaikoToken(true));
+        address tokenImpl = address(new TaikoToken());
         Proposal0029.VaultImplementations memory release = new DeployProposal0029L1().run();
         MainnetDAOController(payable(L1.DAO_CONTROLLER))
             .execute(abi.encode(_proposal.l1Actions(tokenImpl, release)));

@@ -21,7 +21,7 @@ contract DeployTaikoToken is DeployCapability {
         // Deploy the TaikoToken contract, use securityCouncil address as the owner.
         deployProxy({
             name: "taiko_token",
-            impl: address(new TaikoToken({ _restrictECDSA: true })),
+            impl: address(new TaikoToken()),
             data: abi.encodeCall(TaikoToken.init, (securityCouncil, premintRecipient))
         });
     }
