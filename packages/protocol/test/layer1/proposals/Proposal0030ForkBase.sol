@@ -11,7 +11,7 @@ import {
 import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { Test } from "forge-std/src/Test.sol";
-import { Vm } from "forge-std/src/Vm.sol";
+import { Vm, VmSafe } from "forge-std/src/Vm.sol";
 import { console2 } from "forge-std/src/console2.sol";
 import {
     DeployProposal0030ForwardersL1
@@ -515,6 +515,13 @@ abstract contract Proposal0030ForkBase is Test {
             // Called directly it would run token logic on its own storage; it refuses.
             vm.expectRevert(BridgedTokenForwarder.BTF_NOT_DELEGATED.selector);
             EssentialContract(address(forwarder)).owner();
+
+            // The guard every batch starts with refuses the vaults of the other standards.
+            for (uint256 j; j < 3; ++j) {
+                if (j == k) continue;
+                vm.expectRevert(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector);
+                forwarder.checkBeacon(_c.vaults[j]);
+            }
         }
     }
 
@@ -578,6 +585,41 @@ abstract contract Proposal0030ForkBase is Test {
         accesses_ = vm.stopAndReturnStateDiff();
     }
 
+    /// @dev As `_executeAsDao`, for a batch that is expected to fail: returns what the DAO
+    /// controller reverted with instead of reverting.
+    function _tryExecuteAsDao(Controller.Action[] memory _actions)
+        internal
+        returns (bool ok_, bytes memory ret_, Vm.AccountAccess[] memory accesses_)
+    {
+        bytes memory call = abi.encodeCall(MainnetDAOController.execute, (abi.encode(_actions)));
+        vm.startStateDiffRecording();
+        vm.prank(L1.DAO);
+        (ok_, ret_) = L1.DAO_CONTROLLER.call(call);
+        accesses_ = vm.stopAndReturnStateDiff();
+    }
+
+    /// @dev Calls the DelegateController the way the Taiko bridge does while it invokes
+    /// `_message`, without the bridge around it: the bridge reports a failed invocation as a
+    /// status, and this returns what the DelegateController reverted with. The bridge context
+    /// the DelegateController reads back is mocked.
+    function _tryInvokeAsBridge(IBridge.Message memory _message)
+        internal
+        returns (bool ok_, bytes memory ret_, Vm.AccountAccess[] memory accesses_)
+    {
+        vm.mockCall(
+            L2.BRIDGE,
+            abi.encodeCall(IBridge.context, ()),
+            abi.encode(
+                IBridge.Context(keccak256("Proposal0030"), _message.from, _message.srcChainId)
+            )
+        );
+        vm.startStateDiffRecording();
+        vm.prank(L2.BRIDGE);
+        (ok_, ret_) = _message.to.call(_message.data);
+        accesses_ = vm.stopAndReturnStateDiff();
+        vm.clearMockedCalls();
+    }
+
     /// @dev The message a part's `sendMessage` action sends, as the Taiko bridge receives it.
     function _l2Message(
         uint256 _part,
@@ -605,13 +647,30 @@ abstract contract Proposal0030ForkBase is Test {
         internal
         returns (Delivery memory delivery_)
     {
+        address[3] memory none;
+        return _relay(_message, _record, new Proxy[](0), none);
+    }
+
+    /// @dev As `_relay`, and requires `processMessage` to emit the upgrade events of `_upgraded`,
+    /// in order.
+    function _relay(
+        IBridge.Message memory _message,
+        bool _record,
+        Proxy[] memory _upgraded,
+        address[3] memory _forwarders_
+    )
+        internal
+        returns (Delivery memory delivery_)
+    {
         Bridge bridge = Bridge(payable(L2.BRIDGE));
         delivery_.msgHash = bridge.hashMessage(_message);
         _mockSignalProof(delivery_.msgHash);
 
+        // Expected events are matched against the next call, so they are queued last.
+        _expectUpgradeEvents(_upgraded, _forwarders_);
         if (_record) vm.startStateDiffRecording();
-        uint256 gasBefore = gasleft();
         vm.prank(_STRANGER);
+        uint256 gasBefore = gasleft();
         (delivery_.status, delivery_.reason) = bridge.processMessage(_message, "");
         delivery_.gasUsed = gasBefore - gasleft();
         if (_record) delivery_.accesses = vm.stopAndReturnStateDiff();
@@ -624,7 +683,8 @@ abstract contract Proposal0030ForkBase is Test {
         );
     }
 
-    /// @dev Relays one part's Taiko batch and requires it to have executed.
+    /// @dev Relays one part's Taiko batch and requires it to have executed, emitting the upgrade
+    /// events of every proxy of the part.
     function _relayPart(
         uint256 _part,
         address[3] memory _forwarders_,
@@ -633,7 +693,8 @@ abstract contract Proposal0030ForkBase is Test {
         internal
         returns (Delivery memory delivery_)
     {
-        delivery_ = _relay(_l2Message(_part, _forwarders_), _record);
+        delivery_ =
+            _relay(_l2Message(_part, _forwarders_), _record, _l2Proxies(_part), _forwarders_);
         assertEq(uint8(delivery_.status), uint8(IBridge.Status.DONE), "message not DONE");
         assertEq(
             uint8(delivery_.reason), uint8(IBridge.StatusReason.INVOCATION_OK), "invocation failed"
@@ -1234,6 +1295,37 @@ abstract contract Proposal0030ForkBase is Test {
                 "the batch destroyed a contract"
             );
         }
+    }
+
+    /// @dev A failed batch stopped at one guard: the recorded accesses hold a reverted
+    /// `checkBeacon(_vault)` call on `_forwarder`, and not one access of any kind, not even a
+    /// read, to a proxy of the batch. So no upgrade was attempted, before or after the guard.
+    function _assertStoppedAtGuard(
+        Vm.AccountAccess[] memory _accesses,
+        address _forwarder,
+        address _vault,
+        Proxy[] memory _proxies
+    )
+        internal
+        pure
+    {
+        bytes32 guard = keccak256(abi.encodeCall(BridgedTokenForwarder.checkBeacon, (_vault)));
+        uint256 guardCalls;
+        for (uint256 i; i < _accesses.length; ++i) {
+            Vm.AccountAccess memory access = _accesses[i];
+            if (access.kind == VmSafe.AccountAccessKind.Resume) continue;
+            assertEq(
+                _indexOf(_proxies, access.account),
+                _proxies.length,
+                "a proxy was touched by a batch its guard stopped"
+            );
+            if (access.account == _forwarder && keccak256(access.data) == guard) {
+                assertTrue(access.kind == VmSafe.AccountAccessKind.Call, "guard is not a call");
+                assertTrue(access.reverted, "the guard did not revert");
+                ++guardCalls;
+            }
+        }
+        assertEq(guardCalls, 1, "the batch did not reach, or repeated, the guard that stops it");
     }
 
     /// @dev The storage slots a recorded call left with a different value. A slot's value before
