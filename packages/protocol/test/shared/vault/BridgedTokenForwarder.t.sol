@@ -2,17 +2,31 @@
 pragma solidity ^0.8.24;
 
 import {
+    BridgedERC1155,
+    BridgedERC20,
     BridgedERC20V2,
+    BridgedERC721,
     EssentialContract,
+    IBridgedERC1155,
     IBridgedERC1155Initializable,
     IBridgedERC20,
     IBridgedERC20Initializable,
     IBridgedERC721Initializable,
-    IERC20
+    IERC1155,
+    IERC20,
+    IERC721
 } from "./BridgedTokenBeacon.h.sol";
 import { ForwarderERC20V2Kit } from "./BridgedTokenForwarder.h.sol";
+import {
+    Ownable2StepUpgradeable
+} from "@openzeppelin/contracts-upgradeable/access/Ownable2StepUpgradeable.sol";
+import {
+    OwnableUpgradeable
+} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
+import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
+import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
 import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
 
 /// @dev Covers the `BridgedTokenForwarder` contract itself, called directly instead of through a
@@ -30,14 +44,17 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
         vm.expectRevert(BridgedTokenForwarder.BTF_INVALID_BEACON.selector);
         new BridgedTokenForwarder(address(0));
 
-        // An EOA.
+        // An address nothing was ever deployed at.
+        address noCode = makeAddr("no code");
+        assertEq(noCode.code.length, 0);
         vm.expectRevert(BridgedTokenForwarder.BTF_INVALID_BEACON.selector);
-        new BridgedTokenForwarder(Carol);
+        new BridgedTokenForwarder(noCode);
 
-        // An address at which a contract will exist, but does not yet.
-        address future = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
+        // An account that holds ether is no contract either.
+        address funded = makeAddr("funded account");
+        vm.deal(funded, 1 ether);
         vm.expectRevert(BridgedTokenForwarder.BTF_INVALID_BEACON.selector);
-        new BridgedTokenForwarder(future);
+        new BridgedTokenForwarder(funded);
     }
 
     function test_constructor_SetsBeaconAndWritesNoStorage() public {
@@ -258,40 +275,81 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
     // ---------------------------------------------------------------
 
     /// @dev A function of the vault's implementation whose selector is one of the forwarder's
-    /// cannot be reached through a forwarded token. This reads the selectors from the compiled
-    /// artifacts: the forwarder has exactly four functions, the bridged token implementations
-    /// have the three UUPS ones among them, which is the point of the forwarder, and none has a
-    /// `beacon()`.
+    /// cannot be reached through a forwarded token. This reads the selectors the compiler wrote
+    /// down for each contract: the forwarder has exactly four functions, the bridged token
+    /// implementations have the three UUPS ones among them, which is the point of the forwarder,
+    /// and none has a `beacon()`.
     /// @dev A new implementation with a function that collides with one of the four makes this
     /// test fail, provided it is added to the list.
     function test_selectors_ForwarderShadowsOnlyUUPSFunctionsOfImplementations() public view {
         bytes4[4] memory own = _forwarderSelectors();
-        bytes4[] memory compiled = _compiledSelectors("BridgedTokenForwarder");
+        bytes4[] memory compiled = _compiledSelectors(type(BridgedTokenForwarder).creationCode);
         assertEq(compiled.length, own.length, "the forwarder has another function");
         for (uint256 i; i < own.length; ++i) {
             assertTrue(_has(compiled, own[i]), "the forwarder lacks a function");
         }
 
-        string[4] memory implementations =
-            ["BridgedERC20", "BridgedERC20V2", "BridgedERC721", "BridgedERC1155"];
-        for (uint256 i; i < implementations.length; ++i) {
-            bytes4[] memory selectors = _compiledSelectors(implementations[i]);
-            // A sanity check on the artifact: every implementation has dozens of functions.
-            assertGt(selectors.length, 25, implementations[i]);
+        string[4] memory names = ["BridgedERC20", "BridgedERC20V2", "BridgedERC721", "BridgedERC1155"];
+        bytes4[][4] memory implementations = [
+            _compiledSelectors(type(BridgedERC20).creationCode),
+            _compiledSelectors(type(BridgedERC20V2).creationCode),
+            _compiledSelectors(type(BridgedERC721).creationCode),
+            _compiledSelectors(type(BridgedERC1155).creationCode)
+        ];
 
-            assertTrue(_has(selectors, UUPSUpgradeable.upgradeTo.selector), implementations[i]);
-            assertTrue(
-                _has(selectors, UUPSUpgradeable.upgradeToAndCall.selector), implementations[i]
-            );
-            assertTrue(_has(selectors, UUPSUpgradeable.proxiableUUID.selector), implementations[i]);
-            assertFalse(_has(selectors, BEACON_SELECTOR), implementations[i]);
+        // What was read is the list of functions of the contract it is taken for: the functions
+        // each kind of bridged token is known by are in it, those of another kind are not.
+        bytes4[8] memory common = [
+            OwnableUpgradeable.owner.selector,
+            OwnableUpgradeable.transferOwnership.selector,
+            Ownable2StepUpgradeable.acceptOwnership.selector,
+            EssentialContract.pause.selector,
+            EssentialContract.unpause.selector,
+            EssentialContract.impl.selector,
+            BridgedTokenBase.upgradeBeaconTo.selector,
+            IERC165.supportsInterface.selector
+        ];
+        for (uint256 i; i < implementations.length; ++i) {
+            for (uint256 j; j < common.length; ++j) {
+                assertTrue(_has(implementations[i], common[j]), names[i]);
+            }
+        }
+        bytes4[5] memory erc20 = [
+            IERC20.transfer.selector,
+            IERC20.transferFrom.selector,
+            IBridgedERC20.mint.selector,
+            IBridgedERC20.burn.selector,
+            IBridgedERC20Initializable.init.selector
+        ];
+        for (uint256 i; i < erc20.length; ++i) {
+            assertTrue(_has(implementations[0], erc20[i]), names[0]);
+            assertTrue(_has(implementations[1], erc20[i]), names[1]);
+            assertFalse(_has(implementations[3], erc20[i]), names[3]);
+        }
+        assertFalse(_has(implementations[0], BridgedERC20V2.init2.selector), names[0]);
+        assertFalse(_has(implementations[0], BridgedERC20V2.permit.selector), names[0]);
+        assertTrue(_has(implementations[1], BridgedERC20V2.init2.selector), names[1]);
+        assertTrue(_has(implementations[1], BridgedERC20V2.permit.selector), names[1]);
+        assertTrue(_has(implementations[2], IERC721.ownerOf.selector), names[2]);
+        assertTrue(_has(implementations[2], IBridgedERC721Initializable.init.selector), names[2]);
+        assertFalse(_has(implementations[2], IERC1155.safeBatchTransferFrom.selector), names[2]);
+        assertTrue(_has(implementations[3], IERC1155.safeBatchTransferFrom.selector), names[3]);
+        assertTrue(_has(implementations[3], IBridgedERC1155.mintBatch.selector), names[3]);
+        assertFalse(_has(implementations[3], IERC721.ownerOf.selector), names[3]);
+
+        for (uint256 i; i < implementations.length; ++i) {
+            bytes4[] memory selectors = implementations[i];
+            assertTrue(_has(selectors, UUPSUpgradeable.upgradeTo.selector), names[i]);
+            assertTrue(_has(selectors, UUPSUpgradeable.upgradeToAndCall.selector), names[i]);
+            assertTrue(_has(selectors, UUPSUpgradeable.proxiableUUID.selector), names[i]);
+            assertFalse(_has(selectors, BEACON_SELECTOR), names[i]);
 
             // Nothing else is shared.
             uint256 shared;
             for (uint256 j; j < selectors.length; ++j) {
                 if (_isForwarderSelector(selectors[j])) ++shared;
             }
-            assertEq(shared, 3, implementations[i]);
+            assertEq(shared, 3, names[i]);
         }
     }
 
@@ -333,15 +391,15 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
         return false;
     }
 
-    /// @dev The selectors of every external and public function of `_contract`, read from the
-    /// artifact the compiler wrote for it.
-    function _compiledSelectors(string memory _contract)
+    /// @dev The selectors of every external and public function of the contract with the creation
+    /// code `_creationCode`, read from the artifact the compiler wrote for it. The artifact is
+    /// looked up by that code, wherever the profile in use puts its artifacts.
+    function _compiledSelectors(bytes memory _creationCode)
         private
         view
         returns (bytes4[] memory selectors_)
     {
-        string memory artifact =
-            vm.readFile(string.concat("out/shared/", _contract, ".sol/", _contract, ".json"));
+        string memory artifact = vm.readFile(vm.getArtifactPathByCode(_creationCode));
         string[] memory signatures = vm.parseJsonKeys(artifact, ".methodIdentifiers");
         selectors_ = new bytes4[](signatures.length);
         for (uint256 i; i < signatures.length; ++i) {

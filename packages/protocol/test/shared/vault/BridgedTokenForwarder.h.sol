@@ -37,6 +37,7 @@ import {
 import { UpgradeableBeacon } from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
+import { VmSafe } from "forge-std/src/Vm.sol";
 import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
 import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
 
@@ -319,6 +320,45 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
         }
     }
 
+    /// @dev The number of delegatecalls to `_target` among `_accesses`, which
+    /// `vm.stopAndReturnStateDiff()` returned.
+    function _delegatecallsTo(
+        Vm.AccountAccess[] memory _accesses,
+        address _target
+    )
+        internal
+        pure
+        returns (uint256 count_)
+    {
+        for (uint256 i; i < _accesses.length; ++i) {
+            if (
+                _accesses[i].kind == VmSafe.AccountAccessKind.DelegateCall
+                    && _accesses[i].account == _target
+            ) ++count_;
+        }
+    }
+
+    /// @dev The number of calls of any kind to `_target` among `_accesses`.
+    function _callsTo(
+        Vm.AccountAccess[] memory _accesses,
+        address _target
+    )
+        internal
+        pure
+        returns (uint256 count_)
+    {
+        for (uint256 i; i < _accesses.length; ++i) {
+            VmSafe.AccountAccessKind kind = _accesses[i].kind;
+            if (
+                _accesses[i].account == _target
+                    && (kind == VmSafe.AccountAccessKind.Call
+                        || kind == VmSafe.AccountAccessKind.StaticCall
+                        || kind == VmSafe.AccountAccessKind.DelegateCall
+                        || kind == VmSafe.AccountAccessKind.CallCode)
+            ) ++count_;
+        }
+    }
+
     /// @dev Hands `_token` over to `_newOwner` in the two steps `Ownable2Step` takes.
     function _transferTokenOwnership(address _token, address _newOwner) internal {
         address tokenOwner = BridgedTokenBase(_token).owner();
@@ -598,7 +638,7 @@ abstract contract ForwarderERC20V2Kit is ForwarderERC20Kit {
 
     /// @dev On top of the balances and allowances, David gets an allowance of 4 ether from Alice
     /// through a permit, which uses the first permit nonce of Alice.
-    function _bridgeInToken(uint256 _index) internal override returns (address token_) {
+    function _bridgeInToken(uint256 _index) internal virtual override returns (address token_) {
         token_ = super._bridgeInToken(_index);
         BridgedERC20V2 token = BridgedERC20V2(token_);
 
@@ -609,7 +649,7 @@ abstract contract ForwarderERC20V2Kit is ForwarderERC20Kit {
         token.permit(Alice, David, 4 ether, deadline, v, r, s);
     }
 
-    function _state(address _token) internal view override returns (bytes memory) {
+    function _state(address _token) internal view virtual override returns (bytes memory) {
         BridgedERC20V2 token = BridgedERC20V2(_token);
         return bytes.concat(
             super._state(_token),

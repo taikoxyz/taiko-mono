@@ -195,7 +195,8 @@ abstract contract ForwarderMigrationTests is ForwarderKit {
     /// @dev Pins a pitfall of the move: OpenZeppelin's `upgradeToAndCall` always calls the new
     /// implementation, with empty calldata if it is given none, and the forwarder forwards that
     /// call to an implementation that takes neither empty calldata nor ether. A token moves with
-    /// `upgradeTo`, or with `upgradeToAndCall` and a call the implementation answers.
+    /// `upgradeTo`, which is the form without a call, or with `upgradeToAndCall` and a call the
+    /// implementation answers.
     function test_upgradeToAndCall_RevertWhen_LegacyTokenMovesWithEmptyCall() public {
         address token = _deployLegacyToken(0);
         _bridgeInToken(0);
@@ -207,14 +208,36 @@ abstract contract ForwarderMigrationTests is ForwarderKit {
         UUPSUpgradeable(token).upgradeToAndCall(address(forwarder), "");
 
         assertEq(_implementationSlot(token), legacyImpl);
+        assertEq(EssentialContract(token).impl(), legacyImpl);
         assertEq(_state(token), state);
+        _mintAndBurnThroughVault(token);
+        state = _state(token);
 
-        // With a call that every bridged token answers it moves.
+        // `upgradeTo` runs nothing on the forwarder: the legacy implementation reads its
+        // `proxiableUUID()` and writes the slot. The vault is not asked for anything.
+        vm.startStateDiffRecording();
         vm.prank(deployer);
-        UUPSUpgradeable(token)
-            .upgradeToAndCall(address(forwarder), abi.encodeCall(EssentialContract.paused, ()));
+        UUPSUpgradeable(token).upgradeTo(address(forwarder));
+        Vm.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
+        assertEq(_delegatecallsTo(accesses, address(forwarder)), 0, "the forwarder ran");
+        assertEq(_callsTo(accesses, _vault()), 0, "the vault was called");
         assertEq(_implementationSlot(token), address(forwarder));
         assertEq(_state(token), state);
+
+        // `upgradeToAndCall` with a call that every bridged token answers runs that call through
+        // the forwarder, on the implementation of the vault.
+        address other = _deployLegacyToken(1);
+        _bridgeInToken(1);
+        state = _state(other);
+        vm.startStateDiffRecording();
+        vm.prank(deployer);
+        UUPSUpgradeable(other)
+            .upgradeToAndCall(address(forwarder), abi.encodeCall(EssentialContract.paused, ()));
+        accesses = vm.stopAndReturnStateDiff();
+        assertEq(_delegatecallsTo(accesses, address(forwarder)), 1, "the forwarder did not run");
+        assertEq(_delegatecallsTo(accesses, IBeacon(_vault()).implementation()), 1);
+        assertEq(_implementationSlot(other), address(forwarder));
+        assertEq(_state(other), state);
     }
 
     /// @dev The move is no one-way street: through the forwarder, the owner of the token brings it

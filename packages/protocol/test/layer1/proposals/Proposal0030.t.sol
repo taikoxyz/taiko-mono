@@ -7,7 +7,6 @@ import {
     Proposal0030CHarness,
     Proposal0030HarnessBase
 } from "./Proposal0030Harness.sol";
-import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { Test } from "forge-std/src/Test.sol";
 import { Proposal0030Base } from "script/layer1/proposals/Proposal0030Base.sol";
@@ -17,10 +16,12 @@ import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
+import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
 
 /// @notice Pins Proposal0030's three parts without an RPC: which proxies each part points at a
-/// forwarder, which vaults each batch checks first, how every action is encoded, how the L2 batch
-/// is wrapped, and the payload sizes and gas limits the gas analysis in Proposal0030.md rests on.
+/// forwarder, which forwarders each batch checks against their vault first, how every action is
+/// encoded, how the L2 batch is wrapped, and the payload sizes and gas limits the gas analysis in
+/// Proposal0030.md rests on.
 /// `Proposal0030Fork.t.sol` rehearses the same parts against live state.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0030Test is Test {
@@ -98,16 +99,16 @@ contract Proposal0030Test is Test {
     // Coverage and encoding
     // ---------------------------------------------------------------
 
-    /// @notice Every batch is laid out as reviewed: first one `implementation()` call per vault
-    /// whose tokens it moves, then one upgrade per listed proxy, each on its own chain, to the
+    /// @notice Every batch is laid out as reviewed: first one `checkBeacon(vault)` call on each
+    /// forwarder it installs, then one upgrade per listed proxy, each on its own chain, to the
     /// forwarder of its standard, with `init2()` exactly for the version-1 ERC20 proxies.
     function test_parts_upgradeEveryListedProxyOnceWithTheRightCall() external view {
         Proposal0030Base.Forwarders memory l1 = _standIns(0x10);
         Proposal0030Base.Forwarders memory l2 = _standIns(0x20);
 
         Controller.Action[] memory l1Actions = a.exposedBuildL1Actions(l1);
-        _assertBeaconCheck(l1Actions[0], L1.ERC20_VAULT);
-        _assertBeaconCheck(l1Actions[1], L1.ERC721_VAULT);
+        _assertForwarderCheck(l1Actions[0], l1.erc20, L1.ERC20_VAULT);
+        _assertForwarderCheck(l1Actions[1], l1.erc721, L1.ERC721_VAULT);
         _assertUpgradeCalls(l1Actions, 2, Tokens.l1Erc20V1(), l1.erc20, true);
         _assertUpgradeCalls(l1Actions, 6, Tokens.l1Erc20V2(), l1.erc20, false);
         _assertUpgradeCalls(l1Actions, 15, Tokens.l1Erc721(), l1.erc721, false);
@@ -117,44 +118,109 @@ contract Proposal0030Test is Test {
         assertEq(c.exposedBuildL1Actions(l1).length, 0, "part C has L1 actions");
 
         (,, Controller.Action[] memory l2A) = a.exposedBuildL2Actions(l2);
-        _assertBeaconCheck(l2A[0], L2.ERC1155_VAULT);
+        _assertForwarderCheck(l2A[0], l2.erc1155, L2.ERC1155_VAULT);
         _assertUpgradeCalls(l2A, 1, Tokens.l2Erc1155(), l2.erc1155, false);
         assertEq(l2A.length, 20);
 
         (,, Controller.Action[] memory l2B) = b.exposedBuildL2Actions(l2);
-        _assertBeaconCheck(l2B[0], L2.ERC20_VAULT);
+        _assertForwarderCheck(l2B[0], l2.erc20, L2.ERC20_VAULT);
         _assertUpgradeCalls(l2B, 1, Tokens.l2Erc20V1(), l2.erc20, true);
         _assertUpgradeCalls(l2B, 16, Tokens.l2Erc20V2(), l2.erc20, false);
         assertEq(l2B.length, 33);
 
         (,, Controller.Action[] memory l2C) = c.exposedBuildL2Actions(l2);
-        _assertBeaconCheck(l2C[0], L2.ERC721_VAULT);
+        _assertForwarderCheck(l2C[0], l2.erc721, L2.ERC721_VAULT);
         _assertUpgradeCalls(l2C, 1, Tokens.l2Erc721(), l2.erc721, false);
         assertEq(l2C.length, 62);
 
-        // The five vault checks are not upgrades: the parts still upgrade exactly the 134 listed
-        // proxies.
-        uint256 beaconChecks = 2 + 1 + 1 + 1;
+        // The five forwarder checks are not upgrades: the parts still upgrade exactly the 134
+        // listed proxies.
+        uint256 forwarderChecks = 2 + 1 + 1 + 1;
         assertEq(
-            l1Actions.length + l2A.length + l2B.length + l2C.length - beaconChecks,
+            l1Actions.length + l2A.length + l2B.length + l2C.length - forwarderChecks,
             _allListed().length
         );
     }
 
+    /// @notice The guard actions, byte for byte. Each is a call to the forwarder the batch is about
+    /// to install, `checkBeacon` with the vault whose tokens move there, so a forwarder recorded
+    /// under the wrong standard stops its batch before the first upgrade.
+    function test_parts_guardEachBatchWithCheckBeaconOnTheForwardersTheyInstall() external view {
+        Proposal0030Base.Forwarders memory l1 = _standIns(0x10);
+        Proposal0030Base.Forwarders memory l2 = _standIns(0x20);
+        assertEq(BridgedTokenForwarder.checkBeacon.selector, bytes4(0x26a2541a));
+
+        Controller.Action[] memory l1Actions = a.exposedBuildL1Actions(l1);
+        assertEq(l1Actions[0].target, l1.erc20, "part A L1 action 0 target");
+        assertEq(l1Actions[0].value, 0, "part A L1 action 0 value");
+        assertEq(
+            l1Actions[0].data,
+            abi.encodeWithSelector(bytes4(0x26a2541a), L1.ERC20_VAULT),
+            "part A L1 action 0 calldata"
+        );
+        assertEq(l1Actions[1].target, l1.erc721, "part A L1 action 1 target");
+        assertEq(l1Actions[1].value, 0, "part A L1 action 1 value");
+        assertEq(
+            l1Actions[1].data,
+            abi.encodeWithSelector(bytes4(0x26a2541a), L1.ERC721_VAULT),
+            "part A L1 action 1 calldata"
+        );
+
+        (,, Controller.Action[] memory l2A) = a.exposedBuildL2Actions(l2);
+        assertEq(l2A[0].target, l2.erc1155, "part A L2 action 0 target");
+        assertEq(l2A[0].value, 0, "part A L2 action 0 value");
+        assertEq(
+            l2A[0].data,
+            abi.encodeWithSelector(bytes4(0x26a2541a), L2.ERC1155_VAULT),
+            "part A L2 action 0 calldata"
+        );
+
+        (,, Controller.Action[] memory l2B) = b.exposedBuildL2Actions(l2);
+        assertEq(l2B[0].target, l2.erc20, "part B L2 action 0 target");
+        assertEq(l2B[0].value, 0, "part B L2 action 0 value");
+        assertEq(
+            l2B[0].data,
+            abi.encodeWithSelector(bytes4(0x26a2541a), L2.ERC20_VAULT),
+            "part B L2 action 0 calldata"
+        );
+
+        (,, Controller.Action[] memory l2C) = c.exposedBuildL2Actions(l2);
+        assertEq(l2C[0].target, l2.erc721, "part C L2 action 0 target");
+        assertEq(l2C[0].value, 0, "part C L2 action 0 value");
+        assertEq(
+            l2C[0].data,
+            abi.encodeWithSelector(bytes4(0x26a2541a), L2.ERC721_VAULT),
+            "part C L2 action 0 calldata"
+        );
+
+        // No batch carries a second guard further down.
+        Batch[4] memory batches = _batches();
+        uint256[4] memory guards = [uint256(2), 1, 1, 1];
+        for (uint256 i; i < batches.length; ++i) {
+            uint256 found;
+            for (uint256 j; j < batches[i].actions.length; ++j) {
+                if (_isForwarderCheck(batches[i].actions[j])) {
+                    assertLt(j, guards[i], string.concat(batches[i].name, ": guard after an upgrade"));
+                    ++found;
+                }
+            }
+            assertEq(found, guards[i], string.concat(batches[i].name, ": guard count"));
+        }
+    }
+
     /// @notice Counted independently of where an action sits in its batch: across the four
     /// batches every listed proxy is the target of exactly one upgrade, and no action is anything
-    /// but a vault check or an upgrade of a listed proxy.
+    /// but a forwarder check or an upgrade of a listed proxy.
     function test_parts_upgradeEachListedProxyExactlyOnceAcrossAllBatches() external view {
         address[] memory all = _allListed();
         uint256[] memory upgrades = new uint256[](all.length);
-        bytes32 beaconCheck = keccak256(abi.encodeCall(IBeacon.implementation, ()));
         Batch[4] memory batches = _batches();
 
         uint256 total;
         for (uint256 i; i < batches.length; ++i) {
             Controller.Action[] memory actions = batches[i].actions;
             for (uint256 j; j < actions.length; ++j) {
-                if (keccak256(actions[j].data) == beaconCheck) continue;
+                if (_isForwarderCheck(actions[j])) continue;
                 uint256 at = _indexOf(all, actions[j].target);
                 assertLt(at, all.length, string.concat(batches[i].name, ": unlisted target"));
                 ++upgrades[at];
@@ -169,16 +235,18 @@ contract Proposal0030Test is Test {
     }
 
     /// @notice A proxy pointed at a forwarder whose vault is not a beacon yet reverts on every
-    /// call. So every batch checks, before its first upgrade, each vault whose tokens it moves,
-    /// sends each proxy to the forwarder of that vault, and checks no vault it does not touch: a
-    /// check on an unrelated vault would only add a way for the batch to fail.
-    function test_parts_checkEveryVaultTheyMoveTokensOfBeforeTheFirstUpgrade() external view {
+    /// call, and one pointed at another standard's forwarder runs the wrong token logic. So every
+    /// batch checks, before its first upgrade, the forwarder of each standard it moves against
+    /// that standard's vault, sends each proxy to the forwarder checked for its standard, and
+    /// checks no forwarder it does not install: a check on an unrelated one would only add a way
+    /// for the batch to fail.
+    function test_parts_checkEveryForwarderTheyInstallBeforeTheFirstUpgrade() external view {
         Batch[4] memory batches = _batches();
         for (uint256 i; i < batches.length; ++i) {
-            _assertVaultChecks(batches[i]);
+            _assertForwarderChecks(batches[i]);
         }
 
-        // Pinned on top of the rule above: which vaults each batch checks today.
+        // Pinned on top of the rule above: which standards each batch checks today.
         _assertChecked(batches[0], [true, true, false]);
         _assertChecked(batches[1], [false, false, true]);
         _assertChecked(batches[2], [true, false, false]);
@@ -369,11 +437,27 @@ contract Proposal0030Test is Test {
     // Helpers
     // ---------------------------------------------------------------
 
-    function _assertBeaconCheck(Controller.Action memory _action, address _vault) private pure {
-        assertEq(_action.target, _vault, "vault check target");
-        assertEq(_action.value, 0, "vault check value");
-        assertEq(_action.data, abi.encodeCall(IBeacon.implementation, ()), "vault check calldata");
-        assertEq(_action.data.length, 4, "vault check carries arguments");
+    function _assertForwarderCheck(
+        Controller.Action memory _action,
+        address _forwarder,
+        address _vault
+    )
+        private
+        pure
+    {
+        assertEq(_action.target, _forwarder, "forwarder check target");
+        assertEq(_action.value, 0, "forwarder check value");
+        assertEq(
+            _action.data,
+            abi.encodeCall(BridgedTokenForwarder.checkBeacon, (_vault)),
+            "forwarder check calldata"
+        );
+    }
+
+    /// @dev Whether an action calls `checkBeacon`, whatever its target and argument.
+    function _isForwarderCheck(Controller.Action memory _action) private pure returns (bool) {
+        return _action.data.length >= 4
+            && bytes4(_action.data) == BridgedTokenForwarder.checkBeacon.selector;
     }
 
     function _assertUpgradeCalls(
@@ -394,10 +478,10 @@ contract Proposal0030Test is Test {
         }
     }
 
-    /// @dev Walks one batch in execution order. An action is either a vault check or the upgrade
-    /// of a proxy listed for the batch's chain; nothing else may appear.
-    function _assertVaultChecks(Batch memory _batch) private pure {
-        bytes32 beaconCheck = keccak256(abi.encodeCall(IBeacon.implementation, ()));
+    /// @dev Walks one batch in execution order. An action is either the check of one standard's
+    /// forwarder against that standard's vault, or the upgrade of a proxy listed for the batch's
+    /// chain to the forwarder checked for its standard; nothing else may appear.
+    function _assertForwarderChecks(Batch memory _batch) private pure {
         bool[3] memory checked;
         bool[3] memory moved;
 
@@ -406,27 +490,38 @@ contract Proposal0030Test is Test {
             string memory at = string.concat(_batch.name, " action ", vm.toString(i));
             assertEq(action.value, 0, string.concat(at, ": value"));
 
-            if (keccak256(action.data) == beaconCheck) {
-                uint256 vault = _standardOfVault(_batch, action.target);
-                assertLt(vault, 3, string.concat(at, ": checks an address that is not a vault"));
-                assertFalse(checked[vault], string.concat(at, ": vault checked twice"));
+            if (_isForwarderCheck(action)) {
+                uint256 checkedStandard = _standardOfForwarder(_batch, action.target);
+                assertLt(checkedStandard, 3, string.concat(at, ": checks no forwarder"));
+                assertEq(
+                    action.data,
+                    abi.encodeCall(
+                        BridgedTokenForwarder.checkBeacon, (_batch.vaults[checkedStandard])
+                    ),
+                    string.concat(at, ": forwarder checked against another standard's vault")
+                );
+                assertFalse(
+                    checked[checkedStandard], string.concat(at, ": forwarder checked twice")
+                );
                 assertFalse(
                     moved[0] || moved[1] || moved[2],
-                    string.concat(at, ": vault check after an upgrade")
+                    string.concat(at, ": forwarder check after an upgrade")
                 );
-                checked[vault] = true;
+                checked[checkedStandard] = true;
                 continue;
             }
 
             uint256 standard = _standardOfProxy(_batch, action.target);
             assertLt(standard, 3, string.concat(at, ": not a proxy listed for this chain"));
-            assertTrue(checked[standard], string.concat(at, ": moved before its vault is checked"));
+            assertTrue(
+                checked[standard], string.concat(at, ": moved before its forwarder is checked")
+            );
             bytes32 data = keccak256(action.data);
             address forwarder = _batch.forwarders[standard];
             assertTrue(
                 data == keccak256(_upgradeCall(forwarder, false))
                     || data == keccak256(_upgradeCall(forwarder, true)),
-                string.concat(at, ": not an upgrade to the forwarder of the checked vault")
+                string.concat(at, ": not an upgrade to the forwarder checked for its standard")
             );
             moved[standard] = true;
         }
@@ -435,23 +530,26 @@ contract Proposal0030Test is Test {
             assertEq(
                 checked[s],
                 moved[s],
-                string.concat(_batch.name, ": checks a vault whose tokens it does not move")
+                string.concat(_batch.name, ": checks a forwarder it does not install")
             );
         }
     }
 
-    /// @dev Asserts which of the batch's ERC20, ERC721 and ERC1155 vaults it checks.
+    /// @dev Asserts which of the batch's ERC20, ERC721 and ERC1155 forwarders it checks against
+    /// their vault.
     function _assertChecked(Batch memory _batch, bool[3] memory _expected) private pure {
-        bytes32 beaconCheck = keccak256(abi.encodeCall(IBeacon.implementation, ()));
         for (uint256 s; s < 3; ++s) {
+            bytes32 check = keccak256(
+                abi.encodeCall(BridgedTokenForwarder.checkBeacon, (_batch.vaults[s]))
+            );
             bool checked;
             for (uint256 i; i < _batch.actions.length; ++i) {
                 Controller.Action memory action = _batch.actions[i];
-                if (action.target == _batch.vaults[s] && keccak256(action.data) == beaconCheck) {
+                if (action.target == _batch.forwarders[s] && keccak256(action.data) == check) {
                     checked = true;
                 }
             }
-            assertEq(checked, _expected[s], string.concat(_batch.name, ": vault check set moved"));
+            assertEq(checked, _expected[s], string.concat(_batch.name, ": check set moved"));
         }
     }
 
@@ -576,11 +674,18 @@ contract Proposal0030Test is Test {
         return [Proposal0030HarnessBase(a), Proposal0030HarnessBase(b), Proposal0030HarnessBase(c)];
     }
 
-    /// @dev The standard (0 ERC20, 1 ERC721, 2 ERC1155) whose vault on the batch's chain is
-    /// `_vault`, or 3.
-    function _standardOfVault(Batch memory _batch, address _vault) private pure returns (uint256) {
+    /// @dev The standard (0 ERC20, 1 ERC721, 2 ERC1155) whose forwarder on the batch's chain is
+    /// `_forwarder`, or 3.
+    function _standardOfForwarder(
+        Batch memory _batch,
+        address _forwarder
+    )
+        private
+        pure
+        returns (uint256)
+    {
         for (uint256 s; s < 3; ++s) {
-            if (_batch.vaults[s] == _vault) return s;
+            if (_batch.forwarders[s] == _forwarder) return s;
         }
         return 3;
     }
