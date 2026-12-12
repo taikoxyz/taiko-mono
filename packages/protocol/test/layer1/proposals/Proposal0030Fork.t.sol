@@ -1,595 +1,449 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {
-    Proposal0030AHarness,
-    Proposal0030BHarness,
-    Proposal0030CHarness,
-    Proposal0030HarnessBase
-} from "./Proposal0030Harness.sol";
-import { Test } from "forge-std/src/Test.sol";
+import { Proposal0030ForkBase } from "./Proposal0030ForkBase.sol";
+import { Vm } from "forge-std/src/Vm.sol";
 import { console2 } from "forge-std/src/console2.sol";
-import { Proposal0030Base } from "script/layer1/proposals/Proposal0030Base.sol";
-import { Proposal0030Tokens as Tokens } from "script/layer1/proposals/Proposal0030Tokens.sol";
+import {
+    DeployProposal0030ForwardersL1
+} from "script/layer1/mainnet/DeployProposal0030ForwardersL1.s.sol";
+import {
+    DeployProposal0030ForwardersL2
+} from "script/layer2/mainnet/DeployProposal0030ForwardersL2.s.sol";
+import { DeployProposal0030Forwarders } from "script/shared/DeployProposal0030Forwarders.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { MainnetDAOController } from "src/layer1/mainnet/MainnetDAOController.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
-import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
-import { EssentialContract } from "src/shared/common/EssentialContract.sol";
+import { IBridge } from "src/shared/bridge/IBridge.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
-import { ISignalService } from "src/shared/signal/ISignalService.sol";
-import { BridgedERC1155 } from "src/shared/vault/BridgedERC1155.sol";
-import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
-import { BridgedERC721 } from "src/shared/vault/BridgedERC721.sol";
+import { LibBytes } from "src/shared/libs/LibBytes.sol";
+import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
 
-/// @notice Rehearses every Proposal0030 part against live mainnet state; never broadcasts.
-/// @dev Skipped unless `L1_FORK_URL` / `L2_FORK_URL` are set, because CI configures no RPC
-/// endpoints. Run with:
-///
-///   L1_FORK_URL=<l1 rpc> L2_FORK_URL=https://rpc.mainnet.taiko.xyz \
-///     FOUNDRY_PROFILE=layer1 forge test --match-contract Proposal0030ForkTest -vv
-///
-/// While the implementation constants are placeholders, the three implementations are built from
-/// this tree inside each fork with the vault immutables of that chain; once the constants name
-/// deployed contracts, those are used and nothing is deployed.
-///
-/// On L1 the DAO controller executes part A's whole batch, its `sendMessage` included. On L2 each
-/// part's message is delivered the way a relayer will deliver it, through `Bridge.processMessage`
-/// with the message's own gas limit; only the signal proof is mocked, since a valid proof cannot
-/// be synthesised against a fork. A relayed invocation that runs out of gas leaves the message
-/// RETRIABLE without reverting, so every test asserts DONE as well as the upgraded state.
-///
-/// For every proxy the rehearsal checks that the implementation slot moved, that the owner,
-/// pause flag, canonical token, name, symbol and (ERC20) decimals, total supply and migration
-/// state are unchanged, that every ERC20 ends at initializer version 2 with an EIP-712 domain
-/// named after the token. It also checks mint and burn permissions during normal operation.
-/// `test_l2_gas_*` measure what each L2 batch costs with every proxy cold.
+/// @notice Rehearses Proposal0030's three parts against live Ethereum and Taiko state, through the
+/// contracts that will execute them: the DAO controller on Ethereum, and the bridge and the
+/// DelegateController on Taiko. `Proposal0030.t.sol` pins the encoding without an RPC.
+/// @dev Skipped unless `L1_FORK_URL` (Ethereum tests) or `L2_FORK_URL` (Taiko tests) is set. Every
+/// test forks the latest block. Proposal0030 requires Proposal0029: where that has not executed
+/// on the forked chain, a test executes Proposal0029's own batch first and logs that it did.
 /// @custom:security-contact security@taiko.xyz
-contract Proposal0030ForkTest is Test {
-    enum Kind {
-        ERC20,
-        ERC721,
-        ERC1155
-    }
-
-    /// @dev Live values read before a batch executes, compared against afterwards.
-    struct TokenState {
-        address owner;
-        bool paused;
-        address srcToken;
-        uint256 srcChainId;
-        string name;
-        string symbol;
-        uint8 decimals;
-        uint256 totalSupply;
-        address migratingAddress;
-        bool migratingInbound;
-        uint8 initVersion;
-    }
-
-    bytes32 private constant _IMPL_SLOT =
-        0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
-    uint256 private constant _TX_GAS_CAP = 16_777_216; // EIP-7825
-    address private constant _STRANGER = address(0xBEEF);
-
+contract Proposal0030ForkTest is Proposal0030ForkBase {
     // ---------------------------------------------------------------
-    // L1
+    // Forwarder deployment
     // ---------------------------------------------------------------
 
-    /// @notice The DAO controller executes part A's batch: all 22 Ethereum proxies move, keep
-    /// their state, and preserve their mint and burn permissions.
-    function test_l1_partA_upgradesEveryEthereumProxy() external {
-        if (!_forkOrSkip("L1_FORK_URL")) return;
-        Proposal0030AHarness harness = new Proposal0030AHarness();
-        Proposal0030Base.Implementations memory l1 = _l1Implementations(harness);
-        Proposal0030Base.Implementations memory l2 = _placeholderL2Implementations();
-
-        address[] memory erc20s = _concat(Tokens.l1Erc20V1(), Tokens.l1Erc20V2());
-        address[] memory erc721s = Tokens.l1Erc721();
-        TokenState[] memory erc20Before = _snapshot(erc20s, Kind.ERC20);
-        TokenState[] memory erc721Before = _snapshot(erc721s, Kind.ERC721);
-        _assertInitVersion(Tokens.l1Erc20V1(), 1);
-        _assertInitVersion(Tokens.l1Erc20V2(), 2);
-
-        Controller.Action[] memory actions = harness.exposedBuildAllActions(l1, l2);
-        assertEq(actions.length, 23, "22 upgrades + sendMessage");
-
-        vm.prank(L1.DAO);
-        MainnetDAOController(payable(L1.DAO_CONTROLLER)).execute(abi.encode(actions));
-
-        _assertUpgraded(erc20s, erc20Before, Kind.ERC20, l1.bridgedErc20, L1.ERC20_VAULT);
-        _assertUpgraded(erc721s, erc721Before, Kind.ERC721, l1.bridgedErc721, L1.ERC721_VAULT);
+    /// @notice The deploy script yields one forwarder per Ethereum vault, before Proposal0029 as
+    /// well as after it, and each one's guard passes exactly for its own vault once the vaults
+    /// are beacons.
+    function test_l1_deployScript_deploysOneForwarderPerVault() external {
+        if (!_selectL1()) return;
+        _rehearseDeployScript(_l1());
     }
 
-    /// @notice The DAO controller's permissionless dryrun of part A succeeds and rolls back,
-    /// which is what `P=0030A pnpm proposal:dryrun:l1` runs.
-    function test_l1_partA_dryrunSucceedsAndRollsBack() external {
-        if (!_forkOrSkip("L1_FORK_URL")) return;
-        Proposal0030AHarness harness = new Proposal0030AHarness();
-        Controller.Action[] memory actions = harness.exposedBuildAllActions(
-            _l1Implementations(harness), _placeholderL2Implementations()
+    /// @notice The Taiko counterpart of `test_l1_deployScript_deploysOneForwarderPerVault`.
+    function test_l2_deployScript_deploysOneForwarderPerVault() external {
+        if (!_selectL2()) return;
+        _rehearseDeployScript(_l2());
+    }
+
+    /// @notice A forwarder's vault is an immutable, so each script refuses the other chain.
+    function test_l1_deployScript_RevertWhen_RunOnTaiko() external {
+        if (!_selectL2()) return;
+        DeployProposal0030ForwardersL1 script = new DeployProposal0030ForwardersL1();
+        vm.expectRevert(DeployProposal0030Forwarders.WrongChain.selector);
+        script.run();
+    }
+
+    /// @notice The counterpart of `test_l1_deployScript_RevertWhen_RunOnTaiko`.
+    function test_l2_deployScript_RevertWhen_RunOnEthereum() external {
+        if (!_selectL1()) return;
+        DeployProposal0030ForwardersL2 script = new DeployProposal0030ForwardersL2();
+        vm.expectRevert(DeployProposal0030Forwarders.WrongChain.selector);
+        script.run();
+    }
+
+    // ---------------------------------------------------------------
+    // The parts
+    // ---------------------------------------------------------------
+
+    /// @notice Part A on Ethereum, executed by the DAO through the DAO controller, points the 13
+    /// BridgedERC20 and 9 BridgedERC721 proxies at their forwarders, sends the Taiko batch, and
+    /// writes nothing else.
+    function test_l1_partA_pointsEveryProxyAtItsForwarderAndWritesNothingElse() external {
+        if (!_selectL1()) return;
+        Chain memory c = _l1();
+        _ensureProposal0029(c);
+        address[3] memory forwarders = _forwarders(c);
+
+        Proxy[] memory proxies = _l1Proxies();
+        assertEq(proxies.length, 22, "Ethereum proxies");
+        _assertInitVersion(proxies);
+        TokenState[] memory stateBefore = _snapshot(proxies);
+
+        Controller.Action[] memory actions = _l1PartAActions(forwarders);
+        assertEq(actions.length, 25, "part A actions on Ethereum");
+        uint64 messageId = Bridge(payable(L1.BRIDGE)).nextMessageId();
+
+        _expectUpgradeEvents(proxies, forwarders);
+        Vm.AccountAccess[] memory accesses = _executeAsDao(actions);
+
+        // Besides the proxies, only the bridge and its signal service change: they take the
+        // message that carries the Taiko batch.
+        _assertOnlyForwardingWrites(
+            accesses, c, proxies, stateBefore, forwarders, _addresses(L1.BRIDGE, L1.SIGNAL_SERVICE)
         );
-        address probe = Tokens.l1Erc20V1()[0];
-        address implBefore = _implementationOf(probe);
+        assertEq(Bridge(payable(L1.BRIDGE)).nextMessageId(), messageId + 1, "one message sent");
+        _assertForwarded(c, proxies, stateBefore, forwarders);
+
+        console2.log("Ethereum block", block.number);
+        console2.log("part A: proxies moved on Ethereum", proxies.length);
+    }
+
+    /// @notice Part A on Taiko, relayed through the bridge to the DelegateController, points the
+    /// 19 BridgedERC1155 proxies at their forwarder and writes nothing else.
+    function test_l2_partA_pointsEveryProxyAtItsForwarderAndWritesNothingElse() external {
+        _rehearseL2Part(0, 19);
+    }
+
+    /// @notice Part B on Taiko points the 32 BridgedERC20 proxies at their forwarder, brings the 15
+    /// version-1 ones to initializer version 2, and writes nothing else.
+    function test_l2_partB_pointsEveryProxyAtItsForwarderAndWritesNothingElse() external {
+        _rehearseL2Part(1, 32);
+    }
+
+    /// @notice Part C on Taiko points the 61 BridgedERC721 proxies at their forwarder and writes
+    /// nothing else.
+    function test_l2_partC_pointsEveryProxyAtItsForwarderAndWritesNothingElse() external {
+        _rehearseL2Part(2, 61);
+    }
+
+    // ---------------------------------------------------------------
+    // The guard: Proposal0029 first
+    // ---------------------------------------------------------------
+
+    /// @notice Executed before Proposal0029, part A's Ethereum batch reverts as a whole at its
+    /// first action, the `checkBeacon` of the ERC20 forwarder, and moves no proxy. Skipped once
+    /// Proposal0029 has executed on Ethereum: the state it guards against is gone then.
+    function test_l1_partA_RevertWhen_TheVaultsAreNotBeaconsYet() external {
+        if (!_selectL1()) return;
+        Chain memory c = _l1();
+        if (_proposal0029Executed(c)) {
+            vm.skip(true, "Proposal0029 has executed on Ethereum");
+            return;
+        }
+        address[3] memory forwarders = _forwarders(c);
+        Proxy[] memory proxies = _l1Proxies();
+        address[] memory implsBefore = _implementations(proxies);
+
+        (bool ok, bytes memory ret, Vm.AccountAccess[] memory accesses) =
+            _tryExecuteAsDao(_l1PartAActions(forwarders));
+
+        assertFalse(ok, "part A executed before Proposal0029");
+        // The vault does not know `implementation()` and reverts without data, which the
+        // controller wraps.
+        assertEq(ret, abi.encodeWithSelector(LibBytes.INNER_ERROR.selector, bytes("")), "revert");
+        _assertStoppedAtGuard(accesses, forwarders[0], L1.ERC20_VAULT, proxies);
+        _assertImplementations(proxies, implsBefore, "moved by a reverted batch");
+    }
+
+    /// @notice Relayed before Proposal0029, each part's Taiko message fails at its first action
+    /// and stays RETRIABLE, with no proxy moved; retrying it keeps failing. Once Proposal0029 has
+    /// executed, anyone can retry that same message, and it moves the part's proxies. Skipped
+    /// once Proposal0029 has executed on Taiko.
+    function test_l2_parts_stayRetriableUntilTheVaultsAreBeacons() external {
+        if (!_selectL2()) return;
+        Chain memory c = _l2();
+        if (_proposal0029Executed(c)) {
+            vm.skip(true, "Proposal0029 has executed on Taiko");
+            return;
+        }
+        address[3] memory forwarders = _forwarders(c);
+        Bridge bridge = Bridge(payable(L2.BRIDGE));
+        IBridge.Message[3] memory messages;
+        bytes32[3] memory hashes;
+
+        for (uint256 part; part < 3; ++part) {
+            Proxy[] memory proxies = _l2Proxies(part);
+            address[] memory implsBefore = _implementations(proxies);
+            uint256 kind = uint256(proxies[0].kind);
+            messages[part] = _l2Message(part, forwarders);
+
+            Delivery memory delivery = _relay(messages[part], true);
+            hashes[part] = delivery.msgHash;
+
+            string memory id = string.concat("part ", _partName(part));
+            assertEq(
+                uint8(delivery.status),
+                uint8(IBridge.Status.RETRIABLE),
+                string.concat(id, ": not RETRIABLE")
+            );
+            assertEq(
+                uint8(delivery.reason),
+                uint8(IBridge.StatusReason.INVOCATION_FAILED),
+                string.concat(id, ": reason")
+            );
+            _assertStoppedAtGuard(delivery.accesses, forwarders[kind], c.vaults[kind], proxies);
+            _assertImplementations(proxies, implsBefore, "moved by a failed batch");
+
+            vm.expectRevert(Bridge.B_RETRY_FAILED.selector);
+            vm.prank(_STRANGER);
+            bridge.retryMessage(messages[part], false);
+            _assertImplementations(proxies, implsBefore, "moved by a failed retry");
+        }
+
+        _executeProposal0029(c);
+        _assertVaultsAreBeacons(c, true);
+
+        for (uint256 part; part < 3; ++part) {
+            Proxy[] memory proxies = _l2Proxies(part);
+            _expectUpgradeEvents(proxies, forwarders);
+            vm.prank(_STRANGER);
+            bridge.retryMessage(messages[part], false);
+            assertEq(
+                uint8(bridge.messageStatus(hashes[part])),
+                uint8(IBridge.Status.DONE),
+                string.concat("part ", _partName(part), ": retry did not finish the message")
+            );
+            _assertAtForwarders(proxies, forwarders);
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // The guard: every forwarder against its vault
+    // ---------------------------------------------------------------
+
+    /// @notice With two forwarder addresses swapped in the configuration, part A's Ethereum batch
+    /// reverts with `BTF_BEACON_MISMATCH` at the first forwarder that follows another vault, and
+    /// moves none of the 22 proxies.
+    function test_l1_partA_RevertWhen_TwoForwardersAreSwapped() external {
+        if (!_selectL1()) return;
+        Chain memory c = _l1();
+        _ensureProposal0029(c);
+        address[3] memory forwarders = _forwarders(c);
+        Proxy[] memory proxies = _l1Proxies();
+        address[] memory implsBefore = _implementations(proxies);
+
+        // Part A moves ERC20 and ERC721 proxies on Ethereum. Whichever two forwarders trade
+        // places, one of its two guards meets a forwarder of another vault.
+        for (uint256 swap; swap < 3; ++swap) {
+            address[3] memory swapped = _swapped(forwarders, swap);
+            // The first standard the batch checks whose forwarder is not its own.
+            uint256 failing = swapped[0] != forwarders[0] ? 0 : 1;
+
+            (bool ok, bytes memory ret, Vm.AccountAccess[] memory accesses) =
+                _tryExecuteAsDao(_l1PartAActions(swapped));
+
+            assertFalse(ok, "part A executed with swapped forwarders");
+            assertEq(ret, _wrapped(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector), "revert");
+            _assertStoppedAtGuard(accesses, swapped[failing], c.vaults[failing], proxies);
+            _assertImplementations(proxies, implsBefore, "moved with swapped forwarders");
+        }
+
+        // Configured correctly, the same batch passes.
+        _executeAsDao(_l1PartAActions(forwarders));
+        _assertAtForwarders(proxies, forwarders);
+    }
+
+    /// @notice The regression the guard exists for: with the ERC721 and ERC1155 forwarder
+    /// addresses swapped, part C would put all 61 ERC721 proxies on ERC1155 logic and part A all
+    /// 19 ERC1155 proxies on ERC721 logic. Both batches revert with `BTF_BEACON_MISMATCH`, relayed
+    /// through the bridge both messages stay RETRIABLE, and every one of the 80 proxies keeps the
+    /// implementation it had.
+    function test_l2_partsAandC_RevertWhen_TheErc721AndErc1155ForwardersAreSwapped() external {
+        if (!_selectL2()) return;
+        Chain memory c = _l2();
+        _ensureProposal0029(c);
+        address[3] memory forwarders = _forwarders(c);
+        address[3] memory swapped = _swapped(forwarders, 2);
+        assertEq(swapped[1], forwarders[2], "ERC721 slot holds the ERC1155 forwarder");
+        assertEq(swapped[2], forwarders[1], "ERC1155 slot holds the ERC721 forwarder");
+
+        Proxy[] memory erc1155 = _l2Proxies(0);
+        Proxy[] memory erc721 = _l2Proxies(2);
+        assertEq(erc1155.length, 19, "ERC1155 proxies");
+        assertEq(erc721.length, 61, "ERC721 proxies");
+        address[] memory erc1155Before = _implementations(erc1155);
+        address[] memory erc721Before = _implementations(erc721);
+
+        _assertL2PartStoppedByMismatch(c, 0, swapped);
+        _assertL2PartStoppedByMismatch(c, 2, swapped);
+
+        _assertImplementations(erc1155, erc1155Before, "ERC1155 proxy moved");
+        _assertImplementations(erc721, erc721Before, "ERC721 proxy moved");
+
+        // Part B moves only ERC20 proxies and is unaffected by this swap.
+        _relayPart(1, swapped, false);
+        _assertAtForwarders(_l2Proxies(1), forwarders);
+        _assertImplementations(erc1155, erc1155Before, "ERC1155 proxy moved by part B");
+        _assertImplementations(erc721, erc721Before, "ERC721 proxy moved by part B");
+    }
+
+    /// @notice Every other transposition is stopped the same way: whichever two Taiko forwarders
+    /// trade places, each part that installs one of them reverts with `BTF_BEACON_MISMATCH` and
+    /// moves none of its proxies.
+    function test_l2_parts_RevertWhen_TwoForwardersAreSwapped() external {
+        if (!_selectL2()) return;
+        Chain memory c = _l2();
+        _ensureProposal0029(c);
+        address[3] memory forwarders = _forwarders(c);
+
+        for (uint256 swap; swap < 3; ++swap) {
+            address[3] memory swapped = _swapped(forwarders, swap);
+            for (uint256 part; part < 3; ++part) {
+                Proxy[] memory proxies = _l2Proxies(part);
+                uint256 kind = uint256(proxies[0].kind);
+                if (swapped[kind] == forwarders[kind]) continue;
+
+                address[] memory implsBefore = _implementations(proxies);
+                _assertL2PartStoppedByMismatch(c, part, swapped);
+                _assertImplementations(proxies, implsBefore, "moved with swapped forwarders");
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Dryruns
+    // ---------------------------------------------------------------
+
+    /// @notice What `P=0030A pnpm proposal:dryrun:l1` runs: part A's whole Ethereum batch,
+    /// including the `sendMessage`, through the DAO controller's `dryrun`.
+    function test_l1_dryrun_partA() external {
+        if (!_selectL1()) return;
+        Chain memory c = _l1();
+        _ensureProposal0029(c);
+        bytes memory batch = abi.encode(_l1PartAActions(_forwarders(c)));
 
         vm.expectRevert(Controller.DryrunSucceeded.selector);
-        Controller(payable(L1.DAO_CONTROLLER)).dryrun(abi.encode(actions));
-
-        assertEq(_implementationOf(probe), implBefore, "dryrun left a write behind");
+        MainnetDAOController(payable(L1.DAO_CONTROLLER)).dryrun(batch);
     }
 
-    // ---------------------------------------------------------------
-    // L2
-    // ---------------------------------------------------------------
+    /// @notice What `P=0030x pnpm proposal:dryrun:l2` runs: each part's Taiko batch through the
+    /// DelegateController's `dryrun`.
+    function test_l2_dryrun_everyPart() external {
+        if (!_selectL2()) return;
+        Chain memory c = _l2();
+        _ensureProposal0029(c);
+        address[3] memory forwarders = _forwarders(c);
 
-    /// @notice Part A's L2 leg: all 19 Taiko ERC1155 proxies.
-    function test_l2_partA_upgradesEveryErc1155Proxy() external {
-        if (!_forkOrSkip("L2_FORK_URL")) return;
-        Proposal0030AHarness harness = new Proposal0030AHarness();
-        Proposal0030Base.Implementations memory l2 = _l2Implementations(harness);
-
-        address[] memory tokens = Tokens.l2Erc1155();
-        TokenState[] memory before = _snapshot(tokens, Kind.ERC1155);
-
-        _relay(harness, l2);
-
-        _assertUpgraded(tokens, before, Kind.ERC1155, l2.bridgedErc1155, L2.ERC1155_VAULT);
-    }
-
-    /// @notice Part B: all 32 Taiko ERC20 proxies, 15 of them through `init2()`.
-    function test_l2_partB_upgradesEveryErc20Proxy() external {
-        if (!_forkOrSkip("L2_FORK_URL")) return;
-        Proposal0030BHarness harness = new Proposal0030BHarness();
-        Proposal0030Base.Implementations memory l2 = _l2Implementations(harness);
-
-        address[] memory tokens = _concat(Tokens.l2Erc20V1(), Tokens.l2Erc20V2());
-        TokenState[] memory before = _snapshot(tokens, Kind.ERC20);
-        _assertInitVersion(Tokens.l2Erc20V1(), 1);
-        _assertInitVersion(Tokens.l2Erc20V2(), 2);
-
-        _relay(harness, l2);
-
-        _assertUpgraded(tokens, before, Kind.ERC20, l2.bridgedErc20, L2.ERC20_VAULT);
-    }
-
-    /// @notice Part C: all 61 Taiko ERC721 proxies.
-    function test_l2_partC_upgradesEveryErc721Proxy() external {
-        if (!_forkOrSkip("L2_FORK_URL")) return;
-        Proposal0030CHarness harness = new Proposal0030CHarness();
-        Proposal0030Base.Implementations memory l2 = _l2Implementations(harness);
-
-        address[] memory tokens = Tokens.l2Erc721();
-        TokenState[] memory before = _snapshot(tokens, Kind.ERC721);
-
-        _relay(harness, l2);
-
-        _assertUpgraded(tokens, before, Kind.ERC721, l2.bridgedErc721, L2.ERC721_VAULT);
-    }
-
-    /// @notice The DelegateController's permissionless dryrun of every part succeeds, which is
-    /// what `P=0030x pnpm proposal:dryrun:l2` runs.
-    function test_l2_dryrunOfEveryPartSucceeds() external {
-        if (!_forkOrSkip("L2_FORK_URL")) return;
-        Proposal0030HarnessBase[3] memory parts = _parts();
-        for (uint256 i; i < parts.length; ++i) {
+        for (uint256 part; part < 3; ++part) {
             (,, Controller.Action[] memory actions) =
-                parts[i].exposedBuildL2Actions(_l2Implementations(parts[i]));
+                _harness(part).exposedBuildL2Actions(_asStruct(forwarders));
             vm.expectRevert(Controller.DryrunSucceeded.selector);
             Controller(payable(L2.DELEGATE_CONTROLLER)).dryrun(abi.encode(actions));
         }
     }
 
-    /// @notice Gas of part A's L2 batch with every proxy cold, against its message budget.
-    function test_l2_gas_partA() external {
-        if (!_forkOrSkip("L2_FORK_URL")) return;
-        _measureL2(new Proposal0030AHarness(), "A");
-    }
-
-    /// @notice Gas of part B's L2 batch with every proxy cold, against its message budget.
-    function test_l2_gas_partB() external {
-        if (!_forkOrSkip("L2_FORK_URL")) return;
-        _measureL2(new Proposal0030BHarness(), "B");
-    }
-
-    /// @notice Gas of part C's L2 batch with every proxy cold, against its message budget.
-    function test_l2_gas_partC() external {
-        if (!_forkOrSkip("L2_FORK_URL")) return;
-        _measureL2(new Proposal0030CHarness(), "C");
-    }
-
     // ---------------------------------------------------------------
-    // Delivery and measurement
+    // Private Functions
     // ---------------------------------------------------------------
 
-    /// @dev Delivers a part's L2 batch as a relayer: `processMessage` from an address other than
-    /// `destOwner`, so the invocation receives exactly `gasLimit - getMessageMinGasLimit`.
-    function _relay(
-        Proposal0030HarnessBase _harness,
-        Proposal0030Base.Implementations memory _l2
-    )
-        private
-    {
-        IBridge.Message memory message = _harness.exposedBuildL2Message(_l2);
-        message.id = 9_300_000;
-        message.from = L1.DAO_CONTROLLER;
-        message.srcChainId = 1;
-        _mockSignalProofs(Bridge(payable(L2.BRIDGE)).hashMessage(message));
+    /// @dev Runs the chain's deploy script whether or not the forwarder constants are recorded,
+    /// in the state the chain is in, and again once its vaults are beacons.
+    function _rehearseDeployScript(Chain memory _c) private {
+        bool executed = _proposal0029Executed(_c);
+        address[3] memory forwarders = _deployForwarders(_c);
+        _assertForwarders(_c, forwarders);
 
-        uint256 gasBefore = gasleft();
-        vm.prank(_STRANGER);
-        (IBridge.Status status, IBridge.StatusReason reason) =
-            Bridge(payable(L2.BRIDGE)).processMessage(message, "");
-        uint256 used = gasBefore - gasleft();
-
-        assertEq(uint8(status), uint8(IBridge.Status.DONE), "message not DONE");
-        assertEq(uint8(reason), uint8(IBridge.StatusReason.INVOCATION_OK), "invocation failed");
-        assertLt(used, _TX_GAS_CAP / 2, "processMessage too close to the EIP-7825 cap");
-    }
-
-    /// @dev Executes a part's L2 actions exactly as the bridge's invocation does, with the
-    /// context mocked, before anything in the test has touched a proxy, and checks the cost
-    /// against the invocation budget the message carries.
-    function _measureL2(Proposal0030HarnessBase _harness, string memory _part) private {
-        Proposal0030Base.Implementations memory l2 = _l2Implementations(_harness);
-        (uint64 executionId, uint32 gasLimit, Controller.Action[] memory actions) =
-            _harness.exposedBuildL2Actions(l2);
-        IBridge.Message memory message = _harness.exposedBuildL2Message(l2);
-        uint256 budget =
-            gasLimit - Bridge(payable(L2.BRIDGE)).getMessageMinGasLimit(message.data.length);
-
-        vm.mockCall(
-            L2.BRIDGE,
-            abi.encodeWithSelector(IBridge.context.selector),
-            abi.encode(IBridge.Context(bytes32(uint256(1)), L1.DAO_CONTROLLER, 1))
-        );
-        bytes memory data = abi.encodePacked(executionId, abi.encode(actions));
-
-        vm.prank(L2.BRIDGE);
-        uint256 gasBefore = gasleft();
-        IMessageInvocable(L2.DELEGATE_CONTROLLER).onMessageInvocation(data);
-        uint256 used = gasBefore - gasleft();
-
-        console2.log(string.concat("part ", _part, " at Taiko block"), block.number);
-        console2.log(string.concat("part ", _part, " L2 actions"), actions.length);
-        console2.log(string.concat("part ", _part, " message data bytes"), message.data.length);
-        console2.log(string.concat("part ", _part, " invocation gas used"), used);
-        console2.log(string.concat("part ", _part, " invocation gas budget"), budget);
-        assertLe(used * 2, budget, "less than 2x headroom in the message gas limit");
-    }
-
-    /// @dev Makes the signal service accept any proof for `_msgHash` while still rejecting the
-    /// zero app, as the deployed and the latest bridge both require.
-    function _mockSignalProofs(bytes32 _msgHash) private {
-        address signalService = L2.SIGNAL_SERVICE;
-        vm.mockCall(
-            signalService,
-            abi.encodeWithSelector(ISignalService.proveSignalReceived.selector),
-            abi.encode(uint256(0))
-        );
-        vm.mockCall(
-            signalService, abi.encodeWithSelector(ISignalService.verifySignalReceived.selector), ""
-        );
-        vm.mockCallRevert(
-            signalService,
-            abi.encodeCall(ISignalService.verifySignalReceived, (1, address(0), _msgHash, "")),
-            ""
-        );
-    }
-
-    // ---------------------------------------------------------------
-    // State snapshots and assertions
-    // ---------------------------------------------------------------
-
-    function _snapshot(
-        address[] memory _tokens,
-        Kind _kind
-    )
-        private
-        view
-        returns (TokenState[] memory states_)
-    {
-        states_ = new TokenState[](_tokens.length);
-        for (uint256 i; i < _tokens.length; ++i) {
-            states_[i] = _read(_tokens[i], _kind);
-        }
-    }
-
-    function _read(address _token, Kind _kind) private view returns (TokenState memory s_) {
-        s_.owner = abi.decode(_view(_token, "owner()"), (address));
-        s_.paused = abi.decode(_view(_token, "paused()"), (bool));
-        (s_.srcToken, s_.srcChainId) = abi.decode(_view(_token, "canonical()"), (address, uint256));
-        s_.name = abi.decode(_view(_token, "name()"), (string));
-        s_.symbol = abi.decode(_view(_token, "symbol()"), (string));
-        s_.initVersion = uint8(uint256(vm.load(_token, bytes32(0))));
-        if (_kind == Kind.ERC20) {
-            s_.decimals = abi.decode(_view(_token, "decimals()"), (uint8));
-            s_.totalSupply = abi.decode(_view(_token, "totalSupply()"), (uint256));
-            s_.migratingAddress = abi.decode(_view(_token, "migratingAddress()"), (address));
-            s_.migratingInbound = abi.decode(_view(_token, "migratingInbound()"), (bool));
-        }
-    }
-
-    function _assertUpgraded(
-        address[] memory _tokens,
-        TokenState[] memory _before,
-        Kind _kind,
-        address _impl,
-        address _vault
-    )
-        private
-    {
-        for (uint256 i; i < _tokens.length; ++i) {
-            address token = _tokens[i];
-            string memory id = vm.toString(token);
-            assertEq(_implementationOf(token), _impl, string.concat(id, ": implementation"));
-
-            TokenState memory b = _before[i];
-            TokenState memory a = _read(token, _kind);
-            assertEq(a.owner, b.owner, string.concat(id, ": owner"));
-            assertEq(a.paused, b.paused, string.concat(id, ": paused"));
-            assertEq(a.srcToken, b.srcToken, string.concat(id, ": srcToken"));
-            assertEq(a.srcChainId, b.srcChainId, string.concat(id, ": srcChainId"));
-            assertEq(a.name, b.name, string.concat(id, ": name"));
-            assertEq(a.symbol, b.symbol, string.concat(id, ": symbol"));
-            assertEq(a.decimals, b.decimals, string.concat(id, ": decimals"));
-            assertEq(a.totalSupply, b.totalSupply, string.concat(id, ": totalSupply"));
-            assertEq(a.migratingAddress, b.migratingAddress, string.concat(id, ": migrating"));
-            assertEq(a.migratingInbound, b.migratingInbound, string.concat(id, ": inbound"));
-
-            if (_kind == Kind.ERC20) {
-                assertEq(a.initVersion, 2, string.concat(id, ": init version"));
-                _assertPermitDomain(token, a.name);
-            } else {
-                assertEq(a.initVersion, b.initVersion, string.concat(id, ": init version"));
+        if (!executed) {
+            // Deployed before Proposal0029, a forwarder has nothing to forward to yet, and its
+            // guard says so.
+            for (uint256 k; k < 3; ++k) {
+                vm.expectRevert(bytes(""));
+                BridgedTokenForwarder(payable(forwarders[k])).checkBeacon(_c.vaults[k]);
             }
-            if (!a.paused) _assertMintAndBurnPermissions(token, _kind, _vault);
+            _executeProposal0029(_c);
         }
+
+        _assertVaultsAreBeacons(_c, !executed);
+        for (uint256 k; k < 3; ++k) {
+            BridgedTokenForwarder(payable(forwarders[k])).checkBeacon(_c.vaults[k]);
+        }
+
+        // The script also runs once the vaults are beacons.
+        _assertForwarders(_c, _deployForwarders(_c));
     }
 
-    /// @dev The EIP-712 domain `permit` signs against names the token, as `init` sets it for a
-    /// token deployed behind `BridgedERC20V2` and `init2()` for one upgraded from version 1.
-    function _assertPermitDomain(address _token, string memory _name) private view {
-        (
-            ,
-            string memory name,
-            string memory version,
-            uint256 chainId,
-            address verifyingContract,,
-        ) = BridgedERC20V2(_token).eip712Domain();
-        string memory id = vm.toString(_token);
-        assertEq(name, _name, string.concat(id, ": EIP-712 name"));
-        assertEq(version, "1", string.concat(id, ": EIP-712 version"));
-        assertEq(chainId, block.chainid, string.concat(id, ": EIP-712 chain id"));
-        assertEq(verifyingContract, _token, string.concat(id, ": EIP-712 contract"));
-    }
+    function _rehearseL2Part(uint256 _part, uint256 _proxyCount) private {
+        if (!_selectL2()) return;
+        Chain memory c = _l2();
+        _ensureProposal0029(c);
+        address[3] memory forwarders = _forwarders(c);
 
-    /// @dev During normal operation, the vault and ERC20 contract owner are authorised to mint
-    /// and burn. An unauthorised holder must fail the permission check even with tokens to burn.
-    /// @param _token The upgraded bridged token proxy.
-    /// @param _kind The token standard.
-    /// @param _vault The vault authorised for this token.
-    function _assertMintAndBurnPermissions(
-        address _token,
-        Kind _kind,
-        address _vault
-    )
-        private
-    {
-        address holder = makeAddr("Proposal0030 unauthorised holder");
-        uint256 tokenId = uint256(keccak256(abi.encode("Proposal0030", _token)));
-        if (_kind == Kind.ERC20) {
-            BridgedERC20V2 token = BridgedERC20V2(_token);
-            // Outbound migration allows holders to burn and disables normal minting.
-            if (token.isMigratingOut()) return;
+        Proxy[] memory proxies = _l2Proxies(_part);
+        assertEq(proxies.length, _proxyCount, "Taiko proxies of the part");
+        _assertInitVersion(proxies);
+        TokenState[] memory stateBefore = _snapshot(proxies);
 
-            uint256 vaultBalance = token.balanceOf(_vault);
-            uint256 holderBalance = token.balanceOf(holder);
+        Delivery memory delivery = _relayPart(_part, forwarders, true);
 
-            vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
-            vm.prank(holder);
-            token.mint(holder, 1);
-
-            vm.prank(_vault);
-            token.mint(holder, 1);
-            assertEq(token.balanceOf(holder), holderBalance + 1);
-
-            vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
-            vm.prank(holder);
-            token.burn(1);
-
-            vm.prank(holder);
-            assertTrue(token.transfer(_vault, 1));
-            vm.prank(_vault);
-            token.burn(1);
-            assertEq(token.balanceOf(_vault), vaultBalance);
-
-            address owner = token.owner();
-            uint256 ownerBalance = token.balanceOf(owner);
-            vm.prank(owner);
-            token.mint(owner, 1);
-            assertEq(token.balanceOf(owner), ownerBalance + 1);
-            vm.prank(owner);
-            token.burn(1);
-            assertEq(token.balanceOf(owner), ownerBalance);
-        } else if (_kind == Kind.ERC721) {
-            BridgedERC721 token = BridgedERC721(_token);
-            uint256 vaultBalance = token.balanceOf(_vault);
-
-            vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
-            vm.prank(holder);
-            token.mint(holder, tokenId);
-
-            vm.prank(_vault);
-            token.mint(holder, tokenId);
-            assertEq(token.ownerOf(tokenId), holder);
-
-            vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
-            vm.prank(holder);
-            token.burn(tokenId);
-
-            vm.prank(holder);
-            token.transferFrom(holder, _vault, tokenId);
-            vm.prank(_vault);
-            token.burn(tokenId);
-            assertEq(token.balanceOf(_vault), vaultBalance);
-        } else {
-            BridgedERC1155 token = BridgedERC1155(_token);
-            uint256 vaultBalance = token.balanceOf(_vault, tokenId);
-            uint256 holderBalance = token.balanceOf(holder, tokenId);
-            uint256[] memory tokenIds = _one(tokenId);
-            uint256[] memory amounts = _one(1);
-
-            vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
-            vm.prank(holder);
-            token.mintBatch(holder, tokenIds, amounts);
-
-            vm.prank(_vault);
-            token.mintBatch(holder, tokenIds, amounts);
-            assertEq(token.balanceOf(holder, tokenId), holderBalance + 1);
-
-            vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
-            vm.prank(holder);
-            token.burn(tokenId, 1);
-
-            vm.prank(holder);
-            token.safeTransferFrom(holder, _vault, tokenId, 1, "");
-            vm.prank(_vault);
-            token.burn(tokenId, 1);
-            assertEq(token.balanceOf(_vault, tokenId), vaultBalance);
-        }
-    }
-
-    function _assertInitVersion(address[] memory _tokens, uint8 _version) private view {
-        for (uint256 i; i < _tokens.length; ++i) {
-            assertEq(
-                uint8(uint256(vm.load(_tokens[i], bytes32(0)))),
-                _version,
-                string.concat(vm.toString(_tokens[i]), ": misfiled initializer version")
-            );
-        }
-    }
-
-    // ---------------------------------------------------------------
-    // Implementations
-    // ---------------------------------------------------------------
-
-    /// @dev The Ethereum implementations: the constants once deployed, otherwise built from this
-    /// tree with the vault immutables every deployment must bake in.
-    function _l1Implementations(Proposal0030Base _harness)
-        private
-        returns (Proposal0030Base.Implementations memory impls_)
-    {
-        impls_ = Proposal0030Base.Implementations({
-            bridgedErc20: _harness.BRIDGED_ERC20_NEW_IMPL_L1(),
-            bridgedErc721: _harness.BRIDGED_ERC721_NEW_IMPL_L1(),
-            bridgedErc1155: _harness.BRIDGED_ERC1155_NEW_IMPL_L1()
-        });
-        _deployMissing(impls_, L1.ERC20_VAULT, L1.ERC721_VAULT, L1.ERC1155_VAULT);
-    }
-
-    /// @dev The Taiko implementations, by the same rule.
-    function _l2Implementations(Proposal0030Base _harness)
-        private
-        returns (Proposal0030Base.Implementations memory impls_)
-    {
-        impls_ = Proposal0030Base.Implementations({
-            bridgedErc20: _harness.BRIDGED_ERC20_NEW_IMPL_L2(),
-            bridgedErc721: _harness.BRIDGED_ERC721_NEW_IMPL_L2(),
-            bridgedErc1155: _harness.BRIDGED_ERC1155_NEW_IMPL_L2()
-        });
-        _deployMissing(impls_, L2.ERC20_VAULT, L2.ERC721_VAULT, L2.ERC1155_VAULT);
-    }
-
-    function _deployMissing(
-        Proposal0030Base.Implementations memory _impls,
-        address _erc20Vault,
-        address _erc721Vault,
-        address _erc1155Vault
-    )
-        private
-    {
-        if (_impls.bridgedErc20 == address(0)) {
-            _impls.bridgedErc20 = address(new BridgedERC20V2(_erc20Vault));
-        }
-        if (_impls.bridgedErc721 == address(0)) {
-            _impls.bridgedErc721 = address(new BridgedERC721(_erc721Vault));
-        }
-        if (_impls.bridgedErc1155 == address(0)) {
-            _impls.bridgedErc1155 = address(new BridgedERC1155(_erc1155Vault));
-        }
-        assertEq(BridgedERC20V2(_impls.bridgedErc20).erc20Vault(), _erc20Vault, "ERC20 vault");
-        assertEq(BridgedERC721(_impls.bridgedErc721).erc721Vault(), _erc721Vault, "ERC721 vault");
-        assertEq(
-            BridgedERC1155(_impls.bridgedErc1155).erc1155Vault(), _erc1155Vault, "ERC1155 vault"
+        // Besides the proxies, only the bridge changes: it records the message as done.
+        _assertOnlyForwardingWrites(
+            delivery.accesses, c, proxies, stateBefore, forwarders, _addresses(L2.BRIDGE)
         );
+        _assertForwarded(c, proxies, stateBefore, forwarders);
+
+        console2.log("Taiko block", block.number);
+        console2.log(string.concat("part ", _partName(_part), ": proxies moved on Taiko"), proxies.length);
+        console2.log("processMessage gas", delivery.gasUsed);
     }
 
-    /// @dev Non-zero stand-ins for the L2 implementations, for an L1 fork, which only encodes
-    /// them into the message.
-    function _placeholderL2Implementations()
+    /// @dev One part's Taiko batch, built with forwarders in the wrong places, fails at its guard
+    /// both ways it can be run: invoked on the DelegateController it reverts with
+    /// `BTF_BEACON_MISMATCH`, and relayed through the bridge its message stays RETRIABLE. Neither
+    /// touches a proxy of the part.
+    function _assertL2PartStoppedByMismatch(
+        Chain memory _c,
+        uint256 _part,
+        address[3] memory _swapped
+    )
         private
-        pure
-        returns (Proposal0030Base.Implementations memory)
     {
-        return Proposal0030Base.Implementations({
-            bridgedErc20: address(0x20),
-            bridgedErc721: address(0x721),
-            bridgedErc1155: address(0x1155)
-        });
+        Proxy[] memory proxies = _l2Proxies(_part);
+        uint256 kind = uint256(proxies[0].kind);
+        IBridge.Message memory message = _l2Message(_part, _swapped);
+        string memory id = string.concat("part ", _partName(_part));
+
+        (bool ok, bytes memory ret, Vm.AccountAccess[] memory accesses) = _tryInvokeAsBridge(message);
+        assertFalse(ok, string.concat(id, ": executed with swapped forwarders"));
+        assertEq(
+            ret,
+            _wrapped(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector),
+            string.concat(id, ": revert")
+        );
+        _assertStoppedAtGuard(accesses, _swapped[kind], _c.vaults[kind], proxies);
+
+        Delivery memory delivery = _relay(message, true);
+        assertEq(
+            uint8(delivery.status),
+            uint8(IBridge.Status.RETRIABLE),
+            string.concat(id, ": not RETRIABLE")
+        );
+        assertEq(
+            uint8(delivery.reason),
+            uint8(IBridge.StatusReason.INVOCATION_FAILED),
+            string.concat(id, ": reason")
+        );
+        _assertStoppedAtGuard(delivery.accesses, _swapped[kind], _c.vaults[kind], proxies);
     }
 
-    // ---------------------------------------------------------------
-    // Utilities
-    // ---------------------------------------------------------------
-
-    function _parts() private returns (Proposal0030HarnessBase[3] memory) {
-        return [
-            Proposal0030HarnessBase(new Proposal0030AHarness()),
-            Proposal0030HarnessBase(new Proposal0030BHarness()),
-            Proposal0030HarnessBase(new Proposal0030CHarness())
-        ];
-    }
-
-    function _view(address _target, string memory _sig) private view returns (bytes memory) {
-        (bool ok, bytes memory ret) = _target.staticcall(abi.encodeWithSignature(_sig));
-        require(ok, string.concat(vm.toString(_target), ": ", _sig, " reverted"));
-        return ret;
-    }
-
-    function _implementationOf(address _proxy) private view returns (address) {
-        return address(uint160(uint256(vm.load(_proxy, _IMPL_SLOT))));
-    }
-
-    function _concat(
-        address[] memory _a,
-        address[] memory _b
+    /// @dev `_forwarders_` with two entries trading places: 0 swaps ERC20 and ERC721, 1 swaps
+    /// ERC20 and ERC1155, 2 swaps ERC721 and ERC1155.
+    function _swapped(
+        address[3] memory _forwarders_,
+        uint256 _swap
     )
         private
         pure
-        returns (address[] memory c_)
+        returns (address[3] memory swapped_)
     {
-        c_ = new address[](_a.length + _b.length);
-        for (uint256 i; i < _a.length; ++i) {
-            c_[i] = _a[i];
-        }
-        for (uint256 i; i < _b.length; ++i) {
-            c_[_a.length + i] = _b[i];
-        }
+        (uint256 i, uint256 j) = _swap == 0 ? (0, 1) : _swap == 1 ? (0, 2) : (1, 2);
+        swapped_ = [_forwarders_[0], _forwarders_[1], _forwarders_[2]];
+        (swapped_[i], swapped_[j]) = (_forwarders_[j], _forwarders_[i]);
     }
 
-    function _one(uint256 _value) private pure returns (uint256[] memory array_) {
-        array_ = new uint256[](1);
-        array_[0] = _value;
-    }
-
-    function _forkOrSkip(string memory _envVar) private returns (bool forked_) {
-        string memory url = vm.envOr(_envVar, string(""));
-        if (bytes(url).length == 0) {
-            vm.skip(true, string.concat(_envVar, " is not set"));
-            return false;
-        }
-        vm.createSelectFork(url);
-        return true;
+    /// @dev A custom error without arguments as a controller reports it when an action fails
+    /// with it.
+    function _wrapped(bytes4 _error) private pure returns (bytes memory) {
+        return abi.encodeWithSelector(LibBytes.INNER_ERROR.selector, abi.encodePacked(_error));
     }
 }
