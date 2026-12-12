@@ -30,9 +30,9 @@ A–C, and must execute after Proposal0027. See [Part D: Upgrade the Bridges](#p
 
 | Part | Ethereum                                               | Taiko                                  | Aragon payload |
 | ---- | ------------------------------------------------------ | -------------------------------------- | -------------: |
-| A    | 13 BridgedERC20 (4 through `init2()`), 9 BridgedERC721 | 19 BridgedERC1155                      |       11,076 B |
-| B    | —                                                      | 32 BridgedERC20 (15 through `init2()`) |        9,732 B |
-| C    | —                                                      | 61 BridgedERC721                       |       14,788 B |
+| A    | 13 BridgedERC20 (4 through `init2()`), 9 BridgedERC721 | 19 BridgedERC1155                      |       11,172 B |
+| B    | —                                                      | 32 BridgedERC20 (15 through `init2()`) |        9,764 B |
+| C    | —                                                      | 61 BridgedERC721                       |       14,820 B |
 
 The six forwarders, one per vault, are not deployed yet (see [Before Submission](#before-submission)):
 
@@ -182,7 +182,7 @@ What integrators and operators will notice:
   proxies pay a similar price for asking the vault. The figures for the final contract are added
   with the fork rehearsal.
 - **Explorers.** A block explorer reads the EIP-1967 slot and will show the forwarder as each
-  token's implementation, with the forwarder's four functions under "Read/Write as Proxy". The
+  token's implementation, with the forwarder's five functions under "Read/Write as Proxy". The
   token's ABI is the one of `vault.implementation()`. `impl()` on a token returns the forwarder.
 - **Per-token upgrades.** `upgradeTo` and `upgradeToAndCall` on a token are now the forwarder's.
   They are still owner-only and still require a UUPS implementation.
@@ -233,23 +233,38 @@ Two rules for every later bridged-token implementation, which the forwarder reli
 
 A forwarder can run a token only once its vault answers `implementation()`, which the vaults do
 from Proposal0029 on. A proxy pointed at a forwarder before that would revert on every call until
-the vault upgrade lands. Each batch therefore begins by calling `implementation()` on every vault
-whose tokens it moves: part A calls the Ethereum ERC20Vault and ERC721Vault on L1 and the Taiko
-ERC1155Vault on L2, part B the Taiko ERC20Vault, part C the Taiko ERC721Vault. The call changes
-nothing. While a vault is not a beacon it reverts, and with it the whole batch:
+the vault upgrade lands. Each batch therefore begins with one call for every forwarder it
+installs: `checkBeacon(vault)` on the forwarder, with the vault whose tokens the batch moves
+there.
+
+| Batch            | First actions                                                                                        |
+| ---------------- | ---------------------------------------------------------------------------------------------------- |
+| Part A, Ethereum | `checkBeacon(ERC20Vault)` on the ERC20 forwarder, `checkBeacon(ERC721Vault)` on the ERC721 forwarder |
+| Part A, Taiko    | `checkBeacon(ERC1155Vault)` on the ERC1155 forwarder                                                 |
+| Part B, Taiko    | `checkBeacon(ERC20Vault)` on the ERC20 forwarder                                                     |
+| Part C, Taiko    | `checkBeacon(ERC721Vault)` on the ERC721 forwarder                                                   |
+
+The call changes nothing. It reverts, and with it the whole batch, in three cases:
+
+- **The forwarder follows another vault.** If two forwarder addresses were swapped in
+  `Proposal0030Base.sol`, part C would otherwise move all 61 ERC721 proxies onto ERC1155 logic.
+- **The vault is not a beacon yet**, because Proposal0029 has not executed on that chain.
+- **The vault names an address without code.**
+
+What a reverted batch leaves behind:
 
 - On Ethereum, part A's DAO execution reverts, and the proposal stays executable.
 - On Taiko, the message ends `RETRIABLE` with no proxy moved. Retry it once Proposal0029's L2
   message is `DONE`.
 
-The check proves that the vault answers `implementation()`, not which implementation it names.
-That each vault names the bridged-token implementation of its own standard, built for that vault,
-is what Proposal0029's review establishes. `Proposal0030Fork.t.sol` asserts it again for the six
-vaults before it rehearses the parts. For the ERC20 batches the 19 `init2()` calls are a second
-check: they revert the batch if the ERC20Vault names an implementation without `init2()`.
+The check does not prove which implementation the vault names. That each vault names the
+bridged-token implementation of its own standard, built for that vault, is what Proposal0029's
+review establishes. `Proposal0030Fork.t.sol` asserts it again for the six vaults before it
+rehearses the parts. For the ERC20 batches the 19 `init2()` calls are a second check: they revert
+the batch if the ERC20Vault names an implementation without `init2()`.
 
-`Proposal0030Fork.t.sol` rehearses both outcomes: the batches fail before Proposal0029 and succeed
-after it.
+`Proposal0030Fork.t.sol` rehearses these outcomes: the batches fail before Proposal0029, fail
+with two forwarders swapped, and succeed after Proposal0029 with the forwarders in place.
 At Ethereum block 26,611,690 and Taiko block 15,202,280 Proposal0029 had not executed: no vault
 answered `implementation()`.
 
@@ -275,9 +290,9 @@ with the Security Council's real accounts and the real plugins:
 | B    |  9,540 B |        5,276,870 |          5,904,741 |        1,303,728 |           35% |
 | C    | 14,596 B |        8,000,067 |          8,944,963 |        1,876,343 |           53% |
 
-The vault checks add 576 bytes to part A's payload and 192 bytes to part B's and part C's
-(11,076, 9,732 and 14,788 bytes). At the measured rate that is about 350,000 more gas for part
-A's `Multisig.execute` and 120,000 for the others, which leaves part C, the largest, at about
+The forwarder checks add 672 bytes to part A's payload and 224 bytes to part B's and part C's
+(11,172, 9,764 and 14,820 bytes). At the measured rate that is about 400,000 more gas for part
+A's `Multisig.execute` and 135,000 for the others, which leaves part C, the largest, at about
 9,100,000 gas, 54% of the cap. **These three transactions have not been replayed with the new
 payloads yet; replay them before submission.**
 
@@ -301,8 +316,8 @@ correspondingly high transaction gas limit. Measure again if that fork is schedu
 Each message's invocation receives its gas limit minus `Bridge.getMessageMinGasLimit(data
 length)`. The table below was measured by `Proposal0030Fork.t.sol` for the earlier draft, which
 upgraded the proxies directly, with every proxy cold at Taiko block 14,770,690. Each batch now
-carries one more action, the vault check, and 192 more bytes of message data (4,612, 8,964 and
-14,020 bytes). **The batches are being measured again for the forwarder; the table is replaced
+carries one more action, the forwarder check, and 224 more bytes of message data (4,644, 8,996
+and 14,052 bytes). **The batches are being measured again for the forwarder; the table is replaced
 with those numbers.**
 
 | Part | L2 actions | Message data |      Used | Budget (limit)         | Headroom |
@@ -339,8 +354,8 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
    Record the six addresses in `Proposal0030Base.sol` (`BRIDGED_*_FORWARDER_L1/L2`) and in the
    table above, each with a link to its verified source. For every forwarder, confirm
    `beacon()` returns the vault of its chain and standard: a forwarder recorded under the wrong
-   standard would run tokens on another standard's implementation. The fork tests check this for
-   the recorded constants.
+   standard would run tokens on another standard's implementation. Each batch checks this on
+   chain before it moves a proxy, and the fork tests check it for the recorded constants.
 
 3. **Review** what the tokens will run: for each implementation in [Scope](#scope),
    `https://codediff.taiko.xyz/?addr=<running>&newimpl=<the vault's implementation>&chainid=<1|167000>`,
@@ -405,6 +420,8 @@ SLOT=0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc
 cast storage <proxy> $SLOT --rpc-url <rpc>
 
 # The forwarder follows the vault, and the vault names the implementation the tokens run.
+# checkBeacon returns nothing; it reverts unless both hold.
+cast call <forwarder> "checkBeacon(address)" <vault> --rpc-url <rpc>
 cast call <forwarder> "beacon()(address)" --rpc-url <rpc>
 cast call <vault> "implementation()(address)" --rpc-url <rpc>
 
