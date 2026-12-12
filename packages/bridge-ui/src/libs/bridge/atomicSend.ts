@@ -28,14 +28,21 @@ type BatchStatus = {
   id?: string;
   chainId?: Hex;
   atomic?: boolean;
-  status: number;
+  /** A number in EIP-5792 v2. Older drafts and some wallets answer otherwise, which is not a settlement. */
+  status: unknown;
   receipts?: { transactionHash: Hash; status?: Hex; logs?: { address: Address; topics: Hex[] }[] }[];
 };
 
-/** How long a capability request the wallet did not answer counts as "unsupported". An answer is kept for the session. */
+/**
+ * How long a capability request the wallet did not answer counts as "unsupported". An answer,
+ * "unsupported" or "ready" included, is kept for the session: a wallet upgraded meanwhile is
+ * asked again after a reload.
+ */
 const CAPABILITY_RETRY_AFTER = 10_000;
 /** How often the confirm step polls a pending batch */
 const POLL_INTERVAL = 2_000;
+/** Consecutive failed status reads after which the confirm step stops waiting. One can fail in passing. */
+const POLL_MAX_FAILURES = 3;
 /** How long, and how often, a batch is followed in the background after the confirm step stops waiting */
 const TRACK_TIMEOUT = 60 * 60_000;
 const TRACK_INTERVAL = 10_000;
@@ -202,15 +209,26 @@ export async function supportsAtomicBatch(owner: Address, chainId: number, walle
   return entry.supported;
 }
 
-/** @dev One status read, bounded. Reads are idempotent, so the transport may retry them. */
+/** @dev One status read, bounded. Reads are idempotent, so the transport may retry them. An empty answer is a failed read. */
 const readBatchStatus = (batch: SubmittedBatch, ms: number) =>
   withTimeout(
-    batch.wallet.request<{ Parameters: [string]; ReturnType: BatchStatus }>({
+    batch.wallet.request<{ Parameters: [string]; ReturnType: BatchStatus | null }>({
       method: 'wallet_getCallsStatus',
       params: [batch.id],
     }),
     ms,
-  );
+  ).then((status) => {
+    if (status === null || typeof status !== 'object') throw new Error('Wallet returned no batch status');
+    return status;
+  });
+
+/**
+ * @dev Whether a status code is in one of EIP-5792's settled classes: confirmed (2xx), not
+ *      included (4xx), reverted (5xx) and partially reverted (6xx). Pending (1xx), and a status
+ *      outside them, such as an older draft's string, says the batch may still change.
+ */
+const isSettled = (code: unknown): code is number =>
+  typeof code === 'number' && Number.isInteger(code) && code >= 200 && code < 700 && (code < 300 || code >= 400);
 
 /**
  * @dev The transaction carrying the vault's TokenSent log for this transfer, if any receipt has it.
@@ -238,12 +256,14 @@ function transferTxHash(batch: SubmittedBatch, status: BatchStatus): Hash | null
 }
 
 /**
- * @dev The vault transaction of a settled batch, or null while it is pending.
+ * @dev The vault transaction of a settled batch, or null while it may still change.
  *
  *      A batch that carries the transfer is a transfer, whatever its status says: non-atomic,
  *      partially reverted (600), or any 2xx. Without it, every 4xx means the batch was not
  *      included and will not be retried, and 500 means it reverted completely, so nothing
- *      landed. Anything else is left unconfirmed rather than offered again.
+ *      landed. A 500 is taken at its word only with the receipts that show it. A pending
+ *      status, or one this does not know, is followed further. Any other settled status without
+ *      a transfer this can recognise is left unconfirmed rather than offered again.
  *
  * @throws SendERC20Error when nothing of the batch landed
  * @throws BatchUnmatchedError when it settled without a transfer this can recognise
@@ -257,12 +277,14 @@ function settledTxHash(batch: SubmittedBatch, status: BatchStatus): Hash | null 
   ) {
     throw new BatchUnmatchedError('Wallet reported another batch');
   }
-  const code = status.status;
-  if (code >= 100 && code < 200) return null;
-
   const txHash = transferTxHash(batch, status);
   if (txHash) return txHash;
-  if ((code >= 400 && code < 500) || code === 500) throw new SendERC20Error('Atomic bridge failed');
+
+  const code = status.status;
+  if (!isSettled(code)) return null;
+  if ((code >= 400 && code < 500) || (code === 500 && status.receipts?.length)) {
+    throw new SendERC20Error('Atomic bridge failed');
+  }
   throw new BatchUnmatchedError('Wallet batch settled without a matching transfer');
 }
 
@@ -273,11 +295,20 @@ function settledTxHash(batch: SubmittedBatch, status: BatchStatus): Hash | null 
  */
 async function waitForAtomicBatch(batch: SubmittedBatch): Promise<Hash> {
   const deadline = Date.now() + pendingTransaction.waitTimeout;
+  let failures = 0;
   while (Date.now() < deadline) {
-    const status = await readBatchStatus(batch, deadline - Date.now()).catch((cause) => {
+    let status: BatchStatus;
+    try {
+      status = await readBatchStatus(batch, deadline - Date.now());
+      failures = 0;
+    } catch (cause) {
       // Once the wallet has returned an ID, even a rejected status request leaves the write pending.
-      throw new BatchUnconfirmedError('Wallet status unavailable', { cause, batch });
-    });
+      if (++failures >= POLL_MAX_FAILURES || Date.now() + POLL_INTERVAL >= deadline) {
+        throw new BatchUnconfirmedError('Wallet status unavailable', { cause, batch });
+      }
+      await sleep(POLL_INTERVAL);
+      continue;
+    }
     const txHash = settledTxHash(batch, status);
     if (txHash) return txHash;
     await sleep(POLL_INTERVAL);

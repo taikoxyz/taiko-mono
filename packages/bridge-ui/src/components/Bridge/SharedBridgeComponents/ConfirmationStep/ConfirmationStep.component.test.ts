@@ -10,7 +10,7 @@
 // The suite runs on the shared wagmi mock (src/tests/setup.ts): its readContract is a spy, and its
 // config never starts a wallet connector, which would reach out to the WalletConnect relay
 import { readContract } from '@wagmi/core';
-import { tick } from 'svelte';
+import { mount, tick, unmount } from 'svelte';
 import { get } from 'svelte/store';
 import { vi } from 'vitest';
 
@@ -141,6 +141,7 @@ import {
   selectedNFTs,
   selectedToken,
 } from '$components/Bridge/state';
+import { BridgingStatus } from '$components/Bridge/types';
 import { getBridgeArgs } from '$libs/bridge/getBridgeArgs';
 import { handleBridgeError } from '$libs/bridge/handleBridgeErrors';
 import {
@@ -151,6 +152,7 @@ import {
   PermitBridgeError,
   QuotaExceededError,
   SendERC20Error,
+  TransactionTimeoutError,
 } from '$libs/error';
 import { ETHToken, TokenType } from '$libs/token';
 import { ApprovalStatus } from '$libs/token/getTokenApprovalStatus';
@@ -182,6 +184,30 @@ const wait = async (ms: number) => {
 };
 
 const flush = () => wait(0);
+
+/**
+ * Mounts the step the way the wizard does, with its status bound, and returns every status
+ * written to the binding. A write after the step is left would move the wizard's screen.
+ */
+const mountBound = () => {
+  component?.$destroy();
+  const written: BridgingStatus[] = [];
+  let status = BridgingStatus.PENDING;
+  const instance = mount(ConfirmationStep as never, {
+    target,
+    props: {
+      get bridgingStatus() {
+        return status;
+      },
+      set bridgingStatus(value: BridgingStatus) {
+        status = value;
+        written.push(value);
+      },
+    },
+  });
+  component = { $destroy: () => unmount(instance) };
+  return written;
+};
 
 const startBridge = async () => {
   (target.querySelector('[data-testid="stub-bridge"]') as HTMLButtonElement).click();
@@ -363,6 +389,31 @@ describe('the local record of a sent bridge', () => {
 
     expect(sendBridge).toHaveBeenCalledTimes(1);
     expect(recordBridgeTx.mock.calls[0][1]).toMatchObject({ symbol: 'ETH', tokenType: TokenType.ETH });
+  });
+});
+
+describe('a receipt that arrives after the step was left', () => {
+  type Deferred = { resolve: (receipt: unknown) => void; reject: (error: unknown) => void };
+
+  it.each([
+    ['confirms', (wait: Deferred) => wait.resolve({ transactionHash: TX_HASH, status: 'success' })],
+    ['times out', (wait: Deferred) => wait.reject(new TransactionTimeoutError('timed out'))],
+  ])('records a transfer whose receipt %s, without moving the wizard', async (_, settle) => {
+    const written = mountBound();
+    let wait!: Deferred;
+    waitForReceipt.mockReturnValueOnce(new Promise((resolve, reject) => (wait = { resolve, reject })));
+    sendBridge.mockResolvedValueOnce(TX_HASH);
+    await startBridge();
+    expect(waitForReceipt).toHaveBeenCalledWith(TX_HASH, 2);
+
+    component?.$destroy();
+    component = null;
+    const before = written.length;
+    settle(wait);
+    await flush();
+
+    expect(recordBridgeTx).toHaveBeenCalledWith(ALICE, expect.objectContaining({ srcTxHash: TX_HASH }));
+    expect(written).toHaveLength(before);
   });
 });
 
@@ -712,7 +763,8 @@ describe('a wallet batch with an unknown outcome', () => {
     expect(target.textContent).toContain('bridge.actions.bridge.success.title');
   });
 
-  it('only records a transfer that confirms after the step was left', async () => {
+  it('records a transfer that confirms after the step was left, without moving the wizard', async () => {
+    const written = mountBound();
     let settle!: (hash: string | null) => void;
     trackAtomicBatch.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
     sendBridge.mockRejectedValueOnce(new BatchUnconfirmedError('still pending', { batch: batch as never }));
@@ -721,15 +773,18 @@ describe('a wallet batch with an unknown outcome', () => {
 
     component?.$destroy();
     component = null;
+    const before = written.length;
     settle(TX_HASH);
     await flush();
 
+    // Checked on chain like any other bridge before it is recorded
+    expect(waitForReceipt).toHaveBeenCalledWith(TX_HASH, 2);
     expect(recordBridgeTx).toHaveBeenCalledWith(
       ALICE,
       expect.objectContaining({ srcTxHash: TX_HASH, timestamp: SENT_AT }),
     );
     expect(successToast).toHaveBeenCalled();
-    expect(waitForReceipt).not.toHaveBeenCalled();
+    expect(written).toHaveLength(before);
   });
 
   it('says so when the wallet later reports that nothing landed', async () => {

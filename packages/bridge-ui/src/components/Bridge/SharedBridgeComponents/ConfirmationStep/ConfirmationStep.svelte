@@ -174,6 +174,8 @@
       recordBridgeTx(sent.from, { ...bridgeTx, srcTxHash: minedTxHash });
 
       bridgedToast(sent);
+      // The step may have been left during the wait. Another transfer may be on screen by now
+      if (destroyed) return;
       icon = successIcon;
       iconFill = '';
       bridgingStatus = BridgingStatus.DONE;
@@ -226,6 +228,8 @@
         },
       }),
     });
+    // A wait can outlast the step. Another transfer may be on screen by now
+    if (destroyed) return;
     icon = timeoutIcon;
     iconFill = 'fill-warning-sentiment';
     bridgingStatus = BridgingStatus.DONE;
@@ -258,22 +262,17 @@
 
     const { batch } = error;
     if (!batch) return;
-    trackAtomicBatch(batch)
-      .then((txHash) => {
-        if (!txHash) return;
-        if (!destroyed) return handleBridgeTxHash(txHash, sent, batch.submittedAt);
-        // The step was left, and another transfer may be on screen. Only the history and a
-        // toast hear about it. The wallet already reported the transfer's successful receipt.
-        recordBridgeTx(sent.from, bridgeRecord(txHash, sent, batch.submittedAt));
-        bridgedToast(sent);
-      })
-      .catch((failure) => {
+    trackAtomicBatch(batch).then(
+      // Confirmed and recorded like any other bridge, also once the step has been left
+      (txHash) => txHash && handleBridgeTxHash(txHash, sent, batch.submittedAt),
+      (failure) => {
         console.error(failure);
         handleBridgeError(failure as Error);
         if (destroyed) return;
         statusTitle = $t('bridge.errors.send_erc20_error.title');
         statusDescription = $t('bridge.step.confirm.bridge.batch_failed.message');
-      });
+      },
+    );
   };
 
   /**

@@ -88,6 +88,15 @@ describe('trackAtomicBatch', () => {
     expect(request).toHaveBeenCalledTimes(30);
   });
 
+  it('keeps following a status outside EIP-5792, or an empty answer, until the transfer shows', async () => {
+    request
+      .mockResolvedValueOnce({ ...pending, status: 'PENDING' })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(confirmed);
+    expect(await track(30_000)).toEqual({ value: txHash });
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
   it('reports a batch that left nothing on chain', async () => {
     request.mockResolvedValueOnce({ ...pending, status: 400 });
     const { error } = (await track(10_000)) as { error: unknown };

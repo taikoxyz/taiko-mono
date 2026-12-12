@@ -432,12 +432,29 @@ describe('atomic ERC20 bridge', () => {
     expect(request.mock.calls[0][0].params[0].chainId).toBe('0x1');
   });
 
-  it.each([400, 422, 500])(
-    'reports a batch that left nothing on chain (%s) as failed, without a fallback',
+  it.each([
+    [400, []],
+    [422, undefined],
+    // A complete revert, with the receipt to show for it
+    [500, [{ ...approval, status: '0x0' }]],
+  ])('reports a batch that left nothing on chain (%s) as failed, without a fallback', async (status, receipts) => {
+    request.mockResolvedValueOnce({ id }).mockResolvedValueOnce({ ...confirmed, status, receipts });
+    await expect(send()).rejects.toBeInstanceOf(SendERC20Error);
+    expect(writeContract).not.toHaveBeenCalled();
+  });
+
+  it.each([300, 700, 0, 'PENDING', 'CONFIRMED', '0xc8', undefined])(
+    'keeps following a batch whose status is outside EIP-5792 (%s), and keeps the batch',
     async (status) => {
-      request.mockResolvedValueOnce({ id }).mockResolvedValueOnce({ ...confirmed, status, receipts: [] });
-      await expect(send()).rejects.toBeInstanceOf(SendERC20Error);
-      expect(writeContract).not.toHaveBeenCalled();
+      vi.useFakeTimers();
+      request.mockResolvedValueOnce({ id }).mockResolvedValue({ ...confirmed, status, receipts: [] });
+      const result = send().catch((e) => e);
+      await vi.advanceTimersByTimeAsync(92000);
+      const error = await result;
+      // Not settled, so not "nothing more will be learned" either
+      expect(error).toBeInstanceOf(BatchUnconfirmedError);
+      expect(error).not.toBeInstanceOf(BatchUnmatchedError);
+      expect(error.batch).toMatchObject({ id });
     },
   );
 
@@ -447,6 +464,8 @@ describe('atomic ERC20 bridge', () => {
     { status: 600 },
     { status: 500 },
     { status: 600, receipts: [{ ...approval, status: '0x0' }, receipt] },
+    // An older draft's status, with the log
+    { status: 'CONFIRMED' },
     // How a wallet folds per-frame statuses into one is unspecified: the log is the proof
     { receipts: [{ ...receipt, status: '0x0' }] },
     { receipts: [{ ...receipt, status: undefined }] },
@@ -466,6 +485,9 @@ describe('atomic ERC20 bridge', () => {
     { chainId: '0x2' },
     { status: 600, receipts: [approval] },
     { status: 503, receipts: [] },
+    // A complete revert with nothing to show for it is not taken at its word
+    { status: 500, receipts: [] },
+    { status: 500, receipts: undefined },
     { receipts: undefined },
     { receipts: [] },
     { receipts: [{ ...receipt, logs: undefined }] },
@@ -536,12 +558,29 @@ describe('atomic ERC20 bridge', () => {
     expect(markPermitUnusable).not.toHaveBeenCalled();
   });
 
-  it('distinguishes a rejected status read from a rejected submission, and keeps the batch', async () => {
-    request.mockResolvedValueOnce({ id }).mockRejectedValueOnce(new UserRejectedRequestError(new Error('declined')));
-    const error = await send().catch((e) => e);
+  it('distinguishes rejected status reads from a rejected submission, and keeps the batch', async () => {
+    vi.useFakeTimers();
+    request.mockResolvedValueOnce({ id }).mockRejectedValue(new UserRejectedRequestError(new Error('declined')));
+    const result = send().catch((e) => e);
+    await vi.advanceTimersByTimeAsync(4000);
+    const error = await result;
     expect(error).toBeInstanceOf(BatchUnconfirmedError);
     expect(error.batch).toMatchObject({ id, chainId: L1_CHAIN_ID, vault: VAULT, from: ALICE, to: BOB });
-    expect(request).toHaveBeenCalledTimes(2);
+    // Three reads in a row failed. The batch is never sent again
+    expect(request).toHaveBeenCalledTimes(4);
+  });
+
+  it('rides out a status read that fails in passing, or comes back empty', async () => {
+    vi.useFakeTimers();
+    request
+      .mockResolvedValueOnce({ id })
+      .mockRejectedValueOnce(new Error('rate limited'))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(confirmed);
+    const result = send();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await result).toBe(txHash);
+    expect(request).toHaveBeenCalledTimes(4);
   });
 
   it('honors a rejected wallet request', async () => {
