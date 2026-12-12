@@ -972,7 +972,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-20d9fc18accca1dd",
+        "CURRENT_EN-436f1a590d6228d9",
         "CURRENT_EN-878734c056159cec",
         "CURRENT_EN-343bb2508ac3f3a9"
       ],
@@ -1004,7 +1004,7 @@
       "role": "property",
       "sources": [
         "CURRENT_EN-fc045f02233caaf1",
-        "CURRENT_EN-20d9fc18accca1dd",
+        "CURRENT_EN-436f1a590d6228d9",
         "CURRENT_EN-52d518c836e2f6a0",
         "CURRENT_EN-dd9eee0393a15160",
         "CURRENT_EN-343bb2508ac3f3a9",
@@ -1024,7 +1024,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-20d9fc18accca1dd",
+        "CURRENT_EN-436f1a590d6228d9",
         "CURRENT_EN-dd9eee0393a15160",
         "CURRENT_EN-7f2fb0362cc5d6fa",
         "CURRENT_EN-45bb80e864aafc05",
@@ -1268,7 +1268,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-a325b7f3b2f4dc4b"],
+      "sources": ["CURRENT_EN-1b735b45c721c414"],
       "scope": "A valid commit must include positive signed power from every group with at least a third of the voting power at that height. Previously cast votes can count. ABCI waits and retries are outside this result."
     },
     {
@@ -1280,7 +1280,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-b2265ad2341b5420", "CURRENT_EN-20d9fc18accca1dd"],
+      "sources": ["CURRENT_EN-b2265ad2341b5420", "CURRENT_EN-436f1a590d6228d9"],
       "scope": "The DAO power checks require at least four candidate members. This is a necessary condition for the operator to lower the threshold after recovery."
     },
     {
@@ -1292,7 +1292,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-b2265ad2341b5420", "CURRENT_EN-20d9fc18accca1dd"],
+      "sources": ["CURRENT_EN-b2265ad2341b5420", "CURRENT_EN-436f1a590d6228d9"],
       "scope": "The strict concentration check requires at least four distinct controllers across all candidate keys. It does not establish their real-world identities."
     }
   ]

@@ -2,7 +2,7 @@
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
 `ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[the reviewed revision of #22512, `8ca36a975`](https://github.com/taikoxyz/taiko-mono/commit/8ca36a975d442519fc5f22f395e6107aa88ca16d).
+[the reviewed revision of #22512, `95e50df3f`](https://github.com/taikoxyz/taiko-mono/commit/95e50df3f7febdbe01733de1c34f4d1e9b2565e7).
 [`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
@@ -159,9 +159,11 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   distinct parties are necessary even if each controls several keys. The adapter supplies
   the current chain's observations, including the last forfeiture if any, readiness and
   common control. Unverified observations fail. The contract does not enforce this policy.
-  [Handover tests](tests/Handover.lean) cover both equalities, changes between checks and a
-  top-up offsetting a release. [Recovery tests](tests/Accountability.lean) cover a prior slash
-  and a prior partial forfeiture. Both remove the seat before the new generation's first store.
+  [Handover tests](tests/Handover.lean) cover both equalities, changes between checks, and
+  seats released on opposite sides of a full store. A top-up can restore a seat while the
+  candidate still falls short of the threshold. [Recovery tests](tests/Accountability.lean)
+  compare two restarts that discard a slash above the checkpoint. Only the bond without a
+  prior forfeiture can be forfeited on the new chain.
 - [`NodeRun`](EtnaModel/NodeRun.lean) models a node's run of one generation: the CometBFT genesis
   at the origin o, whose sets for o + 1 and o + 2 are the origin's fallback keys at power 1, then
   for each block H its block start on the parent's post-state and the update list

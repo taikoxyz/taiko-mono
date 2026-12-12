@@ -82,6 +82,51 @@ example :
     (decision rules 256 (L2StakingProtocol.snapshotWords next.snapshot)
       ⟨55 * unit, 0⟩ [compressedKey 2 8]).map List.length = some 6 := by decide +kernel
 
+-- LIMIT-12-26. The first seat already has one miss when both keys stop signing.
+-- Their releases straddle the full store at 256 even though both stay above minStake.
+private def unequalCounts := initialStore
+  { config with nMax := 7, missLimit := 3, missReleaseLimit := 3 } (List.replicate 7 12)
+
+example :
+    let first := L2Staking.runCalls adapters unequalCounts
+      [(254, .blockStart 0 1 true), (255, .blockStart 0 3 true), (256, .blockStart 0 3 true)]
+    let second := L2Staking.onBlockStart first 257 L2Staking.systemCaller 0 2 true
+    let next := L2Staking.onBlockStart second 384 L2Staking.systemCaller 0 0 true
+    L2Staking.bondInSeat first 0 = none ∧
+    (L2Staking.liveSeat first 1).map (·.misses) = some 2 ∧
+    L2Staking.bondInSeat second 1 = none ∧
+    (L2Staking.bondAt second 0).map (·.effStake) = some (1188 * unit / 100) ∧
+    (L2Staking.bondAt second 1).map (·.effStake) = some (1188 * unit / 100) ∧
+    second.snapshot.totalStake = 72 * unit ∧ next.snapshot.totalStake = 60 * unit := by
+  decide +kernel
+
+-- Both seats are released at 255. A top-up in the same block puts only the first
+-- bond back into the full store at 256.
+example :
+    let old := initialStore { config with nMax := 7 } [11, 11, 10, 10, 10, 10, 10]
+    let released := L2Staking.onBlockStart old 255 L2Staking.systemCaller 0 3 true
+    let next := L2Staking.runCalls adapters released
+      [(255, .transaction 355 1 (.topUp 0 (11 * unit / 100))), (256, .blockStart 0 0 true)]
+    L2Staking.bondInSeat released 0 = none ∧ L2Staking.bondInSeat released 1 = none ∧
+    L2Staking.bondInSeat next 0 = some 0 ∧ L2Staking.bondInSeat next 1 = none ∧
+    next.snapshot.totalStake = 61 * unit := by decide +kernel
+
+-- A top-up can restore the seat without restoring the stake lost to the penalty.
+private def retake (amount : Nat) : Option (Nat × List Nat) := do
+  let old := initialStore config [11, 10, 10, 10, 10, 10]
+  let released := L2Staking.onBlockStart old 256 L2Staking.systemCaller 0 1 true
+  let result ← L2Staking.execute released adapters ⟨256, 356, 1, false⟩ (.topUp 0 amount)
+  guard (L2Staking.bondInSeat released 0 == none && L2Staking.bondInSeat result.state 0 == some 0)
+  let next := L2Staking.onBlockStart result.state 384 L2Staking.systemCaller 0 0 true
+  let sizes ← [old, released, next].mapM fun s ↦ do
+    let target ← decision rules s.snapshot.height (L2StakingProtocol.snapshotWords s.snapshot)
+      ⟨61 * unit, 0⟩ [compressedKey 2 7]
+    return target.length
+  return (next.snapshot.totalStake, sizes)
+
+example : retake (unit / 100) = some (609 * unit / 10, [6, 1, 1]) ∧
+    retake (11 * unit / 100) = some (61 * unit, [6, 1, 6]) := by decide +kernel
+
 -- RECOV-8-20a.k to 20a.m and the release limit. Each case starts one miss before
 -- a penalty with the specified remaining balance.
 private def nextMiss (taiko misses : Nat) : Option (Nat × Option Nat) := do

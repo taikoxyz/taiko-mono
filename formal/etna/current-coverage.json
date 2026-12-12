@@ -4,32 +4,32 @@
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
     "revision": "2026-12-12",
-    "commit": "8ca36a975d442519fc5f22f395e6107aa88ca16d",
-    "sha256": "e08a473e012b3a08c16e340f7121261eea7db4a0a08ea554a8caba4f40efc5ca"
+    "commit": "95e50df3f7febdbe01733de1c34f4d1e9b2565e7",
+    "sha256": "f552a74d1b000ece5a9b1b1da718db14fd385b3def5b2b2c9d56b8e50070f5f1"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
     "revision": "2026-12-12",
-    "commit": "8ca36a975d442519fc5f22f395e6107aa88ca16d",
-    "sha256": "ecf31b3648738caebfd0d5cc4e578db7cf116859bcc1073493991ae698baef6b"
+    "commit": "95e50df3f7febdbe01733de1c34f4d1e9b2565e7",
+    "sha256": "7b8327747993d1e6f7647f1d15f0d6a2cc8e968b2474591d21decb2ad28c38d2"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
     "revision": "2026-12-12",
-    "commit": "8ca36a975d442519fc5f22f395e6107aa88ca16d",
+    "commit": "95e50df3f7febdbe01733de1c34f4d1e9b2565e7",
     "sha256": "2934587b2cd29d9a6f00f54c8f2ae5786f9034cdda39bb916801e9f0106a1969"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
     "revision": "2026-12-12",
-    "commit": "8ca36a975d442519fc5f22f395e6107aa88ca16d",
+    "commit": "95e50df3f7febdbe01733de1c34f4d1e9b2565e7",
     "sha256": "67f36639ec96321b93309672ad31c6a26d2a9be8cc408cdd7205185bbd0cbe33"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
     "revision": "2026-12-12",
-    "commit": "8ca36a975d442519fc5f22f395e6107aa88ca16d",
-    "sha256": "36ce1c3b69fba22d409d7754632fa92be0b233a6557117bac310477c9da37f45"
+    "commit": "95e50df3f7febdbe01733de1c34f4d1e9b2565e7",
+    "sha256": "ed76d1a6f921fd92326ca683a3d70180c8f11643a21265b0b6a358d733d27bc7"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",

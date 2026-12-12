@@ -214,7 +214,7 @@ example : validCommit committeeRules verify chainId 42 742 [⟨a, 1⟩, ⟨b, 2�
     validCommit committeeRules verify chainId 42 742 [⟨a, 1⟩, ⟨b, 3⟩] (commitBy b 42) =
       true := by decide +kernel
 
--- A failed block start at 42 leaves the snapshot stamped 41. The fallback key a
+-- RECOV-8-6a.k. A failed block start at 42 leaves the snapshot stamped 41. The fallback key a
 -- has no power at 43 but is needed again at 44 if its wait lasts that long.
 private def backToFallback : List SegmentBlock :=
   let prior := { freshAt 41 with anchor := ⟨120, 10⟩, fallbackKeys := [a] }

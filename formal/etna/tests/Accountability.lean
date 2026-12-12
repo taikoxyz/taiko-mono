@@ -351,10 +351,11 @@ private def recorded : L2Staking.State :=
   L2Staking.runCalls adapters (L2Staking.State.empty { config with nMax := 5 })
     (registrations ++ [(128, .blockStart 0 0 true)])
 
+private def slashEvidence := L2Staking.Action.slashDoubleSign 0
+  { voteAt 0 741 with height := 127 } { voteAt 0 742 with height := 127 } 11 11
+
 private def afterSlash : L2Staking.State :=
-  let evidence := L2Staking.Action.slashDoubleSign 0
-    { voteAt 0 741 with height := 127 } { voteAt 0 742 with height := 127 } 11 11
-  L2Staking.runCalls adapters recorded [(128, .transaction 228 5 evidence)]
+  L2Staking.runCalls adapters recorded [(128, .transaction 228 5 slashEvidence)]
 
 private def remaining : List Member := [12, 13, 14, 15].map fun x ↦ ⟨compressedKey 2 x, 1⟩
 private def beforeHalt : List Member := ⟨compressedKey 2 11, 2⟩ :: remaining
@@ -379,7 +380,7 @@ example : decision stakingRules 128 (L2StakingProtocol.snapshotWords afterSlash.
     Handover.mayLowerThreshold stakingRules 129 (some (observation atRecovery))
       (some (observation atRecovery)) = true := by decide +kernel
 
--- FORF-4.4-4 and 4.4-11. A 25% forfeiture at or below c leaves a positive balance,
+-- RECOV-8-21.r. A 25% forfeiture at or below c leaves a positive balance,
 -- but the lifetime flag rules out a second call even for a different incident.
 private def forfeited := L2Staking.runCalls adapters recorded
   [(128, .transaction 228 config.dao (.forfeit 0 776 300))]
@@ -393,5 +394,29 @@ example : decision stakingRules 128 (L2StakingProtocol.snapshotWords forfeited.s
     usableCandidate stakingRules 130 unit
       (L2StakingProtocol.snapshotWords (recovered forfeited).snapshot) = some remaining := by
   decide +kernel
+
+-- FORF-4.4-15. Slashing the remainder before c leaves the old snapshot unchanged.
+example :
+    let emptied := L2Staking.runCalls adapters forfeited [(128, .transaction 228 5 slashEvidence)]
+    let restart := recovered emptied
+    decision stakingRules 128 (L2StakingProtocol.snapshotWords emptied.snapshot)
+      anchor [a] = some beforeHalt ∧
+    (L2Staking.bondAt restart 0).map (fun b ↦ (b.effStake, b.forfeited)) = some (0, true) ∧
+    L2Staking.execute restart adapters ⟨130, 230, config.dao, false⟩
+      (.forfeit 0 777 300) = none := by decide +kernel
+
+-- RECOV-8-59. Restarting from c discards a later slash but keeps an earlier forfeiture.
+private def discardSlash (state : L2Staking.State) : Option (Nat × Nat × Bool) := do
+  let checkpoint := L2Staking.onBlockStart state 129 L2Staking.systemCaller 0 0 true
+  let suffix := L2Staking.runCalls adapters checkpoint
+    [(130, .blockStart 0 0 true), (130, .transaction 230 5 slashEvidence)]
+  let slashed ← L2Staking.bondAt suffix 0
+  let restart := L2Staking.onBlockStart checkpoint 130 L2Staking.systemCaller 1 0 true
+  let restored ← L2Staking.bondAt restart 0
+  let result := L2Staking.execute restart adapters ⟨130, 230, config.dao, false⟩ (.forfeit 0 777 300)
+  return (slashed.effStake, restored.effStake, result.isSome)
+
+example : discardSlash forfeited = some (0, 3 * unit / 2, false) ∧
+    discardSlash recorded = some (0, 2 * unit, true) := by decide +kernel
 
 end Etna.AccountabilityRegression
