@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.21.0](https://github.com/taikoxyz/taiko-mono/compare/bridge-ui-v2.20.0...bridge-ui-v2.21.0) (2026-12-12)
+
+
+### Features
+
+* **bridge-ui:** batch ERC20 approvals and transfers with EIP-5792 ([#22507](https://github.com/taikoxyz/taiko-mono/issues/22507)) ([4ef2a53](https://github.com/taikoxyz/taiko-mono/commit/4ef2a53485a42240ac57099fc2dfa6fcd7a188be))
+
 ## [2.20.0](https://github.com/taikoxyz/taiko-mono/compare/bridge-ui-v2.19.1...bridge-ui-v2.20.0) (2026-12-07)
 
 
