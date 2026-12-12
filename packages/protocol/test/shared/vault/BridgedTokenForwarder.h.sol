@@ -40,6 +40,9 @@ import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol
 import { VmSafe } from "forge-std/src/Vm.sol";
 import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
 import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
+import { ERC1155Vault } from "src/shared/vault/ERC1155Vault.sol";
+import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
+import { ERC721Vault } from "src/shared/vault/ERC721Vault.sol";
 
 /// @dev A call somebody makes to a token.
 struct TokenCall {
@@ -99,6 +102,14 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
 
     /// @dev Upgrades the Taiko vault, as its owner, to an implementation that names `_impl`.
     function _upgradeVaultTo(address _impl) internal virtual;
+
+    /// @dev Deploys an implementation for the Taiko vault, the real one of its kind, that names
+    /// `_bridgedTokenImpl`, if the vault implementation takes it.
+    function _newVaultImpl(address _bridgedTokenImpl) internal virtual returns (address);
+
+    /// @dev The Ethereum vault of the same kind: another vault, with a bridged token
+    /// implementation of its own, for which that vault is the one that mints and burns.
+    function _otherVault() internal view virtual returns (address);
 
     /// @dev The address of the canonical token number `_index` (0, 1 or 2) on Ethereum.
     function _canonicalAddress(uint256 _index) internal view virtual returns (address);
@@ -509,6 +520,14 @@ abstract contract ForwarderERC20Kit is BridgedERC20BeaconTestBase, ForwarderKit 
         _upgradeVault(_impl);
     }
 
+    function _newVaultImpl(address _bridgedTokenImpl) internal override returns (address) {
+        return address(new ERC20Vault(address(resolver), address(0), _bridgedTokenImpl));
+    }
+
+    function _otherVault() internal view override returns (address) {
+        return address(eVault);
+    }
+
     function _canonicalAddress(uint256 _index) internal view override returns (address) {
         return address(_canonicalToken(_index));
     }
@@ -776,6 +795,14 @@ abstract contract ForwarderERC721Kit is BridgedERC721BeaconTestBase, ForwarderKi
         _upgradeVault(_impl);
     }
 
+    function _newVaultImpl(address _bridgedTokenImpl) internal override returns (address) {
+        return address(new ERC721Vault(address(resolver), _bridgedTokenImpl));
+    }
+
+    function _otherVault() internal view override returns (address) {
+        return address(eVault);
+    }
+
     function _canonicalAddress(uint256 _index) internal view override returns (address) {
         return address(_canonicalToken(_index));
     }
@@ -985,6 +1012,14 @@ abstract contract ForwarderERC1155Kit is BridgedERC1155BeaconTestBase, Forwarder
 
     function _upgradeVaultTo(address _impl) internal override {
         _upgradeVault(_impl);
+    }
+
+    function _newVaultImpl(address _bridgedTokenImpl) internal override returns (address) {
+        return address(new ERC1155Vault(address(resolver), _bridgedTokenImpl));
+    }
+
+    function _otherVault() internal view override returns (address) {
+        return address(eVault);
     }
 
     function _canonicalAddress(uint256 _index) internal view override returns (address) {
