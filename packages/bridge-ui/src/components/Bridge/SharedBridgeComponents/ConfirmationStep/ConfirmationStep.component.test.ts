@@ -145,6 +145,7 @@ import { getBridgeArgs } from '$libs/bridge/getBridgeArgs';
 import { handleBridgeError } from '$libs/bridge/handleBridgeErrors';
 import {
   BatchUnconfirmedError,
+  BatchUnmatchedError,
   BatchUnsupportedError,
   InsufficientAllowanceError,
   PermitBridgeError,
@@ -669,7 +670,8 @@ describe('the destination quota, read again before sending', () => {
 
 describe('a wallet batch with an unknown outcome', () => {
   const erc20 = { ...usdc, addresses: { 2: USDC_ON_L2 } };
-  const batch = { id: '0xbadc0de', chainId: 2, vault: USDC_ON_L2, from: ALICE, to: ALICE };
+  const SENT_AT = 1_700_000_000_000;
+  const batch = { id: '0xbadc0de', chainId: 2, vault: USDC_ON_L2, from: ALICE, to: ALICE, submittedAt: SENT_AT };
   const bridgeButton = () => target.querySelector('[data-testid="stub-bridge"]');
 
   beforeEach(() => {
@@ -702,7 +704,11 @@ describe('a wallet batch with an unknown outcome', () => {
     await flush();
 
     expect(waitForReceipt).toHaveBeenCalledWith(TX_HASH, 2);
-    expect(recordBridgeTx).toHaveBeenCalledWith(ALICE, expect.objectContaining({ srcTxHash: TX_HASH, from: ALICE }));
+    // Dated when it was sent, not when the wallet got round to settling it
+    expect(recordBridgeTx).toHaveBeenCalledWith(
+      ALICE,
+      expect.objectContaining({ srcTxHash: TX_HASH, from: ALICE, timestamp: SENT_AT }),
+    );
     expect(target.textContent).toContain('bridge.actions.bridge.success.title');
   });
 
@@ -718,7 +724,10 @@ describe('a wallet batch with an unknown outcome', () => {
     settle(TX_HASH);
     await flush();
 
-    expect(recordBridgeTx).toHaveBeenCalledWith(ALICE, expect.objectContaining({ srcTxHash: TX_HASH }));
+    expect(recordBridgeTx).toHaveBeenCalledWith(
+      ALICE,
+      expect.objectContaining({ srcTxHash: TX_HASH, timestamp: SENT_AT }),
+    );
     expect(successToast).toHaveBeenCalled();
     expect(waitForReceipt).not.toHaveBeenCalled();
   });
@@ -735,13 +744,15 @@ describe('a wallet batch with an unknown outcome', () => {
     expect(recordBridgeTx).not.toHaveBeenCalled();
   });
 
-  it('does not follow a batch the wallet has already settled', async () => {
-    sendBridge.mockRejectedValueOnce(new BatchUnconfirmedError('no matching transfer'));
+  it('does not follow a batch the wallet has already settled, or say it may still confirm', async () => {
+    sendBridge.mockRejectedValueOnce(new BatchUnmatchedError('no matching transfer'));
     await startBridge();
     await flush();
 
     expect(bridgeButton()).toBeNull();
     expect(trackAtomicBatch).not.toHaveBeenCalled();
+    expect(target.textContent).toContain('bridge.step.confirm.bridge.batch_unmatched.message');
+    expect(target.textContent).not.toContain('batch_unconfirmed');
   });
 
   it('never passes the batch choice to a token without one', async () => {

@@ -21,6 +21,7 @@ vi.mock('$components/NotificationToast', () => ({
 
 import {
   BatchUnconfirmedError,
+  BatchUnmatchedError,
   BatchUnsupportedError,
   BridgePausedError,
   InvalidMessageError,
@@ -72,6 +73,16 @@ describe('handleBridgeError', () => {
       message: 'bridge.errors.batch_unconfirmed.message',
     });
     expect(errorToast).not.toHaveBeenCalled();
+  });
+
+  it('does not say a transfer the wallet report lacks may still confirm', () => {
+    handleBridgeError(new BatchUnmatchedError());
+
+    expect(warningToast).toHaveBeenCalledWith({
+      title: 'bridge.errors.batch_unmatched.title',
+      message: 'bridge.errors.batch_unmatched.message',
+    });
+    expect(warningToast).toHaveBeenCalledTimes(1);
   });
 
   it('tells the user to approve when the wallet refused to batch', () => {

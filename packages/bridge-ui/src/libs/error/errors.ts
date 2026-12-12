@@ -70,6 +70,14 @@ export class BatchUnconfirmedError extends Error {
   }
 }
 
+/**
+ * The wallet reported on the batch, but its report does not show this transfer: another batch
+ * or chain, or a settled batch without the vault's log. Asking again would not change it.
+ */
+export class BatchUnmatchedError extends BatchUnconfirmedError {
+  name = 'BatchUnmatchedError';
+}
+
 /** The wallet refused the atomic batch outright. Nothing was sent, and the approval flow takes over. */
 export class BatchUnsupportedError extends Error {
   name = 'BatchUnsupportedError';

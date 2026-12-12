@@ -143,6 +143,8 @@ export type SubmittedBatch = {
   vault: Address;
   from: Address;
   to: Address;
+  /** When the wallet was asked to send it, for the history entry of a batch recorded later */
+  submittedAt: number;
 };
 
 export interface NFTBridgeTransferOp {

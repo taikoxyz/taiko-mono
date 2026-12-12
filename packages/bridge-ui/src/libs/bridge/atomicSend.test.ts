@@ -35,6 +35,7 @@ const batch = {
   vault: VAULT,
   from: ALICE,
   to: BOB,
+  submittedAt: 0,
 };
 
 /** Runs the tracker on the test clock until it settles */
@@ -54,6 +55,12 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('trackAtomicBatch', () => {
+  it('reads at once, for a batch that settled while the confirm step was giving up', async () => {
+    request.mockResolvedValueOnce(confirmed);
+    expect(await track(0)).toEqual({ value: txHash });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it('follows a pending batch until the vault transfer confirms', async () => {
     request.mockResolvedValueOnce(pending).mockResolvedValueOnce(pending).mockResolvedValueOnce(confirmed);
     expect(await track(30_000)).toEqual({ value: txHash });
@@ -77,7 +84,7 @@ describe('trackAtomicBatch', () => {
     expect(await track(20_000)).toEqual({ value: txHash });
 
     request.mockReset().mockRejectedValue(new Error('unknown bundle id'));
-    expect(await track(310_000)).toEqual({ value: null });
+    expect(await track(300_000)).toEqual({ value: null });
     expect(request).toHaveBeenCalledTimes(30);
   });
 
@@ -95,6 +102,6 @@ describe('trackAtomicBatch', () => {
   it('stops after an hour', async () => {
     request.mockResolvedValue(pending);
     expect(await track(60 * 60_000)).toEqual({ value: null });
-    expect(request.mock.calls.length).toBeLessThanOrEqual(360);
+    expect(request.mock.calls.length).toBeLessThanOrEqual(361);
   });
 });

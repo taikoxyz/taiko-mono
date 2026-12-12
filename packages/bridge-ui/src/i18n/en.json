@@ -89,6 +89,10 @@
         "message": "The transfer may still confirm. Check your wallet activity before trying again.",
         "title": "Could not confirm the wallet batch"
       },
+      "batch_unmatched": {
+        "message": "Your wallet answered, but its report does not show this transfer. Check your wallet activity before trying again.",
+        "title": "Transfer not found in the wallet's report"
+      },
       "batch_unsupported": {
         "message": "Your wallet could not run the approval and transfer as one batch. Nothing was sent. Approve the token, then bridge again.",
         "title": "Wallet batch not available"
@@ -255,6 +259,9 @@
         "bridge": {
           "batch_failed": {
             "message": "Your wallet reports that the batch failed. Nothing was transferred, so you can bridge again."
+          },
+          "batch_unmatched": {
+            "message": "Your wallet answered, but its report on the batch does not show this transfer. Check your wallet activity before you bridge again."
           },
           "batch_unconfirmed": {
             "message": "Your wallet has not confirmed the batch yet. Check your wallet activity before you bridge again. If the transfer confirms while this page is open, it is added to your transactions."

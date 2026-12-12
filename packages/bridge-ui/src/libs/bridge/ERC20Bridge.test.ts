@@ -30,6 +30,7 @@ import { vi } from 'vitest';
 import { erc20Abi, erc20VaultAbi } from '$abi';
 import {
   BatchUnconfirmedError,
+  BatchUnmatchedError,
   BatchUnsupportedError,
   InsufficientAllowanceError,
   PermitBridgeError,
@@ -450,6 +451,7 @@ describe('atomic ERC20 bridge', () => {
     { receipts: [{ ...receipt, status: '0x0' }] },
     { receipts: [{ ...receipt, status: undefined }] },
     { chainId: '0x01' },
+    { id: id.toUpperCase().replace('0X', '0x') },
     { id: undefined, chainId: undefined, atomic: undefined },
   ])(
     'takes the vault transfer from the receipt carrying its log, whatever else is reported (%#)',
@@ -472,8 +474,8 @@ describe('atomic ERC20 bridge', () => {
   ])('does not treat ambiguous receipts as a successful bridge (%#)', async (overrides) => {
     request.mockResolvedValueOnce({ id }).mockResolvedValueOnce({ ...confirmed, ...overrides });
     const error = await send().catch((e) => e);
-    expect(error).toBeInstanceOf(BatchUnconfirmedError);
-    // Settled: nothing more will be learned by asking again
+    // Final, and not "may still confirm": nothing more will be learned by asking again
+    expect(error).toBeInstanceOf(BatchUnmatchedError);
     expect(error.batch).toBeUndefined();
     expect(request).toHaveBeenCalledTimes(2);
     expect(writeContract).not.toHaveBeenCalled();
@@ -502,8 +504,9 @@ describe('atomic ERC20 bridge', () => {
 
   it.each([
     ['execution reverted', coded(3, 'execution reverted')],
-    ['invalid input', new InvalidInputRpcError(new Error('insufficient funds'))],
-    ['internal error', new InternalRpcError(new Error('internal'))],
+    // Generic errors count only when they report the wallet's simulation of a revert
+    ['a reverting simulation (-32000)', new InvalidInputRpcError(new Error('execution reverted: VAULT_PAUSED'))],
+    ['a reverting simulation (-32603)', new InternalRpcError(new Error('Execution reverted'))],
     ['unauthorized', coded(4100, 'Unauthorized')],
   ])('reports a refused batch (%s) as a plain failure, never as an unknown outcome', async (_, refusal) => {
     request.mockRejectedValueOnce(refusal);
@@ -519,6 +522,9 @@ describe('atomic ERC20 bridge', () => {
     ['a lost response', new Error('connection lost')],
     ['a disconnect', new ProviderDisconnectedError(new Error('disconnected'))],
     ['an SDK error code', coded(8000, 'Request expired')],
+    // May follow a broadcast
+    ['an internal error', new InternalRpcError(new Error('internal'))],
+    ['a server error', new InvalidInputRpcError(new Error('upstream unavailable'))],
   ])('never resubmits on %s or marks a permit unusable, and keeps its own batch ID', async (_, lost) => {
     request.mockRejectedValueOnce(lost);
     const error = await send().catch((e) => e);

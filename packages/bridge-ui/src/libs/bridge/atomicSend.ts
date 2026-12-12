@@ -13,7 +13,7 @@ import {
 
 import { erc20Abi, erc20VaultAbi } from '$abi';
 import { pendingTransaction } from '$config';
-import { BatchUnconfirmedError, BatchUnsupportedError, SendERC20Error } from '$libs/error';
+import { BatchUnconfirmedError, BatchUnmatchedError, BatchUnsupportedError, SendERC20Error } from '$libs/error';
 import { getConnectedWallet } from '$libs/util/getConnectedWallet';
 import { account } from '$stores/account';
 
@@ -46,15 +46,22 @@ const TRACK_INTERVAL = 10_000;
 const TRACK_MAX_FAILURES = 30;
 
 /**
- * JSON-RPC (-32700 to -32600), EIP-1474 (-32000 to -32006), execution reverted (3), EIP-1193
- * and EIP-5792 codes a wallet answers a refused request with. Each one proves nothing was
- * submitted. A dropped connection (4900, 4901), a timeout or an SDK's own error code may
- * follow a batch the wallet already took, so those are never treated as a refusal.
+ * Codes a wallet refuses a request with before anything is sent: a malformed or unknown request
+ * (-32700 to -32602), EIP-1474's resource unavailable, transaction rejected, method not
+ * supported, limit exceeded and version unsupported (-32002 to -32006), execution reverted (3),
+ * and the EIP-1193 and EIP-5792 refusals. A dropped connection (4900, 4901), a timeout or an
+ * SDK's own code may follow a batch the wallet already took, so those are never a refusal.
  */
 const REFUSED = new Set([
-  -32700, -32600, -32601, -32602, -32603, -32000, -32001, -32002, -32003, -32004, -32005, -32006, 3, 4100, 4200, 5700,
-  5710, 5720, 5740, 5750, 5760,
+  -32700, -32600, -32601, -32602, -32002, -32003, -32004, -32005, -32006, 3, 4100, 4200, 5700, 5710, 5720, 5740, 5750,
+  5760,
 ]);
+
+/**
+ * Generic internal and server errors. They can also follow a broadcast, so they count as a
+ * refusal only when they report that the batch would revert, as a wallet's simulation does.
+ */
+const REFUSED_IF_REVERTED = new Set([-32603, -32000]);
 
 /** Refusals that say the wallet cannot batch for this account, whatever the batch holds */
 const CANNOT_BATCH = new Set([-32601, -32602, -32004, 4200, 5700, 5710, 5740, 5750, 5760]);
@@ -97,6 +104,17 @@ function walletErrorCode(error: unknown): number | undefined {
   return undefined;
 }
 
+/** @dev Whether any error in the cause chain says the call would revert */
+function reportsRevert(error: unknown): boolean {
+  let cause = error;
+  for (let depth = 0; depth < 32 && cause !== null && typeof cause === 'object'; depth++) {
+    const { message, details } = cause as { message?: unknown; details?: unknown };
+    if ([message, details].some((text) => typeof text === 'string' && /revert/i.test(text))) return true;
+    cause = (cause as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 /**
  * @dev What a failed wallet_sendCalls means. A user rejection is passed on as is. A refusal
  *      proves nothing was sent: a capability refusal rules batching out for the session so the
@@ -110,7 +128,7 @@ function submissionFailure(error: unknown, batch: SubmittedBatch): unknown {
     markAtomicBatchUnusable(batch.chainId, batch.from);
     return new BatchUnsupportedError('Wallet cannot batch this transfer', { cause: error });
   }
-  if (code !== undefined && REFUSED.has(code)) {
+  if (code !== undefined && (REFUSED.has(code) || (REFUSED_IF_REVERTED.has(code) && reportsRevert(error)))) {
     return new SendERC20Error('Wallet refused the atomic bridge', { cause: error });
   }
   // Followed under the app's own ID, which the wallet must use if it took the batch
@@ -228,15 +246,16 @@ function transferTxHash(batch: SubmittedBatch, status: BatchStatus): Hash | null
  *      landed. Anything else is left unconfirmed rather than offered again.
  *
  * @throws SendERC20Error when nothing of the batch landed
- * @throws BatchUnconfirmedError when it settled without a transfer this can recognise
+ * @throws BatchUnmatchedError when it settled without a transfer this can recognise
  */
 function settledTxHash(batch: SubmittedBatch, status: BatchStatus): Hash | null {
-  // Fields older drafts did not return are not required, but another batch or chain is not this one
+  // Fields older drafts did not return are not required, but another batch or chain is not this one.
+  // The ID is opaque, but a hex ID may come back in another case.
   if (
-    (status.id !== undefined && status.id !== batch.id) ||
+    (status.id !== undefined && String(status.id).toLowerCase() !== batch.id.toLowerCase()) ||
     (status.chainId !== undefined && !isChain(status.chainId, batch.chainId))
   ) {
-    throw new BatchUnconfirmedError('Wallet reported another batch');
+    throw new BatchUnmatchedError('Wallet reported another batch');
   }
   const code = status.status;
   if (code >= 100 && code < 200) return null;
@@ -244,7 +263,7 @@ function settledTxHash(batch: SubmittedBatch, status: BatchStatus): Hash | null 
   const txHash = transferTxHash(batch, status);
   if (txHash) return txHash;
   if ((code >= 400 && code < 500) || code === 500) throw new SendERC20Error('Atomic bridge failed');
-  throw new BatchUnconfirmedError('Wallet batch settled without a matching transfer');
+  throw new BatchUnmatchedError('Wallet batch settled without a matching transfer');
 }
 
 /**
@@ -277,25 +296,27 @@ async function waitForAtomicBatch(batch: SubmittedBatch): Promise<Hash> {
 export async function trackAtomicBatch(batch: SubmittedBatch): Promise<Hash | null> {
   const deadline = Date.now() + TRACK_TIMEOUT;
   let failures = 0;
-  while (Date.now() < deadline) {
-    await sleep(TRACK_INTERVAL);
-    let status: BatchStatus;
+  // Read at once: the batch may have settled while the confirm step was giving up on it
+  for (;;) {
+    let status: BatchStatus | undefined;
     try {
       status = await readBatchStatus(batch, TRACK_INTERVAL);
       failures = 0;
     } catch {
       if (++failures >= TRACK_MAX_FAILURES) return null;
-      continue;
     }
-    try {
-      const txHash = settledTxHash(batch, status);
-      if (txHash) return txHash;
-    } catch (error) {
-      if (error instanceof BatchUnconfirmedError) return null;
-      throw error;
+    if (status) {
+      try {
+        const txHash = settledTxHash(batch, status);
+        if (txHash) return txHash;
+      } catch (error) {
+        if (error instanceof BatchUnconfirmedError) return null;
+        throw error;
+      }
     }
+    if (Date.now() + TRACK_INTERVAL > deadline) return null;
+    await sleep(TRACK_INTERVAL);
   }
-  return null;
 }
 
 /** Request a single atomic group. The wallet chooses the execution mechanism, e.g. EIP-8141 SENDER frames. */
@@ -329,7 +350,7 @@ export async function sendAtomicBatch(
   // when the wallet's answer is lost.
   const id = toHex(crypto.getRandomValues(new Uint8Array(32)));
   const request = { version: '2.0.0', id, from, chainId: toHex(chainId), atomicRequired: true, calls };
-  const submitted: SubmittedBatch = { wallet, chainId, id, vault, from, to: op.to };
+  const submitted: SubmittedBatch = { wallet, chainId, id, vault, from, to: op.to, submittedAt: Date.now() };
 
   // Never retry a write or downgrade it to a standalone approval on a lost response. Not bounded
   // by a timeout either: the wallet's prompt stays open for as long as the user takes to read it.

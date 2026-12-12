@@ -52,6 +52,7 @@
   import { isSlowL1Bridging } from '$libs/chain';
   import {
     BatchUnconfirmedError,
+    BatchUnmatchedError,
     BatchUnsupportedError,
     BridgePausedError,
     InsufficientAllowanceError,
@@ -116,8 +117,8 @@
   /** Whether the step has been left. Its status is bound to the wizard, which a late write would move. */
   let destroyed = false;
 
-  /** The local history entry for a sent bridge */
-  const bridgeRecord = (txHash: Hash, sent: SentBridge) =>
+  /** The local history entry for a sent bridge, dated when it was sent unless given a time */
+  const bridgeRecord = (txHash: Hash, sent: SentBridge, timestamp = Date.now()) =>
     ({
       srcTxHash: txHash,
       from: sent.from,
@@ -130,7 +131,7 @@
       msgStatus: MessageStatus.NEW,
       // Needed later to decide whether the manual "try claim" entry applies
       processingFee: sent.fee,
-      timestamp: Date.now(),
+      timestamp,
     }) as BridgeTransaction;
 
   const bridgedToast = (sent: SentBridge) =>
@@ -142,11 +143,11 @@
       message: $t('bridge.actions.bridge.success.message', { values: { chain: escapeHtml(sent.destChainName) } }),
     });
 
-  const handleBridgeTxHash = async (txHash: Hash, sent: SentBridge) => {
+  const handleBridgeTxHash = async (txHash: Hash, sent: SentBridge, sentAt?: number) => {
     try {
       const explorer = chainConfig[sent.srcChainId]?.blockExplorers?.default.url;
 
-      const bridgeTx = bridgeRecord(txHash, sent);
+      const bridgeTx = bridgeRecord(txHash, sent, sentAt);
 
       // The wallet may have repriced the transaction, in which case this is the hash that
       // mined and the one the local record must carry - the original never will
@@ -246,17 +247,24 @@
     icon = timeoutIcon;
     iconFill = 'fill-warning-sentiment';
     bridgingStatus = BridgingStatus.DONE;
-    statusTitle = $t('bridge.errors.batch_unconfirmed.title');
-    statusDescription = $t('bridge.step.confirm.bridge.batch_unconfirmed.message');
+    // A report without the transfer is final, unlike a batch that may still land
+    const unmatched = error instanceof BatchUnmatchedError;
+    statusTitle = $t(unmatched ? 'bridge.errors.batch_unmatched.title' : 'bridge.errors.batch_unconfirmed.title');
+    statusDescription = $t(
+      unmatched
+        ? 'bridge.step.confirm.bridge.batch_unmatched.message'
+        : 'bridge.step.confirm.bridge.batch_unconfirmed.message',
+    );
 
-    if (!error.batch) return;
-    trackAtomicBatch(error.batch)
+    const { batch } = error;
+    if (!batch) return;
+    trackAtomicBatch(batch)
       .then((txHash) => {
         if (!txHash) return;
-        if (!destroyed) return handleBridgeTxHash(txHash, sent);
+        if (!destroyed) return handleBridgeTxHash(txHash, sent, batch.submittedAt);
         // The step was left, and another transfer may be on screen. Only the history and a
         // toast hear about it. The wallet already reported the transfer's successful receipt.
-        recordBridgeTx(sent.from, bridgeRecord(txHash, sent));
+        recordBridgeTx(sent.from, bridgeRecord(txHash, sent, batch.submittedAt));
         bridgedToast(sent);
       })
       .catch((failure) => {
