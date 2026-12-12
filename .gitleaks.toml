@@ -94,3 +94,12 @@ regexes = ['''^[a-fA-F0-9]{64}$''']
 paths = [
   '''^packages/protocol/docs/preconfirmation-v2/.*''',
 ]
+
+# test_vectors.py is gone from HEAD, but repo--secret-scan.yml scans every PR commit where it
+# still exists.
+[[allowlists]]
+description = "Etna vectors: public hashes and compressed public keys"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexes = ['''^(0x)?(0[23])?[a-fA-F0-9]{64}$''']
+paths = ['''^testdata/etna_vectors/(vectors\.json|generate\.py|test_vectors\.py)$''']
