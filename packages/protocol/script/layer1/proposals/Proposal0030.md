@@ -25,8 +25,10 @@ A fourth, **Proposal0030D**, upgrades both bridges to implementations built from
 its recipient vault is inside one of its own non-reentrant functions now reverts with
 `B_RECIPIENT_LOCKED` and stays `NEW`, instead of being recorded `RETRIABLE` with the relayer paid.
 The new implementations also re-enable recalls, so that a stuck L2 → L1 TAIKO withdrawal above the
-TAIKO quota can be cancelled. Part D touches only the two bridge proxies, is independent of parts
-A–C, and must execute after Proposal0027. See [Part D: Upgrade the Bridges](#part-d-upgrade-the-bridges).
+TAIKO quota can be cancelled. Part D touches only the two bridge proxies and must execute after
+Proposal0027. It upgrades none of the proxies of parts A–C, but their L2 messages should be `DONE`
+before its L2 leg executes (see [Ordering with Part D](#ordering-with-part-d)). See
+[Part D: Upgrade the Bridges](#part-d-upgrade-the-bridges).
 
 | Part | Ethereum                                               | Taiko                                  | Aragon payload |
 | ---- | ------------------------------------------------------ | -------------------------------------- | -------------: |
@@ -165,9 +167,12 @@ vault        ERC1967Proxy [impl = vault implementation] ══▶ ERC20Vault imp
   EIP-712 domain to the token's name and version `"1"`, as `BridgedERC20V2.init` does for tokens
   deployed behind it. Without it, `permit` would sign against an empty name. These 19 tokens gain
   `permit`; this is a user-visible feature change. `init2()` reverts on a version-2 proxy, so a
-  misfiled proxy fails the batch rather than being skipped. A vault upgrade runs no per-token
-  initializer, so this is the step that brings every ERC20 to the storage later implementations
-  can assume.
+  version-2 proxy filed among the version-1 ones fails the batch. The opposite mistake is not
+  caught on chain: a version-1 proxy filed among the version-2 ones would move without `init2()`
+  and sign `permit` against an empty name until someone calls `init2()` on it, which anyone can.
+  The fork test checks the initializer version and the EIP-712 domain of every ERC20 after the
+  batches. A vault upgrade runs no per-token initializer, so this is the step that brings every
+  ERC20 to the storage later implementations can assume.
 - **Authorisation.** The legacy implementations resolve their vault through the legacy
   AddressManagers; the new ones authorise `mint` and `burn` through a vault immutable set to the
   vault proxy. After this proposal no bridged token reads an AddressManager.
@@ -222,11 +227,15 @@ Two rules for every later bridged-token implementation, which the forwarder reli
   DelegateController invocation. If an L2 action reverts, or the invocation runs out of gas, the
   message stays `RETRIABLE` and no proxy in that batch moves. Anyone can retry it with
   `retryMessage`; the destination owner, reachable by anyone through `PERMISSIONLESS_EXECUTOR`, can
-  retry with all remaining gas.
-- **Trust.** Nothing new is trusted. The controller that owns a token also owns its vault; it
+  retry with all remaining gas. This is how the Taiko bridge behaves today, with recalls
+  disabled. See [Ordering with Part D](#ordering-with-part-d) for what changes once they are on.
+- **Trust.** No new party is trusted. The controller that owns a token also owns its vault; it
   could already replace each token's implementation, and now does so through the vault. A token
   whose ownership is later transferred still follows the vault until its new owner calls
-  `upgradeTo`.
+  `upgradeTo`. What is new is the forwarder's code: every token runs through it, and anyone can
+  deploy one, so the six recorded addresses must hold exactly the code in this repository. The
+  fork test compares each recorded forwarder's code, byte for byte, with this repository's
+  `BridgedTokenForwarder` built for the same vault (see [Before Submission](#before-submission)).
 - **If the vault's implementation is ever broken**, the tokens behind forwarders stop working
   together with the vault's beacon proxies, and recover together with the next vault upgrade.
   The owner can also move a token off the forwarder at any time (see
@@ -270,6 +279,15 @@ the batch if the ERC20Vault names an implementation without `init2()`.
 with two forwarders swapped, and succeed after Proposal0029 with the forwarders in place.
 At Ethereum block 26,611,690 and Taiko block 15,202,280 Proposal0029 had not executed: no vault
 answered `implementation()`.
+
+### Ordering with Part D
+
+Part D turns recalls on for both bridges. With recalls on, a message that is `RETRIABLE` on Taiko
+can be marked `FAILED` by its destination owner, and `FAILED` is final: the batch could then only
+be sent again with a new proposal. The governance messages name `PERMISSIONLESS_EXECUTOR` as
+destination owner, which acts for any caller. **Relay the L2 messages of parts A, B and C until
+they are `DONE` before Part D's L2 leg executes.** A part executed after Part D relies on its
+message being delivered at the first attempt.
 
 ## Gas
 
@@ -358,7 +376,9 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
    table above, each with a link to its verified source. For every forwarder, confirm
    `beacon()` returns the vault of its chain and standard: a forwarder recorded under the wrong
    standard would run tokens on another standard's implementation. Each batch checks this on
-   chain before it moves a proxy, and the fork tests check it for the recorded constants.
+   chain before it moves a proxy. Once the constants are set, the fork tests also compare the
+   code at each recorded address with this repository's `BridgedTokenForwarder` built for that
+   vault, so deploy from the commit under review and do not change the contract afterwards.
 
 3. **Review** what the tokens will run: for each implementation in [Scope](#scope),
    `https://codediff.taiko.xyz/?addr=<running>&newimpl=<the vault's implementation>&chainid=<1|167000>`,

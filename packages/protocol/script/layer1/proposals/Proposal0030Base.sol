@@ -197,8 +197,10 @@ abstract contract Proposal0030Base is BuildProposal {
     /// on to the vault's `BridgedERC20V2`, where it is `reinitializer(2)` and sets the EIP-712
     /// domain (the token's name, version "1") that `permit` signs against. A vault upgrade runs no
     /// per-token initializer, so this is the moment these proxies reach the storage every later
-    /// implementation can assume. `init2()` reverts on a proxy already at version 2, so a misfiled
-    /// proxy fails the batch instead of being skipped.
+    /// implementation can assume. `init2()` reverts on a proxy already at version 2, so a
+    /// version-2 proxy listed here fails the batch. The opposite mistake is not caught on chain:
+    /// a version-1 proxy passed to `_writeUpgrades` moves without `init2()`. The fork test checks
+    /// the initializer version and the EIP-712 domain of every ERC20 after the batch.
     /// @param _actions The array being filled.
     /// @param _at The first index to write.
     /// @param _proxies The version-1 ERC20 proxies to upgrade, in order.
