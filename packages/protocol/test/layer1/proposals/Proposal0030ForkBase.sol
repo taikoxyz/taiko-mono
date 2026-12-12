@@ -172,7 +172,7 @@ abstract contract Proposal0030ForkBase is Test {
 
     /// @dev One chain as the rehearsal sees it. Arrays are ordered ERC20, ERC721, ERC1155, the
     /// order of `Kind`.
-    struct Chain {
+    struct Network {
         string name;
         bool isL1;
         uint64 peerChainId;
@@ -270,8 +270,8 @@ abstract contract Proposal0030ForkBase is Test {
         return _select("L2_FORK_URL", 167_000);
     }
 
-    function _l1() internal pure returns (Chain memory) {
-        return Chain({
+    function _l1() internal pure returns (Network memory) {
+        return Network({
             name: "Ethereum",
             isL1: true,
             peerChainId: 167_000,
@@ -282,8 +282,8 @@ abstract contract Proposal0030ForkBase is Test {
         });
     }
 
-    function _l2() internal pure returns (Chain memory) {
-        return Chain({
+    function _l2() internal pure returns (Network memory) {
+        return Network({
             name: "Taiko",
             isL1: false,
             peerChainId: 1,
@@ -351,7 +351,7 @@ abstract contract Proposal0030ForkBase is Test {
     // ---------------------------------------------------------------
 
     /// @dev Whether the chain's vaults are beacons, which Proposal0029 makes them.
-    function _proposal0029Executed(Chain memory _c) internal view returns (bool executed_) {
+    function _proposal0029Executed(Network memory _c) internal view returns (bool executed_) {
         uint256 beacons;
         for (uint256 k; k < 3; ++k) {
             (bool answers,) = _beaconImplementation(_c.vaults[k]);
@@ -365,7 +365,7 @@ abstract contract Proposal0030ForkBase is Test {
     /// the live vaults are used. Where it has not, its own batch is executed first, through the
     /// controller that will execute it.
     /// @return applied_ True if this call executed Proposal0029.
-    function _ensureProposal0029(Chain memory _c) internal returns (bool applied_) {
+    function _ensureProposal0029(Network memory _c) internal returns (bool applied_) {
         if (_proposal0029Executed(_c)) {
             console2.log(
                 string.concat(_c.name, ": Proposal0029 has executed; rehearsing on the live vaults")
@@ -385,7 +385,7 @@ abstract contract Proposal0030ForkBase is Test {
     /// @dev Executes Proposal0029's actions for this chain: on Ethereum as the DAO through the
     /// DAO controller, on Taiko as a relayed L1 message through the bridge and the
     /// DelegateController.
-    function _executeProposal0029(Chain memory _c) internal {
+    function _executeProposal0029(Network memory _c) internal {
         Proposal0029Harness proposal = new Proposal0029Harness();
         if (_c.isL1) {
             MainnetDAOController controller = MainnetDAOController(payable(L1.DAO_CONTROLLER));
@@ -419,7 +419,7 @@ abstract contract Proposal0030ForkBase is Test {
 
     /// @dev Every vault names a deployed token implementation built for that vault: Proposal0029's
     /// when this test executed Proposal0029.
-    function _assertVaultsAreBeacons(Chain memory _c, bool _applied) internal {
+    function _assertVaultsAreBeacons(Network memory _c, bool _applied) internal {
         Proposal0029Harness proposal = new Proposal0029Harness();
         Proposal0029.VaultImplementations memory impls =
             _c.isL1 ? proposal.configuredL1() : proposal.configuredL2();
@@ -470,7 +470,7 @@ abstract contract Proposal0030ForkBase is Test {
     /// @dev The chain's three forwarders: the `BRIDGED_*_FORWARDER_*` constants once they are
     /// recorded, otherwise deployed on the fork by the deploy script. Either way each must follow
     /// the vault of its chain and standard.
-    function _forwarders(Chain memory _c) internal returns (address[3] memory forwarders_) {
+    function _forwarders(Network memory _c) internal returns (address[3] memory forwarders_) {
         Proposal0030HarnessBase harness = new Proposal0030AHarness();
         forwarders_ =
             _byKind(_c.isL1 ? harness.exposedL1Forwarders() : harness.exposedL2Forwarders());
@@ -490,7 +490,7 @@ abstract contract Proposal0030ForkBase is Test {
     }
 
     /// @dev Runs the script that will deploy the chain's forwarders.
-    function _deployForwarders(Chain memory _c) internal returns (address[3] memory) {
+    function _deployForwarders(Network memory _c) internal returns (address[3] memory) {
         return _byKind(
             _c.isL1
                 ? new DeployProposal0030ForwardersL1().run()
@@ -501,7 +501,7 @@ abstract contract Proposal0030ForkBase is Test {
     /// @dev A forwarder recorded under the wrong standard would run its tokens on another
     /// standard's implementation, so each one's vault is checked, with the UUPS answer the legacy
     /// implementations require before they accept it.
-    function _assertForwarders(Chain memory _c, address[3] memory _forwarders_) internal {
+    function _assertForwarders(Network memory _c, address[3] memory _forwarders_) internal {
         for (uint256 k; k < 3; ++k) {
             string memory id = string.concat(_c.name, " forwarder ", vm.toString(_forwarders_[k]));
             BridgedTokenForwarder forwarder = BridgedTokenForwarder(payable(_forwarders_[k]));
@@ -748,7 +748,7 @@ abstract contract Proposal0030ForkBase is Test {
     /// @param _amount The amount (ERC20, ERC1155); an ERC721 transfer moves one token.
     /// @return bridged_ The bridged token the vault holds for `_canonical`.
     function _bridgeIn(
-        Chain memory _c,
+        Network memory _c,
         Kind _kind,
         address _canonical,
         address _to,
@@ -797,7 +797,7 @@ abstract contract Proposal0030ForkBase is Test {
     /// @dev A vault implementation built from this tree that names `_tokenImpl`, with the resolver
     /// and, for the ERC20Vault, the quota manager of the live vault.
     function _deployVaultImplementation(
-        Chain memory _c,
+        Network memory _c,
         Kind _kind,
         address _tokenImpl
     )
@@ -822,7 +822,7 @@ abstract contract Proposal0030ForkBase is Test {
     }
 
     /// @dev Whether `_token` answers `proposal0030Marker()`, and with what.
-    function _marker(address _token) internal view returns (bool answers_, uint256 marker_) {
+    function _markerOf(address _token) internal view returns (bool answers_, uint256 marker_) {
         (bool ok, bytes memory ret) =
             _token.staticcall(abi.encodeCall(IProposal0030Marked.proposal0030Marker, ()));
         if (!ok || ret.length != 32) return (false, 0);
@@ -908,7 +908,7 @@ abstract contract Proposal0030ForkBase is Test {
     /// owner where the forwarder reads it, every ERC20 at initializer version 2 with an EIP-712
     /// domain named after the token, and the mint and burn permissions of normal operation.
     function _assertForwarded(
-        Chain memory _c,
+        Network memory _c,
         Proxy[] memory _proxies,
         TokenState[] memory _before,
         address[3] memory _forwarders_
@@ -1122,7 +1122,7 @@ abstract contract Proposal0030ForkBase is Test {
     /// - no Ether moved and nothing was created or destroyed.
     function _assertOnlyForwardingWrites(
         Vm.AccountAccess[] memory _accesses,
-        Chain memory _c,
+        Network memory _c,
         Proxy[] memory _proxies,
         TokenState[] memory _before,
         address[3] memory _forwarders_,
@@ -1255,7 +1255,7 @@ abstract contract Proposal0030ForkBase is Test {
     /// write to one, even a reverted one, would mean token logic ran on the wrong storage.
     function _assertNoWritesToLogicOrVaults(
         Vm.AccountAccess[] memory _accesses,
-        Chain memory _c,
+        Network memory _c,
         address[3] memory _forwarders_
     )
         internal

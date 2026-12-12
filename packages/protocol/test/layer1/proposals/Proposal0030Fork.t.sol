@@ -71,7 +71,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// writes nothing else.
     function test_l1_partA_pointsEveryProxyAtItsForwarderAndWritesNothingElse() external {
         if (!_selectL1()) return;
-        Chain memory c = _l1();
+        Network memory c = _l1();
         _ensureProposal0029(c);
         address[3] memory forwarders = _forwarders(c);
 
@@ -126,7 +126,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// Proposal0029 has executed on Ethereum: the state it guards against is gone then.
     function test_l1_partA_RevertWhen_TheVaultsAreNotBeaconsYet() external {
         if (!_selectL1()) return;
-        Chain memory c = _l1();
+        Network memory c = _l1();
         if (_proposal0029Executed(c)) {
             vm.skip(true, "Proposal0029 has executed on Ethereum");
             return;
@@ -152,7 +152,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// once Proposal0029 has executed on Taiko.
     function test_l2_parts_stayRetriableUntilTheVaultsAreBeacons() external {
         if (!_selectL2()) return;
-        Chain memory c = _l2();
+        Network memory c = _l2();
         if (_proposal0029Executed(c)) {
             vm.skip(true, "Proposal0029 has executed on Taiko");
             return;
@@ -217,7 +217,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// moves none of the 22 proxies.
     function test_l1_partA_RevertWhen_TwoForwardersAreSwapped() external {
         if (!_selectL1()) return;
-        Chain memory c = _l1();
+        Network memory c = _l1();
         _ensureProposal0029(c);
         address[3] memory forwarders = _forwarders(c);
         Proxy[] memory proxies = _l1Proxies();
@@ -226,7 +226,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         // Part A moves ERC20 and ERC721 proxies on Ethereum. Whichever two forwarders trade
         // places, one of its two guards meets a forwarder of another vault.
         for (uint256 swap; swap < 3; ++swap) {
-            address[3] memory swapped = _swapped(forwarders, swap);
+            address[3] memory swapped = _transposed(forwarders, swap);
             // The first standard the batch checks whose forwarder is not its own.
             uint256 failing = swapped[0] != forwarders[0] ? 0 : 1;
 
@@ -251,10 +251,10 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// implementation it had.
     function test_l2_partsAandC_RevertWhen_TheErc721AndErc1155ForwardersAreSwapped() external {
         if (!_selectL2()) return;
-        Chain memory c = _l2();
+        Network memory c = _l2();
         _ensureProposal0029(c);
         address[3] memory forwarders = _forwarders(c);
-        address[3] memory swapped = _swapped(forwarders, 2);
+        address[3] memory swapped = _transposed(forwarders, 2);
         assertEq(swapped[1], forwarders[2], "ERC721 slot holds the ERC1155 forwarder");
         assertEq(swapped[2], forwarders[1], "ERC1155 slot holds the ERC721 forwarder");
 
@@ -283,12 +283,12 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// moves none of its proxies.
     function test_l2_parts_RevertWhen_TwoForwardersAreSwapped() external {
         if (!_selectL2()) return;
-        Chain memory c = _l2();
+        Network memory c = _l2();
         _ensureProposal0029(c);
         address[3] memory forwarders = _forwarders(c);
 
         for (uint256 swap; swap < 3; ++swap) {
-            address[3] memory swapped = _swapped(forwarders, swap);
+            address[3] memory swapped = _transposed(forwarders, swap);
             for (uint256 part; part < 3; ++part) {
                 Proxy[] memory proxies = _l2Proxies(part);
                 uint256 kind = uint256(proxies[0].kind);
@@ -309,7 +309,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// including the `sendMessage`, through the DAO controller's `dryrun`.
     function test_l1_dryrun_partA() external {
         if (!_selectL1()) return;
-        Chain memory c = _l1();
+        Network memory c = _l1();
         _ensureProposal0029(c);
         bytes memory batch = abi.encode(_l1PartAActions(_forwarders(c)));
 
@@ -321,7 +321,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// DelegateController's `dryrun`.
     function test_l2_dryrun_everyPart() external {
         if (!_selectL2()) return;
-        Chain memory c = _l2();
+        Network memory c = _l2();
         _ensureProposal0029(c);
         address[3] memory forwarders = _forwarders(c);
 
@@ -339,7 +339,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
 
     /// @dev Runs the chain's deploy script whether or not the forwarder constants are recorded,
     /// in the state the chain is in, and again once its vaults are beacons.
-    function _rehearseDeployScript(Chain memory _c) private {
+    function _rehearseDeployScript(Network memory _c) private {
         bool executed = _proposal0029Executed(_c);
         address[3] memory forwarders = _deployForwarders(_c);
         _assertForwarders(_c, forwarders);
@@ -365,7 +365,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
 
     function _rehearseL2Part(uint256 _part, uint256 _proxyCount) private {
         if (!_selectL2()) return;
-        Chain memory c = _l2();
+        Network memory c = _l2();
         _ensureProposal0029(c);
         address[3] memory forwarders = _forwarders(c);
 
@@ -392,7 +392,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// `BTF_BEACON_MISMATCH`, and relayed through the bridge its message stays RETRIABLE. Neither
     /// touches a proxy of the part.
     function _assertL2PartStoppedByMismatch(
-        Chain memory _c,
+        Network memory _c,
         uint256 _part,
         address[3] memory _swapped
     )
@@ -428,7 +428,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
 
     /// @dev `_forwarders_` with two entries trading places: 0 swaps ERC20 and ERC721, 1 swaps
     /// ERC20 and ERC1155, 2 swaps ERC721 and ERC1155.
-    function _swapped(
+    function _transposed(
         address[3] memory _forwarders_,
         uint256 _swap
     )
