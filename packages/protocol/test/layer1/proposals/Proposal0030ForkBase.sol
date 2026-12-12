@@ -76,6 +76,19 @@ contract Proposal0030MarkedERC1155 is BridgedERC1155 {
     }
 }
 
+/// @dev What the code comparison in `_assertForwarderCode` exists to catch: a forwarder that
+/// answers every behavioural check like the real one, and has one more function. Whoever calls
+/// that function through a token pointed here becomes the token's owner.
+contract Proposal0030LookAlikeForwarder is BridgedTokenForwarder {
+    constructor(address _beacon) BridgedTokenForwarder(_beacon) { }
+
+    function setOwner(address _owner) external {
+        assembly {
+            sstore(51, _owner)
+        }
+    }
+}
+
 /// @dev Measures the gas of calls from inside one transaction. The gas tests run with
 /// `isolate = true`, where every call the test contract makes is a transaction of its own, so
 /// nothing the test did earlier is warm when a measurement starts.
@@ -517,12 +530,14 @@ abstract contract Proposal0030ForkBase is Test {
 
     /// @dev A forwarder recorded under the wrong standard would run its tokens on another
     /// standard's implementation, so each one's vault is checked, with the UUPS answer the legacy
-    /// implementations require before they accept it.
+    /// implementations require before they accept it. None of that says whose code the address
+    /// holds, so the code is compared with this repository's as well.
     function _assertForwarders(Network memory _c, address[3] memory _forwarders_) internal {
         for (uint256 k; k < 3; ++k) {
             string memory id = string.concat(_c.name, " forwarder ", vm.toString(_forwarders_[k]));
             BridgedTokenForwarder forwarder = BridgedTokenForwarder(payable(_forwarders_[k]));
             assertGt(address(forwarder).code.length, 0, string.concat(id, ": no code"));
+            _assertForwarderCode(_forwarders_[k], _c.vaults[k], id);
             assertEq(forwarder.beacon(), _c.vaults[k], string.concat(id, ": another vault's"));
             assertEq(forwarder.proxiableUUID(), _IMPL_SLOT, string.concat(id, ": proxiableUUID"));
             for (uint256 j = k + 1; j < 3; ++j) {
@@ -540,6 +555,57 @@ abstract contract Proposal0030ForkBase is Test {
                 forwarder.checkBeacon(_c.vaults[j]);
             }
         }
+    }
+
+    /// @dev The code at `_forwarder` is, byte for byte, this repository's `BridgedTokenForwarder`
+    /// built for `_vault` at that address.
+    function _assertForwarderCode(
+        address _forwarder,
+        address _vault,
+        string memory _id
+    )
+        internal
+    {
+        (bytes memory live, bytes memory built) = _forwarderCode(_forwarder, _vault);
+        assertEq(
+            live.length,
+            built.length,
+            string.concat(_id, ": code length differs from this repository's forwarder")
+        );
+        assertEq(
+            keccak256(live),
+            keccak256(built),
+            string.concat(_id, ": code differs from this repository's forwarder for its vault")
+        );
+    }
+
+    /// @dev Whether the code at `_forwarder` is this repository's `BridgedTokenForwarder` built
+    /// for `_vault` at that address.
+    function _isRepositoryForwarder(address _forwarder, address _vault) internal returns (bool) {
+        (bytes memory live, bytes memory built) = _forwarderCode(_forwarder, _vault);
+        return live.length == built.length && keccak256(live) == keccak256(built);
+    }
+
+    /// @dev The code at `_forwarder`, and the code this repository's `BridgedTokenForwarder` has
+    /// when it is constructed for `_vault` at that very address. Constructed there, both its
+    /// immutables, the beacon and its own address, come out as they must in the live code, so the
+    /// two are comparable byte for byte. The build happens in a state snapshot that is reverted,
+    /// so the address holds its live code again afterwards.
+    function _forwarderCode(
+        address _forwarder,
+        address _vault
+    )
+        internal
+        returns (bytes memory live_, bytes memory built_)
+    {
+        live_ = _forwarder.code;
+        uint256 snapshot = vm.snapshotState();
+        deployCodeTo(
+            "BridgedTokenForwarder.sol:BridgedTokenForwarder", abi.encode(_vault), _forwarder
+        );
+        built_ = _forwarder.code;
+        vm.revertToState(snapshot);
+        assertEq(keccak256(_forwarder.code), keccak256(live_), "forwarder code not put back");
     }
 
     function _byKind(Proposal0030Base.Forwarders memory _forwarders_)

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import { Proposal0030ForkBase, Proposal0030GasMeter } from "./Proposal0030ForkBase.sol";
+import {
+    Proposal0030ForkBase,
+    Proposal0030GasMeter,
+    Proposal0030LookAlikeForwarder
+} from "./Proposal0030ForkBase.sol";
 import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
@@ -70,6 +74,48 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     function test_l2_deployScript_deploysOneForwarderPerVault() external {
         if (!_selectL2()) return;
         _rehearseDeployScript(_l2());
+    }
+
+    /// @notice The code comparison every fork test applies to the forwarders it installs accepts
+    /// this repository's forwarder built for the vault in question. Needs no RPC.
+    function test_forwarderCodeCheck_acceptsThisRepositorysForwarder() external {
+        address vault = address(new Proposal0030GasMeter());
+        address forwarder = address(new BridgedTokenForwarder(vault));
+
+        assertTrue(_isRepositoryForwarder(forwarder, vault), "genuine forwarder rejected");
+        _assertForwarderCode(forwarder, vault, "genuine forwarder");
+        assertEq(forwarder.code.length, 3031, "forwarder runtime code size moved");
+    }
+
+    /// @notice A look-alike that answers `beacon()`, `proxiableUUID()` and `checkBeacon()` like the
+    /// real forwarder, and carries one more function writing the owner slot, fails the code
+    /// comparison. Needs no RPC.
+    function test_forwarderCodeCheck_rejectsAForwarderWithAnExtraFunction() external {
+        address vault = address(new Proposal0030GasMeter());
+        address lookAlike = address(new Proposal0030LookAlikeForwarder(vault));
+
+        // Every behavioural check passes.
+        assertEq(BridgedTokenForwarder(payable(lookAlike)).beacon(), vault, "beacon");
+        assertEq(BridgedTokenForwarder(payable(lookAlike)).proxiableUUID(), _IMPL_SLOT, "UUID");
+        vm.expectRevert(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector);
+        BridgedTokenForwarder(payable(lookAlike)).checkBeacon(address(this));
+        vm.expectRevert(BridgedTokenForwarder.BTF_NOT_DELEGATED.selector);
+        EssentialContract(lookAlike).owner();
+
+        bytes32 codeHash = keccak256(lookAlike.code);
+        assertFalse(_isRepositoryForwarder(lookAlike, vault), "look-alike accepted");
+        assertEq(keccak256(lookAlike.code), codeHash, "the comparison replaced the code it read");
+    }
+
+    /// @notice A genuine forwarder built for another vault fails the code comparison: its beacon
+    /// immutable differs. Needs no RPC.
+    function test_forwarderCodeCheck_rejectsAForwarderOfAnotherVault() external {
+        address vault = address(new Proposal0030GasMeter());
+        address otherVault = address(new Proposal0030GasMeter());
+        address forwarder = address(new BridgedTokenForwarder(otherVault));
+
+        assertTrue(_isRepositoryForwarder(forwarder, otherVault), "genuine forwarder rejected");
+        assertFalse(_isRepositoryForwarder(forwarder, vault), "another vault's forwarder accepted");
     }
 
     /// @notice A forwarder's vault is an immutable, so each script refuses the other chain.
