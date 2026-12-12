@@ -1,10 +1,8 @@
-//! `PrepareProposal`: authenticate the L1 witnesses, build a valid minimum proposal, then try
-//! to include optional transactions within the remaining time and size limits.
+//! `PrepareProposal`: authenticate the anchor and ask the EL to build from its pool.
 
 use std::future::Future;
 
 use crate::wire::{request, response};
-use alloy_consensus::Transaction;
 use alloy_primitives::Bytes;
 
 use super::{
@@ -17,8 +15,7 @@ use super::{
 };
 use crate::{
     engine::Engine,
-    envelope::{AnchorWitness, EtnaEnvelope, ForcedWitness},
-    forced::{self, ForcedContext, ForcedDecision, ForcedEntry},
+    envelope::{AnchorWitness, EtnaEnvelope},
     l1::{L1Error, L1Source, header_at, layout::inbox, verify_anchor_witness},
     metrics::{AbciMetrics, set_u64},
     rules,
@@ -26,19 +23,10 @@ use crate::{
     types::AnchorState,
 };
 
-/// Proposer policy: maximum encoded transaction bytes selected for a forced-first mixed
-/// candidate. The block size bound is checked separately.
-const MIXED_TX_SELECTION_BYTES: u64 = 128 * 1024;
-
-/// Leave time to return the encoded fallback before the enclosing preparation deadline.
-const PROPOSAL_RETURN_MARGIN: std::time::Duration = std::time::Duration::from_millis(10);
-
 /// What [`App::select_proposal`] settles before anything reads the EL.
 struct Selection {
     /// Which of the parent's signers the request's `local_last_commit` counts as committed.
     committed: Vec<bool>,
-    /// The own L1's finalized block number.
-    finalized: u64,
     /// The anchor witness, when the anchor moves or at `H0`.
     anchor: Option<AnchorWitness>,
     /// The anchor the block carries; the block's ruleset and stop are checked under it.
@@ -67,7 +55,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                         Err(rejection) => return Ok::<_, AbciError>(Err(rejection)),
                     };
                     if self.preparation_execution_parent_ready(state).await? {
-                        Ok(self.propose(state, &req, selection, prepare_deadline).await)
+                        Ok(self.propose(state, &req, selection).await)
                     } else {
                         Ok(Err(Rejection::LocalBlockMissing(state.last_height)))
                     }
@@ -115,52 +103,20 @@ impl<L: L1Source, E: Engine> App<L, E> {
         set_u64(AbciMetrics::l1_finality_lag(), finalized.saturating_sub(state.anchor.number));
         let n = self.anchor_to_propose(state, height, finalized, bft_secs).await?;
         let (anchor, anchor_state) = self.select_anchor(state, height, n, bft_secs).await?;
-        Ok(Selection { committed, finalized, anchor, anchor_state })
+        Ok(Selection { committed, anchor, anchor_state })
     }
 
     /// Builds the encoded envelope for `selection` once the committed parent is on the EL.
-    ///
-    /// A mandatory-only block (with any singleton skip evidence) is built first; optional
-    /// transactions are then tried within the remaining budget, falling back to the minimum.
     async fn propose(
         &self,
         state: &AppState,
         req: &request::PrepareProposal,
         selection: Selection,
-        prepare_deadline: tokio::time::Instant,
     ) -> Result<Bytes, Rejection> {
-        let Selection { committed, finalized, mut anchor, mut anchor_state } = selection;
+        let Selection { committed, anchor, anchor_state } = selection;
         self.check_selected_checkpoint(state, anchor.as_ref(), &anchor_state).await?;
         let params = &self.params;
         let height = req.height.value();
-        let bft_secs = unix_secs(req.time);
-        let index = state.forced_cursor;
-        let entry = if index < anchor_state.inbox.forced_inclusion_tail {
-            match self.forced_entry(&anchor_state, index).await {
-                Ok(entry) => Some(entry),
-                // CONS-3.3-4, FI-7.2-2: a kept anchor whose forced witness the own L1 cannot
-                // serve (e.g. pruned state) moves to the own finalized block.
-                Err(error @ (Rejection::L1(_) | Rejection::Timeout(_)))
-                    if anchor.is_none() &&
-                        finalized > state.anchor.number &&
-                        !error.requires_dependency_repair() =>
-                {
-                    tracing::info!(
-                        height,
-                        parent_anchor = state.anchor.number,
-                        finalized,
-                        %error,
-                        "no forced witness under the parent's anchor; moving the anchor"
-                    );
-                    (anchor, anchor_state) =
-                        self.choose_anchor(state, height, finalized, bft_secs).await?;
-                    Some(self.forced_entry(&anchor_state, index).await?)
-                }
-                Err(error) => return Err(error),
-            }
-        } else {
-            None
-        };
         self.prefetch_fallback_keys(state, &anchor_state).await?;
         let miss_bitmap = self.miss_bitmap(state, &committed).await?;
         let expected = expected_header(
@@ -175,154 +131,19 @@ impl<L: L1Source, E: Engine> App<L, E> {
         rules::check_anchor_freshness(
             expected.timestamp,
             anchor_state.timestamp,
-            state.timing.max_anchor_age,
+            state.max_anchor_age,
         )?;
-        let due = entry.as_ref().is_some_and(|entry| {
-            forced::is_due(
-                entry.proven.timestamp,
-                state.timing.forced_inclusion_delay,
-                anchor_state.timestamp,
-            )
-        });
-        let pre_due = entry.as_ref().filter(|_| !due).map(|entry| entry.proven);
-        let forced = if let Some(entry) = entry {
-            let tx = if due { self.forced_transaction(entry.proven).await? } else { Bytes::new() };
-            Some(ForcedWitness { index, entry: entry.witness, tx })
-        } else {
-            None
-        };
-        let context = ForcedContext {
-            cursor: state.forced_cursor,
-            anchor: &anchor_state,
-            delay: state.timing.forced_inclusion_delay,
-            inbox: params.inbox,
-            l2_chain_id: params.l2_chain_id,
-            block_gas_limit: params.block_gas_limit,
-        };
-        let canonical = forced.as_ref().and_then(|w| {
-            forced::decode_eligible(&w.tx, params.l2_chain_id, params.block_gas_limit)
-        });
-        // Complete the mandatory build first: a cancelled optional EL RPC may leave its build
-        // running.
-        let minimum_list =
-            protocol::shasta::encode_transactions(&canonical.iter().cloned().collect::<Vec<_>>());
-        let minimum = deadline(
-            "mandatory block build",
+        let block = deadline(
+            "engine block build",
             self.opts.engine_timeout,
             self.engine.build_block(
-                expected.parent_hash,
-                rules::payload_attributes(&expected, anchor_state.hash, Some(minimum_list)),
+                state.parent.hash,
+                rules::payload_attributes(&expected, anchor_state.hash, None),
             ),
         )
         .await?;
-        rules::check_header(&minimum.header, &expected).map_err(Rejection::BuiltHeader)?;
-        let minimum_decision = forced::check(
-            context,
-            forced.as_ref(),
-            minimum.transactions.first().map(|tx| tx.as_ref()),
-        )?;
-        // This build is the singleton probe: its empty result is the skip evidence.
-        if matches!(minimum_decision, ForcedDecision::NeedsSkip { .. }) &&
-            !minimum.transactions.is_empty()
-        {
-            return Err(crate::engine::forced::ForcedBuildError::Retained.into());
-        }
-        let minimum = encode_proposal(
-            EtnaEnvelope { block: minimum, anchor: anchor.clone(), forced: forced.clone() },
-            &minimum_decision,
-            req.max_tx_bytes,
-        )?;
-        let canonical = if matches!(minimum_decision, ForcedDecision::NeedsSkip { .. }) {
-            None
-        } else {
-            canonical.map(|tx| (tx, forced.as_ref().expect("pending witness").tx.len()))
-        };
-        let optional_deadline = prepare_deadline - PROPOSAL_RETURN_MARGIN;
-        let optional = async {
-            let canonical = if let Some(entry) = pre_due {
-                let budget =
-                    optional_deadline.saturating_duration_since(tokio::time::Instant::now()) / 4;
-                let early = self.pre_due_admission(entry, budget).await;
-                forced::decode_eligible(&early, params.l2_chain_id, params.block_gas_limit)
-                    .map(|tx| (tx, early.len()))
-            } else {
-                canonical
-            };
-            let tx_list = if let Some((transaction, tx_bytes)) = canonical {
-                let gas_limit = expected.gas_limit.saturating_sub(transaction.gas_limit());
-                let max_bytes = MIXED_TX_SELECTION_BYTES.saturating_sub(tx_bytes as u64);
-                let tail = if gas_limit == 0 || max_bytes == 0 {
-                    Vec::new()
-                } else {
-                    let selected = deadline(
-                        "pool selection",
-                        self.opts.engine_timeout,
-                        self.engine.pool_transactions(crate::engine::PoolSelection {
-                            beneficiary: expected.beneficiary,
-                            base_fee: expected.base_fee,
-                            gas_limit,
-                            max_bytes,
-                            min_tip: 0,
-                        }),
-                    )
-                    .await;
-                    // Validators judge only the block, so a failed selection costs only the tail.
-                    selected.unwrap_or_else(|error| {
-                        tracing::warn!(
-                            height,
-                            reason = error.label(),
-                            %error,
-                            "pool selection failed; proposing the forced transaction alone"
-                        );
-                        AbciMetrics::proposal_fallbacks()
-                            .with_label_values(&["pool_selection"])
-                            .inc();
-                        Vec::new()
-                    })
-                };
-                Some(protocol::shasta::encode_transactions(
-                    &std::iter::once(transaction).chain(tail).collect::<Vec<_>>(),
-                ))
-            } else {
-                None
-            };
-            let block = deadline(
-                "engine block build",
-                self.opts.engine_timeout,
-                self.engine.build_block(
-                    state.parent.hash,
-                    rules::payload_attributes(&expected, anchor_state.hash, tx_list),
-                ),
-            )
-            .await?;
-            rules::check_header(&block.header, &expected).map_err(Rejection::BuiltHeader)?;
-            let decision = forced::check(
-                context,
-                forced.as_ref(),
-                block.transactions.first().map(|tx| tx.as_ref()),
-            )?;
-            if matches!(decision, ForcedDecision::NeedsSkip { .. }) && decision != minimum_decision
-            {
-                // The mandatory build included this entry, so this omission cannot authorize a
-                // skip.
-                return Err(crate::engine::forced::ForcedBuildError::Retained.into());
-            }
-            encode_proposal(EtnaEnvelope { block, anchor, forced }, &decision, req.max_tx_bytes)
-        };
-        match tokio::time::timeout_at(optional_deadline, optional).await {
-            Ok(Ok(built)) => Ok(built),
-            Ok(Err(error)) if error.requires_dependency_repair() => Err(error),
-            failed => {
-                let reason = match failed {
-                    Ok(Err(error)) => error.to_string(),
-                    Err(_) => "optional work exhausted the preparation budget".into(),
-                    Ok(Ok(_)) => unreachable!("successful build handled above"),
-                };
-                tracing::warn!(height, %reason, "proposing the completed mandatory-only block");
-                AbciMetrics::proposal_fallbacks().with_label_values(&["optional_build"]).inc();
-                Ok(minimum)
-            }
-        }
+        rules::check_header(&block.header, &expected).map_err(Rejection::BuiltHeader)?;
+        encode_proposal(EtnaEnvelope { block, anchor }, req.max_tx_bytes)
     }
 
     /// The L1 block the next block anchors at (CONS-3.3-4).
@@ -344,7 +165,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if finalized <= parent.number {
             return Ok(parent.number);
         }
-        let max_age = state.timing.max_anchor_age;
+        let max_age = state.max_anchor_age;
         let timestamp = rules::block_timestamp(state.parent.timestamp, bft_secs, parent.timestamp);
         let serves = rules::check_anchor_freshness(timestamp, parent.timestamp, max_age).is_ok() &&
             rules::check_back_pressure(
@@ -407,19 +228,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(time)
     }
 
-    /// The anchor at L1 block `n`, selected and with its checkpoint ancestry checked.
-    async fn choose_anchor(
-        &self,
-        state: &AppState,
-        height: u64,
-        n: u64,
-        bft_secs: u64,
-    ) -> Result<(Option<AnchorWitness>, AnchorState), Rejection> {
-        let (witness, anchor) = self.select_anchor(state, height, n, bft_secs).await?;
-        self.check_selected_checkpoint(state, witness.as_ref(), &anchor).await?;
-        Ok((witness, anchor))
-    }
-
     /// The anchor at L1 block `n` with its witness when it moves or at `H0`, and the block's
     /// ruleset and stop checked under it. Reads only the own L1.
     async fn select_anchor(
@@ -468,28 +276,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let params = &self.params;
         let witness =
             if n != state.anchor.number || state.origin_height().checked_add(1) == Some(height) {
-                let known = if n == state.anchor.number {
-                    Some(state.anchor.clone())
-                } else {
-                    self.preparation_cache()
-                        .anchor
-                        .as_ref()
-                        .filter(|witness| witness.l1_header.number() == n)
-                        .and_then(|witness| verify_anchor_witness(witness, params.inbox).ok())
-                };
-                let witness = if let Some(known) =
-                    known.filter(|anchor| state.forced_cursor < anchor.inbox.forced_inclusion_tail)
-                {
-                    // Prefetch the entry proof in parallel; the chosen root still keys reuse.
-                    let (witness, _) = tokio::join!(
-                        self.anchor_witness(n),
-                        self.forced_entry(&known, state.forced_cursor),
-                    );
-                    witness?
-                } else {
-                    self.anchor_witness(n).await?
-                };
-                Some(witness)
+                Some(self.anchor_witness(n).await?)
             } else {
                 None
             };
@@ -500,22 +287,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         };
         let anchor = check_candidate_anchor(&state.chain_context(), params, height, &candidate)?;
         Ok((witness, anchor))
-    }
-
-    /// Attempts early inclusion within `budget`; the admission read may finish in the background.
-    async fn pre_due_admission(&self, entry: ForcedEntry, budget: std::time::Duration) -> Bytes {
-        let index = entry.index;
-        match tokio::time::timeout(budget, self.forced_transaction(entry)).await {
-            Ok(Ok(tx)) => tx,
-            Ok(Err(error)) => {
-                tracing::debug!(index, reason = error.label(), "pre-due admission unavailable");
-                Bytes::new()
-            }
-            Err(_) => {
-                tracing::debug!(index, "pre-due admission still pending");
-                Bytes::new()
-            }
-        }
     }
 
     /// The anchor witness at L1 block `n`.
@@ -556,18 +327,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
 }
 
 /// Encodes a proposal only if both the EL block and the complete CometBFT envelope fit.
-fn encode_proposal(
-    mut envelope: EtnaEnvelope,
-    decision: &ForcedDecision,
-    max_tx_bytes: i64,
-) -> Result<Bytes, Rejection> {
+fn encode_proposal(envelope: EtnaEnvelope, max_tx_bytes: i64) -> Result<Bytes, Rejection> {
     check_execution_size(&envelope.block)?;
-    if matches!(decision, ForcedDecision::Ordinary | ForcedDecision::Included(_)) &&
-        let Some(witness) = &mut envelope.forced
-    {
-        // The first transaction already proves inclusion; drop the duplicate bytes.
-        witness.tx = Bytes::new();
-    }
     let bytes = envelope.encode();
     if !i64::try_from(bytes.len()).is_ok_and(|len| len <= max_tx_bytes) {
         return Err(Rejection::Oversize { len: bytes.len(), max: max_tx_bytes });

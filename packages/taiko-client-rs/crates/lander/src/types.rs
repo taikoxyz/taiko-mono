@@ -173,10 +173,6 @@ pub struct LandingSnapshot {
     pub checkpoint_hash: B256,
     /// Checkpoint Comet hash from its landing record.
     pub checkpoint_comet_hash: B256,
-    /// Forced inclusion queue `head` (slot 281, bits 0–47).
-    pub forced_inclusion_head: u64,
-    /// Forced inclusion queue `tail` (slot 281, bits 48–95).
-    pub forced_inclusion_tail: u64,
     /// Authenticated genesis record.
     pub genesis: GenesisRecord,
     /// Configuration hash (slot 269).
@@ -447,9 +443,7 @@ impl PreparedBatch {
         };
         let parent = u48(self.input.parentHeight)?;
         let last = u48(self.input.lastHeight)?;
-        for value in [self.input.l1ReferenceBlockNumber, self.input.forcedInclusionHead] {
-            u48(value)?;
-        }
+        u48(self.input.l1ReferenceBlockNumber)?;
         if parent != self.snapshot.checkpoint_height ||
             parent >= last ||
             self.blocks.len() as u64 != last - parent

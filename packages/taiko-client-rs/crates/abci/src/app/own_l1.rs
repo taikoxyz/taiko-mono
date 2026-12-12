@@ -125,16 +125,6 @@ impl<L: L1Source> L1Source for OwnL1<L> {
     }
 
     /// Passed through.
-    async fn forced_transaction(
-        &self,
-        inbox: Address,
-        index: u64,
-        l1_block: u64,
-    ) -> Result<Bytes, L1Error> {
-        self.inner.forced_transaction(inbox, index, l1_block).await
-    }
-
-    /// Passed through.
     async fn storage_at(&self, address: Address, slot: B256, block: u64) -> Result<U256, L1Error> {
         self.inner.storage_at(address, slot, block).await
     }

@@ -293,7 +293,7 @@ impl ContractConsensus {
     pub async fn wait_for_height(&self, height: u64) -> Result<()> {
         wait_until(
             "real consensus height",
-            Duration::from_secs(120),
+            Duration::from_secs(120 + height),
             Duration::from_millis(100),
             || async {
                 self.check_apps()?;

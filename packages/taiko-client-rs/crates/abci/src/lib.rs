@@ -16,12 +16,10 @@ pub mod config;
 pub mod elsync;
 /// The execution-engine adapter (Engine API) and payload conversion for alethia-reth.
 pub mod engine;
-/// The CometBFT block envelope codec (`0x06 || rlp([block, anchor, forced])`).
+/// The CometBFT block envelope codec (`0x06 || rlp([block, anchor])`).
 pub mod envelope;
 /// Fallback key lists obtained by their hash from the own L1, and the Inbox ABI around them.
 pub mod fallback;
-/// Etna calldata forced inclusion: authenticated entry proofs and per-block classification.
-pub mod forced;
 /// The CometBFT genesis witness, its codec, and the `genesis.json` builder.
 pub mod genesis;
 /// L1 storage layout, EIP-1186 proof verification, Inbox witness decoding and the L1 source.
@@ -52,7 +50,7 @@ pub(crate) mod test_utils;
 mod proptests;
 
 /// `type(uint48).max`: the largest generation, L2 height and anchor L1 block number.
-pub use etna_core::params::UINT48_MAX;
+pub use etna_core::params::{MIN_MAX_ANCHOR_AGE, UINT48_MAX};
 /// Signing domain, consensus keys, `missBitmap`, staking layout and validator state, from
 /// etna-core.
 pub use etna_core::{domain, key, miss, staking, valstate};
@@ -64,8 +62,7 @@ pub use engine::{
     Engine, EngineError, PayloadVerdict, RpcEngine, block_from_payload, payload_from_block,
 };
 pub use envelope::{
-    AnchorWitness, ENVELOPE_VERSION, EnvelopeError, EtnaEnvelope, ExecutionBlock, ForcedWitness,
-    single_envelope,
+    AnchorWitness, ENVELOPE_VERSION, EnvelopeError, EtnaEnvelope, ExecutionBlock, single_envelope,
 };
 pub use genesis::{
     AppStateJson, BootstrapWitness, GenesisDoc, GenesisError, GenesisValidator, GenesisWitness,
@@ -90,6 +87,5 @@ pub use store::{
 };
 pub use switch::{SwitchOrigin, l2_signal_service_address};
 pub use types::{
-    AccountWitness, AnchorState, GenerationTiming, GenesisRecord, InboxFacts, OriginRecord,
-    ParentInfo, StorageProof,
+    AccountWitness, AnchorState, GenesisRecord, InboxFacts, OriginRecord, ParentInfo, StorageProof,
 };

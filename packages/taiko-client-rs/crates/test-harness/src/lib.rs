@@ -5,8 +5,7 @@
 //! CometBFT node (docker containers on a private network) plus one in-process `abci` app on its
 //! own OS thread and tokio runtime, so a test can stop and restart it ([`Devnet::app_stop`],
 //! [`Devnet::app_start`], [`Devnet::node_stop`]). A background fake lander advances only
-//! `lastCheckpoint`; scenarios plant forced inclusion entries
-//! ([`Planter::plant_forced_transaction`]) and stake through [`Staking`].
+//! `lastCheckpoint`. Scenarios stake through [`Staking`].
 //!
 //! [`Devnet::stop`] and dropping a [`Devnet`] remove the containers, the network and the
 //! temporary directories. A drop without a successful stop first prints each app's halt reason
@@ -40,16 +39,13 @@ pub use l1::{anvil_request, block_number, finalized_number, mine_l1_blocks, set_
 pub use l2::{
     DEV_KEY, anchor_of, dev_signer, extra_data_of, first_anchored_at, send_transfer, sign_transfer,
 };
-pub use planter::{InboxValues, NextBlock, PlantedEntry, Planter};
+pub use planter::{InboxValues, NextBlock, Planter};
 pub use signer::{
     init_signer_domains_log, init_signer_state, signer_binary, signer_domains_log, signer_hrs,
     supervisor_command, test_comet_manifest,
 };
 pub use staking::{
-    Bond, IEtnaStaking, Registration, STAKER_KEYS, Staking, StakingParams, registration_preimage,
-    staker,
+    Bond, IEtnaStaking, Registration, STAKER_KEYS, Staking, StakingParams, next_full_store,
+    registration_preimage, staker,
 };
 pub use wait::{Fatal, wait_until};
-
-/// Explicitly unavailable EL for tests that must never require execution evidence.
-pub mod unavailable_engine;

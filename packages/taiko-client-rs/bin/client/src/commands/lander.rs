@@ -2,7 +2,6 @@
 
 use std::{future::Future, sync::Arc, time::Duration};
 
-use abci::Engine;
 use alloy_provider::Provider;
 use clap::Parser;
 use lander::{
@@ -24,7 +23,7 @@ use crate::{
     flags::{common::ObservabilityArgs, lander::LanderArgs},
 };
 
-/// Independent lander with authenticated EL checking for forced transaction skips.
+/// Independent lander.
 #[derive(Parser, Clone, Debug)]
 #[command(about = "Runs the permissionless Etna lander with Raiko2 SGX or dummy (0x00) proofs")]
 pub struct LanderSubCommand {
@@ -37,7 +36,7 @@ pub struct LanderSubCommand {
 }
 
 impl LanderSubCommand {
-    /// Validate options, authenticate Engine capabilities, then drive the runner. Startup outages
+    /// Validate options, then drive the runner. Startup outages
     /// are retried; safety and configuration errors stop.
     pub async fn run(&self) -> Result<()> {
         let config = self.lander_flags.config()?;
@@ -69,36 +68,6 @@ impl LanderSubCommand {
         })
         .await?;
         super::bind_l1_chain_id(&mut params, expected_l1, actual_l1)?;
-        let engine = Arc::new(abci::RpcEngine::new(
-            config.l2_http.clone(),
-            config.l2_auth.clone(),
-            &config.jwt_secret,
-            config.timeouts.engine,
-        )?);
-        retry_bootstrap(config.poll_interval, retry_max_delay, || async {
-            tokio::time::timeout(config.timeouts.engine, engine.check_capabilities())
-                .await
-                .map_err(|_| {
-                    LanderError::Temporary(
-                        "startup engine_exchangeCapabilities timed out; check --l2.auth and \
-                         --jwt.secret"
-                            .into(),
-                    )
-                })?
-                .map_err(|error| {
-                    let message = format!(
-                        "startup engine_exchangeCapabilities on --l2.auth: {}; check the endpoint \
-                         and --jwt.secret",
-                        lander::error::engine_diagnostic(&error),
-                    );
-                    if error.is_retryable() {
-                        LanderError::Temporary(message)
-                    } else {
-                        LanderError::Configuration(message)
-                    }
-                })
-        })
-        .await?;
         let landing = Arc::new(RpcLandingSource::new(l1.clone(), l2, params.clone()));
         let snapshot =
             retry_bootstrap(config.poll_interval, retry_max_delay, || landing.snapshot()).await?;
@@ -154,8 +123,6 @@ impl LanderSubCommand {
                     limits: config.limits,
                     // The transaction manager builds the network sidecar.
                     mode: SidecarMode::Eip4844,
-                    engine,
-                    engine_timeout: config.timeouts.engine,
                     max_batch_blocks: deployment.max_batch_blocks,
                 },
             )?

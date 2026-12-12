@@ -1,11 +1,7 @@
 //! `PrepareProposal` → `ProcessProposal` round trips, and the helpers the
 //! proposal tests share: requests, crafted committed states and hand-built envelopes.
 
-use alloy_consensus::{
-    SignableTransaction, TxEnvelope, TxLegacy, proofs::ordered_trie_root_encoded,
-};
-use alloy_eips::eip2718::Encodable2718;
-use alloy_primitives::{Address, B256, Bytes, Signature, TxKind, U256, keccak256};
+use alloy_primitives::{B256, Bytes, U256, keccak256};
 use tendermint::{
     Hash, Time,
     abci::types::CommitInfo,
@@ -16,19 +12,17 @@ use tendermint::{
 use super::*;
 use crate::{
     app::validate::{self, Rejection, Validated},
-    envelope::{AnchorWitness, EtnaEnvelope, ForcedWitness},
-    forced::ForcedEntry,
+    envelope::{AnchorWitness, EtnaEnvelope},
     l1::verify_anchor_witness,
     rules,
     test_utils::{
-        InboxStorage, L1Call, commit_info, committed_block, extended_commit_info,
-        sample_transactions, simple_block, test_key,
+        L1Call, commit_info, committed_block, extended_commit_info, simple_block, test_key,
     },
     types::{AnchorState, ParentInfo},
 };
 
-/// CometBFT's default `max_tx_bytes` for the fixture's `block.max_bytes`.
-pub(super) const MAX_TX_BYTES: i64 = 22_020_096;
+/// Upper bound on proposal bytes in the fixture.
+pub(super) const MAX_TX_BYTES: i64 = crate::genesis::BLOCK_MAX_BYTES;
 
 /// The CometBFT address of the fixture's first origin fallback key.
 pub(super) fn proposer() -> account::Id {
@@ -145,7 +139,7 @@ pub(super) fn validate(
     validate::validate_block(
         &state.chain_context(),
         &app.params,
-        env,
+        env.clone(),
         next_height(app),
         bft_time(app),
         proposer(),
@@ -272,7 +266,7 @@ pub(super) fn hand_envelope(
     app: &App<MockL1, MockEngine>,
     anchor: Option<AnchorWitness>,
 ) -> EtnaEnvelope {
-    hand_built(app, anchor, None, 0)
+    hand_built(app, anchor, 0)
 }
 
 /// [`hand_envelope`] without a witness, its header carrying `miss_bitmap`.
@@ -280,24 +274,13 @@ pub(super) fn hand_envelope_with_bitmap(
     app: &App<MockL1, MockEngine>,
     miss_bitmap: u128,
 ) -> EtnaEnvelope {
-    hand_built(app, None, None, miss_bitmap)
+    hand_built(app, None, miss_bitmap)
 }
 
-/// As [`hand_envelope`], carrying `forced`, with the block built from `tx_list`.
-pub(super) fn hand_forced_envelope(
-    app: &App<MockL1, MockEngine>,
-    anchor: Option<AnchorWitness>,
-    forced: ForcedWitness,
-    tx_list: Bytes,
-) -> EtnaEnvelope {
-    EtnaEnvelope { forced: Some(forced), ..hand_built(app, anchor, Some(tx_list), 0) }
-}
-
-/// The envelope of [`hand_envelope`], built from `tx_list` when given, carrying `miss_bitmap`.
+/// Hand-built envelope with the given anchor and miss bitmap.
 pub(super) fn hand_built(
     app: &App<MockL1, MockEngine>,
     anchor: Option<AnchorWitness>,
-    tx_list: Option<Bytes>,
     miss_bitmap: u128,
 ) -> EtnaEnvelope {
     let state = app.state().expect("initialized");
@@ -317,71 +300,8 @@ pub(super) fn hand_built(
         miss_bitmap,
     )
     .expect("derivable header");
-    let attrs = rules::payload_attributes(&expected, anchor_state.hash, tx_list);
-    EtnaEnvelope { block: simple_block(state.parent.hash, &attrs), anchor, forced: None }
-}
-
-/// The EL transaction list of the entry [`plant_due_entry`] plants: [`sample_transactions`].
-pub(super) fn sample_tx_list() -> Bytes {
-    protocol::shasta::encode_transactions(&sample_transactions())
-}
-
-/// `env` with one more signed transaction appended and the transactions root recomputed.
-pub(super) fn with_extra_transaction(mut env: EtnaEnvelope) -> EtnaEnvelope {
-    let extra = TxLegacy {
-        chain_id: Some(167_001),
-        nonce: 9,
-        gas_price: 1_000_000_000,
-        gas_limit: 21_000,
-        to: TxKind::Call(Address::repeat_byte(0x33)),
-        value: U256::from(1),
-        input: Bytes::new(),
-    }
-    .into_signed(Signature::new(U256::from(1), U256::from(1), false));
-    let block = &mut env.block;
-    block.transactions.push(TxEnvelope::Legacy(extra).encoded_2718().into());
-    block.header.transactions_root = ordered_trie_root_encoded(&block.transactions);
-    env
-}
-
-/// Finalizes L1 block `number` with one entry of [`sample_transactions`] just due there;
-/// returns its admission bytes.
-pub(super) fn plant_due_entry(
-    fx: &Fixture,
-    l1: &MockL1,
-    number: u64,
-    inbox: InboxStorage,
-) -> Bytes {
-    let due = Fixture::l1_timestamp(number) - fx.timing.forced_inclusion_delay;
-    plant_entries(fx, l1, number, inbox, vec![(due, sample_transactions())]).remove(0)
-}
-
-/// Finalizes L1 block `number` with one queue entry per `(timestamp, transactions)`; returns
-/// each entry's admission bytes: its first transaction, or empty bytes.
-pub(super) fn plant_entries(
-    fx: &Fixture,
-    l1: &MockL1,
-    number: u64,
-    mut inbox: InboxStorage,
-    entries: Vec<(u64, Vec<TxEnvelope>)>,
-) -> Vec<Bytes> {
-    let mut blobs = Vec::with_capacity(entries.len());
-    for (index, (timestamp, transactions)) in (0..).zip(entries) {
-        let blob: Bytes =
-            transactions.first().map(|tx| tx.encoded_2718().into()).unwrap_or_default();
-        let tx_hash = keccak256(&blob);
-        l1.state().forced_transactions.insert((fx.params.inbox, index, number), blob.clone());
-        inbox.forced_inclusion_queue.push(ForcedEntry {
-            index,
-            tx_hash,
-            l1_block: number,
-            timestamp,
-        });
-        blobs.push(blob);
-    }
-    inbox.forced_inclusion_tail = inbox.forced_inclusion_queue.len() as u64;
-    fx.advance_l1(l1, number, &inbox);
-    blobs
+    let attrs = rules::payload_attributes(&expected, anchor_state.hash, None);
+    EtnaEnvelope { block: simple_block(state.parent.hash, &attrs), anchor }
 }
 
 #[tokio::test]
@@ -403,7 +323,6 @@ async fn round_trip_at_h0_carries_only_the_anchor_witness() {
     let (resp, req) = judge(&mut validator, &env).await;
     assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", validator.halt);
     let v = validator.verdicts.get(&req.hash).expect("the verdict is cached");
-    assert!(v.executed);
     assert_eq!(v.block, env.block);
     assert_eq!(v.anchor.number, fx.genesis.l1_0, "H_0 re-proves the genesis anchor L1_0");
     assert!(

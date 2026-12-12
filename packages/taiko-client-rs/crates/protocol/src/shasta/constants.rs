@@ -186,8 +186,6 @@ fn eip4396_base_fee_for_parent(
 
 /// Calculate the next EIP-4396 base fee from parent-header values.
 ///
-/// This mirrors alethia-reth's calculation while accepting raw values, so callers using the
-/// workspace's Alloy 1 header type do not need to depend on alethia-reth's Alloy 2 header trait.
 /// It uses [`SHASTA_BLOCK_TIME_TARGET`], the Shasta and Unzen rule.
 pub fn calculate_next_block_eip4396_base_fee_from_parent_values(
     parent_number: u64,

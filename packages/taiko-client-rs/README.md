@@ -43,12 +43,10 @@ asks the app's private control socket before every signature (see
   keys at power 1) and keeps the block store. Its mempool is disabled (`mempool.type = "nop"`): user
   transactions travel over the execution layer's devp2p, and the proposer's alethia-reth picks
   them from its own txpool.
-- **`taiko-client abci`** wraps each execution block, together with the L1 facts it consumes (an
-  L1 header plus EIP-1186 storage proofs of the Inbox, and the pending forced inclusion entry's
-  proof), into the CometBFT block. Validators check with their own L1 node that the anchored
-  header is canonical and final. `FinalizeBlock`, replay and block sync read no L1 state or
-  admission logs, apart from a fallback key list the node does not hold yet; for a block the node
-  never judged, they confirm its anchor header (see Restarts). After executing each block H,
+- **`taiko-client abci`** wraps an execution block and its optional anchor witness in a CometBFT
+  block. The witness contains the L1 header and EIP-1186 proofs of six Inbox slots. Validators
+  check that the anchor is canonical and final on their own L1 node. Replay may need to fetch
+  a missing fallback key list or confirm a previously unseen anchor. After executing each block H,
   `FinalizeBlock` decides the set that signs H + 2, from the `EtnaStaking` candidate snapshot in
   H's post-state, which it reads from alethia-reth, or else from the fallback key list H's anchor
   proves, and hands CometBFT the difference to the set that signs H + 1 as validator updates (spec
@@ -69,7 +67,7 @@ asks the app's private control socket before every signature (see
 | `crates/abci/`         | The ABCI++ application of the Etna PoS chain                                                                                      |
 | `crates/protocol/`     | Shared helpers: blob coder, mix hash, Etna `extraData`, EIP-4396 base fee                                                         |
 | `crates/rpc/`          | Engine API and JWT helpers                                                                                                        |
-| `crates/test-harness/` | Docker devnet (anvil, alethia-reth, CometBFT) and calldata admission fixtures                                                     |
+| `crates/test-harness/` | Docker devnet (anvil, alethia-reth, CometBFT)                                                                                     |
 | `tools/`               | `etna-signer` (the guarded signer, supervisor helpers and `etna-comet-import`, in Go) and `etna-el-import` (the EL import helper) |
 | `script/`              | Maintenance scripts (artifact generation, signer builds)                                                                          |
 | `tests/`               | The integration test entrypoint and the test JWT secret                                                                           |
@@ -179,20 +177,6 @@ implementation proofs at S for the proof backend.
 [Checkpoint import](docs/checkpoint-import.md) supports nonzero starts using a separately obtained
 offline EL dataset and the operator's original EL chainspec.
 
-## Forced inclusion
-
-Users submit a forced transaction as calldata with the Inbox's `saveForcedInclusion(bytes)`; spec
-section 7 (Forced inclusion) gives the rules for including or skipping it. For operators:
-
-- Proposers read each pending entry's admission event with exact-block `eth_getLogs` on
-  `--l1.http`, bounded by `--l1.timeout` and `--prepare.timeout`; keep old logs while entries stay
-  pending (see L1 node requirements). Forced inclusion uses no beacon endpoint.
-- Skipping a due eligible transaction needs a singleton Engine build on the parent's execution
-  state, so validators and landers need that history (see Execution layer state history).
-- Admission fees stay in the Inbox: neither `saveForcedInclusion` nor `land` pays the treasury.
-  Anyone may call `sweepProtocolFees()` to send the Inbox's balance to the deployment's protocol
-  treasury. L2 base fees and tips go to each block's proposer-selected beneficiary.
-
 ## Prerequisites
 
 - Rust toolchain (1.99 or later)
@@ -230,13 +214,9 @@ Serves the ABCI++ application to a CometBFT node.
 | `--metrics.enabled` / `.addr` / `.port` | `METRICS_*`            | Prometheus metrics server (default off, `0.0.0.0:9090`)                        |
 | `-v`, `--verbosity`                     | `VERBOSITY`            | Log level, 0 = error … 4 = trace (default 2); `RUST_LOG` overrides it          |
 
-Proposal preparation first builds and checks the size of a mandatory-only envelope. The
-execution block uses an explicit empty transaction list or a due, eligible forced transaction
-alone. This also establishes any legal singleton skip. Early inclusion of an entry that is not
-yet due and ordinary mempool work use the remaining preparation budget. If optional work times
-out or exceeds the size limit, the proposer returns the checked minimum envelope with its
-witnesses. Missing mandatory evidence or an over-budget mandatory build still prevents a
-proposal. Configure preparation and Comet propose deadlines for the target hardware.
+The proposer requests one pool build from alethia-reth. An empty block is valid. The builder
+limits the encoded block to 124,000 bytes and the app checks the entire proposal before returning
+it to CometBFT. Set the preparation deadline below CometBFT's propose deadline.
 
 The four timeouts accept 1 to 3600 seconds. The L2 chain id is read from `--l2.http` and
 selects the built-in chain parameters. Only the internal devnet (chain id `167001`) has Etna PoS
@@ -274,14 +254,13 @@ first landing is final in own L1, keep S's state and set a proof window of at le
 `unsettled_limit` blocks plus a margin, or point `--l2.http` at an archive endpoint.
 
 A safety halt (a committed block or the execution engine contradicting the app state) exits the
-process with status 2; investigate before restarting. Liveness pauses (anchor not final, anchor
-older than `maxAnchorAge`, back-pressure, a fallback key list the own L1 cannot serve
-(`fallback_keys_unavailable`), `EtnaStaking` words the own EL cannot serve
-(`el_state_unavailable`), a due forced inclusion event unavailable; spec section 8, Halts and
-recovery) keep the process running and CometBFT rounding; the ABCI query `/status` reports the
-head, generation, where the next two signing sets come from and, as `halt_reason`, the cause of
-the current liveness pause. A superseded generation is
-permanent. A proposal whose anchor shows a higher Inbox `recoveryGeneration` is refused and trust
+process with status 2. Investigate before restarting. An expired anchor or back-pressure can
+prevent a proposal or cause a validator to reject it. On an EL timeout, a dropped connection
+or a `SYNCING` response, `ProcessProposal` and `FinalizeBlock` both wait and retry. The local
+CometBFT node cannot process votes or advance rounds until the call returns. Query `/status`
+for the head, generation, the next two signing sets and the current `halt_reason`.
+
+A superseded generation is permanent. A proposal whose anchor shows a higher Inbox `recoveryGeneration` is refused and trust
 is revoked while the process keeps running. A decided block carrying such an anchor, or a startup
 or signer-session trust check finding a different generation, is a safety halt. Restart only
 under the new generation.
@@ -297,9 +276,12 @@ hash, and the set size. The Prometheus gauges `abci_signing_source{set}` (0 cand
 fallback) and `abci_fallback_reason{set,reason}` (1 for the current reason, all 0 while the
 candidate signs) cover both sets; `abci_candidate_total_stake` (base units, 0 at a generation's
 origin and while `minTotalStake` is 2^256 − 1) and `abci_min_total_stake` (base units, 0 at a
-generation's origin) follow the `after` set. Alert on the fallback keys signing and on the
-candidate's total stake nearing `minTotalStake`: an exit in block X can hand X + 3 to the
-fallback keys.
+generation's origin) follow the `after` set. Alert when the fallback keys sign or the candidate's
+total stake approaches `minTotalStake`. The staking contract refreshes the candidate at multiples
+of 128 and on each generation's first block. It retries a missed refresh on the next successful
+call. An exit in block X affects the first refresh F after X and can switch signers at F + 2.
+Each successful call still updates `snapshotHeight`, miss counts and live seats. A failed call at H
+leaves the previous height in storage and selects the fallback keys for H + 2.
 
 ### `lander`
 
@@ -308,19 +290,17 @@ every height under the staking rules as nodes do (the origin fallback keys for a
 first two blocks, the sets of p and p + 1 from its Comet node's archived `/validators` checked
 against header(p), and each later set from the verified `EtnaStaking` proof of the deciding
 block's post-state and its anchor's `minTotalStake` and fallback key list), checks every block's
-validator hashes, commit and `missBitmap` against them, authenticates execution/FI rules, and
+validator hashes, commit and `missBitmap` against them, checks execution headers, and
 submits `land(input, leaves, proof)` blob transactions. Proofs come from Raiko2 SGX
 ([below](#raiko2-sgx-proofs)) or, without `--raiko2.url`, from `DummyProofProvider`, which
 returns exactly `0x00` for a disposable devnet with an explicitly compatible dummy verifier.
 
-Required inputs are `--l1.http`, `--l2.http`, `--l2.auth`, `--jwt.secret`, `--comet.http`, a
-`--signing-key` file containing a hex key and `--max-blocks`. Landing pays the lander nothing:
-execution fees go to each block's beneficiary, and forced inclusion fees stay in the Inbox until
-`sweepProtocolFees()`.
+Supply `--l1.http`, `--l2.http`, `--comet.http`, a hex key file in `--signing-key` and
+`--max-blocks`. Landing pays no reward. Each block's beneficiary receives its base fees and tips.
 
 ```sh
 taiko-client lander --l1.http http://l1-node:8545 \
-  --l2.http http://localhost:8545 --l2.auth http://localhost:8551 --jwt.secret ./jwt.hex \
+  --l2.http http://localhost:8545 \
   --comet.http http://localhost:26657 --chain-config ./chain.toml \
   --signing-key ./lander.key \
   --min-blocks 32 --max-blocks 64 --max-batch-wait 300 \
@@ -367,14 +347,12 @@ endpoint.
 
 `--chain-config` uses the same authenticated parameters as ABCI. L1 identity is read as full
 uint256 from the actual endpoint; an explicit `l1_chain_id` must match. L2 IDs above uint64 are
-rejected, never truncated. `--engine.timeout`, `--rpc.timeout` and `--proof.timeout` accept
-1–3600 seconds. Defaults are respectively 30, 30 and 300. `--poll.interval` is milliseconds
+rejected, never truncated. `--rpc.timeout` and `--proof.timeout` accept
+1–3600 seconds and default to 30 and 300 seconds. `--poll.interval` is in milliseconds
 (default 1000); it also paces receipt and Raiko2 task polling.
 
-Engine/JWT access is required for historical singleton skip checks. Startup checks Engine
-capabilities before anything is sent. Temporary endpoint failures retry with bounded backoff and
-remain signal-cancellable; unsupported capabilities and malformed replies stop. Logs identify
-failed endpoints without exposing credentials or upstream response bodies.
+Temporary endpoint failures retry with bounded backoff. Malformed replies stop the lander.
+Logs identify failed endpoints without exposing credentials or upstream response bodies.
 
 The public blob payload carries execution blocks only (spec section 5.2, Blob payload). The
 `land` input and statement are spec section 6.1 (land). At startup and for each batch the lander
@@ -433,10 +411,8 @@ resubmitted, since Raiko2 answers it with the cancelled task: from that checkpoi
 rebuilds at most once per 32 L1 blocks and proves only a batch whose statement none of its
 cancelled requests had, as after the finalized reference moves.
 
-Raiko2's current SGX profile proves a range only when it consumes no forced inclusion and the
-forced-inclusion queue holds nothing past the range's cursor at every anchor it covers, and only
-from S = 0: a first batch from a nonzero S needs its switching profile. The lander checks this
-before submitting and stops on a batch outside it, which Raiko2 would fail on every attempt.
+The lander's SGX profile requires S = 0 for a first batch. A nonzero S needs a switching
+profile. The prover must support the 17-word landing statement and current envelope format.
 
 An authenticated unsupported ruleset pauses preparation until the software is upgraded. The
 log reports `software upgrade required`, and
@@ -495,11 +471,10 @@ each at voting power 1, in ascending order: `abci-genesis` obtains that list at 
 block by its hash (`getFallbackKeys()` there, or else the list's `FallbackKeysUpdated` log at or
 below it), and `InitChain` accepts the validators only when their list hashes to the origin
 record's `fallbackKeysHash`. Genesis verification also checks the configuration hash in Inbox slot
-269 against the built-in L2 chain id, `EtnaStaking` proxy and U. Generation 0's forced inclusion
-delay and `maxAnchorAge` are the fifth word of its origin record, the word Inbox slot 282 held at
-the start write; a zero delay or `maxAnchorAge < 1152` is refused. Every block of a generation is
-checked with its own origin record's two values, never with slot 282, which an Inbox upgrade may
-rewrite: a rewritten value applies only from the next origin record, written by `recover`.
+269 against the built-in L2 chain id, `EtnaStaking` proxy and U. Each generation uses the
+`maxAnchorAge` in its origin record's fifth word. The start write or recovery copies that value
+from slot 282. It must be at least 1152 seconds. A later change to slot 282 takes effect at the
+next recovery.
 
 | Flag             | Description                                                                    |
 | ---------------- | ------------------------------------------------------------------------------ |
@@ -837,8 +812,7 @@ committing those values to the Inbox.
   outage would leave every later L1 read failing until a restart.
 - **Every node** reads L1 headers and the `finalized` block from its own L1 node to check that
   anchored L1 headers are canonical and final, and obtains the fallback key lists the anchors
-  prove (below). Proposers also need exact-block historical admission logs for pending forced
-  entries.
+  prove (below).
 - **Validators** also build proposals, so their L1 node must serve `eth_getProof` (EIP-1186) of
   the Inbox at its own `finalized` block, which a proposal proves when its anchor moves.
 - **Fallback key lists.** Every node, the lander, `abci-genesis`, `abci-recover prepare` and
@@ -862,9 +836,6 @@ committing those values to the Inbox.
   app re-encodes the header from `eth_getBlockByNumber`, which works only while it knows every
   header field: after the next L1 fork that adds one, proposals fail with an error naming the
   unknown fields until the namespace is enabled.
-- **Proposers** fetch calldata admission events from `--l1.http` using exact-block `eth_getLogs`.
-  Keep old logs available for still-pending queue entries; no FI expiry permits deleting them.
-  Voters and cold replay use envelope-carried bytes and proofs instead of fetching admission logs.
 - `abci-genesis` reads the initialization block and the origin fallback key list there; a node
   without that block's state gives the list from its `FallbackKeysUpdated` log instead.
 
@@ -974,26 +945,8 @@ CONS-3.4.
   tag, so the EL must serve the state of its head and the block below it. An EL error or an
   unknown block is a liveness pause (`el_state_unavailable`); a malformed reply is a safety halt.
   A staking address that holds no account reads as zero words, so the fallback keys sign.
-- Cold replay judges each decided block from its authenticated parent. Inclusion and ineligible-byte
-  skips need no singleton build. A due eligible entry absent from position zero requires a
-  historical singleton and therefore the parent's execution state. Landers need the same history
-  when authenticating eligible-transaction skips in decided batches.
-- Keep the pinned alethia-reth behavior that processes payload attributes on historical canonical
-  parents (`TaikoChainSpec::is_optimism() == true`). Leave
-  `--engine.allow-unwind-canonical-header` disabled (the default): enabling it can rewind the shared
-  canonical head. The lander checks the candidate parent's numeric canonical hash before probing;
-  this guard is not an atomic lock against concurrent reorgs. ABCI supplies its committed-parent
-  context without an equivalent numeric lookup. Neither path submits or forkchoices the singleton
-  result. Engine builds are not universally read-only, especially on noncanonical parents.
-- Retain execution state over the entire replay/landing distance, or use an archive node. A later
-  snapshot may lack the required old state. Retryable unavailable-build RPC errors are
-  non-consuming and logged with `method="forced_skip_probe"`; the `reason` diagnostic
-  includes the parent number/hash and a qualified historical-state hint. A generic internal RPC
-  error does not confirm pruning. Unknown payload IDs (`-38001`) restart the build to obtain a
-  fresh ID. When state becomes available, retry resumes without advancing the cursor prematurely.
-  Nonretryable Engine build failures stop through the safety-halt path, whose log uses
-  `reason="forced_skip_probe"`. Restore the required state/history before restarting a
-  halted app and CometBFT.
+- Keep the state needed for replay and the lander's historical staking proofs. Leave
+  `--engine.allow-unwind-canonical-header` disabled to protect the canonical head.
 
 ## Development
 
@@ -1006,7 +959,7 @@ just clippy     # doc lints on library code, then every target with -D warnings
 ### Tests
 
 The [client conformance vectors](crates/abci/tests/fixtures/etna_conformance/README.md) hold
-model regressions (`forced_step`, `block_rules`, `block_size`), which establish no conformance
+model regressions (`block_rules`, `block_size`), which establish no conformance
 to the latest Etna specification, and two client-owned families transcribed from the
 specification, `miss_bitmap` and `candidate`, which run the client's `missBitmap` derivation and
 signing-set decision; the fixture README records their provenance. Staking contract vectors
@@ -1023,12 +976,8 @@ belong to the contract harness.
 - `just test` runs the serial Docker integration scenarios in `crates/abci/tests`,
   `crates/lander/tests`, `crates/test-harness/tests` and `bin/client/tests`. ABCI scenarios cover single validator,
   anchor finality, restart and lost-state replay, back-pressure, generation
-  bump, calldata inclusion, ineligible-byte skips, canonical skips, and unavailable-history
-  retry/recovery, plus an L1 finality stall that pauses and resumes L2. The history test emulates
-  the source-backed unavailable-build RPC shape through a delegating Engine adapter; it does not
-  actually prune Reth state. Lander scenarios cover actual Inbox blob
-  transactions, multi-block batching, four native validators with ordinary and forced
-  transactions, 100% beneficiary fees, FI fees swept to the treasury, dummy
+  bump and an L1 finality stall that pauses and resumes L2. Lander scenarios cover actual Inbox
+  blob transactions, multi-block batching, four native validators, beneficiary fees, dummy
   0x00 landing, signer timeout recovery and offline catchup with retained HRS and Comet block
   IDs at or above the committed anchor's checkpoint,
   execution-DA replay, permissionless overlap races,
@@ -1107,7 +1056,7 @@ Generated binding sources must not be edited or formatted manually.
 `just check-lander-artifacts` (the CI job "Lander artifacts") runs it on the pinned revision in a
 temporary git worktree, regenerates both the Etna artifacts and legacy bindings, and fails unless
 every generated file equals the committed one.
-Regenerate test-only `InboxSetter`, `ZkGasFixture` and `FeeRoutingFixture` artifacts with
+Regenerate test-only `InboxSetter` and `FeeRoutingFixture` artifacts with
 `script/gen_test_harness_artifacts.sh`; given an alethia-reth checkout at the pinned revision and
 a taiko-mono checkout at `PINNED_REVISION`
 (`script/gen_test_harness_artifacts.sh /path/to/alethia-reth /path/to/taiko-mono`), it also

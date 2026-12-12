@@ -27,7 +27,7 @@ dependencies = [
 [[package]]
 name = "alethia-reth-chainspec"
 version = "1.5.1"
-source = "git+https://github.com/taikoxyz/alethia-reth?rev=7811db14abd555119b006b09d17ad8bd4f8a8747#7811db14abd555119b006b09d17ad8bd4f8a8747"
+source = "git+https://github.com/taikoxyz/alethia-reth?rev=314b17a945db874057ec8d57039762071a52d82e#314b17a945db874057ec8d57039762071a52d82e"
 dependencies = [
  "alethia-reth-primitives",
  "alloy-chains",
@@ -50,7 +50,7 @@ dependencies = [
 [[package]]
 name = "alethia-reth-primitives"
 version = "1.5.1"
-source = "git+https://github.com/taikoxyz/alethia-reth?rev=7811db14abd555119b006b09d17ad8bd4f8a8747#7811db14abd555119b006b09d17ad8bd4f8a8747"
+source = "git+https://github.com/taikoxyz/alethia-reth?rev=314b17a945db874057ec8d57039762071a52d82e#314b17a945db874057ec8d57039762071a52d82e"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",

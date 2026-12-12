@@ -53,7 +53,6 @@ type Config struct {
 	SP1ProofPercentage            uint64
 	ForceSGXProof                 bool
 	SGXRethCompanionProof         bool
-	ZkOnlyProofs                  bool
 }
 
 // NewConfigFromCliContext creates a new config instance from command line flags.
@@ -96,7 +95,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		return nil, fmt.Errorf("--%s is required", flags.RaikoHostEndpoint.Name)
 	}
 
-	zkOnlyProofs := c.Bool(flags.ZkOnlyProofs.Name)
 	sgxRethCompanionProof := c.Bool(flags.SGXRethCompanionProof.Name)
 	if sgxRethCompanionProof && c.Bool(flags.ForceSGXProof.Name) {
 		return nil, fmt.Errorf(
@@ -105,8 +103,13 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 			flags.ForceSGXProof.Name,
 		)
 	}
+	// A zero-sized proof buffer rejects every write, so no proof would ever be submitted.
+	zkvmBatchSize := c.Uint64(flags.ZKVMBatchSize.Name)
+	if zkvmBatchSize == 0 {
+		return nil, fmt.Errorf("--%s must be greater than zero", flags.ZKVMBatchSize.Name)
+	}
 	sp1ProofPercentage := c.Uint64(flags.SP1ProofPercentage.Name)
-	if err := validateSP1ProofPercentage(sp1ProofPercentage, c.Uint64(flags.ZKVMBatchSize.Name)); err != nil {
+	if err := validateSP1ProofPercentage(sp1ProofPercentage, zkvmBatchSize); err != nil {
 		return nil, err
 	}
 
@@ -146,7 +149,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		SP1ProofPercentage:     sp1ProofPercentage,
 		ForceSGXProof:          c.Bool(flags.ForceSGXProof.Name),
 		SGXRethCompanionProof:  sgxRethCompanionProof,
-		ZkOnlyProofs:           zkOnlyProofs,
 		RPCTimeout:             c.Duration(flags.RPCTimeout.Name),
 		ProveBatchesGasLimit:   c.Uint64(flags.TxGasLimit.Name),
 		LocalProposerAddresses: localProposerAddresses,
@@ -157,7 +159,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 			l1ProverPrivKey,
 			c,
 		),
-		ZKVMProofBufferSize:       c.Uint64(flags.ZKVMBatchSize.Name),
+		ZKVMProofBufferSize:       zkvmBatchSize,
 		ForceBatchProvingInterval: c.Duration(flags.ForceBatchProvingInterval.Name),
 		ProofPollingInterval:      c.Duration(flags.ProofPollingInterval.Name),
 	}, nil

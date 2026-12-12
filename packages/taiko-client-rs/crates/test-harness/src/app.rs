@@ -77,22 +77,6 @@ impl AppNode {
         )?)
     }
 
-    /// Loads a caller-owned store with real L1 and the given Engine adapter. No anchor hold:
-    /// otherwise a fresh app's first proposal would keep the parent's anchor (proposer policy).
-    pub(crate) fn detached_app<E: Engine>(
-        &self,
-        store: Store,
-        engine: E,
-    ) -> Result<App<RpcL1Source, E>> {
-        ensure!(!self.is_running(), "stop the live app before detached ABCI requests");
-        let opts = AppOptions { anchor_hold: Duration::ZERO, ..test_options() };
-        let l1 = RpcL1Source::new(connect_http_with_timeout(
-            self.config.l1_http.clone(),
-            http_timeout_for(opts.l1_timeout),
-        ));
-        Ok(App::new(l1, engine, self.config.params.clone(), store, opts)?)
-    }
-
     /// The host port it listens on.
     pub(crate) fn port(&self) -> u16 {
         self.config.port

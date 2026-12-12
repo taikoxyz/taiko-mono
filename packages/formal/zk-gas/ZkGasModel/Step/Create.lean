@@ -30,22 +30,23 @@ def initcodeWordGas : Nat := 2
 /-- `create` (`gas::CREATE`): the base of CREATE and CREATE2. -/
 def createGas : Nat := 32000
 
-/-- Step 3 of `createStep` for a length `len` below 2^64 at `offset`, with `gas` left: a zero
-length charges nothing and checks no offset. Otherwise a length above `maxInitcodeSize` halts
-with `CreateInitCodeSizeLimit` (`:52`), keeping the gas; then 2 gas per initcode word
-(`initcode_cost`, `gas_params.rs:660`, `:55`), whose shortfall spends all gas; then the offset
-check (`:61`) and the resize to offset + length (`:62-64`), which keep the gas. The step's halt,
-or the gas left. -/
-def createInitcode (pre : Pre) (gas offset len : Nat) : Except String (StepResult ⊕ Nat) := do
+/-- Step 3 of `createStep` on build `t` for a length `len` below `usizeBound t` at `offset`, with
+`gas` left: a zero length charges nothing and checks no offset. Otherwise a length above
+`maxInitcodeSize` halts with `CreateInitCodeSizeLimit` (`:52`), keeping the gas; then 2 gas per
+initcode word (`initcode_cost`, `gas_params.rs:660`, `:55`), whose shortfall spends all gas; then
+the offset check (`:61`) and the resize to offset + length (`:62-64`), which keep the gas. The
+step's halt, or the gas left. -/
+def createInitcode (t : Target) (pre : Pre) (gas offset len : Nat) :
+    Except String (StepResult ⊕ Nat) := do
   if len = 0 then return .inr gas
   if len > maxInitcodeSize then
     return .inl (haltKeeping gas .create_family_initcode_above_limit_preserve)
   let cost := wordCost initcodeWordGas len
   if gas < cost then return .inl (haltSpendingAll .create_family_initcode_word_cost_oog_spend_all)
   let gas := gas - cost
-  if offset ≥ usizeBound then
+  if offset ≥ usizeBound t then
     return .inl (haltKeeping gas .create_family_offset_above_u64_preserve_after_initcode)
-  match ← expandMemory pre gas offset len with
+  match ← expandMemory t pre gas offset len with
   | none => return .inl (haltKeeping gas .create_family_memory_oog_preserve_after_initcode)
   | some left => return .inr left
 
@@ -73,13 +74,14 @@ def createBase (pre : Pre) (gas len : Nat) (create2 : Bool) : StepResult ⊕ Nat
    (`createInitcode`).
 4. The salt of CREATE2 and the base and hashing cost (`createBase`).
 5. The step opens its frame, forwarding all but one 64th of the gas left (`:150-152`). -/
-def createStep (pre : Pre) (gas : Nat) (create2 : Bool) : Except String StepResult := do
+def createStep (t : Target) (pre : Pre) (gas : Nat) (create2 : Bool) :
+    Except String StepResult := do
   if pre.static then return haltKeeping gas .create_family_static_frame_halt_preserve
   if pre.stackLen < 3 then return haltKeeping gas .create_family_underflow_preserve
   let offset ← stackItem pre 1
   let len ← stackItem pre 2
-  if len ≥ usizeBound then return haltKeeping gas .create_family_size_above_u64_preserve
-  match ← createInitcode pre gas offset len with
+  if len ≥ usizeBound t then return haltKeeping gas .create_family_size_above_u64_preserve
+  match ← createInitcode t pre gas offset len with
   | .inl r => return r
   | .inr gas =>
     match createBase pre gas len create2 with

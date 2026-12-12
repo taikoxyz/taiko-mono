@@ -48,11 +48,6 @@ impl AbciMetrics {
         &METRICS.process_rejected
     }
 
-    /// `abci_proposal_fallbacks_total{reason}`: proposals built in a reduced form.
-    pub fn proposal_fallbacks() -> &'static IntCounterVec {
-        &METRICS.proposal_fallbacks
-    }
-
     /// `abci_process_seconds`: `ProcessProposal` latency.
     pub fn process_seconds() -> &'static Histogram {
         &METRICS.process_seconds
@@ -170,8 +165,6 @@ struct Metrics {
     process_accepted: IntCounter,
     /// See [`AbciMetrics::process_rejected`].
     process_rejected: IntCounterVec,
-    /// See [`AbciMetrics::proposal_fallbacks`].
-    proposal_fallbacks: IntCounterVec,
     /// See [`AbciMetrics::process_seconds`].
     process_seconds: Histogram,
     /// See [`AbciMetrics::finalize_seconds`].
@@ -220,16 +213,6 @@ static METRICS: Lazy<Metrics> = Lazy::new(|| Metrics {
     process_rejected: register(
         IntCounterVec::new(
             Opts::new("abci_process_rejected_total", "ProcessProposal REJECT answers by reason"),
-            &["reason"],
-        )
-        .expect("valid counter vector options"),
-    ),
-    proposal_fallbacks: register(
-        IntCounterVec::new(
-            Opts::new(
-                "abci_proposal_fallbacks_total",
-                "PrepareProposal blocks built in a reduced form, by reason",
-            ),
             &["reason"],
         )
         .expect("valid counter vector options"),
@@ -334,7 +317,6 @@ mod tests {
     fn init_registers_every_series() {
         AbciMetrics::init();
         AbciMetrics::process_rejected().with_label_values(&["envelope"]).inc();
-        AbciMetrics::proposal_fallbacks().with_label_values(&["checkpoint_conflict"]).inc();
         AbciMetrics::signing_source().with_label_values(&["next"]).set(1);
         AbciMetrics::fallback_reason().with_label_values(&["next", "stale_snapshot"]).set(1);
         let names: Vec<String> =
@@ -344,7 +326,6 @@ mod tests {
             "abci_proposals_placeholder_total",
             "abci_process_accepted_total",
             "abci_process_rejected_total",
-            "abci_proposal_fallbacks_total",
             "abci_process_seconds",
             "abci_finalize_seconds",
             "abci_head",

@@ -18,7 +18,6 @@ fn nonlanded_and_other_generation_are_candidate_errors() {
             height: 12,
             parent_height: 0,
             generation: 1,
-            forced_cursor: 0,
             el_hash: B256::ZERO,
             comet_hash: B256::ZERO,
         },
@@ -26,7 +25,6 @@ fn nonlanded_and_other_generation_are_candidate_errors() {
             height: 12,
             parent_height: 6,
             generation: 0,
-            forced_cursor: 0,
             el_hash: B256::repeat_byte(1),
             comet_hash: B256::repeat_byte(2),
         },
@@ -123,9 +121,6 @@ impl L1Source for OwnL1 {
     ) -> Result<AccountWitness, L1Error> {
         Ok(self.0.import_witness(address, slots, number))
     }
-    async fn forced_transaction(&self, _: Address, _: u64, _: u64) -> Result<Bytes, L1Error> {
-        panic!("pre-s FI acquisition forbidden")
-    }
     async fn storage_at(&self, _: Address, _: B256, _: u64) -> Result<U256, L1Error> {
         panic!("unproven storage discovery forbidden during import")
     }
@@ -191,13 +186,12 @@ async fn import_accepts_preimage_for_s_minus_1() {
     assert_eq!(imported.state().parent_signers, fx.val_states[&5].current.entries);
 }
 
-/// Package schemas 1 to 3 are refused before anything is authenticated; schema 4 imports.
 #[tokio::test]
-async fn package_schemas_before_4_are_refused() {
+async fn import_refuses_other_package_schemas() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
     let honest = import_package(&fx, 6).await;
-    assert_eq!(IMPORT_SCHEMA, 4);
-    for schema in [1, 2, 3, 5] {
+    assert_eq!(IMPORT_SCHEMA, 5);
+    for schema in [1, 2, 3, 4, 6] {
         let old = ImportPackage { schema, ..honest.clone() };
         let result =
             authenticate_import(&old, frames(&fx, 6).into_iter(), &fx.params, &OwnL1(fx.clone()))
@@ -1012,28 +1006,6 @@ async fn landed_terminal_with_malformed_envelope_halts() {
     );
 }
 
-#[tokio::test]
-async fn restores_landed_fi_cursor_without_historical_fi_acquisition_or_trials() {
-    let fx = std::sync::Arc::new(Fixture::with_forced(
-        6,
-        6,
-        crate::test_utils::consensus_mpt::ForcedPlan {
-            delay: 1,
-            entries: vec![(10, 10)],
-            consume_at: vec![3],
-            ..Default::default()
-        },
-    ));
-    let package = import_package(&fx, 6).await;
-    let imported =
-        authenticate_import(&package, frames(&fx, 6).into_iter(), &fx.params, &OwnL1(fx.clone()))
-            .await
-            .unwrap();
-    assert_eq!(imported.state().forced_cursor, 1);
-    assert_eq!(imported.state().anchor.inbox.forced_inclusion_head, 0);
-    assert_eq!(imported.state().parent.hash, fx.headers[&6].hash_slow());
-}
-
 #[test]
 fn metadata_and_frame_schemas_reject_unknown_fields() {
     let fixture = Fixture::new(0, 0);
@@ -1644,9 +1616,6 @@ impl L1Source for RecedesAfterRecoveryCheck {
         self.proof_read.store(true, std::sync::atomic::Ordering::SeqCst);
         self.own.account_witness(address, slots, n).await
     }
-    async fn forced_transaction(&self, a: Address, i: u64, n: u64) -> Result<Bytes, L1Error> {
-        self.own.forced_transaction(a, i, n).await
-    }
     async fn storage_at(&self, a: Address, s: B256, n: u64) -> Result<U256, L1Error> {
         self.own.storage_at(a, s, n).await
     }
@@ -1711,9 +1680,6 @@ impl L1Source for BeforeDeployment {
                 .map(|slot| abci::StorageProof { slot: *slot, value: U256::ZERO, proof: vec![] })
                 .collect(),
         })
-    }
-    async fn forced_transaction(&self, a: Address, i: u64, n: u64) -> Result<Bytes, L1Error> {
-        self.own.forced_transaction(a, i, n).await
     }
     async fn storage_at(&self, a: Address, s: B256, n: u64) -> Result<U256, L1Error> {
         self.own.storage_at(a, s, n).await

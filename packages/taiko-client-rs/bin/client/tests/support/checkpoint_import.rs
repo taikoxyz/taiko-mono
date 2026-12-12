@@ -100,11 +100,10 @@ async fn cli(base: &Path, tag: &str, args: &[String]) -> Result<Value> {
     Ok(serde_json::from_slice(&out.stdout)?)
 }
 
-/// Root A: SIGKILL mid-EL-install, rerun, restart (DATA-5.4-5/6). Root B drives ABCI by hand
-/// (FI skip, cold replay, missing-parent halt), so stock Comet cannot share its store.
+/// SIGKILL mid-EL-install, rerun and restart (DATA-5.4-5/6).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
-async fn checkpoint_import_latest_full_node_restarts_forced_skips_and_retries() -> Result<()> {
+async fn checkpoint_import_latest_full_node_restarts_and_retries() -> Result<()> {
     scenario(Scenario::Latest).await
 }
 
@@ -116,7 +115,7 @@ async fn checkpoint_import_older_validator_signs_proposes_and_lands() -> Result<
     scenario(Scenario::Older).await
 }
 
-/// Keys 1 to 3 bond so the candidate signs from X + 3 (X: last registration); s lands past it.
+/// Keys 1 to 3 bond and start signing two blocks after the next full store. The checkpoint follows.
 /// Raising `minTotalStake` to 2^256 − 1 at H hands H + 2 back to the fallback keys. Key 0 holds
 /// no seat, so its snapshot downtime costs no stake.
 #[tokio::test(flavor = "multi_thread")]
@@ -144,8 +143,14 @@ async fn scenario(kind: Scenario) -> Result<()> {
     test_harness::init_tracing();
     // Four validators keep a quorum while validator 0 stops.
     let count = if matches!(kind, Scenario::Older | Scenario::AcrossSwitch) { 4 } else { 1 };
-    // U = 6 holds the source at s, so both FI entries come due after s.
-    let unsettled = if kind == Scenario::Latest { 6 } else { 120 };
+    // Hold the source at s for Latest. AcrossSwitch first lands after the store at 128,
+    // then back-pressure moves the anchor to pick up the new minimum.
+    let unsettled = match kind {
+        Scenario::Latest => 6,
+        Scenario::Older => 64,
+        Scenario::AcrossSwitch => 160,
+        _ => 120,
+    };
     let f = ContractFixture::deploy_config(count, unsettled).await?;
     set_interval_mining(&f.anvil.provider, 1).await?;
     if kind == Scenario::AcrossSwitch {
@@ -183,7 +188,6 @@ async fn latest(f: &ContractFixture, c: &mut ContractConsensus, commands: &Comma
         land(f, c, commands, s - unsettled).await?;
     }
     c.wait_for_height(s).await?;
-    forced::enqueue(f).await?;
     land(f, c, commands, s).await?;
     let blocks = source_blocks(&c.cmt, s).await?;
     let genesis = c.comet_home(0).canonicalize()?.join("config/genesis.json");
@@ -196,7 +200,6 @@ async fn latest(f: &ContractFixture, c: &mut ContractConsensus, commands: &Comma
     };
     let x =
         import_fixture(f, c, commands, &base, &blocks, &c.comet_home(0), &c.cmt, export).await?;
-    // The source decides both FI skips (s + 1, s + 2) before its only validator stops.
     c.wait_for_height(s + 3).await?;
     c.stop_node(0).await?;
     let hrs = c.signing_state_path(0);
@@ -214,20 +217,19 @@ async fn latest(f: &ContractFixture, c: &mut ContractConsensus, commands: &Comma
     );
     // A lost acknowledgement.
     ensure!(import(f, commands, &x, &a, "import-a-again").await? == ready);
-    let b = base.join("import-b");
-    ensure!(import(f, commands, &x, &b, "import-b").await? == ready);
     ensure!(signer()? == original, "the import changed HRS or WAL");
     c.restart_node(0).await?;
     let run = Follow { s, target: s, generation: 0, floor: Some(s), restart: true };
-    follow(f, c, commands, &x, &a, run).await?;
-    forced::replay(f, c, commands, &x, &b, s).await
+    follow(f, c, commands, &x, &a, run).await
 }
 
 async fn older(f: &ContractFixture, c: &mut ContractConsensus, commands: &Commands) -> Result<()> {
     let base = commands.dir.path().canonicalize()?;
     let stock = base.join("stock-state");
     let s = capture_stock_state(c, 5, &stock).await? + 1;
-    let target = s + 6;
+    // At U + 1 the anchor must advance past s - 1. Landing U gives the imported signer
+    // another U heights before the next stall.
+    let target = f.params.unsettled_limit;
     c.wait_for_height(s).await?;
     // The query answers the raw preimage, not the checksummed sidecar.
     let query = format!("/val_state/{}", s - 1);
@@ -244,6 +246,7 @@ async fn older(f: &ContractFixture, c: &mut ContractConsensus, commands: &Comman
     let archived = base.join("archived-val-state.bin");
     fs::write(&archived, preimage).context("archive live validator-state preimage")?;
     land(f, c, commands, s).await?;
+    c.wait_for_height(target).await?;
     land(f, c, commands, target).await?;
     // Node 0 refuses s - 1 once its floor passes it, so the export needs the archived preimage.
     tokio::time::timeout(Duration::from_secs(90), async {
@@ -329,16 +332,16 @@ async fn across_switch(
     candidate.sort();
 
     let stock = base.join("stock-state");
-    let s = capture_stock_state(c, x + 4, &stock).await? + 1;
+    let joined = test_harness::next_full_store(x) + 2;
+    let s = capture_stock_state(c, joined + 1, &stock).await? + 1;
     c.wait_for_height(s + 2).await?;
-    ensure!(c.cmt.signing_set(x + 2).await? == fallback, "the fallback keys sign X + 2");
-    for height in [x + 3, s, s + 1] {
+    ensure!(c.cmt.signing_set(joined - 1).await? == fallback);
+    for height in [joined, s, s + 1] {
         ensure!(c.cmt.signing_set(height).await? == candidate, "the candidate signs {height}");
     }
-    land(f, c, commands, s).await?;
-
     let from = c.cmt.latest_height().await?;
     let l1 = f.set_min_total_stake(U256::MAX).await?;
+    land(f, c, commands, s).await?;
     let h = first_anchored_at(&c.cmt, &f.l2.provider, from, l1, Duration::from_secs(120), || {
         c.check_apps()
     })
@@ -425,7 +428,7 @@ async fn land(
     commands: &Commands,
     height: u64,
 ) -> Result<()> {
-    commands.land_to(f, &c.cmt, height).await?;
+    commands.land_to(&c.cmt, height).await?;
     ensure!(f.checkpoint().await?.0 == height, "the exact landing ends at {height}");
     mine_l1_blocks(&f.anvil.provider, 4).await
 }
@@ -979,8 +982,8 @@ async fn older_follow(
             .any(|l| l.contains("checkpoint_trust_authorized") && l.contains("session=")),
         "private signer authorization"
     );
-    let (http, auth) = c.execution_endpoints(1, &f.l2);
-    let mut lander = commands.lander_with_execution(f, &rpc, &http, &auth)?;
+    let (http, _) = c.execution_endpoints(1, &f.l2);
+    let mut lander = commands.start_lander(&rpc, &http)?;
     wait_checkpoint(f, &mut lander, new_height).await?;
     lander.stop().await?;
     let (landed, hash) = f.checkpoint().await?;
@@ -1124,5 +1127,3 @@ pub async fn recovered(
 }
 
 mod long_fence;
-
-mod forced;

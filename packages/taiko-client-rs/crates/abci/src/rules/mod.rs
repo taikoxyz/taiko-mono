@@ -400,6 +400,7 @@ pub fn check_header(h: &Header, e: &ExpectedHeader) -> Result<(), RuleViolation>
 
 /// Checks the header fields every Etna block carries with the same value.
 pub fn check_fixed_fields(h: &Header) -> Result<(), RuleViolation> {
+    field_eq("difficulty", U256::ZERO, h.difficulty)?;
     field_eq("withdrawals_root", Some(EMPTY_ROOT_HASH), h.withdrawals_root)?;
     field_eq("blob_gas_used", Some(0), h.blob_gas_used)?;
     field_eq("excess_blob_gas", Some(0), h.excess_blob_gas)?;
@@ -462,8 +463,7 @@ impl fmt::Write for Bounded {
 
 /// Builds the `engine_forkchoiceUpdated` payload attributes for `e`.
 ///
-/// `tx_list` is a forced inclusion block's RLP transaction list, or `None` for a block the EL
-/// builds from its txpool.
+/// The EL builds from the pool unless given an explicit RLP transaction list.
 pub fn payload_attributes(
     e: &ExpectedHeader,
     anchor_hash: B256,
@@ -472,7 +472,6 @@ pub fn payload_attributes(
     let anchor_number = decode_extra_data(&e.extra_data)
         .expect("ExpectedHeader::extra_data is a 29-byte Etna extraData")
         .anchor;
-    let is_forced_inclusion = tx_list.is_some();
     let mut attrs = build_payload_attributes(PayloadAttributesInput {
         beneficiary: e.beneficiary,
         timestamp: e.timestamp,
@@ -484,7 +483,7 @@ pub fn payload_attributes(
         block_number: e.number,
         l1_block_height: Some(U256::from(anchor_number)),
         l1_block_hash: Some(anchor_hash),
-        is_forced_inclusion,
+        is_forced_inclusion: false,
         signature: [0; 65],
         parent_beacon_block_root: Some(e.parent_beacon_block_root),
         anchor_transaction: None,

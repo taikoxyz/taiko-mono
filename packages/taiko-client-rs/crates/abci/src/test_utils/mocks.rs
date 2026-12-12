@@ -8,17 +8,15 @@ use std::{
 };
 
 use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
-use alloy_consensus::{
-    EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH, Header, TxEnvelope, proofs::ordered_trie_root_encoded,
-};
-use alloy_eips::{BlockNumberOrTag, eip2718::Encodable2718, eip7685::EMPTY_REQUESTS_HASH};
+use alloy_consensus::{EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH, Header};
+use alloy_eips::{BlockNumberOrTag, eip7685::EMPTY_REQUESTS_HASH};
 use alloy_primitives::{Address, B64, B256, Bytes, U256, keccak256};
 use async_trait::async_trait;
 use etna_core::staking::StakingWords;
 
 use super::TestState;
 use crate::{
-    engine::{Engine, EngineError, PayloadVerdict, PoolSelection},
+    engine::{Engine, EngineError, PayloadVerdict},
     envelope::ExecutionBlock,
     l1::{
         header::RawL1Header,
@@ -30,7 +28,6 @@ use crate::{
 /// One call made to a [`MockL1`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum L1Call {
-    ForcedTransaction { inbox: Address, index: u64, l1_block: u64 },
     Finalized,
     CanonicalHash(u64),
     Header(u64),
@@ -55,12 +52,6 @@ pub(crate) struct MockLog {
 pub(crate) struct MockL1State {
     /// What `finalized_number` returns once `finalized_script` is empty.
     pub(crate) finalized: u64,
-    /// Forced transaction bytes keyed by Inbox, queue index and L1 block.
-    pub(crate) forced_transactions: BTreeMap<(Address, u64, u64), Bytes>,
-    /// Delay limited to admission-byte acquisition, leaving proof reads available.
-    pub(crate) forced_transaction_delay: Option<Duration>,
-    /// Failure limited to admission-byte acquisition.
-    pub(crate) forced_transaction_fail: Option<L1Error>,
     /// Scripted `finalized_number` answers, popped before falling back to `finalized`.
     pub(crate) finalized_script: VecDeque<Result<u64, L1Error>>,
     /// Canonical raw headers by number.
@@ -306,29 +297,6 @@ impl L1Source for MockL1 {
         Ok(witness)
     }
 
-    async fn forced_transaction(
-        &self,
-        inbox: Address,
-        index: u64,
-        l1_block: u64,
-    ) -> Result<Bytes, L1Error> {
-        let _call = InFlight::new(self);
-        self.pause().await;
-        let delay = self.state().forced_transaction_delay;
-        if let Some(delay) = delay {
-            tokio::time::sleep(delay).await;
-        }
-        let state = self.record(L1Call::ForcedTransaction { inbox, index, l1_block })?;
-        if let Some(error) = &state.forced_transaction_fail {
-            return Err(error.clone());
-        }
-        state.forced_transactions.get(&(inbox, index, l1_block)).cloned().ok_or_else(|| {
-            L1Error::DataUnavailable(format!(
-                "mock L1: missing forced event {index} at block {l1_block}"
-            ))
-        })
-    }
-
     async fn finalized_unzen_hash(
         &self,
         inbox: Address,
@@ -408,7 +376,6 @@ impl L1Source for MockL1 {
 /// One call made to a [`MockEngine`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum EngineCall {
-    PoolTransactions(PoolSelection),
     CheckCapabilities,
     BuildBlock { parent: B256, attrs: Box<TaikoPayloadAttributes> },
     NewPayload(B256),
@@ -423,14 +390,6 @@ pub(crate) enum EngineCall {
 /// The scriptable state of a [`MockEngine`]: scripted queues first, then a simple EL.
 #[derive(Debug, Default)]
 pub(crate) struct MockEngineState {
-    /// Configured pool transactions, returned unchanged when no scripted result remains.
-    pub(crate) pool: Vec<TxEnvelope>,
-    /// Scripted pool selection answers.
-    pub(crate) pool_script: VecDeque<Result<Vec<TxEnvelope>, EngineError>>,
-    /// Delay only optional mempool simulation, leaving explicit singleton builds available.
-    pub(crate) pool_selection_delay: Option<Duration>,
-    /// Delay full pool or mixed builds, leaving explicit zero/one-transaction builds available.
-    pub(crate) ordinary_build_delay: Option<Duration>,
     /// Additional delay of each canonical-header read, independent of other EL methods.
     pub(crate) header_read_delay: Option<Duration>,
     /// Additional delay of each FCU, independent of payload import and header reads.
@@ -459,8 +418,6 @@ pub(crate) struct MockEngineState {
     pub(crate) build_script: VecDeque<Result<ExecutionBlock, EngineError>>,
     /// Unscripted payloads need their parent in the known set, as on an EL without peers.
     pub(crate) require_payload_parent: bool,
-    /// Error of a parent-aware build while its parent is absent; defaults to unknown state.
-    pub(crate) missing_parent_build_error: Option<EngineError>,
     /// Scripted `new_payload` answers (before the default `Valid`).
     pub(crate) new_payload_script: VecDeque<Result<PayloadVerdict, EngineError>>,
     /// Scripted `forkchoice` answers (before the default canonicalization).
@@ -475,13 +432,10 @@ pub(crate) struct MockEngineState {
     pub(crate) calls: Vec<EngineCall>,
 }
 
-/// The block a simple EL builds on `parent_hash` from `attrs`, with deterministic execution
-/// results and only the transactions of an explicit `tx_list`.
+/// The empty block a simple EL builds from the requested attributes.
 pub(crate) fn simple_block(parent_hash: B256, attrs: &TaikoPayloadAttributes) -> ExecutionBlock {
     let eth = &attrs.payload_attributes;
     let number = attrs.l1_origin.block_id.to::<u64>();
-    let transactions =
-        attrs.block_metadata.tx_list.as_ref().map(provided_transactions).unwrap_or_default();
     let header = Header {
         parent_hash,
         number,
@@ -499,20 +453,12 @@ pub(crate) fn simple_block(parent_hash: B256, attrs: &TaikoPayloadAttributes) ->
         ommers_hash: EMPTY_OMMER_ROOT_HASH,
         nonce: B64::ZERO,
         state_root: keccak256(parent_hash),
-        transactions_root: ordered_trie_root_encoded(&transactions),
+        transactions_root: EMPTY_ROOT_HASH,
         receipts_root: EMPTY_ROOT_HASH,
         gas_used: 0,
-        difficulty: U256::from(1_000 + number % 1_000),
         ..Header::default()
     };
-    ExecutionBlock { header, transactions }
-}
-
-/// The EIP-2718 bytes of the transactions in `tx_list`; none if it does not decode exactly.
-fn provided_transactions(tx_list: &Bytes) -> Vec<Bytes> {
-    alloy_rlp::decode_exact::<Vec<TxEnvelope>>(tx_list)
-        .map(|txs| txs.iter().map(|tx| tx.encoded_2718().into()).collect())
-        .unwrap_or_default()
+    ExecutionBlock { header, transactions: vec![] }
 }
 
 impl MockEngineState {
@@ -632,20 +578,6 @@ impl Engine for MockEngine {
         state.capabilities.clone().map_or(Ok(()), Err)
     }
 
-    async fn pool_transactions(
-        &self,
-        selection: PoolSelection,
-    ) -> Result<Vec<TxEnvelope>, EngineError> {
-        self.pause().await;
-        let delay = self.state().pool_selection_delay;
-        if let Some(delay) = delay {
-            tokio::time::sleep(delay).await;
-        }
-        let mut state = self.state();
-        state.calls.push(EngineCall::PoolTransactions(selection));
-        state.pool_script.pop_front().unwrap_or_else(|| Ok(state.pool.clone()))
-    }
-
     /// Pops `build_script`, defaulting to [`simple_block`]; a built block becomes known.
     async fn build_block(
         &self,
@@ -653,22 +585,13 @@ impl Engine for MockEngine {
         attrs: TaikoPayloadAttributes,
     ) -> Result<ExecutionBlock, EngineError> {
         self.pause().await;
-        let full = attrs.block_metadata.tx_list.as_ref().is_none_or(|encoded| {
-            alloy_rlp::decode_exact::<Vec<TxEnvelope>>(encoded).is_ok_and(|txs| txs.len() > 1)
-        });
-        let delay = self.state().ordinary_build_delay.filter(|_| full);
-        if let Some(delay) = delay {
-            tokio::time::sleep(delay).await;
-        }
         let mut state = self.state();
         let built = if state.require_payload_parent && !state.known.contains_key(&parent_hash) {
-            Err(state.missing_parent_build_error.clone().unwrap_or_else(|| {
-                EngineError::ErrorReply {
-                    call: "engine_forkchoiceUpdated".into(),
-                    code: -38100,
-                    message: "unknown parent execution state".into(),
-                }
-            }))
+            Err(EngineError::ErrorReply {
+                call: "engine_forkchoiceUpdated".into(),
+                code: -38100,
+                message: "unknown parent execution state".into(),
+            })
         } else {
             state.build_script.pop_front().unwrap_or_else(|| Ok(simple_block(parent_hash, &attrs)))
         };
@@ -794,42 +717,7 @@ impl Engine for MockEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        l1::mpt::verify_account_witness,
-        rules::{ExpectedHeader, payload_attributes},
-        test_utils::{l1_header, sample_transactions},
-    };
-
-    #[test]
-    fn simple_block_builds_an_explicit_tx_list() {
-        let e = ExpectedHeader {
-            number: 7,
-            parent_hash: B256::repeat_byte(0x01),
-            timestamp: 1_760_000_000,
-            beneficiary: Address::repeat_byte(0x02),
-            extra_data: crate::test_utils::extra_data(0, 9),
-            parent_beacon_block_root: B256::repeat_byte(0x03),
-            gas_limit: 45_000_000,
-            base_fee: 10_000_000,
-            mix_hash: B256::repeat_byte(0x04),
-        };
-        let build =
-            |tx_list| simple_block(e.parent_hash, &payload_attributes(&e, B256::ZERO, tx_list));
-        let txs = sample_transactions();
-        let ordinary = build(None);
-        let forced = build(Some(protocol::shasta::encode_transactions(&txs)));
-
-        let expected: Vec<Bytes> = txs.iter().map(|tx| tx.encoded_2718().into()).collect();
-        assert_eq!(forced.transactions, expected);
-        assert_eq!(forced.header.transactions_root, ordered_trie_root_encoded(&expected));
-        assert!(ordinary.transactions.is_empty());
-        assert_eq!(
-            Header { transactions_root: EMPTY_ROOT_HASH, ..forced.header },
-            ordinary.header,
-            "only the body differs"
-        );
-        assert_eq!(build(Some(Bytes::from_static(&[0x01]))), ordinary, "an undecodable list");
-    }
+    use crate::{l1::mpt::verify_account_witness, test_utils::l1_header};
 
     #[tokio::test]
     async fn mock_l1_serves_real_proofs_and_records_calls() {

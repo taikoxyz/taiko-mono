@@ -10,7 +10,6 @@ rust-version.workspace = true
 [dependencies]
 # async
 async-trait = { workspace = true }
-futures = { workspace = true }
 tokio = { workspace = true }
 
 # ethereum
@@ -25,7 +24,6 @@ alloy-sol-types = { workspace = true }
 alloy-trie = { workspace = true, features = ["std", "ethereum"] }
 
 # consensus
-k256 = { workspace = true, features = ["ecdsa"] }
 prost = { workspace = true }
 tendermint = { workspace = true }
 tendermint-proto = { workspace = true }
@@ -59,7 +57,7 @@ toml = { workspace = true }
 alloy = { workspace = true, features = ["consensus", "signer-local", "std", "json"] }
 alloy-transport = { workspace = true }
 anyhow = { workspace = true }
-flate2 = { workspace = true }
+k256 = { workspace = true, features = ["ecdsa"] }
 proptest = { workspace = true }
 test-harness = { path = "../test-harness" }
 tokio = { workspace = true, features = ["test-util"] }

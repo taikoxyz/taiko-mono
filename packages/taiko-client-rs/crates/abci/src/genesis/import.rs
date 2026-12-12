@@ -8,7 +8,7 @@ use super::{
     GenesisValidator, decode_bootstrap_state, genesis_time, verify_context,
 };
 use crate::{
-    AnchorState, ChainParams, GenerationTiming, GenesisRecord, RawL1Header,
+    AnchorState, ChainParams, GenesisRecord, RawL1Header,
     fallback::FallbackKeys,
     key::ConsensusKey,
     recovery::{RecoveryError, RecoveryOrigin, VerifiedRecovery, recovery_anchor, verify_recovery},
@@ -29,8 +29,8 @@ pub struct VerifiedGenesis {
     pub fallback_keys: FallbackKeys,
     /// Fixed recovery origin; never a moving latest checkpoint.
     pub recovery: Option<RecoveryOrigin>,
-    /// The forced inclusion timing of the generation's origin record.
-    pub timing: GenerationTiming,
+    /// The maximum anchor age in seconds for this generation.
+    pub max_anchor_age: u64,
     /// The Inbox proxy the witness proves (`params.inbox`).
     pub inbox: Address,
     /// Headers whose own-L1 canonicality/finality must be checked before installing state.
@@ -72,7 +72,7 @@ pub fn verify_bootstrap(
                 anchor: context.anchor,
                 fallback_keys,
                 recovery: None,
-                timing: context.timing,
+                max_anchor_age: context.max_anchor_age,
                 inbox: params.inbox,
                 l1_headers: vec![w.l1_header.clone()],
             };
@@ -94,7 +94,7 @@ pub fn verify_bootstrap(
                 genesis: context.genesis,
                 anchor,
                 fallback_keys,
-                timing: origin.timing,
+                max_anchor_age: origin.max_anchor_age,
                 recovery: Some(origin),
                 inbox: params.inbox,
                 l1_headers: vec![w.genesis.l1_header.clone(), w.recovery_header.clone()],
@@ -153,12 +153,11 @@ impl VerifiedGenesis {
             recovery: self.recovery.clone(),
             inbox: self.inbox,
             genesis: self.genesis.clone(),
-            timing: self.timing,
+            max_anchor_age: self.max_anchor_age,
             last_height: height,
             last_comet_hash: B256::ZERO,
             parent,
             anchor,
-            forced_cursor: self.recovery.as_ref().map_or(0, |origin| origin.forced_cursor),
             val_state: ValState::genesis(height, &self.initial_set())?,
             parent_signers: Vec::new(),
             signers: Signers::origin(&self.fallback_keys),
@@ -273,7 +272,7 @@ mod tests {
         let state = fixed.origin_state(doc.chain_id.clone(), parent, fixed.anchor.clone()).unwrap();
         assert_eq!(app.state(), Some(&state));
         assert_eq!(state, fx.expected_state());
-        assert_eq!(state.chain_context().timing, fx.timing);
+        assert_eq!(state.chain_context().max_anchor_age, fx.max_anchor_age);
 
         for c in [0, 6] {
             let (fx, l1, engine, _) = recovery_fixture(1, c, 1);
@@ -297,8 +296,11 @@ mod tests {
                 .unwrap();
             assert_eq!(app.state(), Some(&state), "c = {c}");
             assert_eq!(state.last_height, c);
-            assert_eq!(state.chain_context().timing, crate::test_utils::recovery_timing());
-            assert_ne!(state.timing, fx.timing);
+            assert_eq!(
+                state.chain_context().max_anchor_age,
+                crate::test_utils::RECOVERY_MAX_ANCHOR_AGE
+            );
+            assert_ne!(state.max_anchor_age, fx.max_anchor_age);
         }
     }
 
@@ -309,20 +311,18 @@ mod tests {
             genesis::GenesisError,
             l1::WitnessError,
             store::Store,
-            test_utils::{GenesisSpec, init_chain_request, recovery_fixture_over, recovery_timing},
+            test_utils::{
+                GenesisSpec, RECOVERY_MAX_ANCHOR_AGE, init_chain_request, recovery_fixture_over,
+            },
             wire::Request,
         };
-        for (forced_inclusion_delay, max_anchor_age) in [(0, 7_200), (3_600, 1_000)] {
-            let spec =
-                GenesisSpec { forced_inclusion_delay, max_anchor_age, ..GenesisSpec::new(2) };
+        for max_anchor_age in [0, 1_151] {
+            let spec = GenesisSpec { max_anchor_age, ..GenesisSpec::new(2) };
             let base = crate::test_utils::Fixture::build(spec.clone());
             let refused = |result: Result<_, GenesisError>| {
                 matches!(
                     result,
-                    Err(GenesisError::Witness(error)) if *error == WitnessError::InvalidForcedInclusionConfig {
-                        delay: forced_inclusion_delay,
-                        max_anchor_age,
-                    }
+                    Err(GenesisError::Witness(error)) if *error == WitnessError::InvalidMaxAnchorAge(max_anchor_age)
                 )
             };
             assert!(refused(
@@ -347,16 +347,16 @@ mod tests {
 
             let (fx, l1, engine, witness) = recovery_fixture_over(spec, 1, 6, 1, 100);
             let origin = crate::recovery::verify_recovery_witness(&witness, &fx.params).unwrap();
-            assert_eq!(origin.timing, recovery_timing());
+            assert_eq!(origin.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
             let doc = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
             let fixed = verify_original_genesis(&doc, &fx.params).unwrap();
-            assert_eq!(fixed.timing, recovery_timing());
+            assert_eq!(fixed.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
             let dir = tempfile::tempdir().unwrap();
             let store = Store::volatile(dir.path().to_path_buf());
             let mut app =
                 App::new(l1, engine, fx.params.clone(), store, AppOptions::default()).unwrap();
             app.handle(Request::InitChain(init_chain_request(&doc))).await.unwrap();
-            assert_eq!(app.state().unwrap().timing, recovery_timing());
+            assert_eq!(app.state().unwrap().max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
         }
     }
 }

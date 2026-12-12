@@ -46,7 +46,7 @@ pub(crate) fn request() -> ProofRequest {
     request
 }
 
-/// The cut leaves of every block but the last, with forced inclusion cursor 0.
+/// The cut leaves of every block but the last.
 pub(crate) fn leaves(blocks: &[CertifiedBlock]) -> Vec<alloy_primitives::B256> {
     blocks[..blocks.len() - 1]
         .iter()
@@ -56,7 +56,6 @@ pub(crate) fn leaves(blocks: &[CertifiedBlock]) -> Vec<alloy_primitives::B256> {
                 header.number,
                 header.hash_slow(),
                 alloy_primitives::B256::from_slice(pair.block.header.hash().as_bytes()),
-                0,
             )
         })
         .collect()

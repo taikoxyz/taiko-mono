@@ -133,11 +133,11 @@ class ElRuntime(FakeHost, unittest.TestCase):
         self.assertEqual(set(re.findall(r"\b[0-9a-f]{40}\b", source_build)), {REVISION})
         self.assertEqual(pin("tests/entrypoint.sh", r"^default_el_image=(\S+)$"), PINNED)
         self.assertEqual(pin("crates/test-harness/src/boot.rs", r'^pub\(crate\) const RETH_IMAGE: &str = "([^"]+)";$'), PINNED)
-        dependency = r'^alethia-reth-(?:chainspec|consensus|primitives|rpc-types) = \{.*\brev = "([0-9a-f]{40})"'
-        self.assertEqual(pins("Cargo.toml", dependency, 4), {REVISION})
+        dependency = r'^alethia-reth-(?:chainspec|consensus|primitives) = \{.*\brev = "([0-9a-f]{40})"'
+        self.assertEqual(pins("Cargo.toml", dependency, 3), {REVISION})
         self.assertEqual(pins("tools/etna-el-import/Cargo.toml", dependency, 2), {REVISION})
         locked = r'^source = "git\+https://github\.com/taikoxyz/alethia-reth\?rev=([0-9a-f]{40})#\1"$'
-        self.assertEqual(pins("Cargo.lock", locked, 4), {REVISION})
+        self.assertEqual(pins("Cargo.lock", locked, 3), {REVISION})
         self.assertEqual(pins("tools/etna-el-import/Cargo.lock", locked, 2), {REVISION})
         dataset = "tools/etna-el-import/src/dataset.rs"
         self.assertEqual(pin(dataset, r'^const ALETHIA_REVISION: &str = "([0-9a-f]{40})";$'), REVISION)

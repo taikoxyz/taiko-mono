@@ -163,7 +163,6 @@ pub fn pair(
             transactions: vec![],
         },
         anchor: None,
-        forced: None,
     };
     pair_with_envelope(envelope, committee, keys, previous)
 }

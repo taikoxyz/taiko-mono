@@ -23,8 +23,6 @@ pub const COMET_BLOCK_MAX_BYTES: usize = abci::genesis::BLOCK_MAX_BYTES as usize
 pub struct Timeouts {
     /// Deadline of one read-only RPC operation.
     pub rpc: Duration,
-    /// Deadline of the authenticated engine singleton check.
-    pub engine: Duration,
     /// Deadline of one proof request.
     pub proof: Duration,
 }
@@ -32,8 +30,7 @@ pub struct Timeouts {
 impl Timeouts {
     /// Reject zero or excessive deadlines.
     pub fn validate(&self) -> Result<()> {
-        for (name, deadline) in [("RPC", self.rpc), ("engine", self.engine), ("proof", self.proof)]
-        {
+        for (name, deadline) in [("RPC", self.rpc), ("proof", self.proof)] {
             if deadline.is_zero() || deadline > Duration::from_secs(MAX_TIMEOUT_SECS) {
                 return Err(LanderError::Configuration(format!(
                     "{name} deadline must be positive and at most {MAX_TIMEOUT_SECS} seconds"
@@ -47,11 +44,7 @@ impl Timeouts {
 impl Default for Timeouts {
     /// Conservative independent deadlines; all may be overridden explicitly.
     fn default() -> Self {
-        Self {
-            rpc: Duration::from_secs(30),
-            engine: Duration::from_secs(30),
-            proof: Duration::from_secs(300),
-        }
+        Self { rpc: Duration::from_secs(30), proof: Duration::from_secs(300) }
     }
 }
 
@@ -93,10 +86,6 @@ pub struct LanderConfig {
     pub l1_http: Url,
     /// Public HTTP(S) endpoint of the operator's L2 execution node.
     pub l2_http: Url,
-    /// Authenticated HTTP(S) Engine API endpoint.
-    pub l2_auth: Url,
-    /// File containing the Engine API JWT secret.
-    pub jwt_secret: PathBuf,
     /// HTTP(S) RPC endpoint of its CometBFT node.
     pub comet_http: Url,
     /// File containing a hex-encoded signing key.
@@ -134,14 +123,10 @@ impl LanderConfig {
         }
         self.tx.validate().map_err(|e| LanderError::Configuration(e.to_string()))?;
         self.timeouts.validate()?;
-        for (name, endpoint) in [
-            ("L1", &self.l1_http),
-            ("L2", &self.l2_http),
-            ("Engine", &self.l2_auth),
-            ("CometBFT", &self.comet_http),
-        ]
-        .into_iter()
-        .chain(self.raiko2.as_ref().map(|raiko2| ("Raiko2", &raiko2.url)))
+        for (name, endpoint) in
+            [("L1", &self.l1_http), ("L2", &self.l2_http), ("CometBFT", &self.comet_http)]
+                .into_iter()
+                .chain(self.raiko2.as_ref().map(|raiko2| ("Raiko2", &raiko2.url)))
         {
             if !matches!(endpoint.scheme(), "http" | "https") || endpoint.host_str().is_none() {
                 return Err(LanderError::Configuration(format!(
@@ -149,10 +134,8 @@ impl LanderConfig {
                 )));
             }
         }
-        if self.signing_key.as_os_str().is_empty() || self.jwt_secret.as_os_str().is_empty() {
-            return Err(LanderError::Configuration(
-                "signing-key and JWT secret paths must be nonempty".into(),
-            ));
+        if self.signing_key.as_os_str().is_empty() {
+            return Err(LanderError::Configuration("signing-key path must be nonempty".into()));
         }
         if self.poll_interval.is_zero() ||
             self.poll_interval > Duration::from_secs(MAX_TIMEOUT_SECS) ||
@@ -175,8 +158,6 @@ mod tests {
         LanderConfig {
             l1_http: Url::parse("http://l1:8545").unwrap(),
             l2_http: Url::parse("https://l2.example/rpc").unwrap(),
-            l2_auth: Url::parse("http://l2:8551").unwrap(),
-            jwt_secret: "jwt.hex".into(),
             comet_http: Url::parse("http://comet:26657").unwrap(),
             signing_key: PathBuf::from("/keys/lander.hex"),
             chain_config: None,

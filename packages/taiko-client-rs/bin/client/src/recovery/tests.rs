@@ -7,12 +7,10 @@ use super::{
 };
 use abci::{
     AccountWitness, ChainParams, Engine, EngineError, ExecutionBlock, L1Error, L1Source,
-    RawL1Header,
-    engine::{PayloadVerdict, PoolSelection},
-    recovery::RecoveryWitness,
+    RawL1Header, engine::PayloadVerdict, recovery::RecoveryWitness,
 };
 use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
-use alloy_consensus::{Header, TxEnvelope};
+use alloy_consensus::Header;
 use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use serde::Deserialize;
 use std::{
@@ -140,9 +138,6 @@ impl L1Source for Source {
             .map(|p| p.value)
             .ok_or_else(|| L1Error::DataUnavailable("fixture has no slot".into()))
     }
-    async fn forced_transaction(&self, _: Address, _: u64, _: u64) -> Result<Bytes, L1Error> {
-        panic!("prepare must not request forced transaction bytes")
-    }
     async fn call_at(&self, address: Address, input: Bytes, hash: B256) -> Result<Bytes, L1Error> {
         use alloy::sol_types::SolCall;
         assert!(self.fixture.blocks.iter().any(|b| self.header_hash(b) == hash));
@@ -193,9 +188,6 @@ impl ReadEngine {
 impl Engine for ReadEngine {
     async fn check_capabilities(&self) -> Result<(), EngineError> {
         panic!("no authenticated Engine calls during prepare")
-    }
-    async fn pool_transactions(&self, _: PoolSelection) -> Result<Vec<TxEnvelope>, EngineError> {
-        panic!("no pool selection")
     }
     async fn build_block(
         &self,
@@ -329,11 +321,8 @@ async fn prepare_authenticates_fixed_origin_and_genesis() {
     let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert_eq!(keys, ["deployment", "genesis", "origin", "schema_version", "witness"]);
-    assert_eq!(value["schema_version"], 3);
-    assert_eq!(
-        value["origin"]["timing"],
-        serde_json::json!({ "forced_inclusion_delay": 1_800, "max_anchor_age": 5_400 })
-    );
+    assert_eq!(value["schema_version"], 4);
+    assert_eq!(value["origin"]["max_anchor_age"], 5_400);
     let torn = dir.path().join("torn.json");
     let bytes = std::fs::read(&out).unwrap();
     std::fs::write(&torn, &bytes[..bytes.len() / 2]).unwrap();
@@ -458,12 +447,12 @@ async fn prepare_reports_a_timed_out_list_read_as_missing() {
 
 /// Other plan schemas are refused, never migrated.
 #[tokio::test]
-async fn plan_without_schema_3_is_refused() {
+async fn plan_refuses_other_schemas() {
     let source = Source::new();
     let plan = fixture_plan(&source).await;
-    assert_eq!(plan.schema_version, 3);
+    assert_eq!(plan.schema_version, 4);
     plan.validate().unwrap();
-    for version in [0, 1, 2, 4] {
+    for version in [0, 1, 2, 3, 5] {
         assert!(matches!(
             RecoveryPlan { schema_version: version, ..plan.clone() }.validate(),
             Err(RecoveryCommandError::Parse("plan schema"))
@@ -473,17 +462,10 @@ async fn plan_without_schema_3_is_refused() {
     let value = serde_json::to_value(&plan).unwrap();
     let mut unversioned = value.clone();
     unversioned.as_object_mut().unwrap().remove("schema_version");
-    let mut version_1 = value.clone();
-    version_1["schema_version"] = 1.into();
-    let mut version_2 = value.clone();
-    version_2["schema_version"] = 2.into();
-    version_2["origin"].as_object_mut().unwrap().remove("timing");
-    for (name, value) in [
-        ("unversioned", unversioned),
-        ("version-1", version_1),
-        ("version-2", version_2),
-        ("current", value),
-    ] {
+    let mut old = value.clone();
+    old["schema_version"] = 3.into();
+    old["origin"].as_object_mut().unwrap().remove("max_anchor_age");
+    for (name, value) in [("unversioned", unversioned), ("previous", old), ("current", value)] {
         let path = dir.path().join(format!("{name}.json"));
         std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
         assert_eq!(RecoveryPlan::load(&path).is_ok(), name == "current", "{name}");
@@ -727,11 +709,8 @@ async fn status_lists_origin_keys_and_marks_the_local_key() {
     assert_eq!(s.min_total_stake, at_r.value);
     assert_eq!(at_r.value, U256::MAX);
     assert!(s.to_string().contains("minTotalStake at R: 2^256-1"), "{s}");
-    assert_eq!((s.forced_inclusion_delay, s.max_anchor_age), (1_800, 5_400));
-    assert!(
-        s.to_string().contains("Origin record: forcedInclusionDelay 1800 s, maxAnchorAge 5400 s"),
-        "{s}"
-    );
+    assert_eq!(s.max_anchor_age, 5_400);
+    assert!(s.to_string().contains("Origin record: maxAnchorAge 5400 s"), "{s}");
     assert_eq!(s.local_key_is_origin_key, None);
     for key in &keys {
         assert_eq!(status(&plan, None, Some(*key)).unwrap().local_key_is_origin_key, Some(true));

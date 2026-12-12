@@ -2,7 +2,7 @@
 //! JSON-RPC implementation [`RpcEngine`].
 
 use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
-use alloy_consensus::{Header, TxEnvelope};
+use alloy_consensus::Header;
 use alloy_primitives::{Address, B256, U256};
 use async_trait::async_trait;
 
@@ -10,15 +10,12 @@ use crate::envelope::ExecutionBlock;
 
 /// Payload ⇄ [`ExecutionBlock`] conversion (pure).
 pub mod convert;
-/// Shared EL confirmation of canonical calldata forced-transaction skips.
-pub mod forced;
 /// [`Engine`] over the `rpc` crate's Engine API wrappers and an L2 JSON-RPC provider.
 pub mod rpc_engine;
 /// Hash-pinned reads of the `EtnaStaking` candidate snapshot and key-to-seat words.
 pub mod staking;
 
 pub use convert::{block_from_payload, payload_from_block};
-pub use rpc::auth::PoolSelection;
 pub use rpc_engine::RpcEngine;
 
 /// The execution engine's verdict on a payload or forkchoice update.
@@ -48,13 +45,6 @@ impl std::fmt::Display for PayloadVerdict {
 pub trait Engine: Send + Sync + 'static {
     /// Fails unless the engine serves every Engine API method this client calls.
     async fn check_capabilities(&self) -> Result<(), EngineError>;
-
-    /// Selects ordered pool transactions within the given bounds. A failure never authorizes
-    /// consuming forced input.
-    async fn pool_transactions(
-        &self,
-        selection: PoolSelection,
-    ) -> Result<Vec<TxEnvelope>, EngineError>;
 
     /// Builds a block on `parent_hash`; `attrs` must carry a `parentBeaconBlockRoot`.
     async fn build_block(
@@ -137,9 +127,6 @@ pub enum EngineError {
     /// The payload's `baseFeePerGas` does not fit in a `u64` header field.
     #[error("base fee {0} does not fit in u64")]
     BaseFeeOverflow(U256),
-    /// The zk gas (header `difficulty`) does not fit `newPayloadV4`'s `u64` `headerDifficulty`.
-    #[error("difficulty (zk gas) {0} does not fit in u64")]
-    DifficultyOverflow(U256),
     /// The named header field is not what alethia-reth assembles for an Etna block.
     #[error("header field `{0}` is not Etna-shaped")]
     NotEtnaShaped(&'static str),
@@ -186,16 +173,6 @@ pub enum EngineError {
 }
 
 impl EngineError {
-    /// Whether a build can be retried: payload IDs may expire before `getPayload` (`-38001`).
-    pub const fn is_retryable_build(&self) -> bool {
-        self.is_retryable() ||
-            matches!(
-                self,
-                Self::BuildNotStarted(PayloadVerdict::Valid | PayloadVerdict::Syncing) |
-                    Self::ErrorReply { code: -38001, .. }
-            )
-    }
-
     /// Whether the own EL returned malformed or contradictory data that needs repair.
     pub const fn is_integrity_failure(&self) -> bool {
         matches!(
@@ -275,7 +252,6 @@ mod tests {
             EngineError::Withdrawals(1),
             EngineError::BlobGas { blob_gas_used: 1, excess_blob_gas: 0 },
             EngineError::BaseFeeOverflow(U256::MAX),
-            EngineError::DifficultyOverflow(U256::MAX),
             EngineError::BlockHashMismatch { expected: B256::ZERO, computed: B256::ZERO },
             EngineError::HeaderHashMismatch {
                 number: 1,

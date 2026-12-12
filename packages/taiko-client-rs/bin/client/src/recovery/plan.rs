@@ -17,7 +17,7 @@ use std::{
 const MAX_PLAN_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The one [`RecoveryPlan`] schema; any other is refused, never migrated.
-pub const RECOVERY_PLAN_SCHEMA: u32 = 3;
+pub const RECOVERY_PLAN_SCHEMA: u32 = 4;
 
 /// Serializable ChainParams.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -47,8 +47,6 @@ async fn interrupted_exact_lander_exits_unsuccessfully() -> Result<()> {
     let files = tempfile::tempdir()?;
     let key = files.path().join("lander.key");
     std::fs::write(&key, format!("0x{}", "11".repeat(32)))?;
-    let jwt = files.path().join("jwt.hex");
-    std::fs::write(&jwt, "22".repeat(32))?;
     for land_to in [Some("12"), None] {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = format!("http://{}", listener.local_addr()?);
@@ -58,9 +56,7 @@ async fn interrupted_exact_lander_exits_unsuccessfully() -> Result<()> {
         for (flag, value) in [
             ("--l1.http", endpoint),
             ("--l2.http", endpoint),
-            ("--l2.auth", endpoint),
             ("--comet.http", endpoint),
-            ("--jwt.secret", jwt.to_str().context("jwt path")?),
             ("--signing-key", key.to_str().context("key path")?),
             ("--max-blocks", "6"),
         ] {

@@ -2,7 +2,6 @@
 mod support;
 
 use alloy::{consensus::Transaction, rpc::types::TransactionReceipt, sol_types::SolCall};
-use alloy_eips::eip2718::Encodable2718;
 use alloy_primitives::{B256, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result};
@@ -98,73 +97,6 @@ async fn lander_actual_contract_blob_landing_in_consecutive_batches() -> Result<
     fixture.anvil.stop().await
 }
 
-/// The fee stays in the Inbox until `sweepProtocolFees` pays it to the treasury.
-#[tokio::test]
-#[ignore = "requires Docker: actual Etna contracts on Osaka anvil"]
-async fn lander_actual_contract_forced_inclusion_lands_and_fee_is_swept_to_treasury() -> Result<()>
-{
-    let fixture = ContractFixture::deploy().await?;
-    let p = &fixture.anvil.provider;
-    let mut chain = FixtureChain::new(&fixture).await?;
-    chain.extend(&fixture, 2).await?;
-
-    let payload = test_harness::sign_transfer(
-        &fixture.l2.provider,
-        &dev_signer(),
-        alloy_primitives::Address::repeat_byte(0x44),
-        U256::from(7),
-        0,
-    )
-    .await?
-    .encoded_2718();
-    let (saved, blob, fee) = fixture.save_forced_inclusion(&payload).await?;
-    assert_eq!(fee, U256::from(1_000_000_000u64), "1 gwei with an empty queue");
-    assert_eq!(fixture.forced_inclusion_state().await?, (0, 1));
-    mine_l1_blocks(p, 3).await?;
-    chain.forced_transactions.insert(0, blob.clone());
-    chain.extend(&fixture, 6).await?;
-    let forced = |height: usize| {
-        abci::EtnaEnvelope::decode(&chain.blocks[height - 1].block.data[0]).map(|e| e.forced)
-    };
-    let witness = forced(3)?.context("block 3 consumes the entry")?;
-    assert_eq!(witness.index, 0);
-    assert!(witness.tx.is_empty());
-    assert_eq!(
-        abci::EtnaEnvelope::decode(&chain.blocks[2].block.data[0])?.block.transactions[0],
-        blob
-    );
-    assert!(chain.anchors[3].number >= saved.block_number.context("save block")?);
-    assert_eq!((forced(2)?, forced(4)?), (None, None));
-
-    let request = chain.prepare(&fixture, 6, SidecarMode::Eip7594).await?;
-    assert_eq!(request.batch.snapshot.forced_inclusion_head, 0);
-    assert_eq!(request.batch.input.forcedInclusionHead, U256::from(1));
-    fixture.expect_statement(request.batch.statement_hash).await?;
-    assert_landed(&fixture, &request).await?;
-
-    assert_eq!(fixture.forced_inclusion_state().await?, (1, 1));
-    assert_eq!(
-        p.get_balance(fixture.inbox).await?,
-        fee,
-        "landing never pays FI fees to its sender"
-    );
-    let before = p.get_balance(fixture.admin).await?;
-    let sweep = transact(
-        p,
-        dev_signer().address(),
-        fixture.inbox,
-        EtnaInbox::sweepProtocolFeesCall {}.abi_encode(),
-    )
-    .await?;
-    assert_eq!(
-        sweep.decoded_log::<EtnaInbox::ProtocolFeesSwept>().context("treasury sweep")?.data.amount,
-        fee
-    );
-    assert_eq!(p.get_balance(fixture.admin).await?, before + fee);
-    assert_eq!(p.get_balance(fixture.inbox).await?, U256::ZERO);
-    fixture.anvil.stop().await
-}
-
 #[tokio::test]
 #[ignore = "requires Docker: actual Etna contracts on Osaka anvil"]
 async fn lander_rejecting_verifier_rolls_back_checkpoint_signal_and_committees() -> Result<()> {
@@ -211,59 +143,27 @@ async fn lander_rejecting_verifier_rolls_back_checkpoint_signal_and_committees()
 #[tokio::test]
 #[ignore = "requires Docker: actual Etna contracts on Osaka anvil"]
 async fn lander_competing_sender_partial_progress_keeps_original_batch() -> Result<()> {
-    competing_partial_progress(6, false).await
-}
-
-/// The original's leaf at c = 5 carries the cursor after the entry consumed at height 3.
-#[tokio::test]
-#[ignore = "requires Docker: actual Etna contracts on Osaka anvil"]
-async fn lander_competing_off_grid_progress_past_a_forced_entry_keeps_original_batch() -> Result<()>
-{
-    competing_partial_progress(5, true).await
-}
-
-/// After another sender lands (0, c], the unchanged batch (0, 12] lands (c, 12] (BATCH-6.3-10).
-async fn competing_partial_progress(c: u64, forced: bool) -> Result<()> {
+    let c = 5u64;
     let fixture = ContractFixture::deploy().await?;
     let p = &fixture.anvil.provider;
     let mut chain = FixtureChain::new(&fixture).await?;
-    let head = u64::from(forced);
-    if forced {
-        // Block 3's anchor holds the entry.
-        chain.extend(&fixture, 2).await?;
-        let payload = test_harness::sign_transfer(
-            &fixture.l2.provider,
-            &dev_signer(),
-            alloy_primitives::Address::repeat_byte(0x45),
-            U256::from(9),
-            0,
-        )
-        .await?
-        .encoded_2718();
-        let (_, blob, _) = fixture.save_forced_inclusion(&payload).await?;
-        mine_l1_blocks(p, 3).await?;
-        chain.forced_transactions.insert(0, blob);
-    }
     chain.extend(&fixture, 12).await?;
-    assert_eq!(chain.forced_cursor(), head);
     let original = chain.prepare(&fixture, 12, SidecarMode::Eip7594).await?;
-    assert_eq!(original.batch.input.forcedInclusionHead, U256::from(head));
     let prefix = chain.prepare(&fixture, c, SidecarMode::Eip7594).await?;
     let other = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d".parse()?;
     fixture.expect_statement(prefix.batch.statement_hash).await?;
     assert!(land_as(p, other, &prefix).await?.status());
     assert_eq!(fixture.checkpoint().await?.0, c);
-    // The leaf at c sits at index c-p-1; its record's head is the cursor after c (ENC-A-29).
     let at_c =
         view(p, fixture.inbox, EtnaInbox::landingsCall { _height: U256::from(c) }, None).await?;
     assert_eq!(original.batch.leaves.len(), 11);
     assert_eq!(
-        (at_c.elHash, at_c.cometHash, at_c.head.to::<u64>()),
-        (prefix.batch.input.lastBlockHash, prefix.batch.input.lastCometHash, head)
+        (at_c.elHash, at_c.cometHash),
+        (prefix.batch.input.lastBlockHash, prefix.batch.input.lastCometHash)
     );
     assert_eq!(
         original.batch.leaves[usize::try_from(c - 1)?],
-        lander::statement::cut_leaf(c, at_c.elHash, at_c.cometHash, at_c.head.to::<u64>())
+        lander::statement::cut_leaf(c, at_c.elHash, at_c.cometHash)
     );
     fixture.expect_statement(original.batch.statement_hash).await?;
     let landed = land(p, &original).await?;
@@ -274,7 +174,6 @@ async fn competing_partial_progress(c: u64, forced: bool) -> Result<()> {
         (U256::ZERO, U256::from(c), U256::from(12))
     );
     assert_eq!(fixture.checkpoint().await?.0, 12);
-    assert_eq!(fixture.forced_inclusion_state().await?, (head, head));
     fixture.anvil.stop().await
 }
 
@@ -314,7 +213,7 @@ async fn authenticated_planned_stop_ends_real_consensus_after_the_first_late_blo
         .context("L1 head")?
         .header
         .timestamp;
-    let stop_time = now + f.timing.max_anchor_age + 10;
+    let stop_time = now + support::contracts::MAX_ANCHOR_AGE + 10;
     transact(
         p,
         owner,

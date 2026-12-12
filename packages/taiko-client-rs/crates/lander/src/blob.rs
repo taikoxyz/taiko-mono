@@ -273,7 +273,6 @@ mod tests {
                 transactions: vec![noise.into()],
             },
             anchor: None,
-            forced: None,
         }
     }
 

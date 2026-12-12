@@ -617,7 +617,7 @@ async fn progress_during_proving_lands_an_overlapping_batch_and_rebuilds_an_obso
 
 #[tokio::test]
 async fn contradicting_checkpoint_identity_stops_before_landing() {
-    for mutation in 0..4 {
+    for mutation in 0..3 {
         let fixture = Fixture::new();
         fixture.set(|c| {
             c.on_prove = Some(Box::new(move |c: &mut Control| {
@@ -625,7 +625,6 @@ async fn contradicting_checkpoint_identity_stops_before_landing() {
                 match mutation {
                     0 => c.snapshot.checkpoint_hash[0] ^= 1,
                     1 => c.snapshot.checkpoint_comet_hash[0] ^= 1,
-                    2 => c.snapshot.forced_inclusion_head += 1,
                     _ => c.snapshot.config_hash = B256::ZERO,
                 }
             }));

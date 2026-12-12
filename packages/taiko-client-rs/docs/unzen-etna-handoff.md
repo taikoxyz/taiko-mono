@@ -7,7 +7,7 @@ and switch deployment remain separate work.
 
 ## Required deployment inputs
 
-Use alethia-reth revision `7811db14abd555119b006b09d17ad8bd4f8a8747` or a compatible release.
+Use alethia-reth revision `314b17a945db874057ec8d57039762071a52d82e` or a compatible release.
 Its Unzen and Etna Engine methods are forkchoiceUpdatedV3/getPayloadV5/newPayloadV4. Run it with
 exactly the client's Etna time ([below](#the-els-etna-time)). Existing L2 history and state stay
 in place. The Etna L2 SignalService implementation and the EIP-4788/2935 code must already be
@@ -159,7 +159,7 @@ cast call --rpc-url "$L1_RPC" "$ETNA_INBOX" 'etnaStart()(uint48,bytes32)'
 | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Before the fork time, before the Unzen cutoff, or while an Unzen proposal is not finalized | Reverts. The multisig sends the same S again later.                                                                                                                                                                                                                                                                 |
 | Any sender other than the multisig                                                         | Reverts (`NotOriginMultisig`).                                                                                                                                                                                                                                                                                      |
-| No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts and the Etna forced inclusion queue stays closed.                                                                                                                                                                                                                                                           |
+| No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts. The start remains unset.                                                                                                                                                                                                                                                                                   |
 | Another checkpointed height than Unzen's finalized tip                                     | The write succeeds and is final once its block is: every node halts on the mismatch (SYNC-9-5a), `etna-handoff` refuses the start as different from the derived Unzen end, the lander refuses S's header, and the guests reject the origin. The multisig cannot retry (`StartAlreadyWritten`); escalate to the DAO. |
 
 A second successful write is impossible (`StartAlreadyWritten`), and from the start write on the

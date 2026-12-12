@@ -1,52 +1,13 @@
-// Command valgen computes Etna validator-state vectors (spec appendix A, ENC-A-29a) with stock
-// CometBFT v0.40.1.
+// Command valgen computes Etna validator-state vectors (ENC-A-29a) with stock CometBFT v0.40.1.
 //
-// It reads on stdin
+// It reads chains (genesis at start height o, scripted FinalizeBlock updates) and optional
+// arithmetic "cases" as JSON on stdin and writes each committed state's sets, proposers,
+// preimage and hash on stdout; integers are decimal strings. The genesis state comes from
+// state.MakeGenesisState and every later height from BlockExecutor.ApplyVerifiedBlock, so no
+// output is reimplemented. Each height is also checked against a mirror of updateState's
+// validator-set lines, applied both to the change set and to the full new committee.
 //
-//	{"keys": [{"name", "private_key"}],
-//	 "chains": [{"name", "chain_id", "start_height", "end_height", "genesis_time",
-//	             "genesis": [{"key", "power"}],
-//	             "updates": [{"height", "changes": [{"key", "power"}]}]}]}
-//
-// and writes on stdout
-//
-//	{"keys": [{"name", "public_key", "address"}],
-//	 "chains": [{"name", "states": [{"height", "current", "current_proposer", "next",
-//	             "next_proposer", "preimage", "hash"}]}]}
-//
-// where each set is a list of {"key", "ck_prefix", "ck_x", "voting_power", "proposer_priority"} in
-// CometBFT's set order. Integers are decimal strings.
-//
-// The input may also hold "cases": [{"name", "members": [{"key", "power", "priority"}], "changes":
-// [{"key", "power"}]}], the arithmetic examples of ENC-A-29a 29a.n-p. Each case is a set with the
-// given proposer priorities, listed in CometBFT's set order, to which ValidatorSet.UpdateWithChangeSet
-// applies the changes (when there are any) and then IncrementProposerPriority(1). The output's
-// "cases" give each as {"name", "updated" (after the changes), "incremented", "proposer"}.
-//
-// Every state comes from CometBFT's own code; nothing that produces an output is reimplemented:
-//
-//   - The state at a chain's start height o is state.MakeGenesisState of a genesis doc with
-//     initial_height o + 1 and the chain's genesis validators (state/state.go:329-367: Validators is
-//     types.NewValidatorSet(vals) and NextValidators is types.NewValidatorSet(vals)
-//     .CopyIncrementProposerPriority(1), lines 344-345). The Etna app's InitChain returns no
-//     validators (spec RECOV-8-11); if it did, consensus/replay.go:349-355 would build the two sets
-//     the same way.
-//   - Every later height h is committed with BlockExecutor.ApplyVerifiedBlock
-//     (state/execution.go:255-260) against an ABCI app, run through a local proxy client, whose
-//     FinalizeBlock returns the chain's validator updates for h. applyBlock (lines 288-389) checks
-//     the updates' key type against the consensus params, converts them with
-//     types.PB2TM.ValidatorUpdates and calls the unexported updateState (lines 737-804).
-//     ApplyVerifiedBlock only skips block validation; the blocks carry absent LastCommit
-//     signatures, which no validator-state rule reads.
-//
-// As a check that the vectors mean what the spec says, every height is also recomputed by
-// mirroring updateState's three validator-set lines with exported CometBFT functions
-// (execution.go:746 NextValidators.Copy, 750-757 UpdateWithChangeSet, 760
-// IncrementProposerPriority(1), and 795-797 Validators = old NextValidators). That mirror must
-// agree with ApplyVerifiedBlock, and so must the same switch written as the full new committee
-// (every member at its power and every leaving member at 0) instead of the changes alone.
-//
-// generate.py runs it with `go run .` from this directory; no other module imports it.
+// generate.py runs it with `go run .` from this directory.
 package main
 
 import (
@@ -317,7 +278,6 @@ func runChain(ring keyring, c chainIn) ([]stateOut, error) {
 		if err != nil {
 			return nil, err
 		}
-		// The mirror's sets, from the update as returned and as the whole new committee.
 		var mirrored [2][2]*types.ValidatorSet
 		for i, form := range [][]*types.Validator{changes, fullCommittee(state.NextValidators, changes)} {
 			cur, nxt, err := mirror(state, form)
@@ -353,8 +313,7 @@ func runChain(ring keyring, c chainIn) ([]stateOut, error) {
 	return states, nil
 }
 
-// makeBlock builds block h on state. ApplyVerifiedBlock does not validate it; FinalizeBlock and
-// buildLastCommitInfo only need its height and a LastCommit as large as the set that signed h - 1.
+// makeBlock builds an unvalidated block h whose LastCommit is all absent signatures.
 func makeBlock(state sm.State, h, genesisTime int64) (*types.Block, types.BlockID, error) {
 	lastCommit := &types.Commit{}
 	if h > state.InitialHeight {
@@ -393,9 +352,7 @@ func mirror(state sm.State, changes []*types.Validator) (*types.ValidatorSet, *t
 	return state.NextValidators.Copy(), nValSet, nil
 }
 
-// fullCommittee writes the change set as the whole new committee: every member of the pending set
-// after the changes at its power, and every member the changes remove at power 0. Both forms leave
-// CometBFT in the same state (computeNewPriorities keeps an unchanged member's priority).
+// fullCommittee writes the change set as the whole new committee, removed members at power 0.
 func fullCommittee(pending *types.ValidatorSet, changes []*types.Validator) []*types.Validator {
 	if len(changes) == 0 {
 		return nil
@@ -468,8 +425,7 @@ func (r keyring) state(x int64, s sm.State) (stateOut, error) {
 	}, nil
 }
 
-// set lists a validator set in CometBFT's order and finds the index of its stored proposer
-// (ValidatorSet.Proposer, which GetProposer returns without recomputing once it is set).
+// set lists a validator set in CometBFT's order and the index of its stored proposer.
 func (r keyring) set(vs *types.ValidatorSet) ([]entryOut, int, error) {
 	if vs.Proposer == nil {
 		return nil, 0, fmt.Errorf("no stored proposer")
@@ -508,10 +464,8 @@ func (r keyring) rows(vals []*types.Validator) ([]entryOut, error) {
 	return entries, nil
 }
 
-// runCase applies UpdateWithChangeSet (when the case has changes) and IncrementProposerPriority(1)
-// to a set whose members carry the case's priorities. NewValidatorSet would reset those
-// priorities, so the set is built from its exported fields, in the case's order, which must be
-// CometBFT's set order; the total power is computed on first use, as for any set.
+// runCase applies UpdateWithChangeSet and IncrementProposerPriority(1) to a set with the case's
+// priorities. The set is built from exported fields because NewValidatorSet resets priorities.
 func runCase(ring keyring, c caseIn) (caseOut, error) {
 	vals := make([]*types.Validator, 0, len(c.Members))
 	for _, m := range c.Members {
@@ -565,9 +519,7 @@ func runCase(ring keyring, c caseIn) (caseOut, error) {
 	return out, nil
 }
 
-// encode is ENC-A-29a's preimage: abi.encode(bytes32("ETNA_VAL_STATE_V1"), uint256(x), current,
-// uint256(currentProposer), next, uint256(nextProposer)) with each set a dynamic
-// (uint8, bytes32, uint64, int64)[] array.
+// encode is ENC-A-29a's valStateHash preimage.
 func encode(x int64, current *types.ValidatorSet, cp int, next *types.ValidatorSet, np int) []byte {
 	var out []byte
 	tag := make([]byte, 32)

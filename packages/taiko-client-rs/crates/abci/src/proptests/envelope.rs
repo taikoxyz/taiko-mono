@@ -1,4 +1,4 @@
-//! The block envelope: `0x06 || rlp([block, anchor, forced])`, the one transaction of every
+//! The block envelope: `0x06 || rlp([block, anchor])`, the one transaction of every
 //! CometBFT block, chosen by the proposer.
 
 use alloy_primitives::Bytes;

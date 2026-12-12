@@ -9,7 +9,7 @@ CONTRACT_DIR="$CLIENT_DIR/crates/test-harness/contracts"
 BUILD_DIR="$(mktemp -d)"
 trap 'rm -rf "$BUILD_DIR"' EXIT
 mkdir -p "$BUILD_DIR/contracts"
-cp "$CONTRACT_DIR/InboxSetter.sol" "$CONTRACT_DIR/ZkGasFixture.sol" "$CONTRACT_DIR/FeeRoutingFixture.sol" "$BUILD_DIR/contracts/"
+cp "$CONTRACT_DIR/InboxSetter.sol" "$CONTRACT_DIR/FeeRoutingFixture.sol" "$BUILD_DIR/contracts/"
 cat > "$BUILD_DIR/foundry.toml" <<'CONFIG'
 [profile.default]
 src = "contracts"
@@ -29,7 +29,7 @@ import subprocess
 import sys
 
 build, output = map(pathlib.Path, sys.argv[1:])
-for name, manifest_name in [("InboxSetter", "manifest.json"), ("ZkGasFixture", "ZkGasFixture.manifest.json"), ("FeeRoutingFixture", "FeeRoutingFixture.manifest.json")]:
+for name, manifest_name in [("InboxSetter", "manifest.json"), ("FeeRoutingFixture", "FeeRoutingFixture.manifest.json")]:
     artifact = json.loads((build / f"out/{name}.sol/{name}.json").read_text())
     metadata = json.loads(artifact["rawMetadata"])
     if metadata["compiler"]["version"] != "0.8.30+commit.73712a01":
@@ -132,12 +132,12 @@ python3 "$PROTOCOL/script/layer2/build_etna_genesis.py" \
     --base "$EL_CHECKOUT/crates/chainspec/src/genesis/devnet.json" \
     --predeploys "$GENESIS_DATA/genesis_alloc.json" --predeploy-config "$GENESIS_DATA/genesis_config.json" \
     --l1-signal-service "$L1_SIGNAL_SERVICE" --l1-inbox "$L1_INBOX" --l1-taiko-token "$L1_TAIKO_TOKEN" \
-    --artifacts "$PROTOCOL/out/layer2" --output "$BUILD_DIR/devnet-genesis.json"
+    --output "$BUILD_DIR/devnet-genesis.json"
 python3 - "$EL_CHECKOUT" "$CONTRACT_DIR" "$BUILD_DIR/devnet-genesis.json" "$PROTOCOL_REVISION" <<'PYTHON'
 import hashlib, json, pathlib, subprocess, sys
 checkout, output, genesis = map(pathlib.Path, sys.argv[1:4])
 protocol_revision = sys.argv[4]
-revision = "7811db14abd555119b006b09d17ad8bd4f8a8747"
+revision = "314b17a945db874057ec8d57039762071a52d82e"
 if subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip() != revision:
     raise SystemExit("EL checkout must match pinned revision " + revision)
 paths = ["crates/chainspec/src/genesis/devnet.json", "crates/node/tests/fixtures/etna-genesis.json"]

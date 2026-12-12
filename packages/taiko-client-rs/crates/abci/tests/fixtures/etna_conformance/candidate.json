@@ -2,7 +2,7 @@
   "schema": "etna-client-conformance-1",
   "family": "candidate",
   "generator": "transcribed by hand from packages/protocol/docs/etna/rules/vectors/4.3.md",
-  "provenance": {"specCommit": "873957e502aeeb53445688573e6bcf8137e6284e"},
+  "provenance": {"specCommit": "54994dc92ba3367fd98820ab2b5334936438dfca"},
   "vectorCount": 26,
   "vectors": [
     {
@@ -34,7 +34,7 @@
       "family": "candidate",
       "source": "transcribed",
       "row": "4.3.md 3a.d",
-      "input": {"height": 1000, "anchor": {"minTotalStake": "0x3e8", "fallbackKeys": "F5..F8"}, "inheritsAnchor": true, "snapshots": [{"snapshotHeight": "0x3e8", "totalStake": "0x3e8", "records": [{"seats": "0..2", "power": 5}]}, {"snapshotHeight": "0x3e9", "totalStake": "0x3e7", "records": [{"seats": "0..2", "power": 5}]}]},
+      "input": {"height": 1023, "anchor": {"minTotalStake": "0x3e8", "fallbackKeys": "F5..F8"}, "inheritsAnchor": true, "snapshots": [{"snapshotHeight": "0x3ff", "totalStake": "0x3e8", "records": [{"seats": "0..2", "power": 5}]}, {"snapshotHeight": "0x400", "totalStake": "0x3e7", "records": [{"seats": "0..2", "power": 5}]}]},
       "expect": {"signs": [{"source": "candidate", "members": "C0..C2:5"}, {"source": "fallback", "members": "F5..F8:1"}]}
     },
     {
@@ -206,11 +206,11 @@
       "expect": {"signs": [{"source": "fallback", "members": "F1..F128:1"}]}
     },
     {
-      "id": "candidate.total-at-minimum-then-one-below-then-at-minimum",
+      "id": "candidate.threshold-at-total-then-one-above-then-at-total",
       "family": "candidate",
       "source": "transcribed",
       "row": "4.3.md 16.c",
-      "input": {"height": 1000, "anchor": {"minTotalStake": "0x3e8", "fallbackKeys": "F1..F4"}, "snapshots": [{"snapshotHeight": "0x3e8", "totalStake": "0x3e8", "records": [{"seats": "0..2", "power": 5}]}, {"snapshotHeight": "0x3e9", "totalStake": "0x3e7", "records": [{"seats": "0..2", "power": 5}]}, {"snapshotHeight": "0x3ea", "totalStake": "0x3e8", "records": [{"seats": "0..2", "power": 5}]}]},
+      "input": {"height": 1000, "anchor": {"minTotalStake": "0x3e8", "fallbackKeys": "F1..F4"}, "snapshots": [{"snapshotHeight": "0x3e8", "totalStake": "0x3e8", "records": [{"seats": "0..2", "power": 5}]}, {"minTotalStake": "0x3e9", "snapshotHeight": "0x3e9", "totalStake": "0x3e8", "records": [{"seats": "0..2", "power": 5}]}, {"minTotalStake": "0x3e8", "snapshotHeight": "0x3ea", "totalStake": "0x3e8", "records": [{"seats": "0..2", "power": 5}]}]},
       "expect": {"signs": [{"source": "candidate", "members": "C0..C2:5"}, {"source": "fallback", "members": "F1..F4:1"}, {"source": "candidate", "members": "C0..C2:5"}]}
     }
   ]

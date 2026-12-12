@@ -28,7 +28,7 @@ use super::{
 use crate::{
     committee::{self, SignerSet, SignerSource},
     engine::{Engine, EngineError, PayloadVerdict, staking::staking_words},
-    envelope::{EtnaEnvelope, single_envelope},
+    envelope::{EtnaEnvelope, ExecutionBlock, single_envelope},
     fallback::{FallbackKeys, fetch_fallback_keys},
     l1::{L1Source, OwnFinality, RawL1Header, ReadBounded, own_finality},
     metrics::AbciMetrics,
@@ -83,7 +83,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let hash = next.parent.hash;
         self.check_trust_candidate(height, hash, next.last_comet_hash)?;
         let finalized = next.anchor.inbox.last_checkpoint_hash;
-        self.settle(height, &validated, finalized).await?;
+        self.settle(&validated.block, finalized, !cold).await?;
         self.store.save_execution_block(&validated.block)?;
 
         // CometBFT applies these updates at height + 2, so they are the diff from the replica's
@@ -107,7 +107,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             height,
             %hash,
             anchor = next.anchor.number,
-            forced = ?validated.forced,
             cold,
             source = ?signers.source,
             validator_updates = validator_updates.len(),
@@ -127,7 +126,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// Validates a decided block this node did not judge live (SYNC-9-1), including the
-    /// node-local anchor, checkpoint and forced checks. A failed check is a safety halt.
+    /// node-local anchor and checkpoint checks. A failed check is a safety halt.
     ///
     /// Transactions that are not exactly one envelope wait while their anchor header is not yet
     /// final or supported (RECOV-8-6).
@@ -174,23 +173,21 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
         };
         let miss_bitmap = self.decided_miss_bitmap(state, height, &committed).await?;
-        let mut validated = validate_selected_block(
+        validate_selected_block(
             &chain,
             &self.params,
             &env,
-            height,
             bft_secs,
             req.proposer_address,
             miss_bitmap,
-            anchor,
+            &anchor,
         )
         .map_err(|error| invalid_block(height, &error))?;
         if let Some(witness) = &env.anchor {
             self.confirm_anchor(height, &witness.l1_header).await?;
-            self.confirm_checkpoint(state, height, &validated.anchor).await?;
+            self.confirm_checkpoint(state, height, &anchor).await?;
         }
-        validated.forced = self.confirm_forced(state, height, &validated).await?;
-        Ok(validated)
+        Ok(Validated { block: env.block, anchor })
     }
 
     /// The decided block's `missBitmap`, read at the committed parent's hash so a replay reads
@@ -348,12 +345,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 )),
             ));
         }
-        crate::rules::check_anchor_freshness(
-            timestamp,
-            anchor.timestamp,
-            state.timing.max_anchor_age,
-        )
-        .map_err(|e| invalid_block(height, &Rejection::Rule(e)))
+        crate::rules::check_anchor_freshness(timestamp, anchor.timestamp, state.max_anchor_age)
+            .map_err(|e| invalid_block(height, &Rejection::Rule(e)))
     }
 
     /// Handles `Commit`: persists the pending state and makes it the committed state.
@@ -402,8 +395,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.state = self.pending.take();
         self.pending_val_updates.clear();
         self.verdicts.clear();
-        let state = self.state.as_ref().expect("just committed");
-        self.prepare_next_height(state);
+        self.prepare_next_height();
         self.clear_halt();
         self.publish_state_metrics();
         let state = self.state.as_ref().expect("committed state");
@@ -419,9 +411,14 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// FCU `SYNCING` means the EL lost the block, so the payload is re-sent. Payload `SYNCING`
     /// means it lacks ancestry, which it only backfills once an FCU names a head, so the block is
     /// sent as head before the payload is retried. `INVALID` and non-retryable errors halt.
-    async fn settle(&self, height: u64, v: &Validated, finalized: B256) -> Result<(), AbciError> {
-        let hash = v.block.header.hash_slow();
-        let mut executed = v.executed;
+    async fn settle(
+        &self,
+        block: &ExecutionBlock,
+        finalized: B256,
+        mut executed: bool,
+    ) -> Result<(), AbciError> {
+        let height = block.header.number;
+        let hash = block.header.hash_slow();
         let mut backoff = Backoff::new(DECIDED_BLOCK, height);
         loop {
             let (method, reason) = if executed {
@@ -443,7 +440,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 }
             } else {
                 let method = "engine_newPayload";
-                match self.el_call(height, method, self.engine.new_payload(&v.block)).await? {
+                match self.el_call(height, method, self.engine.new_payload(block)).await? {
                     Settled::Valid => {
                         executed = true;
                         continue;
@@ -624,50 +621,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         AnchorRead::Pending(format!("own L1 finalized {finalized}, below the anchor {number}"))
     }
 
-    /// Completes a cold forced decision; a canonical skip builds the singleton on the parent's
-    /// historical state. A non-retryable engine error halts (RECOV-8-13), as does a build that
-    /// contradicts the skip. Never canonicalize the singleton result; keep the pinned EL's
-    /// `allow-unwind-canonical-header` disabled for historical probes.
-    async fn confirm_forced(
-        &self,
-        state: &AppState,
-        height: u64,
-        v: &Validated,
-    ) -> Result<Option<u64>, AbciError> {
-        use crate::engine::forced::{ForcedBuildContext, ForcedBuildError, verify_forced};
-        let limit = self.opts.engine_timeout;
-        let mut backoff = Backoff::new(DECIDED_BLOCK, height);
-        loop {
-            let build = verify_forced(
-                self.engine(),
-                ForcedBuildContext { expected: &v.expected, anchor_hash: v.anchor.hash },
-                &v.decision,
-            );
-            let reason = match tokio::time::timeout(limit, build).await {
-                Ok(Ok(consumed)) => return Ok(consumed),
-                Ok(Err(ForcedBuildError::Engine(e))) if e.is_retryable_build() => e.to_string(),
-                Ok(Err(ForcedBuildError::Engine(e))) => {
-                    return Err(safety_halt(
-                        height,
-                        FORCED_SKIP_PROBE,
-                        format!(
-                            "{}: {e}; restore historical parent state before replay",
-                            cannot_build_on(&state.parent)
-                        ),
-                    ))
-                }
-                Ok(Err(e)) => return Err(invalid_block(height, &Rejection::ForcedBuild(e))),
-                Err(_) => format!("timed out after {limit:?}"),
-            };
-            let ready = self.execution_parent_ready(state).await?;
-            let diagnostic = format!(
-                "{}: {reason}; committed execution parent available: {ready}",
-                cannot_build_on(&state.parent)
-            );
-            backoff.wait(FORCED_SKIP_PROBE, &diagnostic).await;
-        }
-    }
-
     /// Runs the EL call `call` within the engine deadline and sorts its answer.
     async fn el_call(
         &self,
@@ -708,18 +661,6 @@ const FALLBACK_KEYS_FETCH: &str = "fallback key list fetch";
 
 /// Minimum continuous suspicion interval before repeated L1 disagreements justify a halt.
 const ANCHOR_OFF_CHAIN_WINDOW: Duration = Duration::from_secs(5);
-
-/// Diagnostic label for cold canonical-skip probes (retry `method` and halt `reason`).
-const FORCED_SKIP_PROBE: &str = "forced_skip_probe";
-
-/// Why the EL may not probe a forced transaction on `parent`.
-fn cannot_build_on(parent: &ParentInfo) -> String {
-    format!(
-        "the EL cannot build on parent {} ({}); it may lack that block, or its historical state if \
-         it prunes state history or was restored from a later snapshot",
-        parent.number, parent.hash
-    )
-}
 
 /// What one EL call of `FinalizeBlock` came to, short of a safety halt.
 #[derive(Debug)]
@@ -826,10 +767,6 @@ fn next_state(state: &AppState, v: &Validated, height: u64) -> AppState {
         grandparent_timestamp: state.parent.timestamp,
     };
     next.anchor = v.anchor.clone();
-    if v.forced.is_some() {
-        // The cursor is below the anchor's `uint48` tail, so this cannot overflow.
-        next.forced_cursor = state.forced_cursor + 1;
-    }
     next
 }
 

@@ -1,6 +1,6 @@
 //! Versioned recovery evidence and its authenticated fixed origin.
 
-use crate::{AccountWitness, EngineError, GenerationTiming, GenesisWitness, L1Error, RawL1Header};
+use crate::{AccountWitness, EngineError, GenesisWitness, L1Error, RawL1Header};
 use alloy_consensus::Header;
 use alloy_primitives::B256;
 use alloy_rlp::{RlpDecodable, RlpEncodable};
@@ -51,12 +51,10 @@ pub struct RecoveryOrigin {
     pub state_root: B256,
     /// Retained old-generation Comet boundary hash, zero only at c = 0.
     pub comet_hash: B256,
-    /// FI queue cursor from the retained landing at c.
-    pub forced_cursor: u64,
     /// The origin record's `fallbackKeysHash`, whose list signs c + 1 and c + 2. Never zero.
     pub fallback_keys_hash: B256,
-    /// The origin record's forced inclusion timing, used for every block of the generation.
-    pub timing: GenerationTiming,
+    /// The generation's maximum anchor age in seconds, from the origin record.
+    pub max_anchor_age: u64,
 }
 
 /// Recovery failures retain the distinction between unavailable evidence and contradictions.

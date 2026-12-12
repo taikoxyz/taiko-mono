@@ -4,22 +4,13 @@ use std::{
     fs::File,
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::Arc,
     time::Duration,
 };
 
 use alloy_consensus::Header;
 use anyhow::{Context, Result, bail, ensure};
-use axum::{
-    Json, Router,
-    extract::State,
-    http::StatusCode,
-    response::{IntoResponse, Response},
-    routing::post,
-};
+use axum::{Json, Router, extract::State, routing::post};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use lander::CertifiedBlock;
 use serde_json::{Value, json};
@@ -47,16 +38,7 @@ pub struct RpcData {
 pub struct FixtureRpc {
     pub url: Url,
     pub data: Arc<RwLock<RpcData>>,
-    pub engine_reply: Arc<RwLock<(StatusCode, Value)>>,
-    pub capability_calls: Arc<AtomicUsize>,
     task: JoinHandle<()>,
-}
-
-#[derive(Clone)]
-struct RpcState {
-    data: Arc<RwLock<RpcData>>,
-    engine_reply: Arc<RwLock<(StatusCode, Value)>>,
-    capability_calls: Arc<AtomicUsize>,
 }
 
 impl FixtureRpc {
@@ -64,22 +46,11 @@ impl FixtureRpc {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let url = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
         let data = Arc::new(RwLock::new(data));
-        let engine_reply = Arc::new(RwLock::new((
-            StatusCode::OK,
-            json!({
-                "jsonrpc": "2.0", "result": rpc::auth::REQUIRED_ENGINE_METHODS,
-            }),
-        )));
-        let capability_calls = Arc::new(AtomicUsize::new(0));
-        let router = Router::new().route("/", post(rpc)).with_state(RpcState {
-            data: data.clone(),
-            engine_reply: engine_reply.clone(),
-            capability_calls: capability_calls.clone(),
-        });
+        let router = Router::new().route("/", post(rpc)).with_state(data.clone());
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
         });
-        Ok(Self { url, data, engine_reply, capability_calls, task })
+        Ok(Self { url, data, task })
     }
 
     pub async fn replace(&self, data: RpcData) {
@@ -93,14 +64,8 @@ impl Drop for FixtureRpc {
     }
 }
 
-async fn rpc(State(state): State<RpcState>, Json(request): Json<Value>) -> Response {
-    if request["method"] == "engine_exchangeCapabilities" {
-        state.capability_calls.fetch_add(1, Ordering::Relaxed);
-        let (status, mut reply) = state.engine_reply.read().await.clone();
-        reply["id"] = request["id"].clone();
-        return (status, Json(reply)).into_response();
-    }
-    let data = state.data.read().await;
+async fn rpc(State(state): State<Arc<RwLock<RpcData>>>, Json(request): Json<Value>) -> Json<Value> {
+    let data = state.read().await;
     let method = request["method"].as_str().unwrap_or_default();
     let params = &request["params"];
     let id = request.get("id").cloned().unwrap_or(Value::Null);
@@ -141,8 +106,7 @@ async fn rpc(State(state): State<RpcState>, Json(request): Json<Value>) -> Respo
                 let message = format!("fixture eth_getProof: {error:#}");
                 return Json(
                     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":message}}),
-                )
-                .into_response();
+                );
             }
         },
         "validators" => {
@@ -176,7 +140,7 @@ async fn rpc(State(state): State<RpcState>, Json(request): Json<Value>) -> Respo
         None => {
             json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"fixture method or history unavailable"}})
         }
-    }).into_response()
+    })
 }
 
 /// `eth_getProof` under the genesis state root, whatever the block.
@@ -223,10 +187,6 @@ impl CliInputs {
             "lander".into(),
             "--l1.http".into(),
             self.l1.to_string(),
-            "--l2.auth".into(),
-            self.rpc.to_string(),
-            "--jwt.secret".into(),
-            self.key.with_file_name("jwt.hex").display().to_string(),
             "--l2.http".into(),
             self.rpc.to_string(),
             "--comet.http".into(),
@@ -278,8 +238,6 @@ impl CliProcess {
             .args(inputs.args(overrides))
             .env_remove("L1_HTTP")
             .env_remove("L2_HTTP")
-            .env_remove("L2_AUTH")
-            .env_remove("JWT_SECRET")
             .env_remove("LANDER_MIN_BLOCKS")
             .env_remove("LANDER_MAX_BATCH_WAIT")
             .env_remove("METRICS_ENABLED")

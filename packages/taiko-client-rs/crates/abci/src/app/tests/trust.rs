@@ -525,19 +525,10 @@ async fn own_finality_before_the_inbox_genesis_waits_instead_of_halting() {
         last_checkpoint_height: 0,
         last_checkpoint_hash: B256::ZERO,
         last_checkpoint_comet_hash: B256::ZERO,
-        forced_inclusion_head: 0,
-        forced_inclusion_tail: 0,
-        forced_inclusion_queue: vec![],
         genesis: None,
         origin_fallback_keys_hash: B256::ZERO,
-        origin_timing: crate::types::GenerationTiming {
-            forced_inclusion_delay: 0,
-            max_anchor_age: 0,
-        },
-        forced_inclusion_config: crate::types::GenerationTiming {
-            forced_inclusion_delay: 0,
-            max_anchor_age: 0,
-        },
+        origin_max_anchor_age: 0,
+        slot_282: 0,
         fallback_keys_hash: B256::ZERO,
         min_total_stake: U256::ZERO,
     };

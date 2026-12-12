@@ -10,8 +10,6 @@ use proptest::prelude::*;
 
 /// The block envelope and `single_envelope`.
 mod envelope;
-/// Canonical forced transactions and the forced inclusion witness.
-mod forced;
 /// The raw L1 header.
 mod l1_header;
 /// Byte-level and RLP-aware mutations of valid encodings.

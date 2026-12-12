@@ -523,42 +523,7 @@ async fn app_new_rejects_a_changed_authenticated_unsettled_limit() {
 
 /// Never migrated: the old shape does not decode; the new shape fails the schema check.
 #[test]
-fn schema_21_state_is_refused() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::volatile(dir.path().into());
-    let open = |store: &Store| {
-        App::new(
-            fx.l1(),
-            fx.engine(),
-            fx.params.clone(),
-            store.clone(),
-            crate::test_utils::test_options(),
-        )
-    };
-    assert_eq!(crate::store::STATE_SCHEMA_VERSION, 23);
-
-    let mut old = fx.expected_state();
-    old.schema_version = 21;
-    store.save(&old).unwrap();
-    let err = open(&store).expect_err("schema 21 is refused");
-    assert!(
-        matches!(&err, AbciError::StoredState(msg)
-            if msg == "unsupported app state schema 21 (expected 23)"),
-        "{err:?}"
-    );
-
-    let mut json = serde_json::to_value(&old).unwrap();
-    json.as_object_mut().unwrap().insert("committees".into(), serde_json::json!({}));
-    std::fs::write(dir.path().join(crate::store::STATE_FILE), serde_json::to_vec(&json).unwrap())
-        .unwrap();
-    let err = open(&store).expect_err("the schema-21 shape does not decode");
-    assert!(matches!(err, AbciError::Store(StoreError::Corrupt { .. })), "{err:?}");
-}
-
-/// Never migrated: the old shape does not decode; the new shape fails the schema check.
-#[test]
-fn schema_22_state_is_refused() {
+fn prior_state_schema_is_refused() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::volatile(dir.path().into());
@@ -572,24 +537,22 @@ fn schema_22_state_is_refused() {
         )
     };
     let mut old = fx.expected_state();
-    old.schema_version = 22;
+    old.schema_version = 23;
     store.save(&old).unwrap();
-    let err = open(&store).expect_err("schema 22 is refused");
+    let err = open(&store).expect_err("schema 23 is refused");
     assert!(
         matches!(&err, AbciError::StoredState(msg)
-            if msg == "unsupported app state schema 22 (expected 23)"),
+            if msg == "unsupported app state schema 23 (expected 24)"),
         "{err:?}"
     );
 
     let mut json = serde_json::to_value(&old).unwrap();
     let object = json.as_object_mut().unwrap();
-    let timing = object.remove("timing").unwrap();
-    let genesis = object["genesis"].as_object_mut().unwrap();
-    genesis.insert("forced_inclusion_delay".into(), timing["forced_inclusion_delay"].clone());
-    genesis.insert("max_anchor_age".into(), timing["max_anchor_age"].clone());
+    let age = object.remove("max_anchor_age").unwrap();
+    object.insert("timing".into(), serde_json::json!({"max_anchor_age": age}));
     std::fs::write(dir.path().join(crate::store::STATE_FILE), serde_json::to_vec(&json).unwrap())
         .unwrap();
-    let err = open(&store).expect_err("the schema-22 shape does not decode");
+    let err = open(&store).expect_err("the old state shape does not decode");
     assert!(matches!(err, AbciError::Store(StoreError::Corrupt { .. })), "{err:?}");
 }
 

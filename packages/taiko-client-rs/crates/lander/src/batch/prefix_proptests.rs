@@ -182,8 +182,6 @@ fn builder(
         params: ChainParams::builtin(167_001).expect("a built-in chain"),
         limits,
         mode: SidecarMode::Eip4844,
-        engine: Arc::new(test_harness::unavailable_engine::UnavailableEngine),
-        engine_timeout: std::time::Duration::from_secs(1),
         max_batch_blocks,
     };
     BatchBuilder::new(decided.clone(), decided, config)

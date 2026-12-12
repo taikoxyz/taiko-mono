@@ -7,7 +7,7 @@ mod support {
 }
 use abci::fallback::FallbackKeys;
 use alloy::sol_types::SolCall;
-use alloy_eips::{BlockId, BlockNumberOrTag, eip2718::Encodable2718};
+use alloy_eips::{BlockId, BlockNumberOrTag};
 use alloy_primitives::U256;
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
@@ -17,34 +17,26 @@ use contracts_support::{
 };
 use std::fs;
 use support::recovery::{
-    Commands, Liveness, recover_and_finalize, recover_call, recover_with_lists, snapshot,
-    wait_checkpoint, wait_committed,
+    Commands, Liveness, recover_and_finalize, recover_call, snapshot, wait_checkpoint,
+    wait_committed,
 };
 use test_harness::{ContractConsensus, Staking, mine_l1_blocks, set_interval_mining, staker};
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn governance_recovery_command_produces_and_lands() -> Result<()> {
-    checkpoint_roundtrip(true, false, false).await
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "docker"]
-async fn governance_recovery_blanks_fi_and_lands() -> Result<()> {
-    checkpoint_roundtrip(false, true, false).await
+    checkpoint_roundtrip(false).await
 }
 
 /// Imports at the fixed origin (s = 6, InitChain builds app state) and at a later landing.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn checkpoint_import_recovered_fixed_and_landed_points_continue_stock() -> Result<()> {
-    checkpoint_roundtrip(true, false, true).await
+    checkpoint_roundtrip(true).await
 }
 
-/// Lands c = 6, recovers at c and runs generation one on fresh stores until it lands. `history`
-/// also builds an unpromoted candidate on c and joins a full node; `clear_fi` blanks the pending
-/// forced inclusion; `with_import` imports the recovered checkpoints.
-async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) -> Result<()> {
+/// Land c = 6, recover, land again and optionally import the recovered checkpoints.
+async fn checkpoint_roundtrip(with_import: bool) -> Result<()> {
     test_harness::init_tracing();
     let f = ContractFixture::deploy_config(1, 120).await?;
     set_interval_mining(&f.anvil.provider, 1).await?;
@@ -64,17 +56,15 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
     let result: Result<()> =
         async {
             c.wait_for_height(6).await?;
-            let mut original_lander = commands.old_lander(&f, &c.cmt)?;
+            let mut original_lander = commands.start_lander(&c.cmt, &f.l2.http)?;
             wait_checkpoint(&f, &mut original_lander, 6).await?;
             original_lander.stop().await?;
             assert_eq!(f.checkpoint().await?.0, 6, "real original landing at c6");
             mine_l1_blocks(&f.anvil.provider, 3).await?;
             c.wait_for_height(9).await?;
             let mut old_blocks = vec![];
-            if history {
-                for height in 1..=6 {
-                    old_blocks.push(c.cmt.envelope(height).await?.block);
-                }
+            for height in 1..=6 {
+                old_blocks.push(c.cmt.envelope(height).await?.block);
             }
             c.stop_node(0).await?;
             let old_head =
@@ -98,33 +88,7 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
             let old_hrs = fs::read(&old_hrs_path)?;
             let old_key = fs::read(&old_key_path)?;
             let old_wal = fs::read(&old_wal_path)?;
-            if clear_fi {
-                f.save_forced_inclusion(&[0xc0]).await?;
-            }
-            let first_fi = if !clear_fi {
-                let raw = test_harness::sign_transfer(
-                    &f.l2.provider,
-                    &test_harness::dev_signer(),
-                    alloy_primitives::Address::repeat_byte(0x92),
-                    alloy_primitives::U256::from(456),
-                    f.l2.provider
-                        .get_transaction_count(test_harness::dev_signer().address())
-                        .await?,
-                )
-                .await?
-                .encoded_2718();
-                f.save_forced_inclusion(&raw).await?;
-                Some(raw)
-            } else {
-                None
-            };
-            recover_with_lists(
-                &f,
-                0,
-                6,
-                if clear_fi { vec![alloy_primitives::U256::ZERO] } else { vec![] },
-            )
-            .await?;
+            recover_and_finalize(&f, 0, 6).await?;
             let plan = commands.prepare_command(1).await?;
             assert_eq!(
                 f.l2.provider
@@ -136,9 +100,7 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
                 old_head.hash,
                 "prepare leaves old canonical suffix intact"
             );
-            if history {
-                build_unpromoted_origin_candidate(&f, old_head.hash).await?;
-            }
+            build_unpromoted_origin_candidate(&f, old_head.hash).await?;
             let installed = commands.install_command(&plan, "first").await?;
             // RECOV-8.2-1/8.2-5: a new HRS domain; the old chain's HRS keeps its bytes.
             let new_chain = installed.chain_id()?;
@@ -164,34 +126,6 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
             assert!(first_comet.header.last_block_id.is_none());
             assert!(first_comet.last_commit.is_none());
             let envelope = c.cmt.envelope(7).await?;
-            if let Some(raw) = &first_fi {
-                let transaction = alloy_primitives::keccak256(raw);
-                let receipt = tokio::time::timeout(std::time::Duration::from_secs(90), async {
-                    loop {
-                        node.running()?;
-                        if let Some(receipt) =
-                            f.l2.provider.get_transaction_receipt(transaction).await?
-                        {
-                            return Ok::<_, anyhow::Error>(receipt);
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    }
-                })
-                .await??;
-                let height = receipt.block_number.context("first recovered FI trial height")?;
-                assert!(receipt.status());
-                assert!(height >= 7);
-                let trial = c.cmt.envelope(height).await?;
-                eprintln!(
-                    "actual FI trial: height={height} anchor={}",
-                    abci::rules::decode_extra_data(&trial.block.header.extra_data)?.anchor
-                );
-                assert_eq!(
-                    trial.block.transactions.first().map(|tx| tx.as_ref()),
-                    Some(raw.as_slice()),
-                    "first recovered FI trial includes the authenticated transaction"
-                );
-            }
             let recovered_committed_hash = envelope.block.header.hash_slow();
             assert_ne!(recovered_committed_hash, old_seven);
             assert_eq!(
@@ -207,7 +141,7 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
                 let s = support::checkpoint_import::snapshot_height(&stock).await? + 1;
                 node = commands.start_recovered(&installed, "after-stock-snapshot").await?;
                 wait_committed(&c.cmt, s, &mut node).await?;
-                commands.land_to(&f, &c.cmt, s).await?;
+                commands.land_to(&c.cmt, s).await?;
                 Some(s)
             } else {
                 wait_checkpoint(&f, &mut node, 12).await?;
@@ -234,13 +168,6 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
                 .collect();
             signers.sort();
             assert_eq!(signers, f.fallback_keys.validator_set());
-            assert_eq!(origin.forced_cursor, 0);
-            if first_fi.is_some() {
-                assert_eq!(
-                    landed.forced_inclusion_head, 1,
-                    "first recovered FI trial advances the landed cursor"
-                );
-            }
             eprintln!(
                 "first recovered witness: height=7 R={} consumed={}",
                 origin.l1_number,
@@ -263,22 +190,6 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
                     );
                 }
             }
-            if clear_fi {
-                use contracts_support::contracts::{EtnaInbox, view};
-                let entry = view(
-                    &f.anvil.provider,
-                    f.inbox,
-                    EtnaInbox::getForcedInclusionCall { _index: 0u64.try_into()? },
-                    None,
-                )
-                .await?;
-                assert_eq!(entry.txHash, alloy_primitives::keccak256([]));
-                assert_eq!(
-                    f.forced_inclusion_state().await?,
-                    (0, 1),
-                    "blank entry stays pending until the unchanged FI delay elapses"
-                );
-            }
             if let Some(s) = import_at {
                 support::checkpoint_import::recovered(
                     &f,
@@ -296,9 +207,7 @@ async fn checkpoint_roundtrip(history: bool, clear_fi: bool, with_import: bool) 
                 assert_eq!(fs::read(old_wal_path)?, old_wal);
                 return Ok(());
             }
-            if history {
-                support::recovery::full_node::join_after_landing(&f, &c, &old_blocks).await?;
-            }
+            support::recovery::full_node::join_after_landing(&f, &c, &old_blocks).await?;
             node.stop().await?;
             assert_eq!(fs::read(old_hrs_path)?, old_hrs);
             assert_eq!(fs::read(old_key_path)?, old_key);
@@ -398,8 +307,7 @@ async fn build_unpromoted_origin_candidate(
     Ok(())
 }
 
-/// Recovering at a c whose state holds a usable candidate: c + 1 and c + 2 are still signed by the
-/// origin fallback key, and the candidate signs again from c + 3.
+/// A bond registered before recovery first enters the snapshot at the new generation's c + 1.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn recovery_generation_starts_on_origin_fallback_keys() -> Result<()> {
@@ -426,15 +334,20 @@ async fn recovery_generation_starts_on_origin_fallback_keys() -> Result<()> {
         let fallback = f.fallback_keys.validator_set();
         let candidate = vec![(f.keys[0].pubkey(), params.power(stake)?)];
         c.wait_for_height(x + 4).await?;
-        assert_eq!(c.cmt.signing_set(x + 2).await?, fallback, "the fallback key signs X + 2");
-        assert_eq!(c.cmt.signing_set(x + 3).await?, candidate, "the candidate signs X + 3");
+        assert_eq!(
+            c.cmt.signing_set(x + 3).await?,
+            fallback,
+            "registration waits for a full store"
+        );
 
-        let mut lander = commands.old_lander(&f, &c.cmt)?;
+        let mut lander = commands.start_lander(&c.cmt, &f.l2.http)?;
         wait_checkpoint(&f, &mut lander, x + 3).await?;
         lander.stop().await?;
         // A landing broadcast before the stop is mined before c is read.
         mine_l1_blocks(&f.anvil.provider, 3).await?;
         let (origin, _) = f.checkpoint().await?;
+        assert!(origin < test_harness::next_full_store(x));
+        assert_eq!(staking.snapshot(BlockId::number(origin)).await?.1, U256::ZERO);
         c.stop_node(0).await?;
         recover_and_finalize(&f, 0, origin).await?;
         commands.origin = origin;
@@ -455,7 +368,6 @@ async fn recovery_generation_starts_on_origin_fallback_keys() -> Result<()> {
         let (height, total, _) = staking.snapshot(BlockId::number(origin + 1)).await?;
         assert_eq!(height, U256::from(origin + 1), "the snapshot of c + 1");
         assert_eq!(total, stake, "the total stake in the snapshot of c + 1");
-        eprintln!("candidate before the recovery at c = {origin}, X = {x}");
         node.stop().await?;
         Ok(())
     }
@@ -473,7 +385,7 @@ async fn recovery_generation_starts_on_origin_fallback_keys() -> Result<()> {
 #[ignore = "docker"]
 async fn recovery_with_maximum_min_total_stake_stays_on_origin_fallback_keys() -> Result<()> {
     test_harness::init_tracing();
-    let f = ContractFixture::deploy_config(1, 120).await?;
+    let f = ContractFixture::deploy_config(1, 160).await?;
     let p = &f.anvil.provider;
     set_interval_mining(p, 1).await?;
     let staking = Staking::new(vec![f.l2.provider.clone()], f.params.staking).await?;
@@ -500,28 +412,20 @@ async fn recovery_with_maximum_min_total_stake_stays_on_origin_fallback_keys() -
             "a bond below the minimum leaves the fallback key signing"
         );
         let t = staking.top_up(&staker(1), bond.id, params.min_stake).await?;
-        c.wait_for_height(t + 4).await?;
+        let joined = test_harness::next_full_store(t) + 2;
+        c.wait_for_height(joined + 1).await?;
         let candidate = vec![(f.keys[0].pubkey(), params.power(stake)?)];
-        assert_eq!(c.cmt.signing_set(t + 2).await?, fallback, "the fallback key signs T + 2");
-        assert_eq!(c.cmt.signing_set(t + 3).await?, candidate, "the topped-up bond signs T + 3");
-
-        let mut lander = commands.old_lander(&f, &c.cmt)?;
-        wait_checkpoint(&f, &mut lander, t + 3).await?;
-        lander.stop().await?;
-        // A landing broadcast before the stop is mined before c is read.
+        assert_eq!(c.cmt.signing_set(joined - 1).await?, fallback);
+        assert_eq!(c.cmt.signing_set(joined).await?, candidate);
+        let origin = joined;
+        commands.land_to(&c.cmt, origin).await?;
         mine_l1_blocks(p, 3).await?;
-        let (origin, _) = f.checkpoint().await?;
         c.stop_node(0).await?;
-        let (owner, recover) = recover_call(&f, 0, origin, vec![]).await?;
+        let (owner, recover) = recover_call(&f, 0, origin).await?;
         let maximum = EtnaInbox::setMinTotalStakeCall { _value: U256::MAX }.abi_encode();
-        let proposal =
-            transact_in_one_block(p, &[(owner, f.inbox, maximum), (owner, f.inbox, recover)])
-                .await?;
+        transact_in_one_block(p, &[(owner, f.inbox, maximum), (owner, f.inbox, recover)]).await?;
+
         mine_l1_blocks(p, 3).await?;
-        eprintln!(
-            "candidate from T + 3 = {}; proposal in L1 block {proposal}; c = {origin}",
-            t + 3
-        );
         commands.origin = origin;
         commands.lander = false;
         let plan = commands.prepare_command(1).await?;
@@ -570,7 +474,7 @@ async fn recovery_after_replacing_fallback_keys_starts_on_the_new_keys() -> Resu
         c.wait_for_height(6).await?;
         let original = f.fallback_keys.validator_set();
         assert_eq!(c.cmt.signing_set(6).await?, original, "both fallback keys sign 6");
-        let mut lander = commands.old_lander(&f, &c.cmt)?;
+        let mut lander = commands.start_lander(&c.cmt, &f.l2.http)?;
         wait_checkpoint(&f, &mut lander, 6).await?;
         lander.stop().await?;
         // A landing broadcast before the stop is mined before c is read.

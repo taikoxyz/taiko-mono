@@ -43,21 +43,18 @@ pub struct DevnetSpec {
     pub unsettled_limit: u64,
     /// CometBFT `timeout_commit`, in milliseconds.
     pub timeout_commit_ms: u64,
-    /// `forcedInclusionDelay`, in seconds, planted at Inbox slot 282.
-    pub forced_inclusion_delay: u64,
     /// `maxAnchorAge`, in seconds, planted at Inbox slot 282.
     pub max_anchor_age: u64,
 }
 
 impl Default for DevnetSpec {
-    /// One validator and fallback key, `U = 12`, 1 s commits, 1 h delay, 2 h anchor age.
+    /// One validator and fallback key, `U = 12`, 1 s commits, 2 h anchor age.
     fn default() -> Self {
         Self {
             validators: 1,
             fallback_keys: 1,
             unsettled_limit: 12,
             timeout_commit_ms: 1000,
-            forced_inclusion_delay: 3_600,
             max_anchor_age: 7_200,
         }
     }
@@ -209,16 +206,6 @@ impl Devnet {
     /// Returns a real Engine client after the validator app has stopped.
     pub fn rpc_engine(&self, i: usize) -> Result<abci::RpcEngine> {
         self.apps[i].rpc_engine()
-    }
-
-    /// Builds an isolated app over a test-owned saved parent and Engine adapter.
-    pub fn detached_app<E: abci::Engine>(
-        &self,
-        i: usize,
-        store: abci::Store,
-        engine: E,
-    ) -> Result<abci::App<abci::RpcL1Source, E>> {
-        self.apps[i].detached_app(store, engine)
     }
 
     /// The hashes of blocks `1..=head` of alethia-reth `i`.

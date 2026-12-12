@@ -149,8 +149,6 @@ pub fn build_payload_attributes_with_id(
     input: PayloadAttributesInput,
     parent_hash: &B256,
 ) -> TaikoPayloadAttributes {
-    let mut input = input;
-    input.parent_beacon_block_root = Some(input.parent_beacon_block_root.unwrap_or(B256::ZERO));
     let mut payload = build_payload_attributes(input);
     let payload_id = payload_id_taiko(parent_hash, &payload, PAYLOAD_ID_VERSION_V2);
     payload.l1_origin.build_payload_args_id = payload_id.0.0;

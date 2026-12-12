@@ -21,16 +21,8 @@ pub(super) const LIMIT: u64 = 1 << 48;
 pub(super) struct Observation {
     /// The generation's fixed origin record.
     pub(super) record: OriginRecord,
-    /// Original landing EL hash.
-    pub(super) el_hash: B256,
-    /// Original landing Comet hash.
-    pub(super) comet_hash: B256,
-    /// Actual previous checkpoint of the retained landing.
-    pub(super) parent_height: u64,
-    /// Generation that originally created the retained landing, possibly far older.
-    pub(super) landing_generation: u64,
-    /// Original landing queue head.
-    pub(super) cursor: u64,
+    /// The full retained landing must agree at R and at the finalized observation.
+    pub(super) landing: inbox::LandingRecord,
 }
 
 /// Converts proof or derivation failures into the invalid-evidence category.
@@ -109,54 +101,25 @@ pub(super) fn observation(
     {
         return Err(invalid("missing or inconsistent fixed origin"));
     }
-    if !record.timing.is_valid() {
-        return Err(invalid(format!(
-            "origin forced inclusion delay {} s must be positive and maximum anchor age {} s at \
-             least 1152",
-            record.timing.forced_inclusion_delay, record.timing.max_anchor_age
-        )));
+    if record.max_anchor_age < crate::MIN_MAX_ANCHOR_AGE {
+        return Err(invalid(crate::l1::WitnessError::InvalidMaxAnchorAge(record.max_anchor_age)));
     }
-    let inbox::LandingRecord {
-        parent_height: parent,
-        generation: landing_generation,
-        forced_head: cursor,
-        el_hash,
-        comet_hash,
-    } = inbox::LandingRecord::decode(inbox::landing_record_slots(c).map(|s| word(&storage, s)))
-        .ok_or_else(|| invalid("reserved landing bits"))?;
-    if el_hash.is_zero() ||
-        landing_generation >= w.generation ||
-        (c > start && (parent >= c || parent < start || comet_hash.is_zero()))
-    {
+    let landing =
+        inbox::LandingRecord::decode(inbox::landing_record_slots(c).map(|s| word(&storage, s)))
+            .ok_or_else(|| invalid("reserved landing bits"))?;
+    if landing.generation >= w.generation || !landing.valid_at(c, start) {
         return Err(invalid("invalid retained landing"));
     }
-    if c == start && (parent != start || cursor != 0 || !comet_hash.is_zero()) {
-        return Err(invalid("invalid genesis landing"));
-    }
     let checkpoint = word(&storage, inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT));
-    let queue = word(&storage, inbox::slot(inbox::FORCED_INCLUSION_HEAD_TAIL));
-    if checkpoint >= U256::from(LIMIT) ||
-        checkpoint < U256::from(c) ||
-        queue >> 96 != U256::ZERO ||
-        cursor > word_u48(queue, 0) ||
-        word_u48(queue, 0) > word_u48(queue, 48)
-    {
-        return Err(invalid("invalid checkpoint or forced queue observation"));
+    if checkpoint >= U256::from(LIMIT) || checkpoint < U256::from(c) {
+        return Err(invalid("invalid checkpoint height"));
     }
     if checkpoint == U256::from(c) &&
-        (B256::from(word(&storage, inbox::slot(inbox::LAST_CHECKPOINT_HASH))) != el_hash ||
-            word_u48(queue, 0) != cursor)
+        B256::from(word(&storage, inbox::slot(inbox::LAST_CHECKPOINT_HASH))) != landing.el_hash
     {
         return Err(invalid("current checkpoint contradicts retained origin landing"));
     }
-    Ok(Observation {
-        record,
-        el_hash,
-        comet_hash,
-        parent_height: parent,
-        landing_generation,
-        cursor,
-    })
+    Ok(Observation { record, landing })
 }
 
 /// Reads only a slot already authenticated by the exact-slot proof verifier.
@@ -219,9 +182,9 @@ pub(crate) fn verify_recovery(
     {
         return Err(invalid("fixed origin does not bind R and finalized observation"));
     }
-    if w.el_header.hash_slow() != origin.el_hash ||
+    if w.el_header.hash_slow() != origin.landing.el_hash ||
         (origin.record.start_height == context.genesis.genesis_height &&
-            (origin.el_hash != context.genesis.genesis_hash ||
+            (origin.landing.el_hash != context.genesis.genesis_hash ||
                 w.el_header.state_root != context.genesis.genesis_state_root))
     {
         return Err(invalid("EL origin header does not match retained landing"));
@@ -241,14 +204,13 @@ pub(crate) fn verify_recovery(
             height: origin.record.start_height,
             l1_number: origin.record.l1_number,
             l1_timestamp: origin.record.l1_timestamp,
-            el_hash: origin.el_hash,
+            el_hash: origin.landing.el_hash,
             state_root: w.el_header.state_root,
-            comet_hash: origin.comet_hash,
-            forced_cursor: origin.cursor,
+            comet_hash: origin.landing.comet_hash,
             fallback_keys_hash: origin.record.fallback_keys_hash,
-            timing: origin.record.timing,
+            max_anchor_age: origin.record.max_anchor_age,
         },
         context,
-        landing_generation: origin.landing_generation,
+        landing_generation: origin.landing.generation,
     })
 }

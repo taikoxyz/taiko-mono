@@ -9,7 +9,6 @@ rust-version.workspace = true
 
 [dependencies]
 abci = { path = "../abci" }
-alethia-reth-primitives = { workspace = true }
 alloy = { workspace = true, features = ["std", "sol-types", "contract", "providers", "rpc-types", "signer-local"] }
 alloy-consensus = { workspace = true, features = ["k256"] }
 alloy-eips = { workspace = true, features = ["std", "serde", "kzg"] }
@@ -27,7 +26,6 @@ prometheus = { workspace = true }
 prost = { workspace = true }
 protocol = { path = "../protocol" }
 reqwest = { workspace = true, features = ["stream"] }
-rpc = { path = "../rpc" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -42,6 +40,7 @@ url = { workspace = true }
 alloy-trie = { workspace = true, features = ["std", "ethereum"] }
 anyhow = { workspace = true }
 proptest = { workspace = true }
+rpc = { path = "../rpc" }
 tempfile = { workspace = true }
 test-harness = { path = "../test-harness" }
 tokio = { workspace = true, features = ["test-util"] }

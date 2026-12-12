@@ -26,8 +26,6 @@ pub struct RecoveryStatus {
     pub fallback_keys_hash: B256,
     /// The keys of that list, ascending: the genesis validators at power 1.
     pub origin_keys: Vec<ConsensusKey>,
-    /// The origin record's `forcedInclusionDelay`, in seconds.
-    pub forced_inclusion_delay: u64,
     /// The origin record's `maxAnchorAge`, in seconds.
     pub max_anchor_age: u64,
     /// `minTotalStake` (slot 279) in the proof at R, for display only.
@@ -88,8 +86,7 @@ pub fn status(
         fallback_keys_hash: plan.origin.fallback_keys_hash,
         local_key_is_origin_key: local_key.map(|key| origin_keys.contains(&key)),
         origin_keys,
-        forced_inclusion_delay: plan.origin.timing.forced_inclusion_delay,
-        max_anchor_age: plan.origin.timing.max_anchor_age,
+        max_anchor_age: plan.origin.max_anchor_age,
         min_total_stake,
         observed_checkpoint_height,
         installed,
@@ -110,11 +107,7 @@ impl std::fmt::Display for RecoveryStatus {
             self.genesis_hash,
             self.observed_checkpoint_height,
         )?;
-        writeln!(
-            f,
-            "Origin record: forcedInclusionDelay {} s, maxAnchorAge {} s",
-            self.forced_inclusion_delay, self.max_anchor_age
-        )?;
+        writeln!(f, "Origin record: maxAnchorAge {} s", self.max_anchor_age)?;
         if self.min_total_stake == U256::MAX {
             writeln!(f, "minTotalStake at R: 2^256-1 (no candidate is usable)")?;
         } else {

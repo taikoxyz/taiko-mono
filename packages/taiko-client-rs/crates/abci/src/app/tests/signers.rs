@@ -10,7 +10,7 @@ use etna_core::staking::{StakingWords, snapshot_height_slot, snapshot_total_stak
 use tendermint::account;
 
 use super::{
-    finalize::updates_of,
+    finalize::{started_at, updates_of},
     proposal::{
         bft_time, commit, finalize, finalize_req, next_height, prepare, prepare_req, process,
         process_req,
@@ -214,7 +214,7 @@ async fn usable_candidate_signs_h_plus_2() {
 /// Below the minimum only the snapshot header is read.
 #[tokio::test]
 async fn fallback_returns_when_total_drops_below_m() {
-    let fx = Fixture::genesis(2);
+    let fx = started_at(126, GenesisSpec::new(2));
     let dir = tempfile::tempdir().unwrap();
     let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
     let origin = fx.fallback_keys.validator_set();
@@ -454,7 +454,7 @@ async fn whole_set_switches_at_the_maximum_total_follow_stock() {
 /// Same members and powers, seated otherwise and with another total stake.
 #[tokio::test]
 async fn same_set_returns_an_empty_list() {
-    let fx = Fixture::genesis(2);
+    let fx = started_at(126, GenesisSpec::new(2));
     let dir = tempfile::tempdir().unwrap();
     let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
     let mut members = vec![(test_key(11), 2), (test_key(12), 3), (test_key(13), 4)];
@@ -473,7 +473,7 @@ async fn same_set_returns_an_empty_list() {
 /// RECOV-8-20 (8.md 20.h): the penalty takes the total to exactly the minimum.
 #[tokio::test]
 async fn penalty_that_keeps_every_power_returns_an_empty_list() {
-    let fx = Fixture::genesis(2);
+    let fx = started_at(126, GenesisSpec::new(2));
     let dir = tempfile::tempdir().unwrap();
     let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
     let members = vec![(test_key(11), 2), (test_key(12), 3), (test_key(13), 4)];
@@ -490,10 +490,10 @@ async fn penalty_that_keeps_every_power_returns_an_empty_list() {
     assert_eq!(state.signers.after, SignerStatus::candidate(h + 1, min, min, 3));
 }
 
-/// RECOV-8-20 (8.md 20.i).
+/// RECOV-8-20 (8.md 20.i and 20.j).
 #[tokio::test]
 async fn penalty_that_lowers_a_power_returns_the_key_at_its_new_power() {
-    let fx = Fixture::genesis(2);
+    let fx = started_at(125, GenesisSpec::new(2));
     let dir = tempfile::tempdir().unwrap();
     let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
     let (p, q) = (5, 4);
@@ -502,7 +502,10 @@ async fn penalty_that_lowers_a_power_returns_the_key_at_its_new_power() {
     let h = next_height(&app);
     step(&mut app, Some(snapshot(h, 2 * MIN_STAKE, &signing))).await;
 
-    let resp = step(&mut app, Some(snapshot(h + 1, 2 * MIN_STAKE - 100, &penalized))).await;
+    // A penalty at 127 does not change the stored power until the full store at 128.
+    let resp = step(&mut app, Some(snapshot(h + 1, 2 * MIN_STAKE, &signing))).await;
+    assert!(resp.validator_updates.is_empty());
+    let resp = step(&mut app, Some(snapshot(h + 2, 2 * MIN_STAKE - 100, &penalized))).await;
     assert_eq!(updates_of(&resp), [(test_key(12), q)]);
     let state = app.state().unwrap();
     assert_eq!(sorted(&state.val_state.current), by_key(signing), "the set of H + 1");
@@ -513,7 +516,7 @@ async fn penalty_that_lowers_a_power_returns_the_key_at_its_new_power() {
 /// RECOV-8-20 (8.md 20.k): the diff is empty when the candidate is exactly the fallback keys.
 #[tokio::test]
 async fn usable_candidate_after_a_failed_call_returns_its_difference_to_the_fallback_keys() {
-    let fx = Fixture::genesis(2);
+    let fx = started_at(126, GenesisSpec::new(2));
     let origin = fx.fallback_keys.validator_set();
     let others = vec![(test_key(11), 2), (test_key(12), 3), (test_key(13), 4)];
     let mut replaced: Vec<_> = origin.iter().map(|&(key, _)| (key, 0)).collect();
@@ -565,8 +568,6 @@ async fn h_equal_o_plus_1_diffs_against_the_origin_keys() {
     init_chain(&mut app, init_chain_request(&document(&fx, &w))).await.unwrap();
     let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
     inbox.recovery_generation = 1;
-    inbox.forced_inclusion_head = 3;
-    inbox.forced_inclusion_tail = 3;
     inbox.min_total_stake = U256::from(MIN_STAKE);
     fx.advance_l1(app.l1(), 111, &inbox);
     let origin = app.state().unwrap().val_state.next.members();
@@ -882,8 +883,6 @@ mod fallback_prefetch {
         assert_eq!(held(&app), [origin.hash()]);
         let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
         inbox.recovery_generation = 1;
-        inbox.forced_inclusion_head = 3;
-        inbox.forced_inclusion_tail = 3;
         for (number, keys, kept) in [
             (111, &a, ascending([origin.hash(), a.hash()])),
             (112, &b, ascending([origin.hash(), b.hash()])),

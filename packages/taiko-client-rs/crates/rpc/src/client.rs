@@ -113,9 +113,6 @@ impl Client {
             DEFAULT_HTTP_TIMEOUT,
         );
 
-        crate::auth::EngineClient::new(l2_auth_provider.clone())
-            .check_engine_capabilities()
-            .await?;
         let chain_id = l2_provider.get_chain_id().await.map_err(|e| {
             RpcClientError::RpcMessage(format!(
                 "L2 HTTP RPC (l2.http) failed to get chain id: {}",

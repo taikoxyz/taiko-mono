@@ -127,7 +127,6 @@ impl ProofProvider for Raiko2ProofProvider {
     /// is retried: Raiko2 also fails tasks on outages, indistinguishably.
     async fn prove(&self, request: &ProofRequest) -> Result<Bytes, ProofError> {
         let batch = &request.batch;
-        check_profile(batch)?;
         let job = serde_json::json!({ "proof_type": "sgx", "job": host_request(batch)? });
         let submitted: Task = self.call(Method::POST, "v4/proof/etna", Some(&job)).await?;
         let path = format!("v4/tasks/{}", submitted.task_id);
@@ -216,14 +215,12 @@ struct Statement<'a> {
     parent_comet_hash: B256,
     /// Deployment configuration hash.
     config_hash: B256,
-    /// The seven `LandInput` words.
+    /// The six `LandInput` words.
     input: Input,
     /// Hash of the reference header Q.
     l1_reference_block_hash: B256,
     /// Ordered blob versioned hashes.
     blob_hashes: &'a [B256],
-    /// Forced-inclusion cursor at p.
-    forced_inclusion_head_before: U256,
     /// Cut leaves of every height strictly inside the range.
     cut_leaves: &'a [B256],
 }
@@ -243,33 +240,15 @@ struct Input {
     last_state_root: B256,
     /// Reference block number of Q.
     l1_reference_block_number: U256,
-    /// Forced-inclusion cursor after h.
-    forced_inclusion_head: U256,
-}
-
-/// Refuse a batch outside Raiko2's SGX profile (no forced inclusion, no switching first batch),
-/// which would otherwise fail as a task indistinguishable from an outage.
-fn check_profile(batch: &PreparedBatch) -> Result<(), ProofError> {
-    let cursor = batch.snapshot.forced_inclusion_head;
-    let refuse =
-        |reason: String| ProofError::Rejected(format!("outside Raiko2's SGX profile: {reason}"));
-    if batch.input.forcedInclusionHead != U256::from(cursor) {
-        return Err(refuse("the range consumes a forced inclusion".into()));
-    }
-    if let Some(anchor) = batch.anchors.iter().find(|a| a.inbox.forced_inclusion_tail > cursor) {
-        return Err(refuse(format!(
-            "L1 anchor {} queues forced inclusions past cursor {cursor}",
-            anchor.number
-        )));
-    }
-    if batch.start_signal_service_witness.is_some() {
-        return Err(refuse("a first batch from a nonzero Etna start".into()));
-    }
-    Ok(())
 }
 
 /// Project the batch onto Raiko2's compact job.
 fn host_request(batch: &PreparedBatch) -> Result<HostRequest<'_>, ProofError> {
+    if batch.start_signal_service_witness.is_some() {
+        return Err(ProofError::Rejected(
+            "Raiko2 SGX cannot prove a first batch from a nonzero Etna start".into(),
+        ));
+    }
     let snapshot = &batch.snapshot;
     let input = &batch.input;
     let reference = batch.reference_hash().map_err(|e| ProofError::Rejected(e.to_string()))?;
@@ -290,11 +269,9 @@ fn host_request(batch: &PreparedBatch) -> Result<HostRequest<'_>, ProofError> {
                 last_comet_hash: input.lastCometHash,
                 last_state_root: input.lastStateRoot,
                 l1_reference_block_number: input.l1ReferenceBlockNumber,
-                forced_inclusion_head: input.forcedInclusionHead,
             },
             l1_reference_block_hash: reference,
             blob_hashes: &batch.blobs.versioned_hashes,
-            forced_inclusion_head_before: U256::from(snapshot.forced_inclusion_head),
             cut_leaves: &batch.leaves,
         },
         original_blobs: batch.blobs.sidecar.blobs(),
@@ -414,6 +391,7 @@ mod tests {
             statement["parent_hash"],
             serde_json::to_value(batch.snapshot.checkpoint_hash).unwrap()
         );
+        assert_eq!(statement["input"].as_object().unwrap().len(), 6);
         assert_eq!(statement["input"]["last_height"], "0xc");
         assert_eq!(
             statement["l1_reference_block_hash"],
@@ -431,7 +409,6 @@ mod tests {
                 "blob_hashes",
                 "config_hash",
                 "cut_leaves",
-                "forced_inclusion_head_before",
                 "generation",
                 "inbox",
                 "input",
@@ -505,15 +482,9 @@ mod tests {
 
     /// A batch outside the SGX profile is refused before anything is sent.
     #[test]
-    fn batches_outside_the_sgx_profile_are_refused() {
-        let batch = request().batch;
-        check_profile(&batch).unwrap();
-        let mut consumes = batch.clone();
-        consumes.input.forcedInclusionHead += U256::from(1);
-        let mut queued = batch.clone();
-        queued.anchors[3].inbox.forced_inclusion_tail = batch.snapshot.forced_inclusion_head + 1;
-        let mut switching = batch.clone();
-        switching.start_signal_service_witness = Some(abci::AccountWitness {
+    fn sgx_refuses_the_first_batch_of_a_switching_network() {
+        let mut batch = request().batch;
+        batch.start_signal_service_witness = Some(abci::AccountWitness {
             address: Address::ZERO,
             nonce: 0,
             balance: U256::ZERO,
@@ -522,14 +493,7 @@ mod tests {
             account_proof: vec![],
             storage: vec![],
         });
-        for (batch, expected) in [
-            (consumes, "consumes"),
-            (queued, "queues forced inclusions"),
-            (switching, "nonzero Etna start"),
-        ] {
-            let error = check_profile(&batch).unwrap_err();
-            assert!(matches!(&error, ProofError::Rejected(m) if m.contains(expected)), "{error}");
-        }
+        assert!(matches!(host_request(&batch), Err(ProofError::Rejected(_))));
     }
 
     #[test]

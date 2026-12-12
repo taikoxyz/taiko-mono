@@ -120,8 +120,8 @@ where
     // Another block at c, or none, is the reader's own chain, not evidence against the landing.
     w.el_header = header(c)
         .await?
-        .filter(|header| header.hash_slow() == origin.el_hash)
-        .ok_or(RecoveryError::OriginNotHeld { height: c, el_hash: origin.el_hash })?;
+        .filter(|header| header.hash_slow() == origin.landing.el_hash)
+        .ok_or(RecoveryError::OriginNotHeld { height: c, el_hash: origin.landing.el_hash })?;
     if c > 0 {
         let parent = header(c - 1)
             .await?

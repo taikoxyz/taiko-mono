@@ -27,8 +27,6 @@ fn anchor(number: u64, timestamp: u64) -> AnchorState {
             recovery_generation: GENERATION,
             last_checkpoint_height: 0,
             last_checkpoint_hash: B256::ZERO,
-            forced_inclusion_head: 0,
-            forced_inclusion_tail: 0,
             fallback_keys_hash: B256::ZERO,
             min_total_stake: alloy_primitives::U256::ZERO,
         },
@@ -90,7 +88,6 @@ fn header_for(e: &ExpectedHeader) -> Header {
         transactions_root: B256::repeat_byte(0x02),
         receipts_root: B256::repeat_byte(0x03),
         gas_used: 21_000,
-        difficulty: U256::from(7u64),
         ..Default::default()
     }
 }
@@ -428,7 +425,6 @@ fn check_header_ignores_execution_results() {
         receipts_root: B256::repeat_byte(0xef),
         transactions_root: B256::repeat_byte(0xf0),
         gas_used: 1,
-        difficulty: U256::MAX,
         ..header_for(&e)
     };
     check_header(&h, &e).expect("execution results are the EL's to check");
@@ -437,7 +433,8 @@ fn check_header_ignores_execution_results() {
 #[test]
 fn check_header_rejects_every_single_field_mutation() {
     type Mutation = fn(&mut Header);
-    let cases: [(&str, Mutation); 17] = [
+    let cases: [(&str, Mutation); 18] = [
+        ("difficulty", |h| h.difficulty = U256::from(1)),
         ("number", |h| h.number += 1),
         ("parent_hash", |h| h.parent_hash = B256::repeat_byte(0x99)),
         ("timestamp", |h| h.timestamp += 1),
@@ -564,22 +561,16 @@ fn payload_attributes_mirror_the_expected_header() {
 }
 
 #[test]
-fn payload_attributes_carry_a_forced_inclusion_tx_list() {
+fn payload_attributes_can_request_an_explicit_list() {
     let e = non_genesis_expected();
     let anchor_hash = B256::repeat_byte(0xa1);
     let tx_list = Bytes::from_static(&[0xc2, 0x01, 0x02]);
     let ordinary = payload_attributes(&e, anchor_hash, None);
-    let forced = payload_attributes(&e, anchor_hash, Some(tx_list.clone()));
+    let given = payload_attributes(&e, anchor_hash, Some(tx_list.clone()));
 
-    assert_eq!(forced.block_metadata.tx_list, Some(tx_list));
-    assert!(forced.l1_origin.is_forced_inclusion);
-    assert_ne!(forced.l1_origin.build_payload_args_id, ordinary.l1_origin.build_payload_args_id);
-
-    let mut expected = ordinary;
-    expected.block_metadata.tx_list = forced.block_metadata.tx_list.clone();
-    expected.l1_origin.is_forced_inclusion = true;
-    expected.l1_origin.build_payload_args_id = forced.l1_origin.build_payload_args_id;
-    assert_eq!(forced, expected);
+    assert_eq!(given.block_metadata.tx_list, Some(tx_list));
+    assert!(!given.l1_origin.is_forced_inclusion);
+    assert_ne!(given.l1_origin.build_payload_args_id, ordinary.l1_origin.build_payload_args_id);
 }
 
 #[test]

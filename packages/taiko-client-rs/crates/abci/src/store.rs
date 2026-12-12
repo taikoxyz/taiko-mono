@@ -20,7 +20,7 @@ use crate::{
     fallback::FallbackKeys,
     key::ConsensusKey,
     recovery::RecoveryOrigin,
-    types::{AnchorState, GenerationTiming, GenesisRecord, ParentInfo},
+    types::{AnchorState, GenesisRecord, ParentInfo},
     valstate::{ValEntry, ValState},
 };
 
@@ -39,7 +39,7 @@ pub const STATE_FILE: &str = "abci-state.json";
 pub const TMP_FILE: &str = "abci-state.json.tmp";
 
 /// The one [`AppState`] schema; a state file of any other schema is refused, never migrated.
-pub const STATE_SCHEMA_VERSION: u32 = 23;
+pub const STATE_SCHEMA_VERSION: u32 = 24;
 
 /// The app's committed state, persisted at every `Commit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,9 +65,9 @@ pub struct AppState {
     pub inbox: Address,
     /// The Etna genesis record verified at `InitChain`.
     pub genesis: GenesisRecord,
-    /// The generation's forced inclusion delay and maximum anchor age, from its origin record
-    /// ([`RecoveryOrigin::timing`]), never Inbox slot 282.
-    pub timing: GenerationTiming,
+    /// The generation's maximum anchor age in seconds, from its origin record
+    /// ([`RecoveryOrigin::max_anchor_age`]), never Inbox slot 282.
+    pub max_anchor_age: u64,
     /// Logical EL boundary (== `parent.number`); the Etna start S or c before the first generation
     /// commit.
     pub last_height: u64,
@@ -77,9 +77,6 @@ pub struct AppState {
     pub parent: ParentInfo,
     /// The L1 anchor of the last committed block and the Inbox facts proven at it.
     pub anchor: AnchorState,
-    /// The forced inclusion cursor `c(last_height)`: the next block may consume only entry
-    /// `forced_cursor`.
-    pub forced_cursor: u64,
     /// CometBFT's validator state after `last_height` (its `height` is `last_height`).
     pub val_state: ValState,
     /// The set that signs `last_height`, in CometBFT order (the next block's LastCommit); empty
@@ -762,7 +759,7 @@ mod tests {
             generation: 0,
             inbox: alloy_primitives::address!("00000000000000000000000000000000E7A10001"),
             genesis,
-            timing: GenerationTiming { forced_inclusion_delay: 3_600, max_anchor_age: 7_200 },
+            max_anchor_age: 7_200,
             last_height: 105,
             last_comet_hash: B256::repeat_byte(5),
             parent: ParentInfo {
@@ -785,13 +782,10 @@ mod tests {
                     recovery_generation: 0,
                     last_checkpoint_height: 101,
                     last_checkpoint_hash: B256::repeat_byte(0x33),
-                    forced_inclusion_head: 2,
-                    forced_inclusion_tail: 5,
                     fallback_keys_hash: B256::repeat_byte(0x44),
                     min_total_stake: U256::MAX,
                 },
             },
-            forced_cursor: 3,
             val_state: ValState::genesis(
                 105,
                 &crate::test_utils::fallback_list(&[1, 2, 3]).validator_set(),
@@ -975,7 +969,7 @@ mod tests {
         store.install_import(&state, None).unwrap();
         store.install_import(&state, None).expect("a rerun of the same install");
         let mut other = state.clone();
-        other.forced_cursor += 1;
+        other.max_anchor_age += 1;
         let error = store.install_import(&other, None).expect_err("a different installed state");
         assert!(matches!(error, StoreError::Import(_)), "{error:?}");
         assert_eq!(store.load().unwrap(), Some(state));
@@ -1071,16 +1065,11 @@ mod tests {
             ("", "inbox"),
             ("", "last_comet_hash"),
             ("/val_state/current/entries/0", "key"),
-            ("", "forced_cursor"),
             ("", "val_state"),
             ("", "parent_signers"),
             ("", "signers"),
             ("", "fallback_keys"),
-            ("", "timing"),
-            ("/timing", "forced_inclusion_delay"),
-            ("/timing", "max_anchor_age"),
-            ("/anchor/inbox", "forced_inclusion_head"),
-            ("/anchor/inbox", "forced_inclusion_tail"),
+            ("", "max_anchor_age"),
             ("/anchor/inbox", "rules_schedule"),
         ] {
             let mut json = current.clone();
@@ -1102,7 +1091,6 @@ mod tests {
         store.save(&s).expect("first save");
         s.last_height += 1;
         s.parent.number += 1;
-        s.forced_cursor += 1;
         store.save(&s).expect("second save");
         assert_eq!(store.load().expect("loads"), Some(s));
     }

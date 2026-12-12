@@ -1,16 +1,16 @@
 {
   "artifact": {
     "path": "crates/test-harness/contracts/InboxSetter.json",
-    "sha256": "410cf88de833e7b33c7293137fde12241a4ccce0c2a85b925ea564c72dba1ddb"
+    "sha256": "bdea60ac490f858d08c4ae19c144f492d1a3070a20752f4bfe76a19e223adc94"
   },
   "compiler": {
     "version": "0.8.30+commit.73712a01"
   },
   "foundryVersion": [
-    "forge Version: 1.4.2-v1.4.2",
-    "Commit SHA: 828441d243f552f82c5a89bdc818e52bdd57b26b",
-    "Build Timestamp: 2025-10-18T06:43:54.536366183Z (1760769834)",
-    "Build Profile: maxperf"
+    "forge Version: 1.7.1",
+    "Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8",
+    "Build Timestamp: 2026-05-08T07:50:55.527285345Z (1778226655)",
+    "Build Profile: dist"
   ],
   "generator": "script/gen_test_harness_artifacts.sh",
   "settings": {
@@ -29,8 +29,8 @@
     "remappings": []
   },
   "source": {
-    "keccak256": "0xc5017f321594e5c847d7c142764ba0ef4660c182c0977a8b5c857360d24242a6",
+    "keccak256": "0x5c8fcc855e378473914de4ec19a2ec194b294cd61235278297ef675dbb042039",
     "path": "crates/test-harness/contracts/InboxSetter.sol",
-    "sha256": "8d289e8e03e1abb2b5de2552977f081e9ee558452a0a30e253a04c849a08c9b7"
+    "sha256": "e60b203c0bf221c966c0a590dc62079b23aa865efa9c8d87d7452efcd281d762"
   }
 }

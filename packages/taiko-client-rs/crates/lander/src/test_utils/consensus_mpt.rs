@@ -13,10 +13,8 @@ use crate::{
 };
 use abci::{
     AccountWitness, AnchorState, AnchorWitness, ChainParams, EtnaEnvelope, ExecutionBlock,
-    ForcedWitness, GenerationTiming, GenesisRecord, InboxFacts, ParentInfo, RawL1Header,
-    StorageProof,
+    GenesisRecord, InboxFacts, ParentInfo, RawL1Header, StorageProof,
     fallback::FallbackKeys,
-    forced::ForcedEntry,
     key::ConsensusKey,
     l1::layout::inbox,
     rules::{self, HeaderInputs},
@@ -315,49 +313,28 @@ fn l1_header(number: u64, state: &State, parent: B256) -> RawL1Header {
     )
     .unwrap()
 }
-/// The Inbox forced inclusion queue of one fixture L1 state.
-#[derive(Clone, Debug)]
-struct Queue {
-    head: u64,
-    tail: u64,
-    /// Entries in the `queue` mapping (slot 280).
-    entries: Vec<ForcedEntry>,
-}
 
-/// Forced inclusion delay and maximum anchor age planted in the origin record and in slot 282.
-/// No lander proof reads slot 282.
+/// Generation 0's maximum anchor age and the current value after any upgrade.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlantedTiming {
     /// The fifth word of generation 0's origin record.
-    pub origin: GenerationTiming,
-    pub slot_282: GenerationTiming,
+    pub origin: u64,
+    pub slot_282: u64,
 }
 
-/// `timing` packed as slot 282 holds it.
-pub(crate) fn timing_word(timing: GenerationTiming) -> U256 {
-    U256::from(timing.forced_inclusion_delay) | U256::from(timing.max_anchor_age) << 48
+impl Default for PlantedTiming {
+    fn default() -> Self {
+        Self { origin: 7_200, slot_282: 7_200 }
+    }
 }
 
-/// The fixture's L1 Inbox state at checkpoint `endpoint` (height, EL and Comet hashes), with
-/// minimum total stake 2^256 − 1.
-fn state_with_queue(
-    params: &ChainParams,
-    fallback: &FallbackKeys,
-    endpoint: (u64, B256, B256),
-    (genesis, timing): (&GenesisRecord, PlantedTiming),
-    queue: &Queue,
-) -> State {
-    state_with_words(params, fallback, fallback_words(fallback), endpoint, (genesis, timing), queue)
-}
-
-/// As [`state_with_queue`], with slots 278 and 279 holding the given words.
+/// L1 Inbox state at checkpoint (height, EL and Comet hashes).
 fn state_with_words(
     params: &ChainParams,
     origin: &FallbackKeys,
     (fallback_keys_hash, min_total_stake): (B256, U256),
     endpoint: (u64, B256, B256),
     (genesis, timing): (&GenesisRecord, PlantedTiming),
-    queue: &Queue,
 ) -> State {
     let (height, hash, comet_hash) = endpoint;
     let mut slots = vec![
@@ -366,105 +343,27 @@ fn state_with_words(
         (inbox::slot(inbox::LAST_CHECKPOINT_HASH), hash.into()),
         (inbox::slot(inbox::FALLBACK_KEYS_HASH), fallback_keys_hash.into()),
         (inbox::slot(inbox::MIN_TOTAL_STAKE), min_total_stake),
-    ];
-    slots.extend([
         (inbox::slot(inbox::CONFIG_HASH), genesis.config_hash.into()),
         (inbox::slot(inbox::GENESIS_PACKED), U256::from(genesis.l1_0) << 48),
         (inbox::slot(inbox::START_BLOCK_HASH), genesis.genesis_hash.into()),
         (inbox::slot(inbox::START_STATE_ROOT), genesis.genesis_state_root.into()),
-        (inbox::slot(inbox::FORCED_INCLUSION_CONFIG), timing_word(timing.slot_282)),
-        (
-            inbox::slot(inbox::FORCED_INCLUSION_HEAD_TAIL),
-            U256::from(queue.head) | U256::from(queue.tail) << 48,
-        ),
-    ]);
+        (inbox::slot(inbox::MAX_ANCHOR_AGE), U256::from(timing.slot_282)),
+    ];
     let record = inbox::origin_slots(0);
     slots.extend([
         (record[0], U256::ZERO),
         (record[1], U256::from(genesis.l1_0)),
         (record[2], U256::from(genesis.l1_0)),
         (record[3], origin.hash().into()),
-        (record[4], timing_word(timing.origin)),
+        (record[4], U256::from(timing.origin)),
     ]);
     let landing = inbox::landing_record_slots(height);
     slots.extend([
-        (landing[0], U256::from(queue.head) << 96),
+        (landing[0], U256::ZERO),
         (landing[1], hash.into()),
         (landing[2], comet_hash.into()),
     ]);
-    for entry in &queue.entries {
-        let [hash, metadata] = inbox::forced_inclusion_entry_slots(entry.index);
-        slots.extend([
-            (hash, entry.tx_hash.into()),
-            (metadata, U256::from(entry.timestamp) | (U256::from(entry.l1_block) << 48)),
-        ]);
-    }
     State::new(vec![(params.inbox, slots)])
-}
-
-/// Forced inclusion entries planted into a fixture's L1 states, and the heights consuming them.
-#[derive(Clone, Debug)]
-pub struct ForcedPlan {
-    /// Origin record forced inclusion delay, in seconds.
-    pub delay: u64,
-    /// Slot 282's timing when rewritten by an upgrade; `None` keeps the origin record's.
-    pub slot_282: Option<GenerationTiming>,
-    /// `(l1, timestamp)` per entry in index order; entry `i` appears from L1 block `l1` on.
-    pub entries: Vec<(u64, u64)>,
-    /// Heights of the forced inclusion blocks, each consuming its parent's cursor entry.
-    pub consume_at: Vec<u64>,
-}
-
-impl Default for ForcedPlan {
-    fn default() -> Self {
-        Self { delay: 3_600, slot_282: None, entries: Vec::new(), consume_at: Vec::new() }
-    }
-}
-
-impl ForcedPlan {
-    fn planted(&self) -> Vec<(u64, ForcedEntry, Bytes)> {
-        assert!(self.entries.is_sorted_by_key(|(l1, _)| *l1), "entries are stored in L1 order");
-        self.entries
-            .iter()
-            .zip(0..)
-            .map(|(&(l1, timestamp), index)| {
-                let (tx, tx_hash) = forced_transaction(index);
-                let entry = ForcedEntry { index, tx_hash, l1_block: l1, timestamp };
-                (l1, entry, tx)
-            })
-            .collect()
-    }
-
-    /// The queue in L1 block `l1`'s state, whose landed checkpoint is `checkpoint`.
-    fn queue(&self, planted: &[(u64, ForcedEntry, Bytes)], l1: u64, checkpoint: u64) -> Queue {
-        let entries = planted
-            .iter()
-            .filter(|(at, ..)| *at <= l1)
-            .map(|(_, entry, _)| *entry)
-            .collect::<Vec<_>>();
-        let head = self.consume_at.iter().filter(|height| **height <= checkpoint).count() as u64;
-        assert!(head <= entries.len() as u64, "plan consumes an entry before L1 {l1} holds it");
-        Queue { head, tail: entries.len() as u64, entries }
-    }
-}
-
-/// Transaction bytes and hash of queue entry `index` (its nonce).
-fn forced_transaction(index: u64) -> (Bytes, B256) {
-    use alloy_consensus::{SignableTransaction, TxEnvelope, TxLegacy};
-    use alloy_eips::eip2718::Encodable2718;
-    let tx: Bytes = TxEnvelope::Legacy(
-        TxLegacy {
-            nonce: index,
-            gas_limit: 21_000,
-            gas_price: 1_000_000_000,
-            ..Default::default()
-        }
-        .into_signed(alloy_primitives::Signature::new(U256::from(1), U256::from(1), false)),
-    )
-    .encoded_2718()
-    .into();
-    let hash = keccak256(&tx);
-    (tx, hash)
 }
 
 /// Slots 278 and 279: the list's hash and a minimum stake of 2^256 − 1, so no candidate signs.
@@ -477,7 +376,6 @@ fn anchor(
     raw: &RawL1Header,
     height: u64,
     hash: B256,
-    queue: &Queue,
     (fallback_keys_hash, min_total_stake): (B256, U256),
 ) -> AnchorState {
     AnchorState {
@@ -490,8 +388,6 @@ fn anchor(
             recovery_generation: 0,
             last_checkpoint_height: height,
             last_checkpoint_hash: hash,
-            forced_inclusion_head: queue.head,
-            forced_inclusion_tail: queue.tail,
             fallback_keys_hash,
             min_total_stake,
         },
@@ -666,40 +562,6 @@ impl Fixture {
         }
     }
 
-    /// The snapshot replanted with `genesis` and the forced inclusion queue `(head, tail)`.
-    pub fn snapshot_with_forced_queue(
-        &self,
-        genesis: GenesisRecord,
-        head: u64,
-        tail: u64,
-    ) -> LandingSnapshot {
-        let state = state_with_queue(
-            &self.params,
-            &self.origin_keys,
-            (
-                self.snapshot.checkpoint_height,
-                self.snapshot.checkpoint_hash,
-                self.snapshot.checkpoint_comet_hash,
-            ),
-            (&genesis, self.timing),
-            &Queue { head, tail, entries: Vec::new() },
-        );
-        let number = self.snapshot.l1_block_number;
-        let header = l1_header(number, &state, self.l1_headers[&(number - 1)].hash());
-        LandingSnapshot {
-            l1_block_hash: header.hash(),
-            forced_inclusion_head: head,
-            forced_inclusion_tail: tail,
-            inbox_witness: state.witness(
-                self.params.inbox,
-                &crate::l1::snapshot_landing_slots(self.snapshot.checkpoint_height),
-            ),
-            l1_header: header,
-            genesis,
-            ..self.snapshot.clone()
-        }
-    }
-
     pub fn new(checkpoint: u64, tip: u64) -> Self {
         Self::with_calldata(checkpoint, tip, 0)
     }
@@ -716,8 +578,7 @@ impl Fixture {
             bytes,
             true,
             EpochFixture { length: 24, advances: false, checkpoint_hash: None },
-            7_200,
-            &ForcedPlan::default(),
+            PlantedTiming::default(),
             SigningPlan::default(),
         )
     }
@@ -729,8 +590,7 @@ impl Fixture {
             bytes,
             false,
             EpochFixture { length: epoch_len, advances: false, checkpoint_hash: None },
-            7_200,
-            &ForcedPlan::default(),
+            PlantedTiming::default(),
             SigningPlan::default(),
         )
     }
@@ -743,22 +603,7 @@ impl Fixture {
             0,
             false,
             EpochFixture { length: 12, advances: true, checkpoint_hash: None },
-            7_200,
-            &ForcedPlan::default(),
-            SigningPlan::default(),
-        )
-    }
-
-    /// As [`Fixture::new`], with the forced inclusions of `plan`. Anchor `n` is at `n` s.
-    pub fn with_forced(checkpoint: u64, tip: u64, plan: ForcedPlan) -> Self {
-        Self::build(
-            checkpoint,
-            tip,
-            0,
-            false,
-            EpochFixture { length: 24, advances: false, checkpoint_hash: None },
-            7_200,
-            &plan,
+            PlantedTiming::default(),
             SigningPlan::default(),
         )
     }
@@ -772,25 +617,14 @@ impl Fixture {
             0,
             false,
             EpochFixture { length: 24, advances: false, checkpoint_hash: Some(hash) },
-            7_200,
-            &ForcedPlan::default(),
+            PlantedTiming::default(),
             SigningPlan::default(),
         )
     }
 
-    /// As [`Fixture::new`], with origin `maxAnchorAge` `max_anchor_age` s. Block `h` is at
-    /// `100 + h` s and anchor `n` at `n` s.
+    /// Pick a BFT time that exercises a 1252 s initial anchor age in the freshness tests.
     pub fn with_max_anchor_age(checkpoint: u64, tip: u64, max_anchor_age: u64) -> Self {
-        Self::build(
-            checkpoint,
-            tip,
-            0,
-            false,
-            EpochFixture { length: 24, advances: false, checkpoint_hash: None },
-            max_anchor_age,
-            &ForcedPlan::default(),
-            SigningPlan::default(),
-        )
+        Self::with_rewritten_slot_282(checkpoint, tip, max_anchor_age, max_anchor_age)
     }
 
     /// As [`Fixture::with_max_anchor_age`], with slot 282 rewritten to `slot_282`.
@@ -798,7 +632,7 @@ impl Fixture {
         checkpoint: u64,
         tip: u64,
         max_anchor_age: u64,
-        slot_282: GenerationTiming,
+        slot_282: u64,
     ) -> Self {
         Self::build(
             checkpoint,
@@ -806,8 +640,7 @@ impl Fixture {
             0,
             false,
             EpochFixture { length: 24, advances: false, checkpoint_hash: None },
-            max_anchor_age,
-            &ForcedPlan { slot_282: Some(slot_282), ..ForcedPlan::default() },
+            PlantedTiming { origin: max_anchor_age, slot_282 },
             SigningPlan::default(),
         )
     }
@@ -820,8 +653,7 @@ impl Fixture {
             0,
             false,
             EpochFixture { length: 24, advances: false, checkpoint_hash: None },
-            7_200,
-            &ForcedPlan::default(),
+            PlantedTiming::default(),
             SigningPlan { origin_keys: count, ..SigningPlan::default() },
         )
     }
@@ -841,23 +673,20 @@ impl Fixture {
             0,
             false,
             EpochFixture { length: 24, advances: false, checkpoint_hash: None },
-            7_200,
-            &ForcedPlan::default(),
+            PlantedTiming::default(),
             signing,
         )
     }
 
     /// Builds the decided chain up to `tip`; each block carries one transaction with `bytes` of
     /// calldata (zeros if `zeros`) unless `bytes` is zero.
-    #[allow(clippy::too_many_arguments)]
     fn build(
         checkpoint: u64,
         tip: u64,
         bytes: usize,
         zeros: bool,
         epochs: EpochFixture,
-        max_anchor_age: u64,
-        plan: &ForcedPlan,
+        timing: PlantedTiming,
         signing: SigningPlan,
     ) -> Self {
         let epoch_len = epochs.length;
@@ -915,17 +744,11 @@ impl Fixture {
             genesis_hash: genesis_header.hash_slow(),
             genesis_state_root: genesis_header.state_root,
         };
-        let origin_timing = GenerationTiming { forced_inclusion_delay: plan.delay, max_anchor_age };
-        let timing = PlantedTiming {
-            origin: origin_timing,
-            slot_282: plan.slot_282.unwrap_or(origin_timing),
-        };
         let committees = BTreeMap::from([(0, FixtureCommittee::fallback(&origin_keys))]);
         let mut signing_sets =
             BTreeMap::from([(1, committees[&0].clone()), (2, committees[&0].clone())]);
         let mut val_states =
             BTreeMap::from([(0, ValState::genesis(0, &committees[&0].members).unwrap())]);
-        let planted = plan.planted();
         let words = |number: u64| (signing.anchor_words)(number, &origin_keys);
         let genesis_state = state_with_words(
             &params,
@@ -933,12 +756,9 @@ impl Fixture {
             words(10),
             (0, genesis.genesis_hash, B256::ZERO),
             (&genesis, timing),
-            &plan.queue(&planted, 10, 0),
         );
         let raw10 = l1_header(10, &genesis_state, B256::repeat_byte(9));
-        let anchor10 =
-            anchor(&raw10, 0, genesis.genesis_hash, &plan.queue(&planted, 10, 0), words(10));
-        let mut cursor = 0;
+        let anchor10 = anchor(&raw10, 0, genesis.genesis_hash, words(10));
         let mut states = BTreeMap::from([(10, genesis_state)]);
         let mut l1_headers = BTreeMap::from([(10, raw10)]);
         let mut anchors = BTreeMap::from([(0, anchor10.clone())]);
@@ -978,7 +798,6 @@ impl Fixture {
                         }),
                     ),
                     (&genesis, timing),
-                    &plan.queue(&planted, number, cp),
                 );
                 let raw = l1_header(number, &state, l1_headers[&(number - 1)].hash());
                 states.insert(number, state);
@@ -988,32 +807,13 @@ impl Fixture {
                 Some(hash) if number > 10 => hash,
                 _ => headers[&cp].hash_slow(),
             };
-            let forced = height == 1;
             let changing = anchors[&(height - 1)].number != number;
             let raw = &l1_headers[&number];
-            let a = anchor(raw, cp, cp_hash, &plan.queue(&planted, number, cp), words(number));
-            let witness = (forced || changing).then(|| AnchorWitness {
+            let a = anchor(raw, cp, cp_hash, words(number));
+            let witness = (height == 1 || changing).then(|| AnchorWitness {
                 l1_header: raw.clone(),
                 inbox: states[&number].witness(params.inbox, &inbox::anchor_slots()),
             });
-            // The cursor entry is consumed at a planned height, otherwise only peeked at.
-            let witness_forced = (cursor < a.inbox.forced_inclusion_tail).then(|| {
-                let consume = plan.consume_at.contains(&height);
-                let tx = planted[cursor as usize].2.clone();
-                let w = ForcedWitness {
-                    index: cursor,
-                    entry: states[&number]
-                        .witness(params.inbox, &inbox::forced_inclusion_entry_slots(cursor)),
-                    tx,
-                };
-                cursor += u64::from(consume);
-                w
-            });
-            assert!(
-                witness_forced.as_ref().is_some_and(|w| !w.tx.is_empty()) ||
-                    !plan.consume_at.contains(&height),
-                "plan consumes at height {height} without a pending entry"
-            );
             // Missing precommits are removed from the parent's commit, this block's LastCommit.
             let mut missing = Vec::new();
             if height > 1 {
@@ -1038,12 +838,17 @@ impl Fixture {
                     .copied()
                     .unwrap_or_default()
             });
+            let bft_time_secs = if (abci::MIN_MAX_ANCHOR_AGE..7200).contains(&timing.origin) {
+                1261 + height
+            } else {
+                100 + height
+            };
             let expected = rules::expected_header(&HeaderInputs {
                 height,
                 beneficiary: super::consensus::BATCH_RECIPIENT,
                 parent: &parent,
                 anchor: &a,
-                bft_time_secs: if max_anchor_age < 7200 { 1261 + height } else { 100 + height },
+                bft_time_secs,
                 generation: 0,
                 miss_bitmap,
                 params: &params,
@@ -1052,7 +857,7 @@ impl Fixture {
                 ),
             })
             .unwrap();
-            let mut transactions = if bytes == 0 {
+            let transactions = if bytes == 0 {
                 vec![]
             } else {
                 use alloy::signers::SignerSync;
@@ -1076,9 +881,6 @@ impl Fixture {
                     super::runtime::signer().sign_hash_sync(&tx.signature_hash()).unwrap();
                 vec![Bytes::from(TxEnvelope::Eip1559(tx.into_signed(signature)).encoded_2718())]
             };
-            if plan.consume_at.contains(&height) {
-                transactions.insert(0, witness_forced.as_ref().expect("pending").tx.clone());
-            }
             let el = Header {
                 transactions_root: alloy_trie::root::ordered_trie_root_encoded(&transactions),
                 number: height,
@@ -1102,16 +904,13 @@ impl Fixture {
                 EtnaEnvelope {
                     block: ExecutionBlock { header: el.clone(), transactions },
                     anchor: witness,
-                    forced: witness_forced,
                 },
                 &signing_sets[&height],
                 &keys,
                 blocks.get(&(height - 1)),
             );
-            if max_anchor_age < 7200 {
-                pair.block.header.time =
-                    tendermint::Time::from_unix_timestamp((1261 + height) as i64, 0).unwrap();
-            }
+            pair.block.header.time =
+                tendermint::Time::from_unix_timestamp(bft_time_secs as i64, 0).unwrap();
             pair.block.header.next_validators_hash = signing_sets[&(height + 1)].validators.hash();
             // CONS-3.1-8: the parent's app_hash.
             pair.block.header.app_hash = app_hash(parent.hash, &val_states[&(height - 1)]);
@@ -1146,7 +945,6 @@ impl Fixture {
             l1_headers.insert(number, raw);
             states.insert(number, root_state.clone());
         }
-        let snapshot_queue = plan.queue(&planted, snapshot_number, checkpoint);
         let snapshot_state = state_with_words(
             &params,
             &origin_keys,
@@ -1159,7 +957,6 @@ impl Fixture {
                 }),
             ),
             (&genesis, timing),
-            &snapshot_queue,
         );
         let snapshot_header =
             l1_header(snapshot_number, &snapshot_state, l1_headers[&(snapshot_number - 1)].hash());
@@ -1180,8 +977,6 @@ impl Fixture {
                 .map_or(B256::ZERO, |pair: &CertifiedBlock| {
                     B256::from_slice(pair.block.header.hash().as_bytes())
                 }),
-            forced_inclusion_head: snapshot_queue.head,
-            forced_inclusion_tail: snapshot_queue.tail,
             config_hash: genesis.config_hash,
             l1_header: snapshot_header,
             inbox_witness: snapshot_state
@@ -1389,8 +1184,6 @@ mod readiness {
                 params: fixture.params.clone(),
                 limits,
                 mode: SidecarMode::Eip4844,
-                engine: std::sync::Arc::new(test_harness::unavailable_engine::UnavailableEngine),
-                engine_timeout: std::time::Duration::from_secs(1),
                 max_batch_blocks: MAX_BATCH_BLOCKS,
             },
         )
@@ -1434,7 +1227,7 @@ mod readiness {
             fixture.snapshot.checkpoint_hash.into(),
         );
         let landing = inbox::landing_record_slots(height);
-        slots.insert(landing[0], U256::from(fixture.snapshot.forced_inclusion_head) << 96);
+        slots.insert(landing[0], U256::ZERO);
         slots.insert(landing[1], fixture.snapshot.checkpoint_hash.into());
         slots.insert(landing[2], fixture.snapshot.checkpoint_comet_hash.into());
         let state = State::new(

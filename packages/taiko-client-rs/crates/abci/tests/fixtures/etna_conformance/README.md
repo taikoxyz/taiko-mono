@@ -1,13 +1,13 @@
 # Etna client conformance fixtures
 
-Five vector families follow the Etna specification at
-[`873957e50`](https://github.com/taikoxyz/taiko-mono/tree/873957e502aeeb53445688573e6bcf8137e6284e/packages/protocol/docs/etna),
+Four vector families follow the Etna specification at
+[`54994dc92`](https://github.com/taikoxyz/taiko-mono/tree/54994dc92ba3367fd98820ab2b5334936438dfca/packages/protocol/docs/etna),
 each file's `provenance.specCommit`. `../../etna_conformance.rs` runs every vector through the
 client's validation, its `missBitmap` derivation and its signing-set decision.
 
 ## Regressions from the formal model
 
-`forced_step.json` (151 vectors), `block_rules.json` (92) and `block_size.json` (14) were
+`block_rules.json` (92) and `block_size.json` (14) were
 generated from [the formal model at `4f38cfcc8`](https://github.com/taikoxyz/taiko-mono/tree/4f38cfcc8cbcfad10ec159110f5a8f74ca3e7ea5/formal/etna),
 their `provenance.formalCommit`. They are **historical model regressions**, as the formal
 source's
@@ -33,7 +33,7 @@ twice to check reproducibility:
 
 ```sh
 lake exe etna-vectors --write <client checkout>/packages/taiko-client-rs/crates/abci/tests/fixtures/etna_conformance \
-  --families forced_step,block_rules,block_size \
+  --families block_rules,block_size \
   --provenance <formal commit>
 ```
 
@@ -52,7 +52,8 @@ describe the case in words.
 - `candidate.json` (26 vectors): the candidate usability, valid key, valid set and fallback rows
   of `rules/vectors/4.3.md` (rows 3a.a to 3a.i, 4.b, 4.c, 8.a to 8.k, 8b.b, 8b.e and 16.c). A
   vector gives H, the minimum total stake and fallback key list that H's anchor (and its
-  parent's) proves, and the candidate snapshot of each block from H on; it expects the set that
+  parent's) proves, and the candidate snapshot of each block from H on. In 16.c each later
+  block also gives the threshold its own anchor proves. Each vector expects the set that
   signs two blocks later, as `candidate` or `fallback` and its members. Keys are named: `C<s>` is
   the key of a range record's seat s, `F<n>` a fallback key.
 
@@ -63,7 +64,7 @@ Rows that do not map to exactly one vector:
   it has at most 128 members.
 - 8.k's vector uses powers whose 64-bit wrapping sum is 1, not 8.j's powers, whose sum wraps to
   0, so the two rows do not share one input.
-- 7a.r and 8b.e state a seat limit `n_max`, which the client never reads.
+- 8b.e states a seat limit `n_max`, which the client never reads.
 - 3a.i's words are those of 3a.a with a larger total: a vector gives only the words H's
   post-state holds, so it cannot say which call stored them, and neither can the client.
 

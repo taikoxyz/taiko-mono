@@ -182,8 +182,6 @@ fn anchor(header: &RawL1Header) -> AnchorState {
             recovery_generation: 0,
             last_checkpoint_height: 0,
             last_checkpoint_hash: B256::repeat_byte(1),
-            forced_inclusion_head: 0,
-            forced_inclusion_tail: 0,
             fallback_keys_hash: B256::ZERO,
             min_total_stake: alloy_primitives::U256::ZERO,
         },
@@ -203,8 +201,6 @@ fn snapshot(headers: &BTreeMap<u64, RawL1Header>) -> LandingSnapshot {
         checkpoint_height: 0,
         checkpoint_hash: B256::repeat_byte(1),
         checkpoint_comet_hash: B256::ZERO,
-        forced_inclusion_head: 0,
-        forced_inclusion_tail: 0,
         genesis: GenesisRecord {
             config_hash: B256::repeat_byte(3),
             genesis_height: 0,
@@ -434,7 +430,7 @@ async fn snapshot_reorg_retries_with_coherent_hash_pinned_header_and_proof() {
                 json!({"blockHash": snapshot.l1_block_hash, "requireCanonical": true})
             );
             let fixed = crate::l1::snapshot_slots().len();
-            assert_eq!(fixed, 17);
+            assert_eq!(fixed, 16);
             assert!([fixed, fixed + 3].contains(&call["params"][1].as_array().unwrap().len()));
         }
         let raw =
@@ -518,42 +514,6 @@ async fn snapshot_head_proof_that_never_verifies_is_safety_after_the_grace() {
     assert!(calls.iter().filter(|call| call["method"] == "eth_getProof").count() > 1);
 }
 
-#[test]
-fn snapshot_decoding_returns_the_planted_forced_inclusion_head_and_tail() {
-    let fixture = crate::test_utils::consensus_mpt::Fixture::new(6, 12);
-    assert_eq!(
-        (fixture.snapshot.forced_inclusion_head, fixture.snapshot.forced_inclusion_tail),
-        (0, 0)
-    );
-    let planted = fixture.snapshot_with_forced_queue(fixture.snapshot.genesis.clone(), 3, 9);
-    let decoded = super::decode_snapshot(
-        planted.l1_header.clone(),
-        planted.inbox_witness.clone(),
-        planted.l1_chain_id,
-        planted.l2_chain_id,
-        &fixture.params,
-    )
-    .unwrap();
-    assert_eq!((decoded.forced_inclusion_head, decoded.forced_inclusion_tail), (3, 9));
-    assert_eq!(decoded.genesis, fixture.snapshot.genesis);
-    assert_eq!(
-        super::snapshot_origin(&decoded).unwrap().timing,
-        abci::GenerationTiming { forced_inclusion_delay: 3_600, max_anchor_age: 7_200 }
-    );
-    assert_eq!(decoded, planted);
-    super::authenticate_snapshot(&planted, &fixture.params).unwrap();
-
-    for (head, tail) in [(4, 9), (3, 8)] {
-        let claimed = LandingSnapshot {
-            forced_inclusion_head: head,
-            forced_inclusion_tail: tail,
-            ..planted.clone()
-        };
-        let error = super::authenticate_snapshot(&claimed, &fixture.params).unwrap_err();
-        assert!(matches!(error, LanderError::Safety(_)), "{error}");
-    }
-}
-
 /// LAND-6.1-5, STOR-B-9.
 #[test]
 fn snapshot_decodes_a_three_word_record_at_any_height() {
@@ -597,16 +557,11 @@ fn snapshot_decodes_the_shared_landing_word_and_rejects_each_contradictory_field
     let word = U256::from_be_bytes(vectors::b256_at(&path("word")).0);
     let parent = vectors::u64_at(&path("parent_height"));
     let generation = vectors::u64_at(&path("generation"));
-    let head = vectors::u64_at(&path("head"));
     let height = fixture.snapshot.checkpoint_height;
     assert!(parent < height);
     let decode = |word: U256| {
         let planted = fixture.snapshot_with_inbox_words([
             (inbox::slot(inbox::RECOVERY_GENERATION), U256::from(generation)),
-            (
-                inbox::slot(inbox::FORCED_INCLUSION_HEAD_TAIL),
-                U256::from(head) | (U256::from(head) << 48),
-            ),
             (inbox::landing_record_slots(height)[0], word),
         ]);
         super::decode_snapshot(
@@ -619,10 +574,7 @@ fn snapshot_decodes_the_shared_landing_word_and_rejects_each_contradictory_field
     };
     let decoded = decode(word).unwrap();
     assert_eq!(decoded.generation, generation);
-    assert_eq!(decoded.forced_inclusion_head, head);
-    for (field, value) in
-        [("parent_height", height), ("generation", generation + 1), ("head", head + 1)]
-    {
+    for (field, value) in [("parent_height", height), ("generation", generation + 1)] {
         let offset =
             vectors::u64_at(&format!("/layout/inbox/packing/landing_word1/{field}/offset"));
         let mask: U256 = ((U256::from(1) << 48) - U256::from(1)) << offset;
@@ -630,6 +582,7 @@ fn snapshot_decodes_the_shared_landing_word_and_rejects_each_contradictory_field
         let error = decode(changed).unwrap_err();
         assert!(matches!(error, LanderError::Safety(_)), "{field}: {error}");
     }
+    assert!(matches!(decode(word | (U256::from(1) << 96)), Err(LanderError::Safety(_))));
 }
 
 #[test]
@@ -673,13 +626,11 @@ fn nonzero_etna_start_requires_switch_configuration() {
     assert_eq!(decoded.checkpoint_hash, g.genesis_hash);
 }
 
-/// The origin record needs a positive delay and `maxAnchorAge` >= 1152 s; slot 282 is ignored.
 #[test]
-fn snapshot_with_an_invalid_forced_inclusion_config_is_a_configuration_error() {
-    use abci::{GenerationTiming, l1::layout::inbox};
+fn snapshot_validates_the_origin_max_anchor_age_and_ignores_slot_282() {
+    use abci::l1::layout::inbox;
     let fixture = crate::test_utils::consensus_mpt::Fixture::new(6, 6);
-    let word = |delay: u64, age: u64| U256::from(delay) | (U256::from(age) << 48);
-    let valid = word(3_600, 7_200);
+    let valid = U256::from(abci::MIN_MAX_ANCHOR_AGE);
     let decode = |planted: LandingSnapshot| {
         super::decode_snapshot(
             planted.l1_header,
@@ -689,10 +640,10 @@ fn snapshot_with_an_invalid_forced_inclusion_config_is_a_configuration_error() {
             &fixture.params,
         )
     };
-    for (forced_inclusion_delay, max_anchor_age) in [(0, 7_200), (1, 1151), (3_600, 0), (0, 0)] {
+    for age in [0, abci::MIN_MAX_ANCHOR_AGE - 1] {
         let decoded = decode(fixture.snapshot_with_inbox_words([
-            (inbox::origin_slots(0)[4], word(forced_inclusion_delay, max_anchor_age)),
-            (inbox::slot(inbox::FORCED_INCLUSION_CONFIG), valid),
+            (inbox::origin_slots(0)[4], U256::from(age)),
+            (inbox::slot(inbox::MAX_ANCHOR_AGE), valid),
         ]))
         .unwrap();
         let error = super::snapshot_origin(&decoded).unwrap_err();
@@ -700,13 +651,10 @@ fn snapshot_with_an_invalid_forced_inclusion_config_is_a_configuration_error() {
     }
     let decoded = decode(fixture.snapshot_with_inbox_words([
         (inbox::origin_slots(0)[4], valid),
-        (inbox::slot(inbox::FORCED_INCLUSION_CONFIG), word(0, 0)),
+        (inbox::slot(inbox::MAX_ANCHOR_AGE), U256::ZERO),
     ]))
     .unwrap();
-    assert_eq!(
-        super::snapshot_origin(&decoded).unwrap().timing,
-        GenerationTiming { forced_inclusion_delay: 3_600, max_anchor_age: 7_200 }
-    );
+    assert_eq!(super::snapshot_origin(&decoded).unwrap().max_anchor_age, abci::MIN_MAX_ANCHOR_AGE);
 }
 
 #[tokio::test]

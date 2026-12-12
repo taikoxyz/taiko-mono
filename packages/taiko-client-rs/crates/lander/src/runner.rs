@@ -516,8 +516,7 @@ fn overlapping_frontier(
     }
     if current.checkpoint_height == prepared.checkpoint_height {
         if current.checkpoint_hash != prepared.checkpoint_hash ||
-            current.checkpoint_comet_hash != prepared.checkpoint_comet_hash ||
-            current.forced_inclusion_head != prepared.forced_inclusion_head
+            current.checkpoint_comet_hash != prepared.checkpoint_comet_hash
         {
             return Err(LanderError::Safety(
                 "landing parent identity changed at the same height".into(),
@@ -529,7 +528,6 @@ fn overlapping_frontier(
             current.checkpoint_height,
             current.checkpoint_hash,
             current.checkpoint_comet_hash,
-            current.forced_inclusion_head,
         );
         if batch.leaves.get(index as usize) != Some(&leaf) {
             return Err(LanderError::Safety(

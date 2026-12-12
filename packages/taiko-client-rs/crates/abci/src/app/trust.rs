@@ -51,8 +51,6 @@ pub struct CheckpointTarget {
     pub comet_hash: Option<B256>,
     /// Authenticated recovery generation (slot 268).
     pub generation: u64,
-    /// Forced inclusion queue head proven with the checkpoint, which its record repeats.
-    pub forced_head: u64,
     /// Account whose storage proof authenticated this target.
     pub inbox: Address,
 }
@@ -67,7 +65,6 @@ impl CheckpointTarget {
             hash: anchor.inbox.last_checkpoint_hash,
             comet_hash: None,
             generation: anchor.inbox.recovery_generation,
-            forced_head: anchor.inbox.forced_inclusion_head,
             inbox,
         }
     }
@@ -114,8 +111,6 @@ pub struct RecoveryTrustOrigin {
     pub el_hash: B256,
     /// Retained old-generation Comet boundary hash at c.
     pub comet_hash: B256,
-    /// Authenticated forced-inclusion cursor at c.
-    pub forced_cursor: u64,
     /// `fallbackKeysHash` of the origin record: those keys sign c + 1 and c + 2 at power 1.
     pub fallback_keys_hash: B256,
 }
@@ -744,7 +739,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             l1_timestamp: origin.l1_timestamp,
             el_hash: origin.el_hash,
             comet_hash: origin.comet_hash,
-            forced_cursor: origin.forced_cursor,
             fallback_keys_hash: origin.fallback_keys_hash,
         });
         let l1 = ReadBounded { l1: self.l1.clone(), limit: self.opts.l1_timeout };
@@ -876,7 +870,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             hash: facts.last_checkpoint_hash,
             comet_hash: None,
             generation: facts.recovery_generation,
-            forced_head: facts.forced_inclusion_head,
             inbox: self.params.inbox,
         }))
     }
@@ -907,13 +900,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
         let storage = verify_account_witness(header.state_root(), &landing, &slots)
             .map_err(|error| AbciError::SafetyHalt(format!("invalid landing proof: {error}")))?;
-        let inbox::LandingRecord {
-            parent_height: parent,
-            generation: landing_generation,
-            forced_head,
-            el_hash,
-            comet_hash,
-        } = inbox::LandingRecord::decode(
+        let landing = inbox::LandingRecord::decode(
             record_slots.map(|slot| storage.get(slot).expect("verified exact slots")),
         )
         .ok_or_else(|| AbciError::SafetyHalt("invalid checkpoint landing record".into()))?;
@@ -930,23 +917,15 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let retained_origin = state.recovery.as_ref().is_some_and(|origin| {
             target.generation == origin.generation &&
                 target.height == origin.height &&
-                el_hash == origin.el_hash &&
-                comet_hash == origin.comet_hash &&
-                forced_head == origin.forced_cursor &&
-                landing_generation < origin.generation
+                landing.el_hash == origin.el_hash &&
+                landing.comet_hash == origin.comet_hash &&
+                landing.generation < origin.generation
         });
-        if el_hash != target.hash ||
-            (landing_generation != target.generation && !retained_origin) ||
-            forced_head != target.forced_head ||
+        if landing.el_hash != target.hash ||
+            (landing.generation != target.generation && !retained_origin) ||
             genesis_word >> 96 != alloy_primitives::U256::ZERO ||
-            target.height < start_height ||
-            (is_start &&
-                (el_hash != start_hash ||
-                    parent != start_height ||
-                    !comet_hash.is_zero() ||
-                    forced_head != 0)) ||
-            (!is_start &&
-                (parent < start_height || parent >= target.height || comet_hash.is_zero()))
+            !landing.valid_at(target.height, start_height) ||
+            (is_start && landing.el_hash != start_hash)
         {
             return Err(AbciError::SafetyHalt("invalid checkpoint landing record".into()));
         }
@@ -958,7 +937,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         {
             return Err(AbciError::SafetyHalt("authenticated Etna start changed".into()));
         }
-        Ok(comet_hash)
+        Ok(landing.comet_hash)
     }
 
     /// The own L1 header at `target`'s block, which must still be the one that proved it.

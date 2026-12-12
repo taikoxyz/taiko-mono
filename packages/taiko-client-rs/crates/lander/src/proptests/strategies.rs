@@ -3,8 +3,7 @@
 use std::sync::LazyLock;
 
 use abci::{
-    AccountWitness, AnchorWitness, EtnaEnvelope, ExecutionBlock, ForcedWitness, RawL1Header,
-    StorageProof,
+    AccountWitness, AnchorWitness, EtnaEnvelope, ExecutionBlock, RawL1Header, StorageProof,
 };
 use alloy_consensus::Header;
 use alloy_primitives::{Address, B64, B256, Bloom, Bytes, U256};
@@ -117,33 +116,19 @@ fn anchor_witness() -> impl Strategy<Value = AnchorWitness> {
         .prop_map(|(header, inbox)| AnchorWitness { l1_header: RawL1Header::from(&header), inbox })
 }
 
-/// A forced inclusion witness with a transaction of up to the 8192-byte limit.
-fn forced_witness() -> impl Strategy<Value = ForcedWitness> {
-    let tx = prop_oneof![
-        bytes(64),
-        (0..=abci::forced::MAX_FORCED_TX_BYTES, any::<u64>())
-            .prop_map(|(len, seed)| noise(len, seed)),
-    ];
-    (uint(), account_witness(), tx).prop_map(|(index, entry, tx)| ForcedWitness {
-        index,
-        entry,
-        tx: tx.into(),
-    })
-}
-
 /// An envelope carrying `transactions`, with arbitrary header and witnesses.
 pub(crate) fn envelope_with(
     transactions: impl Strategy<Value = Vec<Vec<u8>>>,
 ) -> impl Strategy<Value = EtnaEnvelope> {
-    (el_header(), transactions, option::of(anchor_witness()), option::of(forced_witness()))
-        .prop_map(|(header, transactions, anchor, forced)| EtnaEnvelope {
+    (el_header(), transactions, option::of(anchor_witness())).prop_map(
+        |(header, transactions, anchor)| EtnaEnvelope {
             block: ExecutionBlock {
                 header,
                 transactions: transactions.into_iter().map(Bytes::from).collect(),
             },
             anchor,
-            forced,
-        })
+        },
+    )
 }
 
 /// The length of one deflate-boundary run: one deflate symbol buffer of literals.

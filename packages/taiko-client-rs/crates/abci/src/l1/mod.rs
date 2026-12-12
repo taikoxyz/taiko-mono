@@ -1,8 +1,6 @@
 //! L1 layer: raw headers, Inbox layout, proof verification and witness decoding (no I/O), plus
-//! the node's own L1 view ([`source`]) and calldata event reads ([`forced_tx`]).
+//! the node's own L1 view ([`source`]).
 
-/// Exact-block calldata forced inclusion event acquisition.
-pub mod forced_tx;
 /// The raw L1 header witnesses carry, read by position.
 pub mod header;
 /// Storage slots of the Inbox, and the L2 staking contract's layout.

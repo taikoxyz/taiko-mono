@@ -8,8 +8,8 @@ use std::{
 };
 
 use abci::{
-    ChainParams, ChainParamsExt, GenerationTiming, GenesisRecord, RpcL1Source, build_genesis,
-    fallback::FallbackKeys, l1::layout::inbox::ETNA_ACTIVE,
+    ChainParams, ChainParamsExt, GenesisRecord, RpcL1Source, build_genesis, fallback::FallbackKeys,
+    l1::layout::inbox::ETNA_ACTIVE,
 };
 use alloy_eips::BlockNumberOrTag;
 use alloy_primitives::{B256, U256};
@@ -36,7 +36,7 @@ use crate::{
 /// Default anvil image (override with `ANVIL_IMAGE`), pinned like `tests/entrypoint.sh`'s.
 const ANVIL_IMAGE: &str = "ghcr.io/foundry-rs/foundry:v1.5.1";
 /// Image `tests/entrypoint.sh` builds from the pinned EL source (override: `ALETHIA_RETH_IMAGE`).
-pub(crate) const RETH_IMAGE: &str = "alethia-reth:etna-7811db14abd555119b006b09d17ad8bd4f8a8747";
+pub(crate) const RETH_IMAGE: &str = "alethia-reth:etna-314b17a945db874057ec8d57039762071a52d82e";
 /// Default CometBFT image (override with `COMETBFT_IMAGE`).
 const COMETBFT_IMAGE: &str = "cometbft/cometbft:v0.40.1@sha256:3a12f4426315328824661e99eb85dc9e59ee03dd97f4d21b7604766e611146a5";
 
@@ -320,10 +320,7 @@ async fn plant_genesis(
         recovery_generation: Some(0),
         last_checkpoint: Some((0, genesis_hash)),
         genesis: Some(genesis.clone()),
-        timing: Some(GenerationTiming {
-            forced_inclusion_delay: spec.forced_inclusion_delay,
-            max_anchor_age: spec.max_anchor_age,
-        }),
+        max_anchor_age: Some(spec.max_anchor_age),
         fallback_keys: Some(fallback_keys.clone()),
         min_total_stake: Some(U256::MAX),
         ..Default::default()

@@ -22,14 +22,14 @@ use super::{
 use crate::{
     app::{App, AppOptions},
     config::{ChainParams, ChainParamsExt},
-    envelope::{AnchorWitness, ForcedWitness},
+    envelope::AnchorWitness,
     fallback::FallbackKeys,
     genesis::{GenesisWitness, encode_app_state},
     key::ConsensusKey,
     l1::{header::RawL1Header, layout::inbox, verify_anchor_witness},
     rules::chain_id_for,
     store::{AppState, Store},
-    types::{AnchorState, GenerationTiming, GenesisRecord, InboxFacts, ParentInfo},
+    types::{AnchorState, GenesisRecord, InboxFacts, ParentInfo},
     valstate::{ValEntry, ValState},
 };
 
@@ -42,12 +42,10 @@ pub(crate) struct GenesisSpec {
     pub(crate) genesis_height: u64,
     /// `L1_0`, the genesis's L1 block number.
     pub(crate) l1_0: u64,
-    /// `forcedInclusionDelay` of generation 0's origin record, in seconds.
-    pub(crate) forced_inclusion_delay: u64,
     /// `maxAnchorAge` of generation 0's origin record, in seconds.
     pub(crate) max_anchor_age: u64,
     /// Slot 282 if rewritten after the start write (default: the origin record's word).
-    pub(crate) slot_282: Option<GenerationTiming>,
+    pub(crate) slot_282: Option<u64>,
     /// The Inbox's `recoveryGeneration`; the `chain_id` uses the same generation.
     pub(crate) recovery_generation: u64,
     /// Overrides the origin record's fallback keys hash (default: the origin list's hash).
@@ -65,7 +63,6 @@ impl GenesisSpec {
             n_validators,
             genesis_height: 0,
             l1_0: 64,
-            forced_inclusion_delay: 3_600,
             max_anchor_age: 7_200,
             slot_282: None,
             recovery_generation: 0,
@@ -86,8 +83,8 @@ pub(crate) struct Fixture {
     pub(crate) params: ChainParams,
     /// The genesis record planted in the Inbox.
     pub(crate) genesis: GenesisRecord,
-    /// Generation 0's origin record timing.
-    pub(crate) timing: GenerationTiming,
+    /// Maximum anchor age in generation 0’s origin record.
+    pub(crate) max_anchor_age: u64,
     /// The Inbox storage at `L1_0`.
     pub(crate) inbox: InboxStorage,
     /// The L1 state at `L1_0` (filler accounts, Inbox).
@@ -121,18 +118,15 @@ impl Fixture {
             genesis_hash: b_star.hash_slow(),
             genesis_state_root: b_star.state_root,
         };
-        let timing = GenerationTiming {
-            forced_inclusion_delay: spec.forced_inclusion_delay,
-            max_anchor_age: spec.max_anchor_age,
-        };
+        let max_anchor_age = spec.max_anchor_age;
 
         let seeds: Vec<u64> = (1..=spec.n_validators as u64).collect();
         let fallback_keys = spec.origin_keys.clone().unwrap_or_else(|| fallback_list(&seeds));
         let inbox = InboxStorage {
             recovery_generation: spec.recovery_generation,
             origin_fallback_keys_hash: spec.origin_hash.unwrap_or(fallback_keys.hash()),
-            origin_timing: timing,
-            forced_inclusion_config: spec.slot_282.unwrap_or(timing),
+            origin_max_anchor_age: max_anchor_age,
+            slot_282: spec.slot_282.unwrap_or(max_anchor_age),
             ..InboxStorage::genesis(genesis.clone(), fallback_keys.hash())
         };
         let l1_state = l1_state_with(&params, &inbox);
@@ -157,7 +151,17 @@ impl Fixture {
             initial_height: Height::from(1u32),
         };
 
-        Self { params, genesis, timing, inbox, l1_state, witness, fallback_keys, el_chain, request }
+        Self {
+            params,
+            genesis,
+            max_anchor_age,
+            inbox,
+            l1_state,
+            witness,
+            fallback_keys,
+            el_chain,
+            request,
+        }
     }
 
     /// An L1 finalized at `L1_0` whose Inbox serves the origin list.
@@ -255,23 +259,6 @@ impl Fixture {
         }
     }
 
-    /// A forced inclusion witness for queue entry `index` at L1 block `number`, carrying `tx`.
-    pub(crate) fn forced_witness(
-        &self,
-        l1: &MockL1,
-        number: u64,
-        index: u64,
-        tx: Bytes,
-    ) -> ForcedWitness {
-        let guard = l1.state();
-        let state = guard.states.get(&number).expect("the L1 block has a state");
-        ForcedWitness {
-            index,
-            entry: state.witness(self.params.inbox, &inbox::forced_inclusion_entry_slots(index)),
-            tx,
-        }
-    }
-
     /// The anchor a witness of the L1 block `number` planted in `l1` proves.
     pub(crate) fn anchor_state(&self, l1: &MockL1, number: u64) -> AnchorState {
         let w = self.anchor_witness(l1, number);
@@ -294,7 +281,7 @@ impl Fixture {
             generation: self.inbox.recovery_generation,
             inbox: self.params.inbox,
             genesis: self.genesis.clone(),
-            timing: self.timing,
+            max_anchor_age: self.max_anchor_age,
             last_height: self.genesis.genesis_height,
             last_comet_hash: B256::ZERO,
             parent: ParentInfo {
@@ -317,14 +304,11 @@ impl Fixture {
                     recovery_generation: self.inbox.recovery_generation,
                     last_checkpoint_height: self.genesis.genesis_height,
                     last_checkpoint_hash: self.genesis.genesis_hash,
-                    forced_inclusion_head: 0,
-                    forced_inclusion_tail: 0,
                     // The genesis witness proves neither slot 278 nor 279.
                     fallback_keys_hash: self.inbox.origin_fallback_keys_hash,
                     min_total_stake: U256::MAX,
                 },
             },
-            forced_cursor: 0,
             val_state: ValState::genesis(
                 self.genesis.genesis_height,
                 &self.fallback_keys.validator_set(),
@@ -502,13 +486,10 @@ pub(crate) fn recovery_fallback_keys() -> crate::fallback::FallbackKeys {
     super::fallback_list(&[1, 2])
 }
 
-/// A recovery fixture's origin timing, distinct from generation 0's.
-pub(crate) fn recovery_timing() -> GenerationTiming {
-    GenerationTiming { forced_inclusion_delay: 1_800, max_anchor_age: 5_400 }
-}
+pub(crate) const RECOVERY_MAX_ANCHOR_AGE: u64 = 5_400;
 
 /// A proof-backed recovery at L1 block R = 100, finalized at 110, with
-/// [`recovery_fallback_keys`] and [`recovery_timing`].
+/// [`recovery_fallback_keys`] and [`RECOVERY_MAX_ANCHOR_AGE`].
 pub(crate) fn recovery_fixture(
     generation: u64,
     c: u64,
@@ -582,20 +563,18 @@ pub(crate) fn recovery_fixture_editing(
     engine.state().historical_state.insert(el.hash_slow());
     let mut storage = fx.inbox_with(c + 6);
     storage.recovery_generation = generation;
-    storage.forced_inclusion_head = 8;
-    storage.forced_inclusion_tail = 10;
     // Slot 282 was rewritten before `recover`; generation 0's record keeps the earlier word.
-    storage.forced_inclusion_config = recovery_timing();
+    storage.slot_282 = RECOVERY_MAX_ANCHOR_AGE;
     let mut words = storage.slots();
     words.extend(inbox::origin_slots(generation).into_iter().zip([
         U256::from(c),
         U256::from(r),
         U256::from(Fixture::l1_timestamp(r)),
         keys.hash().into(),
-        super::timing_word(recovery_timing()),
+        U256::from(RECOVERY_MAX_ANCHOR_AGE),
     ]));
     words.extend(inbox::landing_record_slots(c).into_iter().zip([
-        U256::from(if c == 0 { 0 } else { 3 }) << 96,
+        U256::ZERO,
         el.hash_slow().into(),
         if c == 0 { U256::ZERO } else { B256::repeat_byte(0xcc).into() },
     ]));

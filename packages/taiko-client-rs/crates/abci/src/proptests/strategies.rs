@@ -3,17 +3,12 @@
 //! Integers have a uniformly random bit length and byte strings cross RLP's length forms, so
 //! every RLP encoding form occurs often.
 
-use alloy_consensus::{Header, SignableTransaction, TxEip4844Variant, TxEnvelope};
-use alloy_eips::{
-    eip2930::{AccessList, AccessListItem},
-    eip7702::{Authorization, SignedAuthorization},
-};
-use alloy_primitives::{Address, B64, B256, Bloom, Bytes, Signature, TxKind, U256};
+use alloy_consensus::Header;
+use alloy_primitives::{Address, B64, B256, Bloom, Bytes, U256};
 use proptest::{collection::vec, option, prelude::*};
 
 use crate::{
     envelope::{AnchorWitness, EtnaEnvelope, ExecutionBlock},
-    forced::{ForcedWitness, MAX_FORCED_TX_BYTES},
     l1::header::RawL1Header,
     types::{AccountWitness, StorageProof},
 };
@@ -21,11 +16,6 @@ use crate::{
 /// A `u64` of uniformly random bit length (0 to 64).
 pub(super) fn uint() -> impl Strategy<Value = u64> {
     (0u32..=64, any::<u64>()).prop_map(|(bits, x)| if bits == 0 { 0 } else { x >> (64 - bits) })
-}
-
-/// A `u128` of uniformly random bit length (0 to 128).
-fn uint128() -> impl Strategy<Value = u128> {
-    (0u32..=128, any::<u128>()).prop_map(|(bits, x)| if bits == 0 { 0 } else { x >> (128 - bits) })
 }
 
 /// A `U256` of uniformly random bit length (0 to 256).
@@ -45,19 +35,6 @@ pub(super) fn address() -> impl Strategy<Value = Address> {
 
 pub(super) fn bytes(max: usize) -> impl Strategy<Value = Bytes> {
     vec(any::<u8>(), 0..=max).prop_map(Bytes::from)
-}
-
-/// `len` xorshift64 bytes: long strings without generating (and shrinking) every byte.
-pub(super) fn noise(len: usize, seed: u64) -> Vec<u8> {
-    let mut state = seed | 1;
-    (0..len)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 32) as u8
-        })
-        .collect()
 }
 
 /// A logs bloom: 256 bytes expanded from 32 arbitrary ones.
@@ -167,20 +144,6 @@ pub(super) fn account_witness() -> impl Strategy<Value = AccountWitness> {
         })
 }
 
-/// Forced transaction bytes, at most `max` long, with `max` itself often.
-pub(super) fn forced_tx(max: usize) -> impl Strategy<Value = Bytes> {
-    prop_oneof![
-        bytes(64),
-        (0..=max, any::<u64>()).prop_map(|(len, seed)| noise(len, seed).into()),
-        any::<u64>().prop_map(move |seed| noise(max, seed).into()),
-    ]
-}
-
-fn forced_witness() -> impl Strategy<Value = ForcedWitness> {
-    (uint(), account_witness(), forced_tx(MAX_FORCED_TX_BYTES))
-        .prop_map(|(index, entry, tx)| ForcedWitness { index, entry, tx })
-}
-
 fn anchor_witness() -> impl Strategy<Value = AnchorWitness> {
     (raw_l1_header(), account_witness())
         .prop_map(|(l1_header, inbox)| AnchorWitness { l1_header, inbox })
@@ -192,162 +155,21 @@ fn execution_block() -> impl Strategy<Value = ExecutionBlock> {
 }
 
 pub(super) fn envelope() -> impl Strategy<Value = EtnaEnvelope> {
-    (execution_block(), option::of(anchor_witness()), option::of(forced_witness()))
-        .prop_map(|(block, anchor, forced)| EtnaEnvelope { block, anchor, forced })
+    (execution_block(), option::of(anchor_witness()))
+        .prop_map(|(block, anchor)| EtnaEnvelope { block, anchor })
 }
 
-/// A versioned envelope-shaped body that rarely decodes: a valid block and two arbitrary items.
+/// A valid block followed by an arbitrary anchor field.
 pub(super) fn envelope_shaped_bytes() -> impl Strategy<Value = Vec<u8>> {
-    let optional = || {
-        prop_oneof![
-            Just(rlp_list(&[])),
-            rlp_item(2).prop_map(|item| rlp_list(&[item])),
-            (rlp_item(2), rlp_item(2)).prop_map(|(a, b)| rlp_list(&[a, b])),
-            rlp_item(2),
-        ]
-    };
-    (execution_block(), optional(), optional()).prop_map(|(block, a, b)| {
-        let body = rlp_list(&[alloy_rlp::encode(&block), a, b]);
+    let optional = prop_oneof![
+        Just(rlp_list(&[])),
+        rlp_item(2).prop_map(|item| rlp_list(&[item])),
+        (rlp_item(2), rlp_item(2)).prop_map(|(a, b)| rlp_list(&[a, b])),
+        rlp_item(2),
+    ];
+
+    (execution_block(), optional).prop_map(|(block, anchor)| {
+        let body = rlp_list(&[alloy_rlp::encode(&block), anchor]);
         [vec![crate::envelope::ENVELOPE_VERSION], body].concat()
     })
-}
-
-fn access_list() -> impl Strategy<Value = AccessList> {
-    vec((address(), vec(hash(), 0..=2)), 0..=2).prop_map(|items| {
-        AccessList(
-            items
-                .into_iter()
-                .map(|(address, storage_keys)| AccessListItem { address, storage_keys })
-                .collect(),
-        )
-    })
-}
-
-fn tx_kind() -> impl Strategy<Value = TxKind> {
-    prop_oneof![Just(TxKind::Create), address().prop_map(TxKind::Call)]
-}
-
-/// A possibly unrecoverable signature: decoding never recovers the sender.
-fn signature() -> impl Strategy<Value = Signature> {
-    (word(), word(), any::<bool>()).prop_map(|(r, s, y_parity)| Signature::new(r, s, y_parity))
-}
-
-fn authorization() -> impl Strategy<Value = SignedAuthorization> {
-    (word(), address(), uint(), any::<u8>(), word(), word()).prop_map(
-        |(chain_id, address, nonce, y_parity, r, s)| {
-            SignedAuthorization::new_unchecked(
-                Authorization { chain_id, address, nonce },
-                y_parity,
-                r,
-                s,
-            )
-        },
-    )
-}
-
-/// A signed transaction of every `TxEnvelope` type (EIP-4844 without a sidecar).
-pub(super) fn signed_transaction() -> impl Strategy<Value = TxEnvelope> {
-    let common = || (uint(), uint(), word(), bytes(300), signature());
-    let fees = || (uint(), uint128(), uint128());
-    prop_oneof![
-        (common(), option::of(uint()), uint128(), tx_kind()).prop_map(
-            |((nonce, gas_limit, value, input, signature), chain_id, gas_price, to)| {
-                let tx = alloy_consensus::TxLegacy {
-                    chain_id,
-                    nonce,
-                    gas_price,
-                    gas_limit,
-                    to,
-                    value,
-                    input,
-                };
-                TxEnvelope::Legacy(tx.into_signed(signature))
-            }
-        ),
-        (common(), uint(), uint128(), tx_kind(), access_list()).prop_map(
-            |(
-                (nonce, gas_limit, value, input, signature),
-                chain_id,
-                gas_price,
-                to,
-                access_list,
-            )| {
-                let tx = alloy_consensus::TxEip2930 {
-                    chain_id,
-                    nonce,
-                    gas_price,
-                    gas_limit,
-                    to,
-                    value,
-                    access_list,
-                    input,
-                };
-                TxEnvelope::Eip2930(tx.into_signed(signature))
-            }
-        ),
-        (common(), fees(), tx_kind(), access_list()).prop_map(
-            |((nonce, gas_limit, value, input, signature), (chain_id, max_fee, tip), to, list)| {
-                let tx = alloy_consensus::TxEip1559 {
-                    chain_id,
-                    nonce,
-                    gas_limit,
-                    max_fee_per_gas: max_fee,
-                    max_priority_fee_per_gas: tip,
-                    to,
-                    value,
-                    access_list: list,
-                    input,
-                };
-                TxEnvelope::Eip1559(tx.into_signed(signature))
-            }
-        ),
-        (common(), fees(), address(), access_list(), vec(hash(), 0..=3), uint128()).prop_map(
-            |(
-                (nonce, gas_limit, value, input, signature),
-                (chain_id, max_fee, tip),
-                to,
-                access_list,
-                blob_versioned_hashes,
-                max_fee_per_blob_gas,
-            )| {
-                let tx = alloy_consensus::TxEip4844 {
-                    chain_id,
-                    nonce,
-                    gas_limit,
-                    max_fee_per_gas: max_fee,
-                    max_priority_fee_per_gas: tip,
-                    to,
-                    value,
-                    access_list,
-                    blob_versioned_hashes,
-                    max_fee_per_blob_gas,
-                    input,
-                };
-                TxEnvelope::Eip4844(TxEip4844Variant::TxEip4844(tx).into_signed(signature))
-            }
-        ),
-        (common(), fees(), address(), access_list(), vec(authorization(), 0..=2)).prop_map(
-            |(
-                (nonce, gas_limit, value, input, signature),
-                (chain_id, max_fee, tip),
-                to,
-                access_list,
-                authorization_list,
-            )| {
-                let tx = alloy_consensus::TxEip7702 {
-                    chain_id,
-                    nonce,
-                    gas_limit,
-                    max_fee_per_gas: max_fee,
-                    max_priority_fee_per_gas: tip,
-                    to,
-                    value,
-                    access_list,
-                    authorization_list,
-                    input,
-                };
-                TxEnvelope::Eip7702(tx.into_signed(signature))
-            }
-        ),
-    ]
 }

@@ -4,13 +4,13 @@
 //! generation's start o, where no bond is registered, so the fallback keys sign every height.
 
 use async_trait::async_trait;
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use abci::{
-    AnchorState, EtnaEnvelope, ExecutionBlock, ForcedWitness, ParentInfo,
+    AnchorState, EtnaEnvelope, ExecutionBlock, ParentInfo,
     envelope::AnchorWitness,
     l1::{
-        layout::{inbox, word_u48},
+        layout::inbox,
         source::{L1Source, RpcL1Source},
         witness::verify_anchor_witness,
     },
@@ -19,7 +19,7 @@ use abci::{
 };
 use alloy_consensus::{EMPTY_ROOT_HASH, Header};
 use alloy_eips::{BlockId, eip7685::EMPTY_REQUESTS_HASH};
-use alloy_primitives::{B256, Bytes, U256};
+use alloy_primitives::{B256, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
 use lander::{
@@ -45,11 +45,11 @@ use lander::native::{Block, Commit, CommitSig, EvidenceList, RawBlock};
 /// Generous limits; no block is truncated to fit a blob.
 pub fn limits() -> Limits {
     Limits {
-        max_blocks: 100,
+        max_blocks: 300,
         max_blobs: 6,
         max_payload_bytes: 700_000,
         max_message_bytes: 650_000,
-        max_decompressed_bytes: 100 * 650_000,
+        max_decompressed_bytes: lander::codec::MAX_DECOMPRESSED_BYTES,
     }
 }
 
@@ -66,8 +66,6 @@ pub struct FixtureChain {
     pub headers: Vec<Header>,
     pub anchors: Vec<AnchorState>,
     pub validators: Validators,
-    /// Exact admitted transaction bytes by queue index.
-    pub forced_transactions: BTreeMap<u64, Bytes>,
     /// The validator state after each height from o on, as `/val_state/<height>` serves it.
     pub val_states: Vec<ValState>,
 }
@@ -117,7 +115,6 @@ impl FixtureChain {
             headers: vec![fixture.parent_header.clone()],
             anchors: vec![anchor],
             validators,
-            forced_transactions: BTreeMap::new(),
             val_states: vec![genesis],
         })
     }
@@ -153,27 +150,6 @@ impl FixtureChain {
                 Some(witness) => verify_anchor_witness(witness, fixture.inbox)?,
                 None => parent_anchor.clone(),
             };
-            let index = self.forced_cursor();
-            let forced = if index < anchor.inbox.forced_inclusion_tail {
-                Some(ForcedWitness {
-                    index,
-                    entry: source
-                        .account_witness(
-                            fixture.inbox,
-                            &inbox::forced_inclusion_entry_slots(index),
-                            anchor.number,
-                        )
-                        .await?,
-                    tx: self
-                        .forced_transactions
-                        .get(&index)
-                        .cloned()
-                        .context("missing forced admission bytes")?,
-                })
-            } else {
-                None
-            };
-            let consumed = forced.as_ref().filter(|w| !w.tx.is_empty()).map(|w| w.index);
             let parent_info = ParentInfo {
                 number: parent.number,
                 hash: parent.hash_slow(),
@@ -200,11 +176,8 @@ impl FixtureChain {
                 params: &fixture.params,
                 min_base_fee: protocol::shasta::constants::min_base_fee_for_chain(L2_CHAIN_ID),
             })?;
-            let transactions = forced.as_ref().map(|w| vec![w.tx.clone()]).unwrap_or_default();
             let header = Header {
-                transactions_root: alloy_consensus::proofs::ordered_trie_root_encoded(
-                    &transactions,
-                ),
+                transactions_root: EMPTY_ROOT_HASH,
                 number: height,
                 parent_hash: expected.parent_hash,
                 timestamp: expected.timestamp,
@@ -223,12 +196,8 @@ impl FixtureChain {
                 ..Header::default()
             };
             let envelope = EtnaEnvelope {
-                block: ExecutionBlock { header: header.clone(), transactions },
+                block: ExecutionBlock { header: header.clone(), transactions: vec![] },
                 anchor: witness,
-                forced: forced.map(|mut w| {
-                    w.tx = Bytes::new();
-                    w
-                }),
             };
             let pair = signed_pair(
                 envelope.clone(),
@@ -255,24 +224,15 @@ impl FixtureChain {
                     proposer: pair.block.header.proposer_address,
                     signers: &signers,
                     // The same set signs every height, and every LastCommit is complete.
-                    parent_signers: if first { &[] } else { &signers },
                     miss_bitmap: 0,
                     parent: &parent_info,
                     parent_anchor,
                     generation: 0,
                     genesis: &fixture.genesis,
-                    timing: fixture.timing,
+                    max_anchor_age: super::contracts::MAX_ANCHOR_AGE,
                     params: &fixture.params,
-                    forced_cursor: index,
                 },
             )?;
-            ensure!(
-                facts.forced ==
-                    consumed
-                        .map(abci::forced::ForcedDecision::Included)
-                        .unwrap_or(abci::forced::ForcedDecision::Ordinary),
-                "forced inclusion at height {height}"
-            );
             let val_state = self.val_states.last().expect("genesis state").advance(&[])?;
             self.val_states.push(val_state);
             self.blocks.push(pair);
@@ -280,14 +240,6 @@ impl FixtureChain {
             self.anchors.push(facts.anchor);
         }
         Ok(())
-    }
-
-    /// The forced inclusion cursor after the last block; the chain consumes no expired entry.
-    pub fn forced_cursor(&self) -> u64 {
-        self.blocks
-            .iter()
-            .filter_map(|pair| EtnaEnvelope::decode(&pair.block.data[0]).ok()?.forced)
-            .count() as u64
     }
 
     pub async fn prepare(
@@ -309,12 +261,6 @@ impl FixtureChain {
                 state.number(),
             )
             .await?;
-        let head_tail = inbox_witness
-            .storage
-            .iter()
-            .find(|proof| proof.slot == inbox::slot(inbox::FORCED_INCLUSION_HEAD_TAIL))
-            .expect("the snapshot proof covers the forced inclusion head/tail")
-            .value;
         let snapshot = LandingSnapshot {
             l1_block_hash: state.hash(),
             l1_block_number: state.number(),
@@ -337,8 +283,6 @@ impl FixtureChain {
                 )
             },
             checkpoint_hash: checkpoint.blockHash,
-            forced_inclusion_head: word_u48(head_tail, 0),
-            forced_inclusion_tail: word_u48(head_tail, 48),
             genesis: fixture.genesis.clone(),
             config_hash: fixture.genesis.config_hash,
             l1_header: state,
@@ -354,7 +298,6 @@ impl FixtureChain {
             headers: self.headers[..=end].to_vec(),
             anchors: self.anchors[..=end].to_vec(),
             validators: self.validators.clone(),
-            forced_transactions: self.forced_transactions.clone(),
             val_states: self.val_states[..=end].to_vec(),
         });
         let adapter = Arc::new(FixtureLanding {
@@ -375,8 +318,6 @@ impl FixtureChain {
                 params: fixture.params.clone(),
                 limits: limits(),
                 mode,
-                engine: std::sync::Arc::new(test_harness::unavailable_engine::UnavailableEngine),
-                engine_timeout: std::time::Duration::from_secs(1),
                 max_batch_blocks,
             },
         )?

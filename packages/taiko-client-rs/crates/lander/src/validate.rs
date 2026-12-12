@@ -53,11 +53,6 @@ pub struct BlockFacts {
     pub anchor: AnchorState,
     /// Parent facts for validating the next execution header.
     pub parent: ParentInfo,
-    /// Provisional decision for the parent's queue cursor; `NeedsSkip` still requires an Engine
-    /// check before the cursor advance is authenticated.
-    pub forced: abci::forced::ForcedDecision,
-    /// Consensus-derived header attributes.
-    pub expected: rules::ExpectedHeader,
 }
 
 /// Authenticates precommits in validator order, with distinct signers and strictly more than 2/3
@@ -307,8 +302,6 @@ pub struct EnvelopeContext<'a> {
     pub proposer: tendermint::account::Id,
     /// The set that signs the block, in CometBFT order.
     pub signers: &'a [ValEntry],
-    /// The set that signs the parent, in CometBFT order; empty at a generation's first block.
-    pub parent_signers: &'a [ValEntry],
     /// The block's `missBitmap`; 0 at a generation's first block.
     pub miss_bitmap: u128,
     /// Execution facts of the parent.
@@ -321,12 +314,10 @@ pub struct EnvelopeContext<'a> {
     pub recovery: Option<&'a abci::recovery::RecoveryOrigin>,
     /// The Inbox genesis record.
     pub genesis: &'a GenesisRecord,
-    /// Timing from the generation's origin record, never Inbox slot 282.
-    pub timing: abci::GenerationTiming,
+    /// Maximum anchor age in seconds from the generation's origin record.
+    pub max_anchor_age: u64,
     /// Chain constants.
     pub params: &'a ChainParams,
-    /// The forced inclusion cursor after the parent.
-    pub forced_cursor: u64,
 }
 
 /// The ruleset-selecting checks of [`verify_envelope`], which read no staking state; returns the
@@ -351,13 +342,11 @@ fn chain_context<'a>(context: &EnvelopeContext<'a>) -> ChainContext<'a> {
     ChainContext {
         recovery: context.recovery,
         genesis: context.genesis,
-        timing: context.timing,
+        max_anchor_age: context.max_anchor_age,
         generation: context.generation,
         parent: context.parent,
         anchor: context.parent_anchor,
-        forced_cursor: context.forced_cursor,
         signers: context.signers,
-        parent_signers: context.parent_signers,
     }
 }
 
@@ -397,9 +386,6 @@ pub fn missing_validators(
 }
 
 /// Validates the envelope with the ABCI app's own block rules ([`abci::app::validate_block`]).
-///
-/// The forced inclusion check compares the first transaction or skip preimage with the entry's
-/// `txHash` but executes nothing.
 pub fn verify_envelope(
     envelope: EtnaEnvelope,
     context: EnvelopeContext<'_>,
@@ -415,15 +401,14 @@ pub fn verify_selected_envelope(
     context: EnvelopeContext<'_>,
     anchor: AnchorState,
 ) -> Result<BlockFacts, ValidationError> {
-    let validated = abci::app::validate_selected_block(
+    abci::app::validate_selected_block(
         &chain_context(&context),
         context.params,
         &envelope,
-        envelope.block.header.number,
         context.bft_time_secs,
         context.proposer,
         context.miss_bitmap,
-        anchor,
+        &anchor,
     )
     .map_err(validation_error)?;
     let header = &envelope.block.header;
@@ -439,13 +424,7 @@ pub fn verify_selected_envelope(
         difficulty: header.difficulty,
         grandparent_timestamp: context.parent.timestamp,
     };
-    Ok(BlockFacts {
-        envelope,
-        anchor: validated.anchor,
-        parent: next_parent,
-        forced: validated.decision,
-        expected: validated.expected,
-    })
+    Ok(BlockFacts { envelope, anchor, parent: next_parent })
 }
 
 #[cfg(test)]
@@ -792,25 +771,20 @@ mod tests {
             grandparent_timestamp: 0,
         };
         let envelope = EtnaEnvelope::decode(&fixture.blocks[&1].block.data[0]).unwrap();
-        let timing =
-            |max_anchor_age| abci::GenerationTiming { max_anchor_age, ..fixture.timing.origin };
-        let (fresh, stale) = (timing(91), timing(90));
+        let (fresh, stale) = (91, 90);
         let signers = fixture.committees[&0].validators.entries();
-        let context = |timing| EnvelopeContext {
+        let context = |max_anchor_age| EnvelopeContext {
             recovery: None,
             bft_time_secs: 101,
             proposer: fixture.blocks[&1].block.header.proposer_address,
             signers: &signers,
-            // Block 1 has no LastCommit.
-            parent_signers: &[],
             miss_bitmap: 0,
             parent: &parent,
             parent_anchor: &fixture.anchors[&0],
             generation: 0,
             genesis: &fixture.snapshot.genesis,
-            timing,
+            max_anchor_age,
             params: &fixture.params,
-            forced_cursor: 0,
         };
 
         let facts = verify_envelope(envelope.clone(), context(fresh)).unwrap();
@@ -839,32 +813,24 @@ mod tests {
         };
         let envelope = EtnaEnvelope::decode(&fixture.blocks[&1].block.data[0]).unwrap();
         let original = fixture.blocks[&1].block.header.proposer_address;
-        let timing = abci::GenerationTiming { max_anchor_age: 7200, ..fixture.timing.origin };
         let signers = fixture.committees[&0].validators.entries();
         let context = |proposer| EnvelopeContext {
             recovery: None,
             bft_time_secs: 101,
             proposer,
             signers: &signers,
-            parent_signers: &[],
             miss_bitmap: 0,
             parent: &parent,
             parent_anchor: &fixture.anchors[&0],
             generation: 0,
             genesis: &fixture.snapshot.genesis,
-            timing,
+            max_anchor_age: 7200,
             params: &fixture.params,
-            forced_cursor: 0,
         };
-        let facts = verify_envelope(envelope.clone(), context(original)).unwrap();
-        assert_eq!(facts.expected.beneficiary, envelope.block.header.beneficiary);
-        assert_eq!(facts.expected.extra_data[0], 100);
+        verify_envelope(envelope.clone(), context(original)).unwrap();
         let mut changed = envelope.clone();
         changed.block.header.beneficiary = alloy_primitives::Address::repeat_byte(0x88);
-        assert_eq!(
-            verify_envelope(changed, context(original)).unwrap().expected.beneficiary,
-            alloy_primitives::Address::repeat_byte(0x88)
-        );
+        verify_envelope(changed, context(original)).unwrap();
         let unknown = tendermint::account::Id::new([0xff; 20]);
         assert!(
             matches!(verify_envelope(envelope, context(unknown)), Err(ValidationError::Etna(m)) if m.contains("unknown certified proposer"))

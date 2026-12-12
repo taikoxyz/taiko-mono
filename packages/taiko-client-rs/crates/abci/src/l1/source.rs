@@ -166,15 +166,6 @@ pub trait L1Source: Send + Sync + 'static {
         Err(L1Error::Rpc("log queries are unavailable".into()))
     }
 
-    /// The calldata transaction of the one `ForcedInclusionSaved` event for `index` in
-    /// `l1_block`. Unauthenticated: callers check it against the proven hash.
-    async fn forced_transaction(
-        &self,
-        inbox: Address,
-        index: u64,
-        l1_block: u64,
-    ) -> Result<Bytes, L1Error>;
-
     /// The unproven storage word at `slot`; only for finding which proofs to read.
     async fn storage_at(&self, address: Address, slot: B256, block: u64) -> Result<U256, L1Error>;
 }
@@ -244,16 +235,6 @@ impl<L: L1Source> L1Source for ReadBounded<L> {
         to: u64,
     ) -> Result<Vec<Bytes>, L1Error> {
         self.bound("L1 logs", self.l1.inbox_logs(inbox, topic0, topic1, from, to)).await
-    }
-
-    async fn forced_transaction(
-        &self,
-        inbox: Address,
-        index: u64,
-        l1_block: u64,
-    ) -> Result<Bytes, L1Error> {
-        self.bound("L1 forced transaction", self.l1.forced_transaction(inbox, index, l1_block))
-            .await
     }
 
     async fn storage_at(&self, address: Address, slot: B256, block: u64) -> Result<U256, L1Error> {
@@ -518,16 +499,6 @@ impl L1Source for RpcL1Source {
                 Ok(log.data)
             })
             .collect()
-    }
-
-    /// Fetches and validates one exact-block calldata forced inclusion event.
-    async fn forced_transaction(
-        &self,
-        inbox: Address,
-        index: u64,
-        l1_block: u64,
-    ) -> Result<Bytes, L1Error> {
-        super::forced_tx::fetch(&self.provider, inbox, index, l1_block).await
     }
 
     /// `eth_getStorageAt(address, slot, block)`.

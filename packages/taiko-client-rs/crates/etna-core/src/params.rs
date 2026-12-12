@@ -7,6 +7,9 @@ use serde::Deserialize;
 /// `type(uint48).max`: the bound on generations, anchor numbers and landed L2 heights.
 pub const UINT48_MAX: u64 = (1 << 48) - 1;
 
+/// Minimum permitted anchor age limit in seconds (three Ethereum epochs).
+pub const MIN_MAX_ANCHOR_AGE: u64 = 1152;
+
 /// The largest unsettled limit U, in L2 blocks.
 pub const MAX_UNSETTLED_LIMIT: u64 = 262_144;
 

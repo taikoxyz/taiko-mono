@@ -106,20 +106,16 @@ impl LinuxRuntime {
         Ok(alloy_primitives::hex::decode(encoded.trim())?)
     }
     fn endpoints(&self) -> Vec<String> {
-        [
-            "--l1.http",
-            &self.l1,
-            "--l2.http",
-            &self.l2,
-            "--l2.auth",
-            &self.l2_auth,
-            "--jwt.secret",
-            "/fixture/jwt.hex",
-            "--chain-config",
-            "/fixture/chain.toml",
-        ]
-        .map(String::from)
-        .to_vec()
+        let mut args = self.public_endpoints();
+        args.extend(
+            ["--l2.auth", &self.l2_auth, "--jwt.secret", "/fixture/jwt.hex"].map(String::from),
+        );
+        args
+    }
+    fn public_endpoints(&self) -> Vec<String> {
+        ["--l1.http", &self.l1, "--l2.http", &self.l2, "--chain-config", "/fixture/chain.toml"]
+            .map(String::from)
+            .to_vec()
     }
     /// One-shot `abci-recover` inside the runtime.
     async fn recover(&self, commands: &Commands, args: Vec<String>, log: &str) -> Result<String> {
@@ -259,8 +255,8 @@ impl LinuxRuntime {
             &env,
             log("supervisor"),
         )?;
-        let mut args = Commands::lander_prefix(Path::new("/fixture/account.hex"));
-        args.extend(self.endpoints());
+        let mut args = Commands::lander_prefix(Path::new("/fixture/account.hex"), 6);
+        args.extend(self.public_endpoints());
         args.extend(["--comet.http".into(), format!("http://127.0.0.1:{}", self.rpc)]);
         let lander =
             Process::in_container(&self.name, "/app/taiko-client", &args, &[], log("lander"))?;

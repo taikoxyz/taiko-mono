@@ -1,7 +1,7 @@
 //! Portable Etna consensus primitives shared by nodes, the lander and the Raiko2 guests.
 //!
 //! The crate proves nothing about its inputs: callers authenticate them and compose these checks
-//! with their own range, execution and forced-inclusion rules.
+//! with their own range and execution rules.
 
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(not(test), deny(missing_docs, clippy::missing_docs_in_private_items))]

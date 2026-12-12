@@ -1,9 +1,8 @@
-//! Actual four-validator native consensus, direct fees, FI, landing and restart acceptance, and
+//! Actual four-validator native consensus, direct fees, landing and restart acceptance, and
 //! landing across the switches between the candidate and the fallback keys.
 mod support;
 #[path = "support/trust_timeout.rs"]
 mod trust_timeout;
-use alloy::sol_types::SolCall;
 use alloy_eips::{BlockId, BlockNumberOrTag, eip2718::Encodable2718};
 use alloy_primitives::{Address, B256, U256};
 use alloy_provider::Provider;
@@ -17,7 +16,7 @@ use lander::{
 use std::{sync::Arc, time::Duration};
 use support::{
     ContractFixture,
-    contracts::{EtnaInbox, receipt, transact, view},
+    contracts::{EtnaInbox, receipt, view},
     fixtures::limits,
 };
 use test_harness::{
@@ -39,8 +38,6 @@ async fn land(f: &ContractFixture, c: &ContractConsensus) -> Result<(ProofReques
             params: f.params.clone(),
             limits: limits(),
             mode: SidecarMode::Eip7594,
-            engine: Arc::new(f.l2.engine()?),
-            engine_timeout: Duration::from_secs(10),
             max_batch_blocks: source.deployment(&snapshot).await?.max_batch_blocks,
         },
     )?;
@@ -104,7 +101,7 @@ async fn recover_landed_execution(
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
-async fn four_validator_native_consensus_fees_fi_landing_and_restart() -> Result<()> {
+async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()> {
     test_harness::init_tracing();
     let f = ContractFixture::deploy_validators(4).await?;
     let p = &f.anvil.provider;
@@ -138,23 +135,7 @@ async fn four_validator_native_consensus_fees_fi_landing_and_restart() -> Result
             l2.get_balance(header.beneficiary).block_id(BlockId::number(h - 1)).await?,
         fee
     );
-    let raw = test_harness::sign_transfer(
-        l2,
-        &dev_signer(),
-        Address::repeat_byte(0x92),
-        U256::from(456),
-        1,
-    )
-    .await?
-    .encoded_2718();
-    let forced_hash = alloy_primitives::keccak256(&raw);
-    let (_, _, fi_fee) = f.save_forced_inclusion(&raw).await?;
-    let included = receipt(l2, forced_hash).await.context("calldata FI transaction inclusion")?;
-    assert!(included.status());
-    let fi_height = included.block_number.context("FI height")?;
-    c.wait_for_height(fi_height + 1).await?;
-    assert_eq!(c.cmt.envelope(fi_height).await?.block.transactions[0].as_ref(), raw);
-    c.wait_for_height(18.max(fi_height + 1)).await?;
+    c.wait_for_height(18).await?;
     // `minTotalStake` is 2^256 − 1 and no bond is registered: the fallback keys sign throughout.
     assert_eq!(c.cmt.validators(Some(15)).await?, c.cmt.validators(Some(1)).await?);
     let trust_path = c.app_dir(0).join("checkpoint-trust.sock");
@@ -182,13 +163,7 @@ async fn four_validator_native_consensus_fees_fi_landing_and_restart() -> Result
     .await?;
     drop(timeout);
     let (first, _) = land(&f, &c).await?;
-    assert!(first.batch.input.lastHeight >= U256::from(fi_height));
-    assert_eq!(f.forced_inclusion_state().await?, (1, 1));
-    assert_eq!(p.get_balance(f.inbox).await?, fi_fee);
-    let treasury_before = p.get_balance(f.admin).await?;
-    transact(p, dev_signer().address(), f.inbox, EtnaInbox::sweepProtocolFeesCall {}.abi_encode())
-        .await?;
-    assert_eq!(p.get_balance(f.admin).await?, treasury_before + fi_fee);
+    assert!(first.batch.input.lastHeight >= U256::from(h));
     mine_l1_blocks(p, 3).await?;
     // The other three can decide a block before peer 3 executes it: take its own baseline first.
     let first_height = first.batch.input.lastHeight.to::<u64>();
@@ -286,13 +261,12 @@ async fn four_validator_native_consensus_fees_fi_landing_and_restart() -> Result
     f.anvil.stop().await
 }
 
-/// The fallback keys also bond, so the candidate is the same keys re-weighted from X + 3; an exit
-/// at E switches back from E + 3. A batch lands across each switch.
+/// Each full store switches signers two blocks later, first after bonding and then after exit.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn four_validator_landing_across_candidate_and_fallback_switches() -> Result<()> {
     test_harness::init_tracing();
-    let f = ContractFixture::deploy_validators(4).await?;
+    let f = ContractFixture::deploy_config(4, 300).await?;
     let p = &f.anvil.provider;
     set_interval_mining(p, 1).await?;
     // Before consensus starts, so every anchor proves the lowered minimum.
@@ -312,33 +286,29 @@ async fn four_validator_landing_across_candidate_and_fallback_switches() -> Resu
             .map(|i| Registration { owner: staker(i), key: &f.keys[i], amount: stake })
             .collect();
         let bonds = staking.register_all(&registrations).await?;
-        let x = bonds.iter().map(|bond| bond.block).max().context("no bond")?;
-        c.wait_for_height(x + 4).await?;
+        let joined = test_harness::next_full_store(bonds.iter().map(|bond| bond.block).max().context("no bond")?) + 2;
+        c.wait_for_height(joined + 1).await?;
         let fallback = f.fallback_keys.validator_set();
         let power = staking_params.power(stake)?;
         let mut candidate: Vec<_> = f.keys.iter().map(|key| (key.pubkey(), power)).collect();
         candidate.sort();
-        assert_eq!(c.cmt.signing_set(x + 2).await?, fallback, "the fallback keys sign X + 2");
-        assert_eq!(c.cmt.signing_set(x + 3).await?, candidate, "the candidate signs X + 3");
+        assert_eq!(c.cmt.signing_set(joined - 1).await?, fallback);
+        assert_eq!(c.cmt.signing_set(joined).await?, candidate);
 
         let (first, _) = land(&f, &c).await?;
         let first_height = first.batch.input.lastHeight.to::<u64>();
-        ensure!(first_height >= x + 3, "the first batch ends at {first_height}, before X + 3");
+        ensure!(first_height >= joined, "the first batch ends before the candidate takes over");
         mine_l1_blocks(p, 3).await?;
 
-        let e = staking.request_exit(&staker(0), bonds[0].id).await?;
-        c.wait_for_height(e + 4).await?;
-        assert_eq!(c.cmt.signing_set(e + 2).await?, candidate, "the candidate signs E + 2");
-        assert_eq!(c.cmt.signing_set(e + 3).await?, fallback, "the fallback keys sign E + 3");
+        let exited = test_harness::next_full_store(staking.request_exit(&staker(0), bonds[0].id).await?) + 2;
+        c.wait_for_height(exited + 1).await?;
+        assert_eq!(c.cmt.signing_set(exited - 1).await?, candidate);
+        assert_eq!(c.cmt.signing_set(exited).await?, fallback);
         let (second, _) = land(&f, &c).await?;
         assert_eq!(second.batch.input.parentHeight, first.batch.input.lastHeight);
         let second_height = second.batch.input.lastHeight.to::<u64>();
-        ensure!(second_height >= e + 3, "the second batch ends at {second_height}, before E + 3");
-        eprintln!(
-            "landed (0, {first_height}] across the switch at X + 3 = {} and ({first_height}, \
-             {second_height}] across the switch back at E + 3 = {}",
-            x + 3,
-            e + 3
+        ensure!(second_height >= exited, "the second batch ends before the fallback takes over");
+        eprintln!("landed (0, {first_height}] across the switch at {joined} and ({first_height}, {second_height}] across the switch back at {exited}"
         );
         Ok::<_, anyhow::Error>(())
     }

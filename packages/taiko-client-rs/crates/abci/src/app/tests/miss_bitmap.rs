@@ -171,7 +171,7 @@ async fn refused(
         crate::app::validate_block(
             &state.chain_context(),
             &validator.params,
-            &env,
+            env.clone(),
             next_height(&validator),
             bft_time(&validator),
             super::proposal::proposer(),
@@ -333,8 +333,6 @@ async fn recovery_generation_first_block_has_an_empty_commit_and_bitmap_zero() {
         assert!(parent_signers(&app).is_empty());
         let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
         inbox.recovery_generation = 1;
-        inbox.forced_inclusion_head = 3;
-        inbox.forced_inclusion_tail = 3;
         fx.advance_l1(app.l1(), 111, &inbox);
         nodes.push(app);
     }
@@ -730,7 +728,7 @@ async fn the_ruleset_is_selected_before_the_seat_word_read() {
         let mut app = node(&fx, dir.path(), &seat_3).await;
         let flags = last_commit(&app, &[C, A, C, C]);
         let witness = install_schedule_at_66(&fx, &app, &fx.inbox, schedule);
-        let env = super::proposal::hand_built(&app, Some(witness), None, 8);
+        let env = super::proposal::hand_built(&app, Some(witness), 8);
         app.engine().state().storage_script.extend((0..64).map(|_| Err(down())));
         let req = process_with(&app, &env, &flags);
         let verdict =

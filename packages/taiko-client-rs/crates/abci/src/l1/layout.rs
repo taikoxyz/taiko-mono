@@ -32,13 +32,9 @@ pub mod inbox {
     /// `minTotalStake`, a whole `uint256`; mutable via `setMinTotalStake`. 2^256 − 1 makes no
     /// candidate usable.
     pub const MIN_TOTAL_STAKE: u64 = 279;
-    /// The forced inclusion `queue` mapping; see [`forced_inclusion_entry_slots`].
-    pub const FORCED_INCLUSION_QUEUE: u64 = 280;
-    /// The forced inclusion queue's `head` (`uint48`, bits 0–47) and `tail` (bits 48–95).
-    pub const FORCED_INCLUSION_HEAD_TAIL: u64 = 281;
-    /// `forcedInclusionDelay` (`uint48` seconds, bits 0–47) and `maxAnchorAge` (bits 48–95).
+    /// `maxAnchorAge` in seconds (low 48 bits).
     /// Never read by the node: blocks use the copy in their generation's origin record.
-    pub const FORCED_INCLUSION_CONFIG: u64 = 282;
+    pub const MAX_ANCHOR_AGE: u64 = 282;
     /// Checkpoint landing records, keyed by endpoint height (STOR-B-9).
     pub const LANDINGS: u64 = 285;
     /// Immutable generation origin records, keyed by generation.
@@ -61,15 +57,13 @@ pub mod inbox {
     }
 
     /// One decoded slot 285 record (STOR-B-9, ENC-A-3). The start write records parent S,
-    /// generation 0, head 0 and Comet hash 0.
+    /// generation 0 and Comet hash 0.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct LandingRecord {
         /// The actual parent checkpoint height c the landing settled from.
         pub parent_height: u64,
         /// The recovery generation that wrote the record.
         pub generation: u64,
-        /// The forced inclusion queue head after the landed height.
-        pub forced_head: u64,
         /// The landed height's EL block hash.
         pub el_hash: B256,
         /// The landed height's Comet block ID hash.
@@ -78,14 +72,25 @@ pub mod inbox {
 
     impl LandingRecord {
         /// The lowest reserved bit of word 1.
-        pub const RESERVED_BIT: usize = 144;
+        pub const RESERVED_BIT: usize = 96;
+
+        /// Checks the start write or the parent link of a later landing (STOR-B-9).
+        pub fn valid_at(&self, height: u64, start_height: u64) -> bool {
+            if self.el_hash.is_zero() {
+                return false;
+            }
+            if height == start_height {
+                self.parent_height == height && self.generation == 0 && self.comet_hash.is_zero()
+            } else {
+                (start_height..height).contains(&self.parent_height) && !self.comet_hash.is_zero()
+            }
+        }
 
         /// Decodes the record, or `None` when word 1 sets a reserved bit.
         pub fn decode([packed, el_hash, comet_hash]: [U256; 3]) -> Option<Self> {
             (packed >> Self::RESERVED_BIT == U256::ZERO).then(|| Self {
                 parent_height: super::word_u48(packed, 0),
                 generation: super::word_u48(packed, 48),
-                forced_head: super::word_u48(packed, 96),
                 el_hash: el_hash.into(),
                 comet_hash: comet_hash.into(),
             })
@@ -130,29 +135,21 @@ pub mod inbox {
         mapping_words(ORIGINS, generation)
     }
 
-    /// The lowest reserved bit of an origin record's fifth word, packed as slot 282.
-    pub const ORIGIN_TIMING_RESERVED_BIT: usize = 96;
-
     /// Decodes the words at [`origin_slots`], or `None` when one sets a reserved bit. A missing
     /// record decodes as zero; rejecting it is the reader's job.
     pub fn decode_origin_record(
-        [height, number, timestamp, fallback_keys_hash, timing]: [U256; 5],
+        [height, number, timestamp, fallback_keys_hash, max_anchor_age]: [U256; 5],
     ) -> Option<etna_core::types::OriginRecord> {
         let limit = U256::from(1u64 << 48);
-        (height < limit &&
-            number < limit &&
-            timestamp < limit &&
-            timing >> ORIGIN_TIMING_RESERVED_BIT == U256::ZERO)
-            .then(|| etna_core::types::OriginRecord {
+        (height < limit && number < limit && timestamp < limit && max_anchor_age < limit).then(
+            || etna_core::types::OriginRecord {
                 start_height: height.to::<u64>(),
                 l1_number: number.to::<u64>(),
                 l1_timestamp: timestamp.to::<u64>(),
                 fallback_keys_hash: fallback_keys_hash.into(),
-                timing: etna_core::types::GenerationTiming {
-                    forced_inclusion_delay: super::word_u48(timing, 0),
-                    max_anchor_age: super::word_u48(timing, 48),
-                },
-            })
+                max_anchor_age: max_anchor_age.to::<u64>(),
+            },
+        )
     }
 
     /// The words initialization fixes for good, which every recovery observation must still
@@ -188,7 +185,6 @@ pub mod inbox {
             LAST_CHECKPOINT_HASH,
             FALLBACK_KEYS_HASH,
             MIN_TOTAL_STAKE,
-            FORCED_INCLUSION_HEAD_TAIL,
             RULES_SCHEDULE,
         ]
         .map(slot)
@@ -211,11 +207,6 @@ pub mod inbox {
         .to_vec();
         slots.extend(origin_slots(0));
         slots
-    }
-
-    /// The two slots of `queue[index]`: tx hash, then packed `uint48` timestamp and L1 block.
-    pub fn forced_inclusion_entry_slots(index: u64) -> [B256; 2] {
-        mapping_words(FORCED_INCLUSION_QUEUE, index)
     }
 }
 
@@ -244,7 +235,7 @@ pub fn word_u8(word: U256, bit_offset: usize) -> u8 {
 mod tests {
     use super::*;
     use crate::test_utils::vectors;
-    use alloy_primitives::{B256, b256, keccak256};
+    use alloy_primitives::{B256, b256};
 
     #[test]
     fn inbox_plain_slots_are_big_endian_numbers() {
@@ -268,7 +259,7 @@ mod tests {
     #[test]
     fn inbox_slots_match_the_shared_vectors() {
         let slots = vectors::at("/layout/inbox/slots").as_object().expect("named slots");
-        assert_eq!(slots.len(), 17);
+        assert_eq!(slots.len(), 15);
         for name in slots.keys() {
             let constant = match name.as_str() {
                 "initialization_status" => inbox::STATUS,
@@ -281,9 +272,7 @@ mod tests {
                 "genesis_state_root" => inbox::START_STATE_ROOT,
                 "fallback_keys_hash" => inbox::FALLBACK_KEYS_HASH,
                 "min_total_stake" => inbox::MIN_TOTAL_STAKE,
-                "forced_inclusion_queue" => inbox::FORCED_INCLUSION_QUEUE,
-                "forced_inclusion_head_tail" => inbox::FORCED_INCLUSION_HEAD_TAIL,
-                "forced_inclusion_config" => inbox::FORCED_INCLUSION_CONFIG,
+                "max_anchor_age" => inbox::MAX_ANCHOR_AGE,
                 "landings" => inbox::LANDINGS,
                 "origins" => inbox::ORIGINS,
                 // Governance authorization state is deliberately absent from node witnesses.
@@ -336,35 +325,26 @@ mod tests {
     }
 
     #[test]
-    fn origin_record_decodes_three_uint48_words_and_a_whole_hash() {
-        let no_timing =
-            etna_core::types::GenerationTiming { forced_inclusion_delay: 0, max_anchor_age: 0 };
+    fn origin_record_decodes_four_uint48_words_and_a_whole_hash() {
         for index in 0..vectors::len_at("/origin_words") {
             let field = |name: &str| vectors::u64_at(&format!("/origin_words/{index}/{name}"));
             let hash = vectors::b256_at(&format!("/origin_words/{index}/fallback_keys_hash"));
             let words = ["start_height", "l1_block_number", "l1_timestamp"].map(field);
-            let timing = |name: &str| {
-                vectors::u64_at(&format!("/origin_words/{index}/forced_inclusion_config/{name}"))
-            };
-            let fifth =
-                vectors::b256_at(&format!("/origin_words/{index}/forced_inclusion_config/word"));
+            let max_anchor_age = field("max_anchor_age");
             assert_eq!(
                 inbox::decode_origin_record([
                     U256::from(words[0]),
                     U256::from(words[1]),
                     U256::from(words[2]),
                     U256::from_be_bytes(hash.0),
-                    U256::from_be_bytes(fifth.0),
+                    U256::from(max_anchor_age),
                 ]),
                 Some(etna_core::types::OriginRecord {
                     start_height: words[0],
                     l1_number: words[1],
                     l1_timestamp: words[2],
                     fallback_keys_hash: hash,
-                    timing: etna_core::types::GenerationTiming {
-                        forced_inclusion_delay: timing("forced_inclusion_delay"),
-                        max_anchor_age: timing("max_anchor_age"),
-                    },
+                    max_anchor_age,
                 }),
                 "origin words {index}"
             );
@@ -378,66 +358,15 @@ mod tests {
                 l1_number: 9,
                 l1_timestamp: 10,
                 fallback_keys_hash: B256::repeat_byte(0xff),
-                timing: no_timing,
+                max_anchor_age: 0,
             })
         );
-        for index in 0..3 {
+        for index in [0, 1, 2, 4] {
             let mut words = [U256::from(1); 5];
             words[index] = U256::from(1) << 48;
             assert_eq!(inbox::decode_origin_record(words), None, "word {index}");
         }
     }
-
-    #[test]
-    fn origin_record_fifth_word_packs_delay_then_max_anchor_age() {
-        let max48 = (1u64 << 48) - 1;
-        let decode = |timing: U256| {
-            inbox::decode_origin_record([
-                U256::from(1),
-                U256::from(2),
-                U256::from(3),
-                U256::from(4),
-                timing,
-            ])
-        };
-        let timing = |forced_inclusion_delay, max_anchor_age| etna_core::types::GenerationTiming {
-            forced_inclusion_delay,
-            max_anchor_age,
-        };
-        let word = U256::from(3_600) | (U256::from(7_200) << 48);
-        assert_eq!(decode(word).map(|record| record.timing), Some(timing(3_600, 7_200)));
-        let full = U256::from(max48) | (U256::from(max48 - 1) << 48);
-        assert_eq!(decode(full).map(|record| record.timing), Some(timing(max48, max48 - 1)));
-        for bit in [inbox::ORIGIN_TIMING_RESERVED_BIT, 200, 255] {
-            assert_eq!(decode(word | (U256::from(1) << bit)), None, "bit {bit}");
-        }
-        assert_eq!(inbox::ORIGIN_TIMING_RESERVED_BIT, 96);
-        // The fifth word is packed as slot 282 is.
-        for name in ["forced_inclusion_delay", "max_anchor_age"] {
-            for key in ["offset", "bits"] {
-                assert_eq!(
-                    vectors::at(&format!("/layout/inbox/packing/origin_word5/{name}/{key}")),
-                    vectors::at(&format!(
-                        "/layout/inbox/packing/forced_inclusion_config/{name}/{key}"
-                    )),
-                    "{name} {key}"
-                );
-            }
-        }
-        for index in 0..vectors::len_at("/packed_words/inbox_290_word5") {
-            let path = |field: &str| format!("/packed_words/inbox_290_word5/{index}/{field}");
-            let word = U256::from_be_bytes(vectors::b256_at(&path("word")).0);
-            assert_eq!(
-                decode(word).map(|record| record.timing),
-                Some(timing(
-                    vectors::u64_at(&path("forced_inclusion_delay")),
-                    vectors::u64_at(&path("max_anchor_age"))
-                )),
-                "packed word {index}"
-            );
-        }
-    }
-
     #[test]
     fn genesis_slots_exclude_278_279_and_282() {
         let mut expected: Vec<B256> = [
@@ -452,9 +381,7 @@ mod tests {
         .to_vec();
         expected.extend(inbox::origin_slots(0));
         assert_eq!(inbox::genesis_slots(), expected);
-        for slot in
-            [inbox::FALLBACK_KEYS_HASH, inbox::MIN_TOTAL_STAKE, inbox::FORCED_INCLUSION_CONFIG]
-        {
+        for slot in [inbox::FALLBACK_KEYS_HASH, inbox::MIN_TOTAL_STAKE, inbox::MAX_ANCHOR_AGE] {
             assert!(!inbox::genesis_slots().contains(&inbox::slot(slot)), "{slot}");
         }
         assert_eq!(inbox::CONFIG_HASH, 269);
@@ -474,9 +401,7 @@ mod tests {
         assert!(deployment.iter().all(|word| inbox::genesis_slots().contains(word)));
         assert!(deployment.contains(&inbox::origin_slots(0)[3]));
         assert!(deployment.contains(&inbox::origin_slots(0)[4]));
-        assert!(
-            !inbox::recovery_slots(2, 6).contains(&inbox::slot(inbox::FORCED_INCLUSION_CONFIG))
-        );
+        assert!(!inbox::recovery_slots(2, 6).contains(&inbox::slot(inbox::MAX_ANCHOR_AGE)));
         let mut expected = deployment;
         expected.extend(inbox::anchor_slots());
         expected.extend(inbox::origin_slots(2));
@@ -488,7 +413,7 @@ mod tests {
     #[test]
     fn landing_record_decodes_three_words_and_rejects_reserved_bits() {
         let max48 = (1u64 << 48) - 1;
-        let packed = U256::from(max48) | (U256::from(max48 - 1) << 48) | (U256::from(7) << 96);
+        let packed = U256::from(max48) | (U256::from(max48 - 1) << 48);
         let el = U256::from_be_bytes([0xe1; 32]);
         let comet = U256::from_be_bytes([0xc1; 32]);
         assert_eq!(
@@ -496,17 +421,11 @@ mod tests {
             Some(inbox::LandingRecord {
                 parent_height: max48,
                 generation: max48 - 1,
-                forced_head: 7,
                 el_hash: B256::repeat_byte(0xe1),
                 comet_hash: B256::repeat_byte(0xc1),
             })
         );
-        assert_eq!(
-            inbox::LandingRecord::decode([U256::from(max48) << 96, el, comet])
-                .map(|record| record.forced_head),
-            Some(max48)
-        );
-        for bit in [144, 200, 255] {
+        for bit in [96, 200, 255] {
             assert_eq!(inbox::LandingRecord::decode([U256::from(1) << bit, el, comet]), None);
         }
         let [first, second, third] = inbox::landing_record_slots(12);
@@ -549,30 +468,6 @@ mod tests {
             let field = format!("/layout/inbox/packing/rules_schedule/{name}");
             assert_eq!(vectors::u64_at(&format!("{field}/offset")), offset, "{name}");
             assert_eq!(vectors::u64_at(&format!("{field}/bits")), 48, "{name}");
-        }
-    }
-
-    #[test]
-    fn forced_inclusion_entry_slots_follow_solidity_layout() {
-        let slots = inbox::forced_inclusion_entry_slots(7);
-
-        let mut preimage = [0u8; 64];
-        preimage[..32].copy_from_slice(&U256::from(7u64).to_be_bytes::<32>());
-        preimage[32..].copy_from_slice(&U256::from(280u64).to_be_bytes::<32>());
-        let base = U256::from_be_bytes(keccak256(preimage).0);
-        assert_eq!(slots[0], B256::from(base));
-        assert_eq!(slots[1], B256::from(base + U256::from(1)));
-        assert_ne!(inbox::forced_inclusion_entry_slots(8)[0], slots[0]);
-
-        // Vectors from `cast index uint256 <i> 280`.
-        for k in 0..vectors::len_at("/layout/inbox/forced_inclusion_entry_slots") {
-            let p = format!("/layout/inbox/forced_inclusion_entry_slots/{k}");
-            let index = vectors::u64_at(&format!("{p}/index"));
-            assert_eq!(
-                inbox::forced_inclusion_entry_slots(index).to_vec(),
-                vectors::b256s_at(&format!("{p}/slots")),
-                "entry {index}"
-            );
         }
     }
 

@@ -1,5 +1,5 @@
 //! `ProcessProposal`: the deterministic checks, then the node-local ¹ checks (anchor finality,
-//! checkpoint ancestry, forced skip probe, EL execution).
+//! checkpoint ancestry, EL execution).
 
 use crate::wire::{request, response};
 use alloy_primitives::Bytes;
@@ -47,12 +47,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                             format!("{rejection}; {nudge}")
                         } else if matches!(
                             rejection,
-                            Rejection::Timeout(_) |
-                                Rejection::Engine(_) |
-                                Rejection::ElState(_) |
-                                Rejection::ForcedBuild(
-                                    crate::engine::forced::ForcedBuildError::Engine(_)
-                                )
+                            Rejection::Timeout(_) | Rejection::Engine(_) | Rejection::ElState(_)
                         ) {
                             let ready = self.execution_parent_ready(state).await?;
                             format!("{rejection}; committed execution parent available: {ready}")
@@ -129,41 +124,27 @@ impl<L: L1Source, E: Engine> App<L, E> {
             other => other?,
         };
         let miss_bitmap = self.miss_bitmap(state, &committed).await?;
-        let mut validated = validate_selected_block(
+        validate_selected_block(
             &chain,
             &self.params,
             &env,
-            height,
             bft_secs,
             req.proposer_address,
             miss_bitmap,
-            anchor,
+            &anchor,
         )?;
         if let Some(w) = &env.anchor {
             self.check_anchor_final(w).await?;
-            if let Err(rejection) = self.check_anchor_checkpoint(state, &validated.anchor).await {
-                self.checkpoint_refused(&validated.anchor, &rejection);
+            if let Err(rejection) = self.check_anchor_checkpoint(state, &anchor).await {
+                self.checkpoint_refused(&anchor, &rejection);
                 return Err(rejection);
             }
-            self.observe_anchor_checkpoint(&validated.anchor);
+            self.observe_anchor_checkpoint(&anchor);
         }
-        validated.forced = deadline(
-            "forced singleton check",
-            self.opts.engine_timeout,
-            crate::engine::forced::verify_forced(
-                self.engine(),
-                crate::engine::forced::ForcedBuildContext {
-                    expected: &validated.expected,
-                    anchor_hash: validated.anchor.hash,
-                },
-                &validated.decision,
-            ),
-        )
-        .await?;
         let verdict = deadline(
             "engine_newPayload",
             self.opts.engine_timeout,
-            self.engine.new_payload(&validated.block),
+            self.engine.new_payload(&env.block),
         )
         .await?;
         match verdict {
@@ -171,8 +152,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
             PayloadVerdict::Invalid(reason) => return Err(Rejection::PayloadInvalid(reason)),
             PayloadVerdict::Syncing => return Err(Rejection::PayloadSyncing),
         }
-        self.prefetch_fallback_keys(state, &validated.anchor).await?;
-        Ok(Validated { executed: true, ..validated })
+        self.prefetch_fallback_keys(state, &anchor).await?;
+        Ok(Validated { block: env.block, anchor })
     }
 
     /// Distinguishes a canonical unsupported L1 header from a forged malformed witness.

@@ -578,9 +578,9 @@ async fn genesis_rejects_noncanonical_consensus_parameters() {
     }
 }
 
-/// Stock CometBFT defaults and limits of older geneses are not the fixed values.
+/// Reject stock defaults and block limits outside the fixed value.
 #[tokio::test]
-async fn genesis_rejects_stock_default_and_earlier_consensus_limits() {
+async fn genesis_rejects_stock_default_and_wrong_consensus_limits() {
     use tendermint_proto::google::protobuf::Duration;
     let fx = Fixture::genesis(2);
     let edit = |f: &dyn Fn(&mut tendermint_proto::v0_38::types::ConsensusParams)| {
@@ -597,19 +597,8 @@ async fn genesis_rejects_stock_default_and_earlier_consensus_limits() {
                     Some(Duration { seconds: 172_800, nanos: 0 })
             }),
         ),
-        (
-            "earlier Etna limits",
-            edit(&|p| {
-                p.block.as_mut().unwrap().max_bytes = 22_020_096;
-                let evidence = p.evidence.as_mut().unwrap();
-                evidence.max_age_num_blocks = 900;
-                evidence.max_age_duration = Some(Duration { seconds: 3_600, nanos: 0 });
-                evidence.max_bytes = 1_048_576;
-            }),
-        ),
         ("1,576,960 bytes", edit(&|p| p.block.as_mut().unwrap().max_bytes = 1_576_960)),
         ("2,101,248 bytes", edit(&|p| p.block.as_mut().unwrap().max_bytes = 2_101_248)),
-        ("18,350,080 bytes", edit(&|p| p.block.as_mut().unwrap().max_bytes = 18_350_080)),
     ];
     for (limit, params) in cases {
         let dir = tempfile::tempdir().unwrap();

@@ -73,14 +73,6 @@ impl L1Source for OwnFinality {
         self.record("proof", n, slots);
         Ok(self.states[&n].witness(a, slots))
     }
-    async fn forced_transaction(
-        &self,
-        _: Address,
-        _: u64,
-        _: u64,
-    ) -> std::result::Result<Bytes, L1Error> {
-        panic!("pre-import forced transaction request")
-    }
     async fn storage_at(&self, _: Address, _: B256, _: u64) -> std::result::Result<U256, L1Error> {
         panic!("unproven storage lookup")
     }
@@ -113,13 +105,13 @@ fn read_package(dir: &Path) -> ImportPackage {
 
 // One real MPT observation, linked to the preceding one.
 fn observe(fx: &mut Fixture, n: u64, time: u64, endpoint: (u64, B256, B256)) -> AnchorState {
-    let queue = Queue { head: 0, tail: 0, entries: vec![] };
-    let state = state_with_queue(
+    let words = fallback_words(&fx.origin_keys);
+    let state = state_with_words(
         &fx.params,
         &fx.origin_keys,
+        words,
         endpoint,
         (&fx.snapshot.genesis, fx.timing),
-        &queue,
     );
     // A prior landing in the slot-285 record.
     let mut accounts =
@@ -142,8 +134,7 @@ fn observe(fx: &mut Fixture, n: u64, time: u64, endpoint: (u64, B256, B256)) -> 
         .into(),
     )
     .unwrap();
-    let words = fallback_words(&fx.origin_keys);
-    let a = anchor(&raw, endpoint.0, endpoint.1, &queue, words);
+    let a = anchor(&raw, endpoint.0, endpoint.1, words);
     fx.states.insert(n, state);
     fx.l1_headers.insert(n, raw);
     a
@@ -162,7 +153,7 @@ async fn generate(dir: &Path, s: u64, period: u64, u: u64) {
     fx.snapshot.genesis.genesis_hash = original.hash;
     fx.snapshot.genesis.genesis_state_root = original.state_root;
     fx.snapshot.genesis.config_hash = fx.params.config_hash();
-    fx.timing.origin.max_anchor_age = 3_000_000;
+    fx.timing.origin = 3_000_000;
     fx.timing.slot_282 = fx.timing.origin;
     fx.l1_headers.clear();
     fx.states.clear();
@@ -279,7 +270,6 @@ async fn generate(dir: &Path, s: u64, period: u64, u: u64) {
             EtnaEnvelope {
                 block: ExecutionBlock { header: el.clone(), transactions: vec![] },
                 anchor: witness,
-                forced: None,
             },
             &fx.committees[&0],
             &keys,

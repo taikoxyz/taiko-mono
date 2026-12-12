@@ -36,12 +36,8 @@ pub enum RpcClientError {
     #[error("RPC error: {0}")]
     RpcMessage(String),
 
-    /// The execution engine does not advertise every Engine API method the client calls.
-    #[error(
-        "the execution engine does not serve {missing:?} (it advertises {advertised:?}); this \
-         client calls only engine_forkchoiceUpdatedV3, engine_getPayloadV5 and \
-         engine_newPayloadV4, so it needs an alethia-reth release with the Osaka Engine API"
-    )]
+    /// The execution engine lacks a method required by Etna.
+    #[error("Etna requires the Osaka Engine API. Missing {missing:?}, advertised {advertised:?}")]
     EngineMethodsUnsupported {
         /// Required methods missing from the engine's list.
         missing: Vec<&'static str>,

@@ -48,10 +48,6 @@ pub struct InboxFacts {
     pub last_checkpoint_height: u64,
     /// `lastCheckpoint.blockHash` (slot 271).
     pub last_checkpoint_hash: B256,
-    /// The forced inclusion queue's `head` (slot 281, bits 0–47).
-    pub forced_inclusion_head: u64,
-    /// The forced inclusion queue's `tail` (slot 281, bits 48–95); entries `head..tail` exist.
-    pub forced_inclusion_tail: u64,
     /// `fallbackKeysHash` (slot 278), the whole word.
     pub fallback_keys_hash: B256,
     /// `minTotalStake` (slot 279), the whole word, never masked; 2^256 − 1 makes no candidate
@@ -59,8 +55,6 @@ pub struct InboxFacts {
     pub min_total_stake: U256,
 }
 
-/// A generation's forced inclusion delay and maximum anchor age (origin record word 5).
-pub use etna_core::types::GenerationTiming;
 /// The Etna genesis record read from the Inbox (slots 269, 272–274).
 pub use etna_core::types::GenesisRecord;
 /// A generation's five-word origin record (slot 290).
@@ -96,7 +90,7 @@ pub struct ParentInfo {
     pub gas_used: u64,
     /// Base fee per gas, in wei.
     pub base_fee: u64,
-    /// Header `difficulty`; under alethia-reth this carries the block's zk gas.
+    /// Parent `difficulty` for `mixHash`, which can be nonzero at the Unzen switch.
     pub difficulty: U256,
     /// Timestamp of the parent's parent, in seconds (EIP-4396 base-fee input).
     pub grandparent_timestamp: u64,
@@ -150,8 +144,6 @@ mod tests {
             recovery_generation: 2,
             last_checkpoint_height: 1_000,
             last_checkpoint_hash: B256::repeat_byte(0x33),
-            forced_inclusion_head: 4,
-            forced_inclusion_tail: 7,
             fallback_keys_hash: B256::repeat_byte(0xff),
             min_total_stake: U256::MAX,
         }
@@ -196,7 +188,7 @@ mod tests {
             genesis_state_root: B256::repeat_byte(0x77),
         };
         json_round_trip(&record);
-        for removed in ["epoch_len", "forced_inclusion_delay", "max_anchor_age"] {
+        for removed in ["epoch_len", "max_anchor_age"] {
             let mut json = serde_json::to_value(&record).unwrap();
             json[removed] = 20.into();
             assert!(serde_json::from_value::<GenesisRecord>(json).is_err(), "{removed}");

@@ -79,7 +79,7 @@ pub enum ImportError {
 }
 
 /// The only supported [`ImportPackage::schema`]; older versions are refused, with no migration.
-pub const IMPORT_SCHEMA: u32 = 4;
+pub const IMPORT_SCHEMA: u32 = 5;
 
 /// An import package: `package.json` holds everything but the EL headers
 /// (`execution_headers.jsonl`); block payloads are streamed separately.
@@ -146,8 +146,6 @@ pub struct Landing {
     pub parent_height: u64,
     /// Generation that landed this checkpoint.
     pub generation: u64,
-    /// FI cursor after this checkpoint, distinct from the latest queue head.
-    pub forced_cursor: u64,
     /// Landed execution block hash.
     pub el_hash: B256,
     /// Landed consensus header hash.
@@ -226,7 +224,6 @@ fn validate_selected_landing(
         record.height <= abci::UINT48_MAX &&
         record.parent_height == 0 &&
         record.generation == 0 &&
-        record.forced_cursor == 0 &&
         record.el_hash.is_zero() &&
         record.comet_hash.is_zero()
     {

@@ -3,25 +3,17 @@
 use crate::{contracts::IEtnaInbox::LandInput, types::LandingSnapshot};
 use alloy_primitives::{B256, U256, keccak256};
 
-/// Byte length of the static nineteen-word public statement preimage.
-pub(crate) const PREIMAGE_BYTES: usize = 19 * 32;
+/// Byte length of the static seventeen-word public statement preimage.
+pub(crate) const PREIMAGE_BYTES: usize = 17 * 32;
 
 /// Hash Solidity's packed ordered bytes32 blob list, with no array offset or length words.
 pub fn blob_hashes_hash(hashes: &[B256]) -> B256 {
     keccak256(hashes.iter().flat_map(|h| h.as_slice()).copied().collect::<Vec<_>>())
 }
 
-/// Appendix A's four-word `cutLeaf` of one height.
-pub fn cut_leaf(height: u64, el_hash: B256, comet_hash: B256, cursor: u64) -> B256 {
-    keccak256(
-        [
-            U256::from(height).to_be_bytes::<32>(),
-            el_hash.0,
-            comet_hash.0,
-            U256::from(cursor).to_be_bytes::<32>(),
-        ]
-        .concat(),
-    )
+/// Appendix A's three-word `cutLeaf` of one height.
+pub fn cut_leaf(height: u64, el_hash: B256, comet_hash: B256) -> B256 {
+    keccak256([U256::from(height).to_be_bytes::<32>(), el_hash.0, comet_hash.0].concat())
 }
 
 /// Commitment to the leaves strictly inside (p, h) (ENC-A-30..32); empty hashes as keccak256("").
@@ -40,7 +32,7 @@ pub fn cut_hash(generation: u64, parent: U256, last: U256, leaves: &[B256]) -> B
     )
 }
 
-/// Encode the nineteen static ABI words of the Inbox V1 statement. The parent words are the
+/// Encode the seventeen static ABI words of the Inbox V1 statement. The parent words are the
 /// stored record of proof origin p: `snapshot` is the batch's, not the latest checkpoint's.
 pub fn preimage(
     snapshot: &LandingSnapshot,
@@ -70,8 +62,6 @@ pub fn preimage(
         input.l1ReferenceBlockNumber.to_be_bytes::<32>(),
         reference_hash.0,
         blob_hashes_hash(blob_hashes).0,
-        U256::from(snapshot.forced_inclusion_head).to_be_bytes::<32>(),
-        input.forcedInclusionHead.to_be_bytes::<32>(),
         cut_hash(snapshot.generation, input.parentHeight, input.lastHeight, leaves).0,
     ];
     let mut out = [0; PREIMAGE_BYTES];
@@ -110,7 +100,6 @@ mod tests {
         snapshot.checkpoint_hash = vectors::b256_at(&path("parent_hash"));
         snapshot.checkpoint_comet_hash = vectors::b256_at(&path("parent_comet_hash"));
         snapshot.config_hash = vectors::b256_at(&path("config_hash"));
-        snapshot.forced_inclusion_head = vectors::u64_at(&path("forced_inclusion_head_before"));
         let input = LandInput {
             parentHeight: vectors::u256_at(&path("parent_height")),
             lastHeight: vectors::u256_at(&path("last_height")),
@@ -118,7 +107,6 @@ mod tests {
             lastCometHash: vectors::b256_at(&path("last_comet_hash")),
             lastStateRoot: vectors::b256_at(&path("last_state_root")),
             l1ReferenceBlockNumber: vectors::u256_at(&path("l1_reference_block_number")),
-            forcedInclusionHead: vectors::u256_at(&path("forced_inclusion_head_after")),
         };
         (
             snapshot,
@@ -139,10 +127,10 @@ mod tests {
             .collect()
     }
 
-    /// The preimage is 19 static words (608 bytes) with no staking word.
+    /// The preimage is 17 static words (544 bytes) with no staking word.
     #[test]
-    fn statement_is_19_words() {
-        assert_eq!(PREIMAGE_BYTES, 608);
+    fn statement_is_17_words() {
+        assert_eq!(PREIMAGE_BYTES, 544);
         for index in 0..vectors::len_at("/land_statements") {
             let path = |key: &str| format!("/land_statements/{index}/inputs/{key}");
             assert_eq!(
@@ -181,14 +169,12 @@ mod tests {
                 number("l1_reference_block_number"),
                 hash_word("l1_reference_block_hash"),
                 vectors::b256_at(&format!("/land_statements/{index}/blob_hashes_hash")).0,
-                number("forced_inclusion_head_before"),
-                number("forced_inclusion_head_after"),
                 cut.0,
             ]
             .concat();
-            assert_eq!(expected.len(), 19 * 32);
+            assert_eq!(expected.len(), 17 * 32);
             let encoded = preimage(&snapshot, &input, reference, &blobs, &leaves);
-            assert_eq!(encoded.len(), 19 * 32);
+            assert_eq!(encoded.len(), 17 * 32);
             assert_eq!(encoded.as_slice(), expected.as_slice(), "statement {index}");
             assert_eq!(
                 encoded.as_slice(),
@@ -247,8 +233,6 @@ mod tests {
                     max_decompressed_bytes: 2_000_000,
                 },
                 mode: SidecarMode::Eip4844,
-                engine: Arc::new(test_harness::unavailable_engine::UnavailableEngine),
-                engine_timeout: std::time::Duration::from_secs(1),
                 max_batch_blocks: MAX_BATCH_BLOCKS,
             },
         )
@@ -308,8 +292,6 @@ mod tests {
                     max_decompressed_bytes: 2_000_000,
                 },
                 mode: SidecarMode::Eip4844,
-                engine: Arc::new(test_harness::unavailable_engine::UnavailableEngine),
-                engine_timeout: std::time::Duration::from_secs(1),
                 max_batch_blocks: MAX_BATCH_BLOCKS,
             },
         )
@@ -320,14 +302,12 @@ mod tests {
         assert_eq!(batch.input.lastHeight, U256::from(h));
         assert_eq!(batch.leaves.len() as u64, h - p - 1);
         let c = p + 1;
-        // No forced inclusion entry exists, so every cursor is 0.
         let leaf = |x: u64| {
             keccak256(
                 [
                     U256::from(x).to_be_bytes::<32>(),
                     fixture.headers[&x].hash_slow().0,
                     fixture.blocks[&x].block.header.hash().as_bytes().try_into().unwrap(),
-                    [0; 32],
                 ]
                 .concat(),
             )
@@ -339,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn cut_leaves_match_all_independent_four_word_vectors() {
+    fn cut_leaves_match_all_independent_three_word_vectors() {
         for index in 0..vectors::len_at("/cuts/table") {
             let path = |key: &str| format!("/cuts/table/{index}/{key}");
             assert_eq!(
@@ -347,11 +327,10 @@ mod tests {
                     vectors::u64_at(&path("height")),
                     vectors::b256_at(&path("block_hash")),
                     vectors::b256_at(&path("comet_hash")),
-                    vectors::u64_at(&path("forced_head")),
                 ),
                 vectors::b256_at(&path("leaf"))
             );
-            assert_eq!(vectors::bytes_at(&path("preimage")).len(), 4 * 32);
+            assert_eq!(vectors::bytes_at(&path("preimage")).len(), 3 * 32);
         }
     }
     #[test]
@@ -379,7 +358,7 @@ mod tests {
     fn every_static_word_and_blob_order_is_bound() {
         let (snapshot, input, reference, blobs) = vector(1);
         let encoded = preimage(&snapshot, &input, reference, &blobs, &leaves(1));
-        for word in 1..19 {
+        for word in 1..17 {
             let mut snapshot = snapshot.clone();
             let mut input = input.clone();
             let mut reference = reference;
@@ -401,9 +380,7 @@ mod tests {
                 13 => input.l1ReferenceBlockNumber ^= U256::from(1),
                 14 => reference[0] ^= 1,
                 15 => blobs[0][0] ^= 1,
-                16 => snapshot.forced_inclusion_head ^= 1,
-                17 => input.forcedInclusionHead ^= U256::from(1),
-                18 => cuts[0][0] ^= 1,
+                16 => cuts[0][0] ^= 1,
                 _ => unreachable!(),
             }
             let changed = preimage(&snapshot, &input, reference, &blobs, &cuts);
@@ -432,7 +409,7 @@ mod tests {
 
     /// `land(LandInput, bytes32[], bytes)` calldata layout round-trips.
     #[test]
-    fn seven_field_abi_matches_complete_calldata() {
+    fn six_field_abi_matches_complete_calldata() {
         use crate::contracts::IEtnaInbox::landCall;
         use alloy::sol_types::SolValue;
         assert_eq!(vectors::str_at("/land_abi/statement"), "nonzero");
@@ -448,12 +425,11 @@ mod tests {
             input.lastCometHash.0,
             input.lastStateRoot.0,
             input.l1ReferenceBlockNumber.to_be_bytes::<32>(),
-            input.forcedInclusionHead.to_be_bytes::<32>(),
         ];
         assert_eq!(input.abi_encode(), fields.concat());
-        assert_eq!(input.abi_encode().len(), 7 * 32);
+        assert_eq!(input.abi_encode().len(), 6 * 32);
         let word = |value: usize| U256::from(value).to_be_bytes::<32>();
-        let leaves_offset = 9 * 32;
+        let leaves_offset = 8 * 32;
         let proof_offset = leaves_offset + 32 * (1 + leaves.len());
         let mut expected = landCall::SELECTOR.to_vec();
         expected.extend(fields.concat());

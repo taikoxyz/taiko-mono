@@ -7,9 +7,8 @@ use tendermint::{AppHash, Hash, abci::Code};
 
 use super::{
     proposal::{
-        bft_time, commit, decide, finalize, finalize_req, hand_envelope, hand_forced_envelope,
-        judge, mid_epoch, next_height, plant_due_entry, process, process_req, propose,
-        sample_tx_list, set_anchor_age, step, validate, with_extra_transaction,
+        bft_time, commit, decide, finalize, finalize_req, hand_envelope, judge, mid_epoch,
+        next_height, process, process_req, propose, set_anchor_age, step, validate,
     },
     *,
 };
@@ -17,11 +16,9 @@ use crate::{
     app::{
         FINALIZE_RETRY_ESCALATE, FINALIZE_RETRY_INITIAL, FINALIZE_RETRY_MAX, MAX_VERDICTS,
         finalize::{Backoff, DECIDED_BLOCK},
-        validate::{Rejection, Validated},
     },
     engine::{EngineError, PayloadVerdict},
     envelope::EtnaEnvelope,
-    forced::ForcedError,
     l1::{L1Error, RawL1Header},
     store::{AppState, Record, SEGMENT_HEIGHTS, SignerStatus},
     test_utils::{GenesisSpec, L1Call, LogCapture, l1_header},
@@ -539,7 +536,7 @@ async fn forkchoice_syncing_after_a_cached_verdict_resends_the_payload() {
     let (resp, req) = judge(&mut app, &env).await;
     assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
     let hash = env.block.header.hash_slow();
-    assert!(app.verdicts.get(&req.hash).expect("the verdict is cached").executed);
+    assert!(app.verdicts.get(&req.hash).is_some());
     app.engine().state().known.remove(&hash);
 
     let before = app.engine().calls().len();
@@ -652,7 +649,7 @@ async fn a_safety_halt_survives_a_failure_to_persist_its_evidence() {
 #[tokio::test]
 async fn cold_finalize_of_stale_anchor_block_halts() {
     let fx = Fixture::genesis(1);
-    let max = fx.timing.max_anchor_age;
+    let max = fx.max_anchor_age;
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
     set_anchor_age(&mut app, max + 1);
@@ -775,23 +772,6 @@ async fn persistent_off_chain_answers_halt_after_the_suspicion_window() {
     let result = node.confirm_anchor(7, &forged).await;
     assert!(matches!(result, Err(AbciError::SafetyHalt(_))));
     assert!(started.elapsed() >= Duration::from_secs(5));
-}
-
-/// A payload id can disappear after an EL restart between FCU and getPayload.
-#[tokio::test(start_paused = true)]
-async fn cold_forced_skip_retries_an_unknown_payload_id() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let (mut app, env) = skipped_block(&fx, dir.path()).await;
-    app.engine().state().build_script.push_back(Err(EngineError::ErrorReply {
-        call: "engine_getPayloadV5".into(),
-        code: -38001,
-        message: "Unknown payload".into(),
-    }));
-    app.engine().state().build_script.push_back(Ok(env.block.clone()));
-    let req = cold_req(&app, &env);
-    finalize(&mut app, req).await.expect("rebuilds with a fresh payload id");
-    assert_eq!(app.pending.as_ref().map(|s| s.parent.hash), Some(env.block.header.hash_slow()));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1082,223 +1062,6 @@ async fn finalize_replays_after_a_crash_before_commit() {
     assert_eq!(app.state().unwrap().parent.hash, hash);
 }
 
-/// The honest forced block consuming entry 0, planted due in L1 block 66 and anchored there.
-fn forced_block_on(fx: &Fixture, app: &App<MockL1, MockEngine>) -> EtnaEnvelope {
-    let blob = plant_due_entry(fx, app.l1(), 66, fx.inbox.clone());
-    let anchor = Some(fx.anchor_witness(app.l1(), 66));
-    let witness = fx.forced_witness(app.l1(), 66, 0, blob);
-    hand_forced_envelope(app, anchor, witness, sample_tx_list())
-}
-
-/// A mid-epoch app and its [`forced_block_on`].
-async fn forced_block(fx: &Fixture, dir: &Path) -> (App<MockL1, MockEngine>, EtnaEnvelope) {
-    let app = mid_epoch(fx, dir, 5).await;
-    let env = forced_block_on(fx, &app);
-    (app, env)
-}
-
-/// The `FinalizeBlock` request of `env` at the next height, never judged by `app`.
-fn cold_req(app: &App<MockL1, MockEngine>, env: &EtnaEnvelope) -> request::FinalizeBlock {
-    finalize_req(&process_req(app, next_height(app), bft_time(app), vec![env.encode()]))
-}
-
-#[tokio::test]
-async fn cold_inclusion_needs_no_skip_probe() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let (mut app, mut honest) = forced_block(&fx, dir.path()).await;
-    honest.forced.as_mut().unwrap().tx = alloy_primitives::Bytes::new();
-    let env = with_extra_transaction(honest);
-    let req = cold_req(&app, &env);
-    let before = app.engine().calls().len();
-    finalize(&mut app, req).await.unwrap();
-    assert!(matches!(
-        &app.engine().calls()[before..],
-        [EngineCall::NewPayload(_), EngineCall::Forkchoice { .. }]
-    ));
-    assert_eq!(app.pending.as_ref().unwrap().forced_cursor, 1);
-}
-
-/// Canonical skip fixture whose ordinary block omits the forced transaction.
-async fn skipped_block(fx: &Fixture, dir: &Path) -> (App<MockL1, MockEngine>, EtnaEnvelope) {
-    let (app, mut env) = forced_block(fx, dir).await;
-    env.block.transactions.clear();
-    env.block.header.transactions_root = alloy_consensus::EMPTY_ROOT_HASH;
-    (app, env)
-}
-
-#[tokio::test(start_paused = true)]
-async fn cold_forced_skip_failures_retry_or_halt() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let (mut app, env) = skipped_block(&fx, dir.path()).await;
-    let req = cold_req(&app, &env);
-    let slow = app.opts.engine_timeout + Duration::from_secs(1);
-    {
-        let mut engine = app.engine().state();
-        engine.build_script.extend([
-            Err(EngineError::Transport("connection refused".into())),
-            Err(EngineError::BuildNotStarted(crate::engine::PayloadVerdict::Syncing)),
-        ]);
-        engine.build_script.push_back(Ok(env.block.clone()));
-        engine.delay_script.extend([
-            Duration::ZERO,
-            Duration::ZERO,
-            Duration::ZERO,
-            Duration::ZERO,
-            slow,
-        ]);
-    }
-    let parent = app.state().unwrap().parent.clone();
-    let on_parent = format!("parent {} ({})", parent.number, parent.hash);
-    let before = app.engine().calls().len();
-    let start = tokio::time::Instant::now();
-    let logs = LogCapture::start();
-    finalize(&mut app, req.clone()).await.expect("finalizes once the EL rebuilds the block");
-    let retries = logs.at("WARN");
-    assert_eq!(retries.len(), 3, "{}", logs.text());
-    for line in &retries {
-        assert!(line.contains("method=\"forced_skip_probe\""), "{line}");
-        assert!(line.contains(&on_parent), "{line}");
-        assert!(line.contains("may lack"), "{line}");
-    }
-    assert!(retries[0].contains("connection refused"), "{}", retries[0]);
-    assert!(retries[1].contains("SYNCING"), "{}", retries[1]);
-    assert_eq!(start.elapsed(), app.opts.engine_timeout + Duration::from_millis(700));
-    let builds = engine_calls_since(&app, before)
-        .iter()
-        .filter(|c| matches!(c, EngineCall::BuildBlock { .. }))
-        .count();
-    assert_eq!(builds, 3, "the timed-out build is never recorded");
-    assert_eq!(app.pending.as_ref().map(|s| s.parent.hash), Some(env.block.header.hash_slow()));
-
-    let refusal = EngineError::ErrorReply {
-        call: "engine_forkchoiceUpdatedV3 at http://el.test/".into(),
-        code: -38003,
-        message: "Invalid payload attributes".into(),
-    };
-    app.engine().state().build_script.push_back(Err(refusal));
-    let msg = safety_halt(finalize(&mut app, req).await);
-    assert!(msg.contains("-38003"), "{msg}");
-    assert!(msg.contains(&on_parent), "{msg}");
-    assert!(msg.contains("historical state"), "{msg}");
-    let halts = logs.at("ERROR");
-    assert!(
-        halts.iter().any(|line| line.contains("reason=\"forced_skip_probe\"")),
-        "{}",
-        logs.text()
-    );
-}
-
-/// The witness carries no second copy of the forced transaction.
-#[tokio::test]
-async fn replay_validates_inclusion_without_admission_log_reads() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    step(&mut app).await; // H_0
-    let committed = app.state().unwrap().clone();
-    let mut env = forced_block_on(&fx, &app);
-    env.forced.as_mut().unwrap().tx = alloy_primitives::Bytes::new();
-    let hash = env.block.header.hash_slow();
-    let (resp, req) = judge(&mut app, &env).await;
-    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
-    let req = finalize_req(&req);
-    let before = app.engine().calls().len();
-    let first = finalize(&mut app, req.clone()).await.expect("finalizes");
-    let calls = engine_calls_since(&app, before);
-    assert!(
-        matches!(calls.as_slice(), [EngineCall::Forkchoice { head, .. }] if *head == hash),
-        "the cached verdict was rebuilt and executed already: {calls:?}"
-    );
-
-    let engine = app.engine().reopen();
-    drop(app);
-    let l1 = fx.l1();
-    plant_due_entry(&fx, &l1, 66, fx.inbox.clone());
-    l1.state().calls.clear();
-    let store = Store::volatile(dir.path().to_path_buf());
-    let mut app = App::new(l1, engine, fx.params.clone(), store, crate::test_utils::test_options())
-        .expect("the app restarts");
-    assert_eq!(app.state(), Some(&committed));
-    info(&mut app).await.expect("Info reconciles with an EL ahead");
-
-    let before = app.engine().calls().len();
-    let replayed = finalize(&mut app, req).await.expect("the replay finalizes");
-    assert_eq!(replayed, first);
-    assert_eq!(
-        app.l1().calls(),
-        [L1Call::Finalized, L1Call::CanonicalHash(66)],
-        "only the moved anchor is confirmed in the own L1"
-    );
-    let calls = engine_calls_since(&app, before);
-    let [EngineCall::NewPayload(executed), EngineCall::Forkchoice { head, .. }] = calls.as_slice()
-    else {
-        panic!("ordinary execution only: {calls:?}");
-    };
-    assert_eq!((*executed, *head), (hash, hash));
-    commit(&mut app).await.expect("commits");
-    let state = app.state().unwrap();
-    assert_eq!((state.parent.hash, state.forced_cursor), (hash, 1));
-}
-
-#[tokio::test]
-async fn forced_cursor_advances_after_a_forced_block_commits() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let (mut app, env) = forced_block(&fx, dir.path()).await;
-    let (resp, req) = judge(&mut app, &env).await;
-    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
-    assert_eq!(app.state().unwrap().forced_cursor, 0, "judging commits nothing");
-
-    let cold_dir = tempfile::tempdir().unwrap();
-    let mut cold = mid_epoch(&fx, cold_dir.path(), 5).await;
-    share_l1_chain(app.l1(), cold.l1());
-    finalize(&mut cold, finalize_req(&req)).await.expect("the cold node finalizes");
-    assert_eq!(cold.pending.as_ref().map(|s| s.forced_cursor), Some(1));
-
-    decide(&mut app, &req).await;
-    assert_eq!(app.state().unwrap().forced_cursor, 1);
-    let stored = Store::volatile(dir.path().to_path_buf()).load().unwrap().expect("persisted");
-    assert_eq!(stored.forced_cursor, 1);
-
-    // Cursor 1 == tail 1: the next block is ordinary.
-    let next = hand_envelope(&app, None);
-    let (resp, req) = judge(&mut app, &next).await;
-    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
-    decide(&mut app, &req).await;
-    assert_eq!(app.state().unwrap().forced_cursor, 1);
-}
-
-#[tokio::test]
-async fn forced_cursor_survives_restart() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let (mut app, env) = forced_block(&fx, dir.path()).await;
-    let (_, req) = judge(&mut app, &env).await;
-    decide(&mut app, &req).await;
-    let committed = app.state().unwrap().clone();
-    assert_eq!(committed.forced_cursor, 1);
-    let again = env.forced.clone().expect("the consumed entry's witness");
-
-    let engine = app.engine().reopen();
-    drop(app);
-    let mut app =
-        app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    assert_eq!(app.state(), Some(&committed), "loaded from the store");
-    info(&mut app).await.expect("Info answers from the stored state");
-    assert_eq!(app.state().unwrap().forced_cursor, 1);
-
-    let ordinary = hand_envelope(&app, None);
-    assert!(matches!(validate(&app, &ordinary), Ok(Validated { forced: None, .. })));
-    let mut replayed = ordinary;
-    replayed.forced = Some(again);
-    assert_eq!(
-        validate(&app, &replayed).map(|_| ()),
-        Err(Rejection::Forced(ForcedError::UnexpectedWitness))
-    );
-}
-
 #[tokio::test]
 async fn finalize_before_init_chain_is_an_error() {
     let fx = Fixture::genesis(1);
@@ -1521,108 +1284,4 @@ async fn replay_survives_crashes_before_and_after_commit() {
         }
     }
     assert_eq!(crashes, [3, 7, 11, 15]);
-}
-
-#[tokio::test]
-async fn cold_canonical_skip_advances_cursor_on_replay_and_persists_after_commit() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    step(&mut app).await; // A persisted parent with a real canonical EL header for restart.
-    let mut env = forced_block_on(&fx, &app);
-    env.block.transactions.clear();
-    env.block.header.transactions_root = alloy_consensus::EMPTY_ROOT_HASH;
-    let parent = app.state().unwrap().clone();
-    let req = cold_req(&app, &env);
-    app.engine().state().build_script.push_back(Ok(env.block.clone()));
-    let first = finalize(&mut app, req.clone()).await.unwrap();
-    assert_eq!(app.state().unwrap().forced_cursor, 0, "Finalize has not committed");
-    assert_eq!(app.pending.as_ref().unwrap().forced_cursor, 1, "cold canonical skip consumes once");
-    let engine = app.engine().reopen();
-    drop(app); // Crash after Finalize, before Commit; the persisted cursor is still zero.
-    let l1 = fx.l1();
-    plant_due_entry(&fx, &l1, 66, fx.inbox.clone());
-    let mut replay = App::new(
-        l1,
-        engine,
-        fx.params.clone(),
-        Store::volatile(dir.path().into()),
-        crate::test_utils::test_options(),
-    )
-    .unwrap();
-    assert_eq!(replay.state(), Some(&parent));
-    info(&mut replay).await.unwrap();
-    replay.engine().state().build_script.push_back(Ok(env.block.clone()));
-    let again = finalize(&mut replay, req).await.unwrap();
-    assert_eq!(again, first);
-    assert_eq!(replay.pending.as_ref().unwrap().forced_cursor, 1);
-    commit(&mut replay).await.unwrap();
-    assert_eq!(replay.state().unwrap().forced_cursor, 1);
-    let reopened = App::new(
-        fx.l1(),
-        replay.engine().reopen(),
-        fx.params.clone(),
-        Store::volatile(dir.path().into()),
-        crate::test_utils::test_options(),
-    )
-    .unwrap();
-    assert_eq!(reopened.state().unwrap().forced_cursor, 1);
-}
-
-#[tokio::test]
-async fn hot_canonical_skip_matches_cold_replay_and_persists_after_commit() {
-    let fx = Fixture::genesis(1);
-    let hot_dir = tempfile::tempdir().unwrap();
-    let cold_dir = tempfile::tempdir().unwrap();
-    let mut hot = initialized(&fx, hot_dir.path()).await;
-    let mut cold = initialized(&fx, cold_dir.path()).await;
-    step(&mut hot).await;
-    step(&mut cold).await;
-    assert_eq!(hot.state(), cold.state());
-    let mut env = forced_block_on(&fx, &hot);
-    plant_due_entry(&fx, cold.l1(), 66, fx.inbox.clone());
-    env.block.transactions.clear();
-    env.block.header.transactions_root = alloy_consensus::EMPTY_ROOT_HASH;
-    hot.engine().state().build_script.push_back(Ok(env.block.clone()));
-    let (verdict, req) = judge(&mut hot, &env).await;
-    assert_eq!(verdict, response::ProcessProposal::Accept, "halt = {:?}", hot.halt);
-    assert!(matches!(
-        hot.verdicts.get(&req.hash).unwrap().decision,
-        crate::forced::ForcedDecision::NeedsSkip { index: 0, .. }
-    ));
-    let before = hot.engine().calls().len();
-    let response = finalize(&mut hot, finalize_req(&req)).await.unwrap();
-    assert_eq!(hot.state().unwrap().forced_cursor, 0, "Finalize has not committed");
-    assert_eq!(hot.pending.as_ref().unwrap().forced_cursor, 1, "hot canonical skip consumes once");
-    let hash = env.block.header.hash_slow();
-    assert_eq!(
-        engine_calls_since(&hot, before),
-        [EngineCall::Forkchoice {
-            head: hash,
-            safe: B256::ZERO,
-            finalized: fx.inbox.last_checkpoint_hash,
-        },],
-        "hot Finalize must use ProcessProposal's cached consumption without rebuilding"
-    );
-    assert!(hot.verdicts.get(&req.hash).is_none());
-    cold.engine().state().build_script.push_back(Ok(env.block.clone()));
-    assert!(cold.verdicts.is_empty(), "cold replay has no ProcessProposal verdict");
-    assert_eq!(finalize(&mut cold, finalize_req(&req)).await.unwrap(), response);
-    assert_eq!(hot.pending, cold.pending, "complete hot and cold successor states match");
-    commit(&mut hot).await.unwrap();
-    commit(&mut cold).await.unwrap();
-    assert_eq!(hot.state(), cold.state());
-    assert_eq!(hot.state().unwrap().forced_cursor, 1);
-    let expected = hot.state().unwrap().clone();
-    let mut reopened = App::new(
-        fx.l1(),
-        hot.engine().reopen(),
-        fx.params.clone(),
-        Store::volatile(hot_dir.path().into()),
-        crate::test_utils::test_options(),
-    )
-    .unwrap();
-    assert_eq!(reopened.state(), Some(&expected));
-    info(&mut reopened).await.unwrap();
-    assert_eq!(reopened.state().unwrap().forced_cursor, 1);
 }

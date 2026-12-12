@@ -311,7 +311,6 @@ mod tests {
                     (slot(270), U256::ZERO),
                     (slot(278), U256::MAX),
                     (slot(279), U256::MAX),
-                    (slot(281), U256::from(4u64) | (U256::from(9u64) << 48)),
                     (slot(999), U256::from(1u64)),
                 ],
             ),
@@ -344,7 +343,6 @@ mod tests {
         assert_eq!(verified.get(slot(271)), Some(U256::from_be_bytes([0xab; 32])));
         assert_eq!(verified.get(slot(278)), Some(U256::MAX));
         assert_eq!(verified.get(slot(279)), Some(U256::MAX));
-        assert_eq!(verified.get(slot(281)), Some(U256::from(4u64) | (U256::from(9u64) << 48)));
         assert_eq!(verified.get(slot(293)), Some(U256::ZERO), "an absent slot reads zero");
         for unrequested in [258, 999] {
             assert_eq!(verified.get(slot(unrequested)), None, "unrequested slots are not exposed");

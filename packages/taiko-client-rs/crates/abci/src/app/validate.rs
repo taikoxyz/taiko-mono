@@ -10,11 +10,10 @@ use crate::{
     config::ChainParams,
     engine::EngineError,
     envelope::{AnchorWitness, EnvelopeError, EtnaEnvelope, ExecutionBlock},
-    forced::{self, ForcedContext, ForcedDecision, ForcedError},
     l1::{L1Error, WitnessError, verify_anchor_witness},
     rules::{self, ExpectedHeader, GenerationCheck, HeaderInputs, RuleViolation},
     store::AppState,
-    types::{AnchorState, GenerationTiming, GenesisRecord, ParentInfo},
+    types::{AnchorState, GenesisRecord, ParentInfo},
     valstate::ValEntry,
 };
 
@@ -23,8 +22,8 @@ use crate::{
 pub struct ChainContext<'a> {
     /// The genesis record: the Etna start and `L1_0`.
     pub genesis: &'a GenesisRecord,
-    /// The generation's forced inclusion delay `D` and `maxAnchorAge`.
-    pub timing: GenerationTiming,
+    /// The generation's maximum anchor age in seconds.
+    pub max_anchor_age: u64,
     /// The chain's recovery generation.
     pub generation: u64,
     /// Fixed authenticated generation origin; absent for generation zero.
@@ -33,13 +32,8 @@ pub struct ChainContext<'a> {
     pub parent: &'a ParentInfo,
     /// The parent's anchor and the Inbox facts proven at it.
     pub anchor: &'a AnchorState,
-    /// The forced inclusion cursor after the parent.
-    pub forced_cursor: u64,
     /// The set that signs this block, in CometBFT order.
     pub signers: &'a [ValEntry],
-    /// The set that signs the parent (the LastCommit's), in CometBFT order; empty at a
-    /// generation's first block.
-    pub parent_signers: &'a [ValEntry],
 }
 
 impl ChainContext<'_> {
@@ -59,14 +53,12 @@ impl AppState {
     pub fn chain_context(&self) -> ChainContext<'_> {
         ChainContext {
             genesis: &self.genesis,
-            timing: self.timing,
+            max_anchor_age: self.max_anchor_age,
             generation: self.generation,
             recovery: self.recovery.as_ref(),
             parent: &self.parent,
             anchor: &self.anchor,
-            forced_cursor: self.forced_cursor,
             signers: &self.val_state.current.entries,
-            parent_signers: &self.parent_signers,
         }
     }
 }
@@ -74,24 +66,10 @@ impl AppState {
 /// A block that passed [`validate_block`], with everything `FinalizeBlock` needs to commit it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Validated {
-    /// Hash of canonical envelope bytes, binding every witness and transaction.
-    pub envelope_hash: B256,
-    /// Original proposer authenticated by the candidate CometBFT block header.
-    pub proposer: tendermint::account::Id,
-    /// Committed cursor against which this completed decision was evaluated.
-    pub parent_cursor: u64,
     /// The execution block the envelope carries.
     pub block: ExecutionBlock,
     /// The block's anchor: proven by its witness, or the parent's when it carries none.
     pub anchor: AnchorState,
-    /// Pure authenticated decision, awaiting the shared singleton check if required.
-    pub decision: ForcedDecision,
-    /// Consensus-derived attributes reused by the asynchronous forced checker.
-    pub expected: ExpectedHeader,
-    /// Completed consumed index, populated only after the shared check succeeds.
-    pub forced: Option<u64>,
-    /// Whether the EL already executed the block and answered `VALID`.
-    pub executed: bool,
 }
 
 /// Why a proposal is rejected (`ProcessProposal`) or not built (`PrepareProposal`).
@@ -187,12 +165,6 @@ pub enum Rejection {
     /// `PrepareProposal`: the EL built a header that breaks the derived fields.
     #[error("built block breaks the derived header: {0}")]
     BuiltHeader(RuleViolation),
-    /// The block breaks the forced inclusion rule ([`forced::check`]).
-    #[error("forced inclusion rule violated: {0}")]
-    Forced(#[from] ForcedError),
-    /// A canonical skip failed the shared singleton check.
-    #[error("forced inclusion check failed: {0}")]
-    ForcedBuild(#[from] crate::engine::forced::ForcedBuildError),
     /// The raw execution block exceeds the block size bound (CONS-3.4-13).
     #[error("execution block needs {bytes} RLP bytes, above the {max}-byte block size bound")]
     BlockSizeBound {
@@ -212,8 +184,7 @@ impl Rejection {
         match self {
             Self::OwnWitness(_) | Self::LastCommit(_) => true,
             Self::L1(error) => error.is_integrity_failure(),
-            Self::Engine(error) |
-            Self::ForcedBuild(crate::engine::forced::ForcedBuildError::Engine(error)) => {
+            Self::Engine(error) => {
                 error.is_integrity_failure() ||
                     matches!(error, EngineError::ErrorReply { code: -38100, .. })
             }
@@ -226,9 +197,6 @@ impl Rejection {
     pub(crate) fn retryable_dependency(&self) -> bool {
         match self {
             Self::Engine(error) => error.is_retryable(),
-            Self::ForcedBuild(crate::engine::forced::ForcedBuildError::Engine(error)) => {
-                error.is_retryable_build()
-            }
             Self::L1(error) => {
                 !error.is_integrity_failure() &&
                     !matches!(error, L1Error::UnsupportedHeaderFormat { .. })
@@ -266,8 +234,6 @@ impl Rejection {
             Self::ElState(_) => "el_state_unavailable",
             Self::Oversize { .. } => "envelope_too_large",
             Self::BuiltHeader(_) => "built_header_mismatch",
-            Self::Forced(_) => "forced_inclusion",
-            Self::ForcedBuild(_) => "forced_skip_invalid",
             Self::BlockSizeBound { .. } => "block_size_bound",
             Self::LastCommit(_) => "last_commit",
         }
@@ -303,18 +269,19 @@ pub(crate) struct Candidate<'a> {
 pub fn validate_block(
     chain: &ChainContext<'_>,
     params: &ChainParams,
-    env: &EtnaEnvelope,
+    env: EtnaEnvelope,
     height: u64,
     bft_secs: u64,
     proposer: tendermint::account::Id,
     miss_bitmap: u128,
 ) -> Result<Validated, Rejection> {
-    let anchor = select_block_rules(chain, params, env, height, bft_secs)?;
-    validate_selected_block(chain, params, env, height, bft_secs, proposer, miss_bitmap, anchor)
+    let anchor = select_block_rules(chain, params, &env, height, bft_secs)?;
+    validate_selected_block(chain, params, &env, bft_secs, proposer, miss_bitmap, &anchor)?;
+    Ok(Validated { block: env.block, anchor })
 }
 
-/// The checks of [`validate_block`] up to ruleset selection, reading no staking or EL state:
-/// size, steps (a)–(h). Returns the block's anchor (proven, or inherited from the parent).
+/// Runs [`validate_block`] up to ruleset selection without reading staking or EL state.
+/// Returns the proven anchor or the one inherited from the parent.
 pub fn select_block_rules(
     chain: &ChainContext<'_>,
     params: &ChainParams,
@@ -346,18 +313,16 @@ pub fn select_block_rules(
 }
 
 /// The ruleset 0 checks of [`validate_block`] after [`select_block_rules`]: `extraData` and
-/// its `missBitmap`, (i) proposer and derived header, (j) the forced inclusion rule.
-#[allow(clippy::too_many_arguments)]
+/// its `missBitmap`, the proposer and derived header.
 pub fn validate_selected_block(
     chain: &ChainContext<'_>,
     params: &ChainParams,
     env: &EtnaEnvelope,
-    height: u64,
     bft_secs: u64,
     proposer: tendermint::account::Id,
     miss_bitmap: u128,
-    anchor: AnchorState,
-) -> Result<Validated, Rejection> {
+    anchor: &AnchorState,
+) -> Result<(), Rejection> {
     let header = &env.block.header;
     let extra = rules::decode_extra_data(&header.extra_data)?;
     if extra.miss_bitmap != miss_bitmap {
@@ -367,37 +332,11 @@ pub fn validate_selected_block(
     }
 
     let mut expected =
-        expected_header(chain, params, height, &anchor, bft_secs, proposer, miss_bitmap)?;
+        expected_header(chain, params, header.number, anchor, bft_secs, proposer, miss_bitmap)?;
     expected.beneficiary = header.beneficiary;
-    rules::check_anchor_freshness(
-        expected.timestamp,
-        anchor.timestamp,
-        chain.timing.max_anchor_age,
-    )?;
+    rules::check_anchor_freshness(expected.timestamp, anchor.timestamp, chain.max_anchor_age)?;
     rules::check_header(header, &expected)?;
-    let decision = forced::check(
-        ForcedContext {
-            cursor: chain.forced_cursor,
-            anchor: &anchor,
-            delay: chain.timing.forced_inclusion_delay,
-            inbox: params.inbox,
-            l2_chain_id: params.l2_chain_id,
-            block_gas_limit: params.block_gas_limit,
-        },
-        env.forced.as_ref(),
-        env.block.transactions.first().map(|tx| tx.as_ref()),
-    )?;
-    Ok(Validated {
-        envelope_hash: alloy_primitives::keccak256(env.encode()),
-        proposer,
-        parent_cursor: chain.forced_cursor,
-        block: env.block.clone(),
-        anchor,
-        decision,
-        expected,
-        forced: None,
-        executed: false,
-    })
+    Ok(())
 }
 
 /// The derived header fields of the block at `height`, after checking the proposer is a signer.
@@ -427,7 +366,7 @@ pub(crate) fn expected_header(
     .map_err(Into::into)
 }
 
-/// Steps (b)–(h): [`check_candidate_anchor`], then the rules schedule. Returns the anchor.
+/// Checks the candidate anchor before selecting the rules schedule.
 fn check_candidate(
     chain: &ChainContext<'_>,
     params: &ChainParams,
@@ -468,7 +407,7 @@ pub(crate) fn check_candidate_anchor(
     Ok(anchor)
 }
 
-/// Step (a): the header's number is `height` and its parent hash is the committed `parent`.
+/// The header's number is `height` and its parent hash is the committed `parent`.
 fn check_link(header: &Header, height: u64, parent: B256) -> Result<(), RuleViolation> {
     if header.number != height {
         return Err(RuleViolation::header_field("number", &height, &header.number));
@@ -479,20 +418,20 @@ fn check_link(header: &Header, height: u64, parent: B256) -> Result<(), RuleViol
     Ok(())
 }
 
-/// Step (b): the candidate's anchor, proven by its witness or inherited from the parent.
+/// The candidate's anchor, proven by its witness or inherited from the parent.
 fn candidate_anchor(
     chain: &ChainContext<'_>,
     params: &ChainParams,
     height: u64,
     c: &Candidate<'_>,
 ) -> Result<AnchorState, Rejection> {
-    let forced = chain.origin_height().checked_add(1) == Some(height);
+    let first = chain.origin_height().checked_add(1) == Some(height);
     match c.anchor {
-        None if forced || c.extra_anchor != chain.anchor.number => {
+        None if first || c.extra_anchor != chain.anchor.number => {
             Err(Rejection::MissingAnchorWitness)
         }
         None => Ok(chain.anchor.clone()),
-        Some(w) if !forced && w.l1_header.number() == chain.anchor.number => {
+        Some(w) if !first && w.l1_header.number() == chain.anchor.number => {
             Err(Rejection::UnexpectedAnchorWitness)
         }
         Some(w) => Ok(verify_anchor_witness(w, params.inbox)?),

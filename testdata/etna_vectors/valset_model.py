@@ -25,8 +25,7 @@ Every stored set therefore has a priority sum in [0, n - 1]. The int64 clipping 
 and `safeSubClip` cannot trigger while the total power is at most `MaxTotalVotingPower`, so the
 model asserts instead of clipping.
 
-`generate.py` stops if this model and CometBFT disagree on any state; `test_vectors.py` replays
-every chain in `vectors.json` with it.
+`generate.py` stops if this model and CometBFT disagree on any state.
 """
 
 MAX_TOTAL_VOTING_POWER = (2**63 - 1) // 8

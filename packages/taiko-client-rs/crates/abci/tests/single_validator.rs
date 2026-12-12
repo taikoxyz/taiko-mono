@@ -104,9 +104,7 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
             "block {h}: timestamp (parent {prev_timestamp}, BFT {bft_secs}, anchor {anchor_ts})"
         );
         assert_eq!(header.gas_limit, gas_limit, "block {h}: gasLimit");
-        if tx_blocks.contains(&h) {
-            assert!(header.difficulty > U256::ZERO, "block {h}: zero zk gas with transactions");
-        }
+        assert_eq!(header.difficulty, U256::ZERO, "block {h}: difficulty");
         val_state = val_state.advance(&[])?;
         let app_hash = devnet.cmt(0).header_app_hash(h + 1).await?;
         assert_eq!(

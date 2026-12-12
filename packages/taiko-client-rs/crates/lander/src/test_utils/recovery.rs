@@ -20,8 +20,6 @@ fn builder(f: Arc<Fixture>) -> BatchBuilder<Fixture, Fixture> {
                 max_decompressed_bytes: 2_000_000,
             },
             mode: SidecarMode::Eip4844,
-            engine: Arc::new(test_harness::unavailable_engine::UnavailableEngine),
-            engine_timeout: std::time::Duration::from_secs(1),
             max_batch_blocks: MAX_BATCH_BLOCKS,
         },
     )
@@ -39,10 +37,8 @@ pub(crate) async fn fixture(length: u64, checkpoint: u64, tip: u64) -> Fixture {
     fixture_with_minimum(length, checkpoint, tip, U256::MAX).await
 }
 
-/// Generation two's origin record timing, which differs from generation 0's.
-pub(crate) fn recovery_timing() -> abci::GenerationTiming {
-    abci::GenerationTiming { forced_inclusion_delay: 1_800, max_anchor_age: 5_400 }
-}
+/// Generation two's maximum anchor age in seconds.
+const RECOVERY_MAX_ANCHOR_AGE: u64 = 5_400;
 
 /// As [`fixture`], with minimum total stake `minimum`; at most 1007 makes the [`staking_words`]
 /// candidate sign from c + 3.
@@ -55,16 +51,15 @@ pub(crate) async fn fixture_with_minimum(
     recovered(Fixture::with_epoch(6, 6, 0, length), length, checkpoint, tip, minimum)
 }
 
-/// As [`fixture`], with a zero forced inclusion delay in generation 0's origin record.
-fn fixture_over_a_zero_generation_zero_delay(length: u64, checkpoint: u64, tip: u64) -> Fixture {
+/// The superseded generation has an invalid maximum anchor age.
+fn fixture_with_invalid_initial_age(length: u64, checkpoint: u64, tip: u64) -> Fixture {
     let base = Fixture::build(
         6,
         6,
         0,
         false,
         EpochFixture { length, advances: false, checkpoint_hash: None },
-        7_200,
-        &ForcedPlan { delay: 0, ..ForcedPlan::default() },
+        PlantedTiming { origin: 0, slot_282: 0 },
         SigningPlan::default(),
     );
     recovered(base, length, checkpoint, tip, U256::MAX)
@@ -98,8 +93,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
             fallback,
             (height, hash, comet),
             // Slot 282 was rewritten before `recover` copied it into generation two's record.
-            (&genesis, PlantedTiming { slot_282: recovery_timing(), ..f.timing }),
-            &Queue { head: 0, tail: 0, entries: vec![] },
+            (&genesis, PlantedTiming { slot_282: RECOVERY_MAX_ANCHOR_AGE, ..f.timing }),
         );
         let mut accounts = base
             .accounts
@@ -113,7 +107,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
             U256::from(20),
             U256::from(20),
             keys.hash().into(),
-            timing_word(recovery_timing()),
+            U256::from(RECOVERY_MAX_ANCHOR_AGE),
         ]));
         slots.extend(inbox::landing_record_slots(6).into_iter().zip([
             U256::ZERO,
@@ -130,8 +124,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
     };
     let r_state = state_at(6, old_el.hash_slow(), old_comet);
     let r_header = l1_header(20, &r_state, B256::repeat_byte(19));
-    let empty = Queue { head: 0, tail: 0, entries: vec![] };
-    let mut r_anchor = anchor(&r_header, 6, old_el.hash_slow(), &empty, fallback);
+    let mut r_anchor = anchor(&r_header, 6, old_el.hash_slow(), fallback);
     r_anchor.inbox.recovery_generation = 2;
     let witness = abci::recovery::RecoveryWitness {
         version: abci::recovery::RECOVERY_WITNESS_VERSION,
@@ -146,7 +139,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
     };
     let origin = abci::recovery::verify_recovery_witness(&witness, &f.params).unwrap();
     let next_header = l1_header(21, &r_state, r_header.hash());
-    let mut next_anchor = anchor(&next_header, 6, old_el.hash_slow(), &empty, fallback);
+    let mut next_anchor = anchor(&next_header, 6, old_el.hash_slow(), fallback);
     next_anchor.inbox.recovery_generation = 2;
     for height in 7..=tip {
         let words = staking_words(height, &keys);
@@ -209,7 +202,6 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
                 l1_header: raw_anchor.clone(),
                 inbox: r_state.witness(f.params.inbox, &inbox::anchor_slots()),
             }),
-            forced: None,
         };
         let set = &f.signing_sets[&height];
         let mut pair = pair_with_envelope(envelope, set, &keys, f.blocks.get(&(height - 1)));
@@ -257,7 +249,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
 /// Deployment bounds gate only the generation being run.
 #[tokio::test]
 async fn an_out_of_bounds_generation_zero_record_does_not_block_a_recovered_generation() {
-    let f = Arc::new(fixture_over_a_zero_generation_zero_delay(6, 6, 12));
+    let f = Arc::new(fixture_with_invalid_initial_age(6, 6, 12));
     let snapshot = &f.snapshot;
     let decoded = crate::l1::decode_snapshot(
         snapshot.l1_header.clone(),
@@ -268,7 +260,10 @@ async fn an_out_of_bounds_generation_zero_record_does_not_block_a_recovered_gene
     )
     .unwrap();
     assert_eq!(decoded.generation, 2);
-    assert_eq!(crate::l1::snapshot_origin(snapshot).unwrap().timing, recovery_timing());
+    assert_eq!(
+        crate::l1::snapshot_origin(snapshot).unwrap().max_anchor_age,
+        RECOVERY_MAX_ANCHOR_AGE
+    );
     let generation_zero = LandingSnapshot { recovery: None, generation: 0, ..decoded };
     assert!(matches!(
         crate::l1::snapshot_origin(&generation_zero),
@@ -317,7 +312,6 @@ async fn recovered_origin_binds_the_stored_parent_words() {
                     height,
                     f.headers[&height].hash_slow(),
                     B256::from_slice(f.blocks[&height].block.header.hash().as_bytes()),
-                    0,
                 )
             })
             .collect();
@@ -428,10 +422,10 @@ async fn starting_witness_authenticates_the_generation_origin_record() {
             U256::from(origin.l1_number),
             U256::from(origin.l1_timestamp),
             origin.fallback_keys_hash.into(),
-            timing_word(recovery_timing()),
+            U256::from(RECOVERY_MAX_ANCHOR_AGE),
         ]
     );
-    assert_eq!(origin.timing, recovery_timing());
+    assert_eq!(origin.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
     let (_, record) =
         crate::l1::verify_starting_inbox(witness, &reference, 2, f.params.inbox).unwrap();
     assert_eq!(record, crate::l1::snapshot_origin(&f.snapshot).unwrap());

@@ -18,6 +18,11 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::{keys::ValidatorKey, wait::wait_until};
 
+/// First snapshot boundary that can reflect transactions in `height`.
+pub const fn next_full_store(height: u64) -> u64 {
+    (height / 128 + 1) * 128
+}
+
 /// The `EtnaStaking` ABI from the lander fixture; its event constructors exceed the lint's arity.
 #[allow(clippy::too_many_arguments)]
 mod bindings {

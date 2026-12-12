@@ -5,11 +5,11 @@
 
 use std::{sync::Arc, time::Duration};
 
-use abci::{GenerationTiming, GenesisRecord, fallback::FallbackKeys, l1::layout::inbox};
+use abci::{GenesisRecord, fallback::FallbackKeys, l1::layout::inbox};
 use alloy::sol_types::SolCall;
 use alloy_eips::{BlockId, BlockNumberOrTag};
 alloy::sol!(InboxSetter, "contracts/InboxSetter.json");
-use alloy_primitives::{Address, B256, Bytes, U256, address, keccak256};
+use alloy_primitives::{Address, B256, Bytes, U256, address};
 use alloy_provider::{Provider, RootProvider};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ use crate::{
     wait::wait_until,
 };
 
-/// Generated runtime for atomic forced-transaction admission and raw storage fallback.
+/// Generated runtime for the Inbox setter.
 fn setter_code() -> Bytes {
     let artifact: Value = serde_json::from_str(include_str!("../contracts/InboxSetter.json"))
         .expect("generated artifact");
@@ -38,25 +38,6 @@ const SENDER: Address = address!("f39Fd6e51aad88F6F4ce6aB8827279cffFb92266");
 /// Deadline for a planting transaction's receipt.
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The fee recorded in every planted forced inclusion entry: 0.001 ETH, in gwei.
-const FORCED_INCLUSION_FEE_GWEI: u64 = 1_000_000;
-
-/// The mask of a `uint48` field of the forced inclusion queue's head/tail word.
-const U48_MASK: u64 = (1 << 48) - 1;
-
-/// One calldata entry admitted by a real mined setter transaction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PlantedEntry {
-    /// Queue index.
-    pub index: u64,
-    /// Hash of the exact admission bytes.
-    pub tx_hash: B256,
-    /// L1 submission timestamp.
-    pub timestamp: u64,
-    /// L1 block containing the matching event.
-    pub l1_block: u64,
-}
-
 /// Inbox values to write; `None` / empty fields are left untouched.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InboxValues {
@@ -71,7 +52,7 @@ pub struct InboxValues {
     /// The genesis record: slots 272–274 and 269, and generation 0's origin record (slot 290).
     pub genesis: Option<GenesisRecord>,
     /// Slot 282; with `genesis`, also generation 0's fifth origin word.
-    pub timing: Option<GenerationTiming>,
+    pub max_anchor_age: Option<u64>,
     /// Planted through the setter (slot 278); with `genesis`, also the fourth origin word.
     pub fallback_keys: Option<FallbackKeys>,
     /// `minTotalStake` at slot 279, the whole word, as anchor witnesses prove it.
@@ -107,26 +88,21 @@ impl InboxValues {
             if let Some(keys) = &self.fallback_keys {
                 w.push((origin[3], keys.hash().into()));
             }
-            if let Some(timing) = self.timing {
-                w.push((origin[4], timing_word(timing)));
+            if let Some(age) = self.max_anchor_age {
+                w.push((origin[4], U256::from(age)));
             }
             w.push((slot(inbox::START_BLOCK_HASH), a.genesis_hash.into()));
             w.push((slot(inbox::START_STATE_ROOT), a.genesis_state_root.into()));
             w.push((slot(inbox::CONFIG_HASH), a.config_hash.into()));
         }
-        if let Some(timing) = self.timing {
-            w.push((slot(inbox::FORCED_INCLUSION_CONFIG), timing_word(timing)));
+        if let Some(age) = self.max_anchor_age {
+            w.push((slot(inbox::MAX_ANCHOR_AGE), U256::from(age)));
         }
         if let Some(value) = self.min_total_stake {
             w.push((slot(inbox::MIN_TOTAL_STAKE), value));
         }
         w
     }
-}
-
-/// `timing` packed: the delay in bits 0–47, the maximum anchor age in bits 48–95.
-fn timing_word(timing: GenerationTiming) -> U256 {
-    U256::from(timing.forced_inclusion_delay) | (U256::from(timing.max_anchor_age) << 48)
 }
 
 /// Writes Inbox storage into anvil (see the module docs).
@@ -202,53 +178,6 @@ impl Planter {
     /// The raw storage word of the Inbox at `slot` in the latest block.
     pub async fn inbox_word(&self, slot: B256) -> Result<U256> {
         self.word(self.inbox, slot).await
-    }
-
-    /// Writes an entry and emits its authenticated admission event in one mined transaction.
-    pub async fn plant_forced_transaction(&self, tx: Bytes) -> Result<PlantedEntry> {
-        Ok(self.plant_forced_transactions(&[tx]).await?.remove(0))
-    }
-
-    /// Admits consecutive entries with genuine logs in one mined block.
-    pub async fn plant_forced_transactions(
-        &self,
-        transactions: &[Bytes],
-    ) -> Result<Vec<PlantedEntry>> {
-        let mut next = self.next_block().await?;
-        let head_tail = self.inbox_word(inbox::slot(inbox::FORCED_INCLUSION_HEAD_TAIL)).await?;
-        let first = u64::try_from((head_tail >> 48) & U256::from(U48_MASK))?;
-        ensure!(first + transactions.len() as u64 <= U48_MASK, "forced queue is full");
-        for (offset, tx) in transactions.iter().enumerate() {
-            let input = InboxSetter::plantForcedTransactionCall {
-                _index: alloy_primitives::aliases::U48::from(first + offset as u64),
-                _tx: tx.clone(),
-                _feeInGwei: FORCED_INCLUSION_FEE_GWEI,
-            }
-            .abi_encode();
-            let hash = anvil_request(
-                &self.l1,
-                "eth_sendTransaction",
-                json!([{"from":SENDER,"to":self.inbox,"data":Bytes::from(input),"gas":"0x100000"}]),
-            )
-            .await?;
-            next.sent.push(hash);
-        }
-        let l1_block = next.commit().await?;
-        let block = self
-            .l1
-            .get_block_by_number(BlockNumberOrTag::Number(l1_block))
-            .await?
-            .context("mined block missing")?;
-        Ok(transactions
-            .iter()
-            .enumerate()
-            .map(|(offset, tx)| PlantedEntry {
-                index: first + offset as u64,
-                tx_hash: keccak256(tx),
-                timestamp: block.header.timestamp,
-                l1_block,
-            })
-            .collect())
     }
 
     /// The raw storage word of `address` at `slot` in the latest block.
@@ -421,6 +350,7 @@ impl Drop for NextBlock {
 mod tests {
     use abci::fallback::{FALLBACK_KEYS_UPDATED, getFallbackKeysCall};
     use alloy::sol_types::SolEvent;
+    use alloy_primitives::keccak256;
 
     use super::*;
 
@@ -462,23 +392,6 @@ mod tests {
     }
 
     #[test]
-    fn zk_gas_fixture_matches_source_provenance() {
-        use sha2::{Digest, Sha256};
-        let manifest: Value =
-            serde_json::from_str(include_str!("../contracts/ZkGasFixture.manifest.json")).unwrap();
-        let source = include_bytes!("../contracts/ZkGasFixture.sol");
-        assert_eq!(manifest["source"]["sha256"], format!("{:x}", Sha256::digest(source)));
-        assert_eq!(manifest["source"]["keccak256"], keccak256(source).to_string());
-        assert_eq!(
-            manifest["artifact"]["sha256"],
-            format!("{:x}", Sha256::digest(include_bytes!("../contracts/ZkGasFixture.json")))
-        );
-        assert_eq!(manifest["compiler"]["version"], "0.8.30+commit.73712a01");
-        assert_eq!(manifest["settings"]["evmVersion"], "osaka");
-        assert_eq!(manifest["settings"]["optimizer"]["runs"], 200);
-    }
-
-    #[test]
     fn inbox_values_write_only_present_fields() {
         // The write list keeps zeros; `submit` drops the no-op ones against L1.
         let v = InboxValues { recovery_generation: Some(0), ..Default::default() };
@@ -508,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn inbox_values_write_the_genesis_with_its_origin_and_forced_inclusion_config() {
+    fn inbox_values_write_the_genesis_with_its_origin_and_max_anchor_age() {
         let genesis = GenesisRecord {
             config_hash: B256::repeat_byte(9),
             genesis_height: 1,
@@ -520,7 +433,7 @@ mod tests {
         let v = InboxValues {
             genesis: Some(genesis),
             fallback_keys: Some(keys.clone()),
-            timing: Some(GenerationTiming { forced_inclusion_delay: 10, max_anchor_age: 11 }),
+            max_anchor_age: Some(11),
             ..Default::default()
         };
         let packed = U256::from(1u64) | U256::from(2u64) << 48;
@@ -532,21 +445,15 @@ mod tests {
                 (origin[0], U256::from(1u64)),
                 (origin[1], U256::from(2u64)),
                 (origin[3], keys.hash().into()),
-                (origin[4], U256::from(10u64) | U256::from(11u64) << 48),
+                (origin[4], U256::from(11)),
                 (inbox::slot(273), U256::from_be_bytes([5; 32])),
                 (inbox::slot(274), U256::from_be_bytes([6; 32])),
                 (inbox::slot(269), U256::from_be_bytes([9; 32])),
-                (inbox::slot(282), U256::from(10u64) | U256::from(11u64) << 48),
+                (inbox::slot(282), U256::from(11)),
             ]
         );
         // Without the genesis record no origin record changes.
-        let rewrite = InboxValues {
-            timing: Some(GenerationTiming { forced_inclusion_delay: 12, max_anchor_age: 13 }),
-            ..Default::default()
-        };
-        assert_eq!(
-            rewrite.writes(),
-            vec![(inbox::slot(282), U256::from(12u64) | U256::from(13u64) << 48)]
-        );
+        let rewrite = InboxValues { max_anchor_age: Some(13), ..Default::default() };
+        assert_eq!(rewrite.writes(), vec![(inbox::slot(282), U256::from(13))]);
     }
 }

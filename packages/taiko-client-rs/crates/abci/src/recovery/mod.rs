@@ -39,7 +39,6 @@ mod tests {
         let (fx, _, _, witness) = fixture(1, 6, 1);
         let origin = verify_recovery_witness(&witness, &fx.params).unwrap();
         assert_eq!((origin.generation, origin.height, origin.l1_number), (1, 6, 100));
-        assert_eq!(origin.forced_cursor, 3);
         assert_eq!(origin.fallback_keys_hash, recovery_fallback_keys().hash());
         assert_eq!(origin.state_root, B256::repeat_byte(0x55));
         assert_eq!(origin.comet_hash, B256::repeat_byte(0xcc));
@@ -257,7 +256,7 @@ mod tests {
             vec![(origins[0], U256::from(1) << 48)],
             vec![(origins[1], U256::from(1) << 48)],
             vec![(origins[2], U256::from(1) << 48)],
-            vec![(inbox::landing_record_slots(0)[0], U256::from(1) << 144)],
+            vec![(inbox::landing_record_slots(0)[0], U256::from(1) << 96)],
             vec![(inbox::landing_record_slots(0)[1], U256::ZERO)],
         ];
         for changes in cases {
@@ -318,42 +317,35 @@ mod tests {
         ));
     }
 
-    /// Slot 282 may differ from its `L1_0` proof, before or after R.
+    /// An upgrade may rewrite slot 282 before or after R.
     #[test]
-    fn recovery_takes_the_generation_timing_from_its_origin_record_never_from_slot_282() {
-        use crate::test_utils::{recovery_timing, timing_word};
+    fn recovery_takes_max_anchor_age_from_its_origin_record_never_from_slot_282() {
+        use crate::test_utils::RECOVERY_MAX_ANCHOR_AGE;
         let (fx, _, _, mut w) = fixture(1, 6, 1);
         let at_l1_0 =
             |slot| w.genesis.inbox.storage.iter().find(|p| p.slot == slot).map(|p| p.value);
-        assert_eq!(at_l1_0(inbox::slot(inbox::FORCED_INCLUSION_CONFIG)), None);
-        assert_eq!(at_l1_0(inbox::origin_slots(0)[4]), Some(timing_word(fx.timing)));
+        assert_eq!(at_l1_0(inbox::slot(inbox::MAX_ANCHOR_AGE)), None);
+        assert_eq!(at_l1_0(inbox::origin_slots(0)[4]), Some(U256::from(fx.max_anchor_age)));
         let origin = verify_recovery_witness(&w, &fx.params).unwrap();
-        assert_eq!(origin.timing, recovery_timing());
-        assert_ne!(origin.timing, fx.timing);
+        assert_eq!(origin.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
+        assert_ne!(origin.max_anchor_age, fx.max_anchor_age);
 
-        let rewritten =
-            crate::types::GenerationTiming { forced_inclusion_delay: 60, max_anchor_age: 1_152 };
-        let state = changed_state(
-            &fx,
-            &w,
-            &[(inbox::slot(inbox::FORCED_INCLUSION_CONFIG), timing_word(rewritten))],
-        );
+        let rewritten = 1_152;
+        let state =
+            changed_state(&fx, &w, &[(inbox::slot(inbox::MAX_ANCHOR_AGE), U256::from(rewritten))]);
         observe_both(&fx, &mut w, &state);
         assert_eq!(verify_recovery_witness(&w, &fx.params).unwrap(), origin);
     }
 
     #[test]
-    fn recovery_refuses_an_origin_timing_out_of_bounds_reserved_or_unbound() {
-        use crate::test_utils::{edit_l1_header, timing_word};
+    fn recovery_refuses_a_max_anchor_age_out_of_bounds_reserved_or_unbound() {
+        use crate::test_utils::edit_l1_header;
         let (fx, _, _, w) = fixture(1, 6, 1);
         let fifth = inbox::origin_slots(1)[4];
-        let timing = |forced_inclusion_delay, max_anchor_age| {
-            timing_word(crate::types::GenerationTiming { forced_inclusion_delay, max_anchor_age })
-        };
         for (word, reason) in [
-            (timing(0, 7_200), "maximum anchor age"),
-            (timing(1, 1_151), "maximum anchor age"),
-            (timing(1, 1_152) | (U256::from(1) << 96), "exceeds uint48"),
+            (U256::ZERO, "maximum anchor age"),
+            (U256::from(1_151), "maximum anchor age"),
+            (U256::from(1) << 48, "exceeds uint48"),
         ] {
             let mut bad = w.clone();
             observe_both(&fx, &mut bad, &changed_state(&fx, &w, &[(fifth, word)]));
@@ -366,13 +358,10 @@ mod tests {
             );
         }
         let mut accepted = w.clone();
-        observe_both(&fx, &mut accepted, &changed_state(&fx, &w, &[(fifth, timing(1, 1_152))]));
-        assert_eq!(
-            verify_recovery_witness(&accepted, &fx.params).unwrap().timing,
-            crate::types::GenerationTiming { forced_inclusion_delay: 1, max_anchor_age: 1_152 }
-        );
+        observe_both(&fx, &mut accepted, &changed_state(&fx, &w, &[(fifth, U256::from(1_152))]));
+        assert_eq!(verify_recovery_witness(&accepted, &fx.params).unwrap().max_anchor_age, 1_152);
 
-        let other = changed_state(&fx, &w, &[(fifth, timing(2, 1_152))]);
+        let other = changed_state(&fx, &w, &[(fifth, U256::from(1_153))]);
         let mut unbound = w.clone();
         unbound.finalized_header =
             edit_l1_header(&w.finalized_header, |h| h.state_root = other.state_root());
@@ -422,7 +411,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recovery_current_checkpoint_advance_keeps_c_and_original_cursor() {
+    async fn recovery_current_checkpoint_advance_keeps_c() {
         let (fx, l1, _, w) = fixture(1, 6, 1);
         let state = changed_state(
             &fx,
@@ -430,17 +419,13 @@ mod tests {
             &[
                 (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(18)),
                 (inbox::slot(inbox::LAST_CHECKPOINT_HASH), B256::repeat_byte(0x18).into()),
-                (
-                    inbox::slot(inbox::FORCED_INCLUSION_HEAD_TAIL),
-                    U256::from(9) | (U256::from(10) << 48),
-                ),
             ],
         );
         l1.insert_block(l1_header(120, crate::test_utils::Fixture::l1_timestamp(120)), state);
         l1.set_finalized(120);
         check_recovery_canonicality(&l1, &fx.params, &w).await.unwrap();
         let origin = verify_recovery_witness(&w, &fx.params).unwrap();
-        assert_eq!((origin.height, origin.forced_cursor), (6, 3));
+        assert_eq!(origin.height, 6);
     }
 
     #[tokio::test]
@@ -580,12 +565,18 @@ mod tests {
     }
 
     #[test]
+    fn retained_start_landing_must_be_from_generation_zero() {
+        let (fx, _, _, mut w) = fixture(2, 0, 2);
+        let slot = inbox::landing_record_slots(0)[0];
+        let state = changed_state(&fx, &w, &[(slot, U256::from(1) << 48)]);
+        observe_both(&fx, &mut w, &state);
+        assert!(matches!(verify_recovery_witness(&w, &fx.params), Err(RecoveryError::Invalid(_))));
+    }
+
+    #[test]
     fn recovery_rejects_changed_retained_landing_parent_or_generation() {
         use crate::test_utils::edit_l1_header;
-        for (c, packed) in [
-            (24, U256::from(6) | (U256::from(3) << 96)),
-            (6, (U256::from(1) << 48) | (U256::from(3) << 96)),
-        ] {
+        for (c, packed) in [(24, U256::from(6)), (6, (U256::from(1) << 48))] {
             let (fx, _, _, mut w) = fixture(2, c, 2);
             let state = changed_state(&fx, &w, &[(inbox::landing_record_slots(c)[0], packed)]);
             w.finalized_header =

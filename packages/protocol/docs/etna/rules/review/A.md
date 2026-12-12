@@ -18,7 +18,7 @@ Under the convention in [../README.md](../README.md), a statement with an ID is 
 
 **Appendix A's rules live inside fenced blocks and cannot be cited**
 
-**Text.** "`envelope = 0x06 || rlp([block, anchor, forced])`" and "`// Strict decoding (identical for nodes and guests; any violation makes the proposal invalid): the envelope is exactly 0x06 plus one RLP list, with no trailing bytes;`" and "`chain_id = "etna-" + base64url_no_padding(chainDomain)`".
+**Text.** "`envelope = 0x06 || rlp([block, anchor])`" and "`// Strict decoding (identical for nodes and guests; any violation makes the proposal invalid): the envelope is exactly 0x06 plus one RLP list, with no trailing bytes;`" and "`chain_id = "etna-" + base64url_no_padding(chainDomain)`".
 
 **Why it matters.** The appendix's rule content — the chain id derivation, `extraData`, the envelope layout, the strict-decoding conditions (trailing bytes, minimal integers, fixed lengths, per-field types), `AccountWitness` slot order, `cutLeaf`, `cutHash`, `statement`, `configHash`, `fallbackKeysHash`, `voteSignBytes`, registration and the `recover` interface — is written inside four fenced `txt` blocks (SPEC.md 635–688, 690–723, 725–746, 748–811). Under the convention then applied, a fenced block carried no ID, and an ID is what makes a statement citable; the needle rule also forbade placing an ID inside a fence. So the only place the appendix states a consequence — "any violation makes the proposal invalid" — was not normative under the directory's own rule, and ACCEPTANCE §3's shared-vector requirement for exactly these encodings had nothing to cite. [vectors/A.md](../vectors/A.md) could therefore cover only the five statements outside the fences.
 
@@ -32,7 +32,7 @@ Raised by: DeepSeek-V4.1-Flash (dantaik)
 
 **`AccountWitness` order is "exactly" — rejected, or merely described?**
 
-**Text.** "`Prove exactly in order: anchor [268, 270, 271, 278, 279, 281, 293]; forced entry [base,base+1], base=keccak256(abi.encode(i,280));`" and "`// accountProof and each storage proof are exactly the ordered MPT path from the root to the leaf (or to the node proving absence), with no extra nodes;`".
+**Text.** "`Prove exactly in order: anchor [268, 270, 271, 278, 279, 293]`" and "`// accountProof and each storage proof are exactly the ordered MPT path from the root to the leaf (or to the node proving absence), with no extra nodes;`".
 
 **Why it matters.** "exactly in order" can be read as a property of the witness — an out-of-order, short or extra slot list is invalid — or as a description of how a prover builds it. The strict-decoding rules make the envelope's item list exact, but they do not mention the witness slot list, and 3.4 rule 2 only requires that "the witness verifies". Two guests can therefore differ on whether a complete but reordered proof set is accepted, and the difference is visible only on a crafted proposal.
 

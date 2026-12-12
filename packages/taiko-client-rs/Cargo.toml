@@ -59,9 +59,9 @@ base-tx-manager = { git = "https://github.com/base/base", rev = "5f281faa8d799ed
 k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
 
 # taiko
-alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-chainspec", rev = "7811db14abd555119b006b09d17ad8bd4f8a8747", default-features = false }
-alethia-reth-consensus = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-consensus", rev = "7811db14abd555119b006b09d17ad8bd4f8a8747", default-features = false }
-alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-primitives", rev = "7811db14abd555119b006b09d17ad8bd4f8a8747", default-features = false, features = [
+alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-chainspec", rev = "314b17a945db874057ec8d57039762071a52d82e", default-features = false }
+alethia-reth-consensus = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-consensus", rev = "314b17a945db874057ec8d57039762071a52d82e", default-features = false }
+alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-primitives", rev = "314b17a945db874057ec8d57039762071a52d82e", default-features = false, features = [
     "serde",
 ] }
 
@@ -96,21 +96,15 @@ sha2 = "0.10"
 tempfile = "3"
 
 # Unzen sync/derivation dependencies, sharing the Etna Alloy version.
-alethia-reth-rpc-types = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-rpc-types", rev = "7811db14abd555119b006b09d17ad8bd4f8a8747" }
 alloy-contract = { version = "2.4.2", default-features = false }
 alloy-hardforks = { version = "0.4.8", default-features = false }
 alloy-json-rpc = { version = "2.4.2", default-features = false }
 alloy-node-bindings = { version = "2.4.2" }
 alloy-rpc-client = { version = "2.4.2", default-features = false }
-alloy-signer = { version = "2.4.2", default-features = false }
-alloy-signer-local = { version = "2.4.2", default-features = false }
 alloy-sol-macro = { version = "1.6.1", default-features = false, features = ["json"] }
 alloy-sol-types = { version = "1.6.1", default-features = false }
 event-scanner = "1.1.2"
 robust-provider = "1.0.2"
-secp256k1 = { version = "0.30", features = ["recovery", "rand"] }
-serial_test = { version = "3", features = ["async"] }
-test-context = "0.3"
 test-log = { version = "0.2", features = ["trace"] }
 tokio-retry = "0.3.0"
 tokio-stream = "0.1"

@@ -8,11 +8,15 @@ on:
     branches: [main]
     paths:
       - "packages/formal/derivation/**"
+      - "packages/formal/scripts/**"
       - "testdata/derivation_vectors/**"
       - "packages/protocol/docs/Derivation.md"
       - "packages/taiko-client/**"
       - "packages/taiko-client-rs/**"
       - "packages/protocol/contracts/layer2/core/Anchor.sol"
+      - "packages/protocol/contracts/layer1/core/iface/IInbox.sol"
+      - "packages/protocol/contracts/layer1/core/impl/Inbox.sol"
+      - "packages/protocol/contracts/layer1/core/libs/LibBlobs.sol"
       - "go.mod"
       - "go.sum"
       - ".github/workflows/formal-spec--test.yml"
@@ -20,11 +24,15 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "packages/formal/derivation/**"
+      - "packages/formal/scripts/**"
       - "testdata/derivation_vectors/**"
       - "packages/protocol/docs/Derivation.md"
       - "packages/taiko-client/**"
       - "packages/taiko-client-rs/**"
       - "packages/protocol/contracts/layer2/core/Anchor.sol"
+      - "packages/protocol/contracts/layer1/core/iface/IInbox.sol"
+      - "packages/protocol/contracts/layer1/core/impl/Inbox.sol"
+      - "packages/protocol/contracts/layer1/core/libs/LibBlobs.sol"
       - "go.mod"
       - "go.sum"
       - ".github/workflows/formal-spec--test.yml"
@@ -46,6 +54,7 @@ jobs:
       - name: Checkout the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Set up Python
@@ -62,16 +71,28 @@ jobs:
           lake-package-directory: packages/formal/derivation
           use-mathlib-cache: false
 
+      - name: Install bubblewrap, the sandbox lake comparator runs in
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor; bwrap needs them.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          bwrap --ro-bind / / --unshare-all --die-with-parent true
+
       - name: Audit claims, premises and axioms, replay all libraries and run vectors
         run: bash scripts/gate.sh
 
-      - name: Share the Lean-generated expected outputs with both clients
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: lean-derivation-vectors
-          path: packages/formal/derivation/.lake/model_vectors/expected.json
-          include-hidden-files: true
-          if-no-files-found: error
+      # The checkout is the test merge commit, whose first parent is the base branch. The base
+      # supplies the trusted statements and theorem names; lake comparator judges this branch.
+      - name: Compare the headline statements with the base branch
+        if: github.event_name == 'pull_request'
+        run: |
+          base="$RUNNER_TEMP/base"
+          mkdir -p "$base"
+          git -C "$GITHUB_WORKSPACE" archive HEAD^1 packages/formal/derivation | tar -x -C "$base"
+          python3 ../scripts/statement_gate.py compare "$base/packages/formal/derivation" .
 
   go-conformance:
     # No draft gate: conformance must also run while the formal model is under review.
@@ -90,15 +111,10 @@ jobs:
         run: |
           go test ./packages/taiko-client/driver/chain_syncer/event/derivation -run '^TestManifestVectors' -count=1
           go test ./packages/taiko-client/driver/chain_syncer/event/blocks_inserter -count=1
-          go test ./packages/taiko-client/driver/chain_syncer/event -run '^TestProcessProposalSkipsActivationProposal$' -count=1
-      - name: Download the shared Lean-generated corpus
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: lean-derivation-vectors
-          path: ${{ runner.temp }}/lean-derivation-vectors
+          go test ./packages/taiko-client/driver/chain_syncer/event -run '^(TestProcessProposalSkipsActivationProposal|TestProposalParent|TestSourceParentAnchor)$' -count=1
       - name: Compare production Go derivation with the Lean model
         env:
-          TAIKO_DERIVATION_BOUNDARY_VECTORS: ${{ runner.temp }}/lean-derivation-vectors/expected.json
+          TAIKO_DERIVATION_BOUNDARY_VECTORS: ${{ github.workspace }}/testdata/derivation_vectors/expected.json
         run: go test ./packages/taiko-client/driver/chain_syncer/event/blocks_inserter -run '^TestDerivationBoundary' -count=1
 
   rust-conformance:
@@ -131,12 +147,7 @@ jobs:
           cargo test --locked -p protocol --lib manifest_vectors
           bash script/test_derivation_vectors_guard.sh
           bash script/test_derivation_vectors.sh
-      - name: Download the shared Lean-generated corpus
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: lean-derivation-vectors
-          path: ${{ runner.temp }}/lean-derivation-vectors
       - name: Compare production Rust derivation with the Lean model
         env:
-          TAIKO_BOUNDARY_CORPUS: ${{ runner.temp }}/lean-derivation-vectors/expected.json
+          TAIKO_BOUNDARY_CORPUS: ${{ github.workspace }}/testdata/derivation_vectors/expected.json
         run: bash script/test_derivation_vectors.sh

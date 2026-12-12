@@ -8,8 +8,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use alloy_consensus::{Header, SignableTransaction, TxEip1559, TxEnvelope, TxLegacy};
-use alloy_primitives::{Address, B256, Bytes, Signature, TxKind, U256, keccak256};
+use alloy_consensus::Header;
+use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use alloy_trie::{
     HashBuilder, Nibbles, TrieAccount,
     proof::{ProofNodes, ProofRetainer},
@@ -18,9 +18,8 @@ use alloy_trie::{
 use crate::{
     config::ChainParamsExt,
     envelope::AnchorWitness,
-    forced::ForcedEntry,
     l1::{header::RawL1Header, layout::inbox},
-    types::{AccountWitness, GenerationTiming, GenesisRecord, StorageProof},
+    types::{AccountWitness, GenesisRecord, StorageProof},
 };
 
 /// A complete, consistent genesis (L1 state, witness, EL chain, `InitChain` request).
@@ -33,9 +32,9 @@ mod recovery_fixtures;
 pub(crate) mod vectors;
 
 pub(crate) use fixture::{
-    Fixture, GenesisSpec, abci_consensus_params, commit_info, committed_block,
-    extended_commit_info, init_chain_request, recovery_fallback_keys, recovery_fixture,
-    recovery_fixture_at, recovery_fixture_editing, recovery_fixture_over, recovery_timing,
+    Fixture, GenesisSpec, RECOVERY_MAX_ANCHOR_AGE, abci_consensus_params, commit_info,
+    committed_block, extended_commit_info, init_chain_request, recovery_fallback_keys,
+    recovery_fixture, recovery_fixture_at, recovery_fixture_editing, recovery_fixture_over,
     test_options, validator_updates,
 };
 pub(crate) use mocks::{EngineCall, L1Call, MockEngine, MockL1, simple_block};
@@ -213,21 +212,15 @@ pub(crate) struct InboxStorage {
     pub(crate) last_checkpoint_hash: B256,
     /// Authenticated Comet block hash in the checkpoint landing record.
     pub(crate) last_checkpoint_comet_hash: B256,
-    /// Slot 281, `uint48` at bits 0–47.
-    pub(crate) forced_inclusion_head: u64,
-    /// Slot 281, `uint48` at bits 48–95.
-    pub(crate) forced_inclusion_tail: u64,
-    /// Entries of the forced inclusion `queue` mapping (slot 280); independent of the tail.
-    pub(crate) forced_inclusion_queue: Vec<ForcedEntry>,
     /// Slots 269 and 272–274 and generation 0's origin record (slot 290); `None` leaves them
     /// uninitialized.
     pub(crate) genesis: Option<GenesisRecord>,
     /// The origin record's fourth word, written with `genesis`.
     pub(crate) origin_fallback_keys_hash: B256,
     /// The origin record's fifth word, written with `genesis`.
-    pub(crate) origin_timing: GenerationTiming,
+    pub(crate) origin_max_anchor_age: u64,
     /// Slot 282, which no node reads; written with `genesis`.
-    pub(crate) forced_inclusion_config: GenerationTiming,
+    pub(crate) slot_282: u64,
     /// Slot 278, `fallbackKeysHash`, a whole `bytes32`.
     pub(crate) fallback_keys_hash: B256,
     /// Slot 279, `minTotalStake`, a whole `uint256`.
@@ -244,13 +237,10 @@ impl InboxStorage {
             last_checkpoint_height: genesis.genesis_height,
             last_checkpoint_hash: genesis.genesis_hash,
             last_checkpoint_comet_hash: B256::ZERO,
-            forced_inclusion_head: 0,
-            forced_inclusion_tail: 0,
-            forced_inclusion_queue: vec![],
             genesis: Some(genesis),
             origin_fallback_keys_hash: fallback_keys_hash,
-            origin_timing: sample_timing(),
-            forced_inclusion_config: sample_timing(),
+            origin_max_anchor_age: SAMPLE_MAX_ANCHOR_AGE,
+            slot_282: SAMPLE_MAX_ANCHOR_AGE,
             fallback_keys_hash,
             min_total_stake: U256::MAX,
         }
@@ -263,11 +253,6 @@ impl InboxStorage {
             (inbox::slot(inbox::RECOVERY_GENERATION), U256::from(self.recovery_generation)),
             (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(self.last_checkpoint_height)),
             (inbox::slot(inbox::LAST_CHECKPOINT_HASH), self.last_checkpoint_hash.into()),
-            (
-                inbox::slot(inbox::FORCED_INCLUSION_HEAD_TAIL),
-                U256::from(self.forced_inclusion_head) |
-                    (U256::from(self.forced_inclusion_tail) << 48),
-            ),
             (inbox::slot(inbox::FALLBACK_KEYS_HASH), self.fallback_keys_hash.into()),
             (inbox::slot(inbox::MIN_TOTAL_STAKE), self.min_total_stake),
         ];
@@ -276,8 +261,7 @@ impl InboxStorage {
             (
                 landing[0],
                 U256::from(self.last_checkpoint_height.saturating_sub(6)) |
-                    (U256::from(self.recovery_generation) << 48) |
-                    (U256::from(self.forced_inclusion_head) << 96),
+                    (U256::from(self.recovery_generation) << 48),
             ),
             (landing[1], self.last_checkpoint_hash.into()),
             (landing[2], self.last_checkpoint_comet_hash.into()),
@@ -289,7 +273,7 @@ impl InboxStorage {
                 (origins[1], U256::from(a.l1_0)),
                 (origins[2], U256::from(1_760_000_000u64 + 12 * a.l1_0)),
                 (origins[3], self.origin_fallback_keys_hash.into()),
-                (origins[4], timing_word(self.origin_timing)),
+                (origins[4], U256::from(self.origin_max_anchor_age)),
             ]);
 
             let packed = U256::from(a.genesis_height) | (U256::from(a.l1_0) << 48);
@@ -298,26 +282,11 @@ impl InboxStorage {
                 (inbox::slot(inbox::START_BLOCK_HASH), a.genesis_hash.into()),
                 (inbox::slot(inbox::START_STATE_ROOT), a.genesis_state_root.into()),
                 (inbox::slot(inbox::CONFIG_HASH), a.config_hash.into()),
-                (
-                    inbox::slot(inbox::FORCED_INCLUSION_CONFIG),
-                    timing_word(self.forced_inclusion_config),
-                ),
-            ]);
-        }
-        for entry in &self.forced_inclusion_queue {
-            let [hash, metadata] = inbox::forced_inclusion_entry_slots(entry.index);
-            slots.extend([
-                (hash, entry.tx_hash.into()),
-                (metadata, U256::from(entry.timestamp) | (U256::from(entry.l1_block) << 48)),
+                (inbox::slot(inbox::MAX_ANCHOR_AGE), U256::from(self.slot_282)),
             ]);
         }
         slots
     }
-}
-
-/// `timing` packed as slot 282 and an origin record's fifth word: two `uint48`s.
-pub(crate) fn timing_word(timing: GenerationTiming) -> U256 {
-    U256::from(timing.forced_inclusion_delay) | (U256::from(timing.max_anchor_age) << 48)
 }
 
 /// The `extraData` of an Etna block with no missing signers.
@@ -331,45 +300,7 @@ pub(crate) fn extra_data(generation: u64, anchor: u64) -> Bytes {
     .expect("fits uint48")
 }
 
-/// A legacy and an EIP-1559 transaction with a fixed, non-recoverable signature.
-pub(crate) fn sample_transactions() -> Vec<TxEnvelope> {
-    let signature = Signature::new(U256::from(1), U256::from(1), false);
-    let legacy = TxLegacy {
-        chain_id: Some(167_001),
-        nonce: 3,
-        gas_price: 1_000_000_000,
-        gas_limit: 21_000,
-        to: TxKind::Call(Address::repeat_byte(0x11)),
-        value: U256::from(5),
-        input: Bytes::new(),
-    };
-    let dynamic = TxEip1559 {
-        chain_id: 167_001,
-        nonce: 4,
-        gas_limit: 50_000,
-        max_fee_per_gas: 2_000_000_000,
-        max_priority_fee_per_gas: 1_000_000,
-        to: TxKind::Call(Address::repeat_byte(0x22)),
-        value: U256::ZERO,
-        access_list: Default::default(),
-        input: Bytes::from_static(&[0xde, 0xad, 0xbe, 0xef]),
-    };
-    vec![
-        TxEnvelope::Legacy(legacy.into_signed(signature)),
-        TxEnvelope::Eip1559(dynamic.into_signed(signature)),
-    ]
-}
-
-/// The key that signs test transactions, as in the Etna conformance vectors.
-pub(crate) fn tx_signer() -> alloy::signers::local::PrivateKeySigner {
-    alloy::signers::local::PrivateKeySigner::from_bytes(&B256::repeat_byte(0x42))
-        .expect("signing key")
-}
-
-/// The sample timing: 1 h forced inclusion delay, 2 h maximum anchor age.
-pub(crate) fn sample_timing() -> GenerationTiming {
-    GenerationTiming { forced_inclusion_delay: 3_600, max_anchor_age: 7_200 }
-}
+pub(crate) const SAMPLE_MAX_ANCHOR_AGE: u64 = 7_200;
 
 /// A sample genesis record with the devnet configuration hash.
 pub(crate) fn sample_genesis_record() -> GenesisRecord {
@@ -647,25 +578,18 @@ mod tests {
             genesis_hash: B256::repeat_byte(0xa1),
             genesis_state_root: B256::repeat_byte(0xa2),
         };
-        let origin_timing = GenerationTiming {
-            forced_inclusion_delay: ((1u64 << 48) - 1) - 3,
-            max_anchor_age: ((1u64 << 48) - 1) - 4,
-        };
-        let forced_inclusion_config =
-            GenerationTiming { forced_inclusion_delay: 5, max_anchor_age: 6 };
+        let origin_max_anchor_age = ((1u64 << 48) - 1) - 4;
+        let slot_282 = 6;
         let storage = InboxStorage {
             status: u8::MAX,
             recovery_generation: ((1u64 << 48) - 1),
             last_checkpoint_height: ((1u64 << 48) - 1) - 7,
             last_checkpoint_hash: B256::repeat_byte(0xa3),
             last_checkpoint_comet_hash: B256::ZERO,
-            forced_inclusion_head: (1 << 48) - 2,
-            forced_inclusion_tail: (1 << 48) - 1,
-            forced_inclusion_queue: vec![],
             genesis: Some(genesis.clone()),
             origin_fallback_keys_hash: B256::repeat_byte(0xa4),
-            origin_timing,
-            forced_inclusion_config,
+            origin_max_anchor_age,
+            slot_282,
             fallback_keys_hash: B256::repeat_byte(0xa6),
             min_total_stake: U256::MAX - U256::from(1),
         };
@@ -677,10 +601,6 @@ mod tests {
         assert_eq!(word_u64(at(inbox::RECOVERY_GENERATION), 0), ((1u64 << 48) - 1));
         assert_eq!(word_u64(at(inbox::LAST_CHECKPOINT_HEIGHT), 0), ((1u64 << 48) - 1) - 7);
         assert_eq!(B256::from(at(inbox::LAST_CHECKPOINT_HASH)), B256::repeat_byte(0xa3));
-        let head_tail = at(inbox::FORCED_INCLUSION_HEAD_TAIL);
-        assert_eq!(word_u48(head_tail, 0), (1 << 48) - 2);
-        assert_eq!(word_u48(head_tail, 48), (1 << 48) - 1);
-        assert_eq!(head_tail >> 96, U256::ZERO);
         assert_eq!(B256::from(at(inbox::FALLBACK_KEYS_HASH)), B256::repeat_byte(0xa6));
         assert_eq!(at(inbox::MIN_TOTAL_STAKE), U256::MAX - U256::from(1));
 
@@ -691,16 +611,13 @@ mod tests {
         assert_eq!(B256::from(at(inbox::START_BLOCK_HASH)), genesis.genesis_hash);
         assert_eq!(B256::from(at(inbox::START_STATE_ROOT)), genesis.genesis_state_root);
         assert_eq!(B256::from(at(inbox::CONFIG_HASH)), genesis.config_hash);
-        let forced_config = at(inbox::FORCED_INCLUSION_CONFIG);
-        assert_eq!(word_u48(forced_config, 0), 5);
-        assert_eq!(word_u48(forced_config, 48), 6);
-        assert_eq!(forced_config >> 96, U256::ZERO);
+        assert_eq!(at(inbox::MAX_ANCHOR_AGE), U256::from(slot_282));
 
         let origin = inbox::origin_slots(0).map(|slot| word(&slots, slot));
         let decoded = inbox::decode_origin_record(origin).unwrap();
         assert_eq!(decoded.fallback_keys_hash, B256::repeat_byte(0xa4));
-        assert_eq!(decoded.timing, origin_timing);
-        assert_eq!(slots.len(), 7 + 3 + 5 + 5);
+        assert_eq!(decoded.max_anchor_age, origin_max_anchor_age);
+        assert_eq!(slots.len(), 6 + 3 + 5 + 5);
     }
 
     #[test]
@@ -718,17 +635,8 @@ mod tests {
             last_checkpoint_height: 0x0a0b_0c0d,
             last_checkpoint_hash: B256::repeat_byte(0x77),
             last_checkpoint_comet_hash: B256::ZERO,
-            forced_inclusion_head: 0x03,
-            forced_inclusion_tail: 0x09,
-            forced_inclusion_queue: vec![],
-            origin_timing: GenerationTiming {
-                forced_inclusion_delay: 0x0e10,
-                max_anchor_age: 0x1c20,
-            },
-            forced_inclusion_config: GenerationTiming {
-                forced_inclusion_delay: 0x0e11,
-                max_anchor_age: 0x1c21,
-            },
+            origin_max_anchor_age: 0x1c20,
+            slot_282: 0x1c21,
             ..InboxStorage::genesis(genesis, B256::repeat_byte(0x99))
         };
         let slots = storage.slots();
@@ -751,41 +659,16 @@ mod tests {
             b256!("0000000000000000000000000000000000000000000000002222000000000011")
         );
         assert_eq!(
-            at(inbox::FORCED_INCLUSION_HEAD_TAIL),
-            b256!("0000000000000000000000000000000000000000000000000009000000000003")
-        );
-        assert_eq!(
             B256::from(word(&slots, inbox::origin_slots(0)[4])),
-            b256!("0000000000000000000000000000000000000000000000001c20000000000e10")
+            b256!("0000000000000000000000000000000000000000000000000000000000001c20")
         );
         assert_eq!(
-            at(inbox::FORCED_INCLUSION_CONFIG),
-            b256!("0000000000000000000000000000000000000000000000001c21000000000e11")
+            at(inbox::MAX_ANCHOR_AGE),
+            b256!("0000000000000000000000000000000000000000000000000000000000001c21")
         );
         assert_eq!(at(inbox::FALLBACK_KEYS_HASH), B256::repeat_byte(0x99));
         assert_eq!(at(inbox::MIN_TOTAL_STAKE), B256::repeat_byte(0xff));
-        assert_eq!(slots.len(), 7 + 3 + 5 + 5);
-    }
-
-    #[test]
-    fn inbox_storage_packs_forced_inclusion_entries() {
-        let entry = ForcedEntry {
-            index: 7,
-            tx_hash: B256::repeat_byte(0x0b),
-            timestamp: 0xabcdef,
-            l1_block: 456,
-        };
-        let storage = InboxStorage {
-            forced_inclusion_queue: vec![entry],
-            ..InboxStorage::genesis(sample_genesis_record(), B256::repeat_byte(9))
-        };
-        let slots = storage.slots();
-        let [hash, metadata] = inbox::forced_inclusion_entry_slots(7);
-        assert!(slots.contains(&(hash, entry.tx_hash.into())));
-        assert!(slots.contains(&(
-            metadata,
-            U256::from(entry.timestamp) | (U256::from(entry.l1_block) << 48)
-        )));
+        assert_eq!(slots.len(), 6 + 3 + 5 + 5);
     }
 
     #[test]
@@ -797,7 +680,7 @@ mod tests {
         let slots: Vec<B256> = storage.slots().into_iter().map(|(s, _)| s).collect();
         assert_eq!(
             slots,
-            [258u64, 268, 270, 271, 281, 278, 279]
+            [258u64, 268, 270, 271, 278, 279]
                 .map(inbox::slot)
                 .into_iter()
                 .chain(inbox::landing_record_slots(0))
@@ -813,43 +696,9 @@ mod tests {
         assert_eq!(storage.recovery_generation, 0);
         assert_eq!(storage.last_checkpoint_height, genesis.genesis_height);
         assert_eq!(storage.last_checkpoint_hash, genesis.genesis_hash);
-        assert_eq!((storage.forced_inclusion_head, storage.forced_inclusion_tail), (0, 0));
         assert_eq!(storage.origin_fallback_keys_hash, B256::repeat_byte(0x99));
         assert_eq!(storage.fallback_keys_hash, B256::repeat_byte(0x99));
         assert_eq!(storage.min_total_stake, U256::MAX);
-    }
-
-    /// The node's queue reader is tested against this planter, so it must match the contracts'
-    /// layout vectors.
-    #[test]
-    fn planters_write_the_shared_layout() {
-        let queued = ForcedEntry {
-            index: 7,
-            tx_hash: B256::repeat_byte(0x77),
-            timestamp: (1 << 48) - 2,
-            l1_block: ((1u64 << 48) - 1) - 9,
-        };
-        let inbox = InboxStorage {
-            forced_inclusion_queue: vec![queued],
-            ..InboxStorage::genesis(sample_genesis_record(), B256::ZERO)
-        };
-        let slots = inbox.slots();
-        let case = (0..vectors::len_at("/layout/inbox/forced_inclusion_entry_slots"))
-            .map(|k| format!("/layout/inbox/forced_inclusion_entry_slots/{k}"))
-            .find(|p| vectors::u64_at(&format!("{p}/index")) == queued.index)
-            .expect("a queue slot vector of entry 7");
-        let [hash, metadata] = [0, 1].map(|w| vectors::b256_at(&format!("{case}/slots/{w}")));
-        assert_eq!(B256::from(word(&slots, hash)), queued.tx_hash);
-        assert_eq!(
-            word(&slots, metadata),
-            vectors::pack(
-                "/layout/inbox/packing/forced_inclusion_entry_word2",
-                &[
-                    ("timestamp", U256::from(queued.timestamp)),
-                    ("l1_block", U256::from(queued.l1_block)),
-                ]
-            )
-        );
     }
 
     #[test]

@@ -314,7 +314,7 @@ pub struct App<L: L1Source, E: Engine> {
     verdicts: Verdicts,
     /// Proposer-independent proposal reads kept across timed-out rounds, keyed by root/hash so
     /// they are never reused for different facts.
-    preparation_cache: Arc<Mutex<preparation_cache::PreparationCache>>,
+    preparation_cache: Mutex<preparation_cache::PreparationCache>,
     /// One context-bound Prepare parent replay surviving cancellation of its waiting round.
     execution_repair: Mutex<Option<execution_recovery::OwnedExecutionRepair>>,
     /// The liveness-pause label reported by `/status`; cleared by an accepted or built proposal
@@ -468,7 +468,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
                         (state.anchor != history.anchor ||
                             state.parent !=
                                 crate::recovery::recovery_parent(&history.witness) ||
-                            state.forced_cursor != origin.forced_cursor ||
                             state.last_comet_hash != alloy_primitives::B256::ZERO))
                 {
                     return Err(AbciError::StoredState(
@@ -492,7 +491,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             pending: None,
             pending_val_updates: Vec::new(),
             verdicts: Verdicts::default(),
-            preparation_cache: Arc::default(),
+            preparation_cache: Mutex::default(),
             execution_repair: Mutex::default(),
             halt: None,
             superseded: false,
@@ -786,18 +785,17 @@ fn check_stored_state(state: &AppState, params: &ChainParams) -> Result<(), Abci
                 origin.generation != state.generation ||
                 origin.height > state.last_height ||
                 origin.l1_number < state.genesis.l1_0 ||
-                origin.timing != state.timing ||
+                origin.max_anchor_age != state.max_anchor_age ||
                 !state.fallback_keys.contains_key(&origin.fallback_keys_hash) =>
         {
             return Err(AbciError::StoredState("inconsistent recovery origin".into()));
         }
         _ => {}
     }
-    if !state.timing.is_valid() {
+    if !(crate::MIN_MAX_ANCHOR_AGE..=crate::UINT48_MAX).contains(&state.max_anchor_age) {
         return Err(AbciError::StoredState(format!(
-            "forced inclusion delay {} s must be positive and maximum anchor age {} s at least \
-             1152",
-            state.timing.forced_inclusion_delay, state.timing.max_anchor_age
+            "invalid maximum anchor age {} s",
+            state.max_anchor_age
         )));
     }
     if let Some(hash) = state.fallback_keys.iter().find(|(hash, keys)| keys.hash() != **hash) {

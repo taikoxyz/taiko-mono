@@ -14,7 +14,7 @@ use alloy_primitives::U256;
 use anyhow::{Context, Result, ensure};
 use test_harness::{
     Bond, Devnet, DevnetSpec, InboxValues, Registration, Staking, StakingParams, extra_data_of,
-    first_anchored_at, staker, wait_until,
+    first_anchored_at, next_full_store, staker, wait_until,
 };
 
 const VALIDATORS: usize = 6;
@@ -26,7 +26,7 @@ const CANDIDATE_KEYS: Range<usize> = 2..6;
 const MIN_TOTAL_STAKE_IN_MIN_STAKES: u64 = 7;
 const WAIT: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(250);
-/// Bound on an offline member's run of `missReleaseLimit` misses.
+/// A run with one offline signer includes retries on missed proposals.
 const RUN_WAIT: Duration = Duration::from_secs(240);
 
 /// A devnet on which the candidate took over from the fallback keys.
@@ -39,8 +39,8 @@ struct Takeover {
     minimum: U256,
     fallback: Vec<(ConsensusKey, u64)>,
     candidate: Vec<(ConsensusKey, u64)>,
-    /// The block of the registration that brought the total stake to the minimum.
-    x: u64,
+    /// First full store after all four registrations.
+    f: u64,
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -48,11 +48,11 @@ struct Takeover {
 async fn fallback_keys_sign_from_genesis_then_candidate_takes_over_at_h_plus_2() -> Result<()> {
     let started = Instant::now();
     let t = take_over().await?;
-    t.devnet.wait_for_height(0, t.x + 5, WAIT).await?;
+    t.devnet.wait_for_height(0, t.f + 4, WAIT).await?;
     assert_eq!(
-        t.devnet.cmt(0).signing_set(t.x + 4).await?,
+        t.devnet.cmt(0).signing_set(t.f + 3).await?,
         t.candidate,
-        "the set that signs X + 4"
+        "the set that signs F + 3"
     );
     let signers = t.devnet.cmt(0).abci_signers().await?;
     assert_eq!(signers.after.source, abci::committee::SignerSource::Candidate, "{signers:?}");
@@ -64,7 +64,7 @@ async fn fallback_keys_sign_from_genesis_then_candidate_takes_over_at_h_plus_2()
 }
 
 /// An offline member is slashed every `missLimit` misses and released at `missReleaseLimit` (R),
-/// handing R + 2 to the fallback keys; a one-unit top-up at T retakes the seat for T + 3.
+/// while the signing set changes two heights after the full store that observes the release.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_up() -> Result<()> {
@@ -75,6 +75,9 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     let bond = t.bonds[offline - CANDIDATE_KEYS.start];
     let key = t.devnet.keys()[offline].pubkey();
     let release = t.params.miss_release_limit;
+    // Leave two release windows before the next full store to limit missed proposer rounds.
+    let stop_at = next_full_store(t.f).saturating_sub(2 * release);
+    t.devnet.wait_for_height(0, stop_at, WAIT).await?;
     let before = t.staking.bond(bond.id, BlockId::latest()).await?.effStake;
     assert_eq!(before, t.stake, "the offline member's stake before it stops");
 
@@ -125,7 +128,7 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
                 stake - t.params.miss_penalty(stake),
                 "the penalty at {h}, miss {count}"
             );
-            penalties.push((h, stake, now));
+            penalties.push(h);
         } else {
             assert_eq!(now, stake, "no penalty at {h}, miss {count}");
         }
@@ -142,21 +145,9 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     assert!(stake >= t.params.min_stake, "the release at {r} is the count's, not the stake's");
     eprintln!("penalties {penalties:?}; seat released in block {r} at stake {stake}");
 
-    for &(p, prior, lowered) in penalties.iter().filter(|&&(p, ..)| p < r) {
-        t.devnet.wait_for_height(0, p + 3, WAIT).await?;
-        let (prior, lower) = (t.params.power(prior)?, t.params.power(lowered)?);
-        let set = |power| reweighted(&t.candidate, key, power);
-        assert_eq!(
-            t.devnet.cmt(0).signing_set(p + 1).await?,
-            set(prior),
-            "the set that signs {p} + 1"
-        );
-        assert_eq!(
-            t.devnet.cmt(0).signing_set(p + 2).await?,
-            set(lower),
-            "the set that signs {p} + 2"
-        );
-        assert_eq!(updates_at(&t.devnet, p).await?, vec![(key, lower)], "the updates of {p}");
+    let f = next_full_store(r - 1); // A release during onBlockStart enters a store at R itself.
+    for &p in penalties.iter().filter(|&&p| p < f) {
+        assert!(updates_at(&t.devnet, p).await?.is_empty(), "no update at {p}");
     }
 
     let at_r = BlockId::number(r);
@@ -173,29 +164,30 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     assert_eq!(seat_word(at_r).await?, U256::ZERO, "the key's key-to-seat word at {r}");
     assert_eq!(t.staking.miss_count(bond.seat, at_r).await?, 0, "the released seat's count");
 
-    // R + 1, decided at R − 1, is still the candidate's.
-    let (height, total, members) = t.staking.snapshot(at_r).await?;
-    assert_eq!(height, U256::from(r), "the snapshot of R");
-    assert_eq!((total, members.len()), (t.stake * U256::from(3), 3), "the snapshot of R");
+    // Releasing a live seat leaves the stored candidate in place until F.
+    t.devnet.wait_for_height(0, f + 3, RUN_WAIT).await?;
+    let (height, total, members) = t.staking.snapshot(BlockId::number(f - 1)).await?;
+    assert_eq!(height, U256::from(f - 1));
+    assert_eq!((total, members.len()), (t.stake * U256::from(4), 4));
+    let (height, total, members) = t.staking.snapshot(BlockId::number(f)).await?;
+    assert_eq!(height, U256::from(f));
+    assert_eq!((total, members.len()), (t.stake * U256::from(3), 3));
     assert!(members.iter().all(|m| member_key(m).is_ok_and(|member| member != key)));
     assert!(total < t.minimum);
-    t.devnet.wait_for_height(0, r + 3, WAIT).await?;
-    let prior = t.params.power(t.staking.bond(bond.id, BlockId::number(r - 1)).await?.effStake)?;
-    let at_prior = reweighted(&t.candidate, key, prior);
-    assert_eq!(t.devnet.cmt(0).signing_set(r + 1).await?, at_prior, "the set that signs R + 1");
-    assert_eq!(t.devnet.cmt(0).signing_set(r + 2).await?, t.fallback, "the set that signs R + 2");
+    assert_eq!(t.devnet.cmt(0).signing_set(f + 1).await?, t.candidate);
+    assert_eq!(t.devnet.cmt(0).signing_set(f + 2).await?, t.fallback);
     assert_eq!(
-        updates_at(&t.devnet, r).await?,
+        updates_at(&t.devnet, f).await?,
         switch_updates(&t.devnet, None),
-        "the mode switch's one update list at R"
+        "the mode switch at the full store after release"
     );
     // The member still misses R + 1, but its key maps to no seat any more.
     assert!(!seat_missed(&t.devnet, r + 1, bond.seat).await?, "seat {} missed at R + 1", bond.seat);
     let signers = t.devnet.cmt(0).abci_signers().await?;
     assert_eq!(signers.after.fallback_reason, Some(FallbackReason::BelowMinTotalStake));
-    every_fallback_key_precommits(&t, r + 2).await?;
+    every_fallback_key_precommits(&t, f + 2).await?;
 
-    // T's snapshot was stored before the top-up; T + 1's holds the four bonds again.
+    // T retakes the live seat. The first full store strictly after T restores the candidate.
     let top_up = t.staking.top_up(&owner, bond.id, U256::from(1)).await?;
     let at_t = BlockId::number(top_up);
     let topped = stake + U256::from(1);
@@ -206,35 +198,28 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     assert_eq!(t.staking.miss_count(bond.seat, at_t).await?, 0, "the count at T");
     let (_, total, members) = t.staking.snapshot(at_t).await?;
     assert_eq!((total, members.len()), (t.stake * U256::from(3), 3), "the snapshot of T");
-    t.devnet.wait_for_height(0, top_up + 5, WAIT).await?;
-    let (height, total, members) = t.staking.snapshot(BlockId::number(top_up + 1)).await?;
-    assert_eq!(height, U256::from(top_up + 1), "the snapshot of T + 1");
-    assert_eq!(
-        (total, members.len()),
-        (t.stake * U256::from(3) + topped, 4),
-        "the snapshot of T + 1"
-    );
+    let f = next_full_store(top_up);
+    t.devnet.wait_for_height(0, f + 4, WAIT).await?;
+    let (height, total, members) = t.staking.snapshot(BlockId::number(f)).await?;
+    assert_eq!(height, U256::from(f));
+    assert_eq!((total, members.len()), (t.stake * U256::from(3) + topped, 4));
     assert!(total >= t.minimum);
 
     // The fallback keys' commits give the member no miss; the candidate's first commit does.
     let lower = t.params.power(topped)?;
-    assert_eq!(
-        t.devnet.cmt(0).signing_set(top_up + 2).await?,
-        t.fallback,
-        "the set that signs T + 2"
-    );
+    assert_eq!(t.devnet.cmt(0).signing_set(f + 1).await?, t.fallback);
     let back = reweighted(&t.candidate, key, lower);
-    assert_eq!(t.devnet.cmt(0).signing_set(top_up + 3).await?, back, "the set that signs T + 3");
+    assert_eq!(t.devnet.cmt(0).signing_set(f + 2).await?, back);
     let switch_back =
         reweighted(&switch_updates(&t.devnet, Some(t.params.power(t.stake)?)), key, lower);
-    assert_eq!(updates_at(&t.devnet, top_up + 1).await?, switch_back, "the update list at T + 1");
+    assert_eq!(updates_at(&t.devnet, f).await?, switch_back);
     let addresses = addresses(&t.devnet, CANDIDATE_KEYS.start..offline);
-    let signed = t.devnet.cmt(0).commit_signers(top_up + 3).await?;
+    let signed = t.devnet.cmt(0).commit_signers(f + 2).await?;
     ensure!(
         !signed.is_empty() && signed.iter().all(|a| addresses.contains(a)),
-        "T + 3 committed by {signed:?}, not the online candidate members {addresses:?}"
+        "F + 2 committed by {signed:?}, not the online candidate members {addresses:?}"
     );
-    for (h, count) in [(top_up + 3, 0), (top_up + 4, 1)] {
+    for (h, count) in [(f + 2, 0), (f + 3, 1)] {
         let counted = t.staking.miss_count(bond.seat, BlockId::number(h)).await?;
         assert_eq!(counted, count, "the count at {h}");
     }
@@ -254,26 +239,29 @@ async fn exit_below_min_total_stake_returns_to_fallback() -> Result<()> {
     let bond = t.bonds[leaving];
     let e = t.staking.request_exit(&staker(leaving), bond.id).await?;
     eprintln!("bond {} exited in block {e}", bond.id);
-    t.devnet.wait_for_height(0, e + 4, WAIT).await?;
+    let f = next_full_store(e);
+    t.devnet.wait_for_height(0, f + 3, WAIT).await?;
 
     assert_eq!(t.staking.seat_of_bond(bond.id, BlockId::number(e)).await?, None, "seat at E");
-    let (height, total, members) = t.staking.snapshot(BlockId::number(e + 1)).await?;
-    assert_eq!(height, U256::from(e + 1), "the snapshot of E + 1");
-    assert_eq!(total, t.stake * U256::from(3), "the total stake in the snapshot of E + 1");
-    assert_eq!(members.len(), 3, "the members in the snapshot of E + 1");
+    let (_, total, members) = t.staking.snapshot(BlockId::number(e)).await?;
+    assert_eq!((total, members.len()), (t.stake * U256::from(4), 4));
+    let (height, total, members) = t.staking.snapshot(BlockId::number(f)).await?;
+    assert_eq!(height, U256::from(f));
+    assert_eq!(total, t.stake * U256::from(3));
+    assert_eq!(members.len(), 3);
     assert!(total < t.minimum);
 
-    assert_eq!(t.devnet.cmt(0).signing_set(e + 2).await?, t.candidate, "the set that signs E + 2");
-    assert_eq!(t.devnet.cmt(0).signing_set(e + 3).await?, t.fallback, "the set that signs E + 3");
+    assert_eq!(t.devnet.cmt(0).signing_set(f + 1).await?, t.candidate);
+    assert_eq!(t.devnet.cmt(0).signing_set(f + 2).await?, t.fallback);
     assert_eq!(
-        updates_at(&t.devnet, e + 1).await?,
+        updates_at(&t.devnet, f).await?,
         switch_updates(&t.devnet, None),
-        "the mode switch's one update list at E + 1"
+        "the mode switch at the full store after exit"
     );
     let signers = t.devnet.cmt(0).abci_signers().await?;
     assert_eq!(signers.after.fallback_reason, Some(FallbackReason::BelowMinTotalStake));
 
-    every_fallback_key_precommits(&t, e + 3).await?;
+    every_fallback_key_precommits(&t, f + 2).await?;
     t.devnet.stop().await?;
     eprintln!("exit scenario done after {:?}", started.elapsed());
     Ok(())
@@ -313,12 +301,12 @@ async fn max_min_total_stake_forces_fallback() -> Result<()> {
     Ok(())
 }
 
-/// Boots the devnet and lets the candidate take over at X + 3, checking each step. The minimum
-/// is proved by an anchor before the registrations, so X + 1's snapshot is the first to reach it.
+/// Anchor the minimum before registration. The first full store after X decides F + 2.
 async fn take_over() -> Result<Takeover> {
     let devnet = Devnet::start(DevnetSpec {
         validators: VALIDATORS,
         fallback_keys: FALLBACK_KEYS.len(),
+        timeout_commit_ms: 250,
         ..Default::default()
     })
     .await?;
@@ -369,36 +357,36 @@ async fn take_over() -> Result<Takeover> {
         devnet.keys()[CANDIDATE_KEYS].iter().map(|key| (key.pubkey(), power)).collect();
     candidate.sort();
 
-    devnet.wait_for_height(0, x + 4, WAIT).await?;
-    let (_, total, _) = staking.snapshot(BlockId::number(x)).await?;
-    assert!(total < minimum, "the snapshot of X already reaches the minimum: {total}");
-    let (height, total, members) = staking.snapshot(BlockId::number(x + 1)).await?;
-    assert_eq!(height, U256::from(x + 1), "the snapshot of X + 1 is its own");
-    assert_eq!(total, stake * U256::from(4), "the total stake in the snapshot of X + 1");
+    let f = next_full_store(x);
+    devnet.wait_for_height(0, f + 3, WAIT).await?;
+    let (height, total, _) = staking.snapshot(BlockId::number(f - 1)).await?;
+    assert_eq!(height, U256::from(f - 1));
+    assert!(total < minimum, "the snapshot before F already reaches the minimum: {total}");
+    let (height, total, members) = staking.snapshot(BlockId::number(f)).await?;
+    assert_eq!(height, U256::from(f));
+    assert_eq!(total, stake * U256::from(4));
     let mut snapshot: Vec<_> =
         members.iter().map(|m| Ok((member_key(m)?, m.power))).collect::<Result<_>>()?;
     snapshot.sort();
-    assert_eq!(snapshot, candidate, "the members of the snapshot of X + 1");
+    assert_eq!(snapshot, candidate, "the members of the snapshot of F");
 
-    for h in 1..=x + 2 {
-        assert_eq!(devnet.cmt(0).signing_set(h).await?, fallback, "the fallback keys sign {h}");
-    }
-    for h in 1..=x {
-        assert_eq!(updates_at(&devnet, h).await?, vec![], "no update at {h}");
+    assert_eq!(devnet.cmt(0).signing_set(f + 1).await?, fallback);
+    for h in [x, f - 1] {
+        assert!(updates_at(&devnet, h).await?.is_empty(), "no update at {h}");
     }
     assert_eq!(
-        updates_at(&devnet, x + 1).await?,
+        updates_at(&devnet, f).await?,
         switch_updates(&devnet, Some(power)),
-        "the mode switch's one update list at X + 1"
+        "the mode switch at F"
     );
-    assert_eq!(devnet.cmt(0).signing_set(x + 3).await?, candidate, "the candidate signs X + 3");
+    assert_eq!(devnet.cmt(0).signing_set(f + 2).await?, candidate, "the candidate signs F + 2");
     let addresses = addresses(&devnet, CANDIDATE_KEYS);
-    let signed = devnet.cmt(0).commit_signers(x + 3).await?;
+    let signed = devnet.cmt(0).commit_signers(f + 2).await?;
     ensure!(
         !signed.is_empty() && signed.iter().all(|a| addresses.contains(a)),
-        "X + 3 committed by {signed:?}, not the candidate {addresses:?}"
+        "F + 2 committed by {signed:?}, not the candidate {addresses:?}"
     );
-    Ok(Takeover { devnet, staking, params, bonds, stake, minimum, fallback, candidate, x })
+    Ok(Takeover { devnet, staking, params, bonds, stake, minimum, fallback, candidate, f })
 }
 
 /// Waits until the commits from `from` on cover every fallback key and no other key.

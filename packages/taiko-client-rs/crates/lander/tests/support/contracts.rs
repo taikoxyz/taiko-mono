@@ -1,15 +1,15 @@
 //! Deploy the pinned real Inbox and the root-only `EtnaSignalService` L1 runs, without planting
 //! their storage.
 
-use abci::{ChainParams, ChainParamsExt, GenerationTiming, GenesisRecord, fallback::FallbackKeys};
+use abci::{ChainParams, ChainParamsExt, GenesisRecord, fallback::FallbackKeys};
 use alloy::{
     rpc::types::{TransactionReceipt, TransactionRequest},
-    signers::{SignerSync, local::PrivateKeySigner},
+    signers::local::PrivateKeySigner,
     sol,
     sol_types::{SolCall, SolConstructor},
 };
-use alloy_consensus::{Header, SignableTransaction, TxEnvelope};
-use alloy_eips::{BlockId, eip2718::Encodable2718};
+use alloy_consensus::Header;
+use alloy_eips::BlockId;
 use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_provider::{Provider, RootProvider};
 use anyhow::{Context, Result, ensure};
@@ -35,8 +35,6 @@ sol!(MockUnzenInbox, "../../crates/lander/tests/fixtures/contracts/MockUnzenInbo
 
 pub const L2_CHAIN_ID: u64 = 167001;
 /// Seconds.
-pub const FORCED_INCLUSION_DELAY: u64 = 3_600;
-/// Seconds.
 pub const MAX_ANCHOR_AGE: u64 = 7_200;
 /// Anvil's third development key: neither the lander nor the admin.
 pub const USER_KEY: &str = "5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a";
@@ -53,8 +51,6 @@ pub struct ContractFixture {
     pub admin: Address,
     pub params: ChainParams,
     pub genesis: GenesisRecord,
-    /// What `init` writes to slot 282.
-    pub timing: GenerationTiming,
     pub parent_header: Header,
     /// The signer-generated keys; they sign every block while `minTotalStake` stays at its
     /// maximum.
@@ -231,9 +227,6 @@ impl ContractFixture {
                     etnaStaking: params.staking,
                     l2ChainId: L2_CHAIN_ID,
                     maxBatchBlocks: 1000,
-                    forcedInclusionFeeInGwei: 1,
-                    forcedInclusionFeeDoubleThreshold: 50,
-                    protocolFeeRecipient: admin,
                     unsettledLimit: params.unsettled_limit,
                 },
             }
@@ -255,7 +248,6 @@ impl ContractFixture {
                 .collect(),
             // No candidate is ever usable: the fallback keys sign every block.
             minTotalStake: U256::MAX,
-            forcedInclusionDelay: U256::from(FORCED_INCLUSION_DELAY),
             maxAnchorAge: U256::from(MAX_ANCHOR_AGE),
         };
         let initialized = transact(
@@ -276,10 +268,6 @@ impl ContractFixture {
             genesis_hash: start_hash,
             genesis_state_root: start_root,
         };
-        let timing = GenerationTiming {
-            forced_inclusion_delay: FORCED_INCLUSION_DELAY,
-            max_anchor_age: MAX_ANCHOR_AGE,
-        };
         mine_l1_blocks(p, 3).await?;
         ensure!(Self::checkpoint_at(p, inbox).await? == (0, start_hash), "real proxy checkpoint");
         Ok(Self {
@@ -291,7 +279,6 @@ impl ContractFixture {
             admin,
             params,
             genesis,
-            timing,
             parent_header,
             fallback_keys,
             keys,
@@ -318,45 +305,6 @@ impl ContractFixture {
         )
         .await
         .map(drop)
-    }
-
-    pub async fn forced_inclusion_state(&self) -> Result<(u64, u64)> {
-        let state =
-            view(&self.anvil.provider, self.inbox, EtnaInbox::getForcedInclusionStateCall {}, None)
-                .await?;
-        Ok((state.head_.to(), state.tail_.to()))
-    }
-
-    /// Pays exactly the current fee from [`USER_KEY`]; returns the receipt, bytes and fee in wei.
-    pub async fn save_forced_inclusion(
-        &self,
-        payload: &[u8],
-    ) -> Result<(TransactionReceipt, Bytes, U256)> {
-        let p = &self.anvil.provider;
-        let fee_gwei =
-            view(p, self.inbox, EtnaInbox::getCurrentForcedInclusionFeeCall {}, None).await?;
-        let fee = U256::from(fee_gwei) * U256::from(1_000_000_000u64);
-        let signer: PrivateKeySigner = USER_KEY.parse()?;
-        let tx = alloy_consensus::TxEip1559 {
-            chain_id: p.get_chain_id().await?,
-            nonce: p.get_transaction_count(signer.address()).await?,
-            gas_limit: 1_000_000,
-            max_fee_per_gas: 20_000_000_000,
-            max_priority_fee_per_gas: 1_000_000_000,
-            to: alloy_primitives::TxKind::Call(self.inbox),
-            value: fee,
-            input: EtnaInbox::saveForcedInclusionCall { _tx: Bytes::copy_from_slice(payload) }
-                .abi_encode()
-                .into(),
-            access_list: Default::default(),
-        };
-        let signature = signer.sign_hash_sync(&tx.signature_hash())?;
-        let network = TxEnvelope::Eip1559(tx.into_signed(signature)).encoded_2718();
-        let hash = *p.send_raw_transaction(&network).await?.tx_hash();
-        let blob = Bytes::copy_from_slice(payload);
-        let saved = receipt(p, hash).await?;
-        ensure!(saved.status(), "saveForcedInclusion reverted: {hash}");
-        Ok((saved, blob, fee))
     }
 
     /// Sends from the Inbox owner; returns the L1 block that holds it.

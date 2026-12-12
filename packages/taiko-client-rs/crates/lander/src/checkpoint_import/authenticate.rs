@@ -145,7 +145,7 @@ where
         })
         .peekable();
     if landing.height == origin {
-        if landing.el_hash != origin_hash || landing.forced_cursor != state.forced_cursor {
+        if landing.el_hash != origin_hash {
             return Err(safety("selected origin landing contradicts fixed genesis"));
         }
         if let Some(frame) = blocks.next() {
@@ -384,18 +384,12 @@ where
     )?;
     state.last_height = landing.height;
     state.last_comet_hash = landing.comet_hash;
-    state.forced_cursor = landing.forced_cursor;
     // s + 1's LastCommit lists the set that signs s, the current set after s - 1.
     state.parent_signers = before.current.entries.clone();
     state.anchor = latest_anchor.expect("terminal block has anchor");
     // DATA-5.4-4, DATA-5.4-6.
     state.execution_floor =
         Some(abci::ExecutionFloor { number: landing.height, hash: state.parent.hash });
-    if state.forced_cursor < state.anchor.inbox.forced_inclusion_head ||
-        state.forced_cursor > state.anchor.inbox.forced_inclusion_tail
-    {
-        return Err(safety("landed FI cursor contradicts inherited authenticated queue bounds"));
-    }
     let fence = state.anchor.inbox.last_checkpoint_height;
     retained.retain(|h| h.number >= floor.min(fence));
     let fence_hash = state.anchor.inbox.last_checkpoint_hash;
@@ -486,7 +480,6 @@ async fn own_landing<L: L1Source + ?Sized>(
         fixed.recovery.is_none() &&
         (landing.parent_height != origin ||
             landing.generation != 0 ||
-            landing.forced_cursor != 0 ||
             landing.el_hash != fixed.origin_hash() ||
             !landing.comet_hash.is_zero())
     {
@@ -525,7 +518,6 @@ async fn read_landing<L: L1Source + ?Sized>(
         height: selected,
         parent_height: record.parent_height,
         generation: record.generation,
-        forced_cursor: record.forced_head,
         el_hash: record.el_hash,
         comet_hash: record.comet_hash,
     })
@@ -773,7 +765,7 @@ struct MetadataContext<'a> {
     bft_time: tendermint::Time,
 }
 
-/// Check timestamp, fixed rules and inherited metadata without executing transactions or FI.
+/// Check timestamp, fixed rules and inherited metadata without executing transactions.
 fn check_metadata(
     env: &abci::EtnaEnvelope,
     context: MetadataContext<'_>,
@@ -818,7 +810,7 @@ fn check_metadata(
     rules::check_anchor_freshness(
         env.block.header.timestamp,
         anchor.timestamp,
-        state.timing.max_anchor_age,
+        state.max_anchor_age,
     )
     .map_err(candidate)?;
     abci::app::check_execution_size(&env.block).map_err(candidate)?;
@@ -1186,12 +1178,11 @@ mod tests {
             recovery: None,
             inbox: fx.params.inbox,
             genesis: fx.snapshot.genesis.clone(),
-            timing: fx.timing.origin,
+            max_anchor_age: fx.timing.origin,
             last_height: 5,
             last_comet_hash: B256::ZERO,
             parent: parent_info(&fx.headers[&5], fx.headers[&4].timestamp).unwrap(),
             anchor: fx.anchors[&5].clone(),
-            forced_cursor: 0,
             val_state: fx.val_states[&5].clone(),
             parent_signers: fx.val_states[&4].current.entries.clone(),
             signers: abci::Signers::origin(&fx.origin_keys),
@@ -1229,6 +1220,11 @@ mod tests {
             matches!(check(&env, &anchor), Err(ContentFault::Rule(ref message)) if message.contains("nonce"))
         );
         env.block.header.nonce = alloy_primitives::B64::ZERO;
+        env.block.header.difficulty = U256::from(1);
+        assert!(
+            matches!(check(&env, &anchor), Err(ContentFault::Rule(ref message)) if message.contains("difficulty"))
+        );
+        env.block.header.difficulty = U256::ZERO;
         // Likewise extraData after its 13-byte prefix.
         let original = env.block.header.extra_data.clone();
         let mut longer = original.to_vec();

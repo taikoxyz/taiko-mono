@@ -74,6 +74,7 @@ func TestNewConfigFromCliContext(t *testing.T) {
 		assert.Equal(t, WatchMode(watchMode), c.WatchMode)
 		assert.Equal(t, eventName, c.EventName)
 		assert.Contains(t, c.IgnoredMsgHashes, common.HexToHash(ignoredMsgHash))
+		assert.Equal(t, 12*time.Second, c.BackOffRetryInterval)
 
 		c.OpenDBFunc = func() (db.DB, error) {
 			return &mock.DB{}, nil
@@ -114,6 +115,37 @@ func TestNewConfigFromCliContext(t *testing.T) {
 		"--" + flags.WatchMode.Name, watchMode,
 		"--" + flags.EventName.Name, eventName,
 		"--" + flags.IgnoredMsgHashes.Name, ignoredMsgHash,
+	}))
+}
+
+func TestNewConfigFromCliContext_BackOffRetryInterval(t *testing.T) {
+	app := setupApp()
+
+	app.Action = func(ctx *cli.Context) error {
+		c, err := NewConfigFromCliContext(ctx)
+		assert.Nil(t, err)
+		assert.Equal(t, 30*time.Second, c.BackOffRetryInterval)
+
+		return err
+	}
+
+	assert.Nil(t, app.Run([]string{
+		"TestNewConfigFromCliContext_BackOffRetryInterval",
+		"--" + flags.DatabaseUsername.Name, "dbuser",
+		"--" + flags.DatabasePassword.Name, "dbpass",
+		"--" + flags.DatabaseHost.Name, "dbhost",
+		"--" + flags.DatabaseName.Name, "dbname",
+		"--" + flags.QueueUsername.Name, "queuename",
+		"--" + flags.QueuePassword.Name, "queuepassword",
+		"--" + flags.QueueHost.Name, "queuehost",
+		"--" + flags.QueuePort.Name, "5555",
+		"--" + flags.SrcRPCUrl.Name, "srcRpcUrl",
+		"--" + flags.DestRPCUrl.Name, "destRpcUrl",
+		"--" + flags.DestBridgeAddress.Name, destBridgeAddr,
+		"--" + flags.SrcBridgeAddress.Name, srcBridgeAddr,
+		"--" + flags.SrcTaikoAddress.Name, srcTaikoAddr,
+		"--" + flags.EventName.Name, eventName,
+		"--" + flags.BackOffRetryInterval.Name, "30",
 	}))
 }
 

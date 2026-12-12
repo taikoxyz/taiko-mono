@@ -1,7 +1,4 @@
 //! Conversion between Engine API execution payloads and [`ExecutionBlock`]s. No I/O.
-//!
-//! The header is rebuilt exactly as alethia-reth's block assembler and `newPayload` validator
-//! do; the zk gas travels as `blockValue` / `headerDifficulty`.
 
 use alloy_consensus::{
     EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH, Header, constants::MAXIMUM_EXTRA_DATA_SIZE,
@@ -14,13 +11,9 @@ use alloy_rpc_types_engine::{ExecutionPayloadV1, ExecutionPayloadV2, ExecutionPa
 use super::EngineError;
 use crate::envelope::ExecutionBlock;
 
-/// Rebuilds the Etna block an `engine_getPayloadV5` payload describes.
-///
-/// `zk_gas` is the payload's `blockValue` (the header `difficulty`); the Etna constants fill
-/// the remaining fields. The rebuilt header must hash to the payload's `blockHash`.
+/// Rebuilds an Etna header with zero difficulty and verifies the payload hash.
 pub fn block_from_payload(
     p: &ExecutionPayloadV3,
-    zk_gas: U256,
     parent_beacon_block_root: B256,
 ) -> Result<ExecutionBlock, EngineError> {
     let ExecutionPayloadV3 {
@@ -39,7 +32,6 @@ pub fn block_from_payload(
     }
     let base_fee = u64::try_from(v1.base_fee_per_gas)
         .map_err(|_| EngineError::BaseFeeOverflow(v1.base_fee_per_gas))?;
-    check_zk_gas(zk_gas)?;
     check_extra_data(&v1.extra_data)?;
 
     let header = Header {
@@ -52,7 +44,7 @@ pub fn block_from_payload(
         transactions_root: ordered_trie_root_encoded(&v1.transactions),
         receipts_root: v1.receipts_root,
         logs_bloom: v1.logs_bloom,
-        difficulty: zk_gas,
+        difficulty: U256::ZERO,
         number: v1.block_number,
         gas_limit: v1.gas_limit,
         gas_used: v1.gas_used,
@@ -74,14 +66,11 @@ pub fn block_from_payload(
     Ok(ExecutionBlock { header, transactions: v1.transactions.clone() })
 }
 
-/// Splits an Etna block into its `engine_newPayloadV4` inputs: the payload, the
-/// `headerDifficulty` (zk gas) and the `parentBeaconBlockRoot`.
+/// Extracts the execution payload and parent beacon block root for `engine_newPayloadV4`.
 ///
 /// Rejects any header [`block_from_payload`] could not have produced, except for
 /// `block_access_list_hash` and `slot_number`, which [`crate::rules::check_fixed_fields`] checks.
-pub fn payload_from_block(
-    b: &ExecutionBlock,
-) -> Result<(ExecutionPayloadV3, u64, B256), EngineError> {
+pub fn payload_from_block(b: &ExecutionBlock) -> Result<(ExecutionPayloadV3, B256), EngineError> {
     let h = &b.header;
     let root =
         h.parent_beacon_block_root.ok_or(EngineError::NotEtnaShaped("parent_beacon_block_root"))?;
@@ -97,7 +86,7 @@ pub fn payload_from_block(
         h.transactions_root == ordered_trie_root_encoded(&b.transactions),
     )?;
     check_extra_data(&h.extra_data)?;
-    let difficulty = check_zk_gas(h.difficulty)?;
+    etna_field("difficulty", h.difficulty.is_zero())?;
 
     let payload = ExecutionPayloadV3 {
         payload_inner: ExecutionPayloadV2 {
@@ -122,17 +111,12 @@ pub fn payload_from_block(
         blob_gas_used: 0,
         excess_blob_gas: 0,
     };
-    Ok((payload, difficulty, root))
+    Ok((payload, root))
 }
 
 /// `Ok` iff `ok`, else [`EngineError::NotEtnaShaped`] naming `field`.
 fn etna_field(field: &'static str, ok: bool) -> Result<(), EngineError> {
     if ok { Ok(()) } else { Err(EngineError::NotEtnaShaped(field)) }
-}
-
-/// Narrows a zk gas to the `u64` `headerDifficulty` of `engine_newPayloadV4`.
-fn check_zk_gas(zk_gas: U256) -> Result<u64, EngineError> {
-    u64::try_from(zk_gas).map_err(|_| EngineError::DifficultyOverflow(zk_gas))
 }
 
 /// Rejects an `extraData` longer than the EL's 32-byte cap.
@@ -157,7 +141,6 @@ mod tests {
 
     struct Golden {
         payload: ExecutionPayloadV3,
-        zk_gas: U256,
         root: B256,
     }
 
@@ -165,12 +148,11 @@ mod tests {
         let v: Value = serde_json::from_str(GOLDEN).expect("fixture is JSON");
         Golden {
             payload: serde_json::from_value(v["executionPayload"].clone()).expect("payload"),
-            zk_gas: serde_json::from_value(v["blockValue"].clone()).expect("blockValue"),
             root: serde_json::from_value(v["parentBeaconBlockRoot"].clone()).expect("root"),
         }
     }
 
-    /// An Etna-shaped block with two opaque transactions and nonzero zk gas.
+    /// An Etna-shaped block with two opaque transactions.
     fn etna_block() -> ExecutionBlock {
         let transactions = vec![bytes!("02f801aa"), Bytes::from(vec![0x7f; 300])];
         let header = Header {
@@ -183,7 +165,7 @@ mod tests {
             transactions_root: ordered_trie_root_encoded(&transactions),
             receipts_root: B256::repeat_byte(0x05),
             logs_bloom: Bloom::repeat_byte(0x06),
-            difficulty: U256::from(987_654u64),
+            difficulty: U256::ZERO,
             number: 42,
             gas_limit: 45_000_000,
             gas_used: 63_000,
@@ -208,11 +190,11 @@ mod tests {
     #[test]
     fn golden_alethia_reth_payload_reproduces_its_block_hash() {
         let g = golden();
-        let block = block_from_payload(&g.payload, g.zk_gas, g.root).expect("golden converts");
+        let block = block_from_payload(&g.payload, g.root).expect("golden converts");
 
         let h = &block.header;
         assert_eq!(h.hash_slow(), g.payload.payload_inner.payload_inner.block_hash);
-        assert_eq!(h.difficulty, U256::from(0x3b538u64));
+        assert_eq!(h.difficulty, U256::ZERO);
         assert_eq!(h.transactions_root, GOLDEN_TX_ROOT);
         assert_eq!(h.parent_beacon_block_root, Some(g.root));
         assert_eq!(h.requests_hash, Some(EMPTY_REQUESTS_HASH));
@@ -223,28 +205,25 @@ mod tests {
     #[test]
     fn golden_payload_round_trips_through_the_block() {
         let g = golden();
-        let block = block_from_payload(&g.payload, g.zk_gas, g.root).expect("golden converts");
-        let (payload, difficulty, root) = payload_from_block(&block).expect("block converts");
+        let block = block_from_payload(&g.payload, g.root).expect("golden converts");
+        let (payload, root) = payload_from_block(&block).expect("block converts");
         assert_eq!(payload, g.payload);
-        assert_eq!(U256::from(difficulty), g.zk_gas);
         assert_eq!(root, g.root);
     }
 
     #[test]
     fn block_round_trips_through_the_payload() {
         let block = etna_block();
-        let (payload, difficulty, root) = payload_from_block(&block).expect("block converts");
+        let (payload, root) = payload_from_block(&block).expect("block converts");
 
         let inner = &payload.payload_inner.payload_inner;
         assert_eq!(inner.block_hash, block.header.hash_slow());
         assert_eq!(inner.transactions, block.transactions);
         assert!(payload.payload_inner.withdrawals.is_empty());
         assert_eq!((payload.blob_gas_used, payload.excess_blob_gas), (0, 0));
-        assert_eq!(difficulty, 987_654);
         assert_eq!(root, B256::repeat_byte(0x5a));
 
-        let rebuilt =
-            block_from_payload(&payload, U256::from(difficulty), root).expect("payload converts");
+        let rebuilt = block_from_payload(&payload, root).expect("payload converts");
         assert_eq!(rebuilt, block);
     }
 
@@ -253,9 +232,8 @@ mod tests {
         let mut block = etna_block();
         block.transactions.clear();
         block.header.transactions_root = EMPTY_ROOT_HASH;
-        block.header.difficulty = U256::ZERO;
-        let (payload, difficulty, root) = payload_from_block(&block).expect("block converts");
-        assert_eq!(block_from_payload(&payload, U256::from(difficulty), root), Ok(block));
+        let (payload, root) = payload_from_block(&block).expect("block converts");
+        assert_eq!(block_from_payload(&payload, root), Ok(block));
     }
 
     #[test]
@@ -265,7 +243,7 @@ mod tests {
         let mut payload = g.payload;
         payload.payload_inner.payload_inner.block_hash = B256::repeat_byte(0xee);
         assert_eq!(
-            block_from_payload(&payload, g.zk_gas, g.root),
+            block_from_payload(&payload, g.root),
             Err(EngineError::BlockHashMismatch {
                 expected: B256::repeat_byte(0xee),
                 computed: real
@@ -274,11 +252,9 @@ mod tests {
     }
 
     #[test]
-    fn zk_gas_and_root_are_bound_by_the_block_hash() {
+    fn root_is_bound_by_the_block_hash() {
         let g = golden();
-        let wrong_gas = block_from_payload(&g.payload, g.zk_gas + U256::from(1), g.root);
-        assert!(matches!(wrong_gas, Err(EngineError::BlockHashMismatch { .. })), "{wrong_gas:?}");
-        let wrong_root = block_from_payload(&g.payload, g.zk_gas, B256::repeat_byte(0x5b));
+        let wrong_root = block_from_payload(&g.payload, B256::repeat_byte(0x5b));
         assert!(matches!(wrong_root, Err(EngineError::BlockHashMismatch { .. })), "{wrong_root:?}");
     }
 
@@ -287,10 +263,7 @@ mod tests {
         let g = golden();
         let mut payload = g.payload;
         payload.payload_inner.withdrawals = vec![withdrawal(), withdrawal()];
-        assert_eq!(
-            block_from_payload(&payload, g.zk_gas, g.root),
-            Err(EngineError::Withdrawals(2))
-        );
+        assert_eq!(block_from_payload(&payload, g.root), Err(EngineError::Withdrawals(2)));
     }
 
     #[test]
@@ -301,7 +274,7 @@ mod tests {
             payload.blob_gas_used = used;
             payload.excess_blob_gas = excess;
             assert_eq!(
-                block_from_payload(&payload, g.zk_gas, g.root),
+                block_from_payload(&payload, g.root),
                 Err(EngineError::BlobGas { blob_gas_used: used, excess_blob_gas: excess })
             );
         }
@@ -313,35 +286,14 @@ mod tests {
         let mut payload = g.payload;
         let fee = U256::from(u64::MAX) + U256::from(1);
         payload.payload_inner.payload_inner.base_fee_per_gas = fee;
-        assert_eq!(
-            block_from_payload(&payload, g.zk_gas, g.root),
-            Err(EngineError::BaseFeeOverflow(fee))
-        );
-    }
-
-    #[test]
-    fn difficulty_over_u64_is_rejected() {
-        let too_big = U256::from(u64::MAX) + U256::from(1);
-
-        let mut block = etna_block();
-        block.header.difficulty = too_big;
-        assert_eq!(payload_from_block(&block), Err(EngineError::DifficultyOverflow(too_big)));
-
-        let g = golden();
-        assert_eq!(
-            block_from_payload(&g.payload, too_big, g.root),
-            Err(EngineError::DifficultyOverflow(too_big))
-        );
-
-        let mut max = etna_block();
-        max.header.difficulty = U256::from(u64::MAX);
-        assert_eq!(payload_from_block(&max).map(|(_, d, _)| d), Ok(u64::MAX));
+        assert_eq!(block_from_payload(&payload, g.root), Err(EngineError::BaseFeeOverflow(fee)));
     }
 
     #[test]
     fn non_etna_headers_are_rejected() {
         type Mutation = fn(&mut Header);
-        let cases: [(&str, Mutation); 13] = [
+        let cases: [(&str, Mutation); 14] = [
+            ("difficulty", |h| h.difficulty = U256::from(1)),
             ("parent_beacon_block_root", |h| h.parent_beacon_block_root = None),
             ("requests_hash", |h| h.requests_hash = None),
             ("requests_hash", |h| h.requests_hash = Some(B256::repeat_byte(0x01))),

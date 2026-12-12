@@ -6,7 +6,7 @@ use abci::{
     fallback::{FallbackKeys, fetch_fallback_keys},
     l1::{
         header::RawL1Header,
-        layout::{inbox, word_u48, word_u64},
+        layout::{inbox, word_u48},
         mpt::{verify_account_absence, verify_account_witness},
         source::{L1Source as AnchorSource, RpcL1Source},
         witness::{WitnessError, verify_anchor_witness, verify_genesis_inbox},
@@ -602,8 +602,7 @@ pub(crate) async fn verify_start_checkpoint<L: AnchorSource + ?Sized>(
     Ok(())
 }
 
-/// Fixed Inbox slots of the start, configuration, generation 0's origin, checkpoint and forced
-/// inclusion head/tail. Not slot 282: timing comes from the origin record.
+/// Prove the deployment, generation 0 origin and checkpoint. Read maxAnchorAge from the origin.
 pub fn snapshot_slots() -> Vec<B256> {
     let mut slots = inbox::genesis_slots();
     slots.extend(inbox::anchor_slots());
@@ -685,7 +684,6 @@ pub(crate) fn decode_snapshot(
             "snapshot packed checkpoint height sets reserved bits".into(),
         ));
     }
-    let head_tail = word(inbox::FORCED_INCLUSION_HEAD_TAIL);
     let generation = word_u48(word(inbox::RECOVERY_GENERATION), 0);
     // Slot 285 record. A landing may end at any height, so only the Etna start bounds it.
     let record = inbox::LandingRecord::decode(
@@ -693,22 +691,10 @@ pub(crate) fn decode_snapshot(
             .map(|slot| storage.get(slot).expect("verified landing slot")),
     )
     .filter(|record| {
-        head_tail >> 96 == U256::ZERO &&
-            height >= genesis.genesis_height &&
+        record.valid_at(height, genesis.genesis_height) &&
             record.el_hash == B256::from(word(inbox::LAST_CHECKPOINT_HASH)) &&
             record.generation <= generation &&
-            record.forced_head == word_u48(head_tail, 0) &&
-            if height == genesis.genesis_height {
-                record.parent_height == height &&
-                    record.generation == 0 &&
-                    record.forced_head == 0 &&
-                    record.el_hash == genesis.genesis_hash &&
-                    record.comet_hash.is_zero()
-            } else {
-                genesis.genesis_height <= record.parent_height &&
-                    record.parent_height < height &&
-                    !record.comet_hash.is_zero()
-            }
+            (height != genesis.genesis_height || record.el_hash == genesis.genesis_hash)
     })
     .ok_or_else(|| LanderError::Safety("invalid checkpoint landing record".into()))?;
     Ok(LandingSnapshot {
@@ -719,12 +705,10 @@ pub(crate) fn decode_snapshot(
         inbox: params.inbox,
         recovery: None,
         recovery_witness: None,
-        generation: word_u64(word(inbox::RECOVERY_GENERATION), 0),
-        checkpoint_height: word_u64(word(inbox::LAST_CHECKPOINT_HEIGHT), 0),
+        generation,
+        checkpoint_height: height,
         checkpoint_hash: word(inbox::LAST_CHECKPOINT_HASH).into(),
         checkpoint_comet_hash: record.comet_hash,
-        forced_inclusion_head: word_u48(head_tail, 0),
-        forced_inclusion_tail: word_u48(head_tail, 48),
         config_hash: genesis.config_hash,
         genesis,
         l1_header: raw,
@@ -809,8 +793,7 @@ pub(crate) fn verify_checkpoint_anchor(
     Ok(anchor)
 }
 
-/// The current generation's authenticated origin record. Generation 0's record out of the timing
-/// bounds is `Configuration`; a recovery origin was checked when its evidence was verified.
+/// Generation zero must satisfy the minimum anchor age. Recovery verifies it with the origin proof.
 pub(crate) fn snapshot_origin(snapshot: &LandingSnapshot) -> Result<OriginRecord> {
     match &snapshot.recovery {
         Some(origin) => Ok(OriginRecord {
@@ -818,7 +801,7 @@ pub(crate) fn snapshot_origin(snapshot: &LandingSnapshot) -> Result<OriginRecord
             l1_number: origin.l1_number,
             l1_timestamp: origin.l1_timestamp,
             fallback_keys_hash: origin.fallback_keys_hash,
-            timing: origin.timing,
+            max_anchor_age: origin.max_anchor_age,
         }),
         None if snapshot.generation == 0 => {
             let root = snapshot.l1_header.state_root();
@@ -828,11 +811,11 @@ pub(crate) fn snapshot_origin(snapshot: &LandingSnapshot) -> Result<OriginRecord
             let genesis_proof = project_witness(&snapshot.inbox_witness, &inbox::genesis_slots());
             let (_, _, origin) = verify_genesis_inbox(root, &genesis_proof, snapshot.inbox)
                 .map_err(|e| LanderError::Safety(format!("snapshot genesis proof: {e}")))?;
-            if !origin.timing.is_valid() {
+            if origin.max_anchor_age < abci::MIN_MAX_ANCHOR_AGE {
                 return Err(LanderError::Configuration(format!(
-                    "generation 0's origin record holds forced inclusion delay {} s and maximum \
-                     anchor age {} s; the delay must be positive and the age at least 1152 s",
-                    origin.timing.forced_inclusion_delay, origin.timing.max_anchor_age
+                    "generation 0 maxAnchorAge is {} s, below the {} s minimum",
+                    origin.max_anchor_age,
+                    abci::MIN_MAX_ANCHOR_AGE
                 )));
             }
             Ok(origin)
@@ -996,8 +979,7 @@ pub fn authenticate_snapshot(snapshot: &LandingSnapshot, params: &ChainParams) -
                 origin.l1_number > snapshot.l1_block_number ||
                 (origin.height == snapshot.checkpoint_height &&
                     (origin.el_hash != snapshot.checkpoint_hash ||
-                        origin.comet_hash != snapshot.checkpoint_comet_hash ||
-                        origin.forced_cursor != snapshot.forced_inclusion_head))
+                        origin.comet_hash != snapshot.checkpoint_comet_hash))
             {
                 return Err(LanderError::Safety(
                     "snapshot contradicts authenticated recovery origin".into(),

@@ -11,11 +11,9 @@ use crate::{
     test_utils::{EngineCall, Fixture, MockEngine, MockL1},
 };
 
-mod admission_cache;
 mod execution_recovery;
 mod finalize;
 mod handle;
-mod hot_cold;
 mod info;
 mod init;
 mod metrics;

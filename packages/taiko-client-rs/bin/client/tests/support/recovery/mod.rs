@@ -172,13 +172,13 @@ impl Commands {
             archive: None,
         })
     }
-    pub fn lander_prefix(key: &Path) -> Vec<String> {
+    fn lander_prefix(key: &Path, max_blocks: u64) -> Vec<String> {
         [
             "lander",
             "--signing-key",
             &key.display().to_string(),
             "--max-blocks",
-            "6",
+            &max_blocks.to_string(),
             "--poll.interval",
             "100",
             "--confirmations",
@@ -189,49 +189,27 @@ impl Commands {
         .map(String::from)
         .to_vec()
     }
-    pub fn old_lander(&self, f: &ContractFixture, c: &CmtClient) -> Result<Process> {
-        self.lander_with_execution(f, c, &f.l2.http, &f.l2.auth)
-    }
-
-    pub fn lander_with_execution(
-        &self,
-        f: &ContractFixture,
-        c: &CmtClient,
-        http: &url::Url,
-        auth: &url::Url,
-    ) -> Result<Process> {
-        let args = self.lander_args(f, c, http, auth);
+    pub fn start_lander(&self, c: &CmtClient, http: &url::Url) -> Result<Process> {
+        let args = self.lander_args(c.url().as_str(), http, 6);
         Process::spawn(Path::new(CLIENT), &args, self.dir.path().join("original-lander.log"))
     }
     /// Lands exactly `height` in one batch (`lander --land-to`) and waits for the process to exit.
-    pub async fn land_to(&self, f: &ContractFixture, c: &CmtClient, height: u64) -> Result<()> {
-        let mut args = self.lander_args(f, c, &f.l2.http, &f.l2.auth);
-        let cap = args.iter().position(|arg| arg == "--max-blocks").context("lander batch cap")?;
-        args[cap + 1] = "64".into();
+    pub async fn land_to(&self, c: &CmtClient, height: u64) -> Result<()> {
+        let mut args = self.lander_args(c.url().as_str(), &self.l2_http, height);
         args.extend(["--land-to".into(), height.to_string()]);
         let log = self.dir.path().join(format!("land-to-{height}.log"));
         Process::spawn(Path::new(CLIENT), &args, log)?.completed().await?;
         Ok(())
     }
-    fn lander_args(
-        &self,
-        f: &ContractFixture,
-        c: &CmtClient,
-        http: &url::Url,
-        auth: &url::Url,
-    ) -> Vec<String> {
-        let mut args = Self::lander_prefix(&self.key);
+    fn lander_args(&self, comet: &str, http: &Url, max_blocks: u64) -> Vec<String> {
+        let mut args = Self::lander_prefix(&self.key, max_blocks);
         args.extend([
             "--l1.http".into(),
-            f.anvil.http.to_string(),
+            self.l1_http.to_string(),
             "--l2.http".into(),
             http.to_string(),
-            "--l2.auth".into(),
-            auth.to_string(),
-            "--jwt.secret".into(),
-            self.jwt.display().to_string(),
             "--comet.http".into(),
-            c.url().to_string(),
+            comet.into(),
             "--chain-config".into(),
             self.chain.display().to_string(),
         ]);
@@ -367,14 +345,7 @@ impl Commands {
         };
         let lander = if self.lander {
             let rpc = config["rpc"]["laddr"].as_str().context("installed rpc.laddr")?;
-            let mut args = Self::lander_prefix(&self.key);
-            args.extend(self.endpoints());
-            for (flag, value) in [
-                ("--chain-config", self.chain.display().to_string()),
-                ("--comet.http", rpc.replace("tcp://", "http://")),
-            ] {
-                args.extend([flag.into(), value]);
-            }
+            let args = self.lander_args(&rpc.replace("tcp://", "http://"), &self.l2_http, 6);
             Some(Process::spawn(Path::new(CLIENT), &args, log("lander"))?)
         } else {
             None
@@ -450,17 +421,8 @@ pub fn snapshot(dirs: &[&Path]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
 }
 
 pub async fn recover_and_finalize(f: &ContractFixture, generation: u64, c: u64) -> Result<()> {
-    recover_with_lists(f, generation, c, vec![]).await
-}
-
-pub async fn recover_with_lists(
-    f: &ContractFixture,
-    generation: u64,
-    c: u64,
-    fi_to_clear: Vec<U256>,
-) -> Result<()> {
     let p = &f.anvil.provider;
-    let (owner, call) = recover_call(f, generation, c, fi_to_clear).await?;
+    let (owner, call) = recover_call(f, generation, c).await?;
     transact(p, owner, f.inbox, call).await?;
     mine_l1_blocks(p, 3).await?;
     Ok(())
@@ -471,7 +433,6 @@ pub async fn recover_call(
     f: &ContractFixture,
     generation: u64,
     c: u64,
-    fi_to_clear: Vec<U256>,
 ) -> Result<(alloy_primitives::Address, Vec<u8>)> {
     let p = &f.anvil.provider;
     let nonce = view(p, f.inbox, EtnaInbox::recoveryNonceCall {}, None).await?;
@@ -483,7 +444,6 @@ pub async fn recover_call(
         _expectedC: U256::from(c),
         _expectedRecoveryNonce: nonce,
         _validUntil: U256::from(now + 3600),
-        _fiToClear: fi_to_clear,
         _rules: U48::ZERO,
     }
     .abi_encode();

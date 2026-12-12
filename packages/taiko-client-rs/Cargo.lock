@@ -21,8 +21,6 @@ dependencies = [
  "anyhow",
  "async-trait",
  "etna-core",
- "flate2",
- "futures",
  "k256",
  "libc",
  "once_cell",
@@ -79,7 +77,7 @@ dependencies = [
 [[package]]
 name = "alethia-reth-chainspec"
 version = "1.5.1"
-source = "git+https://github.com/taikoxyz/alethia-reth?rev=7811db14abd555119b006b09d17ad8bd4f8a8747#7811db14abd555119b006b09d17ad8bd4f8a8747"
+source = "git+https://github.com/taikoxyz/alethia-reth?rev=314b17a945db874057ec8d57039762071a52d82e#314b17a945db874057ec8d57039762071a52d82e"
 dependencies = [
  "alethia-reth-primitives",
  "alloy-chains",
@@ -102,7 +100,7 @@ dependencies = [
 [[package]]
 name = "alethia-reth-consensus"
 version = "1.5.1"
-source = "git+https://github.com/taikoxyz/alethia-reth?rev=7811db14abd555119b006b09d17ad8bd4f8a8747#7811db14abd555119b006b09d17ad8bd4f8a8747"
+source = "git+https://github.com/taikoxyz/alethia-reth?rev=314b17a945db874057ec8d57039762071a52d82e#314b17a945db874057ec8d57039762071a52d82e"
 dependencies = [
  "alethia-reth-primitives",
  "alloy-consensus",
@@ -114,7 +112,7 @@ dependencies = [
 [[package]]
 name = "alethia-reth-primitives"
 version = "1.5.1"
-source = "git+https://github.com/taikoxyz/alethia-reth?rev=7811db14abd555119b006b09d17ad8bd4f8a8747#7811db14abd555119b006b09d17ad8bd4f8a8747"
+source = "git+https://github.com/taikoxyz/alethia-reth?rev=314b17a945db874057ec8d57039762071a52d82e#314b17a945db874057ec8d57039762071a52d82e"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
@@ -134,15 +132,6 @@ dependencies = [
  "serde_with",
  "sha2 0.10.9",
  "tracing",
-]
-
-[[package]]
-name = "alethia-reth-rpc-types"
-version = "1.5.1"
-source = "git+https://github.com/taikoxyz/alethia-reth?rev=7811db14abd555119b006b09d17ad8bd4f8a8747#7811db14abd555119b006b09d17ad8bd4f8a8747"
-dependencies = [
- "alloy-primitives",
- "serde",
 ]
 
 [[package]]
@@ -2491,25 +2480,18 @@ dependencies = [
  "alloy-rpc-client",
  "alloy-rpc-types",
  "alloy-rpc-types-engine",
- "alloy-signer",
- "alloy-signer-local",
  "alloy-sol-types",
  "alloy-transport",
  "anyhow",
  "async-trait",
  "bindings",
  "event-scanner",
- "flate2",
  "once_cell",
  "prometheus",
  "protocol",
  "rpc",
- "secp256k1 0.30.0",
  "serde",
  "serde_json",
- "serial_test",
- "test-context",
- "test-harness",
  "test-log",
  "thiserror 2.0.18",
  "tokio",
@@ -3948,7 +3930,6 @@ name = "lander"
 version = "2.4.0"
 dependencies = [
  "abci",
- "alethia-reth-primitives",
  "alloy",
  "alloy-consensus",
  "alloy-eips",
@@ -6656,9 +6637,7 @@ name = "rpc"
 version = "2.4.0"
 dependencies = [
  "alethia-reth-primitives",
- "alethia-reth-rpc-types",
  "alloy",
- "alloy-consensus",
  "alloy-eips",
  "alloy-primitives",
  "alloy-provider",
@@ -7190,31 +7169,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serial_test"
-version = "3.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "699f4197115b8a7e7ff19c9a315a4bd6fffec26cc4626ef45ecaea389e081c6d"
-dependencies = [
- "futures-executor",
- "futures-util",
- "log",
- "once_cell",
- "parking_lot",
- "serial_test_derive",
-]
-
-[[package]]
-name = "serial_test_derive"
-version = "3.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94e153fc76e1c6a068703d6d29c508a0b15c061c4b7e43da59cc097bc342673c"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
 name = "sha1"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7676,27 +7630,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "test-context"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6676ab8513edfd2601a108621103fdb45cac9098305ca25ec93f7023b06b05d9"
-dependencies = [
- "futures",
- "test-context-macros",
-]
-
-[[package]]
-name = "test-context-macros"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78ea17a2dc368aeca6f554343ced1b1e31f76d63683fa8016e5844bd7a5144a1"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
 name = "test-harness"
 version = "2.4.0"
 dependencies = [
@@ -7709,7 +7642,6 @@ dependencies = [
  "alloy-provider",
  "alloy-trie",
  "anyhow",
- "async-trait",
  "base64",
  "ed25519-dalek",
  "k256",
