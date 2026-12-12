@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.10.0](https://github.com/taikoxyz/taiko-mono/compare/taiko-alethia-client-v2.9.0...taiko-alethia-client-v2.10.0) (2026-12-12)
+
+
+### Features
+
+* **formal:** verify derivation and zk-gas conformance ([#22499](https://github.com/taikoxyz/taiko-mono/issues/22499)) ([d156198](https://github.com/taikoxyz/taiko-mono/commit/d1561987978bcfaa3abbc46d22495483b55925f6))
+* **taiko-client:** remove the --prover.zkOnlyProofs proof mode ([#22489](https://github.com/taikoxyz/taiko-mono/issues/22489)) ([adbfaf8](https://github.com/taikoxyz/taiko-mono/commit/adbfaf8f4b5997ba0a1b762aa5ca06bcac976a52))
+
+
+### Bug Fixes
+
+* **taiko-client:** reject a zero zkVM proof batch size ([#22503](https://github.com/taikoxyz/taiko-mono/issues/22503)) ([b98a258](https://github.com/taikoxyz/taiko-mono/commit/b98a2580dc22b7324129818b18014a47a9d1fa9b))
+* **taiko-client:** return ErrEmptyProof instead of panicking on an empty raiko proof ([#22485](https://github.com/taikoxyz/taiko-mono/issues/22485)) ([e6a9583](https://github.com/taikoxyz/taiko-mono/commit/e6a9583d65a4bca77f2b7f8b25d8c5f25d165b46))
+
+
+### Chores
+
+* **taiko-client:** treat failed and cancelled raiko tasks as errors ([#22486](https://github.com/taikoxyz/taiko-mono/issues/22486)) ([912af39](https://github.com/taikoxyz/taiko-mono/commit/912af396b694ac849cad9ace5dead8cbdd33dd96))
+
+
+### Tests
+
+* **formal:** publish Lean derivation vectors ([#22495](https://github.com/taikoxyz/taiko-mono/issues/22495)) ([a57fcea](https://github.com/taikoxyz/taiko-mono/commit/a57fcea90c20f35b2d04d2254f6c0369402db816))
+
 ## [2.9.0](https://github.com/taikoxyz/taiko-mono/compare/taiko-alethia-client-v2.8.0...taiko-alethia-client-v2.9.0) (2026-12-01)
 
 
