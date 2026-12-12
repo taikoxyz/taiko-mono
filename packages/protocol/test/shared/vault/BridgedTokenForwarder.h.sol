@@ -442,6 +442,34 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
         }
         return false;
     }
+
+    /// @dev The selectors of the functions of the contract whose artifact is at `_artifactPath`,
+    /// computed from the signatures the compiler wrote down.
+    function _selectorsIn(string memory _artifactPath)
+        internal
+        view
+        returns (bytes4[] memory selectors_)
+    {
+        string memory artifact = vm.readFile(_artifactPath);
+        string[] memory signatures = vm.parseJsonKeys(artifact, ".methodIdentifiers");
+        selectors_ = new bytes4[](signatures.length);
+        for (uint256 i; i < signatures.length; ++i) {
+            selectors_[i] = bytes4(keccak256(bytes(signatures[i])));
+        }
+    }
+
+    /// @dev The selectors of the functions of the contract deployed at `_contract`. Its artifact is
+    /// looked up by its code, wherever the profile in use puts artifacts.
+    function _selectorsOf(address _contract) internal view returns (bytes4[] memory) {
+        return _selectorsIn(vm.getArtifactPathByDeployedCode(_contract.code));
+    }
+
+    function _has(bytes4[] memory _selectors, bytes4 _selector) internal pure returns (bool) {
+        for (uint256 i; i < _selectors.length; ++i) {
+            if (_selectors[i] == _selector) return true;
+        }
+        return false;
+    }
 }
 
 // ---------------------------------------------------------------

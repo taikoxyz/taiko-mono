@@ -158,10 +158,7 @@ contract TestBridgedTokenForwarder_gas_ERC1155 is ForwarderERC1155Kit, Forwarder
         _setUpTokens();
     }
 
-    function setUpOnEthereum()
-        internal
-        override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase)
-    {
+    function setUpOnEthereum() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
         ForwarderERC1155Kit.setUpOnEthereum();
     }
 

@@ -578,18 +578,6 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
         view
         returns (bytes4[] memory selectors_)
     {
-        string memory artifact = vm.readFile(vm.getArtifactPathByCode(_creationCode));
-        string[] memory signatures = vm.parseJsonKeys(artifact, ".methodIdentifiers");
-        selectors_ = new bytes4[](signatures.length);
-        for (uint256 i; i < signatures.length; ++i) {
-            selectors_[i] = bytes4(keccak256(bytes(signatures[i])));
-        }
-    }
-
-    function _has(bytes4[] memory _selectors, bytes4 _selector) private pure returns (bool) {
-        for (uint256 i; i < _selectors.length; ++i) {
-            if (_selectors[i] == _selector) return true;
-        }
-        return false;
+        return _selectorsIn(vm.getArtifactPathByCode(_creationCode));
     }
 }
