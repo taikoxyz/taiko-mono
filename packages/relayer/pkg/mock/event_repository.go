@@ -22,11 +22,6 @@ type EventRepository struct {
 		syncedChainId uint64,
 		blockNumber uint64,
 	) (*relayer.Event, error)
-	LatestCheckpointSyncedEventFunc func(
-		ctx context.Context,
-		chainId uint64,
-		syncedChainId uint64,
-	) (uint64, error)
 }
 
 func NewEventRepository() *EventRepository {
@@ -64,10 +59,6 @@ func (r *EventRepository) Save(ctx context.Context, opts *relayer.SaveEventOpts)
 		MsgHash:      opts.MsgHash,
 		EventType:    opts.EventType,
 
-		// The checkpoint fields have to be carried, not dropped. Before the Etna fork,
-		// waitProofTarget gates every claim on the block numbers these hold, so a handler that
-		// wrote the wrong one would leave a test asserting only a row count perfectly green while
-		// every claim waited on a header that never syncs, or was released against one that had not.
 		SyncedChainID:   opts.SyncedChainID,
 		BlockID:         opts.BlockID,
 		EmittedBlockID:  opts.EmittedBlockID,
@@ -257,18 +248,6 @@ func (r *EventRepository) CheckpointSyncedEventByBlockNumberOrGreater(
 		ID:      rand.Int(), // nolint: gosec
 		ChainID: MockChainID.Int64(),
 	}, nil
-}
-
-func (r *EventRepository) LatestCheckpointSyncedEvent(
-	ctx context.Context,
-	chainId uint64,
-	syncedChainId uint64,
-) (uint64, error) {
-	if r.LatestCheckpointSyncedEventFunc != nil {
-		return r.LatestCheckpointSyncedEventFunc(ctx, chainId, syncedChainId)
-	}
-
-	return 5, nil
 }
 
 // DeleteAllAfterBlockID is used when a reorg is detected

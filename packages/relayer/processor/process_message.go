@@ -243,7 +243,7 @@ func (p *Processor) processMessage(
 // proof generation service to generate the source-chain proof.
 func (p *Processor) generateEncodedSignalProof(ctx context.Context,
 	event *bridge.BridgeMessageSent) ([]byte, error) {
-	target, err := p.waitProofTarget(ctx, p.srcEthClient, p.destChainId.Uint64(), event.Raw.BlockNumber)
+	target, err := p.waitHeaderSynced(ctx, event.Raw.BlockNumber)
 	if err != nil {
 		return nil, err
 	}
@@ -260,25 +260,14 @@ func (p *Processor) generateEncodedSignalProof(ctx context.Context,
 		return nil, err
 	}
 
-	params := proof.SignalProofParams{
+	encodedSignalProof, err := p.prover.EncodedSignalProof(ctx, proof.SignalProofParams{
 		ChainID:              p.destChainId,
 		SignalServiceAddress: p.srcSignalServiceAddress,
 		Blocker:              p.srcEthClient,
 		Caller:               p.srcCaller,
 		Key:                  key,
-	}
-
-	if target.etna != nil {
-		params.BlockNumber = target.etna.l1Block
-		params.BlockID = target.etna.l2Timestamp
-		params.StateRoot = target.etna.stateRoot
-	} else {
-		// The checkpoint the wait found the destination can read.
-		params.BlockNumber = target.checkpoint.BlockID
-	}
-
-	encodedSignalProof, err := p.prover.EncodedSignalProof(ctx, params)
-
+		Target:               *target,
+	})
 	if err != nil {
 		slog.Error("error encoding signal proof",
 			"srcChainID", event.Message.SrcChainId,
@@ -289,8 +278,8 @@ func (p *Processor) generateEncodedSignalProof(ctx context.Context,
 			"srcOwner", event.Message.SrcOwner.Hex(),
 			"destOwner", event.Message.DestOwner.Hex(),
 			"error", err,
-			"blockNumber", params.BlockNumber,
-			"blockID", params.BlockID,
+			"blockNumber", target.BlockNumber,
+			"blockID", target.BlockID,
 		)
 
 		return nil, err

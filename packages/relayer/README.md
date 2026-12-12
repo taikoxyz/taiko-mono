@@ -58,12 +58,11 @@ Environment variables are crucial for the configuration of the Relayer’s proce
    claims on Ethereum, and the only one where `DEST_PRIVATE_RPC_URLS` applies — start from
    `.l2processor.example.env` instead.
 
-   Before the Etna fork, configure the production L1-to-L2 processor with
-   `ETNA_L1_ARCHIVE_PROOFS=true` and a `SRC_RPC_URL` that serves `eth_getProof` for the full age
-   range of active L1 anchors. Verify historical proofs through the configured endpoint up to the
-   deployment's maximum anchor age. Etna normally reuses an anchor for 1,024 L2 blocks.
-   With the flag disabled, the processor accepts only anchors within 96 L1 blocks of the source
-   head, so claims can wait until the next anchor even when the current one already covers them.
+   From the [Etna fork](../protocol/docs/etna/ANCHORLESS.md#4-bridge-verification), the L1-to-L2
+   processor uses the latest L2 header's anchor instead of waiting for a new checkpoint. Its
+   `SRC_RPC_URL` must serve `eth_getProof` by canonical block hash throughout the configured
+   anchor age. An anchor normally spans 1,024 L2 blocks. Verify this history before upgrading.
+   The destination RPC must preserve revert data so the processor can retry expired proofs.
 
 2. **Run the Processor**:
    Before running the processor, specify which environment file it should use by setting the `RELAYER_ENV_FILE` environment variable:

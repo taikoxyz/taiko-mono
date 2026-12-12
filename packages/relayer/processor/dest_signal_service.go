@@ -2,196 +2,147 @@ package processor
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/bindings/bridge"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/bindings/v4/signalservice"
+	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/proof"
 )
-
-// Cache the destination SignalService for a minute so waiting messages do not each poll the
-// destination contracts.
-const destSignalServiceCacheTTL = time.Minute
 
 var (
-	bridgeSignalServiceSelector   = crypto.Keccak256([]byte("signalService()"))[:4]
-	usesBeaconRootsSelector       = crypto.Keccak256([]byte("usesBeaconRoots()"))[:4]
-	getCheckpointSelector         = crypto.Keccak256([]byte("getCheckpoint(uint48)"))[:4]
-	errEmptyContractResult        = errors.New("empty contract call result")
-	errSignalProofRootUnavailable = errors.New("signal proof root is no longer available")
-	checkpointNotFoundSelector    = hexutil.Encode(crypto.Keccak256([]byte("SS_CHECKPOINT_NOT_FOUND()"))[:4])
-	invalidCheckpointSelector     = hexutil.Encode(crypto.Keccak256([]byte("SS_INVALID_CHECKPOINT()"))[:4])
+	bridgeSignalService = crypto.Keccak256([]byte("signalService()"))[:4]
+	usesBeaconRoots     = crypto.Keccak256([]byte("usesBeaconRoots()"))[:4]
+	getStateRoot        = crypto.Keccak256([]byte("getStateRoot(uint64)"))[:4]
+	checkpointNotFound  = hexutil.Encode(crypto.Keccak256([]byte("SS_CHECKPOINT_NOT_FOUND()"))[:4])
+	invalidCheckpoint   = hexutil.Encode(crypto.Keccak256([]byte("SS_INVALID_CHECKPOINT()"))[:4])
 )
 
-// destSignalService is the SignalService that verifies the processor's proofs.
-type destSignalService struct {
-	// address is zero when the destination Bridge is not configured or has no signalService()
-	// getter.
-	address common.Address
-	// usesBeaconRoots is true on an Etna L2 SignalService, which also resolves L1 state roots
-	// through EIP-4788 from the Etna fork on.
-	usesBeaconRoots bool
+type signalServiceCache struct {
+	mu          sync.Mutex
+	until       time.Time
+	address     common.Address
+	beaconRoots bool
 }
 
-type destSignalServiceCache struct {
-	mu     sync.Mutex
-	readAt time.Time
-	value  destSignalService
-}
-
-// destSignalService returns the destination SignalService. A SignalService without the
-// usesBeaconRoots() getter, as on L2 before its Etna upgrade, verifies checkpoint proofs only.
-// Transport failures are retried without caching them.
-func (p *Processor) destSignalService(ctx context.Context) (destSignalService, error) {
-	if p.destBridgeAddress == (common.Address{}) {
-		return destSignalService{}, nil
+// Share discovery across waiting messages, refreshing after a proxy upgrade.
+func (p *Processor) destSignalService(ctx context.Context) (common.Address, bool, error) {
+	if p.cfg == nil || p.cfg.DestBridgeAddress == (common.Address{}) {
+		return common.Address{}, false, nil
 	}
 
-	c := &p.destSignalServices
+	c := &p.destService
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if !c.readAt.IsZero() && p.currentTime().Sub(c.readAt) < destSignalServiceCacheTTL {
-		return c.value, nil
+	if time.Now().Before(c.until) {
+		return c.address, c.beaconRoots, nil
 	}
 
-	value, err := p.readDestSignalService(ctx)
+	ctx, cancel := context.WithTimeout(ctx, p.ethClientTimeout)
+	defer cancel()
+
+	word, err := p.destinationGetter(ctx, p.cfg.DestBridgeAddress, bridgeSignalService)
 	if err != nil {
-		return destSignalService{}, err
-	}
-
-	c.value = value
-	c.readAt = p.currentTime()
-
-	return value, nil
-}
-
-func (p *Processor) readDestSignalService(ctx context.Context) (destSignalService, error) {
-	// Ask the Bridge which SignalService will verify the proof. This also works
-	// for devnets and avoids maintaining a separate destination address.
-	word, err := p.readDestinationWord(ctx, p.destBridgeAddress, bridgeSignalServiceSelector)
-	if isUnsupportedCallError(err) {
-		return destSignalService{}, nil
-	}
-
-	if err != nil {
-		return destSignalService{}, fmt.Errorf("Bridge.signalService(): %w", err)
+		return common.Address{}, false, err
 	}
 
 	address := common.BytesToAddress(word[:])
-	if address == (common.Address{}) || word != common.BytesToHash(address[:]) {
-		return destSignalService{}, errors.New("Bridge.signalService() returned an invalid address")
+	if word != common.BytesToHash(address[:]) {
+		return common.Address{}, false, errors.New("invalid Bridge.signalService address")
 	}
 
-	word, err = p.readDestinationWord(ctx, address, usesBeaconRootsSelector)
-	if isUnsupportedCallError(err) {
-		return destSignalService{address: address}, nil
-	}
-
-	if err != nil {
-		return destSignalService{}, fmt.Errorf("SignalService.usesBeaconRoots(): %w", err)
-	}
-
-	switch word {
-	case common.Hash{}:
-		return destSignalService{address: address}, nil
-	case common.BigToHash(common.Big1):
-		return destSignalService{address: address, usesBeaconRoots: true}, nil
-	default:
-		return destSignalService{}, errors.New("SignalService.usesBeaconRoots() returned an invalid bool")
-	}
-}
-
-// hasCheckpoint reports whether the destination SignalService can read the checkpoint at
-// blockNumber. The L2 SignalService's Etna upgrade moves checkpoints to a new storage namespace,
-// so the checkpoints indexed before it are unreadable and a proof against one fails.
-func (p *Processor) hasCheckpoint(ctx context.Context, signalService common.Address, blockNumber uint64) (bool, error) {
-	data := append(append([]byte{}, getCheckpointSelector...),
-		common.BigToHash(new(big.Int).SetUint64(blockNumber)).Bytes()...)
-
-	result, err := p.destEthClient.CallContract(ctx, ethereum.CallMsg{To: &signalService, Data: data}, nil)
-	if err != nil {
-		// SS_CHECKPOINT_NOT_FOUND.
-		if isUnsupportedCallError(err) {
-			return false, nil
+	if address != (common.Address{}) {
+		word, err = p.destinationGetter(ctx, address, usesBeaconRoots)
+		if err != nil {
+			return common.Address{}, false, err
 		}
 
-		return false, fmt.Errorf("SignalService.getCheckpoint(%d): %w", blockNumber, err)
+		if word != (common.Hash{}) && word != common.BigToHash(common.Big1) {
+			return common.Address{}, false, errors.New("invalid SignalService.usesBeaconRoots flag")
+		}
 	}
 
-	// The checkpoint is a static tuple of three words.
-	if len(result) != 3*common.HashLength {
-		return false, fmt.Errorf("SignalService.getCheckpoint(%d): expected %d return bytes, got %d",
-			blockNumber, 3*common.HashLength, len(result))
-	}
+	c.address, c.beaconRoots = address, word != (common.Hash{})
+	c.until = time.Now().Add(time.Minute)
 
-	return true, nil
+	return c.address, c.beaconRoots, nil
 }
 
-func (p *Processor) readDestinationWord(ctx context.Context, address common.Address, data []byte) (common.Hash, error) {
-	result, err := p.destEthClient.CallContract(ctx, ethereum.CallMsg{To: &address, Data: data}, nil)
+// Legacy contracts revert or return no data for an unknown getter.
+func (p *Processor) destinationGetter(ctx context.Context, to common.Address, selector []byte) (common.Hash, error) {
+	data, err := p.destEthClient.CallContract(ctx, ethereum.CallMsg{To: &to, Data: selector}, nil)
 	if err != nil {
+		var rpcErr rpc.Error
+		if (errors.As(err, &rpcErr) && rpcErr.ErrorCode() == 3) ||
+			strings.Contains(strings.ToLower(err.Error()), "execution reverted") {
+			return common.Hash{}, nil
+		}
+
 		return common.Hash{}, err
 	}
 
-	switch len(result) {
-	case 0:
-		return common.Hash{}, errEmptyContractResult
-	case common.HashLength:
-		return common.Hash(result), nil
-	default:
-		return common.Hash{}, fmt.Errorf("expected %d return bytes, got %d", common.HashLength, len(result))
+	if len(data) != 0 && len(data) != common.HashLength {
+		return common.Hash{}, fmt.Errorf("invalid getter result length %d", len(data))
 	}
+
+	return common.BytesToHash(data), nil
 }
 
-// Legacy contracts may revert on an unknown selector or return empty data.
-func isUnsupportedCallError(err error) bool {
-	return err != nil && (errors.Is(err, errEmptyContractResult) ||
-		strings.Contains(strings.ToLower(err.Error()), "execution reverted"))
+// Resolve the same root as the verifier, including checkpoint precedence over EIP-4788.
+func (p *Processor) stateRoot(ctx context.Context, service common.Address, id uint64) (common.Hash, error) {
+	var data [36]byte
+
+	copy(data[:], getStateRoot)
+	binary.BigEndian.PutUint64(data[28:], id)
+
+	root, err := p.destEthClient.CallContract(ctx, ethereum.CallMsg{To: &service, Data: data[:]}, nil)
+	if err != nil {
+		return common.Hash{}, fmt.Errorf("SignalService.getStateRoot(%d): %w", id, err)
+	}
+
+	if len(root) != common.HashLength || common.Hash(root) == (common.Hash{}) {
+		return common.Hash{}, fmt.Errorf("invalid SignalService root for %d", id)
+	}
+
+	return common.Hash(root), nil
 }
 
-// Bridge hides SignalService reverts. Check the proof directly before discarding the message.
+// Bridge hides SignalService reverts. Retry only if the proof lost its root.
 func (p *Processor) checkFailedSignalProof(
-	ctx context.Context,
-	event *bridge.BridgeMessageSent,
-	proof []byte,
-	claimErr error,
+	ctx context.Context, event *bridge.BridgeMessageSent, encoded []byte, claimErr error,
 ) error {
-	if len(proof) == 0 || isTransientProcessMessageError(claimErr) {
+	if len(encoded) == 0 || isTransientProcessMessageError(claimErr) {
 		return claimErr
 	}
 
-	service, err := p.destSignalService(ctx)
-	if err == nil && service.address != (common.Address{}) {
-		contractABI, abiErr := signalservice.SignalServiceMetaData.GetAbi()
-		if abiErr != nil {
+	address, _, err := p.destSignalService(ctx)
+	if err == nil && address != (common.Address{}) {
+		service, bindErr := signalservice.NewSignalServiceCaller(address, p.destEthClient)
+		if bindErr != nil {
 			return claimErr
 		}
 
-		data, packErr := contractABI.Pack("verifySignalReceived",
-			event.Message.SrcChainId, event.Raw.Address, event.MsgHash, proof)
-		if packErr != nil {
-			return claimErr
-		}
-
-		_, err = p.destEthClient.CallContract(ctx, ethereum.CallMsg{To: &service.address, Data: data}, nil)
+		err = service.VerifySignalReceived(&bind.CallOpts{Context: ctx},
+			event.Message.SrcChainId, event.Raw.Address, event.MsgHash, encoded)
 	}
 
 	var reverted rpc.DataError
 	if errors.As(err, &reverted) {
 		data, _ := reverted.ErrorData().(string)
 		switch strings.ToLower(data) {
-		case checkpointNotFoundSelector, invalidCheckpointSelector:
-			return fmt.Errorf("%w: %w", errSignalProofRootUnavailable, claimErr)
+		case checkpointNotFound, invalidCheckpoint:
+			return fmt.Errorf("%w: %w", proof.ErrProofUnavailable, claimErr)
 		}
 	}
 

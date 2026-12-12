@@ -81,6 +81,7 @@ type Processor struct {
 	ecdsaKey *ecdsa.PrivateKey
 
 	srcSignalService relayer.SignalService
+	destService      signalServiceCache
 
 	destBridge       relayer.Bridge
 	destERC20Vault   relayer.TokenVault
@@ -112,12 +113,6 @@ type Processor struct {
 	destChainId *big.Int
 
 	taikoL2 *taikol2.TaikoL2
-
-	destBridgeAddress  common.Address
-	destSignalServices destSignalServiceCache
-
-	// now is the processor's clock, replaced in tests. Nil means time.Now.
-	now func() time.Time
 
 	targetTxHash *common.Hash // optional, set to target processing a specific txHash only
 
@@ -356,7 +351,6 @@ func InitFromConfig(ctx context.Context, p *Processor, cfg *Config) error {
 	p.srcSignalService = srcSignalService
 
 	p.destBridge = destBridge
-	p.destBridgeAddress = cfg.DestBridgeAddress
 	p.destERC1155Vault = destERC1155Vault
 	p.destERC20Vault = destERC20Vault
 	p.destERC721Vault = destERC721Vault
@@ -470,15 +464,6 @@ func installPrivateSending(
 
 func (p *Processor) Name() string {
 	return "processor"
-}
-
-// currentTime returns the time on the processor's clock.
-func (p *Processor) currentTime() time.Time {
-	if p.now != nil {
-		return p.now()
-	}
-
-	return time.Now()
 }
 
 // WaitForInterrupt returns whether processor should keep running and wait for
@@ -807,10 +792,7 @@ func isTransientProcessMessageError(err error) bool {
 		// dead-lettered, and the dead-letter queue has no consumer. A claim nobody had processed
 		// was parked there for good. The sentinel is %w-wrapped, so this matches it exactly.
 		errors.Is(err, core.ErrNonceTooLow) ||
-		// The L1 block the proof was built at changed root after the wait checked it: an L1 reorg,
-		// or RPC backends that disagree. The next attempt waits for an anchor again.
-		errors.Is(err, proof.ErrStateRootMismatch) ||
-		errors.Is(err, errSignalProofRootUnavailable) ||
+		errors.Is(err, proof.ErrProofUnavailable) ||
 		isTransientRPCError(err) ||
 		strings.Contains(err.Error(), "timeout") ||
 		strings.Contains(err.Error(), "i/o") ||

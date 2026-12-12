@@ -732,7 +732,7 @@ func TestGenerateEncodedSignalProofUsesDestChainCheckpoint(t *testing.T) {
 		return &relayer.Event{BlockID: 10}, nil
 	}
 
-	ethClient := &chainIDClient{chainID: srcChainID}
+	ethClient := &mock.EthClient{}
 	prover, err := proof.New(ethClient)
 	assert.Nil(t, err)
 
@@ -770,17 +770,7 @@ func TestGenerateEncodedSignalProofUsesDestChainCheckpoint(t *testing.T) {
 	_, err = p.generateEncodedSignalProof(context.Background(), event)
 	assert.Nil(t, err)
 	// The proof is built at the checkpoint the wait found.
-	assert.Equal(t, []string{"0xa"}, caller.blocks)
-}
-
-// chainIDClient is a source client on chain chainID.
-type chainIDClient struct {
-	mock.EthClient
-	chainID uint64
-}
-
-func (c *chainIDClient) ChainID(_ context.Context) (*big.Int, error) {
-	return new(big.Int).SetUint64(c.chainID), nil
+	assert.Equal(t, []any{"0xa"}, caller.blocks)
 }
 
 type blockByNumberEthClient struct {
@@ -1111,75 +1101,6 @@ func Test_saveMessageStatusChangedEventIgnoresAStatusLogAnotherContractEmitted(t
 	assert.Equal(t, uint(5), stored.Raw.Index)
 }
 
-// recordingCaller answers eth_getProof like mock.Caller and records the block it was asked for.
-type recordingCaller struct {
-	mock.Caller
-	blocks []string
-}
-
-func (c *recordingCaller) CallContext(
-	ctx context.Context,
-	result interface{},
-	method string,
-	args ...interface{},
-) error {
-	if method == "eth_getProof" {
-		c.blocks = append(c.blocks, args[2].(string))
-	}
-
-	return c.Caller.CallContext(ctx, result, method, args...)
-}
-
-func TestGenerateEncodedSignalProofUsesTheEtnaAnchor(t *testing.T) {
-	p, _, l1, _ := etnaFixture()
-	caller := &recordingCaller{}
-	p.srcEthClient = l1
-	p.srcCaller = caller
-
-	event := newProcessMessageEvent(0)
-	event.Raw.BlockNumber = testAnchorBase + 2
-
-	encoded, err := p.generateEncodedSignalProof(testContext(t), event)
-	require.NoError(t, err)
-
-	// The proof carries the timestamp of the L2 block that recorded the root, and the storage
-	// proof comes from that block's L1 anchor.
-	want, err := encoding.EncodeHopProofs([]encoding.HopProof{{
-		BlockID:      testEtnaTimestamp + 6,
-		ChainID:      mock.MockChainID.Uint64(),
-		RootHash:     testRoot(3),
-		AccountProof: [][]byte{},
-		StorageProof: [][]byte{},
-	}})
-	require.NoError(t, err)
-
-	assert.Equal(t, want, encoded)
-	assert.Equal(t, []string{"0x3eb"}, caller.blocks) // testAnchorBase + 3
-}
-
-func TestGenerateEncodedSignalProofRejectsAnL1ReorgAfterTheWait(t *testing.T) {
-	p, _, l1, _ := etnaFixture()
-	p.srcEthClient = l1
-
-	// The anchor block checks out during the wait, then is reorged before the proof reads it.
-	l1.blockRoots = map[uint64]common.Hash{testAnchorBase + 3: common.HexToHash("0xbad")}
-
-	event := newProcessMessageEvent(0)
-	event.Raw.BlockNumber = testAnchorBase + 2
-
-	encoded, err := p.generateEncodedSignalProof(testContext(t), event)
-
-	// A transient error: the message is retried later rather than dead-lettered.
-	require.ErrorIs(t, err, proof.ErrStateRootMismatch)
-	assert.True(t, isTransientProcessMessageError(err))
-	assert.Nil(t, encoded)
-}
-
-type signalProofRevert string
-
-func (e signalProofRevert) Error() string  { return "execution reverted" }
-func (e signalProofRevert) ErrorData() any { return string(e) }
-
 type proofCheckingBridge struct {
 	mock.Bridge
 	received bool
@@ -1193,24 +1114,12 @@ func (b *proofCheckingBridge) IsMessageReceived(
 	return b.received, nil
 }
 
-type claimEstimatingL2 struct {
-	*l2Chain
-	estimateErr error
-}
-
-func (c *claimEstimatingL2) EstimateGas(context.Context, ethereum.CallMsg) (uint64, error) {
-	return 1, c.estimateErr
-}
-
 func TestProcessMessageRebuildsAStaleProof(t *testing.T) {
 	for _, stage := range []string{"preflight", "estimate", "receipt", "checkpoint upgrade"} {
 		t.Run(stage, func(t *testing.T) {
-			p, l2, l1, rpc := etnaFixture()
+			p, dest := etnaFixture()
 			caller := &recordingCaller{}
-			p.srcEthClient = l1
 			p.srcCaller = caller
-			dest := &claimEstimatingL2{l2Chain: l2}
-			p.destEthClient = dest
 			bridge := &proofCheckingBridge{received: true}
 			p.destBridge = bridge
 			q := &recordingQueue{}
@@ -1218,7 +1127,7 @@ func TestProcessMessageRebuildsAStaleProof(t *testing.T) {
 			txManager := &receiptTxManager{receipt: &types.Receipt{Status: types.ReceiptStatusSuccessful}}
 			p.txmgr = txManager
 
-			checkpointHeight := testAnchorBase + 3
+			checkpointHeight := testAnchor
 
 			switch stage {
 			case "preflight":
@@ -1230,7 +1139,7 @@ func TestProcessMessageRebuildsAStaleProof(t *testing.T) {
 			case "checkpoint upgrade":
 				bridge.received = false
 
-				forkAt(l2, len(l2.headers))
+				dest.head.ParentBeaconRoot = nil
 
 				p.eventRepo = &mock.EventRepository{
 					CheckpointSyncedEventByBlockNumberOrGreaterFunc: func(
@@ -1241,17 +1150,19 @@ func TestProcessMessageRebuildsAStaleProof(t *testing.T) {
 				}
 			}
 
-			rpc.verifySignal = func(data []byte) error {
+			dest.verify = func(data []byte) error {
 				assert.Contains(t, common.Bytes2Hex(data), common.Bytes2Hex(bridge.proof))
 				return signalProofRevert("0xf297591c") // SS_CHECKPOINT_NOT_FOUND()
 			}
 
 			event := newProcessMessageEvent(0)
-			event.Raw.BlockNumber = testAnchorBase + 2
+			event.Raw.BlockNumber = testAnchor
 			body, err := json.Marshal(queue.QueueMessageSentBody{Event: event, ID: 1})
 			require.NoError(t, err)
 
-			ctx := testContext(t)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+
 			msg := queue.Message{Body: body}
 			requeue, retries, err := p.processMessage(ctx, msg)
 			require.Error(t, err)
@@ -1264,15 +1175,8 @@ func TestProcessMessageRebuildsAStaleProof(t *testing.T) {
 
 			if stage == "checkpoint upgrade" {
 				checkpointHeight++
-				rpc.checkpoints = map[uint64]bool{checkpointHeight: true}
 			} else {
-				timestamp := testEtnaTimestamp + 6 + 8191
-				delete(rpc.roots, testEtnaTimestamp+6)
-				rpc.roots[timestamp] = testRoot(4)
-				l2.headers = append(l2.headers,
-					etnaHeader(10, timestamp, testAnchorBase+4, testRoot(4)),
-					etnaHeader(11, timestamp+12, testAnchorBase+4, testRoot(4)),
-				)
+				dest.head.Time += 8191
 			}
 
 			bridge.received = true
@@ -1285,17 +1189,70 @@ func TestProcessMessageRebuildsAStaleProof(t *testing.T) {
 			p.handleProcessMessageResult(ctx, msg, requeue, retries, err)
 			assert.Equal(t, 2, q.acked)
 			assert.NotEqual(t, expiredProof, bridge.proof)
-			assert.Equal(t, []string{"0x3eb", "0x3ec"}, caller.blocks)
+			assert.Len(t, caller.blocks, 2)
 		})
 	}
 }
 
-func TestProcessMessageDoesNotRetryAnUnrelatedBridgeRevert(t *testing.T) {
-	p, l2, _, rpc := etnaFixture()
-	p.destEthClient = &claimEstimatingL2{l2Chain: l2, estimateErr: errors.New("execution reverted")}
-	rpc.verifySignal = func([]byte) error { return signalProofRevert("0xdeadbeef") }
+type recordingCaller struct {
+	mock.Caller
+	blocks []any
+	err    error
+}
 
-	_, err := p.sendProcessMessageCall(testContext(t), 1, newProcessMessageEvent(0), []byte{1})
-	require.EqualError(t, err, "execution reverted")
-	assert.False(t, isTransientProcessMessageError(err))
+func (c *recordingCaller) CallContext(ctx context.Context, result any, method string, args ...any) error {
+	c.blocks = append(c.blocks, args[2])
+	if c.err != nil {
+		return c.err
+	}
+
+	return c.Caller.CallContext(ctx, result, method, args...)
+}
+
+func TestEtnaSignalProof(t *testing.T) {
+	p, d := etnaFixture()
+	caller := &recordingCaller{}
+	p.srcCaller = caller
+	p.eventRepo = nil // Etna no longer writes checkpoints on L2.
+	event := newProcessMessageEvent(0)
+	event.Raw.BlockNumber = testAnchor
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	encoded, err := p.generateEncodedSignalProof(ctx, event)
+	require.NoError(t, err)
+
+	want, err := encoding.EncodeHopProofs([]encoding.HopProof{{
+		BlockID:  d.head.Time,
+		ChainID:  p.destChainId.Uint64(),
+		RootHash: *d.head.ParentBeaconRoot,
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, want, encoded)
+
+	block, err := p.srcEthClient.BlockByNumber(ctx, new(big.Int).SetUint64(testAnchor))
+	require.NoError(t, err)
+	assert.Equal(t, []any{rpc.BlockNumberOrHashWithHash(block.Hash(), true)}, caller.blocks)
+
+	caller.err = errors.New("missing trie node")
+	_, err = p.generateEncodedSignalProof(ctx, event)
+	require.ErrorIs(t, err, proof.ErrProofUnavailable)
+	assert.True(t, isTransientProcessMessageError(err))
+
+	// The destination still agrees with its own header after a source reorg.
+	other := common.HexToHash("0xff")
+	d.head.ParentBeaconRoot, d.root = &other, other.Bytes()
+	_, err = p.generateEncodedSignalProof(ctx, event)
+	require.ErrorIs(t, err, proof.ErrProofUnavailable)
+	assert.Len(t, caller.blocks, 2)
+}
+
+func TestFailedClaimOnlyRetriesStaleRoots(t *testing.T) {
+	p, d := etnaFixture()
+	for selector, transient := range map[string]bool{"0xf297591c": true, "0x62d16b9d": true, "0xdeadbeef": false} {
+		d.verify = func([]byte) error { return signalProofRevert(selector) }
+		err := p.checkFailedSignalProof(t.Context(), newProcessMessageEvent(0), []byte{1}, errors.New("claim failed"))
+		assert.Equal(t, transient, isTransientProcessMessageError(err))
+	}
 }
