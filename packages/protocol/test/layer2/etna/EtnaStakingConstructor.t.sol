@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
+import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 
@@ -14,7 +15,6 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         assertEq(staking.token(), address(token), "token");
         assertEq(staking.l1ChainId(), L1_CHAIN_ID, "l1 chain id");
         assertEq(staking.inbox(), INBOX, "inbox");
-        assertEq(staking.minStake(), MIN_STAKE, "min stake");
         assertEq(staking.vpUnit(), VP_UNIT, "vp unit");
         assertEq(staking.nMax(), N_MAX, "n max");
         assertEq(staking.missLimit(), MISS_LIMIT, "miss limit");
@@ -41,27 +41,9 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         _assertInvalidConfig(cfg, "129 seats");
 
         cfg.nMax = 1;
-        cfg.minStake = 1e27;
         assertEq(new EtnaStaking(cfg).nMax(), 1, "one seat");
         cfg.nMax = 128;
         assertEq(new EtnaStaking(cfg).nMax(), 128, "128 seats");
-    }
-
-    /// @dev minStake has no bound tied to TAIKO's supply (STAKE-4.1-14a, START-10-12, PARAM-11-7).
-    function test_constructor_AcceptsMinStakeOfAnySizeFromVpUnit() external {
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.nMax = 128;
-        cfg.minStake = 1_000_000 ether;
-        EtnaStaking deployed = new EtnaStaking(cfg);
-        assertEq(deployed.minStake(), 1_000_000 ether, "the reference minStake");
-        assertEq(deployed.nMax(), 128, "with 128 seats");
-        assertLt(cfg.minStake * cfg.nMax, 1e27, "below the old supply bound");
-
-        cfg.minStake = cfg.vpUnit;
-        assertEq(new EtnaStaking(cfg).minStake(), cfg.vpUnit, "minStake equal to vpUnit");
-
-        cfg.minStake = cfg.vpUnit - 1;
-        _assertInvalidConfig(cfg, "minStake one below vpUnit");
     }
 
     function test_constructor_RevertWhen_VpUnitBelowBound() external {
@@ -71,28 +53,6 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
 
         cfg.vpUnit = 867_361_738;
         assertEq(new EtnaStaking(cfg).vpUnit(), 867_361_738, "at the bound");
-    }
-
-    /// @dev Vector 12.g: both bounds are inclusive.
-    function test_constructor_AcceptsVpUnitAndMinStakeBothAtTheBound() external {
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.vpUnit = 867_361_738;
-        cfg.minStake = 867_361_738;
-        EtnaStaking deployed = new EtnaStaking(cfg);
-        assertEq(deployed.vpUnit(), 867_361_738, "vpUnit at the bound");
-        assertEq(deployed.minStake(), 867_361_738, "minStake equal to vpUnit");
-
-        cfg.minStake = 867_361_737;
-        _assertInvalidConfig(cfg, "minStake one below vpUnit at the bound");
-    }
-
-    function test_constructor_RevertWhen_MinStakeBelowVpUnit() external {
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.vpUnit = cfg.minStake + 1;
-        _assertInvalidConfig(cfg, "vp unit above min stake");
-
-        cfg.vpUnit = cfg.minStake;
-        assertEq(new EtnaStaking(cfg).vpUnit(), cfg.minStake, "vp unit equal to min stake");
     }
 
     /// @dev 1 <= missLimit <= missReleaseLimit <= 65,535.
@@ -199,13 +159,57 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
     // init
     // ---------------------------------------------------------------
 
-    function test_init_SetsOwnerOnce() external {
+    function test_init_SetsOwnerAndMinStakeOnce() external {
         assertEq(staking.owner(), STAKING_OWNER, "owner");
         assertEq(staking.pendingOwner(), address(0), "no pending owner");
+        assertEq(staking.minStake(), MIN_STAKE, "min stake");
 
         vm.expectRevert("Initializable: contract is already initialized");
-        staking.init(Alice);
+        staking.init(Alice, 2 * MIN_STAKE);
         assertEq(staking.owner(), STAKING_OWNER, "owner kept");
+        assertEq(staking.minStake(), MIN_STAKE, "min stake kept");
+    }
+
+    function test_init_EmitsMinStakeUpdated() external {
+        address impl = address(new EtnaStaking(_config()));
+        address proxy = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
+
+        vm.expectEmit(proxy);
+        emit IEtnaStaking.MinStakeUpdated(3 * MIN_STAKE);
+        new ERC1967Proxy(impl, abi.encodeCall(EtnaStaking.init, (STAKING_OWNER, 3 * MIN_STAKE)));
+        assertEq(EtnaStaking(proxy).minStake(), 3 * MIN_STAKE, "stored");
+    }
+
+    /// @dev minStake has no bound tied to TAIKO's supply (STAKE-4.1-14a, START-10-12, PARAM-11-7).
+    function test_init_AcceptsMinStakeOfAnySizeFromVpUnit() external {
+        IEtnaStaking.Config memory cfg = _config();
+        assertEq(_deploy(cfg, 1_000_000 ether).minStake(), 1_000_000 ether, "the reference");
+        assertLt(1_000_000 ether * cfg.nMax, 1e27, "below the old supply bound");
+        assertEq(_deploy(cfg, 1e27).minStake(), 1e27, "TAIKO's whole supply");
+        assertEq(_deploy(cfg, type(uint256).max).minStake(), type(uint256).max, "2^256 - 1");
+        assertEq(_deploy(cfg, cfg.vpUnit).minStake(), cfg.vpUnit, "equal to vpUnit");
+
+        _assertInitRejects(cfg, cfg.vpUnit - 1, "one below vpUnit");
+    }
+
+    /// @dev Vector 12.g: both bounds are inclusive.
+    function test_init_AcceptsVpUnitAndMinStakeBothAtTheBound() external {
+        IEtnaStaking.Config memory cfg = _config();
+        cfg.vpUnit = 867_361_738;
+        EtnaStaking deployed = _deploy(cfg, 867_361_738);
+        assertEq(deployed.vpUnit(), 867_361_738, "vpUnit at the bound");
+        assertEq(deployed.minStake(), 867_361_738, "minStake equal to vpUnit");
+
+        _assertInitRejects(cfg, 867_361_737, "minStake one below vpUnit at the bound");
+    }
+
+    function test_init_RevertWhen_MinStakeBelowVpUnit() external {
+        IEtnaStaking.Config memory cfg = _config();
+        cfg.vpUnit = MIN_STAKE + 1;
+        _assertInitRejects(cfg, MIN_STAKE, "vp unit above min stake");
+
+        cfg.vpUnit = MIN_STAKE;
+        assertEq(_deploy(cfg, MIN_STAKE).minStake(), MIN_STAKE, "vp unit equal to min stake");
     }
 
     // ---------------------------------------------------------------
@@ -221,6 +225,24 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         try new EtnaStaking(_cfg) returns (EtnaStaking deployed) {
             assertTrue(
                 false, string.concat(_label, ": deployed at ", vm.toString(address(deployed)))
+            );
+        } catch (bytes memory err) {
+            assertEq(err, abi.encodeWithSelector(IEtnaStaking.InvalidConfig.selector), _label);
+        }
+    }
+
+    function _assertInitRejects(
+        IEtnaStaking.Config memory _cfg,
+        uint256 _minStakeValue,
+        string memory _label
+    )
+        private
+    {
+        address impl = address(new EtnaStaking(_cfg));
+        bytes memory initCall = abi.encodeCall(EtnaStaking.init, (STAKING_OWNER, _minStakeValue));
+        try new ERC1967Proxy(impl, initCall) returns (ERC1967Proxy deployed) {
+            assertTrue(
+                false, string.concat(_label, ": initialized at ", vm.toString(address(deployed)))
             );
         } catch (bytes memory err) {
             assertEq(err, abi.encodeWithSelector(IEtnaStaking.InvalidConfig.selector), _label);

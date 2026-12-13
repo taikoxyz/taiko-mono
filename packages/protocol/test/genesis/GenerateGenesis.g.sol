@@ -468,6 +468,10 @@ contract TestGenerateEtnaGenesis is GenerateGenesisTestBase {
         assertEq(staking.token(), address(btoken));
         assertEq(staking.l1ChainId(), l1ChainId);
         assertEq(staking.inbox(), configJSON.readAddress(".etna.inbox"));
+        // `init` sets minStake; the generator writes it to T + 400, which the view reads.
+        assertEq(
+            uint256(vm.load(address(staking), bytes32(uint256(T) + 400))), etnaUint("minStake")
+        );
         assertEq(staking.minStake(), etnaUint("minStake"));
         assertEq(staking.vpUnit(), etnaUint("vpUnit"));
         assertEq(staking.nMax(), etnaUint("nMax"));
@@ -488,7 +492,7 @@ contract TestGenerateEtnaGenesis is GenerateGenesisTestBase {
 
         // The implementation is predeployed as its constructor leaves it: never initializable.
         vm.expectRevert("Initializable: contract is already initialized");
-        EtnaStaking(impl).init(address(this));
+        EtnaStaking(impl).init(address(this), etnaUint("minStake"));
     }
 
     /// @dev The L2 SignalService is the root-only `EtnaSignalService` with `usesBeaconRoots` true,

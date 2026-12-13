@@ -31,8 +31,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         cfg.nMax = INVARIANT_N_MAX;
         cfg.missLimit = INVARIANT_MISS_LIMIT;
         cfg.missReleaseLimit = INVARIANT_MISS_RELEASE_LIMIT;
-        cfg.minStake = INVARIANT_MIN_STAKE;
-        staking = _deploy(cfg);
+        staking = _deploy(cfg, INVARIANT_MIN_STAKE);
         handler = new EtnaStakingHandler(staking, token, STAKING_OWNER);
 
         bytes4[] memory selectors = new bytes4[](8);

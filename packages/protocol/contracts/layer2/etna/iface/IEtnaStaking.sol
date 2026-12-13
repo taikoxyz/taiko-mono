@@ -18,8 +18,6 @@ interface IEtnaStaking {
         uint256 l1ChainId;
         /// @notice The Etna Inbox proxy on L1.
         address inbox;
-        /// @notice In token base units; at least `vpUnit`.
-        uint256 minStake;
         /// @notice Token base units per unit of voting power; at least 867,361,738 so total power
         /// stays within CometBFT's limit.
         uint256 vpUnit;
@@ -134,8 +132,8 @@ interface IEtnaStaking {
     /// @param seat The seat the bond takes.
     event SeatTaken(uint256 indexed bondId, uint8 seat);
 
-    /// @notice Emitted when `requestExit`, `slashDoubleSign` or `forfeit` releases a seat; seats
-    /// released in `onBlockStart` are not reported.
+    /// @notice Emitted when `requestExit`, `slashDoubleSign`, `forfeit` or `setMinStake` releases a
+    /// seat; seats released in `onBlockStart` are not reported.
     /// @param bondId The bond id.
     /// @param seat The seat the bond releases.
     event SeatReleased(uint256 indexed bondId, uint8 seat);
@@ -168,6 +166,10 @@ interface IEtnaStaking {
     event Forfeited(
         uint256 indexed bondId, bytes32 incidentId, uint256 balanceBefore, uint256 penalty
     );
+
+    /// @notice Emitted by `setMinStake` and by `init`.
+    /// @param value The new `minStake`.
+    event MinStakeUpdated(uint256 value);
 
     // ---------------------------------------------------------------
     // External Functions
@@ -222,6 +224,15 @@ interface IEtnaStaking {
     /// @param _incidentId The published attribution identifier.
     /// @param _validUntil The inclusive deadline, an L2 Unix timestamp in seconds.
     function forfeit(uint256 _bondId, bytes32 _incidentId, uint256 _validUntil) external;
+
+    /// @notice Sets `minStake` and releases, in ascending seat order, the seat of every seated bond
+    /// whose effStake is below the new value.
+    /// @dev Only the owner, the DAO on L2; applies at once. As after a missed-signature release, a
+    /// released bond has no exit set and can take a seat again through `topUp`. Lowering the value
+    /// seats nobody. 2^256 - 1 releases every seat and stops registration. The candidate snapshot
+    /// changes only at the next full store.
+    /// @param _minStake The new minimum stake in token base units; at least `vpUnit`.
+    function setMinStake(uint256 _minStake) external;
 
     /// @notice The block-start call: counts missed signatures, applies their penalties and
     /// releases, updates the snapshot height and refreshes the candidate when due (spec 4.2).
@@ -298,7 +309,8 @@ interface IEtnaStaking {
     /// @return The Inbox address.
     function inbox() external view returns (address);
 
-    /// @notice Returns the least stake of a registration and the least effStake of a seated bond.
+    /// @notice Returns the least stake of a registration and the least effStake of a seated bond,
+    /// as `init` or `setMinStake` last set it.
     /// @return The minimum stake in token base units.
     function minStake() external view returns (uint256);
 

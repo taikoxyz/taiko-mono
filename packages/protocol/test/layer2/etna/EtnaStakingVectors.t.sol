@@ -609,10 +609,9 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     // Helpers: deployment
     // ---------------------------------------------------------------
 
-    /// @dev The base's configuration with the vectors' minStake, `setUp`'s deployment included.
-    function _config() internal view override returns (IEtnaStaking.Config memory cfg_) {
-        cfg_ = super._config();
-        cfg_.minStake = _MIN_STAKE;
+    /// @dev The vectors' minStake, `setUp`'s deployment included.
+    function _minStake() internal pure override returns (uint256) {
+        return _MIN_STAKE;
     }
 
     /// @dev Etches the implementation and a proxy at the vector addresses and makes it `staking`.
@@ -637,7 +636,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         vm.etch(_VECTOR_IMPL, address(impl).code);
         vm.etch(at, address(new ERC1967Proxy(address(impl), "")).code);
         vm.store(at, _IMPLEMENTATION_SLOT, bytes32(uint256(uint160(_VECTOR_IMPL))));
-        EtnaStaking(at).init(STAKING_OWNER);
+        EtnaStaking(at).init(STAKING_OWNER, _MIN_STAKE);
         staking = EtnaStaking(at);
         assertEq(staking.owner(), STAKING_OWNER, "owner");
     }
@@ -726,7 +725,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     /// @dev Prior calls may take penalties but release no seat, so the sink delta is the call's.
     function _replayOnBlockStart(string memory _j, string memory _p) private {
         string memory name = _string(_j, _p, "name");
-        staking = _deploy(_caseConfig(_j, _p, name));
+        _deployCase(_j, _p, name);
 
         string memory call = string.concat(_p, "call.");
         uint256 blockNumber = _uint(_j, call, "block_number");
@@ -766,40 +765,34 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         _assertCaseExpect(_j, _p, registered, sinkBefore, name);
     }
 
-    function _caseConfig(
-        string memory _j,
-        string memory _p,
-        string memory _name
-    )
-        private
-        view
-        returns (IEtnaStaking.Config memory cfg_)
-    {
-        cfg_ = _config();
+    /// @dev Deploys the base's configuration and minStake with the case's overrides as `staking`.
+    function _deployCase(string memory _j, string memory _p, string memory _name) private {
+        IEtnaStaking.Config memory cfg = _config();
+        uint256 minStake = _MIN_STAKE;
         string memory o = string.concat(_p, "overrides.");
         uint256 applied;
         if (vm.keyExistsJson(_j, string.concat(o, "n_max"))) {
-            cfg_.nMax = _uint(_j, o, "n_max");
+            cfg.nMax = _uint(_j, o, "n_max");
             ++applied;
         }
         if (vm.keyExistsJson(_j, string.concat(o, "min_stake"))) {
-            cfg_.minStake = _uint(_j, o, "min_stake");
+            minStake = _uint(_j, o, "min_stake");
             ++applied;
         }
         if (vm.keyExistsJson(_j, string.concat(o, "vp_unit"))) {
-            cfg_.vpUnit = _uint(_j, o, "vp_unit");
+            cfg.vpUnit = _uint(_j, o, "vp_unit");
             ++applied;
         }
         if (vm.keyExistsJson(_j, string.concat(o, "miss_limit"))) {
-            cfg_.missLimit = _uint(_j, o, "miss_limit");
+            cfg.missLimit = _uint(_j, o, "miss_limit");
             ++applied;
         }
         if (vm.keyExistsJson(_j, string.concat(o, "miss_slash_bps"))) {
-            cfg_.missSlashBps = _uint(_j, o, "miss_slash_bps");
+            cfg.missSlashBps = _uint(_j, o, "miss_slash_bps");
             ++applied;
         }
         if (vm.keyExistsJson(_j, string.concat(o, "miss_release_limit"))) {
-            cfg_.missReleaseLimit = _uint(_j, o, "miss_release_limit");
+            cfg.missReleaseLimit = _uint(_j, o, "miss_release_limit");
             ++applied;
         }
         assertEq(
@@ -807,6 +800,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             applied,
             string.concat(_name, ": every override is a deployment parameter")
         );
+        staking = _deploy(cfg, minStake);
     }
 
     function _caseRegistrations(

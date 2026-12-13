@@ -57,7 +57,6 @@ abstract contract EtnaStakingTestBase is CommonTest {
             token: address(token),
             l1ChainId: L1_CHAIN_ID,
             inbox: INBOX,
-            minStake: MIN_STAKE,
             vpUnit: VP_UNIT,
             nMax: N_MAX,
             missLimit: MISS_LIMIT,
@@ -70,16 +69,38 @@ abstract contract EtnaStakingTestBase is CommonTest {
         });
     }
 
-    /// @dev Deploys `_cfg` behind a proxy owned by `STAKING_OWNER`.
+    /// @dev The minStake `_deploy(_cfg)` initializes, `setUp`'s deployment included.
+    function _minStake() internal view virtual returns (uint256) {
+        return MIN_STAKE;
+    }
+
     function _deploy(IEtnaStaking.Config memory _cfg) internal returns (EtnaStaking) {
+        return _deploy(_cfg, _minStake());
+    }
+
+    /// @dev Deploys `_cfg` behind a proxy owned by `STAKING_OWNER` and initialized with
+    /// `_minStakeValue`.
+    function _deploy(
+        IEtnaStaking.Config memory _cfg,
+        uint256 _minStakeValue
+    )
+        internal
+        returns (EtnaStaking)
+    {
         return EtnaStaking(
             address(
                 new ERC1967Proxy(
                     address(new EtnaStaking(_cfg)),
-                    abi.encodeCall(EtnaStaking.init, (STAKING_OWNER))
+                    abi.encodeCall(EtnaStaking.init, (STAKING_OWNER, _minStakeValue))
                 )
             )
         );
+    }
+
+    /// @dev Sets minStake from the staking owner.
+    function _setMinStake(uint256 _value) internal {
+        vm.prank(STAKING_OWNER);
+        staking.setMinStake(_value);
     }
 
     /// @dev Mints `_amount` to `_staker`, who approves `staking` for any amount.

@@ -53,6 +53,8 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint48 lastGeneration;
         uint48 lastFullStoreHeight;
         mapping(uint256 bondId => bool forfeited) forfeited;
+        /// @dev Slot T + 400, which the genesis generator writes.
+        uint256 minStake;
     }
 
     // ---------------------------------------------------------------
@@ -107,9 +109,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     address public immutable override inbox;
 
     /// @inheritdoc IEtnaStaking
-    uint256 public immutable override minStake;
-
-    /// @inheritdoc IEtnaStaking
     uint256 public immutable override vpUnit;
 
     /// @inheritdoc IEtnaStaking
@@ -151,7 +150,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         require(_config.slashSink != _config.token, SlashSinkIsToken());
         require(_config.nMax != 0 && _config.nMax <= MAX_SEATS, InvalidConfig());
         require(_config.vpUnit >= _MIN_VP_UNIT, InvalidConfig());
-        require(_config.minStake >= _config.vpUnit, InvalidConfig());
         require(
             _config.missLimit != 0 && _config.missLimit <= _config.missReleaseLimit
                 && _config.missReleaseLimit <= type(uint16).max,
@@ -167,7 +165,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         token = _config.token;
         l1ChainId = _config.l1ChainId;
         inbox = _config.inbox;
-        minStake = _config.minStake;
         vpUnit = _config.vpUnit;
         nMax = _config.nMax;
         missLimit = _config.missLimit;
@@ -183,10 +180,12 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     // External & Public Functions
     // ---------------------------------------------------------------
 
-    /// @notice Initializes the owner, the DAO's execution address on L2.
+    /// @notice Initializes the owner, the DAO's execution address on L2, and `minStake`.
     /// @param _owner The owner; `msg.sender` if zero.
-    function init(address _owner) external initializer {
+    /// @param _minStake The initial `minStake`, at least `vpUnit`.
+    function init(address _owner, uint256 _minStake) external initializer {
         __Essential_init(_owner);
+        _setMinStake(_stakingStorage(), _minStake);
     }
 
     /// @inheritdoc IEtnaStaking
@@ -199,7 +198,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         nonReentrant
         returns (uint256 bondId_)
     {
-        require(_amount >= minStake, StakeTooLow());
+        require(_amount >= _stakingStorage().minStake, StakeTooLow());
         (uint8 prefix, bytes32 x, bytes32 y) = LibEtnaKeys.parsePublicKey(_publicKey);
         address ckAddr = LibEtnaKeys.ckAddr(x, y);
         require(
@@ -221,7 +220,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint256 effStake = bond.effStake + _amount;
         bond.effStake = effStake;
         emit TopUpDeposited(_bondId, _amount);
-        if (!bond.holdsSeat && effStake >= minStake) {
+        if (!bond.holdsSeat && effStake >= $.minStake) {
             emit SeatTaken(_bondId, _takeSeat($, _bondId, bond, _ckAddrOf(bond)));
         }
         IERC20(token).safeTransferFrom(msg.sender, address(this), _amount);
@@ -335,6 +334,11 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @inheritdoc IEtnaStaking
+    function setMinStake(uint256 _minStake) external onlyOwner nonReentrant {
+        _setMinStake(_stakingStorage(), _minStake);
+    }
+
+    /// @inheritdoc IEtnaStaking
     function onBlockStart(uint48 _generation, uint128 _missBitmap) external nonReentrant {
         require(msg.sender == SYSTEM_CALLER, NotSystemCaller());
         StakingStorage storage $ = _stakingStorage();
@@ -415,6 +419,11 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @inheritdoc IEtnaStaking
+    function minStake() external view returns (uint256) {
+        return _stakingStorage().minStake;
+    }
+
+    /// @inheritdoc IEtnaStaking
     function registerDigest(address _owner) public view returns (bytes32) {
         bytes32 domainSeparator = keccak256(
             abi.encode(_DOMAIN_TYPEHASH, _NAME_HASH, _VERSION_HASH, block.chainid, address(this))
@@ -472,7 +481,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @param _ckPrefix The key's SEC1 prefix.
     /// @param _ckX The key's X coordinate.
     /// @param _ckAddr The key's address.
-    /// @param _amount The stake, at least minStake.
+    /// @param _amount The stake, at least `minStake`.
     /// @return bondId_ The new bond id.
     function _issueBond(
         uint8 _ckPrefix,
@@ -573,8 +582,25 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
                 bond.effStake = effStake;
                 total_ += penalty;
             }
-            if (effStake < minStake || count >= missReleaseLimit) {
+            if (count >= missReleaseLimit || effStake < $.minStake) {
                 _releaseSeat($, bond, _ckAddrOf(bond));
+            }
+        }
+    }
+
+    /// @dev Stores `minStake` and releases the seat of every seated bond below it, in ascending
+    /// seat order, as a missed-signature release does: no exit is set.
+    /// @param $ The staking storage.
+    /// @param _minStake The new `minStake`, at least `vpUnit`.
+    function _setMinStake(StakingStorage storage $, uint256 _minStake) private {
+        require(_minStake >= vpUnit, InvalidConfig());
+        $.minStake = _minStake;
+        emit MinStakeUpdated(_minStake);
+        for (uint256 seats = $.occupied; seats != 0; seats &= seats - 1) {
+            uint256 bondId = $.seatBond[LibBit.ffs(seats)] - 1;
+            Bond storage bond = $.bonds[bondId];
+            if (bond.effStake < _minStake) {
+                emit SeatReleased(bondId, _releaseSeat($, bond, _ckAddrOf(bond)));
             }
         }
     }

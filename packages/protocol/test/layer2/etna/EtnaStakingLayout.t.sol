@@ -41,6 +41,8 @@ contract EtnaStakingLayoutTest is EtnaStakingTestBase {
         _fund(Bob, 1 ether);
         vm.prank(Bob);
         staking.topUp(bondId, 1 ether);
+        // Releases bond 1's seat.
+        _setMinStake(MIN_STAKE + 1 ether);
         _requestExit(bondId);
         vm.roll(block.number + WITHDRAWAL_DELAY);
         vm.prank(Bob);
@@ -90,6 +92,17 @@ contract EtnaStakingLayoutTest is EtnaStakingTestBase {
         );
         assertEq(_word(base + 261), 3, "bond count");
         assertEq(_word(base + 398), 0x5, "occupancy bitmap: seats 0 and 2");
+    }
+
+    /// @dev The genesis generator writes minStake to T + 400, past every other field.
+    function test_layout_MinStakeAtTPlus400() external {
+        uint256 slot = uint256(T) + 400;
+        assertEq(_word(slot), MIN_STAKE, "init's value");
+        _setMinStake(3 * MIN_STAKE);
+        assertEq(_word(slot), 3 * MIN_STAKE, "setMinStake's value");
+
+        vm.store(address(staking), bytes32(slot), bytes32(VP_UNIT));
+        assertEq(staking.minStake(), VP_UNIT, "the view reads the word");
     }
 
     function _assertBondWords(

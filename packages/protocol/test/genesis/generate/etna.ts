@@ -11,7 +11,7 @@ const IMPLEMENTATION_SLOT =
     "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 
 const TAIKO_SUPPLY = BigNumber.from(10).pow(27);
-// EtnaStaking's constructor bounds; a predeploy runs no constructor.
+// EtnaStaking's constructor and `init` bounds; a predeploy runs neither.
 const MAX_SEATS = 128;
 const MIN_VP_UNIT = 867_361_738;
 const BPS = 10_000;
@@ -24,7 +24,6 @@ const STAKING_IMMUTABLES = [
     "token",
     "l1ChainId",
     "inbox",
-    "minStake",
     "vpUnit",
     "nMax",
     "missLimit",
@@ -35,6 +34,12 @@ const STAKING_IMMUTABLES = [
     "slashSink",
     "forfeitBps",
 ];
+
+// `StakingStorage.minStake`, which `init` sets, at T + 400 in EtnaStaking's ERC-7201 namespace:
+// the fields before it fill T to T + 399 (the snapshot words T to T + 258, the key and bond
+// mappings, the bond count, 128 seat words, 8 miss-count words, the occupancy word and the
+// forfeiture mapping). EtnaStakingLayout.t.sol and GenerateGenesis.g.sol fail if it moves.
+const MIN_STAKE_SLOT = word(erc7201("taiko.etna.staking").add(400));
 
 // Raw BridgedTaikoToken slots no variable name reaches: OZ's EIP-712 `_name` shares the ERC-20
 // `_name` label, and `_totalSupplyCheckpoints` is an array.
@@ -243,7 +248,6 @@ export async function deployEtna(
         token: addresses.BridgedTaikoToken,
         l1ChainId: config.l1ChainId,
         inbox: params.inbox,
-        minStake: params.minStake,
         vpUnit: params.vpUnit,
         nMax: params.nMax,
         missLimit: params.missLimit,
@@ -329,7 +333,10 @@ export async function deployEtna(
             code: proxy.deployedBytecode.object,
             layout: "EtnaStaking",
             variables: initialized(params.stakingOwner),
-            slots: { [IMPLEMENTATION_SLOT]: addresses.EtnaStakingImpl },
+            slots: {
+                [IMPLEMENTATION_SLOT]: addresses.EtnaStakingImpl,
+                [MIN_STAKE_SLOT]: word(params.minStake),
+            },
         },
     };
 
@@ -414,6 +421,16 @@ function shortString(value: string): string {
     slot.set(bytes);
     slot[31] = bytes.length * 2;
     return ethers.utils.hexlify(slot);
+}
+
+// keccak256(abi.encode(uint256(keccak256(namespace)) - 1)) & ~0xff
+function erc7201(namespace: string): ethers.BigNumber {
+    const id = BigNumber.from(
+        ethers.utils.keccak256(ethers.utils.toUtf8Bytes(namespace)),
+    ).sub(1);
+    return BigNumber.from(ethers.utils.keccak256(word(id)))
+        .shr(8)
+        .shl(8);
 }
 
 function word(value: any): string {

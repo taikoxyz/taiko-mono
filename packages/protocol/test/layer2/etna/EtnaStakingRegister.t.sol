@@ -127,23 +127,23 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
     function test_register_RevertWhen_EverySeatHeld() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.nMax = 4;
-        cfg.minStake = 2.5e26;
-        staking = _deploy(cfg);
+        uint256 minStake = 2.5e26;
+        staking = _deploy(cfg, minStake);
         for (uint256 pk = _K1; pk <= _K4; ++pk) {
-            _register(pk, Bob, cfg.minStake);
+            _register(pk, Bob, minStake);
         }
         _assertBondInSeat(4, false, 0, "seat nMax does not exist");
 
-        _fund(Carol, 2 * cfg.minStake);
+        _fund(Carol, 2 * minStake);
         bytes memory publicKey = EtnaTestKeys.publicKey(_K5);
         bytes memory pop = EtnaVoteKeys.popSig(_K5, staking, Carol);
         bytes4 noEmptySeat = IEtnaStaking.NoEmptySeat.selector;
-        _assertRegisterReverts(Carol, publicKey, cfg.minStake, pop, noEmptySeat, "the minimum");
-        _assertRegisterReverts(Carol, publicKey, 2 * cfg.minStake, pop, noEmptySeat, "above it");
+        _assertRegisterReverts(Carol, publicKey, minStake, pop, noEmptySeat, "the minimum");
+        _assertRegisterReverts(Carol, publicKey, 2 * minStake, pop, noEmptySeat, "above it");
         _assertRegisterReverts(
             Carol,
             publicKey,
-            cfg.minStake - 1,
+            minStake - 1,
             pop,
             IEtnaStaking.StakeTooLow.selector,
             "stake checked first"
@@ -151,7 +151,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         _assertRegisterReverts(
             Carol,
             EtnaTestKeys.publicKey(_K1),
-            cfg.minStake,
+            minStake,
             EtnaVoteKeys.popSig(_K1, staking, Carol),
             IEtnaStaking.KeyAlreadyUsed.selector,
             "key checked first"
@@ -162,7 +162,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         for (uint8 seat; seat < 4; ++seat) {
             _assertBondInSeat(seat, true, seat, "seats kept");
         }
-        assertEq(token.balanceOf(Carol), 2 * cfg.minStake, "nothing pulled");
+        assertEq(token.balanceOf(Carol), 2 * minStake, "nothing pulled");
     }
 
     function test_register_PopDigestIsEtnaStakingOnL2() external {
@@ -553,11 +553,10 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
 
     function _deployReference(uint256 _missLimit, uint256 _missReleaseLimit) private {
         IEtnaStaking.Config memory cfg = _config();
-        cfg.minStake = _REF_MIN_STAKE;
         cfg.nMax = _REF_N_MAX;
         cfg.missLimit = _missLimit;
         cfg.missReleaseLimit = _missReleaseLimit;
-        staking = _deploy(cfg);
+        staking = _deploy(cfg, _REF_MIN_STAKE);
     }
 
     function _fillReference(uint256 _missLimit, uint256 _missReleaseLimit) private {
