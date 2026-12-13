@@ -410,6 +410,13 @@ func validateRaikoProofResponse(
 			output.ProofType,
 		)
 	}
+	// Raiko answers a single SP1 request without proof bytes, every other response must carry a proof.
+	// Check it before the proof is counted as generated.
+	if isAggregation || proofType != ProofTypeZKSP1 {
+		if _, err := decodeRaikoProof(output.Data.Proof); err != nil {
+			return nil, fmt.Errorf("invalid Raiko response(start: %d, end: %d): %w", start, end, err)
+		}
+	}
 
 	if !alreadyGenerated {
 		log.Info(
