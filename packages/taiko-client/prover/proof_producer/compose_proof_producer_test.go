@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/metrics"
 )
 
 func TestComposeProducerRequestProof(t *testing.T) {
@@ -607,4 +609,85 @@ func TestComposeProducerAggregateRejectsCancelledSP1Task(t *testing.T) {
 	require.ErrorIs(t, err, ErrProofFailed)
 	require.ErrorContains(t, err, "status: cancelled")
 	require.False(t, opts.RethProofAggregationGenerated)
+}
+
+// TestComposeProducerAggregateEmptySP1ProofNotCountedAsGenerated ensures an aggregated SP1 response
+// without proof bytes is neither counted in the generation metrics nor marked as generated, so the
+// proof raiko returns on a later retry is still recorded.
+func TestComposeProducerAggregateEmptySP1ProofNotCountedAsGenerated(t *testing.T) {
+	recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
+		ProofTypeZKSP1:   "0x",
+		ProofTypeSgxGeth: "0xbbbb",
+	}}
+	server := httptest.NewServer(recorder.handler(t))
+	defer server.Close()
+
+	producer := &ComposeProofProducer{
+		VerifierIDs: map[ProofType]uint8{
+			ProofTypeSgxGeth: 1,
+			ProofTypeZKSP1:   6,
+		},
+		RaikoHostEndpoint:   server.URL,
+		RaikoRequestTimeout: time.Second,
+	}
+	opts := &ProposalProofRequestOptions{
+		ProofType:          ProofTypeZKSP1,
+		CompanionProofType: ProofTypeSgxGeth,
+		L2BlockNums:        []*big.Int{common.Big1},
+	}
+	generatedBefore := testutil.ToFloat64(metrics.ProverSp1ProofAggregationGeneratedCounter)
+
+	_, err := producer.Aggregate(
+		context.Background(),
+		[]*ProofResponse{
+			{
+				BatchID:   common.Big1,
+				ProofType: ProofTypeZKSP1,
+				Meta: metadata.NewTaikoProposalMetadataShasta(
+					&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
+					0,
+				),
+				Opts: opts,
+			},
+		},
+		time.Now(),
+	)
+
+	require.ErrorIs(t, err, ErrEmptyProof)
+	require.Equal(t, generatedBefore, testutil.ToFloat64(metrics.ProverSp1ProofAggregationGeneratedCounter))
+	require.False(t, opts.RethProofAggregationGenerated)
+}
+
+// TestComposeProducerRequestProofEmptyProofNotCountedAsGenerated covers a single non-SP1 proof
+// whose hex string decodes to no bytes.
+func TestComposeProducerRequestProofEmptyProofNotCountedAsGenerated(t *testing.T) {
+	recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
+		ProofTypeZKR0:    "0x",
+		ProofTypeSgxGeth: "0xbbbb",
+	}}
+	server := httptest.NewServer(recorder.handler(t))
+	defer server.Close()
+
+	producer := &ComposeProofProducer{
+		RaikoHostEndpoint:   server.URL,
+		RaikoRequestTimeout: time.Second,
+	}
+	opts := &ProposalProofRequestOptions{
+		ProofType:          ProofTypeZKR0,
+		CompanionProofType: ProofTypeSgxGeth,
+		L2BlockNums:        []*big.Int{common.Big1},
+	}
+	generatedBefore := testutil.ToFloat64(metrics.ProverR0ProofGeneratedCounter)
+
+	_, err := producer.RequestProof(
+		context.Background(),
+		opts,
+		common.Big1,
+		metadata.NewTaikoProposalMetadataShasta(&shastaBindings.ShastaInboxClientProposed{Id: common.Big1}, 0),
+		time.Now(),
+	)
+
+	require.ErrorIs(t, err, ErrEmptyProof)
+	require.Equal(t, generatedBefore, testutil.ToFloat64(metrics.ProverR0ProofGeneratedCounter))
+	require.False(t, opts.RethProofGenerated)
 }
