@@ -153,9 +153,10 @@ string constant REQUEST_EXIT_GAS = "EtnaStakingRequestExitGasTest";
 string constant WITHDRAW_GAS = "EtnaStakingWithdrawGasTest";
 string constant SLASH_GAS = "EtnaStakingSlashGasTest";
 string constant FORFEIT_GAS = "EtnaStakingForfeitGasTest";
+string constant SET_MIN_STAKE_GAS = "EtnaStakingSetMinStakeGasTest";
 
 /// @title EtnaStakingOperationGasBase
-/// @notice Gas snapshots of the six staking transactions with cold storage and all 128 seats held
+/// @notice Gas snapshots of the seven staking transactions with cold storage and all 128 seats held
 /// by bonds 0 to 127 of m each, all owned by Bob.
 /// @dev The measured test is a separate transaction that touches no contract before the call
 /// (`cool` would leave the account warm). A snapshot is the frame's gas before refunds, without
@@ -543,6 +544,39 @@ contract EtnaStakingForfeitAfterSeatChangesGasTest is EtnaStakingOperationGasBas
             abi.encodeCall(IEtnaStaking.forfeit, (128, INCIDENT, block.timestamp))
         );
         _assertBondInSeat(LAST_SEAT, false, 0, "seat 127 released");
+    }
+}
+
+// ---------------------------------------------------------------
+// setMinStake
+// ---------------------------------------------------------------
+
+/// @title EtnaStakingSetMinStakeGasTest
+/// @notice The worst case: the staking owner raises minStake to 2m, above every bond, so all 128
+/// seats release in one call, each with a nonzero miss count. As for `forfeit`, the snapshot is the
+/// owner's call alone.
+contract EtnaStakingSetMinStakeGasTest is EtnaStakingOperationGasBase {
+    function setUp() public override {
+        super.setUp();
+        _seatEveryBond(MISS_LIMIT);
+        _blockStart(1, type(uint128).max);
+        for (uint8 seat; seat < N_MAX; ++seat) {
+            assertEq(staking.missCount(seat), 1, "count 1 after the block-start call");
+        }
+    }
+
+    function test_gas_setMinStake_ReleasesEverySeat() external {
+        _measure(
+            SET_MIN_STAKE_GAS,
+            "set_min_stake_releases_128_seats",
+            STAKING_OWNER,
+            abi.encodeCall(IEtnaStaking.setMinStake, (2 * MIN_STAKE))
+        );
+
+        for (uint8 seat; seat < N_MAX; ++seat) {
+            _assertBondInSeat(seat, false, 0, "seat released");
+            assertEq(staking.missCount(seat), 0, "count reset");
+        }
     }
 }
 
