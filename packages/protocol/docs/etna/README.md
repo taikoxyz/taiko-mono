@@ -107,12 +107,15 @@ The Etna block-production and validation rules are in
 - **Staking and economic security:** stake is TAIKO bridged to L2 and held by
   `EtnaStaking`, an upgradeable L2 contract the DAO owns. A bond holds one of
   n_max ≤ 128 seats while it has no exit set and at least minStake, unless
-  missed signatures released its seat (4.2); owner
+  missed signatures or a minStake raise released its seat (4.1, 4.2); owner
   top-ups and exits update live stake or seats at once. No bond is moved or
   removed to admit another. Seats go to bonds in the order their calls execute, and minStake
-  (reference 1,000,000 TAIKO) does not limit how many bonds qualify, so every
+  (reference initial value 1,000,000 TAIKO) bounds each bond's stake, not how many
+  bonds qualify, so every
   seat can be held at once; a registration or a top-up that would take a seat
-  then reverts until a seat is released (section 12, item 11). Withdrawal waits
+  then reverts until a seat is released (section 12, item 11). The DAO sets
+  minStake with `setMinStake`; a raise releases at once the seats of the bonds
+  below the new value (4.1). Withdrawal waits
   `withdrawalDelay` L2 blocks, at least U + 129 plus an evidence window, so that,
   except after a verifier-failure rollback, a landed checkpoint covers the last
   block a bond's seat let its key sign before the stake leaves (4.1).
