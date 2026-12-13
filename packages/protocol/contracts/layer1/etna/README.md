@@ -17,8 +17,9 @@ L1, in this directory:
 L2 and shared, under `contracts/`:
 
 - `layer2/etna/iface/IEtnaStaking.sol`, `layer2/etna/EtnaStaking.sol`: bonds, seats, the
-  block-start call `onBlockStart`, double-sign slashing and DAO forfeiture (4.1, 4.2, 4.4) and the
-  staking storage of appendix B. The interface has no imports, so clients can copy it.
+  block-start call `onBlockStart`, double-sign slashing and DAO forfeiture (4.1, 4.2, 4.4), the
+  owner's `minStake` setter and the staking storage of appendix B. The interface has no imports, so
+  clients can copy it.
 - `layer2/etna/libs/LibCometVote.sol`: `chainDomain`, the 48-byte CometBFT `chain_id` and the
   CometBFT v0.40.1 vote sign bytes that double-sign evidence is checked against (3.1, 4.1,
   appendix A).
@@ -60,7 +61,8 @@ L2 and shared, under `contracts/`:
   stock CometBFT would not sign.
 - The staking storage that appendix B does not name (bond records, the key-to-bond lookup, the bond
   count, the seat table, the miss counts, the occupancy bitmap, the last generation, the last full
-  store height and the forfeiture flags) follows the named words in the same namespace.
+  store height, the forfeiture flags and `minStake` at T + 400) follows the named words in the same
+  namespace.
 - `maxBatchBlocks` is in [1, 12,953]. A landing of B blocks carries B − 1 leaves, and 12,953 is the
   largest B whose calldata, with a 4 KiB proof and every byte priced at today's EIP-7623 floor of 40
   gas, fits EIP-7825's 2^24 per-transaction gas cap. The cap is an immutable while the calldata
@@ -120,8 +122,10 @@ values `minStake` 1,000,000 TAIKO (10^24 base units), `vpUnit` 10^9 and `nMax` 1
 and `forfeitBps` 1,000, U 151,200, a 151,200-block evidence window and `withdrawalDelay` 302,529 L2
 blocks, U + 129 + the window. Its `missLimit` 3,600, `missSlashBps` 1,000 and `missReleaseLimit`
 10,800, which the shared vectors also use, are not the specification's references, 21,600 (about one
-day at 4 s blocks), 100 and 64,800 (about three days). Then run
-`GENESIS_CONFIG=<config> pnpm genesis:gen` and build the genesis from the base JSON:
+day at 4 s blocks), 100 and 64,800 (about three days). A predeploy runs no constructor or `init`,
+so the generator patches the staking immutables into the implementation's code and writes the owner
+and `minStake` into the proxy's storage; the DAO can change `minStake` later with `setMinStake`.
+Then run `GENESIS_CONFIG=<config> pnpm genesis:gen` and build the genesis from the base JSON:
 
 ```bash
 python3 script/layer2/build_etna_genesis.py --base <genesis.json> \
@@ -179,10 +183,10 @@ python3 -m unittest discover -s test/layer2/core -p 'test_etna_genesis.py'
 
 The gas suites write `snapshots/*.json` with `FORGE_SNAPSHOT_EMIT=true`, and `pnpm snapshot:l1`
 writes `gas-reports/layer1-contracts.txt`. `EtnaStakingGas.t.sol` measures each staking transaction
-with all 128 seats held and the block-start call with every seat penalized, released or both, which
-must stay below the call's 30,000,000 gas; it records call-frame gas before refunds with the test
-token `TestERC20`, not the production `BridgedTaikoToken`. It also checks that the `EtnaStaking`
-implementation fits EIP-170. `EtnaInboxGas.t.sol` measures landings of 300 and 3,600 blocks,
+with all 128 seats held, `setMinStake` releasing all 128, and the block-start call with every seat
+penalized, released or both, which must stay below the call's 30,000,000 gas; it records call-frame
+gas before refunds with the test token `TestERC20`, not the production `BridgedTaikoToken`. It also
+checks that the `EtnaStaking` implementation fits EIP-170. `EtnaInboxGas.t.sol` measures landings of 300 and 3,600 blocks,
 `recover`, `setFallbackKeys` and `init`; the recovery that sets 128 fallback keys and `init` with
 128 keys must fit EIP-7825's 2^24 with `DAO_PATH_EXTRA` (7,250,000) added for the DAO path.
 

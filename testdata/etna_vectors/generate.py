@@ -81,7 +81,7 @@ DEPLOYMENT = {
 }
 assert DEPLOYMENT["staking"] == "0x1670010000000000000000000000000000010003"
 assert DEPLOYMENT["token"] == "0x1670010000000000000000000000000000000007"
-# The staking contract's constructor bounds (spec 11).
+# The staking contract's deployment bounds (spec 11): constructor, and `init` for min_stake.
 assert DEPLOYMENT["vp_unit"] >= -(-TAIKO_SUPPLY // MAX_TOTAL_VOTING_POWER) == 867_361_738
 assert DEPLOYMENT["min_stake"] >= DEPLOYMENT["vp_unit"]
 assert 1 <= DEPLOYMENT["n_max"] <= 128
