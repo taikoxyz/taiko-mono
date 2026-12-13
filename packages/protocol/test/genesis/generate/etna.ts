@@ -35,10 +35,8 @@ const STAKING_IMMUTABLES = [
     "forfeitBps",
 ];
 
-// `StakingStorage.minStake`, which `init` sets, at T + 400 in EtnaStaking's ERC-7201 namespace:
-// the fields before it fill T to T + 399 (the snapshot words T to T + 258, the key and bond
-// mappings, the bond count, 128 seat words, 8 miss-count words, the occupancy word and the
-// forfeiture mapping). EtnaStakingLayout.t.sol and GenerateGenesis.g.sol fail if it moves.
+// solc's storage layout omits ERC-7201 structs, so the offset of `StakingStorage.minStake` is
+// counted by hand; EtnaStakingLayout.t.sol and GenerateGenesis.g.sol fail if the field moves.
 const MIN_STAKE_SLOT = word(erc7201("taiko.etna.staking").add(400));
 
 // Raw BridgedTaikoToken slots no variable name reaches: OZ's EIP-712 `_name` shares the ERC-20
@@ -423,7 +421,6 @@ function shortString(value: string): string {
     return ethers.utils.hexlify(slot);
 }
 
-// keccak256(abi.encode(uint256(keccak256(namespace)) - 1)) & ~0xff
 function erc7201(namespace: string): ethers.BigNumber {
     const id = BigNumber.from(
         ethers.utils.keccak256(ethers.utils.toUtf8Bytes(namespace)),

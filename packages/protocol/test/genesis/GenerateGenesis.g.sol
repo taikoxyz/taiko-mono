@@ -468,7 +468,6 @@ contract TestGenerateEtnaGenesis is GenerateGenesisTestBase {
         assertEq(staking.token(), address(btoken));
         assertEq(staking.l1ChainId(), l1ChainId);
         assertEq(staking.inbox(), configJSON.readAddress(".etna.inbox"));
-        // `init` sets minStake; the generator writes it to T + 400, which the view reads.
         assertEq(
             uint256(vm.load(address(staking), bytes32(uint256(T) + 400))), etnaUint("minStake")
         );

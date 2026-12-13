@@ -7,10 +7,7 @@ import { Vm } from "forge-std/src/Vm.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
-/// @dev The owner's `setMinStake`, and the registration, top-up and block-start checks that read
-/// minStake after it changes. m is `MIN_STAKE`.
 contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
-    /// @dev K_i is the key of private key i.
     uint256 private constant _K1 = 1;
     uint256 private constant _K2 = 2;
     uint256 private constant _K3 = 3;
@@ -23,8 +20,6 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
     // Raising minStake
     // ---------------------------------------------------------------
 
-    /// @dev Bonds 0 to 3 hold seats 0 to 3 with m, 2m, 2m - 1 and 3m, each with one miss; bond 4
-    /// has exited. Raising minStake to 2m releases seats 0 and 2 only.
     function test_setMinStake_RaiseReleasesExactlyTheSeatedBondsBelowIt() external {
         _seatFourAndExitOne();
         uint256 held = token.balanceOf(address(staking));
@@ -206,7 +201,6 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
         assertEq(_register(_K2, Carol, _M / 2), 1, "the lowered value is enough");
     }
 
-    /// @dev missLimit 1: a 10% penalty takes 2m to 1.8m, below the raised 1.9m.
     function test_onBlockStart_ReleasesBelowTheRaisedMinStake() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.missLimit = 1;
@@ -223,7 +217,6 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(SLASH_SINK), 2 * _M / 10, "the penalty");
     }
 
-    /// @dev missLimit 1: a 10% penalty takes m to 0.9m, exactly the lowered value.
     function test_onBlockStart_KeepsTheSeatAtTheLoweredMinStake() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.missLimit = 1;
@@ -237,7 +230,6 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
         _assertSeatOfBond(bondId, true, 0, "kept at 0.9m");
     }
 
-    /// @dev Block 2's call is the first full store; block 3's is not due; block 128's is.
     function test_setMinStake_SnapshotChangesOnlyAtTheNextFullStore() external {
         _register(_K1, Bob, _M);
         _register(_K2, Bob, 2 * _M);
@@ -265,7 +257,7 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev Counts the staking contract's logs; the test's own `emit`s are recorded too.
+    /// @dev `vm.recordLogs` also records the test's own `emit`s.
     function _stakingLogs(Vm.Log[] memory _logs) private view returns (uint256 n_) {
         for (uint256 i; i < _logs.length; ++i) {
             if (_logs[i].emitter == address(staking)) ++n_;

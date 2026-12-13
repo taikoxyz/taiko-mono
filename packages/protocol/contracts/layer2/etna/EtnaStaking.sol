@@ -53,7 +53,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint48 lastGeneration;
         uint48 lastFullStoreHeight;
         mapping(uint256 bondId => bool forfeited) forfeited;
-        /// @dev Slot T + 400, which the genesis generator writes.
         uint256 minStake;
     }
 
@@ -180,7 +179,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     // External & Public Functions
     // ---------------------------------------------------------------
 
-    /// @notice Initializes the owner, the DAO's execution address on L2, and `minStake`.
+    /// @notice Initializes `minStake` and the owner, the DAO's execution address on L2.
     /// @param _owner The owner; `msg.sender` if zero.
     /// @param _minStake The initial `minStake`, at least `vpUnit`.
     function init(address _owner, uint256 _minStake) external initializer {
@@ -588,8 +587,8 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         }
     }
 
-    /// @dev Stores `minStake` and releases the seat of every seated bond below it, in ascending
-    /// seat order, as a missed-signature release does: no exit is set.
+    /// @dev Stores `minStake` and releases, in ascending seat order and without setting an exit,
+    /// every seat whose bond's effStake is below it.
     /// @param $ The staking storage.
     /// @param _minStake The new `minStake`, at least `vpUnit`.
     function _setMinStake(StakingStorage storage $, uint256 _minStake) private {

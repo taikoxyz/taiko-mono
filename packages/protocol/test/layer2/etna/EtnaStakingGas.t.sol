@@ -156,7 +156,7 @@ string constant FORFEIT_GAS = "EtnaStakingForfeitGasTest";
 string constant SET_MIN_STAKE_GAS = "EtnaStakingSetMinStakeGasTest";
 
 /// @title EtnaStakingOperationGasBase
-/// @notice Gas snapshots of the seven staking transactions with cold storage and all 128 seats held
+/// @notice Gas snapshots of the staking transactions with cold storage and all 128 seats held
 /// by bonds 0 to 127 of m each, all owned by Bob.
 /// @dev The measured test is a separate transaction that touches no contract before the call
 /// (`cool` would leave the account warm). A snapshot is the frame's gas before refunds, without
