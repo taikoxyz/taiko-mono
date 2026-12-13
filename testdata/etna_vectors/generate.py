@@ -81,7 +81,7 @@ DEPLOYMENT = {
 }
 assert DEPLOYMENT["staking"] == "0x1670010000000000000000000000000000010003"
 assert DEPLOYMENT["token"] == "0x1670010000000000000000000000000000000007"
-# The staking contract's constructor bounds (spec 11).
+# The staking contract's deployment bounds (spec 11): constructor, and `init` for min_stake.
 assert DEPLOYMENT["vp_unit"] >= -(-TAIKO_SUPPLY // MAX_TOTAL_VOTING_POWER) == 867_361_738
 assert DEPLOYMENT["min_stake"] >= DEPLOYMENT["vp_unit"]
 assert 1 <= DEPLOYMENT["n_max"] <= 128
@@ -2377,6 +2377,7 @@ def governance_abi(digests, slash_abi):
         "request_exit": ("staking", "requestExit(uint256)", [0]),
         "withdraw": ("staking", "withdraw(uint256,address)", [0, OWNERS[0]]),
         "forfeit": ("staking", "forfeit(uint256,bytes32,uint256)", [0, INCIDENT_ID, VALID_UNTIL]),
+        "set_min_stake": ("staking", "setMinStake(uint256)", [2 * DEPLOYMENT["min_stake"]]),
         "on_block_start": ("staking", ON_BLOCK_START, [1, 5]),
     }
     out = {
@@ -2576,6 +2577,7 @@ SPEC_TOPICS = {
     "min_total_stake_updated": "0xfd570c3cd5a2dd2e25a4647876d87fd36c533b77efb87ca66499f6cec64a25a1",
     "top_up_deposited": "0x06a2187e7ae93aae0a9ff5c976b126441fdcc2c16afd1274e9ba793336f179ab",
     "forfeited": "0xfa0800b34e880af94586f918c482b017b7cb8d550255ba57a432bc218dbdfc6b",
+    "min_stake_updated": "0x47ab46f2c8d4258304a2f5551c1cbdb6981be49631365d1ba7191288a73f39ef",
 }
 
 
@@ -2653,6 +2655,13 @@ def governance_events(cfg):
             [word(0)],
             "f(bytes32,uint256,uint256)",
             [INCIDENT_ID, 100, 10],
+        ),
+        "min_stake_updated": (
+            "staking",
+            "MinStakeUpdated(uint256)",
+            [],
+            "f(uint256)",
+            [2 * DEPLOYMENT["min_stake"]],
         ),
     }
     out = {
