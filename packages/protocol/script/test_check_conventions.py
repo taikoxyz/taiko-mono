@@ -37,6 +37,17 @@ contract X {
         src = HEADER + CONTACT + 'import "./A.sol";\nimport {B} from "./B.sol";\n'
         self.assertEqual(rules(src), [("named-import", "contracts/X.sol:./A.sol")])
 
+    def test_only_the_contracts_own_generated_layout_is_exempt(self):
+        src = HEADER + CONTACT + """
+import "./X_Layout.sol"; // DO NOT DELETE
+import "./Other_Layout.sol";
+import "./subdir/X_Layout.sol";
+"""
+        self.assertEqual(rules(src), [
+            ("named-import", "contracts/X.sol:./Other_Layout.sol"),
+            ("named-import", "contracts/X.sol:./subdir/X_Layout.sol"),
+        ])
+
     def test_parameter_and_return_names(self):
         src = HEADER + CONTACT + """
 contract X {
@@ -96,6 +107,31 @@ library L {
         src = HEADER + CONTACT + "contract X {\n    /// @dev Not wanted.\n    error E();\n    error F();\n}\n"
         self.assertEqual(rules(src), [("error-natspec", "contracts/X.sol:E")])
 
+    def test_block_natspec(self):
+        src = HEADER + CONTACT + """
+contract X {
+    /**
+     * @notice This is internal.
+     */
+    function _f() internal pure {}
+    /* @notice Ordinary comment. */
+    function _g() private pure {}
+    /** @dev Rejected. */ error Rejected();
+    /* Ordinary comment. */
+    error Other();
+    /************ Errors ************/
+    error Separator();
+    //// Divider
+    error Divider();
+    /**/
+    error Empty();
+}
+"""
+        self.assertEqual(rules(src), [
+            ("error-natspec", "contracts/X.sol:Rejected"),
+            ("internal-notice", "contracts/X.sol:_f"),
+        ])
+
     def test_error_placement(self):
         src = HEADER + CONTACT + """
 interface I {
@@ -112,8 +148,22 @@ contract Late {
 """
         self.assertEqual(
             rules(src),
-            [("error-placement", "contracts/X.sol:Early"), ("error-placement", "contracts/X.sol:I:E")],
+            [("error-placement", "contracts/X.sol:Early:E"), ("error-placement", "contracts/X.sol:I:E")],
         )
+
+    def test_new_early_error_is_not_covered_by_an_old_one(self):
+        src = HEADER + CONTACT + """
+library X {
+    error Original();
+    function first() internal {}
+    error Extra();
+    function last() internal {}
+    error Correct();
+}
+"""
+        old = rules(src.replace("error Extra();", ""))
+        self.assertEqual(old, [("error-placement", "contracts/X.sol:X:Original")])
+        self.assertEqual(rules(src), [("error-placement", "contracts/X.sol:X:Extra")] + old)
 
     def test_require_with_reason_string(self):
         src = HEADER + CONTACT + """
@@ -142,6 +192,21 @@ contract X {
 }
 """
         self.assertEqual(rules(src), [("require-string", "contracts/X.sol:g")])
+
+    def test_require_with_arrays_and_parenthesized_reasons(self):
+        src = HEADER + CONTACT + """
+contract X {
+    function f(bool _ok) external pure {
+        require(false, ("bad"));
+        require([true, false][0], "bad");
+        require(_ok, ((string.concat("not ", "ok"))));
+        require([true, false][0], Failed());
+        require([bytes32("ok"), "no"][0] == "ok");
+    }
+    error Failed();
+}
+"""
+        self.assertEqual(rules(src), [("require-string", "contracts/X.sol:f")] * 3)
 
     def test_comments_are_ignored(self):
         src = HEADER + CONTACT + '// import "./A.sol";\n/* function f(uint256 a) external {} */\n'

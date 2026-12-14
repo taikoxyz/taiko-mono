@@ -4,7 +4,7 @@
 Rules, by id:
   spdx-mit           every file under contracts/ starts with `// SPDX-License-Identifier: MIT`
   security-contact   every file under contracts/ carries `/// @custom:security-contact security@taiko.xyz`
-  named-import       contracts/ imports name what they use: `import {A} from "./A.sol";`
+  named-import       contracts/ imports name what they use, except a contract's own generated layout
   param-underscore   function and constructor parameters in contracts/ start with `_` (`$` is allowed)
   return-underscore  named return values in contracts/ end with `_`
   internal-notice    internal and private functions in contracts/ use `@dev`, never `@notice`
@@ -37,29 +37,36 @@ CONTACT = "/// @custom:security-contact security@taiko.xyz"
 UNNAMED_ENDINGS = {"memory", "calldata", "storage", "payable", "indexed", "external", "internal", "pure", "view"}
 TEST_NAME = re.compile(r"^test(?:Fuzz)?_[A-Za-z0-9]+_\w+$")
 REASON_STRING = re.compile(r"(?:unicode\s*)?[\"']|string\s*[.(]")
+NATSPEC = re.compile(r"///(?!/)|/\*\*(?![*/])")
 
 
-def blank_comments(src: str) -> str:
-    """Returns `src` with comments replaced by spaces, keeping every offset and newline."""
+def blank_comments(src: str, docs: dict[int, str] | None = None) -> str:
+    """Preserve source offsets and optionally index NatSpec by the next token's offset."""
     out = list(src)
+    pending = []
     i, n = 0, len(src)
     while i < n:
         c = src[i]
+        if src.startswith(("//", "/*"), i):
+            if src.startswith("//", i):
+                j = src.find("\n", i)
+                j = n if j < 0 else j
+            else:
+                j = src.find("*/", i + 2)
+                j = n if j < 0 else j + 2
+            if docs is not None and NATSPEC.match(src, i):
+                pending.append(src[i:j])
+            out[i:j] = [ch if ch == "\n" else " " for ch in src[i:j]]
+            i = j
+            continue
+        if docs is not None and pending and not c.isspace():
+            docs[i] = "\n".join(pending)
+            pending.clear()
         if c in "\"'":
             j = i + 1
             while j < n and src[j] != c:
                 j += 2 if src[j] == "\\" else 1
             i = j + 1
-        elif src.startswith("//", i):
-            j = src.find("\n", i)
-            j = n if j < 0 else j
-            out[i:j] = " " * (j - i)
-            i = j
-        elif src.startswith("/*", i):
-            j = src.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            out[i:j] = [ch if ch == "\n" else " " for ch in src[i:j]]
-            i = j
         else:
             i += 1
     return "".join(out)
@@ -95,12 +102,12 @@ def balanced(code: str, open_at: int) -> int:
 
 
 def split_top(text: str) -> list[str]:
-    """Splits a parameter list on commas outside parentheses."""
+    """Split arguments outside nested calls, arrays and struct literals."""
     parts, depth, start = [], 0, 0
     for i, c in enumerate(text):
-        if c == "(":
+        if c in "([{":
             depth += 1
-        elif c == ")":
+        elif c in ")]}":
             depth -= 1
         elif c == "," and depth == 0:
             parts.append(text[start:i])
@@ -117,15 +124,10 @@ def param_name(param: str) -> str | None:
     return tokens[-1]
 
 
-def doc_block(src: str, start: int) -> str:
-    """Returns the `///` lines directly above the line holding offset `start`."""
-    lines = src[: src.rfind("\n", 0, start) + 1].splitlines()
-    doc = []
-    for line in reversed(lines):
-        if not line.strip().startswith("///"):
-            break
-        doc.append(line)
-    return "\n".join(reversed(doc))
+def is_string_reason(expr: str) -> bool:
+    while expr.startswith("(") and balanced(expr, 0) == len(expr) - 1:
+        expr = expr[1:-1].strip()
+    return bool(REASON_STRING.match(expr))
 
 
 def braced(code: str, open_at: int) -> int:
@@ -145,13 +147,11 @@ def check_error_placement(path: str, code: str) -> list[tuple[str, str]]:
     found = []
     for m in re.finditer(r"\b(contract|library|interface)\s+(\w+)[^{;]*\{", code):
         body = code[m.end() : braced(code, m.end() - 1)]
-        errors = list(re.finditer(r"\berror\s+(\w+)", body))
-        if not errors:
-            continue
-        if m.group(1) == "interface":
-            found += [("error-placement", f"{path}:{m.group(2)}:{e.group(1)}") for e in errors]
-        elif re.search(r"\b(function|constructor|modifier|receive|fallback)\b", body[errors[0].start() :]):
-            found.append(("error-placement", f"{path}:{m.group(2)}"))
+        functions = re.finditer(r"\b(function\s+\w+|constructor|modifier|receive|fallback)\b", body)
+        last_function = max((f.start() for f in functions), default=-1)
+        for error in re.finditer(r"\berror\s+(\w+)\s*\(", body):
+            if m.group(1) == "interface" or error.start() < last_function:
+                found.append(("error-placement", f"{path}:{m.group(2)}:{error.group(1)}"))
     return found
 
 
@@ -161,9 +161,13 @@ def check_contract_file(path: str, src: str) -> list[tuple[str, str]]:
         found.append(("spdx-mit", path))
     if CONTACT not in src:
         found.append(("security-contact", path))
-    code = blank_comments(src)
-    for m in re.finditer(r'^\s*import\s+"([^"]+)"', code, re.M):
-        found.append(("named-import", f"{path}:{m.group(1)}"))
+    docs = {}
+    code = blank_comments(src, docs)
+    # gen-layouts.sh emits only comments and a pragma, so there is no symbol to name.
+    own_layout = f"./{Path(path).stem}_Layout.sol"
+    for m in re.finditer(r"""^\s*import\s+["']([^"']+)["']""", code, re.M):
+        if m.group(1) != own_layout:
+            found.append(("named-import", f"{path}:{m.group(1)}"))
     code = blank_strings(code)
     for m in re.finditer(r"\b(function\s+(\w+)|constructor)\s*\(", code):
         name = m.group(2) or "constructor"
@@ -182,14 +186,14 @@ def check_contract_file(path: str, src: str) -> list[tuple[str, str]]:
                 if rname and not rname.endswith("_"):
                     found.append(("return-underscore", f"{path}:{name}:{rname}"))
         if m.group(2) and re.search(r"\b(internal|private)\b", header):
-            if "@notice" in doc_block(src, m.start()):
+            if "@notice" in docs.get(m.start(), ""):
                 found.append(("internal-notice", f"{path}:{name}"))
-    for m in re.finditer(r"^[ \t]*error\s+(\w+)", code, re.M):
-        if doc_block(src, m.start()):
+    for m in re.finditer(r"\berror\s+(\w+)\s*\(", code):
+        if m.start() in docs:
             found.append(("error-natspec", f"{path}:{m.group(1)}"))
     for m in re.finditer(r"\brequire\s*\(", code):
         args = split_top(code[m.end() : balanced(code, m.end() - 1)])
-        if len(args) > 1 and REASON_STRING.match(args[1]):
+        if len(args) > 1 and is_string_reason(args[1]):
             fn = re.findall(r"\bfunction\s+(\w+)|\b(constructor)\b", code[: m.start()])
             found.append(("require-string", f"{path}:{''.join(fn[-1]) if fn else '-'}"))
     return found + check_error_placement(path, code)
