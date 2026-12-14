@@ -164,7 +164,7 @@ def columns(line):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default=None, help="revision to compare SPEC.md against for the purity check (the commit before IDs were attached, or the revision you are editing from). Omit to skip purity: it is a migration check, not an invariant.")
+    ap.add_argument("--base", default=None, help="unmarked revision of SPEC.md for the ID migration check. Omit for routine edits.")
     args = ap.parse_args()
     text = open(SPEC).read()
     index, dup_rows = load_index()
@@ -183,7 +183,7 @@ def main():
             stripped = NL.join(l for l in stripped.split(NL) if not CODE.match(l))
             if norm(stripped) != norm(rev):
                 bad += fail(["purity: SPEC.md differs from %s after stripping markers and normalising table padding" % args.base,
-                             "purity: if you changed rule text on purpose, compare against the revision you edited from"])
+                             "purity: use the revision before IDs were attached or omit --base for routine edits"])
             else:
                 print("ok   purity (%s)" % args.base[:12])
 
