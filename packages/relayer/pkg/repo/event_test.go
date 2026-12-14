@@ -10,6 +10,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/morkid/paginate"
+	"github.com/stretchr/testify/require"
 	"gopkg.in/go-playground/assert.v1"
 	"gorm.io/datatypes"
 
@@ -556,4 +557,62 @@ func TestIntegration_Event_FindAllByEventAndMsgHash(t *testing.T) {
 	none, err := eventRepo.FindAllByEventAndMsgHash(context.Background(), relayer.EventNameMessageStatusChanged, "0x3")
 	assert.Equal(t, nil, err)
 	assert.Equal(t, 0, len(none))
+}
+
+func TestIntegration_Event_DeleteOrphanedEvents(t *testing.T) {
+	db, closeDB, err := testMysql(t)
+	require.NoError(t, err)
+	defer closeDB()
+
+	r, err := NewEventRepository(db)
+	require.NoError(t, err)
+
+	const height = 100
+
+	processed := relayer.EventNameMessageProcessed
+	canonical := common.HexToHash("0x01")
+	orphan := common.HexToHash("0x02")
+
+	save := func(event string, src, dest int64, emitted, block uint64, hash common.Hash) int {
+		t.Helper()
+
+		row, err := r.Save(t.Context(), &relayer.SaveEventOpts{
+			Name:           event,
+			Event:          event,
+			ChainID:        big.NewInt(src),
+			DestChainID:    big.NewInt(dest),
+			EmittedBlockID: emitted,
+			BlockID:        block,
+			Data:           fmt.Sprintf(`{"Raw":{"blockHash":"%s"}}`, hash.Hex()),
+		})
+		require.NoError(t, err)
+
+		return row.ID
+	}
+
+	keep := []int{
+		save(processed, 1, 2, height, 0, canonical),
+		save(relayer.EventNameCheckpointSaved, 1, 2, height, height+1000, orphan),
+		save(relayer.EventNameMessageSent, 1, 2, height, 0, orphan),
+		save(relayer.EventNameMessageStatusChanged, 1, 2, height, 0, orphan),
+		save(processed, 1, 3, height, 0, orphan),
+		save(processed, 3, 2, height, 0, orphan),
+		save(processed, 1, 2, height-1, 0, orphan),
+		save(processed, 1, 2, height+1, 0, orphan),
+		save(processed, 1, 2, height, 0, relayer.ZeroHash),
+	}
+
+	checkReplay := func() {
+		t.Helper()
+		require.NoError(t, r.DeleteOrphanedEvents(t.Context(), processed, 1, 2, height, canonical))
+
+		var ids []int
+
+		require.NoError(t, db.GormDB().Table("events").Order("id").Pluck("id", &ids).Error)
+		require.Equal(t, keep, ids)
+	}
+
+	checkReplay()
+	save(processed, 1, 2, height, 0, orphan)
+	checkReplay()
 }

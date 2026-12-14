@@ -163,7 +163,12 @@ type EventRepository interface {
 		chainId uint64,
 		syncedChainId uint64,
 	) (uint64, error)
-	DeleteAllAfterBlockID(blockID uint64, srcChainID uint64, destChainID uint64) error
+	DeleteOrphanedEvents(
+		ctx context.Context,
+		event string,
+		srcChainID, destChainID, emittedBlockID uint64,
+		canonicalHash common.Hash,
+	) error
 	FindLatestBlockID(
 		ctx context.Context,
 		event string,

@@ -229,11 +229,9 @@ func (srv *Server) canonical(ctx context.Context, row statusRow, cache headerHas
 // down - block number, then log index, which both writers record verbatim from the log -
 // and each is checked against the chain it is filed under: the block that chain has at the
 // row's height must be the block the row names. Coordinates alone cannot tell a fork from a
-// retry, and reorg cleanup never removes status rows (it keys on block_id, which they do not
-// set), so a DONE mined on a fork the chain abandoned stays next to what the canonical fork
-// recorded instead, at a lower height or at the same height under another block hash. Row
-// ids do not order transitions either: the indexer stores the logs of one filter range from
-// independent goroutines.
+// retry. Reorg cleanup preserves status rows, so a DONE mined on an abandoned fork
+// can stay next to a canonical transition at a lower height or at the same height under
+// another block hash. The indexer writes logs concurrently, so row IDs cannot order them.
 //
 // A message has more than one such row when the relayer claims it: the processor records
 // its own claim before the destination chain's indexer stores the log, and until now that
