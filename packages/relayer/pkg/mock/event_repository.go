@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/morkid/paginate"
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
 	"gorm.io/datatypes"
@@ -250,8 +251,12 @@ func (r *EventRepository) CheckpointSyncedEventByBlockNumberOrGreater(
 	}, nil
 }
 
-// DeleteAllAfterBlockID is used when a reorg is detected
-func (r *EventRepository) DeleteAllAfterBlockID(blockID uint64, srcChainID uint64, destChainID uint64) error {
+func (r *EventRepository) DeleteOrphanedEvents(
+	ctx context.Context,
+	event string,
+	srcChainID, destChainID, emittedBlockID uint64,
+	canonicalHash common.Hash,
+) error {
 	return nil
 }
 
