@@ -1,0 +1,5 @@
+{
+  "on_block_start_mixed": "721600",
+  "on_block_start_mixed_staking_slots": "279",
+  "on_block_start_mixed_token_slots": "2"
+}

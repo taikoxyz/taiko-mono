@@ -1,3 +1,5 @@
 {
-  "on_block_start_128_penalties_released_at_limit": "5438608"
+  "on_block_start_128_penalties_released_at_limit": "5418767",
+  "on_block_start_128_penalties_released_at_limit_staking_slots": "909",
+  "on_block_start_128_penalties_released_at_limit_token_slots": "2"
 }
