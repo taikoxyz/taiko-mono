@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/morkid/paginate"
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
 	"gorm.io/datatypes"
@@ -217,17 +218,27 @@ func (r *EventRepository) FirstByEventAndMsgHash(
 func (r *EventRepository) FindAllByEventAndMsgHash(
 	ctx context.Context,
 	event string,
-	msgHash string,
+	msgHashes ...string,
 ) ([]*relayer.Event, error) {
 	events := []*relayer.Event{}
 
 	for _, e := range r.events {
-		if e.MsgHash == msgHash && e.Event == event {
+		if e.Event == event && slices.Contains(msgHashes, e.MsgHash) {
 			events = append(events, e)
 		}
 	}
 
 	return events, nil
+}
+
+func (r *EventRepository) UpdateLegacyProcessedHash(ctx context.Context, id int, msgHash string) error {
+	for _, e := range r.events {
+		if e.ID == id && e.Event == relayer.EventNameMessageProcessed && e.MsgHash == "0x" {
+			e.MsgHash = msgHash
+		}
+	}
+
+	return nil
 }
 
 func (r *EventRepository) Delete(
@@ -271,8 +282,12 @@ func (r *EventRepository) LatestCheckpointSyncedEvent(
 	return 5, nil
 }
 
-// DeleteAllAfterBlockID is used when a reorg is detected
-func (r *EventRepository) DeleteAllAfterBlockID(blockID uint64, srcChainID uint64, destChainID uint64) error {
+func (r *EventRepository) DeleteOrphanedEvents(
+	ctx context.Context,
+	event string,
+	srcChainID, destChainID, emittedBlockID uint64,
+	canonicalHash common.Hash,
+) error {
 	return nil
 }
 
