@@ -2,6 +2,7 @@ package balanceMonitor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -121,7 +122,8 @@ func (b *BalanceMonitor) eventLoop() {
 
 // checkErc20Balances sets the ERC-20 gauge of an address to the sum of its L1 and L2 token
 // balances. If a balanceOf call fails, the gauge keeps its last value, as the ETH gauges do, so an
-// RPC error is not reported as a balance drop.
+// RPC error is not reported as a balance drop. A token with no contract on a chain counts as zero
+// there, because one ERC20_ADDRESSES list is used for both chains.
 func (b *BalanceMonitor) checkErc20Balances(ctx context.Context, address common.Address) {
 	var balance float64
 	for _, tokenAddress := range b.erc20Addresses {
@@ -151,13 +153,16 @@ func (b *BalanceMonitor) checkEthBalance(ctx context.Context, client *ethclient.
 }
 
 func (b *BalanceMonitor) checkErc20Balance(ctx context.Context, client *ethclient.Client, clientLabel string, tokenAddress, holderAddress common.Address) (float64, error) {
-	tokenDecimals := b.getCachedErc20Decimals(ctx, client, clientLabel, tokenAddress)
-
 	tokenBalance, err := b.getErc20Balance(ctx, client, tokenAddress, holderAddress)
+	if errors.Is(err, bind.ErrNoCode) {
+		slog.Info(fmt.Sprintf("No %s ERC-20 contract at token address, counting its balance as 0", clientLabel), "address", holderAddress.Hex(), "tokenAddress", tokenAddress.Hex())
+		return 0, nil
+	}
 	if err != nil {
 		slog.Warn(fmt.Sprintf("Failed to get %s ERC-20 balance for address", clientLabel), "address", holderAddress.Hex(), "tokenAddress", tokenAddress.Hex(), "error", err)
 		return 0, err
 	}
+	tokenDecimals := b.getCachedErc20Decimals(ctx, client, clientLabel, tokenAddress)
 	tokenBalanceFloat, _ := new(big.Float).Quo(new(big.Float).SetInt(tokenBalance), big.NewFloat(math.Pow(10, float64(tokenDecimals)))).Float64()
 
 	// Plain ERC-20 tokens have no bondBalanceOf, so a failed call counts as no bonded balance.
