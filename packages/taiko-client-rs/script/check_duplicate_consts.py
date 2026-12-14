@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 SHARED_CONSTS = {
     # alethia-reth
@@ -44,7 +45,12 @@ SHARED_CONSTS = {
     "PROPOSAL_MAX_BLOB_BYTES": "protocol",
 }
 
-CONST_RE = re.compile(r"\bconst\s+([A-Z][A-Z0-9_]*)\s*:")
+# A generic parameter starts after '<' or ',' and may carry attributes and a default.
+CONST_RE = re.compile(
+    r"(?:(?P<generic>[<,])\s*(?:#\s*\[[^\]]*\]\s*)*)?"
+    r"\bconst\s+(?:r#)?(?P<name>[A-Z][A-Z0-9_]*)\s*:"
+)
+TYPE_DELIMITER = re.compile(r"[\[\];=]")
 # A raw string opener (r, br or cr, then N hashes and a quote); it closes at a quote and N hashes.
 RAW_STR_RE = re.compile(r'(?<![A-Za-z0-9_])[bc]?r(#*)"')
 # A char or byte literal; a lifetime or label ('a) has no closing quote after one character.
@@ -88,29 +94,51 @@ def code_only(src):
     return "".join(out)
 
 
+def definitions(code):
+    """Yield constant items with initializers, excluding generic parameters and trait requirements."""
+    for match in CONST_RE.finditer(code):
+        if match["generic"]:
+            continue
+        # Look for the initializer, ignoring semicolons in array types such as [u8; 32].
+        depth = 0
+        for token in TYPE_DELIMITER.finditer(code, match.end()):
+            if token[0] == "[":
+                depth += 1
+            elif token[0] == "]":
+                depth -= 1
+            elif not depth:
+                if token[0] == "=":
+                    yield match["name"]
+                break
+
+
 def copies(crates, shared=SHARED_CONSTS):
-    """`crates` maps crate name to its src dir. Returns [(const, owner, crate, path)] for every
-    definition of a shared constant outside the crate that owns it."""
+    """Report shared constants defined in source files outside their owning crate."""
     found = []
-    for crate, src in sorted(crates.items()):
-        for root, _, files in os.walk(src):
-            for name in sorted(files):
-                if not name.endswith(".rs"):
-                    continue
-                path = os.path.join(root, name)
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    for const in CONST_RE.findall(code_only(f.read())):
-                        owner = shared.get(const)
-                        if owner and owner != crate:
-                            found.append((const, owner, crate, path))
+    for crate, files in sorted(crates.items()):
+        for path in sorted(files):
+            code = code_only(path.read_text(encoding="utf-8"))
+            for const in definitions(code):
+                owner = shared.get(const)
+                if owner and owner != crate:
+                    found.append((const, owner, crate, path))
     return found
 
 
-def workspace_crates():
+def workspace_crates(cwd=None):
+    """Collect Cargo target roots and their modules, including integration tests and examples."""
     out = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"],
-                         check=True, capture_output=True, text=True).stdout
-    return {p["name"]: os.path.join(os.path.dirname(p["manifest_path"]), "src")
-            for p in json.loads(out)["packages"]}
+                         cwd=cwd, check=True, capture_output=True, text=True).stdout
+    crates = {}
+    for package in json.loads(out)["packages"]:
+        root = Path(package["manifest_path"]).parent
+        files = {Path(t["src_path"]) for t in package["targets"]}
+        # A root-level build.rs must not cause a scan of target/ or nested packages.
+        for directory in {f.parent for f in files}:
+            if directory != root and directory.is_relative_to(root):
+                files.update(directory.rglob("*.rs"))
+        crates[package["name"]] = files
+    return crates
 
 
 def main():
