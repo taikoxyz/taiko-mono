@@ -218,17 +218,27 @@ func (r *EventRepository) FirstByEventAndMsgHash(
 func (r *EventRepository) FindAllByEventAndMsgHash(
 	ctx context.Context,
 	event string,
-	msgHash string,
+	msgHashes ...string,
 ) ([]*relayer.Event, error) {
 	events := []*relayer.Event{}
 
 	for _, e := range r.events {
-		if e.MsgHash == msgHash && e.Event == event {
+		if e.Event == event && slices.Contains(msgHashes, e.MsgHash) {
 			events = append(events, e)
 		}
 	}
 
 	return events, nil
+}
+
+func (r *EventRepository) UpdateLegacyProcessedHash(ctx context.Context, id int, msgHash string) error {
+	for _, e := range r.events {
+		if e.ID == id && e.Event == relayer.EventNameMessageProcessed && e.MsgHash == "0x" {
+			e.MsgHash = msgHash
+		}
+	}
+
+	return nil
 }
 
 func (r *EventRepository) Delete(
