@@ -126,6 +126,26 @@ func TestFilterCrawlPastBlocksClampsCrawlWindowsToAvailableHistory(t *testing.T)
 	}
 }
 
+func TestHandleMessageProcessedEventDeduplicatesByMessageHash(t *testing.T) {
+	svc, b := newTestService(Sync, Filter)
+	svc.eventName = relayer.EventNameMessageProcessed
+	b.(*mock.Bridge).IsMessageSentResult = true
+
+	first, second := common.HexToHash("0x01"), common.HexToHash("0x02")
+	for _, hash := range []common.Hash{first, second, first} {
+		event := &bridge.BridgeMessageProcessed{
+			MsgHash: hash,
+			Message: bridge.IBridgeMessage{DestChainId: svc.srcChainId.Uint64(), Value: new(big.Int)},
+		}
+		require.NoError(t, svc.handleMessageProcessedEvent(t.Context(), svc.srcChainId, event, false))
+	}
+
+	events := svc.eventRepo.(*mock.EventRepository).SavedEvents()
+	require.Len(t, events, 2)
+	assert.Equal(t, first.Hex(), events[0].MsgHash)
+	assert.Equal(t, second.Hex(), events[1].MsgHash)
+}
+
 func TestHandleMessageProcessedEventSkipsIgnoredMessageHash(t *testing.T) {
 	ignoredHash := common.HexToHash("0x0000000000000000000000000000000000000000000000000000000000000001")
 	i, b := newTestService(Sync, Filter)

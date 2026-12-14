@@ -79,7 +79,7 @@ func (i *Indexer) handleMessageProcessedEvent(
 	if _, err := i.saveEventToDB(
 		ctx,
 		marshaled,
-		"0x",
+		common.Hash(event.MsgHash).Hex(),
 		chainID,
 		1,
 		message.SrcOwner.Hex(),
