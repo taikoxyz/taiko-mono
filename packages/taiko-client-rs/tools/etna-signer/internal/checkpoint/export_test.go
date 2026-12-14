@@ -24,7 +24,6 @@ func exportGenesis(initial int64) *types.GenesisDoc {
 	}
 }
 
-// proposerIndex is the index of the stored proposer in vs.
 func proposerIndex(t *testing.T, vs *types.ValidatorSet) uint64 {
 	t.Helper()
 	for i, v := range vs.Validators {
@@ -36,7 +35,6 @@ func proposerIndex(t *testing.T, vs *types.ValidatorSet) uint64 {
 	return 0
 }
 
-// saveStockState writes state into a fresh stock state store and returns its directory.
 func saveStockState(t *testing.T, state sm.State) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -80,8 +78,7 @@ func TestExportComparesStoredPrioritiesAndProposers(t *testing.T) {
 			}
 		})
 	}
-	// The stored proposer is compared in full: a stock State whose NextValidators proposer
-	// carries another priority than the preimage's member differs.
+	// The stored proposer's priority is compared too.
 	other := stock.Copy()
 	other.NextValidators = next.Copy()
 	other.NextValidators.Proposer = other.NextValidators.Proposer.Copy()
@@ -95,8 +92,6 @@ func TestExportComparesStoredPrioritiesAndProposers(t *testing.T) {
 	}
 }
 
-// A producer reads the height x its stopped snapshot holds and exports x + 1; an export at
-// another checkpoint is refused with both heights.
 func TestSnapshotHeightIsTheCommittedHeightAndExportNamesAMismatch(t *testing.T) {
 	origin, err := sm.MakeGenesisState(exportGenesis(1))
 	if err != nil {

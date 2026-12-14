@@ -35,7 +35,8 @@ contract ComposeVerifierTest is Test {
         anyVerifier = new AnyVerifier(address(sgx), address(risc0), address(sp1));
         zkRequiredVerifier =
             new ZkRequiredVerifier(address(sgxGeth), address(sgx), address(risc0), address(sp1));
-        sgxAndZkVerifier = new SgxAndZkVerifier(address(sgx), address(risc0), address(sp1));
+        sgxAndZkVerifier =
+            new SgxAndZkVerifier(address(sgxGeth), address(sgx), address(risc0), address(sp1));
         mainnetVerifier =
             new MainnetVerifier(address(sgxGeth), address(sgx), address(risc0), address(sp1));
     }
@@ -175,7 +176,65 @@ contract ComposeVerifierTest is Test {
     // SgxAndZkVerifier
     // ---------------------------------------------------------------
 
-    function test_sgxAndZkVerifier_AllowsSgxAndSp1() external {
+    function test_sgxAndZkVerifier_AllowsSgxGethAndRisc0() external {
+        bytes memory data = _encodeProof(
+            _toArray(
+                ComposeVerifier.VerifierType.SGX_GETH, ComposeVerifier.VerifierType.RISC0_RETH
+            ),
+            _toBytesArray(bytes("geth"), bytes("r0"))
+        );
+
+        vm.expectCall(
+            address(sgxGeth),
+            abi.encodeCall(IProofVerifier.verifyProof, (0, TRANSITIONS_HASH, bytes("geth")))
+        );
+        vm.expectCall(
+            address(risc0),
+            abi.encodeCall(IProofVerifier.verifyProof, (0, TRANSITIONS_HASH, bytes("r0")))
+        );
+
+        sgxAndZkVerifier.verifyProof(0, TRANSITIONS_HASH, data);
+    }
+
+    function test_sgxAndZkVerifier_AllowsSgxGethAndSp1() external {
+        bytes memory data = _encodeProof(
+            _toArray(ComposeVerifier.VerifierType.SGX_GETH, ComposeVerifier.VerifierType.SP1_RETH),
+            _toBytesArray(bytes("geth"), bytes("sp1"))
+        );
+
+        vm.expectCall(
+            address(sgxGeth),
+            abi.encodeCall(IProofVerifier.verifyProof, (0, TRANSITIONS_HASH, bytes("geth")))
+        );
+        vm.expectCall(
+            address(sp1),
+            abi.encodeCall(IProofVerifier.verifyProof, (0, TRANSITIONS_HASH, bytes("sp1")))
+        );
+
+        sgxAndZkVerifier.verifyProof(0, TRANSITIONS_HASH, data);
+    }
+
+    function test_sgxAndZkVerifier_AllowsSgxRethAndRisc0() external {
+        bytes memory data = _encodeProof(
+            _toArray(
+                ComposeVerifier.VerifierType.SGX_RETH, ComposeVerifier.VerifierType.RISC0_RETH
+            ),
+            _toBytesArray(bytes("sgx"), bytes("r0"))
+        );
+
+        vm.expectCall(
+            address(sgx),
+            abi.encodeCall(IProofVerifier.verifyProof, (0, TRANSITIONS_HASH, bytes("sgx")))
+        );
+        vm.expectCall(
+            address(risc0),
+            abi.encodeCall(IProofVerifier.verifyProof, (0, TRANSITIONS_HASH, bytes("r0")))
+        );
+
+        sgxAndZkVerifier.verifyProof(0, TRANSITIONS_HASH, data);
+    }
+
+    function test_sgxAndZkVerifier_AllowsSgxRethAndSp1() external {
         bytes memory data = _encodeProof(
             _toArray(ComposeVerifier.VerifierType.SGX_RETH, ComposeVerifier.VerifierType.SP1_RETH),
             _toBytesArray(bytes("sgx"), bytes("sp1"))
@@ -193,7 +252,7 @@ contract ComposeVerifierTest is Test {
         sgxAndZkVerifier.verifyProof(0, TRANSITIONS_HASH, data);
     }
 
-    function test_sgxAndZkVerifier_RevertWhen_SgxNotFirst() external {
+    function test_sgxAndZkVerifier_RevertWhen_TwoZkNoSgx() external {
         bytes memory data = _encodeProof(
             _toArray(
                 ComposeVerifier.VerifierType.RISC0_RETH, ComposeVerifier.VerifierType.SP1_RETH
@@ -208,6 +267,34 @@ contract ComposeVerifierTest is Test {
         vm.expectCall(
             address(sp1),
             abi.encodeCall(IProofVerifier.verifyProof, (0, TRANSITIONS_HASH, bytes("sp1")))
+        );
+
+        vm.expectRevert(ComposeVerifier.CV_VERIFIERS_INSUFFICIENT.selector);
+        sgxAndZkVerifier.verifyProof(0, TRANSITIONS_HASH, data);
+    }
+
+    function test_sgxAndZkVerifier_RevertWhen_TwoSgxNoZk() external {
+        bytes memory data = _encodeProof(
+            _toArray(ComposeVerifier.VerifierType.SGX_GETH, ComposeVerifier.VerifierType.SGX_RETH),
+            _toBytesArray(bytes("geth"), bytes("sgx"))
+        );
+
+        vm.expectRevert(ComposeVerifier.CV_VERIFIERS_INSUFFICIENT.selector);
+        sgxAndZkVerifier.verifyProof(0, TRANSITIONS_HASH, data);
+    }
+
+    function test_sgxAndZkVerifier_RevertWhen_SingleSgxProof() external {
+        bytes memory data = _encodeProof(
+            _toArray(ComposeVerifier.VerifierType.SGX_RETH), _toBytesArray(bytes("sgx"))
+        );
+
+        vm.expectRevert(ComposeVerifier.CV_VERIFIERS_INSUFFICIENT.selector);
+        sgxAndZkVerifier.verifyProof(0, TRANSITIONS_HASH, data);
+    }
+
+    function test_sgxAndZkVerifier_RevertWhen_SingleZkProof() external {
+        bytes memory data = _encodeProof(
+            _toArray(ComposeVerifier.VerifierType.SP1_RETH), _toBytesArray(bytes("sp1"))
         );
 
         vm.expectRevert(ComposeVerifier.CV_VERIFIERS_INSUFFICIENT.selector);

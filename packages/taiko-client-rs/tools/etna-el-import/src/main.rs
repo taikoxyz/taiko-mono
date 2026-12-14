@@ -1,5 +1,5 @@
 #![deny(missing_docs, clippy::missing_docs_in_private_items)]
-//! Internal offline EL operations over caller-authenticated roots; no service is started.
+//! Offline EL import helper over caller-authenticated roots.
 
 use alloy_genesis::Genesis;
 use alloy_primitives::B256;
@@ -15,8 +15,7 @@ use std::{
     process::ExitCode,
 };
 
-/// Capacity of the runtime chain JSON, independent of a publisher's claimed file length. The
-/// header manifest is not read whole: it streams one bounded line at a time.
+/// Byte cap on a JSON input; the header manifest is streamed instead.
 const JSON_LIMIT: u64 = 256 * 1024 * 1024;
 
 /// Command parser for the private helper process.
@@ -84,26 +83,26 @@ struct ChainInputs {
     chain_id: u64,
 }
 
-/// Identity of the original EL runtime chain without any database reads or writes.
+/// Identity of the original EL runtime chain.
 #[derive(serde::Serialize)]
 struct ChainIdentity {
-    /// Runtime chain identifier opened by the pinned helper.
+    /// Runtime chain ID.
     chain_id: u64,
-    /// Hash of the pinned runtime's original block-zero header.
+    /// Hash of the original block-zero header.
     genesis_hash: B256,
 }
 
-/// Exactly one typed receipt for the selected helper operation.
+/// The one receipt an operation prints.
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 enum Receipt {
-    /// A selected runtime chain's read-only identity.
+    /// A runtime chain's identity.
     Chain(ChainIdentity),
     /// The verified stores of a completed installation.
     Dataset(Box<DatasetReport>),
 }
 
-/// Read bounded JSON without echoing input contents into diagnostics.
+/// Read bounded JSON without echoing its contents into diagnostics.
 fn load<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ImportError> {
     let file = File::open(path)?;
     let metadata = file.metadata()?;
@@ -118,7 +117,7 @@ fn load<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ImportError> {
     serde_json::from_slice(&bytes).map_err(|_| ImportError::Invalid("invalid local JSON input"))
 }
 
-/// Open the header manifest, a local regular file, to stream it one bounded line at a time.
+/// Open the header manifest, a regular file, for streaming.
 fn read_manifest(path: &Path) -> Result<HeaderManifest, ImportError> {
     let file = File::open(path)?;
     if !file.metadata()?.is_file() {
@@ -127,7 +126,7 @@ fn read_manifest(path: &Path) -> Result<HeaderManifest, ImportError> {
     HeaderManifest::read(BufReader::new(file))
 }
 
-/// Read the selected runtime chain identity or install stores against independently supplied roots.
+/// Run one operation.
 fn execute(operation: Operation) -> Result<Receipt, ImportError> {
     let inputs = match operation {
         Operation::ChainIdentity(inputs) => {
@@ -160,7 +159,7 @@ fn execute(operation: Operation) -> Result<Receipt, ImportError> {
     .map(|report| Receipt::Dataset(Box::new(report)))
 }
 
-/// Emit exactly one receipt on success; every failure keeps parent publication closed.
+/// Print one receipt on success; exit 3 on a retryable failure.
 fn main() -> ExitCode {
     let outcome = execute(Cli::parse().operation).and_then(|receipt| {
         let mut output = std::io::stdout().lock();

@@ -33,7 +33,7 @@ cd "$DIR/.."
 filter='kind(test) & !test(=stale_l1_finality_pauses_and_resumes_l2)'
 if [[ "${1:-}" == "--smoke" ]]; then
     shift
-    filter='kind(test) & (test(=single_validator_produces_blocks_by_the_header_rules) | test(=fallback_keys_sign_from_genesis_then_candidate_takes_over_at_h_plus_2) | test(=four_validator_native_consensus_fees_fi_landing_and_restart) | test(=lander_cli_recovers_from_sigkill_and_resumes_after_sigterm))'
+    filter='kind(test) & (test(=single_validator_produces_blocks_by_the_header_rules) | test(=fallback_keys_sign_from_genesis_then_candidate_takes_over_at_h_plus_2) | test(=four_validator_native_consensus_fees_landing_and_restart) | test(=lander_cli_recovers_from_sigkill_and_resumes_after_sigterm))'
 elif [[ "${1:-}" == "--full" ]]; then
     shift
     filter='kind(test)'
@@ -196,7 +196,7 @@ if [[ " $dependencies " == *' lander-anvil-image '* ]]; then
     export LANDER_ANVIL_IMAGE=${LANDER_ANVIL_IMAGE:-ghcr.io/foundry-rs/foundry:v1.8.5}
     prepare_image "$LANDER_ANVIL_IMAGE"
 fi
-default_el_image=alethia-reth:etna-aa89a01aad2f127e342e39fd069352b2e4ebcf86
+default_el_image=alethia-reth:etna-314b17a945db874057ec8d57039762071a52d82e
 if [[ " $dependencies " == *' reth-image '* ]]; then
     # The Linux EL helper can extract the pinned binary from this image after it is prepared.
     if [[ -z "${ALETHIA_RETH_IMAGE:-}" ]]; then
@@ -213,7 +213,7 @@ if [[ " $dependencies " == *' reth-image '* ]]; then
     fi
 fi
 if [[ " $dependencies " == *' comet-image '* ]]; then
-    export COMETBFT_IMAGE=${COMETBFT_IMAGE:-cometbft/cometbft:v0.40.0@sha256:0703fb881dac0987c8e41a5810cc09dbcb503bb59ac91705f6936c4b972ac798}
+    export COMETBFT_IMAGE=${COMETBFT_IMAGE:-cometbft/cometbft:v0.40.1@sha256:3a12f4426315328824661e99eb85dc9e59ee03dd97f4d21b7604766e611146a5}
     prepare_image "$COMETBFT_IMAGE"
 fi
 

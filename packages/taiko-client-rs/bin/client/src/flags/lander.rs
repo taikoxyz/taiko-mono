@@ -2,19 +2,22 @@
 
 use std::{path::PathBuf, time::Duration};
 
+use alloy_primitives::Address;
 use clap::Parser;
 use lander::{
-    Limits, SidecarMode,
+    Limits,
     blob::{MAX_LANDING_BLOBS, PAYLOAD_BYTES_PER_BLOB},
     config::{
-        BatchPolicy, COMET_BLOCK_MAX_BYTES, FeeCaps, LanderConfig, MAX_TIMEOUT_SECS, Timeouts,
+        BatchPolicy, COMET_BLOCK_MAX_BYTES, LanderConfig, MAX_TIMEOUT_SECS, Timeouts,
+        TxManagerConfig,
     },
+    raiko2::Raiko2Config,
 };
 use url::Url;
 
 use crate::flags::common::http_url;
 
-/// Public RPC, transaction budget and journal arguments for `taiko-client lander`.
+/// Public RPC, transaction and proof arguments for `taiko-client lander`.
 #[derive(Parser, Clone, Debug)]
 pub struct LanderArgs {
     /// Public HTTP(S) L1 JSON-RPC endpoint, serving the required historical state.
@@ -23,24 +26,12 @@ pub struct LanderArgs {
     /// Public HTTP(S) L2 execution JSON-RPC endpoint.
     #[clap(long = "l2.http", env = "L2_HTTP", required = true, value_parser = http_url)]
     pub l2_http_endpoint: Url,
-    /// Authenticated Engine API endpoint used to verify forced transaction skips.
-    #[clap(long="l2.auth",env="L2_AUTH",required=true,value_parser=http_url)]
-    pub l2_auth_endpoint: Url,
-    /// File containing the Engine API JWT secret.
-    #[clap(long = "jwt.secret", env = "JWT_SECRET", required = true)]
-    pub jwt_secret: PathBuf,
-    /// Deadline of a forced singleton check, in seconds.
-    #[clap(long="engine.timeout",env="LANDER_ENGINE_TIMEOUT",default_value_t=30,value_parser=clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
-    pub engine_timeout_secs: u64,
     /// HTTP(S) CometBFT RPC endpoint supplying blocks, commits and committee queries.
     #[clap(long = "comet.http", env = "LANDER_COMET_HTTP", required = true, value_parser = http_url)]
     pub comet_http_endpoint: Url,
     /// File containing the lander's hex-encoded signing key; never a CLI key value.
     #[clap(long = "signing-key", env = "LANDER_SIGNING_KEY", required = true)]
     pub signing_key: PathBuf,
-    /// Dedicated durable journal directory, separate from the ABCI data directory.
-    #[clap(long = "data-dir", env = "LANDER_DATA_DIR", required = true)]
-    pub data_dir: PathBuf,
     /// Existing chain-parameter TOML override, used for the same chain as the L2 RPC.
     #[clap(long = "chain-config", env = "LANDER_CHAIN_CONFIG")]
     pub chain_config: Option<PathBuf>,
@@ -56,31 +47,45 @@ pub struct LanderArgs {
     /// Maximum wait for a below-threshold batch, in seconds; positive and at most one hour.
     #[clap(long = "max-batch-wait", env = "LANDER_MAX_BATCH_WAIT", default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub max_batch_wait_secs: u64,
-    /// Maximum execution fee per gas in wei, without an inferred budget.
-    #[clap(long = "max-fee-per-gas", env = "LANDER_MAX_FEE_PER_GAS", required = true, value_parser = positive_u128)]
-    pub max_fee_per_gas: u128,
-    /// Maximum priority fee per execution gas in wei; cannot exceed the execution cap.
-    #[clap(long = "max-priority-fee-per-gas", env = "LANDER_MAX_PRIORITY_FEE_PER_GAS", required = true, value_parser = positive_u128)]
-    pub max_priority_fee_per_gas: u128,
-    /// Maximum blob fee per blob gas in wei, without an inferred budget.
-    #[clap(long = "max-fee-per-blob-gas", env = "LANDER_MAX_FEE_PER_BLOB_GAS", required = true, value_parser = positive_u128)]
-    pub max_fee_per_blob_gas: u128,
-    /// Explicit network sidecar format matching the L1 fork: eip4844 or eip7594.
-    #[clap(long = "sidecar", env = "LANDER_SIDECAR", required = true, value_parser = sidecar_mode)]
-    pub sidecar: SidecarMode,
+    /// Seconds before an unconfirmed landing is resubmitted with bumped fees.
+    #[clap(long = "tx.resubmission-timeout", env = "LANDER_TX_RESUBMISSION_TIMEOUT", default_value_t = 48, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
+    pub resubmission_timeout_secs: u64,
+    /// Seconds one landing may take from its first send until it is mined before the lander gives
+    /// it up, rechecks its batch and sends again from the account's latest nonce.
+    #[clap(long = "tx.send-timeout", env = "LANDER_TX_SEND_TIMEOUT", default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
+    pub send_timeout_secs: u64,
+    /// Base URL of the main Raiko2 service proving Etna ranges with SGX. Without it the lander
+    /// lands the dummy 0x00 proof.
+    #[clap(long = "raiko2.url", env = "LANDER_RAIKO2_URL", value_parser = http_url, requires = "raiko2_sgx_verifier")]
+    pub raiko2_url: Option<Url>,
+    /// Raiko2 `x-api-key`, for a service with a submit ACL.
+    #[clap(
+        long = "raiko2.api-key",
+        env = "LANDER_RAIKO2_API_KEY",
+        hide_env_values = true,
+        requires = "raiko2_url"
+    )]
+    pub raiko2_api_key: Option<String>,
+    /// The most blocks Raiko2 proves in one range: the lower of the host's
+    /// `[prover.etna].max_blocks` and the SGX backend's `--etna-max-blocks` (both default to 64).
+    /// It caps batches with `--max-blocks` and the Inbox's `maxBatchBlocks`.
+    #[clap(long = "raiko2.max-blocks", env = "LANDER_RAIKO2_MAX_BLOCKS", default_value_t = 64, value_parser = positive_usize, requires = "raiko2_url")]
+    pub raiko2_max_blocks: usize,
+    /// The SGX child verifier whose signature domain Raiko2's proofs use; not the Inbox's outer
+    /// verifier.
+    #[clap(
+        long = "raiko2.sgx-verifier",
+        env = "LANDER_RAIKO2_SGX_VERIFIER",
+        requires = "raiko2_url"
+    )]
+    pub raiko2_sgx_verifier: Option<Address>,
     /// Deadline of each read-only RPC operation, in seconds.
     #[clap(long = "rpc.timeout", env = "LANDER_RPC_TIMEOUT", default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub rpc_timeout_secs: u64,
-    /// Deadline of a proof-provider request, in seconds; this version uses dummy proofs.
+    /// Deadline of one proof, from submission to the completed Raiko2 task, in seconds.
     #[clap(long = "proof.timeout", env = "LANDER_PROOF_TIMEOUT", default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub proof_timeout_secs: u64,
-    /// Deadline of one raw-transaction broadcast, in seconds.
-    #[clap(long = "broadcast.timeout", env = "LANDER_BROADCAST_TIMEOUT", default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
-    pub broadcast_timeout_secs: u64,
-    /// Deadline of one receipt/nonce reconciliation operation, in seconds.
-    #[clap(long = "receipt.timeout", env = "LANDER_RECEIPT_TIMEOUT", default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
-    pub receipt_timeout_secs: u64,
-    /// Idle polling and minimum retry interval, in milliseconds.
+    /// Idle, receipt and Raiko2 task polling and minimum retry interval, in milliseconds.
     #[clap(long = "poll.interval", env = "LANDER_POLL_INTERVAL", default_value_t = 1000, value_parser = clap::value_parser!(u64).range(1..=3_600_000))]
     pub poll_interval_ms: u64,
     /// Required canonical confirmations, counting the receipt's own block.
@@ -96,31 +101,31 @@ pub struct LanderArgs {
 }
 
 impl LanderArgs {
-    /// Build and validate the shared runtime configuration before accessing any endpoint.
-    ///
-    /// The compressed payload fills at most six blobs (`MAX_LANDING_BLOBS`); each message is
-    /// bounded by the CometBFT block size, and the decompressed list by the lesser of the fixed
-    /// 64 MiB protocol ceiling and that size times `--max-blocks`.
+    /// Build and validate the runtime configuration before accessing any endpoint. The
+    /// decompressed bound is the lesser of 64 MiB and the Comet block size times the block cap.
     pub fn config(&self) -> lander::Result<LanderConfig> {
+        let max_blocks = match self.raiko2_url {
+            Some(_) => self.max_blocks.min(self.raiko2_max_blocks),
+            None => self.max_blocks,
+        };
         let max_decompressed_bytes = COMET_BLOCK_MAX_BYTES
-            .checked_mul(self.max_blocks)
+            .checked_mul(max_blocks)
             .ok_or_else(|| {
                 lander::LanderError::Configuration(
                     "decompressed batch capacity overflows usize".into(),
                 )
             })?
             .min(lander::codec::MAX_DECOMPRESSED_BYTES);
+        let rpc_timeout = Duration::from_secs(self.rpc_timeout_secs);
+        let poll_interval = Duration::from_millis(self.poll_interval_ms);
         let config = LanderConfig {
             l1_http: self.l1_http_endpoint.clone(),
             l2_http: self.l2_http_endpoint.clone(),
-            l2_auth: self.l2_auth_endpoint.clone(),
-            jwt_secret: self.jwt_secret.clone(),
             comet_http: self.comet_http_endpoint.clone(),
             signing_key: self.signing_key.clone(),
-            data_dir: self.data_dir.clone(),
             chain_config: self.chain_config.clone(),
             limits: Limits {
-                max_blocks: self.max_blocks,
+                max_blocks,
                 max_blobs: MAX_LANDING_BLOBS,
                 max_payload_bytes: MAX_LANDING_BLOBS * PAYLOAD_BYTES_PER_BLOB,
                 max_message_bytes: COMET_BLOCK_MAX_BYTES,
@@ -130,21 +135,26 @@ impl LanderArgs {
                 min_blocks: self.min_blocks,
                 max_wait: Duration::from_secs(self.max_batch_wait_secs),
             },
-            fee_caps: FeeCaps {
-                max_fee_per_gas: self.max_fee_per_gas,
-                max_priority_fee_per_gas: self.max_priority_fee_per_gas,
-                max_fee_per_blob_gas: self.max_fee_per_blob_gas,
+            tx: TxManagerConfig {
+                network_timeout: rpc_timeout,
+                resubmission_timeout: Duration::from_secs(self.resubmission_timeout_secs),
+                tx_send_timeout: Duration::from_secs(self.send_timeout_secs),
+                receipt_query_interval: poll_interval,
+                ..TxManagerConfig::default()
             },
-            sidecar_mode: self.sidecar,
-            timeouts: Timeouts {
-                rpc: Duration::from_secs(self.rpc_timeout_secs),
-                engine: Duration::from_secs(self.engine_timeout_secs),
-                proof: Duration::from_secs(self.proof_timeout_secs),
-                broadcast: Duration::from_secs(self.broadcast_timeout_secs),
-                receipt: Duration::from_secs(self.receipt_timeout_secs),
-            },
-            poll_interval: Duration::from_millis(self.poll_interval_ms),
             confirmations: self.confirmations,
+            raiko2: self.raiko2_url.clone().map(|url| Raiko2Config {
+                url,
+                api_key: self.raiko2_api_key.clone(),
+                sgx_verifier: self.raiko2_sgx_verifier.unwrap_or_default(),
+                poll_interval,
+                request_timeout: rpc_timeout,
+            }),
+            timeouts: Timeouts {
+                rpc: rpc_timeout,
+                proof: Duration::from_secs(self.proof_timeout_secs),
+            },
+            poll_interval,
             land_to: self.land_to,
         };
         config.validate()?;
@@ -159,24 +169,6 @@ fn positive_usize(value: &str) -> Result<usize, String> {
         .ok()
         .filter(|v| *v > 0)
         .ok_or_else(|| "value must be a positive usize".into())
-}
-
-/// Parse a nonzero fee budget in base-unit wei.
-fn positive_u128(value: &str) -> Result<u128, String> {
-    value
-        .parse::<u128>()
-        .ok()
-        .filter(|v| *v > 0)
-        .ok_or_else(|| "fee cap must be positive wei fitting u128".into())
-}
-
-/// Parse only explicit supported sidecar modes.
-fn sidecar_mode(value: &str) -> Result<SidecarMode, String> {
-    match value {
-        "eip4844" => Ok(SidecarMode::Eip4844),
-        "eip7594" => Ok(SidecarMode::Eip7594),
-        _ => Err("sidecar must be eip4844 or eip7594".into()),
-    }
 }
 
 #[cfg(test)]
@@ -195,19 +187,18 @@ mod tests {
             "L2_HTTP",
             "LANDER_COMET_HTTP",
             "LANDER_SIGNING_KEY",
-            "LANDER_DATA_DIR",
             "LANDER_CHAIN_CONFIG",
             "LANDER_MAX_BLOCKS",
             "LANDER_MIN_BLOCKS",
             "LANDER_MAX_BATCH_WAIT",
-            "LANDER_MAX_FEE_PER_GAS",
-            "LANDER_MAX_PRIORITY_FEE_PER_GAS",
-            "LANDER_MAX_FEE_PER_BLOB_GAS",
-            "LANDER_SIDECAR",
+            "LANDER_TX_RESUBMISSION_TIMEOUT",
+            "LANDER_TX_SEND_TIMEOUT",
+            "LANDER_RAIKO2_URL",
+            "LANDER_RAIKO2_API_KEY",
+            "LANDER_RAIKO2_SGX_VERIFIER",
+            "LANDER_RAIKO2_MAX_BLOCKS",
             "LANDER_RPC_TIMEOUT",
             "LANDER_PROOF_TIMEOUT",
-            "LANDER_BROADCAST_TIMEOUT",
-            "LANDER_RECEIPT_TIMEOUT",
             "LANDER_POLL_INTERVAL",
             "LANDER_CONFIRMATIONS",
             "L2_AUTH",
@@ -226,26 +217,12 @@ mod tests {
             "http://l1:8545",
             "--l2.http",
             "http://l2:8545",
-            "--l2.auth",
-            "http://l2:8551",
-            "--jwt.secret",
-            "/jwt.hex",
             "--comet.http",
             "http://comet:26657",
             "--signing-key",
             "/key.hex",
-            "--data-dir",
-            "/data/lander",
             "--max-blocks",
             "16",
-            "--max-fee-per-gas",
-            "100",
-            "--max-priority-fee-per-gas",
-            "1",
-            "--max-fee-per-blob-gas",
-            "100",
-            "--sidecar",
-            "eip4844",
         ]
     }
 
@@ -266,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_required_public_and_authenticated_engine_endpoints() {
+    fn accepts_public_endpoints_without_engine_credentials() {
         let _lock = ENV_LOCK.lock().unwrap();
         let _clear = clear_env();
         let cmd = parse(argv()).unwrap();
@@ -275,30 +252,60 @@ mod tests {
         assert_eq!(c.timeouts, Timeouts::default());
         assert_eq!(c.batch_policy.min_blocks, 1);
         assert_eq!(c.batch_policy.max_wait, Duration::from_secs(30));
-        assert_eq!(c.sidecar_mode, SidecarMode::Eip4844);
-        let mut args = argv();
-        *args.last_mut().unwrap() = "eip7594";
-        assert_eq!(
-            parse(args).unwrap().lander_flags.config().unwrap().sidecar_mode,
-            SidecarMode::Eip7594
-        );
+        assert_eq!(c.raiko2, None);
+        assert_eq!(c.confirmations, 1);
+        assert_eq!(c.tx.resubmission_timeout, Duration::from_secs(48));
+        assert_eq!(c.tx.tx_send_timeout, Duration::from_secs(600));
+        assert_eq!(c.tx.receipt_query_interval, Duration::from_secs(1));
     }
 
     #[test]
-    fn requires_engine_and_jwt_and_bounds_engine_timeout() {
+    fn raiko2_needs_its_sgx_verifier_and_maps_into_the_proof_config() {
         let _lock = ENV_LOCK.lock().unwrap();
         let _clear = clear_env();
-        for flag in ["--l2.auth", "--jwt.secret"] {
-            let mut args = argv();
-            let i = args.iter().position(|arg| *arg == flag).unwrap();
-            args.drain(i..i + 2);
-            assert!(parse(args).is_err());
-        }
-        for value in ["0", "3601"] {
-            let mut args = argv();
-            args.extend(["--engine.timeout", value]);
-            assert!(parse(args).is_err());
-        }
+        let mut args = argv();
+        args.extend(["--raiko2.url", "http://raiko2:8080"]);
+        assert_eq!(parse(args).unwrap_err().kind(), ErrorKind::MissingRequiredArgument);
+        let mut args = argv();
+        args.extend(["--raiko2.sgx-verifier", "0x3fCCb9707677c88B0229A3Aa8A639f6791408989"]);
+        assert_eq!(parse(args).unwrap_err().kind(), ErrorKind::MissingRequiredArgument);
+        let _key = EnvGuard::set("LANDER_RAIKO2_API_KEY", "secret");
+        let mut args = argv();
+        args.extend([
+            "--raiko2.url",
+            "http://raiko2:8080",
+            "--raiko2.sgx-verifier",
+            "0x3fCCb9707677c88B0229A3Aa8A639f6791408989",
+            "--proof.timeout",
+            "600",
+        ]);
+        let c = parse(args).unwrap().lander_flags.config().unwrap();
+        let raiko2 = c.raiko2.unwrap();
+        assert_eq!(raiko2.url.as_str(), "http://raiko2:8080/");
+        assert_eq!(raiko2.api_key.as_deref(), Some("secret"));
+        assert_eq!(
+            raiko2.sgx_verifier,
+            "0x3fCCb9707677c88B0229A3Aa8A639f6791408989".parse::<Address>().unwrap()
+        );
+        assert_eq!(c.timeouts.proof, Duration::from_secs(600));
+        let mut args = argv();
+        let i = args.iter().position(|v| *v == "--max-blocks").unwrap();
+        args[i + 1] = "120";
+        args.extend([
+            "--raiko2.url",
+            "http://raiko2:8080",
+            "--raiko2.sgx-verifier",
+            "0x3fCCb9707677c88B0229A3Aa8A639f6791408989",
+        ]);
+        assert_eq!(
+            parse(args.clone()).unwrap().lander_flags.config().unwrap().limits.max_blocks,
+            64
+        );
+        args.extend(["--raiko2.max-blocks", "100"]);
+        assert_eq!(parse(args).unwrap().lander_flags.config().unwrap().limits.max_blocks, 100);
+        let mut args = argv();
+        args.extend(["--raiko2.max-blocks", "100"]);
+        assert_eq!(parse(args).unwrap_err().kind(), ErrorKind::MissingRequiredArgument);
     }
 
     #[test]
@@ -307,8 +314,6 @@ mod tests {
         let _clear = clear_env();
         let c = parse(argv()).unwrap().lander_flags.config().unwrap();
         assert_eq!(c.limits.max_payload_bytes, 6 * 130_044);
-        // The fixed CometBFT block size bounds each message; 16 blocks of it stay below the
-        // 64 MiB protocol ceiling.
         assert_eq!(c.limits.max_message_bytes, 2_097_152);
         assert_eq!(c.limits.max_decompressed_bytes, 16 * 2_097_152);
         assert!(c.limits.max_decompressed_bytes < lander::codec::MAX_DECOMPRESSED_BYTES);
@@ -437,21 +442,10 @@ mod tests {
     }
 
     #[test]
-    fn requires_every_endpoint_budget_and_journal_argument() {
+    fn requires_every_endpoint_key_and_batch_argument() {
         let _lock = ENV_LOCK.lock().unwrap();
         let _clear = clear_env();
-        for flag in [
-            "--l1.http",
-            "--l2.http",
-            "--comet.http",
-            "--signing-key",
-            "--data-dir",
-            "--max-blocks",
-            "--max-fee-per-gas",
-            "--max-priority-fee-per-gas",
-            "--max-fee-per-blob-gas",
-            "--sidecar",
-        ] {
+        for flag in ["--l1.http", "--l2.http", "--comet.http", "--signing-key", "--max-blocks"] {
             let mut args = argv();
             let i = args.iter().position(|v| *v == flag).unwrap();
             args.drain(i..i + 2);
@@ -462,22 +456,19 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bad_limits_fees_deadlines_confirmations_and_sidecars() {
+    fn rejects_bad_limits_deadlines_and_confirmations() {
         let _lock = ENV_LOCK.lock().unwrap();
         let _clear = clear_env();
         for (flag, value) in [
             ("--max-blocks", "0"),
-            ("--max-fee-per-gas", "0"),
-            ("--max-priority-fee-per-gas", "0"),
-            ("--max-fee-per-blob-gas", "0"),
             ("--rpc.timeout", "0"),
             ("--proof.timeout", "0"),
-            ("--broadcast.timeout", "0"),
-            ("--receipt.timeout", "0"),
+            ("--tx.resubmission-timeout", "0"),
+            ("--tx.send-timeout", "0"),
             ("--poll.interval", "0"),
             ("--confirmations", "0"),
             ("--rpc.timeout", "3601"),
-            ("--sidecar", "auto"),
+            ("--raiko2.sgx-verifier", "0x12"),
         ] {
             let mut args = argv();
             if let Some(i) = args.iter().position(|v| *v == flag) {
@@ -494,22 +485,15 @@ mod tests {
     fn rejects_unsupported_endpoint_schemes() {
         let _lock = ENV_LOCK.lock().unwrap();
         let _clear = clear_env();
-        for flag in ["--l1.http", "--l2.http", "--comet.http"] {
+        for flag in ["--l1.http", "--l2.http", "--comet.http", "--raiko2.url"] {
             let mut args = argv();
-            let i = args.iter().position(|v| *v == flag).unwrap();
-            args[i + 1] = "ws://example/rpc";
+            if let Some(i) = args.iter().position(|v| *v == flag) {
+                args[i + 1] = "ws://example/rpc";
+            } else {
+                args.extend([flag, "ws://example/rpc"]);
+            }
             assert_eq!(parse(args).unwrap_err().kind(), ErrorKind::ValueValidation);
         }
-    }
-
-    #[test]
-    fn rejects_priority_fee_above_total_before_network_access() {
-        let _lock = ENV_LOCK.lock().unwrap();
-        let _clear = clear_env();
-        let mut args = argv();
-        let i = args.iter().position(|v| *v == "--max-priority-fee-per-gas").unwrap();
-        args[i + 1] = "101";
-        assert!(parse(args).unwrap().lander_flags.config().is_err());
     }
 
     #[test]

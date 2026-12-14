@@ -1,13 +1,5 @@
-//! The DAO fallback key set: the key list the Inbox keeps, its hash and its ABI encoding.
-//!
-//! The set signs the first two blocks of every generation, and every later block whose candidate
-//! is not usable, as one validator per key, each with voting power 1. Nodes and guests take a list
-//! as input and accept it only when its [`FallbackKeys::hash`](crate::fallback::FallbackKeys::hash)
-//! equals the hash that applies.
-//!
-//! This module also holds the one declaration of the Inbox ABI around the list: the
-//! [`FallbackKey`] entry, `getFallbackKeys()` ([`getFallbackKeysCall`]) and the
-//! [`FallbackKeysUpdated`] and [`MinTotalStakeUpdated`] events.
+//! The DAO fallback key set the Inbox keeps: its keys, hash and ABI encoding, and the Inbox ABI
+//! around it. A list is accepted only when its hash equals the one that applies.
 
 use crate::{
     committee::{tag, word},
@@ -21,10 +13,9 @@ use serde::{Deserialize, Serialize};
 alloy_sol_types::sol! {
     #![sol(all_derives)]
 
-    /// One entry of the Inbox's fallback key list: the prefix byte and X coordinate of a
-    /// compressed secp256k1 public key.
+    /// One compressed secp256k1 key of the Inbox's fallback key list.
     struct FallbackKey {
-        /// The compressed key's prefix byte, `0x02` or `0x03`.
+        /// `0x02` or `0x03`.
         uint8 ckPrefix;
         /// The key's X coordinate, big-endian.
         bytes32 ckX;
@@ -33,28 +24,22 @@ alloy_sol_types::sol! {
     /// The fallback key list the Inbox stores, whose hash slot 278 holds.
     function getFallbackKeys() external view returns (FallbackKey[] keys);
 
-    /// Emitted by Inbox initialization and by `setFallbackKeys` when they store a list: the
-    /// list's hash as the one indexed topic and the list as the data.
+    /// Emitted when the Inbox stores a fallback key list.
     event FallbackKeysUpdated(bytes32 indexed fallbackKeysHash, FallbackKey[] keys);
 
-    /// Emitted by Inbox initialization and by `setMinTotalStake` when they store
-    /// `minTotalStake`, the value slot 279 holds.
+    /// Emitted when the Inbox stores `minTotalStake` (slot 279).
     event MinTotalStakeUpdated(uint256 value);
 }
 
-/// `keccak256("FallbackKeysUpdated(bytes32,(uint8,bytes32)[])")`: topic0 of
-/// [`FallbackKeysUpdated`] logs.
+/// Topic0 of [`FallbackKeysUpdated`].
 pub const FALLBACK_KEYS_UPDATED: B256 =
     b256!("ad67b35e197f2041d061711ea23ef099f669424769b341298aaa52161dd9f88c");
 
-/// `bytes32("ETNA_FALLBACK_KEYS_V1")`: domain tag of the key list hash ([`FallbackKeys::hash`]).
+/// Domain tag of [`FallbackKeys::hash`].
 const FALLBACK_KEYS_TAG: B256 = tag(b"ETNA_FALLBACK_KEYS_V1");
 
-/// A fallback key list: 1 to [`MAX_SET_MEMBERS`] valid compressed keys in strictly ascending order
-/// of their 33-byte big-endian value `ckPrefix ‖ ckX`, so no key repeats and the list and its hash
-/// are unique.
-///
-/// Its JSON form is the array of keys, checked like [`FallbackKeys::new`] on deserialize.
+/// 1 to [`MAX_SET_MEMBERS`] keys, strictly ascending by their 33 bytes, so the list and its hash
+/// are unique. JSON is the key array, checked on deserialize.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<ConsensusKey>", into = "Vec<ConsensusKey>")]
 pub struct FallbackKeys(Vec<ConsensusKey>);
@@ -77,8 +62,7 @@ pub enum FallbackKeysError {
 }
 
 impl FallbackKeys {
-    /// The list of `keys`, refused unless it holds 1 to [`MAX_SET_MEMBERS`] keys in strictly
-    /// ascending order.
+    /// The list of `keys`, if valid.
     pub fn new(keys: Vec<ConsensusKey>) -> Result<Self, FallbackKeysError> {
         check_count(keys.len())?;
         if let Some(index) = keys.windows(2).position(|pair| pair[0] >= pair[1]) {
@@ -87,11 +71,8 @@ impl FallbackKeys {
         Ok(Self(keys))
     }
 
-    /// Decodes `abi.encode(keys)` for a `FallbackKey[]` (`(uint8 ckPrefix, bytes32 ckX)`
-    /// entries), the return data of `getFallbackKeys()` and the data of `FallbackKeysUpdated`:
-    /// the offset word `0x20`, the length and two words per key, nothing more. Any other encoding,
-    /// a prefix word above 255 included, and any invalid key are [`FallbackKeysError::Abi`]; the
-    /// decoded list is then checked like [`FallbackKeys::new`].
+    /// Decodes the canonical `abi.encode(keys)` of `getFallbackKeys()` and
+    /// `FallbackKeysUpdated`; anything else or an invalid key is [`FallbackKeysError::Abi`].
     pub fn from_abi(data: &[u8]) -> Result<Self, FallbackKeysError> {
         let (head, body) = data.split_at_checked(64).ok_or(FallbackKeysError::Abi)?;
         let (entries, rest) = body.as_chunks::<64>();
@@ -106,7 +87,7 @@ impl FallbackKeys {
         Self::new(keys)
     }
 
-    /// `abi.encode(keys)`: the inverse of [`FallbackKeys::from_abi`], `64 + 64n` bytes.
+    /// `abi.encode(keys)`, the inverse of [`FallbackKeys::from_abi`].
     pub fn abi_encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(64 * (1 + self.0.len()));
         out.extend_from_slice(word(0x20u64).as_slice());
@@ -124,13 +105,12 @@ impl FallbackKeys {
         &self.0
     }
 
-    /// The validator set the list signs as: each key at voting power 1, in list order.
+    /// The validator set: each key at voting power 1.
     pub fn validator_set(&self) -> Vec<(ConsensusKey, u64)> {
         self.0.iter().map(|key| (*key, 1)).collect()
     }
 
-    /// The preimage of [`FallbackKeys::hash`]: the tag, the offset word `0x40`, then the list's
-    /// length and two words per key, `96 + 64n` bytes.
+    /// The preimage of [`FallbackKeys::hash`].
     fn hash_preimage(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(96 + 64 * self.0.len());
         out.extend_from_slice(FALLBACK_KEYS_TAG.as_slice());
@@ -139,7 +119,7 @@ impl FallbackKeys {
         out
     }
 
-    /// Appends the list's ABI tail to `out`: its length, then `ckPrefix` and `ckX` of each key.
+    /// Appends the list's ABI array (length, then entries) to `out`.
     fn encode_array(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(word(self.0.len()).as_slice());
         for key in &self.0 {
@@ -158,8 +138,7 @@ fn check_count(count: usize) -> Result<(), FallbackKeysError> {
     }
 }
 
-/// The key one ABI entry encodes: a `uint8` prefix word, whose bits above the low byte are zero,
-/// and the X word, together a valid compressed key.
+/// The key of one ABI entry; the prefix word must fit a `uint8`.
 fn decode_key(entry: &[u8; 64]) -> Result<ConsensusKey, FallbackKeysError> {
     if entry[..31].iter().any(|byte| *byte != 0) {
         return Err(FallbackKeysError::Abi);
@@ -170,7 +149,7 @@ fn decode_key(entry: &[u8; 64]) -> Result<ConsensusKey, FallbackKeysError> {
 impl TryFrom<Vec<ConsensusKey>> for FallbackKeys {
     /// The list is empty, too long or not strictly ascending.
     type Error = FallbackKeysError;
-    /// Checks the list like [`FallbackKeys::new`], also when deserializing.
+    /// [`FallbackKeys::new`].
     fn try_from(keys: Vec<ConsensusKey>) -> Result<Self, Self::Error> {
         Self::new(keys)
     }
@@ -201,14 +180,12 @@ mod tests {
         ConsensusKey::from_slice(bytes).unwrap()
     }
 
-    /// `bytes` with its first byte replaced by `prefix`.
     fn with_prefix(prefix: u8, bytes: [u8; 33]) -> ConsensusKey {
         let mut bytes = bytes;
         bytes[0] = prefix;
         key(&bytes)
     }
 
-    /// `n` distinct valid keys in ascending order.
     fn sorted_keys(n: u64) -> Vec<ConsensusKey> {
         let mut keys: Vec<_> = (0..n).map(crate::test_utils::test_key).collect();
         keys.sort();
@@ -219,7 +196,6 @@ mod tests {
         U256::from(value).to_be_bytes()
     }
 
-    /// The shared accepted list named `name`, with its preimage and hash.
     fn accepted(name: &str) -> (FallbackKeys, Vec<u8>, B256) {
         let index = (0..vectors::len_at("/fallback_keys/accepted"))
             .find(|index| vectors::str_at(&format!("/fallback_keys/accepted/{index}/name")) == name)
@@ -250,8 +226,6 @@ mod tests {
         assert_eq!(keys.hash(), hash);
     }
 
-    /// Every shared accepted list hashes to its vector, logs its keys as the event data and signs
-    /// with its keys at power 1; every shared rejected list is refused for its reason.
     #[test]
     fn shared_vectors_accept_and_reject_their_lists() {
         assert_eq!(FALLBACK_KEYS_TAG, tag(vectors::str_at("/fallback_keys/tag").as_bytes()));
@@ -313,7 +287,6 @@ mod tests {
         let smaller_x_odd = with_prefix(3, K1);
         let keys = FallbackKeys::new(vec![larger_x_even, smaller_x_odd]).unwrap();
         assert_eq!(keys.keys(), [larger_x_even, smaller_x_odd]);
-        // Ordering by X alone puts them the other way round, which is refused.
         assert_eq!(
             FallbackKeys::new(vec![smaller_x_odd, larger_x_even]),
             Err(FallbackKeysError::NotAscending(1))
@@ -354,17 +327,11 @@ mod tests {
 
         let prefix_word = |prefix: u64| [&word(0x20)[..], &word(1), &word(prefix), x].concat();
         let malformed = [
-            // A trailing word after the list.
             [&one[..], &word(0)].concat(),
-            // The list's offset is not the one head word.
             [&word(0x40)[..], &word(1), &word(2), x].concat(),
-            // A prefix that is no compressed key's.
             prefix_word(4),
-            // A prefix word with bits above the uint8.
             prefix_word(0x102),
-            // A length that disagrees with the words that follow.
             [&word(0x20)[..], &word(2), &word(2), x].concat(),
-            // Truncated: the last key lacks its X word.
             [&word(0x20)[..], &word(1), &word(2)].concat(),
             Vec::new(),
         ];

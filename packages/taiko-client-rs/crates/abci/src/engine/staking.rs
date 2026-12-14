@@ -1,11 +1,5 @@
-//! Hash-pinned reads of the `EtnaStaking` words a node decides with, from its own EL.
-//!
-//! The candidate snapshot that decides the set signing H + 2 is read from H's post-state, and the
-//! live key-to-seat values that set a block's miss bitmap from its parent's post-state. Every read
-//! names the exact block hash whose post-state it reads ([`Engine::storage_at`]), never the EL's
-//! head, so a replay reads the same words wherever the head has moved since. Words are returned
-//! whole; callers compare and decode them with etna-core's rules ([`needs_records`],
-//! [`decode_seat`](etna_core::staking::decode_seat)).
+//! Hash-pinned reads of the `EtnaStaking` words a node decides with, from its own EL. Reads
+//! name the exact block hash ([`Engine::storage_at`]), never the head, so replays agree.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,15 +9,10 @@ use etna_core::staking::{StakingWords, key_to_seat_slot, snapshot_slots};
 use super::{Engine, EngineError};
 use crate::committee::needs_records;
 
-/// The candidate snapshot that block `hash`'s block-start call stored in the staking contract
-/// `staking`, read from that block's post-state; `height` is the block's number and
-/// `min_total_stake` the minimum total stake its anchor proves.
+/// The candidate snapshot block `hash` stored in `staking`, read from its post-state.
 ///
-/// `snapshotHeight` and `snapshotTotalStake` are read first. When they rule the candidate out at
-/// `height` ([`needs_records`]), the 256 record words are not read and come back as empty seats,
-/// which decides the same set; otherwise all 128 records are read at the same hash. Every word
-/// is whole. An error of the engine is returned as it is, and an answer with another number of
-/// words than slots asked for is [`EngineError::BadReply`].
+/// When `snapshotHeight` and `snapshotTotalStake` rule it out at `height` ([`needs_records`]),
+/// the record words are skipped and come back as empty seats, which decides the same set.
 pub async fn staking_words<E: Engine + ?Sized>(
     engine: &E,
     staking: Address,
@@ -42,10 +31,8 @@ pub async fn staking_words<E: Engine + ?Sized>(
         .ok_or_else(|| EngineError::BadReply(format!("incomplete staking snapshot at {hash}")))
 }
 
-/// The live key-to-seat word of each address in `addrs` in the staking contract `staking`, read
-/// whole from the post-state of block `hash`, each address once; a key that holds no seat reads
-/// zero. Decode the words with [`decode_seat`](etna_core::staking::decode_seat). No address
-/// reads nothing. Errors as [`staking_words`].
+/// The live key-to-seat word of each of `addrs` in the post-state of block `hash`, each
+/// address once; decode with [`decode_seat`](etna_core::staking::decode_seat).
 pub async fn seat_words<E: Engine + ?Sized>(
     engine: &E,
     staking: Address,
@@ -112,8 +99,7 @@ mod tests {
         reads(engine).iter().map(|(_, _, slots)| slots.len()).sum()
     }
 
-    /// Stores at `hash` a snapshot with the given header words whose record words all differ,
-    /// derived from `salt`, and returns it.
+    /// Stores at `hash` a snapshot whose record words all differ (from `salt`) and returns it.
     fn store_snapshot(
         engine: &MockEngine,
         hash: B256,
@@ -144,9 +130,7 @@ mod tests {
         Header { number, parent_hash: parent, timestamp: salt, ..Header::default() }
     }
 
-    /// Both readers read the post-state of the block they name, here a canonical ancestor of
-    /// the EL head that holds other words: the head's words never leak into the answer, and
-    /// every read names the requested hash of the staking contract.
+    /// Reads name the requested block, never the EL head, whose words differ.
     #[tokio::test]
     async fn reads_are_pinned_to_the_hash() {
         let block = header(H, B256::ZERO, 1);
@@ -183,9 +167,7 @@ mod tests {
         assert_eq!(engine.calls().len(), 3, "no address, no read");
     }
 
-    /// `snapshotHeight` and `snapshotTotalStake` are read first; when they already rule the
-    /// candidate out, the 256 record words are not read and come back empty, which decides the
-    /// same set. A usable header reads all 258 words.
+    /// Record words are skipped when the header words rule the candidate out.
     #[tokio::test]
     async fn records_are_skipped_when_the_header_rules_out_the_candidate() {
         let bit_48 = U256::from(1) << 48;
@@ -225,8 +207,7 @@ mod tests {
         }
     }
 
-    /// An engine that answers another number of words than slots asked for gives no value: a
-    /// [`EngineError::BadReply`], never a shortened or padded snapshot.
+    /// A wrong word count is a [`EngineError::BadReply`], never a shortened snapshot.
     #[tokio::test]
     async fn wrong_reply_count_is_bad_reply() {
         let hash = B256::repeat_byte(0x22);
@@ -254,8 +235,7 @@ mod tests {
         }
     }
 
-    /// A block the EL does not hold, or holds off its canonical chain, is a node-local fault
-    /// that a retry may cure, never a zero word.
+    /// A block the EL does not hold canonically is a retryable fault, never a zero word.
     #[tokio::test]
     async fn unknown_block_is_retryable() {
         let block = header(H, B256::ZERO, 1);

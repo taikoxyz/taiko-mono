@@ -32,17 +32,6 @@ func TestOrderedSubProofsAscendingVerifierIDs(t *testing.T) {
 		BatchProof:          []byte{0x05},
 	}))
 
-	// ZK-only mode: RISC0 companion (5) + SP1 primary (6), already ascending.
-	require.Equal(t, []encoding.SubProofShasta{
-		{VerifierId: 5, Proof: []byte{0x05}},
-		{VerifierId: 6, Proof: []byte{0x06}},
-	}, orderedSubProofs(&producer.BatchProofs{
-		CompanionVerifierID: 5,
-		CompanionBatchProof: []byte{0x05},
-		VerifierID:          6,
-		BatchProof:          []byte{0x06},
-	}))
-
 	// A companion with a higher verifier ID than the primary proof must be swapped, since
 	// ComposeVerifier rejects sub-proofs in descending verifier ID order.
 	require.Equal(t, []encoding.SubProofShasta{

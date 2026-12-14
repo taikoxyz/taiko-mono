@@ -20,8 +20,7 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 )
 
-// Exercise the guarded FilePV boundary against independent pinned wire/signature
-// vectors, including nil votes, generation/domain changes and signed timestamps.
+// Independent pinned wire/signature vectors.
 func TestGuardedFilePVMatchesCanonicalVoteVectors(t *testing.T) {
 	raw, err := os.ReadFile("../../../../testdata/etna_vectors/vectors.json")
 	if err != nil {
@@ -47,8 +46,8 @@ func TestGuardedFilePVMatchesCanonicalVoteVectors(t *testing.T) {
 	if err = json.Unmarshal(raw, &fixture); err != nil {
 		t.Fatal(err)
 	}
-	if fixture.SchemaVersion != "12" {
-		t.Fatalf("vote fixture schema: got %q, want 12", fixture.SchemaVersion)
+	if fixture.SchemaVersion != "13" {
+		t.Fatalf("vote fixture schema: got %q, want 13", fixture.SchemaVersion)
 	}
 	wantCases := map[string]bool{
 		"precommit_a":                true,
@@ -82,7 +81,7 @@ func TestGuardedFilePVMatchesCanonicalVoteVectors(t *testing.T) {
 		"zero_parts_hash_only":       true,
 	}
 	if len(fixture.Votes.Cases) != len(wantCases) {
-		t.Fatalf("schema 12 vote fixtures: got %d, want %d", len(fixture.Votes.Cases), len(wantCases))
+		t.Fatalf("schema 13 vote fixtures: got %d, want %d", len(fixture.Votes.Cases), len(wantCases))
 	}
 	for _, c := range fixture.Votes.Cases {
 		if !wantCases[c.Name] {
@@ -100,7 +99,7 @@ func TestGuardedFilePVMatchesCanonicalVoteVectors(t *testing.T) {
 				return v
 			}
 			vote := &tm.Vote{Type: tm.SignedMsgType(number("voteType")), Height: number("height"), Round: int32(number("round")), Timestamp: time.Unix(number("timestampSeconds"), number("timestampNanos"))}
-			// Schema 7 uses "0x" for absence; 32 zero bytes remain present protobuf bytes.
+			// "0x" means absence; 32 zero bytes remain present protobuf bytes.
 			vote.BlockID = tm.BlockID{
 				Hash: fromHex(t, c.Vote["blockHash"]),
 				PartSetHeader: tm.PartSetHeader{
@@ -142,8 +141,7 @@ func TestGuardedFilePVMatchesCanonicalVoteVectors(t *testing.T) {
 	}
 }
 
-// Pin the stock verifier's inclusive half-order boundary. Recovering each
-// synthetic signature's own key isolates scalar canonicality from signer match.
+// Recovering each synthetic signature's own key isolates scalar canonicality from signer match.
 func TestNativeFilePVPublicKeyLowSInteropBoundary(t *testing.T) {
 	dir := t.TempDir()
 	key, state := filepath.Join(dir, "key"), filepath.Join(dir, "state")
@@ -173,7 +171,6 @@ func TestNativeFilePVPublicKeyLowSInteropBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Use the same concrete stock public-key type persisted by our bootstrap.
 			if got := secp256k1eth.PubKey(pub.SerializeCompressed()).VerifySignature(msg, sig); got != c.want {
 				t.Fatalf("low-s boundary accepted=%v want=%v", got, c.want)
 			}
@@ -188,8 +185,7 @@ func TestNativeFilePVPublicKeyLowSInteropBoundary(t *testing.T) {
 	}
 }
 
-// A logged chain whose state is missing is lost signing state (RECOV-8.2-3): serving exits 3
-// and never recreates it, even for an existing registered key.
+// RECOV-8.2-3.
 func TestRuntimeNeverRecreatesMissingStateForExistingNativeKey(t *testing.T) {
 	_, key, state := filePV(t)
 	before, err := os.ReadFile(key)

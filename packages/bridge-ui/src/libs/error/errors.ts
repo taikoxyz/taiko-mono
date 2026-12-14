@@ -189,6 +189,18 @@ export class IpfsError extends Error {
 export class ClientError extends Error {
   name = 'ClientError';
 }
+/**
+ * The transfer is above the destination chain's maximum withdrawal quota for its token, so no
+ * claim could ever succeed. Raised before anything is signed.
+ */
+export class QuotaExceededError extends Error {
+  name = 'QuotaExceededError';
+}
+
+export class QuotaReadTimeoutError extends Error {
+  name = 'QuotaReadTimeoutError';
+}
+
 export class TransactionTimeoutError extends Error {
   name = 'TransactionTimeoutError';
 }

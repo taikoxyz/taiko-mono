@@ -10,11 +10,9 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client-rs/tools/etna-signer/internal/walcheck"
 )
 
-// The supervisor's WAL helpers (RECOV-8.2-2). The supervisor runs them as the Comet UID; the
-// serving signer never reads Comet's files. Each prints one JSON object.
+// The supervisor's WAL helpers run as the Comet UID; the serving signer never reads Comet's files.
 
-// walBindingCommand is `etna-signer wal-binding --wal W --marker M`: the live binding of the
-// signing request Comet is waiting on, {"binding": null} when `#ENDHEIGHT M` is absent.
+// walBindingCommand prints the live binding of the request Comet is waiting on.
 func walBindingCommand(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("wal-binding", flag.ContinueOnError)
 	wal := flags.String("wal", "", "Comet's consensus WAL head file")
@@ -32,8 +30,7 @@ func walBindingCommand(args []string, out io.Writer) error {
 	return json.NewEncoder(out).Encode(map[string]any{"binding": binding})
 }
 
-// walPreflightCommand is `etna-signer wal-preflight`: the startup check of the signer's saved
-// binding against a stopped node's WAL and stores.
+// walPreflightCommand prints the startup check of the saved binding.
 func walPreflightCommand(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("wal-preflight", flag.ContinueOnError)
 	wal := flags.String("wal", "", "Comet's consensus WAL head file")
@@ -60,8 +57,7 @@ func walPreflightCommand(args []string, out io.Writer) error {
 	return json.NewEncoder(out).Encode(result)
 }
 
-// cometHeadCommand is `etna-signer comet-head --db-dir D`: the committed height of a stopped
-// node and its block hash, {"height": n, "hash": "<hex>"}.
+// cometHeadCommand prints a stopped node's committed height and block hash.
 func cometHeadCommand(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("comet-head", flag.ContinueOnError)
 	dbDir := flags.String("db-dir", "", "Comet's goleveldb store directory")

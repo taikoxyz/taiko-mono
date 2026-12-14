@@ -5,5 +5,3 @@
 //! These files may be overwritten by the codegen system at any time.
 pub mod anchor;
 pub mod inbox;
-pub mod preconf_whitelist;
-pub mod signal_service;

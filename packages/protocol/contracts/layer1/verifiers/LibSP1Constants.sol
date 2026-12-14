@@ -30,4 +30,13 @@ library LibSP1Constants {
         0x0017912dfd72308e2e2cd4211b05ed73a97eb7f576816adec2606a37507de51e;
     bytes32 internal constant V0_9_0_AGGREGATION_PROGRAM_VKEY_HASH_BYTES =
         0x0bc896fe5c8c238b459a8423305ed73a4bf5bfab5a05ab7b04c0d46e507de51e;
+
+    bytes32 internal constant V0_10_0_PROPOSAL_PROGRAM_VKEY_BN254 =
+        0x00c97a2da9129fdef9b18fae12db4aea5fb02dd90fa5a8999bee3b945d6c9aca;
+    bytes32 internal constant V0_10_0_PROPOSAL_PROGRAM_VKEY_HASH_BYTES =
+        0x64bd16d444a7f7be3631f5c22db4aea57d816ec83e96a26637dc77285d6c9aca;
+    bytes32 internal constant V0_10_0_AGGREGATION_PROGRAM_VKEY_BN254 =
+        0x0071ddf506df20dbdca08715774787e8736d01b20f40165be5097af5ce45300f;
+    bytes32 internal constant V0_10_0_AGGREGATION_PROGRAM_VKEY_HASH_BYTES =
+        0x38eefa8337c836f71410e2ae74787e871b680d903d00596f4a12f5eb4e45300f;
 }

@@ -1,0 +1,140 @@
+name: Nightly derivation conformance
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Unsigned 64-bit decimal seed (blank generates one)
+        type: string
+      raiko_sha:
+        description: Optional raiko2 commit for replay
+        type: string
+      gaiko_sha:
+        description: Optional gaiko2 commit for replay
+        type: string
+  pull_request:
+    paths:
+      - ".github/workflows/formal-derivation--nightly.yml"
+      - "testdata/derivation_vectors/*seeded*.py"
+
+permissions:
+  contents: read
+
+jobs:
+  oracle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      raiko_sha: ${{ steps.revisions.outputs.raiko2 }}
+      gaiko_sha: ${{ steps.revisions.outputs.gaiko2 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Record seed and resolve each consumer once
+        id: revisions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEED: ${{ inputs.seed }}
+          RAIKO_SHA: ${{ inputs.raiko_sha }}
+          GAIKO_SHA: ${{ inputs.gaiko_sha }}
+        run: |
+          mkdir replay
+          python - <<'PY'
+          import json, os, re, secrets, subprocess
+          from pathlib import Path
+          seed = os.environ['SEED'] or str(secrets.randbits(64))
+          if not re.fullmatch(r'[0-9]{1,20}', seed) or int(seed) >= 2**64:
+              raise SystemExit('invalid uint64 seed')
+          Path('replay/seed.txt').write_text(str(int(seed)) + '\n')
+          refs = {'taiko-mono': os.environ['GITHUB_SHA']}
+          for repo, var, pr_sha in [
+              ('raiko2', 'RAIKO_SHA', '9c77447c8396fc438b18a94efac2625664eb980d'),
+              ('gaiko2', 'GAIKO_SHA', '5ec98cd44b73da1f75a1a348135aa36a4beb01ea'),
+          ]:
+              sha = os.environ[var]
+              if not sha and os.environ['GITHUB_EVENT_NAME'] == 'pull_request':
+                  sha = pr_sha
+              if not sha:
+                  sha = subprocess.check_output(
+                      ['gh', 'api', f'repos/taikoxyz/{repo}/commits/main', '--jq', '.sha'], text=True).strip()
+              if not re.fullmatch('[a-f0-9]{40}', sha):
+                  raise SystemExit(f'invalid {repo} commit')
+              refs[repo] = sha
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                  print(f'{repo}={sha}', file=out)
+          Path('replay/revisions.json').write_text(json.dumps(refs, indent=2) + '\n')
+          PY
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          lake-package-directory: packages/formal/derivation
+          use-mathlib-cache: false
+      - name: Generate inputs and compute expectations with Lean
+        run: |
+          python testdata/derivation_vectors/generate_seeded_inputs.py --seed "$(cat replay/seed.txt)" --output replay/inputs.json
+          cd packages/formal/derivation
+          lake exe vectors --emit-boundaries "$GITHUB_WORKSPACE/replay/inputs.json" "$GITHUB_WORKSPACE/replay/expected.json"
+          jq -e --slurpfile inputs "$GITHUB_WORKSPACE/replay/inputs.json" \
+            '(.cases | length) == 64 and ([.cases[].name] == [$inputs[0].cases[].name])' "$GITHUB_WORKSPACE/replay/expected.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: derivation-replay
+          path: replay/
+          retention-days: 30
+          if-no-files-found: error
+
+  compare:
+    needs: oracle
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        adapter: [go-driver, rust-driver, raiko2, gaiko2]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: matrix.adapter == 'raiko2' || matrix.adapter == 'gaiko2'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: taikoxyz/${{ matrix.adapter }}
+          ref: ${{ matrix.adapter == 'raiko2' && needs.oracle.outputs.raiko_sha || needs.oracle.outputs.gaiko_sha }}
+          path: consumer
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: derivation-replay
+          path: replay
+      - if: matrix.adapter == 'go-driver' || matrix.adapter == 'gaiko2'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ matrix.adapter == 'gaiko2' && 'consumer/go.mod' || 'go.mod' }}
+          cache-dependency-path: ${{ matrix.adapter == 'gaiko2' && 'consumer/go.sum' || 'go.sum' }}
+      - if: matrix.adapter == 'rust-driver' || matrix.adapter == 'raiko2'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ matrix.adapter == 'raiko2' && '1.99.0' || '1.95.0' }}
+      - if: matrix.adapter == 'rust-driver' || matrix.adapter == 'raiko2'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev llvm-dev
+          echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
+      - if: matrix.adapter == 'rust-driver' || matrix.adapter == 'raiko2'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ matrix.adapter == 'raiko2' && 'consumer -> target' || 'packages/taiko-client-rs -> target' }}
+      - name: Replay the artifact
+        env:
+          ADAPTER: ${{ matrix.adapter }}
+          CHECKOUT: ${{ (matrix.adapter == 'raiko2' || matrix.adapter == 'gaiko2') && 'consumer' || '.' }}
+        run: python3 testdata/derivation_vectors/replay_seeded.py "$ADAPTER" "$CHECKOUT" replay/expected.json

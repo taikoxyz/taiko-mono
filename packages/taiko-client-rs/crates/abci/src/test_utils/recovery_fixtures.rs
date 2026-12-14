@@ -1,10 +1,7 @@
-//! Regenerate CLI fixture proofs after witness slot additions, preserving authenticated roots,
-//! or rebuild the CLI recovery fixture from [`recovery_fixture`](super::recovery_fixture) when
-//! its committed values change.
+//! Manual generators of the CLI recovery fixture, excluded from CI.
 //!
 //! Run `cargo test -p abci --lib regenerate_cli_recovery_fixtures -- --ignored` (or
-//! `rebuild_cli_recovery_fixture`) and format the JSON with the repository's Prettier. These
-//! are manual generators, excluded from CI tests.
+//! `rebuild_cli_recovery_fixture`) and format the JSON with the repository's Prettier.
 
 use std::{collections::BTreeMap, path::Path};
 
@@ -81,19 +78,12 @@ fn regenerate_cli_recovery_fixtures() {
     }
 }
 
-/// R of the CLI fixture: far enough above `L1_0` that a log scan from R down to block 0 takes
-/// 21 queries of [`LOG_CHUNK_BLOCKS`](crate::fallback::LOG_CHUNK_BLOCKS) blocks.
+/// R of the CLI fixture: high enough that a log scan down to block 0 takes 21 chunked queries.
 const CLI_R: u64 = 200_000;
 
-/// Rebuilds `recovery.json` from `recovery_fixture_at(1, 6, 1, CLI_R)` when a committed value or
-/// a proven slot list changes (the configuration hash, an origin record, the recovery or genesis
-/// slots). L1 blocks 64 (`L1_0`), [`CLI_R`] (R) and R + 10 (finalized) are the fixture's; R + 20
-/// adds a later landing at 18 and R + 30 also raises the recovery generation to 2, both on the
-/// state of R + 10. Each account the state still holds keeps the slot list the old file proves
-/// for the block in the same position, and the Inbox also proves the genesis, recovery and
-/// anchor slots, so every read the CLI tests make stays served; the proofs must cover the whole
-/// state. The file also carries the origin fallback key list, which the CLI tests' L1 answers
-/// `getFallbackKeys()` with.
+/// Rebuilds `recovery.json` from `recovery_fixture_at(1, 6, 1, CLI_R)`, adding R + 20 (landing
+/// at 18) and R + 30 (generation 2). Each account keeps its old slot list; the proofs must cover
+/// the whole state.
 #[test]
 #[ignore = "manual fixture regeneration"]
 fn rebuild_cli_recovery_fixture() {

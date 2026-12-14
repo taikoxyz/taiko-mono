@@ -1,11 +1,7 @@
 //! `PrepareProposal` → `ProcessProposal` round trips, and the helpers the
 //! proposal tests share: requests, crafted committed states and hand-built envelopes.
 
-use alloy_consensus::{
-    SignableTransaction, TxEnvelope, TxLegacy, proofs::ordered_trie_root_encoded,
-};
-use alloy_eips::eip2718::Encodable2718;
-use alloy_primitives::{Address, B256, Bytes, Signature, TxKind, U256, keccak256};
+use alloy_primitives::{B256, Bytes, U256, keccak256};
 use tendermint::{
     Hash, Time,
     abci::types::CommitInfo,
@@ -16,34 +12,30 @@ use tendermint::{
 use super::*;
 use crate::{
     app::validate::{self, Rejection, Validated},
-    envelope::{AnchorWitness, EtnaEnvelope, ForcedWitness},
-    forced::ForcedEntry,
+    envelope::{AnchorWitness, EtnaEnvelope},
     l1::verify_anchor_witness,
     rules,
     test_utils::{
-        InboxStorage, L1Call, commit_info, committed_block, extended_commit_info,
-        sample_transactions, simple_block, test_key,
+        L1Call, commit_info, committed_block, extended_commit_info, simple_block, test_key,
     },
     types::{AnchorState, ParentInfo},
 };
 
-/// CometBFT's default `max_tx_bytes` for the fixture's `block.max_bytes`.
-pub(super) const MAX_TX_BYTES: i64 = 22_020_096;
+/// Upper bound on proposal bytes in the fixture.
+pub(super) const MAX_TX_BYTES: i64 = crate::genesis::BLOCK_MAX_BYTES;
 
 /// The CometBFT address of the fixture's first origin fallback key.
 pub(super) fn proposer() -> account::Id {
     account::Id::new(test_key(1).address().into_array())
 }
 
-/// The LastCommit of `app`'s next height in which every validator of the set that signs its
-/// parent committed: empty at a generation's first block, and before `InitChain`.
+/// The LastCommit of `app`'s next height in which every parent signer committed.
 pub(super) fn full_commit(app: &App<MockL1, MockEngine>) -> CommitInfo {
     let signers = app.state().map_or(&[][..], |state| &state.parent_signers);
     commit_info(signers, &vec![BlockIdFlag::Commit; signers.len()])
 }
 
-/// A `PrepareProposal` request for `height` at BFT time `time` (Unix seconds) on `app`, whose
-/// LastCommit is [`full_commit`].
+/// A `PrepareProposal` request at BFT time `time` (Unix seconds) with [`full_commit`].
 pub(super) fn prepare_req(
     app: &App<MockL1, MockEngine>,
     height: u64,
@@ -61,10 +53,7 @@ pub(super) fn prepare_req(
     }
 }
 
-/// A `ProcessProposal` request for `txs` at `height` and BFT time `time`, whose LastCommit is
-/// [`full_commit`]; its block hash is derived from the height and the transactions. The next-set
-/// hash is explicit native Comet header metadata from the fixture state, never repaired by the
-/// execution helper.
+/// A `ProcessProposal` request with [`full_commit`] and a hash derived from height and `txs`.
 pub(super) fn process_req(
     app: &App<MockL1, MockEngine>,
     height: u64,
@@ -89,7 +78,6 @@ pub(super) fn process_req(
     }
 }
 
-/// Sends `PrepareProposal` through [`App::handle`] and returns its transactions.
 pub(super) async fn prepare(
     app: &mut App<MockL1, MockEngine>,
     req: request::PrepareProposal,
@@ -100,7 +88,6 @@ pub(super) async fn prepare(
     }
 }
 
-/// Sends `ProcessProposal` through [`App::handle`].
 pub(super) async fn process(
     app: &mut App<MockL1, MockEngine>,
     req: request::ProcessProposal,
@@ -116,7 +103,6 @@ pub(super) fn bft_time(app: &App<MockL1, MockEngine>) -> u64 {
     app.state().expect("initialized").parent.timestamp + 2
 }
 
-/// The next height of `app`.
 pub(super) fn next_height(app: &App<MockL1, MockEngine>) -> u64 {
     app.state().expect("initialized").last_height + 1
 }
@@ -144,8 +130,7 @@ pub(super) async fn rejected(app: &mut App<MockL1, MockEngine>, env: &EtnaEnvelo
     app.halt.clone().expect("a rejection records its label")
 }
 
-/// Runs the deterministic validation of `env` as the next height, whose LastCommit misses
-/// nobody ([`full_commit`]): its `missBitmap` is 0.
+/// Validates `env` as the next height with a `missBitmap` of 0.
 pub(super) fn validate(
     app: &App<MockL1, MockEngine>,
     env: &EtnaEnvelope,
@@ -154,7 +139,7 @@ pub(super) fn validate(
     validate::validate_block(
         &state.chain_context(),
         &app.params,
-        env,
+        env.clone(),
         next_height(app),
         bft_time(app),
         proposer(),
@@ -162,8 +147,7 @@ pub(super) fn validate(
     )
 }
 
-/// The `FinalizeBlock` request CometBFT sends once the block `p` proposed is decided: its
-/// LastCommit is the proposed block's.
+/// The `FinalizeBlock` request CometBFT sends once the block `p` proposed is decided.
 pub(super) fn finalize_req(p: &request::ProcessProposal) -> request::FinalizeBlock {
     request::FinalizeBlock {
         txs: p.txs.clone(),
@@ -180,7 +164,6 @@ pub(super) fn finalize_req(p: &request::ProcessProposal) -> request::FinalizeBlo
     }
 }
 
-/// Sends `FinalizeBlock` through [`App::handle`].
 pub(super) async fn finalize(
     app: &mut App<MockL1, MockEngine>,
     req: request::FinalizeBlock,
@@ -191,7 +174,6 @@ pub(super) async fn finalize(
     }
 }
 
-/// Sends `Commit` through [`App::handle`].
 pub(super) async fn commit(
     app: &mut App<MockL1, MockEngine>,
 ) -> Result<response::Commit, AbciError> {
@@ -220,12 +202,10 @@ pub(super) async fn step(app: &mut App<MockL1, MockEngine>) -> EtnaEnvelope {
     env
 }
 
-/// Moves the committed state to height `last` with a synthetic parent block and `anchor` as the
-/// committed anchor. The parent is the
-/// [`committed_block`] at `last`, and the EL's canonical chain gains one below it at every height
-/// above genesis it does not hold yet, so anchored checkpoints of `Fixture::inbox_with` name the
-/// local chain. The validator state advances to `last` without updates, and the parent signers
-/// become the set that signs `last`.
+/// Moves the committed state to height `last` on [`committed_block`]s, anchored at `anchor`.
+///
+/// The EL gains every missing block above genesis so `Fixture::inbox_with` checkpoints name the
+/// local chain; the validator state advances without updates.
 pub(super) fn jump(app: &mut App<MockL1, MockEngine>, last: u64, anchor: AnchorState) {
     let genesis_height = app.state().expect("initialized").genesis.genesis_height;
     {
@@ -254,8 +234,7 @@ pub(super) fn jump(app: &mut App<MockL1, MockEngine>, last: u64, anchor: AnchorS
     }
 }
 
-/// Moves the committed parent's timestamp so that the next height's derived timestamp, at
-/// [`bft_time`] (two seconds after the parent), is `age` seconds after the committed anchor's.
+/// Moves the parent's timestamp so the next block is `age` seconds after the committed anchor.
 pub(super) fn set_anchor_age(app: &mut App<MockL1, MockEngine>, age: u64) {
     let state = app.state.as_mut().expect("initialized");
     state.parent.timestamp = state.anchor.timestamp + age - 2;
@@ -273,9 +252,8 @@ pub(super) fn incompressible(len: usize) -> Bytes {
     out.into()
 }
 
-/// An initialized app whose committed head sits `offset` heights after the Etna start S, anchored
-/// at the genesis L1 block (last checkpoint S). With `offset` in 1..=9 the next height is a plain
-/// height: no witness required, back-pressure satisfied.
+/// An app at S + `offset`, anchored at the genesis L1 block. With `offset` in 1..=9 the next
+/// height needs no witness and passes back-pressure.
 pub(super) async fn mid_epoch(fx: &Fixture, dir: &Path, offset: u64) -> App<MockL1, MockEngine> {
     let mut app = initialized(fx, dir).await;
     let anchor = fx.anchor_state(app.l1(), fx.genesis.l1_0);
@@ -283,14 +261,12 @@ pub(super) async fn mid_epoch(fx: &Fixture, dir: &Path, offset: u64) -> App<Mock
     app
 }
 
-/// The envelope an honest proposer would build for the next height with this anchor witness
-/// and a LastCommit that misses nobody: the header derived for the witnessed (or inherited)
-/// anchor, built by [`simple_block`].
+/// The envelope an honest proposer would build for the next height with this anchor witness.
 pub(super) fn hand_envelope(
     app: &App<MockL1, MockEngine>,
     anchor: Option<AnchorWitness>,
 ) -> EtnaEnvelope {
-    hand_built(app, anchor, None, 0)
+    hand_built(app, anchor, 0)
 }
 
 /// [`hand_envelope`] without a witness, its header carrying `miss_bitmap`.
@@ -298,27 +274,13 @@ pub(super) fn hand_envelope_with_bitmap(
     app: &App<MockL1, MockEngine>,
     miss_bitmap: u128,
 ) -> EtnaEnvelope {
-    hand_built(app, None, None, miss_bitmap)
+    hand_built(app, None, miss_bitmap)
 }
 
-/// The forced inclusion block an honest proposer would build for the next height: as
-/// [`hand_envelope`], carrying `forced`, with the EL building from `tx_list` (the consumed
-/// entry's transaction list).
-pub(super) fn hand_forced_envelope(
-    app: &App<MockL1, MockEngine>,
-    anchor: Option<AnchorWitness>,
-    forced: ForcedWitness,
-    tx_list: Bytes,
-) -> EtnaEnvelope {
-    EtnaEnvelope { forced: Some(forced), ..hand_built(app, anchor, Some(tx_list), 0) }
-}
-
-/// The envelope of [`hand_envelope`] without a forced witness, its block built by
-/// [`simple_block`] from `tx_list` when given and its header carrying `miss_bitmap`.
+/// Hand-built envelope with the given anchor and miss bitmap.
 pub(super) fn hand_built(
     app: &App<MockL1, MockEngine>,
     anchor: Option<AnchorWitness>,
-    tx_list: Option<Bytes>,
     miss_bitmap: u128,
 ) -> EtnaEnvelope {
     let state = app.state().expect("initialized");
@@ -338,77 +300,8 @@ pub(super) fn hand_built(
         miss_bitmap,
     )
     .expect("derivable header");
-    let attrs = rules::payload_attributes(&expected, anchor_state.hash, tx_list);
-    EtnaEnvelope { block: simple_block(state.parent.hash, &attrs), anchor, forced: None }
-}
-
-/// The EL transaction list of the entry [`plant_due_entry`] plants: [`sample_transactions`].
-pub(super) fn sample_tx_list() -> Bytes {
-    protocol::shasta::encode_transactions(&sample_transactions())
-}
-
-/// `env` with one more signed transaction appended to its block and the header's transactions
-/// root recomputed, so the block stays well-formed: a proposer slipping its own transaction into
-/// a forced inclusion block.
-pub(super) fn with_extra_transaction(mut env: EtnaEnvelope) -> EtnaEnvelope {
-    let extra = TxLegacy {
-        chain_id: Some(167_001),
-        nonce: 9,
-        gas_price: 1_000_000_000,
-        gas_limit: 21_000,
-        to: TxKind::Call(Address::repeat_byte(0x33)),
-        value: U256::from(1),
-        input: Bytes::new(),
-    }
-    .into_signed(Signature::new(U256::from(1), U256::from(1), false));
-    let block = &mut env.block;
-    block.transactions.push(TxEnvelope::Legacy(extra).encoded_2718().into());
-    block.header.transactions_root = ordered_trie_root_encoded(&block.transactions);
-    env
-}
-
-/// Plants `inbox` as the finalized L1 block `number` of `l1`, its forced inclusion queue holding
-/// one entry (index 0, tail 1) submitted `forcedInclusionDelay` before that block, so the entry
-/// is due at an anchor there. The entry's blob codes a one-block manifest of
-/// [`sample_transactions`] and the fixture's blob source serves it; returns the blob.
-pub(super) fn plant_due_entry(
-    fx: &Fixture,
-    l1: &MockL1,
-    number: u64,
-    inbox: InboxStorage,
-) -> Bytes {
-    let due = Fixture::l1_timestamp(number) - fx.timing.forced_inclusion_delay;
-    plant_entries(fx, l1, number, inbox, vec![(due, sample_transactions())]).remove(0)
-}
-
-/// Plants `inbox` as the finalized L1 block `number` of `l1`, with one queue entry per
-/// `(timestamp, transactions)` (indices from 0, tail = their count). Each entry commits the first
-/// transaction's exact canonical bytes, or empty bytes for an empty list. The mock L1 serves those
-/// admission bytes; returns them in entry order.
-pub(super) fn plant_entries(
-    fx: &Fixture,
-    l1: &MockL1,
-    number: u64,
-    mut inbox: InboxStorage,
-    entries: Vec<(u64, Vec<TxEnvelope>)>,
-) -> Vec<Bytes> {
-    let mut blobs = Vec::with_capacity(entries.len());
-    for (index, (timestamp, transactions)) in (0..).zip(entries) {
-        let blob: Bytes =
-            transactions.first().map(|tx| tx.encoded_2718().into()).unwrap_or_default();
-        let tx_hash = keccak256(&blob);
-        l1.state().forced_transactions.insert((fx.params.inbox, index, number), blob.clone());
-        inbox.forced_inclusion_queue.push(ForcedEntry {
-            index,
-            tx_hash,
-            l1_block: number,
-            timestamp,
-        });
-        blobs.push(blob);
-    }
-    inbox.forced_inclusion_tail = inbox.forced_inclusion_queue.len() as u64;
-    fx.advance_l1(l1, number, &inbox);
-    blobs
+    let attrs = rules::payload_attributes(&expected, anchor_state.hash, None);
+    EtnaEnvelope { block: simple_block(state.parent.hash, &attrs), anchor }
 }
 
 #[tokio::test]
@@ -425,13 +318,11 @@ async fn round_trip_at_h0_carries_only_the_anchor_witness() {
     assert_eq!(env.block.header.number, h0);
     assert_eq!(env.block.header.parent_hash, fx.genesis_hash());
 
-    // An independent validator accepts it too.
     let other_dir = tempfile::tempdir().unwrap();
     let mut validator = initialized(&fx, other_dir.path()).await;
     let (resp, req) = judge(&mut validator, &env).await;
     assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", validator.halt);
     let v = validator.verdicts.get(&req.hash).expect("the verdict is cached");
-    assert!(v.executed);
     assert_eq!(v.block, env.block);
     assert_eq!(v.anchor.number, fx.genesis.l1_0, "H_0 re-proves the genesis anchor L1_0");
     assert!(
@@ -450,7 +341,7 @@ async fn round_trips_through_a_plain_height_and_an_anchor_change() {
     let mut app = initialized(&fx, dir.path()).await;
     let h0 = step(&mut app).await.block.header;
 
-    // A plain height: the finalized L1 block has not moved, so no witness at all.
+    // A plain height: finality has not moved, so no witness.
     let env = propose(&mut app).await;
     assert!(env.anchor.is_none());
     app.l1().state().calls.clear();
@@ -461,7 +352,7 @@ async fn round_trips_through_a_plain_height_and_an_anchor_change() {
     assert_eq!(app.verdicts.get(&req.hash).expect("the verdict is cached").anchor, anchor_before);
     decide(&mut app, &req).await;
 
-    // L1 finalizes block 66, where the checkpoint has advanced to H_0: the anchor moves.
+    // L1 block 66 checkpoints H_0: the anchor moves.
     let inbox = fx.inbox_at_checkpoint(h0.number, h0.hash_slow());
     let header = fx.advance_l1(app.l1(), 66, &inbox);
     let env = propose(&mut app).await;
@@ -481,11 +372,7 @@ async fn round_trips_through_a_plain_height_and_an_anchor_change() {
     assert_eq!(app.state().unwrap().anchor.number, 66);
 }
 
-/// The DAO's emergency setting, `minTotalStake` = 2^256 − 1, reaches the facts of the anchor
-/// that proves it in all 256 bits, as does an all-ones fallback keys hash; a block that keeps
-/// that anchor inherits the minimum, and so does the committed state a restart reads back. The
-/// blocks' anchor names the origin list, as no list hashes to all ones and the fallback keys
-/// sign under that minimum.
+/// The DAO's emergency `minTotalStake` = 2^256 − 1 and an all-ones hash decode in all 256 bits.
 #[tokio::test]
 async fn min_total_stake_max_is_decoded_unmasked_and_inherited() {
     use crate::{
@@ -536,10 +423,7 @@ async fn min_total_stake_max_is_decoded_unmasked_and_inherited() {
     assert_eq!(stored.anchor, anchor);
 }
 
-/// A stored state whose genesis configuration hash is not the one of the node's built-in L2
-/// chain id, staking proxy and U is refused at startup and left as it is, without migration:
-/// a state written under another staking address, and a state carrying the hash of the removed
-/// registry-era configuration.
+/// A foreign config hash is refused at startup and the file left untouched, without migration.
 #[test]
 fn stored_state_with_another_config_hash_is_refused() {
     let fx = Fixture::genesis(2);

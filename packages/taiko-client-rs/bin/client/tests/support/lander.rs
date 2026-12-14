@@ -4,22 +4,13 @@ use std::{
     fs::File,
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::Arc,
     time::Duration,
 };
 
 use alloy_consensus::Header;
 use anyhow::{Context, Result, bail, ensure};
-use axum::{
-    Json, Router,
-    extract::State,
-    http::StatusCode,
-    response::{IntoResponse, Response},
-    routing::post,
-};
+use axum::{Json, Router, extract::State, routing::post};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use lander::CertifiedBlock;
 use serde_json::{Value, json};
@@ -27,37 +18,27 @@ use tokio::{
     process::{Child, Command},
     sync::RwLock,
     task::JoinHandle,
-    time::{sleep, timeout},
+    time::timeout,
 };
 use url::Url;
 
-/// Decided source data; every block/certificate comes from the shared genuine fixture generator.
+/// Decided source data from the shared fixture generator.
 #[derive(Clone)]
 pub struct RpcData {
     pub chain_id: String,
     pub blocks: Vec<CertifiedBlock>,
     pub headers: Vec<Header>,
-    /// The validator-state preimage after each height, indexed by height; `/val_state/<height>`
-    /// answers it at any committed height, as the app does.
+    /// The validator-state preimage after each height, indexed by height.
     pub val_states: Vec<Vec<u8>>,
-    /// The one set that signs every height, which `/validators` answers at each.
+    /// The one set that signs every height.
     pub validators: Vec<(abci::key::ConsensusKey, u64)>,
 }
 
-/// One local fixture endpoint supports both public L2 and CometBFT read APIs.
+/// One local endpoint serving both the L2 and the CometBFT read APIs.
 pub struct FixtureRpc {
     pub url: Url,
     pub data: Arc<RwLock<RpcData>>,
-    pub engine_reply: Arc<RwLock<(StatusCode, Value)>>,
-    pub capability_calls: Arc<AtomicUsize>,
     task: JoinHandle<()>,
-}
-
-#[derive(Clone)]
-struct RpcState {
-    data: Arc<RwLock<RpcData>>,
-    engine_reply: Arc<RwLock<(StatusCode, Value)>>,
-    capability_calls: Arc<AtomicUsize>,
 }
 
 impl FixtureRpc {
@@ -65,22 +46,11 @@ impl FixtureRpc {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let url = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
         let data = Arc::new(RwLock::new(data));
-        let engine_reply = Arc::new(RwLock::new((
-            StatusCode::OK,
-            json!({
-                "jsonrpc": "2.0", "result": rpc::auth::REQUIRED_ENGINE_METHODS,
-            }),
-        )));
-        let capability_calls = Arc::new(AtomicUsize::new(0));
-        let router = Router::new().route("/", post(rpc)).with_state(RpcState {
-            data: data.clone(),
-            engine_reply: engine_reply.clone(),
-            capability_calls: capability_calls.clone(),
-        });
+        let router = Router::new().route("/", post(rpc)).with_state(data.clone());
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
         });
-        Ok(Self { url, data, engine_reply, capability_calls, task })
+        Ok(Self { url, data, task })
     }
 
     pub async fn replace(&self, data: RpcData) {
@@ -94,14 +64,8 @@ impl Drop for FixtureRpc {
     }
 }
 
-async fn rpc(State(state): State<RpcState>, Json(request): Json<Value>) -> Response {
-    if request["method"] == "engine_exchangeCapabilities" {
-        state.capability_calls.fetch_add(1, Ordering::Relaxed);
-        let (status, mut reply) = state.engine_reply.read().await.clone();
-        reply["id"] = request["id"].clone();
-        return (status, Json(reply)).into_response();
-    }
-    let data = state.data.read().await;
+async fn rpc(State(state): State<Arc<RwLock<RpcData>>>, Json(request): Json<Value>) -> Json<Value> {
+    let data = state.read().await;
     let method = request["method"].as_str().unwrap_or_default();
     let params = &request["params"];
     let id = request.get("id").cloned().unwrap_or(Value::Null);
@@ -135,16 +99,14 @@ async fn rpc(State(state): State<RpcState>, Json(request): Json<Value>) -> Respo
                 }
             })
         }
-        // Every structural block keeps the genesis state root, so each block's staking read is the
-        // genesis proof of the account and slots asked for.
+        // Every block keeps the genesis state root, so each read gets the genesis proof.
         "eth_getProof" => match proof(params) {
             Ok(proof) => Some(proof),
             Err(error) => {
                 let message = format!("fixture eth_getProof: {error:#}");
                 return Json(
                     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":message}}),
-                )
-                .into_response();
+                );
             }
         },
         "validators" => {
@@ -178,11 +140,10 @@ async fn rpc(State(state): State<RpcState>, Json(request): Json<Value>) -> Respo
         None => {
             json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"fixture method or history unavailable"}})
         }
-    }).into_response()
+    })
 }
 
-/// The EIP-1186 answer of `eth_getProof(address, slots, block)` under the genesis state root,
-/// whatever the block.
+/// `eth_getProof` under the genesis state root, whatever the block.
 fn proof(params: &Value) -> Result<Value> {
     let address: alloy_primitives::Address =
         params[0].as_str().context("eth_getProof address")?.parse()?;
@@ -216,7 +177,6 @@ pub struct CliInputs {
     pub l1: Url,
     pub rpc: Url,
     pub key: PathBuf,
-    pub data: PathBuf,
     pub chain_config: PathBuf,
     pub max_blocks: u64,
 }
@@ -227,40 +187,24 @@ impl CliInputs {
             "lander".into(),
             "--l1.http".into(),
             self.l1.to_string(),
-            "--l2.auth".into(),
-            self.rpc.to_string(),
-            "--jwt.secret".into(),
-            self.key.with_file_name("jwt.hex").display().to_string(),
             "--l2.http".into(),
             self.rpc.to_string(),
             "--comet.http".into(),
             self.rpc.to_string(),
             "--signing-key".into(),
             self.key.display().to_string(),
-            "--data-dir".into(),
-            self.data.display().to_string(),
             "--chain-config".into(),
             self.chain_config.display().to_string(),
             "--max-blocks".into(),
             self.max_blocks.to_string(),
-            "--max-fee-per-gas".into(),
-            "100000000000".into(),
-            "--max-priority-fee-per-gas".into(),
-            "1000000000".into(),
-            "--max-fee-per-blob-gas".into(),
-            "100000000000".into(),
-            "--sidecar".into(),
-            "eip7594".into(),
             "--poll.interval".into(),
             "50".into(),
             "--rpc.timeout".into(),
             "5".into(),
             "--proof.timeout".into(),
             "10".into(),
-            "--broadcast.timeout".into(),
-            "10".into(),
-            "--receipt.timeout".into(),
-            "5".into(),
+            "--tx.resubmission-timeout".into(),
+            "1".into(),
             "--confirmations".into(),
             "1".into(),
         ];
@@ -294,8 +238,6 @@ impl CliProcess {
             .args(inputs.args(overrides))
             .env_remove("L1_HTTP")
             .env_remove("L2_HTTP")
-            .env_remove("L2_AUTH")
-            .env_remove("JWT_SECRET")
             .env_remove("LANDER_MIN_BLOCKS")
             .env_remove("LANDER_MAX_BATCH_WAIT")
             .env_remove("METRICS_ENABLED")
@@ -336,23 +278,6 @@ impl CliProcess {
         let result = unsafe { libc::kill(i32::try_from(id)?, signal) };
         ensure!(result == 0, "send child signal: {}", std::io::Error::last_os_error());
         self.wait_exit().await
-    }
-
-    pub async fn wait_phase(&mut self, directory: &Path, phase: &str) -> Result<Value> {
-        timeout(Duration::from_secs(45), async {
-            loop {
-                self.assert_running()?;
-                if let Ok(bytes) = std::fs::read(directory.join("lander-state.json")) &&
-                    let Ok(journal) = serde_json::from_slice::<Value>(&bytes) &&
-                    journal["state"]["phase"].as_str() == Some(phase)
-                {
-                    return Ok(journal);
-                }
-                sleep(Duration::from_millis(25)).await;
-            }
-        })
-        .await
-        .with_context(|| format!("lander did not persist phase {phase}\n{}", self.output()))?
     }
 }
 

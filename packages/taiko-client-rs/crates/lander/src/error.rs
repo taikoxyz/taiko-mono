@@ -27,7 +27,7 @@ pub enum LanderError {
     /// Data cannot be represented within the explicit configured limits.
     #[error("lander capacity exceeded: {0}")]
     Capacity(String),
-    /// Encoded batch or journal bytes are malformed or noncanonical.
+    /// Comet RPC data is malformed or noncanonical.
     #[error("invalid lander encoding: {0}")]
     Encoding(String),
     /// A newer on-chain checkpoint made unbroadcast work obsolete.
@@ -36,7 +36,7 @@ pub enum LanderError {
     /// A transaction reverted without competing progress.
     #[error("landing transaction reverted: {0}")]
     Reverted(String),
-    /// Durable state could not be read, written, or exclusively locked.
+    /// A prepared job failed its integrity recheck.
     #[error("lander journal failure: {0}")]
     Journal(String),
 }
@@ -54,8 +54,7 @@ impl LanderError {
     }
 }
 
-/// Render only stable RPC failure categories and numeric codes; transport errors and response
-/// bodies can contain the configured endpoint's credentials, path tokens, or echoed request data.
+/// Render only RPC failure categories and codes; raw errors can carry endpoint credentials.
 pub(crate) fn sanitized_rpc_error(
     operation: &'static str,
     error: alloy::transports::TransportError,
@@ -74,45 +73,4 @@ pub(crate) fn sanitized_rpc_error(
         RpcError::Transport(_) => "RPC transport failure".into(),
     };
     LanderError::Temporary(format!("{operation}: {reason}"))
-}
-
-/// Retains stable Engine failure categories, methods and RPC codes without exposing endpoint
-/// credentials or arbitrary upstream messages. Generic failures do not establish state pruning.
-pub fn engine_diagnostic(error: &abci::EngineError) -> String {
-    use abci::EngineError;
-    match error {
-        EngineError::ErrorReply { call, code, .. } => {
-            let method = [
-                "engine_forkchoiceUpdatedV3",
-                "engine_getPayloadV5",
-                "engine_newPayloadV4",
-                "engine_exchangeCapabilities",
-                "eth_getBlockByNumber",
-                "eth_getBlockByHash",
-                "taiko_txPoolContentWithMinTip",
-            ]
-            .into_iter()
-            .find(|method| call.starts_with(method))
-            .unwrap_or("Engine RPC");
-            format!("{method} error code {code}")
-        }
-        EngineError::Transport(_) => "Engine transport failure".into(),
-        EngineError::BadReply(_) => "malformed or missing Engine reply".into(),
-        EngineError::Setup(_) => "Engine/JWT configuration failure".into(),
-        EngineError::BuildNotStarted(verdict) => match verdict {
-            abci::PayloadVerdict::Valid => {
-                "payload build not started: VALID without payload id".into()
-            }
-            abci::PayloadVerdict::Invalid(_) => "payload build not started: INVALID".into(),
-            abci::PayloadVerdict::Syncing => "payload build not started: SYNCING".into(),
-        },
-        EngineError::BlockHashMismatch { .. } |
-        EngineError::Withdrawals(_) |
-        EngineError::BlobGas { .. } |
-        EngineError::BaseFeeOverflow(_) |
-        EngineError::DifficultyOverflow(_) |
-        EngineError::NotEtnaShaped(_) |
-        EngineError::HeaderHashMismatch { .. } |
-        EngineError::HeaderNumberMismatch { .. } => error.to_string(),
-    }
 }

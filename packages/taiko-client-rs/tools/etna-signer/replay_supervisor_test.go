@@ -23,9 +23,8 @@ import (
 	"github.com/cometbft/cometbft/types"
 )
 
-// stoppedComet writes a stopped node's stock stores into data: the committed state at height and
-// its block, whose hash it returns, and a stock WAL ending with `#ENDHEIGHT height` and a
-// round-state record of the next height.
+// stoppedComet writes stopped stock stores at height and a WAL ending past `#ENDHEIGHT height`;
+// it returns the block hash.
 func stoppedComet(t *testing.T, data string, height int64) []byte {
 	t.Helper()
 	key := secp256k1eth.GenPrivKey()
@@ -81,22 +80,9 @@ func stoppedComet(t *testing.T, data string, height int64) []byte {
 	return block.Hash()
 }
 
-// RECOV-8.2-2 end to end with the real supervisor, signer, stock WAL and stores, and a Comet
-// stand-in that writes stock JSON consensus records to the supervisor's log pipe:
-//  1. A live prevote at H5 records the binding the supervisor computed: #ENDHEIGHT 4, the bytes
-//     after it and block 4's hash from the stopped stores.
-//  2. After a signer crash the supervisor restarts the pair; its startup check verifies the
-//     binding and pins the startup prefix. The observer sees the replay of H5 open: the prevote's
-//     timestamp-only retry returns the saved signature and timestamp (13.e) and confirms it, and
-//     the precommit is signed during the replay, bound to the startup prefix (2.k, 12.a).
-//  3. After another crash, stock falls through on a replay error: the saved precommit requested
-//     again live cannot confirm, and the signer persists the floor 6 (2.j).
-//  4. At H6 the operator's stop-on-precommit command for a planned ruleset upgrade
-//     (START-10.1-14b) is refused while the live prevote carries no replay binding (block 5 is
-//     not known yet). Once Comet commits block 5, the next prevote carries one, the command arms
-//     the signer, the precommit is persisted with its binding and returned as the last
-//     signature, every later request is refused, and the supervisor then stops the pair, which
-//     the command reports.
+// RECOV-8.2-2 end to end with the real supervisor, signer, stock WAL and stores: live binding,
+// replay after a crash (13.e, 2.k, 12.a), fall-through to the floor (2.j) and the stop on a
+// precommit (START-10.1-14b).
 func TestSupervisedSameHeightReplay(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
@@ -218,7 +204,6 @@ while True:
 		return replay
 	}
 
-	// 1. A live prevote records its binding.
 	conn := acceptSigner(t, listener)
 	sigA, remote := released(signerExchange(t, conn, heightVote(tm.PrevoteType, 5, 1)))
 	if remote != nil || len(sigA) != 65 {
@@ -245,7 +230,6 @@ while True:
 	}
 	wal.Wait()
 
-	// 2. A crash, then an eligible replay confirms the prevote and signs the precommit.
 	consensusLog(2, map[string]any{"_msg": "Catchup by replaying consensus messages", "height": 5})
 	crash(1)
 	waitFor("no eligible preflight", func() bool {
@@ -274,7 +258,6 @@ while True:
 	}
 	consensusLog(2, map[string]any{"_msg": "Replay: Done"})
 
-	// 3. After another crash, stock falls through on a replay error.
 	consensusLog(3, map[string]any{"_msg": "error on catchup replay; proceeding to start state anyway", "err": "boom"})
 	crash(2)
 	conn = acceptSigner(t, listener)
@@ -286,8 +269,7 @@ while True:
 		t.Fatalf("floor %s", fields["floor"])
 	}
 
-	// 4. The stop on a precommit for a planned upgrade, refused while same-height replay could
-	// not confirm the precommit after the upgrade.
+	// The stop is refused until same-height replay could confirm the precommit.
 	eligible.Store(6)
 	if _, remote := released(signerExchange(t, conn, heightVote(tm.PrevoteType, 6, 1))); remote != nil {
 		t.Fatalf("live prevote at H6: %v", remote)
@@ -300,7 +282,6 @@ while True:
 	if output, err := refused.CombinedOutput(); err == nil || !bytes.Contains(output, []byte("carries no replay binding")) {
 		t.Fatalf("stop-on-precommit armed without a replay binding: %v %s", err, output)
 	}
-	// Comet commits block 5: its WAL marks the end of the height and its log names the block.
 	if wal, err = cs.NewWAL(filepath.Join(home, "data", "cs.wal", "wal")); err != nil {
 		t.Fatal(err)
 	}

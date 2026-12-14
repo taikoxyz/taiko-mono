@@ -2,18 +2,17 @@
 
 use std::{future::Future, sync::Arc, time::Duration};
 
-use abci::Engine;
 use alloy_provider::Provider;
 use clap::Parser;
 use lander::{
-    DummyProofProvider, LanderError,
+    DummyProofProvider, LanderError, ProofProvider, SidecarMode,
     batch::{BatchBuilder, BatchBuilderConfig},
     comet::HttpCometSource,
     l1::{LandingSource, RpcLandingSource},
     metrics::LanderMetrics,
+    raiko2::Raiko2ProofProvider,
     runner::{Runner, RunnerConfig},
-    store::{JournalIdentity, Store},
-    tx::{RpcTransactionTransport, TransactionTransport},
+    tx::{LandingSender, TxSender, signer_from_file},
 };
 use rpc::client::connect_http_with_timeout;
 use tracing::{info, warn};
@@ -24,40 +23,29 @@ use crate::{
     flags::{common::ObservabilityArgs, lander::LanderArgs},
 };
 
-/// Independent lander with authenticated EL checking for forced transaction skips.
+/// Independent lander.
 #[derive(Parser, Clone, Debug)]
-#[command(about = "Runs the permissionless Etna lander with the dummy (0x00) proof provider")]
+#[command(about = "Runs the permissionless Etna lander with Raiko2 SGX or dummy (0x00) proofs")]
 pub struct LanderSubCommand {
     /// Shared logging and exporter flags.
     #[command(flatten)]
     pub observability_flags: ObservabilityArgs,
-    /// Public endpoints, transaction caps and durable state flags.
+    /// Public endpoints, transaction and proof flags.
     #[command(flatten)]
     pub lander_flags: LanderArgs,
 }
 
 impl LanderSubCommand {
-    /// Validate local options, authenticate Engine capabilities, then drive the durable runner.
-    ///
-    /// Startup endpoint outages are retried; safety/configuration errors stop. Reading the key
-    /// obtains its public address but cannot submit anything. The journal lock and integrity
-    /// checks precede the first invocation of the runner's signing or broadcasting boundary.
-    /// With `--land-to` it returns once that one landing is confirmed.
+    /// Validate options, then drive the runner. Startup outages
+    /// are retried; safety and configuration errors stop.
     pub async fn run(&self) -> Result<()> {
         let config = self.lander_flags.config()?;
-        let _ownership = abci::ownership::ComponentLease::standalone(
-            abci::ownership::ComponentRole::Lander,
-            &config.data_dir,
-        )?;
         init_logs(&self.observability_flags)?;
-        LanderMetrics::init();
+        LanderMetrics::init(config.raiko2.is_none());
         init_metrics(&self.observability_flags)?;
         let l1 = connect_http_with_timeout(config.l1_http.clone(), config.timeouts.rpc);
         let l2 = connect_http_with_timeout(config.l2_http.clone(), config.timeouts.rpc);
-        let signer = RpcTransactionTransport::signer_from_file(&config.signing_key)?;
-        let transactions =
-            Arc::new(RpcTransactionTransport::new(l1.clone(), signer, config.fee_caps)?);
-        let sender = transactions.sender();
+        let signer = signer_from_file(&config.signing_key)?;
         let retry_max_delay = config.poll_interval.max(Duration::from_secs(30));
         let chain_id = retry_bootstrap(config.poll_interval, retry_max_delay, || async {
             let id: alloy_primitives::U256 =
@@ -80,42 +68,10 @@ impl LanderSubCommand {
         })
         .await?;
         super::bind_l1_chain_id(&mut params, expected_l1, actual_l1)?;
-        let engine = Arc::new(abci::RpcEngine::new(
-            config.l2_http.clone(),
-            config.l2_auth.clone(),
-            &config.jwt_secret,
-            config.timeouts.engine,
-        )?);
-        retry_bootstrap(config.poll_interval, retry_max_delay, || async {
-            tokio::time::timeout(config.timeouts.engine, engine.check_capabilities())
-                .await
-                .map_err(|_| {
-                    LanderError::Temporary(
-                        "startup engine_exchangeCapabilities timed out; check --l2.auth and \
-                         --jwt.secret"
-                            .into(),
-                    )
-                })?
-                .map_err(|error| {
-                    let message = format!(
-                        "startup engine_exchangeCapabilities on --l2.auth: {}; check the endpoint \
-                         and --jwt.secret",
-                        lander::error::engine_diagnostic(&error),
-                    );
-                    if error.is_retryable() {
-                        LanderError::Temporary(message)
-                    } else {
-                        LanderError::Configuration(message)
-                    }
-                })
-        })
-        .await?;
-        let landing = Arc::new(RpcLandingSource::new(l1, l2, params.clone()));
+        let landing = Arc::new(RpcLandingSource::new(l1.clone(), l2, params.clone()));
         let snapshot =
             retry_bootstrap(config.poll_interval, retry_max_delay, || landing.snapshot()).await?;
-        // The deployment reads refuse an Inbox this client cannot land on, such as one of
-        // another version or configuration, before anything else starts. Its maxBatchBlocks caps
-        // batch selection together with --max-blocks, and --min-blocks must not exceed that cap.
+        // Refuses an Inbox this client cannot land on before anything else starts.
         let deployment = retry_bootstrap(config.poll_interval, retry_max_delay, || {
             landing.deployment(&snapshot)
         })
@@ -131,16 +87,20 @@ impl LanderSubCommand {
                 "the Inbox maxBatchBlocks caps batches below --max-blocks"
             );
         }
-        let identity = JournalIdentity {
-            l1_chain_id: snapshot.l1_chain_id,
-            l2_chain_id: snapshot.l2_chain_id,
-            inbox: snapshot.inbox,
-            sender: transactions.sender(),
+        let l1_chain_id = snapshot.l1_chain_id.try_into().map_err(|_| {
+            LanderError::Configuration("L1 chain id exceeds the uint64 signing range".into())
+        })?;
+        let sender = Arc::new(
+            retry_bootstrap(config.poll_interval, retry_max_delay, || {
+                TxSender::new(l1.clone(), signer.clone(), config.tx.clone(), l1_chain_id)
+            })
+            .await?,
+        );
+        let proofs: Arc<dyn ProofProvider> = match config.raiko2.clone() {
+            Some(raiko2) => Arc::new(Raiko2ProofProvider::new(raiko2)?),
+            None => Arc::new(DummyProofProvider),
         };
-        let store = Store::open(&config.data_dir, identity)?;
-        // The message bound is CometBFT's block size; its JSON carries base64 transaction bytes
-        // and structural overhead. The body budget is derived with checked arithmetic,
-        // independently of bounded protobuf decoding.
+        // JSON carries base64 transaction bytes plus structural overhead.
         let max_response_bytes = config
             .limits
             .max_message_bytes
@@ -161,50 +121,40 @@ impl LanderSubCommand {
                 BatchBuilderConfig {
                     params: params.clone(),
                     limits: config.limits,
-                    mode: config.sidecar_mode,
-                    engine,
-                    engine_timeout: config.timeouts.engine,
+                    // The transaction manager builds the network sidecar.
+                    mode: SidecarMode::Eip4844,
                     max_batch_blocks: deployment.max_batch_blocks,
                 },
             )?
             .with_land_to(config.land_to),
         );
+        info!(
+            chain_id,
+            inbox = %snapshot.inbox,
+            sender = %sender.sender(),
+            proof_provider = if config.raiko2.is_some() { "raiko2-sgx" } else { "dummy" },
+            land_to = config.land_to,
+            "running the permissionless Etna lander"
+        );
         let mut runner = Runner::new(
             batches,
             landing,
-            transactions,
-            Arc::new(DummyProofProvider),
-            store,
+            sender,
+            proofs,
             RunnerConfig {
                 batch_policy: config.batch_policy,
                 poll_interval: config.poll_interval,
                 proof_timeout: config.timeouts.proof,
-                broadcast_timeout: config.timeouts.broadcast,
-                receipt_timeout: config.timeouts.receipt,
-                confirmations: config.confirmations,
                 retry_max_delay,
+                confirmations: config.confirmations,
             },
         )?;
-        info!(
-            chain_id,
-            inbox = %snapshot.inbox,
-            sender = %sender,
-            data_dir = %config.data_dir.display(),
-            proof_provider = "dummy",
-            proof = "0x00",
-            land_to = config.land_to,
-            "running the permissionless Etna lander"
-        );
-        // Returns only on a fatal error or, under --land-to, once that landing is confirmed.
         runner.run().await?;
         Ok(())
     }
 }
 
-/// Retry startup reads with the runner's operational classification and configured delay bounds.
-///
-/// Each call is awaited in this future, so the existing signal handler can cancel the complete
-/// bootstrap by dropping it. A fatal configuration, safety or journal error is never retried.
+/// Retry retryable startup reads with exponential backoff; fatal errors return at once.
 async fn retry_bootstrap<T, F, Fut>(
     base_delay: Duration,
     max_delay: Duration,
@@ -253,7 +203,6 @@ mod tests {
                     trace.push(Instant::now().duration_since(started));
                     trace.len()
                 };
-                // The endpoint consumes time of its own; the backoff applies after the error.
                 sleep(Duration::from_millis(10)).await;
                 if attempt < 5 {
                     Err(LanderError::Temporary("delayed test endpoint outage".into()))

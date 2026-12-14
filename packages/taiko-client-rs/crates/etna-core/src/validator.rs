@@ -1,34 +1,34 @@
-//! Stock native validator protobuf and validator-set commitments.
+//! Stock validator-update protobuf and the validator-set hash.
 use crate::key::{ConsensusKey, KeyError};
 use alloc::vec::Vec;
 use prost::Message;
-/// A native validator update, including zero power for removal at H+2.
+/// A validator update; power 0 removes the validator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ValidatorUpdate {
-    /// Validated compressed secp256k1eth key.
+    /// Key.
     pub pub_key: ConsensusKey,
-    /// Stock nonnegative voting power; zero removes an existing validator.
+    /// Voting power.
     pub power: tendermint::vote::Power,
 }
 
-/// The stock ValidatorUpdate/SimpleValidator two-field protobuf layout.
+/// The stock `ValidatorUpdate`/`SimpleValidator` protobuf.
 #[derive(Clone, PartialEq, Message)]
 pub struct WireValidator {
-    /// Native crypto.PublicKey rather than tendermint-rs's incomplete key enum.
+    /// Raw `crypto.PublicKey`; tendermint-rs lacks secp256k1eth.
     #[prost(bytes = "vec", optional, tag = "1")]
     pub_key: Option<Vec<u8>>,
-    /// Stock int64 nonnegative voting power.
+    /// Voting power.
     #[prost(int64, tag = "2")]
     power: i64,
 }
 
 impl ValidatorUpdate {
-    /// Canonical stock protobuf bytes, including the secp256k1eth oneof tag5.
+    /// The stock protobuf bytes.
     pub fn encode(self) -> Vec<u8> {
         self.into_wire().encode_to_vec()
     }
 
-    /// Converts the native update to its exact stock protobuf message.
+    /// The stock protobuf message.
     pub fn into_wire(self) -> WireValidator {
         WireValidator {
             pub_key: Some([&[0x2a, 33][..], self.pub_key.as_bytes()].concat()),
@@ -36,16 +36,15 @@ impl ValidatorUpdate {
         }
     }
 
-    /// Decodes a stock validator update and rejects absent, legacy or malformed keys.
+    /// Decodes a stock validator update.
     pub fn decode(bytes: &[u8]) -> Result<Self, KeyError> {
         Self::from_wire(WireValidator::decode(bytes).map_err(|_| KeyError)?)
     }
 
-    /// Requires exactly the supported key type and nonnegative stock voting power.
+    /// Requires a secp256k1eth key and a nonnegative power.
     pub fn from_wire(raw: WireValidator) -> Result<Self, KeyError> {
         let bytes = raw.pub_key.ok_or(KeyError)?;
-        // Preserve the native oneof exactly; accepting another algorithm alongside tag5 could
-        // disagree with stock protobuf's last-oneof-field-wins semantics.
+        // Only the exact tag-5 bytes: any other oneof field could win in stock protobuf.
         if bytes.len() != 35 || bytes[..2] != [0x2a, 33] {
             return Err(KeyError);
         }
@@ -85,8 +84,7 @@ mod tests {
     }
 }
 
-/// Computes the stock Comet validator-set Merkle hash of keys and powers in any order, hashing
-/// them in voting-power/address order.
+/// The stock validator-set hash of `members`, given in any order.
 pub fn validators_hash(
     members: &[(ConsensusKey, u64)],
 ) -> Result<alloy_primitives::B256, KeyError> {
@@ -95,9 +93,8 @@ pub fn validators_hash(
     validators_hash_in_order(sorted)
 }
 
-/// Hashes native keys/powers already in stock power-descending, address-ascending order.
-/// The canonical validator-state replica maintains that order, so header checks need neither
-/// sort entries nor decompress their keys again. Powers retain the wire API's int64 check.
+/// The stock validator-set hash of `members` already in CometBFT order, which saves sorting
+/// and key decompression.
 pub fn validators_hash_in_order(
     members: impl IntoIterator<Item = (ConsensusKey, u64)>,
 ) -> Result<alloy_primitives::B256, KeyError> {
@@ -129,7 +126,6 @@ mod validator_hash_tests {
             .collect::<Vec<_>>();
         let expected =
             oracle["validators_hash"].as_str().unwrap().parse::<alloy_primitives::B256>().unwrap();
-        // This API accepts arbitrary member order, unlike ValSet's already canonical entries.
         for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
             let permuted = order.map(|index| members[index]);
             assert_eq!(validators_hash(&permuted).unwrap(), expected, "order {order:?}");

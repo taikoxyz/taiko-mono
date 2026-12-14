@@ -1,8 +1,6 @@
-//! A Comet home's store instance ID (RECOV-8.2-2): `data/etna-store-instance`, 32 lowercase hex
-//! characters (128 random bits) and a newline, mode 0600. Every path that creates, imports,
-//! restores or rebuilds the Comet stores writes a fresh one, and the validator's signer binds its
-//! key to it, so a signer that signed on other stores fences its last signed height. It is never
-//! copied from another home.
+//! A Comet home's store instance ID (RECOV-8.2-2): 128 random bits as 32 lowercase hex and a
+//! newline, mode 0600. Every new or rebuilt store gets a fresh one, never a copy; the signer binds
+//! to it, so a signer that signed on other stores fences its last signed height.
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -22,8 +20,7 @@ pub fn valid(bytes: &[u8]) -> bool {
         bytes[..32].iter().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
 }
 
-/// Writes a fresh ID into `data`, replacing any earlier one atomically: an exclusive temporary
-/// file, its fsync, a rename and the directory's fsync. Returns the ID.
+/// Durably writes a fresh ID into `data`, atomically replacing any earlier one. Returns the ID.
 pub fn write_fresh(data: &Path) -> io::Result<String> {
     let mut random = [0u8; 16];
     File::open("/dev/urandom")?.read_exact(&mut random)?;
@@ -47,8 +44,8 @@ pub fn write_fresh(data: &Path) -> io::Result<String> {
     Ok(id)
 }
 
-/// Keeps a valid ID already in `data` (written earlier by the same interrupted install), or
-/// writes a fresh one. Any other inode or content at the path is refused.
+/// Keeps a valid ID already in `data` (from an interrupted install), or writes a fresh one; any
+/// other inode or content is refused.
 pub fn ensure(data: &Path) -> io::Result<String> {
     let path = data.join(FILE);
     match fs::symlink_metadata(&path) {
@@ -85,7 +82,6 @@ mod tests {
         let second = write_fresh(dir.path()).unwrap();
         assert_ne!(first, second);
         assert!(!dir.path().join(TEMPORARY).exists());
-        // ensure keeps a valid one and refuses anything else.
         assert_eq!(ensure(dir.path()).unwrap(), second);
         fs::write(dir.path().join(FILE), b"not an id\n").unwrap();
         assert!(ensure(dir.path()).is_err());

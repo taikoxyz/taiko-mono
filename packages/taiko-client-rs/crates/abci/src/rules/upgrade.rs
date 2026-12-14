@@ -6,9 +6,8 @@ use crate::{l1::layout::inbox::RulesSchedule, types::ParentInfo};
 
 use super::RuleViolation;
 
-/// Refuses a ruleset this binary does not implement. Selection uses the candidate block's
-/// timestamp and its own carried or inherited anchor, never a newer local L1 observation.
-/// Ruleset zero is the complete ruleset implemented by this release.
+/// Refuses any ruleset but 0. Selection uses the block's own timestamp and anchor, never a
+/// newer local L1 observation.
 pub fn check_supported_rules(schedule: U256, timestamp: u64) -> Result<(), RuleViolation> {
     let rules = RulesSchedule::decode(schedule).rules_at(timestamp);
     if rules != 0 {
@@ -17,9 +16,7 @@ pub fn check_supported_rules(schedule: U256, timestamp: u64) -> Result<(), RuleV
     Ok(())
 }
 
-/// Applies the deployment-core stop and ruleset refusal before interpreting a block under
-/// ruleset zero. With `stopTime` set, a block whose committed parent's timestamp is at least
-/// `stopTime` is invalid, at any height (START-10.1-14d).
+/// Applies the planned stop (START-10.1-14d) and the ruleset refusal.
 pub fn check_rules_schedule(
     schedule: U256,
     parent: &ParentInfo,

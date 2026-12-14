@@ -7,7 +7,7 @@ and switch deployment remain separate work.
 
 ## Required deployment inputs
 
-Use alethia-reth revision `aa89a01aad2f127e342e39fd069352b2e4ebcf86` or a compatible release.
+Use alethia-reth revision `314b17a945db874057ec8d57039762071a52d82e` or a compatible release.
 Its Unzen and Etna Engine methods are forkchoiceUpdatedV3/getPayloadV5/newPayloadV4. Run it with
 exactly the client's Etna time ([below](#the-els-etna-time)). Existing L2 history and state stay
 in place. The Etna L2 SignalService implementation and the EIP-4788/2935 code must already be
@@ -110,6 +110,11 @@ history and blobs. No signing state is reset by this command.
 
 ## Writing the Etna start
 
+Follow the [switch-day readiness and threshold checks](../../protocol/docs/etna/SWITCH.md#4-switch-day)
+before the multisig writes the start. If the DAO defers the committee handover, verify that
+`minTotalStake` equals 2\^256 − 1 in finalized L1 state before submitting `setOrigin(S)`. The
+first Etna block can anchor at R₀.
+
 S is the last Unzen block. On a switching network the EtnaInbox records it once, in the start
 write `setOrigin(uint48 S)`. Only the designated multisig, the EtnaInbox's immutable
 `originMultisig()`, may send it (START-10-5a, LAND-6.1-8a). The multisig supplies only S and is
@@ -154,7 +159,7 @@ cast call --rpc-url "$L1_RPC" "$ETNA_INBOX" 'etnaStart()(uint48,bytes32)'
 | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Before the fork time, before the Unzen cutoff, or while an Unzen proposal is not finalized | Reverts. The multisig sends the same S again later.                                                                                                                                                                                                                                                                 |
 | Any sender other than the multisig                                                         | Reverts (`NotOriginMultisig`).                                                                                                                                                                                                                                                                                      |
-| No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts and the Etna forced inclusion queue stays closed.                                                                                                                                                                                                                                                           |
+| No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts. The start remains unset.                                                                                                                                                                                                                                                                                   |
 | Another checkpointed height than Unzen's finalized tip                                     | The write succeeds and is final once its block is: every node halts on the mismatch (SYNC-9-5a), `etna-handoff` refuses the start as different from the derived Unzen end, the lander refuses S's header, and the guests reject the origin. The multisig cannot retry (`StartAlreadyWritten`); escalate to the DAO. |
 
 A second successful write is impossible (`StartAlreadyWritten`), and from the start write on the
@@ -170,6 +175,10 @@ landing may end at any height above S. Generation 0's origin fallback keys, the 
 validators, sign S + 1 and S + 2; from then on every block H decides the set that signs H + 2
 under the staking rules, as on a new network.
 
+If the candidate is usable at S + 1, expect it to sign S + 3. If a handover stalls at H + 2,
+the lander can use the signed H + 1 tip commit that CometBFT returns with `canonical: false`.
+The commit still has to certify H + 1 with more than 2/3 of the fallback signing power.
+
 The lander reads no Unzen state: the start write already required closed, fully proven Unzen
 proposals, so the first landing is built from S like any other once blocks above it are decided.
 It checks its EL header of S against the recorded height, hash and state root, so a wrong height
@@ -182,9 +191,7 @@ latter at the staking address the configuration hash commits, read as
 only for development deployments; a real backend must verify this witness as well as the
 remaining private inputs.
 
-Lander journal schema 21 includes these witnesses (`start_staking_witness` for the staking
-proxy). Older journals are refused, never rewritten.
-Resolve outstanding signed jobs with their compatible lander before upgrading. Nonzero-S
+Nonzero-S
 [checkpoint import/export](checkpoint-import.md) preserves the fixed Comet genesis and uses the
 original EL block-zero chainspec independently of the Etna start hash at S.
 

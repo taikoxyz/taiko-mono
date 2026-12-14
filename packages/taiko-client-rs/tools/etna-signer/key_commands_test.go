@@ -36,7 +36,6 @@ func commandJSON(t *testing.T, binary string, args ...string) map[string]string 
 	return result
 }
 
-// keygen writes only the key: a signing state exists only once init-state logs its chain_id.
 func TestKeygenWritesOnlyKey(t *testing.T) {
 	binary := signerBinary(t)
 	dir := t.TempDir()
@@ -96,15 +95,11 @@ func fromHex(t *testing.T, s string) []byte {
 	return b
 }
 
-// popDomain is the EIP-712 domain of a registration digest: name, version, decimal chain ID and
-// verifying contract.
 type popDomain struct{ name, version, chain, contract string }
 
-// testStakingDomain is the devnet L2 EtnaStaking domain: chain 167001 and its staking proxy.
 var testStakingDomain = popDomain{"EtnaStaking", "1", "167001", "0x1670010000000000000000000000000000010003"}
 
-// registrationDigest recomputes keccak256(0x1901 ‖ keccak256(domain) ‖ keccak256(typehash ‖
-// owner)) from the domain's four fields, independently of the signer's code.
+// registrationDigest recomputes the EIP-712 digest independently of the signer's code.
 func registrationDigest(t *testing.T, d popDomain, owner string) []byte {
 	t.Helper()
 	id, ok := new(big.Int).SetString(d.chain, 10)
@@ -120,8 +115,6 @@ func registrationDigest(t *testing.T, d popDomain, owner string) []byte {
 	return testKeccak(bytes.Join([][]byte{{0x19, 0x01}, testKeccak(domain), testKeccak(structure)}, nil))
 }
 
-// recoveredAddress is the Ethereum address that signature recovers over digest, or "" when it
-// recovers none.
 func recoveredAddress(t *testing.T, signature, digest []byte) string {
 	t.Helper()
 	compact := append([]byte{signature[64] + 27}, signature[:64]...)
@@ -132,11 +125,7 @@ func recoveredAddress(t *testing.T, signature, digest []byte) string {
 	return "0x" + hex.EncodeToString(testKeccak(recovered.SerializeUncompressed()[1:])[12:])
 }
 
-// The registration PoP signs Register(owner) under the L2 EtnaStaking domain: name
-// "EtnaStaking", version "1", the L2 chain ID and the staking proxy, so it binds the L2 chain,
-// the staking contract and the owner that will send the registration. The digests and
-// signatures are the shared Etna vectors' registration vectors, which the contracts check too; a
-// signature recovers the key's address over that digest only.
+// The digests and signatures are the shared Etna registration vectors the contracts check too.
 func TestPopUsesTheL2StakingDomain(t *testing.T) {
 	binary := signerBinary(t)
 	raw, err := os.ReadFile("../../../../testdata/etna_vectors/vectors.json")
@@ -166,8 +155,7 @@ func TestPopUsesTheL2StakingDomain(t *testing.T) {
 	for _, v := range vectors.Register {
 		names[v.Name] = true
 	}
-	// Two owners for one key, and a key whose X has a leading zero byte, which the 33-byte public
-	// key keeps.
+	// The second key's X has a leading zero byte.
 	for _, name := range []string{"a2_owner_aa", "a2_owner_bb", "leading_zero_x_owner_aa"} {
 		if !names[name] {
 			t.Fatalf("missing registration vector %s", name)
@@ -205,8 +193,6 @@ func TestPopUsesTheL2StakingDomain(t *testing.T) {
 			if recoveredAddress(t, sig, digest) != address {
 				t.Fatal("wrong recovered Ethereum address / double hashing")
 			}
-			// Any other domain recovers another address: the L1 chain ID, the Inbox as verifying
-			// contract, the registry's old name or another version.
 			for _, other := range []popDomain{
 				{"EtnaStaking", "1", "1", v.Staking},
 				{"EtnaStaking", "1", v.Chain, "0x" + strings.Repeat("11", 20)},
@@ -224,8 +210,6 @@ func TestPopUsesTheL2StakingDomain(t *testing.T) {
 	}
 }
 
-// The L1 registry and L1 chain ID flags are gone: pop refuses them as unknown flags and prints
-// nothing.
 func TestPopRejectsTheOldFlags(t *testing.T) {
 	binary := signerBinary(t)
 	_, key, state := filePV(t)
@@ -283,7 +267,6 @@ func TestRuntimeRefusesLegacyConsensusIdentity(t *testing.T) {
 	binary := signerBinary(t)
 	_, key, state := filePV(t)
 	privval.NewFilePV(ed25519.GenPrivKey(), key, state).Key.Save()
-	// Unsupported transport makes even a buggy legacy loader exit promptly.
 	out, err := exec.Command(binary, "--comet-signer-addr", "bad://transport", "--trust-socket", "/absent", "--supervisor-socket", "/absent-supervisor", "--chain-id", chain, "--priv-key", key, "--priv-state", state, "--domains-log", domainsLogOf(state)).CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "secp256k1eth") {
 		t.Fatalf("legacy consensus key reached runtime: %v %s", err, out)
@@ -333,8 +316,7 @@ func TestNativeKeyLoaderRejectsMalformedStockKeys(t *testing.T) {
 }
 
 func TestRegistrationPreimagePreservesFullUint256ChainID(t *testing.T) {
-	// Independently derived with cast: the EtnaStaking domain, version 1, chain ID 2^256 - 1 and
-	// staking 0x22..22, for owner 0xaa..aa.
+	// Independently derived with cast.
 	msg, err := registrationPreimage("0x"+strings.Repeat("a", 40), "0x"+strings.Repeat("2", 40), "115792089237316195423570985008687907853269984665640564039457584007913129639935")
 	if err != nil {
 		t.Fatal(err)

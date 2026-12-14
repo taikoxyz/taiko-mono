@@ -281,10 +281,7 @@ async fn missing_origin_state_never_replays_the_available_generation_archive() {
     assert_eq!(app.state(), Some(&committed));
 }
 
-/// Commit prunes the execution bodies below the committed anchor's checkpoint, a segment at a
-/// time, with the other per-height records. An EL that lost its suffix down to below the
-/// checkpoint then finds the first body it needs missing: the restore reports that height as
-/// unavailable data and changes nothing, never a halt.
+/// Bodies below the checkpoint are pruned, so a restore that needs one reports missing data.
 #[tokio::test(start_paused = true)]
 async fn el_suffix_below_the_checkpoint_is_missing_not_a_halt() {
     let fx = super::finalize::short_limit_at(SEGMENT_HEIGHTS - 4);
@@ -418,90 +415,6 @@ async fn prepare_parent_recovery_uses_the_same_total_proposal_timeout() {
     assert!(!app.engine().calls().iter().any(|call| matches!(call, EngineCall::BuildBlock { .. })));
 }
 
-/// A due canonical forced skip whose singleton can complete only after its parent is restored.
-fn forced_skip_after_loss(fx: &Fixture, app: &App<MockL1, MockEngine>) -> crate::EtnaEnvelope {
-    let tx = super::proposal::plant_due_entry(fx, app.l1(), 66, fx.inbox.clone());
-    let envelope = super::proposal::hand_forced_envelope(
-        app,
-        Some(fx.anchor_witness(app.l1(), 66)),
-        fx.forced_witness(app.l1(), 66, 0, tx),
-        protocol::shasta::encode_transactions(&[]),
-    );
-    lose_suffix(app);
-    let mut engine = app.engine().state();
-    engine.missing_parent_build_error =
-        Some(crate::engine::EngineError::BuildNotStarted(crate::engine::PayloadVerdict::Syncing));
-    engine.build_script.push_back(Ok(envelope.block.clone()));
-    envelope
-}
-
-#[tokio::test(start_paused = true)]
-async fn process_forced_skip_repairs_the_missing_committed_parent_before_retrying_singleton() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    for _ in 0..3 {
-        step(&mut app).await;
-    }
-    let committed = app.state().unwrap().clone();
-    let envelope = forced_skip_after_loss(&fx, &app);
-    let req = process_req(&app, next_height(&app), bft_time(&app), vec![envelope.encode()]);
-    let output = tokio::time::timeout(Duration::from_secs(2), process(&mut app, req))
-        .await
-        .expect("retrying a singleton must restore its committed parent");
-    assert_eq!(output, response::ProcessProposal::Accept);
-    assert_eq!(app.state(), Some(&committed), "Process never consumes the forced queue cursor");
-    assert!(app.pending.is_none());
-    assert!(!app.engine().calls().iter().any(|call| matches!(call,
-        EngineCall::Forkchoice { head, .. } if *head == envelope.block.header.hash_slow())));
-}
-
-#[tokio::test(start_paused = true)]
-async fn cold_finalize_forced_skip_repairs_the_missing_parent_before_retrying_singleton() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    for _ in 0..3 {
-        step(&mut app).await;
-    }
-    let committed = app.state().unwrap().clone();
-    let envelope = forced_skip_after_loss(&fx, &app);
-    let req = process_req(&app, next_height(&app), bft_time(&app), vec![envelope.encode()]);
-    let output = tokio::time::timeout(
-        Duration::from_secs(2),
-        super::proposal::finalize(&mut app, super::proposal::finalize_req(&req)),
-    )
-    .await
-    .expect("cold Finalize restores the singleton's parent")
-    .unwrap();
-    assert_eq!(output.app_hash, crate::app::app_hash(app.pending.as_ref().unwrap()));
-    assert_eq!(app.pending.as_ref().unwrap().parent.hash, envelope.block.header.hash_slow());
-    assert_eq!(app.state(), Some(&committed));
-    assert_eq!(app.pending.as_ref().unwrap().forced_cursor, 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn prepare_parent_preflight_and_optional_build_share_one_absolute_deadline() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    for _ in 0..3 {
-        step(&mut app).await;
-    }
-    {
-        let mut engine = app.engine().state();
-        engine.delay_script.push_back(Duration::from_millis(250));
-        engine.ordinary_build_delay = Some(Duration::from_secs(60));
-    }
-    let start = tokio::time::Instant::now();
-    let envelope = propose(&mut app).await;
-    assert!(envelope.block.transactions.is_empty());
-    assert!(
-        start.elapsed() < app.opts.prepare_timeout,
-        "the completed minimum must survive a slow preflight and optional build"
-    );
-}
-
 #[tokio::test(start_paused = true)]
 async fn repeated_prepare_deadlines_do_not_cancel_a_long_execution_repair() {
     let fx = Fixture::genesis(1);
@@ -629,13 +542,11 @@ async fn prepare_repairs_a_second_execution_crash_at_the_same_committed_parent()
     }
 }
 
-/// The first block of a [`delivered_execution_repair_failure`] run, the last height of its
-/// segment, so that its execution body alone can be made unreadable.
+/// The first block of a [`delivered_execution_repair_failure`] run, last in its segment.
 const FIRST: u64 = SEGMENT_HEIGHTS - 1;
 
-/// Finishes a failed owned repair after its Prepare waiter times out, then restores the EL
-/// independently so subsequent handlers could otherwise discard the original delivered error.
-/// The repair fails on the execution body of [`FIRST`]: unreadable, or coherently damaged.
+/// Fails an owned repair on [`FIRST`]'s body after its Prepare waiter times out, then restores
+/// the EL independently.
 async fn delivered_execution_repair_failure(
     directory: &Path,
     io_failure: bool,

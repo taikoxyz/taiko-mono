@@ -1,4 +1,4 @@
-//! Validate the actual header context an import installs before touching stores.
+//! Validate the header context an import installs before touching stores.
 
 use std::io::{BufRead, Read, Write};
 
@@ -12,42 +12,39 @@ use crate::ImportError;
 const MAX_HEADERS: u64 = 262_145;
 /// One manifest line's capacity; a canonical header's JSON line is under 2 KiB.
 const LINE_LIMIT: u64 = 16 * 1024;
-/// The only supported manifest schema: JSON Lines, the head and then one header per line.
+/// The only supported manifest schema.
 const SCHEMA: u32 = 2;
 /// Exclusive upper bound for a landed protocol height.
 const HEIGHT_LIMIT: u64 = 1 << 48;
 
-/// Trusted expectations supplied by the Rust own-finalized-L1 verifier, never by a publisher.
+/// Trusted expectations from the caller's own-finalized-L1 verifier, never from a publisher.
 #[derive(Clone, Debug)]
 pub struct ElTrust {
-    /// Full supported L2 chain identifier.
+    /// L2 chain ID.
     pub chain_id: u64,
-    /// Original EL genesis hash, distinct from a recovery generation's fixed origin.
+    /// Original EL genesis hash, not a recovery generation's origin.
     pub genesis_hash: B256,
-    /// Selected landed terminal EL hash.
+    /// Landed terminal EL hash.
     pub terminal_hash: B256,
-    /// State root in the independently authenticated terminal EL header.
+    /// State root of the terminal EL header.
     pub state_root: B256,
 }
 
-/// Versioned local helper input, generated from the verified app-import context.
+/// The helper's header input, built from the verified app-import context.
 ///
-/// The helper does not authenticate L1 or authorize signing. Its caller chooses the range's
-/// coverage floor (the next block's `BLOCKHASH` context and the inherited checkpoint) and must
-/// compare the receipt with the selected landed hashes and own trust target before publishing
-/// stores. The file is JSON Lines, read one bounded line at a time ([`HeaderManifest::read`]):
-/// the first line holds every field but the headers, each later line one header.
+/// The caller chooses the coverage floor and checks the receipt before publishing. On disk it
+/// is JSON Lines: a head with every field but the headers, then one header per line.
 #[derive(Clone, Debug)]
 pub struct HeaderManifest {
-    /// Local helper input schema; unsupported schemas are refused.
+    /// Input schema; only `SCHEMA` is accepted.
     pub schema: u32,
-    /// L2 chain identifier, also checked against the runtime chainspec.
+    /// L2 chain ID, also checked against the runtime chainspec.
     pub chain_id: u64,
-    /// Checkpoint proven by the inherited committed anchor; the next block may advance it.
+    /// Checkpoint proven by the inherited anchor; the next block may advance it.
     pub finalized_height: u64,
-    /// Exact authenticated hash at finalized_height; never replaced with s or zero.
+    /// Hash at `finalized_height`; never replaced with s or zero.
     pub finalized_hash: B256,
-    /// Contiguous context in ascending number order, ending at s; its floor is the caller's.
+    /// Contiguous ascending context ending at s.
     pub headers: Vec<Header>,
 }
 
@@ -65,8 +62,7 @@ struct ManifestHead {
     finalized_hash: B256,
 }
 
-/// Decode the next line of `reader`, None at its end. A line longer than [`LINE_LIMIT`] or a
-/// last line without its newline is refused without decoding it.
+/// Decode the next line, `None` at the end; an overlong or unterminated line is refused.
 fn next_line<T: DeserializeOwned>(
     reader: &mut impl BufRead,
     line: &mut Vec<u8>,
@@ -84,18 +80,17 @@ fn next_line<T: DeserializeOwned>(
         .map_err(|_| ImportError::Invalid("invalid header manifest line"))
 }
 
-/// A strictly validated borrowed header plan; it cannot be restored from serialized metadata.
+/// A manifest checked against [`ElTrust`]; only [`HeaderManifest::verify`] builds one.
 pub struct VerifiedHeaders<'a> {
-    /// Immutable complete manifest which was checked against the trusted terminal tuple.
+    /// The verified manifest.
     manifest: &'a HeaderManifest,
-    /// Authenticated original EL genesis identity to retain separately when outside the range.
+    /// Original EL genesis hash, kept separately when outside the range.
     genesis_hash: B256,
 }
 
 impl HeaderManifest {
-    /// Stream a manifest from `reader` one bounded line at a time, never the whole file: an
-    /// unsupported schema is refused at the head, and a header beyond [`MAX_HEADERS`] before it
-    /// is decoded. The result is unverified until [`HeaderManifest::verify`].
+    /// Stream a manifest one bounded line at a time; unverified until
+    /// [`HeaderManifest::verify`].
     pub fn read(mut reader: impl BufRead) -> Result<Self, ImportError> {
         let mut line = Vec::new();
         let head: ManifestHead = next_line(&mut reader, &mut line)?
@@ -138,9 +133,9 @@ impl HeaderManifest {
         Ok(())
     }
 
-    /// Check original links back from the trusted terminal and the finalized identity.
+    /// Check the links back from the trusted terminal and the finalized identity.
     ///
-    /// Coverage is the Rust caller's `header_floor`; any longer linked range is accepted.
+    /// Coverage is the caller's `header_floor`; any longer linked range is accepted.
     pub fn verify(&self, trust: &ElTrust) -> Result<VerifiedHeaders<'_>, ImportError> {
         if self.schema != SCHEMA ||
             self.chain_id != trust.chain_id ||
@@ -164,8 +159,8 @@ impl HeaderManifest {
             }
         }
         let first = self.headers[0].number;
-        // A package at the unsettled limit can start one height above the inherited
-        // checkpoint. The first header commits it. The next block must carry a newer fence.
+        // At the unsettled limit the range starts just above the checkpoint, which the first
+        // header's parent hash commits.
         let actual_finalized = if self.finalized_height.checked_add(1) == Some(first) {
             self.headers[0].parent_hash
         } else {
@@ -191,22 +186,22 @@ impl HeaderManifest {
 }
 
 impl VerifiedHeaders<'_> {
-    /// Authenticated contiguous EL header range to install in the EL's canonical indexes.
+    /// The header range to install.
     pub fn headers(&self) -> &[Header] {
         &self.manifest.headers
     }
 
-    /// Actual selected terminal header s.
+    /// The terminal header s.
     pub fn terminal(&self) -> &Header {
         self.manifest.headers.last().expect("verified range is nonempty")
     }
 
-    /// Actual inherited finalized checkpoint q and its authenticated hash.
+    /// The inherited finalized checkpoint q and its hash.
     pub fn finalized(&self) -> (u64, B256) {
         (self.manifest.finalized_height, self.manifest.finalized_hash)
     }
 
-    /// Original EL genesis identity, independent of the generation's fixed origin o.
+    /// Original EL genesis hash, not the generation's origin o.
     pub fn genesis_hash(&self) -> B256 {
         self.genesis_hash
     }

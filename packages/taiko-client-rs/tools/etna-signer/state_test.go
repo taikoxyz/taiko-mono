@@ -17,11 +17,8 @@ import (
 	tm "github.com/cometbft/cometbft/proto/tendermint/types"
 )
 
-// stateLayout is one validator's separate key, per-chain state and domains-log directories.
 type stateLayout struct{ key, hrs, log string }
 
-// newStateLayout writes a stock native key and an initialized domains log, with the state
-// directory and the log directory kept apart as the signer requires.
 func newStateLayout(t *testing.T) stateLayout {
 	t.Helper()
 	root := t.TempDir()
@@ -115,9 +112,7 @@ func TestInitStateCreatesZeroHRSAndAppendsChain(t *testing.T) {
 	}
 }
 
-// A schema-2 state, as the signers before this release wrote it, is refused without migration
-// whether it signed or not, and keeps its bytes. The same state at the current schema is served,
-// so the schema alone refuses it.
+// The same state at schema 3 is served, so the schema alone refuses it.
 func TestSchema2StateIsRefused(t *testing.T) {
 	for _, name := range []string{"unsigned", "signed"} {
 		t.Run(name, func(t *testing.T) {
@@ -326,7 +321,6 @@ func TestInitStateRefusesWhileKeyOwned(t *testing.T) {
 	}
 }
 
-// The operator commands reach the same functions through the real binary.
 func TestInitCommandsCreateLogAndState(t *testing.T) {
 	binary := signerBinary(t)
 	l := newStateLayout(t)
@@ -352,13 +346,9 @@ func TestInitCommandsCreateLogAndState(t *testing.T) {
 	}
 }
 
-// Serving makes the domains log durable after reading it and before any signature depends on
-// it: an init-state killed after its append and before its own fsync leaves a line that only
-// the page cache holds. A failed fsync of the log is uncertain signing state, refused with exit
-// 3 before the HRS is opened, and leaves the log, the HRS and every lock as they were.
+// A failed fsync of the domains log is uncertain signing state (exit 3).
 func TestServeSyncsDomainsLogBeforeServing(t *testing.T) {
 	l := newStateLayout(t)
-	// The interrupted init-state: a durable zero HRS, then an append that was never fsynced.
 	if err := createZeroState(chain, l.state(chain)); err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +389,6 @@ func TestServeSyncsDomainsLogBeforeServing(t *testing.T) {
 	}
 }
 
-// mustNativeKey is the registered key at path.
 func mustNativeKey(t *testing.T, path string) secp256k1eth.PrivKey {
 	t.Helper()
 	key, err := loadNativeKey(path)

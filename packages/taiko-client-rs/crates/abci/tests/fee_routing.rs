@@ -6,8 +6,7 @@ use anyhow::Context;
 use std::time::Duration;
 use test_harness::{Devnet, DevnetSpec, dev_signer, send_transfer, wait_until};
 
-/// Both phases share one devnet. The genesis phase runs first: its transfer uses the signer's
-/// nonce 0, while the fee-path phase reads nonces and measures every balance as a block delta.
+/// The genesis phase runs first: its transfer uses the signer's nonce 0.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn fee_routing_on_the_custom_genesis() -> anyhow::Result<()> {
@@ -17,8 +16,7 @@ async fn fee_routing_on_the_custom_genesis() -> anyhow::Result<()> {
     devnet.stop().await
 }
 
-/// The alloc-only custom genesis is deterministic; a plain transfer
-/// pays all base fees and tips directly to the beneficiary.
+/// A plain transfer pays all base fees and tips directly to the beneficiary.
 async fn genesis_and_transfer(devnet: &Devnet) -> anyhow::Result<()> {
     let l2 = devnet.l2_provider(0);
     let genesis = test_harness::EtnaGenesis::build()?;
@@ -100,8 +98,7 @@ async fn submit(l2: &RootProvider, tx: TxEnvelope) -> anyhow::Result<Transaction
     .await
 }
 
-/// No unrelated transfer or forced credit is present unless explicitly supplied. Pin every balance
-/// to the transaction block and subtract the proposer's ordinary transfer income separately.
+/// Balances are pinned to the transaction block; the proposer's transfer income is subtracted.
 async fn check_fees(
     d: &Devnet,
     receipt: &TransactionReceipt,
@@ -147,7 +144,7 @@ async fn check_fees(
         d.l1().get_block_by_number(BlockNumberOrTag::Number(anchor)).await?.context("L1 anchor")?;
     assert_eq!(root.as_ref(), l1.header.state_root.as_slice());
     assert_eq!(h.parent_beacon_block_root, Some(l1.header.state_root));
-    // The CometBFT envelope authenticates this root; carry forward its most recent witness.
+    // The envelope authenticates this root; carry forward its most recent witness.
     let mut witness_height = height;
     loop {
         let envelope = d.cmt(0).envelope(witness_height).await?;
@@ -184,8 +181,8 @@ struct Movements {
     sent_value: U256,
 }
 
-/// Creation, value transfers, a revert, the SSTORE refund, the calldata floor, an EIP-7702
-/// authorization and Ether force-sent to the beneficiary each route fees exactly.
+/// Creation, transfers, a revert, the SSTORE refund, the calldata floor, EIP-7702 and Ether
+/// force-sent to the beneficiary.
 async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     let l2 = d.l2_provider(0);
     let artifact: Value =
@@ -309,8 +306,8 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Opcode gas remaining measures actual intrinsic+execution consumption independently of
-/// the receipt's refund/floor-adjusted charge. These fixture calls each declare 1,000,000 gas.
+/// Intrinsic plus execution gas, independent of the receipt's refund and floor; calls declare
+/// 1,000,000 gas.
 async fn execution_gas(l2: &RootProvider, hash: alloy_primitives::B256) -> anyhow::Result<u64> {
     let trace: Value = l2.raw_request("debug_traceTransaction".into(), json!([hash, {}])).await?;
     let last =

@@ -1,10 +1,9 @@
 # Unzen derivation verification
 
 This package proves safety properties of an executable Lean model of Taiko's Unzen block
-derivation. It pins the specification at revision `2a1ccdb7721aab063379cbba04f3de5e39e39d4f`
-in [`spec-coverage.json`](spec-coverage.json). The model follows the Go driver
-(`packages/taiko-client`) and the Rust driver as it was at main `5a987fe921743af9fdfe33de7aba6671b18c8a69`;
-the formal workflow no longer compares the Rust driver that remains in `packages/taiko-client-rs/crates/driver`.
+derivation, as the Go driver (`packages/taiko-client`) and the Rust driver
+(`packages/taiko-client-rs`) implement it today. It pins the specification at revision
+`2a1ccdb7721aab063379cbba04f3de5e39e39d4f` in [`spec-coverage.json`](spec-coverage.json).
 The four-second Etna base-fee target, the 29-byte Etna `extraData` with its `missBitmap` and the zk gas paragraph, reworded without changing the Unzen rule, in that revision fall under the existing Etna, base-fee and zk gas exclusions.
 The theorems concern this model; they do not establish equivalence of production clients.
 
@@ -138,28 +137,28 @@ fail CI until the model, claims, exclusions and pins are reviewed together.
 
 The formal gate additionally generates 214 model-based vectors from input-only cases: the
 151 independent boundary inputs plus 63 source/state combinations. The executable Lean model
-computes the expected extraction results, derived blocks, header plans and next parents. CI
-shares one generated artifact with the production Go adapter after its independent corpus
-checks. The independent fixtures remain unchanged and still check the model. See the
+computes the expected extraction results, derived blocks, header plans and next parents. The gate
+checks the published `testdata/derivation_vectors/expected.json` byte for byte. Both
+production client adapters read that file after their independent corpus checks. See the
 [corpus README](../../../testdata/derivation_vectors/README.md#lean-generated-expected-outputs)
 for generation and native comparison commands. This is additional differential testing, not a
 proof of client/model equivalence; the existing model claims and trust boundary are unchanged.
 
 The shared corpus in [`testdata/derivation_vectors`](../../../testdata/derivation_vectors) contains
-136 unchanged manifest-decoding vectors and 151 shared Unzen boundary cases. The Lean runner
-and the Go adapter check the boundary inputs against independently authored expected extraction results, derived
+136 unchanged manifest-decoding vectors and 151 shared Unzen boundary cases. All three adapters
+check the boundary inputs against independently authored expected extraction results, derived
 blocks, header plans and next parents. The
 [named coverage matrix](../../../testdata/derivation_vectors/boundary_coverage.json) covers the
 reviewed extraction, metadata, inheritance, multi-source and header boundaries, including ±1
 cases and chain-specific fork selection. Each adapter rejects deliberate expected-output
 mutations, including candidate reordering. Coverage is not exhaustive over arbitrary inputs.
 
-Go calls production fetch/decode, metadata and shared header helpers. Its tests substitute
-external RPC/signing or execution boundaries; Anchor state is still trusted as the running
-maximum. The formal workflow compares no Rust implementation. The Rust driver's own unit tests
-still run its boundary-vector adapter against the independent fixtures. See the [corpus README](../../../testdata/derivation_vectors/README.md) for the
+Go calls production fetch/decode, metadata and shared header helpers; Rust uses production
+decoding, manifest preparation, payload/anchor construction and parent advancement. Their tests
+substitute external RPC/signing or execution boundaries; Anchor state is still trusted as the
+running maximum. See the [corpus README](../../../testdata/derivation_vectors/README.md) for the
 exact comparison boundary and native test commands. The local formal gate runs Lean and fixture
-checks; CI additionally runs the Go adapter on drafts. Neither establishes whole-client
+checks; CI additionally runs both client adapters on drafts. Neither establishes whole-client
 equivalence or transaction execution.
 
 Twelve additional client-only fork-selection vectors pair Mainnet/Hoodi proposals immediately
@@ -178,8 +177,11 @@ The full gate combines independent checks:
 1. Python lexes the accepted source subset, ignoring nested comments and escaped strings,
    and rejects proof escapes, metaprogramming commands and unreviewed compiler options.
    `#guard` is allowed only in those four regression modules. Model/Statements forbid source
-   theorem/example commands. Built declarations additionally reject proof-valued definitions
-   in these layers, while permitting generated lemmas and structure projections.
+   theorem/example commands. The statement files (`DerivationStatements.lean` and
+   `DerivationStatements/Claims.lean`) are pinned by their SHA-256 hashes in `scripts/check.py`,
+   so editing a statement fails the gate until it is reviewed and repinned. Built declarations
+   additionally reject proof-valued definitions in these layers, while permitting generated
+   lemmas and structure projections.
 2. The import graph enforces downward library dependencies, existing modules and reachability
    from every library root. `Init`/`Std` imports are permitted; the sole explicit `Lean` import
    is `Lean.Data.Json` in `DerivationVectors.Main` for JSON IO.
@@ -191,6 +193,8 @@ The full gate combines independent checks:
    field names, rejection of `True` premise fields, and live premise projections through package
    theorem calls.
 5. `leanchecker` replays all five roots in Lean's kernel; the vector runner checks the corpus.
+6. `statements.lock.json` pins what the headline theorems mean, and pull requests compare them
+   with the base branch's (see [Statement lock and base comparison](#statement-lock-and-base-comparison)).
 
 Mechanical limits: the source gate is a bounded lexer, not a complete Lean parser or adversarial
 sandbox. Standard imports and the audit/CI scripts remain reviewable trusted tooling. The audit
@@ -204,6 +208,31 @@ kernel replay prove that the model matches the prose, clients, authenticated inp
 Executable tests also trust Lean's compiler/runtime; theorem checking trusts the Lean kernel
 and the three standard axioms.
 
+## Statement lock and base comparison
+
+`statements.lock.json` holds the SHA-256 hash of the `leanexport` of the four headline
+statements: each statement and every definition it uses, down to Lean's core library. The gate
+recomputes it with [`../scripts/statement_gate.py`](../scripts/statement_gate.py) and fails when
+it is stale, so any change to what a headline theorem means, through a statement or a model
+definition, shows up as an edit to that file.
+
+On pull requests, CI also checks this branch against the base branch with `lake comparator`,
+which Lean 4.35 bundles. `statement_gate.py compare` builds the base branch's package with this
+branch's toolchain and takes the headline theorem names from it. The comparator then builds this
+branch inside its bubblewrap sandbox and checks that each theorem proves the same statement, that
+every definition the statements use is unchanged, that the proofs use only `propext`,
+`Classical.choice` and `Quot.sound`, and that Lean's kernel accepts them. A difference fails
+unless `statements.lock.json` differs from the base branch's, which declares an intentional
+revision. Code owners review that file with the rest of the package, and this branch must then
+still pass the comparator's axiom and kernel checks on its own.
+
+To revise a statement on purpose, change it, repin its hash in `STATEMENTS` in `scripts/check.py`,
+and rewrite the lock:
+
+```bash
+python3 ../scripts/statement_gate.py lock . --write
+```
+
 ## Layout and validation
 
 | Library                | Responsibility                   | Allowed package imports              |
@@ -214,8 +243,9 @@ and the three standard axioms.
 | `DerivationWitnesses`  | Examples and regressions         | Witnesses, Proofs, Statements, Model |
 | `DerivationVectors`    | JSON manifest-vector runner      | Vectors, Model                       |
 
-Audit tooling is outside these libraries in `scripts/`. Lean is pinned to 4.34.1, with no
-third-party Lean packages. Install that toolchain through elan and use Python 3.11 or later.
+Audit tooling is outside these libraries in `scripts/`. Lean is pinned to 4.35.0, with no
+third-party Lean packages. Install that toolchain through elan, and use Python 3.11 or later and
+bubblewrap (`bwrap`), the sandbox `lake comparator` runs in.
 From `packages/formal/derivation`, the complete local and CI validation command is:
 
 ```bash
@@ -231,6 +261,8 @@ python3 -m unittest discover -s scripts/tests -v
 python3 ../../../testdata/derivation_vectors/generate_boundaries.py --check
 python3 -m unittest discover -s ../../../testdata/derivation_vectors -p 'test_boundary_vectors.py' -v
 lake build
+python3 ../scripts/statement_gate.py lock .
+python3 -m unittest discover -s ../scripts/tests -v
 mkdir -p .lake/audit
 lake env lean -o .lake/audit/Audit.olean scripts/Audit.lean
 LEAN_PATH="$PWD/.lake/audit" lake env lean scripts/AuditTests.lean
@@ -245,8 +277,11 @@ lake exe vectors --boundaries ../../../testdata/derivation_vectors/boundary_case
 Python mutations exercise malformed manifests, proof escapes, imports/reachability and spec drift.
 Lean mutations exercise weakened/missing headlines, extra axioms, erased claim dependencies,
 trivial/changed premise shapes, and live/transitive/dead/unused premise reads. CI runs on drafts
-and watches the pinned specification, the package, the Go client, dependency inputs, the Anchor
-contract, shared corpora and workflow.
+and watches the pinned specification, the package, the shared statement gate, both clients,
+dependency inputs, the Anchor and Inbox contracts (`Inbox.sol`, `IInbox.sol`, `LibBlobs.sol`),
+shared corpora and workflow.
 
 The HTML gate verifies exact Lean excerpts, complete public-property entries and theorem line
-links. English explanations still require review.
+links. English explanations still require review. Rust conformance CI uses
+`bash script/test_derivation_vectors.sh` from `packages/taiko-client-rs`; its required-test list
+must match before Cargo runs, so a renamed or missing filtered test cannot silently pass.

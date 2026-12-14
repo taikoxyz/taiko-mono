@@ -4,15 +4,13 @@
 //!
 //! ```text
 //! envelope     = 0x06 || rlp(EtnaEnvelope)
-//! EtnaEnvelope = [ block, anchor, forced ]
+//! EtnaEnvelope = [ block, anchor ]
 //! block        = [ header, transactions ]   // EL header RLP, EIP-2718 tx bytes as opaque strings
 //! anchor       = [] | [ AnchorWitness ]     // empty list = absent
-//! forced       = [] | [ ForcedWitness ]     // [ index, entry, tx ]
 //! ```
 //!
-//! The inner structs are RLP lists of their fields in declaration order. The anchor's L1 header
-//! is one RLP byte string holding the header's exact RLP ([`RawL1Header`]), so a header carrying
-//! fields of an L1 fork newer than this client still decodes and hashes as on L1.
+//! The anchor's L1 header is one byte string of its raw RLP ([`RawL1Header`]), so headers of a
+//! newer L1 fork still decode and hash as on L1.
 
 use alloy_consensus::Header;
 use alloy_primitives::Bytes;
@@ -23,51 +21,31 @@ use crate::{l1::header::RawL1Header, types::AccountWitness};
 /// Leading version byte of every envelope.
 pub const ENVELOPE_VERSION: u8 = 6;
 
-/// Name of the optional `anchor` field, as carried by [`EnvelopeError::OptionalArity`].
-const ANCHOR_FIELD: &str = "anchor";
-/// Name of the optional `forced` field, as carried by [`EnvelopeError::OptionalArity`].
-const FORCED_FIELD: &str = "forced";
-
-/// The L2 execution block a CometBFT block carries.
-///
-/// RLP: `[header, transactions]`. The block is fully determined by these two fields: withdrawals
-/// are empty and no transaction carries blobs.
+/// The L2 execution block a CometBFT block carries; withdrawals are empty and there are no blobs.
 #[derive(Clone, Debug, PartialEq, Eq, RlpEncodable, RlpDecodable)]
 pub struct ExecutionBlock {
-    /// The full EL header (under alethia-reth `difficulty` carries the block's zk gas).
+    /// The full EL header.
     pub header: Header,
     /// EIP-2718 encoded transactions, carried as opaque byte strings in block order.
     pub transactions: Vec<Bytes>,
 }
 
-/// The L1 anchor witness: an L1 header plus the Inbox account and storage proofs against its
-/// `stateRoot`.
-///
-/// RLP: `[l1_header, inbox]`, where `l1_header` is a byte string holding the raw header RLP.
+/// The L1 anchor witness: an L1 header plus Inbox proofs against its `stateRoot`.
 #[derive(Clone, Debug, PartialEq, Eq, RlpEncodable, RlpDecodable)]
 pub struct AnchorWitness {
-    /// The anchor L1 header, raw; its hash (`keccak256` of the raw bytes) is the anchor hash and
-    /// its `stateRoot` the proof root.
+    /// The raw anchor L1 header; its hash is the anchor hash.
     pub l1_header: RawL1Header,
     /// EIP-1186 proof of the Inbox account and its anchor slot set, in slot order.
     pub inbox: AccountWitness,
 }
 
-pub use crate::forced::ForcedWitness;
-
-/// The decoded block envelope: the execution block plus the optional L1 witnesses.
-///
-/// Wire format: `0x06 || rlp([block, anchor, forced])`, where each optional witness is an empty
-/// RLP list when absent and a one-element RLP list holding the witness when present.
+/// The execution block plus the optional anchor witness.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EtnaEnvelope {
     /// The L2 execution block.
     pub block: ExecutionBlock,
     /// Present iff the block moves the anchor or is its generation's first block (spec 3.3).
     pub anchor: Option<AnchorWitness>,
-    /// Present iff the forced inclusion queue holds an entry at the parent's cursor in the block
-    /// anchor's state (see [`crate::forced::check`]).
-    pub forced: Option<ForcedWitness>,
 }
 
 /// Why an envelope (or a CometBFT block's transaction list) failed to decode.
@@ -85,17 +63,13 @@ pub enum EnvelopeError {
     /// Bytes remain after the outer envelope list; the value is how many.
     #[error("{0} trailing bytes after the envelope")]
     TrailingBytes(usize),
-    /// An optional witness list (`anchor` or `forced`, named by the value) holds more than one
-    /// element.
-    #[error("optional envelope field `{0}` holds more than one element")]
-    OptionalArity(&'static str),
     /// The CometBFT block does not carry exactly one transaction; the value is how many it has.
     #[error("block must carry exactly one transaction, found {0}")]
     TxCount(usize),
 }
 
 impl EtnaEnvelope {
-    /// Encodes the envelope as `0x06 || rlp([block, anchor, forced])`.
+    /// Encodes the envelope as `0x06 || rlp([block, anchor])`.
     pub fn encode(&self) -> Bytes {
         let mut out = Vec::with_capacity(1 + Encodable::length(self));
         out.push(ENVELOPE_VERSION);
@@ -103,55 +77,31 @@ impl EtnaEnvelope {
         out.into()
     }
 
-    /// Decodes a full envelope, rejecting an empty input, a version byte other than
-    /// [`ENVELOPE_VERSION`], malformed RLP, an optional witness list with more than one element,
-    /// and trailing bytes after the outer list.
+    /// Decodes a full envelope, version byte included; trailing bytes are rejected.
     pub fn decode(bytes: &[u8]) -> Result<Self, EnvelopeError> {
         let (&version, mut body) = bytes.split_first().ok_or(EnvelopeError::Empty)?;
         if version != ENVELOPE_VERSION {
             return Err(EnvelopeError::Version(version));
         }
-        let envelope = Self::decode_body(&mut body)?;
+        let envelope = <Self as Decodable>::decode(&mut body)?;
         if !body.is_empty() {
             return Err(EnvelopeError::TrailingBytes(body.len()));
         }
         Ok(envelope)
     }
 
-    /// Length in bytes of the outer list's payload (the three encoded fields).
+    /// Length in bytes of the outer list's payload.
     fn payload_length(&self) -> usize {
-        self.block.length() +
-            optional_length(self.anchor.as_ref()) +
-            optional_length(self.forced.as_ref())
-    }
-
-    /// Decodes the RLP body `[block, anchor, forced]`, advancing `buf` past the outer list.
-    fn decode_body(buf: &mut &[u8]) -> Result<Self, EnvelopeError> {
-        let mut payload = alloy_rlp::Header::decode_bytes(buf, true)?;
-        let payload_length = payload.len();
-        let envelope = Self {
-            block: ExecutionBlock::decode(&mut payload)?,
-            anchor: decode_optional(&mut payload, ANCHOR_FIELD)?,
-            forced: decode_optional(&mut payload, FORCED_FIELD)?,
-        };
-        if !payload.is_empty() {
-            return Err(alloy_rlp::Error::ListLengthMismatch {
-                expected: payload_length,
-                got: payload_length - payload.len(),
-            }
-            .into());
-        }
-        Ok(envelope)
+        self.block.length() + alloy_rlp::list_length(self.anchor.as_slice())
     }
 }
 
 impl Encodable for EtnaEnvelope {
-    /// Writes the RLP body `[block, anchor, forced]` (without the version byte).
+    /// Writes the RLP body `[block, anchor]` (without the version byte).
     fn encode(&self, out: &mut dyn BufMut) {
         alloy_rlp::Header { list: true, payload_length: self.payload_length() }.encode(out);
         self.block.encode(out);
-        encode_optional(self.anchor.as_ref(), out);
-        encode_optional(self.forced.as_ref(), out);
+        alloy_rlp::encode_list(self.anchor.as_slice(), out);
     }
 
     /// Length in bytes of the RLP body (without the version byte).
@@ -162,28 +112,24 @@ impl Encodable for EtnaEnvelope {
 }
 
 impl Decodable for EtnaEnvelope {
-    /// Reads the RLP body `[block, anchor, forced]` (without the version byte),
-    /// advancing `buf` past it. An optional witness list with more than one element is reported as
-    /// [`alloy_rlp::Error::Custom`] naming the field.
+    /// Reads the RLP body `[block, anchor]` (without the version byte).
     fn decode(buf: &mut &[u8]) -> alloy_rlp::Result<Self> {
-        Self::decode_body(buf).map_err(|err| match err {
-            EnvelopeError::Rlp(err) => err,
-            EnvelopeError::OptionalArity(field) => {
-                alloy_rlp::Error::Custom(optional_arity_message(field))
-            }
-            // `decode_body` never returns these: they concern the version byte, the bytes after
-            // the body and the CometBFT transaction list, none of which it reads. They are still
-            // mapped (not panicked on) so a future change cannot turn bad input into a crash.
-            EnvelopeError::Empty |
-            EnvelopeError::Version(_) |
-            EnvelopeError::TrailingBytes(_) |
-            EnvelopeError::TxCount(_) => alloy_rlp::Error::Custom("unexpected envelope error"),
-        })
+        let mut payload = alloy_rlp::Header::decode_bytes(buf, true)?;
+        let payload_length = payload.len();
+        let block = ExecutionBlock::decode(&mut payload)?;
+        let items = alloy_rlp::Header::decode_bytes(&mut payload, true)?;
+        let anchor = if items.is_empty() { None } else { Some(alloy_rlp::decode_exact(items)?) };
+        if !payload.is_empty() {
+            return Err(alloy_rlp::Error::ListLengthMismatch {
+                expected: payload_length,
+                got: payload_length - payload.len(),
+            });
+        }
+        Ok(Self { block, anchor })
     }
 }
 
-/// Decodes the envelope of a CometBFT block from its transaction list, which must hold exactly
-/// one item.
+/// Decodes the envelope from a CometBFT transaction list of exactly one item.
 pub fn single_envelope(txs: &[Bytes]) -> Result<EtnaEnvelope, EnvelopeError> {
     match txs {
         [tx] => EtnaEnvelope::decode(tx),
@@ -191,50 +137,8 @@ pub fn single_envelope(txs: &[Bytes]) -> Result<EtnaEnvelope, EnvelopeError> {
     }
 }
 
-/// The [`EnvelopeError::OptionalArity`] message for `field` as a `&'static str`, the only payload
-/// [`alloy_rlp::Error::Custom`] can carry.
-fn optional_arity_message(field: &'static str) -> &'static str {
-    match field {
-        ANCHOR_FIELD => "optional envelope field `anchor` holds more than one element",
-        FORCED_FIELD => "optional envelope field `forced` holds more than one element",
-        _ => "optional envelope field holds more than one element",
-    }
-}
-
-/// Encoded length of an optional witness: an empty list for `None`, `[value]` for `Some`.
-fn optional_length<T: Encodable>(value: Option<&T>) -> usize {
-    let payload_length = value.map_or(0, Encodable::length);
-    alloy_rlp::length_of_length(payload_length) + payload_length
-}
-
-/// Encodes an optional witness as an empty list (`None`) or a one-element list (`Some`).
-fn encode_optional<T: Encodable>(value: Option<&T>, out: &mut dyn BufMut) {
-    let payload_length = value.map_or(0, Encodable::length);
-    alloy_rlp::Header { list: true, payload_length }.encode(out);
-    if let Some(value) = value {
-        value.encode(out);
-    }
-}
-
-/// Decodes an optional witness list named `field`: empty means `None`, exactly one element means
-/// `Some`, anything more is [`EnvelopeError::OptionalArity`].
-fn decode_optional<T: Decodable>(
-    buf: &mut &[u8],
-    field: &'static str,
-) -> Result<Option<T>, EnvelopeError> {
-    let mut payload = alloy_rlp::Header::decode_bytes(buf, true)?;
-    if payload.is_empty() {
-        return Ok(None);
-    }
-    let value = T::decode(&mut payload)?;
-    if !payload.is_empty() {
-        return Err(EnvelopeError::OptionalArity(field));
-    }
-    Ok(Some(value))
-}
-
-/// Extracts raw anchor bytes from an otherwise decodable envelope for upgrade classification.
-/// This never authenticates a witness: callers compare its exact hash with their own L1 first.
+/// Extracts an undecodable raw anchor header for upgrade classification. Unauthenticated:
+/// callers compare its hash with their own L1 first.
 pub(crate) fn undecodable_anchor(txs: &[Bytes]) -> Option<(u64, Bytes)> {
     let [tx] = txs else {
         return None;
@@ -275,7 +179,6 @@ mod tests {
             transactions_root: B256::repeat_byte(0x03),
             receipts_root: B256::repeat_byte(0x04),
             logs_bloom: Bloom::repeat_byte(0x05),
-            difficulty: U256::from(1_234_567u64),
             number,
             gas_limit: 45_000_000,
             gas_used: 42_000,
@@ -298,14 +201,6 @@ mod tests {
         vec![bytes!("02f86c82028d8084b2d05e00"), bytes!("f86b808504a817c800825208")]
     }
 
-    /// A full-size raw tx (the envelope does not interpret it).
-    fn tx() -> Bytes {
-        Bytes::from(vec![0x5b; FORCED_TX_BYTES])
-    }
-
-    /// Maximum transaction bytes the calldata FI protocol permits.
-    const FORCED_TX_BYTES: usize = crate::forced::MAX_FORCED_TX_BYTES;
-
     fn account_witness(seed: u8) -> AccountWitness {
         AccountWitness {
             address: Address::repeat_byte(seed),
@@ -326,19 +221,13 @@ mod tests {
         AnchorWitness { l1_header: RawL1Header::from(&header(9_000)), inbox: account_witness(0xa1) }
     }
 
-    fn forced(tx: Bytes) -> ForcedWitness {
-        ForcedWitness { index: 6, entry: account_witness(0xc3), tx }
-    }
-
-    fn envelope(anchor: Option<AnchorWitness>, forced: Option<ForcedWitness>) -> EtnaEnvelope {
+    fn envelope(anchor: Option<AnchorWitness>) -> EtnaEnvelope {
         EtnaEnvelope {
             block: ExecutionBlock { header: header(1_000), transactions: txs() },
             anchor,
-            forced,
         }
     }
 
-    /// RLP list wrapping already-encoded items.
     fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
         let payload: Vec<u8> = items.concat();
         let mut out = Vec::new();
@@ -354,18 +243,15 @@ mod tests {
     #[test]
     fn round_trips_every_witness_combination() {
         for anchor in [None, Some(anchor())] {
-            // A forced witness with the tx, an empty invalid transaction input, or none.
-            for forced in [None, Some(forced(Bytes::new())), Some(forced(tx()))] {
-                let env = envelope(anchor.clone(), forced);
-                let encoded = env.encode();
-                assert_eq!(EtnaEnvelope::decode(&encoded), Ok(env));
-            }
+            let env = envelope(anchor);
+            let encoded = env.encode();
+            assert_eq!(EtnaEnvelope::decode(&encoded), Ok(env));
         }
     }
 
     #[test]
     fn encode_starts_with_version_byte() {
-        let env = envelope(Some(anchor()), Some(forced(tx())));
+        let env = envelope(Some(anchor()));
         let encoded = env.encode();
         assert_eq!(encoded[0], 0x06);
         assert_eq!(encoded.len(), 1 + alloy_rlp::encode(env).len());
@@ -373,46 +259,16 @@ mod tests {
 
     #[test]
     fn absent_witness_is_empty_list_and_present_is_one_element_list() {
-        let env = envelope(Some(anchor()), None);
+        let env = envelope(Some(anchor()));
         let expected = versioned(rlp_list(&[
             alloy_rlp::encode(&env.block),
             rlp_list(&[alloy_rlp::encode(anchor())]),
-            rlp_list(&[]),
         ]));
         assert_eq!(env.encode().to_vec(), expected);
 
-        let env = envelope(None, Some(forced(Bytes::new())));
-        let expected = versioned(rlp_list(&[
-            alloy_rlp::encode(&env.block),
-            rlp_list(&[]),
-            rlp_list(&[alloy_rlp::encode(forced(Bytes::new()))]),
-        ]));
+        let env = envelope(None);
+        let expected = versioned(rlp_list(&[alloy_rlp::encode(&env.block), rlp_list(&[])]));
         assert_eq!(env.encode().to_vec(), expected);
-    }
-
-    #[test]
-    fn payout_activation_requires_envelope_v6() {
-        let encoded = envelope(None, None).encode();
-        assert_eq!(encoded[0], 6);
-        let mut old = encoded.to_vec();
-        old[0] = 5;
-        assert_eq!(EtnaEnvelope::decode(&old), Err(EnvelopeError::Version(5)));
-    }
-
-    /// The forced inclusion witness is the RLP list `[index, entry, tx]`, an empty tx being
-    /// the empty byte string.
-    #[test]
-    fn forced_witness_is_a_list_of_index_entry_and_tx() {
-        for tx in [Bytes::new(), tx()] {
-            let w = forced(tx.clone());
-            let expected = rlp_list(&[
-                alloy_rlp::encode(6u64),
-                alloy_rlp::encode(account_witness(0xc3)),
-                alloy_rlp::encode(&tx),
-            ]);
-            assert_eq!(alloy_rlp::encode(&w), expected);
-        }
-        assert_eq!(alloy_rlp::encode(Bytes::new()), [0x80]);
     }
 
     #[test]
@@ -422,7 +278,7 @@ mod tests {
 
     #[test]
     fn decode_rejects_wrong_version() {
-        let mut encoded = envelope(None, None).encode().to_vec();
+        let mut encoded = envelope(None).encode().to_vec();
         for version in [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0xff] {
             encoded[0] = version;
             assert_eq!(EtnaEnvelope::decode(&encoded), Err(EnvelopeError::Version(version)));
@@ -431,7 +287,7 @@ mod tests {
 
     #[test]
     fn decode_rejects_malformed_rlp() {
-        let encoded = envelope(Some(anchor()), Some(forced(tx()))).encode();
+        let encoded = envelope(Some(anchor())).encode();
         // Version byte only.
         assert!(matches!(EtnaEnvelope::decode(&[ENVELOPE_VERSION]), Err(EnvelopeError::Rlp(_))));
         // Truncated body.
@@ -445,117 +301,41 @@ mod tests {
             Err(EnvelopeError::Rlp(alloy_rlp::Error::UnexpectedString))
         );
         // A string where an optional witness list belongs.
-        let env = envelope(None, None);
+        let env = envelope(None);
         let block = alloy_rlp::encode(&env.block);
         let empty = rlp_list(&[]);
-        for position in 1..=2 {
-            let mut items = vec![block.clone(), empty.clone(), empty.clone()];
-            items[position] = vec![0x80];
-            assert_eq!(
-                EtnaEnvelope::decode(&versioned(rlp_list(&items))),
-                Err(EnvelopeError::Rlp(alloy_rlp::Error::UnexpectedString)),
-                "optional field {position}"
-            );
+        let body = rlp_list(&[block.clone(), vec![0x80]]);
+        assert_eq!(
+            EtnaEnvelope::decode(&versioned(body)),
+            Err(EnvelopeError::Rlp(alloy_rlp::Error::UnexpectedString))
+        );
+        for body in [rlp_list(&[block.clone(), empty.clone(), empty]), rlp_list(&[block])] {
+            assert!(matches!(EtnaEnvelope::decode(&versioned(body)), Err(EnvelopeError::Rlp(_))));
         }
-        // A fourth element in the outer list.
-        let body = rlp_list(&[block.clone(), empty.clone(), empty.clone(), vec![0x01]]);
-        assert!(matches!(EtnaEnvelope::decode(&versioned(body)), Err(EnvelopeError::Rlp(_))));
-        // Only two elements in the outer list.
-        let body = rlp_list(&[block, empty]);
-        assert!(matches!(EtnaEnvelope::decode(&versioned(body)), Err(EnvelopeError::Rlp(_))));
-        // A forced witness missing its transaction bytes.
-        let short = rlp_list(&[alloy_rlp::encode(6u64), alloy_rlp::encode(account_witness(0xc3))]);
-        let body = rlp_list(&[alloy_rlp::encode(&env.block), rlp_list(&[]), rlp_list(&[short])]);
-        assert!(matches!(EtnaEnvelope::decode(&versioned(body)), Err(EnvelopeError::Rlp(_))));
-    }
-
-    /// The four-item body of the committee-witness era, `[block, anchor, committee, forced]`, is
-    /// not an envelope under the same version byte: the outer list holds an extra item.
-    #[test]
-    fn a_four_item_envelope_is_rejected() {
-        let env = envelope(Some(anchor()), Some(forced(tx())));
-        let empty = rlp_list(&[]);
-        for committee in [empty.clone(), rlp_list(&[rlp_list(&vec![vec![0x80]; 3])])] {
-            let body = rlp_list(&[
-                alloy_rlp::encode(&env.block),
-                rlp_list(&[alloy_rlp::encode(anchor())]),
-                committee,
-                rlp_list(&[alloy_rlp::encode(forced(tx()))]),
-            ]);
-            let bytes = versioned(body);
-            assert!(
-                matches!(EtnaEnvelope::decode(&bytes), Err(EnvelopeError::Rlp(_))),
-                "{:?}",
-                EtnaEnvelope::decode(&bytes)
-            );
-            assert!(matches!(single_envelope(&[bytes.into()]), Err(EnvelopeError::Rlp(_))));
-        }
-        // The same block with the empty committee list dropped is the three-item envelope.
-        let three = versioned(rlp_list(&[
-            alloy_rlp::encode(&env.block),
-            rlp_list(&[alloy_rlp::encode(anchor())]),
-            rlp_list(&[alloy_rlp::encode(forced(tx()))]),
-        ]));
-        assert_eq!(EtnaEnvelope::decode(&three), Ok(env));
-    }
-
-    /// A version-3 envelope (three fields, before forced inclusion) is refused by its version byte.
-    #[test]
-    fn decode_rejects_a_version_3_envelope() {
-        let env = envelope(Some(anchor()), None);
-        let v3 = [
-            vec![0x03],
-            rlp_list(&[
-                alloy_rlp::encode(&env.block),
-                rlp_list(&[alloy_rlp::encode(anchor())]),
-                rlp_list(&[]),
-            ]),
-        ]
-        .concat();
-        assert_eq!(EtnaEnvelope::decode(&v3), Err(EnvelopeError::Version(3)));
-        assert_eq!(single_envelope(&[v3.into()]), Err(EnvelopeError::Version(3)));
     }
 
     #[test]
     fn decode_rejects_trailing_bytes() {
-        let mut encoded = envelope(Some(anchor()), None).encode().to_vec();
+        let mut encoded = envelope(Some(anchor())).encode().to_vec();
         encoded.extend_from_slice(&[0xc0, 0x00]);
         assert_eq!(EtnaEnvelope::decode(&encoded), Err(EnvelopeError::TrailingBytes(2)));
     }
 
-    /// Bodies whose one optional field holds two elements, with the field's name.
-    fn bodies_with_two_element_optionals() -> [(Vec<u8>, &'static str); 2] {
-        let block = alloy_rlp::encode(envelope(None, None).block);
-        let twice = |item: Vec<u8>| rlp_list(&[item.clone(), item]);
-        let empty = rlp_list(&[]);
-        [
-            (
-                rlp_list(&[block.clone(), twice(alloy_rlp::encode(anchor())), empty.clone()]),
-                "anchor",
-            ),
-            (rlp_list(&[block, empty, twice(alloy_rlp::encode(forced(tx())))]), "forced"),
-        ]
-    }
-
     #[test]
     fn decode_rejects_optional_list_with_more_than_one_element() {
-        for (body, field) in bodies_with_two_element_optionals() {
-            assert_eq!(
-                EtnaEnvelope::decode(&versioned(body)),
-                Err(EnvelopeError::OptionalArity(field))
-            );
-        }
+        let block = alloy_rlp::encode(envelope(None).block);
+        let witness = alloy_rlp::encode(anchor());
+        let body = rlp_list(&[block, rlp_list(&[witness.clone(), witness])]);
+        assert!(matches!(EtnaEnvelope::decode(&versioned(body)), Err(EnvelopeError::Rlp(_))));
     }
 
-    /// An anchor witness whose L1 header bytes are not a header is a malformed envelope.
     #[test]
     fn decode_rejects_a_malformed_raw_l1_header() {
-        let env = envelope(None, None);
+        let env = envelope(None);
         let inbox = alloy_rlp::encode(account_witness(0xa1));
-        // A 14-field list: one field short of a pre-London header.
         let short = rlp_list(&vec![vec![0x80]; 11]);
         let anchor = rlp_list(&[alloy_rlp::encode(Bytes::from(short)), inbox]);
-        let body = rlp_list(&[alloy_rlp::encode(&env.block), rlp_list(&[anchor]), rlp_list(&[])]);
+        let body = rlp_list(&[alloy_rlp::encode(&env.block), rlp_list(&[anchor])]);
         assert_eq!(
             EtnaEnvelope::decode(&versioned(body)),
             Err(EnvelopeError::Rlp(alloy_rlp::Error::Custom("raw L1 header has too few fields")))
@@ -564,7 +344,7 @@ mod tests {
 
     #[test]
     fn rlp_decodable_matches_versioned_decode() {
-        let env = envelope(Some(anchor()), Some(forced(tx())));
+        let env = envelope(Some(anchor()));
         let body = alloy_rlp::encode(&env);
         let mut buf = body.as_slice();
         assert_eq!(<EtnaEnvelope as Decodable>::decode(&mut buf), Ok(env));
@@ -573,7 +353,7 @@ mod tests {
 
     #[test]
     fn single_envelope_requires_exactly_one_tx() {
-        let env = envelope(Some(anchor()), None);
+        let env = envelope(Some(anchor()));
         let tx = env.encode();
         assert_eq!(single_envelope(&[]), Err(EnvelopeError::TxCount(0)));
         assert_eq!(single_envelope(std::slice::from_ref(&tx)), Ok(env));
@@ -581,18 +361,16 @@ mod tests {
         assert_eq!(single_envelope(&[Bytes::new()]), Err(EnvelopeError::Empty));
     }
 
-    /// This vector pins the envelope wire format: if it changes, the encoding changed, which is a
-    /// consensus-breaking change for every node replaying committed blocks.
+    /// Pins the consensus wire format; a change breaks replay of committed blocks.
     #[test]
     fn golden_vector_minimal_envelope() {
         let env = EtnaEnvelope {
             block: ExecutionBlock { header: Header::default(), transactions: vec![] },
             anchor: None,
-            forced: None,
         };
         let expected = hex!(
             "06"       // ENVELOPE_VERSION
-            "f901f6"   // envelope list
+            "f901f5"   // envelope list
             "f901f1"   // block list
             "f901ed"   // header list (Header::default(): 15 pre-London fields)
             "a00000000000000000000000000000000000000000000000000000000000000000" // parentHash
@@ -615,47 +393,22 @@ mod tests {
             "880000000000000000" // nonce
             "c0" // transactions: empty list
             "c0" // anchor: absent
-            "c0" // forced: absent
         );
         assert_eq!(env.encode().to_vec(), expected.to_vec());
         assert_eq!(EtnaEnvelope::decode(&expected), Ok(env));
     }
 
-    #[test]
-    fn rlp_decodable_names_the_optional_field_with_more_than_one_element() {
-        let messages = [
-            "optional envelope field `anchor` holds more than one element",
-            "optional envelope field `forced` holds more than one element",
-        ];
-        for ((body, field), message) in
-            bodies_with_two_element_optionals().into_iter().zip(messages)
-        {
-            assert_eq!(
-                <EtnaEnvelope as Decodable>::decode(&mut body.as_slice()),
-                Err(alloy_rlp::Error::Custom(message)),
-                "{field}"
-            );
-            assert_eq!(optional_arity_message(field), message);
-        }
-    }
-
-    /// Non-canonical RLP must be rejected: otherwise one envelope would have several encodings,
-    /// so one block could be carried by CometBFT transactions with different hashes.
+    /// Non-canonical RLP would give one block several CometBFT tx hashes.
     #[test]
     fn decode_rejects_non_canonical_rlp() {
         let header = alloy_rlp::encode(Header::default());
         let with_txs = |txs: &[u8]| {
-            versioned(rlp_list(&[
-                rlp_list(&[header.clone(), txs.to_vec()]),
-                rlp_list(&[]),
-                rlp_list(&[]),
-            ]))
+            versioned(rlp_list(&[rlp_list(&[header.clone(), txs.to_vec()]), rlp_list(&[])]))
         };
         let expected = |txs: Vec<Bytes>| {
             Ok(EtnaEnvelope {
                 block: ExecutionBlock { header: Header::default(), transactions: txs },
                 anchor: None,
-                forced: None,
             })
         };
 
@@ -677,36 +430,22 @@ mod tests {
         );
     }
 
-    /// This vector pins the consensus wire format of an envelope carrying every witness: the
-    /// field order of `ExecutionBlock`, `AnchorWitness`, `ForcedWitness`, `AccountWitness` and
-    /// `StorageProof`, the post-Prague
-    /// header fields, the anchor's L1 header as one byte string of its raw RLP (here with two
-    /// fields alloy's header does not know), the forced witness's maximum-size transaction bytes as
-    /// one byte string, and the one-element list wrapping a present witness. If it changes, the
-    /// encoding changed, which is a consensus-breaking change for every node replaying
-    /// committed blocks.
-    ///
-    /// The expected bytes are assembled from per-field RLP written out by hand (only list headers
-    /// are computed), so they do not depend on the encoder under test. Same-typed sibling fields
-    /// hold distinct values, so swapping any two of them changes the bytes.
+    /// Pins the consensus wire format with an anchor witness. Expected bytes are hand-written per
+    /// field, independent of the encoder; sibling fields hold distinct values to catch swaps.
     #[test]
-    fn golden_vector_envelope_with_witnesses() {
-        /// RLP list of the given already-encoded items.
+    fn golden_vector_envelope_with_anchor() {
         fn list(items: &[&[u8]]) -> Vec<u8> {
             rlp_list(&items.iter().map(|item| item.to_vec()).collect::<Vec<_>>())
         }
-        /// RLP of a 32-byte word whose bytes are all `byte`.
         fn word(byte: u8) -> Vec<u8> {
             [vec![0xa0], vec![byte; 32]].concat()
         }
-        /// RLP byte string of `bytes` (longer than 255 bytes): `0xb9 || len (2 bytes) || bytes`.
+        /// `0xb9 || len (2 bytes) || bytes`.
         fn string(bytes: &[u8]) -> Vec<u8> {
             let len = u16::try_from(bytes.len()).expect("a header is shorter than 64 KiB");
             assert!(len > 255, "the long-string form with a 2-byte length");
             [vec![0xb9], len.to_be_bytes().to_vec(), bytes.to_vec()].concat()
         }
-        // The raw tx the forced witness carries.
-        let tx = vec![0x5c; FORCED_TX_BYTES];
 
         let header = |number: u64| Header {
             parent_hash: B256::repeat_byte(0x01),
@@ -715,7 +454,6 @@ mod tests {
             transactions_root: B256::repeat_byte(0x03),
             receipts_root: B256::repeat_byte(0x04),
             logs_bloom: Bloom::repeat_byte(0x05),
-            difficulty: U256::from(0x0102),
             number,
             gas_limit: 0x0200_0000,
             gas_used: 0x5208,
@@ -741,7 +479,7 @@ mod tests {
                 &word(0x03),                                         // transactionsRoot
                 &word(0x04),                                         // receiptsRoot
                 &[hex!("b90100").as_slice(), &[0x05; 256]].concat(), // logsBloom
-                &hex!("820102"),                                     // difficulty
+                &hex!("80"),                                         // difficulty
                 number,                                              // number
                 &hex!("8402000000"),                                 // gasLimit
                 &hex!("825208"),                                     // gasUsed
@@ -760,8 +498,7 @@ mod tests {
             ];
             list(&[fields, extra].concat())
         };
-        // The anchor's L1 header: the same 21 fields (number 0x2400) plus two fields of an L1
-        // fork newer than alloy's header (a 32-byte hash and a slot number), carried opaquely.
+        // The same 21 fields plus two fields alloy's header does not know, carried opaquely.
         let l1_header = header_rlp(&hex!("822400"), &[&word(0xba), &hex!("8401020304")]);
 
         let env = EtnaEnvelope {
@@ -785,23 +522,6 @@ mod tests {
                         proof: vec![bytes!("e3a120cc")],
                     }],
                 },
-            }),
-            forced: Some(ForcedWitness {
-                index: 0x0203,
-                entry: AccountWitness {
-                    address: address!("00000000000000000000000000000000e7a10001"),
-                    nonce: 3,
-                    balance: U256::from(0x0a),
-                    storage_root: B256::repeat_byte(0x31),
-                    code_hash: B256::repeat_byte(0x32),
-                    account_proof: vec![bytes!("e2a03344")],
-                    storage: vec![crate::types::StorageProof {
-                        slot: B256::repeat_byte(0x34),
-                        value: U256::from(0x0e10),
-                        proof: vec![bytes!("e3a12055")],
-                    }],
-                },
-                tx: tx.clone().into(),
             }),
         };
 
@@ -827,36 +547,14 @@ mod tests {
             &string(&l1_header), // l1_header: the raw header as one byte string
             &inbox,              // inbox
         ]);
-        let entry = list(&[
-            &hex!("9400000000000000000000000000000000e7a10001"), // address
-            &hex!("03"),                                         // nonce
-            &hex!("0a"),                                         // balance
-            &word(0x31),                                         // storage_root
-            &word(0x32),                                         // code_hash
-            &list(&[&hex!("84e2a03344")]),                       // account_proof: one node
-            &list(&[&list(&[
-                // storage: one StorageProof
-                &word(0x34),                   // slot
-                &hex!("820e10"),               // value
-                &list(&[&hex!("84e3a12055")]), // proof: one node
-            ])]),
-        ]);
-        let forced = list(&[
-            &hex!("820203"), // index
-            &entry,          // entry
-            // tx: one byte string with a 2-byte length (8192 = 0x2000)
-            &[hex!("b92000").as_slice(), &tx].concat(),
-        ]);
         let expected = versioned(list(&[
             &block,
             &list(&[&anchor]), // anchor: present, a one-element list
-            &list(&[&forced]), // forced: present, a one-element list
         ]));
 
         assert_eq!(hex::encode(env.encode()), hex::encode(&expected));
         assert_eq!(EtnaEnvelope::decode(&expected), Ok(env));
 
-        // The fields the node reads from the anchor's raw L1 header, at Ethereum's positions.
         let decoded = EtnaEnvelope::decode(&expected).expect("decodes");
         let l1 = &decoded.anchor.as_ref().expect("an anchor witness").l1_header;
         assert_eq!(l1.raw().as_ref(), l1_header.as_slice());

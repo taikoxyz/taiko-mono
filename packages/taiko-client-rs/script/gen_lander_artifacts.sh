@@ -7,7 +7,7 @@
 # the committed files.
 set -euo pipefail
 
-PINNED_REVISION=8b0fe734d41fa2d9b1fcf6bdbe258eba1819e5d0
+PINNED_REVISION=02902929f554038564e4bc53e51cad74210aa78e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLIENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 PROTOCOL_CHECKOUT="$(cd "${1:?usage: gen_lander_artifacts.sh <taiko-mono-checkout>}" && pwd)"
@@ -25,9 +25,8 @@ if [[ "${PNPM_OFFLINE:-0}" == 1 ]]; then INSTALL_FLAGS+=(--offline); fi
 (cd "$PROTOCOL_CHECKOUT/packages/protocol" && FOUNDRY_PROFILE=layer1 forge build \
     contracts/layer1/etna/impl/EtnaInbox.sol \
     contracts/layer1/etna/impl/EtnaInboxBootstrap.sol \
-    contracts/layer1/core/impl/InboxWithEtnaCutoffs.sol \
     contracts/shared/signal/EtnaSignalService.sol test/layer1/etna/EtnaInboxTestBase.sol \
-    test/layer1/etna/MockUnzenInbox.sol test/mocks/TestERC20.sol \
+    test/layer1/etna/MockUnzenInbox.sol \
     --build-info)
 # The L2 staking contract, the proxy it is deployed behind and the L2 TAIKO token it stakes.
 (cd "$PROTOCOL_CHECKOUT/packages/protocol" && FOUNDRY_PROFILE=layer2 forge build \
@@ -47,16 +46,21 @@ checkout, client, revision = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]
 protocol = checkout / "packages/protocol"
 output = client / "crates/lander/tests/fixtures/contracts"
 output.mkdir(parents=True, exist_ok=True)
+
+def write_fixture(path, data):
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    # The client may live in a worktree ignored by the protocol checkout's .gitignore.
+    subprocess.run(["pnpm", "exec", "prettier", "--ignore-path", ".prettierignore",
+                    "--write", str(path)], cwd=checkout, check=True)
+
 # Name -> (Foundry profile, artifact path under that profile's output).
 artifacts = {
     "EtnaInbox": ("layer1", "EtnaInbox.sol/EtnaInbox.json"),
     "EtnaInboxBootstrap": ("layer1", "EtnaInboxBootstrap.sol/EtnaInboxBootstrap.json"),
     # The root-only SignalService that L1 runs on an Etna network.
     "EtnaSignalService": ("layer1", "EtnaSignalService.sol/EtnaSignalService.json"),
-    "InboxWithEtnaCutoffs": ("layer1", "InboxWithEtnaCutoffs.sol/InboxWithEtnaCutoffs.json"),
     "MockLandProofVerifier": ("layer1", "EtnaInboxTestBase.sol/MockLandProofVerifier.json"),
     "MockUnzenInbox": ("layer1", "MockUnzenInbox.sol/MockUnzenInbox.json"),
-    "TestERC20": ("layer1", "TestERC20.sol/TestERC20.json"),
     "EtnaStaking": ("layer2", "EtnaStaking.sol/EtnaStaking.json"),
     "ERC1967Proxy": ("layer2", "ERC1967Proxy.sol/ERC1967Proxy.json"),
     "BridgedTaikoToken": ("layer2", "BridgedTaikoToken.sol/BridgedTaikoToken.json"),
@@ -93,37 +97,24 @@ for name, (profile, relative) in artifacts.items():
         if digest.lower() != info["keccak256"].lower():
             raise SystemExit(f"stale compiled source: {source_path}")
         sources[source_path] = {"keccak256": digest, "sha256": hashlib.sha256(contents).hexdigest()}
-    # The cutoff implementation uses Unzen's external libraries. The client consumes its ABI,
-    # not an unlinked deployment image; preserve those references explicitly in provenance.
-    abi_only = name == "InboxWithEtnaCutoffs"
     for bytecode in [artifact["bytecode"], artifact["deployedBytecode"]]:
-        if bytecode.get("linkReferences") and not abi_only:
+        if bytecode.get("linkReferences"):
             raise SystemExit(f"unresolved library links in {name}")
     exported = {
         "contractName": name,
         "abi": artifact["abi"],
+        "bytecode": {"object": artifact["bytecode"]["object"]},
+        "deployedBytecode": {"object": artifact["deployedBytecode"]["object"]},
     }
-    if not abi_only:
-        exported["bytecode"] = {"object": artifact["bytecode"]["object"]}
-        exported["deployedBytecode"] = {"object": artifact["deployedBytecode"]["object"]}
-    encoded = (json.dumps(exported, indent=2, sort_keys=True) + "\n").encode()
     destination = output / f"{name}.json"
-    destination.write_bytes(encoded)
-    subprocess.run(["pnpm", "exec", "prettier", "--write", str(destination)], cwd=checkout, check=True)
-    encoded = destination.read_bytes()
+    write_fixture(destination, exported)
     manifest["artifacts"][name] = {
         "sourceArtifact": f"packages/protocol/out/{profile}/{relative}",
-        "sha256": hashlib.sha256(encoded).hexdigest(),
+        "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
         "compiler": metadata["compiler"],
         "settings": settings,
         "sources": sources,
     }
-    if abi_only:
-        manifest["artifacts"][name]["abiOnly"] = True
-        manifest["artifacts"][name]["linkReferences"] = {
-            "bytecode": artifact["bytecode"].get("linkReferences", {}),
-            "deployedBytecode": artifact["deployedBytecode"].get("linkReferences", {}),
-        }
 # The shared vectors: a byte-identical copy at the same repository path, stale files removed.
 vectors_dir = "testdata/etna_vectors"
 source_vectors, client_vectors = checkout / vectors_dir, client.parents[1] / vectors_dir
@@ -147,7 +138,6 @@ for relative in relative_vectors:
     destination.write_bytes(contents)
     vector_files[relative.as_posix()] = hashlib.sha256(contents).hexdigest()
 manifest["vectors"] = {"source": vectors_dir, "files": vector_files}
-(output / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-subprocess.run(["pnpm", "exec", "prettier", "--write", str(output / "manifest.json")], cwd=checkout, check=True)
+write_fixture(output / "manifest.json", manifest)
 print(f"exported {len(artifacts)} artifacts and {len(vector_files)} vector files from {revision}")
 PYTHON

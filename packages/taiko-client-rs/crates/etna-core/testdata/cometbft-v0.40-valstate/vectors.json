@@ -1,5 +1,5 @@
 {
-  "source": "github.com/cometbft/cometbft v0.40.0 types.ValidatorSet; secp256k1eth; Go 1.27.2; generate.sh; seeded PCG(22280, 2026) and PCG(22280, seed)",
+  "source": "github.com/cometbft/cometbft v0.40.1 types.ValidatorSet; secp256k1eth; Go 1.27.2; generate.sh; seeded PCG(22280, 2026) and PCG(22280, seed)",
   "keys": [
     "03b38d701545cf4292f65e88e0d615d4c75765fcc97aaed38894db7a9614c1be53",
     "0201e3a375d050dd4948f3fcb2277b31452732cd59b5986005cf4af663c30b4d68",

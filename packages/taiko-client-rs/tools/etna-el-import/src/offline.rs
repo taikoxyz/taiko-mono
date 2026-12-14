@@ -1,4 +1,4 @@
-//! Keep MDBX reader locks and long-running scans local to the offline import.
+//! MDBX access and file copies local to the offline import.
 
 use std::{
     fs::{File, OpenOptions},
@@ -18,20 +18,19 @@ use reth_db_api::{Database, transaction::DbTx};
 
 use crate::ImportError;
 
-/// Grow only owned import/scratch datasets in 64 MiB steps. The normal 8 TiB maximum and
-/// durable transaction mode still apply. The bound runtime uses the same growth step.
+/// Grow owned import datasets in 64 MiB steps, as the runtime does.
 pub(crate) fn write_arguments() -> DatabaseArguments {
     DatabaseArguments::default().with_growth_step(Some(64 * 1024 * 1024))
 }
 
-/// An offline full scan has exclusive ownership of the candidate and no interactive deadline.
+/// A read transaction for a full scan; the offline candidate has no other reader.
 pub(crate) fn scan(db: &DatabaseEnv) -> Result<Tx<RO>, ImportError> {
     let mut tx = db.tx().map_err(|err| ImportError::Database(err.to_string()))?;
     tx.disable_long_read_transaction_safety();
     Ok(tx)
 }
 
-/// Find a physical data or hole boundary, allowing a portable sparse fallback on other filesystems.
+/// The next data or hole offset; `None` past the last data extent.
 fn extent(file: &File, start: u64, kind: libc::c_int) -> std::io::Result<Option<u64>> {
     let offset = i64::try_from(start).map_err(std::io::Error::other)?;
     // SAFETY: the open descriptor is live, and lseek does not retain or dereference pointers.
@@ -43,7 +42,7 @@ fn extent(file: &File, start: u64, kind: libc::c_int) -> std::io::Result<Option<
     if err.raw_os_error() == Some(libc::ENXIO) { Ok(None) } else { Err(err) }
 }
 
-/// Copy one file to a fresh owned inode, preserving logical size without allocating holes.
+/// Copy one file to a new inode, keeping its size without allocating holes.
 pub(crate) fn sparse_copy(input: &Path, output: &Path) -> Result<(), ImportError> {
     let mut src = File::open(input)?;
     let mut dst = OpenOptions::new().write(true).create_new(true).mode(0o600).open(output)?;
@@ -91,7 +90,7 @@ pub(crate) fn sparse_copy(input: &Path, output: &Path) -> Result<(), ImportError
     Ok(())
 }
 
-/// Use mode 0700 even with a permissive caller umask or a shared system temporary directory.
+/// A mode-0700 temporary directory, whatever the umask.
 pub(crate) fn private_temp(prefix: &str, parent: &Path) -> Result<tempfile::TempDir, ImportError> {
     Ok(tempfile::Builder::new()
         .prefix(prefix)

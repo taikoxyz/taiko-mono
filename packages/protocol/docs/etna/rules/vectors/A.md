@@ -2,7 +2,7 @@
 
 **Non-normative.** Rule text lives in [SPEC.md](../../SPEC.md). This file states only what the text states: each vector either follows directly from a numbered statement, or reports that a requirement was violated. Where the text states a requirement but **not the consequence of violating it**, the vector says "violates ENC-A-N" and does not name an outcome. Anything undetermined has no vector; it is listed under "Not covered" and raised in [review/A.md](../review/A.md).
 
-`accept` means the described encoding satisfies the rule cited. `reject` means a stated requirement is violated. Appendix A states one consequence: ENC-A-16's "any violation makes the proposal invalid". It covers the envelope grammar (ENC-A-11–ENC-A-15) and the strict-decoding conditions (ENC-A-16–ENC-A-21), so those reject rows say "proposal invalid (ENC-A-16)". Rows elsewhere say "violates ENC-A-N" where the text states no consequence. Where a definition spans several lines, the marker and the ID sit above its first line, and the ID cites the whole definition (see [../README.md](../README.md#how-far-an-id-extends)).
+`accept` means the described encoding satisfies the rule cited. `reject` means a stated requirement is violated. Appendix A states one consequence: ENC-A-16's "any violation makes the proposal invalid". It covers the envelope grammar (ENC-A-11–ENC-A-13) and the strict-decoding conditions (ENC-A-16–ENC-A-21), so those reject rows say "proposal invalid (ENC-A-16)". Rows elsewhere say "violates ENC-A-N" where the text states no consequence. Where a definition spans several lines, the marker and the ID sit above its first line, and the ID cites the whole definition (see [../README.md](../README.md#how-far-an-id-extends)).
 
 **Scope note.** Appendix A's grammar — `chainDomain`, `chain_id`, `extraData`, the `missBitmap` bit order, the `onBlockStart` calldata, the envelope and payload layouts, `AccountWitness`, `cutLeaf`, `valStateHash`, `appHash`, `cutHash`, `statement`, `configHash`, `FallbackKey`/`fallbackKeysHash`, the fallback keys' voting power, `SeatMember`, `voteSignBytes`, registration and the `recover` and staking-contract interfaces — sits inside four fenced blocks in appendix A. Under the `code-before` exception in [../README.md](../README.md), ENC-A-6–ENC-A-50 mark the definition lines (ENC-A-52–ENC-A-55 are a separate supplement); each marker is a new `// [ID]` line above an unchanged governed line. Lines in those blocks that carry no ID remain uncited. The form question (whether to restructure the blocks into prose or tables) is still [Q-A-1](../review/A.md#q-a-1).
 
@@ -140,11 +140,11 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 
 ## ENC-A-10b
 
-| Vector       | Setup                                                                  | Expected                                                                       |
-| ------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| 10b.a accept | the parent's `difficulty` is 1,000,000 and the block's number is 12345 | `mixHash = 0x05a173eee05e0e03682acaef0ca4dea2f32b47cd3e10eed85233465b524d4507` |
-| 10b.b reject | the preimage is packed without padding instead of two 32-byte words    | violates ENC-A-10b (`abi.encode`, 64 bytes); block invalid (3.4 rule 7)        |
-| 10b.c reject | the first word is the parent's `mixHash` instead of its `difficulty`   | violates ENC-A-10b; block invalid (3.4 rule 7)                                 |
+| Vector       | Setup                                                                          | Expected                                                                       |
+| ------------ | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| 10b.a accept | the Unzen parent's `difficulty` is 1,000,000 and the first Etna block is 12345 | `mixHash = 0x05a173eee05e0e03682acaef0ca4dea2f32b47cd3e10eed85233465b524d4507` |
+| 10b.b reject | the preimage is packed without padding instead of two 32-byte words            | violates ENC-A-10b (`abi.encode`, 64 bytes); block invalid (3.4 rule 7)        |
+| 10b.c reject | the first word is the parent's `mixHash` instead of its `difficulty`           | violates ENC-A-10b; block invalid (3.4 rule 7)                                 |
 
 ## ENC-A-10c
 
@@ -168,14 +168,14 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 
 ## ENC-A-11
 
-| Vector      | Setup                                                                   | Expected                                                                               |
-| ----------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| 11.a accept | `0x06` followed by one RLP list `[block, anchor, forced]`               | matches                                                                                |
-| 11.b reject | prefix is `0x07`                                                        | violates ENC-A-11 (`0x06`); proposal invalid (ENC-A-16)                                |
-| 11.c reject | `0x06` is followed by a bare RLP byte string                            | violates ENC-A-11 (RLP list); proposal invalid (ENC-A-16)                              |
-| 11.d reject | list order is `[block, forced, anchor]`                                 | violates ENC-A-11 (named order); proposal invalid (ENC-A-16)                           |
-| 11.e reject | two RLP lists follow `0x06`                                             | violates ENC-A-11 (one list); trailing bytes are ENC-A-16; proposal invalid (ENC-A-16) |
-| 11.f reject | the list has a fourth item, an empty list between `anchor` and `forced` | violates ENC-A-11 and ENC-A-17 (exactly the items above); proposal invalid (ENC-A-16)  |
+| Vector      | Setup                                                        | Expected                                                                               |
+| ----------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| 11.a accept | `0x06` followed by one RLP list `[block, anchor]`            | matches                                                                                |
+| 11.b reject | prefix is `0x07`                                             | violates ENC-A-11 (`0x06`); proposal invalid (ENC-A-16)                                |
+| 11.c reject | `0x06` is followed by a bare RLP byte string                 | violates ENC-A-11 (RLP list); proposal invalid (ENC-A-16)                              |
+| 11.d reject | list order is `[anchor, block]`                              | violates ENC-A-11 (named order); proposal invalid (ENC-A-16)                           |
+| 11.e reject | two RLP lists follow `0x06`                                  | violates ENC-A-11 (one list); trailing bytes are ENC-A-16; proposal invalid (ENC-A-16) |
+| 11.f reject | the list has a third item, even an empty list after `anchor` | violates ENC-A-11 and ENC-A-17 (exactly the items above); proposal invalid (ENC-A-16)  |
 
 ## ENC-A-12
 
@@ -198,19 +198,6 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 | 13.e reject | `rawL1Header` is a structured list rather than a byte string                                        | violates ENC-A-13; proposal invalid (ENC-A-16)                             |
 | 13.f reject | `rawL1Header` is re-encoded rather than the L1 header's raw RLP                                     | violates ENC-A-13 ("raw RLP"); proposal invalid (ENC-A-16)                 |
 
-## ENC-A-15
-
-| Vector      | Setup                                                                                                                             | Expected                                                                            |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| 15.a accept | `forced = []`                                                                                                                     | empty is allowed                                                                    |
-| 15.b accept | `[[index, entryWitness, tx]]` with `tx` empty                                                                                     | "tx may be empty"                                                                   |
-| 15.c accept | `tx` nonempty and its hash equals the entry's hash                                                                                | matches                                                                             |
-| 15.d reject | `tx` nonempty and its hash differs from the entry's hash                                                                          | violates ENC-A-15 ("its hash must match"); proposal invalid (ENC-A-16)              |
-| 15.e reject | a skip of an entry whose submission was nonempty carries an empty `tx`                                                            | violates ENC-A-15 ("required for skips") and FI-7.2-11; proposal invalid (ENC-A-16) |
-| 15.h accept | a skip of an entry whose `txHash` is `keccak256("")` (an empty submission, or an entry blanked by recovery) carries an empty `tx` | conforms: the empty string is that entry's raw bytes (FI-7.2-11, FI-7.2-13)         |
-| 15.f reject | two forced entries                                                                                                                | violates ENC-A-15 (empty or one); proposal invalid (ENC-A-16)                       |
-| 15.g reject | order is `[index, tx, entryWitness]`                                                                                              | violates ENC-A-15 (order); proposal invalid (ENC-A-16)                              |
-
 ## ENC-A-16
 
 | Vector      | Setup                                                                    | Expected                                     |
@@ -222,16 +209,15 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 
 ## ENC-A-17
 
-| Vector      | Setup                                                                                                      | Expected                                                               |
-| ----------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| 17.a accept | every list has exactly the named items; anchor and forced are empty or hold one item; integers are minimal | matches                                                                |
-| 17.b reject | `block` carries three items                                                                                | violates ENC-A-17; proposal invalid (ENC-A-16)                         |
-| 17.c reject | `anchor` carries two items                                                                                 | violates ENC-A-17; proposal invalid (ENC-A-16)                         |
-| 17.d reject | integer 5 is encoded as the two-byte string `0x00 0x05`                                                    | violates ENC-A-17 (leading zero); proposal invalid (ENC-A-16)          |
-| 17.e reject | integer 0 is encoded as `0x00`                                                                             | violates ENC-A-17 (0 is the empty string); proposal invalid (ENC-A-16) |
-| 17.f accept | integer 0 is encoded as the empty string (`0x80`)                                                          | matches                                                                |
-| 17.g reject | a list carries an item beyond the named items                                                              | violates ENC-A-17; proposal invalid (ENC-A-16)                         |
-| 17.h reject | `forced` holds two items                                                                                   | violates ENC-A-17 (empty or one item); proposal invalid (ENC-A-16)     |
+| Vector      | Setup                                                                                          | Expected                                                               |
+| ----------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 17.a accept | every list has exactly the named items; anchor is empty or hold one item; integers are minimal | matches                                                                |
+| 17.b reject | `block` carries three items                                                                    | violates ENC-A-17; proposal invalid (ENC-A-16)                         |
+| 17.c reject | `anchor` carries two items                                                                     | violates ENC-A-17; proposal invalid (ENC-A-16)                         |
+| 17.d reject | integer 5 is encoded as the two-byte string `0x00 0x05`                                        | violates ENC-A-17 (leading zero); proposal invalid (ENC-A-16)          |
+| 17.e reject | integer 0 is encoded as `0x00`                                                                 | violates ENC-A-17 (0 is the empty string); proposal invalid (ENC-A-16) |
+| 17.f accept | integer 0 is encoded as the empty string (`0x80`)                                              | matches                                                                |
+| 17.g reject | a list carries an item beyond the named items                                                  | violates ENC-A-17; proposal invalid (ENC-A-16)                         |
 
 ## ENC-A-18
 
@@ -249,7 +235,6 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 | ----------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | 19.a accept | hashes, stateRoots and slots are 32-byte strings; addresses 20-byte strings; all other numbers are integers | matches                                                                   |
 | 19.d reject | a slot key is encoded as an integer with leading zeros stripped                                             | violates ENC-A-19 (slot is a 32-byte string); proposal invalid (ENC-A-16) |
-| 19.f reject | the forced item's `index` is encoded as a 32-byte string                                                    | violates ENC-A-19 (integer); proposal invalid (ENC-A-16)                  |
 | 19.g reject | an `AccountWitness` nonce or balance is encoded as a fixed 32-byte string                                   | violates ENC-A-19 (integer); proposal invalid (ENC-A-16)                  |
 | 19.h accept | a slot key beginning with zero bytes is a 32-byte string that keeps them                                    | matches                                                                   |
 
@@ -265,12 +250,11 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 
 ## ENC-A-21
 
-| Vector      | Setup                                                                    | Expected                                       |
-| ----------- | ------------------------------------------------------------------------ | ---------------------------------------------- |
-| 21.a accept | anchor witness address is the Inbox; forced witness address is the Inbox | matches                                        |
-| 21.b reject | anchor witness address is the L1 SignalService or another contract       | violates ENC-A-21; proposal invalid (ENC-A-16) |
-| 21.d reject | forced witness address is an unrelated contract                          | violates ENC-A-21; proposal invalid (ENC-A-16) |
-| 21.f reject | anchor witness address is the L2 staking contract's address              | violates ENC-A-21; proposal invalid (ENC-A-16) |
+| Vector      | Setup                                                              | Expected                                       |
+| ----------- | ------------------------------------------------------------------ | ---------------------------------------------- |
+| 21.a accept | anchor witness address is the Inbox                                | matches                                        |
+| 21.b reject | anchor witness address is the L1 SignalService or another contract | violates ENC-A-21; proposal invalid (ENC-A-16) |
+| 21.f reject | anchor witness address is the L2 staking contract's address        | violates ENC-A-21; proposal invalid (ENC-A-16) |
 
 ## ENC-A-23
 
@@ -329,15 +313,12 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 
 ## ENC-A-25a
 
-| Vector       | Setup                                                                               | Expected                                                                             |
-| ------------ | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| 25a.a accept | anchor witness proves slots `[268, 270, 271, 278, 279, 281, 293]` in that order     | matches                                                                              |
-| 25a.b reject | anchor slots are `[268, 271, 270, 278, 279, 281, 293]`                              | violates ENC-A-25a ("exactly in order"); consequence — [Q-A-4](../review/A.md#q-a-4) |
-| 25a.c reject | the anchor witness omits 278, 279, 281 or 293, or adds 269                          | violates ENC-A-25a ("exactly")                                                       |
-| 25a.g reject | anchor slots are `[268, 270, 271, 279, 278, 281, 293]`                              | violates ENC-A-25a ("exactly in order"); consequence — [Q-A-4](../review/A.md#q-a-4) |
-| 25a.d accept | forced entry `i` proves `base` and `base+1`, `base = keccak256(abi.encode(i, 280))` | matches                                                                              |
-| 25a.e reject | `base` is computed as `keccak256(abi.encode(i, 281))` or with another index         | violates ENC-A-25a                                                                   |
-| 25a.f reject | forced slots are `[base+1, base]`                                                   | violates ENC-A-25a (order); consequence — [Q-A-4](../review/A.md#q-a-4)              |
+| Vector       | Setup                                                                      | Expected                                                                             |
+| ------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 25a.a accept | anchor witness proves slots `[268, 270, 271, 278, 279, 293]` in that order | matches                                                                              |
+| 25a.b reject | anchor slots are `[268, 271, 270, 278, 279, 293]`                          | violates ENC-A-25a ("exactly in order"); consequence — [Q-A-4](../review/A.md#q-a-4) |
+| 25a.c reject | the anchor witness omits 278, 279 or 293, or adds 269 or 281               | violates ENC-A-25a ("exactly")                                                       |
+| 25a.g reject | anchor slots are `[268, 270, 271, 279, 278, 293]`                          | violates ENC-A-25a ("exactly in order"); consequence — [Q-A-4](../review/A.md#q-a-4) |
 
 ## ENC-A-26a
 
@@ -351,13 +332,13 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 
 ## ENC-A-29
 
-| Vector      | Setup                                                                                      | Expected                                             |
-| ----------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| 29.a accept | `keccak256(abi.encode(uint256(x), blockHash(x), cometHash(x), forcedHead(x)))`, four words | matches                                              |
-| 29.b reject | three or five words, for example a leaf that appends `valStateHash(x)`                     | violates ENC-A-29                                    |
-| 29.c reject | order is `(blockHash(x), uint256(x), ...)`                                                 | violates ENC-A-29                                    |
-| 29.d reject | blockHash, cometHash or forcedHead is taken at a height other than `x`                     | violates ENC-A-29 (all at height x)                  |
-| 29.e reject | `x` or `forcedHead(x)` is encoded in fewer than 32 bytes (for example packed as uint48)    | violates ENC-A-29 (`uint256(x)`, four 32-byte words) |
+| Vector      | Setup                                                                        | Expected                                              |
+| ----------- | ---------------------------------------------------------------------------- | ----------------------------------------------------- |
+| 29.a accept | `keccak256(abi.encode(uint256(x), blockHash(x), cometHash(x)))`, three words | matches                                               |
+| 29.b reject | two or four words, for example a leaf that appends `valStateHash(x)`         | violates ENC-A-29                                     |
+| 29.c reject | order is `(blockHash(x), uint256(x), ...)`                                   | violates ENC-A-29                                     |
+| 29.d reject | blockHash or cometHash is taken at a height other than `x`                   | violates ENC-A-29 (all at height x)                   |
+| 29.e reject | `x` is encoded in fewer than 32 bytes (for example packed as uint48)         | violates ENC-A-29 (`uint256(x)`, three 32-byte words) |
 
 ## ENC-A-29a
 
@@ -451,9 +432,9 @@ _Reproduce 29a.l with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 
 | Vector      | Setup                                                                                               | Expected                                |
 | ----------- | --------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| 35.a accept | `keccak256(abi.encode(...))` with the 19 static ABI words of the definition, 608 bytes              | matches                                 |
-| 35.b reject | the preimage has 20 or 21 words, for example with a `parentValStateHash` or `lastValStateHash` word | violates ENC-A-35 (19 words, 608 bytes) |
-| 35.g reject | the preimage carries the staking contract's address after `inbox`, 20 words                         | violates ENC-A-35 (19 words, 608 bytes) |
+| 35.a accept | `keccak256(abi.encode(...))` with the 17 static ABI words of the definition, 544 bytes              | matches                                 |
+| 35.b reject | the preimage has 18 or 19 words, for example with a `parentValStateHash` or `lastValStateHash` word | violates ENC-A-35 (17 words, 544 bytes) |
+| 35.g reject | the preimage carries the staking contract's address after `inbox`, 18 words                         | violates ENC-A-35 (17 words, 544 bytes) |
 | 35.h reject | `configHash` precedes `parentCometHash`                                                             | violates ENC-A-35 (field order)         |
 | 35.c reject | `TAIKO_ETNA_LAND_V1` is replaced by a V2 tag                                                        | violates ENC-A-35 (and ENC-A-1)         |
 | 35.d reject | `blobHashes` are hashed with `abi.encode` instead of `abi.encodePacked`                             | violates ENC-A-35                       |

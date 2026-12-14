@@ -9,7 +9,7 @@ Each entry therefore records what would count as evidence for the assumption and
 | Case | Measurement                                                                                                                     | Reading                                                                                 |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | 1.a  | funded budget lines and reconciled spend for validators, proving, landing, historical data and on-call, over one funding period | supports if every named category is funded and reconciled; falsifies if any is unfunded |
-| 1.b  | a period with low or zero transaction load, FI backlog consumption, repeated DA, discarded competitive work and retries         | falsifies if the measured cost of these conditions is not covered by the budget         |
+| 1.b  | a period with low or zero transaction load, repeated DA, discarded competitive work and retries                                 | falsifies if the measured cost of these conditions is not covered by the budget         |
 | 1.c  | on-call rota and its payment records                                                                                            | falsifies if on-call service is unpaid or unfunded                                      |
 
 ## COST-C-2
@@ -25,13 +25,6 @@ Each entry therefore records what would count as evidence for the assumption and
 | ---- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
 | 3.a  | contract and deployment inspection: `land` is permissionless, with no allowlist, funded-only or operator-only path | falsifies if any exclusive landing path exists |
 | 3.b  | an unfunded address lands a valid batch during the funded period                                                   | supports if it can land                        |
-
-## COST-C-4
-
-| Case | Measurement                                                             | Reading                                                                       |
-| ---- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| 4.a  | the compensation formula and actual disbursements to landers            | falsifies if any payment scales with FI entries consumed or with FI fee value |
-| 4.b  | FI fee flow: fees stay in the Inbox and are swept to the fixed treasury | supports if no lander receives an FI fee                                      |
 
 ## COST-C-5
 
@@ -51,17 +44,17 @@ Each entry therefore records what would count as evidence for the assumption and
 
 ## COST-C-7
 
-| Case | Measurement                                                                      | Reading                                                                                           |
-| ---- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| 7.a  | a proposer's own zk-heavy and data-heavy blocks: fees paid against fees received | supports if the net fee is zero; falsifies if a proposer pays a net fee for its own load          |
-| 7.b  | search for a further binding limit on a proposer's own block content             | falsifies "bounded only by" if any limit other than per-block gas, zk gas and 124,000 bytes binds |
+| Case | Measurement                                                                           | Reading                                                                                   |
+| ---- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 7.a  | a proposer's own compute-heavy and data-heavy blocks: fees paid against fees received | supports if the net fee is zero; falsifies if a proposer pays a net fee for its own load  |
+| 7.b  | search for a further binding limit on a proposer's own block content                  | falsifies "bounded only by" if any limit other than per-block gas and 124,000 bytes binds |
 
 ## COST-C-8
 
-| Case | Measurement                                                                    | Reading                                                                                           |
-| ---- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| 8.a  | a zk-heavy, low-EVM-gas block metered under the pinned zk-gas rules and limits | supports if zk gas can approach `L2_BLOCK_ZK_GAS_LIMIT`; falsifies if metering holds it far below |
-| 8.b  | the same workload at the zk limit                                              | supports if it is admitted at the limit with little EVM gas used                                  |
+| Case | Measurement                                                                  | Reading                                                   |
+| ---- | ---------------------------------------------------------------------------- | --------------------------------------------------------- |
+| 8.a  | compare guest cycles at equal EVM gas across opcode and precompile workloads | different cycle counts show why gas alone is insufficient |
+| 8.b  | benchmark the highest observed cycles per gas at the block gas limit         | check proving capacity against the measured worst case    |
 
 ## COST-C-9
 

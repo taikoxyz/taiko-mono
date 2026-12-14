@@ -10,7 +10,7 @@ use abci::l1::layout::inbox;
 use alloy_provider::Provider;
 use test_harness::{Devnet, DevnetSpec};
 
-/// The `/status` halt reason of the back-pressure rule (`RuleViolation::BackPressure`).
+/// The `/status` halt reason of `RuleViolation::BackPressure`.
 const BACK_PRESSURE: &str = "back_pressure";
 
 #[tokio::test(flavor = "multi_thread")]
@@ -23,7 +23,7 @@ async fn back_pressure_stops_at_the_unsettled_limit() -> anyhow::Result<()> {
     assert_eq!(limit, spec.unsettled_limit);
     devnet.wait_for_height(0, 8, Duration::from_secs(60)).await?;
 
-    // Freeze lastCheckpoint: pause the lander (waiting out a landing in flight).
+    // Pausing waits out a landing in flight.
     devnet.lander_pause().await;
     let slot = inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT);
     let frozen = u64::try_from(devnet.planter().inbox_word(slot).await?)?;
@@ -34,7 +34,6 @@ async fn back_pressure_stops_at_the_unsettled_limit() -> anyhow::Result<()> {
     );
     assert!(paused_at < frozen + limit, "the chain is already at the unsettled limit");
 
-    // The chain runs up to `frozen + limit` and stops there.
     let stop = frozen + limit;
     let reached = devnet.wait_for_height(0, stop, Duration::from_secs(40)).await?;
     assert_eq!(reached, stop, "the chain passed the unsettled limit");
@@ -57,7 +56,6 @@ async fn back_pressure_stops_at_the_unsettled_limit() -> anyhow::Result<()> {
     assert_eq!(devnet.l2_provider(0).get_block_number().await?, stop, "the EL moved");
     assert_eq!(devnet.app_halt(0), None);
 
-    // A landed checkpoint lifts the back-pressure.
     devnet.lander_resume();
     let resumed = Instant::now();
     devnet.wait_for_height(0, stop + 3, Duration::from_secs(30)).await?;

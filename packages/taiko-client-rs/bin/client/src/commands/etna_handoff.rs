@@ -113,8 +113,7 @@ impl EtnaHandoffSubCommand {
             }
             tokio::time::sleep(Duration::from_secs(4)).await;
         };
-        // The document's app_hash commits the start hash with the genesis validator state, so
-        // the start hash is read from the verified document instead.
+        // The start hash is committed in app_hash, so read it from the verified document.
         if genesis.initial_height != (origin.height + 1).to_string() ||
             abci::genesis::verify_original_genesis(&genesis, &params)?.origin_hash() !=
                 origin.hash

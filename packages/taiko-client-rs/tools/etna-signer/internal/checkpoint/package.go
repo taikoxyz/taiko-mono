@@ -1,7 +1,5 @@
-// Package checkpoint installs an authenticated checkpoint window into fresh offline stock
-// CometBFT stores. The Rust caller's authenticate_import is the only window authentication
-// (DATA-5.4-2): it checks L1, envelopes, EL links, committees, commits and links. This package
-// decodes the window, writes the stores and reopens them (DATA-5.4-3/4/5).
+// Package checkpoint installs a checkpoint window, already authenticated by the Rust caller
+// (DATA-5.4-2), into fresh offline stock CometBFT stores (DATA-5.4-3/4/5).
 package checkpoint
 
 import (
@@ -22,18 +20,13 @@ import (
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 )
 
-// maxValidators is the most members a validator set has: every set that signs an Etna block is a
-// staking candidate set or a fallback key list, and each holds at most 128 keys
-// (etna_core::params::MAX_SET_MEMBERS). Window frames, peer exports and both sets of a
-// validator-state preimage are refused above it.
+// maxValidators must equal etna_core::params::MAX_SET_MEMBERS.
 const maxValidators = 128
 
-// MaxValidatorStateBytes bounds the two canonical ABI arrays before decoding keys: the head and
-// two sets of maxValidators members, 33,024 bytes.
+// MaxValidatorStateBytes bounds a validator-state preimage: the head and two full sets, 33,024.
 const MaxValidatorStateBytes = 192 + 2*(32+128*maxValidators)
 
-// Block is one blocks.jsonl line, the Rust WindowBlock shape: the original block bytes, its
-// own-height commit bytes and the keys and powers that signed it.
+// Block is one blocks.jsonl line, the Rust WindowBlock shape.
 type Block struct {
 	Block      string      `json:"block"`
 	Commit     string      `json:"commit"`
@@ -82,16 +75,11 @@ func decodeHex(s string, max int) ([]byte, error) {
 	return hex.DecodeString(s[2:])
 }
 
-// BlockMaxBytes is the fixed block.max_bytes of every Etna genesis: 2,097,152 =
-// 1,572,864 + 4,096 × 128, as every validator set has at most 128 members
-// (abci::genesis::BLOCK_MAX_BYTES).
+// BlockMaxBytes must equal abci::genesis::BLOCK_MAX_BYTES (1,572,864 + 4,096 × 128).
 const BlockMaxBytes = 2097152
 
-// fixedParams accepts only the fixed consensus params of every Etna genesis: block.max_bytes
-// BlockMaxBytes without a gas limit, evidence age limits of 16 blocks and 3 min, zero evidence
-// bytes (no Etna block carries evidence), secp256k1eth keys, app version 1 and no vote
-// extensions. The age limits are the ones the Rust import window uses
-// (abci::genesis::EVIDENCE_MAX_AGE_*).
+// fixedParams accepts only the fixed Etna consensus params; the evidence age limits must equal
+// abci::genesis::EVIDENCE_MAX_AGE_*.
 func fixedParams(p types.ConsensusParams) bool {
 	return p.Block.MaxBytes == BlockMaxBytes && p.Block.MaxGas == -1 && p.Evidence.MaxAgeNumBlocks == 16 && p.Evidence.MaxAgeDuration == 3*time.Minute && p.Evidence.MaxBytes == 0 && len(p.Validator.PubKeyTypes) == 1 && p.Validator.PubKeyTypes[0] == "secp256k1eth" && p.Version.App == 1 && p.ABCI.VoteExtensionsEnableHeight == 0
 }
@@ -216,9 +204,8 @@ func DecodeValState(raw []byte) (int64, *types.ValidatorSet, *types.ValidatorSet
 	return int64(h), sets[0], sets[1], nil
 }
 
-// decodeGenesis reads the original GenesisDoc, whose consensus params must be the fixed ones.
-// Stock parsing turns InitialHeight 0 into 1, so the original value is read first and must
-// already be positive.
+// decodeGenesis reads the original GenesisDoc. Stock parsing turns InitialHeight 0 into 1, so the
+// original value is checked first.
 func decodeGenesis(raw []byte) (*types.GenesisDoc, error) {
 	var identity struct {
 		InitialHeight string `json:"initial_height"`
@@ -240,10 +227,8 @@ func decodeGenesis(raw []byte) (*types.GenesisDoc, error) {
 	return g, nil
 }
 
-// checkFullSet holds a full ValidatorSet the installer writes or reads back to what stock
-// requires of a stored set, historical ones included (DATA-5.4-3): stock ValidateBasic, a stored
-// proposer equal to one of the members, and a protobuf serialization round trip that keeps every
-// byte.
+// checkFullSet holds a stored set to what stock requires of it, including a byte-exact protobuf
+// round trip (DATA-5.4-3).
 func checkFullSet(set *types.ValidatorSet) error {
 	if err := set.ValidateBasic(); err != nil {
 		return fmt.Errorf("validator set fails stock ValidateBasic: %w", err)
@@ -279,10 +264,8 @@ func checkFullSet(set *types.ValidatorSet) error {
 	return nil
 }
 
-// decodeBlock decodes one line's canonical protobufs and computes the block's full ID. It
-// checks no commit, link or block rule: authenticate_import already did (DATA-5.4-3). It refuses
-// a block with evidence, which every Comet block lacks (CONS-3.1-10) and authenticate_import
-// already halts on.
+// decodeBlock decodes one line's canonical protobufs. Commits and links were checked by
+// authenticate_import (DATA-5.4-3); evidence is refused (CONS-3.1-10).
 func decodeBlock(g *types.GenesisDoc, item Block) (*blockRecord, error) {
 	bb, e := decodeHex(item.Block, int(g.ConsensusParams.Block.MaxBytes))
 	if e != nil {

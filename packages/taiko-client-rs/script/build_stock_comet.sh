@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provide stock Comet v0.40.0 for native foreground tests at target/etna-signer/cometbft.
+# Provide stock Comet v0.40.1 for native foreground tests at target/etna-signer/cometbft.
 #
 # On linux/amd64 with a Docker daemon of that architecture, copy the official executable out of
 # the official image and check it against comet-manifest.json, the digest the validator
@@ -15,10 +15,10 @@ test_manifest="$package_root/target/etna-signer/comet-manifest.test.json"
 mkdir -p target/etna-signer
 rm -f "$test_manifest"
 official_digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["platforms"]["linux/amd64"]["sha256"])' comet-manifest.json)
-official_image="cometbft/cometbft:v0.40.0@sha256:0703fb881dac0987c8e41a5810cc09dbcb503bb59ac91705f6936c4b972ac798"
+official_image="cometbft/cometbft:v0.40.1@sha256:3a12f4426315328824661e99eb85dc9e59ee03dd97f4d21b7604766e611146a5"
 if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] &&
   [[ "$(docker info --format '{{.Architecture}}' 2> /dev/null)" == x86_64 ]]; then
-  echo "Copying the official CometBFT v0.40.0 executable from $official_image (linux/amd64)"
+  echo "Copying the official CometBFT v0.40.1 executable from $official_image (linux/amd64)"
   container=''
   # Whatever step fails, leave neither a partial binary nor the container. The test-run label lets
   # the entrypoint's cleanup remove the container if this script is killed before its trap runs.
@@ -32,21 +32,21 @@ if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] &&
 fi
 export GOTOOLCHAIN=go1.27.2
 test "$(go env GOVERSION)" = go1.27.2
-metadata=$(go mod download -json github.com/cometbft/cometbft@v0.40.0)
+metadata=$(go mod download -json github.com/cometbft/cometbft@v0.40.1)
 source_dir=$(printf '%s' "$metadata" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
 info_file=$(printf '%s' "$metadata" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Info"])')
 python3 - "$info_file" <<'PY'
 import json, sys
 with open(sys.argv[1]) as source:
     metadata = json.load(source)
-assert metadata["Version"] == "v0.40.0", metadata
-assert metadata["Origin"]["Hash"] == "0880b4d378f347ab16e54ec677ff50d803f37d62", metadata
+assert metadata["Version"] == "v0.40.1", metadata
+assert metadata["Origin"]["Hash"] == "22a34944f1b94d090d8a485433716cea8029a596", metadata
 PY
-# The upstream CLI reports 0.39.0+hash even at the verified v0.40.0 source tag.
+# The upstream CLI reports 0.39.0+hash even at the verified v0.40.1 source tag.
 (
   cd "$source_dir"
   CGO_ENABLED=0 go build -mod=readonly -tags=cometbft -trimpath -buildvcs=false \
-    -ldflags='-s -w -buildid= -X github.com/cometbft/cometbft/version.TMGitCommitHash=0880b4d378f347ab16e54ec677ff50d803f37d62' \
+    -ldflags='-s -w -buildid= -X github.com/cometbft/cometbft/version.TMGitCommitHash=22a34944f1b94d090d8a485433716cea8029a596' \
     -o "$output" ./cmd/cometbft
 )
 cp "$info_file" "$package_root/target/etna-signer/comet-source.json"

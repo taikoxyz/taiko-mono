@@ -12,15 +12,11 @@ use crate::{
     wait::wait_until,
 };
 
-/// Cold EIP-7594 verification in disposable Anvil 1.8.5 can exceed the production 12s
-/// provider default (measured 13.8s cold versus 0.1s warm). Bound this test-only provider
-/// independently so the first real blob transaction can finish initializing its verifier.
+/// Provider timeout: anvil 1.8.5's cold EIP-7594 verifier setup took 13.8 s, above the 12 s
+/// default.
 const STANDALONE_HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// One anvil container on a privately owned Docker network.
-///
-/// This harness has no dependency on the lander. Dropping it removes all Docker resources;
-/// failed tests print container logs using the same conventions as the ABCI devnet.
+/// One anvil container on a private Docker network, removed on drop.
 #[derive(Debug)]
 pub struct StandaloneAnvil {
     /// Host HTTP endpoint.
@@ -34,19 +30,18 @@ pub struct StandaloneAnvil {
 }
 
 impl StandaloneAnvil {
-    /// Owned network for attaching another fixture container without a host RPC adapter.
+    /// The private network another fixture container can join.
     pub fn docker_network(&self) -> &str {
         self.docker.network()
     }
 
-    /// The existing Anvil peer on that private network.
+    /// The anvil container's name.
     pub fn docker_container(&self) -> String {
         format!("{}-anvil", self.docker.network().strip_suffix("-net").unwrap())
     }
 
-    /// Starts an Osaka anvil with chain id 31337, default ephemeral development accounts,
-    /// automining, and the dedicated `LANDER_ANVIL_IMAGE` override. This version includes canonical
-    /// zero-storage proofs; the older ABCI image is preserved independently.
+    /// Starts an automining Osaka anvil with chain id 31337 (image override:
+    /// `LANDER_ANVIL_IMAGE`); this version returns canonical zero-storage proofs.
     pub async fn start() -> Result<Self> {
         let id = tempfile::Builder::new().prefix("lander-").tempdir()?;
         let suffix =
@@ -95,7 +90,7 @@ impl StandaloneAnvil {
         self.docker.dump_logs();
     }
 
-    /// Removes the container and private network explicitly. Drop retries failed cleanup.
+    /// Removes the container and network; drop retries a failed cleanup.
     pub async fn stop(mut self) -> Result<()> {
         self.docker.cleanup().await?;
         self.stopped = true;
@@ -104,7 +99,7 @@ impl StandaloneAnvil {
 }
 
 impl Drop for StandaloneAnvil {
-    /// Failed tests retain diagnostics before DockerEnv removes every owned resource.
+    /// Dumps logs unless stopped; the Docker resources go with the environment.
     fn drop(&mut self) {
         if !self.stopped && !self.docker.logs_dumped() {
             self.docker.dump_logs();

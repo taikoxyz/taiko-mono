@@ -26,9 +26,7 @@ type shutdownFixture struct {
 	CometPID int
 }
 
-// The child runs the production shutdown path with stock transport and FilePV.
-// Only scheduling is controlled: state synchronization waits until the parent has
-// sent SIGTERM and observed the transport closing, then uses the actual filesystem.
+// The child runs the production shutdown path; only the state sync is held until SIGTERM.
 func TestSignerSignalDuringSyncHelper(t *testing.T) {
 	path := os.Getenv("ETNA_SIGNER_SHUTDOWN_CONFIG")
 	if path == "" {
@@ -63,7 +61,6 @@ func TestSignerSignalDuringSyncHelper(t *testing.T) {
 		}
 	}
 	gate := newGate(fixture.Control, time.Second)
-	// The parent test process runs the Comet listener; the supervisor reports it.
 	gate.supervisor = reporting(cometAt(fixture.CometPID))
 	endpoint := privval.NewSignerDialerEndpoint(log.NewTMLogger(os.Stderr), gate.dialer(privval.DialUnixFn(fixture.Comet)))
 	server := privval.NewSignerServer(endpoint, chain, signer)
@@ -80,9 +77,8 @@ func TestSignerSignalDuringSyncHelper(t *testing.T) {
 	}
 }
 
-// Choosing the normal signal branch must not hide a persistence error discovered
-// by an in-flight handler. A healthy request interrupted by the same signal still
-// shuts down successfully rather than being misclassified as fatal, and leaves no fence.
+// A signal must not hide a persistence error found by an in-flight handler, nor make a healthy
+// request fatal.
 func TestSignerSignalWaitsForInFlightPersistence(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses the directory-read permission fault")

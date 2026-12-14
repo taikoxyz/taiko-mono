@@ -241,8 +241,7 @@ fn header_manifest() -> (super::HeaderManifest, super::ElTrust) {
     (manifest, trust)
 }
 
-/// A reader that produces a JSON Lines manifest one line at a time, so a test streams far more
-/// bytes than it holds, and counts the bytes it produced.
+/// Generates manifest lines on demand and counts the bytes produced.
 struct GeneratedLines<I> {
     lines: I,
     line: Vec<u8>,
@@ -311,8 +310,7 @@ fn manifest_head(schema: u32, finalized_height: u64, finalized_hash: B256) -> Ve
     }))
 }
 
-/// U's largest value, 262,144, plus the inherited checkpoint just below the range: the longest
-/// manifest a client writes. Its JSON exceeds the 256 MiB a whole-file read used to allow.
+/// The longest manifest a client writes; its JSON exceeds 256 MiB.
 #[test]
 fn manifest_of_262145_headers_streams() {
     const COUNT: u64 = 262_145;
@@ -340,8 +338,6 @@ fn manifest_of_262145_headers_streams() {
     assert_eq!(verified.terminal().number, first + COUNT - 1);
 }
 
-/// One header beyond the longest range is refused while streaming, before it is decoded, and a
-/// manifest built in memory with that many headers fails the verifier's length limit.
 #[test]
 fn header_262146_is_refused() {
     const COUNT: usize = 262_146;
@@ -357,9 +353,6 @@ fn header_262146_is_refused() {
     assert!(matches!(&result, Err(ImportError::Invalid(m)) if m.contains("limits")));
 }
 
-/// The manifest is JSON Lines, read one bounded line at a time: an overlong line, a partial last
-/// line, unknown head fields and the earlier single-document schema are refused, and a written
-/// manifest reads back unchanged.
 #[test]
 fn manifest_lines_are_bounded_and_round_trip() {
     let (manifest, trust) = header_manifest();
@@ -388,8 +381,7 @@ fn manifest_lines_are_bounded_and_round_trip() {
     assert!(schema_one.verify(&trust).is_err(), "schema 1 is refused");
 }
 
-/// The manifest the client's one writer produces (pinned byte for byte by the lander's tests)
-/// streams through this parser, verifies, and writes back unchanged.
+/// The fixture is the client writer's output, pinned byte for byte by the lander's tests.
 #[test]
 fn client_written_manifest_is_read_and_verified() {
     let bytes = include_bytes!("../testdata/manifest.jsonl");
@@ -450,7 +442,6 @@ fn authenticates_the_predecessor_fence_from_the_first_retained_header() {
     assert!(manifest.verify(&trust).is_err());
 }
 
-/// A package can include extra linked ancestors before the required floor.
 #[test]
 fn accepts_any_linked_range_ending_at_s_that_holds_the_finalized_checkpoint() {
     let (manifest, trust) = header_manifest();

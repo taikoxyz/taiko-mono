@@ -10,7 +10,7 @@ go test -race -mod=readonly ./...
 Package this binary beside `etna-signer` in runtime
 images. It is the offline store tool that CONS-3.1-1 permits for 5.4 checkpoint
 import and for the certified first-block repair of CONS-3.1-9
-([below](#first-block-repair)): it links the pinned CometBFT v0.40.0 module and GoLevelDB only to write
+([below](#first-block-repair)): it links the pinned CometBFT v0.40.1 module and GoLevelDB only to write
 and read back the native stores, unforked (DATA-5.4-5). Run it with CometBFT
 stopped and the signer disconnected. It starts no service, never runs consensus
 or signs, loads no signing keys and never reads or writes FilePV state, signer
@@ -147,7 +147,7 @@ app's copy cannot stand in for this snapshot (SYNC-9-5c). See the
 
 ## First-block repair
 
-When a generation's `initial_height` is above 1, stock CometBFT v0.40.0 stops at
+When a generation's `initial_height` is above 1, stock CometBFT v0.40.1 stops at
 its handshake after a crash between saving the generation's first block and
 saving that block's state: its state stays at height 0 and its handshake
 requires the block store to be at most one block above it (CONS-3.1-9). The

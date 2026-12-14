@@ -1,12 +1,7 @@
-//! Property tests of the landing payload codec.
-//!
-//! [`codec::decode`](crate::codec::decode) reads payloads anyone can post in blobs: it never
-//! panics, whatever the bytes, and accepts only the canonical encoding of the blocks it returns. A
-//! payload decodes to exactly the published blocks it was encoded from. Each property runs a fixed
-//! number of cases, sized so that it takes at most a few seconds in a debug build.
+//! Property tests of the landing payload codec, which reads blobs anyone can post. Case counts
+//! keep each property to a few seconds in a debug build.
 
 /// The V6 payload codec.
 mod payload_codec;
-/// Generators shared by these properties and by the complete-prefix selection property in
-/// `batch`.
+/// Generators shared with `batch`'s prefix selection property.
 pub(crate) mod strategies;

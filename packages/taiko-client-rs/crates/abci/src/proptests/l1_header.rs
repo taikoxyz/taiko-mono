@@ -11,8 +11,7 @@ use super::{
 };
 use crate::l1::header::{MIN_FIELDS, RawL1Header};
 
-/// Arbitrary bytes, a list of arbitrary RLP items (around the [`MIN_FIELDS`] a header has at
-/// least), or a mutated alloy header with arbitrary items appended.
+/// Arbitrary bytes, a list of about [`MIN_FIELDS`] RLP items, or a mutated extended header.
 fn raw_header_bytes() -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![
         vec(any::<u8>(), 0..=700),
@@ -26,10 +25,6 @@ fn raw_header_bytes() -> impl Strategy<Value = Vec<u8>> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
 
-    /// The RLP of any alloy header, with any RLP items appended as a newer L1 fork would, is an
-    /// L1 header: its accessors are the header's fields, its hash is `keccak256` of the bytes
-    /// as given (the alloy header's hash when nothing is appended), and its RLP (one byte string
-    /// of the raw header) decodes back to it.
     #[test]
     fn raw_l1_header_reads_any_alloy_header_with_appended_fields(
         header in el_header(),
@@ -59,9 +54,6 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 4096, ..ProptestConfig::default() })]
 
-    /// `from_raw` never panics; whatever it accepts is an L1 header's shape, kept verbatim,
-    /// hashed as given, and carried as an RLP byte string that decodes back to it. Decoding the
-    /// same bytes as an RLP string never panics either, and accepts only a canonical one.
     #[test]
     fn raw_l1_header_keeps_whatever_it_accepts_verbatim(bytes in raw_header_bytes()) {
         if let Ok(header) = RawL1Header::from_raw(Bytes::copy_from_slice(&bytes)) {
@@ -76,10 +68,8 @@ proptest! {
     }
 }
 
-/// Checks that accepted `bytes` have an L1 header's shape: one RLP list with nothing after it, of
-/// at least [`MIN_FIELDS`] items, whose items at Ethereum's positions of
-/// `parentHash` (0), `stateRoot` (3), `number` (8) and `timestamp` (11) decode to `header`'s
-/// accessors.
+/// Checks that accepted `bytes` are one RLP list of at least [`MIN_FIELDS`] items whose
+/// positional fields match `header`.
 fn assert_l1_header_shape(bytes: &[u8], header: &RawL1Header) -> Result<(), TestCaseError> {
     let mut rest = bytes;
     let Ok(PayloadView::List(items)) = alloy_rlp::Header::decode_raw(&mut rest) else {

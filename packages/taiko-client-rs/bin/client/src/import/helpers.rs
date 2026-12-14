@@ -1,6 +1,5 @@
-//! The two install helpers. Each install runs once, inherits the root lock, writes only its fresh
-//! store under the stage and reports what it installed. The EL helper also derives the operator's
-//! chain identity without opening stores; every receipt is checked before publication.
+//! Runs the stock Comet and EL install helpers under the root lock and checks their receipts
+//! before publication.
 use super::*;
 use alloy_consensus::Header;
 use serde::Deserialize;
@@ -23,13 +22,13 @@ struct CometReport {
     block_id: BlockId,
 }
 
-/// A stock BlockID: header hash and part-set header.
+/// A stock BlockID.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BlockId {
     /// Header hash.
     hash: B256,
-    /// Canonical block part-set header.
+    /// Part-set header.
     parts: Parts,
 }
 
@@ -57,8 +56,7 @@ fn expected_comet(v: &VerifiedImport) -> R<CometReport> {
     })
 }
 
-/// Accept the stock receipt only if it names exactly the authenticated window, whose terminal
-/// header is the own-L1 landed Comet hash.
+/// Accept the stock receipt only if it names the authenticated window and landed Comet hash.
 fn check_comet(stdout: &[u8], expected: &CometReport, comet_hash: B256) -> R<()> {
     let report: CometReport = serde_json::from_slice(stdout)
         .map_err(|_| unavailable("invalid etna-comet-import receipt"))?;
@@ -70,9 +68,8 @@ fn check_comet(stdout: &[u8], expected: &CometReport, comet_hash: B256) -> R<()>
     Ok(())
 }
 
-/// The `etna-comet-import install` arguments for s > o, with `app_hash` as `--app-hash`. The
-/// genesis consensus params are the same fixed values for every deployment, so nothing else
-/// selects them.
+/// The `etna-comet-import install` arguments for s > o. Consensus params are fixed for every
+/// deployment, so no flag selects them.
 fn comet_install_args(home: &Path, stock: &Path, app_hash: B256) -> Vec<std::ffi::OsString> {
     vec![
         "install".into(),
@@ -85,10 +82,8 @@ fn comet_install_args(home: &Path, stock: &Path, app_hash: B256) -> Vec<std::ffi
     ]
 }
 
-/// Install the stock Comet stores for s > o into the absent `home` from the stock dir
-/// (DATA-5.4-3/4/5). The post-s AppHash is [`VerifiedImport::app_hash`], appHash(ELHash(s),
-/// valStateHash(s)), the app hash the app's Info reports. Go checks nothing again: a nonzero
-/// exit or a receipt that differs from the authenticated window is unavailable, never a latch.
+/// Install the stock Comet stores for s > o into the absent `home` (DATA-5.4-3/4/5). A failed
+/// helper or a mismatched receipt is unavailable, never a latch.
 pub(super) async fn comet_install(
     lock: &File,
     helper: &Path,
@@ -109,8 +104,7 @@ pub(super) async fn comet_install(
     check_comet(&output.stdout, &expected, v.landing().comet_hash)
 }
 
-/// The EL helper's header manifest (`etna-el-import install --manifest`), written by
-/// [`lander::checkpoint_import::write_el_manifest`].
+/// The EL helper's header manifest (`etna-el-import install --manifest`).
 #[derive(Debug)]
 pub(super) struct Manifest<'a> {
     /// Runtime EL chain id.
@@ -119,16 +113,15 @@ pub(super) struct Manifest<'a> {
     finalized_height: u64,
     /// The authenticated hash at q, for the post-install forkchoice.
     finalized_hash: B256,
-    /// The authenticated, parent-linked headers from the header floor through s.
+    /// The authenticated headers from the header floor through s.
     headers: &'a [Header],
 }
 
 impl<'a> Manifest<'a> {
     /// Take q and the headers only from the verified checkpoint.
     pub(super) fn new(p: &abci::ChainParams, v: &'a VerifiedImport) -> R<Self> {
-        // At a fixed recovery origin no block of this generation has yet inherited an anchor.
-        // Its post-o fence comes from the R proof. AppState retains the OLD parent's anchor only
-        // as historical input to RECOV-8.4, not its finality.
+        // At a fixed recovery origin q comes from the R proof; AppState's anchor is the old
+        // parent's (RECOV-8.4 input only).
         let fixed;
         let anchor = if v.first_height().is_none() &&
             let Some(origin) = &v.state().recovery
@@ -167,7 +160,7 @@ impl<'a> Manifest<'a> {
     }
 }
 
-/// The identity fields of the EL helper's receipt. Its other fields are informational.
+/// The identity fields of the EL helper's receipt; others are informational.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 struct ElIdentity {
     /// Runtime EL chain id.
@@ -190,7 +183,7 @@ struct ElIdentity {
     last_header: u64,
 }
 
-/// Accept the EL receipt only if it names exactly the authenticated state, q and header range.
+/// Accept the EL receipt only if it names the authenticated state, q and header range.
 fn check_el(stdout: &[u8], expected: &ElIdentity) -> R<()> {
     let receipt: ElIdentity = serde_json::from_slice(stdout)
         .map_err(|_| unavailable("invalid etna-el-import receipt"))?;
@@ -202,19 +195,18 @@ fn check_el(stdout: &[u8], expected: &ElIdentity) -> R<()> {
     Ok(())
 }
 
-/// Original EL identity derived from the operator-selected runtime chainspec, never a package.
+/// Original EL identity from the operator-selected chainspec, never from a package.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChainIdentity {
-    /// Runtime chain identifier opened by the pinned helper.
+    /// Runtime chain id.
     chain_id: u64,
-    /// Original EL block-zero hash, distinct from the Inbox's Etna start hash.
+    /// Original EL block-zero hash, not the Etna start hash.
     genesis_hash: B256,
 }
 
-/// Ask the pinned helper for the identity of the operator's original EL runtime configuration.
-/// The subsequent install checks that same configuration against this independently selected
-/// identity, preserving full receipt comparison when Etna's origin is above block zero.
+/// Ask the helper for the original EL genesis hash, so the install receipt is fully checked even
+/// when Etna starts above block zero.
 async fn chain_identity(lock: &File, inputs: &Inputs, chain_id: u64) -> R<B256> {
     let mut command = helper_command(lock, &inputs.el_helper);
     command
@@ -237,9 +229,8 @@ async fn chain_identity(lock: &File, inputs: &Inputs, chain_id: u64) -> R<B256> 
     Ok(identity.genesis_hash)
 }
 
-/// Install the EL store once from the stopped `--el-source` into the absent `stage/ready/el`,
-/// with every authenticated header from the header floor through s (DATA-5.4-4). Exit 1 rejects
-/// the dataset or manifest as a candidate; any other failure is unavailable.
+/// Install the EL store from `--el-source` into the absent `stage/ready/el` (DATA-5.4-4). Exit 1
+/// is a candidate rejection; any other failure is unavailable.
 pub(super) async fn el_install(
     lock: &File,
     inputs: &Inputs,
@@ -250,7 +241,6 @@ pub(super) async fn el_install(
 ) -> R<()> {
     let ready = stage.join("ready");
     let datadir = ready.join("el");
-    // The helper creates the datadir itself; the stage keeps its parent.
     if !fs::metadata(&ready).map_err(io)?.is_dir() || exists(&datadir)? {
         return Err(unavailable("the EL install needs stage/ready and no stage/ready/el"));
     }
@@ -317,10 +307,7 @@ mod tests {
         (report, receipt)
     }
 
-    /// DATA-5.4-4: the stock install gets the AppHash it is given as `--app-hash`.
-    /// `comet_install` gives it only [`VerifiedImport::app_hash`], whose value
-    /// `import_post_s_app_hash_is_app_hash` pins to header(s + 1)'s app_hash. ENC-A-29b.g: ELHash
-    /// `0x11…11` and valStateHash `0x368f…a81b` give `0x381c…b451`.
+    /// DATA-5.4-4; vector ENC-A-29b.g.
     #[test]
     fn comet_install_passes_the_app_hash() {
         let el_hash = B256::repeat_byte(0x11);
@@ -346,7 +333,6 @@ mod tests {
         assert!(!args.contains(&el_hash.to_string().into()));
     }
 
-    /// The stock receipt must name the authenticated window and the own-L1 landed Comet hash.
     #[test]
     fn comet_receipt_must_name_the_authenticated_window() {
         let (expected, receipt) = comet();
@@ -385,7 +371,6 @@ mod tests {
         ));
     }
 
-    /// Every identity field of the EL receipt is compared; informational fields are not.
     #[test]
     fn el_receipt_must_name_the_authenticated_state_and_header_range() {
         let expected = ElIdentity {

@@ -70,7 +70,9 @@ contract DeployERC20VaultUpgradeL2 is Script {
 
         // No quota manager on L2: `quota_manager` is unset on the legacy L2 registry, so the live
         // vault enforces no token quota today, and zero preserves that.
-        deployment_.erc20VaultImpl = address(new ERC20Vault(LibL2Addrs.SHARED_RESOLVER, address(0)));
+        deployment_.erc20VaultImpl = address(
+            new ERC20Vault(LibL2Addrs.SHARED_RESOLVER, address(0), LibL2Addrs.BRIDGED_ERC20)
+        );
     }
 
     /// @dev Aborts if an immutable did not take the intended value.
@@ -80,7 +82,9 @@ contract DeployERC20VaultUpgradeL2 is Script {
         require(
             BridgedERC20(_deployment.bridgedErc20Impl).erc20Vault() == LibL2Addrs.ERC20_VAULT
                 && vaultImpl.resolver() == LibL2Addrs.SHARED_RESOLVER
-                && address(vaultImpl.quotaManager()) == address(0),
+                && address(vaultImpl.quotaManager()) == address(0)
+                && vaultImpl.implementation() == LibL2Addrs.BRIDGED_ERC20
+                && BridgedERC20(LibL2Addrs.BRIDGED_ERC20).erc20Vault() == LibL2Addrs.ERC20_VAULT,
             ImmutableMismatch()
         );
     }

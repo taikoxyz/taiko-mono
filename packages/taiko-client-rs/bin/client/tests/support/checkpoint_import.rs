@@ -1,5 +1,4 @@
-//! Real CLI export and import. The published stores then run as ordinary ones: a normal EL on
-//! `ready/el`, plain `abci` on `ready/app` and stock Comet on `ready/comet` (DATA-5.4-5/6).
+//! Real CLI export and import; the published stores then run as ordinary ones (DATA-5.4-5/6).
 use super::recovery::{
     CLIENT, Commands, Installed, package, process::Process, wait_checkpoint, wait_committed,
 };
@@ -87,8 +86,7 @@ async fn el(
     .await??;
     Ok((p, url(hp), url(ap), engine))
 }
-/// One `abci-import` command. Its stderr, with the diagnostics of the helpers it runs, is kept in
-/// `<tag>.log`.
+/// One `abci-import` command; its stderr is kept in `<tag>.log`.
 async fn cli(base: &Path, tag: &str, args: &[String]) -> Result<Value> {
     let started = std::time::Instant::now();
     let out = tokio::process::Command::new(CLIENT).arg("abci-import").args(args).output().await?;
@@ -102,49 +100,30 @@ async fn cli(base: &Path, tag: &str, args: &[String]) -> Result<Value> {
     Ok(serde_json::from_slice(&out.stdout)?)
 }
 
-/// The latest checkpoint, imported twice from one package (ACC §7.6, §7.7). Root A: a SIGKILL
-/// mid-EL-install publishes nothing and the rerun discards the stage (DATA-5.4-5); stock P2P from
-/// s + 1; an EL and app restart keeps the floor and the tip (DATA-5.4-6). Root B: the first post-s
-/// FI skip, a cold replay over the retained post-s parent and the missing-parent-state halt. Its
-/// checks drive ABCI by hand, so stock Comet cannot share its store.
+/// SIGKILL mid-EL-install, rerun and restart (DATA-5.4-5/6).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
-async fn checkpoint_import_latest_full_node_restarts_forced_skips_and_retries() -> Result<()> {
+async fn checkpoint_import_latest_full_node_restarts_and_retries() -> Result<()> {
     scenario(Scenario::Latest).await
 }
 
-/// An older checkpoint s, the height after the stock snapshot, below a later target s + 6,
-/// exported with the archived validator-state preimage for s - 1, the state the package must
-/// carry once the source has pruned it. Four validators run, their keys the Inbox's fallback key
-/// list, which signs every height at power 1: no bond is registered and `minTotalStake` is
-/// 2^256 − 1. Validator 0 stops and imports while the other three keep the quorum. The import
-/// leaves the key, HRS, domains log and WAL unchanged, as it never imports signer state; the
-/// supervisor on `ready` proposes in a later round, and the chain lands its block.
+/// Validator 0 rejoins from checkpoint s after the source has pruned the preimage at s - 1.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn checkpoint_import_older_validator_signs_proposes_and_lands() -> Result<()> {
     scenario(Scenario::Older).await
 }
 
-/// An import across a switch between the candidate and the fallback keys. Fallback keys 1 to 3
-/// also register bonds of two minStakes each after the DAO lowered `minTotalStake` to five
-/// minStakes, so the candidate, those three keys at their stakes' power, signs from X + 3, X
-/// being the last registration's block. Key 0 registers nothing: validator 0, whose store the
-/// stock snapshot copies while it stops and restarts, holds no seat, so its downtime costs no
-/// stake and the candidate's powers stay fixed. The checkpoint s, past X + 3, lands across that
-/// switch, and its package carries the s - 1 preimage whose sets, the candidate's, sign s and
-/// s + 1; the import decides s + 2 from s's state. The DAO then sets `minTotalStake` to
-/// 2^256 − 1, so H, the first block whose anchor proves it, hands H + 2 back to the four fallback
-/// keys. The imported full node follows from s + 1 across that switch with the source's sets and
-/// validator states.
+/// Keys 1 to 3 bond and start signing two blocks after the next full store. The checkpoint follows.
+/// Raising `minTotalStake` to 2^256 − 1 at H hands H + 2 back to the fallback keys. Key 0 holds
+/// no seat, so its snapshot downtime costs no stake.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn checkpoint_import_across_a_candidate_and_fallback_switch() -> Result<()> {
     scenario(Scenario::AcrossSwitch).await
 }
 
-/// s = o (DATA-5.4-1): the import installs the original genesis and no app state, and plain
-/// `abci` runs stock InitChain.
+/// s = o (DATA-5.4-1).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn checkpoint_import_fixed_origin_runs_original_stock_init_chain() -> Result<()> {
@@ -161,11 +140,15 @@ enum Scenario {
 
 async fn scenario(kind: Scenario) -> Result<()> {
     test_harness::init_tracing();
-    // Four validators keep a quorum while validator 0 stops.
-    let count = if matches!(kind, Scenario::Older | Scenario::AcrossSwitch) { 4 } else { 1 };
-    // U = 6 holds the latest source at checkpoint + 6. `latest` releases it only up to s, so
-    // both FI entries come due after s.
-    let unsettled = if kind == Scenario::Latest { 6 } else { 120 };
+    let (count, unsettled) = match kind {
+        Scenario::Latest => (1, 6),
+        // Stock Comet leaves blocksync early at power >= floor(total / 3). Six unit-power
+        // validators let the importing validator catch up before it enters consensus.
+        Scenario::Older => (6, 64),
+        // Land after the store at 128, then let back-pressure advance the anchor.
+        Scenario::AcrossSwitch => (4, 160),
+        Scenario::FixedOrigin => (1, 120),
+    };
     let f = ContractFixture::deploy_config(count, unsettled).await?;
     set_interval_mining(&f.anvil.provider, 1).await?;
     if kind == Scenario::AcrossSwitch {
@@ -200,11 +183,9 @@ async fn latest(f: &ContractFixture, c: &mut ContractConsensus, commands: &Comma
     let s = capture_stock_state(c, 5, &stock).await? + 1;
     let unsettled = f.params.unsettled_limit;
     if s > unsettled {
-        // Release the hold up to s and no further.
         land(f, c, commands, s - unsettled).await?;
     }
     c.wait_for_height(s).await?;
-    forced::enqueue(f).await?;
     land(f, c, commands, s).await?;
     let blocks = source_blocks(&c.cmt, s).await?;
     let genesis = c.comet_home(0).canonicalize()?.join("config/genesis.json");
@@ -217,7 +198,6 @@ async fn latest(f: &ContractFixture, c: &mut ContractConsensus, commands: &Comma
     };
     let x =
         import_fixture(f, c, commands, &base, &blocks, &c.comet_home(0), &c.cmt, export).await?;
-    // The source decides both FI skips (s + 1, s + 2) before its only validator stops.
     c.wait_for_height(s + 3).await?;
     c.stop_node(0).await?;
     let hrs = c.signing_state_path(0);
@@ -233,29 +213,26 @@ async fn latest(f: &ContractFixture, c: &mut ContractConsensus, commands: &Comma
         !a.join("ready/app").join(CRASH_LEFTOVER).exists(),
         "the rerun published the interrupted stage"
     );
-    // A lost acknowledgement: the next run answers from the published stores.
+    // A lost acknowledgement.
     ensure!(import(f, commands, &x, &a, "import-a-again").await? == ready);
-    let b = base.join("import-b");
-    ensure!(import(f, commands, &x, &b, "import-b").await? == ready);
     ensure!(signer()? == original, "the import changed HRS or WAL");
     c.restart_node(0).await?;
     let run = Follow { s, target: s, generation: 0, floor: Some(s), restart: true };
-    follow(f, c, commands, &x, &a, run).await?;
-    forced::replay(f, c, commands, &x, &b, s).await
+    follow(f, c, commands, &x, &a, run).await
 }
 
 async fn older(f: &ContractFixture, c: &mut ContractConsensus, commands: &Commands) -> Result<()> {
     let base = commands.dir.path().canonicalize()?;
     let stock = base.join("stock-state");
     let s = capture_stock_state(c, 5, &stock).await? + 1;
-    let target = s + 6;
+    // At U + 1 the anchor must advance past s - 1. Landing U gives the imported signer
+    // another U heights before the next stall.
+    let target = f.params.unsettled_limit;
     c.wait_for_height(s).await?;
-    // The app's sidecar is checksummed; its query answers the raw preimage for s - 1 that the
-    // export takes.
+    // The query answers the raw preimage, not the checksummed sidecar.
     let query = format!("/val_state/{}", s - 1);
     let preimage = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            // A transient RPC error keeps polling, as a refusal does.
             if let Some(preimage) = c.cmt.abci_query(&query).await.ok().flatten() {
                 return preimage
             }
@@ -267,9 +244,9 @@ async fn older(f: &ContractFixture, c: &mut ContractConsensus, commands: &Comman
     let archived = base.join("archived-val-state.bin");
     fs::write(&archived, preimage).context("archive live validator-state preimage")?;
     land(f, c, commands, s).await?;
+    c.wait_for_height(target).await?;
     land(f, c, commands, target).await?;
-    // Node 0 refuses s - 1 once its floor (checkpoint - 1) passes it, so the export needs the
-    // archived preimage.
+    // Node 0 refuses s - 1 once its floor passes it, so the export needs the archived preimage.
     tokio::time::timeout(Duration::from_secs(90), async {
         while !matches!(c.cmt.abci_answer(&query).await, Ok(Err(_))) {
             tokio::time::sleep(Duration::from_millis(100)).await
@@ -296,8 +273,7 @@ async fn older(f: &ContractFixture, c: &mut ContractConsensus, commands: &Comman
     let hrs = c.signing_state_path(0);
     let wal = c.comet_home(0).join("data/cs.wal/wal");
     let original = (fs::read(&hrs)?, fs::read(&wal)?);
-    // The independent quorum can continue while the old validator is stopped. Wait for its
-    // absent proposer turn so at least one original post-s decision uses a later round.
+    // Wait for validator 0's missed proposer turn: a post-s decision in a nonzero round.
     let mut h =
         serde_json::from_slice::<Value>(&original.0)?["height"].as_str().unwrap().parse::<u64>()? +
             1;
@@ -321,7 +297,7 @@ async fn older(f: &ContractFixture, c: &mut ContractConsensus, commands: &Comman
     let root = base.join("import");
     let ready = import(f, commands, &x, &root, "import").await?;
     ensure!(ready == json!({"phase": "ready", "generation": 0, "execution_floor": s}), "{ready}");
-    // DATA-5.4-7: signer state is never imported, and the import touches none of it.
+    // DATA-5.4-7.
     ensure!((fs::read(&hrs)?, fs::read(&wal)?) == original);
     for (path, bytes) in signer_files.iter().zip(&before) {
         ensure!(fs::read(path)? == *bytes, "checkpoint import changed {}", path.display());
@@ -329,14 +305,12 @@ async fn older(f: &ContractFixture, c: &mut ContractConsensus, commands: &Comman
     older_follow(f, c, commands, &x, &root, s, target, &original).await
 }
 
-/// The planted `minTotalStake` of the switch scenario, in minStakes: the three bonds of two
-/// minStakes reach it, two do not.
+/// `minTotalStake` in minStakes: three bonds of two reach it, two do not.
 const MIN_TOTAL_STAKE_IN_MIN_STAKES: u64 = 5;
 
-/// The validators whose keys register bonds in the switch scenario; validator 0 holds no seat.
+/// The validators that bond in the switch scenario.
 const BONDED: std::ops::Range<usize> = 1..4;
 
-/// See [`checkpoint_import_across_a_candidate_and_fallback_switch`].
 async fn across_switch(
     f: &ContractFixture,
     c: &mut ContractConsensus,
@@ -355,21 +329,17 @@ async fn across_switch(
     let mut candidate: Vec<_> = f.keys[BONDED].iter().map(|key| (key.pubkey(), power)).collect();
     candidate.sort();
 
-    // The stock snapshot is past X + 3, so the candidate signs s and s + 1. Validator 0, which
-    // stops and restarts for it, is in neither set while the candidate signs.
     let stock = base.join("stock-state");
-    let s = capture_stock_state(c, x + 4, &stock).await? + 1;
+    let joined = test_harness::next_full_store(x) + 2;
+    let s = capture_stock_state(c, joined + 1, &stock).await? + 1;
     c.wait_for_height(s + 2).await?;
-    ensure!(c.cmt.signing_set(x + 2).await? == fallback, "the fallback keys sign X + 2");
-    for height in [x + 3, s, s + 1] {
+    ensure!(c.cmt.signing_set(joined - 1).await? == fallback);
+    for height in [joined, s, s + 1] {
         ensure!(c.cmt.signing_set(height).await? == candidate, "the candidate signs {height}");
     }
-    // The landing (0, s] crosses the switch at X + 3.
-    land(f, c, commands, s).await?;
-
-    // The DAO hands the chain back to the fallback keys, past s.
     let from = c.cmt.latest_height().await?;
     let l1 = f.set_min_total_stake(U256::MAX).await?;
+    land(f, c, commands, s).await?;
     let h = first_anchored_at(&c.cmt, &f.l2.provider, from, l1, Duration::from_secs(120), || {
         c.check_apps()
     })
@@ -393,7 +363,6 @@ async fn across_switch(
     let ready = import(f, commands, &package, &root, "import").await?;
     ensure!(ready == json!({"phase": "ready", "generation": 0, "execution_floor": s}), "{ready}");
 
-    // The imported full node follows from s + 1 across the switch at H + 2.
     let rpc = CmtClient::new(url(package.rpc));
     let mut node = Node::start(f, commands, &package, &root, "across").await?;
     let mut comet = full_node(&package, &root, "across-comet")?;
@@ -403,14 +372,10 @@ async fn across_switch(
     for height in [s + 1, s + 2, h + 1, h + 2] {
         ensure!(rpc.envelope(height).await? == reader.envelope(height).await?, "block {height}");
     }
-    // The set changed at H + 2, so the imported Comet stores it there in full.
     ensure!(
         rpc.validators(Some(h + 2)).await? == reader.validators(Some(h + 2)).await?,
         "the imported node's set that signs H + 2"
     );
-    // The imported app derives the source's validator states on both sides of the switch: after
-    // s + 1, the candidate's sets from the preimage and s's state, and after H + 2, the fallback
-    // keys' sets.
     for height in [s + 1, h + 2] {
         let val_state = |dir: PathBuf| match abci::Store::new(dir).load_val_state(height)? {
             abci::store::Record::Valid(state) => Ok(state),
@@ -454,14 +419,14 @@ async fn fixed_origin(
     follow(f, c, commands, &x, &root, run).await
 }
 
-/// Land exactly `height` with the original lander (`--land-to`), then let own L1 finalize it.
+/// Land exactly `height` (`--land-to`), then let own L1 finalize it.
 async fn land(
     f: &ContractFixture,
     c: &ContractConsensus,
     commands: &Commands,
     height: u64,
 ) -> Result<()> {
-    commands.land_to(f, &c.cmt, height).await?;
+    commands.land_to(&c.cmt, height).await?;
     ensure!(f.checkpoint().await?.0 == height, "the exact landing ends at {height}");
     mine_l1_blocks(&f.anvil.provider, 4).await
 }
@@ -488,10 +453,8 @@ struct Fixture {
     rpc: u16,
 }
 
-/// Preserve node 0's independently committed stock state for the producer check, as
-/// docs/checkpoint-import.md describes: stop the node once it has committed `height`, copy its
-/// state DB to `out` and restart it. The node can commit further before it stops, so this returns
-/// the copy's own height x; the checkpoint it serves is s = x + 1 (DATA-5.4-8).
+/// Copy node 0's stock state DB once it commits `height`. Returns the copy's own height x, which
+/// can exceed `height`; it serves s = x + 1 (DATA-5.4-8).
 async fn capture_stock_state(c: &mut ContractConsensus, height: u64, out: &Path) -> Result<u64> {
     c.wait_for_height(height).await?;
     c.stop_node(0).await?;
@@ -500,8 +463,7 @@ async fn capture_stock_state(c: &mut ContractConsensus, height: u64, out: &Path)
     snapshot_height(out).await
 }
 
-/// The height x of the stopped stock state DB copied to `dir`
-/// (`etna-comet-import snapshot-height`).
+/// The height x of the stock state DB copied to `dir`.
 pub async fn snapshot_height(dir: &Path) -> Result<u64> {
     let helper = binary("ETNA_COMET_IMPORT_BIN", "etna-comet-import")?;
     let out = tokio::process::Command::new(helper)
@@ -515,7 +477,7 @@ pub async fn snapshot_height(dir: &Path) -> Result<u64> {
     report["last_block_height"].as_u64().context("stock snapshot height")
 }
 
-/// Copy only the stopped validator's state DB. The archive holds no key or HRS.
+/// Copy only the stopped validator's state DB: no key or HRS.
 pub fn copy_stock_state(home: &Path, out: &Path) -> Result<()> {
     let db = out.join("state.db");
     fs::create_dir_all(&db)?;
@@ -535,9 +497,8 @@ struct Export<'a> {
     stock: Option<&'a Path>,
 }
 
-/// The operator's own preparation, outside the importer, then `export`: replay `blocks` into a
-/// donor EL and copy its stopped datadir, write a full-node Comet config that peers with `peer`,
-/// and export the package at s. No old consensus or successor payload reaches the import.
+/// The operator's own preparation (donor EL replay, full-node config peering with `peer`), then
+/// `export` at s.
 #[allow(clippy::too_many_arguments)]
 async fn import_fixture(
     f: &ContractFixture,
@@ -565,7 +526,7 @@ async fn import_fixture(
         );
     }
     donor.stop().await?;
-    // A normal stop can leave reth's PID marker. Copy the dataset only after reaping the donor.
+    // A normal stop can leave reth's PID marker, so copy only the dataset.
     let source = base.join("offline-state");
     fs::create_dir_all(source.join("db"))?;
     for name in ["mdbx.dat", "database.version"] {
@@ -655,12 +616,10 @@ async fn status(base: &Path, root: &Path, tag: &str) -> Result<Value> {
     cli(base, tag, &["status".into(), "--root".into(), root.display().to_string()]).await
 }
 
-/// A file left in the stage of a killed import. No published store may contain it.
+/// A marker in a killed import's stage; no published store may contain it.
 const CRASH_LEFTOVER: &str = "left-by-killed-import";
 
-/// SIGKILL `import` mid-EL-install, after the Comet stores (DATA-5.4-5, ACC §7.6). The EL helper
-/// inherited the root lock and runs on. Once it exits, nothing is published, `status` reports the
-/// root interrupted, and a marker is left in the stage for the rerun to discard.
+/// SIGKILL `import` mid-EL-install (DATA-5.4-5). The EL helper inherits the root lock and runs on.
 async fn crash_mid_install(
     f: &ContractFixture,
     commands: &Commands,
@@ -701,7 +660,7 @@ async fn crash_mid_install(
     Ok(())
 }
 
-/// Whether nothing holds `ROOT/import.lock`: neither an import nor a helper that inherited it.
+/// Whether nothing, not even an inheriting helper, holds `ROOT/import.lock`.
 fn lock_free(root: &Path) -> Result<bool> {
     use std::os::fd::AsRawFd;
     let lock = fs::File::open(root.join("import.lock"))?;
@@ -792,13 +751,10 @@ impl Node {
     }
 }
 
-/// Stock Comet on `ready/comet` through the full-node launcher, as on any other store. The
-/// launcher checks the executable against the deployment manifest (CONS-3.1-1): without an
-/// explicit `ETNA_COMET_MANIFEST`, a host without the official executable uses the test manifest
-/// `script/build_stock_comet.sh` wrote for its source build, as for the validator supervisor.
+/// Stock Comet on `ready/comet` through the full-node launcher. Without `ETNA_COMET_MANIFEST`,
+/// the launcher's manifest check (CONS-3.1-1) uses the test manifest of the source build.
 fn full_node(x: &Fixture, root: &Path, label: &str) -> Result<Process> {
-    // The import installs no node key, and stock Comet would generate a fresh one that no
-    // validator lists as an inbound peer. The full node holds the key every validator lists.
+    // The import installs no node key; a fresh one would be no validator's listed inbound peer.
     let key = root.join("ready/comet/config/node_key.json");
     if !key.exists() {
         super::recovery::write_private(
@@ -832,8 +788,7 @@ struct Follow {
     restart: bool,
 }
 
-/// Run a published root as an ordinary node. Comet syncs from s + 1 over stock P2P, the EL serves
-/// each block, and the app reaches Ready trust at the target (DATA-5.4-6, SYNC-9).
+/// Run a published root as an ordinary node up to Ready trust (DATA-5.4-6, SYNC-9).
 async fn follow(
     f: &ContractFixture,
     c: &ContractConsensus,
@@ -865,7 +820,6 @@ async fn follow(
         node.stop().await?;
         node = Node::start(f, commands, x, root, "restarted").await?;
         comet = full_node(x, root, "restarted-comet")?;
-        // Ready again: the app checked the floor at startup, before it answered Comet.
         trusted(&rpc, &mut comet, &mut node, generation, floor, target).await?;
         let reader =
             rpc::client::connect_http_with_timeout(node.http.clone(), Duration::from_secs(5));
@@ -884,7 +838,6 @@ async fn follow(
     Ok(())
 }
 
-/// Wait until the app reports Ready trust at the target, with its generation and floor.
 async fn trusted(
     rpc: &CmtClient,
     comet: &mut Process,
@@ -912,8 +865,7 @@ async fn trusted(
     .context("the imported node never reached Ready trust at the target")?
 }
 
-/// Stock v0.40 can race PopRequest on shutdown during active blocksync: wait for the consensus
-/// handover before stopping Comet.
+/// Stock v0.40 can race PopRequest on shutdown during blocksync: wait for the handover first.
 async fn handover(rpc: &CmtClient, comet: &mut Process) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(120), async {
         loop {
@@ -945,8 +897,7 @@ async fn older_follow(
         .context("source HRS")?
         .parse::<u64>()?;
     let ready = root.join("ready");
-    // The import installs no node key. The validator keeps its own, the node ID the other
-    // validators list as an inbound peer; a fresh one generated by stock Comet would be refused.
+    // The import installs no node key; peers accept only the validator's own.
     super::recovery::write_private(
         &ready.join("comet/config/node_key.json"),
         fs::read(c.comet_home(0).join("config/node_key.json"))?,
@@ -955,8 +906,7 @@ async fn older_follow(
     let hrs = test_harness::signer_hrs(&dir, &chain);
     let mut node = Node::start(f, commands, x, root, "older").await?;
     ensure!(fs::read(&hrs)? == original.0);
-    // The same chain_id keeps its one HRS state: the imported stores run the same signer
-    // configuration as before the import (DATA-5.4-7, RECOV-8.2-1).
+    // Same chain_id, same HRS state (DATA-5.4-7, RECOV-8.2-1).
     let mut command =
         test_harness::supervisor_command(&ready.join("comet"), &ready.join("app"), &dir, &chain)?;
     command
@@ -1012,7 +962,6 @@ async fn older_follow(
         later_round |= r > 0;
     }
     ensure!(later_round, "stock differential includes a genuine later-round proposer");
-    // Both nodes recompute the same validator state at every committed height.
     let val_state = |dir: PathBuf| match abci::Store::new(dir).load_val_state(new_height)? {
         abci::store::Record::Valid(state) => Ok(state),
         other => Err(anyhow::anyhow!("no validator state at {new_height}: {other:?}")),
@@ -1023,8 +972,7 @@ async fn older_follow(
         .context("imported HRS")?
         .parse::<u64>()?;
     ensure!(hrs >= new_height && new_height > old_height);
-    // The signer authorizes on the app's Ready phase for its session and chain alone
-    // (SYNC-9-10); the target and head comparison is app-side (SYNC-9-5), checked above.
+    // The signer checks only phase, session and chain (SYNC-9-10); targets are app-side.
     ensure!(
         supervisor
             .output()
@@ -1032,8 +980,8 @@ async fn older_follow(
             .any(|l| l.contains("checkpoint_trust_authorized") && l.contains("session=")),
         "private signer authorization"
     );
-    let (http, auth) = c.execution_endpoints(1, &f.l2);
-    let mut lander = commands.lander_with_execution(f, &rpc, &http, &auth)?;
+    let (http, _) = c.execution_endpoints(1, &f.l2);
+    let mut lander = commands.start_lander(&rpc, &http)?;
     wait_checkpoint(f, &mut lander, new_height).await?;
     lander.stop().await?;
     let (landed, hash) = f.checkpoint().await?;
@@ -1084,8 +1032,7 @@ async fn fullnode_template(
     Ok((template, proxy, rp))
 }
 
-/// Preserve real recovery validator-state preimages independently of the live runtime's prune
-/// floor.
+/// Archive recovery validator-state preimages past the runtime's prune floor.
 pub fn enable_recovery_archive(commands: &mut Commands) -> Result<()> {
     let archive = commands.dir.path().canonicalize()?.join("val-state-archive");
     fs::create_dir(&archive)?;
@@ -1093,10 +1040,8 @@ pub fn enable_recovery_archive(commands: &mut Commands) -> Result<()> {
     Ok(())
 }
 
-/// Import a delayed generation-one full node at the fixed recovery origin (s = 6: no app state,
-/// InitChain builds it, DATA-5.4-1 and RECOV-8.4) and at the later landing `landed`, the height
-/// after the `stock` snapshot (an ordinary import). The operator's independent donor replay is
-/// outside the importer.
+/// Import a generation-one full node at the recovery origin s = 6 (DATA-5.4-1, RECOV-8.4) and at
+/// `landed`, the height after the `stock` snapshot.
 pub async fn recovered(
     f: &ContractFixture,
     c: &ContractConsensus,
@@ -1131,7 +1076,7 @@ pub async fn recovered(
     for s in [6, landed] {
         let base = parent.join(format!("g1-cp-{s}"));
         fs::create_dir(&base)?;
-        // The recovered Comet starts at 7; the original blocks up to the origin come from `old`.
+        // The recovered Comet starts at 7.
         let mut blocks = old.to_vec();
         for h in 7..=s {
             blocks.push(c.cmt.envelope(h).await?.block);
@@ -1180,5 +1125,3 @@ pub async fn recovered(
 }
 
 mod long_fence;
-
-mod forced;

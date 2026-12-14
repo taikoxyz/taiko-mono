@@ -59,10 +59,6 @@ impl Subcommand for AbciSubCommand {
     }
 
     /// Connects to the EL and L1, loads the app state and serves the app.
-    ///
-    /// In order: logs and metrics; the L2 chain id from `--l2.http`; the chain parameters for it;
-    /// the Engine API client and its capability check; the L1 execution provider (`--l1.http`);
-    /// the app over the state in `--data-dir`; the ABCI server on `--abci.addr`.
     async fn run(&self) -> Result<()> {
         self.init_logs()?;
 
@@ -77,10 +73,7 @@ impl AbciSubCommand {
     pub(super) async fn serve_app(&self, origin: Option<SwitchOrigin>) -> Result<()> {
         let common = &self.common_flags;
         let flags = &self.abci_flags;
-        let _ownership = abci::ownership::ComponentLease::standalone(
-            abci::ownership::ComponentRole::App,
-            &flags.data_dir,
-        )?;
+        let _ownership = abci::ownership::ComponentLease::standalone(&flags.data_dir)?;
         let chain_id = l2_chain_id(&common.l2_http_endpoint).await?;
         let (mut params, expected_l1) = load_chain_params(chain_id, flags.chain_config.as_deref())?;
         super::bind_l1_chain_id(
@@ -97,8 +90,7 @@ impl AbciSubCommand {
             opts.engine_timeout,
         )?;
         engine.check_capabilities().await?;
-        // A fallback key list read has the longest deadline of any L1 read
-        // (`list_read_timeout`, at least `l1_timeout`); the transport must not cut it short.
+        // The transport must not cut the longest L1 read (`list_read_timeout`) short.
         let l1 = RpcL1Source::new(connect_http_with_timeout(
             common.l1_http_endpoint.clone(),
             http_timeout_for(opts.list_read_timeout()),

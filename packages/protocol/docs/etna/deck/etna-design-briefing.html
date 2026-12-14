@@ -413,7 +413,7 @@
             <div class="tag">Etna</div>
             <ul class="pts">
               <li>The spec calls it "a PoS-sequenced validity rollup, not a based rollup".</li>
-              <li>A committee of TAIKO stakers runs stock CometBFT v0.40.0. The engine is not forked.</li>
+              <li>A committee of TAIKO stakers runs stock CometBFT v0.40.1. The engine is not forked.</li>
               <li>CometBFT's mempool is off. Transactions travel over the EL's devp2p and the proposer's EL picks them.</li>
               <li>Each CometBFT block carries one envelope. Its height is the EL block number. The target interval is about 4 s.</li>
               <li>Ethereum provides blobs for data, proof verification, settlement and the bridge's anchor.</li>
@@ -541,7 +541,7 @@
       <div class="body etna">
         <div class="cols">
           <ul class="pts">
-            <li>CometBFT v0.40.0 runs in its own process and drives the application over an ABCI++ socket. Proposer selection, timeouts and locking are stock.</li>
+            <li>CometBFT v0.40.1 runs in its own process and drives the application over an ABCI++ socket. Proposer selection, timeouts and locking are stock.</li>
             <li>Keys are <code>secp256k1eth</code>. Sign-bytes are hashed with keccak256, and the validator address is an Ethereum address, so L1 can check any vote with <code>ecrecover</code>.</li>
             <li>The chain id binds the deployment and the recovery generation.</li>
             <li>Consensus starts at S + 1. Each block's <code>Data.Txs</code> holds exactly one item, the envelope.</li>

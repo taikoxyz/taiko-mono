@@ -60,8 +60,7 @@ func run(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(report)
 }
 
-// snapshotHeight prints, as one JSON line, the height x of the committed state in a stopped
-// stock state snapshot; the export it can serve is the one at checkpoint x + 1.
+// snapshotHeight prints the committed height x of a stopped stock state snapshot as JSON.
 func snapshotHeight(args []string) error {
 	flags := flag.NewFlagSet("snapshot-height", flag.ContinueOnError)
 	dir := flags.String("comet-state-dir", "", "offline snapshot directory containing the stock state.db")
@@ -116,8 +115,7 @@ func verifyExport(args []string) error {
 	})
 }
 
-// exportFirstBlock prints, as one blocks.jsonl line, the certified first block of a stopped
-// node's generation: the original block, its own-height commit and the genesis validators.
+// exportFirstBlock prints a stopped node's certified first generation block as a blocks.jsonl line.
 func exportFirstBlock(args []string) error {
 	flags := flag.NewFlagSet("export-first-block", flag.ContinueOnError)
 	home := flags.String("home", "", "stopped stock home holding the generation's first block")

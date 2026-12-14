@@ -6,14 +6,12 @@ use super::{Record, SegmentLog, Store, StoreError};
 use crate::envelope::ExecutionBlock;
 
 impl Store {
-    /// The segment log of the finalized execution blocks, each its exact RLP:
-    /// `execution-block-<f>.log`.
+    /// The segment log of the finalized execution blocks' exact RLP.
     pub(crate) fn execution_blocks(&self) -> SegmentLog {
         self.log("execution-block", StoreError::ExecutionConflict)
     }
 
-    /// Reads one checksummed RLP block, rejecting trailing bytes and another height.
-    /// Missing or corrupt auxiliary data is unavailable, never a new source of chain authority.
+    /// Reads one RLP block. Missing or corrupt data is unavailable, never chain authority.
     pub(crate) fn load_execution_block(
         &self,
         height: u64,
@@ -30,16 +28,13 @@ impl Store {
         }))
     }
 
-    /// Fsyncs the finalized block before its AppState can be published. Equal crash replays
-    /// succeed; another valid body at that height is an integrity failure. A corrupt record is
-    /// superseded.
+    /// Durably records the finalized block before its AppState can be published.
     pub(crate) fn save_execution_block(&self, block: &ExecutionBlock) -> Result<(), StoreError> {
         self.execution_blocks().append(block.header.number, &alloy_rlp::encode(block))
     }
 
-    /// Deletes the execution segments wholly below `floor`, the committed anchor's checkpoint,
-    /// and returns how many files it removed. Re-feeding a lost suffix that reaches below it
-    /// then finds its bodies missing: unavailable data, never a halt.
+    /// Deletes the execution segments wholly below `floor`; bodies needed below it later are
+    /// unavailable data, never a halt.
     pub(crate) fn prune_execution_blocks(&self, floor: u64) -> Result<usize, StoreError> {
         self.execution_blocks().prune_below(floor)
     }

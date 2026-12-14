@@ -10,8 +10,7 @@ use crate::{
 };
 use alloy_primitives::B256;
 
-/// The recovery genesis document of `w` over `fx`'s deployment: its validators are the keys of
-/// the fixture's origin fallback key list, each at power 1.
+/// The recovery genesis document of `w`, its validators the origin fallback keys at power 1.
 pub(super) fn document(fx: &Fixture, w: &RecoveryWitness) -> GenesisDoc {
     let origin = verify_recovery_witness(w, &fx.params).unwrap();
     let keys = recovery_fallback_keys();
@@ -54,10 +53,9 @@ async fn recovery_init_preserves_guarded_signer_session_on_first_and_replayed_ha
     assert_eq!(app.trust.snapshot().session_id, first.session_id);
     app.refresh_trust().await.unwrap();
     assert!(app.trust.snapshot().is_ready());
-    // SYNC-9-5 5.e/5.i: while the latest checkpoint is the origin c, its EL hash alone is
-    // compared; this node joined through the genesis path and holds no Comet block at c.
+    // SYNC-9-5 5.e/5.i: at the origin c only the EL hash is compared; no Comet block exists.
     assert_eq!(app.store.load_comet_hash(6).unwrap(), None);
-    // SYNC-9-10 10.g: before the generation's first commit only initial_height c + 1 is eligible.
+    // SYNC-9-10 10.g
     assert_eq!(app.trust.snapshot().eligible_height, Some(7));
     // Stock Comet replays InitChain while app Info still reports zero at the origin.
     let rearmed = app.trust.begin_session();
@@ -120,7 +118,6 @@ async fn recovery_init_preserves_stock_zero_height_handshake() {
     assert_eq!(app.state().unwrap().anchor.number, 64);
     assert_eq!(app.state().unwrap().last_comet_hash, B256::ZERO);
     assert_eq!(app.state().unwrap().genesis, fx.genesis);
-    // CometBFT starts the generation from the origin fallback keys at the origin height.
     let origin = verify_recovery_witness(&w, &fx.params).unwrap();
     let genesis_vals = crate::valstate::ValState::genesis(
         origin.height,
@@ -128,7 +125,6 @@ async fn recovery_init_preserves_stock_zero_height_handshake() {
     )
     .unwrap();
     assert_eq!(app.state().unwrap().val_state, genesis_vals);
-    // appHash(c): ELHash(c) with the origin keys' genesis validator state.
     let expected = crate::valstate::app_hash(w.el_header.hash_slow(), genesis_vals.hash());
     assert_eq!(response.app_hash.as_bytes(), expected.as_slice());
     drop(app);
@@ -139,8 +135,6 @@ async fn recovery_init_preserves_stock_zero_height_handshake() {
     assert_eq!(init_chain(&mut app, request(&doc)).await.unwrap(), response);
     let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
     inbox.recovery_generation = 1;
-    inbox.forced_inclusion_head = 3;
-    inbox.forced_inclusion_tail = 3;
     fx.advance_l1(app.l1(), 111, &inbox);
     let env = propose(&mut app).await;
     assert!(env.anchor.as_ref().unwrap().l1_header.number() >= 100);
@@ -210,10 +204,8 @@ pub(super) fn checkpoint(
     checkpoint_at(fx, l1, w, 120, height, hashes, generation);
 }
 
-/// Changes only the current observation, at the L1 block `number` it makes final; immutable R
-/// evidence stays intact. The checkpoint `height` gets the EL hash `hash`, and a `height` above
-/// the origin a three-word landing record with the EL and Comet hashes `[hash, comet]`; at the
-/// origin the retained record stays.
+/// Finalizes L1 block `number` with a checkpoint at `height`, leaving the R evidence intact; a
+/// `height` above the origin also gets a landing record of `[hash, comet]`.
 pub(super) fn checkpoint_at(
     fx: &Fixture,
     l1: &MockL1,
@@ -233,15 +225,10 @@ pub(super) fn checkpoint_at(
         (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(height)),
         (inbox::slot(inbox::LAST_CHECKPOINT_HASH), hash.into()),
         (inbox::slot(inbox::RECOVERY_GENERATION), U256::from(generation)),
-        (
-            inbox::slot(inbox::FORCED_INCLUSION_HEAD_TAIL),
-            U256::from(if w.el_header.number == 0 { 0 } else { 3 }) *
-                ((U256::from(1) << 48) + U256::from(1)),
-        ),
     ]);
     if height > w.el_header.number {
         words.extend(inbox::landing_record_slots(height).into_iter().zip([
-            U256::from(w.el_header.number) | (U256::from(generation) << 48) | (U256::from(3) << 96),
+            U256::from(w.el_header.number) | (U256::from(generation) << 48),
             hash.into(),
             comet.into(),
         ]));
@@ -267,8 +254,7 @@ async fn recovery_init_origin_trust_uses_retained_boundary_without_fabricating_c
     assert!(app.trust.snapshot().is_ready());
     assert_eq!(app.store.load_comet_hash(6).unwrap(), None);
     assert_eq!(app.state().unwrap().last_comet_hash, B256::ZERO);
-    // A later generation in the own finalized view revokes the running node's trust and the
-    // process keeps running (RECOV-8-15).
+    // RECOV-8-15
     checkpoint_at(&fx, app.l1(), &w, 121, 6, retained(&w), 2);
     app.refresh_trust().await.expect("a revocation keeps the process running");
     assert!(!app.trust.snapshot().is_ready());
@@ -309,7 +295,7 @@ async fn recovery_init_future_target_requires_replay_and_both_committed_hashes()
     );
     init_chain(&mut replay, request(&document(&fx, &w))).await.unwrap();
     checkpoint(&fx, replay.l1(), &w, 12, [target_hash, target_comet], 1);
-    // Move changed target to 121 and restore the immutable block-120 anchor.
+    // Move the new target to 121 and restore the block-120 anchor.
     let current_state = replay.l1().state().states[&120].clone();
     replay
         .l1()
@@ -398,9 +384,8 @@ async fn recovery_init_rejects_changed_domain_time_validators_and_config() {
     }
 }
 
-/// Runs a recovery InitChain whose request's validators `edit` changed and asserts that it is
-/// refused as a validator mismatch with trust closed, before the bootstrap sidecar or any state
-/// is stored.
+/// Asserts that a recovery InitChain with validators changed by `edit` is refused before
+/// anything is stored.
 async fn assert_validators_refused(edit: impl FnOnce(&mut Vec<crate::wire::ValidatorUpdate>)) {
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
     let mut req = request(&document(&fx, &w));
@@ -415,7 +400,6 @@ async fn assert_validators_refused(edit: impl FnOnce(&mut Vec<crate::wire::Valid
     assert!(!app.trust.snapshot().is_ready());
 }
 
-/// A key of the origin list at power 2.
 #[tokio::test]
 async fn recovery_init_chain_refuses_power_two() {
     assert_validators_refused(|validators| {
@@ -424,7 +408,6 @@ async fn recovery_init_chain_refuses_power_two() {
     .await;
 }
 
-/// The origin list without one of its keys.
 #[tokio::test]
 async fn recovery_init_chain_refuses_a_missing_key() {
     assert_validators_refused(|validators| {
@@ -433,7 +416,6 @@ async fn recovery_init_chain_refuses_a_missing_key() {
     .await;
 }
 
-/// The origin list with a key it does not hold.
 #[tokio::test]
 async fn recovery_init_chain_refuses_an_extra_key() {
     assert_validators_refused(|validators| {
@@ -445,7 +427,6 @@ async fn recovery_init_chain_refuses_an_extra_key() {
     .await;
 }
 
-/// Another valid list, at power 1, whose hash the origin record does not hold.
 #[tokio::test]
 async fn recovery_init_chain_refuses_a_list_with_another_hash() {
     let other = fallback_list(&[3, 4]);
@@ -463,10 +444,7 @@ async fn recovery_init_chain_refuses_a_list_with_another_hash() {
     .await;
 }
 
-/// A node without archive state at R cannot answer `getFallbackKeys()` there, so a list stored
-/// long before R comes only from its logs, found many bounded log queries below R. Each L1 read
-/// has its own deadline and the acquisition none: InitChain completes on the origin keys,
-/// although the scan takes far longer than one read's deadline.
+/// Without archive state the list comes from logs; each read has a deadline, the scan none.
 #[tokio::test(start_paused = true)]
 async fn recovery_init_obtains_an_old_origin_list_from_logs_far_below_r() {
     use crate::{
@@ -506,9 +484,7 @@ async fn recovery_init_obtains_an_old_origin_list_from_logs_far_below_r() {
     assert_eq!(app.store.load_recovery_bootstrap().unwrap().unwrap().fallback_keys, keys);
 }
 
-/// A list read that outlasts its deadline is missing data, never an acceptance: InitChain stays
-/// pending with trust closed and nothing stored, and completes on the origin keys once the own
-/// L1 answers in time.
+/// A timed-out list read is missing data, never an acceptance.
 #[tokio::test(start_paused = true)]
 async fn recovery_init_waits_while_a_list_read_times_out() {
     use crate::{fallback::FALLBACK_KEYS_UPDATED, l1::L1Error, test_utils::recovery_fixture_at};
@@ -543,10 +519,7 @@ async fn recovery_init_waits_while_a_list_read_times_out() {
     assert_eq!(app.state().unwrap().fallback_keys.get(&keys.hash()), Some(&keys));
 }
 
-/// A recovery discards every validator update the old generation returned that had not taken
-/// effect: whatever the old generation's last heights returned, c + 1 and c + 2
-/// are signed by the origin record's fallback keys, each at power 1, and the generation's own
-/// records recompute that set.
+/// The origin fallback keys sign c + 1 and c + 2 whatever the old generation returned.
 #[tokio::test]
 async fn old_generation_updates_are_discarded() {
     use super::proposal::{decide, judge, propose};
@@ -554,8 +527,7 @@ async fn old_generation_updates_are_discarded() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
     let dir = tempfile::tempdir().unwrap();
-    // The old generation left its own state below c, and its FinalizeBlock of c - 1 and c
-    // returned updates for c + 1 and c + 2.
+    // Old-generation updates for c + 1 and c + 2.
     let store = Store::new(dir.path().into());
     store.save_val_state(&ValState::genesis(5, &[(test_key(9), 4)]).unwrap()).unwrap();
     store.save_val_updates(5, &[(test_key(9), 4), (test_key(1), 0)]).unwrap();
@@ -565,7 +537,6 @@ async fn old_generation_updates_are_discarded() {
     init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
     let origin = ValState::genesis(6, &recovery_fallback_keys().validator_set()).unwrap();
     let state = app.state().unwrap();
-    // After c, `current` signs c + 1 and `next` signs c + 2.
     assert_eq!(state.val_state, origin);
     assert_eq!(state.val_state.next.members(), origin.current.members());
     for height in [7, 8] {
@@ -615,7 +586,7 @@ async fn recovery_init_restart_rejects_missing_mixed_or_tampered_bootstrap_sidec
                 if case == 4 {
                     state.parent.base_fee += 1;
                 } else {
-                    state.forced_cursor += 1;
+                    state.max_anchor_age += 1;
                 }
                 store.save(&state).unwrap();
             }
@@ -690,9 +661,7 @@ async fn recovery_init_waits_on_the_same_request_for_historical_evidence() {
     assert!(!trust.snapshot().is_ready());
 }
 
-/// An own EL that answers the origin-state probe with a block that does not hash to c's hash
-/// contradicts itself: recovery InitChain halts with durable fatal evidence (SYNC-9-7), instead
-/// of failing the request as an ordinary error.
+/// SYNC-9-7: a self-contradicting EL leaves durable fatal evidence, not an ordinary error.
 #[tokio::test]
 async fn recovery_init_halts_when_the_el_serves_another_block_for_the_origin() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
@@ -713,10 +682,8 @@ async fn recovery_init_halts_when_the_el_serves_another_block_for_the_origin() {
     assert!(app.store.load().unwrap().is_none());
 }
 
-/// An EL that lost c's state after `prepare` (pruned, or replaced by another EL serving the same
-/// headers) is missing data (SYNC-9-7): InitChain stays pending with trust closed and stores
-/// nothing, instead of reporting Ready and halting on the first execution, and completes once
-/// the EL serves that state again.
+/// SYNC-9-7: c's state lost after `prepare` is missing data, so InitChain waits rather than
+/// reporting Ready and halting on the first execution.
 #[tokio::test]
 async fn recovery_init_waits_with_trust_closed_until_the_el_serves_origin_state() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
@@ -750,11 +717,7 @@ async fn recovery_init_waits_with_trust_closed_until_the_el_serves_origin_state(
     assert_eq!(app.store.load().unwrap().unwrap().last_height, 6);
 }
 
-/// A node whose EL holds its own blocks from c - 1 on, where L1 settled other ones (vector 7.l
-/// of RECOV-8.1-7), takes the settled block at c in place of its own. InitChain points the EL
-/// at c's authenticated hash and, while the EL lacks that block, waits with trust closed and
-/// stores nothing (SYNC-9-7) instead of halting. Once the EL has synced the settled blocks
-/// from a peer, InitChain completes on them and the origin's checkpoint trust opens.
+/// RECOV-8.1-7 7.l, SYNC-9-7: InitChain points the EL at c's hash and waits until it syncs.
 #[tokio::test]
 async fn recovery_init_takes_the_settled_block_at_c_in_place_of_its_own() {
     use alloy_consensus::Header;
@@ -796,7 +759,6 @@ async fn recovery_init_takes_the_settled_block_at_c_in_place_of_its_own() {
     );
     let pointed = EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized: B256::ZERO };
     assert!(app.engine.calls().contains(&pointed), "{:?}", app.engine.calls());
-    // The EL syncs the settled blocks from a peer that holds them.
     app.engine.state().backfill.extend(settled.iter().map(|h| (h.number, h.clone())));
     let result = tokio::time::timeout(Duration::from_secs(3), init_chain(&mut app, req))
         .await
@@ -811,10 +773,7 @@ async fn recovery_init_takes_the_settled_block_at_c_in_place_of_its_own() {
     assert!(trust.snapshot().is_ready());
 }
 
-/// An EL that answers a request for c's authenticated hash or height with another block still
-/// contradicts itself (SYNC-9-7): one that accepts c's hash and keeps serving its own block at
-/// c, or answers the read of c with a header of another height or one that does not hash to the
-/// hash it reports. Recovery InitChain halts with fatal evidence and stores nothing.
+/// SYNC-9-7: these are contradictions, not missing data.
 #[tokio::test]
 async fn recovery_init_halts_when_the_el_answers_c_with_another_block() {
     use alloy_consensus::Header;
@@ -953,8 +912,7 @@ async fn recovered_trust_summary_uses_verified_recovery_header() {
     );
 }
 
-/// The state InitChain persists for [`recovery_fixture`]'s generation 1 at its origin c = 6,
-/// with the authenticated old anchor that c inherited.
+/// The state InitChain persists for [`recovery_fixture`]'s generation 1 at c = 6.
 fn recovered_state() -> (Fixture, crate::store::AppState) {
     use crate::{l1::verify_anchor_witness, valstate::ValState};
     let (fx, l1, _, witness) = recovery_fixture(1, 6, 1);
@@ -967,17 +925,14 @@ fn recovered_state() -> (Fixture, crate::store::AppState) {
     state.last_height = 6;
     state.parent.number = 6;
     state.parent.hash = origin.el_hash;
-    state.forced_cursor = origin.forced_cursor;
     state.val_state = ValState::genesis(origin.height, &keys.validator_set()).unwrap();
     state.fallback_keys = [(keys.hash(), keys)].into();
-    state.timing = origin.timing;
+    state.max_anchor_age = origin.max_anchor_age;
     state.recovery = Some(origin);
     (fx, state)
 }
 
-/// The stored state has one schema, the recovery origin alone distinguishes generation zero
-/// from a recovery generation, and a recovery generation holds its origin fallback key list
-/// under the hash the origin record holds.
+/// Only the recovery origin distinguishes generation zero from a recovery generation.
 #[test]
 fn stored_state_has_one_schema_and_a_consistent_recovery_origin() {
     use crate::store::{STATE_FILE, STATE_SCHEMA_VERSION};
@@ -997,7 +952,7 @@ fn stored_state_has_one_schema_and_a_consistent_recovery_origin() {
         let store = Store::new(dir.path().into());
         store.save(state).unwrap();
         let on_disk = std::fs::read(dir.path().join(STATE_FILE)).unwrap();
-        // The key is always written: `null` at generation zero, the origin after recovery.
+        // The key is always written, `null` at generation zero.
         let json: serde_json::Value = serde_json::from_slice(&on_disk).unwrap();
         assert!(json.as_object().unwrap().contains_key("recovery"));
         assert_eq!(json["recovery"].is_null(), state.recovery.is_none());
@@ -1015,34 +970,28 @@ fn stored_state_has_one_schema_and_a_consistent_recovery_origin() {
     let mut mismatched = recovered.clone();
     mismatched.recovery.as_mut().unwrap().generation = 2;
     assert!(check(&mismatched).is_err());
-    // Without its origin list, or with a list under another hash than its own.
     let mut without = recovered.clone();
     without.fallback_keys.clear();
     assert!(check(&without).is_err());
     let mut misfiled = recovered.clone();
     misfiled.fallback_keys.insert(B256::repeat_byte(0x99), fallback_list(&[3]));
     assert!(check(&misfiled).is_err());
-    // A recovery generation is checked with its own origin record's forced inclusion delay and
-    // maximum anchor age, never generation 0's, and every generation's pair keeps the bounds.
-    assert_eq!(recovered.timing, crate::test_utils::recovery_timing());
-    assert_ne!(recovered.timing, genesis.timing);
+    // A recovery generation keeps its own maximum anchor age, within the bounds.
+    assert_eq!(recovered.max_anchor_age, crate::test_utils::RECOVERY_MAX_ANCHOR_AGE);
+    assert_ne!(recovered.max_anchor_age, genesis.max_anchor_age);
     let mut generation_zeros = recovered.clone();
-    generation_zeros.timing = genesis.timing;
+    generation_zeros.max_anchor_age = genesis.max_anchor_age;
     assert!(check(&generation_zeros).is_err());
-    for timing in [
-        crate::types::GenerationTiming { forced_inclusion_delay: 0, max_anchor_age: 7_200 },
-        crate::types::GenerationTiming { forced_inclusion_delay: 1, max_anchor_age: 1_151 },
-    ] {
+    for age in [0, 1_151, crate::UINT48_MAX + 1] {
         let mut out_of_bounds = genesis.clone();
-        out_of_bounds.timing = timing;
-        assert!(check(&out_of_bounds).is_err(), "{timing:?}");
+        out_of_bounds.max_anchor_age = age;
+        assert!(check(&out_of_bounds).is_err(), "{age:?}");
     }
 }
 
-/// The recovered generation's first block carries an anchor witness, at or after R.
 #[test]
 fn recovery_first_block_requires_a_witness_at_or_after_r() {
-    use crate::app::validate::{self, Rejection, WitnessKind};
+    use crate::app::validate::{self, Rejection};
     let (fx, state) = recovered_state();
     let no_witness = validate::Candidate {
         anchor: None,
@@ -1052,7 +1001,7 @@ fn recovery_first_block_requires_a_witness_at_or_after_r() {
     assert_eq!(
         validate::check_candidate_anchor(&state.chain_context(), &fx.params, 7, &no_witness)
             .unwrap_err(),
-        Rejection::MissingWitness(WitnessKind::Anchor)
+        Rejection::MissingAnchorWitness
     );
     let old_witness = fx.anchor_witness(&fx.l1(), 64);
     let old_anchor = validate::Candidate { anchor: Some(&old_witness), ..no_witness };
@@ -1066,10 +1015,7 @@ fn recovery_first_block_requires_a_witness_at_or_after_r() {
     );
 }
 
-/// The checkpoint trust worker follows the committed EL ancestry down to the target and halts on
-/// a header above the recovery origin that names another generation. It reads only the 13-byte
-/// prefix of each header's `extraData`, so a header of a later ruleset, whose bytes after the
-/// prefix differ from ruleset 0's, passes when its generation is the chain's.
+/// The trust worker halts only on another generation; later-ruleset bytes are not read.
 #[tokio::test]
 async fn trust_reads_only_the_extra_data_prefix_of_headers_above_the_recovery_origin() {
     use crate::rules::{ExtraData, encode_extra_data};
@@ -1115,14 +1061,13 @@ async fn trust_reads_only_the_extra_data_prefix_of_headers_above_the_recovery_or
     }
 }
 
-/// A recovery generation's blocks are held to its own origin record's maximum anchor age
-/// (5400 s), not generation 0's (7200 s): after the generation's first block, an anchor 5400 s
-/// older than the block passes and one 5401 s older, which generation 0's value would admit, is
-/// refused.
+/// Its own 5400 s, not generation 0's 7200 s.
 #[tokio::test]
 async fn recovery_generation_blocks_use_its_own_maximum_anchor_age() {
     use super::proposal::{decide, hand_envelope, judge, propose, set_anchor_age, validate};
-    use crate::{app::validate::Rejection, rules::RuleViolation, test_utils::recovery_timing};
+    use crate::{
+        app::validate::Rejection, rules::RuleViolation, test_utils::RECOVERY_MAX_ANCHOR_AGE,
+    };
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
     let dir = tempfile::tempdir().unwrap();
     let mut app =
@@ -1130,17 +1075,15 @@ async fn recovery_generation_blocks_use_its_own_maximum_anchor_age() {
     init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
     let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
     inbox.recovery_generation = 1;
-    inbox.forced_inclusion_head = 3;
-    inbox.forced_inclusion_tail = 3;
     fx.advance_l1(app.l1(), 111, &inbox);
     let env = propose(&mut app).await;
     let (accepted, req) = judge(&mut app, &env).await;
     assert_eq!(accepted, response::ProcessProposal::Accept);
     decide(&mut app, &req).await;
 
-    let max = recovery_timing().max_anchor_age;
-    assert!(max < fx.timing.max_anchor_age);
-    assert_eq!(app.state().unwrap().chain_context().timing.max_anchor_age, max);
+    let max = RECOVERY_MAX_ANCHOR_AGE;
+    assert!(max < fx.max_anchor_age);
+    assert_eq!(app.state().unwrap().chain_context().max_anchor_age, max);
     set_anchor_age(&mut app, max);
     validate(&app, &hand_envelope(&app, None)).unwrap();
     set_anchor_age(&mut app, max + 1);

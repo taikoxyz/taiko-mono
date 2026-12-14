@@ -25,8 +25,7 @@ type publicIdentity struct {
 	Address   string `json:"address"`
 }
 
-// loadNativeKey uses the stock FilePV codec, including its scalar/point validation.
-// Reject inconsistent metadata instead of silently replacing its public identity.
+// loadNativeKey decodes a stock FilePV key and refuses inconsistent public metadata.
 func loadNativeKey(path string) (secp256k1eth.PrivKey, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -47,8 +46,7 @@ func loadNativeKey(path string) (secp256k1eth.PrivKey, error) {
 	return native, nil
 }
 
-// keygen creates a new registered or fallback key only. It encodes the stock FilePV key, but
-// never uses Save's replace-existing semantics. HRS state is created per chain_id by init-state.
+// keygen exclusively creates a new FilePV key, never via stock Save, which replaces files.
 func keygen(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("keygen", flag.ContinueOnError)
 	keyPath := flags.String("priv-key", "", "new FilePV private key path (must not exist)")
@@ -58,7 +56,6 @@ func keygen(args []string, out io.Writer) error {
 	if *keyPath == "" || flags.NArg() != 0 {
 		return errors.New("keygen requires --priv-key only")
 	}
-	// The state path is never written: only the key is saved.
 	pv := privval.NewFilePV(secp256k1eth.GenPrivKey(), *keyPath, "")
 	keyBytes, err := cmtjson.MarshalIndent(pv.Key, "", "  ")
 	if err != nil {
@@ -70,9 +67,7 @@ func keygen(args []string, out io.Writer) error {
 	return json.NewEncoder(out).Encode(publicIdentity{"0x" + hex.EncodeToString(pv.Key.PubKey.Bytes()), "0x" + hex.EncodeToString(pv.Key.Address)})
 }
 
-// createKeyFile exclusively creates the key, durably. Any failure removes only the file this
-// invocation created; an existing file or symlink is never overwritten. The parent must
-// already exist in private storage.
+// createKeyFile exclusively and durably creates the key; a failure removes only this file.
 func createKeyFile(keyPath string, keyBytes []byte) (err error) {
 	file, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -114,10 +109,8 @@ func addressWord(address string) ([]byte, error) {
 	return append(make([]byte, 12), raw...), nil
 }
 
-// registrationPreimage returns 0x1901 || domainSeparator || structHash, matching the L2
-// EtnaStaking contract's registerDigest: the EIP-712 domain is name "EtnaStaking", version "1",
-// the L2 chain ID and the staking proxy, so the proof binds the L2 chain, the staking contract
-// and the owner. Stock Sign hashes this exactly once.
+// registrationPreimage returns the EIP-712 preimage that must match EtnaStaking's
+// registerDigest; stock Sign hashes it exactly once.
 func registrationPreimage(owner, staking, chain string) ([]byte, error) {
 	ownerWord, err := addressWord(owner)
 	if err != nil {
@@ -143,8 +136,7 @@ func registrationPreimage(owner, staking, chain string) ([]byte, error) {
 	return append(preimage, keccak(structure)...), nil
 }
 
-// pop signs an offline registration proof. It never loads, creates, locks, or
-// writes consensus HRS state and emits only public key and recoverable signature.
+// pop signs an offline registration proof; it never touches HRS state.
 func pop(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("pop", flag.ContinueOnError)
 	keyPath := flags.String("priv-key", "", "existing native FilePV key")

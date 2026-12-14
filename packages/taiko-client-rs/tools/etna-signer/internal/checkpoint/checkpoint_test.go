@@ -27,8 +27,7 @@ import (
 	"github.com/cometbft/cometbft/version"
 )
 
-// stockPackage is one stock dir held in memory: the files the Rust caller writes after
-// authenticate_import accepted the window.
+// stockPackage is one stock dir held in memory, as the Rust caller writes it.
 type stockPackage struct {
 	Genesis        json.RawMessage
 	Blocks         []Block
@@ -53,9 +52,7 @@ func etnaParams() *types.ConsensusParams {
 	return params
 }
 
-// TestConsensusParamsAreFixed accepts only the fixed params (block.max_bytes 2,097,152 without a
-// gas limit, 16 blocks, 3 min, zero evidence bytes) and refuses CometBFT's defaults, the earlier
-// limits and the block sizes the earlier seat-limit formula gave for other limits.
+// TestConsensusParamsAreFixed accepts only the fixed Etna params.
 func TestConsensusParamsAreFixed(t *testing.T) {
 	if BlockMaxBytes != 2097152 {
 		t.Fatal("block.max_bytes")
@@ -152,7 +149,6 @@ func makePreimage(h int64, a, b *types.ValidatorSet, pa, pb uint64) []byte {
 	return out
 }
 
-// writeStockDir writes p as genesis.json, validator-state.bin and one blocks.jsonl line per block.
 func writeStockDir(t *testing.T, p *stockPackage) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -173,7 +169,6 @@ func writeStockDir(t *testing.T, p *stockPackage) string {
 	return dir
 }
 
-// install writes p as a stock dir and installs it into a new home.
 func install(t *testing.T, p *stockPackage, term terminal) (home, dir string) {
 	t.Helper()
 	dir = writeStockDir(t, p)
@@ -184,7 +179,6 @@ func install(t *testing.T, p *stockPackage, term terminal) (home, dir string) {
 	return home, dir
 }
 
-// reopen runs the installer's own read-only reopen check against an installed home.
 func reopen(t *testing.T, home, dir string, term terminal) error {
 	t.Helper()
 	in, err := readStock(dir, term.appHash)
@@ -194,7 +188,6 @@ func reopen(t *testing.T, home, dir string, term terminal) error {
 	return verifyReopened(home, in)
 }
 
-// loadState reads the installed post-s state through the stock state store.
 func loadState(t *testing.T, home string) sm.State {
 	t.Helper()
 	db, err := dbm.NewGoLevelDB("state", filepath.Join(home, "data"))
@@ -209,8 +202,7 @@ func loadState(t *testing.T, home string) sm.State {
 	return s
 }
 
-// Every install gives its new stores a fresh store instance ID (RECOV-8.2-2): 32 lowercase hex
-// characters and a newline, mode 0600, never the same twice.
+// RECOV-8.2-2.
 func TestInstallWritesAFreshStoreInstance(t *testing.T) {
 	p, term, _ := fixture(t)
 	seen := map[string]bool{}
@@ -234,7 +226,7 @@ func TestInstallWritesAFreshStoreInstance(t *testing.T) {
 	}
 }
 
-// The helper reports the installed terminal and installs the DATA-5.4-4 post-s state.
+// DATA-5.4-4.
 func TestInstallCLIReportsStockTerminalIdentity(t *testing.T) {
 	work := t.TempDir()
 	binaryPath := filepath.Join(work, "etna-comet-import")
@@ -268,7 +260,6 @@ func TestInstallCLIReportsStockTerminalIdentity(t *testing.T) {
 	if !state.LastBlockID.Equals(term.id) || !bytes.Equal(state.LastResultsHash, types.NewResults([]*abci.ExecTxResult{{}}).Hash()) {
 		t.Fatal("installed terminal identity or results hash differs from the window")
 	}
-	// The home must be absent: the same input into the now existing home fails with no report.
 	output, e = exec.Command(binaryPath, args...).Output()
 	var exit *exec.ExitError
 	if !errors.As(e, &exit) || exit.ExitCode() != 1 || len(output) != 0 {
@@ -289,8 +280,7 @@ func TestStoredProposerAtSwitch(t *testing.T) {
 	if !bytes.Equal(s.NextValidators.Proposer.Address, next.Validators[0].Address) || s.NextValidators.Validators[0].ProposerPriority != -200 {
 		t.Fatal("stored proposer or priorities were guessed")
 	}
-	// Stock's following-round proposer depends on the exact stored priorities, including
-	// normalization of a wide spread. Compare the reopened set with the independent source.
+	// Stock's next proposer depends on the exact stored priorities, normalization included.
 	for round := 1; round <= 4; round++ {
 		next.IncrementProposerPriority(1)
 		s.NextValidators.IncrementProposerPriority(1)
@@ -303,8 +293,7 @@ func TestStoredProposerAtSwitch(t *testing.T) {
 			}
 		}
 	}
-	// Vector 3.r: the authenticated index names a member in canonical set order, here the
-	// second, never a member chosen another way.
+	// Vector 3.r: the proposer index is in canonical set order.
 	p, term, vals = fixture(t)
 	next = types.NewValidatorSet([]*types.Validator{types.NewValidator(vals.Validators[0].PubKey, 10), types.NewValidator(key.PubKey(), 20)})
 	p.ValidatorState = makePreimage(100001, vals, next, 0, 1)
@@ -370,9 +359,8 @@ func addEvidence(t *testing.T, p *stockPackage, term *terminal, ev types.Evidenc
 	term.id = id
 }
 
-// CONS-3.1-10, DATA-5.4-3/5: a window block with evidence is refused, even though
-// authenticate_import already halts on it, and an installed home starts with an empty stock
-// evidence pool that still verifies new evidence at s.
+// CONS-3.1-10, DATA-5.4-3/5: the installer refuses evidence although authenticate_import
+// already halts on it.
 func TestInstallRefusesEvidenceAndStartsWithAnEmptyPool(t *testing.T) {
 	p, term, vals := fixture(t)
 	addEvidence(t, p, &term, duplicateEvidence(t, 100000, time.Unix(150, 0).UTC(), vals))
@@ -408,7 +396,6 @@ func TestInstallRefusesEvidenceAndStartsWithAnEmptyPool(t *testing.T) {
 	if e = pool.CheckEvidence(types.EvidenceList{fresh, fresh}); e == nil {
 		t.Fatal("stock accepted duplicate evidence")
 	}
-	// The reopen check refuses any row in the evidence store, such as a committed marker.
 	if e = ed.SetSync([]byte("marker"), []byte{1}); e != nil {
 		t.Fatal(e)
 	}
@@ -420,8 +407,7 @@ func TestInstallRefusesEvidenceAndStartsWithAnEmptyPool(t *testing.T) {
 	}
 }
 
-// DATA-5.4-3: s's verified terminal commit is installed under the block-commit lookup C:s as
-// well as the seen-commit lookup SC:s, with the input bytes, and no successor block is invented.
+// DATA-5.4-3.
 func TestTerminalCommitIsInstalledUnderBothCommitLookups(t *testing.T) {
 	p, term, _ := fixture(t)
 	home, dir := install(t, p, term)
@@ -456,8 +442,7 @@ func TestTerminalCommitIsInstalledUnderBothCommitLookups(t *testing.T) {
 	}
 }
 
-// lightClientAttackVerdict runs stock CheckEvidence at state s on an
-// equivocation LightClientAttackEvidence whose common height is s.
+// lightClientAttackVerdict runs stock CheckEvidence on an equivocation attack at common height s.
 func lightClientAttackVerdict(t *testing.T, data string, vals *types.ValidatorSet) error {
 	t.Helper()
 	bd, e := dbm.NewGoLevelDB("blockstore", data)
@@ -484,8 +469,7 @@ func lightClientAttackVerdict(t *testing.T, data string, vals *types.ValidatorSe
 	if meta == nil || seen == nil {
 		t.Fatal("terminal block or seen commit missing")
 	}
-	// Same round as the terminal commit and a validly derived header, so this
-	// is equivocation, not amnesia or lunatic.
+	// Same round and a validly derived header: equivocation, not amnesia or lunatic.
 	conflicting := meta.Header
 	conflicting.DataHash = bytes.Repeat([]byte{0xab}, 32)
 	id := types.BlockID{Hash: conflicting.Hash(), PartSetHeader: types.PartSetHeader{Total: 1, Hash: bytes.Repeat([]byte{4}, 32)}}
@@ -508,8 +492,7 @@ func lightClientAttackVerdict(t *testing.T, data string, vals *types.ValidatorSe
 	return pool.CheckEvidence(types.EvidenceList{ev})
 }
 
-// Light-client evidence loads a signed header at its common height; with C:s installed the
-// stock pool verifies one whose common height is s (DATA-5.4-3).
+// DATA-5.4-3: light-client evidence at common height s needs C:s.
 func TestLightClientAttackAtTerminalHeightVerifies(t *testing.T) {
 	p, term, vals := fixture(t)
 	home, _ := install(t, p, term)
@@ -603,10 +586,7 @@ func windowFixture(t *testing.T) (*stockPackage, terminal, []*types.ValidatorSet
 	return p, term, sets
 }
 
-// ACCEPTANCE 7.5: light-client evidence that reads distinct common and conflicting signed
-// headers. A lunatic block at s, signed by the common set of window height 100001, makes the
-// stock pool read the signed header and set at 100001 and the trusted signed header at s,
-// whose commit is C:s.
+// ACCEPTANCE 7.5: a lunatic attack whose trusted signed header at s needs C:s.
 func TestLunaticLightClientAttackReadsCommonAndTerminalSignedHeaders(t *testing.T) {
 	p, term, sets := windowFixture(t)
 	home, _ := install(t, p, term)
@@ -715,8 +695,7 @@ func TestHistoricalValidatorLookupsAtChangesAndPeriodicCheckpoints(t *testing.T)
 	}
 }
 
-// DATA-5.4-3: before P2P, reopen reads stock LoadBlockMeta(x) and refuses a meta whose header
-// or time differs from the authenticated block, even where LoadBlock still reassembles the parts.
+// DATA-5.4-3: LoadBlock can still reassemble the parts of a block with a wrong meta.
 func TestReopenRefusesABlockMetaThatDiffersFromTheAuthenticatedHeader(t *testing.T) {
 	p, term, _ := windowFixture(t)
 	home, dir := install(t, p, term)
@@ -741,7 +720,6 @@ func TestReopenRefusesABlockMetaThatDiffersFromTheAuthenticatedHeader(t *testing
 	}
 }
 
-// rewriteValidatorsInfo replaces the stored ValidatorsInfo at height in an installed home.
 func rewriteValidatorsInfo(t *testing.T, home string, height int64, info *statepb.ValidatorsInfo) {
 	t.Helper()
 	db, e := dbm.NewGoLevelDB("state", filepath.Join(home, "data"))
@@ -760,8 +738,7 @@ func rewriteValidatorsInfo(t *testing.T, home string, height int64, info *statep
 	}
 }
 
-// Vector 3.j: the periodic save height 100,000 holds a full set. A pointer there makes stock
-// LoadValidators fail for that height and a later window height, and reopen refuses it.
+// Vector 3.j: the periodic save height 100,000 must hold a full set.
 func TestPeriodicSaveHeightNeedsAFullSet(t *testing.T) {
 	p, term, _ := windowFixture(t)
 	home, dir := install(t, p, term)
@@ -781,8 +758,7 @@ func TestPeriodicSaveHeightNeedsAFullSet(t *testing.T) {
 	}
 }
 
-// Vector 3.q: keys and powers that hash to the header's are not enough; a stored full set
-// without a proposer, or naming a non-member, fails stock ValidateBasic and reopen refuses it.
+// Vector 3.q: matching keys and powers are not enough without a valid stored proposer.
 func TestStoredFullSetsNeedAMemberProposer(t *testing.T) {
 	outsider := types.NewValidator(secp256k1eth.PrivKey(bytes.Repeat([]byte{9}, 32)).PubKey(), 10)
 	for name, edit := range map[string]func(*types.ValidatorSet){
@@ -817,8 +793,6 @@ func TestStoredFullSetsNeedAMemberProposer(t *testing.T) {
 	}
 }
 
-// checkFullSet accepts a stock set and refuses one whose stored proposer is missing, not a
-// member, or a member with another power or priority.
 func TestCheckFullSetRequiresStockValidityAndAMemberProposer(t *testing.T) {
 	key1 := secp256k1eth.PrivKey(bytes.Repeat([]byte{7}, 32))
 	key2 := secp256k1eth.PrivKey(bytes.Repeat([]byte{8}, 32))
@@ -852,8 +826,6 @@ func TestRejectsGenesisHeightNormalization(t *testing.T) {
 	}
 }
 
-// TestInstallRefusesAGenesisOfAnotherBlockSize: the genesis block.max_bytes must be the fixed
-// 2,097,152; a genesis with another size is refused and the home left absent.
 func TestInstallRefusesAGenesisOfAnotherBlockSize(t *testing.T) {
 	for _, size := range []string{"1576960", "2101248", "18350080"} {
 		p, term, _ := fixture(t)
@@ -919,8 +891,7 @@ func linkedFixture(t *testing.T) (*stockPackage, terminal) {
 	return p, term
 }
 
-// Stock SaveBlock keeps each nonterminal commit as the successor's C:h; the installer adds C:s
-// beside SC:s. Reopen must compare those actual records with the input commit bytes.
+// Reopen compares the stored C:h records, stock's and the installer's C:s, with the input.
 func TestReopensActualSuccessorCommits(t *testing.T) {
 	p, term := linkedFixture(t)
 	home, dir := install(t, p, term)
@@ -959,8 +930,7 @@ func TestReopensActualSuccessorCommits(t *testing.T) {
 	}
 }
 
-// observedHistoricalStore retains the real pinned stock implementation but makes
-// any accidental historical priority-replay call fail immediately, without timing.
+// observedHistoricalStore fails any historical priority-replay call at once.
 type observedHistoricalStore struct {
 	sm.Store
 	fastCalls int
@@ -1005,8 +975,6 @@ func TestBulkHistoricalKeysAndPowersUseFastStockLookup(t *testing.T) {
 	}
 }
 
-// A fresh offline installation must fail even if the logical rows are all present
-// when a final durability barrier encounters an unexpected inode after reopen.
 func TestFreshInstallRequiresFinalStockFileSync(t *testing.T) {
 	p, term, _ := fixture(t)
 	dir := writeStockDir(t, p)
@@ -1024,8 +992,6 @@ func TestFreshInstallRequiresFinalStockFileSync(t *testing.T) {
 	if calls != 2 || err == nil {
 		t.Fatalf("final storage barrier must refuse: calls=%d err=%v", calls, err)
 	}
-	// A reopened image still cannot complete when fsync itself reports an exhausted
-	// storage device at the final barrier.
 	full := errors.New("injected final filesystem sync failure")
 	calls = 0
 	_, err = installFresh(filepath.Join(t.TempDir(), "comet"), dir, term.appHash, func(path string) error {

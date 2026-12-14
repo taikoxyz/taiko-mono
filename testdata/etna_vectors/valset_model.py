@@ -1,6 +1,6 @@
-"""A standard-library model of stock CometBFT v0.40.0's validator-set arithmetic.
+"""A standard-library model of stock CometBFT v0.40.1's validator-set arithmetic.
 
-Written from the CometBFT v0.40.0 source, independently of `valgen/` (which runs CometBFT itself):
+Written from the CometBFT v0.40.1 source, independently of `valgen/` (which runs CometBFT itself):
 
 - genesis (state/state.go:344-345): `current = NewValidatorSet(vals)` and
   `next = NewValidatorSet(vals).CopyIncrementProposerPriority(1)`;
@@ -25,8 +25,7 @@ Every stored set therefore has a priority sum in [0, n - 1]. The int64 clipping 
 and `safeSubClip` cannot trigger while the total power is at most `MaxTotalVotingPower`, so the
 model asserts instead of clipping.
 
-`generate.py` stops if this model and CometBFT disagree on any state; `test_vectors.py` replays
-every chain in `vectors.json` with it.
+`generate.py` stops if this model and CometBFT disagree on any state.
 """
 
 MAX_TOTAL_VOTING_POWER = (2**63 - 1) // 8

@@ -1,16 +1,15 @@
 #![cfg_attr(not(test), deny(missing_docs, clippy::missing_docs_in_private_items))]
 //! Install a stopped EL datadir once: verify its state and code, install authenticated headers.
 
-/// Fresh datadir baseline copied from a stopped source, auxiliary-data quarantine and normal
-/// provider verification.
+/// Datadir copy, auxiliary-data quarantine and provider checks.
 mod dataset;
-/// Strict authenticated header range and caller-supplied trust roots.
+/// Authenticated header range and trust roots.
 mod headers;
-/// Private offline MDBX snapshots and unbounded full scans.
+/// Offline MDBX snapshots and full scans.
 mod offline;
-/// Independent verification of accounts, storage and referenced bytecode.
+/// Verification of accounts, storage and bytecode.
 mod state;
-/// Pinned static-file and canonical number/hash index installation.
+/// Static-file and canonical index installation.
 mod stores;
 
 pub use dataset::{

@@ -32,7 +32,7 @@ impl ValidatorKey {
         }
     }
 
-    /// Loads a disposable key produced by the official bootstrap CLI for test certificates.
+    /// Loads a disposable key file written by the bootstrap CLI.
     pub fn from_file(path: &std::path::Path) -> anyhow::Result<Self> {
         let value: Value = serde_json::from_slice(&std::fs::read(path)?)?;
         let seed = STANDARD.decode(
@@ -43,7 +43,7 @@ impl ValidatorKey {
         Ok(Self::from_seed(seed.try_into().map_err(|_| anyhow::anyhow!("native scalar width"))?))
     }
 
-    /// Signs test-only structural certificates with the native Keccak/recoverable convention.
+    /// The 65-byte recoverable signature of `keccak256(message)`.
     pub fn sign_native_message(&self, message: &[u8]) -> Vec<u8> {
         let (signature, recovery) = self
             .signing
@@ -68,7 +68,7 @@ impl ValidatorKey {
             .expect("valid test key")
     }
 
-    /// The local beneficiary chosen by the deterministic harness proposer.
+    /// The harness proposer's beneficiary.
     pub fn beneficiary(&self) -> alloy_primitives::Address {
         self.pubkey().address()
     }
@@ -94,11 +94,11 @@ impl ValidatorKey {
 /// A separate deterministic Ed25519 P2P transport identity.
 #[derive(Clone, Debug)]
 pub struct NodeKey {
-    /// Ed25519 secret used only for P2P transport identity, never consensus signing.
+    /// The Ed25519 secret.
     signing: SigningKey,
 }
 impl NodeKey {
-    /// Derives a transport-only seed.
+    /// The key whose seed is `sha256(label ‖ be64(index))`.
     pub fn derive(label: &str, index: u64) -> Self {
         let mut hasher = Sha256::new();
         hasher.update(label.as_bytes());
@@ -113,7 +113,7 @@ impl NodeKey {
     pub fn node_id(&self) -> String {
         hex::encode(&Sha256::digest(self.pubkey())[..20])
     }
-    /// Stock node identity file, never used to vote.
+    /// `config/node_key.json`.
     pub fn node_key_json(&self) -> Value {
         json!({"priv_key":{"type":"tendermint/PrivKeyEd25519", "value":STANDARD.encode(self.signing.to_keypair_bytes())}})
     }
@@ -129,9 +129,8 @@ pub fn node_keys(n: usize) -> Vec<NodeKey> {
     (0..n as u64).map(|i| NodeKey::derive(NODE_LABEL, i)).collect()
 }
 
-/// The CometBFT node (P2P) key of a test's non-validator full node. Every harness validator
-/// lists its node ID as an inbound peer, so a full node holding this key can sync from any of
-/// them. Run one such full node per chain at a time.
+/// The P2P key of a test's full node, which every validator accepts inbound. Run one per chain
+/// at a time.
 pub fn full_node_key() -> NodeKey {
     NodeKey::derive(FULL_NODE_LABEL, 0)
 }

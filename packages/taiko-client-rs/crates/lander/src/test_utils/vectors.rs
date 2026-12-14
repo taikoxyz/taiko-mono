@@ -1,10 +1,6 @@
-//! The Etna vectors shared with the contracts: `testdata/etna_vectors/vectors.json` at the
-//! repository root (see its README), the byte-identical copy of the protocol package's file that
-//! `script/gen_lander_artifacts.sh` takes from the pinned protocol revision and the artifact
-//! manifest hashes.
+//! The Etna vectors shared with the contracts (`testdata/etna_vectors/vectors.json`).
 //!
-//! Paths are JSON pointers (`/land_statement/hash`); integers are decimal strings, so every
-//! value survives parsing exactly.
+//! Paths are JSON pointers; integers are decimal strings, so values parse exactly.
 
 use std::sync::OnceLock;
 
@@ -14,7 +10,6 @@ use serde_json::Value;
 /// The repository-relative directory of the shared vectors.
 pub(crate) const DIR: &str = "testdata/etna_vectors";
 
-/// The vectors document, parsed once.
 pub(crate) fn vectors() -> &'static Value {
     static VECTORS: OnceLock<Value> = OnceLock::new();
     VECTORS.get_or_init(|| {

@@ -1,10 +1,12 @@
 import { getTransactionReceipt, readContract } from '@wagmi/core';
 import axios from 'axios';
+import { Buffer } from 'buffer';
 import { type Address, encodeAbiParameters, encodeFunctionData, type Hash, type Hex } from 'viem';
 
 import { erc20VaultAbi, erc721VaultAbi, erc1155VaultAbi } from '$abi';
 import { MessageStatus } from '$libs/bridge';
 import { TokenType } from '$libs/token';
+import { MOCK_ERC20 } from '$mocks';
 
 import { parseApiBigInt, parseRelayerApiResponse, RelayerAPIService } from './RelayerAPIService';
 
@@ -647,6 +649,110 @@ describe('RelayerAPIService', () => {
     );
   });
 
+  test('getAllBridgeTransactionByAddress shows the configured symbol over a stale receipt message symbol', async () => {
+    // Given: a Taiko -> Ethereum transfer of a configured token whose vault record carries an old symbol,
+    // as bridged TAIKO's does ("TKO")
+    const relayerAPIService = new RelayerAPIService('http://example.com');
+    const paginationParams = { page: 1, size: 10 };
+    const relayerItem = createRelayerItem({
+      id: 1553884,
+      messageId: '6273',
+      msgHash: BAD_MSG_HASH,
+      blockNumber: '0x7ba91c',
+      eventType: 1,
+      amount: '999',
+      canonicalTokenAddress: MOCK_ERC20.addresses[1],
+      canonicalTokenSymbol: 'TKO',
+      canonicalTokenDecimals: 18,
+    });
+
+    mockedAxios.get.mockResolvedValue(createApiResponse([relayerItem]));
+    mockedGetTransactionReceipt.mockResolvedValue(
+      createReceiptWithMessageSentLog({
+        data: createERC20MessageData({
+          canonicalChainId: 1n,
+          canonicalTokenAddress: MOCK_ERC20.addresses[1],
+          decimals: 18,
+          symbol: 'TKO',
+          amount: 999n,
+        }),
+        to: DEST_ERC20_VAULT_ADDRESS,
+        value: 0n,
+      }),
+    );
+    mockedReadContract.mockResolvedValue(MessageStatus.NEW);
+
+    // When
+    const result = await relayerAPIService.getAllBridgeTransactionByAddress(USER_ADDRESS, paginationParams, 167000);
+
+    // Then
+    expect(result.txs).toHaveLength(1);
+    expect(result.txs[0]).toEqual(
+      expect.objectContaining({
+        canonicalTokenAddress: MOCK_ERC20.addresses[1],
+        symbol: MOCK_ERC20.symbol,
+        tokenType: TokenType.ERC20,
+      }),
+    );
+  });
+
+  describe('getAllBridgeTransactionByAddress, for an ERC20 relayer row without a receipt', () => {
+    // Given: the same stale "TKO" in the relayer row, and a receipt fetch that fails so only the row is left
+    const getRowSymbol = async (messageData: Hex) => {
+      const relayerAPIService = new RelayerAPIService('http://example.com');
+      const relayerItem = createRelayerItem({
+        id: 1553885,
+        messageId: '6274',
+        msgHash: BAD_MSG_HASH,
+        blockNumber: '0x7ba91d',
+        eventType: 1,
+        amount: '999',
+        canonicalTokenAddress: MOCK_ERC20.addresses[1],
+        canonicalTokenSymbol: 'TKO',
+        canonicalTokenDecimals: 18,
+        // The relayer serves message data as base64
+        messageData: Buffer.from(messageData.slice(2), 'hex').toString('base64'),
+      });
+
+      mockedAxios.get.mockResolvedValue(createApiResponse([relayerItem]));
+      mockedGetTransactionReceipt.mockResolvedValue(null as never);
+      mockedReadContract.mockResolvedValue(MessageStatus.NEW);
+
+      const result = await relayerAPIService.getAllBridgeTransactionByAddress(
+        USER_ADDRESS,
+        { page: 1, size: 10 },
+        167000,
+      );
+
+      expect(result.txs).toHaveLength(1);
+      expect(result.txs[0].tokenType).toBe(TokenType.ERC20);
+      return result.txs[0].symbol;
+    };
+
+    const staleMessageData = (canonicalChainId: bigint) =>
+      createERC20MessageData({
+        canonicalChainId,
+        canonicalTokenAddress: MOCK_ERC20.addresses[1],
+        decimals: 18,
+        symbol: 'TKO',
+        amount: 999n,
+      });
+
+    test('shows the configured symbol when the message names the token on its configured chain', async () => {
+      expect(await getRowSymbol(staleMessageData(1n))).toBe(MOCK_ERC20.symbol);
+    });
+
+    test('keeps the relayer symbol when the address is configured only on the other end of the transfer', async () => {
+      // The message's canonical token is on Taiko, where this address is not configured. The configured token at
+      // the same address on Ethereum, the destination, is unrelated
+      expect(await getRowSymbol(staleMessageData(167000n))).toBe('TKO');
+    });
+
+    test('keeps the relayer symbol when the message data cannot be decoded', async () => {
+      expect(await getRowSymbol('0xdeadbeef')).toBe('TKO');
+    });
+  });
+
   test('getAllBridgeTransactionByAddress gives ETH 18 decimals even when the receipt is unavailable', async () => {
     // Given: the relayer nils canonicalToken for ETH, so the Go uint8 serializes as 0
     const relayerAPIService = new RelayerAPIService('http://example.com');
@@ -1195,6 +1301,7 @@ function createRelayerItem({
   canonicalTokenAddress = '0x0000000000000000000000000000000000000000',
   canonicalTokenSymbol = 'ETH',
   canonicalTokenDecimals = 18,
+  messageData = '0x',
 }: {
   id: number;
   messageId: string;
@@ -1213,6 +1320,7 @@ function createRelayerItem({
   canonicalTokenAddress?: Address;
   canonicalTokenSymbol?: string;
   canonicalTokenDecimals?: number;
+  messageData?: string;
 }) {
   return {
     id,
@@ -1230,7 +1338,7 @@ function createRelayerItem({
         To: USER_ADDRESS,
         RefundTo: USER_ADDRESS,
         Value: '185000000000000000',
-        Data: '0x',
+        Data: messageData,
         Memo: '',
       },
       Raw: {
@@ -1381,11 +1489,13 @@ function createMessageSentLog(messageLog: Partial<MessageSentLogInput>) {
 }
 
 function createERC20MessageData({
+  canonicalChainId = 167000n,
   canonicalTokenAddress,
   decimals,
   symbol,
   amount,
 }: {
+  canonicalChainId?: bigint;
   canonicalTokenAddress: Address;
   decimals: number;
   symbol: string;
@@ -1409,7 +1519,7 @@ function createERC20MessageData({
     ],
     [
       {
-        chainId: 167000n,
+        chainId: canonicalChainId,
         addr: canonicalTokenAddress,
         decimals,
         symbol,

@@ -52,8 +52,7 @@ func acceptSigner(t *testing.T, listener net.Listener) net.Conn {
 	return conn
 }
 
-// Restart neither the helper nor its FilePV. Only the Comet-owned transport is
-// closed; each replacement must BeginSession and deny even an already signed HRS.
+// Each replacement transport must begin a new session before even an already signed HRS.
 func TestTransportOnlyDisconnectRearmsSameHelper(t *testing.T) {
 	binary := signerBinary(t)
 	for _, transport := range []string{"unix", "noise"} {
@@ -82,7 +81,6 @@ func TestTransportOnlyDisconnectRearmsSameHelper(t *testing.T) {
 				listener = privval.NewUnixListener(raw)
 				addr = "unix://" + socket
 			} else {
-				// The operator's bootstrap: transport-keygen prints the peer ID Comet's listener pins.
 				transportKey := filepath.Join(t.TempDir(), "transport.json")
 				signerPeer, err := peer.Decode(commandJSON(t, binary, "transport-keygen", "--transport-key", transportKey)["peerId"])
 				if err != nil {
@@ -204,10 +202,7 @@ func TestTerminalIOPreservesCauseAndTimeoutClassification(t *testing.T) {
 	}
 }
 
-// The signer accepts only the two transports START-10-6 allows: unix:// and stock
-// noise://<comet-peer-id>@<ip>:<port> with its own transport key. Bare tcp://, whose stock
-// listener generates a fresh identity at every start, every other scheme, Noise without a key,
-// a key without Noise and malformed Noise addresses are refused before any dial.
+// START-10-6.
 func TestCometDialerAcceptsOnlyUnixAndPinnedNoise(t *testing.T) {
 	key := filepath.Join(t.TempDir(), "transport.json")
 	if err := transportKeygen([]string{"--transport-key", key}, io.Discard); err != nil {
@@ -242,12 +237,9 @@ func TestCometDialerAcceptsOnlyUnixAndPinnedNoise(t *testing.T) {
 	}
 }
 
-// Both Noise peer IDs are pinned: the signer's handshake fails unless the listener proves the
-// pinned Comet node key, and stock Comet's listener refuses a signer whose transport key is not
-// the one its noise://<signer-peer-id>@ address names (START-10-6 vector 6.p).
+// START-10-6 vector 6.p.
 func TestNoisePinsBothPeerIDs(t *testing.T) {
 	cometKey, signerKey := ed25519.GenPrivKey(), ed25519.GenPrivKey()
-	// The signer pins another Comet node key.
 	listener, _ := noisePair(t, cometKey, signerKey)
 	defer listener.Close()
 	accepted := make(chan error, 1)
@@ -267,7 +259,6 @@ func TestNoisePinsBothPeerIDs(t *testing.T) {
 		t.Fatalf("signer accepted an unpinned Comet: %v", err)
 	}
 	<-accepted
-	// Comet pins another signer transport key.
 	pinned, _ := noisePair(t, cometKey, ed25519.GenPrivKey())
 	defer pinned.Close()
 	refused := make(chan error, 1)
@@ -304,8 +295,6 @@ func mustPeer(t *testing.T, key ed25519.PrivKey) peer.ID {
 	return id
 }
 
-// transport-keygen writes one exclusive mode-0600 Ed25519 key in the stock node-key layout and
-// prints its peer ID; loading accepts exactly that layout and nothing else.
 func TestTransportKeygenAndLoad(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "transport.json")
@@ -358,8 +347,7 @@ func TestTransportKeygenAndLoad(t *testing.T) {
 	}
 }
 
-// The supervisor derives Noise peer IDs in Python from stock node-key files; this pins the
-// vector both sides check (tests/supervisor_test.py PEER_ID_VECTOR).
+// Must equal tests/supervisor_test.py PEER_ID_VECTOR.
 func TestTransportPeerIDVector(t *testing.T) {
 	key := ed25519.GenPrivKeyFromSecret([]byte("etna-transport-vector"))
 	raw, err := cmtjson.Marshal(transportKeyFile{PrivKey: key})

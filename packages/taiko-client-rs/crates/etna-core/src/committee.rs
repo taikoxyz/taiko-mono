@@ -1,16 +1,8 @@
-//! The signing set decision: at every block H from a generation's start height + 1 on, which set
-//! signs H + 2, and the validator updates that install it.
+//! The signing-set decision: at block H, which set signs H + 2 (the usable candidate snapshot,
+//! else the fallback keys), and the validator updates that install it.
 //!
-//! The candidate is the snapshot that H's block-start call stored in the staking contract, read
-//! from H's post-state ([`StakingWords`](crate::staking::StakingWords)). It signs H + 2 when it is
-//! usable: the minimum total stake M that H's anchor proves is not `2^256 − 1`, its
-//! `snapshotHeight` equals H in all 256 bits, its `snapshotTotalStake` is at least M and its
-//! records form a valid set. Otherwise the fallback key set whose hash H's anchor proves signs in
-//! its place, each key at power 1. The choice is made again at every block, with no hysteresis,
-//! and an unusable candidate is never a fault: [`Unusable`] only names the condition it fails.
-//!
-//! A generation's first two blocks are signed by the fallback keys of its origin record whatever
-//! the candidate is; callers apply that rule and authenticate every input themselves.
+//! An unusable candidate is never a fault. Callers apply the first-two-blocks rule and
+//! authenticate every input themselves.
 
 use crate::{
     fallback::FallbackKeys, key::ConsensusKey, params::MAX_SET_MEMBERS, staking::StakingWords,
@@ -19,15 +11,14 @@ use alloc::{collections::BTreeMap, vec::Vec};
 use alloy_primitives::{B256, U256, ruint::UintTryFrom};
 use serde::{Deserialize, Serialize};
 
-/// Upper bound on a set's total voting power: CometBFT's `MaxTotalVotingPower`,
-/// `(2^63 − 1) / 8`.
+/// CometBFT's `MaxTotalVotingPower`, `(2^63 − 1) / 8`.
 pub const MAX_TOTAL_POWER: u64 = (i64::MAX as u64) / 8;
 
 /// Where the set that signs a block comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SignerSource {
-    /// The usable candidate snapshot, each member at the power its seat record stores.
+    /// The usable candidate snapshot.
     Candidate,
     /// The DAO fallback key set, each key at power 1.
     Fallback,
@@ -39,32 +30,25 @@ pub enum SignerSource {
 pub struct SignerSet {
     /// Whether the candidate or the fallback key set signs.
     pub source: SignerSource,
-    /// The keys and their voting powers in ascending key order: 1 to [`MAX_SET_MEMBERS`]
-    /// distinct keys, each at power 1 or more, together at most [`MAX_TOTAL_POWER`].
+    /// Keys and powers in ascending key order; a valid CometBFT set.
     pub members: Vec<(ConsensusKey, u64)>,
 }
 
-/// Why a candidate snapshot is not usable at a height: the first usability condition it fails,
-/// in the order [`candidate_members`] checks them.
+/// The first usability condition a candidate fails, in check order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Unusable {
-    /// The minimum total stake is `2^256 − 1`, with which the DAO hands every block to the
-    /// fallback key set whatever the snapshot holds.
+    /// The minimum total stake is `2^256 − 1`: the DAO forces the fallback keys.
     MinTotalStakeMax,
-    /// `snapshotHeight` differs from the height in some bit: the height's own block-start call
-    /// did not write the snapshot, for example because it failed.
+    /// `snapshotHeight` is not the height: that block's block-start call did not write it.
     StaleSnapshot,
     /// `snapshotTotalStake` is below the minimum total stake.
     BelowMinTotalStake,
-    /// The records form no valid set: a malformed record, a power of 0, a repeated key, no
-    /// member, or powers whose sum exceeds [`MAX_TOTAL_POWER`].
+    /// The records form no valid set.
     InvalidSet,
 }
 
-/// Whether the candidate's header words leave it usable at `height`, so that its records decide:
-/// the minimum total stake is not `2^256 − 1`, `snapshot_height` equals `height` in all 256 bits
-/// and `total_stake` is at least the minimum. When this is false the candidate is unusable
-/// whatever its records hold, and a caller need not read them.
+/// Whether the candidate's header words pass, so its records decide; when false a caller need not
+/// read the records.
 pub fn needs_records(
     height: u64,
     snapshot_height: U256,
@@ -74,9 +58,7 @@ pub fn needs_records(
     check_header(height, snapshot_height, total_stake, min_total_stake).is_ok()
 }
 
-/// The members of the candidate `words` when it is usable at `height` under the minimum total
-/// stake `min_total_stake`, in ascending key order; `None` when it is not
-/// ([`candidate_members`]).
+/// [`candidate_members`], or `None` when unusable.
 pub fn usable_candidate(
     height: u64,
     words: &StakingWords,
@@ -85,15 +67,9 @@ pub fn usable_candidate(
     candidate_members(height, words, min_total_stake).ok()
 }
 
-/// The members of the candidate `words` when it is usable at `height` under the minimum total
-/// stake `min_total_stake`, in ascending key order, or the first condition it fails.
-///
-/// Beyond [`needs_records`], every record must be an empty seat (both words zero) or hold a
-/// member: its second word packs `ckPrefix` in bits 0–7 and a power of at least 1 in bits 8–71
-/// with every other bit zero, and `ckPrefix ‖ ckX` is a valid compressed key. All 128 records
-/// count, whatever the contract's seat limit is. The members' keys are distinct, there are 1 to
-/// [`MAX_SET_MEMBERS`] of them, and their powers' exact sum is at most [`MAX_TOTAL_POWER`].
-/// Powers are used as stored; no record is dropped or rescaled to make the set valid.
+/// The members of a usable candidate in ascending key order, or the first condition it fails.
+/// All 128 records count whatever the contract's seat limit; powers are used as stored, and no
+/// record is dropped or rescaled to make the set valid.
 pub fn candidate_members(
     height: u64,
     words: &StakingWords,
@@ -121,8 +97,7 @@ pub fn candidate_members(
     }
 }
 
-/// The first header condition of usability at `height` that the snapshot words fail, in the
-/// order of [`Unusable`]'s variants.
+/// The first header condition the snapshot fails, in [`Unusable`]'s order.
 fn check_header(
     height: u64,
     snapshot_height: U256,
@@ -140,10 +115,7 @@ fn check_header(
     }
 }
 
-/// The set that signs `height + 2`, decided at `height` from the candidate snapshot `words` that
-/// `height`'s block-start call stored, and the minimum total stake and fallback key list that
-/// `height`'s anchor proves: the usable candidate ([`usable_candidate`]), otherwise `fallback`
-/// with each key at power 1.
+/// The set that signs `height + 2`: the usable candidate, else `fallback` at power 1.
 pub fn decide(
     height: u64,
     words: &StakingWords,
@@ -156,11 +128,8 @@ pub fn decide(
     }
 }
 
-/// The native key/power updates that turn `old`, the set that signs H + 1, into `new`, the set
-/// that signs H + 2, sorted by key: a key that leaves is returned with power 0, a new key or one
-/// whose power changes with its new power, and a key whose power stays the same is not returned.
-/// A key in both sets at different powers, such as a fallback key that is also a candidate
-/// member, is re-weighted by one entry and never removed. Equal sets give no updates.
+/// The updates that turn `old` into `new`, sorted by key: leaving keys at power 0, new or changed
+/// keys at their new power. A key in both sets is re-weighted by one entry, never removed.
 pub fn validator_updates(
     old: &[(ConsensusKey, u64)],
     new: &[(ConsensusKey, u64)],
@@ -173,9 +142,7 @@ pub fn validator_updates(
     updates.into_iter().collect()
 }
 
-/// The member a seat record that is not empty holds, or `None` when the record is malformed: a
-/// second word other than `ckPrefix | power << 8`, a power of 0, or a `ckPrefix ‖ ckX` that is no
-/// valid compressed key.
+/// The member of a non-empty seat record, or `None` when it is malformed.
 fn decode_member(x: U256, packed: U256) -> Option<(ConsensusKey, u64)> {
     let prefix = packed.byte(0);
     let power = (packed >> 8usize).wrapping_to::<u64>();
@@ -188,7 +155,7 @@ fn decode_member(x: U256, packed: U256) -> Option<(ConsensusKey, u64)> {
     Some((ConsensusKey::from_slice(&bytes).ok()?, power))
 }
 
-/// One `abi.encode` word: the unsigned integer `value` left-padded to 32 bytes, big-endian.
+/// The `abi.encode` word of an unsigned integer.
 pub fn word<T>(value: T) -> B256
 where
     U256: UintTryFrom<T>,
@@ -196,7 +163,7 @@ where
     B256::from(U256::from(value))
 }
 
-/// A `bytes32` domain tag: the ASCII `name`, right-padded with zero bytes (at most 32 bytes).
+/// A `bytes32` domain tag: `name` (at most 32 bytes) right-padded with zeros.
 pub const fn tag(name: &[u8]) -> B256 {
     let mut out = [0u8; 32];
     let mut i = 0;

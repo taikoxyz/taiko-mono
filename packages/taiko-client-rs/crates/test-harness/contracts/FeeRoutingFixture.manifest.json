@@ -7,10 +7,10 @@
     "version": "0.8.30+commit.73712a01"
   },
   "foundryVersion": [
-    "forge Version: 1.5.1-v1.5.1",
-    "Commit SHA: b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2",
-    "Build Timestamp: 2025-12-19T14:10:53.027269000Z (1766153453)",
-    "Build Profile: maxperf"
+    "forge Version: 1.7.1",
+    "Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8",
+    "Build Timestamp: 2026-05-08T07:50:55.527285345Z (1778226655)",
+    "Build Profile: dist"
   ],
   "generator": "script/gen_test_harness_artifacts.sh",
   "settings": {

@@ -25,7 +25,7 @@ slow-timeout = { period = "120s", terminate-after = 5 }
 max-threads = 1
 
 # `just test` (tests/entrypoint.sh): the docker scenarios, one at a time. Booting a
-# devnet and walking it through an epoch switch takes minutes, so a scenario is only
+# devnet and running a scenario on it takes minutes, so a scenario is only
 # flagged after 2 minutes and terminated after 10, which is above the harness's own
 # readiness and progress deadlines; a scenario that wedges past them would otherwise
 # stall the serial lane until the CI job timeout. Every scenario runs even after one

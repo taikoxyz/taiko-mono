@@ -1,36 +1,35 @@
-//! Canonical original protobuf decoding and exact projection agreement.
+//! Canonical block and commit protobuf decoding.
 use super::native::{Block, Commit, RawBlock, RawCommit};
 use alloc::string::{String, ToString};
 use prost::Message;
 
-/// Native wire or projection failure, without host retry/runtime policy.
+/// A block or commit decoding failure.
 #[derive(Debug, thiserror::Error)]
 pub enum CodecError {
-    /// Original block bytes cannot be parsed as protobuf.
+    /// Not a block protobuf.
     #[error("invalid original CometBFT block protobuf: {0}")]
     MalformedBlock(String),
-    /// Unknown, duplicate, reordered or otherwise noncanonical protobuf fields.
+    /// Not the canonical encoding.
     #[error("noncanonical original block protobuf")]
     NoncanonicalBlock,
-    /// Parsed block cannot form the supported structural projection.
+    /// Structurally invalid block.
     #[error("invalid original CometBFT block: {0}")]
     InvalidBlock(String),
-    /// Independently mutable projection disagrees with the original bytes.
+    /// The decoded block differs from the one supplied.
     #[error("original block differs from domain projection")]
     ProjectionMismatch,
-    /// Original certificate bytes cannot be parsed as protobuf.
+    /// Not a commit protobuf.
     #[error("invalid restored CometBFT commit protobuf: {0}")]
     MalformedCommit(String),
-    /// Certificate protobuf bytes differ from their canonical encoding.
+    /// Not the canonical encoding.
     #[error("noncanonical restored commit protobuf")]
     NoncanonicalCommit,
-    /// Certificate has malformed native metadata or signature slots.
+    /// Structurally invalid commit.
     #[error("invalid restored CometBFT commit: {0}")]
     InvalidCommit(String),
 }
 
-/// Decodes exact original block bytes and their evidence-free structural projection.
-/// Allocation is proportional to caller-supplied bytes; callers must bound witness size.
+/// Decodes canonical block bytes into the raw block and its view. Callers must bound the size.
 pub fn decode_canonical_block(bytes: &[u8]) -> Result<(RawBlock, Block), CodecError> {
     let raw = RawBlock::decode(bytes).map_err(|e| CodecError::MalformedBlock(e.to_string()))?;
     if raw.encode_to_vec() != bytes {
@@ -40,8 +39,7 @@ pub fn decode_canonical_block(bytes: &[u8]) -> Result<(RawBlock, Block), CodecEr
     Ok((raw, block))
 }
 
-/// Decodes a canonical native certificate, preserving all 65-byte signatures.
-/// Decode/re-encode rejects unknown fields instead of silently authenticating a projection.
+/// Decodes canonical commit bytes; re-encoding rejects unknown fields.
 pub fn decode_canonical_commit(bytes: &[u8]) -> Result<Commit, CodecError> {
     let raw = RawCommit::decode(bytes).map_err(|e| CodecError::MalformedCommit(e.to_string()))?;
     if raw.encode_to_vec() != bytes {
@@ -50,7 +48,7 @@ pub fn decode_canonical_commit(bytes: &[u8]) -> Result<Commit, CodecError> {
     raw.try_into().map_err(CodecError::InvalidCommit)
 }
 
-/// Requires exact canonical raw bytes and exact agreement with the supplied projection.
+/// Decodes canonical block bytes and requires them to match `projection`.
 pub fn checked_block_proto(bytes: &[u8], projection: &Block) -> Result<RawBlock, CodecError> {
     let (raw, block) = decode_canonical_block(bytes)?;
     if block != *projection {

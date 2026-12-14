@@ -1,22 +1,24 @@
 //! Helpers for materialising payload attributes into execution engine blocks.
 
-use alethia_reth_primitives::payload::attributes::{RpcL1Origin, TaikoPayloadAttributes};
-use alloy::{
-    eips::BlockNumberOrTag,
-    primitives::{B256, U256},
-    providers::Provider,
+use alethia_reth_primitives::{
+    engine::types::TaikoExecutionDataSidecar,
+    payload::attributes::{RpcL1Origin, TaikoPayloadAttributes},
 };
-use alloy_consensus::TxEnvelope;
-
+use alloy::{eips::BlockNumberOrTag, primitives::B256, providers::Provider};
+use alloy_consensus::{
+    TxEnvelope,
+    proofs::{calculate_withdrawals_root, ordered_trie_root_with_encoder},
+};
+use alloy_primitives::{U256, bytes::BufMut};
 use alloy_rpc_types::{Transaction as RpcTransaction, eth::Block as RpcBlock};
 #[cfg(test)]
 use alloy_rpc_types_engine::ExecutionPayloadV1;
 use alloy_rpc_types_engine::{
-    ExecutionPayloadEnvelopeV5, ExecutionPayloadV3, ForkchoiceState, ForkchoiceUpdated, PayloadId,
-    PayloadStatus, PayloadStatusEnum,
+    ExecutionPayloadEnvelopeV2, ExecutionPayloadFieldV2, ExecutionPayloadInputV2, ForkchoiceState,
+    ForkchoiceUpdated, PayloadId, PayloadStatus, PayloadStatusEnum,
 };
 use async_trait::async_trait;
-
+use protocol::shasta::unzen_active_for_chain_timestamp;
 use rpc::client::Client;
 use tracing::{debug, info, instrument, warn};
 
@@ -91,25 +93,27 @@ impl PayloadApplier for Client {
 /// the submission orchestration be exercised against a scripted engine in tests.
 #[async_trait]
 trait EnginePayloadRpc: Sync {
-    /// Send `engine_forkchoiceUpdatedV3`, optionally carrying payload attributes.
-    async fn forkchoice_updated_v3(
+    /// Chain id used to normalise Unzen payload envelopes.
+    fn chain_id(&self) -> u64;
+
+    /// Send `engine_forkchoiceUpdatedV2`, optionally carrying payload attributes.
+    async fn forkchoice_updated_v2(
         &self,
         state: ForkchoiceState,
         attrs: Option<TaikoPayloadAttributes>,
     ) -> Result<ForkchoiceUpdated, EngineSubmissionError>;
 
-    /// Fetch a built payload envelope via `engine_getPayloadV5`.
-    async fn get_payload_v5(
+    /// Fetch a built payload envelope via `engine_getPayloadV2`.
+    async fn get_payload_v2(
         &self,
         payload_id: PayloadId,
-    ) -> Result<ExecutionPayloadEnvelopeV5, EngineSubmissionError>;
+    ) -> Result<ExecutionPayloadEnvelopeV2, EngineSubmissionError>;
 
-    /// Submit an execution payload via `engine_newPayloadV4`.
-    async fn new_payload_v4(
+    /// Submit an execution payload via `engine_newPayloadV2`.
+    async fn new_payload_v2(
         &self,
-        payload: &ExecutionPayloadV3,
-        header_difficulty: u64,
-        parent_beacon_block_root: B256,
+        payload: &ExecutionPayloadInputV2,
+        sidecar: &TaikoExecutionDataSidecar,
     ) -> Result<PayloadStatus, EngineSubmissionError>;
 
     /// Fetch a block by number from the execution client's public RPC.
@@ -133,34 +137,38 @@ trait EnginePayloadRpc: Sync {
 
 #[async_trait]
 impl EnginePayloadRpc for Client {
-    /// Delegate to `engine_forkchoiceUpdatedV3` on the authenticated engine endpoint,
+    /// Return the chain id cached on the client at construction time.
+    fn chain_id(&self) -> u64 {
+        self.chain_id
+    }
+
+    /// Delegate to `engine_forkchoiceUpdatedV2` on the authenticated engine endpoint,
     /// mapping RPC/transport failures into [`EngineSubmissionError::Rpc`].
-    async fn forkchoice_updated_v3(
+    async fn forkchoice_updated_v2(
         &self,
         state: ForkchoiceState,
         attrs: Option<TaikoPayloadAttributes>,
     ) -> Result<ForkchoiceUpdated, EngineSubmissionError> {
-        Ok(self.engine_forkchoice_updated_v3(state, attrs).await?)
+        Ok(self.engine_forkchoice_updated_v2(state, attrs).await?)
     }
 
-    /// Delegate to `engine_getPayloadV5` on the authenticated engine endpoint, mapping
+    /// Delegate to `engine_getPayloadV2` on the authenticated engine endpoint, mapping
     /// RPC/transport failures into [`EngineSubmissionError::Rpc`].
-    async fn get_payload_v5(
+    async fn get_payload_v2(
         &self,
         payload_id: PayloadId,
-    ) -> Result<ExecutionPayloadEnvelopeV5, EngineSubmissionError> {
-        Ok(self.engine_get_payload_v5(payload_id).await?)
+    ) -> Result<ExecutionPayloadEnvelopeV2, EngineSubmissionError> {
+        Ok(self.engine_get_payload_v2(payload_id).await?)
     }
 
-    /// Delegate to `engine_newPayloadV4` on the authenticated engine endpoint, mapping
+    /// Delegate to `engine_newPayloadV2` on the authenticated engine endpoint, mapping
     /// RPC/transport failures into [`EngineSubmissionError::Rpc`].
-    async fn new_payload_v4(
+    async fn new_payload_v2(
         &self,
-        payload: &ExecutionPayloadV3,
-        header_difficulty: u64,
-        parent_beacon_block_root: B256,
+        payload: &ExecutionPayloadInputV2,
+        sidecar: &TaikoExecutionDataSidecar,
     ) -> Result<PayloadStatus, EngineSubmissionError> {
-        Ok(self.engine_new_payload_v4(payload, header_difficulty, parent_beacon_block_root).await?)
+        Ok(self.engine_new_payload_v2(payload, sidecar).await?)
     }
 
     /// Fetch the block at the given height from the public L2 provider, converting its
@@ -232,7 +240,7 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
         safe_block_hash: if hash_check.is_some() { B256::ZERO } else { parent_hash },
         finalized_block_hash: B256::ZERO,
     };
-    let fc_response = rpc.forkchoice_updated_v3(forkchoice_state, Some(payload.clone())).await?;
+    let fc_response = rpc.forkchoice_updated_v2(forkchoice_state, Some(payload.clone())).await?;
     ensure_valid_forkchoice_status(
         payload.l1_origin.block_id.to::<u64>(),
         fc_response.payload_status.status,
@@ -250,19 +258,10 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
         );
     }
 
-    // Fetch the constructed payload and normalise it into the `engine_newPayloadV4` input shape.
-    // Its other inputs are checked only after a payload carrying a block hash has had its head
-    // and L1 origin put back on a mismatch, so no failure can skip that restore.
-    let envelope = rpc.get_payload_v5(payload_id).await?;
-    let header_difficulty = u64::try_from(envelope.block_value)
-        .map_err(|_| EngineSubmissionError::Provider("engine blockValue exceeds u64".into()));
-    let payload_input = envelope.execution_payload;
-    let block_hash = payload_input.payload_inner.payload_inner.block_hash;
-    let block_number = payload_input.payload_inner.payload_inner.block_number;
-    let parent_beacon_block_root =
-        payload.payload_attributes.parent_beacon_block_root.ok_or_else(|| {
-            EngineSubmissionError::Provider("payload build omitted parent beacon block root".into())
-        });
+    // Fetch the constructed payload and normalise it into the `engine_newPayloadV2` input shape.
+    let envelope = rpc.get_payload_v2(payload_id).await?;
+    let (payload_input, sidecar, block_hash, block_number) =
+        envelope_into_submission(rpc.chain_id(), envelope);
 
     debug!(
         block_number,
@@ -281,7 +280,7 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
                 safe_block_hash: B256::ZERO,
                 finalized_block_hash: B256::ZERO,
             };
-            let response = rpc.forkchoice_updated_v3(state, None).await?;
+            let response = rpc.forkchoice_updated_v2(state, None).await?;
             ensure_valid_forkchoice_status(block_number, response.payload_status.status)?;
             if let Some(origin) = &previous_l1_origin {
                 rpc.store_l1_origin(origin).await?;
@@ -295,17 +294,17 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
         // The built block has the expected hash, so the safe block moves to its parent now.
         promoted_state.safe_block_hash = parent_hash;
     }
-    let (header_difficulty, parent_beacon_block_root) =
-        (header_difficulty?, parent_beacon_block_root?);
 
-    let status =
-        rpc.new_payload_v4(&payload_input, header_difficulty, parent_beacon_block_root).await?;
-    ensure_valid_payload_status(block_number, status.status)?;
-    let promotion = rpc.forkchoice_updated_v3(promoted_state, None).await?;
-    ensure_valid_forkchoice_status(block_number, promotion.payload_status.status)?;
-    let block = fetch_block_by_number(rpc, block_number).await?;
-    ensure_inserted_block_hash(block_number, block_hash, block.header.hash)?;
-    let outcome = EngineBlockOutcome { block, payload_id };
+    let outcome = submit_payload_to_engine(
+        rpc,
+        &payload_input,
+        &sidecar,
+        block_hash,
+        block_number,
+        promoted_state,
+        payload_id,
+    )
+    .await?;
 
     info!(
         block_number,
@@ -317,7 +316,63 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
     Ok(outcome)
 }
 
-/// Map `engine_newPayloadV4` status into submission errors, accepting only VALID.
+/// Derive the Taiko-specific execution data sidecar from the provided execution payload.
+fn derive_payload_sidecar(
+    payload: &ExecutionPayloadInputV2,
+    header_difficulty: Option<U256>,
+) -> TaikoExecutionDataSidecar {
+    let tx_hash =
+        ordered_trie_root_with_encoder(&payload.execution_payload.transactions, |tx, buf| {
+            buf.put_slice(tx)
+        });
+    let withdrawals_hash =
+        payload.withdrawals.as_ref().map(|withdrawals| calculate_withdrawals_root(withdrawals));
+
+    TaikoExecutionDataSidecar {
+        tx_hash,
+        withdrawals_hash,
+        header_difficulty,
+        taiko_block: Some(true),
+        block_access_list: None,
+        slot_number: None,
+        osaka: None,
+    }
+}
+
+/// Restore the hash-relevant header difficulty from a Taiko engine envelope when Unzen is active.
+fn unzen_header_difficulty(chain_id: u64, timestamp: u64, block_value: U256) -> Option<U256> {
+    unzen_active_for_chain_timestamp(chain_id, timestamp).unwrap_or(false).then_some(block_value)
+}
+
+/// Convert an execution payload envelope into the submission format expected by the engine.
+fn envelope_into_submission(
+    chain_id: u64,
+    envelope: ExecutionPayloadEnvelopeV2,
+) -> (ExecutionPayloadInputV2, TaikoExecutionDataSidecar, B256, u64) {
+    let block_value = envelope.block_value;
+    let (execution_payload, withdrawals) = match envelope.execution_payload {
+        // Taiko chains are always post-Shanghai so withdrawals must be non-nil even when the
+        // engine returns a V1 envelope (which omits the withdrawals field).
+        ExecutionPayloadFieldV2::V1(payload) => (payload, Vec::new()),
+        ExecutionPayloadFieldV2::V2(payload) => (payload.payload_inner, payload.withdrawals),
+    };
+
+    let block_hash = execution_payload.block_hash;
+    let block_number = execution_payload.block_number;
+    // Taiko Unzen reuses `getPayloadV2.blockValue` to transport the original
+    // `header.difficulty` back into `newPayloadV2.headerDifficulty` so the
+    // getPayload/newPayload round trip stays hash-stable without adding a new wire field.
+    let header_difficulty =
+        unzen_header_difficulty(chain_id, execution_payload.timestamp, block_value);
+
+    let payload_input =
+        ExecutionPayloadInputV2 { execution_payload, withdrawals: Some(withdrawals) };
+    let sidecar = derive_payload_sidecar(&payload_input, header_difficulty);
+
+    (payload_input, sidecar, block_hash, block_number)
+}
+
+/// Map `engine_newPayloadV2` status into submission errors, accepting only VALID.
 ///
 /// ACCEPTED means the engine stored the block on a side chain without executing it, so treating
 /// it as success would let the driver advance on a lineage the engine never validated. Only this
@@ -341,7 +396,7 @@ fn ensure_valid_payload_status(
     }
 }
 
-/// Map `engine_forkchoiceUpdatedV3` status into submission errors, accepting only VALID.
+/// Map `engine_forkchoiceUpdatedV2` status into submission errors, accepting only VALID.
 ///
 /// Unlike [`ensure_valid_payload_status`], a non-VALID forkchoice status never maps to
 /// [`EngineSubmissionError::InvalidBlock`]: forkchoice INVALID reflects the engine's view of the
@@ -408,13 +463,40 @@ async fn fetch_block_by_number<R: EnginePayloadRpc>(
         .ok_or(EngineSubmissionError::MissingInsertedBlock(block_number))
 }
 
+/// Common flow to submit a payload to the engine, promote forkchoice, and read back the block.
+async fn submit_payload_to_engine<R: EnginePayloadRpc>(
+    rpc: &R,
+    payload_input: &ExecutionPayloadInputV2,
+    sidecar: &TaikoExecutionDataSidecar,
+    block_hash: B256,
+    block_number: u64,
+    promoted_state: ForkchoiceState,
+    payload_id: PayloadId,
+) -> Result<EngineBlockOutcome, EngineSubmissionError> {
+    let status = rpc.new_payload_v2(payload_input, sidecar).await?;
+    ensure_valid_payload_status(block_number, status.status)?;
+
+    let promotion = rpc.forkchoice_updated_v2(promoted_state, None).await?;
+    ensure_valid_forkchoice_status(block_number, promotion.payload_status.status)?;
+
+    let block = fetch_block_by_number(rpc, block_number).await?;
+    ensure_inserted_block_hash(block_number, block_hash, block.header.hash)?;
+
+    Ok(EngineBlockOutcome { block, payload_id })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloy::primitives::{Address, B256, Bloom, Bytes, U256};
+    use alloy_consensus::proofs::{calculate_withdrawals_root, ordered_trie_root_with_encoder};
     use alloy_eips::eip4895::Withdrawal;
+    use alloy_primitives::bytes::BufMut;
     use alloy_rpc_types_engine::ExecutionPayloadV2;
-    use protocol::shasta::{PayloadAttributesInput, build_payload_attributes};
+    use protocol::shasta::{
+        PayloadAttributesInput, build_payload_attributes,
+        constants::{TAIKO_DEVNET_CHAIN_ID, TAIKO_MAINNET_CHAIN_ID},
+    };
 
     fn sample_payload(timestamp: u64) -> ExecutionPayloadV1 {
         ExecutionPayloadV1 {
@@ -435,94 +517,93 @@ mod tests {
         }
     }
 
-    fn sample_envelope(block_value: U256) -> ExecutionPayloadEnvelopeV5 {
-        ExecutionPayloadEnvelopeV5 {
-            execution_payload: ExecutionPayloadV3 {
-                payload_inner: ExecutionPayloadV2 {
-                    payload_inner: sample_payload(123),
-                    withdrawals: vec![Withdrawal {
-                        index: 0,
-                        validator_index: 1,
-                        address: Address::from([2u8; 20]),
-                        amount: 3,
-                    }],
-                },
-                blob_gas_used: 6,
-                excess_blob_gas: 7,
-            },
+    fn sample_envelope_v1(timestamp: u64, block_value: U256) -> ExecutionPayloadEnvelopeV2 {
+        ExecutionPayloadEnvelopeV2 {
+            execution_payload: ExecutionPayloadFieldV2::V1(sample_payload(timestamp)),
             block_value,
-            blobs_bundle: Default::default(),
-            should_override_builder: false,
-            execution_requests: Default::default(),
         }
     }
 
-    #[tokio::test]
-    async fn apply_payload_forwards_complete_payload_and_header_difficulty() {
-        let envelope = sample_envelope(U256::from(u64::MAX));
-        let engine = ScriptedEngine { envelope: Some(envelope.clone()), ..scripted_happy_engine() };
-
-        apply_payload_internal(
-            &engine,
-            &sample_attributes(),
-            sample_parent_hash(),
-            Some(sample_finalized_hash()),
-            None,
-        )
-        .await
-        .expect("u64 header difficulty must be accepted");
-
-        assert_eq!(
-            engine.calls()[2],
-            EngineCall::NewPayload {
-                payload: Box::new(envelope.execution_payload),
-                header_difficulty: u64::MAX,
-                parent_beacon_block_root: sample_parent_beacon_block_root(),
-            }
-        );
+    fn sample_envelope_v2(timestamp: u64, block_value: U256) -> ExecutionPayloadEnvelopeV2 {
+        ExecutionPayloadEnvelopeV2 {
+            execution_payload: ExecutionPayloadFieldV2::V2(ExecutionPayloadV2 {
+                payload_inner: sample_payload(timestamp),
+                withdrawals: vec![],
+            }),
+            block_value,
+        }
     }
 
-    #[tokio::test]
-    async fn apply_payload_rejects_header_difficulty_overflow_before_submission() {
-        let engine = ScriptedEngine {
-            envelope: Some(sample_envelope(U256::from(u64::MAX) + U256::from(1))),
-            ..scripted_happy_engine()
+    #[test]
+    fn derive_payload_sidecar_matches_roots() {
+        let transactions =
+            vec![Bytes::from_static(&[0x01, 0x23]), Bytes::from_static(&[0x45, 0x67])];
+        let withdrawals = vec![Withdrawal {
+            index: 0,
+            validator_index: 1,
+            address: Address::from([2u8; 20]),
+            amount: 3,
+        }];
+
+        let payload_v1 = ExecutionPayloadV1 {
+            parent_hash: B256::from(U256::from(10u64)),
+            fee_recipient: Address::from([1u8; 20]),
+            state_root: B256::from(U256::from(2u64)),
+            receipts_root: B256::from(U256::from(3u64)),
+            logs_bloom: Bloom::default(),
+            prev_randao: B256::from(U256::from(4u64)),
+            block_number: 7,
+            gas_limit: 30_000_000,
+            gas_used: 0,
+            timestamp: 123,
+            extra_data: Bytes::new(),
+            base_fee_per_gas: U256::from(1u64),
+            block_hash: B256::from(U256::from(42u64)),
+            transactions: transactions.clone(),
         };
 
-        let err = apply_payload_internal(
-            &engine,
-            &sample_attributes(),
-            sample_parent_hash(),
-            Some(sample_finalized_hash()),
-            None,
-        )
-        .await
-        .unwrap_err();
+        let payload_input = ExecutionPayloadInputV2 {
+            execution_payload: payload_v1,
+            withdrawals: Some(withdrawals.clone()),
+        };
 
-        assert!(matches!(err, EngineSubmissionError::Provider(reason)
-            if reason == "engine blockValue exceeds u64"));
-        assert_eq!(engine.calls(), vec![attrs_call(), get_payload_call()]);
+        let sidecar = derive_payload_sidecar(&payload_input, None);
+
+        let expected_tx_root =
+            ordered_trie_root_with_encoder(&transactions, |item, buf| buf.put_slice(item));
+        assert_eq!(sidecar.tx_hash, expected_tx_root);
+
+        let expected_withdrawals_root = calculate_withdrawals_root(&withdrawals);
+        assert_eq!(sidecar.withdrawals_hash, Some(expected_withdrawals_root));
+        assert_eq!(sidecar.header_difficulty, None);
+        assert_eq!(sidecar.taiko_block, Some(true));
     }
 
-    #[tokio::test]
-    async fn apply_payload_rejects_missing_parent_beacon_root_before_submission() {
-        let engine = scripted_happy_engine();
-        let mut attributes = sample_attributes();
-        attributes.payload_attributes.parent_beacon_block_root = None;
+    #[test]
+    fn unzen_block_value_becomes_header_difficulty() {
+        let envelope = sample_envelope_v1(0, U256::from(42u64));
 
-        let err = apply_payload_internal(
-            &engine,
-            &attributes,
-            sample_parent_hash(),
-            Some(sample_finalized_hash()),
-            None,
-        )
-        .await
-        .unwrap_err();
+        let (_, sidecar, _, _) = envelope_into_submission(TAIKO_DEVNET_CHAIN_ID, envelope);
 
-        assert!(matches!(err, EngineSubmissionError::Provider(reason)
-            if reason == "payload build omitted parent beacon block root"));
-        assert_eq!(engine.calls(), vec![attrs_call(), get_payload_call()]);
+        assert_eq!(sidecar.header_difficulty, Some(U256::from(42u64)));
+    }
+
+    #[test]
+    fn pre_unzen_block_value_is_not_reused_as_header_difficulty() {
+        let envelope = sample_envelope_v1(0, U256::from(42u64));
+
+        let (_, sidecar, _, _) = envelope_into_submission(TAIKO_MAINNET_CHAIN_ID, envelope);
+
+        assert_eq!(sidecar.header_difficulty, None);
+    }
+
+    #[test]
+    fn unzen_block_value_becomes_header_difficulty_for_v2_envelope() {
+        let envelope = sample_envelope_v2(0, U256::from(42u64));
+
+        let (_, sidecar, _, _) = envelope_into_submission(TAIKO_DEVNET_CHAIN_ID, envelope);
+
+        assert_eq!(sidecar.header_difficulty, Some(U256::from(42u64)));
     }
 
     #[test]
@@ -587,7 +668,7 @@ mod tests {
     }
 
     /// Which engine RPC a scripted call hit, in production sequence order.
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum EngineCall {
         ForkchoiceWithAttributes {
             head: B256,
@@ -600,9 +681,12 @@ mod tests {
             payload_id: PayloadId,
         },
         NewPayload {
-            payload: Box<ExecutionPayloadV3>,
-            header_difficulty: u64,
-            parent_beacon_block_root: B256,
+            block_hash: B256,
+            block_number: u64,
+            tx_hash: B256,
+            withdrawals_hash: Option<B256>,
+            header_difficulty: Option<U256>,
+            taiko_block: Option<bool>,
         },
         PromotionForkchoice {
             head: B256,
@@ -628,7 +712,7 @@ mod tests {
     struct ScriptedEngine {
         calls: std::sync::Mutex<Vec<EngineCall>>,
         attributes_forkchoice: Option<ForkchoiceUpdated>,
-        envelope: Option<ExecutionPayloadEnvelopeV5>,
+        envelope: Option<ExecutionPayloadEnvelopeV2>,
         new_payload: Option<PayloadStatus>,
         promotion_forkchoice: Option<ForkchoiceUpdated>,
         readback_block: Option<RpcBlock<TxEnvelope>>,
@@ -653,7 +737,11 @@ mod tests {
 
     #[async_trait]
     impl EnginePayloadRpc for ScriptedEngine {
-        async fn forkchoice_updated_v3(
+        fn chain_id(&self) -> u64 {
+            TAIKO_DEVNET_CHAIN_ID
+        }
+
+        async fn forkchoice_updated_v2(
             &self,
             state: ForkchoiceState,
             attrs: Option<TaikoPayloadAttributes>,
@@ -681,24 +769,26 @@ mod tests {
             }
         }
 
-        async fn get_payload_v5(
+        async fn get_payload_v2(
             &self,
             payload_id: PayloadId,
-        ) -> Result<ExecutionPayloadEnvelopeV5, EngineSubmissionError> {
+        ) -> Result<ExecutionPayloadEnvelopeV2, EngineSubmissionError> {
             self.record(EngineCall::GetPayload { payload_id });
             self.envelope.clone().ok_or_else(|| Self::unscripted("getPayload"))
         }
 
-        async fn new_payload_v4(
+        async fn new_payload_v2(
             &self,
-            payload: &ExecutionPayloadV3,
-            header_difficulty: u64,
-            parent_beacon_block_root: B256,
+            payload: &ExecutionPayloadInputV2,
+            sidecar: &TaikoExecutionDataSidecar,
         ) -> Result<PayloadStatus, EngineSubmissionError> {
             self.record(EngineCall::NewPayload {
-                payload: Box::new(payload.clone()),
-                header_difficulty,
-                parent_beacon_block_root,
+                block_hash: payload.execution_payload.block_hash,
+                block_number: payload.execution_payload.block_number,
+                tx_hash: sidecar.tx_hash,
+                withdrawals_hash: sidecar.withdrawals_hash,
+                header_difficulty: sidecar.header_difficulty,
+                taiko_block: sidecar.taiko_block,
             });
             self.new_payload.clone().ok_or_else(|| Self::unscripted("newPayload"))
         }
@@ -731,7 +821,7 @@ mod tests {
         }
     }
 
-    /// Payload attributes for block 7, matching [`sample_envelope`]'s block number.
+    /// Payload attributes for block 7, matching [`sample_envelope_v1`]'s block number.
     fn sample_attributes() -> TaikoPayloadAttributes {
         let mut attributes = build_payload_attributes(PayloadAttributesInput {
             beneficiary: Address::from([1u8; 20]),
@@ -746,7 +836,7 @@ mod tests {
             l1_block_hash: Some(B256::ZERO),
             is_forced_inclusion: false,
             signature: [0; 65],
-            parent_beacon_block_root: Some(sample_parent_beacon_block_root()),
+            parent_beacon_block_root: None,
             anchor_transaction: None,
         });
         attributes.l1_origin.build_payload_args_id = *expected_payload_id().0;
@@ -773,11 +863,6 @@ mod tests {
     /// Finalized hash supplied to the promotion forkchoice.
     fn sample_finalized_hash() -> B256 {
         B256::from(U256::from(20u64))
-    }
-
-    /// Beacon root supplied in payload attributes and forwarded with newPayload.
-    fn sample_parent_beacon_block_root() -> B256 {
-        B256::from(U256::from(30u64))
     }
 
     /// Payload id derived by the driver before contacting the engine.
@@ -815,10 +900,15 @@ mod tests {
 
     /// Expected newPayload log entry: the block hash advertised by getPayload.
     fn new_payload_call() -> EngineCall {
+        let (_, sidecar, block_hash, block_number) =
+            envelope_into_submission(TAIKO_DEVNET_CHAIN_ID, sample_envelope_v1(0, U256::ZERO));
         EngineCall::NewPayload {
-            payload: Box::new(sample_envelope(U256::ZERO).execution_payload),
-            header_difficulty: 0,
-            parent_beacon_block_root: sample_parent_beacon_block_root(),
+            block_hash,
+            block_number,
+            tx_hash: sidecar.tx_hash,
+            withdrawals_hash: sidecar.withdrawals_hash,
+            header_difficulty: sidecar.header_difficulty,
+            taiko_block: sidecar.taiko_block,
         }
     }
 
@@ -843,7 +933,7 @@ mod tests {
                 PayloadStatusEnum::Valid,
                 Some(engine_payload_id()),
             )),
-            envelope: Some(sample_envelope(U256::ZERO)),
+            envelope: Some(sample_envelope_v1(0, U256::ZERO)),
             new_payload: Some(PayloadStatus::from_status(PayloadStatusEnum::Valid)),
             promotion_forkchoice: Some(forkchoice_response(PayloadStatusEnum::Valid, None)),
             readback_block: Some(sample_readback_block(sample_block_hash())),
@@ -994,10 +1084,9 @@ mod tests {
         );
     }
 
-    /// Head of the local chain before a payload carrying a block hash is prepared; distinct from
-    /// [`sample_parent_beacon_block_root`].
+    /// Head of the local chain before a payload carrying a block hash is prepared.
     fn sample_previous_head() -> B256 {
-        B256::from(U256::from(31u64))
+        B256::from(U256::from(30u64))
     }
 
     /// Attribute forkchoice for a payload carrying a block hash: the safe block stays as it is.
@@ -1108,79 +1197,6 @@ mod tests {
             vec![previous_origin],
             "the L1 origin stored before preparing the payload must be written back unchanged"
         );
-    }
-
-    /// A built block with an unexpected hash has the head and the L1 origin of its height put
-    /// back even when another input of the payload is also unusable: an engine `blockValue`
-    /// above `u64` or payload attributes without a parent beacon block root. With the expected
-    /// hash, those inputs still fail the submission before `newPayload`.
-    #[tokio::test]
-    async fn an_unexpected_hash_restores_before_any_other_input_error() {
-        let previous_origin = RpcL1Origin {
-            block_id: U256::from(7u64),
-            l2_block_hash: B256::from(U256::from(44u64)),
-            l1_block_height: None,
-            l1_block_hash: None,
-            build_payload_args_id: [0x33; 8],
-            is_forced_inclusion: false,
-            signature: [0x55; 65],
-        };
-        let restored = vec![
-            EngineCall::LatestBlockHash,
-            EngineCall::FetchL1Origin { block_id: 7 },
-            attrs_call_keeping_safe(),
-            get_payload_call(),
-            EngineCall::PromotionForkchoice {
-                head: sample_previous_head(),
-                safe: B256::ZERO,
-                finalized: B256::ZERO,
-            },
-            EngineCall::StoreL1Origin { block_id: 7 },
-        ];
-        for overflow in [true, false] {
-            let mut attributes = sample_attributes();
-            let envelope = if overflow {
-                sample_envelope(U256::from(u64::MAX) + U256::from(1))
-            } else {
-                attributes.payload_attributes.parent_beacon_block_root = None;
-                sample_envelope(U256::ZERO)
-            };
-            for (expected, mismatch) in
-                [(B256::from(U256::from(43u64)), true), (sample_block_hash(), false)]
-            {
-                let engine = ScriptedEngine {
-                    latest_block_hash: Some(sample_previous_head()),
-                    l1_origin: Some(previous_origin.clone()),
-                    envelope: Some(envelope.clone()),
-                    new_payload: None,
-                    readback_block: None,
-                    ..scripted_happy_engine()
-                };
-                let err = apply_payload_internal(
-                    &engine,
-                    &attributes,
-                    sample_parent_hash(),
-                    None,
-                    Some(expected),
-                )
-                .await
-                .unwrap_err();
-                if mismatch {
-                    assert!(
-                        matches!(err, EngineSubmissionError::PayloadBlockHashMismatch { .. }),
-                        "{err}"
-                    );
-                    assert_eq!(engine.calls(), restored, "overflow {overflow}");
-                    assert_eq!(
-                        *engine.stored_l1_origins.lock().expect("stored origin lock"),
-                        vec![previous_origin.clone()]
-                    );
-                } else {
-                    assert!(matches!(err, EngineSubmissionError::Provider(_)), "{err}");
-                    assert_eq!(engine.calls(), restored[..4].to_vec(), "overflow {overflow}");
-                }
-            }
-        }
     }
 
     #[test]

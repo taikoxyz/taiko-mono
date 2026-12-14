@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/go-resty/resty/v2"
 
@@ -43,6 +44,16 @@ func (res *RaikoRequestProofBodyResponse) Validate() error {
 	if res.Data.Status == StatusRegistered {
 		return ErrRetry
 	}
+	// Raiko answers a failed or cancelled task with HTTP 200, no proof and the reason in data.error.
+	if res.Data.Status == StatusFailed || res.Data.Status == StatusCancelled {
+		return fmt.Errorf(
+			"%w, status: %s, err: %s, type: %s",
+			ErrProofFailed,
+			res.Data.Status,
+			res.Data.Error,
+			res.ProofType,
+		)
+	}
 	// Note: Since the single sp1 proof from raiko is null, we need to ignore the case.
 	if ProofTypeZKSP1 != res.ProofType &&
 		len(res.Data.Proof) == 0 {
@@ -52,10 +63,22 @@ func (res *RaikoRequestProofBodyResponse) Validate() error {
 	return nil
 }
 
+// decodeRaikoProof decodes the hex proof string of a raiko response. Validate lets an empty SP1
+// proof through, because raiko answers single SP1 requests without one, so callers that need the
+// proof bytes get ErrEmptyProof here instead of slicing an empty string.
+func decodeRaikoProof(proof string) ([]byte, error) {
+	b := common.FromHex(proof)
+	if len(b) == 0 {
+		return nil, ErrEmptyProof
+	}
+	return b, nil
+}
+
 // RaikoProofData represents the JSON body of the response of the proof requests.
 type RaikoProofData struct {
 	Proof  string `json:"proof"`
 	Status string `json:"status"`
+	Error  string `json:"error"`
 }
 
 // raikoHTTPClient is the shared resty client used for all raiko HTTP requests.

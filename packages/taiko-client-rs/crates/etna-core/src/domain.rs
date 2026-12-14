@@ -1,33 +1,33 @@
-//! Deployment and generation domain for stock CometBFT consensus signatures.
+//! The CometBFT chain id that binds signatures to a deployment and generation.
 
 use alloc::{format, string::String};
 use alloy_primitives::{Address, B256, U256, keccak256};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 
-/// Complete deployment identity; EVM chain identifiers are never narrowed for signing.
+/// A deployment and generation; chain ids are never narrowed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeploymentDomain {
-    /// Full L1 EVM chain identifier.
+    /// L1 chain id.
     pub l1_chain_id: U256,
-    /// Full L2 EVM chain identifier.
+    /// L2 chain id.
     pub l2_chain_id: U256,
     /// Inbox proxy, not its implementation.
     pub inbox: Address,
-    /// Recovery generation, constrained to uint48 before use.
+    /// Recovery generation; must fit `uint48`.
     pub generation: u64,
 }
 
-/// A deployment cannot be represented by the protocol signing domain.
+/// A deployment the signing domain cannot encode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DomainError {
-    /// Recovery generation would be truncated by extraData or Solidity uint48.
+    /// The generation exceeds `uint48`.
     #[error("generation {0} exceeds uint48")]
     Generation(u64),
 }
 
-/// Returns the canonical 48-byte `etna-` chain id for the full deployment domain.
+/// The 48-byte `etna-` chain id of `domain`.
 pub fn chain_id(domain: &DeploymentDomain) -> Result<String, DomainError> {
     if domain.generation > crate::params::UINT48_MAX {
         return Err(DomainError::Generation(domain.generation));

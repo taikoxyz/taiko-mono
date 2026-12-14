@@ -1,11 +1,11 @@
 {
-  "source": "alethia-reth 7174fd0 node --chain crates/test-harness/contracts/devnet-genesis.json --devnet-etna-timestamp 0, with that genesis as generated from protocol b9083ab794041c53511dca656b96e7e814b77ef3, before its L2 SignalService implementation became the root-only EtnaSignalService (the tests check the payload only against itself): engine_forkchoiceUpdatedV3 on the genesis block with rules::payload_attributes for height 1 (anchor 1, generation 0, missBitmap 0, one transfer in the txpool), then engine_getPayloadV5; engine_newPayloadV4 returned VALID",
+  "source": "alethia-reth 314b17a945 on crates/test-harness/contracts/devnet-genesis.json with --devnet-etna-timestamp 0. Built from the included transfer via engine_forkchoiceUpdatedV3 and engine_getPayloadV5, accepted by engine_newPayloadV4.",
   "parentBeaconBlockRoot": "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
-  "blockValue": "0x3b538",
+  "blockValue": "0x137b3b7db800",
   "executionPayload": {
-    "parentHash": "0x3feeae83358077f13a1f4d93f82571f2361fdbf5356fad953b7dd42b22839a04",
+    "parentHash": "0x60a31c37daf67ae5c9d534bf24aa51276119994b2627a17ab20bf3da6253492b",
     "feeRecipient": "0x00000000000000000000000000000000e7a10003",
-    "stateRoot": "0x249e3a23353714ecabb53faa26c9815edf9a362fbefe1c53fc711302521b3552",
+    "stateRoot": "0x7b358a9e3e1c596dbedf0821d12143f8064c1b6adacf3028d81c05f9c2593183",
     "receiptsRoot": "0xf78dfb743fbd92ade140711c8bbc542b5e307f0ab7984eff35d751969fe57efa",
     "logsBloom": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
     "prevRandao": "0xa6eef7e35abe7026729641147f7915573c7e97b47efa546f5f6e3230263bcb49",
@@ -15,7 +15,7 @@
     "timestamp": "0x6ac88664",
     "extraData": "0x6400000000000000000000000100000000000000000000000000000000",
     "baseFeePerGas": "0x17d7840",
-    "blockHash": "0xf00617ea748feb0da4dcfb7007d6fdcb929647a94c93b16232c11858e4b85755",
+    "blockHash": "0x3eb3e740db3d35f3f9825d9c9ae9690ae538bd66dcfe4c05dff11909ea042ce4",
     "transactions": [
       "0x02f87583028c5980843b9aca00843ccbf7008252089470997970c51812dc3a010c7d01b50e0d17dc79c8880de0b6b3a764000080c001a0dccd7577925560166d0b424dc575ea712d2e079d898a3c4f0736c92708e8ef6ea06c7abcc2846cf11ab612f1bd73bcfe7877742fc39fb8652bcc3d7690e3ac5356"
     ],

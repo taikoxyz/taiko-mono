@@ -11,11 +11,9 @@ use crate::{
     test_utils::{EngineCall, Fixture, MockEngine, MockL1},
 };
 
-mod admission_cache;
 mod execution_recovery;
 mod finalize;
 mod handle;
-mod hot_cold;
 mod info;
 mod init;
 mod metrics;
@@ -30,7 +28,7 @@ mod signers;
 mod startup_alignment;
 mod val_state;
 
-/// A fresh app over the given parts and a blob source serving no blob, with a store in `dir`.
+/// A fresh app over the given parts, with a store in `dir`.
 fn app_with(
     l1: MockL1,
     engine: MockEngine,
@@ -55,7 +53,7 @@ async fn init_chain(
 /// Sends `Info` through [`App::handle`].
 async fn info(app: &mut App<MockL1, MockEngine>) -> Result<response::Info, AbciError> {
     let req = request::Info {
-        version: "0.40.0".into(),
+        version: "0.39.0".into(),
         block_version: 11,
         p2p_version: 9,
         abci_version: "2.2.0".into(),
@@ -80,7 +78,6 @@ async fn query(app: &mut App<MockL1, MockEngine>, path: &str) -> response::Query
     }
 }
 
-/// Initializes a fixture app in `dir` and returns it.
 async fn initialized(fx: &Fixture, dir: &Path) -> App<MockL1, MockEngine> {
     let mut app = fx.app(dir);
     init_chain(&mut app, fx.request.clone()).await.expect("InitChain succeeds");

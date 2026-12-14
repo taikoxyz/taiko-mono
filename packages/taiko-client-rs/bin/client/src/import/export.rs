@@ -1,5 +1,5 @@
-//! Spool original Comet frames backwards to locate the exact required window, then stream
-//! them forwards. Only a constant number of complete blocks need to be resident.
+//! Checkpoint package export: spool Comet frames backwards to find the window, then stream them
+//! forwards, keeping a constant number of blocks resident.
 use super::*;
 use alloy_consensus::Header;
 use alloy_primitives::{U256, hex};
@@ -66,10 +66,9 @@ async fn header(provider: &alloy_provider::RootProvider, n: u64) -> R<Header> {
     }
     Ok(h)
 }
-/// Collect a portable package for `request.height`, authenticate it against own finalized L1
-/// exactly as `import` will (DATA-5.4-2) and publish it at `request.out` by one rename. It holds
-/// no validator secrets and no EL state beyond the staking proof at s. An interrupted export leaves
-/// only a private `.<out>.export-*` directory beside `out`, which may be deleted.
+/// Collect a package for `request.height`, authenticate it as `import` will (DATA-5.4-2) and
+/// publish it at `request.out` by one rename. An interrupted export leaves a deletable
+/// `.<out>.export-*` directory.
 pub async fn run(own: &Own, request: &Request) -> R<Value> {
     let (out, height, archived) =
         (&request.out, request.height, request.validator_state.as_deref());
@@ -118,13 +117,11 @@ pub async fn run(own: &Own, request: &Request) -> R<Value> {
     let mut boundary = None;
     let mut w = height;
     let mut terminal_header = None;
-    // The EL hash of s, whose post-state's staking proof the package carries, and the latest
-    // anchor witness at or below s, which proves s's anchor.
     let mut terminal_el = None;
     let mut latest_witness = None;
     if height > origin {
-        // The window reaches the latest block at or below s carrying an anchor witness and every
-        // height still within an evidence age limit at s.
+        // The window reaches the latest anchor witness at or below s and every height still
+        // within an evidence age limit at s.
         let mut terminal_time = None;
         let mut cached = None;
         loop {
@@ -229,7 +226,6 @@ pub async fn run(own: &Own, request: &Request) -> R<Value> {
     let bytes = serde_json::to_vec(&meta).map_err(|e| bad(format!("package metadata: {e}")))?;
     package.write_all(&bytes).and_then(|()| package.sync_all()).map_err(io)?;
     package::write_headers(stage.path(), &meta.execution_headers)?;
-    // The same authentication `import` runs, before anything is published.
     let verified = package::verify(stage.path(), &params, &l1, None).await?;
     if let Some(stock) = stock {
         let terminal =
@@ -292,13 +288,8 @@ async fn verify_stock(
     fs::remove_file(path).map_err(io)
 }
 
-/// What decides the set that signs s + 2: the staking proxy's proofs of the candidate snapshot
-/// in the post-state of s, whose EL hash is `el_hash`, read from the archive EL `el` pinned to
-/// that hash; and the fallback key list whose hash s's anchor holds, the anchor that `witness`,
-/// the latest anchor witness at or below s, proves, from the own L1 `l1`
-/// ([`abci::fallback::fetch_fallback_keys`]: `getFallbackKeys()` at the anchor's block, else the
-/// Inbox's logs, each read within its own deadline). Both stay unauthenticated until
-/// `package::verify` checks them.
+/// The inputs deciding the set that signs s + 2: the staking snapshot proofs at `el_hash` and the
+/// fallback key list `witness`'s anchor names. Unauthenticated until `package::verify`.
 async fn decision_inputs<L: abci::L1Source + ?Sized>(
     el: &alloy_provider::RootProvider,
     l1: &L,
@@ -320,11 +311,8 @@ async fn decision_inputs<L: abci::L1Source + ?Sized>(
     Ok((staking, keys))
 }
 
-/// The package's validator-state preimage for a checkpoint at `height`: the state after
-/// `height - 1` (DATA-5.4-3, DATA-5.4-8), from `archived` or else the source app's
-/// `/val_state/<height - 1>` query, which serves any retained height. The fixed origin takes
-/// none (DATA-5.4-1). It stays unauthenticated until `package::verify` checks it against
-/// header(s)'s app_hash.
+/// The validator-state preimage after `height - 1` (DATA-5.4-3/8), from `archived` or the app's
+/// `/val_state` query; none at the fixed origin (DATA-5.4-1). Unauthenticated until verified.
 async fn preimage(
     comet: &impl CometSource,
     height: u64,
@@ -358,7 +346,7 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// An archive app that answers `/val_state/<h>` for any `h` and records each request.
+    /// Answers `/val_state/<h>` for any `h` and records each request.
     #[derive(Default)]
     struct Archive(Mutex<Vec<u64>>);
 
@@ -382,17 +370,14 @@ mod tests {
         }
     }
 
-    /// DATA-5.4-3/8: the package for s carries the state after s - 1, at any s, including one
-    /// that is not a multiple of 6.
+    /// DATA-5.4-3/8.
     #[tokio::test]
     async fn export_reads_s_minus_1_at_non_multiple_of_6() {
         let archive = Archive::default();
         assert_eq!(preimage(&archive, 7, 0, None).await.unwrap(), 6u64.to_be_bytes());
         assert_eq!(*archive.0.lock().unwrap(), [6]);
-        // The fixed origin takes no preimage and reads none.
         assert!(preimage(&archive, 0, 0, None).await.unwrap().is_empty());
         assert_eq!(*archive.0.lock().unwrap(), [6]);
-        // An archived preimage replaces the query.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("validator-state.bin");
         std::fs::write(&path, b"after 6").unwrap();

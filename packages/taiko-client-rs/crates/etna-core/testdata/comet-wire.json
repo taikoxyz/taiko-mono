@@ -18,7 +18,7 @@
       "power": 20
     }
   ],
-  "source": "stock CometBFT v0.40.0",
+  "source": "stock CometBFT v0.40.1",
   "validator_order": [
     "0x2b5ad5c4795c026514f8317c7a215e218dccd6cf",
     "0x6813eb9362372eef6200f3b1dbc3f819671cba69",

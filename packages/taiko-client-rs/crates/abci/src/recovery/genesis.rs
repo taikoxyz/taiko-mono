@@ -10,16 +10,11 @@ use crate::{
     rules::chain_id_for,
 };
 
-/// The one [`RecoveryBootstrap`] sidecar schema; any other is refused. Version 3 retains a
-/// recovery witness of version 3, whose origin records have five words.
+/// The one [`RecoveryBootstrap`] sidecar schema; any other is refused.
 pub const RECOVERY_BOOTSTRAP_VERSION: u32 = 3;
 
 /// Builds the fixed generation genesis after authenticating its origin against own finalized L1.
-/// The embedded observation is always R; later checkpoints only affect runtime admission.
-/// Its validators are the keys of the list whose hash the origin record holds, each at power 1,
-/// obtained by that hash from the own L1 at R. InitChain independently reauthenticates every
-/// proof and current own-L1 generation. This reads EL headers only: usable state still requires
-/// the fenced activation build probe.
+/// The embedded observation is always R; the validators are the origin fallback keys at power 1.
 pub async fn build_recovery_genesis<L: L1Source + ?Sized, E: Engine + ?Sized>(
     l1: &L,
     engine: &E,
@@ -57,8 +52,7 @@ pub struct RecoveryBootstrap {
     pub(crate) witness: alloy_primitives::Bytes,
     /// Historical anchor RLP, absent only for the explicit c=S genesis context.
     pub(crate) anchor: Option<alloy_primitives::Bytes>,
-    /// The fallback key list whose hash the origin record holds, obtained by that hash from the
-    /// own L1 once, so a restart does not obtain it again.
+    /// The origin fallback key list, kept so a restart need not fetch it again.
     pub(crate) fallback_keys: FallbackKeys,
 }
 
@@ -67,23 +61,18 @@ pub struct RecoveryBootstrap {
 pub struct VerifiedBootstrap {
     /// The canonical R-observation witness the sidecar retains.
     pub witness: super::RecoveryWitness,
-    /// The anchor the origin EL block c inherited: its historical anchor, or the deployment's
-    /// initialization anchor at c = S. Never R, which is only the new generation's floor.
+    /// The anchor the origin EL block c inherited (the deployment anchor at c = S); never R.
     pub anchor: crate::types::AnchorState,
-    /// The fixed recovery origin ([`verify_recovery_witness`](super::verify_recovery_witness)
-    /// of `witness`).
+    /// The fixed recovery origin of `witness`.
     pub origin: super::RecoveryOrigin,
     /// The immutable deployment genesis record proven at `L1_0`.
     pub genesis: crate::types::GenesisRecord,
-    /// The fallback key list whose hash is the origin's `fallbackKeysHash`: its keys sign c + 1
-    /// and c + 2, each at power 1.
+    /// The origin fallback key list, which signs c + 1 and c + 2.
     pub fallback_keys: FallbackKeys,
 }
 
 impl RecoveryBootstrap {
-    /// Authenticates stored proofs and their exact linkage to the retained origin header, with
-    /// one witness verification (which checks the deployment context once), and the retained
-    /// key list against the origin record's `fallbackKeysHash`.
+    /// Authenticates the stored proofs, their linkage to the origin header and the key list.
     pub fn verify(&self, params: &ChainParams) -> Result<VerifiedBootstrap, RecoveryError> {
         use alloy_rlp::Decodable;
         if self.version != RECOVERY_BOOTSTRAP_VERSION {
@@ -153,9 +142,7 @@ impl RecoveryBootstrap {
     }
 }
 
-/// Authenticate R's anchor facts from the recovery witness's R observation, whose proofs of the
-/// anchor slots are taken in the anchor witness's order (the recovery witness proves them in
-/// its own).
+/// Authenticates R's anchor facts from the recovery witness's R observation.
 pub(crate) fn recovery_anchor(
     witness: &super::RecoveryWitness,
     params: &ChainParams,
@@ -178,10 +165,7 @@ pub(crate) fn recovery_anchor(
     .map_err(invalid)
 }
 
-/// Fetches historical c provenance without confusing it with the R floor for new blocks
-/// ([`historical_anchor`]), and the fallback key list the origin record names
-/// ([`origin_fallback_keys`]), and returns the sidecar with what its verification authenticates
-/// ([`bootstrap_from`]).
+/// Fetches c's historical anchor and the origin fallback keys, and returns the verified sidecar.
 pub(crate) async fn recovery_bootstrap<L: L1Source + ?Sized>(
     l1: &L,
     params: &ChainParams,
@@ -193,8 +177,7 @@ pub(crate) async fn recovery_bootstrap<L: L1Source + ?Sized>(
 }
 
 /// The anchor witness RLP of the historical anchor c inherited, final and canonical in the own
-/// L1, or `None` at c = S, which has no Etna header anchor and uses the immutable deployment
-/// context explicitly. A few reads, which a caller may bound together.
+/// L1, or `None` at c = S.
 pub(crate) async fn historical_anchor<L: L1Source + ?Sized>(
     l1: &L,
     params: &ChainParams,
@@ -230,18 +213,14 @@ pub(crate) async fn historical_anchor<L: L1Source + ?Sized>(
     Ok(anchor)
 }
 
-/// The fallback key list whose hash the origin record holds, obtained by that hash at R
-/// ([`fetch_fallback_keys`]); one the own L1 cannot give, or a failed read, is unavailable
-/// input. A list stored long before R, which a node without archive state at R gives only
-/// from its logs, can take many log queries, so a caller bounds each read, never the whole
-/// acquisition.
+/// The origin fallback key list, fetched by hash at R; failures are unavailable input. Old lists
+/// may need many log queries, so callers bound each read, not the whole acquisition.
 pub(crate) async fn origin_fallback_keys<L: L1Source + ?Sized>(
     l1: &L,
     params: &ChainParams,
     witness: &super::RecoveryWitness,
 ) -> Result<FallbackKeys, RecoveryError> {
-    // Discovery only: the sidecar's verification authenticates this word and requires the list
-    // to hash to it ([`bootstrap_from`]).
+    // Discovery only: `bootstrap_from` authenticates this word.
     let hash_slot = inbox::origin_slots(witness.generation)[3];
     let hash = witness
         .recovery_inbox
@@ -256,8 +235,7 @@ pub(crate) async fn origin_fallback_keys<L: L1Source + ?Sized>(
         .map_err(|error| RecoveryError::Unavailable(error.to_string()))
 }
 
-/// The sidecar of `witness` with the historical `anchor` and the origin `fallback_keys`, and
-/// what its verification authenticates.
+/// The sidecar of `witness`, `anchor` and `fallback_keys`, and what it authenticates.
 pub(crate) fn bootstrap_from(
     params: &ChainParams,
     witness: &super::RecoveryWitness,
@@ -302,17 +280,12 @@ mod tests {
         },
     };
 
-    /// The canonical R observation of `w`, as a recovery genesis embeds it.
     fn at_r(mut w: super::super::RecoveryWitness) -> super::super::RecoveryWitness {
         w.finalized_header = w.recovery_header.clone();
         w.finalized_inbox = w.recovery_inbox.clone();
         w
     }
 
-    /// One verification of the sidecar returns what its callers used to re-derive with a second
-    /// `verify_recovery_witness` and deployment-context check: the fixed origin, the deployment
-    /// genesis record and the authenticated witness, with the historical anchor (the deployment
-    /// anchor at c = 0).
     #[tokio::test]
     async fn bootstrap_verify_returns_origin_and_genesis() {
         for c in [0, 6] {
@@ -337,10 +310,7 @@ mod tests {
         }
     }
 
-    /// The retained header at c may have run a later ruleset, whose `extraData` differs from
-    /// ruleset 0's after its 13-byte prefix: fetching the historical anchor and verifying the
-    /// sidecar read only the prefix's generation and anchor, so the recovery still builds its
-    /// sidecar and genesis. A header shorter than the prefix is invalid evidence.
+    /// A later ruleset may change `extraData` after its 13-byte prefix.
     #[tokio::test]
     async fn bootstrap_reads_only_the_prefix_of_the_retained_header_extra_data() {
         use crate::test_utils::{GenesisSpec, recovery_fixture_editing};
@@ -366,9 +336,6 @@ mod tests {
         ));
     }
 
-    /// The sidecar keeps the list whose hash the origin record holds, obtained by that hash
-    /// with `getFallbackKeys()` pinned to R's block hash; the recovery genesis lists its keys,
-    /// in list order, each at power 1.
     #[tokio::test]
     async fn recovery_genesis_validators_are_the_origin_keys_at_power_one() {
         let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
@@ -395,9 +362,7 @@ mod tests {
         );
     }
 
-    /// The Inbox may hold another list at R than the origin record's, as after a
-    /// `setFallbackKeys` later in R: the list is then the one whose indexed
-    /// `FallbackKeysUpdated` log carries the origin's hash.
+    /// After a later `setFallbackKeys`, the list comes from its `FallbackKeysUpdated` log.
     #[tokio::test]
     async fn bootstrap_finds_a_list_replaced_at_r_by_its_logs() {
         let (fx, l1, _, w) = recovery_fixture(1, 6, 1);
@@ -413,8 +378,6 @@ mod tests {
         assert_eq!(sidecar.fallback_keys, keys);
     }
 
-    /// An own L1 that gives no list with the origin's hash leaves the bootstrap unavailable, so
-    /// InitChain waits and retries; it never refuses the recovery.
     #[tokio::test]
     async fn unavailable_origin_list_leaves_the_bootstrap_unavailable() {
         let (fx, l1, _, w) = recovery_fixture(1, 6, 1);
@@ -430,9 +393,6 @@ mod tests {
         ));
     }
 
-    /// A sidecar is only the current schema, 3, and its list must hash to the origin record's
-    /// `fallbackKeysHash`: version 2, which retained a four-word origin witness, is refused like
-    /// version 1 and any later one.
     #[tokio::test]
     async fn bootstrap_refuses_another_version_or_list() {
         let (fx, l1, _, w) = recovery_fixture(1, 6, 1);

@@ -271,12 +271,7 @@ async fn recovery_app_refuses_external_owner_before_rpc() {
         .read(true)
         .write(true)
         .mode(0o600)
-        .open(
-            abci::ownership::ComponentPaths::new(abci::ownership::ComponentRole::App, &directory)
-                .unwrap()
-                .lock_path()
-                .unwrap(),
-        )
+        .open(abci::ownership::ComponentPaths::new(&directory).unwrap().lock_path().unwrap())
         .unwrap();
     file.try_lock().unwrap();
     let output = run(&[
@@ -299,15 +294,14 @@ async fn recovery_app_refuses_external_owner_before_rpc() {
     assert!(stderr(&output).contains("ownership is busy"), "{}", stderr(&output));
 }
 
-/// Independent ELs progress while another Engine domain is held; the same domain stays exclusive.
 #[tokio::test]
 async fn engine_control_excludes_same_domain_and_allows_independent_engine() {
-    use abci::ownership::{ComponentLease, ComponentRole};
+    use abci::ownership::ComponentLease;
     let root = tempfile::tempdir().unwrap();
     let shared = root.path().join("shared-engine");
     let independent = root.path().join("independent-engine");
     let endpoint = rpc("0x100028c59").await;
-    let owner = ComponentLease::standalone(ComponentRole::App, &shared.join("writer")).unwrap();
+    let owner = ComponentLease::standalone(&shared.join("writer")).unwrap();
     let args = |control: &std::path::Path| {
         vec![
             "abci".to_owned(),
@@ -350,53 +344,7 @@ async fn engine_control_excludes_same_domain_and_allows_independent_engine() {
     assert_eq!(*endpoint.methods.lock().unwrap(), ["eth_chainId"]);
 }
 
-#[tokio::test]
-async fn recovery_lander_refuses_external_owner_before_key_or_rpc() {
-    use abci::ownership::{ComponentLease, ComponentPaths, ComponentRole};
-    let root = tempfile::tempdir().unwrap();
-    let directory = root.path().join("lander");
-    std::fs::create_dir(&directory).unwrap();
-    let paths = ComponentPaths::new(ComponentRole::Lander, &directory).unwrap();
-    let _owner = ComponentLease::acquire(&paths).unwrap();
-    std::fs::write(directory.join("lander-state.json"), "immutable signed landing bytes").unwrap();
-    let output = run(&[
-        "lander",
-        "--l1.http",
-        "http://127.0.0.1:1",
-        "--l2.http",
-        "http://127.0.0.1:1",
-        "--l2.auth",
-        "http://127.0.0.1:1",
-        "--jwt.secret",
-        "/not-read",
-        "--comet.http",
-        "http://127.0.0.1:1",
-        "--signing-key",
-        "/not-read",
-        "--data-dir",
-        directory.to_str().unwrap(),
-        "--max-blocks",
-        "6",
-        "--max-fee-per-gas",
-        "2",
-        "--max-priority-fee-per-gas",
-        "1",
-        "--max-fee-per-blob-gas",
-        "1",
-        "--sidecar",
-        "eip4844",
-    ])
-    .await;
-    assert!(!output.status.success());
-    assert!(stderr(&output).contains("ownership is busy"), "{}", stderr(&output));
-    assert_eq!(
-        std::fs::read_to_string(directory.join("lander-state.json")).unwrap(),
-        "immutable signed landing bytes"
-    );
-}
-
-/// `status` only reads: it reports an absent or interrupted root and never creates, locks or
-/// changes anything beside it.
+/// `status` only reads.
 #[tokio::test]
 async fn import_status_reports_absent_and_interrupted_roots_without_touching_neighbours() {
     let dir = tempfile::tempdir().unwrap();
@@ -425,7 +373,7 @@ async fn import_status_reports_absent_and_interrupted_roots_without_touching_nei
     assert_eq!(std::fs::read(&wal).unwrap(), b"existing consensus wal");
 }
 
-/// A Safety latch is terminal: `import` refuses before reading any input or contacting L1.
+/// `import` refuses before reading any input or contacting L1.
 #[tokio::test]
 async fn halted_import_stays_terminal_even_if_sources_are_offline() {
     let dir = tempfile::tempdir().unwrap();

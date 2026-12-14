@@ -1,40 +1,20 @@
-//! Append-only segment logs: one kind of per-height record, [`SEGMENT_HEIGHTS`] heights per file.
+//! Append-only segment logs: one kind of per-height record, [`SEGMENT_HEIGHTS`] heights per file,
+//! so pruning below the checkpoint keeps the file count bounded.
 //!
-//! The store keeps its per-height records from about the committed anchor's checkpoint s to the
-//! head, which back-pressure keeps within U heights of s (1 ≤ U ≤ 262,144; the target deployment
-//! uses U = 151,200). One file per height would be up to U + 1 files of each kind. Segments,
-//! pruned whole below s (the validator records below the newest snapshot under s), are at most
-//! U / [`SEGMENT_HEIGHTS`] + 3 files of each kind: 150 at U = 151,200.
-//!
-//! The records of the heights `f..f + SEGMENT_HEIGHTS`, `f` a multiple of [`SEGMENT_HEIGHTS`],
-//! live in the file `<kind>-<f, 20 digits>.log`, in the order they were appended, each fsynced
-//! once written:
+//! Heights `f..f + SEGMENT_HEIGHTS` live in `<kind>-<f, 20 digits>.log`, in append order:
 //!
 //! ```text
 //! u64_be(height) ‖ u32_be(len) ‖ keccak256(body) ‖ u64_be(fnv1a64(those 44 bytes)) ‖ body
 //! ```
 //!
-//! The header check covers the height, the length and the body hash, so a scan checks every
-//! header without reading the bodies, and a header it accepts frames its record and names its
-//! height exactly. The body hash is checked when the body is read. The header check is FNV-1a 64
-//! ([`header_check`]) rather than keccak256 because every scan computes it for every header:
-//! every step of it is a bijection of its state, so a change confined to one byte always changes
-//! it, and other damage escapes it with odds of about 2^-64.
+//! Scans check headers without reading bodies (FNV-1a catches every one-byte change) and walk
+//! only from accepted header to accepted header, so body bytes, which a transaction can choose,
+//! are never framed as a header.
 //!
-//! A scan reads headers only where the accepted headers before them put them, from the start of
-//! the file: it never searches for a header, so bytes inside a body, which a transaction can
-//! choose, are never framed as one.
-//!
-//! - A crash can tear only the last append: a cut header, an accepted header whose body runs past
-//!   the end of the file, or a tail of zero bytes after the last accepted record. That torn tail is
-//!   no record; the next append truncates it.
-//! - Any other complete header that fails its check or names a height outside the segment is
-//!   damage. Nothing past it is framed: that record and every height the segment holds no valid
-//!   record of before it read as [`Record::Corrupt`], never [`Record::Missing`]; an append of a new
-//!   body fails with [`StoreError::SegmentDamaged`], and nothing truncates the segment.
-//! - A record whose header is accepted but whose body fails its hash is a corrupt record of that
-//!   height: a read of it is [`Record::Corrupt`], and an append of its height supersedes it. Its
-//!   accepted header still frames the records after it.
+//! - A torn last append (cut record or zero tail) is no record; the next append truncates it.
+//! - Any other rejected header is damage: later heights read as [`Record::Corrupt`], appends fail
+//!   with [`StoreError::SegmentDamaged`], and nothing truncates the segment.
+//! - A body failing its hash is a corrupt record that an append of its height supersedes.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -46,8 +26,7 @@ use alloy_primitives::keccak256;
 
 use super::{Record, StoreError, io_err, sync_dir};
 
-/// The heights one segment file holds. It is also the validator-state snapshot interval: Commit
-/// records the full validator state at every height divisible by it.
+/// The heights one segment file holds; also the validator-state snapshot interval.
 pub(crate) const SEGMENT_HEIGHTS: u64 = 1_024;
 
 /// The bytes a record's header check covers: its height, its body length and its body hash.
@@ -92,8 +71,7 @@ impl Entry {
 struct Scan {
     /// The records with accepted headers, in file order.
     entries: Vec<Entry>,
-    /// Where the damage, a complete header the scan rejected with bytes other than zero from it
-    /// to the end of the file, starts; nothing past it is framed.
+    /// Where the damage starts: a rejected header followed by nonzero bytes.
     damaged: Option<u64>,
     /// Where the torn tail, a cut last record or zero bytes after the last record, starts.
     torn: Option<u64>,
@@ -124,13 +102,8 @@ impl SegmentLog {
 
     /// Durably appends `body` as the record of `height`.
     ///
-    /// A valid record of `height` holding the same body makes this a no-op (a replay after a
-    /// crash); one holding another body is the kind's conflict error and nothing is written.
-    /// Otherwise a damaged segment refuses the append with [`StoreError::SegmentDamaged`] and is
-    /// left as it is. A torn tail is truncated before the record is written; a corrupt record of
-    /// `height` is kept, and the new record written after it supersedes it. The record and the
-    /// segment's size are fsynced before this returns, and so is the directory when the append
-    /// creates the segment.
+    /// An equal valid record is a no-op; another valid body conflicts. A damaged segment refuses
+    /// the append; a torn tail is truncated first.
     pub(crate) fn append(&self, height: u64, body: &[u8]) -> Result<(), StoreError> {
         let first = first_height(height);
         let path = self.path(first);
@@ -189,11 +162,8 @@ impl SegmentLog {
         Ok(())
     }
 
-    /// The body recorded for `height`: [`Record::Valid`] for the record of that height whose
-    /// body matches its hash. [`Record::Corrupt`] when its records all fail their body hash, or
-    /// when there is none before the segment's damage, past which it may lie; [`Record::Missing`]
-    /// when an undamaged segment holds no record of it (a torn tail is none).
-    /// Filesystem errors other than an absent segment are [`StoreError::Io`].
+    /// The body recorded for `height`. Corrupt when every record of it fails its hash or the
+    /// segment is damaged before one; missing only in an undamaged segment.
     pub(crate) fn read(&self, height: u64) -> Result<Record<Vec<u8>>, StoreError> {
         let first = first_height(height);
         let path = self.path(first);
@@ -217,11 +187,8 @@ impl SegmentLog {
         })
     }
 
-    /// Deletes every segment whose heights all lie below `floor` and returns how many it
-    /// removed; the segment holding `floor` and those above it are kept whole, so records below
-    /// `floor` in it stay readable. Only canonical segment names of this kind are touched. A
-    /// deletion lost to a crash leaves immutable records behind, which the next pruning removes,
-    /// so the directory is not fsynced.
+    /// Deletes every segment wholly below `floor` and returns how many it removed. No directory
+    /// fsync: a deletion lost to a crash is redone by the next pruning.
     pub(crate) fn prune_below(&self, floor: u64) -> Result<usize, StoreError> {
         let mut removed = 0;
         for first in self.segments()? {
@@ -238,10 +205,8 @@ impl SegmentLog {
         Ok(removed)
     }
 
-    /// The heights of every record with an accepted header in every segment (before any damage),
-    /// ascending and without repeats, whether their bodies match their hashes or not. It reads
-    /// every segment's headers, so it is for a kind recorded at few heights, such as the
-    /// validator-state snapshots.
+    /// The heights of every accepted header, ascending and deduplicated. Reads every segment, so
+    /// it is for sparse kinds such as the validator-state snapshots.
     pub(crate) fn heights(&self) -> Result<Vec<u64>, StoreError> {
         let mut heights = vec![];
         for (_, scan) in self.scan_all()? {
@@ -252,8 +217,7 @@ impl SegmentLog {
         Ok(heights)
     }
 
-    /// The first damage in a segment holding heights at or below `height`, as the first height of
-    /// its segment and its offset there: a record of any of those heights may lie past it.
+    /// The first damage, as (segment first height, offset), in a segment at or below `height`.
     pub(crate) fn damaged_at_or_below(
         &self,
         height: u64,
@@ -300,8 +264,7 @@ impl SegmentLog {
         self.dir.join(format!("{}-{first:020}.log", self.kind))
     }
 
-    /// The first height a canonical segment name of this kind starts at: 20 decimal digits of a
-    /// multiple of [`SEGMENT_HEIGHTS`].
+    /// The first height a canonical segment name of this kind starts at.
     fn first_of(&self, name: &str) -> Option<u64> {
         let digits = name.strip_prefix(self.kind)?.strip_prefix('-')?.strip_suffix(".log")?;
         if digits.len() != 20 || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -341,8 +304,7 @@ fn header_check(framed: &[u8; FRAME_LEN]) -> u64 {
     })
 }
 
-/// Reads the header at the start of `bytes`, found at `offset` of a segment of `size` bytes whose
-/// heights start at `first`.
+/// Reads the header at the start of `bytes`, found at `offset` of the segment.
 fn frame(bytes: &[u8], offset: u64, first: u64, size: u64) -> Frame {
     let Some((framed, rest)) = bytes.split_first_chunk::<FRAME_LEN>() else { return Frame::Cut };
     let Some(check) = rest.first_chunk::<8>() else { return Frame::Cut };
@@ -363,9 +325,8 @@ fn frame(bytes: &[u8], offset: u64, first: u64, size: u64) -> Frame {
     if entry.end() > size { Frame::Cut } else { Frame::Record(entry) }
 }
 
-/// Scans the segment `file`, whose heights start at `first`: walks the records from accepted
-/// header to accepted header from the start of the file and stops at the first header it does
-/// not accept, which is a torn tail or damage. A segment that is no regular file is an error.
+/// Walks the segment from accepted header to accepted header, stopping at a torn tail or damage.
+/// A segment that is no regular file is an error.
 fn scan(file: &File, first: u64) -> io::Result<Scan> {
     let metadata = file.metadata()?;
     if !metadata.is_file() {
@@ -426,8 +387,7 @@ fn read_body(file: &mut File, entry: &Entry) -> io::Result<Option<Vec<u8>>> {
 
 #[cfg(test)]
 impl SegmentLog {
-    /// Deletes every record of `height` from its intact segment, as if it had never been
-    /// written; returns the body of the last one.
+    /// Deletes every record of `height`; returns the body of the last one.
     pub(crate) fn remove(&self, height: u64) -> Option<Vec<u8>> {
         let mut removed = None;
         self.rewrite(height, |records| {
@@ -442,8 +402,7 @@ impl SegmentLog {
         removed
     }
 
-    /// Replaces the body of every record of `height` with `body` under matching hashes:
-    /// coherent damage no hash catches.
+    /// Replaces every body of `height` under matching hashes: damage no hash catches.
     pub(crate) fn replace(&self, height: u64, body: &[u8]) {
         self.rewrite(height, |records| {
             for (_, old, hash) in records.iter_mut().filter(|(recorded, ..)| *recorded == height) {
@@ -466,8 +425,7 @@ impl SegmentLog {
         fs::write(&path, bytes).unwrap();
     }
 
-    /// Rewrites `height`'s intact segment from its records (height, body and recorded body
-    /// hash), edited by `edit`.
+    /// Rewrites `height`'s intact segment from its records, edited by `edit`.
     fn rewrite(&self, height: u64, edit: impl FnOnce(&mut Vec<(u64, Vec<u8>, [u8; 32])>)) {
         let first = first_height(height);
         let path = self.path(first);
@@ -492,12 +450,10 @@ impl SegmentLog {
 mod tests {
     use super::*;
 
-    /// A durable log of a test kind in `dir`, whose conflicts are Comet-hash conflicts.
     fn log(dir: &std::path::Path) -> SegmentLog {
         SegmentLog::new(dir.into(), "test", true, StoreError::CometConflict)
     }
 
-    /// The file holding the segment that starts at `first`.
     fn segment(dir: &std::path::Path, first: u64) -> PathBuf {
         dir.join(format!("test-{first:020}.log"))
     }
@@ -511,8 +467,6 @@ mod tests {
         [framed.as_slice(), &check.to_be_bytes(), body].concat()
     }
 
-    /// The header check is FNV-1a 64: its published test vectors, and a change of any single
-    /// byte of a header to any other value changes it.
     #[test]
     fn header_check_is_fnv1a64_and_catches_every_one_byte_change() {
         let fnv = |bytes: &[u8]| {
@@ -534,9 +488,6 @@ mod tests {
         }
     }
 
-    /// Bodies appended in any order, across two segments and an empty one included, read back
-    /// by height; a height never appended and a segment never created read as missing. A segment
-    /// is the concatenation of its records in append order.
     #[test]
     fn segment_append_read_round_trip() {
         let dir = tempfile::tempdir().unwrap();
@@ -573,7 +524,7 @@ mod tests {
         assert_eq!(log.damaged_at_or_below(u64::MAX).unwrap(), None);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
 
-        // A segment that is no regular file fails every access instead of reading as empty.
+        // A segment that is no regular file fails instead of reading as empty.
         fs::create_dir(segment(dir.path(), 2 * SEGMENT_HEIGHTS)).unwrap();
         let height = 2 * SEGMENT_HEIGHTS + 1;
         assert!(matches!(log.read(height), Err(StoreError::Io { .. })));
@@ -581,9 +532,6 @@ mod tests {
         assert!(matches!(log.heights(), Err(StoreError::Io { .. })));
     }
 
-    /// Appending a height's body again changes nothing; another body for it conflicts and is
-    /// not written. A record whose body fails its hash is no body: reads find it corrupt, and an
-    /// append of its height supersedes it without touching the other records.
     #[test]
     fn equal_reappend_is_a_noop_and_a_different_body_conflicts() {
         let dir = tempfile::tempdir().unwrap();
@@ -615,10 +563,6 @@ mod tests {
         assert!(matches!(log.append(8, b"eight"), Err(StoreError::CometConflict(8))));
     }
 
-    /// A crash can tear only the last append: a cut header, a cut body, or the zero bytes of a
-    /// record the file was extended for but not written. No read finds the torn record, and the
-    /// next append truncates the tail before writing, leaving the bytes an uninterrupted append
-    /// writes; the torn height can be appended again.
     #[test]
     fn torn_tail_is_truncated() {
         let dir = tempfile::tempdir().unwrap();
@@ -650,9 +594,6 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), [kept, record(4, b"four")].concat());
     }
 
-    /// A header whose height byte flipped fails its check: the record is never read as the
-    /// height it now names, and it and every height after it read as corrupt, not as another
-    /// height's value or as absent. Only the records before it are framed.
     #[test]
     fn flipped_header_height_is_corruption() {
         let dir = tempfile::tempdir().unwrap();
@@ -673,15 +614,8 @@ mod tests {
         assert_eq!(log.damaged_at_or_below(0).unwrap(), Some((0, at as u64)));
     }
 
-    /// A rejected header with bytes other than zero after it is damage, whatever damaged it: a
-    /// flipped length, a height outside the segment, a header zeroed in place before more
-    /// records, or a last header naming another segment's height. The records before it stay
-    /// readable; it and every later height read as corrupt, never absent. An append of a new
-    /// body fails as corruption and the segment is never truncated or changed; an equal re-append
-    /// of a height before the damage is still a no-op and another body for it a conflict.
     #[test]
     fn damaged_header_makes_it_and_later_heights_corrupt() {
-        /// Damages the record at an offset of a segment's bytes.
         type Damage = fn(&mut Vec<u8>, usize);
         let damage: [(&str, Damage); 4] = [
             ("length", |bytes, at| bytes[at + 11] ^= 0x10),
@@ -724,10 +658,8 @@ mod tests {
         }
     }
 
-    /// A body may hold any bytes a transaction chooses, a well-formed record of another height
-    /// included. Such bytes are never framed as a record: not while the segment is intact, and
-    /// not after the header of the record holding them is damaged, when the height they name
-    /// reads as corrupt and never as their value.
+    /// A body may hold a well-formed record a transaction chose; it is never framed, even after
+    /// its own header is damaged.
     #[test]
     fn bytes_in_a_body_are_never_framed_as_a_header() {
         let dir = tempfile::tempdir().unwrap();
@@ -753,8 +685,6 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 
-    /// Pruning deletes the segments wholly below the floor, never the one holding it, and
-    /// touches no other name.
     #[test]
     fn prune_deletes_whole_segments_below_the_floor() {
         let dir = tempfile::tempdir().unwrap();

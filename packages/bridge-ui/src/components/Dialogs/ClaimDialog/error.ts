@@ -1,7 +1,9 @@
 import { RecallDisabledError, RecallStatusUnknownError } from '$libs/error';
 
 const MESSAGE_NOT_RECEIVED_ERRORS = ['B_NOT_RECEIVED', 'B_SIGNAL_NOT_RECEIVED'];
-const QUOTA_MANAGER_OUT_OF_QUOTA_ERRORS = ['QM_OUT_OF_QUOTA', '0x51d8fe3a'];
+// Each name with its 4-byte selector, which is all a wallet that cannot decode the revert passes on
+const QUOTA_MANAGER_OUT_OF_QUOTA_ERRORS = ['QM_OUT_OF_QUOTA', '0x51d8fe3a']; // bytes4(keccak256("QM_OUT_OF_QUOTA()"))
+const RETRY_FAILED_ERRORS = ['B_RETRY_FAILED', '0x161e3ead']; // bytes4(keccak256("B_RETRY_FAILED()"))
 
 function collectErrorTexts(error: unknown): string[] {
   if (!error || typeof error !== 'object') {
@@ -43,6 +45,15 @@ export function isMessageNotReceivedError(error: unknown): boolean {
 export function isQuotaManagerOutOfQuotaError(error: unknown): boolean {
   const haystacks = collectErrorTexts(error);
   return haystacks.some((text) => QUOTA_MANAGER_OUT_OF_QUOTA_ERRORS.some((needle) => text.includes(needle)));
+}
+
+/**
+ * Whether Bridge.retryMessage reverted because the message call failed again: on a final retry,
+ * only when recall is disabled, as with recall enabled the message is marked FAILED instead.
+ */
+export function isRetryFailedError(error: unknown): boolean {
+  const haystacks = collectErrorTexts(error);
+  return haystacks.some((text) => RETRY_FAILED_ERRORS.some((needle) => text.includes(needle)));
 }
 
 /** Classify recall failures without confusing B_RETRY_FAILED with a disabled recall path. */

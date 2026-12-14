@@ -8,8 +8,7 @@ pub use etna_core::params::{
 use protocol::shasta::constants::TAIKO_DEVNET_CHAIN_ID;
 use serde::{Deserialize, Deserializer, de};
 
-/// The devnet's (167001) `EtnaStaking` proxy on L2, `getConstantAddress(167001, 10003)`: the
-/// chain id's decimal digits, zero padding, then `10003`, as the devnet L2 genesis predeploys it.
+/// The devnet's (167001) `EtnaStaking` proxy on L2, `getConstantAddress(167001, 10003)`.
 pub const DEVNET_STAKING: Address = address!("1670010000000000000000000000000000010003");
 
 /// Errors building or validating [`ChainParams`].
@@ -45,22 +44,14 @@ pub enum ConfigError {
     Params(#[from] ParamsError),
 }
 
-/// The client's built-in chain parameters and their TOML override, on etna-core's
-/// [`ChainParams`].
+/// The client's built-in chain parameters and their TOML override.
 pub trait ChainParamsExt: Sized {
-    /// Built-in parameters for `l2_chain_id`.
-    ///
-    /// Only the devnet (`TAIKO_DEVNET_CHAIN_ID`, 167001) is configured, with its `EtnaStaking`
-    /// proxy at [`DEVNET_STAKING`] and U = 151,200; mainnet (167000), Hoodi (167013) and every
-    /// other chain return [`ConfigError::NotConfigured`] until their Etna PoS values exist, so
-    /// Etna cannot start on a chain without a built-in staking address. The returned parameters
-    /// pass [`ChainParams::validate`].
+    /// Built-in parameters for `l2_chain_id`. Only the devnet (167001) is configured; every other
+    /// chain is [`ConfigError::NotConfigured`], so Etna cannot start without a staking address.
     fn builtin(l2_chain_id: u64) -> Result<ChainParams, ConfigError>;
 
-    /// Applies optional snake_case TOML fields; omitted fields retain their values.
-    /// L2 chain id cannot be retargeted and block gas limit stays fixed by the pinned EL.
-    /// The full L1 chain id accepts a decimal or 0x-prefixed U256 string. Unknown and obsolete
-    /// fields fail parsing. Call validate after applying overrides.
+    /// Applies optional snake_case TOML fields. The L2 chain id cannot be retargeted and the
+    /// block gas limit stays fixed by the pinned EL. Call validate afterwards.
     fn with_overrides(self, toml: &str) -> Result<ChainParams, ConfigError>;
 }
 
@@ -138,8 +129,7 @@ struct Overrides {
 struct U256String(U256);
 
 impl<'de> Deserialize<'de> for U256String {
-    /// Parses a decimal or `0x`-prefixed hex string with at least one digit; rejects any other
-    /// TOML type.
+    /// Parses a decimal or `0x`-hex string with at least one digit.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let s = String::deserialize(deserializer)?;
         let (digits, radix) = match s.strip_prefix("0x") {
@@ -170,8 +160,7 @@ mod tests {
         p.validate().unwrap();
         assert_eq!(p.unsettled_limit, 151_200);
     }
-    /// The devnet's built-in staking proxy is `getConstantAddress(167001, 10003)`: the chain
-    /// id's decimal digits, zero padding to 40 hex digits, then `10003`.
+    /// The devnet staking proxy is `getConstantAddress(167001, 10003)`.
     #[test]
     fn devnet_builtin_staking_is_the_constant_address() {
         let expected = address!("1670010000000000000000000000000000010003");
@@ -181,7 +170,6 @@ mod tests {
         let constant = format!("{digits}{}10003", "0".repeat(40 - digits.len() - 5));
         assert_eq!(alloy_primitives::hex::encode(expected), constant);
     }
-    /// Mainnet and Hoodi have no built-in Etna parameters, so no staking address either.
     #[test]
     fn mainnet_and_hoodi_are_not_configured() {
         for chain in [167_000, 167_013] {
@@ -194,8 +182,7 @@ mod tests {
             );
         }
     }
-    /// The configuration hash commits the built-in L2 chain id, staking proxy and U: the shared
-    /// configuration vector's inputs and hash.
+    /// The configuration hash matches the shared configuration vector.
     #[test]
     fn config_hash_uses_the_builtin_staking_address() {
         use crate::test_utils::vectors;
@@ -216,7 +203,6 @@ mod tests {
         assert_eq!(p.config_hash(), expected);
         assert_ne!(ChainParams { staking: Address::repeat_byte(1), ..p }.config_hash(), expected);
     }
-    /// A devnet override may name another staking proxy; the configuration hash follows it.
     #[test]
     fn staking_override_replaces_the_builtin_proxy() {
         let p = devnet()
@@ -226,7 +212,7 @@ mod tests {
         assert_ne!(p.config_hash(), devnet().config_hash());
         assert!(devnet().with_overrides("staking = '0x1234'").is_err());
     }
-    /// U is any integer from 1 to 262,144; etna-core's validation refuses every other value.
+    /// U is any integer from 1 to 262,144.
     #[test]
     fn config_u_bounds() {
         for limit in [1, 262_144] {
@@ -256,8 +242,7 @@ mod tests {
             assert!(p.validate().is_err());
         }
     }
-    /// The staking registry and its stake parameters are gone: their TOML keys are unknown and
-    /// refused, as is every other removed key.
+    /// Unknown TOML keys are refused.
     #[test]
     fn malformed_unknown_and_retargeted_overrides_fail() {
         for input in [
@@ -279,8 +264,7 @@ mod tests {
             assert!(devnet().with_overrides(input).is_err(), "{input}");
         }
     }
-    /// The `[switch]` table names the Etna L2 SignalService implementation; the replaced
-    /// `anchor_implementation` key is unknown and refused, alone or beside the new key.
+    /// `[switch]` takes the SignalService implementation; unknown keys are refused.
     #[test]
     fn switch_table_refuses_the_old_anchor_implementation_key() {
         let table = "[switch]\nunzen_inbox = '0x0000000000000000000000000000000000000001'\n\
@@ -303,8 +287,7 @@ mod tests {
             assert!(ChainParams::builtin(chain).is_err());
         }
     }
-    /// The `[switch]` table names the staking implementation the proxy must hold at the start:
-    /// the key is required, and a zero address is an invalid switch.
+    /// `[switch]` requires a nonzero staking implementation.
     #[test]
     fn switch_table_requires_a_staking_implementation() {
         let table = "[switch]\nunzen_inbox = '0x0000000000000000000000000000000000000001'\n\

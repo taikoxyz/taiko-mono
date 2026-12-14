@@ -23,43 +23,32 @@ import (
 
 const maxControlFrame = 16 * 1024
 
-// controlSchema is the app's one private trust-control wire version. Version 2's recovery
-// origin carries fallback_keys_hash; the app refuses version 1 and so does the gate.
+// controlSchema is the app's trust-control wire version; the gate refuses any other.
 const controlSchema = 2
 
-// trustResponse is the part of the app's trust snapshot that the gate reads: the session, the
-// chain ID, which binds the generation (RECOV-8.2-5), the phase, the app's only readiness
-// field, and, in a ready reply, the one height the app admits for signing. The app reports
-// phase "ready" only after its own checkpoint target and InitChain checks (SYNC-9-5,
-// RECOV-8.2-4), so every other snapshot field is ignored here.
+// trustResponse is the part of the app's trust snapshot the gate reads. The app reports
+// "ready" only after its own checks (SYNC-9-5, RECOV-8.2-4), so other fields are ignored.
 type trustResponse struct {
 	SchemaVersion uint64  `json:"schema_version"`
 	SessionID     string  `json:"session_id"`
 	ChainID       *string `json:"chain_id"`
 	Phase         string  `json:"phase"`
 	Reason        *string `json:"reason"`
-	// EligibleHeight is the only height the app admits for signing (SYNC-9-10): the one after
-	// its durable committed boundary, the generation's initial_height before its first commit,
-	// or s + 1 right after a 5.4 import at s. A ready reply without it refuses.
+	// EligibleHeight is the only height the app admits for signing (SYNC-9-10); a ready reply
+	// without it refuses.
 	EligibleHeight *uint64 `json:"eligible_height"`
 }
 
-// errControlUnavailable marks a trust query that never got a reply: an absent or restarting
-// app, a refused connection or an expired deadline. A malformed reply is not unavailable.
+// errControlUnavailable marks a trust query that never got a reply; a malformed reply is not.
 var errControlUnavailable = errors.New("checkpoint trust control unavailable")
 
-// errTrustPending marks a refusal that the same signing request may still see cleared: no
-// session yet, a session begun just now, a phase that is not ready yet, or an unavailable app.
-// Any other refusal, such as a halted app, another chain or another height, is final.
+// errTrustPending marks a refusal the same signing request may still see cleared; any other
+// refusal is final.
 var errTrustPending = errors.New("checkpoint trust pending")
 
-// signingHold bounds the trust decision for one signing request. While the decision is
-// pending the gate polls the app every trustPoll, as SYNC-9-6a holds a request during the
-// remaining comparison, so the first request of a fresh session, such as the step a restarted
-// Comet replays after a refusal, waits for that session's check instead of being refused at
-// once (SYNC-9-12). A refusal reaches Comet well before its fixed 5 s signer read timeout,
-// after which Comet would retry the request instead of giving up on it (SYNC-9-11), and an
-// authorized step keeps 1.5 s for its four fsyncs.
+// signingHold bounds the trust decision for one signing request (SYNC-9-6a, SYNC-9-12). It stays
+// below Comet's fixed 5 s signer read timeout, after which Comet retries (SYNC-9-11), and leaves
+// an authorized step 1.5 s for its four fsyncs.
 const signingHold = 3500 * time.Millisecond
 
 // trustPoll is the pause between two trust rounds of one held signing request.
@@ -68,14 +57,12 @@ const trustPoll = 100 * time.Millisecond
 type gate struct {
 	path    string
 	timeout time.Duration
-	// hold is the trust decision budget of one signing request; zero makes one round of at
-	// most two queries, each bounded by timeout.
+	// hold is the trust decision budget of one signing request; zero makes one round.
 	hold    time.Duration
 	session atomic.Pointer[string]
 	// conn is the current Comet transport and the Comet process its session was admitted for.
 	conn atomic.Pointer[cometConn]
-	// supervisor reports which Comet process the supervisor started, and on which store
-	// instance, over the authenticated supervisor channel (RECOV-8.2-2).
+	// supervisor reports the Comet process and store instance it started (RECOV-8.2-2).
 	supervisor  supervisorClient
 	authorized  func(*trustResponse)
 	unavailable func(error)
@@ -93,9 +80,8 @@ func newGate(path string, timeout time.Duration) *gate {
 	return &gate{path: path, timeout: timeout, terminal: make(chan error, 1)}
 }
 
-// stopIfUncertain asks the process owner to exit with exitSigningStateUnsafe, so the
-// supervisor durably halts instead of automatically restarting a signer whose latest state
-// needs inspection (RECOV-8.2-3).
+// stopIfUncertain asks for exit with exitSigningStateUnsafe, so the supervisor halts instead
+// of restarting a signer whose state needs inspection (RECOV-8.2-3).
 func (g *gate) stopIfUncertain(err error) bool {
 	if !errors.Is(err, errSigningStateUnsafe) {
 		return false
@@ -107,9 +93,7 @@ func (g *gate) stopIfUncertain(err error) bool {
 	return true
 }
 
-// Every request gets its own bounded local connection, which ends by deadline or after
-// timeout, whichever comes first. Authorization is never cached across requests or transport
-// sessions. A query that gets no reply is errControlUnavailable.
+// query sends one trust request on its own bounded connection; authorization is never cached.
 func (g *gate) query(op string, session string, deadline time.Time) (*trustResponse, error) {
 	if limit := time.Now().Add(g.timeout); limit.Before(deadline) {
 		deadline = limit
@@ -151,8 +135,7 @@ func (g *gate) query(op string, session string, deadline time.Time) (*trustRespo
 	if err = json.Unmarshal(line, &fields); err != nil {
 		return nil, err
 	}
-	// Only the gate's four fields are always required; other fields are ignored. chain_id is
-	// null before InitChain, so begin_session accepts it and a signing request does not.
+	// chain_id is null before InitChain; begin_session accepts that, a signing request does not.
 	for _, field := range []string{"schema_version", "session_id", "chain_id", "phase"} {
 		raw, ok := fields[field]
 		if !ok {
@@ -207,12 +190,8 @@ func uniqueJSON(d *json.Decoder) error {
 	return err
 }
 
-// verdict judges one check_session reply for a signing request at height. The phase is the
-// app's only readiness field: every value other than the exact string "ready" refuses
-// (SYNC-9-10/9-11). A halted app and another chain_id are final; another closed phase, and a
-// null chain_id before InitChain, are pending. A ready reply admits only its eligible height,
-// and any other height is refused before the HRS can change (SYNC-9-10). The session is
-// matched by the caller.
+// verdict judges one check_session reply for a signing request at height (SYNC-9-10/9-11);
+// only "ready" at the eligible height admits. The caller matches the session.
 func verdict(r *trustResponse, chain string, height int64) error {
 	reason := ""
 	if r.Reason != nil {
@@ -233,11 +212,8 @@ func verdict(r *trustResponse, chain string, height int64) error {
 	return nil
 }
 
-// authorize decides one signing request at height within the gate's hold: it repeats rounds
-// while the decision is pending and time remains, and returns the first final answer. A round is
-// the session's trust check and then its continuity admission (admitSession). Without a hold it
-// makes one round. It returns the decision's deadline, which also bounds what the request still
-// asks the supervisor.
+// authorize repeats trust and admission rounds while pending within the hold, and returns the
+// decision's deadline, which also bounds the request's supervisor queries.
 func (g *gate) authorize(signer types.PrivValidator, chain string, height int64) (time.Time, error) {
 	budget := g.hold
 	if budget <= 0 {
@@ -256,9 +232,8 @@ func (g *gate) authorize(signer types.PrivValidator, chain string, height int64)
 	}
 }
 
-// check is one trust round for the transport's current session: it begins a fresh closed
-// session when there is none, or when the app reports another current session, as after an
-// app restart, and otherwise judges the session's check_session reply (verdict).
+// check is one trust round; it begins a fresh closed session when there is none or the app's
+// session changed.
 func (g *gate) check(chain string, height int64, deadline time.Time) error {
 	if g.isStopping() {
 		return errors.New("signer stopped")
@@ -301,8 +276,7 @@ func (g *gate) publishObservation(denied bool) {
 	if denied {
 		g.denials++
 	}
-	// A stopping signer has nothing left to report, and a dial still in flight at shutdown
-	// must not fail the process on an observation directory that is already gone.
+	// A dial in flight at shutdown must not fail on an observation directory already gone.
 	if g.denialPath == "" || g.isStopping() {
 		return
 	}
@@ -328,9 +302,7 @@ func (g *gate) publishObservation(denied bool) {
 	}
 }
 
-// begin opens a fresh closed session for the current transport (SYNC-9-4) and publishes it.
-// An unavailable app is errTrustPending and leaves the transport without a session; a reply
-// that does not close trust is final.
+// begin opens and publishes a fresh closed session for the current transport (SYNC-9-4).
 func (g *gate) begin(deadline time.Time) (string, error) {
 	if g.isStopping() {
 		return "", errors.New("signer stopped")
@@ -357,14 +329,9 @@ func (g *gate) begin(deadline time.Time) (string, error) {
 	return response.SessionID, nil
 }
 
-// dialer connects to Comet promptly, records the transport's peer for the session's continuity
-// admission, and begins the connection's own closed session before exposing it, so Comet's first GetPubKey, which has only its 3 s accept and 5 s read timeouts,
-// is answered even when trust can return only after Comet has synced (START-10-6, SYNC-9-12).
-// PubKey and Ping never wait for trust. If the app cannot begin a session now, the connection
-// is exposed without one and its first signing request begins it; the empty session published
-// then tells the supervisor that this transport connected. Every reconnect, including one after
-// a transport timeout to the same Comet process, starts a new closed session with the HRS on
-// disk intact (SYNC-9-4).
+// dialer connects to Comet promptly and begins the connection's closed session before exposing
+// it, so Comet's first GetPubKey is answered within its 3 s accept and 5 s read timeouts
+// (START-10-6, SYNC-9-12). Every reconnect starts a new closed session (SYNC-9-4).
 func (g *gate) dialer(base privval.SocketDialer) privval.SocketDialer {
 	return func() (net.Conn, error) {
 		if g.isStopping() {
@@ -433,12 +400,9 @@ func (g *gate) handle(signer types.PrivValidator, req pv.Message, chain string) 
 		if invalid || requestChain != chain {
 			err = errors.New("invalid signing request or chain ID")
 		} else {
-			// The signer serves exactly one full chain_id, whose own HRS state init-state
-			// created; a recovered generation is another chain_id with another state
-			// (RECOV-8.2-1/8.2-5). So the request's chain, matched above, and this fresh
-			// check of the session and eligible height bind every signature to that state
-			// (RECOV-8.2-4, SYNC-9-10); the session's continuity admission binds it to the
-			// supervisor's Comet process and store instance (RECOV-8.2-2).
+			// The chain match and a fresh trust check bind every signature to this chain's state
+			// (RECOV-8.2-4/8.2-5, SYNC-9-10); admission binds it to the Comet process
+			// (RECOV-8.2-2).
 			var deadline time.Time
 			if deadline, err = g.authorize(signer, chain, height); err == nil {
 				if pv, ok := signer.(continuitySigner); ok {
@@ -451,8 +415,7 @@ func (g *gate) handle(signer types.PrivValidator, req pv.Message, chain string) 
 			}
 		}
 		if err != nil {
-			// A refusal before the signer state is consulted: a session in same-height replay
-			// keeps the height closed without fencing it, as a guarded restart retries it.
+			// A replay session keeps this height closed without fencing it; a restart retries.
 			if pv, ok := signer.(continuitySigner); ok && !invalid {
 				pv.refusedAt(height)
 			}

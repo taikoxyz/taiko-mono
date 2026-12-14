@@ -16,11 +16,7 @@ use tokio::{
     time::Instant,
 };
 
-/// How long after the first withheld check every check stays unanswered. The guarded signer holds
-/// a pending signing request for at most 3.5 s and asks again every 100 ms, each query bounded by
-/// its one-second deadline, so one late reply is only retried and the request is signed on the
-/// same session. Holding every reply past the whole hold makes the signer refuse the request,
-/// which the supervisor recovers with a fresh pair and session.
+/// Longer than the signer's 3.5 s hold of a pending request, so it refuses rather than retries.
 const STALL: Duration = Duration::from_secs(4);
 
 pub struct TrustTimeout {
@@ -75,7 +71,6 @@ impl TrustTimeout {
                                         let status = observe(&target).await?;
                                         observed.store(status["phase"] == "ready", Ordering::SeqCst);
                                     }
-                                    // Once the stall has ended this returns at once.
                                     tokio::time::sleep_until(until).await;
                                 }
                                 let mut upstream = UnixStream::connect(target).await?;

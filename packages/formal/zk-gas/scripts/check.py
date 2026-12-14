@@ -21,16 +21,19 @@ SPEC_PATHS = ['packages/protocol/docs/zk_gas_spec.md']
 CLAIMS = {'BlockWithinLimit': 'block_within_limit', 'AbortContributesNothing': 'abort_contributes_nothing',
           'TotalIsSum': 'total_is_sum', 'FitCommits': 'fit_commits',
           'BranchesComplete': 'branches_complete', 'StepGasMonotone': 'step_gas_monotone',
-          'SpawnOnlyForSpawnOps': 'spawn_only_for_spawn_ops'}
+          'SpawnOnlyForSpawnOps': 'spawn_only_for_spawn_ops',
+          'WidthAgreesWhenOperandsFit': 'width_agrees_when_operands_fit'}
 GUARDS = {'ZkGasWitnesses.Tests'}
-# The only explicit Lean import is Lean.Data.Json; the trace parser/checker and meter exporter may
-# import it and name its types (Lean.Json, Lean.JsonNumber and their members). No Model,
-# Statements or Proofs module may; the entry point uses the checker's string interface.
-JSON_MODULES = {'ZkGasTraces.Json', 'ZkGasTraces.Check', 'ZkGasTraces.MeterVectors'}
+# The only explicit Lean import is Lean.Data.Json; the trace parser/checker and the meter and width
+# exporters may import it and name its types (Lean.Json, Lean.JsonNumber and their members). No
+# Model, Statements or Proofs module may; the entry points use the checker's string interface.
+JSON_MODULES = {'ZkGasTraces.Json', 'ZkGasTraces.Check', 'ZkGasTraces.MeterVectors',
+                'ZkGasTraces.WidthVectors'}
 JSON_NAME = re.compile(r"Lean\.Json(?:Number)?(?:\.[A-Za-z_][A-Za-z_0-9']*)*")
 EXECUTABLES = [
     {'name': 'check-traces', 'root': 'ZkGasTraces.Main'},
     {'name': 'generate-meter-vectors', 'root': 'ZkGasTraces.GenerateMeter'},
+    {'name': 'generate-width-vectors', 'root': 'ZkGasTraces.GenerateWidth'},
 ]
 FORBIDDEN = set('sorry admit native_decide axiom unsafe partial implemented_by extern opaque '
                 'run_elab elab elab_rules macro macro_rules syntax initialize builtin_initialize '
@@ -42,7 +45,7 @@ FORBIDDEN = set('sorry admit native_decide axiom unsafe partial implemented_by e
 # statement's body.
 STATEMENTS = {
     'ZkGasStatements.lean': '0ddf721b25e18b76f509f12e713b87ffe6bc1ee5fdf4af733c39fc92372e12e4',
-    'ZkGasStatements/Claims.lean': '42d815a355fa5f2f41d9a01c96210613f3841a3b82f9cd071a4ccf5a9b0c0108',
+    'ZkGasStatements/Claims.lean': 'd4a18ea88b5f27365b3d31f48e8dd242dfef74d5b43b350a0ca893fa2e95c854',
 }
 IDENT = re.compile(r'[A-Za-z_][A-Za-z_0-9\'.]*(?:%\b)?')
 
@@ -197,11 +200,11 @@ def check(root):
         if [x['name'] for x in config['lean_lib']] != list(LIBRARIES):
             errors.append('lakefile: expected exactly the five ordered libraries')
         if config.get('lean_exe') != EXECUTABLES:
-            errors.append('lakefile: expected the trace checker and meter generator executables')
+            errors.append('lakefile: expected the trace checker and the meter and width generators')
         if set(config.get('defaultTargets', [])) != set(LIBRARIES) | {x['name'] for x in EXECUTABLES}:
-            errors.append('lakefile: all libraries and both executables must be default targets')
-        if (root / 'lean-toolchain').read_text().strip() != 'leanprover/lean4:v4.34.1':
-            errors.append('Lean toolchain must remain 4.34.1')
+            errors.append('lakefile: all libraries and executables must be default targets')
+        if (root / 'lean-toolchain').read_text().strip() != 'leanprover/lean4:v4.35.0':
+            errors.append('Lean toolchain must remain 4.35.0')
         modules = {}
         for lib in LIBRARIES:
             files = [root / (lib + '.lean'), *sorted((root / lib).rglob('*.lean'))]

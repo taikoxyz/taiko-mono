@@ -9,6 +9,9 @@ import { Controller } from "src/shared/governance/Controller.sol";
 // To print the proposal action data: `P=0027 pnpm proposal`
 // To dryrun the proposal on L1: `P=0027 pnpm proposal:dryrun:l1`
 // To dryrun the proposal on L2: `P=0027 pnpm proposal:dryrun:l2`
+// Audit report (AI audit by Claude: no Critical, High or Medium findings; 2 Low, 4 Informational),
+// pinned to the reviewed version:
+// https://github.com/taikoxyz/taiko-mono/blob/7a75ad15fa22d098bad285ffc4902e6b3e868d00/packages/protocol/audit/proposal0027-claude-audit.md
 /// @title Proposal0027
 /// @notice Upgrades both bridges from their Proposal0025 implementations. The release includes
 /// #22431 (gas accounting), #22436 (read-only signal verification) and #22439 (zero-app verification

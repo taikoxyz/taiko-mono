@@ -7,8 +7,7 @@ use alloy_primitives::{Address, B256, b256};
 pub(crate) const IMPLEMENTATION_SLOT: B256 =
     b256!("360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc");
 
-/// The L2 SignalService proxy predeploy: the L2 chain id's decimal digits, zero padding and
-/// `5`, as `0x1670000000000000000000000000000000000005` on mainnet.
+/// The L2 SignalService proxy predeploy, e.g. `0x1670000000000000000000000000000000000005`.
 pub fn l2_signal_service_address(l2_chain_id: u64) -> Address {
     let prefix = l2_chain_id.to_string();
     format!("0x{prefix}{}5", "0".repeat(39 - prefix.len()))
@@ -16,15 +15,13 @@ pub fn l2_signal_service_address(l2_chain_id: u64) -> Address {
         .expect("a u64 chain id leaves room for the predeploy suffix")
 }
 
-/// The last Unzen block derived by the complete driver from the node's own finalized L1.
-/// This is an in-process attestation, never peer or operator input. Its producer must establish
-/// that proposals are closed at the configured Etna cutoff and execute every accepted proposal,
-/// including forced inclusions, before handing over. ABCI independently checks its finalized L1
-/// identity, the authenticated start record, the EL header and the L2 SignalService and
-/// `EtnaStaking` implementation proofs.
+/// The last Unzen block the complete driver derived from the node's own finalized L1.
+///
+/// An in-process attestation, never peer or operator input: the producer must have closed
+/// proposals at the Etna cutoff and executed all of them first. ABCI still checks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SwitchOrigin {
-    /// Own finalized L1 observation that established proposal closure and completed derivation.
+    /// Own finalized L1 block that established proposal closure.
     pub l1_number: u64,
     /// Canonical hash of that same finalized L1 observation.
     pub l1_hash: B256,
@@ -42,7 +39,6 @@ mod tests {
 
     #[test]
     fn l2_signal_service_address_matches_the_deployed_proxies() {
-        // Mainnet and Hoodi L2 SignalService proxies, from the deployment logs.
         assert_eq!(
             l2_signal_service_address(167_000),
             address!("0x1670000000000000000000000000000000000005")

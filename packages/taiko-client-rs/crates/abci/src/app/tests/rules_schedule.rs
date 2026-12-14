@@ -67,10 +67,8 @@ async fn inherited_schedule_is_enforced_and_unknown_rules_pause_cold_finalize() 
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 }
 
-/// Only extraData's 13-byte prefix is read before the block's ruleset is selected: a block under
-/// a ruleset this node lacks whose extraData does not have ruleset 0's 29 bytes is refused as an
-/// unsupported ruleset, and a decided one makes FinalizeBlock wait without writing fatal
-/// evidence, while under ruleset 0 the same bytes are an invalid length.
+/// Only extraData's 13-byte prefix is read before the ruleset is selected, so a length other
+/// than ruleset 0's 29 bytes is an error under ruleset 0 alone.
 #[tokio::test]
 async fn extra_data_after_its_prefix_is_read_only_under_a_selected_ruleset() {
     for len in [13, 30] {

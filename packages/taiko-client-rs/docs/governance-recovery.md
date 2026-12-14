@@ -6,9 +6,9 @@ home and an empty app directory from that plan. `status` summarizes a plan offli
 starts, stops or signals a service: the operator stops the old services and starts the new ones.
 The commands do not execute the governance transaction.
 
-Use only disposable development chains: the lander still uses `DummyProofProvider` (`0x00`),
-and the end-to-end fixtures use an explicit disposable `MockVerifier`. Real proving, Unzen
-migration, upgrade activation and verifier-failure rollback are outside this workflow.
+Use only development chains: the end-to-end fixtures land the dummy `0x00` proof on an explicit
+disposable `MockVerifier`, and Raiko2 SGX is the only real proof. ZK proving, Unzen migration,
+upgrade activation and verifier-failure rollback are outside this workflow.
 
 ## Scope
 
@@ -24,19 +24,16 @@ builds the same genesis (RECOV-8.4-7..9):
   each at power 1, obtained by that hash from the node's own L1. The record holds the hash in
   the Inbox's slot 278 when `recover` executes, so these origin keys sign c+1 and c+2 whatever
   list the DAO sets later;
-- every block of the new generation is checked with the `forcedInclusionDelay` and
-  `maxAnchorAge` of the new origin record's fifth word, the word the Inbox's slot 282 holds when
-  `recover` executes (RECOV-8.4-3). Neither generation 0's values nor a later write to slot 282
-  apply. A structural upgrade that corrects either value writes slot 282 in its transaction
-  before it calls `recover` (START-10-16a); a record whose delay is 0 or whose `maxAnchorAge` is
-  below 1152 s is refused.
+- each block uses the `maxAnchorAge` that `recover` copied from Inbox slot 282 to the origin
+  record's fifth word (RECOV-8.4-3). The minimum is 1152 seconds. An upgrade that changes
+  this limit must write slot 282 before it calls `recover` (START-10-16a).
 
 From c+3 on, each block's signers are decided as in any generation: the L2 staking contract's
 candidate when it is usable under the `minTotalStake` its deciding block's anchor proves,
 otherwise the fallback key set that anchor names.
 
-The first block uses stock genesis's empty LastBlockID/LastCommit (RECOV-8.4-10). The FI cursor
-starts at the authenticated origin head (RECOV-8.4-11). Every anchor and L1 root the new
+The first block uses stock genesis's empty LastBlockID/LastCommit (RECOV-8.4-10).
+Every anchor and L1 root the new
 generation uses is at or after R (RECOV-8.4-12/13). Validator updates the old generation
 returned that had not taken effect are discarded. Votes in different
 generations use different signing domains and are not double signs; the new generation keeps
@@ -57,11 +54,19 @@ sequences:
   it.** The committee is healthy only if the bonds seated in c's L2 state have more than 2/3 of
   their power online and no party at or above 1/3 (RECOV-8.1-7). In one proposal, the DAO calls
   `setMinTotalStake` with `2^256 - 1` and then `recover`. Every anchor of the new generation is
-  at or after R, so no candidate is usable and the fallback key set signs from c+1 on. While it
-  signs, the DAO forfeits the offline bonds through L1 → L2 governance messages, which releases
-  their seats, and then lowers `minTotalStake` again: once a usable candidate's total stake
-  reaches it, the candidate signs again, the whole set changing at once. With any lower value,
-  the candidate that c's L2 state gives, offline members included, signs c+3 whenever it is
+  at or after R, so the fallback key set signs from c+1 on. For offline bonds, use L1 → L2
+  governance messages to call `forfeit` only on bonds that still have a balance and have never
+  been forfeited. Check the recovered state at execution. Recovery discards penalties above c.
+
+  Wait for a full store in the new generation, in a block after the last forfeiture if any.
+  Check the latest stored candidate before scheduling a lower `minTotalStake` and again just
+  before execution. More than two thirds of its power must be online, in sync and ready to sign
+  with guarded signers. Count all keys of each party together. Each party must hold less than
+  one third, so at least four parties are needed. Keep the maximum threshold if either check
+  fails or cannot be verified. The DAO performs both checks (RECOV-8-21).
+
+  A lower threshold can let an old snapshot sign again. Without the override,
+  the candidate from c's live seats signs c+3 whenever it is
   usable. The new generation's first block, c+1, has no LastCommit, so its `missBitmap` is 0.
   When that block's block-start call runs the staking contract's code and succeeds, every
   occupied seat's miss count is zero after it (RECOV-8-59): an offline member then keeps its
@@ -75,6 +80,7 @@ sequences:
   block up to that call's block, so the bit can be set only for the seat of a bond whose key is
   also a fallback key; if that bond has held the seat since c, its count continues from the one
   c's state holds, so it can be penalized or released after fewer further misses.
+
 - **At least 1/3 of the fallback key set is offline while it signs.** The DAO first replaces
   the keys with `setFallbackKeys` and then calls `recover`. The new origin record holds the new
   keys' hash, so the new keys sign c+1 and c+2 and every later block that the fallback key set
@@ -87,7 +93,7 @@ them.
 
 `status` shows what the plan fixes ([step 3](#3-install-the-new-stores)): the
 `fallback_keys_hash` and `origin_keys` that sign c+1 and c+2, the origin record's
-`forced_inclusion_delay` and `max_anchor_age`, the `min_total_stake` that the
+`max_anchor_age`, the `min_total_stake` that the
 proof at R holds (`2^256 - 1` after the first sequence), and, with `--public-key`, whether this
 node's key is an origin key. The holder of an origin key runs its validator on the new
 generation, which needs more than 2/3 of the origin keys to sign c+1 and c+2. A validator whose
@@ -119,7 +125,7 @@ block's signing set.
 Stop the old app, the supervisor (signer and Comet), the lander and every restart controller
 that could start them again (systemd, Kubernetes, containers). Fencing and failover are
 operational practice (RECOV-8.2-6): nothing in `abci-recover` can stop a process it did not
-start. Leave the old app directory, Comet home and lander journal untouched as archives. They are
+start. Leave the old app directory and Comet home untouched as archives. They are
 never reused: a superseded generation's app directory keeps its safety latches, and its records
 must not count for the new generation.
 
@@ -133,7 +139,7 @@ taiko-client abci-recover prepare --l1.http http://127.0.0.1:8545 --l2.http http
 ```
 
 `prepare` checks the L1 and L2 chain IDs, authenticates generation N, c, R, the
-`fallbackKeysHash` and the `forcedInclusionDelay` and `maxAnchorAge` of the new origin record on
+`fallbackKeysHash` and `maxAnchorAge` of the new origin record on
 own finalized L1 (RECOV-8.2-4), obtains the list
 with that hash, checks the EL state at c, rechecks own finality and the current generation, and
 only then writes the plan with mode 0600. A newer generation on own L1 fails with `superseded`.
@@ -155,7 +161,7 @@ is no invalid evidence: take the settled EL state at c first
 `prepare` prints the same summary as `status` without a home or key. Compare `genesis_hash`
 with the other operators (ACC §2.2): every honest node of the generation has the same genesis.
 Check that `fallback_keys_hash` and `origin_keys` are the list the DAO's proposal left in slot
-278, `forced_inclusion_delay` and `max_anchor_age` the values slot 282 held when `recover`
+278, `max_anchor_age` is the value slot 282 held when `recover`
 executed, and `min_total_stake` the value it left in slot 279. A later checkpoint never changes
 the genesis or the origin, only `observed_checkpoint_height`.
 
@@ -206,7 +212,6 @@ at 12.
     "0x02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
     "0x02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
   ],
-  "forced_inclusion_delay": 1800,
   "max_anchor_age": 5400,
   "min_total_stake": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
   "observed_checkpoint_height": 12,
@@ -263,24 +268,13 @@ Start in this order (START-10-6):
    `--chain-config`, `--abci.addr` and `--fee-recipient` flags as before;
 2. the supervisor with the environment of step 4; it starts the signer, then Comet on the new
    home;
-3. the lander with its unchanged journal (`--data-dir`) and `--comet.http` at the new home's
-   `rpc.laddr`.
+3. the lander with `--comet.http` at the new home's `rpc.laddr`.
 
 The app runs InitChain at c+1, and its checkpoint trust is the ordinary section 9 check.
 
-The lander preserves each old job's proof, blobs, account nonce and signed network bytes.
-Never-broadcast obsolete work can finish; possibly broadcast work must reconcile canonical
-receipt/account nonce first. When the RPC no longer knows the pending transaction and both
-account nonce views still equal its nonce, the runner automatically rebroadcasts the **exact
-original signed network bytes**, including after a receipt reorg or generation recovery.
-An old-generation call can revert under the new generation and consume that nonce; canonical
-receipt/account reconciliation then allows new work. The runner never signs a replacement,
-raises its fee caps or allocates another nonce to bypass unresolved work.
-A known or underpriced transaction can still leave that job **Waiting** while consensus
-continues. If the confirmed account nonce advances without this transaction's receipt, the
-runner allows a bounded receipt-index grace period, then stops for reconciliation. Investigate
-with the account owner and canonical L1; do not edit the journal, reset the nonce or bypass the
-account path.
+The lander keeps no state across the recovery: it builds the new generation's first batch from
+L1. An old-generation landing still pending either reverts under the new generation or is
+replaced at its nonce by the transaction manager.
 
 ## A crash inside the first block
 

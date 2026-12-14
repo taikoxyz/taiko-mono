@@ -53,8 +53,8 @@ class FullNodeLauncherTests(unittest.TestCase):
 
     def pin(self, executable, **override):
         guard = guard_module("etna_manifest_writer")
-        manifest = dict(schema=2, engine="cometbft", release="v0.40.0",
-                        source_commit="0880b4d378f347ab16e54ec677ff50d803f37d62",
+        manifest = dict(schema=2, engine="cometbft", release="v0.40.1",
+                        source_commit="22a34944f1b94d090d8a485433716cea8029a596",
                         platforms={guard.comet_platform(): dict(sha256=guard.sha256_file(executable))},
                         configuration={"consensus.timeout_commit": dict(min="4s")})
         manifest.update(override)
@@ -85,9 +85,9 @@ class FullNodeLauncherTests(unittest.TestCase):
                 (dict(platforms={platform: dict(sha256="00" * 32)}), f"not the {platform} digest"),
                 (dict(platforms={}, unsupported_platforms={platform: "no official executable here"}),
                  "no official executable here (CONS-3.1-1)"),
-                (dict(release="v0.38.0"), "is not a schema 2 manifest for CometBFT v0.40.0"),
-                (dict(source_commit="00" * 20), "is not a schema 2 manifest for CometBFT v0.40.0"),
-                (dict(schema=1), "is not a schema 2 manifest for CometBFT v0.40.0")):
+                (dict(release="v0.38.0"), "is not a schema 2 manifest for CometBFT v0.40.1"),
+                (dict(source_commit="00" * 20), "is not a schema 2 manifest for CometBFT v0.40.1"),
+                (dict(schema=1), "is not a schema 2 manifest for CometBFT v0.40.1")):
             with self.subTest(message=message):
                 self.pin(self.stub, **manifest)
                 proc = self.launch()

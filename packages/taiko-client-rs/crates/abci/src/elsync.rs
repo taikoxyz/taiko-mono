@@ -1,9 +1,5 @@
-//! Execution-layer sync to a trusted head, at `InitChain` and at the first `Info`.
-//!
-//! History up to the genesis boundary, and any height the EL is missing at startup, is
-//! fetched by the EL itself over devp2p: [`ensure_block`] points the EL's forkchoice at a block
-//! hash the app already trusts (the Etna start block's hash, or a committed height) and waits until
-//! the EL serves that block as canonical.
+//! Execution-layer sync to a trusted head at `InitChain` and the first `Info`: the EL fetches
+//! missing history itself over devp2p once its forkchoice points at a trusted hash.
 
 use std::time::Duration;
 
@@ -55,17 +51,9 @@ pub enum ElSyncError {
 
 /// Ensures the EL serves block `hash` as its canonical block at height `number`.
 ///
-/// Returns at once if it already does. Otherwise sends one forkchoice update with `head = hash`
-/// (safe and finalized unknown), which makes an EL lacking the block download it from its peers,
-/// then polls `header_by_number(number)` every `poll` until it matches or `timeout` has elapsed
-/// since the call started ([`ElSyncError::Timeout`]).
-///
-/// An `INVALID` answer is [`ElSyncError::Rejected`]. After a `VALID` answer the EL must serve
-/// `hash` at `number`; another block there is [`ElSyncError::Conflict`] (the EL disagrees about
-/// the trusted chain). While the EL reports `SYNCING`, another block at `number` is the EL's old
-/// view and polling continues. A poll failing with a retryable error
-/// ([`EngineError::is_retryable`], e.g. the EL restarting or too busy to answer in time) counts
-/// as "not yet"; the initial check, the forkchoice update and any other error end the sync.
+/// Sends one forkchoice update to `hash`, then polls every `poll` until `timeout`. After `VALID`
+/// another block at `number` is [`ElSyncError::Conflict`]; while `SYNCING` it is the EL's old
+/// view. Retryable poll errors count as "not yet"; any other error ends the sync.
 pub async fn ensure_block<E: Engine + ?Sized>(
     engine: &E,
     number: u64,
@@ -143,8 +131,7 @@ mod tests {
         assert!(forkchoice_calls(&engine).is_empty());
     }
 
-    /// The EL syncs: one forkchoice update to the trusted head, then polling until the block
-    /// appears.
+    /// The EL syncs after one forkchoice update.
     #[tokio::test(start_paused = true)]
     async fn syncing_engine_is_polled_until_the_block_appears() {
         let target = header(7, 1);
@@ -153,8 +140,7 @@ mod tests {
         {
             let mut state = engine.state();
             state.forkchoice_script.push_back(Ok(PayloadVerdict::Syncing));
-            // Initial check: missing. Right after the update: the EL's old block at height 7
-            // (not a conflict while SYNCING). First poll: missing. Second poll: the chain.
+            // Missing, the EL's old block (no conflict while SYNCING), missing, then the chain.
             state.header_script.extend([Ok(None), Ok(Some(header(7, 2))), Ok(None)]);
         }
 
@@ -167,7 +153,6 @@ mod tests {
         assert_eq!(started.elapsed(), 2 * POLL);
     }
 
-    /// An EL that already holds the block off its canonical chain makes it canonical (`VALID`).
     #[tokio::test(start_paused = true)]
     async fn valid_forkchoice_makes_a_known_block_canonical() {
         let target = header(7, 1);
@@ -204,8 +189,7 @@ mod tests {
         assert_eq!(forkchoice_calls(&engine).len(), 1, "the forkchoice update is sent once");
     }
 
-    /// A poll failing with a retryable error (the EL restarting, a timeout) is "not yet": the
-    /// sync keeps polling and succeeds once the EL serves the block.
+    /// A retryable poll error is "not yet".
     #[tokio::test(start_paused = true)]
     async fn retryable_poll_errors_keep_polling() {
         let target = header(7, 1);
@@ -231,7 +215,6 @@ mod tests {
         assert_eq!(forkchoice_calls(&engine).len(), 1, "the forkchoice update is sent once");
     }
 
-    /// A sync that only ever saw retryable poll errors times out naming the last one.
     #[tokio::test(start_paused = true)]
     async fn a_timeout_after_failing_polls_names_the_last_error() {
         let engine = MockEngine::new();
@@ -257,7 +240,6 @@ mod tests {
         assert!(err.to_string().contains("last poll failed: "), "{err}");
     }
 
-    /// A non-retryable poll error (a reply of the wrong shape, a hash mismatch) ends the sync.
     #[tokio::test(start_paused = true)]
     async fn a_non_retryable_poll_error_ends_the_sync() {
         let engine = MockEngine::new();
@@ -275,7 +257,6 @@ mod tests {
         );
     }
 
-    /// A timeout too large to add to the clock never expires instead of panicking.
     #[tokio::test(start_paused = true)]
     async fn an_unrepresentable_timeout_does_not_panic() {
         let target = header(7, 1);

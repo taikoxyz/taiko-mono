@@ -20,39 +20,28 @@ fn builder(f: Arc<Fixture>) -> BatchBuilder<Fixture, Fixture> {
                 max_decompressed_bytes: 2_000_000,
             },
             mode: SidecarMode::Eip4844,
-            engine: Arc::new(test_harness::unavailable_engine::UnavailableEngine),
-            engine_timeout: std::time::Duration::from_secs(1),
             max_batch_blocks: MAX_BATCH_BLOCKS,
         },
     )
     .unwrap()
 }
 
-/// The fallback key list generation two's origin record holds the hash of: the keys of the
-/// fixture's two signers, which sign the generation's first two heights and every later one
-/// whose candidate is not usable, each at power 1. It is generation zero's origin list too.
+/// The origin fallback keys of generations zero and two.
 pub(crate) fn origin_keys() -> abci::fallback::FallbackKeys {
     fallback_keys(&[1u8, 2].map(|seed| SigningKey::from_slice(&[seed; 32]).unwrap()))
 }
 
-/// Retains generation-zero c=6 and starts generation two at c+1, using R=20. Every Inbox state
-/// of generation two proves a minimum total stake of 2^256 − 1, so the origin keys sign every
-/// height.
+/// Keeps generation-zero c = 6 and starts generation two at c + 1 with R = 20; the origin keys
+/// sign every height.
 pub(crate) async fn fixture(length: u64, checkpoint: u64, tip: u64) -> Fixture {
     fixture_with_minimum(length, checkpoint, tip, U256::MAX).await
 }
 
-/// The forced inclusion delay and maximum anchor age of generation two's origin record, which
-/// differ from generation 0's: slot 282 held them when `recover` wrote the record.
-pub(crate) fn recovery_timing() -> abci::GenerationTiming {
-    abci::GenerationTiming { forced_inclusion_delay: 1_800, max_anchor_age: 5_400 }
-}
+/// Generation two's maximum anchor age in seconds.
+const RECOVERY_MAX_ANCHOR_AGE: u64 = 5_400;
 
-/// As [`fixture`], with every Inbox state of generation two proving the minimum total stake
-/// `minimum` beside the origin list's hash. The origin keys sign c + 1 and c + 2; from c + 1 on,
-/// each height decides the set that signs two above it from its [`staking_words`] candidate,
-/// which a minimum of at most 1007 makes usable at c + 1: FinalizeBlock(c + 1) then returns
-/// updates, and that candidate signs c + 3.
+/// As [`fixture`], with minimum total stake `minimum`; at most 1007 makes the [`staking_words`]
+/// candidate sign from c + 3.
 pub(crate) async fn fixture_with_minimum(
     length: u64,
     checkpoint: u64,
@@ -62,25 +51,21 @@ pub(crate) async fn fixture_with_minimum(
     recovered(Fixture::with_epoch(6, 6, 0, length), length, checkpoint, tip, minimum)
 }
 
-/// As [`fixture`], over a deployment whose generation 0 origin record holds a forced inclusion
-/// delay of 0, as a bad pre-start correction of slot 282 would leave it: generation 0 cannot run,
-/// but generation two runs its own record's values.
-fn fixture_over_a_zero_generation_zero_delay(length: u64, checkpoint: u64, tip: u64) -> Fixture {
+/// The superseded generation has an invalid maximum anchor age.
+fn fixture_with_invalid_initial_age(length: u64, checkpoint: u64, tip: u64) -> Fixture {
     let base = Fixture::build(
         6,
         6,
         0,
         false,
         EpochFixture { length, advances: false, checkpoint_hash: None },
-        7_200,
-        &ForcedPlan { delay: 0, ..ForcedPlan::default() },
+        PlantedTiming { origin: 0, slot_282: 0 },
         SigningPlan::default(),
     );
     recovered(base, length, checkpoint, tip, U256::MAX)
 }
 
-/// Generation two's recovery from c = 6 over the generation-zero fixture `f` (see
-/// [`fixture_with_minimum`]).
+/// Generation two's recovery from c = 6 over the generation-zero fixture `f`.
 fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U256) -> Fixture {
     let genesis = f.snapshot.genesis.clone();
     let genesis_witness = abci::GenesisWitness {
@@ -90,20 +75,16 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
     let old_el = f.headers[&6].clone();
     let old_comet = f.snapshot.checkpoint_comet_hash;
     let epoch = 6 / length;
-    // The origin keys, each at power 1, sign c + 1 and c + 2, and every later height whose
-    // candidate is not usable. The set takes every slot the fixture's committees are keyed by,
-    // so every committee the tests index is the generation's genesis set.
+    // Every committee the tests index is the generation's genesis set.
     let keys = origin_keys();
     let origin_set = FixtureCommittee::fallback(&keys);
     for e in 0..=((tip + 1) / length).max(epoch + 2) {
         f.committees.insert(e, origin_set.clone());
     }
-    // The new generation discards the old one's pending sets and starts on its genesis state.
     f.signing_sets.insert(7, origin_set.clone());
     f.signing_sets.insert(8, origin_set.clone());
     f.val_states = BTreeMap::from([(6, ValState::genesis(6, &origin_set.members).unwrap())]);
     f.fallback_lists.insert(keys.hash(), keys.clone());
-    // The words of slots 278 and 279 every Inbox state of the generation holds.
     let fallback = (keys.hash(), minimum);
     let state_at = |height: u64, hash: B256, comet: B256| {
         let base = state_with_words(
@@ -111,10 +92,8 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
             &f.origin_keys,
             fallback,
             (height, hash, comet),
-            // The structural upgrade rewrote slot 282 before `recover` copied it into
-            // generation two's origin record; generation 0's record keeps the earlier word.
-            (&genesis, PlantedTiming { slot_282: recovery_timing(), ..f.timing }),
-            &Queue { head: 0, tail: 0, entries: vec![] },
+            // Slot 282 was rewritten before `recover` copied it into generation two's record.
+            (&genesis, PlantedTiming { slot_282: RECOVERY_MAX_ANCHOR_AGE, ..f.timing }),
         );
         let mut accounts = base
             .accounts
@@ -128,7 +107,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
             U256::from(20),
             U256::from(20),
             keys.hash().into(),
-            timing_word(recovery_timing()),
+            U256::from(RECOVERY_MAX_ANCHOR_AGE),
         ]));
         slots.extend(inbox::landing_record_slots(6).into_iter().zip([
             U256::ZERO,
@@ -145,8 +124,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
     };
     let r_state = state_at(6, old_el.hash_slow(), old_comet);
     let r_header = l1_header(20, &r_state, B256::repeat_byte(19));
-    let empty = Queue { head: 0, tail: 0, entries: vec![] };
-    let mut r_anchor = anchor(&r_header, 6, old_el.hash_slow(), &empty, fallback);
+    let mut r_anchor = anchor(&r_header, 6, old_el.hash_slow(), fallback);
     r_anchor.inbox.recovery_generation = 2;
     let witness = abci::recovery::RecoveryWitness {
         version: abci::recovery::RECOVERY_WITNESS_VERSION,
@@ -161,7 +139,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
     };
     let origin = abci::recovery::verify_recovery_witness(&witness, &f.params).unwrap();
     let next_header = l1_header(21, &r_state, r_header.hash());
-    let mut next_anchor = anchor(&next_header, 6, old_el.hash_slow(), &empty, fallback);
+    let mut next_anchor = anchor(&next_header, 6, old_el.hash_slow(), fallback);
     next_anchor.inbox.recovery_generation = 2;
     for height in 7..=tip {
         let words = staking_words(height, &keys);
@@ -224,7 +202,6 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
                 l1_header: raw_anchor.clone(),
                 inbox: r_state.witness(f.params.inbox, &inbox::anchor_slots()),
             }),
-            forced: None,
         };
         let set = &f.signing_sets[&height];
         let mut pair = pair_with_envelope(envelope, set, &keys, f.blocks.get(&(height - 1)));
@@ -269,12 +246,10 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
     f
 }
 
-/// The deployment bounds gate only the generation being run. Generation 0's record holds a zero
-/// delay, so generation 0's origin is a `Configuration` error; generation two's snapshot still
-/// decodes and its origin and batch use its own record, whose values keep the bounds.
+/// Deployment bounds gate only the generation being run.
 #[tokio::test]
 async fn an_out_of_bounds_generation_zero_record_does_not_block_a_recovered_generation() {
-    let f = Arc::new(fixture_over_a_zero_generation_zero_delay(6, 6, 12));
+    let f = Arc::new(fixture_with_invalid_initial_age(6, 6, 12));
     let snapshot = &f.snapshot;
     let decoded = crate::l1::decode_snapshot(
         snapshot.l1_header.clone(),
@@ -285,7 +260,10 @@ async fn an_out_of_bounds_generation_zero_record_does_not_block_a_recovered_gene
     )
     .unwrap();
     assert_eq!(decoded.generation, 2);
-    assert_eq!(crate::l1::snapshot_origin(snapshot).unwrap().timing, recovery_timing());
+    assert_eq!(
+        crate::l1::snapshot_origin(snapshot).unwrap().max_anchor_age,
+        RECOVERY_MAX_ANCHOR_AGE
+    );
     let generation_zero = LandingSnapshot { recovery: None, generation: 0, ..decoded };
     assert!(matches!(
         crate::l1::snapshot_origin(&generation_zero),
@@ -295,8 +273,6 @@ async fn an_out_of_bounds_generation_zero_record_does_not_block_a_recovered_gene
     assert_eq!(prepared.batch.input.lastHeight, U256::from(12));
 }
 
-/// From the recovery origin c = 6 the batch to 12 takes its anchors at or after R (20), and the
-/// origin record's fallback keys, each at power 1, sign every height of the generation.
 #[tokio::test]
 async fn recovery_origin_uses_retained_boundary_and_the_origin_keys() {
     for length in [6, 7, 8] {
@@ -322,9 +298,7 @@ async fn recovery_origin_uses_retained_boundary_and_the_origin_keys() {
     }
 }
 
-/// From the recovery origin c the statement's parent words are the retained record's EL and
-/// Comet hashes as stored, the old generation's values, and the batch carries one leaf for every
-/// height strictly inside (c, h).
+/// The parent words are the old generation's stored hashes.
 #[tokio::test]
 async fn recovered_origin_binds_the_stored_parent_words() {
     for length in [6, 7, 8] {
@@ -338,7 +312,6 @@ async fn recovered_origin_binds_the_stored_parent_words() {
                     height,
                     f.headers[&height].hash_slow(),
                     B256::from_slice(f.blocks[&height].block.header.hash().as_bytes()),
-                    0,
                 )
             })
             .collect();
@@ -357,8 +330,6 @@ async fn recovered_origin_binds_the_stored_parent_words() {
     }
 }
 
-/// A later checkpoint keeps the authenticated origin, and the origin keys stay the set that
-/// signs through the heights the global schedule called switches.
 #[tokio::test]
 async fn recovery_later_checkpoint_keeps_authenticated_origin_and_the_origin_keys() {
     let mut terminal_leaves = BTreeMap::new();
@@ -387,7 +358,6 @@ async fn recovery_later_checkpoint_keeps_authenticated_origin_and_the_origin_key
                 terminal_leaves.get(&length)
             );
         }
-        // The chain must reach the oldest anchor its blocks use; dropping that header is refused.
         let b = &prepared.batch;
         let headers = |raw: &[alloy_primitives::Bytes]| {
             raw.iter().map(|h| RawL1Header::from_raw(h.clone()).unwrap()).collect::<Vec<_>>()
@@ -405,13 +375,8 @@ async fn recovery_later_checkpoint_keeps_authenticated_origin_and_the_origin_key
     }
 }
 
-/// R joins the reference chain only as the anchor of a block of the batch, here c + 1's: a
-/// batch from the origin c reaches it, a later one does not, and every batch proves the fixed
-/// origin record under its reference header. Requiring R in every batch would make the
-/// generation unlandable once R falls more than the reference bound (131,072 headers) behind the
-/// finalized tip. No header of the chain is below R, the generation's L1 origin: the chain ends
-/// at the oldest anchor a block of the batch uses, and the block rules hold every anchor of the
-/// generation at or above R.
+/// R joins the reference chain only as a block's anchor; requiring it in every batch would make
+/// the generation unlandable once R falls past the reference bound.
 #[tokio::test]
 async fn recovery_root_is_consumed_only_from_the_origin() {
     // c = 6, R = 20, c + 1 anchors at R, 8 moves to 21 and blocks from 9 on inherit it.
@@ -437,9 +402,7 @@ async fn recovery_root_is_consumed_only_from_the_origin() {
     }
 }
 
-/// Without R, a batch still authenticates its generation's fixed origin record (slot 290) under
-/// its reference header: the starting proof must carry it, as generation two's record, not
-/// generation zero's.
+/// Without R, the starting proof still carries generation two's origin record (slot 290).
 #[tokio::test]
 async fn starting_witness_authenticates_the_generation_origin_record() {
     let f = Arc::new(fixture(8, 12, 18).await);
@@ -459,10 +422,10 @@ async fn starting_witness_authenticates_the_generation_origin_record() {
             U256::from(origin.l1_number),
             U256::from(origin.l1_timestamp),
             origin.fallback_keys_hash.into(),
-            timing_word(recovery_timing()),
+            U256::from(RECOVERY_MAX_ANCHOR_AGE),
         ]
     );
-    assert_eq!(origin.timing, recovery_timing());
+    assert_eq!(origin.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
     let (_, record) =
         crate::l1::verify_starting_inbox(witness, &reference, 2, f.params.inbox).unwrap();
     assert_eq!(record, crate::l1::snapshot_origin(&f.snapshot).unwrap());
@@ -533,7 +496,6 @@ async fn recovery_empty_last_commit_only_authenticates_at_first_generation_heigh
 async fn recovery_before_first_commit_waits_for_missing_history() {
     let mut f = fixture(7, 6, 6).await;
     f.headers.retain(|height, _| *height == 0 || *height == 5 || *height == 6);
-    // The RPC's empty store reports zero, independent from the retained execution header.
     let source = Arc::new(f);
     assert!(matches!(
         builder(source.clone()).validate_checkpoint(&source.snapshot).await,

@@ -1,15 +1,15 @@
 //! Deploy the pinned real Inbox and the root-only `EtnaSignalService` L1 runs, without planting
 //! their storage.
 
-use abci::{ChainParams, ChainParamsExt, GenerationTiming, GenesisRecord, fallback::FallbackKeys};
+use abci::{ChainParams, ChainParamsExt, GenesisRecord, fallback::FallbackKeys};
 use alloy::{
     rpc::types::{TransactionReceipt, TransactionRequest},
-    signers::{SignerSync, local::PrivateKeySigner},
+    signers::local::PrivateKeySigner,
     sol,
     sol_types::{SolCall, SolConstructor},
 };
-use alloy_consensus::{Header, SignableTransaction, TxEnvelope};
-use alloy_eips::{BlockId, eip2718::Encodable2718};
+use alloy_consensus::Header;
+use alloy_eips::BlockId;
 use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_provider::{Provider, RootProvider};
 use anyhow::{Context, Result, ensure};
@@ -18,8 +18,7 @@ use test_harness::{StandaloneAnvil, StandaloneReth, ValidatorKey, dev_signer, mi
 
 sol!(EtnaInboxBootstrap, "../../crates/lander/tests/fixtures/contracts/EtnaInboxBootstrap.json");
 sol!(EtnaInbox, "../../crates/lander/tests/fixtures/contracts/EtnaInbox.json");
-/// Kept apart from EtnaInbox: both ABIs declare `ICheckpointStore`, which the Inbox's
-/// `saveCheckpoint` takes.
+/// Kept apart from EtnaInbox: both ABIs declare `ICheckpointStore`.
 mod signal_service {
     alloy::sol!(
         EtnaSignalService,
@@ -34,19 +33,15 @@ sol!(
 );
 sol!(MockUnzenInbox, "../../crates/lander/tests/fixtures/contracts/MockUnzenInbox.json");
 
-/// The devnet chain id accepted by builtin client configuration.
 pub const L2_CHAIN_ID: u64 = 167001;
-/// Forced inclusion delay installed at genesis, in seconds.
-pub const FORCED_INCLUSION_DELAY: u64 = 3_600;
-/// Maximum anchor age installed at genesis, in seconds.
+/// Seconds.
 pub const MAX_ANCHOR_AGE: u64 = 7_200;
-/// Anvil's third development key: a forced inclusion user, neither the lander nor the admin.
+/// Anvil's third development key: neither the lander nor the admin.
 pub const USER_KEY: &str = "5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a";
-/// Anvil's fifth development account, unlocked on the fixture's L1: the designated multisig of a
-/// switching deployment, the only account that may send `setOrigin`.
+/// Anvil's fifth development account: the only account that may send `setOrigin`.
 pub const ORIGIN_MULTISIG: Address =
     alloy_primitives::address!("15d34AAf54267DB7D7c367839AAf71A00a2C6A65");
-/// An actual deployed protocol instance on one disposable Osaka anvil.
+/// A deployed protocol instance on one disposable Osaka anvil.
 pub struct ContractFixture {
     pub anvil: StandaloneAnvil,
     pub l2: StandaloneReth,
@@ -56,43 +51,32 @@ pub struct ContractFixture {
     pub admin: Address,
     pub params: ChainParams,
     pub genesis: GenesisRecord,
-    /// The forced inclusion delay and maximum anchor age `init` writes to slot 282, which the
-    /// start write copies into generation 0's origin record.
-    pub timing: GenerationTiming,
     pub parent_header: Header,
-    /// Generation 0's origin fallback key list, the signer-generated keys: `init` stores it and
-    /// its hash (slot 278). While `minTotalStake` stays at its maximum, as `init` sets it, these
-    /// keys sign every block, each at power 1; a scenario that lowers it lets bonds on the L2
-    /// `EtnaStaking` predeploy sign instead.
+    /// The signer-generated keys; they sign every block while `minTotalStake` stays at its
+    /// maximum.
     pub fallback_keys: FallbackKeys,
     pub keys: Vec<ValidatorKey>,
     pub signer_storage: tempfile::TempDir,
-    /// On a switching deployment ([`ContractFixture::deploy_switching`]), the mock live Unzen
-    /// Inbox the EtnaInbox reads `proposeCutoff()` and `getCoreState()` from; `None` on a new
-    /// network.
+    /// The mock live Unzen Inbox of a switching deployment; `None` on a new network.
     pub unzen: Option<Address>,
 }
 
-/// A switching deployment's Unzen side: the mock Unzen Inbox address, `ETNA_FORK_TIME` and the
-/// designated multisig.
+/// A switching deployment's Unzen side.
 #[derive(Clone, Copy, Debug)]
 pub struct Switching {
-    /// The mock live Unzen Inbox, the only caller the checkpoint forwarder accepts.
+    /// The only caller the checkpoint forwarder accepts.
     pub unzen: Address,
     /// `ETNA_FORK_TIME` in L1 Unix seconds.
     pub fork_time: u64,
-    /// The EtnaInbox's `originMultisig`, [`ORIGIN_MULTISIG`], the only caller `setOrigin`
-    /// accepts.
     pub origin_multisig: Address,
 }
 
 impl ContractFixture {
-    /// Deploy the real contracts and initialize the genesis checkpoint through the real proxy.
     pub async fn deploy() -> Result<Self> {
         Self::deploy_validators(1).await
     }
 
-    /// Creates keys exactly once with the shipped signer CLI; they are the fallback keys.
+    /// Creates the fallback keys with the shipped signer CLI.
     pub async fn deploy_validators(count: usize) -> Result<Self> {
         Self::deploy_config(count, 120).await
     }
@@ -102,11 +86,8 @@ impl ContractFixture {
         Self::deploy_network(count, unsettled_limit, None).await
     }
 
-    /// A switching network: the EtnaInbox names a mock live Unzen Inbox, an `ETNA_FORK_TIME`
-    /// `fork_after` seconds after the current L1 time and [`ORIGIN_MULTISIG`] as its designated
-    /// multisig, and its initialization leaves the start unwritten until that multisig sends
-    /// `setOrigin(S)`. `genesis` describes that unwritten start (height 0, zero hash and root);
-    /// the chain parameters carry the matching `[switch]` configuration.
+    /// A switching network whose start stays unwritten until [`ORIGIN_MULTISIG`] sends
+    /// `setOrigin`; `genesis` is that unwritten start (height 0, zero hash and root).
     pub async fn deploy_switching(fork_after: u64) -> Result<(Self, Switching)> {
         Self::deploy_network(1, 120, Some(fork_after)).await.map(|fixture| {
             let switch = fixture.params.switch.as_ref().expect("switching parameters");
@@ -143,8 +124,7 @@ impl ContractFixture {
         let binary = test_harness::signer_binary()?;
         let mut keys = Vec::new();
         for i in 0..count {
-            // An operator's bootstrap: the key, then the domains log. Consensus start runs
-            // `init-state` once the genesis chain ID is known.
+            // Consensus start runs `init-state` once the genesis chain ID is known.
             let dir = signer_storage.path().join(i.to_string());
             std::fs::create_dir(&dir)?;
             let key_file = dir.join("key.json");
@@ -189,7 +169,6 @@ impl ContractFixture {
             switch: switch.clone(),
             ..ChainParams::builtin(L2_CHAIN_ID)?
         };
-        // The generated keys are generation 0's fallback keys, each at power 1.
         let mut origin_keys: Vec<_> = keys.iter().map(|key| key.pubkey()).collect();
         origin_keys.sort();
         let fallback_keys = FallbackKeys::new(origin_keys)?;
@@ -245,20 +224,15 @@ impl ContractFixture {
                     originMultisig: if switch.is_some() { ORIGIN_MULTISIG } else { Address::ZERO },
                     proofVerifier: verifier,
                     signalService: signal,
-                    // The configuration hash binds the L2 staking proxy the client reads.
                     etnaStaking: params.staking,
                     l2ChainId: L2_CHAIN_ID,
                     maxBatchBlocks: 1000,
-                    forcedInclusionFeeInGwei: 1,
-                    forcedInclusionFeeDoubleThreshold: 50,
-                    protocolFeeRecipient: admin,
                     unsettledLimit: params.unsettled_limit,
                 },
             }
             .abi_encode(),
         )
         .await?;
-        // A switching network leaves the start to the multisig's `setOrigin`.
         let (start_hash, start_root) = if switch.is_some() {
             (B256::ZERO, B256::ZERO)
         } else {
@@ -274,7 +248,6 @@ impl ContractFixture {
                 .collect(),
             // No candidate is ever usable: the fallback keys sign every block.
             minTotalStake: U256::MAX,
-            forcedInclusionDelay: U256::from(FORCED_INCLUSION_DELAY),
             maxAnchorAge: U256::from(MAX_ANCHOR_AGE),
         };
         let initialized = transact(
@@ -295,10 +268,6 @@ impl ContractFixture {
             genesis_hash: start_hash,
             genesis_state_root: start_root,
         };
-        let timing = GenerationTiming {
-            forced_inclusion_delay: FORCED_INCLUSION_DELAY,
-            max_anchor_age: MAX_ANCHOR_AGE,
-        };
         mine_l1_blocks(p, 3).await?;
         ensure!(Self::checkpoint_at(p, inbox).await? == (0, start_hash), "real proxy checkpoint");
         Ok(Self {
@@ -310,7 +279,6 @@ impl ContractFixture {
             admin,
             params,
             genesis,
-            timing,
             parent_header,
             fallback_keys,
             keys,
@@ -319,7 +287,6 @@ impl ContractFixture {
         })
     }
 
-    /// Latest real Inbox checkpoint, decoded through its ABI getter.
     pub async fn checkpoint(&self) -> Result<(u64, B256)> {
         Self::checkpoint_at(&self.anvil.provider, self.inbox).await
     }
@@ -329,7 +296,6 @@ impl ContractFixture {
         Ok((value.height.to(), value.blockHash))
     }
 
-    /// Select whether the pinned proof verifier rejects the dummy proof.
     pub async fn set_rejects(&self, rejects: bool) -> Result<()> {
         transact(
             &self.anvil.provider,
@@ -341,49 +307,7 @@ impl ContractFixture {
         .map(drop)
     }
 
-    /// The Inbox's forced inclusion queue `(head, tail)`.
-    pub async fn forced_inclusion_state(&self) -> Result<(u64, u64)> {
-        let state =
-            view(&self.anvil.provider, self.inbox, EtnaInbox::getForcedInclusionStateCall {}, None)
-                .await?;
-        Ok((state.head_.to(), state.tail_.to()))
-    }
-
-    /// Calls `saveForcedInclusion` from [`USER_KEY`] and pays exactly the current fee.
-    /// Returns the receipt, the exact admitted transaction bytes and the fee in wei.
-    pub async fn save_forced_inclusion(
-        &self,
-        payload: &[u8],
-    ) -> Result<(TransactionReceipt, Bytes, U256)> {
-        let p = &self.anvil.provider;
-        let fee_gwei =
-            view(p, self.inbox, EtnaInbox::getCurrentForcedInclusionFeeCall {}, None).await?;
-        let fee = U256::from(fee_gwei) * U256::from(1_000_000_000u64);
-        let signer: PrivateKeySigner = USER_KEY.parse()?;
-        let tx = alloy_consensus::TxEip1559 {
-            chain_id: p.get_chain_id().await?,
-            nonce: p.get_transaction_count(signer.address()).await?,
-            gas_limit: 1_000_000,
-            max_fee_per_gas: 20_000_000_000,
-            max_priority_fee_per_gas: 1_000_000_000,
-            to: alloy_primitives::TxKind::Call(self.inbox),
-            value: fee,
-            input: EtnaInbox::saveForcedInclusionCall { _tx: Bytes::copy_from_slice(payload) }
-                .abi_encode()
-                .into(),
-            access_list: Default::default(),
-        };
-        let signature = signer.sign_hash_sync(&tx.signature_hash())?;
-        let network = TxEnvelope::Eip1559(tx.into_signed(signature)).encoded_2718();
-        let hash = *p.send_raw_transaction(&network).await?.tx_hash();
-        let blob = Bytes::copy_from_slice(payload);
-        let saved = receipt(p, hash).await?;
-        ensure!(saved.status(), "saveForcedInclusion reverted: {hash}");
-        Ok((saved, blob, fee))
-    }
-
-    /// The DAO's `setMinTotalStake(value)` on the real Inbox, from its owner; returns the L1 block
-    /// that holds it.
+    /// Sends from the Inbox owner; returns the L1 block that holds it.
     pub async fn set_min_total_stake(&self, value: U256) -> Result<u64> {
         let p = &self.anvil.provider;
         let owner = view(p, self.inbox, EtnaInbox::ownerCall {}, None).await?;
@@ -396,8 +320,7 @@ impl ContractFixture {
         receipt.block_number.context("setMinTotalStake receipt without a block")
     }
 
-    /// The DAO's `setFallbackKeys(keys)` on the real Inbox, from its owner; returns the L1 block
-    /// that holds it.
+    /// Sends from the Inbox owner; returns the L1 block that holds it.
     pub async fn set_fallback_keys(&self, keys: &FallbackKeys) -> Result<u64> {
         let p = &self.anvil.provider;
         let owner = view(p, self.inbox, EtnaInbox::ownerCall {}, None).await?;
@@ -417,7 +340,6 @@ impl ContractFixture {
         receipt.block_number.context("setFallbackKeys receipt without a block")
     }
 
-    /// Require the verifier to receive this exact V10 public statement.
     pub async fn expect_statement(&self, hash: B256) -> Result<()> {
         transact(
             &self.anvil.provider,
@@ -431,10 +353,8 @@ impl ContractFixture {
     }
 }
 
-/// Submits `calls`, each `(sender, to, input)` from an unlocked anvil account, in order and all in
-/// one L1 block, as one governance proposal executes its actions; returns that block. Gas is
-/// estimated for each call against the state before any of them. Interval mining pauses for the
-/// block and resumes at one block per second, the mode the recovery scenarios run anvil in.
+/// Mines `calls`, `(sender, to, input)`, in one L1 block, as one governance proposal does;
+/// returns it. Gas is estimated against the state before any call; mining resumes at 1 block/s.
 pub async fn transact_in_one_block(
     provider: &RootProvider,
     calls: &[(Address, Address, Vec<u8>)],
@@ -472,7 +392,7 @@ pub async fn transact_in_one_block(
     block.context("an empty proposal")
 }
 
-/// Submit one call from an unlocked ephemeral anvil account; production landing uses local signing.
+/// Submit one call from an unlocked anvil account.
 pub async fn transact(
     provider: &RootProvider,
     sender: Address,
@@ -531,7 +451,6 @@ async fn deploy(
     receipt.contract_address.context("deployment receipt lacks contract address")
 }
 
-/// Decode an exact generated ABI call, optionally at one canonical L1 state hash.
 pub async fn view<C: SolCall>(
     provider: &RootProvider,
     to: Address,
@@ -547,7 +466,6 @@ pub async fn view<C: SolCall>(
     Ok(C::abi_decode_returns(&bytes)?)
 }
 
-/// Wait for asynchronous anvil mining to expose a receipt after raw broadcast.
 pub async fn receipt(provider: &RootProvider, hash: B256) -> Result<TransactionReceipt> {
     test_harness::wait_until(
         "actual-contract transaction receipt",
@@ -556,4 +474,49 @@ pub async fn receipt(provider: &RootProvider, hash: B256) -> Result<TransactionR
         || async { Ok(provider.get_transaction_receipt(hash).await?) },
     )
     .await
+}
+
+/// Lands `request` with the dummy proof as `signer`; returns the receipt, even a reverted one.
+pub async fn land_as(
+    provider: &RootProvider,
+    signer: PrivateKeySigner,
+    request: &lander::ProofRequest,
+) -> Result<TransactionReceipt> {
+    use lander::tx::LandingSender;
+    let config = lander::config::TxManagerConfig {
+        receipt_query_interval: std::time::Duration::from_millis(50),
+        ..Default::default()
+    };
+    let chain_id = provider.get_chain_id().await?;
+    let sender = lander::tx::TxSender::new(provider.clone(), signer, config, chain_id).await?;
+    let landed = sender.land(&request.batch, &Bytes::from_static(&[0])).await?;
+    receipt(provider, landed.transaction_hash).await
+}
+
+pub async fn land(
+    provider: &RootProvider,
+    request: &lander::ProofRequest,
+) -> Result<TransactionReceipt> {
+    land_as(provider, dev_signer(), request).await
+}
+
+/// Skips gas estimation, so a call the Inbox now rejects is still mined, as a revert.
+pub async fn land_unestimated(
+    provider: &RootProvider,
+    request: &lander::ProofRequest,
+    gas: u64,
+) -> Result<TransactionReceipt> {
+    use alloy::{network::EthereumWallet, providers::ProviderBuilder};
+    let batch = &request.batch;
+    let wallet = ProviderBuilder::new()
+        .wallet(EthereumWallet::from(dev_signer()))
+        .connect_provider(provider.clone());
+    let mut tx = TransactionRequest::default()
+        .to(batch.snapshot.inbox)
+        .input(lander::tx::land_calldata(batch, &Bytes::from_static(&[0])).into())
+        .gas_limit(gas);
+    tx.sidecar = Some(batch.blobs.sidecar.clone());
+    tx.populate_blob_hashes();
+    let hash = *wallet.send_transaction(tx).await?.tx_hash();
+    receipt(provider, hash).await
 }

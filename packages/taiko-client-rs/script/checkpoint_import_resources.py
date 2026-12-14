@@ -11,10 +11,9 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = "test_utils::consensus_mpt::import_resources::signed_checkpoint_resource_phase"
-# The unsettled limits U measured: the devnet's, and the largest U allows. Each profile's window
-# holds U frames and its EL installs the U + 1 headers q = s - U through s.
+# Unsettled limits U: the devnet's and the largest allowed; the EL installs U + 1 headers.
 UNSETTLED_LIMITS = (151_200, 262_144)
-# The checkpoints s measured at each U: two settled prefix lengths below the window.
+# Checkpoints s measured at each U.
 HEIGHTS = (400_008, 800_016)
 
 
@@ -86,9 +85,7 @@ def profile(directory, executable, helper, unsettled, height, period):
         measure(phase, [executable, TEST, "--exact", "--ignored", "--nocapture"],
                 directory, dict(env, ETNA_RESOURCE_PHASE=phase))
     v = json.loads((directory / "verified.json").read_text())
-    # The canonical devnet alloc materializes the synthetic terminal account state; no
-    # historical transaction execution or snapshot download occurs. Like the real importer, one
-    # helper run copies the stopped source into an absent datadir, verifies and installs it.
+    # The devnet alloc materializes the synthetic terminal state; nothing is executed or downloaded.
     source = directory / "source"
     el = directory / "el"
     el_bin = os.environ.get("ETNA_EL_BIN", ROOT / "target/etna-signer/alethia-reth")
@@ -109,8 +106,6 @@ def profile(directory, executable, helper, unsettled, height, period):
     print("el_installed", json.dumps(dict(whole_el_bytes=disk(el),
           static_file_bytes=disk(el / "static_files"),
           manifest_bytes=(directory / "headers.jsonl").stat().st_size)), flush=True)
-    # Rust authentication wrote the stock dir from exactly the frames it verified. The install
-    # reopens the stores it wrote for its own read-back checks before it reports.
     stock = directory / "stock"
     installed = directory / "comet"
     r = json.loads(measure("stock-install", [helper, "install", "--home", installed,

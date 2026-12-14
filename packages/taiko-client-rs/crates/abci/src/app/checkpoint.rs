@@ -1,7 +1,5 @@
-//! Checkpoint ancestry against the local chain: whenever a block carries an anchor witness, the
-//! anchor's proven `lastCheckpoint` must name a block of this node's own committed chain
-//! ([`rules::check_checkpoint`]). The committed parent and genesis hashes are known; any other
-//! height is the EL's canonical block, whose chain `FinalizeBlock` keeps on the committed head.
+//! Checkpoint ancestry: an anchor's proven `lastCheckpoint` must name a block of this node's
+//! committed chain.
 
 use alloy_primitives::B256;
 
@@ -15,14 +13,10 @@ use crate::{
 };
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Checks `anchor`'s proven `lastCheckpoint` against the local chain under the committed
-    /// `state` ([`rules::check_checkpoint`]). A checkpoint above the parent is refused without an
-    /// EL read.
+    /// Checks `anchor`'s proven `lastCheckpoint` against the local chain.
     ///
-    /// ¹ An EL without a canonical block at the checkpoint height yet
-    /// ([`Rejection::LocalBlockMissing`]), a retryable engine error or an elapsed deadline is a
-    /// retryable dependency, never a conflict, so the verdict stays the same on every node that
-    /// holds the chain; a malformed EL answer requires repair.
+    /// ¹ A missing or unreachable EL block is a retryable dependency, never a conflict, so the
+    /// verdict is the same on every node that holds the chain.
     pub(super) async fn check_anchor_checkpoint(
         &self,
         state: &AppState,
@@ -35,9 +29,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(rules::check_checkpoint(state.last_height, height, hash, local)?)
     }
 
-    /// The local chain's EL block hash at committed height `number`, at most the parent's: the
-    /// committed parent's and the genesis block's come from `state`, any other from the EL's
-    /// canonical chain within the engine deadline.
+    /// The local chain's block hash at committed height `number`, from `state` or the EL.
     async fn local_block_hash(&self, state: &AppState, number: u64) -> Result<B256, Rejection> {
         if number == state.last_height {
             return Ok(state.parent.hash);

@@ -1,5 +1,4 @@
-//! Governance recovery commands: `prepare` writes a plan file, `install` writes fresh stores
-//! from it and `status` summarizes it offline. Stopping and starting services is the operator's.
+//! Governance recovery commands `prepare`, `install` and `status`; none manages services.
 use crate::{
     commands::{bind_l1_chain_id, load_chain_params, rpc_chain_id},
     error::Result,
@@ -99,7 +98,6 @@ impl AbciRecoverSubCommand {
                 if std::fs::symlink_metadata(out).is_ok() {
                     return Err(RecoveryCommandError::Parse("--out: an existing plan file").into());
                 }
-                // Parameters load exactly as `abci` loads them.
                 let l2_id = super::abci::l2_chain_id(&endpoints.l2_http_endpoint).await?;
                 let (mut params, expected_l1) = load_chain_params(l2_id, chain_config.as_deref())?;
                 bind_l1_chain_id(

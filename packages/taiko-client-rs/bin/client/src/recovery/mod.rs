@@ -1,6 +1,5 @@
-//! Governance recovery as three operator commands: `prepare` authenticates a generation on the
-//! node's own finalized L1 and writes a plan file, `install` writes fresh stores from it, and
-//! `status` summarizes it offline. The operator stops and starts services.
+//! Governance recovery: `prepare` writes a plan file, `install` writes fresh stores from it and
+//! `status` summarizes it offline.
 
 pub mod install;
 pub mod plan;
@@ -25,8 +24,8 @@ pub enum RecoveryCommandError {
     /// Missing material prevents preparation or installation.
     #[error("recovery prerequisite missing: {0}")]
     Missing(&'static str),
-    /// The own EL holds another block at c, or none: it has not yet taken the settled block of
-    /// the retained landing (RECOV-8.1-7). Missing material, not invalid evidence.
+    /// The own EL lacks the settled block at c: missing material, not invalid evidence
+    /// (RECOV-8.1-7).
     #[error(
         "recovery prerequisite missing: the EL does not serve the settled block {el_hash} at c = {height}; take the settled EL state at c as docs/governance-recovery.md describes, then run prepare again"
     )]
@@ -53,7 +52,7 @@ pub enum RecoveryCommandError {
 }
 
 impl From<RecoveryError> for RecoveryCommandError {
-    /// Retains safety classification while discarding potentially credential-bearing sources.
+    /// Keeps the classification, drops possibly credential-bearing sources.
     fn from(error: RecoveryError) -> Self {
         match error {
             RecoveryError::Unavailable(_) => Self::Missing("authenticated L1/EL recovery history"),

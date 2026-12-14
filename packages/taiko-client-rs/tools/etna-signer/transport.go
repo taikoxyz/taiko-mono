@@ -23,19 +23,11 @@ import (
 	libp2pnoise "github.com/libp2p/go-libp2p/p2p/security/noise"
 )
 
-// noiseHandshakeTimeout bounds the TCP connect and the Noise handshake of one dial. It is
-// stock CometBFT v0.40.0's privval read/write timeout, which also bounds Comet's own side of
-// the handshake.
+// noiseHandshakeTimeout bounds one dial; it matches stock privval's read/write timeout.
 const noiseHandshakeTimeout = 5 * time.Second
 
-// cometDialer is the signer's side of the only two transports START-10-6 allows:
-//   - unix://<path>: the socket the supervisor names in its private Comet run/ directory;
-//   - noise://<comet-peer-id>@<ip>:<port>: stock v0.40.0 Noise. Comet's listener is
-//     noise://<signer-peer-id>@<ip>:<port>, which pins this signer's transport key, and the
-//     signer pins <comet-peer-id>, the libp2p ID of Comet's persistent node key.
-//
-// Bare tcp://, whose stock listener generates a fresh identity at every start, and every other
-// scheme are refused, and so is a transport key without Noise or Noise without one.
+// cometDialer accepts only unix:// and mutually pinned noise:// (START-10-6); bare tcp://, whose
+// stock listener has a fresh identity at every start, is refused.
 func cometDialer(address, transportKey string) (privval.SocketDialer, error) {
 	switch {
 	case strings.HasPrefix(address, "unix://"):
@@ -61,9 +53,8 @@ func cometDialer(address, transportKey string) (privval.SocketDialer, error) {
 	}
 }
 
-// noiseDialer dials address, noise://<comet-peer-id>@<ip>:<port> as stock ParseNoiseAddr reads
-// it, and completes the Noise handshake as initiator with key. The handshake fails unless the
-// listener proves the pinned Comet peer ID.
+// noiseDialer dials a Noise address; the handshake fails unless the listener proves the pinned
+// Comet peer ID.
 func noiseDialer(address string, key ed25519.PrivKey) (privval.SocketDialer, error) {
 	comet, hostport, err := privval.ParseNoiseAddr(address)
 	if err != nil {
@@ -93,14 +84,12 @@ func noiseDialer(address string, key ed25519.PrivKey) (privval.SocketDialer, err
 	}, nil
 }
 
-// transportKeyFile is the stock CometBFT node-key JSON layout, which the signer's transport
-// key reuses: {"priv_key": {"type": "tendermint/PrivKeyEd25519", "value": "<base64>"}}.
+// transportKeyFile is the stock CometBFT node-key JSON layout.
 type transportKeyFile struct {
 	PrivKey crypto.PrivKey `json:"priv_key"`
 }
 
-// loadTransportKey reads the signer's persistent Ed25519 Noise key. It is a transport
-// identity only, never the consensus key.
+// loadTransportKey reads the signer's Ed25519 Noise key, never the consensus key.
 func loadTransportKey(path string) (ed25519.PrivKey, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
@@ -135,9 +124,7 @@ func transportPeerID(key ed25519.PrivKey) (peer.ID, error) {
 	return peer.IDFromPrivateKey(identity)
 }
 
-// transportKeygen is `etna-signer transport-keygen --transport-key P`: it exclusively writes a
-// fresh mode-0600 Ed25519 transport key in the stock node-key layout and prints its peer ID,
-// for Comet's noise://<signer-peer-id>@<ip>:<port> listener. An existing path is refused.
+// transportKeygen exclusively writes a fresh transport key and prints its peer ID.
 func transportKeygen(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("transport-keygen", flag.ContinueOnError)
 	path := flags.String("transport-key", "", "new signer transport key path (must not exist)")
@@ -212,8 +199,8 @@ func (g *gate) trackTransport(conn net.Conn) (net.Conn, error) {
 	return tracked, nil
 }
 
-// closeTransports permanently closes this gate before stopping the stock server;
-// no reconnect or delayed begin_session can publish a replacement live session.
+// closeTransports permanently closes this gate before stopping the stock server, so no
+// reconnect can publish a replacement live session.
 func (g *gate) closeTransports() {
 	g.transportMu.Lock()
 	g.stopping = true
@@ -229,12 +216,8 @@ func (g *gate) closeTransports() {
 	}
 }
 
-// reconnectingConn retains the official Unix or Noise transport and
-// normalizes terminal I/O errors for the pinned v0.40.0 signer endpoint. That
-// endpoint drops only errors implementing Timeout(), without checking its value;
-// plain io.EOF otherwise leaves a dead connection installed forever. net.OpError
-// preserves the cause and truthful timeout classification while using the stock
-// endpoint's own drop/reconnect path without reentering its connection mutex.
+// reconnectingConn wraps I/O errors as net.Error: the stock endpoint drops a connection only on
+// errors implementing Timeout(), so a plain io.EOF would leave a dead connection forever.
 type reconnectingConn struct{ net.Conn }
 
 func (c *reconnectingConn) Read(p []byte) (int, error) {
@@ -255,8 +238,7 @@ func transportError(op string, err error) error {
 	return &net.OpError{Op: op, Net: "comet-privval", Err: reconnectCause{err}}
 }
 
-// Preserve a wrapped network error's real timeout/temporary classification as well
-// as its entire causal chain when net.OpError delegates to its direct cause.
+// reconnectCause keeps the wrapped error's real timeout classification and causal chain.
 type reconnectCause struct{ error }
 
 func (e reconnectCause) Unwrap() error { return e.error }

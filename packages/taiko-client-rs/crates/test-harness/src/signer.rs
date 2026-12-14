@@ -16,11 +16,9 @@ use sha2::{Digest, Sha256};
 
 use crate::{cometbft::inbound_peer_ids, docker::docker_executable, keys::ValidatorKey};
 
-/// Runs an existing stopped Comet container in the foreground for the supervisor:
-/// `sh -c DOCKER_COMET docker-comet <docker> <container>`. `docker start --attach` forwards
-/// SIGTERM to Comet but then exits at once with status 0, without waiting for Comet (Docker
-/// 29). So on SIGTERM this stops the container (SIGKILL after 10 s) itself, and it always exits
-/// with the container's status once Comet has exited.
+/// Runs a stopped Comet container in the foreground for the supervisor. `docker start --attach`
+/// exits on SIGTERM without waiting for Comet (Docker 29), so this stops the container itself
+/// and exits with its status.
 const DOCKER_COMET: &str = r#"trap '"$1" stop --time 10 "$2" >/dev/null' TERM
 "$1" start --attach "$2" &
 wait $!
@@ -29,24 +27,19 @@ exit "$("$1" wait "$2" || echo 1)""#;
 /// How the supervisor runs stock Comet.
 #[derive(Debug)]
 pub(crate) enum CometLaunch {
-    /// This existing, stopped Docker container, over the Noise signer transport, as Unix
-    /// sockets do not cross the Docker Desktop VM (START-10-6 refuses bare `tcp://`). The
-    /// container's Comet listens on `noise://<signer-peer-id>@0.0.0.0:26659`; the home's
-    /// `priv_validator_laddr` names the published host port and the same signer peer ID.
+    /// A stopped Docker container, over the Noise signer transport, as Unix sockets do not
+    /// cross the Docker Desktop VM.
     Docker {
         /// The stopped container.
         container: String,
-        /// The signer's Noise transport key ([`signer_transport_keygen`]), outside the Comet
-        /// home and app store.
+        /// The signer's Noise transport key, outside the Comet home and app store.
         transport_key: PathBuf,
     },
     /// The pinned host binary `ETNA_COMET_BIN`, over the production Unix signer transport.
     Native,
 }
 
-/// `etna-signer transport-keygen --transport-key <path>`: creates the signer's persistent
-/// Ed25519 Noise transport key at the new `path` and returns its libp2p peer ID, which a
-/// `noise://` `priv_validator_laddr` pins.
+/// Creates the signer's Noise transport key at `path`; returns its peer ID.
 pub(crate) fn signer_transport_keygen(path: &Path) -> Result<String> {
     let output = Command::new(signer_binary()?)
         .arg("transport-keygen")
@@ -81,10 +74,8 @@ fn shipped_manifest() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../comet-manifest.json")
 }
 
-/// The deployment manifest `base` (its JSON) as a test supervisor's, for a Comet home whose
-/// `config.toml` is `config`: the validators' `timeout_commit` floor becomes the home's own
-/// `timeout_commit`, or stock Comet's `1s` when it sets none. The shipped floor is the production
-/// block-time target, and each harness runs its own, shorter cadence.
+/// The manifest `base` with its `timeout_commit` floor lowered to the one in `config` (default
+/// `1s`), as harnesses run a shorter cadence than production.
 pub fn test_comet_manifest(base: &[u8], config: &str) -> Result<serde_json::Map<String, Value>> {
     let config: toml::Table = toml::from_str(config)?;
     let floor = config
@@ -103,12 +94,8 @@ pub fn test_comet_manifest(base: &[u8], config: &str) -> Result<serde_json::Map<
     Ok(manifest)
 }
 
-/// Writes to `path` the test manifest a Docker-mode supervisor checks its Comet executable
-/// against (CONS-3.1-1). That supervisor's Comet argv starts with `/bin/sh`, the wrapper that
-/// runs the official image's container (pinned by digest), so the manifest pins this host's
-/// `/bin/sh` for this platform, and the `timeout_commit` floor is the one Comet `home` sets;
-/// everything else is the shipped `comet-manifest.json`'s. A test manifest only: it names no
-/// Comet executable.
+/// Writes the Docker-mode test manifest to `path`; it pins this host's `/bin/sh`, the wrapper
+/// the supervisor runs instead of a Comet executable.
 fn write_docker_wrapper_manifest(path: &Path, home: &Path) -> Result<()> {
     let mut manifest = test_comet_manifest(
         &fs::read(shipped_manifest())?,
@@ -136,8 +123,7 @@ pub fn signer_hrs(key_dir: &Path, chain_id: &str) -> PathBuf {
     key_dir.join("hrs").join(format!("{chain_id}.json"))
 }
 
-/// A validator directory's domains log, `<key_dir>/domains/domains.log`, kept in another
-/// directory than the HRS states, as `etna-signer` requires.
+/// A validator directory's domains log; `etna-signer` requires it apart from the HRS states.
 pub fn signer_domains_log(key_dir: &Path) -> PathBuf {
     key_dir.join("domains/domains.log")
 }
@@ -167,8 +153,7 @@ fn run_signer(args: &[&std::ffi::OsStr]) -> Result<()> {
     Ok(())
 }
 
-/// `etna-signer init-domains-log` in `key_dir`, run once per key, after creating the private
-/// `hrs/` and `domains/` directories.
+/// `etna-signer init-domains-log` in `key_dir`, run once per key.
 pub fn init_signer_domains_log(key_dir: &Path) -> Result<()> {
     for dir in [key_dir.join("hrs"), key_dir.join("domains")] {
         fs::DirBuilder::new().mode(0o700).create(&dir)?;
@@ -177,9 +162,7 @@ pub fn init_signer_domains_log(key_dir: &Path) -> Result<()> {
     run_signer(&["init-domains-log".as_ref(), "--domains-log".as_ref(), log.as_os_str()])
 }
 
-/// `etna-signer init-state` for `chain_id` in `key_dir`, as an operator runs it once per
-/// chain_id with that key's signer stopped: it creates the zero HRS and logs the chain, and
-/// refuses a chain already initialized (RECOV-8.2-1).
+/// `etna-signer init-state` for `chain_id` in `key_dir`, once per chain with the signer stopped.
 pub fn init_signer_state(key_dir: &Path, chain_id: &str) -> Result<()> {
     let (key, hrs, log) =
         (key_dir.join("key.json"), signer_hrs(key_dir, chain_id), signer_domains_log(key_dir));
@@ -196,16 +179,9 @@ pub fn init_signer_state(key_dir: &Path, chain_id: &str) -> Result<()> {
     ])
 }
 
-/// The guarded validator supervisor (`script/etna_validator.py`) for Comet `home`, the app's
-/// `app_store` and the registered key, HRS states and domains log in `key_dir`, serving
-/// `chain_id`. The caller adds `ETNA_SIGNER_BIN` and how Comet is run. The one place the Rust
-/// tests spell the supervisor's environment.
-///
-/// When `home`'s config is readable here, `ETNA_P2P_INBOUND_PEER_IDS` lists its unconditional
-/// peers, as the operator lists them for its listed-peer P2P, and `ETNA_COMET_MANIFEST` names
-/// `<home>.comet-manifest.json`, written here: the [`test_comet_manifest`] of an explicit
-/// `ETNA_COMET_MANIFEST`, else of the test manifest `script/build_stock_comet.sh` wrote for its
-/// source build on a host without the official executable, else of the shipped one.
+/// The guarded validator supervisor command (`script/etna_validator.py`); the caller adds
+/// `ETNA_SIGNER_BIN` and how Comet is run. When `home`'s config is readable, it also writes a
+/// [`test_comet_manifest`] beside `home`.
 pub fn supervisor_command(
     home: &Path,
     app_store: &Path,
@@ -265,8 +241,7 @@ pub(crate) struct SignerNode {
 }
 
 impl SignerNode {
-    /// Initializes an ephemeral test validator once, as an operator does: the key, then
-    /// `init-domains-log` and `init-state` for `chain_id`. Production startup never does this.
+    /// Initializes an ephemeral test validator once, as an operator does.
     pub(crate) fn ephemeral(
         dir: PathBuf,
         control: PathBuf,
@@ -286,8 +261,7 @@ impl SignerNode {
         Self::existing(dir, control, chain_id)
     }
 
-    /// Uses an already initialized validator directory; no runtime creation or height-zero
-    /// fallback.
+    /// Uses an already initialized validator directory.
     pub(crate) fn existing(dir: PathBuf, control: PathBuf, chain_id: String) -> Result<Self> {
         ensure!(
             dir.join("key.json").is_file() &&
@@ -389,8 +363,7 @@ impl SignerNode {
         Ok(serde_json::from_slice(&fs::read(self.state_path())?)?)
     }
 
-    /// Swap two existing ephemeral identities between stopped helpers. Each identity keeps
-    /// its original anti-double-sign files; neither Comet home nor WAL is changed.
+    /// Swaps two identities, with their HRS files, between the stopped helpers.
     pub(crate) fn swap_identity(&self, source: &Self) {
         source.stop();
         self.stop();
@@ -426,8 +399,7 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    /// A Docker CLI stand-in: `start --attach` returns only when Comet exits, `stop` stops it
-    /// gracefully with status 7, and `wait` prints the exit status once it exited.
+    /// A Docker CLI stand-in; `stop` makes Comet exit with status 7.
     const FAKE_DOCKER: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
 echo "$1" >> "$dir/calls"
@@ -438,9 +410,6 @@ case "$1" in
 esac
 "#;
 
-    /// Test supervisors check each home's own cadence: their manifest is the base with the
-    /// `timeout_commit` floor set to the home's `timeout_commit`, or stock Comet's `1s` when it
-    /// sets none, and the shipped production floor is left behind.
     #[test]
     fn test_manifests_take_the_timeout_commit_floor_from_the_home() {
         let base = fs::read(shipped_manifest()).unwrap();
@@ -476,7 +445,6 @@ esac
         let named = manifest_env(&command).unwrap();
         assert_eq!(named, home.with_extension("comet-manifest.json"));
         assert_eq!(floor(&named), json!({ "min": "250ms" }));
-        // A home whose config is not readable here gets no manifest of its own.
         let elsewhere = supervisor_command(&dir.path().join("absent"), &app, &keys, "etna-test");
         assert_eq!(manifest_env(&elsewhere.unwrap()), None);
 
@@ -513,7 +481,6 @@ esac
                 .unwrap()
         };
 
-        // The supervisor's SIGTERM stops the container and waits for Comet's exit.
         let mut child = comet();
         wait_for(&calls);
         let sent = Instant::now();
@@ -528,7 +495,6 @@ esac
         assert!(sent.elapsed() >= Duration::from_millis(300), "returned before Comet exited");
         assert_eq!(fs::read_to_string(&calls).unwrap(), "start\nstop\nwait\n");
 
-        // A Comet that exits on its own reports its own status, without a stop.
         for name in ["calls", "exited"] {
             fs::remove_file(dir.path().join(name)).unwrap();
         }

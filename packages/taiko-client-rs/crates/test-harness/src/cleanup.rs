@@ -9,15 +9,14 @@ use anyhow::{Result, anyhow};
 
 use crate::docker::docker_blocking;
 
-/// Networks and containers owned by this test process. Docker mutations hold this lock so a
-/// signal cannot remove a resource just before an in-flight Docker command creates it.
+/// Networks and containers owned by this process. Docker mutations hold this lock so signal
+/// cleanup cannot race an in-flight create.
 pub(crate) fn resources() -> &'static Mutex<BTreeMap<String, Vec<String>>> {
     static RESOURCES: OnceLock<Mutex<BTreeMap<String, Vec<String>>>> = OnceLock::new();
     RESOURCES.get_or_init(Mutex::default)
 }
 
-/// Label shared by every child test in an entrypoint run, or scoped to this process when a
-/// developer invokes cargo/nextest directly.
+/// The Docker label of this test run (`TAIKO_CLIENT_RS_TEST_RUN`, else this process).
 pub(crate) fn run_label() -> String {
     let owner = std::env::var("TAIKO_CLIENT_RS_TEST_RUN")
         .ok()
@@ -26,9 +25,8 @@ pub(crate) fn run_label() -> String {
     format!("taiko-client-rs.test-run={owner}")
 }
 
-/// Install the process-wide signal listener once, before starting any Docker resource. Its
-/// dedicated thread survives individual nextest test runtimes and exits unsuccessfully after
-/// removing only resources registered by this process.
+/// Installs the process-wide SIGINT/SIGTERM cleanup once, on its own thread so it outlives
+/// each test's runtime.
 pub(crate) fn install() -> Result<()> {
     static INSTALLED: OnceLock<std::result::Result<(), String>> = OnceLock::new();
     INSTALLED

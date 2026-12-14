@@ -10,8 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use crate::cleanup;
 
-/// Runs `docker <args>` and returns its trimmed stdout; a non-zero exit is an error carrying
-/// stderr.
+/// Runs `docker <args>` and returns its trimmed stdout.
 pub(crate) async fn docker(args: &[&str]) -> Result<String> {
     let output = tokio::process::Command::new("docker")
         .args(args)
@@ -30,7 +29,7 @@ pub(crate) fn docker_blocking(args: &[&str]) -> Result<String> {
     check(args, output)
 }
 
-/// The trimmed stdout of a successful `output`, or an error naming `args` and carrying stderr.
+/// The trimmed stdout of a successful `output`, or an error carrying stderr.
 fn check(args: &[&str], output: Output) -> Result<String> {
     if !output.status.success() {
         bail!(
@@ -61,9 +60,6 @@ pub(crate) async fn host_port(container: &str, container_port: u16) -> Result<u1
 }
 
 /// One devnet's docker resources: a private network and the containers started on it.
-///
-/// Dropping it before [`DockerEnv::cleanup`] succeeded removes what is left (blocking) and, while
-/// panicking, first prints the tail of every container's log unless it was already printed.
 #[derive(Debug)]
 pub(crate) struct DockerEnv {
     /// The network name.
@@ -98,21 +94,17 @@ impl DockerEnv {
         &self.network
     }
 
-    /// `docker run -d --name <name> --network <network> <args…>`; the container is removed with
-    /// the environment even when `run` fails.
+    /// `docker run -d` on the network; the container is removed with the environment.
     pub(crate) async fn run(&mut self, name: &str, args: &[&str]) -> Result<()> {
         self.add_container(&["run", "-d"], name, args)
     }
 
-    /// `docker create --name <name> --network <network> <args…>`: a stopped container that
-    /// another process starts later. It is removed with the environment even when `create`
-    /// fails.
+    /// `docker create` on the network, for another process to start later.
     pub(crate) async fn create_container(&mut self, name: &str, args: &[&str]) -> Result<()> {
         self.add_container(&["create"], name, args)
     }
 
-    /// Registers `name` for removal, then runs `docker <command> --label … --name <name>
-    /// --network <network> <args…>`.
+    /// Registers `name` for removal before running `docker <command>`, so a failure is cleaned.
     fn add_container(&mut self, command: &[&str], name: &str, args: &[&str]) -> Result<()> {
         let mut owned = cleanup::resources().lock().unwrap();
         self.containers.push(name.to_string());
@@ -149,14 +141,12 @@ impl DockerEnv {
         self.containers.is_empty() && !self.network_created
     }
 
-    /// Removes every container, then the network, attempting the network even when removing
-    /// the containers failed. Only what was removed is forgotten, so a later call (or the drop)
-    /// retries the rest; fails with every removal error.
+    /// Removes every container, then the network; what failed stays for a later retry.
     pub(crate) async fn cleanup(&mut self) -> Result<()> {
         self.cleanup_owned()
     }
 
-    /// Serialize removal with signal cleanup and in-flight Docker resource creation.
+    /// Removes under the registry lock, serialized with signal cleanup and creation.
     fn cleanup_owned(&mut self) -> Result<()> {
         let mut owned = cleanup::resources().lock().unwrap();
         let mut errors = Vec::new();
@@ -191,8 +181,7 @@ impl DockerEnv {
 }
 
 impl Drop for DockerEnv {
-    /// Removes what is left, printing the container logs first while panicking (unless they
-    /// were already printed).
+    /// Removes what is left, first dumping logs while panicking.
     fn drop(&mut self) {
         if self.cleaned() {
             return;

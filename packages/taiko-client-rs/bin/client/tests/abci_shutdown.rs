@@ -99,7 +99,7 @@ async fn abci_sigterm_closes_live_connections_and_exits() -> Result<()> {
     .context("ABCI CLI did not listen")??;
     let info = pb::Request {
         value: Some(pb::request::Value::Info(pb::RequestInfo {
-            version: "0.40.0".into(),
+            version: "0.39.0".into(),
             block_version: 11,
             p2p_version: 9,
             abci_version: "2.2.0".into(),

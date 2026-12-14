@@ -130,8 +130,5 @@ pub fn init_metrics(args: &ObservabilityArgs) -> Result<()> {
 
 /// Reserve the operator-selected Engine control directory for the whole runtime stage.
 pub(super) fn engine_lease(common: &CommonArgs) -> Result<::abci::ownership::ComponentLease> {
-    Ok(::abci::ownership::ComponentLease::standalone(
-        ::abci::ownership::ComponentRole::App,
-        &common.engine_control_dir.join("writer"),
-    )?)
+    Ok(::abci::ownership::ComponentLease::standalone(&common.engine_control_dir.join("writer"))?)
 }

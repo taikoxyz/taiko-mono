@@ -1,6 +1,4 @@
-//! Mutations of valid encodings: byte-level edits (bit flips, truncations, insertions, removals,
-//! duplicated ranges, a replaced first byte) and RLP-aware rewrites of one item (a non-canonical
-//! header, or a zero-padded string or an extra list element).
+//! Byte-level and RLP-aware mutations of valid encodings.
 
 use alloy_rlp::PayloadView;
 use proptest::{collection::vec, prelude::*, sample::Index};
@@ -8,19 +6,15 @@ use proptest::{collection::vec, prelude::*, sample::Index};
 /// A rewrite of one RLP item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reframe {
-    /// The same payload under a non-canonical header: the long length form for a payload under
-    /// 56 bytes, a zero-padded length otherwise.
+    /// The same payload under a non-canonical header.
     LongLength,
-    /// A single byte below `0x80` as a one-byte string (`0x81 b`) instead of itself; any other item
-    /// as [`Reframe::LongLength`].
+    /// A single byte below `0x80` as `0x81 b`; any other item as [`Reframe::LongLength`].
     SingleByte,
-    /// A changed value under a canonical header: a string with a leading zero byte, or a list
-    /// with an extra empty string at its end.
+    /// A leading zero byte in a string, or an extra empty string at the end of a list.
     Pad,
 }
 
-/// One edit of an encoding. Positions are [`Index`]es, resolved against the length at the time
-/// the edit applies.
+/// One edit of an encoding; positions resolve against the length when the edit applies.
 #[derive(Clone, Debug)]
 pub(super) enum Mutation {
     /// Flips one bit (`0..8`) of the byte at a position.
@@ -35,8 +29,7 @@ pub(super) enum Mutation {
     Duplicate(Index, usize),
     /// Replaces the first byte (an envelope's version byte, or an item's first header byte).
     FirstByte(u8),
-    /// Rewrites the RLP item at a pre-order position; leaves bytes that are not one RLP item
-    /// unchanged.
+    /// Rewrites the RLP item at a pre-order position.
     Reframe(Index, Reframe),
 }
 
@@ -55,8 +48,7 @@ pub(super) fn mutation() -> impl Strategy<Value = Mutation> {
     ]
 }
 
-/// `encoding` after each of `mutations` in turn. `rlp_start` is where the RLP item starts (1
-/// after an envelope's version byte, else 0).
+/// `encoding` after each of `mutations`; `rlp_start` is where the RLP item starts.
 pub(super) fn mutate(encoding: &[u8], mutations: &[Mutation], rlp_start: usize) -> Vec<u8> {
     let mut bytes = encoding.to_vec();
     for mutation in mutations {
@@ -128,9 +120,7 @@ impl Item {
         }
     }
 
-    /// Appends this item's canonical encoding to `out`, except that the item at pre-order
-    /// position `target` (counting from `position`, which advances past every encoded item) is
-    /// rewritten as `form` says.
+    /// Appends this item's canonical encoding, with the item at pre-order `target` rewritten.
     fn encode(&self, target: usize, form: Reframe, position: &mut usize, out: &mut Vec<u8>) {
         let rewrite = (*position == target).then_some(form);
         *position += 1;
@@ -171,8 +161,7 @@ impl Item {
     }
 }
 
-/// Appends a non-canonical header for a payload of `len` bytes: the long form with a one-byte
-/// length below 56, otherwise the long form with a zero byte before the length.
+/// Appends a non-canonical long-form header for a payload of `len` bytes.
 fn long_header(list: bool, len: usize, out: &mut Vec<u8>) {
     let length = len.to_be_bytes();
     let significant = &length[length.iter().take_while(|byte| **byte == 0).count()..];
@@ -181,7 +170,6 @@ fn long_header(list: bool, len: usize, out: &mut Vec<u8>) {
     out.extend(length);
 }
 
-/// Each rewrite produces the intended bytes, and a position past the last item changes nothing.
 #[test]
 fn reframes_produce_the_intended_encodings() {
     // `[0x05, "ab"]`: the list is item 0, the single byte item 1, the string item 2.
@@ -198,7 +186,7 @@ fn reframes_produce_the_intended_encodings() {
     assert_eq!(reframe(1, Reframe::SingleByte), [0xc5, 0x81, 0x05, 0x82, b'a', b'b']);
     assert_eq!(reframe(1, Reframe::Pad), [0xc6, 0x82, 0x00, 0x05, 0x82, b'a', b'b']);
     assert_eq!(reframe(2, Reframe::SingleByte), [0xc5, 0x05, 0xb8, 0x02, b'a', b'b']);
-    // A 56-byte payload already uses the long form, so the rewrite zero-pads its length.
+    // A 56-byte payload already uses the long form, so its length is zero-padded.
     let long = alloy_rlp::encode(&[7u8; 56][..]);
     let mut out = Vec::new();
     Item::parse(&long).unwrap().encode(0, Reframe::LongLength, &mut 0, &mut out);
