@@ -112,6 +112,20 @@
           "heading": "Appendix A: Spawn Estimation Details"
         }
       ]
+    },
+    "WidthAgreesWhenOperandsFit": {
+      "statement": "TaikoSpec.ZkGas.Statements.WidthAgreesWhenOperandsFit",
+      "theorem": "TaikoSpec.ZkGas.Proofs.width_agrees_when_operands_fit",
+      "sections": [
+        {
+          "path": "packages/protocol/docs/zk_gas_spec.md",
+          "heading": "Pseudocode"
+        },
+        {
+          "path": "packages/protocol/docs/zk_gas_spec.md",
+          "heading": "Core Idea"
+        }
+      ]
     }
   },
   "exclusions": [
@@ -125,6 +139,7 @@
   "drift": [
     "The pseudocode computes in uint64 and treats an overflow as exceeding the limit; the model uses unbounded natural numbers. An overflowing sum or product already exceeds BLOCK_ZK_GAS_LIMIT, so both abort the transaction.",
     "The pseudocode adds each charge and then compares block plus transaction zk gas with BLOCK_ZK_GAS_LIMIT; the model, like alethia-reth, rejects a charge once the transaction total would exceed the limit minus the block's committed zk gas. The conditions agree because the running total never exceeds the limit.",
-    "The intrinsic charge is the first entry of a transaction's charge list rather than a separate step, as in alethia-reth, which charges it through the same meter."
+    "The intrinsic charge is the first entry of a transaction's charge list rather than a separate step, as in alethia-reth, which charges it through the same meter.",
+    "The pseudocode's step_gas halts keeping gas on an offset or length of 2^64 or more, as on the 64-bit hosts the traces come from. The model also runs a step on a 32-bit build, where revm's own instructions apply that check at 2^32, and on a 32-bit build with alethia-reth's wide-length adapters, which charge a length between 2^32 and 2^64 as a 64-bit host does."
   ]
 }

@@ -20,6 +20,24 @@ inductive Fork
   | unzen
   deriving Repr, DecidableEq
 
+/-- The build whose interpreter runs the step: the width of revm's `usize`, which bounds the
+offsets and lengths an instruction converts, and on a 32-bit build whether alethia-reth's
+wide-length adapters replace revm's instructions (`ZkGasModel.Step.Wide`). -/
+inductive Target
+  /-- A 64-bit build: alethia-reth on its hosts, whose traces the corpus records. -/
+  | usize64
+  /-- A 32-bit build running revm's own instructions. -/
+  | usize32
+  /-- A 32-bit build of alethia-reth: revm's instructions with the wide-length adapters it
+  installs on Unzen (`crates/evm/src/zk_gas/operands.rs`). -/
+  | alethia32
+  deriving Repr, DecidableEq
+
+/-- The width of `usize` in bits. -/
+def Target.usizeBits : Target → Nat
+  | .usize64 => 64
+  | .usize32 | .alethia32 => 32
+
 /-- How a step ends. A frame that ends keeps its remaining gas unless it halts out of gas; the
 frame-ending outcomes differ in the status the frame ends with (a harness trace's `frame_end`
 status: `success`, `revert` or `halt`). -/
@@ -33,8 +51,8 @@ inductive Outcome
   `revert`. -/
   | revert
   /-- The frame halts and keeps its remaining gas: a halt other than out of gas (stack
-  underflow or overflow, an invalid jump, an opcode not activated or not defined, an operand of
-  2^64 or more (`InvalidOperandOOG`), a memory expansion the frame cannot pay (`MemoryOOG`), a
+  underflow or overflow, an invalid jump, an opcode not activated or not defined, an operand
+  above `usize::MAX` (`InvalidOperandOOG`), a memory expansion the frame cannot pay (`MemoryOOG`), a
   return data range out of bounds (`OutOfOffset`), SSTORE's reentrancy sentry
   (`ReentrancySentryOOG`), a LOG, SSTORE, TSTORE, SELFDESTRUCT, CREATE or CREATE2 in a static
   frame (`StateChangeDuringStaticCall`), a CALL with value in a static frame
@@ -81,7 +99,11 @@ the comment of each step's branch names them.
 
 The four CALL-family opcodes share their branches where they run the same checks: DELEGATECALL
 and STATICCALL pop no value and so never transfer one; only CALL checks a value in a static
-frame and charges a new account. CREATE and CREATE2 share their branches up to CREATE2's salt. -/
+frame and charges a new account. CREATE and CREATE2 share their branches up to CREATE2's salt.
+
+The names follow the 64-bit hosts whose traces the corpus records. On a 32-bit build
+(`Target.usize32`, `Target.alethia32`) an `..._above_u64_...` branch is the same check failing at
+2^32, above that build's `usize::MAX`. -/
 inductive BranchId
   /-- Any modeled opcode that cannot pay its static gas: `Interpreter::step` returns `OutOfGas`
   before the instruction runs, and the halt spends all remaining gas. Cells

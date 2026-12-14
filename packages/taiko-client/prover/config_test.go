@@ -32,6 +32,7 @@ func (s *ProverTestSuite) TestProverConfigShastaOnlySurface() {
 		&cli.StringFlag{Name: flags.RaikoHostEndpoint.Name},
 		&cli.StringFlag{Name: flags.RaikoApiKeyPath.Name},
 		&cli.DurationFlag{Name: flags.RaikoRequestTimeout.Name},
+		&cli.Uint64Flag{Name: flags.ZKVMBatchSize.Name, Value: flags.ZKVMBatchSize.Value},
 	}
 
 	app.Action = func(ctx *cli.Context) error {
@@ -158,6 +159,26 @@ func TestNewConfigFromCliContextSP1ProofPercentage(t *testing.T) {
 		)
 
 		require.ErrorContains(t, err, "must both be multiples of --"+flags.ZKVMBatchSize.Name)
+	})
+}
+
+func TestNewConfigFromCliContextZKVMBatchSize(t *testing.T) {
+	t.Run("uses default value", func(t *testing.T) {
+		cfg := newTestConfigFromCLI(t)
+
+		require.Equal(t, flags.ZKVMBatchSize.Value, cfg.ZKVMProofBufferSize)
+	})
+
+	t.Run("uses flag value", func(t *testing.T) {
+		cfg := newTestConfigFromCLI(t, "--"+flags.ZKVMBatchSize.Name, "5")
+
+		require.Equal(t, uint64(5), cfg.ZKVMProofBufferSize)
+	})
+
+	t.Run("rejects zero", func(t *testing.T) {
+		err := runTestConfigFromCLI(t, "--"+flags.ZKVMBatchSize.Name, "0")
+
+		require.ErrorContains(t, err, "--"+flags.ZKVMBatchSize.Name+" must be greater than zero")
 	})
 }
 

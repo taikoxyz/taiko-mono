@@ -124,8 +124,10 @@ Inbox ordering: forced sources followed by one proposer source. Other sequence c
 abstract model inputs (such as multiple proposer sources or no final proposer) to exercise the
 model's general append/isolation claims; they do not assert that the Inbox emits those shapes.
 
-The Go adapter calls the actual blob fetch/decode and metadata functions plus header helpers
-also used in production. Its anchor input is substituted at the RPC/signing boundary. The
+The Go adapter runs the same prefetch, prepare and insert loop as the event syncer. It uses
+production blob decoding and header assembly, supplies anchor state by parent hash and returns
+projected headers at the engine boundary. Event tests also cover genesis and previous-proposal
+parent lookup and the historical anchor transaction fallback. The
 Rust adapter uses production sidecar decoding, source validation, manifest preparation,
 payload/anchor construction and parent advancement, with in-process RPC responses. Lean calls
 the executable model. Signed-anchor equality, engine execution, authenticated parent reads,
@@ -163,7 +165,7 @@ Run Go from the repository root:
 ```bash
 go test ./packages/taiko-client/driver/chain_syncer/event/derivation -run '^TestManifestVectors' -count=1
 go test ./packages/taiko-client/driver/chain_syncer/event/blocks_inserter -count=1
-go test ./packages/taiko-client/driver/chain_syncer/event -run '^TestProcessProposalSkipsActivationProposal$' -count=1
+go test ./packages/taiko-client/driver/chain_syncer/event -run '^(TestProcessProposalSkipsActivationProposal|TestProposalParent|TestSourceParentAnchor)$' -count=1
 ```
 
 Run Rust from `packages/taiko-client-rs`:
@@ -223,3 +225,34 @@ The signed control and forced-source counterexample share a nonce-zero transacti
 Run `signed_control` at most once and after every `forced_type2_parity_2` case;
 invalid custom ordering is rejected before either driver starts.
 Use only local disposable test chains.
+
+## Nightly four-client replay
+
+The nightly job samples 64 post-Unzen Inbox proposals, each with up to three forced sources and one
+final proposer source. It varies chain, parent metadata, candidate counts, signed transactions,
+framing, offsets and extraction or metadata fallback. Python builds inputs. Lean computes every
+expected manifest, block, header and next parent. Both drivers and both provers consume the same
+artifact. Raiko2 requires every proposal to reach its native guest's accepted path.
+
+The job runs at 03:23 UTC on the default branch. It records both external main SHAs before testing.
+A manual dispatch accepts a decimal uint64 seed and optional full prover SHAs. Pull requests use
+the two adapter revisions pinned in the workflow. The 30-day `derivation-replay` artifact contains
+`seed.txt`, `revisions.json`, `inputs.json` and `expected.json`.
+
+To reproduce, check out the three commits in `revisions.json` and run the adapter for the affected
+repository. For example, from the taiko-mono checkout:
+
+```sh
+python3 testdata/derivation_vectors/replay_seeded.py go-driver . /tmp/replay/expected.json
+python3 testdata/derivation_vectors/replay_seeded.py rust-driver . /tmp/replay/expected.json
+python3 testdata/derivation_vectors/replay_seeded.py gaiko2 ../gaiko2 /tmp/replay/expected.json
+python3 testdata/derivation_vectors/replay_seeded.py raiko2 ../raiko2 /tmp/replay/expected.json
+```
+
+To regenerate the artifact, use Python 3.12, an empty output directory and the pinned Lean toolchain:
+
+```sh
+python3 testdata/derivation_vectors/generate_seeded_inputs.py --seed "$(cat /tmp/replay/seed.txt)" --output /tmp/inputs.json
+(cd packages/formal/derivation && lake exe vectors --emit-boundaries /tmp/inputs.json /tmp/expected.json)
+cmp /tmp/expected.json /tmp/replay/expected.json
+```

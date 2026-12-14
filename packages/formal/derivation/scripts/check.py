@@ -24,6 +24,14 @@ GUARDS = {'DerivationWitnesses.Tests.' + name for name in ['Derive', 'Manifest',
 FORBIDDEN = set('sorry admit native_decide axiom unsafe partial implemented_by extern opaque '
                 'run_elab elab elab_rules macro macro_rules syntax initialize builtin_initialize '
                 'declare_syntax_cat register_option set_option attribute by_elab run_tac'.split())
+# The headline statements are reviewed by reading them, so every module of the statements library
+# is pinned by its SHA-256 hash: an edit to a statement fails the gate until it is reviewed and
+# repinned here. The audit pins each headline theorem's type to its statement's name, not the
+# statement's body.
+STATEMENTS = {
+    'DerivationStatements.lean': 'cd7453297be1ca3d243ee18c2985ceeba0f68d6dff0eb8ccd4ce6f806e80f3e4',
+    'DerivationStatements/Claims.lean': '4d3bd026c0b99468397d6d7af3890adbc141c26a0c076c07c6066a1c87927841',
+}
 IDENT = re.compile(r'[A-Za-z_][A-Za-z_0-9\'.]*(?:%\b)?')
 
 
@@ -152,6 +160,22 @@ def spec_errors(root, data):
     return errors
 
 
+def statement_errors(root):
+    """The statements library holds exactly the pinned files, each with its pinned hash."""
+    files = {'DerivationStatements.lean', *(p.relative_to(root).as_posix()
+                                            for p in (root / 'DerivationStatements').rglob('*.lean'))}
+    errors = [f'statement drift: {name} is not pinned; review it and add its hash to STATEMENTS'
+              for name in sorted(files - set(STATEMENTS))]
+    for name, digest in STATEMENTS.items():
+        path = root / name
+        if not path.is_file():
+            errors.append(f'statement drift: {name} is missing')
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            errors.append(f'statement drift: {name}; review the headline statements and explicitly '
+                          'repin its hash in STATEMENTS')
+    return errors
+
+
 def check(root):
     errors = []
     try:
@@ -164,8 +188,8 @@ def check(root):
             errors.append('lakefile: expected the vectors executable only')
         if set(config.get('defaultTargets', [])) != set(LIBRARIES) | {'vectors'}:
             errors.append('lakefile: all five libraries and vectors must be default targets')
-        if (root / 'lean-toolchain').read_text().strip() != 'leanprover/lean4:v4.34.1':
-            errors.append('Lean toolchain must remain 4.34.1')
+        if (root / 'lean-toolchain').read_text().strip() != 'leanprover/lean4:v4.35.0':
+            errors.append('Lean toolchain must remain 4.35.0')
         modules = {}
         for lib in LIBRARIES:
             files = [root / (lib + '.lean'), *sorted((root / lib).rglob('*.lean'))]
@@ -200,6 +224,7 @@ def check(root):
             for module in modules:
                 if module.split('.')[0] == lib and module not in reached:
                     errors.append(f'{module}: unreachable from library root')
+        errors.extend(statement_errors(root))
         errors.extend(spec_errors(root, read_manifest(root)))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         errors.append(f'check failed: {exc}')

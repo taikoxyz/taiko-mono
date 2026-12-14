@@ -103,8 +103,13 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 			flags.ForceSGXProof.Name,
 		)
 	}
+	// A zero-sized proof buffer rejects every write, so no proof would ever be submitted.
+	zkvmBatchSize := c.Uint64(flags.ZKVMBatchSize.Name)
+	if zkvmBatchSize == 0 {
+		return nil, fmt.Errorf("--%s must be greater than zero", flags.ZKVMBatchSize.Name)
+	}
 	sp1ProofPercentage := c.Uint64(flags.SP1ProofPercentage.Name)
-	if err := validateSP1ProofPercentage(sp1ProofPercentage, c.Uint64(flags.ZKVMBatchSize.Name)); err != nil {
+	if err := validateSP1ProofPercentage(sp1ProofPercentage, zkvmBatchSize); err != nil {
 		return nil, err
 	}
 
@@ -154,7 +159,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 			l1ProverPrivKey,
 			c,
 		),
-		ZKVMProofBufferSize:       c.Uint64(flags.ZKVMBatchSize.Name),
+		ZKVMProofBufferSize:       zkvmBatchSize,
 		ForceBatchProvingInterval: c.Duration(flags.ForceBatchProvingInterval.Name),
 		ProofPollingInterval:      c.Duration(flags.ProofPollingInterval.Name),
 	}, nil
