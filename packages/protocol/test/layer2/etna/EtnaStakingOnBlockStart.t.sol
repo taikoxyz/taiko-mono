@@ -3,6 +3,7 @@ pragma solidity ^0.8.26;
 
 import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
 import { Vm } from "forge-std/src/Vm.sol";
+import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
@@ -22,8 +23,8 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
 
     uint256 private constant _FRAME_GAS = 30_000_000;
 
-    /// @dev Fixed staking words through T + 398, including the generation and full store height.
-    uint256 private constant _FIXED_WORDS = 399;
+    /// @dev Fixed staking words through T + 401, including clean seats.
+    uint256 private constant _FIXED_WORDS = 402;
 
     /// @dev Snapshot words T to T + 258: the height, the total and the records.
     uint256 private constant _SNAPSHOT_WORDS = 259;
@@ -438,9 +439,75 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         assertEq(staking.missCount(4), 1, "B's own first miss");
     }
 
+    function test_onBlockStart_CountersDoNotCarryAcrossPackedSeats() external {
+        _deployMissLimits(type(uint16).max, type(uint16).max);
+        for (uint256 pk = 1; pk <= 17; ++pk) {
+            _register(pk, Bob, 2 * _M);
+        }
+        _blockStart(1, type(uint128).max);
+        // The last counter in the first packed word is one miss away from release.
+        uint256 slot = uint256(T) + 390;
+        uint256 counts = uint240(_word(390)) | (uint256(type(uint16).max - 1) << 240);
+        vm.store(address(staking), bytes32(slot), bytes32(counts));
+        _blockStart(1, (1 << 15) | (1 << 16) | (1 << 127));
+        assertEq(staking.missCount(14), 0, "signature resets adjacent counter");
+        assertEq(staking.missCount(15), 0, "released seat cleared");
+        assertEq(staking.missCount(16), 2, "next word increments independently");
+        assertEq(staking.missCount(127), 0, "empty seat ignored");
+        _assertBondInSeat(15, false, 0, "released at uint16 max");
+        assertEq(token.balanceOf(SLASH_SINK), _penaltyOf(2 * _M), "one penalty");
+    }
+
     // ---------------------------------------------------------------
     // Candidate snapshot
     // ---------------------------------------------------------------
+
+    function test_onBlockStart_CoalescesChangesWithoutRoundingTheTotal() external {
+        _register(_K1, Bob, _M);
+        uint256 b = _register(_K2, Carol, _M);
+        _blockStart(1, 0);
+        _topUp(b, 1);
+        _topUp(b, 2);
+        _blockStart(1, 0);
+        assertEq(_word(1), 2 * _M, "total waits for boundary");
+
+        vm.roll(127);
+        vm.record();
+        _blockStart(1, 0);
+        (, bytes32[] memory writes) = vm.accesses(address(staking));
+        for (uint256 i; i < writes.length; ++i) {
+            assertTrue(
+                writes[i] != bytes32(uint256(T) + 3) && writes[i] != bytes32(uint256(T) + 4),
+                "unchanged record was rewritten"
+            );
+        }
+        _assertRecord(0, _K1, _M / VP_UNIT, "first record");
+        _assertRecord(1, _K2, _M / VP_UNIT, "same power");
+        assertEq(_word(1), 2 * _M + 3, "total includes both top-ups");
+    }
+
+    function test_onBlockStart_UpgradeRefreshesUnchangedSeatsAtNextFullStore() external {
+        _register(_K1, Bob, 2 * _M);
+        _blockStart(1, 0);
+        IEtnaStaking.Config memory cfg = _config();
+        cfg.vpUnit *= 2;
+        address next = address(new EtnaStaking(cfg));
+        vm.expectRevert("Ownable: caller is not the owner");
+        vm.prank(Bob);
+        staking.upgradeTo(next);
+        assertEq(_word(401), type(uint128).max, "rejected upgrade preserves clean seats");
+
+        vm.prank(STAKING_OWNER);
+        staking.upgradeTo(next);
+        assertEq(_word(401), 0, "upgrade invalidates every seat");
+
+        _blockStart(1, 0);
+        _assertRecord(0, _K1, 2 * _M / VP_UNIT, "old power until next full store");
+        vm.roll(127);
+        _blockStart(1, 0);
+        _assertRecord(0, _K1, 2 * _M / cfg.vpUnit, "new power despite no live change");
+        assertEq(_word(1), 2 * _M, "stake unchanged");
+    }
 
     function test_onBlockStart_WritesRecordsTotalAndHeight() external {
         _seatZeroTwoFive();
@@ -641,7 +708,8 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         _blockStarts(3, 1 << 1);
         assertEq(staking.missCount(1), 3, "count 3 in c's state");
 
-        bytes memory revertData = _assertBlockStartFailsWithoutChange(2, 0, 30_000);
+        // The unchanged snapshot now fits 30k with warm storage. Force the recovery failure.
+        bytes memory revertData = _assertBlockStartFailsWithoutChange(2, 0, 3000);
         assertEq(revertData.length, 0, "out of gas");
         assertEq(staking.missCount(1), 3, "the failed call keeps count 3");
         assertEq(staking.lastGeneration(), 1, "the failed call stores no generation");

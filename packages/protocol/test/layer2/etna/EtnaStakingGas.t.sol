@@ -3,17 +3,19 @@ pragma solidity ^0.8.26;
 
 import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
 import { EtnaVoteKeys } from "./EtnaVoteKeys.sol";
+import { LibSort } from "solady/src/utils/LibSort.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { LibCometVote } from "src/layer2/etna/libs/LibCometVote.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 /// @title EtnaStakingOnBlockStartGasBase
-/// @notice Gas snapshots of the block-start call with all 128 seats occupied and every bit set;
-/// each must stay below the call's 30,000,000 gas frame.
+/// @notice Cold gas and storage snapshots of the proxy's block-start call.
 /// @dev The measured test is a separate transaction from `setUp`, so it finds storage cold; a
 /// test reads no staking or token storage before the measured call.
 abstract contract EtnaStakingOnBlockStartGasBase is EtnaStakingTestBase {
     uint256 internal constant FRAME_GAS = 30_000_000;
+    // Proxy, height, total, generation/occupancy, minStake, clean seats and 8 counter words.
+    uint256 internal constant FIXED_SLOTS = 14;
 
     function _seatEveryBond(
         uint256 _missLimit,
@@ -33,22 +35,133 @@ abstract contract EtnaStakingOnBlockStartGasBase is EtnaStakingTestBase {
 
     /// @dev Measures the boundary block's call with every bit set; all 128 bonds must be penalized.
     function _measure(string memory _label, uint256 _stake) internal {
-        bytes memory data =
-            abi.encodeCall(IEtnaStaking.onBlockStart, (uint48(1), type(uint128).max));
+        // Each seat can touch seatBond, three bond words, keySeat and two snapshot words.
+        uint256 slots = _measureCall(_label, 128, type(uint128).max);
+        assertLe(slots, FIXED_SLOTS + 7 * N_MAX, "staking slot budget");
+        assertEq(token.balanceOf(SLASH_SINK), N_MAX * (_stake / 10), "every bond penalized");
+    }
+
+    function _measureCall(
+        string memory _label,
+        uint256 _height,
+        uint128 _misses
+    )
+        internal
+        returns (uint256 slots_)
+    {
+        bytes memory data = abi.encodeCall(IEtnaStaking.onBlockStart, (uint48(1), _misses));
         address target = address(staking);
-        vm.roll(128);
+        vm.roll(_height);
+        vm.record();
         vm.prank(SYSTEM_CALLER);
         (bool ok,) = target.call{ gas: FRAME_GAS }(data);
         uint256 gasUsed = vm.snapshotGasLastCall(_label);
 
         assertTrue(ok, "the call succeeds within the frame");
         emit log_named_uint(_label, gasUsed);
-        assertLt(gasUsed, FRAME_GAS, _label);
-        assertEq(token.balanceOf(SLASH_SINK), N_MAX * (_stake / 10), "every bond penalized");
+        // Round the cold 128-penalty measurement up to the next million for regression checks.
+        assertLt(gasUsed, 8_000_000, _label);
+        slots_ = _accessedSlots(target);
+        uint256 tokenSlots = _accessedSlots(address(token));
+        vm.snapshotValue(string.concat(_label, "_staking_slots"), slots_);
+        vm.snapshotValue(string.concat(_label, "_token_slots"), tokenSlots);
+        assertLe(tokenSlots, 2, "only the two mock token balances");
+    }
+
+    function _accessedSlots(address _target) private returns (uint256) {
+        (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(_target);
+        LibSort.sort(reads);
+        LibSort.uniquifySorted(reads);
+        LibSort.sort(writes);
+        LibSort.uniquifySorted(writes);
+        return LibSort.union(reads, writes).length;
     }
 
     function _word(uint256 _offset) internal view returns (uint256) {
         return uint256(vm.load(address(staking), bytes32(uint256(T) + _offset)));
+    }
+}
+
+/// @notice Recurring costs after the first full store, with all 128 seats occupied.
+contract EtnaStakingOnBlockStartStableGasTest is EtnaStakingOnBlockStartGasBase {
+    function setUp() public override {
+        super.setUp();
+        _seatEveryBond(MISS_LIMIT, MISS_RELEASE_LIMIT, MIN_STAKE);
+        _blockStart(1, 0);
+    }
+
+    function test_gas_onBlockStart_AllSign() external {
+        assertLe(_measureCall("on_block_start_all_sign", 127, 0), FIXED_SLOTS);
+        assertEq(_word(0), 127);
+        assertEq(_word(1), N_MAX * MIN_STAKE);
+    }
+
+    function test_gas_onBlockStart_AllMissWithoutPenalty() external {
+        assertLe(_measureCall("on_block_start_all_miss", 127, type(uint128).max), FIXED_SLOTS);
+        assertEq(_word(0), 127);
+        for (uint8 seat; seat < N_MAX; ++seat) {
+            assertEq(staking.missCount(seat), 1, "one miss");
+        }
+        assertEq(token.balanceOf(SLASH_SINK), 0, "no penalty");
+    }
+
+    function test_gas_onBlockStart_UnchangedBoundary() external {
+        assertLe(_measureCall("on_block_start_clean_boundary", 128, 0), FIXED_SLOTS);
+        assertEq(_word(0), 128);
+        assertEq(_word(1), N_MAX * MIN_STAKE);
+        assertEq(uint48(_word(398) >> 176), 128, "full store advanced");
+    }
+}
+
+/// @notice A top-up of the last seat changes the candidate at the next boundary.
+contract EtnaStakingOnBlockStartOneChangeGasTest is EtnaStakingOnBlockStartGasBase {
+    function setUp() public override {
+        super.setUp();
+        _seatEveryBond(MISS_LIMIT, MISS_RELEASE_LIMIT, MIN_STAKE);
+        _blockStart(1, 0);
+        _fund(Bob, VP_UNIT);
+        vm.prank(Bob);
+        staking.topUp(N_MAX - 1, VP_UNIT);
+    }
+
+    function test_gas_onBlockStart_DirtyBoundary() external {
+        // Re-summing requires seatBond and effStake per seat. Only one record can change.
+        uint256 slots = _measureCall("on_block_start_one_change", 128, 0);
+        assertLe(slots, FIXED_SLOTS + 2 * N_MAX + 5);
+        assertEq(_word(0), 128);
+        assertEq(_word(1), N_MAX * MIN_STAKE + VP_UNIT);
+        assertEq(_word(258) >> 8, MIN_STAKE / VP_UNIT + 1, "last record updated");
+    }
+}
+
+/// @notice The boundary sees a released seat, a penalty, a signer and a vacated seat.
+contract EtnaStakingOnBlockStartMixedGasTest is EtnaStakingOnBlockStartGasBase {
+    uint128 private constant _LIMIT = 1 << 127;
+    uint128 private constant _PENALTY = 1 << 16;
+
+    function setUp() public override {
+        super.setUp();
+        _seatEveryBond(2, 3, 2 * MIN_STAKE);
+        _blockStart(1, _LIMIT);
+        _blockStart(1, _LIMIT | _PENALTY | 2);
+        _requestExit(63);
+    }
+
+    function test_gas_onBlockStart_MixedBoundary() external {
+        uint256 slots = _measureCall("on_block_start_mixed", 128, _LIMIT | _PENALTY | (1 << 63));
+        // Only the three changed seats need more than seatBond and effStake.
+        assertLe(slots, FIXED_SLOTS + 2 * N_MAX + 3 * 5);
+
+        uint256 penalty = 2 * MIN_STAKE / 10;
+        assertEq(token.balanceOf(SLASH_SINK), 2 * penalty, "no extra penalty at count three");
+        _assertBondInSeat(127, false, 0, "released between penalty multiples");
+        _assertBondInSeat(16, true, 16, "retained after penalty");
+        assertEq(staking.missCount(1), 0, "signer reset");
+        assertEq(staking.missCount(63), 0, "empty seat ignored");
+        assertEq(_word(257) | _word(258), 0, "released record cleared");
+        assertEq(_word(129) | _word(130), 0, "vacated record cleared");
+        assertEq(_word(36) >> 8, (2 * MIN_STAKE - penalty) / VP_UNIT, "updated power");
+        assertEq(_word(1), (N_MAX - 2) * 2 * MIN_STAKE - penalty, "post-release total");
     }
 }
 
