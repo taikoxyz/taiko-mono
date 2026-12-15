@@ -188,14 +188,16 @@ python3 -m unittest discover -s test/layer2/core -p 'test_etna_genesis.py'
 The gas suites write `snapshots/*.json` with `FORGE_SNAPSHOT_EMIT=true`, and `pnpm snapshot:l1`
 writes `gas-reports/layer1-contracts.txt`. `EtnaStakingGas.t.sol` measures each staking transaction
 with all 128 seats held, `setMinStake` releasing all 128, and the block-start call with every seat
-penalized, released or both, which must stay below the call's 30,000,000 gas; it records call-frame
-gas before refunds with the test token `TestERC20`, not the production `BridgedTaikoToken`. It also
-checks that the `EtnaStaking` implementation fits EIP-170. Its cold proxy tests bound the proxy's
-distinct storage slots by 14 fixed words plus at most 7 per seat and count the token's slots
-separately. Their 8,000,000 gas threshold is a regression check for these fixtures only. The EL
-frame stays 30,000,000 gas, and both guests need their own measurements. `EtnaInboxGas.t.sol` measures landings of 300 and 3,600 blocks,
-`recover`, `setFallbackKeys` and `init`; the recovery that sets 128 fallback keys and `init` with
-128 keys must fit EIP-7825's 2^24 with `DAO_PATH_EXTRA` (7,250,000) added for the DAO path.
+penalized, released or both. The proxy gets 40,000,000 gas. CI runs the same Osaka bytecode on
+Amsterdam to cover the cost of writing a full snapshot into empty storage. The cold-call regression
+limits are 8,000,000 gas on Osaka and 33,000,000 on Amsterdam, before refunds with `TestERC20`.
+Measure the deployed `BridgedTaikoToken` and both proof guests separately.
+
+The suite also checks that the `EtnaStaking` implementation fits EIP-170, bounds the proxy's
+distinct storage slots by 14 fixed words plus at most 7 per seat and counts the token's slots
+separately. `EtnaInboxGas.t.sol` measures landings of 300 and 3,600 blocks, `recover`,
+`setFallbackKeys` and `init`. Recovery with 128 fallback keys and `init` with 128 keys must fit
+EIP-7825's 2^24 with `DAO_PATH_EXTRA` (7,250,000) added for the DAO path.
 
 The DAO path tests skip without an L1 archive RPC and run only by hand. With one, they send the
 recovery that sets 128 fallback keys through the live Aragon DAO, its optimistic token voting plugin

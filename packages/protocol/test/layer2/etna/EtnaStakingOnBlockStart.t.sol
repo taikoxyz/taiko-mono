@@ -21,8 +21,6 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
     uint256 private constant _STAKE2 = 2 * MIN_STAKE + 5;
     uint256 private constant _STAKE5 = 3 * MIN_STAKE + VP_UNIT - 1;
 
-    uint256 private constant _FRAME_GAS = 30_000_000;
-
     /// @dev Fixed staking words through T + 401, including clean seats.
     uint256 private constant _FIXED_WORDS = 402;
 
@@ -617,7 +615,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         assertEq(staking.missCount(1), 1, "seat 1 at count 1");
 
         _topUp(a, 1);
-        bytes memory revertData = _assertBlockStartFailsWithoutChange(2, 0x3, _FRAME_GAS);
+        bytes memory revertData = _assertBlockStartFailsWithoutChange(2, 0x3, BLOCK_START_GAS);
         assertEq(
             revertData,
             abi.encodeWithSignature("Error(string)", "SafeCast: value doesn't fit in 64 bits"),
@@ -638,7 +636,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         vm.mockCallRevert(
             address(token), abi.encodeWithSelector(token.transfer.selector, SLASH_SINK), refusal
         );
-        bytes memory revertData = _assertBlockStartFailsWithoutChange(2, 0x3, _FRAME_GAS);
+        bytes memory revertData = _assertBlockStartFailsWithoutChange(2, 0x3, BLOCK_START_GAS);
         assertEq(revertData, refusal, "the penalty transfer reverts");
         assertEq(staking.bondAt(a).effStake, _M, "A's effStake kept");
         assertEq(staking.bondAt(b).effStake, 2 * _M, "B's effStake kept");

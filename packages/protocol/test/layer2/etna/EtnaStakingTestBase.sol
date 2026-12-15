@@ -40,6 +40,7 @@ abstract contract EtnaStakingTestBase is CommonTest {
     /// @dev The `exitHeight` of a bond with no exit set.
     uint48 internal constant NO_EXIT = type(uint48).max;
 
+    uint256 internal constant BLOCK_START_GAS = 40_000_000;
     address internal constant SYSTEM_CALLER = 0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE;
 
     TestERC20 internal token;
@@ -140,7 +141,7 @@ abstract contract EtnaStakingTestBase is CommonTest {
     function _blockStart(uint48 _generation, uint128 _missBitmap) internal {
         vm.roll(block.number + 1);
         vm.prank(SYSTEM_CALLER);
-        staking.onBlockStart(_generation, _missBitmap);
+        staking.onBlockStart{ gas: BLOCK_START_GAS }(_generation, _missBitmap);
     }
 
     /// @dev `keccak256(abi.encode(uint256(keccak256(_namespace)) - 1)) & ~0xff`.

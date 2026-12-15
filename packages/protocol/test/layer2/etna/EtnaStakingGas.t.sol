@@ -13,7 +13,6 @@ import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 /// @dev The measured test is a separate transaction from `setUp`, so it finds storage cold; a
 /// test reads no staking or token storage before the measured call.
 abstract contract EtnaStakingOnBlockStartGasBase is EtnaStakingTestBase {
-    uint256 internal constant FRAME_GAS = 30_000_000;
     // Proxy, height, total, generation/occupancy, minStake, clean seats and 8 counter words.
     uint256 internal constant FIXED_SLOTS = 14;
 
@@ -54,13 +53,15 @@ abstract contract EtnaStakingOnBlockStartGasBase is EtnaStakingTestBase {
         vm.roll(_height);
         vm.record();
         vm.prank(SYSTEM_CALLER);
-        (bool ok,) = target.call{ gas: FRAME_GAS }(data);
+        (bool ok,) = target.call{ gas: BLOCK_START_GAS }(data);
         uint256 gasUsed = vm.snapshotGasLastCall(_label);
 
         assertTrue(ok, "the call succeeds within the frame");
         emit log_named_uint(_label, gasUsed);
-        // Round the cold 128-penalty measurement up to the next million for regression checks.
-        assertLt(gasUsed, 8_000_000, _label);
+        // Round the cold 128-penalty cost up to the next million on each fork.
+        string memory fork = vm.envOr("FOUNDRY_HARDFORK", string("osaka"));
+        bool amsterdam = keccak256(bytes(fork)) == keccak256("amsterdam");
+        assertLt(gasUsed, amsterdam ? 33_000_000 : 8_000_000, _label);
         slots_ = _accessedSlots(target);
         uint256 tokenSlots = _accessedSlots(address(token));
         vm.snapshotValue(string.concat(_label, "_staking_slots"), slots_);
