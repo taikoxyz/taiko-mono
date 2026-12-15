@@ -498,7 +498,7 @@ mod tests {
             ];
             list(&[fields, extra].concat())
         };
-        // The same 21 fields plus two fields alloy's header does not know, carried opaquely.
+        // The same 21 fields plus the two Amsterdam fields, carried opaquely.
         let l1_header = header_rlp(&hex!("822400"), &[&word(0xba), &hex!("8401020304")]);
 
         let env = EtnaEnvelope {

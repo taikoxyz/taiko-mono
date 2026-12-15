@@ -551,6 +551,8 @@ fn known_header_fields() -> BTreeSet<String> {
         excess_blob_gas: Some(0),
         parent_beacon_block_root: Some(B256::ZERO),
         requests_hash: Some(B256::ZERO),
+        block_access_list_hash: Some(B256::ZERO),
+        slot_number: Some(0),
         ..Header::default()
     };
     match serde_json::to_value(full) {
@@ -752,8 +754,7 @@ mod tests {
     #[tokio::test]
     async fn the_json_fallback_refuses_unknown_header_fields() {
         let mut json = block();
-        json["slotNumber"] = json!("0x7");
-        json["blockAccessListHash"] = json!(B256::repeat_byte(0xba));
+        json["futureHeaderField"] = json!("0x7");
         let (l1, asserter) = mocked();
         asserter.push_success(&json);
         push_method_not_found(&asserter);
@@ -761,9 +762,23 @@ mod tests {
             l1.header(1).await,
             Err(L1Error::UnknownHeaderFields {
                 number: 1,
-                fields: vec!["blockAccessListHash".into(), "slotNumber".into()],
+                fields: vec!["futureHeaderField".into()],
             })
         );
+    }
+
+    #[tokio::test]
+    async fn the_json_fallback_re_encodes_a_geth_amsterdam_header() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("testdata/geth_amsterdam_block.json")).unwrap();
+        let raw: Bytes = serde_json::from_value(fixture["raw"].clone()).unwrap();
+        let hash: B256 = serde_json::from_value(fixture["block"]["hash"].clone()).unwrap();
+        let (l1, asserter) = mocked();
+        asserter.push_success(&fixture["block"]);
+        push_method_not_found(&asserter);
+        let header = l1.header(4).await.expect("re-encoded from JSON");
+        assert_eq!(header.raw(), &raw);
+        assert_eq!(header.hash(), hash);
     }
 
     #[tokio::test]
@@ -969,14 +984,14 @@ mod tests {
         request.await.unwrap();
     }
 
-    /// Alloy's [`Header`] fields through Prague.
+    /// Alloy's [`Header`] fields through Amsterdam.
     #[test]
     fn known_header_fields_are_alloys() {
         let known = known_header_fields();
         for field in ["parentHash", "sha3Uncles", "miner", "stateRoot", "number", "requestsHash"] {
             assert!(known.contains(field), "{field}");
         }
-        assert_eq!(known.len(), 21);
+        assert_eq!(known.len(), 23);
         let anvil = block();
         let members = anvil.as_object().unwrap().keys();
         assert!(

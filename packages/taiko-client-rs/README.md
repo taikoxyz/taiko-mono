@@ -839,8 +839,8 @@ committing those values to the Inbox.
 - **Validators** (and `abci-genesis`) also read raw L1 headers with `debug_getRawHeader`, so
   enable the `debug` namespace on their L1 node (e.g. `--http.api eth,debug`). Without it the
   app re-encodes the header from `eth_getBlockByNumber`, which works only while it knows every
-  header field: after the next L1 fork that adds one, proposals fail with an error naming the
-  unknown fields until the namespace is enabled.
+  header field (it knows those through Amsterdam): after a later L1 fork that adds one, proposals
+  fail with an error naming the unknown fields until the namespace is enabled.
 - `abci-genesis` reads the initialization block and the origin fallback key list there; a node
   without that block's state gives the list from its `FallbackKeysUpdated` log instead.
 
