@@ -2,12 +2,14 @@ package indexer
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"math/big"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
@@ -123,6 +125,85 @@ func TestFilterCrawlPastBlocksClampsCrawlWindowsToAvailableHistory(t *testing.T)
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantCursor, i.latestIndexedBlockNumber)
 		})
+	}
+}
+
+func TestHandleMessageProcessedEventDeduplicatesByMessageHash(t *testing.T) {
+	svc, b := newTestService(Sync, Filter)
+	svc.eventName = relayer.EventNameMessageProcessed
+	b.(*mock.Bridge).IsMessageSentResult = true
+
+	first, second := common.HexToHash("0x01"), common.HexToHash("0x02")
+	for _, hash := range []common.Hash{first, second, first} {
+		event := &bridge.BridgeMessageProcessed{
+			MsgHash: hash,
+			Message: bridge.IBridgeMessage{DestChainId: svc.srcChainId.Uint64(), Value: new(big.Int)},
+		}
+		require.NoError(t, svc.handleMessageProcessedEvent(t.Context(), svc.srcChainId, event, false))
+	}
+
+	events := svc.eventRepo.(*mock.EventRepository).SavedEvents()
+	require.Len(t, events, 2)
+	assert.Equal(t, first.Hex(), events[0].MsgHash)
+	assert.Equal(t, second.Hex(), events[1].MsgHash)
+}
+
+func TestHandleMessageProcessedEventRekeysLegacyLog(t *testing.T) {
+	svc, b := newTestService(Sync, Filter)
+	svc.eventName = relayer.EventNameMessageProcessed
+	svc.destChainId = big.NewInt(1)
+	b.(*mock.Bridge).IsMessageSentResult = true
+	repo := svc.eventRepo.(*mock.EventRepository)
+
+	first := bridge.BridgeMessageProcessed{
+		MsgHash: common.HexToHash("0x01"),
+		Message: bridge.IBridgeMessage{DestChainId: svc.srcChainId.Uint64(), Value: new(big.Int)},
+		Raw:     types.Log{BlockNumber: 100, BlockHash: common.HexToHash("0xaa"), TxHash: common.HexToHash("0xbb")},
+	}
+	second := first
+	second.MsgHash = common.HexToHash("0x02")
+	second.Raw.Index++
+
+	data, err := json.Marshal(first)
+	require.NoError(t, err)
+
+	legacy, err := repo.Save(t.Context(), &relayer.SaveEventOpts{
+		Name:           svc.eventName,
+		Event:          svc.eventName,
+		ChainID:        svc.srcChainId,
+		DestChainID:    svc.destChainId,
+		MsgHash:        "0x",
+		EmittedBlockID: first.Raw.BlockNumber,
+		Data:           string(data),
+	})
+	require.NoError(t, err)
+
+	legacyID := legacy.ID
+
+	// Neither the same hash on a different chain pair nor a different log can claim the row.
+	hash := common.Hash(first.MsgHash).Hex()
+	otherPair, _ := newTestService(Sync, Filter)
+	otherPair.eventName, otherPair.eventRepo = svc.eventName, repo
+
+	match, err := otherPair.findMessageEvent(t.Context(), hash, &first.Raw)
+	require.NoError(t, err)
+	require.Nil(t, match)
+
+	match, err = svc.findMessageEvent(t.Context(), hash, &second.Raw)
+	require.NoError(t, err)
+	require.Nil(t, match)
+
+	// Replay the other log in the same transaction first.
+	for range 2 {
+		for _, event := range []*bridge.BridgeMessageProcessed{&second, &first} {
+			require.NoError(t, svc.handleMessageProcessedEvent(t.Context(), svc.srcChainId, event, false))
+		}
+
+		rows := repo.SavedEvents()
+		require.Len(t, rows, 2)
+		assert.Equal(t, legacyID, rows[0].ID)
+		assert.Equal(t, hash, rows[0].MsgHash)
+		assert.Equal(t, common.Hash(second.MsgHash).Hex(), rows[1].MsgHash)
 	}
 }
 

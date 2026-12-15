@@ -50,6 +50,7 @@
     "button": {
       "approve": "Approve",
       "approved": "Approved",
+      "atomic_approval": "Approval included in bridge",
       "approving": "Approving",
       "bridge": "Bridge",
       "bridging": "Bridging",
@@ -83,6 +84,18 @@
       },
       "approve_rejected": {
         "title": "Request to approve rejected by user"
+      },
+      "batch_unconfirmed": {
+        "message": "The transfer may still confirm. Check your wallet activity before trying again.",
+        "title": "Could not confirm the wallet batch"
+      },
+      "batch_unmatched": {
+        "message": "Your wallet answered, but its report does not show this transfer. Check your wallet activity before trying again.",
+        "title": "Transfer not found in the wallet's report"
+      },
+      "batch_unsupported": {
+        "message": "Your wallet could not run the approval and transfer as one batch. Nothing was sent. Approve the token, then bridge again.",
+        "title": "Wallet batch not available"
       },
       "bridge_paused": {
         "message": "Bridging is paused on this network right now. Please try again later.",
@@ -147,6 +160,10 @@
       "permit_failed": {
         "message": "The signed transfer could not be sent. Please approve the token and bridge again.",
         "title": "Signature transfer failed"
+      },
+      "plan_changed": {
+        "message": "Review the updated approval steps before you confirm.",
+        "title": "Wallet batching support changed"
       },
       "process_message_error": "Unable to process message",
       "quota_exceeded": {
@@ -233,11 +250,22 @@
         },
         "approved": {
           "description_eth": "You can now continue to bridge your funds",
+          "description_atomic": "Your wallet will approve the exact amount for the vault and bridge it in one batch. If any call fails, none of them take effect, but the network fee is still charged.",
+          "description_atomic_reset": "Your wallet will reset the vault's current allowance to zero, approve the exact amount and bridge it in one batch. If any call fails, none of them take effect, but the network fee is still charged.",
           "description_permit": "No approval transaction is needed. Your wallet will ask you to sign a permit and then to confirm the bridge transaction.",
           "description_token": "All tokens are approved, you can now bridge your assets",
           "title": "Proceed to bridge"
         },
         "bridge": {
+          "batch_failed": {
+            "message": "Your wallet reports that the batch failed. Nothing was transferred, so you can bridge again."
+          },
+          "batch_unmatched": {
+            "message": "Your wallet answered, but its report on the batch does not show this transfer. Check your wallet activity before you bridge again."
+          },
+          "batch_unconfirmed": {
+            "message": "Your wallet has not confirmed the batch yet. Check your wallet activity before you bridge again. If the transfer confirms while this page is open, it is added to your transactions."
+          },
           "success": {
             "message": "Your bridge transaction was confirmed. The transaction can take a few minutes to complete, track it <a class='link' href=\"{url}\" target=\"_blank\" rel=\"noopener noreferrer\"><b>here</b></a>.",
             "message_slow_l1": "Your bridge transaction was confirmed. Bridging to L1 can take a few hours to complete, track it <a class='link' href=\"{url}\" target=\"_blank\" rel=\"noopener noreferrer\"><b>here</b></a>."

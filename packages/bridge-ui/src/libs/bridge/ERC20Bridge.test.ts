@@ -12,16 +12,32 @@ import {
   type Address,
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
+  decodeFunctionData,
   encodeErrorResult,
+  encodeEventTopics,
   type Hex,
+  InternalRpcError,
+  InvalidInputRpcError,
+  MethodNotFoundRpcError,
   MethodNotSupportedRpcError,
+  ProviderDisconnectedError,
+  ResourceUnavailableRpcError,
+  UnknownRpcError,
   UserRejectedRequestError,
   type WalletClient,
 } from 'viem';
 import { vi } from 'vitest';
 
-import { erc20VaultAbi } from '$abi';
-import { InsufficientAllowanceError, PermitBridgeError, SendERC20Error } from '$libs/error';
+import { erc20Abi, erc20VaultAbi } from '$abi';
+import {
+  BatchUnconfirmedError,
+  BatchUnmatchedError,
+  BatchUnsupportedError,
+  InsufficientAllowanceError,
+  PermitBridgeError,
+  SendERC20Error,
+  SendPlanChangedError,
+} from '$libs/error';
 import { ALICE, BOB, L1_CHAIN_ID, L2_CHAIN_ID } from '$mocks';
 
 const readContract = vi.fn();
@@ -64,6 +80,7 @@ vi.mock('./permit', async (importOriginal) => ({
 
 import { destOwnerAddress, gasLimitZero } from '$components/Bridge/state';
 
+import { resetAtomicBatchSupport, supportsAtomicBatch } from './atomicSend';
 import { ERC20Bridge } from './ERC20Bridge';
 import { permit2SignatureErrorsAbi, TypedDataSigningError } from './permit';
 
@@ -142,9 +159,20 @@ describe('ERC20Bridge.bridge', () => {
       chainId: L1_CHAIN_ID,
       token: TOKEN,
       owner: ALICE,
+      wallet,
       vault: VAULT,
       amount: BigInt(5),
+      resetsAllowance: false,
     });
+  });
+
+  it('never silently replaces a reviewed batch with a signature request', async () => {
+    planErc20Send.mockResolvedValue({ method: 'permit', domain: DOMAIN });
+    await expect(
+      new ERC20Bridge({} as never).bridge({ ...args, atomicReviewed: true } as never),
+    ).rejects.toBeInstanceOf(SendPlanChangedError);
+    expect(signPermit).not.toHaveBeenCalled();
+    expect(writeContract).not.toHaveBeenCalled();
   });
 
   it('refuses to send while the plan still asks for an approval', async () => {
@@ -294,5 +322,303 @@ describe('ERC20Bridge.bridge with a signature', () => {
       SendERC20Error,
     );
     expect(markPermitUnusable).not.toHaveBeenCalled();
+  });
+});
+
+describe('atomic ERC20 bridge', () => {
+  const id = '0xbadc0de';
+  const txHash = `0x${'11'.repeat(32)}` as Hex;
+  const topics = encodeEventTopics({
+    abi: erc20VaultAbi,
+    eventName: 'TokenSent',
+    args: { msgHash: R, from: ALICE, to: BOB },
+  });
+  const receipt = { status: '0x1', transactionHash: txHash, logs: [{ address: VAULT, topics }] };
+  const approval = { ...receipt, transactionHash: S, logs: [] };
+  const confirmed = { id, chainId: '0x1', status: 200, atomic: true, receipts: [receipt] };
+  const request = vi.fn();
+  const send = (reset = false, chain = { id: L1_CHAIN_ID }) => {
+    planErc20Send.mockResolvedValue({ method: 'atomic', reset });
+    return new ERC20Bridge({} as never).bridge({
+      ...args,
+      wallet: { ...wallet, chain, request },
+      gasLimitZero: false,
+    } as never);
+  };
+  /** A wallet error the way viem surfaces a code it has no class for: the wallet's own error is the cause */
+  const coded = (code: number, message: string) => new UnknownRpcError(Object.assign(new Error(message), { code }));
+
+  beforeEach(() => {
+    request.mockReset();
+    resetAtomicBatchSupport();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('batches the exact approval and ordinary vault call, then tracks the vault receipt', async () => {
+    vi.useFakeTimers();
+    request
+      .mockResolvedValueOnce({ id })
+      .mockResolvedValueOnce({ ...confirmed, status: 100, receipts: [] })
+      .mockResolvedValueOnce({ ...confirmed, receipts: [approval, receipt] });
+    const result = send();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await result).toBe(txHash);
+
+    const [batch] = request.mock.calls[0][0].params;
+    expect(request.mock.calls[0]).toEqual([{ method: 'wallet_sendCalls', params: [batch] }, { retryCount: 0 }]);
+    expect(batch).toMatchObject({ from: ALICE, chainId: '0x1', version: '2.0.0', atomicRequired: true });
+    // The app's own batch ID, unique per send
+    expect(batch.id).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(batch.calls).toHaveLength(2);
+    const [approve, bridge] = batch.calls;
+    expect(approve.to).toBe(TOKEN);
+    expect(decodeFunctionData({ abi: erc20Abi, data: approve.data })).toEqual({
+      functionName: 'approve',
+      args: [VAULT, 5n],
+    });
+    expect(bridge).toMatchObject({ to: VAULT, value: '0x3e8' });
+    expect(decodeFunctionData({ abi: erc20VaultAbi, data: bridge.data })).toMatchObject({
+      functionName: 'sendToken',
+      args: [
+        {
+          amount: 5n,
+          token: TOKEN,
+          destOwner: BOB,
+          to: BOB,
+          fee: 1000n,
+          gasLimit: 1000000,
+          destChainId: BigInt(L2_CHAIN_ID),
+        },
+      ],
+    });
+    expect(request).toHaveBeenLastCalledWith({ method: 'wallet_getCallsStatus', params: [id] });
+    expect(signPermit).not.toHaveBeenCalled();
+    expect(signPermit2Transfer).not.toHaveBeenCalled();
+    expect(writeContract).not.toHaveBeenCalled();
+  });
+
+  it('resets a partial allowance inside the same atomic group', async () => {
+    request.mockResolvedValueOnce({ id }).mockResolvedValueOnce(confirmed);
+    expect(await send(true)).toBe(txHash);
+    const { calls } = request.mock.calls[0][0].params[0];
+    expect(calls).toHaveLength(3);
+    expect(decodeFunctionData({ abi: erc20Abi, data: calls[0].data })).toEqual({
+      functionName: 'approve',
+      args: [VAULT, 0n],
+    });
+    expect(decodeFunctionData({ abi: erc20Abi, data: calls[1].data })).toEqual({
+      functionName: 'approve',
+      args: [VAULT, 5n],
+    });
+  });
+
+  it('accepts an ID returned on its own, as earlier EIP-5792 drafts did', async () => {
+    request.mockResolvedValueOnce(id).mockResolvedValueOnce(confirmed);
+    expect(await send()).toBe(txHash);
+    expect(request).toHaveBeenLastCalledWith({ method: 'wallet_getCallsStatus', params: [id] });
+  });
+
+  it('sends its own batch ID, and follows it when the wallet returns none', async () => {
+    request.mockResolvedValueOnce({}).mockResolvedValueOnce({ ...confirmed, id: undefined });
+    expect(await send()).toBe(txHash);
+    const [{ id: own }] = request.mock.calls[0][0].params;
+    expect(request).toHaveBeenLastCalledWith({ method: 'wallet_getCallsStatus', params: [own] });
+  });
+
+  it('names the source chain in the request, whatever chain the client reports', async () => {
+    // The client's chain is the one asked for, not the wallet's, so it is not checked:
+    // EIP-5792 binds the wallet to the chain the request names
+    request.mockResolvedValueOnce({ id }).mockResolvedValueOnce(confirmed);
+    expect(await send(false, { id: L2_CHAIN_ID })).toBe(txHash);
+    expect(request.mock.calls[0][0].params[0].chainId).toBe('0x1');
+  });
+
+  it.each([
+    [400, []],
+    [422, undefined],
+    // A complete revert, with the receipt to show for it
+    [500, [{ ...approval, status: '0x0' }]],
+  ])('reports a batch that left nothing on chain (%s) as failed, without a fallback', async (status, receipts) => {
+    request.mockResolvedValueOnce({ id }).mockResolvedValueOnce({ ...confirmed, status, receipts });
+    await expect(send()).rejects.toBeInstanceOf(SendERC20Error);
+    expect(writeContract).not.toHaveBeenCalled();
+  });
+
+  it.each([300, 700, 0, 'PENDING', 'CONFIRMED', '0xc8', undefined])(
+    'keeps following a batch whose status is outside EIP-5792 (%s), and keeps the batch',
+    async (status) => {
+      vi.useFakeTimers();
+      request.mockResolvedValueOnce({ id }).mockResolvedValue({ ...confirmed, status, receipts: [] });
+      const result = send().catch((e) => e);
+      await vi.advanceTimersByTimeAsync(92000);
+      const error = await result;
+      // Not settled, so not "nothing more will be learned" either
+      expect(error).toBeInstanceOf(BatchUnconfirmedError);
+      expect(error).not.toBeInstanceOf(BatchUnmatchedError);
+      expect(error.batch).toMatchObject({ id });
+    },
+  );
+
+  it.each([
+    { atomic: false },
+    { status: 202 },
+    { status: 600 },
+    { status: 500 },
+    { status: 600, receipts: [{ ...approval, status: '0x0' }, receipt] },
+    // An older draft's status, with the log
+    { status: 'CONFIRMED' },
+    // How a wallet folds per-frame statuses into one is unspecified: the log is the proof
+    { receipts: [{ ...receipt, status: '0x0' }] },
+    { receipts: [{ ...receipt, status: undefined }] },
+    { chainId: '0x01' },
+    { id: id.toUpperCase().replace('0X', '0x') },
+    { id: undefined, chainId: undefined, atomic: undefined },
+  ])(
+    'takes the vault transfer from the receipt carrying its log, whatever else is reported (%#)',
+    async (overrides) => {
+      request.mockResolvedValueOnce({ id }).mockResolvedValueOnce({ ...confirmed, ...overrides });
+      expect(await send()).toBe(txHash);
+    },
+  );
+
+  it.each([
+    { id: '0xother' },
+    { chainId: '0x2' },
+    { status: 600, receipts: [approval] },
+    { status: 503, receipts: [] },
+    // A complete revert with nothing to show for it is not taken at its word
+    { status: 500, receipts: [] },
+    { status: 500, receipts: undefined },
+    { receipts: undefined },
+    { receipts: [] },
+    { receipts: [{ ...receipt, logs: undefined }] },
+    { receipts: [{ ...receipt, logs: [{ address: OTHER, topics }] }] },
+    { receipts: [{ ...receipt, transactionHash: 'invalid' }] },
+    // Whatever a wallet answers with is read, never thrown on
+    { receipts: {} },
+    { receipts: [null] },
+    { receipts: [{ ...receipt, logs: [null, { address: 'not an address', topics }] }] },
+    { receipts: [{ ...receipt, logs: [{ address: VAULT, topics: 'not a list' }] }] },
+  ])('does not treat ambiguous receipts as a successful bridge (%#)', async (overrides) => {
+    request.mockResolvedValueOnce({ id }).mockResolvedValueOnce({ ...confirmed, ...overrides });
+    const error = await send().catch((e) => e);
+    // Final, and not "may still confirm": nothing more will be learned by asking again
+    expect(error).toBeInstanceOf(BatchUnmatchedError);
+    expect(error.batch).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(writeContract).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['atomicity not supported', coded(5760, 'Atomicity not supported')],
+    ['unsupported non-optional capability', coded(5700, 'Unsupported capability')],
+    ['unsupported chain', coded(5710, 'Unsupported chain id')],
+    ['bundle too large', coded(5740, 'Bundle too large')],
+    ['upgrade rejected', coded(5750, 'Atomic-ready wallet rejected upgrade')],
+    ['unsupported method', coded(4200, 'Unsupported method')],
+    ['method not found', new MethodNotFoundRpcError(new Error('wallet_sendCalls'))],
+    ['method not supported', new MethodNotSupportedRpcError(new Error('wallet_sendCalls'))],
+  ])('rules batching out for the session when the wallet cannot batch: %s', async (_, refusal) => {
+    request.mockRejectedValueOnce(refusal);
+    await expect(send()).rejects.toBeInstanceOf(BatchUnsupportedError);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(writeContract).not.toHaveBeenCalled();
+
+    // The next plan falls through to the approval flows without asking the wallet again
+    const ask = vi.fn().mockResolvedValue({ '0x1': { atomic: { status: 'supported' } } });
+    expect(await supportsAtomicBatch(ALICE, L1_CHAIN_ID, { ...wallet, request: ask } as never)).toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['execution reverted', coded(3, 'execution reverted')],
+    // Generic errors count only when they report the wallet's simulation of a revert
+    ['a reverting simulation (-32000)', new InvalidInputRpcError(new Error('execution reverted: VAULT_PAUSED'))],
+    ['a reverting simulation (-32603)', new InternalRpcError(new Error('Execution reverted'))],
+    ['a reverting simulation (-32002)', new ResourceUnavailableRpcError(new Error('execution reverted'))],
+    ['unauthorized', coded(4100, 'Unauthorized')],
+  ])('reports a refused batch (%s) as a plain failure, never as an unknown outcome', async (_, refusal) => {
+    request.mockRejectedValueOnce(refusal);
+    await expect(send()).rejects.toBeInstanceOf(SendERC20Error);
+    expect(request).toHaveBeenCalledTimes(1);
+
+    // A retry may fix it, so batching stays available
+    const ask = vi.fn().mockResolvedValue({ '0x1': { atomic: { status: 'supported' } } });
+    expect(await supportsAtomicBatch(ALICE, L1_CHAIN_ID, { ...wallet, request: ask } as never)).toBe(true);
+  });
+
+  it.each([
+    ['a lost response', new Error('connection lost')],
+    ['a disconnect', new ProviderDisconnectedError(new Error('disconnected'))],
+    ['an SDK error code', coded(8000, 'Request expired')],
+    // May follow a broadcast
+    ['an internal error', new InternalRpcError(new Error('internal'))],
+    ['a server error', new InvalidInputRpcError(new Error('upstream unavailable'))],
+    // go-ethereum answers a request that timed out with -32002, also after the pool took it
+    ['a node timeout', new ResourceUnavailableRpcError(new Error('request timed out'))],
+    // The ID is generated for this request, so a wallet that knows it already holds the batch
+    ['a duplicate ID', coded(5720, 'Duplicate ID')],
+  ])('never resubmits on %s or marks a permit unusable, and keeps its own batch ID', async (_, lost) => {
+    request.mockRejectedValueOnce(lost);
+    const error = await send().catch((e) => e);
+    expect(error).toBeInstanceOf(BatchUnconfirmedError);
+    // The wallet must keep the app's ID, so the batch can be followed even without its answer
+    expect(error.batch).toMatchObject({ id: request.mock.calls[0][0].params[0].id, chainId: L1_CHAIN_ID });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(writeContract).not.toHaveBeenCalled();
+    expect(markPermitUnusable).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes rejected status reads from a rejected submission, and keeps the batch', async () => {
+    vi.useFakeTimers();
+    request.mockResolvedValueOnce({ id }).mockRejectedValue(new UserRejectedRequestError(new Error('declined')));
+    const result = send().catch((e) => e);
+    await vi.advanceTimersByTimeAsync(4000);
+    const error = await result;
+    expect(error).toBeInstanceOf(BatchUnconfirmedError);
+    expect(error.batch).toMatchObject({ id, chainId: L1_CHAIN_ID, vault: VAULT, from: ALICE, to: BOB });
+    // Three reads in a row failed. The batch is never sent again
+    expect(request).toHaveBeenCalledTimes(4);
+  });
+
+  it('rides out a status read that fails in passing, or comes back empty', async () => {
+    vi.useFakeTimers();
+    request
+      .mockResolvedValueOnce({ id })
+      .mockRejectedValueOnce(new Error('rate limited'))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(confirmed);
+    const result = send();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await result).toBe(txHash);
+    expect(request).toHaveBeenCalledTimes(4);
+  });
+
+  it('honors a rejected wallet request', async () => {
+    request.mockRejectedValueOnce(new UserRejectedRequestError(new Error('declined')));
+    await expect(send()).rejects.toBeInstanceOf(UserRejectedRequestError);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds a stalled receipt wait without retrying the transfer, and keeps the batch', async () => {
+    vi.useFakeTimers();
+    request.mockResolvedValueOnce({ id }).mockReturnValueOnce(new Promise(() => {}));
+    const result = send().catch((e) => e);
+    await vi.advanceTimersByTimeAsync(90000);
+    const error = await result;
+    expect(error).toBeInstanceOf(BatchUnconfirmedError);
+    expect(error.batch).toMatchObject({ id, chainId: L1_CHAIN_ID });
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the batch when the wallet still reports it pending after the wait', async () => {
+    vi.useFakeTimers();
+    request.mockResolvedValueOnce({ id }).mockResolvedValue({ ...confirmed, status: 100, receipts: [] });
+    const result = send().catch((e) => e);
+    await vi.advanceTimersByTimeAsync(92000);
+    const error = await result;
+    expect(error).toBeInstanceOf(BatchUnconfirmedError);
+    expect(error.batch).toMatchObject({ id });
+    expect(request.mock.calls.filter(([{ method }]) => method === 'wallet_sendCalls')).toHaveLength(1);
   });
 });

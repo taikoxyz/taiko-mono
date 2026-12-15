@@ -54,7 +54,7 @@ impl WhitelistPreconfirmationImporter {
             // stale-high snapshot can over-drop a cached block, which is the safe
             // direction and self-heals via re-gossip or a parent request. Either way
             // the driver's preconf ingress re-reads the boundary per submitted payload
-            // (WLP-INV-003 stays enforced at the ingress path). An unwritten origin
+            // (`block_number <= head_l1_origin` stays rejected at ingress). An unwritten origin
             // means no confirmed boundary yet (genesis cold start).
             let head_l1_origin_block_id = self.head_l1_origin_block_id().await?.unwrap_or(0);
             let hashes = self.cache.sorted_hashes_by_block_number();
