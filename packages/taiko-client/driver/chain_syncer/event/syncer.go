@@ -337,9 +337,8 @@ func (s *Syncer) checkLastVerifiedBlockMismatch(ctx context.Context) (*rpc.Reorg
 		"transitionBlockHash", common.Hash(coreState.LastFinalizedBlockHash),
 	)
 
-	// For Shasta, we simply reset to genesis if there is a mismatch.
 	reorgCheckResult.IsReorged = true
-	if reorgCheckResult.L1CurrentToReset, err = s.rpc.L1.HeaderByNumber(ctx, common.Big0); err != nil {
+	if reorgCheckResult.L1CurrentToReset, err = s.rpc.L1.HeaderByNumber(ctx, s.state.GenesisL1Height); err != nil {
 		return nil, fmt.Errorf("failed to fetch L1 header by number: %w", err)
 	}
 	reorgCheckResult.LastHandledProposalIDToReset = common.Big0
