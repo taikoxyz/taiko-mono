@@ -88,6 +88,13 @@ paths = [
 ]
 
 [[allowlists]]
+description = "Public blockAccessListHash in the geth Amsterdam header fixture"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexes = ['''^(0x)?daa2d50a751c5600b76984269dd9b1d066b3e3b74cb35629faaf692477f37ec3$''']
+paths = ['''^packages/taiko-client-rs/crates/abci/src/l1/testdata/geth_amsterdam_block\.json$''']
+
+[[allowlists]]
 description = "Etna test CometBFT chain ID"
 targetRules = ["generic-api-key"]
 condition = "AND"
