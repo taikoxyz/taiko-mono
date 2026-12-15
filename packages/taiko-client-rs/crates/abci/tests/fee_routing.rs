@@ -6,6 +6,9 @@ use anyhow::Context;
 use std::time::Duration;
 use test_harness::{Devnet, DevnetSpec, dev_signer, send_transfer, wait_until};
 
+/// Covers the fixture deployment, including Amsterdam code deposit state gas.
+const FIXTURE_GAS_LIMIT: u64 = 2_000_000;
+
 /// The genesis phase runs first: its transfer uses the signer's nonce 0.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
@@ -39,6 +42,8 @@ async fn genesis_and_transfer(devnet: &Devnet) -> anyhow::Result<()> {
     )
     .await?;
     assert!(receipt.status());
+    // EIP-8037 charges 120 state bytes at 1,530 gas each for account creation.
+    assert_eq!(receipt.gas_used, 21_000 + 120 * 1_530, "transfer to a new account");
     let h = receipt.block_number.context("receipt height")?;
     let block = l2.get_block_by_number(BlockNumberOrTag::Number(h)).await?.context("block")?;
     let before = BlockId::number(h - 1);
@@ -76,7 +81,7 @@ async fn send(
     let tx = TxEip1559 {
         chain_id: l2.get_chain_id().await?,
         nonce: l2.get_transaction_count(signer.address()).await?,
-        gas_limit: 1_000_000,
+        gas_limit: FIXTURE_GAS_LIMIT,
         max_fee_per_gas: 10_000_000_000,
         max_priority_fee_per_gas: 1_000_000_000,
         to,
@@ -207,6 +212,7 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
         value
     );
     let proposer_paid = send(&l2, d.keys()[0].beneficiary().into(), Bytes::new(), value).await?;
+    assert_eq!(proposer_paid.gas_used, 21_000, "transfer to an existing account");
     check_fees(
         d,
         &proposer_paid,
@@ -215,7 +221,7 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     .await?;
     let reverted = send(&l2, fixture.into(), selector("fail()"), U256::ZERO).await?;
     assert!(!reverted.status());
-    assert!(reverted.gas_used > 21000);
+    assert!(reverted.gas_used > 15_000);
     check_fees(d, &reverted, Movements::default()).await?;
     let set = send(&l2, fixture.into(), selector("set()"), U256::ZERO).await?;
     assert!(set.status());
@@ -238,16 +244,17 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     let before_refund = execution_gas(&l2, clear.transaction_hash).await?;
     assert_eq!(
         before_refund - clear.gas_used,
-        4800,
-        "nonzero SSTORE clear must apply the actual refund"
+        before_refund / 5,
+        "the Amsterdam SSTORE clear refund reaches the one-fifth cap"
     );
-    eprintln!("refund pre_refund={before_refund} charged={} refund=4800", clear.gas_used);
+    eprintln!("refund pre_refund={before_refund} charged={}", clear.gas_used);
     let calldata = Bytes::from(vec![0xff; 1024]);
     let floor = send(&l2, fixture.into(), calldata.clone(), U256::ZERO).await?;
     assert!(floor.status());
     check_fees(d, &floor, Movements::default()).await?;
-    let intrinsic = 21000 + 16 * calldata.len() as u64;
-    let floor_gas = 21000 + 40 * calldata.len() as u64;
+    // EIP-2780 charges 15,000 for a zero-value call. EIP-7976 prices the floor per byte.
+    let intrinsic = 15_000 + 16 * calldata.len() as u64;
+    let floor_gas = 15_000 + 64 * calldata.len() as u64;
     assert_eq!(floor.gas_used, floor_gas);
     let ordinary = execution_gas(&l2, floor.transaction_hash).await?;
     assert!(ordinary >= intrinsic && floor.gas_used > ordinary);
@@ -271,7 +278,7 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     let tx = TxEip7702 {
         chain_id: l2.get_chain_id().await?,
         nonce: l2.get_transaction_count(dev_signer().address()).await?,
-        gas_limit: 1_000_000,
+        gas_limit: FIXTURE_GAS_LIMIT,
         max_fee_per_gas: 10_000_000_000,
         max_priority_fee_per_gas: 1_000_000_000,
         to: authority.address(),
@@ -306,13 +313,12 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Intrinsic plus execution gas, independent of the receipt's refund and floor; calls declare
-/// 1,000,000 gas.
+/// Intrinsic plus execution gas, independent of the receipt's refund and floor.
 async fn execution_gas(l2: &RootProvider, hash: alloy_primitives::B256) -> anyhow::Result<u64> {
     let trace: Value = l2.raw_request("debug_traceTransaction".into(), json!([hash, {}])).await?;
     let last =
         trace["structLogs"].as_array().context("opcode trace")?.last().context("last opcode")?;
     let gas = last["gas"].as_u64().context("trace gas")?;
     let cost = last["gasCost"].as_u64().context("trace gas cost")?;
-    Ok(1_000_000 - gas + cost)
+    Ok(FIXTURE_GAS_LIMIT - gas + cost)
 }

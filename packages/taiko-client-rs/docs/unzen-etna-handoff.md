@@ -7,10 +7,11 @@ and switch deployment remain separate work.
 
 ## Required deployment inputs
 
-Use alethia-reth revision `314b17a945db874057ec8d57039762071a52d82e` or a compatible release.
-Its Unzen and Etna Engine methods are forkchoiceUpdatedV3/getPayloadV5/newPayloadV4. Run it with
-exactly the client's Etna time ([below](#the-els-etna-time)). Existing L2 history and state stay
-in place. The Etna L2 SignalService implementation and the EIP-4788/2935 code must already be
+Use alethia-reth revision `6e20b1d0eb88c562aa5d22bd921d3a8a8ebaf7bc` or a compatible release.
+Unzen uses Osaka and the V2 Engine methods. Etna uses the Amsterdam EVM with
+`forkchoiceUpdatedV3`, `getPayloadV5` and `newPayloadV4`. Run the EL with exactly the client's
+[Etna time](#the-els-etna-time). Existing L2 history and state stay in place.
+The Etna L2 SignalService implementation and the EIP-4788/2935 code must already be
 present, and so must the `EtnaStaking` proxy at the staking address the configuration hash
 commits, holding the built-in implementation, deployed by an ordinary L2 transaction before the
 fork. Until the first landing, every EL behind `--l2.http` must serve proofs of S's state

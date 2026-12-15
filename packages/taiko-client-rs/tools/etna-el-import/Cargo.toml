@@ -11,29 +11,29 @@ description = "Offline verification and canonical header installation for Etna a
 resolver = "2"
 
 [dependencies]
-alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", rev = "314b17a945db874057ec8d57039762071a52d82e", default-features = false }
-alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", rev = "314b17a945db874057ec8d57039762071a52d82e", default-features = false, features = ["net"] }
+alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", rev = "6e20b1d0eb88c562aa5d22bd921d3a8a8ebaf7bc", default-features = false }
+alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", rev = "6e20b1d0eb88c562aa5d22bd921d3a8a8ebaf7bc", default-features = false, features = ["net"] }
 alloy-consensus = { version = "2.4.2", features = ["serde"] }
 alloy-genesis = "2.4.2"
 alloy-primitives = { version = "1.6.1", features = ["serde"] }
 alloy-rlp = "0.3.16"
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"
-reth-chainspec = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
-reth-codecs = "0.8.1"
-reth-db = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
-reth-db-api = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
-reth-ethereum-primitives = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
-reth-nippy-jar = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
-reth-node-types = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
-reth-primitives-traits = "0.8.1"
-reth-provider = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
-reth-prune-types = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
-reth-stages-types = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
-reth-static-file-types = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
-reth-tasks = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
-reth-trie = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
-reth-trie-db = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.7.0-1" }
+reth-chainspec = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
+reth-codecs = "0.8.2"
+reth-db = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
+reth-db-api = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
+reth-ethereum-primitives = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
+reth-nippy-jar = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
+reth-node-types = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
+reth-primitives-traits = "0.8.2"
+reth-provider = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
+reth-prune-types = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
+reth-stages-types = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
+reth-static-file-types = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
+reth-tasks = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
+reth-trie = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
+reth-trie-db = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

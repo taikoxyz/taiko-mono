@@ -51,9 +51,12 @@ asks the app's private control socket before every signature (see
   H's post-state, which it reads from alethia-reth, or else from the fallback key list H's anchor
   proves, and hands CometBFT the difference to the set that signs H + 1 as validator updates (spec
   section 4.3, Committee derivation). Its state is persisted atomically at every `Commit`.
-- **alethia-reth** executes blocks; the app drives it with `engine_forkchoiceUpdatedV3`,
-  `engine_getPayloadV5` and `engine_newPayloadV4`. CometBFT height equals the EL block number. Fresh Etna starts at L2 block 0 with consensus
-  height 1; recovered generations start consensus at retained height c+1.
+- **alethia-reth** executes Etna blocks under the Amsterdam EVM rules of Glamsterdam. It gives
+  `EtnaStaking.onBlockStart` 40,000,000 gas outside the block gas budget at the start of each
+  non-genesis block. The app uses Osaka headers and payloads with `engine_forkchoiceUpdatedV3`,
+  `engine_getPayloadV5` and `engine_newPayloadV4`. CometBFT height equals the EL block number.
+  Fresh Etna starts at L2 block 0 with consensus height 1. Recovered generations start consensus
+  at retained height c+1.
 
 ## Project structure
 

@@ -63,7 +63,8 @@ async fn el_builds_fill_the_raw_execution_bound_and_pass_it() -> Result<()> {
         let tx = sign_tx(TxEip1559 {
             chain_id: d.params().l2_chain_id,
             nonce,
-            gas_limit: 3_000_000,
+            // Leave room for the Amsterdam calldata floor of 64 gas per byte.
+            gas_limit: 8_000_000,
             max_fee_per_gas: 10_000_000_000,
             max_priority_fee_per_gas: 1_000_000_000,
             to: TxKind::Call(RECIPIENT),
@@ -97,7 +98,7 @@ async fn el_builds_fill_the_raw_execution_bound_and_pass_it() -> Result<()> {
                     chain_id: Some(d.params().l2_chain_id),
                     nonce: nonce + i,
                     gas_price: 10_000_000_000,
-                    gas_limit: 1_000_000,
+                    gas_limit: 1_200_000,
                     to: TxKind::Call(RECIPIENT),
                     value: U256::ZERO,
                     input: Bytes::from(vec![

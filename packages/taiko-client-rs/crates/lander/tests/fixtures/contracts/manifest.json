@@ -1559,7 +1559,7 @@
   },
   "foundryVersion": ["Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8"],
   "generator": "script/gen_lander_artifacts.sh",
-  "protocolRevision": "dd4f9ddf6e25620517c0563d9a9f6bb92925d17f",
+  "protocolRevision": "00a3d8030554ad75111678f98944fde59d37ee8e",
   "vectors": {
     "files": {
       "README.md": "3a450f3f4fb5cbfce037614cb834c89ae365b05cc73edb93e56645f7f35ec62d",

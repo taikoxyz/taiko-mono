@@ -8,6 +8,7 @@ use std::{
 use abci::rules::{ExtraData, decode_extra_data};
 use alloy::{
     consensus::{SignableTransaction, TxEip1559, TxEnvelope},
+    rpc::types::TransactionRequest,
     signers::{SignerSync, local::PrivateKeySigner},
 };
 use alloy_eips::{BlockNumberOrTag, eip2718::Encodable2718};
@@ -55,10 +56,12 @@ pub async fn sign_transfer(
         .await?
         .context("L2 has no latest block")?;
     let base_fee = u128::from(latest.header.base_fee_per_gas.context("no base fee")?);
+    // Amsterdam charges state gas when a transfer creates the recipient.
+    let request = TransactionRequest::default().from(signer.address()).to(to).value(value);
     let tx = TxEip1559 {
         chain_id,
         nonce,
-        gas_limit: 21_000,
+        gas_limit: l2.estimate_gas(request).await?,
         max_fee_per_gas: 2 * base_fee + PRIORITY_FEE,
         max_priority_fee_per_gas: PRIORITY_FEE,
         to: TxKind::Call(to),
