@@ -4,13 +4,11 @@ permissions:
   contents: read
   id-token: write
 
+# CI wrapper for the internal Etna devnet (taikoxyz/k8s-configs#1663): builds exactly
+# taikoxyz/taiko-mono#22242 at the commit below, independent of this wrapper commit.
 on:
   push:
-    branches: [main]
-    tags:
-      - "relayer-v*"
-    paths:
-      - "packages/relayer/**"
+    branches: [ci/etna-relayer-image-build]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -30,7 +28,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.ref }}
+          ref: e2c3b977ab798d1a2cc2ca69e6311c7d349dac7a
           persist-credentials: false
 
       - name: Authenticate to Google Cloud (Workload Identity)
@@ -65,10 +63,9 @@ jobs:
           images: |
             us-docker.pkg.dev/evmchain/images/relayer
           tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=ref,event=tag
-            type=sha
+            type=raw,value=sha-e2c3b97
+          labels: |
+            org.opencontainers.image.revision=e2c3b977ab798d1a2cc2ca69e6311c7d349dac7a
 
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
