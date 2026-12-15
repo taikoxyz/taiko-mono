@@ -731,12 +731,12 @@
           ":urc/=node_modules/urc/"
         ]
       },
-      "sha256": "629b589e86816857da597948e2ec66c9db020a27bb2329f889e8a3f053638811",
+      "sha256": "342d282b358fb26d7eca350a07d3e89ea3a083290f0f8d2b62c307895e138193",
       "sourceArtifact": "packages/protocol/out/layer2/EtnaStaking.sol/EtnaStaking.json",
       "sources": {
         "contracts/layer2/etna/EtnaStaking.sol": {
-          "keccak256": "0x533f89835786279a6122a0cd0288921ac89452c3c5f9bf542954c3afa71359cd",
-          "sha256": "669e537cb62f63010ccc1f933f04785a2431955915ac6f16dc584f29ed4f9369"
+          "keccak256": "0x117a2c4aadc8c23aaec924b1c5454ffdbf6d9fdd4be882fc329703927a29d20e",
+          "sha256": "31af23fc24ff4a708ab96a62aba3b056598f06bece8fcf075e4f02c495cb2a5a"
         },
         "contracts/layer2/etna/EtnaStaking_Layout.sol": {
           "keccak256": "0x845d499dfd2fa74437744388de9705f80f10aba0227f1653f26ddc807dce7ad6",
@@ -1559,7 +1559,7 @@
   },
   "foundryVersion": ["Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8"],
   "generator": "script/gen_lander_artifacts.sh",
-  "protocolRevision": "02902929f554038564e4bc53e51cad74210aa78e",
+  "protocolRevision": "dd4f9ddf6e25620517c0563d9a9f6bb92925d17f",
   "vectors": {
     "files": {
       "README.md": "3a450f3f4fb5cbfce037614cb834c89ae365b05cc73edb93e56645f7f35ec62d",
