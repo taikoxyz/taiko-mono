@@ -85,7 +85,7 @@ func (i *Indexer) handleMessageProcessedEvent(
 		message.SrcOwner.Hex(),
 		message.Data,
 		message.Value,
-		event.Raw.BlockNumber,
+		&event.Raw,
 	); err != nil {
 		return errors.Wrap(err, "i.saveEventToDB")
 	}

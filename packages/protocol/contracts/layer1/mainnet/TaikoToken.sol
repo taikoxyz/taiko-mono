@@ -46,7 +46,8 @@ contract TaikoToken is TaikoTokenBase {
         // will return their balance as their voting power.
         address[] memory accounts = getNonVotingAccounts();
         for (uint256 i; i < accounts.length; ++i) {
-            _delegate(accounts[i], accounts[i]);
+            // Call the parent directly: this contract's `_delegate` rejects non-voting accounts.
+            super._delegate(accounts[i], accounts[i]);
         }
     }
 
@@ -80,16 +81,11 @@ contract TaikoToken is TaikoTokenBase {
         renounced_ = _votingPowerRenounced[_account];
     }
 
-    function delegate(address _account) public override {
-        // Ensure non-voting accounts cannot delegate or being delegated to.
+    function getVotes(address _account) public view override returns (uint256) {
         address[] memory accounts = getNonVotingAccounts();
         for (uint256 i; i < accounts.length; ++i) {
-            require(_account != accounts[i] && msg.sender != accounts[i], TT_NON_VOTING_ACCOUNT());
+            if (_account == accounts[i]) return 0;
         }
-        super.delegate(_account);
-    }
-
-    function getVotes(address _account) public view override returns (uint256) {
         uint256 votes = super.getVotes(_account);
         if (votes == 0) return 0;
         return _votingPowerRenounced[_account] ? 0 : votes;
@@ -133,5 +129,18 @@ contract TaikoToken is TaikoTokenBase {
         accounts_[1] = TAIKO_FOUNDATION_TREASURY;
         accounts_[2] = TAIKO_DAO_CONTROLLER;
         accounts_[3] = TAIKO_ERC20_VAULT;
+    }
+
+    /// @dev Non-voting accounts can neither delegate nor be delegated to. Checked here rather
+    /// than in `delegate` so the rule covers every delegation entry point, `delegateBySig`
+    /// included.
+    /// @param _delegator The account whose voting power is delegated.
+    /// @param _delegatee The account receiving the voting power.
+    function _delegate(address _delegator, address _delegatee) internal override {
+        address[] memory accounts = getNonVotingAccounts();
+        for (uint256 i; i < accounts.length; ++i) {
+            require(_delegatee != accounts[i] && _delegator != accounts[i], TT_NON_VOTING_ACCOUNT());
+        }
+        super._delegate(_delegator, _delegatee);
     }
 }

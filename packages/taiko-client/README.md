@@ -69,17 +69,13 @@ for `0 < X < 100`, both `X` and `100 - X` must be multiples of
 `--prover.zkvm.batchSize`.
 
 `--prover.forceSP1Proof` always requests SP1, ignoring the distance and the SP1
-share, unless `--prover.forceSGXProof` or `--prover.zkOnlyProofs` is set.
-`--prover.zkOnlyProofs` proves every proposal with both RISC0 and SP1 and
-submits `[RISC0, SP1]`; it needs a Raiko host that serves `risc0` proofs and
-`ZkRequiredVerifier` as the inbox's proof verifier.
+share, unless `--prover.forceSGXProof` is set.
 
 | Flag                                     | Environment variable                       | Default |
 | ---------------------------------------- | ------------------------------------------ | ------- |
 | `--prover.maxRisc0ProofProposalDistance` | `PROVER_MAX_RISC0_PROOF_PROPOSAL_DISTANCE` | `0`     |
 | `--prover.sp1ProofPercentage`            | `PROVER_SP1_PROOF_PERCENTAGE`              | `0`     |
 | `--prover.forceSP1Proof`                 | `PROVER_FORCE_SP1_PROOF`                   | `false` |
-| `--prover.zkOnlyProofs`                  | `PROVER_ZK_ONLY_PROOFS`                    | `false` |
 
 ### SGX_RETH companion proofs
 
@@ -105,8 +101,7 @@ verifier does not accept the selected pair.
 
 Do not combine this flag with `--prover.forceSGXProof`: startup rejects that
 combination. Forced SGX proving submits `[SGX_GETH, SGX_RETH]`, which
-`ZkRequiredVerifier` does not accept. With `--prover.zkOnlyProofs`, the
-companion flag is ignored and the prover still submits `[RISC0, SP1]`.
+`ZkRequiredVerifier` does not accept.
 
 ## L1 beacon node requirements
 

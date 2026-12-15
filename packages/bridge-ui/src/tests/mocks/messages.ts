@@ -1,6 +1,7 @@
-import type { Hash } from 'viem';
+import { type Address, encodeAbiParameters, encodeFunctionData, type Hash, type Hex } from 'viem';
 
 import type { Message } from '$libs/bridge';
+import { erc20InvocationParameters, onMessageInvocationAbi } from '$libs/bridge/vaultInvocation';
 
 import { ALICE, BOB } from './addresses';
 import { L1_CHAIN_ID, L2_A_CHAIN_ID } from './chains';
@@ -35,3 +36,21 @@ export const MOCK_MESSAGE_L2_L1 = {
   gasLimit: 0,
   id: 420n,
 } satisfies Message;
+
+/**
+ * The `data` of a message ERC20Vault.sendToken sends: `onMessageInvocation` around the canonical
+ * token, the owner, the recipient and the amount.
+ */
+export function mockErc20InvocationData({
+  chainId,
+  addr,
+  amount,
+}: {
+  chainId: number;
+  addr: Address;
+  amount: bigint;
+}): Hex {
+  const ctoken = { chainId: BigInt(chainId), addr, decimals: 6, symbol: 'USDC', name: 'USD Coin' };
+  const payload = encodeAbiParameters(erc20InvocationParameters, [ctoken, ALICE, ALICE, amount]);
+  return encodeFunctionData({ abi: onMessageInvocationAbi, functionName: 'onMessageInvocation', args: [payload] });
+}

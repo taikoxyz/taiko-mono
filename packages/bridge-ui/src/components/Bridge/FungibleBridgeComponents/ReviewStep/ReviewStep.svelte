@@ -4,7 +4,7 @@
   import { formatUnits } from 'viem';
 
   import { Alert } from '$components/Alert';
-  import { ProcessingFee, Recipient } from '$components/Bridge/SharedBridgeComponents';
+  import { ProcessingFee, QuotaAlert, Recipient } from '$components/Bridge/SharedBridgeComponents';
   import DestOwner from '$components/Bridge/SharedBridgeComponents/RecipientStep/DestOwner.svelte';
   import {
     destNetwork as destChain,
@@ -117,6 +117,8 @@ Recipient & Processing Fee
 {#if !hasEnoughFundsToContinue}
   <Alert type="error">{$t('bridge.alerts.not_enough_funds')}</Alert>
 {/if}
+<!-- The fee can change after the amount step, and an Ether claim consumes amount plus fee -->
+<QuotaAlert />
 {#if wrapped}
   <!-- eslint-disable-next-line svelte/no-at-html-tags -->
   <Alert type="warning">{@html wrappedAssetWarning}</Alert>

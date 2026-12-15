@@ -27,15 +27,23 @@ contract BridgedERC20V2 is BridgedERC20, IERC20PermitUpgradeable, EIP712Upgradea
     mapping(address account => CountersUpgradeable.Counter counter) private _nonces;
     uint256[49] private __gap;
 
+    error BTOKEN_ALREADY_INITIALIZED();
     error BTOKEN_DEADLINE_EXPIRED();
     error BTOKEN_INVALID_SIG();
+
+    /// @dev Limits a function to a proxy that has never been initialized.
+    modifier onlyUninitialized() {
+        if (_getInitializedVersion() != 0) revert BTOKEN_ALREADY_INITIALIZED();
+        _;
+    }
 
     constructor(address _erc20Vault) BridgedERC20(_erc20Vault) { }
 
     /// @inheritdoc IBridgedERC20Initializable
     /// @dev This function is called when the bridge deploys a new bridged ERC20 token, so this
     /// function must also cover the logic in init2(), we use
-    /// `reinitializer(2)` instead of `initializer`.
+    /// `reinitializer(2)` instead of `initializer`. A proxy upgraded from `BridgedERC20` is
+    /// already at version 1, so it reverts here and moves to version 2 through `init2()`.
     function init(
         address _owner,
         address _srcToken,
@@ -47,6 +55,7 @@ contract BridgedERC20V2 is BridgedERC20, IERC20PermitUpgradeable, EIP712Upgradea
         external
         virtual
         override
+        onlyUninitialized
         reinitializer(2)
     {
         // Check if provided parameters are valid
@@ -63,6 +72,7 @@ contract BridgedERC20V2 is BridgedERC20, IERC20PermitUpgradeable, EIP712Upgradea
     }
 
     /// @notice This function shall be called by previously deployed contracts.
+    /// @dev Call it in the upgrade transaction itself, through `upgradeToAndCall`.
     function init2() external reinitializer(2) {
         __EIP712_init_unchained(name(), "1");
     }

@@ -166,19 +166,16 @@ func (r *EventRepository) FirstByEventAndMsgHash(
 	return e, nil
 }
 
-// FindAllByEventAndMsgHash returns every stored row of the given event for a message, oldest
-// first. A message can have more than one: the processor records its own claim before the
-// indexer sees the log, and a reader that wants the fully indexed row has to be able to see
-// past the first one.
+// FindAllByEventAndMsgHash returns matching rows in ID order, including multiple claims for one message.
 func (r *EventRepository) FindAllByEventAndMsgHash(
 	ctx context.Context,
 	event string,
-	msgHash string,
+	msgHashes ...string,
 ) ([]*relayer.Event, error) {
 	events := []*relayer.Event{}
 
 	if err := r.db.GormDB().WithContext(ctx).
-		Where("msg_hash = ?", msgHash).
+		Where("msg_hash IN ?", msgHashes).
 		Where("event = ?", event).
 		Order("id ASC").
 		Find(&events).Error; err != nil {
@@ -186,6 +183,12 @@ func (r *EventRepository) FindAllByEventAndMsgHash(
 	}
 
 	return events, nil
+}
+
+func (r *EventRepository) UpdateLegacyProcessedHash(ctx context.Context, id int, msgHash string) error {
+	return r.db.GormDB().WithContext(ctx).Model(&relayer.Event{}).
+		Where("id = ? AND event = ? AND msg_hash = ?", id, relayer.EventNameMessageProcessed, "0x").
+		Update("msg_hash", msgHash).Error
 }
 
 func (r *EventRepository) FindAllByAddress(

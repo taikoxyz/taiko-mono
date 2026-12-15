@@ -557,6 +557,23 @@ func TestIntegration_Event_FindAllByEventAndMsgHash(t *testing.T) {
 	none, err := eventRepo.FindAllByEventAndMsgHash(context.Background(), relayer.EventNameMessageStatusChanged, "0x3")
 	assert.Equal(t, nil, err)
 	assert.Equal(t, 0, len(none))
+
+	processed := relayer.EventNameMessageProcessed
+	save(processed, "0x", "{}")
+
+	rows, err := eventRepo.FindAllByEventAndMsgHash(t.Context(), processed, testMsgHash, "0x")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+
+	id := rows[0].ID
+	require.NoError(t, eventRepo.UpdateLegacyProcessedHash(t.Context(), id, testMsgHash))
+	require.NoError(t, eventRepo.UpdateLegacyProcessedHash(t.Context(), id, testSecondMsgHash))
+
+	rows, err = eventRepo.FindAllByEventAndMsgHash(t.Context(), processed, testMsgHash, "0x")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, id, rows[0].ID)
+	require.Equal(t, testMsgHash, rows[0].MsgHash)
 }
 
 func TestIntegration_Event_DeleteOrphanedEvents(t *testing.T) {

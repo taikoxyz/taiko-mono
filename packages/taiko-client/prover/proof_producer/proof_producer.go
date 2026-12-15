@@ -16,7 +16,10 @@ var (
 	ErrInvalidLength   = errors.New("invalid items length")
 	ErrProofInProgress = errors.New("work_in_progress")
 	ErrRetry           = errors.New("retry")
+	ErrProofFailed     = errors.New("proof task failed")
 	StatusRegistered   = "registered"
+	StatusFailed       = "failed"
+	StatusCancelled    = "cancelled"
 )
 
 // ProofRequestBody represents a request body to generate a proof.
@@ -42,8 +45,7 @@ type BatchProofs struct {
 	Verifier       common.Address
 	VerifierID     uint8
 	// The companion sub-proof submitted alongside BatchProof: the SGX_GETH proof by
-	// default, the SGX_RETH proof with --prover.sgxRethCompanionProof, or the RISC0
-	// proof in ZK-only mode.
+	// default, or the SGX_RETH proof with --prover.sgxRethCompanionProof.
 	CompanionBatchProof []byte
 	CompanionVerifierID uint8
 }

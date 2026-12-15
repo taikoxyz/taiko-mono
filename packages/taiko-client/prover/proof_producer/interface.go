@@ -48,8 +48,8 @@ type ProposalProofRequestOptions struct {
 	ProverAddress common.Address
 	EventL1Hash   common.Hash
 	// CompanionProofGenerated and CompanionProofAggregationGenerated record whether the
-	// mode-specific companion proof has been generated: SGX_GETH in the default mode or
-	// RISC0 in ZK-only mode.
+	// companion proof has been generated: SGX_GETH by default, or SGX_RETH with
+	// --prover.sgxRethCompanionProof.
 	CompanionProofGenerated            bool
 	CompanionProofAggregationGenerated bool
 	RethProofGenerated                 bool

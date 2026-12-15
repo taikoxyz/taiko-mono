@@ -57,16 +57,23 @@ The model has four parts:
   target-before-delegate load order. A failed target load still spends all gas. The optional
   alias fact defaults to false for older traces, whose corpus contains no self-delegation.
 
-  The model takes `usize` to be 64 bits, as on the hosts alethia-reth runs on, so
-  `as_usize_or_fail!` rejects an offset or length of 2^64 or more and keeps the frame's gas
-  (`usizeBound` in [`Step/Memory.lean`](ZkGasModel/Step/Memory.lean)); the specification states
-  the same bound. A 32-bit build of revm, such as a riscv32 zkVM guest, rejects every value of
-  2^32 or more there instead, so a step with a length in [2^32, 2^64) halts keeping its gas.
-  Where the opcode next charges a word or data cost for that length, as KECCAK256 and LOG do, a
-  64-bit build cannot pay it and spends all its gas. The corpus has 13 such steps: KECCAK256
-  with length 2^32 (in `create.create.collision_nonce`, for example) and LOG0 to LOG3 with a
-  larger data length (in `log.log0.size_above_cap_data_oog`, for example). Their zk gas differs
-  on a 32-bit build, and neither the model nor the corpus is checked on one.
+  The width of `usize` is a parameter: `stepOutcomeOn t` runs a step on the build
+  `t : Target` ([`Step/Basic.lean`](ZkGasModel/Step/Basic.lean)). `usize64` is the 64-bit hosts
+  alethia-reth runs on, whose traces the corpus records; `stepOutcome` is the step on it, and the
+  specification states its bound of 2^64. `usize32` is a 32-bit build running revm's own
+  instructions, and `alethia32` a 32-bit build with alethia-reth's wide-length adapters
+  ([`Step/Wide.lean`](ZkGasModel/Step/Wide.lean)). Each operand conversion
+  (`as_usize_or_fail!`, `as_usize_saturated!`) and range end (`saturating_add`) uses the build's
+  `usizeBound` ([`Step/Memory.lean`](ZkGasModel/Step/Memory.lean)). On `usize32` a length in
+  [2^32, 2^64) halts keeping its gas; where the opcode next charges a word or data cost for that
+  length, a 64-bit host cannot pay it and spends all its gas. The adapters charge that cost for
+  KECCAK256, CALLDATACOPY, CODECOPY, EXTCODECOPY, MCOPY and LOG0..LOG4 as a 64-bit host does.
+  `WidthAgreesWhenOperandsFit` proves that the builds agree on every step whose lengths and
+  range ends are below 2^32. Of the corpus's 39,738 steps, 13 end with different gas on
+  `usize32`: KECCAK256 with length 2^32 (in `create.create.collision_nonce`, for example) and
+  LOG0 to LOG3 with a larger data length (in `log.log0.size_above_cap_data_oog`, for example).
+  `alethia32` meters every corpus step as `usize64`. Those 13 steps are exported for 32-bit
+  clients (see [Generating guest width vectors](#generating-guest-width-vectors)).
 
   Each step result names the branch that decided it: one per distinct sequence of revm checks
   and charges and its outcome. `allBranches` lists them all (see [Coverage gate](#coverage-gate)).
@@ -90,8 +97,27 @@ lake exe generate-meter-vectors --check ../../../testdata/zk_gas_vectors/meter-v
 
 The gate checks byte-for-byte regeneration and tests the CLI's missing/drifted-file failures.
 The model's literal witnesses independently pin representative arithmetic and recovery results.
-The seven proved claims below remain about their original definitions; the new meter API
-model and client conformance tests do not prove production-client equivalence.
+The proved claims below remain about their original definitions; the new meter API model and
+client conformance tests do not prove production-client equivalence.
+
+## Generating guest width vectors
+
+`ZkGasTraces/WidthVectors.lean` runs `stepOutcomeOn` on every step of the corpus traces on each
+`Target` and writes the steps whose gas after differs between `usize64` and `usize32` to
+[`guest-width-vectors.json`](../../../testdata/zk_gas_vectors/guest-width-vectors.json), with
+the result on all three builds. The export fails unless `usize64` gives every step's recorded
+`gas_after` and `zk` and `alethia32` gives `usize64`'s gas after and outcome on every step. The
+[corpus README](../../../testdata/zk_gas_vectors/README.md#lean-generated-guest-width-vectors)
+has the schema.
+
+```sh
+lake exe generate-width-vectors ../../../testdata/zk_gas_vectors \
+  ../../../testdata/zk_gas_vectors/guest-width-vectors.json
+lake exe generate-width-vectors --check ../../../testdata/zk_gas_vectors \
+  ../../../testdata/zk_gas_vectors/guest-width-vectors.json
+```
+
+The gate checks byte-for-byte regeneration and tests the CLI's failures.
 
 ## Trace checker
 
@@ -202,42 +228,45 @@ in the list.
 ## Claims to review
 
 Start with [`ZkGasStatements/Claims.lean`](ZkGasStatements/Claims.lean), then
-[`ZkGasProofs/Claims.lean`](ZkGasProofs/Claims.lean) (metering) and
-[`ZkGasProofs/Step.lean`](ZkGasProofs/Step.lean) (the step model). The seven headline theorems
+[`ZkGasProofs/Claims.lean`](ZkGasProofs/Claims.lean) (metering),
+[`ZkGasProofs/Step.lean`](ZkGasProofs/Step.lean) (the step model) and
+[`ZkGasProofs/Width.lean`](ZkGasProofs/Width.lean) (`usize` width). The eight headline theorems
 have exactly the corresponding named proposition as their type; the audit rejects added premises
 or a replacement conclusion at that boundary.
 
-| Statement                 | Theorem in `TaikoSpec.ZkGas.Proofs` | Proof                                                | What it says                                                                                                                                                            |
-| ------------------------- | ----------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BlockWithinLimit`        | `block_within_limit`                | [`ZkGasProofs/Claims.lean`](ZkGasProofs/Claims.lean) | A block's total never exceeds the schedule's block limit, whatever its transactions charge.                                                                             |
-| `AbortContributesNothing` | `abort_contributes_nothing`         | [`ZkGasProofs/Claims.lean`](ZkGasProofs/Claims.lean) | After committed transactions, a transaction whose charges exceed what the block has left ends the block: the total stays the same and later transactions get no result. |
-| `TotalIsSum`              | `total_is_sum`                      | [`ZkGasProofs/Claims.lean`](ZkGasProofs/Claims.lean) | A committed transaction's total is the sum of its charges, intrinsic charge included, and the block total is the sum of the committed totals.                           |
-| `FitCommits`              | `fit_commits`                       | [`ZkGasProofs/Claims.lean`](ZkGasProofs/Claims.lean) | After committed transactions, a transaction whose charges fit what the block has left commits with their sum, which the block total gains.                              |
-| `BranchesComplete`        | `branches_complete`                 | [`ZkGasProofs/Step.lean`](ZkGasProofs/Step.lean)     | `allBranches` lists every branch of the step model, so the coverage gate leaves none out.                                                                               |
-| `StepGasMonotone`         | `step_gas_monotone`                 | [`ZkGasProofs/Step.lean`](ZkGasProofs/Step.lean)     | In the step model on Unzen, no step leaves its frame more gas than it had, so the gas a step uses is never negative.                                                    |
-| `SpawnOnlyForSpawnOps`    | `spawn_only_for_spawn_ops`          | [`ZkGasProofs/Step.lean`](ZkGasProofs/Step.lean)     | In the step model on Unzen, only an opcode with a spawn estimate (the CALL and CREATE families) opens a new frame.                                                      |
+| Statement                    | Theorem in `TaikoSpec.ZkGas.Proofs` | Proof                                                | What it says                                                                                                                                                            |
+| ---------------------------- | ----------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BlockWithinLimit`           | `block_within_limit`                | [`ZkGasProofs/Claims.lean`](ZkGasProofs/Claims.lean) | A block's total never exceeds the schedule's block limit, whatever its transactions charge.                                                                             |
+| `AbortContributesNothing`    | `abort_contributes_nothing`         | [`ZkGasProofs/Claims.lean`](ZkGasProofs/Claims.lean) | After committed transactions, a transaction whose charges exceed what the block has left ends the block: the total stays the same and later transactions get no result. |
+| `TotalIsSum`                 | `total_is_sum`                      | [`ZkGasProofs/Claims.lean`](ZkGasProofs/Claims.lean) | A committed transaction's total is the sum of its charges, intrinsic charge included, and the block total is the sum of the committed totals.                           |
+| `FitCommits`                 | `fit_commits`                       | [`ZkGasProofs/Claims.lean`](ZkGasProofs/Claims.lean) | After committed transactions, a transaction whose charges fit what the block has left commits with their sum, which the block total gains.                              |
+| `BranchesComplete`           | `branches_complete`                 | [`ZkGasProofs/Step.lean`](ZkGasProofs/Step.lean)     | `allBranches` lists every branch of the step model, so the coverage gate leaves none out.                                                                               |
+| `StepGasMonotone`            | `step_gas_monotone`                 | [`ZkGasProofs/Step.lean`](ZkGasProofs/Step.lean)     | In the step model on Unzen, no step leaves its frame more gas than it had, so the gas a step uses is never negative.                                                    |
+| `SpawnOnlyForSpawnOps`       | `spawn_only_for_spawn_ops`          | [`ZkGasProofs/Step.lean`](ZkGasProofs/Step.lean)     | In the step model on Unzen, only an opcode with a spawn estimate (the CALL and CREATE families) opens a new frame.                                                      |
+| `WidthAgreesWhenOperandsFit` | `width_agrees_when_operands_fit`    | [`ZkGasProofs/Width.lean`](ZkGasProofs/Width.lean)   | On Unzen, a step whose lengths and range ends (`usizeOperands`) are below 2^32 has the same result on every `Target` as on the 64-bit hosts.                            |
 
 Statement names are under `TaikoSpec.ZkGas.Statements`. The metering claims range over every
 schedule, so they hold for `unzen` in particular; `FitCommits` rules out a meter that would
 satisfy the other three by aborting transactions that fit. The step claims are about
-`stepOutcome` on Unzen, which the traces check against alethia-reth.
+`stepOutcome` on Unzen, which the traces check against alethia-reth; `WidthAgreesWhenOperandsFit`
+relates it to the same step on the 32-bit builds.
 
 ## Remaining obligations for implementation verification
 
-The seven headline theorems are properties of the handwritten Lean model. Trace replay and the
+The eight headline theorems are properties of the handwritten Lean model. Trace replay and the
 Lean-generated meter vectors check finite executions; neither is a refinement proof for Rust.
 Completing implementation verification requires the following source-backed obligations:
 
-| Obligation                                       | Required result                                                                                                                                                                                                                                                                                                                                                                                           | Current boundary                                                                                                                                               |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Production source semantics                      | Pin the Rust/revm source, features and supported targets; give it a formal semantics or a verified translation, and prove the implementation/model relation.                                                                                                                                                                                                                                              | Tables are generated from source; opcode bodies and meter transitions are transcribed manually. Tests compare selected executions.                             |
-| Pre-state initialization and preservation        | Relate a reachable interpreter/journal state to `Pre`; prove that opcode, PC, stack, memory, gas, static context, warmth, delegation aliases and storage facts are correct at initialization and after every step/revert. Prove `stepOutcome` succeeds on every reachable input.                                                                                                                          | All pre-state facts and the first frame's gas are supplied by the exporter. Equal client traces do not prove either exporter correct.                          |
-| Single-step refinement and source completeness   | For every supported opcode and reachable state, prove equal gas consumption, failure ordering, halt classification, dispatch decision and forwarded gas between the Rust step (including pre-charge halt materialization) and `stepOutcome`.                                                                                                                                                              | `StepGasMonotone`, `SpawnOnlyForSpawnOps` and enumeration of `BranchId` do not imply this relation or completeness of the source paths.                        |
-| Word size and configuration                      | Resolve the known 32/64-bit operand-bound difference; prove architecture-independent consensus results, or explicitly bound the verified deployment targets and configurations. Include gas/fork tables and memory/code limits.                                                                                                                                                                           | `usizeBound` is fixed at 2^64. No riscv32 execution equivalence is established.                                                                                |
-| Charge construction and checked meter refinement | Prove opcode delta versus spawn-estimate selection, full-address precompile lookup, intrinsic placement, checked u64 multiplication/addition, rejection atomicity, commit and reset. Relate `MeterVectors.applyAction` to `meterTx`/`meterBlock` through a reachable-state invariant such as `remaining = limit - block - tx`. Include reservation/query APIs if claiming the whole production meter API. | The four metering theorems accept charge amounts as inputs; 1,940 generated API cases provide conformance evidence rather than a universal refinement theorem. |
-| Frame dispatch, return and precompiles           | Prove CALL/CREATE dispatch, depth/balance/nonce/collision handling, EIP-150/stipend return, CREATE output/deposit validation and all active precompile gas/success/failure rules. Connect these transitions to the charge stream.                                                                                                                                                                         | Precompile gas use is supplied as input. The trace checker accepts alternative frame-return amounts where code bytes or handler facts are missing.             |
-| Transaction and block integration                | Compose step, frame and meter refinement into execution; prove ordinary EVM failure keeps its charges, zk-limit failure unwinds every state effect and charge, later derived transactions stop, invalid transactions are skipped correctly, and anchor/intrinsic charging is correct. Distinguish builder candidate selection from derived-block execution.                                               | `AbortContributesNothing` describes accounting over charge lists; it does not prove production journal rollback or transaction scheduling.                     |
-| Consensus outputs and end-to-end theorem         | Prove cumulative receipt zk gas, block/header difficulty, canonical truncated body, import/prover validation and post-state roots agree with the refined execution. State the theorem and its environment assumptions explicitly.                                                                                                                                                                         | These outputs have block-vector tests but are excluded from the current theorem statements.                                                                    |
+| Obligation                                       | Required result                                                                                                                                                                                                                                                                                                                                                                                           | Current boundary                                                                                                                                                                                                                                                                |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Production source semantics                      | Pin the Rust/revm source, features and supported targets; give it a formal semantics or a verified translation, and prove the implementation/model relation.                                                                                                                                                                                                                                              | Tables are generated from source; opcode bodies and meter transitions are transcribed manually. Tests compare selected executions.                                                                                                                                              |
+| Pre-state initialization and preservation        | Relate a reachable interpreter/journal state to `Pre`; prove that opcode, PC, stack, memory, gas, static context, warmth, delegation aliases and storage facts are correct at initialization and after every step/revert. Prove `stepOutcome` succeeds on every reachable input.                                                                                                                          | All pre-state facts and the first frame's gas are supplied by the exporter. Equal client traces do not prove either exporter correct.                                                                                                                                           |
+| Single-step refinement and source completeness   | For every supported opcode and reachable state, prove equal gas consumption, failure ordering, halt classification, dispatch decision and forwarded gas between the Rust step (including pre-charge halt materialization) and `stepOutcome`.                                                                                                                                                              | `StepGasMonotone`, `SpawnOnlyForSpawnOps` and enumeration of `BranchId` do not imply this relation or completeness of the source paths.                                                                                                                                         |
+| Word size and configuration                      | Resolve the known 32/64-bit operand-bound difference; prove architecture-independent consensus results, or explicitly bound the verified deployment targets and configurations. Include gas/fork tables and memory/code limits.                                                                                                                                                                           | `Target` selects a 64-bit or 32-bit `usize`, with or without alethia-reth's adapters; `WidthAgreesWhenOperandsFit` covers steps whose lengths and range ends fit 32 bits, and 13 corpus steps are exported for 32-bit clients. No riscv32 execution equivalence is established. |
+| Charge construction and checked meter refinement | Prove opcode delta versus spawn-estimate selection, full-address precompile lookup, intrinsic placement, checked u64 multiplication/addition, rejection atomicity, commit and reset. Relate `MeterVectors.applyAction` to `meterTx`/`meterBlock` through a reachable-state invariant such as `remaining = limit - block - tx`. Include reservation/query APIs if claiming the whole production meter API. | The four metering theorems accept charge amounts as inputs; 1,940 generated API cases provide conformance evidence rather than a universal refinement theorem.                                                                                                                  |
+| Frame dispatch, return and precompiles           | Prove CALL/CREATE dispatch, depth/balance/nonce/collision handling, EIP-150/stipend return, CREATE output/deposit validation and all active precompile gas/success/failure rules. Connect these transitions to the charge stream.                                                                                                                                                                         | Precompile gas use is supplied as input. The trace checker accepts alternative frame-return amounts where code bytes or handler facts are missing.                                                                                                                              |
+| Transaction and block integration                | Compose step, frame and meter refinement into execution; prove ordinary EVM failure keeps its charges, zk-limit failure unwinds every state effect and charge, later derived transactions stop, invalid transactions are skipped correctly, and anchor/intrinsic charging is correct. Distinguish builder candidate selection from derived-block execution.                                               | `AbortContributesNothing` describes accounting over charge lists; it does not prove production journal rollback or transaction scheduling.                                                                                                                                      |
+| Consensus outputs and end-to-end theorem         | Prove cumulative receipt zk gas, block/header difficulty, canonical truncated body, import/prover validation and post-state roots agree with the refined execution. State the theorem and its environment assumptions explicitly.                                                                                                                                                                         | These outputs have block-vector tests but are excluded from the current theorem statements.                                                                                                                                                                                     |
 
 An end-to-end result must compose these obligations over all reachable executions. More vectors,
 including the self-delegation boundaries, strengthen regression protection but cannot replace
@@ -253,21 +282,26 @@ whose header records each source file's SHA-256 hash:
   charge, opcode and precompile multipliers, spawn estimates), `schedule.rs` (the fail-safe
   multiplier and the precompile lookup) and `meter.rs` (the opcode of each spawn estimate);
   `spec.rs` maps Unzen to revm `SpecId::OSAKA`;
-- revm-interpreter 43.0.1 `src/instructions.rs` (`gas_table_spec`), revm-context-interface
-  43.0.1 `src/cfg/gas.rs` (its named constants), revm-primitives 43.0.0 `src/hardfork.rs` (fork
-  order) and revm-bytecode 43.0.0 `src/opcode.rs` (opcode numbers and `OpCode::inputs()`). The
-  generator checks that alethia-reth's `Cargo.lock` selects these versions.
+- revm-interpreter `src/instructions.rs` (`gas_table_spec`), revm-context-interface
+  `src/cfg/gas.rs` (its named constants), revm-primitives `src/hardfork.rs` (fork order) and
+  revm-bytecode `src/opcode.rs` (opcode numbers and `OpCode::inputs()`), each at the one version
+  alethia-reth's `Cargo.lock` selects. The header records those versions.
 
 The parsers accept only the statement shapes these sources use and fail on anything else. The
-alethia-reth files must be those of the commit `testdata/zk_gas_vectors/reference.json` names as
-the one that wrote the vectors (the generator compares them with that commit through git) and the
-header names it. The sources are outside this repository, so CI cannot regenerate the file. Run the generator locally
-with `--check` to confirm the committed file still matches them:
+header pins the sources by content, not by alethia-reth commit, so `--check` passes on any
+alethia-reth checkout whose sources regenerate the file exactly. The commit that wrote the
+corpus's expected values and traces stays recorded in `testdata/zk_gas_vectors/reference.json`.
+The sources are outside this repository, so this repository's CI cannot regenerate the file;
+alethia-reth's CI runs the check against its own checkout, and you can run it locally:
 
 ```bash
 python3 scripts/gen_tables.py --reth <alethia-reth checkout> \
   --registry ~/.cargo/registry/src/index.crates.io-<hash> --check
 ```
+
+Every table is part of what the headline statements use, so a regenerated table that changes a
+cost also changes `statements.lock.json` and fails the comparison with the base branch until that
+lock declares the revision (see [Statement lock and base comparison](#statement-lock-and-base-comparison)).
 
 In CI, the gate tests compare the committed multipliers, spawn estimates, block limit and
 intrinsic charge with the specification's protocol constants, pseudocode and Appendix B.
@@ -336,7 +370,10 @@ cover a missing fact or stack item, every opcode being modeled and the undefined
 exactly those revm does not define, checks whose order the traces cannot show (the static
 context before the pops, SSTORE's pops before its sentry, CALL's static-frame value check before
 its memory operands, the CALL family's input range before its output range and both before the
-transfer cost), each EIP-7702 delegate stage at its gas boundaries, and the coverage gate,
+transfer cost), each EIP-7702 delegate stage at its gas boundaries, the step on each `Target`
+(alethia-reth's adapter tests: lengths 2^32 - 1, 2^32, 2^64 - 1 and 2^64 on every adapted
+opcode, a length charge the frame can pay, an earlier static-frame failure, and an offset past
+2^32), and the coverage gate,
 including that every branch name is its constructor's and no two branches share one. They run
 during compilation and are **not kernel proofs**.
 
@@ -348,24 +385,26 @@ The full gate combines independent checks:
    theorem/example commands, and no library may declare a `notation`, `infix`, `infixl`,
    `infixr`, `prefix` or `postfix`. Every library may import Lean core's `Init` and `Std`
    modules; the only other `Lean` import allowed is `Lean.Data.Json`, and only `ZkGasTraces.Json`,
-   `ZkGasTraces.Check` and the meter exporter `ZkGasTraces.MeterVectors` may import it and name
-   its types. The statement files
+   `ZkGasTraces.Check` and the meter and width exporters `ZkGasTraces.MeterVectors` and
+   `ZkGasTraces.WidthVectors` may import it and name its types. The statement files
    (`ZkGasStatements.lean` and `ZkGasStatements/Claims.lean`) are pinned by their SHA-256 hashes
    in `scripts/check.py`, so editing a statement fails the gate until it is reviewed and
    repinned.
 2. The import graph enforces downward library dependencies, existing modules and reachability
-   from every library root. The two pinned executable entry modules are exempt from library-root
-   reachability because both declare a global `main`; both still receive source/import checks
-   and are built as default targets. The pure model and JSON exporter are imported by their
+   from every library root. The three pinned executable entry modules are exempt from
+   library-root reachability because each declares a global `main`; each still receives
+   source/import checks and is built as a default target. The pure model and JSON exporter are imported by their
    library roots and included in the declaration audit and kernel replay.
 3. The specification gate checks the exact source path, revision, hash, headline mappings,
    existing section headings and nonempty drift/exclusion explanations.
 4. The separately compiled [`scripts/Audit.lean`](scripts/Audit.lean) inspects all five
    libraries. Every owned declaration may depend only on `propext`, `Classical.choice` and
-   `Quot.sound`. It checks seven exact headline types and named claim dependencies, and rejects
+   `Quot.sound`. It checks eight exact headline types and named claim dependencies, and rejects
    proof-valued declarations in Model and Statements. [`scripts/AuditTests.lean`](scripts/AuditTests.lean)
    checks that it rejects weakened or missing headlines, extra axioms and erased dependencies.
 5. `leanchecker` replays all five libraries in Lean's kernel.
+6. `statements.lock.json` pins what the headline theorems mean, and pull requests compare them
+   with the base branch's (see [Statement lock and base comparison](#statement-lock-and-base-comparison)).
 
 Mechanical limits: the source gate is a bounded lexer, not a complete Lean parser or adversarial
 sandbox. Named dependency anchors catch accidental erasure but not arbitrary weakening of
@@ -374,6 +413,32 @@ edit visible as a repin). Neither these checks nor kernel replay
 prove that the model matches the prose, the clients or the generated tables' sources. Executable
 tests also trust Lean's compiler and runtime; theorem checking trusts the Lean kernel and the
 three standard axioms.
+
+## Statement lock and base comparison
+
+`statements.lock.json` holds the SHA-256 hash of the `leanexport` of the eight headline
+statements: each statement and every definition it uses, down to Lean's core library. The gate
+recomputes it with [`../scripts/statement_gate.py`](../scripts/statement_gate.py) and fails when
+it is stale, so any change to what a headline theorem means, through a statement or a model
+definition, shows up as an edit to that file. Every table in `ZkGasModel/Tables.lean` is among
+those definitions.
+
+On pull requests, CI also checks this branch against the base branch with `lake comparator`,
+which Lean 4.35 bundles. `statement_gate.py compare` builds the base branch's package with this
+branch's toolchain and takes the headline theorem names from it. The comparator then builds this
+branch inside its bubblewrap sandbox and checks that each theorem proves the same statement, that
+every definition the statements use is unchanged, that the proofs use only `propext`,
+`Classical.choice` and `Quot.sound`, and that Lean's kernel accepts them. A difference fails
+unless `statements.lock.json` differs from the base branch's, which declares an intentional
+revision. Code owners review that file with the rest of the package, and this branch must then
+still pass the comparator's axiom and kernel checks on its own.
+
+To revise a statement on purpose, change it, repin its hash in `STATEMENTS` in `scripts/check.py`,
+and rewrite the lock:
+
+```bash
+python3 ../scripts/statement_gate.py lock . --write
+```
 
 ## Layout and validation
 
@@ -385,8 +450,9 @@ three standard axioms.
 | `ZkGasWitnesses`  | Regressions                       | Witnesses, Proofs, Statements, Model, Traces |
 | `ZkGasTraces`     | Trace parser and checker          | Traces, Model                                |
 
-Audit tooling is outside these libraries in `scripts/`. Lean is pinned to 4.34.1, with no
-third-party Lean packages. Install that toolchain through elan and use Python 3.11 or later.
+Audit tooling is outside these libraries in `scripts/`. Lean is pinned to 4.35.0, with no
+third-party Lean packages. Install that toolchain through elan, and use Python 3.11 or later and
+bubblewrap (`bwrap`), the sandbox `lake comparator` runs in.
 From `packages/formal/zk-gas`, the complete local and CI validation command is:
 
 ```bash
@@ -399,8 +465,13 @@ To inspect individual stages:
 python3 scripts/check.py
 python3 -m unittest discover -s scripts/tests -v
 lake build
+python3 ../scripts/statement_gate.py lock .
+python3 -m unittest discover -s ../scripts/tests -v
 python3 scripts/test_meter_generator.py
 lake exe generate-meter-vectors --check ../../../testdata/zk_gas_vectors/meter-vectors.json
+python3 scripts/test_width_generator.py
+lake exe generate-width-vectors --check ../../../testdata/zk_gas_vectors \
+  ../../../testdata/zk_gas_vectors/guest-width-vectors.json
 mkdir -p .lake/audit
 lake env lean -o .lake/audit/Audit.olean scripts/Audit.lean
 LEAN_PATH="$PWD/.lake/audit" lake env lean scripts/AuditTests.lean
@@ -413,8 +484,8 @@ lake exe check-traces ../../../testdata/zk_gas_vectors  # traces, then the cover
 
 In CI, [`.github/workflows/formal-zk-gas--test.yml`](../../../.github/workflows/formal-zk-gas--test.yml)
 runs `python3 scripts/check.py` before building, then `bash scripts/gate.sh`. It runs on pull
-requests (drafts included) and pushes to `main` that change this package, the shared vector
-corpus, the pinned specification or the workflow. The corpus's own format checks
-(`testdata/zk_gas_vectors/check.py`) run in `.github/workflows/repo--zk-gas-vectors.yml`, and the
-clients run the vectors in their own CI against a pinned taiko-mono commit (see the
+requests (drafts included) and pushes to `main` that change this package, the shared statement
+gate, the shared vector corpus, the pinned specification or the workflow. The corpus's own format
+checks (`testdata/zk_gas_vectors/check.py`) run in `.github/workflows/repo--zk-gas-vectors.yml`,
+and the clients run the vectors in their own CI against a pinned taiko-mono commit (see the
 [corpus README](../../../testdata/zk_gas_vectors/README.md#continuous-integration)).

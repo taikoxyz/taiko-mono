@@ -8,7 +8,7 @@
  * second transaction that reverts.
  */
 import { tick } from 'svelte';
-import { UserRejectedRequestError } from 'viem';
+import { ContractFunctionExecutionError, TransactionExecutionError, UserRejectedRequestError } from 'viem';
 import { vi } from 'vitest';
 
 window.matchMedia = vi.fn().mockReturnValue({
@@ -40,19 +40,27 @@ vi.mock('../Shared', async () => ({
   ReviewStep: (await import('../../../tests/StubComponent.svelte')).default,
 }));
 // The quota check reads the chain; what matters here is the guard's contract of raising the
-// claiming flag and running the claim
-vi.mock('./quota', () => ({
-  claimWithQuotaGuard: async ({
-    claim,
-    setClaiming,
-  }: {
-    claim: () => Promise<void>;
-    setClaiming: (v: boolean) => void;
-  }) => {
-    setClaiming(true);
-    await claim();
-  },
-  showQuotaToastForClaimError: vi.fn().mockResolvedValue(false),
+// claiming flag and running the claim. The tests of the quota verdict itself run the real guard
+// against a scripted verdict
+const quotaGuard = vi.hoisted(() => ({ real: false }));
+vi.mock('./quota', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./quota')>();
+  return {
+    claimWithQuotaGuard: async (args: Parameters<typeof actual.claimWithQuotaGuard>[0]) => {
+      if (quotaGuard.real) return actual.claimWithQuotaGuard(args);
+      args.setClaiming(true);
+      await args.claim();
+    },
+    showQuotaToastForClaimError: async (...args: Parameters<typeof actual.showQuotaToastForClaimError>) =>
+      quotaGuard.real ? actual.showQuotaToastForClaimError(...args) : false,
+  };
+});
+const getClaimQuotaVerdict = vi.hoisted(() => vi.fn());
+const isOutOfQuotaAboveMax = vi.hoisted(() => vi.fn());
+vi.mock('$libs/bridge/checkQuota', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$libs/bridge/checkQuota')>()),
+  getClaimQuotaVerdict,
+  isOutOfQuotaAboveMax,
 }));
 const reportDialogTransaction = vi.fn();
 vi.mock('../Shared/dialogTransactionFlow', () => ({
@@ -61,6 +69,7 @@ vi.mock('../Shared/dialogTransactionFlow', () => ({
 
 import { errorToast, warningToast } from '$components/NotificationToast/NotificationToast.svelte';
 import { type BridgeTransaction, MessageStatus } from '$libs/bridge';
+import { ClaimQuotaVerdict } from '$libs/bridge/checkQuota';
 import { BlockNotSyncedError, ProofGenerationError, WrongBridgeConfigError } from '$libs/error';
 import { TokenType } from '$libs/token';
 import { account } from '$stores/account';
@@ -219,6 +228,150 @@ describe('closing the claim dialog while a claim is in flight', () => {
     await reopen();
 
     expect(preCheck()).not.toBeNull();
+  });
+});
+
+describe('a first claim above the maximum quota', () => {
+  // The delivery can never succeed; claiming leaves the message retriable, the way toward recall
+  beforeEach(() => {
+    quotaGuard.real = true;
+    getClaimQuotaVerdict.mockResolvedValue(ClaimQuotaVerdict.ABOVE_MAX);
+  });
+  afterEach(() => {
+    quotaGuard.real = false;
+  });
+
+  const warnedAboveMax = () =>
+    vi.mocked(warningToast).mock.calls.filter(([toast]) => toast.title === 'bridge.errors.claim.quota_above_max.title');
+
+  it('warns on the first Claim and starts the claim on the next', async () => {
+    await mountAtConfirm();
+    scriptWalletPrompt();
+
+    claimButton()!.click();
+    await flush();
+    expect(warnedAboveMax()).toHaveLength(1);
+    // Nothing went to the wallet: Claim is offered again
+    expect(claimButton()?.disabled).toBe(false);
+
+    claimButton()!.click();
+    await flush();
+    expect(warnedAboveMax()).toHaveLength(1);
+    expect(claimButton()?.disabled).toBe(true);
+  });
+
+  it('warns again for another message', async () => {
+    await mountAtConfirm();
+    claimButton()!.click();
+    await flush();
+
+    component!.$set({ bridgeTx: { ...bridgeTx, msgHash: '0xdddd' } });
+    await flush();
+    claimButton()!.click();
+    await flush();
+
+    expect(warnedAboveMax()).toHaveLength(2);
+    expect(claimButton()?.disabled).toBe(false);
+  });
+});
+
+describe('a claim refused above the maximum quota', () => {
+  // A first Ether claim whose fee alone is above the maximum: every outcome debits the fee
+  beforeEach(() => {
+    quotaGuard.real = true;
+    getClaimQuotaVerdict.mockResolvedValue(ClaimQuotaVerdict.REFUSED_ABOVE_MAX);
+  });
+  afterEach(() => {
+    quotaGuard.real = false;
+  });
+
+  it('says no refill will deliver it, on every click', async () => {
+    await mountAtConfirm();
+    const refusedAboveMax = {
+      title: 'bridge.errors.claim.quota_above_max_refused.title',
+      message: 'bridge.errors.claim.quota_above_max_refused.message',
+    };
+
+    claimButton()!.click();
+    await flush();
+    claimButton()!.click();
+    await flush();
+
+    expect(vi.mocked(errorToast).mock.calls).toEqual([[refusedAboveMax], [refusedAboveMax]]);
+    expect(claimButton()?.disabled).toBe(false);
+  });
+});
+
+describe('a claim the contract refuses for the quota', () => {
+  // The reviewer's case: a first Ether claim of 100 wei with a 5 wei fee against a full quota of
+  // 99. The fee fits, so it is sent; delivered, it would debit 105, and the simulation refuses it
+  const quotaRefusal = () =>
+    new ContractFunctionExecutionError(
+      Object.assign(new Error('reverted'), { data: { errorName: 'QM_OUT_OF_QUOTA' } }) as never,
+      { abi: [], functionName: 'processMessage' },
+    );
+  const toastTitles = () => vi.mocked(errorToast).mock.calls.map(([toast]) => toast.title);
+
+  beforeEach(() => {
+    quotaGuard.real = true;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    getClaimQuotaVerdict.mockResolvedValue(ClaimQuotaVerdict.ALLOWED);
+  });
+  afterEach(() => {
+    quotaGuard.real = false;
+  });
+
+  const claimRefused = async () => {
+    await mountAtConfirm();
+    claimControl.next = Promise.resolve({ error: quotaRefusal() });
+    claimButton()!.click();
+    await flush();
+  };
+
+  it('says no refill delivers a claim above the maximum', async () => {
+    isOutOfQuotaAboveMax.mockResolvedValue(true);
+
+    await claimRefused();
+
+    expect(toastTitles()).toEqual(['bridge.errors.claim.quota_above_max_refused.title']);
+  });
+
+  it('asks the user to wait for a claim within the maximum', async () => {
+    isOutOfQuotaAboveMax.mockResolvedValue(false);
+
+    await claimRefused();
+
+    expect(toastTitles()).toEqual(['bridge.errors.claim.quota_reached.title']);
+  });
+
+  it('promises no refill when the maximum cannot be read', async () => {
+    isOutOfQuotaAboveMax.mockRejectedValue(new Error('rpc down'));
+
+    await claimRefused();
+
+    expect(toastTitles()).toEqual(['bridge.errors.claim.quota_exceeded.title']);
+  });
+});
+
+describe('a claim turned down in the wallet', () => {
+  // Only MetaMask's wording is rewrapped as a bare UserRejectedRequestError (Bridge.ts); other
+  // wallets' refusals arrive inside viem's own errors, writeContract's outermost
+  it('is reported as cancelled, not as an unknown error, however viem wraps it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await mountAtConfirm();
+    claimControl.next = Promise.resolve({
+      error: new ContractFunctionExecutionError(
+        new TransactionExecutionError(rejectedByWallet().error, { account: { address: ADDRESS, type: 'json-rpc' } }),
+        { abi: [], functionName: 'processMessage' },
+      ),
+    });
+
+    claimButton()!.click();
+    await flush();
+
+    expect(warningToast).toHaveBeenCalledWith({ title: 'transactions.actions.claim.rejected.title' });
+    expect(errorToast).not.toHaveBeenCalled();
+    expect(claimButton()?.disabled).toBe(false);
   });
 });
 

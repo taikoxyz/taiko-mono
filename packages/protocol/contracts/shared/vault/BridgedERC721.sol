@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import "../common/EssentialContract.sol";
 import "../libs/LibNames.sol";
+import "./BridgedTokenBase.sol";
 import "./IBridgedERC721.sol";
 import "./LibBridgedToken.sol";
 import "@openzeppelin/contracts-upgradeable/token/ERC721/ERC721Upgradeable.sol";
@@ -13,7 +14,7 @@ import "./BridgedERC721_Layout.sol"; // DO NOT DELETE
 /// @notice Contract for bridging ERC721 tokens across different chains.
 /// @custom:security-contact security@taiko.xyz
 contract BridgedERC721 is
-    EssentialContract,
+    BridgedTokenBase,
     IBridgedERC721,
     IBridgedERC721Initializable,
     ERC721Upgradeable

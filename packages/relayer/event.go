@@ -149,8 +149,9 @@ type EventRepository interface {
 	FindAllByEventAndMsgHash(
 		ctx context.Context,
 		event string,
-		msgHash string,
+		msgHashes ...string,
 	) ([]*Event, error)
+	UpdateLegacyProcessedHash(ctx context.Context, id int, msgHash string) error
 	Delete(ctx context.Context, id int) error
 	CheckpointSyncedEventByBlockNumberOrGreater(
 		ctx context.Context,

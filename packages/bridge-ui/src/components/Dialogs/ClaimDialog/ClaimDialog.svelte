@@ -1,13 +1,14 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { t } from 'svelte-i18n';
-  import { ContractFunctionExecutionError, type Hash, UserRejectedRequestError } from 'viem';
+  import { ContractFunctionExecutionError, type Hash } from 'viem';
 
   import { CloseButton } from '$components/Button';
   import DesktopOrLarger from '$components/DesktopOrLarger/DesktopOrLarger.svelte';
   import Claim from '$components/Dialogs/Claim.svelte';
   import { errorToast, warningToast } from '$components/NotificationToast/NotificationToast.svelte';
   import OnAccount from '$components/OnAccount/OnAccount.svelte';
+  import { isUserRejection } from '$libs/bridge/permit';
   import type { BridgeTransaction } from '$libs/bridge/types';
   import { closeOnEscapeOrOutsideClick } from '$libs/customActions';
   import {
@@ -57,6 +58,9 @@
       setClaiming: (value) => (claiming = value),
       showQuotaReachedToast,
       onQuotaCheckError: logQuotaCheckError,
+      showQuotaAboveMaxToast,
+      aboveMaxAcknowledged: quotaAboveMaxWarnedFor === bridgeTx.msgHash,
+      showQuotaRefusedAboveMaxToast,
     });
     // The attempt settled without a transaction - the quota refused it, or the error handler
     // has already reported it - unless one is pending now, which the gate leaves alone
@@ -124,6 +128,37 @@
     });
   };
 
+  /**
+   * The message whose claim was last warned to be above the maximum quota. Claiming it again
+   * proceeds: the delivery fails and the message becomes retriable, the way toward recall.
+   */
+  let quotaAboveMaxWarnedFor: Maybe<Hash> = null;
+
+  const showQuotaAboveMaxToast = () => {
+    quotaAboveMaxWarnedFor = bridgeTx.msgHash;
+    warningToast({
+      title: $t('bridge.errors.claim.quota_above_max.title'),
+      message: $t('bridge.errors.claim.quota_above_max.message'),
+    });
+  };
+
+  // A claim no refill delivers: a first Ether claim whose fee alone is above the maximum quota,
+  // which every outcome debits, or one the contract refused for more than the maximum
+  const showQuotaRefusedAboveMaxToast = () => {
+    errorToast({
+      title: $t('bridge.errors.claim.quota_above_max_refused.title'),
+      message: $t('bridge.errors.claim.quota_above_max_refused.message'),
+    });
+  };
+
+  // The contract refused the claim for the quota, and its maximum could not be read
+  const showQuotaExceededToast = () => {
+    errorToast({
+      title: $t('bridge.errors.claim.quota_exceeded.title'),
+      message: $t('bridge.errors.claim.quota_exceeded.message'),
+    });
+  };
+
   const showUnknownErrorToast = () => {
     errorToast({
       title: $t('bridge.errors.unknown_error.title'),
@@ -143,7 +178,9 @@
       case err instanceof NotConnectedError:
         warningToast({ title: $t('messages.account.required') });
         break;
-      case err instanceof UserRejectedRequestError:
+      // Before the contract errors below: viem's writeContract wraps a wallet's refusal in a
+      // ContractFunctionExecutionError, which would otherwise read as an unknown error
+      case isUserRejection(err):
         warningToast({ title: $t('transactions.actions.claim.rejected.title') });
         break;
       case err instanceof InsufficientBalanceError:
@@ -183,6 +220,8 @@
             !(await showQuotaToastForClaimError(err, bridgeTx, {
               showQuotaReachedToast,
               onQuotaCheckError: logQuotaCheckError,
+              showQuotaRefusedAboveMaxToast,
+              showQuotaExceededToast,
             }))
           ) {
             showUnknownErrorToast();

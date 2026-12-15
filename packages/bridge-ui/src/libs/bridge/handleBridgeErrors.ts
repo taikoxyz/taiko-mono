@@ -4,12 +4,17 @@ import { TransactionExecutionError, UserRejectedRequestError } from 'viem';
 
 import { errorToast, warningToast } from '$components/NotificationToast';
 import {
+  BatchUnconfirmedError,
+  BatchUnmatchedError,
+  BatchUnsupportedError,
   BridgePausedError,
   InsufficientAllowanceError,
   InvalidMessageError,
   PermitBridgeError,
+  QuotaExceededError,
   SendERC20Error,
   SendMessageError,
+  SendPlanChangedError,
   TransactionTimeoutError,
 } from '$libs/error';
 
@@ -34,6 +39,31 @@ export const handleBridgeError = (error: Error) => {
       errorToast({
         title: get(t)('bridge.errors.permit_failed.title'),
         message: get(t)('bridge.errors.permit_failed.message'),
+      });
+      break;
+    case error instanceof SendPlanChangedError:
+      warningToast({
+        title: get(t)('bridge.errors.plan_changed.title'),
+        message: get(t)('bridge.errors.plan_changed.message'),
+      });
+      break;
+    case error instanceof BatchUnsupportedError:
+      errorToast({
+        title: get(t)('bridge.errors.batch_unsupported.title'),
+        message: get(t)('bridge.errors.batch_unsupported.message'),
+      });
+      break;
+    // Before its parent class, which would otherwise say the transfer may still confirm
+    case error instanceof BatchUnmatchedError:
+      warningToast({
+        title: get(t)('bridge.errors.batch_unmatched.title'),
+        message: get(t)('bridge.errors.batch_unmatched.message'),
+      });
+      break;
+    case error instanceof BatchUnconfirmedError:
+      warningToast({
+        title: get(t)('bridge.errors.batch_unconfirmed.title'),
+        message: get(t)('bridge.errors.batch_unconfirmed.message'),
       });
       break;
     case error instanceof SendERC20Error:
@@ -69,6 +99,12 @@ export const handleBridgeError = (error: Error) => {
       warningToast({
         title: get(t)('bridge.errors.bridge_paused.title'),
         message: get(t)('bridge.errors.bridge_paused.message'),
+      });
+      break;
+    case error instanceof QuotaExceededError:
+      errorToast({
+        title: get(t)('bridge.errors.quota_exceeded.title'),
+        message: get(t)('bridge.errors.quota_exceeded.message'),
       });
       break;
     case error instanceof InvalidMessageError:

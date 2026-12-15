@@ -107,7 +107,9 @@ func (s *ComposeProofProducer) RequestProof(
 				opts.ProposalOptions().RethProofGenerated = true
 				// Note: Since the single sp1 proof from raiko is null, we need to ignore the case.
 				if ProofTypeZKSP1 != proofType {
-					proof = common.Hex2Bytes(resp.Data.Proof[2:])
+					if proof, err = decodeRaikoProof(resp.Data.Proof); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -219,7 +221,9 @@ func (s *ComposeProofProducer) Aggregate(
 			} else {
 				// Note: we mark `RethProofAggregationGenerated` in the first item with true.
 				items[0].Opts.ProposalOptions().RethProofAggregationGenerated = true
-				batchProofs = common.Hex2Bytes(resp.Data.Proof[2:])
+				if batchProofs, err = decodeRaikoProof(resp.Data.Proof); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -290,7 +294,7 @@ func (s *ComposeProofProducer) aggregateCompanionProofs(
 	if err != nil {
 		return nil, err
 	}
-	return common.Hex2Bytes(resp.Data.Proof[2:]), nil
+	return decodeRaikoProof(resp.Data.Proof)
 }
 
 // requestBatchProof poll the proof aggregation service to get the aggregated proof.

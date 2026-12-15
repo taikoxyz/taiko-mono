@@ -7,6 +7,7 @@ import "forge-std/src/Test.sol";
 import { IBridge } from "src/shared/bridge/IBridge.sol";
 import { IResolver } from "src/shared/common/IResolver.sol";
 import { LibNames } from "src/shared/libs/LibNames.sol";
+import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
 import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
 
 contract Permit2ForkToken is ERC20 {
@@ -100,14 +101,20 @@ contract TestPermit2Fork is Test {
         address resolver = address(
             new ForkResolver(address(new ForkBridgeStub()), address(0xDE57), DEST_CHAIN_ID)
         );
+        // The bridged token implementation names the vault proxy in an immutable and the vault
+        // implementation names the bridged token implementation in an immutable, so the proxy
+        // address is computed before the three contracts are deployed.
+        address proxy = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 2);
+        address bridgedTokenImpl = address(new BridgedERC20V2(proxy));
         vault_ = ERC20Vault(
             address(
                 new ERC1967Proxy(
-                    address(new ERC20Vault(resolver, address(0))),
+                    address(new ERC20Vault(resolver, address(0), bridgedTokenImpl)),
                     abi.encodeCall(ERC20Vault.init, (address(this)))
                 )
             )
         );
+        require(address(vault_) == proxy, "vault proxy address mismatch");
     }
 
     function _op(

@@ -77,8 +77,11 @@ contract DeployHackRecoveryContracts is Script {
             )
         );
 
-        deployment_.mainnetErc20VaultImpl =
-            address(new ERC20Vault(LibL1Addrs.SHARED_RESOLVER, deployment_.quotaManager));
+        deployment_.mainnetErc20VaultImpl = address(
+            new ERC20Vault(
+                LibL1Addrs.SHARED_RESOLVER, deployment_.quotaManager, LibL1Addrs.BRIDGED_ERC20
+            )
+        );
 
         deployment_.sgxGethVerifier = address(
             new SecureSgxVerifier(

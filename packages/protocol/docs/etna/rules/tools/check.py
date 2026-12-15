@@ -14,7 +14,7 @@ Checks:
   3. index    every marker has exactly one INDEX.md row (a duplicate row fails) and every live row
               has a marker; types are rule, limitation, assumption or retired
   4. assets   every section has a vectors and a review file; every live rule ID has a vector
-              heading; no vector heading names an unknown ID
+              heading; no vector heading names an unknown ID; vector IDs are unique within each rule
   5. links    relative links and #fragments resolve, and markdown tables have consistent columns
               (pipes inside inline code spans and escaped pipes are not separators)
 
@@ -164,7 +164,7 @@ def columns(line):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default=None, help="revision to compare SPEC.md against for the purity check (the commit before IDs were attached, or the revision you are editing from). Omit to skip purity: it is a migration check, not an invariant.")
+    ap.add_argument("--base", default=None, help="unmarked revision of SPEC.md for the ID migration check. Omit for routine edits.")
     args = ap.parse_args()
     text = open(SPEC).read()
     index, dup_rows = load_index()
@@ -183,7 +183,7 @@ def main():
             stripped = NL.join(l for l in stripped.split(NL) if not CODE.match(l))
             if norm(stripped) != norm(rev):
                 bad += fail(["purity: SPEC.md differs from %s after stripping markers and normalising table padding" % args.base,
-                             "purity: if you changed rule text on purpose, compare against the revision you edited from"])
+                             "purity: use the revision before IDs were attached or omit --base for routine edits"])
             else:
                 print("ok   purity (%s)" % args.base[:12])
 
@@ -250,7 +250,15 @@ def main():
         sec = os.path.basename(vf)[:-3]
         allowed = {i for i, v in index.items() if v["section"] == sec}
         want = {i for i in allowed if index[i]["type"] == "rule"}
-        got = set(re.findall("^## (" + ID + ")[ \t]*$", open(vf).read(), flags=re.M))
+        sections = re.split("^## (" + ID + ")[ \t]*$", open(vf).read(), flags=re.M)
+        got = set(sections[1::2])
+        seen = set()
+        for rid, body in zip(sections[1::2], sections[2::2]):
+            for label in re.findall(r"^\|[ \t]*(\d+[a-z]?\.[a-z]+)[ \t]+", body, flags=re.M):
+                key = (rid, label)
+                if key in seen:
+                    msgs.append(f"assets: duplicate vector ID {label} for {rid} in {os.path.basename(vf)}")
+                seen.add(key)
         for i in sorted(want - got)[:3]:
             msgs.append("assets: no vector heading for " + i)
         for i in sorted(got - allowed)[:3]:

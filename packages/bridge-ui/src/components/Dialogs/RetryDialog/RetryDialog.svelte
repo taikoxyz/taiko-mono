@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { t } from 'svelte-i18n';
-  import { type Hash, UserRejectedRequestError } from 'viem';
+  import type { Hash } from 'viem';
 
   import { CloseButton } from '$components/Button';
   import { DesktopOrLarger } from '$components/DesktopOrLarger';
@@ -9,7 +9,9 @@
   import { errorToast, warningToast } from '$components/NotificationToast/NotificationToast.svelte';
   import { OnAccount } from '$components/OnAccount';
   import type { BridgeTransaction } from '$libs/bridge';
+  import { isUserRejection } from '$libs/bridge/permit';
   import { closeOnEscapeOrOutsideClick } from '$libs/customActions';
+  import { TokenType } from '$libs/token';
   import { getLogger } from '$libs/util/logger';
 
   import Claim from '../Claim.svelte';
@@ -47,6 +49,8 @@
    */
   let retryTxPending = false;
   let retryDone = false;
+  /** The attempt in flight is a final retry (Bridge.retryMessage with `_isLastAttempt` set) */
+  let sentAsLastAttempt = false;
   let ClaimComponent: Claim;
   let isDesktopOrLarger = false;
 
@@ -58,6 +62,34 @@
     errorToast({
       title: $t('bridge.errors.claim.quota_reached.title'),
       message: $t('bridge.errors.claim.quota_reached.message'),
+    });
+  };
+
+  // An ordinary retry above the maximum quota. An ERC20's final retry marks the message FAILED
+  // for recall, as the vault's shortfall fails only the delivery; Ether's quota is debited once
+  // the value is delivered, so its final retry reverts on the shortfall too
+  const showQuotaRefusedAboveMaxToast = () => {
+    const key =
+      bridgeTx.tokenType === TokenType.ERC20
+        ? 'bridge.errors.claim.quota_above_max_retry'
+        : 'bridge.errors.claim.quota_above_max_refused';
+    warningToast({ title: $t(`${key}.title`), message: $t(`${key}.message`) });
+  };
+
+  // A retry the contract refused for more than the maximum quota. That refusal is Bridge's own
+  // Ether debit, so no final retry gets round it, whatever the token
+  const showQuotaAboveMaxFailureToast = () => {
+    errorToast({
+      title: $t('bridge.errors.claim.quota_above_max_refused.title'),
+      message: $t('bridge.errors.claim.quota_above_max_refused.message'),
+    });
+  };
+
+  // The contract refused the retry for the quota, and its maximum could not be read
+  const showQuotaExceededToast = () => {
+    errorToast({
+      title: $t('bridge.errors.claim.quota_exceeded.title'),
+      message: $t('bridge.errors.claim.quota_exceeded.message'),
     });
   };
 
@@ -78,14 +110,22 @@
       return;
     }
     if (
-      !(await showQuotaToastForClaimError(err, bridgeTx, {
-        showQuotaReachedToast,
-        onQuotaCheckError: logQuotaCheckError,
-      }))
+      !(await showQuotaToastForClaimError(
+        err,
+        bridgeTx,
+        {
+          showQuotaReachedToast,
+          onQuotaCheckError: logQuotaCheckError,
+          showQuotaRefusedAboveMaxToast: showQuotaAboveMaxFailureToast,
+          showQuotaExceededToast,
+        },
+        { lastAttempt: sentAsLastAttempt },
+      ))
     ) {
       console.error(err);
-      // Every non-quota failure needs user-visible feedback, not just a console line
-      if (err instanceof UserRejectedRequestError) {
+      // Every non-quota failure needs user-visible feedback, not just a console line. viem
+      // wraps a wallet's refusal in errors of its own, so the whole cause chain is searched
+      if (isUserRejection(err)) {
         warningToast({ title: $t('transactions.actions.claim.rejected.title') });
       } else {
         errorToast({ title: $t('bridge.errors.retry_error') });
@@ -127,12 +167,18 @@
   };
 
   export const handleClaimClick = async () => {
+    // Read once, as the attempt is sent, for the guard and for explaining a failure alike
+    sentAsLastAttempt = $selectedRetryMethod === RETRY_OPTION.RETRY_ONCE;
     await claimWithQuotaGuard({
       bridgeTx,
       claim: () => ClaimComponent.claim(ClaimAction.RETRY),
       setClaiming: (value) => (retrying = value),
       showQuotaReachedToast,
       onQuotaCheckError: logQuotaCheckError,
+      // As Claim.svelte decides it: a final retry can still end the message for recall when the
+      // quota refuses delivery, so the quota does not stop it before simulation
+      lastAttempt: sentAsLastAttempt,
+      showQuotaRefusedAboveMaxToast,
     });
     // The attempt settled without a transaction - the quota refused it, or the error handler
     // has already reported it - unless one is pending now, which the gate leaves alone

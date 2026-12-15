@@ -143,7 +143,12 @@ abstract contract BaseNFTVault is BaseVault {
     // Constructor
     // ---------------------------------------------------------------
 
-    constructor(address _resolver) BaseVault(_resolver) { }
+    constructor(
+        address _resolver,
+        address _bridgedTokenImpl
+    )
+        BaseVault(_resolver, _bridgedTokenImpl)
+    { }
 
     // ---------------------------------------------------------------
     // Private Functions

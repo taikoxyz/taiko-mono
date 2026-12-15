@@ -98,7 +98,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		NumLatestBlocksStartWhenCrawling: c.Uint64(flags.NumLatestBlocksStartWhenCrawling.Name),
 		EventName:                        c.String(flags.EventName.Name),
 		BackOffMaxRetries:                c.Uint64(flags.BackOffMaxRetries.Name),
-		BackOffRetryInterval:             c.Duration(flags.BackOffRetryInterval.Name),
+		BackOffRetryInterval:             time.Duration(c.Uint64(flags.BackOffRetryInterval.Name)) * time.Second,
 		MinFeeToIndex:                    c.Uint64(flags.MinFeeToIndex.Name),
 		IgnoredMsgHashes:                 ignoredMsgHashes,
 		ConfirmationTimeout:              c.Duration(flags.WaitForConfirmationTimeout.Name),

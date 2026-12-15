@@ -4,9 +4,17 @@ pragma solidity ^0.8.24;
 import "test/shared/CommonTest.sol";
 
 contract TaikoTokenTest is CommonTest {
+    // Same type hash as OZ ERC20VotesUpgradeable's `_DELEGATION_TYPEHASH`.
+    bytes32 private constant _DELEGATION_TYPEHASH =
+        keccak256("Delegation(address delegatee,uint256 nonce,uint256 expiry)");
+    uint256 private constant _SIGNER_PK = 0xA11CE;
+
     TaikoToken internal token;
 
     event VotingPowerRenounced(address indexed account);
+    event DelegateChanged(
+        address indexed delegator, address indexed fromDelegate, address indexed toDelegate
+    );
 
     function setUpOnEthereum() internal override {
         token = deployTaikoToken();
@@ -20,6 +28,24 @@ contract TaikoTokenTest is CommonTest {
 
     function _advance() internal {
         mineOneBlockAndWrap(1);
+    }
+
+    /// @dev Signs an EIP-712 `Delegation` for `delegateBySig` against the token's domain.
+    function _signDelegation(
+        uint256 _pk,
+        address _delegatee,
+        uint256 _nonce,
+        uint256 _expiry
+    )
+        internal
+        view
+        returns (uint8 v_, bytes32 r_, bytes32 s_)
+    {
+        bytes32 structHash =
+            keccak256(abi.encode(_DELEGATION_TYPEHASH, _delegatee, _nonce, _expiry));
+        bytes32 digest =
+            keccak256(abi.encodePacked("\x19\x01", token.DOMAIN_SEPARATOR(), structHash));
+        (v_, r_, s_) = vm.sign(_pk, digest);
     }
 
     function test_init() public view {
@@ -166,5 +192,149 @@ contract TaikoTokenTest is CommonTest {
         _advance();
 
         assertEq(token.getVotes(Carol), 75 ether);
+    }
+
+    // ---------------------------------------------------------------
+    // init2
+    // ---------------------------------------------------------------
+
+    function test_init2_SelfDelegatesNonVotingAccounts() public {
+        // `deployTaikoToken` only runs `init`, so no non-voting account has delegated yet.
+        address[] memory accounts = token.getNonVotingAccounts();
+        for (uint256 i; i < accounts.length; ++i) {
+            assertEq(token.delegates(accounts[i]), address(0));
+        }
+
+        // Fund the treasury first, so its self-delegation has to move real voting units.
+        assertTrue(token.transfer(token.TAIKO_FOUNDATION_TREASURY(), 10 ether));
+
+        // `init2` calls the parent `_delegate` directly, so non-voting accounts still self-delegate.
+        token.init2();
+
+        for (uint256 i; i < accounts.length; ++i) {
+            assertEq(token.delegates(accounts[i]), accounts[i]);
+        }
+
+        _advance();
+        assertEq(token.getPastTotalSupply(block.timestamp - 1), token.totalSupply() - 10 ether);
+    }
+
+    // ---------------------------------------------------------------
+    // delegate
+    // ---------------------------------------------------------------
+
+    function test_delegate_RevertWhen_DelegateeIsNonVotingAccount() public {
+        _seed(Alice, 100 ether);
+
+        address[] memory accounts = token.getNonVotingAccounts();
+        for (uint256 i; i < accounts.length; ++i) {
+            vm.prank(Alice);
+            vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
+            token.delegate(accounts[i]);
+        }
+
+        assertEq(token.delegates(Alice), Alice);
+        assertEq(token.getVotes(Alice), 100 ether);
+    }
+
+    function test_delegate_RevertWhen_DelegatorIsNonVotingAccount() public {
+        token.init2();
+
+        vm.prank(token.TAIKO_FOUNDATION_TREASURY());
+        vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
+        token.delegate(Alice);
+
+        vm.prank(token.TAIKO_DAO_CONTROLLER());
+        vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
+        token.delegate(Alice);
+
+        vm.prank(token.TAIKO_ERC20_VAULT());
+        vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
+        token.delegate(Alice);
+
+        // The self-delegation set by `init2` stays in place.
+        assertEq(
+            token.delegates(token.TAIKO_FOUNDATION_TREASURY()), token.TAIKO_FOUNDATION_TREASURY()
+        );
+        assertEq(token.delegates(token.TAIKO_DAO_CONTROLLER()), token.TAIKO_DAO_CONTROLLER());
+        assertEq(token.delegates(token.TAIKO_ERC20_VAULT()), token.TAIKO_ERC20_VAULT());
+    }
+
+    // ---------------------------------------------------------------
+    // delegateBySig
+    // ---------------------------------------------------------------
+
+    function test_delegateBySig_RevertWhen_DelegateeIsNonVotingAccount() public {
+        address signer = vm.addr(_SIGNER_PK);
+        _seed(signer, 100 ether);
+        _advance();
+
+        uint256 supplyBefore = token.getPastTotalSupply(block.timestamp - 1);
+        uint256 expiry = block.timestamp + 1 hours;
+
+        // Each attempt reverts, so the nonce is never consumed and stays 0.
+        address[] memory accounts = token.getNonVotingAccounts();
+        for (uint256 i; i < accounts.length; ++i) {
+            (uint8 v, bytes32 r, bytes32 s) = _signDelegation(_SIGNER_PK, accounts[i], 0, expiry);
+            vm.prank(Carol); // anyone may relay a signed delegation
+            vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
+            token.delegateBySig(accounts[i], 0, expiry, v, r, s);
+        }
+
+        assertEq(token.nonces(signer), 0);
+        assertEq(token.delegates(signer), signer);
+        assertEq(token.getVotes(signer), 100 ether);
+
+        // The voting supply is unchanged.
+        _advance();
+        assertEq(token.getPastTotalSupply(block.timestamp - 1), supplyBefore);
+    }
+
+    function test_delegateBySig_MovesVotesToVotingAccount() public {
+        address signer = vm.addr(_SIGNER_PK);
+        _seed(signer, 100 ether);
+
+        uint256 expiry = block.timestamp + 1 hours;
+        (uint8 v, bytes32 r, bytes32 s) = _signDelegation(_SIGNER_PK, Bob, 0, expiry);
+
+        vm.expectEmit();
+        emit DelegateChanged(signer, signer, Bob);
+        vm.prank(Carol); // anyone may relay a signed delegation
+        token.delegateBySig(Bob, 0, expiry, v, r, s);
+        _advance();
+
+        assertEq(token.delegates(signer), Bob);
+        assertEq(token.nonces(signer), 1);
+        assertEq(token.getVotes(signer), 0);
+        assertEq(token.getVotes(Bob), 100 ether);
+        assertEq(token.getPastVotes(Bob, block.timestamp - 1), 100 ether);
+    }
+
+    // ---------------------------------------------------------------
+    // getVotes
+    // ---------------------------------------------------------------
+
+    function test_getVotes_ReturnsZeroForNonVotingAccounts() public {
+        // Self-delegate the non-voting accounts, then fund them so their raw checkpoints hold
+        // votes. address(0) cannot receive tokens and stays at zero.
+        token.init2();
+        assertTrue(token.transfer(token.TAIKO_FOUNDATION_TREASURY(), 10 ether));
+        assertTrue(token.transfer(token.TAIKO_DAO_CONTROLLER(), 20 ether));
+        assertTrue(token.transfer(token.TAIKO_ERC20_VAULT(), 30 ether));
+        _seed(Alice, 100 ether);
+        _advance();
+
+        uint256 t = block.timestamp - 1;
+        address[] memory accounts = token.getNonVotingAccounts();
+        for (uint256 i; i < accounts.length; ++i) {
+            assertEq(token.delegates(accounts[i]), accounts[i]);
+            assertEq(token.getVotes(accounts[i]), 0);
+            assertEq(token.getPastVotes(accounts[i], t), 0);
+        }
+
+        // Voting accounts are unaffected, and the voting supply excludes the 60 ether held by
+        // the non-voting accounts.
+        assertEq(token.getVotes(Alice), 100 ether);
+        assertEq(token.getPastTotalSupply(t), token.totalSupply() - 60 ether);
     }
 }

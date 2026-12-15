@@ -1,10 +1,15 @@
 import { ContractFunctionRevertedError, encodeErrorResult } from 'viem';
 import { describe, expect, it } from 'vitest';
 
-import { bridgeAbi } from '$abi';
+import { bridgeAbi, quotaManagerAbi } from '$abi';
 import { RecallDisabledError, RecallStatusUnknownError } from '$libs/error';
 
-import { getRecallErrorKey, isMessageNotReceivedError, isQuotaManagerOutOfQuotaError } from './error';
+import {
+  getRecallErrorKey,
+  isMessageNotReceivedError,
+  isQuotaManagerOutOfQuotaError,
+  isRetryFailedError,
+} from './error';
 
 describe('recall error feedback', () => {
   it('decodes the protocol error with the generated ABI and maps nested causes to explanatory copy', () => {
@@ -46,6 +51,11 @@ describe('isMessageNotReceivedError', () => {
   });
 });
 
+// The raw revert data a wallet passes on when it cannot decode the error, derived from the
+// contracts' ABIs, so a mistyped selector in error.ts fails here
+const OUT_OF_QUOTA_DATA = encodeErrorResult({ abi: quotaManagerAbi, errorName: 'QM_OUT_OF_QUOTA' });
+const RETRY_FAILED_DATA = encodeErrorResult({ abi: bridgeAbi, errorName: 'B_RETRY_FAILED' });
+
 describe('isQuotaManagerOutOfQuotaError', () => {
   it('returns true when viem decodes the quota manager custom error name', () => {
     const wrappedError = {
@@ -65,8 +75,8 @@ describe('isQuotaManagerOutOfQuotaError', () => {
     const wrappedError = {
       message: 'The contract function "processMessage" reverted.',
       cause: {
-        shortMessage: 'Encoded error signature "0x51d8fe3a" not found on ABI.',
-        data: '0x51d8fe3a',
+        shortMessage: `Encoded error signature "${OUT_OF_QUOTA_DATA}" not found on ABI.`,
+        data: OUT_OF_QUOTA_DATA,
       },
     };
 
@@ -77,7 +87,7 @@ describe('isQuotaManagerOutOfQuotaError', () => {
     const wrappedError = {
       message: 'The contract function "processMessage" reverted.',
       cause: {
-        signature: '0x51d8fe3a',
+        signature: OUT_OF_QUOTA_DATA,
       },
     };
 
@@ -88,7 +98,7 @@ describe('isQuotaManagerOutOfQuotaError', () => {
     const wrappedError = {
       message: 'The contract function "retryMessage" reverted.',
       cause: {
-        shortMessage: 'The contract function reverted with the following signature: 0x161e3ead',
+        shortMessage: `The contract function reverted with the following signature: ${RETRY_FAILED_DATA}`,
         data: {
           errorName: 'B_RETRY_FAILED',
         },
@@ -100,5 +110,23 @@ describe('isQuotaManagerOutOfQuotaError', () => {
 
   it('returns false for unrelated quota manager errors', () => {
     expect(isQuotaManagerOutOfQuotaError(new Error('execution reverted: QM_INVALID_PARAM()'))).toBe(false);
+  });
+});
+
+describe('isRetryFailedError', () => {
+  it('recognizes B_RETRY_FAILED by name, decoded through the Bridge ABI', () => {
+    const data = encodeErrorResult({ abi: bridgeAbi, errorName: 'B_RETRY_FAILED' });
+    const cause = new ContractFunctionRevertedError({ abi: bridgeAbi, data, functionName: 'retryMessage' });
+
+    expect(isRetryFailedError({ cause })).toBe(true);
+  });
+
+  it('recognizes its selector when the error is not decoded', () => {
+    expect(isRetryFailedError({ cause: { data: RETRY_FAILED_DATA } })).toBe(true);
+  });
+
+  it('does not take a quota refusal or a wallet failure for it', () => {
+    expect(isRetryFailedError({ cause: { data: { errorName: 'QM_OUT_OF_QUOTA' } } })).toBe(false);
+    expect(isRetryFailedError(new Error('insufficient funds for gas * price + value'))).toBe(false);
   });
 });
