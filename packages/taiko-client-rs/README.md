@@ -53,7 +53,10 @@ asks the app's private control socket before every signature (see
   section 4.3, Committee derivation). Its state is persisted atomically at every `Commit`.
 - **alethia-reth** executes Etna blocks under the Amsterdam EVM rules of Glamsterdam. It gives
   `EtnaStaking.onBlockStart` 40,000,000 gas outside the block gas budget at the start of each
-  non-genesis block. The app uses Osaka headers and payloads with `engine_forkchoiceUpdatedV3`,
+  non-genesis block. Header `gasUsed` is the larger of the block's execution and state gas
+  totals (EIP-8037). Execution gas includes the calldata floor and ignores refunds (EIP-7778).
+  Receipts accumulate the gas charged after refunds and the calldata floor.
+  The app uses Osaka headers and payloads with `engine_forkchoiceUpdatedV3`,
   `engine_getPayloadV5` and `engine_newPayloadV4`. CometBFT height equals the EL block number.
   Fresh Etna starts at L2 block 0 with consensus height 1. Recovered generations start consensus
   at retained height c+1.

@@ -42,10 +42,11 @@ async fn genesis_and_transfer(devnet: &Devnet) -> anyhow::Result<()> {
     )
     .await?;
     assert!(receipt.status());
-    // EIP-8037 charges 120 state bytes at 1,530 gas each for account creation.
-    assert_eq!(receipt.gas_used, 21_000 + 120 * 1_530, "transfer to a new account");
+    let state_gas = 120 * 1_530;
+    assert_eq!(receipt.gas_used, 21_000 + state_gas, "transfer to a new account");
     let h = receipt.block_number.context("receipt height")?;
     let block = l2.get_block_by_number(BlockNumberOrTag::Number(h)).await?.context("block")?;
+    assert_eq!(block.header.gas_used, state_gas, "account creation dominates execution");
     let before = BlockId::number(h - 1);
     let after = BlockId::number(h);
     assert_eq!(
@@ -103,21 +104,22 @@ async fn submit(l2: &RootProvider, tx: TxEnvelope) -> anyhow::Result<Transaction
     .await
 }
 
-/// Balances are pinned to the transaction block; the proposer's transfer income is subtracted.
+/// Check charges against balance changes in the transaction block and return its header gas used.
 async fn check_fees(
     d: &Devnet,
     receipt: &TransactionReceipt,
     movements: Movements,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<u64> {
     let l2 = d.l2_provider(0);
     let height = receipt.block_number.context("receipt height")?;
     d.wait_for_height(0, height, Duration::from_secs(30)).await?;
     let block = l2.get_block_by_number(BlockNumberOrTag::Number(height)).await?.context("block")?;
     let h = &block.header;
-    assert_eq!(h.gas_used, receipt.gas_used, "one deliberately submitted transaction per block");
+    assert_eq!(block.transactions.len(), 1);
+    assert_eq!(receipt.inner.cumulative_gas_used(), receipt.gas_used);
     let before = BlockId::number(height - 1);
     let after = BlockId::number(height);
-    let base = U256::from(h.base_fee_per_gas.unwrap()) * U256::from(h.gas_used);
+    let base = U256::from(h.base_fee_per_gas.unwrap()) * U256::from(receipt.gas_used);
     let tips = U256::from(receipt.effective_gas_price - u128::from(h.base_fee_per_gas.unwrap())) *
         U256::from(receipt.gas_used);
     let proposer = h.beneficiary;
@@ -170,14 +172,15 @@ async fn check_fees(
         .await?;
     assert_eq!(history.as_ref(), h.parent_hash.as_slice());
     eprintln!(
-        "fee case block={height} success={} gas={} basefee={} base_credit={base} tips={tips} forced_credit={} roots={}",
+        "fee case block={height} success={} block_gas={} charged={} basefee={} base_credit={base} tips={tips} forced_credit={} roots={}",
         receipt.status(),
         h.gas_used,
+        receipt.gas_used,
         h.base_fee_per_gas.unwrap(),
         movements.forced_credit,
         l1.header.state_root
     );
-    Ok(())
+    Ok(h.gas_used)
 }
 #[derive(Default)]
 struct Movements {
@@ -225,7 +228,8 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     check_fees(d, &reverted, Movements::default()).await?;
     let set = send(&l2, fixture.into(), selector("set()"), U256::ZERO).await?;
     assert!(set.status());
-    check_fees(d, &set, Movements::default()).await?;
+    let set_gas = check_fees(d, &set, Movements::default()).await?;
+    assert_eq!(set_gas, 64 * 1_530, "one fresh storage slot");
     assert_eq!(
         l2.get_storage_at(fixture, U256::ZERO)
             .block_id(BlockId::number(set.block_number.unwrap()))
@@ -234,7 +238,7 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     );
     let clear = send(&l2, fixture.into(), selector("clear()"), U256::ZERO).await?;
     assert!(clear.status());
-    check_fees(d, &clear, Movements::default()).await?;
+    let clear_gas = check_fees(d, &clear, Movements::default()).await?;
     assert_eq!(
         l2.get_storage_at(fixture, U256::ZERO)
             .block_id(BlockId::number(clear.block_number.unwrap()))
@@ -242,6 +246,7 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
         U256::ZERO
     );
     let before_refund = execution_gas(&l2, clear.transaction_hash).await?;
+    assert_eq!(clear_gas, before_refund, "refunds reduce fees only");
     assert_eq!(
         before_refund - clear.gas_used,
         before_refund / 5,
@@ -251,11 +256,12 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     let calldata = Bytes::from(vec![0xff; 1024]);
     let floor = send(&l2, fixture.into(), calldata.clone(), U256::ZERO).await?;
     assert!(floor.status());
-    check_fees(d, &floor, Movements::default()).await?;
+    let block_gas = check_fees(d, &floor, Movements::default()).await?;
     // EIP-2780 charges 15,000 for a zero-value call. EIP-7976 prices the floor per byte.
     let intrinsic = 15_000 + 16 * calldata.len() as u64;
     let floor_gas = 15_000 + 64 * calldata.len() as u64;
     assert_eq!(floor.gas_used, floor_gas);
+    assert_eq!(block_gas, floor_gas);
     let ordinary = execution_gas(&l2, floor.transaction_hash).await?;
     assert!(ordinary >= intrinsic && floor.gas_used > ordinary);
     eprintln!(

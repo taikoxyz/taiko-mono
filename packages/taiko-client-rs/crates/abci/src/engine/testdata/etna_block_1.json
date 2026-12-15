@@ -1,5 +1,5 @@
 {
-  "source": "alethia-reth 6e20b1d0eb on crates/test-harness/contracts/devnet-genesis.json with --devnet-etna-timestamp 0. Built from the included transfer via engine_forkchoiceUpdatedV3 and engine_getPayloadV5, accepted by engine_newPayloadV4.",
+  "source": "alethia-reth 9e466e203d on crates/test-harness/contracts/devnet-genesis.json with --devnet-etna-timestamp 0. Built from the included transfer via engine_forkchoiceUpdatedV3 and engine_getPayloadV5, accepted by engine_newPayloadV4.",
   "parentBeaconBlockRoot": "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
   "blockValue": "0x137b3b7db800",
   "executionPayload": {

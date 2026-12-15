@@ -7,7 +7,7 @@ and switch deployment remain separate work.
 
 ## Required deployment inputs
 
-Use alethia-reth revision `6e20b1d0eb88c562aa5d22bd921d3a8a8ebaf7bc` or a compatible release.
+Use alethia-reth revision `9e466e203d1d502b0e5856037b81b7558cc6fbba` or a compatible release.
 Unzen uses Osaka and the V2 Engine methods. Etna uses the Amsterdam EVM with
 `forkchoiceUpdatedV3`, `getPayloadV5` and `newPayloadV4`. Run the EL with exactly the client's
 [Etna time](#the-els-etna-time). Existing L2 history and state stay in place.
