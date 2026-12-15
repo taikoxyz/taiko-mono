@@ -101,9 +101,11 @@ The Etna block-production and validation rules are in
   Staking alone adds at most four commits for 300 blocks. Each remaining block is
   bound to those through the headers' `last_block_id` links.
 - **Execution and fees:** the EL executes every listed transaction in order
-  under the Amsterdam EVM rules and the block gas limit. Etna keeps the Osaka
-  header and payload formats with zero `difficulty`.
-  All L2 base fees and tips go to each block's beneficiary.
+  under the Amsterdam EVM rules. Execution gas and state gas each have the full
+  block gas limit. The larger total sets the header’s `gasUsed`. Receipts track
+  the gas charged to senders after refunds and the calldata floor. All L2 base
+  fees and tips go to each block’s beneficiary. Etna keeps the Osaka header
+  and payload formats with zero `difficulty`.
   Landing earns no protocol reward. Proposers can omit transactions indefinitely.
 - **Staking and economic security:** stake is TAIKO bridged to L2 and held by
   `EtnaStaking`, an upgradeable L2 contract the DAO owns. A bond holds one of
