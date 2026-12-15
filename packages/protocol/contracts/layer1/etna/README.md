@@ -61,8 +61,12 @@ L2 and shared, under `contracts/`:
   stock CometBFT would not sign.
 - The staking storage that appendix B does not name (bond records, the key-to-bond lookup, the bond
   count, the seat table, the miss counts, the occupancy bitmap, the last generation, the last full
-  store height, the forfeiture flags and `minStake` at T + 400) follows the named words in the same
-  namespace.
+  store height, the forfeiture flags, `minStake` at T + 400 and `cleanSeats` at T + 401) follows the
+  named words in the same namespace.
+- `cleanSeats` marks the snapshot records that still match their live seats, and a full store
+  rewrites only the others. A seat or stake change clears that seat's bit, and `_authorizeUpgrade`
+  clears every bit, so the first due full store after an upgrade refreshes every power. An upgrade
+  that lowers `nMax` needs a migration for any seats and records outside the new range.
 - `maxBatchBlocks` is in [1, 12,953]. A landing of B blocks carries B − 1 leaves, and 12,953 is the
   largest B whose calldata, with a 4 KiB proof and every byte priced at today's EIP-7623 floor of 40
   gas, fits EIP-7825's 2^24 per-transaction gas cap. The cap is an immutable while the calldata
@@ -186,7 +190,10 @@ writes `gas-reports/layer1-contracts.txt`. `EtnaStakingGas.t.sol` measures each 
 with all 128 seats held, `setMinStake` releasing all 128, and the block-start call with every seat
 penalized, released or both, which must stay below the call's 30,000,000 gas; it records call-frame
 gas before refunds with the test token `TestERC20`, not the production `BridgedTaikoToken`. It also
-checks that the `EtnaStaking` implementation fits EIP-170. `EtnaInboxGas.t.sol` measures landings of 300 and 3,600 blocks,
+checks that the `EtnaStaking` implementation fits EIP-170. Its cold proxy tests bound the proxy's
+distinct storage slots by 14 fixed words plus at most 7 per seat and count the token's slots
+separately. Their 8,000,000 gas threshold is a regression check for these fixtures only. The EL
+frame stays 30,000,000 gas, and both guests need their own measurements. `EtnaInboxGas.t.sol` measures landings of 300 and 3,600 blocks,
 `recover`, `setFallbackKeys` and `init`; the recovery that sets 128 fallback keys and `init` with
 128 keys must fit EIP-7825's 2^24 with `DAO_PATH_EXTRA` (7,250,000) added for the DAO path.
 
