@@ -83,8 +83,8 @@ jobs:
             do not modify files, run builds or tests, commit, push, or open pull requests.
 
             Use `gh pr diff` and `gh pr view` to see the changes, and the Read, Grep and Glob tools to
-            inspect the surrounding code. For protocol (smart contract) changes, start in the
-            `packages/protocol` directory and read its CLAUDE.md for the conventions to review against.
+            inspect the surrounding code. For protocol (smart contract) changes, read the root
+            CLAUDE.md first. It lists the Solidity conventions that CI does not check.
 
             Use top-level comments for the review and inline comments for specific lines. Leave out
             sections that have no relevance, for example testing for a documentation-only change.

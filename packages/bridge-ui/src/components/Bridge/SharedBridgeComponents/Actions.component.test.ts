@@ -129,6 +129,18 @@ describe('the Approve button', () => {
     expect(target.textContent).not.toContain('bridge.permit2_approval.info');
   });
 
+  it('explains that the wallet batch includes the approval', async () => {
+    getTokenApprovalStatus.mockImplementation(async () => {
+      erc20SendPlan.set({ method: 'atomic', reset: false });
+      allApproved.set(true);
+    });
+    await mount();
+
+    expect(approveButton().textContent).toContain('bridge.button.atomic_approval');
+    expect(approveButton().disabled).toBe(true);
+    expect(target.textContent).not.toContain('bridge.permit2_approval.info');
+  });
+
   it('still reads "Approved" for an allowance that was granted', async () => {
     getTokenApprovalStatus.mockImplementation(async () => {
       erc20SendPlan.set({ method: 'sendToken' });

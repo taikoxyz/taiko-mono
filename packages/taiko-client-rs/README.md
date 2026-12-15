@@ -68,6 +68,7 @@ asks the app's private control socket before every signature (see
 | `crates/protocol/`     | Shared helpers: blob coder, mix hash, Etna `extraData`, EIP-4396 base fee                                                         |
 | `crates/rpc/`          | Engine API and JWT helpers                                                                                                        |
 | `crates/test-harness/` | Docker devnet (anvil, alethia-reth, CometBFT)                                                                                     |
+| `docs/`                | Etna handoff, checkpoint import, recovery and conformance                                                                         |
 | `tools/`               | `etna-signer` (the guarded signer, supervisor helpers and `etna-comet-import`, in Go) and `etna-el-import` (the EL import helper) |
 | `script/`              | Maintenance scripts (artifact generation, signer builds)                                                                          |
 | `tests/`               | The integration test entrypoint and the test JWT secret                                                                           |
