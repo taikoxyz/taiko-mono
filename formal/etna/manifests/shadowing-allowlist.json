@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "scope": "Reviewed Etna declarations that make a name, written inside their namespace, resolve to them instead of an existing outer declaration or alias. The audit fails on any unlisted or stale pair.",
+  "entries": [
+    {
+      "declaration": "Etna.Design.Signal.hash",
+      "shadows": "hash",
+      "reason": "SignalService checkpoint hash field; Hashable.hash is never meant inside namespace Signal."
+    },
+    {
+      "declaration": "Etna.Design.PerBlockCommittee.ExtraData.missBitmap",
+      "shadows": "Etna.Design.PerBlockCommittee.missBitmap",
+      "reason": "The extraData field holds the decoded bitmap value. The outer function computes the bitmap from LastCommit."
+    },
+    {
+      "declaration": "Etna.Design.PerBlockGuest.BlockId.hash",
+      "shadows": "hash",
+      "reason": "The block ID field holds the authenticated header hash."
+    }
+  ]
+}

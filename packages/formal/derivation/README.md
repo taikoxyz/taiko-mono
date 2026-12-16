@@ -3,8 +3,9 @@
 This package proves safety properties of an executable Lean model of Taiko's Unzen block
 derivation, as the Go driver (`packages/taiko-client`) and the Rust driver
 (`packages/taiko-client-rs`) implement it today. It pins the specification at revision
-`bfde89097b2ddeb867ecf57c40944123b7b8a20c` in [`spec-coverage.json`](spec-coverage.json).
-The four-second Etna base-fee target, the 29-byte Etna `extraData` with its `missBitmap`, the zero Etna `difficulty` and the zk gas paragraph, which says that Etna does not meter zk gas and leaves the Unzen rule unchanged, in that revision fall under the existing Etna, base-fee and zk gas exclusions.
+`c12c37aba1ae5a369caa69ee36dd943068232d92` in [`spec-coverage.json`](spec-coverage.json).
+The Etna header changes, including the Amsterdam slot number and block access list commitment,
+fall under the existing Etna exclusion. The Unzen derivation rules are unchanged.
 The theorems concern this model; they do not establish equivalence of production clients.
 
 ## Scope

@@ -26,3 +26,6 @@ testdata/derivation_vectors/fork_selection_cases.json
 testdata/derivation_vectors/expected.json
 testdata/zk_gas_vectors/guest-width-vectors.json
 testdata/zk_gas_vectors/meter-vectors.json
+
+# Byte-for-byte output of lake exe etna-vectors, checked by the Etna formal gate.
+testdata/etna_current_conformance/*.json
