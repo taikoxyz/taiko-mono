@@ -191,7 +191,8 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   its candidate-signed parent, and the first block back on the candidate still uses its
   fallback-signed parent. Processing the zero bit resets the count only when the call applies.
 - [`Handover`](EtnaModel/Handover.lean) checks the DAO procedure in RECOV-8-20a and RECOV-8-21.
-  At both checks, no `forfeit` or `setMinStake` authorization may be outstanding.
+  Both checks require a finalized execution or permanent invalidation for every message
+  on every route. No `forfeit` or `setMinStake` authorization may allow another dispatch.
   The latest full store must strictly follow the generation's origin, every forfeiture and
   every seat-releasing `setMinStake`. A store precedes its block's transactions.
   Before scheduling and again before execution the DAO checks the stored candidate and the
@@ -209,7 +210,10 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   that reaching idle requires a candidate commit or all three confirmations for abandonment.
   To abandon, the DAO rules out all pending reductions, confirms the maximum threshold
   is in effect and verifies that fallback keys are signing.
-  The model takes these confirmations as inputs.
+  The model takes these confirmations as inputs. Under COMM-4.3-19, the threshold in
+  block J first affects signers at J + 2. In the [abandonment example](tests/Handover.lean),
+  fallback signs J and its anchor proves the maximum, yet J − 1 already selected a candidate
+  for J + 1. Check that selection before treating fallback signing as restored.
   [Handover tests](tests/Handover.lean) cover both equalities, changes between checks, and
   seats released on opposite sides of a full store. A top-up can restore a seat while the
   candidate still falls short of the threshold. [Recovery tests](tests/Accountability.lean)
@@ -393,17 +397,19 @@ still permit an unbacked token withdrawal through the bridge.
 
 ## Minimum stake and handover
 
-- In the [handover regression](tests/Handover.lean) a raise releases a ready member with 20 units
-  of power. The old snapshot shows 80 of 110 ready. RECOV-8-21 rejects it even when the
-  raise and the full store share a block. The next store meets the stake threshold but fails both power
-  checks. Exactly 60 of 90 ready cannot commit.
+- In the [handover regressions](tests/Handover.lean) a ready member with 20 units of power
+  loses its seat in the full store's block. A minimum raise, voluntary exit and double-sign
+  slash all leave 80 of 110 ready in the stored candidate. The live seats have only 60 of 90
+  ready, so both checks reject the handover even without a DAO release event. If a new key
+  fills the seat at the same stake, its readiness and controller can still change the result.
 - STAKE-4.1-40a allows one outstanding update across governance routes. The
   [L2 delegate](../../packages/protocol/contracts/layer2/governance/DelegateController.sol)
   accepts execution ID zero. The [ledger tests](tests/L2Staking.lean) show why the DAO must
-  serialize updates. Reversing two calls changes the final value. A delayed, retryable or
-  discarded but replayable call remains outstanding until a finalized landing covers execution
-  or the DAO proves execution impossible. The model assumes these facts. It does not prove
-  bridge delivery or DAO compliance.
+  serialize updates. Reversing two calls changes the final value. A timeout, a failed
+  delivery or a replayable execution discarded by recovery leaves a message outstanding.
+  A finalized retry resolves that message alone. The DAO must also rule out dispatch under
+  the same authorization, even if no messages are in flight. The model takes the message
+  inventory and evidence of finality or permanent invalidation as inputs.
 - A successful first block-start call resets misses (RECOV-8-59, LIMIT-12-36). The
   [restart case](tests/L2Staking.lean) shows a discarded raise executing again in that block
   and releasing a seat with zero misses and unchanged principal.
@@ -420,8 +426,7 @@ observed transactions. Later changes to stake or availability can still prevent 
 
 The [switch procedure](../../packages/protocol/docs/etna/SWITCH.md) applies the same checks
 before restoring M after a deferred handover. An anchor can make a message deliverable before
-it executes. The model assumes verified evidence for a landed or permanently impossible
-authorization. An unresolved retry blocks handover even if the bridge has no cancellation path.
+it executes. An unresolved retry blocks handover even if the bridge has no cancellation path.
 
 ## Cut ABI and Keccak assumptions
 
@@ -445,7 +450,7 @@ are inputs to the Lean checks of the outer encoding.
 
 ## Coverage
 
-The clause inventory has 81 partial and 540 deferred clauses. The [rule map](reports/current-rule-coverage.md)
+The clause inventory has 81 partial and 541 deferred clauses. The [rule map](reports/current-rule-coverage.md)
 has 95 partial, 27 supporting and 430 deferred binding rules. It also lists 45 deferred
 assumptions and limitations and 153 retired IDs. A partial edge covers only the stated
 property or constant. Supporting theorems provide checks that fail Rule P or lack a derivation.
@@ -456,8 +461,8 @@ and staking ledger invariants.
 ## Review surface
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
-model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(1,210 at this revision), excluding proofs. `python3 scripts/review_surface.py --check` fails if the
+model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use,
+excluding proofs. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

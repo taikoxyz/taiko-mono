@@ -12,8 +12,9 @@ inductive Kind where
   | forfeit
   deriving DecidableEq
 
-/-- Until a finalized landing covers execution or execution becomes provably impossible,
-even a retry or an execution discarded by recovery is outstanding (STAKE-4.1-40a). -/
+/-- Each message on each route needs finalized evidence of execution or permanent
+invalidation. A timeout, failed delivery or replayable execution discarded by recovery
+leaves the message outstanding (STAKE-4.1-40a). -/
 inductive Status where
   | outstanding
   | landed (height : Nat) (releasedSeat : Bool)
@@ -22,15 +23,19 @@ inductive Status where
 
 structure Authorization where
   kind : Kind
-  status : Status
+  routes : List Status
+  dispatchRuledOut : Bool
+
+/-- Even with no messages in flight the authorization may still permit a fresh dispatch. -/
+def Authorization.resolved (a : Authorization) : Bool :=
+  a.dispatchRuledOut && !a.routes.contains .outstanding
 
 /-- Full stores precede transactions. Every forfeiture requires a later store, even
 a forfeiture of a bond that no longer held a seat. -/
 def Authorization.reflected (store : Nat) (a : Authorization) : Bool :=
-  match a.status with
-  | .outstanding => false
-  | .impossible => true
-  | .landed h released => (a.kind == .setMinStake && !released) || decide (h < store)
+  a.resolved && a.routes.all fun
+    | .landed h released => (a.kind == .setMinStake && !released) || decide (h < store)
+    | _ => true
 
 /-- The adapter supplies staking state at one committed L2 block, the authorization history
 across all delivery routes (including execution ID zero) and verified information for each key.
@@ -82,7 +87,7 @@ def advance (rules : Rules) (originHeight : Nat) (phase : Phase) : Action → Op
       if phase == .scheduled && check rules originHeight o then some .lowered else none
   | .issue kind earlier =>
       if phase == .idle && (kind == .forfeit ||
-          earlier.all fun a ↦ a.kind != .setMinStake || a.status != .outstanding) then
+          earlier.all fun a ↦ a.kind != .setMinStake || a.resolved) then
         some .idle
       else none
   | .candidateCommit => if phase == .lowered then some .idle else none

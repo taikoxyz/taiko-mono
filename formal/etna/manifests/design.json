@@ -1446,9 +1446,9 @@
     {
       "module": "EtnaProofs.Handover",
       "declaration": "Etna.Design.Handover.handover_checks",
-      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {scheduling execution : Option Observation}\n    (allowed : mayLowerThreshold rules origin scheduling execution = true)\n    {atCheck : Option Observation} (which : atCheck = scheduling ∨ atCheck = execution),\n    atCheck.isSome = true ∧ ∀ o, atCheck = some o →\n      origin < o.state.snapshot.lastFullStoreHeight ∧\n      (∀ a ∈ o.authorizations, a.status ≠ .outstanding ∧\n        ∀ h released, a.status = .landed h released → (a.kind = .forfeit ∨ released = true) →\n          h < o.state.snapshot.lastFullStoreHeight) ∧\n      ∀ snapshot ∈ [o.state.snapshot, L2Staking.buildSnapshot o.state o.state.snapshot.height],\n      ∃ members, PerBlockCommittee.candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧\n      2 * PerBlockGuest.votingPower members < 3 * PerBlockGuest.votingPower (members.filter fun m ↦ o.ready m.key) ∧\n      (∀ m ∈ members, 3 * PerBlockGuest.votingPower (members.filter fun n ↦\n        o.controller n.key == o.controller m.key) < PerBlockGuest.votingPower members) ∧\n      4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length",
+      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {scheduling execution : Option Observation}\n    (allowed : mayLowerThreshold rules origin scheduling execution = true)\n    {atCheck : Option Observation} (which : atCheck = scheduling ∨ atCheck = execution),\n    atCheck.isSome = true ∧ ∀ o, atCheck = some o →\n      origin < o.state.snapshot.lastFullStoreHeight ∧\n      (∀ a ∈ o.authorizations, a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes ∧\n        ∀ h released, .landed h released ∈ a.routes → (a.kind = .forfeit ∨ released = true) →\n          h < o.state.snapshot.lastFullStoreHeight) ∧\n      ∀ snapshot ∈ [o.state.snapshot, L2Staking.buildSnapshot o.state o.state.snapshot.height],\n      ∃ members, PerBlockCommittee.candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧\n      2 * PerBlockGuest.votingPower members < 3 * PerBlockGuest.votingPower (members.filter fun m ↦ o.ready m.key) ∧\n      (∀ m ∈ members, 3 * PerBlockGuest.votingPower (members.filter fun n ↦\n        o.controller n.key == o.controller m.key) < PerBlockGuest.votingPower members) ∧\n      4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length",
       "assumptions": [
-        "Complete cross-route authorization history, finalized executions and proof of permanent non-executability are verified inputs. The DAO supplies the latest committed staking state, readiness and control for both sets of keys."
+        "The adapter verifies the complete history of authorizations and messages across routes, finalized execution or permanent invalidation, and whether fresh dispatch is possible. The DAO supplies the latest committed staking state, readiness and control for both sets of keys."
       ],
       "bridge_level": "spec-proved",
       "role": "property",
@@ -1457,19 +1457,19 @@
         "CURRENT_EN-a0444de0a05cfeab",
         "CURRENT_EN-a27c755fd9d7900a"
       ],
-      "scope": "Both checks exclude outstanding authorizations and require a full store after the origin, every forfeiture and each seat-releasing raise. Stored and live power must each pass strict quorum and concentration checks with at least four controllers."
+      "scope": "At both checks every message has resolved and fresh dispatch is ruled out. The full store follows the origin, every forfeiture and each seat-releasing raise. Stored and live power each meet strict readiness and concentration bounds with at least four controllers."
     },
     {
       "module": "EtnaProofs.Handover",
       "declaration": "Etna.Design.Handover.issue_requires_clear",
-      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase next : Phase}\n    {kind : Kind} {earlier : List Authorization}\n    (allowed : advance rules origin phase (.issue kind earlier) = some next),\n    phase = .idle ∧ next = .idle ∧\n    (kind = .setMinStake → ∀ a ∈ earlier, a.kind = .setMinStake → a.status ≠ .outstanding)",
+      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase next : Phase}\n    {kind : Kind} {earlier : List Authorization}\n    (allowed : advance rules origin phase (.issue kind earlier) = some next),\n    phase = .idle ∧ next = .idle ∧\n    (kind = .setMinStake → ∀ a ∈ earlier, a.kind = .setMinStake →\n      a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes)",
       "assumptions": [
-        "Complete cross-route authorization history, finalized executions and proof of permanent non-executability are verified inputs. The DAO supplies the latest full store, readiness and control."
+        "The adapter verifies the complete history of authorizations and messages across routes, finalized execution or permanent invalidation, and whether fresh dispatch is possible."
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
       "sources": ["CURRENT_EN-a27c755fd9d7900a", "CURRENT_EN-e2dee2f51f506f4f"],
-      "scope": "A new minimum update requires an idle handover and no outstanding earlier update. The freeze also blocks a new forfeiture."
+      "scope": "A new minimum update requires an idle handover, no outstanding messages on any earlier minimum update and no way to dispatch one again. The freeze also blocks a new forfeiture."
     },
     {
       "module": "EtnaProofs.Handover",

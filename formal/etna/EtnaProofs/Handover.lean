@@ -74,8 +74,8 @@ theorem handover_checks {rules : Rules} {origin : Nat} {scheduling execution : O
     {atCheck : Option Observation} (which : atCheck = scheduling ∨ atCheck = execution) :
     atCheck.isSome = true ∧ ∀ o, atCheck = some o →
       origin < o.state.snapshot.lastFullStoreHeight ∧
-      (∀ a ∈ o.authorizations, a.status ≠ .outstanding ∧
-        ∀ h released, a.status = .landed h released → (a.kind = .forfeit ∨ released = true) →
+      (∀ a ∈ o.authorizations, a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes ∧
+        ∀ h released, .landed h released ∈ a.routes → (a.kind = .forfeit ∨ released = true) →
           h < o.state.snapshot.lastFullStoreHeight) ∧
       ∀ snapshot ∈ [o.state.snapshot, L2Staking.buildSnapshot o.state o.state.snapshot.height],
       ∃ members, candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧
@@ -99,13 +99,13 @@ theorem handover_checks {rules : Rules} {origin : Nat} {scheduling execution : O
     refine ⟨fresh, ?_, ?_⟩
     · intro a ha
       have ok := history a ha
-      constructor
-      · intro pending
-        simp [Authorization.reflected, pending] at ok
-      · intro h released landed effect
-        rcases effect with isForfeit | rfl
-        · simpa [Authorization.reflected, landed, isForfeit] using ok
-        · simpa [Authorization.reflected, landed] using ok
+      simp [Authorization.reflected, Authorization.resolved, List.all_eq_true] at ok
+      refine ⟨ok.1.1, ok.1.2, ?_⟩
+      intro h released landed effect
+      have recorded := ok.2 _ landed
+      rcases effect with isForfeit | rfl
+      · simpa [isForfeit] using recorded
+      · simpa using recorded
     · intro snapshot hs
       have candidate := candidates snapshot hs
       cases read : candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats with
@@ -122,16 +122,17 @@ theorem issue_requires_clear {rules : Rules} {origin : Nat} {phase next : Phase}
     {kind : Kind} {earlier : List Authorization}
     (allowed : advance rules origin phase (.issue kind earlier) = some next) :
     phase = .idle ∧ next = .idle ∧
-    (kind = .setMinStake → ∀ a ∈ earlier, a.kind = .setMinStake → a.status ≠ .outstanding) := by
+    (kind = .setMinStake → ∀ a ∈ earlier, a.kind = .setMinStake →
+      a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes) := by
   simp only [advance] at allowed
   split at allowed
   next ok =>
     simp only [Bool.and_eq_true, beq_iff_eq] at ok
     refine ⟨ok.1, (Option.some.inj allowed).symm, ?_⟩
-    intro update a ha same pending
+    intro update a ha same
     have clear := ok.2
     simp [update, List.all_eq_true] at clear
-    simpa [same, pending] using clear a ha
+    simpa [same, Authorization.resolved] using clear a ha
   next => contradiction
 
 /-- Once scheduling succeeds, even a sequence of successful actions cannot reopen
