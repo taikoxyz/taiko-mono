@@ -1272,30 +1272,6 @@
       "scope": "A valid commit must include positive signed power from every group with at least a third of the voting power at that height. Previously cast votes can count. ABCI waits and retries are outside this result."
     },
     {
-      "module": "EtnaProofs.Handover",
-      "declaration": "Etna.Design.Handover.powerChecks_minimum_size",
-      "type": "∀ {members : List Etna.Design.PerBlockCommittee.Member}\n  {ready : Etna.Design.Hash → Bool} {controller : Etna.Design.Hash → Nat},\n  Etna.Design.Handover.powerChecks members ready controller = Bool.true → 4 ≤ members.length",
-      "assumptions": [
-        "The adapter identifies the controller of each registered key and whether that key is ready to sign."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": ["CURRENT_EN-a0444de0a05cfeab", "CURRENT_EN-45bc61ea93f11cd2"],
-      "scope": "The DAO power checks require at least four candidate members. This is a necessary condition for the operator to lower the threshold after recovery."
-    },
-    {
-      "module": "EtnaProofs.Handover",
-      "declaration": "Etna.Design.Handover.powerChecks_minimum_controllers",
-      "type": "∀ {members : List Etna.Design.PerBlockCommittee.Member}\n  {ready : Etna.Design.Hash → Bool} {controller : Etna.Design.Hash → Nat},\n  Etna.Design.Handover.powerChecks members ready controller = Bool.true →\n    4 ≤ (List.map (fun m => controller m.key) members).eraseDups.length",
-      "assumptions": [
-        "The adapter identifies the controller of each registered key and whether that key is ready to sign."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": ["CURRENT_EN-a0444de0a05cfeab", "CURRENT_EN-45bc61ea93f11cd2"],
-      "scope": "The strict concentration check requires at least four distinct controllers across all candidate keys. It does not establish their real-world identities."
-    },
-    {
       "module": "EtnaProofs.L2Staking",
       "declaration": "Etna.Design.L2Staking.initialize_min_stake",
       "type": "∀ (config : Config) (genesis : Bool),\n    initializeStaking config genesis =\n      if config.vpUnit ≤ config.minStake ∧ config.minStake < limit256 then\n        some {\n          state := { config, seats := Array.replicate config.nMax none,\n                     minStake := config.minStake }\n          minStakeEvents := if genesis then [] else [.minStakeUpdated config.minStake] }\n      else none",
@@ -1366,54 +1342,6 @@
       "scope": "From a validated configuration every reachable live minimum is a uint256 at least vp_unit."
     },
     {
-      "module": "EtnaProofs.Gas",
-      "declaration": "Etna.Design.Gas.block_accounting",
-      "type": "∀ {gasLimit baseFee : Nat} {call : SystemCall} {txs : List Tx}\n    {result : Result} (ok : block gasLimit baseFee call txs = some result),\n    result.totals.gasUsed ≤ gasLimit ∧\n    result.totals.gasUsed = max (txs.map Tx.execution).sum (txs.map Tx.state).sum ∧\n    result.totals.blockValue = (txs.map fun tx ↦ tx.charged * (baseFee + tx.tip)).sum ∧\n    result.receipts.length = txs.length ∧\n    ∀ i, i < txs.length →\n      result.receipts[i]? = some (((txs.take (i + 1)).map Tx.charged).sum)",
-      "assumptions": [
-        "The EL supplies transaction meters, capped refunds, effective tips and system call costs. EVM metering and execution are external."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": ["CURRENT_EN-364adfdd4841e150"],
-      "scope": "Each accepted block bounds both gas totals, uses their maximum in the header and accumulates fees and receipt gas over the entire transaction list."
-    },
-    {
-      "module": "EtnaProofs.Gas",
-      "declaration": "Etna.Design.Gas.block_rejects_overrun",
-      "type": "∀ {gasLimit baseFee : Nat} {call : SystemCall}\n    {before after : List Tx} {tx : Tx}\n    (over : gasLimit < (before.map Tx.execution).sum + min tx.limit (2^24) ∨\n      gasLimit < (before.map Tx.state).sum + tx.limit),\n    block gasLimit baseFee call (before ++ tx :: after) = none",
-      "assumptions": [
-        "The EL supplies transaction meters, capped refunds, effective tips and system call costs. EVM metering and execution are external."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": ["CURRENT_EN-364adfdd4841e150", "CURRENT_EN-2f018fa331938e3e"],
-      "scope": "Failure of either admission check at any position rejects the block."
-    },
-    {
-      "module": "EtnaProofs.Gas",
-      "declaration": "Etna.Design.Gas.system_call_independent",
-      "type": "∀ {gasLimit baseFee : Nat} {call : SystemCall} {txs : List Tx}\n    {result : Result} (ok : block gasLimit baseFee call txs = some result) (other : SystemCall),\n    block gasLimit baseFee other txs = some\n      { result with\n        systemSucceeded := other.returned &&\n          decide (other.execution + other.state ≤ 40000000) }",
-      "assumptions": [
-        "The EL supplies transaction meters, capped refunds, effective tips and system call costs. EVM metering and execution are external."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "supporting",
-      "sources": ["CURRENT_EN-868047212a02644f"],
-      "scope": "Changing the system call cost or outcome leaves gas totals, fees and receipts unchanged for fixed transaction meters."
-    },
-    {
-      "module": "EtnaProofs.Gas",
-      "declaration": "Etna.Design.Gas.next_base_fee_bounds",
-      "type": "∀ (chainId grandparentTime : Nat) (p : Parent),\n    let fee := nextBaseFee chainId grandparentTime p\n    (p.height = 0 → fee = 25000000) ∧\n    (if chainId = 167000 then 10000000 else 5000000) ≤ fee ∧ fee ≤ 1000000000",
-      "assumptions": [
-        "The EL supplies transaction meters, capped refunds, effective tips and system call costs. EVM metering and execution are external."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "supporting",
-      "sources": ["CURRENT_EN-d794fbdb42671c91", "CURRENT_EN-3fb3989a1476c07e"],
-      "scope": "The first block uses 0.025 gwei. All computed fees respect the chain minimum and 1 gwei ceiling."
-    },
-    {
       "module": "EtnaProofs.Encoding",
       "declaration": "Etna.Design.Encoding.min_stake_encoding",
       "type": "∀ {value : Nat} (fits : value < limit256),\n    (setMinStakeCalldata value).length = 36 ∧\n    (setMinStakeCalldata value).take 4 = [0x8c, 0x80, 0xfd, 0x90] ∧\n    (setMinStakeCalldata value).drop 4 = (minStakeUpdatedLog value).2 ∧\n    (minStakeUpdatedLog value).1 =\n      [0x47ab46f2c8d4258304a2f5551c1cbdb6981be49631365d1ba7191288a73f39ef] ∧\n    readBE (minStakeUpdatedLog value).2 = value",
@@ -1442,106 +1370,6 @@
         "CURRENT_EN-08d993d5e8deda81"
       ],
       "scope": "Each previously seated bond has a release event exactly when its stake is below the new minimum. Its live lookup agrees, and lowering the minimum preserves every occupied seat."
-    },
-    {
-      "module": "EtnaProofs.Handover",
-      "declaration": "Etna.Design.Handover.handover_checks",
-      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {scheduling execution : Option Observation}\n    (allowed : mayLowerThreshold rules origin scheduling execution = true)\n    {atCheck : Option Observation} (which : atCheck = scheduling ∨ atCheck = execution),\n    atCheck.isSome = true ∧ ∀ o, atCheck = some o →\n      origin < o.state.snapshot.lastFullStoreHeight ∧\n      (∀ a ∈ o.authorizations, a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes ∧\n        ∀ h released, .landed h released ∈ a.routes → (a.calls.all Change.isUpdate = false ∨ released = true) →\n          h < o.state.snapshot.lastFullStoreHeight) ∧\n      ∀ snapshot ∈ [o.state.snapshot, L2Staking.buildSnapshot o.state o.state.snapshot.height],\n      ∃ members, PerBlockCommittee.candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧\n      2 * PerBlockGuest.votingPower members < 3 * PerBlockGuest.votingPower (members.filter fun m ↦ o.ready m.key) ∧\n      (∀ m ∈ members, 3 * PerBlockGuest.votingPower (members.filter fun n ↦\n        o.controller n.key == o.controller m.key) < PerBlockGuest.votingPower members) ∧\n      4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length",
-      "assumptions": [
-        "The adapter verifies all authorizations, messages across routes, finalized execution or permanent invalidation, and whether fresh dispatch is possible. It supplies current staking state, readiness, common control and confirmation of the active threshold and signing set. The DAO supplies the latest committed staking state, readiness and control for both sets of keys."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": [
-        "CURRENT_EN-45bc61ea93f11cd2",
-        "CURRENT_EN-a0444de0a05cfeab",
-        "CURRENT_EN-0e8c410627cada1b"
-      ],
-      "scope": "At both checks every message has resolved and fresh dispatch is ruled out. The full store follows the origin, every forfeiture and each seat-releasing raise. Stored and live power each meet strict readiness and concentration bounds with at least four controllers."
-    },
-    {
-      "module": "EtnaProofs.Handover",
-      "declaration": "Etna.Design.Handover.issue_requires_clear",
-      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase next : Phase}\n    {request : Request} (allowed : advance rules origin phase (.issue request) = some next),\n    phase = .idle ∧ next = .idle ∧\n    (request.calls.any Change.isUpdate = true →\n      ∀ a ∈ request.observation.authorizations, a.calls.any Change.isUpdate = true →\n        a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes) ∧\n    (request.hasRelease = true →\n      (request.maximumInEffect = true ∧ request.fallbackSigning = true) ∨\n      ∀ s ∈ request.outcomes, passes rules request.observation\n        (L2Staking.buildSnapshot s request.observation.state.snapshot.height) = true)",
-      "assumptions": [
-        "The adapter verifies all authorizations, messages across routes, finalized execution or permanent invalidation, and whether fresh dispatch is possible. It supplies current staking state, readiness, common control and confirmation of the active threshold and signing set. It groups successful staking calls by atomic delivery and lists every outstanding batch."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "supporting",
-      "sources": [
-        "CURRENT_EN-0e8c410627cada1b",
-        "CURRENT_EN-45bc61ea93f11cd2",
-        "CURRENT_EN-f3a027c4655957b0"
-      ],
-      "scope": "The freeze blocks all requests. An earlier unresolved minimum update excludes a new one. Raising the minimum or forfeiting a bond requires both power checks on every modeled store outcome unless the maximum threshold and fallback signing are confirmed."
-    },
-    {
-      "module": "EtnaProofs.Handover",
-      "declaration": "Etna.Design.Handover.delivery_prefix_power",
-      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase next : Phase}\n    {request : Request} {delivered remaining : List (List Change)}\n    (allowed : advance rules origin phase (.issue request) = some next)\n    (release : request.hasRelease = true) (nonempty : delivered ≠ [])\n    (order : (request.calls :: request.observation.authorizations.filterMap fun a ↦\n      if a.resolved then none else some a.calls).Perm (delivered ++ remaining)),\n    (request.maximumInEffect = true ∧ request.fallbackSigning = true) ∨\n    let o := request.observation\n    let state := delivered.flatten.foldl project o.state\n    let snapshot := L2Staking.buildSnapshot state o.state.snapshot.height\n    snapshot ∈ request.projectedStores ∧\n    ∃ members, PerBlockCommittee.candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧\n    2 * PerBlockGuest.votingPower members < 3 * PerBlockGuest.votingPower (members.filter fun m ↦ o.ready m.key) ∧\n    (∀ m ∈ members, 3 * PerBlockGuest.votingPower (members.filter fun n ↦\n      o.controller n.key == o.controller m.key) < PerBlockGuest.votingPower members) ∧\n    4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length",
-      "assumptions": [
-        "The adapter supplies the latest committed staking state, the complete list of unresolved atomic batches with calls in execution order, verified readiness and common control, and confirmation of the maximum L2 threshold and fallback signing. Projections cover successful seat effects without intervening changes."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": ["CURRENT_EN-0e8c410627cada1b", "CURRENT_EN-f3a027c4655957b0"],
-      "scope": "For an approved raise or forfeiture outside confirmed forced fallback, any nonempty prefix of any permutation of proposed and unresolved batches yields a projected store with strict quorum, strict concentration and at least four controllers. Atomic batches remain intact. Actual delivery and relayer behavior are external."
-    },
-    {
-      "module": "EtnaProofs.Handover",
-      "declaration": "Etna.Design.Handover.raise_execution_power",
-      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase next : Phase}\n    {value : Nat} {o : Observation} {maximum fallback : Bool}\n    {adapters : L2Staking.Adapters} {ctx : L2Staking.Context} {result : L2Staking.Result}\n    (allowed : advance rules origin phase (.issue ⟨[.setMinStake value], o, maximum, fallback⟩) = some next)\n    (raise : o.state.minStake < value)\n    (executed : L2Staking.execute o.state adapters ctx (.setMinStake value) = some result),\n    (maximum = true ∧ fallback = true) ∨\n    let snapshot := L2Staking.buildSnapshot result.state o.state.snapshot.height\n    ∃ members, PerBlockCommittee.candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧\n    2 * PerBlockGuest.votingPower members < 3 * PerBlockGuest.votingPower (members.filter fun m ↦ o.ready m.key) ∧\n    (∀ m ∈ members, 3 * PerBlockGuest.votingPower (members.filter fun n ↦\n      o.controller n.key == o.controller m.key) < PerBlockGuest.votingPower members) ∧\n    4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length",
-      "assumptions": [
-        "The DAO supplies the committed L2 staking state, verified readiness and common control, and confirmation of the L2 threshold and fallback signatures. The successful staking call starts from that same state."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": ["CURRENT_EN-0e8c410627cada1b"],
-      "scope": "Unless both forced fallback conditions hold, a single approved raise executed on the checked state leaves more than two thirds ready and less than one third per party with at least four controllers. Other calls, delivery and later changes to readiness are outside this result."
-    },
-    {
-      "module": "EtnaProofs.Handover",
-      "declaration": "Etna.Design.Handover.freeze_until_commit_or_abandon",
-      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase : Phase}\n    {actions : List Action} (locked : phase ≠ .idle)\n    (done : actions.foldlM (advance rules origin) phase = some .idle),\n    .candidateCommit ∈ actions ∨ .abandon true true true ∈ actions",
-      "assumptions": [
-        "Candidate commitment, absence of pending reductions, the maximum threshold and fallback signing are decoded observations."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": ["CURRENT_EN-45bc61ea93f11cd2", "CURRENT_EN-a0444de0a05cfeab"],
-      "scope": "Every accepted sequence from a frozen phase back to idle contains a candidate commit or an abandonment with all three confirmations."
-    },
-    {
-      "module": "EtnaProofs.Amsterdam",
-      "declaration": "Etna.Design.Amsterdam.access_indices",
-      "type": "∀ (r : Replay),\n    r.trace.length = r.executed.length + 1 ∧\n    r.trace[0]? = some r.systemAccesses ∧\n    ∀ i : Nat, r.trace[i + 1]? = r.executed[i]?.map Executed.accesses",
-      "assumptions": [
-        "The execution adapter supplies all system and transaction accesses."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "supporting",
-      "sources": ["CURRENT_EN-4cebb29a876f9a1f"],
-      "scope": "Index zero holds block-start accesses, transaction i occupies index i + 1 and the trace has no post-transaction group."
-    },
-    {
-      "module": "EtnaProofs.Amsterdam",
-      "declaration": "Etna.Design.Amsterdam.validated_payload",
-      "type": "∀ {e : Engine} {parent : Parent} {gasLimit : Nat} {signed : Block}\n    {result : Gas.Result} (ok : validate e parent gasLimit signed = some result),\n    signed.header.number = parent.height + 1 ∧\n    signed.header.slotNumber = signed.header.number ∧\n    signed.header.parentHash = parent.blockHash ∧\n    signed.header.gasLimit = gasLimit ∧\n    signed.header.difficulty = 0 ∧\n    blockBytes e.headerBytes signed ≤ 124000 ∧\n    result.receipts.length = signed.transactions.length ∧\n    signed.header.gasUsed ≤ gasLimit ∧\n    ∃ r, e.getPayloadV6 ⟨parent.height + 1, gasLimit⟩ signed.transactions = some r ∧\n      r.header = signed.header ∧\n      r.executed.map Executed.transaction = signed.transactions ∧\n      (e.canonical r.trace).items ≤ gasLimit / 2000 ∧\n      r.accessListRlp = (e.canonical r.trace).rlp ∧\n      e.keccak (e.canonical r.trace).rlp = signed.header.blockAccessListHash ∧\n      e.newPayloadV5 signed r.accessListRlp = true",
-      "assumptions": [
-        "The EL supplies decoded replay, gas meters and import verdict. Canonical block access list encoding and item count, header RLP size and hashing are adapters."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": [
-        "CURRENT_EN-4cebb29a876f9a1f",
-        "CURRENT_EN-b4ad27e7edfa99ea",
-        "CURRENT_EN-8afb2bd8b838dec2",
-        "CURRENT_EN-770e6a7a56703c06",
-        "CURRENT_EN-2f018fa331938e3e",
-        "CURRENT_EN-f0ea92a9a234e766",
-        "CURRENT_EN-3fb3989a1476c07e"
-      ],
-      "scope": "An accepted block binds the absolute slot, parent and signed transaction sequence to the replay. Both the 124,000-byte item bound and the block-wide access limit hold even on staking failure."
     }
   ]
 }

@@ -1,5 +1,4 @@
 import EtnaProofs.Accountability
-import EtnaModel.Handover
 
 namespace Etna.AccountabilityRegression
 open Etna.Design Etna.Design.PerBlockCommittee Etna.Design.PerBlockGuest
@@ -365,8 +364,6 @@ private def recovered (state : L2Staking.State) : L2Staking.State :=
 
 -- RECOV-8-21.p. The generation starts at 129 and no forfeiture is needed.
 private def atRecovery := recovered afterSlash
-private def observation (s : L2Staking.State) : Handover.Observation :=
-  ⟨s, [], fun _ ↦ true, id⟩
 
 example : decision stakingRules 128 (L2StakingProtocol.snapshotWords afterSlash.snapshot)
       anchor [a] = some beforeHalt ∧
@@ -375,10 +372,7 @@ example : decision stakingRules 128 (L2StakingProtocol.snapshotWords afterSlash.
     L2Staking.execute atRecovery adapters ⟨130, 230, config.dao, false⟩
       (.forfeit 0 777 300) = none ∧
     usableCandidate stakingRules 130 unit (L2StakingProtocol.snapshotWords atRecovery.snapshot) =
-      some remaining ∧
-    Handover.check stakingRules 129 (some (observation afterSlash)) = false ∧
-    Handover.mayLowerThreshold stakingRules 129 (some (observation atRecovery))
-      (some (observation atRecovery)) = true := by decide +kernel
+      some remaining := by decide +kernel
 
 -- RECOV-8-21.r. A 25% forfeiture at or below c leaves a positive balance,
 -- but the lifetime flag rules out a second call even for a different incident.

@@ -10,7 +10,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 | Type       | Count | partial | supporting | deferred | design-pending | retired |
 | ---------- | ----: | ------: | ---------: | -------: | -------------: | ------: |
-| rule       |   552 |      96 |         27 |      429 |              0 |       0 |
+| rule       |   552 |      85 |         25 |      442 |              0 |       0 |
 | limitation |    35 |       0 |          0 |       35 |              0 |       0 |
 | assumption |    10 |       0 |          0 |       10 |              0 |       0 |
 | retired    |   153 |       0 |          0 |        0 |              0 |     153 |
@@ -19,17 +19,17 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 | Family | Rules | partial | supporting | deferred | design-pending | retired |
 | ------ | ----: | ------: | ---------: | -------: | -------------: | ------: |
-| RECOV  |    99 |      12 |          4 |       83 |              0 |       0 |
-| ENC    |    59 |      10 |          1 |       48 |              0 |       0 |
+| RECOV  |    99 |      11 |          4 |       84 |              0 |       0 |
+| ENC    |    59 |       9 |          0 |       50 |              0 |       0 |
 | START  |    50 |       2 |          2 |       46 |              0 |       0 |
-| CONS   |    48 |      14 |          1 |       33 |              0 |       0 |
+| CONS   |    48 |       6 |          0 |       42 |              0 |       0 |
 | PROOF  |    46 |      11 |          3 |       32 |              0 |       0 |
 | STAKE  |    45 |      19 |          4 |       22 |              0 |       0 |
 | DATA   |    30 |       0 |          0 |       30 |              0 |       0 |
 | STOR   |    28 |       4 |          2 |       22 |              0 |       0 |
 | SYNC   |    28 |       0 |          0 |       28 |              0 |       0 |
 | PARAM  |    25 |       1 |          0 |       24 |              0 |       0 |
-| FORF   |    20 |       5 |          1 |       14 |              0 |       0 |
+| FORF   |    20 |       4 |          1 |       15 |              0 |       0 |
 | COMM   |    17 |      11 |          2 |        4 |              0 |       0 |
 | LAND   |    15 |       4 |          6 |        5 |              0 |       0 |
 | BACKP  |    14 |       2 |          1 |       11 |              0 |       0 |
@@ -65,21 +65,21 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | CONS-3.1-8     | rule       | deferred   | CURRENT_EN-3bf6e68ffb0f73c6 |      2 |                                                                                                           |
 | CONS-3.1-9     | rule       | deferred   | CURRENT_EN-3bf6e68ffb0f73c6 |      2 |                                                                                                           |
 | CONS-3.1-10    | rule       | deferred   | CURRENT_EN-d1e4f8c712278fc8 |      1 |                                                                                                           |
-| CONS-3.1-11    | rule       | partial    | CURRENT_EN-4cebb29a876f9a1f |      1 | `access_indices`, `validated_payload`                                                                     |
-| CONS-3.1-16    | rule       | partial    | CURRENT_EN-364adfdd4841e150 |      1 | `block_accounting`, `block_rejects_overrun`                                                               |
+| CONS-3.1-11    | rule       | deferred   | CURRENT_EN-4cebb29a876f9a1f |      1 |                                                                                                           |
+| CONS-3.1-16    | rule       | deferred   | CURRENT_EN-364adfdd4841e150 |      1 |                                                                                                           |
 | CONS-3.2-1     | rule       | deferred   | CURRENT_EN-0445ab24726c4ed6 |      1 |                                                                                                           |
-| CONS-3.2-2     | rule       | partial    | CURRENT_EN-b4ad27e7edfa99ea |      1 | `validated_payload`                                                                                       |
+| CONS-3.2-2     | rule       | deferred   | CURRENT_EN-b4ad27e7edfa99ea |      1 |                                                                                                           |
 | CONS-3.2-3     | rule       | deferred   | CURRENT_EN-f5b810144f31f649 |      1 |                                                                                                           |
 | CONS-3.2-4     | rule       | deferred   | CURRENT_EN-4d1c581f8980cdc9 |      1 |                                                                                                           |
 | CONS-3.2-5     | rule       | partial    | CURRENT_EN-d0d30d5fb26d0f06 |      1 | `decodeExtraData_iff`                                                                                     |
 | CONS-3.2-6     | rule       | deferred   | CURRENT_EN-c8ae3732c0a10efe |      1 |                                                                                                           |
-| CONS-3.2-7     | rule       | partial    | CURRENT_EN-8afb2bd8b838dec2 |      1 | `validated_payload`                                                                                       |
-| CONS-3.2-8     | rule       | supporting | CURRENT_EN-d794fbdb42671c91 |      1 | `next_base_fee_bounds`                                                                                    |
+| CONS-3.2-7     | rule       | deferred   | CURRENT_EN-8afb2bd8b838dec2 |      1 |                                                                                                           |
+| CONS-3.2-8     | rule       | deferred   | CURRENT_EN-d794fbdb42671c91 |      1 |                                                                                                           |
 | CONS-3.2-9     | rule       | deferred   | CURRENT_EN-d632a26216849dc2 |      1 |                                                                                                           |
 | CONS-3.2-10    | rule       | deferred   | CURRENT_EN-2f69f5f6278bd0df |      1 |                                                                                                           |
-| CONS-3.2-11    | rule       | partial    | CURRENT_EN-770e6a7a56703c06 |      2 | `validated_payload`                                                                                       |
+| CONS-3.2-11    | rule       | deferred   | CURRENT_EN-770e6a7a56703c06 |      2 |                                                                                                           |
 | CONS-3.2-12    | rule       | deferred   | CURRENT_EN-770e6a7a56703c06 |      2 |                                                                                                           |
-| CONS-3.2-13    | rule       | partial    | CURRENT_EN-868047212a02644f |      1 | `system_call_independent`, `blockStart_reads_header`, `node_signs_4_3`                                    |
+| CONS-3.2-13    | rule       | partial    | CURRENT_EN-868047212a02644f |      1 | `blockStart_reads_header`, `node_signs_4_3`                                                               |
 | CONS-3.3-1     | rule       | deferred   | CURRENT_EN-6767ad07fa85026a |      3 |                                                                                                           |
 | CONS-3.3-2     | rule       | deferred   | CURRENT_EN-6767ad07fa85026a |      3 |                                                                                                           |
 | CONS-3.3-3a    | rule       | deferred   | CURRENT_EN-6767ad07fa85026a |      3 |                                                                                                           |
@@ -95,11 +95,11 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | CONS-3.4-6     | rule       | deferred   | CURRENT_EN-8d1801078c3862d8 |      1 |                                                                                                           |
 | CONS-3.4-7a    | rule       | partial    | CURRENT_EN-55689b4d3597ab32 |      1 | `blockStart_reads_header`, `missBitmap_bit_iff`, `missBitmap_first` +1                                    |
 | CONS-3.4-8     | rule       | deferred   | CURRENT_EN-4af3b6672df1825f |      1 |                                                                                                           |
-| CONS-3.4-10    | rule       | partial    | CURRENT_EN-2f018fa331938e3e |      2 | `validated_payload`                                                                                       |
-| CONS-3.4-11    | rule       | partial    | CURRENT_EN-2f018fa331938e3e |      2 | `validated_payload`, `block_rejects_overrun`                                                              |
+| CONS-3.4-10    | rule       | deferred   | CURRENT_EN-2f018fa331938e3e |      2 |                                                                                                           |
+| CONS-3.4-11    | rule       | deferred   | CURRENT_EN-2f018fa331938e3e |      2 |                                                                                                           |
 | CONS-3.4-11a   | rule       | deferred   | CURRENT_EN-7bc8d5003506136e |      1 |                                                                                                           |
 | CONS-3.4-12    | rule       | deferred   | CURRENT_EN-fe7f4333f3359d3e |      1 |                                                                                                           |
-| CONS-3.4-13    | rule       | partial    | CURRENT_EN-f0ea92a9a234e766 |      2 | `validated_payload`                                                                                       |
+| CONS-3.4-13    | rule       | deferred   | CURRENT_EN-f0ea92a9a234e766 |      2 |                                                                                                           |
 | CONS-3.4-14    | rule       | deferred   | CURRENT_EN-f0ea92a9a234e766 |      2 |                                                                                                           |
 | CONS-3.4-15    | rule       | deferred   | CURRENT_EN-f9b988bcce12a63d |      1 |                                                                                                           |
 | CONS-3.4-16    | rule       | deferred   | CURRENT_EN-7ab8ce5e5e436ceb |      1 |                                                                                                           |
@@ -140,7 +140,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STAKE-4.1-37   | rule       | deferred   | CURRENT_EN-092cbf692055a370 |      1 |                                                                                                           |
 | STAKE-4.1-37a  | rule       | deferred   | CURRENT_EN-f02cd442be90ead3 |      1 |                                                                                                           |
 | STAKE-4.1-40   | rule       | supporting | CURRENT_EN-29546a37c656c078 |      1 | `execute_set_min_stake`                                                                                   |
-| STAKE-4.1-40a  | rule       | partial    | CURRENT_EN-0e8c410627cada1b |      1 | `delivery_prefix_power`, `handover_checks`, `issue_requires_clear` +6                                     |
+| STAKE-4.1-40a  | rule       | partial    | CURRENT_EN-0e8c410627cada1b |      1 | `execute_set_min_stake`, `initialize_min_stake`, `reachable_min_stake` +2                                 |
 | STAKE-4.2-4    | rule       | supporting | CURRENT_EN-5c98867428f5164c |      1 | `blockStart_reads_header`                                                                                 |
 | STAKE-4.2-5    | rule       | deferred   | CURRENT_EN-d9b8de2ecb2fe183 |      1 |                                                                                                           |
 | STAKE-4.2-6    | rule       | partial    | CURRENT_EN-940f282c2842edb5 |      2 | `rounded_penalty_bounded`, `rounded_penalty_ceiling`, `run_conserves_principal` +1                        |
@@ -183,7 +183,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | FORF-4.4-17    | rule       | deferred   | CURRENT_EN-1461405da45260d5 |      3 |                                                                                                           |
 | FORF-4.4-18    | rule       | deferred   | CURRENT_EN-1461405da45260d5 |      3 |                                                                                                           |
 | FORF-4.4-19    | rule       | deferred   | CURRENT_EN-f3a027c4655957b0 |      2 |                                                                                                           |
-| FORF-4.4-20    | rule       | partial    | CURRENT_EN-f3a027c4655957b0 |      2 | `delivery_prefix_power`, `issue_requires_clear`                                                           |
+| FORF-4.4-20    | rule       | deferred   | CURRENT_EN-f3a027c4655957b0 |      2 |                                                                                                           |
 | FORF-4.4-21    | rule       | partial    | CURRENT_EN-4c6772a85c3ff307 |      1 | `forfeited_never_seated`                                                                                  |
 | DATA-5.1-1     | rule       | deferred   | CURRENT_EN-33491f281057e96d |      3 |                                                                                                           |
 | DATA-5.1-2     | rule       | deferred   | CURRENT_EN-33491f281057e96d |      3 |                                                                                                           |
@@ -321,8 +321,8 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | RECOV-8-15     | rule       | deferred   | CURRENT_EN-b2ebe5074ec6cc07 |      3 |                                                                                                           |
 | RECOV-8-16     | rule       | deferred   | CURRENT_EN-b2ebe5074ec6cc07 |      3 |                                                                                                           |
 | RECOV-8-20     | rule       | deferred   | CURRENT_EN-21b49bd4c741cf2c |      1 |                                                                                                           |
-| RECOV-8-20a    | rule       | partial    | CURRENT_EN-a0444de0a05cfeab |      1 | `freeze_until_commit_or_abandon`, `handover_checks`, `powerChecks_minimum_controllers` +1                 |
-| RECOV-8-21     | rule       | partial    | CURRENT_EN-45bc61ea93f11cd2 |      1 | `freeze_until_commit_or_abandon`, `handover_checks`, `issue_requires_clear` +5                            |
+| RECOV-8-20a    | rule       | deferred   | CURRENT_EN-a0444de0a05cfeab |      1 |                                                                                                           |
+| RECOV-8-21     | rule       | partial    | CURRENT_EN-45bc61ea93f11cd2 |      1 | `reachable_recoverWithFallback`, `recovered_run_signed_by_fallback`, `recovery_lands_again`               |
 | RECOV-8-22     | rule       | partial    | CURRENT_EN-52d518c836e2f6a0 |      1 | `reachable_setFallbackKeys_recover`, `recovery_lands_again`                                               |
 | RECOV-8-23     | rule       | deferred   | CURRENT_EN-73955e550a82715b |      1 |                                                                                                           |
 | RECOV-8-23a    | rule       | deferred   | CURRENT_EN-6c0f8b206341edd0 |      1 |                                                                                                           |
@@ -552,12 +552,12 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | ENC-A-8        | rule       | deferred   | CURRENT_EN-3fb3989a1476c07e |     26 |                                                                                                           |
 | ENC-A-9        | rule       | deferred   | CURRENT_EN-3fb3989a1476c07e |     26 |                                                                                                           |
 | ENC-A-10       | rule       | partial    | CURRENT_EN-3fb3989a1476c07e |     26 | `bytesBE_readBE`, `readBE_bytesBE`, `decodeExtraData_iff`                                                 |
-| ENC-A-10a      | rule       | supporting | CURRENT_EN-3fb3989a1476c07e |     26 | `next_base_fee_bounds`                                                                                    |
+| ENC-A-10a      | rule       | deferred   | CURRENT_EN-3fb3989a1476c07e |     26 |                                                                                                           |
 | ENC-A-10b      | rule       | deferred   | CURRENT_EN-3fb3989a1476c07e |     26 |                                                                                                           |
 | ENC-A-10c      | rule       | partial    | CURRENT_EN-3fb3989a1476c07e |     26 | `encodeExtraData_missBit`                                                                                 |
 | ENC-A-10d      | rule       | deferred   | CURRENT_EN-3fb3989a1476c07e |     26 |                                                                                                           |
 | ENC-A-11       | rule       | deferred   | CURRENT_EN-3fb3989a1476c07e |     26 |                                                                                                           |
-| ENC-A-12       | rule       | partial    | CURRENT_EN-3fb3989a1476c07e |     26 | `validated_payload`                                                                                       |
+| ENC-A-12       | rule       | deferred   | CURRENT_EN-3fb3989a1476c07e |     26 |                                                                                                           |
 | ENC-A-13       | rule       | deferred   | CURRENT_EN-3fb3989a1476c07e |     26 |                                                                                                           |
 | ENC-A-16       | rule       | deferred   | CURRENT_EN-3fb3989a1476c07e |     26 |                                                                                                           |
 | ENC-A-17       | rule       | deferred   | CURRENT_EN-3fb3989a1476c07e |     26 |                                                                                                           |
@@ -798,19 +798,10 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 - **CONS-3.1-4**: Every chain_id is exactly 48 ASCII characters and keeps all 256 bits of the digest. With keccak256 collision-free, equal chain_ids come from equal L1 and L2 chain ids, Inbox addresses and generations. That nodes, signers, guests and the staking contract recompute the same value is not modeled; the RFC 4648 alphabet is checked by the conformance vectors.
 - **CONS-3.1-5**: With keccak256 collision-free, two deployments, or two generations below 2^48 of one deployment, never share a chain_id. That votes signed under different chain_ids cannot authorize each other’s commits or slashing rests on stock VoteSignBytes and is not shown.
-- **CONS-3.1-11**: Block-start accesses use index zero and transactions start at one. The replay matches the signed block and supplies the committed list to import. The item cap includes system accesses. Canonical encoding, counting, hashing and actual EVM touches remain external.
-- **CONS-3.1-16**: An admission failure in either dimension rejects the entire list. For accepted lists, the header takes the larger total, receipts sum the charges through each index and blockValue sums fees and tips. The EL supplies per-transaction meters.
-- **CONS-3.2-2**: Number and slot are the parent height plus one, and the parent hash matches. The parent is an authenticated input.
 - **CONS-3.2-5**: extraData decodes exactly when it is 0x64 followed by big-endian uint48, uint48 and uint128 fields, and the decoded fields re-encode to the same 29 bytes. That missBitmap is the value CONS-3.4-7a gives is evidenced under that rule.
-- **CONS-3.2-7**: The signed header and the build attributes use the same supplied chain gas limit.
-- **CONS-3.2-8**: The first block fee and both clamps hold for every decoded parent. Regressions check the adjustment against parent header gasUsed, including the first Etna block after Unzen.
-- **CONS-3.2-11**: Difficulty is zero. The mixHash formula is outside the model.
-- **CONS-3.2-13**: An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. In a node’s run whatever the call outcomes, reverted and no-code calls included, the set that signs H + 2 is 4.3’s decision over the post-state the call left, and a regression shows a reverted call handing H + 2 to the fallback key set. Execution and state costs share a separate 40,000,000 gas frame. With transaction meters fixed, its outcome changes neither gas total, receipt charges nor blockValue. EVM execution and access lists remain external.
+- **CONS-3.2-13**: An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. In a node’s run whatever the call outcomes, reverted and no-code calls included, the set that signs H + 2 is 4.3’s decision over the post-state the call left, and a regression shows a reverted call handing H + 2 to the fallback key set. EVM execution and access lists remain external.
 - **CONS-3.4-5**: An accepted decoded block start requires the uint48 generation decoded from extraData to equal the chain’s generation. Within one deployment, with keccak256 collision-free, a chain_id derived per appendix A determines the generation below 2^48 it came from; that the node derives it so is the stated premise ChainIdsFrom. Comparing with the Inbox’s generation remains external.
 - **CONS-3.4-7a**: Decoded first-block flags are empty and the bitmap is zero. Later bits mark precisely the mapped misses, with every bit at or above seat 128 clear. An accepted block start requires extraData’s decoded bitmap to equal the computed one.
-- **CONS-3.4-10**: The reconstructed header and transaction sequence match the signed block, the header commits the canonical list and the decoded import succeeds. Other roots and the envelope and blob decoders are external.
-- **CONS-3.4-11**: Gas admission failure rejects the whole block. An accepted replay retains the full signed transaction list in order with one receipt per transaction. Other EL checks remain external.
-- **CONS-3.4-13**: The RLP block item including the encoded header and every transaction byte string fits in 124,000 bytes. The header length is supplied. The list itself is excluded.
 - **STAKE-4.1-4**: Every bond of a reachable ledger was created by a registration the adapter accepted, and the lookup by its ckAddr returns its own id, withdrawn bonds included, so no two bonds share a ckAddr. Regressions reject a second registration of a used key.
 - **STAKE-4.1-13a**: Along any modeled call from a reachable ledger every issued bond stays at its id with its key, and every bond was created by an accepted registration. That a call on an unissued id reverts is shown by regressions only.
 - **STAKE-4.1-13b**: In a reachable ledger a bond that holds a seat is unwithdrawn, has no exit and holds at least minStake, the seat lookups agree, every held seat is below n_max and no bond holds two seats. Over calls below height 2^48 − 1 a forfeited bond holds no seat. Which calls give a seat is shown by regressions.
@@ -828,7 +819,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **STAKE-4.1-32**: Two commits that pass validCommit for one signing set at one height and round for different block ids give each common signer two counted precommits of one type, height and round for different blocks, and the common signers hold more than a third of the power. Two conflicting runs of accepted landings yield such commits whenever the covering commits share height and round; reported, the pair passes doubleSign, which also requires equal generations.
 - **STAKE-4.1-34**: For an unwithdrawn bond with positive effStake and evidence that passes doubleSign, slashDoubleSign succeeds, leaves effStake 0 and pays out exactly the old effStake. Over a run from the empty ledger of a validated deployment the slashed principal is paid out in full. A regression checks the bounty to the caller and the rest to slashSink at the last admissible height.
 - **STAKE-4.1-40**: The live minimum update requires the DAO caller. The proxy and message authentication remain external.
-- **STAKE-4.1-40a**: Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact. The DAO cannot issue another update while an earlier message on any route remains outstanding or an earlier authorization permits fresh dispatch. This includes execution ID zero. Finality, permanent invalidation and the completeness of the history are external premises. Unless the maximum threshold is in effect and fallback is signing, every nonempty prefix of any delivery order of the proposed raise and outstanding batches yields a projected store that passes both power checks. Each batch executes in order without an intermediate store. A successful raise on that same state satisfies the projected bounds outside the exception. The contract applies calls in execution order.
+- **STAKE-4.1-40a**: Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact.
 - **STAKE-4.2-4**: An applied decoded staking call receives the generation and miss bitmap decoded from the block’s extraData. The caller check and the call’s three steps are not part of this result.
 - **STAKE-4.2-6**: Decoded miss penalties round up and stay within principal. Accepted deployment parameters order the positive penalty interval and release limit and bound the penalty rate. Over a run from the empty ledger the deducted penalties are paid out in full. Regressions exercise when the penalty is applied.
 - **STAKE-4.2-6a**: After a successful block start on a reachable ledger no occupied seat’s miss count reaches missReleaseLimit. That a release sets no exit and deducts nothing is shown by regressions.
@@ -851,7 +842,6 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **FORF-4.4-9**: Over a run from the empty ledger of a validated deployment the forfeiture penalty is paid out in full: the transfers in equal the transfers out plus the principal held. That it goes to slashSink is shown by regressions.
 - **FORF-4.4-11**: Along any modeled call from a reachable ledger the forfeiture flag is set only with an exit equal to the lower of the old exit and the call’s height. Over calls below height 2^48 − 1 a forfeited bond has an exit and holds no seat. At height 2^48 − 1 that exit is the no-exit value.
 - **FORF-4.4-12**: Along any modeled call from a reachable ledger the forfeiture flag is never reset, by withdrawal or otherwise. The verifier-failure rollback and governance recovery are not modeled.
-- **FORF-4.4-20**: Outside confirmed forced fallback, an approved forfeiture preserves strict quorum and concentration with at least four controllers after every nonempty prefix of any delivery order in the seat projection. The adapter supplies the complete atomic call groups. Delivery and ordering before withdrawal remain external.
 - **FORF-4.4-21**: Over calls from the empty ledger at heights below 2^48 − 1 a forfeited bond has an exit and never holds a seat again. At height 2^48 − 1 the exit min(no exit, height) is the no-exit value, and a regression reseats the forfeited bond with a top-up in that block. Recovery is not modeled.
 - **LAND-6.1-1**: land takes no caller and no value, and land_spec states its acceptance over the Inbox, the input, the leaves, the proof and the L1 environment alone. Calldata decoding and ETH transfer are not modeled.
 - **LAND-6.1-2**: The statement land verifies binds the generation, all six input fields from p to h, the record at p, the reference block hash, the blobs hash and cutHash. That an accepted proof covers every block of (p,h] is the verifier premise (VerifierSound).
@@ -882,8 +872,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **BACKP-6.4-2**: The target constant satisfies the decoded range for U. Encoding and config-hash binding remain external.
 - **BACKP-6.4-4**: The modeled target U = 151200 passes the range check. Deployment selection and time estimates remain external.
 - **RECOV-8-6a**: At an undecided height every valid commit must include a vote from a group holding at least a third of that height’s power. This covers a wait only if that group has no usable prior votes. ABCI retry and scheduling behavior remain outside the model.
-- **RECOV-8-20a**: The same checks on stored and live power, freshness, authorizations and the freeze apply after a coalition incident. At least four controllers are required. Regressions cover penalties at consecutive multiples, release, the first fallback block’s parent miss and the two DAO observations. The coalition’s timing and the complete response plan remain outside the proof.
-- **RECOV-8-21**: From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While the landed anchors prove the sentinel, every landed height of the new generation is signed by that fallback key set, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. The sentinel in the anchors is a premise. At each DAO check every message on every route must be resolved and fresh dispatch ruled out. The full store must follow the generation origin, every forfeiture and each seat-releasing raise. The freeze ends only with a candidate commit or a verified abandonment. Authorization history, readiness, controller identities and delivery are external. Both the stored candidate and the power projected from the same live staking state must meet strict readiness and concentration bounds at each check. Later changes remain possible.
+- **RECOV-8-21**: From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While the landed anchors prove the sentinel, every landed height of the new generation is signed by that fallback key set, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. The sentinel in the anchors is a premise.
 - **RECOV-8-22**: From every reachable Inbox state, the owner’s setFallbackKeys with valid keys then recover succeeds while the counters fit; the new origin at c holds the new keys’ hash, which opens to exactly those keys at power 1. With more than 2/3 of them signing c + 1 and the other stated premises, the landing (c, c + 1] is accepted. Later blocks the fallback key set signs are not covered here.
 - **RECOV-8-27a**: Over every decoded call sequence, a message the Bridge leaves RETRIABLE or DONE was processed with a proof that verifySignalReceived accepted against the root resolution that call ran under; a retry takes no proof. Run with the Inbox on L1, that root is the state root of a checkpoint the Inbox saved and still holds, which a certified landing at the end of a chain from the start record wrote. The rollback, its revocation of RETRIABLE messages, fees and quotas remain outside the model.
 - **RECOV-8-47**: From every reachable state either recovery path raises the generation by one and writes the origin at c whose fourth word is the fallback key hash the Inbox holds at that moment, the new keys’ hash after setFallbackKeys, and whose fifth is the Inbox’s timing word. generation + 1 fitting uint48 is a premise; events and the fiToClear list are not modeled.
@@ -905,9 +894,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **ENC-A-6**: The five-word preimage determines chain_id: with keccak256 collision-free, equal chain_ids have equal L1 and L2 chain ids, Inbox address and generation, and one deployment’s generations below 2^48 get distinct chain_ids. The preimage bytes are pinned by the conformance vectors.
 - **ENC-A-7**: chain_id is "etna-" and 43 base64url digits, 48 ASCII characters, and distinct 256-bit digests give distinct strings. The digits are checked against RFC 4648 by the conformance vectors.
 - **ENC-A-10**: The decoder accepts exactly the 29-byte encodings, first byte 0x64, of fields that fit uint48, uint48 and uint128, and big-endian fields round-trip. Rejections by length and first byte are pinned by the conformance vectors.
-- **ENC-A-10a**: The first block fee and both clamps hold for every decoded parent. Regressions check the adjustment against parent header gasUsed, including the first Etna block after Unzen.
 - **ENC-A-10c**: Bit s of missBitmap is bit s mod 8 of extraData byte 28 − s/8 for every seat s below 128.
-- **ENC-A-12**: The decoded block consists of the committed header and transaction sequence. The length counts both list prefixes and wraps each EIP-2718 transaction as a byte string. The header encoder and strict wire decoder remain external.
 - **ENC-A-29**: For a fixed height, the three ABI words bind the EL and Comet hashes when both hashes fit. The byte tests use three-word preimages. Hash binding requires the separate Keccak assumptions.
 - **ENC-A-30**: Equality of the five outer ABI words fixes the inner digest. The ordered packed bytes32 array uniquely fixes the leaves. CutKeccakBinding names the separate assumptions for the outer and inner Keccak comparisons.
 - **ENC-A-36a**: The preimage of n keys is 3 + 2n words, and with fallbackKeysHash keccak256 over it and keccak256 collision-free, two accepted key lists under one hash are equal. The exact bytes are pinned by the conformance vectors.

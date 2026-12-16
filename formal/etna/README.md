@@ -37,34 +37,6 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
 
 ## Models
 
-- [`Amsterdam`](EtnaModel/Amsterdam.lean) validates a decoded block against an execution
-  replay starting at S + 1. The height and slot both equal the parent height plus one,
-  including after recovery. `validated_payload` binds the signed header and ordered transaction
-  bytes to the replay, with one receipt per transaction. The list sent to `newPayloadV5`
-  must match both the list returned by `getPayloadV6` and the canonical encoding of the
-  replay's accesses. Its hash must match the signed header. The 124,000-byte RLP block
-  limit includes the header and both list prefixes. Only the hash travels in the header.
-  The EL supplies the header length, transaction meters and execution results. Canonical
-  EIP-7928 encoding and counting, Keccak, strict decoding and Engine API calls are adapters.
-
-  `access_indices` places all block-start accesses at index zero and transaction i at i + 1.
-  The trace adds no treasury credit or request-queue calls. Explicit accesses still count.
-  The item bound is `gasLimit / 2000` across the whole block. In the [access-list tests](tests/Amsterdam.lean),
-  a 42,000-gas fixture admits 21 distinct accounts and rejects 22 even when staking reverts.
-  This fixture counts accounts only. It does not measure the worst-case system access list.
-
-- [`Gas`](EtnaModel/Gas.lean) checks each transaction against both remaining budgets.
-  `block_rejects_overrun` rejects the whole block if either admission check fails anywhere.
-  `block_accounting` proves that header `gasUsed` is the larger total and stays within the
-  block limit. It derives each cumulative receipt and `blockValue` from the charged gas.
-  In [the 220-transfer case](tests/Gas.lean), the header uses 40,392,000 gas and the last
-  receipt reaches 45,012,000. The next base fee uses the header value. Tests cover the
-  switch from Unzen, the fixed fee for block one, rounding and both fee clamps.
-  Execution and state costs share a separate 40,000,000 gas frame at block start.
-  `system_call_independent` holds for fixed transaction meters. In the
-  [committee tests](tests/L2StakingProtocol.lean), exceeding the budget by one gas leaves
-  a stale snapshot and selects fallback at H+2. The EL supplies metering, refunds, tips and
-  normal return status. Worst-case gas cost and prover capacity remain acceptance checks.
 - [`L2Staking`](EtnaModel/L2Staking.lean) models immediate seat admission and exit, delayed
   withdrawal, double-sign slashing, DAO forfeiture and `setMinStake`. The deployment value
   initializes `State.minStake`. Only the DAO caller can update it. A raise releases seats
@@ -190,50 +162,7 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   The fallback regression tracks misses across both switches. The first fallback block uses
   its candidate-signed parent, and the first block back on the candidate still uses its
   fallback-signed parent. Processing the zero bit resets the count only when the call applies.
-- [`Handover`](EtnaModel/Handover.lean) checks the DAO procedure in RECOV-8-20a and RECOV-8-21.
-  Both checks require a finalized execution or permanent invalidation for every message
-  on every route. No `forfeit` or `setMinStake` authorization may allow another dispatch.
-  The latest full store must strictly follow the generation's origin, every forfeiture and
-  every seat-releasing `setMinStake`. A store precedes its block's transactions.
-  Before scheduling and again before execution the DAO checks the stored candidate and the
-  projection that `buildSnapshot` computes from the same block's live seats. Each set requires
-  more than two thirds of its power ready and less than one third under each party's control.
-  [`powerChecks_minimum_controllers`](EtnaProofs/Handover.lean) proves that at least four
-  distinct parties are necessary even if each controls several keys. `handover_checks` proves
-  these requirements at both stages. The adapter supplies committed staking state, complete
-  authorization history on all routes, readiness and common control. Missing observations fail.
-  The contract does not enforce this policy.
 
-  `issue_requires_clear` prevents a second minimum update while an earlier one is outstanding.
-  For raises and forfeitures, the DAO checks each batch before authorization, dispatch
-  and retry. The adapter groups decoded calls by atomic delivery. Starting from the latest
-  committed state, `projections` applies the calls in each batch in order.
-  `Request.projectedStores` exposes the total seated stake in base units and each key's
-  rounded voting power after each delivery.
-  [`delivery_prefix_power`](EtnaProofs/Handover.lean) proves that an approved raise or forfeiture
-  passes both power checks with at least four controllers after any nonempty prefix of
-  any ordering of the proposed and unresolved batches, unless both forced fallback
-  conditions hold. It preserves the order within each batch. The model assumes complete
-  inputs and projects successful seat changes. It can include orders a route would exclude.
-  Enumerating every order has factorial cost in the number of independent batches.
-  [`raise_execution_power`](EtnaProofs/Handover.lean) connects this check to a successful
-  staking call on the same state. Outside the fallback exception, the remaining seats meet
-  both power bounds with at least four distinct controllers. The result depends on the
-  staking state and the verified readiness and control observations staying current.
-  Once scheduling succeeds, the DAO withholds new authorizations and sends neither kind of message.
-  A failed second check leaves this freeze in place. `freeze_until_commit_or_abandon` proves
-  that reaching idle requires a candidate commit or all three confirmations for abandonment.
-  To abandon, the DAO rules out all pending reductions, confirms the maximum threshold
-  is in effect and verifies that fallback keys are signing.
-  The model takes these confirmations as inputs. Under COMM-4.3-19, the threshold in
-  block J first affects signers at J + 2. In the [abandonment example](tests/Handover.lean),
-  fallback signs J and its anchor proves the maximum, yet J − 1 already selected a candidate
-  for J + 1. Check that selection before treating fallback signing as restored.
-  [Handover tests](tests/Handover.lean) cover both equalities, changes between checks, and
-  seats released on opposite sides of a full store. A top-up can restore a seat while the
-  candidate still falls short of the threshold. [Recovery tests](tests/Accountability.lean)
-  compare two restarts that discard a slash above the checkpoint. Only the bond without a
-  prior forfeiture can be forfeited on the new chain.
 
 - [`NodeRun`](EtnaModel/NodeRun.lean) models a node's run of one generation: the CometBFT genesis
   at the origin o, whose sets for o + 1 and o + 2 are the origin's fallback keys at power 1, then
@@ -400,6 +329,8 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   report in the same block, so the window is half-open. Regressions run one fixture per case.
   They slash at the last admissible block, reject a report one block later after the withdraw,
   reject a cross-round pair and show every premise satisfiable.
+  [Recovery regressions](tests/Accountability.lean) compare two restarts that discard a slash
+  above the checkpoint. Only the bond without a prior forfeiture can be forfeited on the new chain.
 
 - [`ValidatorState`](EtnaModel/ValidatorState.lean) is the CometBFT v0.40.1 validator-state
   arithmetic the app commits in `app_hash`; see [the validator-state report](reports/validator-state.md).
@@ -410,15 +341,8 @@ multisig's origin latch and its subsequent node and guest checks are outside the
 specification treats unbacked L2 TAIKO and false landings separately. An accepted landing can
 still permit an unbacked token withdrawal through the bridge.
 
-## Minimum stake and handover
+## Minimum stake
 
-- In the [handover regressions](tests/Handover.lean) a ready member with 20 units of power
-  loses its seat in the full store's block. A minimum raise, voluntary exit and double-sign
-  slash all leave 80 of 110 ready in the stored candidate. The live seats have only 60 of 90
-  ready, so both checks reject the handover even without a DAO release event. If a new key
-  fills the seat at the same stake, its readiness and controller can still change the result.
-  Outside handover the DAO blocks that raise before the seat is lost. The regression
-  executes it anyway to check the resulting committee at the next full store.
 - STAKE-4.1-40a allows one outstanding update across governance routes. The
   [L2 delegate](../../packages/protocol/contracts/layer2/governance/DelegateController.sol)
   reads the first eight bytes of the decoded `onMessageInvocation(bytes)` argument.
@@ -428,46 +352,10 @@ still permit an unbacked token withdrawal through the bridge.
   serialize updates. Reversing two calls changes the final value. A timeout, a failed
   delivery or a replayable execution discarded by recovery leaves a message outstanding.
   A finalized retry resolves that message alone. The DAO must also rule out dispatch under
-  the same authorization, even if no messages are in flight. The model takes the message
-  inventory and evidence of finality or permanent invalidation as inputs.
+  the same authorization, even if no messages are in flight.
 - A successful first block-start call resets misses (RECOV-8-59, LIMIT-12-36). The
   [restart case](tests/L2Staking.lean) shows a discarded raise executing again in that block
   and releasing a seat with zero misses and unchanged principal.
-
-### Do separate checks cover a batch?
-
-In [`combinedRelease`](tests/Handover.lean), five independent parties have powers 30, 30,
-30, 25 and 20. One 30 is offline. With the minimum at 10, a proposed raise to 25 leaves
-85 of 115 ready. Forfeiting the 25 alone leaves 80 of 110 ready. Each passes both tests
-against the same pre-batch state. After both calls, the next full store meets the operating
-threshold of 90 but only 60 of 90 are ready. The selected candidate cannot commit.
-
-The DAO rejects both call orders, including a raise with a pending forfeiture and
-the reverse. Two independent forfeitures can leave 90 of 140 ready between deliveries
-even though the atomic pair passes with 90 of 120 ready. A full store cannot observe
-an intermediate state within one transaction.
-
-[`delayedRelease`](tests/Handover.lean) runs both delivery orders across the full store
-at 256. The second call executes after that store. The committee selected at 256 can
-commit at 258, but the next store selects a committee with only 60 of 90 ready at 386.
-In [`middleDelivery`](tests/Handover.lean), any one of three deliveries passes and all
-three together pass. Two ready members leaving first expose 90 of 140 ready. A one-base-unit
-top-up also checks that total stake retains the fraction that voting power rounds down.
-The model does not prove bridge delivery or enforce the DAO checks on relayers.
-
-### What can still change before handover?
-
-In [`handoverAfterTopUp`](tests/Handover.lean) the store at 256 shows 80 of 110 ready.
-A top-up for the offline member in that block changes only the live seats' power at the
-second check at 257. Adding nine leaves 80 of 119 ready and permits handover. Adding ten
-gives the offline party one third of the projected power. The DAO defers. If the candidate
-were selected at 384, the ready votes could not commit at 386. Giving those ten units to
-a ready member instead leaves quorum but fails concentration. The projection includes
-observed transactions. Later changes to stake or availability can still prevent a commit.
-
-The [switch procedure](../../packages/protocol/docs/etna/SWITCH.md) applies the same checks
-before restoring M after a deferred handover. An anchor can make a message deliverable before
-it executes. An unresolved retry blocks handover even if the bridge has no cancellation path.
 
 ## Cut ABI and Keccak assumptions
 
@@ -491,8 +379,8 @@ are inputs to the Lean checks of the outer encoding.
 
 ## Coverage
 
-The clause inventory has 82 partial and 540 deferred clauses. The [rule map](reports/current-rule-coverage.md)
-has 96 partial, 27 supporting and 429 deferred binding rules. It also lists 45 deferred
+The clause inventory has 73 partial and 549 deferred clauses. The [rule map](reports/current-rule-coverage.md)
+has 85 partial, 25 supporting and 442 deferred binding rules. It also lists 45 deferred
 assumptions and limitations and 153 retired IDs. A partial edge covers only the stated
 property or constant. Supporting theorems provide checks that fail Rule P or lack a derivation.
 Every theorem cites a clause. The seven claims in `current-coverage.json` cover bitmap decoding,
