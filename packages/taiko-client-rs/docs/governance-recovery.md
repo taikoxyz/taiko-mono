@@ -58,20 +58,29 @@ sequences:
   governance messages to call `forfeit` only on bonds that still have a balance and have never
   been forfeited. Check the recovered state at execution. Recovery discards penalties above c.
 
-  Track `setMinStake` authorizations across all governance routes, including execution ID zero.
+  Track `setMinStake` authorizations across all governance routes, including unsequenced
+  `DelegateController` messages with execution ID zero.
   Before authorizing or sending another update, verify that a finalized L1 landing covers the
   previous call or that it can never execute. Delayed messages, retries and replayable calls
   discarded by recovery remain outstanding (STAKE-4.1-40a).
 
+  Before authorizing, sending or retrying a raise, project the seats that would remain at
+  the latest committed L2 block. Keep seated bonds with `effStake` at least the proposed
+  minimum and apply both power checks below to those seats. If either check fails or lacks
+  evidence, defer the raise unless `minTotalStake` is already `2^256 - 1` on L2 and the
+  fallback keys are signing. Keep that maximum until RECOV-8-21 permits handover. The
+  ordering and handover restrictions still apply.
+
   For a stuck update, record the authorization, each message hash and its destination status.
   An anchor can make a message deliverable. Confirm the actual `MinStakeUpdated` event in the
   successful staking call. If the change is still intended, fix the failure and retry the
-  original message. For a `RETRIABLE` bridge message that should never execute, the destination
-  owner can use `failMessage` only if the deployed bridge enables recall. Verify a terminal
-  result against finalized state, with a finalized landing for L2 evidence. Check every route
-  and rule out another dispatch under the same authorization. If delivery and cancellation
-  are both unavailable, keep updates and handover blocked and escalate for a governance repair
-  that permanently disables the authorization. Verify the repair before resuming.
+  original message once the checks above pass. For a `RETRIABLE` bridge message that should
+  never execute, the destination owner can use `failMessage` only if the deployed bridge
+  enables recall. Verify a terminal result against finalized state, with a finalized landing
+  for L2 evidence. Check every route and rule out another dispatch under the same authorization.
+  If delivery and cancellation are both unavailable, keep updates and handover blocked and
+  escalate for a governance repair that permanently disables the authorization. Verify the
+  repair before resuming.
 
   Before scheduling a lower `minTotalStake` and again just before execution, the DAO checks
   all of the following (RECOV-8-21). Keep the maximum if any check fails or lacks evidence.
