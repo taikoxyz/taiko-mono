@@ -118,6 +118,13 @@ before the multisig writes the start. If the DAO defers the committee handover, 
 `minTotalStake` equals 2\^256 − 1 in finalized L1 state before submitting `setOrigin(S)`. The
 first Etna block can anchor at R₀.
 
+After a deferred handover, use S as the generation origin and follow the
+[full DAO handover procedure](governance-recovery.md#the-governance-proposal) in RECOV-8-21,
+step three, to restore the operating threshold M. Check outstanding messages, store freshness
+and both stored and live power before scheduling and just before execution. Keep new
+`forfeit` and `setMinStake` messages on hold through the first candidate commit or verified
+abandonment.
+
 S is the last Unzen block. On a switching network the EtnaInbox records it once, in the start
 write `setOrigin(uint48 S)`. Only the designated multisig, the EtnaInbox's immutable
 `originMultisig()`, may send it (START-10-5a, LAND-6.1-8a). The multisig supplies only S and is

@@ -63,6 +63,16 @@ sequences:
   previous call or that it can never execute. Delayed messages, retries and replayable calls
   discarded by recovery remain outstanding (STAKE-4.1-40a).
 
+  For a stuck update, record the authorization, each message hash and its destination status.
+  An anchor can make a message deliverable. Confirm the actual `MinStakeUpdated` event in the
+  successful staking call. If the change is still intended, fix the failure and retry the
+  original message. For a `RETRIABLE` bridge message that should never execute, the destination
+  owner can use `failMessage` only if the deployed bridge enables recall. Verify a terminal
+  result against finalized state, with a finalized landing for L2 evidence. Check every route
+  and rule out another dispatch under the same authorization. If delivery and cancellation
+  are both unavailable, keep updates and handover blocked and escalate for a governance repair
+  that permanently disables the authorization. Verify the repair before resuming.
+
   Before scheduling a lower `minTotalStake` and again just before execution, the DAO checks
   all of the following (RECOV-8-21). Keep the maximum if any check fails or lacks evidence.
 
@@ -71,8 +81,11 @@ sequences:
     of all forfeitures and seat releases by `setMinStake`. Check `SeatReleased` events in the
     update transaction. A store precedes transactions in its block. `snapshotHeight` alone
     can advance without a full store.
-  - More than two thirds of the stored power is online, synced and ready to sign with guarded
-    signers. Each party controls less than one third across all its keys.
+  - At the latest committed L2 block, read the stored candidate and project a full store from
+    that same block's occupied seats. Use each key's current `floor(effStake / vp_unit)`,
+    including top-ups since the last store. In each set separately, more than two thirds of
+    the power must be online, synced and ready with guarded signers. Each party must control
+    less than one third across all its keys. A passing projection cannot replace a fresh store.
 
   Withhold new `forfeit` and `setMinStake` authorizations and messages from the first successful
   check through the first candidate commit. To abandon the handover, rule out execution of any
