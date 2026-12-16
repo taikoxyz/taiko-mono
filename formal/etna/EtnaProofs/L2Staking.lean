@@ -75,6 +75,65 @@ theorem transaction_preserves_snapshot {s : State} {adapters : Adapters} {ctx : 
       exact ⟨rfl, rfl⟩
     · cases applied
 
+/-- The initializer checks the same bounds as genesis and emits the update event. -/
+theorem initialize_min_stake (config : Config) (genesis : Bool) :
+    initializeStaking config genesis =
+      if config.vpUnit ≤ config.minStake ∧ config.minStake < limit256 then
+        some {
+          state := { config, seats := Array.replicate config.nMax none,
+                     minStake := config.minStake }
+          minStakeEvents := if genesis then [] else [.minStakeUpdated config.minStake] }
+      else none := rfl
+
+/-- Only the DAO can set a uint256 minimum at or above the voting power unit. -/
+theorem execute_set_min_stake (s : State) (adapters : Adapters) (ctx : Context) (value : Nat) :
+    execute s adapters ctx (.setMinStake value) =
+      if ctx.entered = false ∧ ctx.caller = s.config.dao ∧ s.config.vpUnit ≤ value ∧
+        value < limit256 then some (applyMinimum s value) else none := by
+  simp only [execute, transact]
+  cases ctx.entered
+  · simp only [Bool.false_eq_true, ite_false, true_and]
+    split <;> rfl
+  · simp
+
+private theorem stake_bond (s : State) (value id : Nat) :
+    (applyMinimum s value).state.bonds[id]? = s.bonds[id]?.map (trimBond value) :=
+  Array.getElem?_map
+
+private theorem stake_seat (s : State) (value seat : Nat) :
+    liveSeat (applyMinimum s value).state seat =
+      (liveSeat s seat).filter fun live ↦ !belowMinimum s value live.bondId := by
+  simp only [liveSeat, applyMinimum, Array.getElem?_map]
+  cases s.seats[seat]? <;> rfl
+
+/-- A minimum change removes exactly the underfunded seats. Every bond keeps its principal,
+key and exit, and the old snapshot outlives the transaction (STAKE-4.1-40a). -/
+theorem set_min_stake_effects {s : State} {adapters : Adapters} {ctx : Context}
+    {value : Nat} {result : Result}
+    (ok : execute s adapters ctx (.setMinStake value) = some result) :
+    ctx.caller = s.config.dao ∧ s.config.vpUnit ≤ value ∧ value < limit256 ∧
+      result.state.minStake = value ∧ result.state.snapshot = s.snapshot ∧
+      result.transfers = [] ∧
+      result.minStakeEvents = .minStakeUpdated value ::
+        (List.range s.config.nMax).filterMap (fun seat ↦ do
+          let id ← bondInSeat s seat
+          if belowMinimum s value id then some (.seatReleased id seat) else none) ∧
+      (∀ id bond, bondAt s id = some bond → bondAt result.state id =
+        some (if bond.effStake < value then { bond with seat := none } else bond)) ∧
+      ∀ seat, liveSeat result.state seat =
+        (liveSeat s seat).filter fun live ↦ !belowMinimum s value live.bondId := by
+  rw [execute_set_min_stake] at ok
+  split at ok
+  next allowed =>
+    obtain ⟨-, caller, lower, upper⟩ := allowed
+    cases Option.some.inj ok
+    refine ⟨caller, lower, upper, rfl, rfl, rfl, rfl, fun id bond found ↦ ?_,
+      stake_seat s value⟩
+    change (applyMinimum s value).state.bonds[id]? = _
+    rw [stake_bond, show s.bonds[id]? = some bond from found]
+    rfl
+  · cases ok
+
 /-! ### The ledger along any run of calls -/
 
 private theorem index_lt {α : Type} {xs : Array α} {i : Nat} {a : α} (found : xs[i]? = some a) :
@@ -131,6 +190,11 @@ private theorem releaseSeat_frame (s : State) (id : Nat) (bond : Bond) :
   unfold releaseSeat
   split <;> simp [writeSeat, writeBond]
 
+private theorem releaseSeat_minStake (s : State) (id : Nat) (bond : Bond) :
+    (releaseSeat s id bond).minStake = s.minStake := by
+  unfold releaseSeat
+  split <;> rfl
+
 private theorem liveSeat_releaseSeat (s : State) (id : Nat) (bond : Bond) (seat : Nat) :
     liveSeat (releaseSeat s id bond) seat =
       if bond.seat = some seat then none else liveSeat s seat := by
@@ -181,7 +245,7 @@ private structure Core (adapters : Adapters) (s : State) : Prop where
   size : s.seats.size = s.config.nMax
   occupied : ∀ (seat : Nat) (occupant : LiveSeat), liveSeat s seat = some occupant →
     ∃ bond : Bond, s.bonds[occupant.bondId]? = some bond ∧ bond.seat = some seat ∧
-      eligible s.config bond = true
+      eligible s.minStake bond = true
   recorded : ∀ (id : Nat) (bond : Bond) (seat : Nat), s.bonds[id]? = some bond →
     bond.seat = some seat → ∃ occupant : LiveSeat, liveSeat s seat = some occupant ∧
       occupant.bondId = id
@@ -190,20 +254,22 @@ private structure Core (adapters : Adapters) (s : State) : Prop where
   keys : ∀ (id : Nat) (bond : Bond), s.bonds[id]? = some bond →
     (∃ caller pop, adapters.registerOK caller bond.key pop = true) ∧
       bondForKey s bond.key.ckAddr = some id
+  minimum : s.minStake = s.config.minStake ∨
+    (s.config.vpUnit ≤ s.minStake ∧ s.minStake < limit256)
 
 private theorem core_frame {adapters : Adapters} {s t : State} (core : Core adapters s)
-    (config : t.config = s.config) (bonds : t.bonds = s.bonds) (seats : t.seats = s.seats) :
-    Core adapters t := by
-  obtain ⟨tc, tb, ts, tg, tn⟩ := t
-  obtain ⟨sc, sb, ss, sg, sn⟩ := s
-  simp only at config bonds seats
-  subst config bonds seats
-  exact ⟨core.size, core.occupied, core.recorded, core.drained, core.keys⟩
+    (config : t.config = s.config) (bonds : t.bonds = s.bonds) (seats : t.seats = s.seats)
+    (minimum : t.minStake = s.minStake) : Core adapters t := by
+  obtain ⟨tc, tb, ts, tg, tn, tm⟩ := t
+  obtain ⟨sc, sb, ss, sg, sn, sm⟩ := s
+  simp only at config bonds seats minimum
+  subst config bonds seats minimum
+  exact ⟨core.size, core.occupied, core.recorded, core.drained, core.keys, core.minimum⟩
 
 /-- The bond a live seat holds is the stored bond that records the seat. -/
 private theorem seated_bond {adapters : Adapters} {s : State} {id seat : Nat} {bond : Bond}
     (core : Core adapters s) (found : s.bonds[id]? = some bond) (held : bond.seat = some seat) :
-    eligible s.config bond = true := by
+    eligible s.minStake bond = true := by
   obtain ⟨occupant, live, own⟩ := core.recorded id bond seat found held
   obtain ⟨other, at', -, ok⟩ := core.occupied seat occupant live
   rw [own, found] at at'
@@ -227,12 +293,12 @@ private theorem keys_written {adapters : Adapters} {s t : State} {id : Nat} {old
 private theorem core_writeBond {adapters : Adapters} {s : State} {id : Nat} {old bond : Bond}
     (core : Core adapters s) (found : s.bonds[id]? = some old) (sameKey : bond.key = old.key)
     (sameSeat : bond.seat = old.seat)
-    (stays : ∀ seat, bond.seat = some seat → eligible s.config bond = true)
+    (stays : ∀ seat, bond.seat = some seat → eligible s.minStake bond = true)
     (drained : bond.withdrawn = true → bond.effStake = 0) :
     Core adapters (writeBond s id bond) := by
   have inside := index_lt found
   refine ⟨core.size, fun seat occupant live ↦ ?_, fun j b seat read held ↦ ?_,
-    fun j b read withdrawn ↦ ?_, keys_written core found sameKey rfl⟩
+    fun j b read withdrawn ↦ ?_, keys_written core found sameKey rfl, core.minimum⟩
   · obtain ⟨b, read, held, ok⟩ := core.occupied seat occupant live
     by_cases same : id = occupant.bondId
     · subst same
@@ -261,7 +327,8 @@ private theorem core_releaseSeat {adapters : Adapters} {s : State} {id : Nat} {o
     exact other ownId
   refine ⟨by rw [size, config]; exact core.size, fun seat occupant live ↦ ?_,
     fun j b seat read held ↦ ?_, fun j b read withdrawn ↦ ?_,
-    keys_written (placed := { bond with seat := none }) core found sameKey bonds⟩
+    keys_written (placed := { bond with seat := none }) core found sameKey bonds,
+    by rw [releaseSeat_minStake, config]; exact core.minimum⟩
   · rw [liveSeat_releaseSeat] at live
     by_cases cleared : bond.seat = some seat
     · rw [ite_eq_left cleared] at live
@@ -274,7 +341,8 @@ private theorem core_releaseSeat {adapters : Adapters} {s : State} {id : Nat} {o
         rw [found] at read
         cases read
         exact cleared (sameSeat.trans held)
-      exact ⟨b, by rw [bonds, set_other other]; exact read, held, by rw [config]; exact ok⟩
+      exact ⟨b, by rw [bonds, set_other other]; exact read, held,
+        by rw [releaseSeat_minStake]; exact ok⟩
   · rw [bonds] at read
     rcases set_cases read with ⟨rfl, rfl⟩ | ⟨other, read⟩
     · cases held
@@ -292,7 +360,7 @@ changed, and every live seat is one the ledger had or is new with no misses. -/
 private theorem core_seatEligibleBond {adapters : Adapters} {s t : State} {id : Nat}
     {old bond : Bond} (core : Core adapters s) (found : s.bonds[id]? = some old)
     (sameKey : bond.key = old.key) (sameSeat : bond.seat = old.seat)
-    (stays : ∀ seat, bond.seat = some seat → eligible s.config bond = true)
+    (stays : ∀ seat, bond.seat = some seat → eligible s.minStake bond = true)
     (drained : bond.withdrawn = true → bond.effStake = 0)
     (seated : seatEligibleBond s id bond = some t) :
     Core adapters t ∧ t.config = s.config ∧ t.snapshot = s.snapshot ∧
@@ -333,8 +401,8 @@ private theorem core_seatEligibleBond {adapters : Adapters} {s t : State} {id : 
         rfl
     refine ⟨⟨by simpa [writeSeat, writeBond] using core.size, fun seat occupant live ↦ ?_,
       fun j b seat read held ↦ ?_, fun j b read withdrawn ↦ ?_,
-      keys_written (placed := { bond with seat := some k }) core found sameKey rfl⟩, rfl, rfl,
-      rfl, ⟨some k, rfl⟩,
+      keys_written (placed := { bond with seat := some k }) core found sameKey rfl,
+      core.minimum⟩, rfl, rfl, rfl, ⟨some k, rfl⟩,
       fun seat occupant live ↦ ?_⟩
     · rw [liveAt] at live
       by_cases same : k = seat
@@ -396,7 +464,7 @@ private theorem core_push {adapters : Adapters} {s : State} {bond : Bond} {calle
     · rw [ite_eq_right last] at read
       exact Or.inr read
   refine ⟨core.size, fun seat occupant live ↦ ?_, fun j b seat read held ↦ ?_,
-    fun j b read withdrawn ↦ ?_, fun j b read ↦ ?_⟩
+    fun j b read withdrawn ↦ ?_, fun j b read ↦ ?_, core.minimum⟩
   · obtain ⟨b, read, held, ok⟩ := core.occupied seat occupant live
     exact ⟨b, before _ _ read, held, ok⟩
   · rcases cases' j b read with ⟨-, rfl⟩ | read
@@ -529,12 +597,60 @@ private def Bounded (c : Config) : Prop :=
 
 private theorem frame_eq {s t : State} (config : t.config = s.config)
     (generation : t.generation = s.generation) (snapshot : t.snapshot = s.snapshot) :
-    { s with bonds := t.bonds, seats := t.seats } = t := by
-  obtain ⟨tc, tb, ts, tg, tn⟩ := t
-  obtain ⟨sc, sb, ss, sg, sn⟩ := s
+    { s with bonds := t.bonds, seats := t.seats, minStake := t.minStake } = t := by
+  obtain ⟨tc, tb, ts, tg, tn, tm⟩ := t
+  obtain ⟨sc, sb, ss, sg, sn, sm⟩ := s
   simp only at config generation snapshot
   subst config generation snapshot
   rfl
+
+private theorem trimmed_fields (value : Nat) (bond : Bond) :
+    (trimBond value bond).key = bond.key ∧
+      (trimBond value bond).effStake = bond.effStake ∧
+      (trimBond value bond).exitHeight = bond.exitHeight ∧
+      (trimBond value bond).forfeited = bond.forfeited ∧
+      (trimBond value bond).withdrawn = bond.withdrawn := by
+  unfold trimBond
+  split <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+private theorem core_applyMinimum {adapters : Adapters} {s : State} {value : Nat}
+    (core : Core adapters s) (bounds : s.config.vpUnit ≤ value ∧ value < limit256) :
+    Core adapters (applyMinimum s value).state := by
+  refine ⟨by simpa [applyMinimum] using core.size, fun seat occupant live ↦ ?_,
+    fun id bond seat read held ↦ ?_, fun id bond read withdrawn ↦ ?_, fun id bond read ↦ ?_,
+    Or.inr bounds⟩
+  · rw [stake_seat] at live
+    obtain ⟨prior, keep⟩ := Option.filter_eq_some_iff.mp live
+    obtain ⟨bond, found, held, ok⟩ := core.occupied seat occupant prior
+    simp [belowMinimum, bondAt, found] at keep
+    refine ⟨bond, ?_, held, ?_⟩
+    · rw [stake_bond, found]
+      simp [trimBond, Nat.not_lt.mpr keep]
+    · simp only [eligible, decide_eq_true_eq] at ok ⊢
+      exact ⟨ok.1, ok.2.1, keep⟩
+  · rw [stake_bond] at read
+    obtain ⟨old, found, rfl⟩ := Option.map_eq_some_iff.mp read
+    unfold trimBond at held
+    split at held
+    · cases held
+    next enough =>
+      obtain ⟨occupant, live, own⟩ := core.recorded id old seat found held
+      refine ⟨occupant, ?_, own⟩
+      rw [stake_seat]
+      exact Option.filter_eq_some_iff.mpr ⟨live, by simp [belowMinimum, own, bondAt, found, enough]⟩
+  · rw [stake_bond] at read
+    obtain ⟨old, found, rfl⟩ := Option.map_eq_some_iff.mp read
+    obtain ⟨-, stake, -, -, status⟩ := trimmed_fields value old
+    rw [status] at withdrawn
+    exact stake.trans (core.drained _ _ found withdrawn)
+  · rw [stake_bond] at read
+    obtain ⟨old, found, rfl⟩ := Option.map_eq_some_iff.mp read
+    rw [(trimmed_fields value old).1, bondForKey_view]
+    have keys : (applyMinimum s value).state.bonds.map Bond.key = s.bonds.map Bond.key := by
+      simp only [applyMinimum, Array.map_map]
+      exact congrArg (fun f ↦ s.bonds.map f) (funext fun bond ↦ (trimmed_fields value bond).1)
+    rw [keys, ← bondForKey_view]
+    exact core.keys id old found
 
 /-- What one successful transaction does to a sound ledger. -/
 private theorem transact_spec {adapters : Adapters} {s : State} {ctx : Context}
@@ -548,6 +664,26 @@ private theorem transact_spec {adapters : Adapters} {s : State} {ctx : Context}
       ∀ seat occupant, liveSeat result.state seat = some occupant →
         liveSeat s seat = some occupant ∨ occupant.misses = 0 := by
   cases action with
+  | setMinStake value =>
+    simp only [transact] at done
+    split at done
+    next allowed =>
+      cases Option.some.inj done
+      refine ⟨core_applyMinimum core allowed.2, rfl, rfl, rfl,
+        ⟨fun id old read ↦ ?_, fun id bond read late ↦ ?_⟩, fun _ ↦ ?_, fun seat occupant live ↦ ?_⟩
+      · obtain ⟨key, -, exit, flag, status⟩ := trimmed_fields value old
+        exact ⟨trimBond value old, by rw [stake_bond, read]; rfl,
+          moves_of key (Or.inl exit) (Or.inl flag) status⟩
+      · have inside := index_lt read
+        simp only [applyMinimum, Array.size_map] at inside
+        omega
+      · simp only [applyMinimum, paidOut, paidIn, principal, Array.toList_map, List.map_map]
+        have same : Bond.effStake ∘ trimBond value = Bond.effStake :=
+          funext fun bond ↦ (trimmed_fields value bond).2.1
+        rw [same]
+      · rw [stake_seat] at live
+        exact Or.inl (Option.filter_eq_some_iff.mp live).1
+    · cases done
   | register key amount pop =>
     unfold transact at done
     dsimp only at done
@@ -794,7 +930,7 @@ private theorem countMiss_spec {adapters : Adapters} (bitmap : Nat) (s : State) 
   · exact ⟨core, rfl, rfl⟩
   next occupant live =>
     refine ⟨⟨by simpa [writeSeat] using core.size, fun k counted found ↦ ?_,
-      fun j b k read held ↦ ?_, core.drained, core.keys⟩, rfl, rfl⟩
+      fun j b k read held ↦ ?_, core.drained, core.keys, core.minimum⟩, rfl, rfl⟩
     · rw [liveSeat_writeSeat] at found
       by_cases same : seat = k
       · subst same
@@ -944,7 +1080,8 @@ private theorem release_fold {adapters : Adapters} (s : State) (core : Core adap
 fits its field. -/
 private def SnapshotOK (s : State) : Prop :=
   ∀ member, some member ∈ s.snapshot.seats →
-    (∃ stake, s.config.minStake ≤ stake ∧ member.power = stake / s.config.vpUnit) ∧
+    (∃ stake, min s.config.minStake s.config.vpUnit ≤ stake ∧
+      member.power = stake / s.config.vpUnit) ∧
       member.power < powerLimit
 
 /-- Every occupied seat is new or below `missReleaseLimit`. -/
@@ -978,7 +1115,7 @@ private theorem blockStart_spec {adapters : Adapters} {s : State}
           obtain ⟨next, bonds, config⟩ := countMiss_spec bitmap t seat held.1
           exact ⟨next, bonds.trans held.2.1, config.trans held.2.2⟩)
         (List.range s.config.nMax) { s with generation }
-        ⟨core_frame core rfl rfl rfl, rfl, rfl⟩
+        ⟨core_frame core rfl rfl rfl rfl, rfl, rfl⟩
       have penalized := foldl_invariant penalize
         (fun prior ↦ Core adapters prior.1 ∧ prior.1.config = s.config ∧
           Kept s.bonds prior.1.bonds ∧
@@ -997,7 +1134,7 @@ private theorem blockStart_spec {adapters : Adapters} {s : State}
         penalizedReceived⟩ := penalized
       obtain ⟨releasedCore, releasedConfig, releasedKept, releasedStake, -, releasedMisses⟩ :=
         release_fold _ penalizedCore s.config.nMax
-      refine ⟨core_frame releasedCore rfl rfl rfl, releasedConfig.trans penalizedConfig,
+      refine ⟨core_frame releasedCore rfl rfl rfl rfl, releasedConfig.trans penalizedConfig,
         kept_trans penalizedKept releasedKept, fun bounded ↦ ?_, ?_,
         fun seat occupant live ↦ ?_, fun previous member listed ↦ ?_⟩
       · rw [paidOut_reverse]
@@ -1033,7 +1170,11 @@ private theorem blockStart_spec {adapters : Adapters} {s : State}
           rw [found] at read
           cases read
           simp only [eligible, decide_eq_true_eq] at eligibleBond
-          exact ⟨bond.effStake, eligibleBond.2.2, rfl⟩
+          refine ⟨bond.effStake, Nat.le_trans ?_ eligibleBond.2.2, rfl⟩
+          rcases releasedCore.minimum with initial | ⟨bound, -⟩
+          · rw [initial]
+            exact Nat.min_le_left _ _
+          · exact Nat.le_trans (Nat.min_le_right _ _) bound
         · cases List.eq_of_mem_replicate inPadding
     · cases started
   · cases started
@@ -1096,7 +1237,7 @@ private theorem empty_inv (adapters : Adapters) (config : Config) :
   refine ⟨⟨by simp [State.empty], fun seat occupant live ↦ absurd live (noSeat _ _),
     fun _ _ _ found ↦ by simp [State.empty] at found,
     fun _ _ found ↦ by simp [State.empty] at found,
-    fun _ _ found ↦ by simp [State.empty] at found⟩,
+    fun _ _ found ↦ by simp [State.empty] at found, Or.inl rfl⟩,
     fun seat occupant live ↦ absurd live (noSeat _ _), fun member listed ↦ ?_⟩
   cases List.eq_of_mem_replicate listed
 
@@ -1112,6 +1253,17 @@ private theorem reachable_inv {adapters : Adapters} {s : State}
     (fun t call held ↦ let next := call_spec call held.1; ⟨next.1, next.2.2.2.2.1 held.2.1,
       next.2.2.2.2.2 held.2.2⟩)
     calls _ (empty_inv adapters config)
+
+/-- Valid deployments keep a uint256 minimum at least as large as the voting power unit. -/
+theorem reachable_min_stake {adapters : Adapters} {s : State} {unsettled evidenceWindow : Nat}
+    (reachable : Reachable adapters s)
+    (valid : s.config.valid unsettled evidenceWindow = true) :
+    s.config.vpUnit ≤ s.minStake ∧ s.minStake < limit256 := by
+  rcases (reachable_inv reachable).1.minimum with initial | updated
+  · rw [initial]
+    simp only [Config.valid, decide_eq_true_eq] at valid
+    omega
+  · exact updated
 
 private theorem mem_members {snapshot : Snapshot} {seat : Nat} {member : SeatMember}
     (listed : (seat, member) ∈ snapshot.members) : some member ∈ snapshot.seats := by
@@ -1186,7 +1338,7 @@ holds at least `minStake` (STAKE-4.1-13b, STAKE-4.1-14c). -/
 theorem reachable_seated_eligible {adapters : Adapters} {s : State}
     (reachable : Reachable adapters s) {id seat : Nat} {bond : Bond}
     (seated : seatOfBond s id = some seat) (found : bondAt s id = some bond) :
-    bond.withdrawn = false ∧ bond.exitHeight = noExit ∧ s.config.minStake ≤ bond.effStake := by
+    bond.withdrawn = false ∧ bond.exitHeight = noExit ∧ s.minStake ≤ bond.effStake := by
   have core := (reachable_inv reachable).1
   obtain ⟨stored, storedAt, held⟩ := Option.bind_eq_some_iff.mp seated
   rw [found] at storedAt
@@ -1194,6 +1346,40 @@ theorem reachable_seated_eligible {adapters : Adapters} {s : State}
   have ok := seated_bond core found held
   simp only [eligible, decide_eq_true_eq] at ok
   exact ok
+
+/-- Release events match the seat lookup for each previously seated bond, including the
+case where the new minimum equals the bond's balance. -/
+theorem set_min_stake_release_iff {adapters : Adapters} {s : State} {ctx : Context}
+    {value id seat : Nat} {bond : Bond} {result : Result} (reachable : Reachable adapters s)
+    (ok : execute s adapters ctx (.setMinStake value) = some result)
+    (held : seatOfBond s id = some seat) (found : bondAt s id = some bond) :
+    (.seatReleased id seat ∈ result.minStakeEvents ↔ bond.effStake < value) ∧
+    seatOfBond result.state id = (if bond.effStake < value then none else some seat) ∧
+    (value ≤ s.minStake → seatOfBond result.state id = some seat) := by
+  obtain ⟨-, -, -, -, -, -, events, bonds, -⟩ := set_min_stake_effects ok
+  obtain ⟨agree, bounded, -⟩ := reachable_seat_bijection reachable
+  have occupied := (agree seat id).mpr held
+  have eligibleStake := (reachable_seated_eligible reachable held found).2.2
+  have stored : bond.seat = some seat := by simpa [seatOfBond, found] using held
+  have lookup : seatOfBond result.state id = (if bond.effStake < value then none else some seat) := by
+    rw [seatOfBond, bonds id bond found]
+    split <;> simp [stored]
+  refine ⟨?_, lookup, fun lower ↦ lookup.trans (ite_eq_right (by omega))⟩
+  rw [events, List.mem_cons]
+  simp only [reduceCtorEq, false_or, List.mem_filterMap, List.mem_range]
+  constructor
+  · rintro ⟨k, _, event⟩
+    cases read : bondInSeat s k with
+    | none => simp [read] at event
+    | some j =>
+      simp only [read, Option.bind_eq_bind, Option.bind_some] at event
+      split at event
+      next below =>
+        cases event
+        simpa [belowMinimum, found] using below
+      next => cases event
+  · intro below
+    exact ⟨seat, bounded id seat held, by simp [occupied, belowMinimum, found, below]⟩
 
 /-- After a successful block start on a reachable ledger, no occupied seat's miss count reaches
 `missReleaseLimit`: a seat whose count reaches it is released in the call (STAKE-4.2-6a). -/

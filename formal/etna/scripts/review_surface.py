@@ -43,6 +43,9 @@ GATE_PATHS = ('formal/etna/scripts', ':(glob)formal/etna/tests/*.py', ':(glob)fo
 # Without a historical lock, source changes cannot be classified as proof-only.
 SURFACE_PATHS = (LOCK_PATH, ':(glob)formal/etna/*.lean', ':(glob)formal/etna/Etna*/**/*.lean')
 MODEL_ROOTS = (
+    'Etna.Design.Gas.block',
+    'Etna.Design.Gas.nextBaseFee',
+    'Etna.Design.L2Staking.initializeStaking',
     'Etna.Design.L2Staking.execute',
     'Etna.Design.L2Staking.Config.valid',
     'Etna.Design.PerBlockCommittee.decodeExtraData',

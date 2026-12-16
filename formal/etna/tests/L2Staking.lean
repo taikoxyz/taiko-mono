@@ -309,4 +309,87 @@ example : (blockStartTransition (wide (3 * 2^64 - 1)) 20 systemCaller 2 0 true).
     (fun result ↦ result.state.snapshot.members) = some [(0, ⟨2, 1001, 2^64 - 1⟩)] := by
   decide +kernel
 
+-- STAKE-4.1-40a. The configured minimum is the initial value on both deployment paths.
+example :
+    let bad := { deployment with minStake := deployment.vpUnit - 1 }
+    initializeStaking bad true = none ∧ initializeStaking bad false = none ∧
+    initializeStaking { deployment with minStake := limit256 } false = none ∧
+    initializeStaking deployment true = some { state := State.empty deployment } ∧
+    initializeStaking deployment false = some {
+      state := State.empty deployment
+      minStakeEvents := [.minStakeUpdated (10^24)] } := by decide +kernel
+
+private def update (s : State) (v : Nat) : State :=
+  after s (atBlock 20 config.dao) (.setMinStake v)
+
+example :
+    execute firstMiss auth (atBlock 20 1) (.setMinStake 12) = none ∧
+    execute firstMiss auth (atBlock 20 config.dao) (.setMinStake (config.vpUnit - 1)) = none ∧
+    execute firstMiss auth (atBlock 20 config.dao) (.setMinStake limit256) = none ∧
+    execute firstMiss auth { atBlock 20 config.dao with entered := true } (.setMinStake 12) = none ∧
+    (start (after (update vacant 3) (atBlock 20 1) (.register keyA 3 1)) 21 0).snapshot.members =
+      [(0, ⟨2, 1001, 1⟩)] := by decide +kernel
+
+private def raised := update firstMiss 27
+private def lowered := update raised 10
+
+example : raised.minStake = 27 ∧ seatForKey raised 101 = none ∧
+    (bondAt raised 0).map Bond.exitHeight = some noExit ∧ balance raised 0 = some 11 ∧
+    misses raised 0 = none ∧ misses raised 1 = some 1 ∧
+    raised.snapshot = firstMiss.snapshot ∧ (start raised 127 0).snapshot.totalStake = 38 ∧
+    (start raised 128 0).snapshot.members = [(1, ⟨3, 1002, 9⟩)] := by decide +kernel
+
+-- The live value governs later transactions in the same block and the next penalty.
+example :
+    execute raised auth (atBlock 20 3) (.register keyC 26 3) = none ∧
+    seatOfBond (after raised (atBlock 20 3) (.register keyC 27 3)) 2 = some 0 ∧
+    (balance (start raised 21 2) 1, seatOfBond (start raised 21 2) 1) = (some 21, none) ∧
+    (balance (start lowered 21 2) 1, seatOfBond (start lowered 21 2) 1) = (some 21, some 1) ∧
+    seatOfBond lowered 0 = none ∧
+    misses (after lowered (atBlock 20 1) (.topUp 0 1)) 0 = some 0 := by decide +kernel
+
+example :
+    let full := after lowered (atBlock 20 3) (.register keyC 10 3)
+    let blocked := update firstMiss (limit256 - 1)
+    let paid := after blocked (atBlock 20 1) (.topUp 0 1)
+    execute full auth (atBlock 20 1) (.topUp 0 1) = none ∧
+    execute blocked auth (atBlock 20 3) (.register keyC 27 3) = none ∧
+    (balance paid 0, seatOfBond paid 0) = (some 12, none) := by decide +kernel
+
+-- RECOV-8-59.k. The old generation executes the raise at c+1. Restart from c = 20.
+example :
+    let discarded := runCalls auth firstMiss
+      [(21, .blockStart 2 0 true), (21, .transaction 121 config.dao (.setMinStake 27))]
+    let restart := onBlockStart firstMiss 21 systemCaller 3 0 true
+    let replayed := after restart (atBlock 21 config.dao) (.setMinStake 27)
+    let kept := onBlockStart raised 21 systemCaller 3 0 true
+    (discarded.minStake, seatOfBond discarded 0) = (27, none) ∧
+    (restart.minStake, seatOfBond restart 0, misses restart 0) = (10, some 0, some 0) ∧
+    (seatOfBond replayed 0, balance replayed 0, replayed.snapshot.totalStake) =
+      (none, some 11, 38) ∧
+    (kept.minStake, seatOfBond kept 0, kept.snapshot.totalStake) = (27, none, 27) := by
+  decide +kernel
+
+example :
+    let calls := [27, 10].map fun v ↦ (20, Call.transaction 120 config.dao (.setMinStake v))
+    let inOrder := runCalls auth firstMiss calls
+    let reversed := runCalls auth firstMiss calls.reverse
+    inOrder.minStake = 10 ∧ reversed.minStake = 27 ∧
+    seatOfBond inOrder 0 = none ∧ seatOfBond reversed 0 = none := by decide +kernel
+
+-- STAKE-4.1-40a.g. All 128 seats are occupied, with bond ids in reverse seat order.
+private def allSeats : State :=
+  let indices := List.range 128
+  { config := { deployment with nMax := 128 }
+    bonds := (indices.map fun id ↦
+      { owner := id + 1, key := ⟨id + 1, 2, id + 1⟩, effStake := 10^24, seat := some (127 - id) }
+    ).toArray
+    seats := (indices.map fun seat ↦ some ⟨127 - seat, 1⟩).toArray }
+
+example :
+    let changed := execute allSeats auth (atBlock 20 config.dao) (.setMinStake (limit256 - 1))
+    changed.map Result.minStakeEvents = some (.minStakeUpdated (limit256 - 1) ::
+      (List.range 128).map fun seat ↦ .seatReleased (127 - seat) seat) ∧
+    changed.map (fun r ↦ r.state.seats) = some (Array.replicate 128 none) := by decide +kernel
+
 end L2StakingTests

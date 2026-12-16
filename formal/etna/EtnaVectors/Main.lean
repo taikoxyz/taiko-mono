@@ -4,11 +4,11 @@ import EtnaVectors.SnapshotSeats
 import EtnaVectors.MissBitmap
 import EtnaVectors.FallbackKeys
 import EtnaVectors.ChainId
+import EtnaVectors.MinStake
 
 /-! `lake exe etna-vectors --write <dir>` writes the conformance vectors: `validator_state.json`,
-`extra_data.json`, `snapshot_seats.json`, `miss_bitmap.json`, `fallback_keys.json` and
-`chain_id.json`. The output depends only on the model and this generator, so two runs are
-byte-identical. When the model disagrees with a generator check, nothing is written. -/
+`extra_data.json`, `snapshot_seats.json`, `miss_bitmap.json`, `fallback_keys.json`,
+`min_stake.json` and `chain_id.json`. The generator checks the model output before writing. -/
 namespace Etna.Vectors
 
 def usage : String := "usage: etna-vectors --write <dir>"
@@ -21,6 +21,7 @@ def outputs : Except String (List (String × String)) := do
     ("snapshot_seats.json", ← SnapshotSeats.file),
     ("miss_bitmap.json", ← MissBitmap.file),
     ("fallback_keys.json", ← FallbackKeys.file),
+    ("min_stake.json", ← MinStake.file),
     ("chain_id.json", ← ChainId.file)]
 
 def run : List String → IO UInt32

@@ -107,6 +107,21 @@ private theorem word_length (n : Nat) : (word n).length = 32 := bytesBE_length 3
 private theorem word_limit : (256 : Nat) ^ 32 = limit256 := by
   rw [limit256, show (256 : Nat) = 2 ^ 8 from rfl, ← Nat.pow_mul]
 
+/-- The uint256 call argument and the event's sole data word carry the same value. -/
+theorem min_stake_encoding {value : Nat} (fits : value < limit256) :
+    (setMinStakeCalldata value).length = 36 ∧
+    (setMinStakeCalldata value).take 4 = [0x8c, 0x80, 0xfd, 0x90] ∧
+    (setMinStakeCalldata value).drop 4 = (minStakeUpdatedLog value).2 ∧
+    (minStakeUpdatedLog value).1 =
+      [0x47ab46f2c8d4258304a2f5551c1cbdb6981be49631365d1ba7191288a73f39ef] ∧
+    readBE (minStakeUpdatedLog value).2 = value := by
+  have decoded : readBE (word value) = value := by
+    rw [word, readBE_bytesBE, word_limit, Nat.mod_eq_of_lt fits]
+  have size := word_length value
+  unfold setMinStakeCalldata minStakeUpdatedLog
+  generalize word value = data at size decoded ⊢
+  exact ⟨by simp [size], rfl, rfl, rfl, decoded⟩
+
 private theorem word_inj {a b : Nat} (same : word a = word b) : a % limit256 = b % limit256 := by
   have values := congrArg readBE same
   rwa [word, word, readBE_bytesBE, readBE_bytesBE, word_limit] at values

@@ -17,7 +17,8 @@ python3 scripts/check_current_vectors.py
 The node (Go and Rust), the contracts (Solidity) and both guests must run the files that
 cover what they implement in their own CI: `extra_data.json` and `miss_bitmap.json` in every
 node, guest and execution client that builds the block-start call, `snapshot_seats.json` and `chain_id.json` in nodes, guests and the staking
-contract, `fallback_keys.json` in the Inbox and in every reader of the fallback commitment.
+contract, `min_stake.json` in the staking contract and its governance tooling, and
+`fallback_keys.json` in the Inbox and in every reader of the fallback commitment.
 Wiring those consumers is follow-up work in the implementation pull requests.
 
 Conventions: an integer that fits uint48 is a JSON number; a wider integer is a `0x` string of
@@ -72,6 +73,17 @@ Schema `etna-current-fallback-keys-1`, from `PerBlockCommittee.validFallbackKeys
 `preimage`: the tag word, the offset 0x40, the length and two words per key, 160 bytes for one
 key and 8,288 for 128. fallbackKeysHash is keccak256 of the preimage; the model does not hash,
 so a consumer compares its own hash of these bytes with the hash its implementation stores.
+
+## `min_stake.json`
+
+Schema `etna-current-min-stake-1`. Each vector starts with the same four seats. Each entry
+in `seats` gives `[bondId, effStake]` in seat order. The caller and owner are decoded address
+labels. The call takes a single uint256. The expected events contain the raw topics and
+data for `MinStakeUpdated`, then decoded `SeatReleased` pairs. The final seat array gives
+the bond id or `null` at each seat. The raise releases bond 4 before bond 3 because bond 4
+holds seat 0. Rejected calls leave the initial minimum and all seats intact.
+The selector and topic can be checked with `cast sig 'setMinStake(uint256)'` and
+`cast keccak 'MinStakeUpdated(uint256)'`.
 
 ## `chain_id.json`
 

@@ -12,6 +12,7 @@ def storeInterval : Nat := 128
 
 structure Config where
   nMax : Nat
+  /-- The deployment value. The live minimum is in State. -/
   minStake : Nat
   vpUnit : Nat
   missLimit : Nat
@@ -28,7 +29,7 @@ structure Config where
 input expressed in L2 blocks. Token identity and its supply bound are external. -/
 def Config.valid (c : Config) (unsettled evidenceWindow : Nat) : Bool :=
   decide (1 ≤ c.nMax ∧ c.nMax ≤ seatLimit ∧
-    867361738 ≤ c.vpUnit ∧ c.vpUnit ≤ c.minStake ∧
+    867361738 ≤ c.vpUnit ∧ c.vpUnit ≤ c.minStake ∧ c.minStake < limit256 ∧
     1 ≤ c.missLimit ∧ c.missLimit ≤ c.missReleaseLimit ∧ c.missReleaseLimit < 2^16 ∧
     0 < c.missSlashBps ∧ c.missSlashBps ≤ 10000 ∧
     unsettled + storeInterval + 1 + evidenceWindow ≤ c.withdrawalDelay ∧ c.slashBountyBps < 10000 ∧
@@ -87,6 +88,7 @@ structure State where
   seats : Array (Option LiveSeat)
   generation : Nat := 0
   snapshot : Snapshot := {}
+  minStake : Nat := config.minStake
   deriving DecidableEq, Repr
 
 /-- Empty ledger for an already validated deployment. -/
@@ -110,8 +112,8 @@ def liveSeat (s : State) (seat : Nat) : Option LiveSeat := s.seats[seat]?.join
 /-- Decoded `bondInSeat`. Out-of-bounds and empty seats both read as `none`. -/
 def bondInSeat (s : State) (seat : Nat) : Option Nat := (liveSeat s seat).map LiveSeat.bondId
 
-def eligible (c : Config) (bond : Bond) : Bool :=
-  decide (bond.withdrawn = false ∧ bond.exitHeight = noExit ∧ c.minStake ≤ bond.effStake)
+def eligible (minStake : Nat) (bond : Bond) : Bool :=
+  decide (bond.withdrawn = false ∧ bond.exitHeight = noExit ∧ minStake ≤ bond.effStake)
 
 def writeBond (s : State) (id : Nat) (bond : Bond) : State :=
   { s with bonds := s.bonds.setIfInBounds id bond }
@@ -128,7 +130,7 @@ def releaseSeat (s : State) (id : Nat) (bond : Bond) : State :=
 /-- The lowest vacancy receives a new occupant with zero misses. An existing occupant keeps
 its own seat and counter. A full table fails the operation that needs a new seat. -/
 def seatEligibleBond (s : State) (id : Nat) (bond : Bond) : Option State := do
-  if eligible s.config bond && bond.seat.isNone then
+  if eligible s.minStake bond && bond.seat.isNone then
     let seat ← s.seats.findIdx? Option.isNone
     let updated := writeBond s id { bond with seat := some seat }
     pure (writeSeat updated seat (some ⟨id, 0⟩))
@@ -184,6 +186,7 @@ inductive Action where
   | withdraw (bondId to : Nat)
   | slashDoubleSign (bondId : Nat) (a b : Vote) (sigA sigB : Hash)
   | forfeit (bondId : Nat) (incidentId : Hash) (validUntil : Nat)
+  | setMinStake (value : Nat)
   deriving DecidableEq, Repr
 
 structure Forfeiture where
@@ -193,12 +196,43 @@ structure Forfeiture where
   penalty : Nat
   deriving DecidableEq, Repr
 
+inductive MinStakeEvent where
+  | minStakeUpdated (value : Nat)
+  | seatReleased (bondId seat : Nat)
+  deriving DecidableEq, Repr
+
 structure Result where
   state : State
   transfers : List Transfer := []
   registeredId : Option Nat := none
   forfeiture : Option Forfeiture := none
+  minStakeEvents : List MinStakeEvent := []
   deriving DecidableEq, Repr
+
+/-- Genesis writes the same minimum as the initializer but emits no event. -/
+def initializeStaking (config : Config) (genesis : Bool) : Option Result :=
+  if config.vpUnit ≤ config.minStake ∧ config.minStake < limit256 then
+    some {
+      state := State.empty config
+      minStakeEvents := if genesis then [] else [.minStakeUpdated config.minStake] }
+  else none
+
+def trimBond (value : Nat) (bond : Bond) : Bond :=
+  if bond.effStake < value then { bond with seat := none } else bond
+
+def belowMinimum (s : State) (value : Nat) (id : Nat) : Bool :=
+  (bondAt s id).any fun bond ↦ decide (bond.effStake < value)
+
+/-- The two ledger views change atomically. Events enumerate the old seats in seat order. -/
+def applyMinimum (s : State) (value : Nat) : Result :=
+  let releases := (List.range s.config.nMax).filterMap fun seat ↦ do
+    let id ← bondInSeat s seat
+    if belowMinimum s value id then some (.seatReleased id seat : MinStakeEvent) else none
+  { state := { s with
+      minStake := value
+      bonds := s.bonds.map (trimBond value)
+      seats := s.seats.map fun slot ↦ slot.filter fun live ↦ !belowMinimum s value live.bondId }
+    minStakeEvents := .minStakeUpdated value :: releases }
 
 /-- Match the complete vote identities and the recovered signer to the permanently issued
 bond. The votes may use a historical generation and need no committee membership proof. -/
@@ -212,9 +246,13 @@ def doubleSign (s : State) (adapters : Adapters) (id : Nat) (a b : Vote)
   | _, _ => false
 
 def transact (s : State) (adapters : Adapters) (ctx : Context) : Action → Option Result
+  | .setMinStake value =>
+      if ctx.caller = s.config.dao ∧ s.config.vpUnit ≤ value ∧ value < limit256 then
+        some (applyMinimum s value)
+      else none
   | .register key amount pop => do
       let id := s.bonds.size
-      if amount < s.config.minStake || limit256 ≤ amount || limit256 ≤ id ||
+      if amount < s.minStake || limit256 ≤ amount || limit256 ≤ id ||
           (bondForKey s key.ckAddr).isSome || !adapters.registerOK ctx.caller key pop then none
       else
         let bond := { key, owner := ctx.caller, effStake := amount : Bond }
@@ -279,7 +317,10 @@ def execute (s : State) (adapters : Adapters) (ctx : Context)
   else
     let result ← transact s adapters ctx action
     if result.transfers.isEmpty || adapters.transfersOK result.transfers then
-      let updated := { s with bonds := result.state.bonds, seats := result.state.seats }
+      let updated := { s with
+        bonds := result.state.bonds
+        seats := result.state.seats
+        minStake := result.state.minStake }
       pure { result with state := updated }
     else none
 
@@ -302,7 +343,7 @@ def penalize (prior : State × List Transfer) (seat : Nat) : State × List Trans
         | some bond =>
             let penalty := roundedPenalty bond.effStake s.config.missSlashBps
             let bond := { bond with effStake := bond.effStake - penalty }
-            let updated := if eligible s.config bond then
+            let updated := if eligible s.minStake bond then
               writeBond s occupant.bondId bond
             else releaseSeat s occupant.bondId bond
             (updated, .pay s.config.slashSink penalty :: transfers)

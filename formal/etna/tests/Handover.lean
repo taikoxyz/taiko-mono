@@ -143,4 +143,32 @@ example : nextMiss 1000000 21599 = some (990000 * 10^18, none) ∧
     nextMiss 1009800 43199 = some (999702 * 10^18, none) ∧
     nextMiss 2000000 64799 = some (1980000 * 10^18, none) := by decide +kernel
 
+-- RECOV-8-21 checks the stored candidate. A raise after scheduling can remove a ready
+-- member before execution without changing the snapshot used by either check.
+private def readiness (state : L2Staking.State) : Observation where
+  snapshot := state.snapshot
+  lastForfeiture := none
+  ready := fun key ↦ key != compressedKey 2 1
+  controller := id
+
+private def handoverAfterRaise : Option (Bool × Bool × Nat × Nat × Bool) := do
+  let scheduled := initialStore config [30, 30, 30, 20]
+  let raised ← L2Staking.execute scheduled adapters ⟨128, 228, config.dao, false⟩
+    (.setMinStake (30 * unit))
+  let before := L2Staking.onBlockStart raised.state 129 L2Staking.systemCaller 0 0 true
+  let permit := mayLowerThreshold rules 0 (some (readiness scheduled)) (some (readiness before))
+  let stored := L2Staking.onBlockStart before 256 L2Staking.systemCaller 0 0 true
+  let later := readiness stored
+  let target ← decision rules 256 (L2StakingProtocol.snapshotWords stored.snapshot)
+    ⟨90 * unit, 0⟩ [compressedKey 2 6]
+  let voters := target.filter fun m ↦ later.ready m.key
+  let blockId : PerBlockGuest.BlockId := ⟨7, 1, 8⟩
+  let votes := voters.map fun m ↦ ⟨m.key, 2, 258, 0, some blockId, 0, []⟩
+  let commit := PerBlockGuest.validCommit rules (fun _ _ ↦ true) "chain" 258 7 target
+    ⟨258, 0, blockId, votes⟩
+  return (permit, check rules 0 (some later), PerBlockGuest.votingPower voters,
+    PerBlockGuest.votingPower target, commit)
+
+example : handoverAfterRaise = some (true, false, 60, 90, false) := by decide +kernel
+
 end Etna.HandoverRegression

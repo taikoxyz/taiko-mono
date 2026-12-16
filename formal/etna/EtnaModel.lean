@@ -1,6 +1,7 @@
 import EtnaModel.Common
 import EtnaModel.Encoding
 import EtnaModel.L2Staking
+import EtnaModel.Gas
 import EtnaModel.PerBlockCommittee
 import EtnaModel.PerBlockGuest
 import EtnaModel.LandingSegment

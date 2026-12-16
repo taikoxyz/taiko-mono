@@ -10,7 +10,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 | Type       | Count | partial | supporting | deferred | design-pending | retired |
 | ---------- | ----: | ------: | ---------: | -------: | -------------: | ------: |
-| rule       |   552 |      81 |         22 |      449 |              0 |       0 |
+| rule       |   552 |      88 |         27 |      437 |              0 |       0 |
 | limitation |    35 |       0 |          0 |       35 |              0 |       0 |
 | assumption |    10 |       0 |          0 |       10 |              0 |       0 |
 | retired    |   153 |       0 |          0 |        0 |              0 |     153 |
@@ -20,15 +20,15 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | Family | Rules | partial | supporting | deferred | design-pending | retired |
 | ------ | ----: | ------: | ---------: | -------: | -------------: | ------: |
 | RECOV  |    99 |      12 |          4 |       83 |              0 |       0 |
-| ENC    |    59 |       7 |          0 |       52 |              0 |       0 |
-| START  |    50 |       1 |          1 |       48 |              0 |       0 |
-| CONS   |    48 |       6 |          0 |       42 |              0 |       0 |
+| ENC    |    59 |       9 |          1 |       49 |              0 |       0 |
+| START  |    50 |       2 |          2 |       46 |              0 |       0 |
+| CONS   |    48 |       8 |          1 |       39 |              0 |       0 |
 | PROOF  |    46 |      11 |          3 |       32 |              0 |       0 |
-| STAKE  |    45 |      18 |          3 |       24 |              0 |       0 |
+| STAKE  |    45 |      19 |          4 |       22 |              0 |       0 |
 | DATA   |    30 |       0 |          0 |       30 |              0 |       0 |
-| STOR   |    28 |       4 |          1 |       23 |              0 |       0 |
+| STOR   |    28 |       4 |          2 |       22 |              0 |       0 |
 | SYNC   |    28 |       0 |          0 |       28 |              0 |       0 |
-| PARAM  |    25 |       0 |          0 |       25 |              0 |       0 |
+| PARAM  |    25 |       1 |          0 |       24 |              0 |       0 |
 | FORF   |    20 |       4 |          1 |       15 |              0 |       0 |
 | COMM   |    17 |      11 |          2 |        4 |              0 |       0 |
 | LAND   |    15 |       4 |          6 |        5 |              0 |       0 |
@@ -66,7 +66,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | CONS-3.1-9     | rule       | deferred   | CURRENT_EN-3bf6e68ffb0f73c6 |      2 |                                                                                                           |
 | CONS-3.1-10    | rule       | deferred   | CURRENT_EN-d1e4f8c712278fc8 |      1 |                                                                                                           |
 | CONS-3.1-11    | rule       | deferred   | CURRENT_EN-ea83f2403c7a0b32 |      1 |                                                                                                           |
-| CONS-3.1-16    | rule       | deferred   | CURRENT_EN-7ec7de9958d31d0b |      1 |                                                                                                           |
+| CONS-3.1-16    | rule       | partial    | CURRENT_EN-7ec7de9958d31d0b |      1 | `block_accounting`, `block_rejects_overrun`                                                               |
 | CONS-3.2-1     | rule       | deferred   | CURRENT_EN-0445ab24726c4ed6 |      1 |                                                                                                           |
 | CONS-3.2-2     | rule       | deferred   | CURRENT_EN-66df2264f7aa82a1 |      1 |                                                                                                           |
 | CONS-3.2-3     | rule       | deferred   | CURRENT_EN-f5b810144f31f649 |      1 |                                                                                                           |
@@ -74,12 +74,12 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | CONS-3.2-5     | rule       | partial    | CURRENT_EN-d0d30d5fb26d0f06 |      1 | `decodeExtraData_iff`                                                                                     |
 | CONS-3.2-6     | rule       | deferred   | CURRENT_EN-c8ae3732c0a10efe |      1 |                                                                                                           |
 | CONS-3.2-7     | rule       | deferred   | CURRENT_EN-8afb2bd8b838dec2 |      1 |                                                                                                           |
-| CONS-3.2-8     | rule       | deferred   | CURRENT_EN-d794fbdb42671c91 |      1 |                                                                                                           |
+| CONS-3.2-8     | rule       | supporting | CURRENT_EN-d794fbdb42671c91 |      1 | `next_base_fee_bounds`                                                                                    |
 | CONS-3.2-9     | rule       | deferred   | CURRENT_EN-d632a26216849dc2 |      1 |                                                                                                           |
 | CONS-3.2-10    | rule       | deferred   | CURRENT_EN-2f69f5f6278bd0df |      1 |                                                                                                           |
 | CONS-3.2-11    | rule       | deferred   | CURRENT_EN-99e67494e0635e05 |      2 |                                                                                                           |
 | CONS-3.2-12    | rule       | deferred   | CURRENT_EN-99e67494e0635e05 |      2 |                                                                                                           |
-| CONS-3.2-13    | rule       | partial    | CURRENT_EN-868047212a02644f |      1 | `blockStart_reads_header`, `node_signs_4_3`                                                               |
+| CONS-3.2-13    | rule       | partial    | CURRENT_EN-868047212a02644f |      1 | `system_call_independent`, `blockStart_reads_header`, `node_signs_4_3`                                    |
 | CONS-3.3-1     | rule       | deferred   | CURRENT_EN-6767ad07fa85026a |      3 |                                                                                                           |
 | CONS-3.3-2     | rule       | deferred   | CURRENT_EN-6767ad07fa85026a |      3 |                                                                                                           |
 | CONS-3.3-3a    | rule       | deferred   | CURRENT_EN-6767ad07fa85026a |      3 |                                                                                                           |
@@ -96,7 +96,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | CONS-3.4-7a    | rule       | partial    | CURRENT_EN-55689b4d3597ab32 |      1 | `blockStart_reads_header`, `missBitmap_bit_iff`, `missBitmap_first` +1                                    |
 | CONS-3.4-8     | rule       | deferred   | CURRENT_EN-4af3b6672df1825f |      1 |                                                                                                           |
 | CONS-3.4-10    | rule       | deferred   | CURRENT_EN-feec35c914ac71c4 |      2 |                                                                                                           |
-| CONS-3.4-11    | rule       | deferred   | CURRENT_EN-feec35c914ac71c4 |      2 |                                                                                                           |
+| CONS-3.4-11    | rule       | partial    | CURRENT_EN-feec35c914ac71c4 |      2 | `block_rejects_overrun`                                                                                   |
 | CONS-3.4-11a   | rule       | deferred   | CURRENT_EN-7bc8d5003506136e |      1 |                                                                                                           |
 | CONS-3.4-12    | rule       | deferred   | CURRENT_EN-fe7f4333f3359d3e |      1 |                                                                                                           |
 | CONS-3.4-13    | rule       | deferred   | CURRENT_EN-4824d23d2f26d2a7 |      2 |                                                                                                           |
@@ -116,11 +116,11 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STAKE-4.1-11   | rule       | deferred   | CURRENT_EN-b2d13e22e7bff45f |      3 |                                                                                                           |
 | STAKE-4.1-12   | rule       | deferred   | CURRENT_EN-b2d13e22e7bff45f |      3 |                                                                                                           |
 | STAKE-4.1-13a  | rule       | partial    | CURRENT_EN-88a94547f15c5ecc |      1 | `reachable_call_bond_step`, `reachable_keys_registered`                                                   |
-| STAKE-4.1-13b  | rule       | partial    | CURRENT_EN-be8274c0bb9cde5d |      1 | `forfeited_never_seated`, `reachable_seat_bijection`, `reachable_seated_eligible`                         |
+| STAKE-4.1-13b  | rule       | partial    | CURRENT_EN-be8274c0bb9cde5d |      1 | `forfeited_never_seated`, `reachable_seat_bijection`, `reachable_seated_eligible` +2                      |
 | STAKE-4.1-14a  | rule       | deferred   | CURRENT_EN-f5133d2e54cb4038 |      1 |                                                                                                           |
-| STAKE-4.1-14c  | rule       | partial    | CURRENT_EN-33658686bbcb5dee |      1 | `reachable_seated_eligible`                                                                               |
-| STAKE-4.1-14d  | rule       | partial    | CURRENT_EN-b7db5cf4ad187665 |      1 | `reachable_seat_bijection`                                                                                |
-| STAKE-4.1-14e  | rule       | partial    | CURRENT_EN-2fea552454487130 |      1 | `reachable_snapshot_power`                                                                                |
+| STAKE-4.1-14c  | rule       | partial    | CURRENT_EN-33658686bbcb5dee |      1 | `reachable_seated_eligible`, `set_min_stake_effects`, `set_min_stake_release_iff`                         |
+| STAKE-4.1-14d  | rule       | partial    | CURRENT_EN-b7db5cf4ad187665 |      1 | `reachable_seat_bijection`, `set_min_stake_release_iff`                                                   |
+| STAKE-4.1-14e  | rule       | partial    | CURRENT_EN-2fea552454487130 |      1 | `initialize_min_stake`, `reachable_min_stake`, `reachable_snapshot_power`                                 |
 | STAKE-4.1-15   | rule       | deferred   | CURRENT_EN-5634a9d2b2df6bec |      2 |                                                                                                           |
 | STAKE-4.1-16   | rule       | partial    | CURRENT_EN-5634a9d2b2df6bec |      2 | `run_conserves_principal`                                                                                 |
 | STAKE-4.1-20   | rule       | deferred   | CURRENT_EN-84a5a30537eb361d |      2 |                                                                                                           |
@@ -139,8 +139,8 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STAKE-4.1-35   | rule       | deferred   | CURRENT_EN-5bf61a7c167a9bff |      1 |                                                                                                           |
 | STAKE-4.1-37   | rule       | deferred   | CURRENT_EN-092cbf692055a370 |      1 |                                                                                                           |
 | STAKE-4.1-37a  | rule       | deferred   | CURRENT_EN-f02cd442be90ead3 |      1 |                                                                                                           |
-| STAKE-4.1-40   | rule       | deferred   | CURRENT_EN-29546a37c656c078 |      1 |                                                                                                           |
-| STAKE-4.1-40a  | rule       | deferred   | CURRENT_EN-dedf65d60b79842e |      1 |                                                                                                           |
+| STAKE-4.1-40   | rule       | supporting | CURRENT_EN-29546a37c656c078 |      1 | `execute_set_min_stake`                                                                                   |
+| STAKE-4.1-40a  | rule       | partial    | CURRENT_EN-dedf65d60b79842e |      1 | `execute_set_min_stake`, `initialize_min_stake`, `reachable_min_stake` +2                                 |
 | STAKE-4.2-4    | rule       | supporting | CURRENT_EN-5c98867428f5164c |      1 | `blockStart_reads_header`                                                                                 |
 | STAKE-4.2-5    | rule       | deferred   | CURRENT_EN-d9b8de2ecb2fe183 |      1 |                                                                                                           |
 | STAKE-4.2-6    | rule       | partial    | CURRENT_EN-940f282c2842edb5 |      2 | `rounded_penalty_bounded`, `rounded_penalty_ceiling`, `run_conserves_principal` +1                        |
@@ -431,7 +431,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | SYNC-9.1-8     | rule       | deferred   | CURRENT_EN-889d5e697252ff80 |      4 |                                                                                                           |
 | SYNC-9.1-9     | limitation | deferred   | CURRENT_EN-889d5e697252ff80 |      4 |                                                                                                           |
 | SYNC-9.1-10    | rule       | deferred   | CURRENT_EN-889d5e697252ff80 |      4 |                                                                                                           |
-| START-10-1     | rule       | deferred   | CURRENT_EN-ce95dea39108aeaa |      1 |                                                                                                           |
+| START-10-1     | rule       | supporting | CURRENT_EN-ce95dea39108aeaa |      1 | `initialize_min_stake`                                                                                    |
 | START-10-3     | rule       | deferred   | CURRENT_EN-f684efbfce1a91b5 |      1 |                                                                                                           |
 | START-10-4     | rule       | deferred   | CURRENT_EN-c37c97d7369d7995 |      1 |                                                                                                           |
 | START-10-5     | rule       | deferred   | CURRENT_EN-f5424602a7bdf067 |      1 |                                                                                                           |
@@ -444,7 +444,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | START-10-9     | rule       | deferred   | CURRENT_EN-49c4429a94c282b8 |      9 |                                                                                                           |
 | START-10-10    | rule       | deferred   | CURRENT_EN-49c4429a94c282b8 |      9 |                                                                                                           |
 | START-10-11    | rule       | deferred   | CURRENT_EN-49c4429a94c282b8 |      9 |                                                                                                           |
-| START-10-12    | rule       | deferred   | CURRENT_EN-49c4429a94c282b8 |      9 |                                                                                                           |
+| START-10-12    | rule       | partial    | CURRENT_EN-49c4429a94c282b8 |      9 | `initialize_min_stake`, `reachable_min_stake`                                                             |
 | START-10-13    | rule       | supporting | CURRENT_EN-49c4429a94c282b8 |      9 | `valid_miss_parameters`, `delay_covers_unsettled_and_evidence`                                            |
 | START-10-14    | rule       | deferred   | CURRENT_EN-49c4429a94c282b8 |      9 |                                                                                                           |
 | START-10-15    | rule       | deferred   | CURRENT_EN-49c4429a94c282b8 |      9 |                                                                                                           |
@@ -489,7 +489,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | PARAM-11-6     | rule       | deferred   | CURRENT_EN-2cb3d055a7859d6c |      1 |                                                                                                           |
 | PARAM-11-6a    | rule       | deferred   | CURRENT_EN-bdfb438edfd1e87b |      1 |                                                                                                           |
 | PARAM-11-6b    | rule       | deferred   | CURRENT_EN-949c1ee91efeab3e |      1 |                                                                                                           |
-| PARAM-11-6c    | rule       | deferred   | CURRENT_EN-0c4e1ac856be3497 |      1 |                                                                                                           |
+| PARAM-11-6c    | rule       | partial    | CURRENT_EN-0c4e1ac856be3497 |      1 | `execute_set_min_stake`, `reachable_min_stake`                                                            |
 | PARAM-11-7     | rule       | deferred   | CURRENT_EN-4d31cfa66cbb013e |      1 |                                                                                                           |
 | PARAM-11-7a    | rule       | deferred   | CURRENT_EN-85bc9607af9f05d0 |      1 |                                                                                                           |
 | PARAM-11-7b    | rule       | deferred   | CURRENT_EN-bf685c6f295908b7 |      1 |                                                                                                           |
@@ -552,7 +552,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | ENC-A-8        | rule       | deferred   | CURRENT_EN-d955844763c365c0 |     26 |                                                                                                           |
 | ENC-A-9        | rule       | deferred   | CURRENT_EN-d955844763c365c0 |     26 |                                                                                                           |
 | ENC-A-10       | rule       | partial    | CURRENT_EN-d955844763c365c0 |     26 | `bytesBE_readBE`, `readBE_bytesBE`, `decodeExtraData_iff`                                                 |
-| ENC-A-10a      | rule       | deferred   | CURRENT_EN-d955844763c365c0 |     26 |                                                                                                           |
+| ENC-A-10a      | rule       | supporting | CURRENT_EN-d955844763c365c0 |     26 | `next_base_fee_bounds`                                                                                    |
 | ENC-A-10b      | rule       | deferred   | CURRENT_EN-d955844763c365c0 |     26 |                                                                                                           |
 | ENC-A-10c      | rule       | partial    | CURRENT_EN-d955844763c365c0 |     26 | `encodeExtraData_missBit`                                                                                 |
 | ENC-A-10d      | rule       | deferred   | CURRENT_EN-d955844763c365c0 |     26 |                                                                                                           |
@@ -599,8 +599,8 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | ENC-A-50       | rule       | deferred   | CURRENT_EN-08d993d5e8deda81 |     13 |                                                                                                           |
 | ENC-A-52       | rule       | deferred   | CURRENT_EN-08d993d5e8deda81 |     13 |                                                                                                           |
 | ENC-A-53       | rule       | deferred   | CURRENT_EN-08d993d5e8deda81 |     13 |                                                                                                           |
-| ENC-A-54       | rule       | deferred   | CURRENT_EN-08d993d5e8deda81 |     13 |                                                                                                           |
-| ENC-A-55       | rule       | deferred   | CURRENT_EN-08d993d5e8deda81 |     13 |                                                                                                           |
+| ENC-A-54       | rule       | partial    | CURRENT_EN-08d993d5e8deda81 |     13 | `min_stake_encoding`                                                                                      |
+| ENC-A-55       | rule       | partial    | CURRENT_EN-08d993d5e8deda81 |     13 | `min_stake_encoding`, `execute_set_min_stake`, `initialize_min_stake` +2                                  |
 | STOR-B-1       | rule       | deferred   | CURRENT_EN-90a27d0709d38487 |      1 |                                                                                                           |
 | STOR-B-2       | rule       | deferred   | CURRENT_EN-e06e145382b56091 |      1 |                                                                                                           |
 | STOR-B-3       | rule       | deferred   | CURRENT_EN-7db723aa208beb35 |      1 |                                                                                                           |
@@ -624,7 +624,7 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 | STOR-B-20      | rule       | deferred   | CURRENT_EN-1d0039dae5351d84 |      5 |                                                                                                           |
 | STOR-B-21      | rule       | partial    | CURRENT_EN-1d0039dae5351d84 |      5 | `candidateMembers_wide_record`, `decodeSeat_canonical`, `decodeSeat_pack`                                 |
 | STOR-B-21a     | rule       | partial    | CURRENT_EN-1d0039dae5351d84 |      5 | `candidateMembers_wide_record`                                                                            |
-| STOR-B-21b     | rule       | deferred   | CURRENT_EN-1d0039dae5351d84 |      5 |                                                                                                           |
+| STOR-B-21b     | rule       | supporting | CURRENT_EN-1d0039dae5351d84 |      5 | `set_min_stake_effects`                                                                                   |
 | STOR-B-22      | rule       | deferred   | CURRENT_EN-1d0039dae5351d84 |      5 |                                                                                                           |
 | STOR-B-23      | rule       | supporting | CURRENT_EN-eb984017a8768d9a |      3 | `decodeSeat_canonical`, `decodeSeat_pack`                                                                 |
 | STOR-B-24      | rule       | partial    | CURRENT_EN-eb984017a8768d9a |      3 | `reachable_snapshot_power`, `decodeSeat_canonical`                                                        |
@@ -798,15 +798,18 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 
 - **CONS-3.1-4**: Every chain_id is exactly 48 ASCII characters and keeps all 256 bits of the digest. With keccak256 collision-free, equal chain_ids come from equal L1 and L2 chain ids, Inbox addresses and generations. That nodes, signers, guests and the staking contract recompute the same value is not modeled; the RFC 4648 alphabet is checked by the conformance vectors.
 - **CONS-3.1-5**: With keccak256 collision-free, two deployments, or two generations below 2^48 of one deployment, never share a chain_id. That votes signed under different chain_ids cannot authorize each other’s commits or slashing rests on stock VoteSignBytes and is not shown.
+- **CONS-3.1-16**: An admission failure in either dimension rejects the entire list. For accepted lists, the header takes the larger total, receipts sum the charges through each index and blockValue sums fees and tips. The EL supplies per-transaction meters.
 - **CONS-3.2-5**: extraData decodes exactly when it is 0x64 followed by big-endian uint48, uint48 and uint128 fields, and the decoded fields re-encode to the same 29 bytes. That missBitmap is the value CONS-3.4-7a gives is evidenced under that rule.
-- **CONS-3.2-13**: An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. In a node’s run whatever the call outcomes, reverted and no-code calls included, the set that signs H + 2 is 4.3’s decision over the post-state the call left, and a regression shows a reverted call handing H + 2 to the fallback key set. Call gas, access lists, receipts and EL execution remain external.
+- **CONS-3.2-8**: The first block fee and both clamps hold for every decoded parent. Regressions check the adjustment against parent header gasUsed, including the first Etna block after Unzen.
+- **CONS-3.2-13**: An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. In a node’s run whatever the call outcomes, reverted and no-code calls included, the set that signs H + 2 is 4.3’s decision over the post-state the call left, and a regression shows a reverted call handing H + 2 to the fallback key set. Execution and state costs share a separate 40,000,000 gas frame. With transaction meters fixed, its outcome changes neither gas total, receipt charges nor blockValue. EVM execution and access lists remain external.
 - **CONS-3.4-5**: An accepted decoded block start requires the uint48 generation decoded from extraData to equal the chain’s generation. Within one deployment, with keccak256 collision-free, a chain_id derived per appendix A determines the generation below 2^48 it came from; that the node derives it so is the stated premise ChainIdsFrom. Comparing with the Inbox’s generation remains external.
 - **CONS-3.4-7a**: Decoded first-block flags are empty and the bitmap is zero. Later bits mark precisely the mapped misses, with every bit at or above seat 128 clear. An accepted block start requires extraData’s decoded bitmap to equal the computed one.
+- **CONS-3.4-11**: One failed gas admission check rejects the block even after an accepted prefix. Other EL validity checks remain external.
 - **STAKE-4.1-4**: Every bond of a reachable ledger was created by a registration the adapter accepted, and the lookup by its ckAddr returns its own id, withdrawn bonds included, so no two bonds share a ckAddr. Regressions reject a second registration of a used key.
 - **STAKE-4.1-13a**: Along any modeled call from a reachable ledger every issued bond stays at its id with its key, and every bond was created by an accepted registration. That a call on an unissued id reverts is shown by regressions only.
 - **STAKE-4.1-13b**: In a reachable ledger a bond that holds a seat is unwithdrawn, has no exit and holds at least minStake, the seat lookups agree, every held seat is below n_max and no bond holds two seats. Over calls below height 2^48 − 1 a forfeited bond holds no seat. Which calls give a seat is shown by regressions.
-- **STAKE-4.1-14c**: A seated bond of a reachable ledger holds at least minStake, so a penalty that leaves it below minStake has released its seat. The top-up that seats it again is shown by regressions.
-- **STAKE-4.1-14d**: In a reachable ledger bondInSeat and seatOfBond agree in both directions, every held seat is below n_max and no bond holds two seats. The (false, 0) results are regressions.
+- **STAKE-4.1-14c**: Penalties cannot leave a seated bond below the live minimum. Raising the minimum releases each seat below it without setting an exit. Top-up and re-seating are regression cases.
+- **STAKE-4.1-14d**: The seat lookups agree in both directions, every held seat is below n_max and no bond holds two seats. A minimum update clears a seated bond’s lookup exactly when its balance falls short of the new minimum.
 - **STAKE-4.1-14e**: Under Config.valid every member of a reachable ledger’s snapshot has power at least 1, since it held at least minStake ≥ vp_unit when the snapshot was taken. CometBFT’s total power limit is not shown.
 - **STAKE-4.1-16**: Over calls from the empty ledger of a validated deployment, every token taken in, top-ups included, is paid out or held as some bond’s principal. That a top-up adds its amount to effStake and seats the bond is shown by regressions.
 - **STAKE-4.1-21**: From a ledger with nondecreasing heights through the decision at d, a candidate member’s bond stays registered to its key and unwithdrawn through every modeled call up to a report below d + 2 + U + EW, and while it holds principal, slashDoubleSign with evidence that passes doubleSign takes all of its effStake, later top-ups included. That missed-signature penalties and forfeiture draw on the same principal is not part of this result.
@@ -818,6 +821,8 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **STAKE-4.1-31**: Two verified guest votes of one key, type, height and round for different blocks, reported with their decoded fields and the generation, pass doubleSign against the bond registered to the key’s address. The vote encoding and signature recovery are adapter premises.
 - **STAKE-4.1-32**: Two commits that pass validCommit for one signing set at one height and round for different block ids give each common signer two counted precommits of one type, height and round for different blocks, and the common signers hold more than a third of the power. Two conflicting runs of accepted landings yield such commits whenever the covering commits share height and round; reported, the pair passes doubleSign, which also requires equal generations.
 - **STAKE-4.1-34**: For an unwithdrawn bond with positive effStake and evidence that passes doubleSign, slashDoubleSign succeeds, leaves effStake 0 and pays out exactly the old effStake. Over a run from the empty ledger of a validated deployment the slashed principal is paid out in full. A regression checks the bounty to the caller and the rest to slashSink at the last admissible height.
+- **STAKE-4.1-40**: The live minimum update requires the DAO caller. The proxy and message authentication remain external.
+- **STAKE-4.1-40a**: Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact. The model starts at L2 execution.
 - **STAKE-4.2-4**: An applied decoded staking call receives the generation and miss bitmap decoded from the block’s extraData. The caller check and the call’s three steps are not part of this result.
 - **STAKE-4.2-6**: Decoded miss penalties round up and stay within principal. Accepted deployment parameters order the positive penalty interval and release limit and bound the penalty rate. Over a run from the empty ledger the deducted penalties are paid out in full. Regressions exercise when the penalty is applied.
 - **STAKE-4.2-6a**: After a successful block start on a reachable ledger no occupied seat’s miss count reaches missReleaseLimit. That a release sets no exit and deducts nothing is shown by regressions.
@@ -885,17 +890,24 @@ counting them as a derived property. Raw decoder/EL/crypto and acceptance obliga
 - **RECOV-8.4-4**: A successful decoded origin write preserves the lookup for every other generation.
 - **RECOV-8.4-9**: After recoverWithFallback, while the landed anchors prove the sentinel, the node’s set at every landed height of the new generation holds exactly the keys of the fallback key set whose hash the origin records, at power 1. After either recovery, the guest accepts c + 1 whose header commits that set for c + 1 and c + 2.
 - **RECOV-8.4-13**: The decoded anchor guard requires the anchor block number to be at or above the fixed origin. L1 finality and root authentication remain external.
+- **START-10-1**: The initializer emits MinStakeUpdated. Direct genesis initialization stores the same bounded value without a log. CREATE2 deployment and bridge transfers remain external.
 - **START-10-5b**: The start write leaves S’s slot 285 record with the start’s hash, Comet hash 0, generation 0 and parent S, and under VerifierSound every record and saved checkpoint of every reachable state ends a chain of certified landings from that record. The start’s stateRoot, its SignalService checkpoint and the authenticity of S and the hash are not modeled.
+- **START-10-12**: Initialization and genesis check the initial minimum against vp_unit. A validated deployment maintains the minimum after subsequent calls.
 - **START-10-13**: The decoded deployment validates the miss limits, rate and withdrawal delay.
+- **PARAM-11-6c**: Only the DAO caller can set the live minimum. On a validated deployment it stays between vp_unit and the uint256 maximum across all modeled histories.
 - **ENC-A-6**: The five-word preimage determines chain_id: with keccak256 collision-free, equal chain_ids have equal L1 and L2 chain ids, Inbox address and generation, and one deployment’s generations below 2^48 get distinct chain_ids. The preimage bytes are pinned by the conformance vectors.
 - **ENC-A-7**: chain_id is "etna-" and 43 base64url digits, 48 ASCII characters, and distinct 256-bit digests give distinct strings. The digits are checked against RFC 4648 by the conformance vectors.
 - **ENC-A-10**: The decoder accepts exactly the 29-byte encodings, first byte 0x64, of fields that fit uint48, uint48 and uint128, and big-endian fields round-trip. Rejections by length and first byte are pinned by the conformance vectors.
+- **ENC-A-10a**: The first block fee and both clamps hold for every decoded parent. Regressions check the adjustment against parent header gasUsed, including the first Etna block after Unzen.
 - **ENC-A-10c**: Bit s of missBitmap is bit s mod 8 of extraData byte 28 − s/8 for every seat s below 128.
 - **ENC-A-29**: For a fixed height, the three ABI words bind the EL and Comet hashes when both hashes fit. The byte tests use three-word preimages. Hash binding requires the separate Keccak assumptions.
 - **ENC-A-30**: Equality of the five outer ABI words fixes the inner digest. The ordered packed bytes32 array uniquely fixes the leaves. CutKeccakBinding names the separate assumptions for the outer and inner Keccak comparisons.
 - **ENC-A-36a**: The preimage of n keys is 3 + 2n words, and with fallbackKeysHash keccak256 over it and keccak256 collision-free, two accepted key lists under one hash are equal. The exact bytes are pinned by the conformance vectors.
+- **ENC-A-54**: The setMinStake calldata has the four-byte selector followed by exactly one uint256. The other entry points remain external.
+- **ENC-A-55**: The initializer and subsequent updates emit MinStakeUpdated. Its single topic and data word match appendix A. SeatReleased events follow in seat order as decoded pairs. Log emission by the EVM is external.
 - **STOR-B-21**: A snapshot record’s word 1 is ckX and word 2 packs ckPrefix and power; fields that fit decode back, a decoded record has no bit outside its fields, and a record with a bit at or above bit 72 makes the candidate unusable. The other words this rule lists are not covered here.
 - **STOR-B-21a**: A record with a nonzero bit of word 2 at or above bit 72 makes the candidate unusable wherever it lies. That a both-zero record is an empty seat is pinned by the conformance vectors.
+- **STOR-B-21b**: A minimum update removes live seats below the new value and leaves the stored snapshot unchanged. The storage layout and word writes are external.
 - **STOR-B-23**: A snapshot record’s word 2 lays out ckPrefix, then power, from the least-significant bit, and packing and decoding are inverse. The other packed words this rule lists are not covered.
 - **STOR-B-24**: Every power a reachable ledger’s snapshot records is below 2^64, and a decoded snapshot record has a ckPrefix below 2^8 and a power below 2^64. The widths of holdsSeat, seat and the 48-bit fields are not shown.
 - **STOR-B-25**: A block start that would record a power of 2^64 or more fails, so the parent ledger stays; regressions show the failure and the widest power that fits. The other fields are not checked.

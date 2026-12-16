@@ -1,0 +1,146 @@
+{
+  "schema": "etna-current-min-stake-1",
+  "owner": 20,
+  "vpUnit": "0x0000000000000000000000000000000000000000000000000de0b6b3a7640000",
+  "minStake": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+  "seats": [
+    [4, "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000"],
+    [1, "0x000000000000000000000000000000000000000000027b46536c66c8e3000000"],
+    [2, "0x00000000000000000000000000000000000000000001a784379d99db42000000"],
+    [3, "0x000000000000000000000000000000000000000000013da329b6336471800000"]
+  ],
+  "vectors": [
+    {
+      "id": "not-owner",
+      "rules": ["STAKE-4.1-40a", "ENC-A-54", "ENC-A-55"],
+      "caller": 1,
+      "value": "0x00000000000000000000000000000000000000000001a784379d99db42000000",
+      "calldata": "0x8c80fd9000000000000000000000000000000000000000000001a784379d99db42000000",
+      "expect": {
+        "accepted": false,
+        "minStake": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+        "events": [],
+        "seats": [4, 1, 2, 3]
+      }
+    },
+    {
+      "id": "below-vp-unit",
+      "rules": ["STAKE-4.1-40a", "ENC-A-54", "ENC-A-55"],
+      "caller": 20,
+      "value": "0x0000000000000000000000000000000000000000000000000de0b6b3a763ffff",
+      "calldata": "0x8c80fd900000000000000000000000000000000000000000000000000de0b6b3a763ffff",
+      "expect": {
+        "accepted": false,
+        "minStake": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+        "events": [],
+        "seats": [4, 1, 2, 3]
+      }
+    },
+    {
+      "id": "vp-unit",
+      "rules": ["STAKE-4.1-40a", "ENC-A-54", "ENC-A-55"],
+      "caller": 20,
+      "value": "0x0000000000000000000000000000000000000000000000000de0b6b3a7640000",
+      "calldata": "0x8c80fd900000000000000000000000000000000000000000000000000de0b6b3a7640000",
+      "expect": {
+        "accepted": true,
+        "minStake": "0x0000000000000000000000000000000000000000000000000de0b6b3a7640000",
+        "events": [
+          {
+            "event": "MinStakeUpdated",
+            "topics": ["0x47ab46f2c8d4258304a2f5551c1cbdb6981be49631365d1ba7191288a73f39ef"],
+            "data": "0x0000000000000000000000000000000000000000000000000de0b6b3a7640000"
+          }
+        ],
+        "seats": [4, 1, 2, 3]
+      }
+    },
+    {
+      "id": "unchanged",
+      "rules": ["STAKE-4.1-40a", "ENC-A-54", "ENC-A-55"],
+      "caller": 20,
+      "value": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+      "calldata": "0x8c80fd9000000000000000000000000000000000000000000000d3c21bcecceda1000000",
+      "expect": {
+        "accepted": true,
+        "minStake": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+        "events": [
+          {
+            "event": "MinStakeUpdated",
+            "topics": ["0x47ab46f2c8d4258304a2f5551c1cbdb6981be49631365d1ba7191288a73f39ef"],
+            "data": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000"
+          }
+        ],
+        "seats": [4, 1, 2, 3]
+      }
+    },
+    {
+      "id": "raise",
+      "rules": ["STAKE-4.1-40a", "ENC-A-54", "ENC-A-55"],
+      "caller": 20,
+      "value": "0x00000000000000000000000000000000000000000001a784379d99db42000000",
+      "calldata": "0x8c80fd9000000000000000000000000000000000000000000001a784379d99db42000000",
+      "expect": {
+        "accepted": true,
+        "minStake": "0x00000000000000000000000000000000000000000001a784379d99db42000000",
+        "events": [
+          {
+            "event": "MinStakeUpdated",
+            "topics": ["0x47ab46f2c8d4258304a2f5551c1cbdb6981be49631365d1ba7191288a73f39ef"],
+            "data": "0x00000000000000000000000000000000000000000001a784379d99db42000000"
+          },
+          {
+            "event": "SeatReleased",
+            "bondId": 4,
+            "seat": 0
+          },
+          {
+            "event": "SeatReleased",
+            "bondId": 3,
+            "seat": 3
+          }
+        ],
+        "seats": [null, 1, 2, null]
+      }
+    },
+    {
+      "id": "uint256-max",
+      "rules": ["STAKE-4.1-40a", "ENC-A-54", "ENC-A-55"],
+      "caller": 20,
+      "value": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "calldata": "0x8c80fd90ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "expect": {
+        "accepted": true,
+        "minStake": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "events": [
+          {
+            "event": "MinStakeUpdated",
+            "topics": ["0x47ab46f2c8d4258304a2f5551c1cbdb6981be49631365d1ba7191288a73f39ef"],
+            "data": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          },
+          {
+            "event": "SeatReleased",
+            "bondId": 4,
+            "seat": 0
+          },
+          {
+            "event": "SeatReleased",
+            "bondId": 1,
+            "seat": 1
+          },
+          {
+            "event": "SeatReleased",
+            "bondId": 2,
+            "seat": 2
+          },
+          {
+            "event": "SeatReleased",
+            "bondId": 3,
+            "seat": 3
+          }
+        ],
+        "seats": [null, null, null, null]
+      }
+    }
+  ]
+}

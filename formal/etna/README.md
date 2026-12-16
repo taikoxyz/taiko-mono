@@ -30,15 +30,33 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   [`manifests/design.json`](manifests/design.json) with its exact type, role and clause edges.
 - `EtnaVectors`: `lake exe etna-vectors` writes the conformance vectors in
   `testdata/etna_current_conformance`: CometBFT validator state and the appendix A encodings
-  (extraData, snapshot seat records, miss bitmap, fallback-key preimage, chain_id). Every
-  expectation is computed by the model; the generator also checks each verdict against its own
-  reading of the rule and writes nothing on a mismatch. `tests/test_encoding_vectors.py`
+  (extraData, snapshot seat records, miss bitmap, fallback-key preimage, chain_id and
+  minStake calls and events). The model computes every expectation. The generator checks
+  each verdict against its own reading of the rule and writes nothing on a mismatch. `tests/test_encoding_vectors.py`
   recomputes the encoding vectors from the specification's text.
 
 ## Models
 
+- [`Gas`](EtnaModel/Gas.lean) checks each transaction against both remaining budgets.
+  `block_rejects_overrun` rejects the whole block if either admission check fails anywhere.
+  `block_accounting` proves that header `gasUsed` is the larger total and stays within the
+  block limit. It derives each cumulative receipt and `blockValue` from the charged gas.
+  In [the 220-transfer case](tests/Gas.lean), the header uses 40,392,000 gas and the last
+  receipt reaches 45,012,000. The next base fee uses the header value. Tests cover the
+  switch from Unzen, the fixed fee for block one, rounding and both fee clamps.
+  Execution and state costs share a separate 40,000,000 gas frame at block start.
+  `system_call_independent` holds for fixed transaction meters. In the
+  [committee tests](tests/L2StakingProtocol.lean), exceeding the budget by one gas leaves
+  a stale snapshot and selects fallback at H+2. The EL supplies metering, refunds, tips and
+  normal return status. Worst-case gas cost and prover capacity remain acceptance checks.
 - [`L2Staking`](EtnaModel/L2Staking.lean) models immediate seat admission and exit, delayed
-  withdrawal, double-sign slashing and DAO forfeiture. Block start counts consecutive misses,
+  withdrawal, double-sign slashing, DAO forfeiture and `setMinStake`. The deployment value
+  initializes `State.minStake`. Only the DAO caller can update it. A raise releases seats
+  below the new value in seat order without setting exits or changing the stored candidate.
+  A decrease leaves former occupants seatless until they top up and find a vacancy.
+  [Ledger regressions](tests/L2Staking.lean) cover registration and penalties at the live
+  minimum, all 128 releases, opposite delivery orders and recovery from a checkpoint.
+  Block start counts consecutive misses,
   deducts a penalty at each positive multiple of `missLimit`, releases seats at
   `missReleaseLimit` and stamps `snapshotHeight` on success. The first successful call of a
   generation and the first successful call in each new 128-block interval copy the live seats
@@ -55,6 +73,10 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   `runCalls` applies block starts and transactions at given heights, `runTransfers` collects
   their transfers, and `Reachable` is a run from the empty ledger. Over every reachable ledger:
 
+  - `set_min_stake_release_iff` shows that a successful update releases an occupied seat
+    exactly when the bond's effective stake is below the new minimum.
+  - `reachable_min_stake` keeps the live value between `vp_unit` and the uint256 maximum
+    under `Config.valid`. The snapshot power proof uses the minimum at the time of the store.
   - `reachable_seat_bijection` and `reachable_seated_eligible`: the seat lookups agree, every
     held seat is below n_max and no bond holds two seats. A seated bond is unwithdrawn, has no
     exit and holds at least minStake.
@@ -79,7 +101,9 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   power one unit too wide.
 
 - [`Encoding`](EtnaModel/Encoding.lean) defines appendix A's big-endian integers and ABI words,
-  the chainDomain preimage (ENC-A-6) and the CometBFT chain_id (ENC-A-7, ENC-A-8). keccak256 is
+  the chainDomain preimage (ENC-A-6) and the CometBFT chain_id (ENC-A-7, ENC-A-8).
+  `min_stake_encoding` checks the 36-byte call and the single topic and data word of
+  `MinStakeUpdated` (ENC-A-54, ENC-A-55). The selector and topic are constants. keccak256 is
   not modeled: `ChainIdsFrom` states that a chain_id adapter, such as `Land.GuestRules.chainId`,
   applies it to the preimage. Big-endian fields round-trip (`readBE_bytesBE`,
   `bytesBE_readBE`). Every chain_id is 48 ASCII characters (`cometChainId_ascii`) that keep all
@@ -333,11 +357,33 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
 - [`ValidatorState`](EtnaModel/ValidatorState.lean) is the CometBFT v0.40.1 validator-state
   arithmetic the app commits in `app_hash`; see [the validator-state report](reports/validator-state.md).
 
-Cryptographic authentication, block-start gas and receipts, and refinement to the contracts,
+Cryptographic authentication, EVM execution, receipt encoding and refinement to the contracts,
 client or proof guests remain external. Bridge fees, quotas, recall and rollback, the switching
 multisig's origin latch and its subsequent node and guest checks are outside the models. The current
 specification treats unbacked L2 TAIKO and false landings separately. An accepted landing can
 still permit an unbacked token withdrawal through the bridge.
+
+## Open questions about minimum stake
+
+- **Which snapshot should the DAO check after a raise?** RECOV-8-21 requires a full store
+  after forfeiture. It allows both checks to use a snapshot from before a `setMinStake`
+  release. In [the handover regression](tests/Handover.lean), four independent parties hold
+  powers 30, 30, 30 and 20. One party with 30 is offline. Both checks see 80 of 110 ready.
+  A raise to 30 voting units releases the ready party with 20. The next full store still
+  meets the total threshold of 90 units. The remaining ready power is exactly 60 of 90,
+  so even all ready votes together cannot commit. Waiting for a full store after the last
+  seat-releasing raise would catch this case. Later membership changes remain possible.
+- **Can pending changes arrive out of order?** STAKE-4.1-40a applies changes in L2 execution
+  order. The [ledger regression](tests/L2Staking.lean) executes the same two updates in
+  opposite orders. The last value wins and a decrease never restores a released seat.
+  The [L2 delegate](../../packages/protocol/contracts/layer2/governance/DelegateController.sol)
+  accepts both sequenced calls and calls with execution ID zero. The model assumes delivery
+  and does not select the deployment's ordering policy.
+- **How long is a seat retained after recovery?** RECOV-8-59 and LIMIT-12-36 describe
+  miss-based releases. A DAO raise can release a seat in the first block after recovery,
+  even with zero misses, unchanged principal and no forfeiture. The
+  [restart case](tests/L2Staking.lean) distinguishes an update discarded above the
+  checkpoint from a new execution in the restarted generation.
 
 ## Cut ABI and Keccak assumptions
 
@@ -361,8 +407,8 @@ are inputs to the Lean checks of the outer encoding.
 
 ## Coverage
 
-The clause inventory has 70 partial and 546 deferred clauses. The [rule map](reports/current-rule-coverage.md)
-has 81 partial, 22 supporting and 447 deferred binding rules. It also lists 45 deferred
+The clause inventory has 76 partial and 543 deferred clauses. The [rule map](reports/current-rule-coverage.md)
+has 88 partial, 27 supporting and 437 deferred binding rules. It also lists 45 deferred
 assumptions and limitations and 153 retired IDs. A partial edge covers only the stated
 property or constant. Supporting theorems provide checks that fail Rule P or lack a derivation.
 Every theorem cites a clause. The seven claims in `current-coverage.json` cover bitmap decoding,
@@ -373,7 +419,7 @@ and staking ledger invariants.
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
 model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(1,003 at this revision), excluding proofs. `python3 scripts/review_surface.py --check` fails if the
+(1,070 at this revision), excluding proofs. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

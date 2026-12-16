@@ -1,3 +1,4 @@
+import EtnaModel.Gas
 import EtnaProofs.L2StakingProtocol
 
 namespace Etna.Design.L2StakingProtocol.Tests
@@ -115,6 +116,15 @@ example : (finalizeFirst .reverted 0).map setKeys = some ([1], [2]) := by decide
 example : (finalizeFirst .noCode 0).map setKeys = some ([1], [2]) := by decide +kernel
 example : (finalizeFirst .executionFault 0).isNone = true := by decide +kernel
 example : (finalizeFirst .applied 1).isNone = true := by decide +kernel
+
+-- Only a committed staking frame can supply the new candidate for H+2.
+private def meteredFirst (stateGas : Nat) : Option (List Nat × List Nat) := do
+  let gas ← Gas.block 45000000 1 ⟨30000000, stateGas, true⟩ []
+  let result ← finalizeFirst (if gas.systemSucceeded then .applied else .reverted) 0
+  return setKeys result
+
+example : meteredFirst 10000000 = some ([1], [3]) ∧
+    meteredFirst 10000001 = some ([1], [2]) := by decide +kernel
 
 private def firstStart (chainGeneration : Nat) (header : List UInt8) : Option Nat := do
   let inbox ← start initialInbox 100 20 200 1

@@ -23,6 +23,14 @@ def readBE (bytes : List UInt8) : Nat := ofDigitsBE 256 (bytes.map UInt8.toNat)
 /-- One static ABI word: a uint, or an address, right-aligned in 32 bytes (ENC-A-5). -/
 def word (n : Nat) : List UInt8 := bytesBE 32 n
 
+/-- ENC-A-54. The selector is the first four bytes of keccak256("setMinStake(uint256)"). -/
+def setMinStakeCalldata (value : Nat) : List UInt8 :=
+  [0x8c, 0x80, 0xfd, 0x90] ++ word value
+
+/-- ENC-A-55. The value is unindexed, so only the event signature is a topic. -/
+def minStakeUpdatedLog (value : Nat) : List Hash × List UInt8 :=
+  ([0x47ab46f2c8d4258304a2f5551c1cbdb6981be49631365d1ba7191288a73f39ef], word value)
+
 /-- `bytes32("...")`: the tag's ASCII bytes, right-padded with zeros to one word (ENC-A-5). -/
 def tagWord (tag : String) : List UInt8 :=
   ((tag.toList.map fun c : Char ↦ UInt8.ofNat c.toNat) ++ List.replicate 32 0).take 32
