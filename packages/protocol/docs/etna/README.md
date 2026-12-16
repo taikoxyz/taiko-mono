@@ -104,8 +104,10 @@ The Etna block-production and validation rules are in
   under the Amsterdam EVM rules. Execution gas and state gas each have the full
   block gas limit. The larger total sets the header’s `gasUsed`. Receipts track
   the gas charged to senders after refunds and the calldata floor. All L2 base
-  fees and tips go to each block’s beneficiary. Etna keeps the Osaka header
-  and payload formats with zero `difficulty`.
+  fees and tips go to each block’s beneficiary. Etna blocks use the Amsterdam
+  header and payload formats with zero `difficulty`, the block number as
+  `slotNumber` and the hash of the block access list that execution rebuilds.
+  The Engine API carries the list. Comet and landing carry only its hash in the header.
   Landing earns no protocol reward. Proposers can omit transactions indefinitely.
 - **Staking and economic security:** stake is TAIKO bridged to L2 and held by
   `EtnaStaking`, an upgradeable L2 contract the DAO owns. A bond holds one of
