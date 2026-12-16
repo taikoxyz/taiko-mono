@@ -137,7 +137,7 @@ python3 - "$EL_CHECKOUT" "$CONTRACT_DIR" "$BUILD_DIR/devnet-genesis.json" "$PROT
 import hashlib, json, pathlib, subprocess, sys
 checkout, output, genesis = map(pathlib.Path, sys.argv[1:4])
 protocol_revision = sys.argv[4]
-revision = "724ea1a57402a4aafa71be86bc68a5ae1738c5ce"
+revision = "e254ab89022b46c9bb7eb04d2143b2ab8a0823de"
 if subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip() != revision:
     raise SystemExit("EL checkout must match pinned revision " + revision)
 paths = ["crates/chainspec/src/genesis/devnet.json", "crates/node/tests/fixtures/etna-genesis.json"]

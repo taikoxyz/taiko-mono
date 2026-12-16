@@ -7,7 +7,7 @@ and switch deployment remain separate work.
 
 ## Required deployment inputs
 
-Use alethia-reth revision `724ea1a57402a4aafa71be86bc68a5ae1738c5ce` or a compatible release.
+Use alethia-reth revision `e254ab89022b46c9bb7eb04d2143b2ab8a0823de` or a compatible release.
 Unzen uses Osaka and the V2 Engine methods. Etna uses Amsterdam blocks with
 `forkchoiceUpdatedV4`, `getPayloadV6` and `newPayloadV5`. The last Unzen block S keeps its original
 header. The first Etna block at S + 1 carries the block access list hash and slot number.
