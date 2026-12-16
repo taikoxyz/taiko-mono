@@ -209,6 +209,10 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   latest committed block. Those seats must pass both power checks unless the maximum threshold
   is already in effect and the fallback keys are signing. The DAO checks before authorization,
   dispatch and retry. The model takes the threshold and signing confirmations as inputs.
+  [`raise_execution_power`](EtnaProofs/Handover.lean) connects this check to a successful
+  staking call on the same state. Outside the fallback exception, the remaining seats meet
+  both power bounds with at least four distinct controllers. The result depends on the
+  staking state and the verified readiness and control observations staying current.
   Once scheduling succeeds, the DAO withholds new authorizations and sends neither kind of message.
   A failed second check leaves this freeze in place. `freeze_until_commit_or_abandon` proves
   that reaching idle requires a candidate commit or all three confirmations for abandonment.
@@ -410,7 +414,10 @@ still permit an unbacked token withdrawal through the bridge.
   executes it anyway to check the resulting committee at the next full store.
 - STAKE-4.1-40a allows one outstanding update across governance routes. The
   [L2 delegate](../../packages/protocol/contracts/layer2/governance/DelegateController.sol)
-  accepts execution ID zero. The [ledger tests](tests/L2Staking.lean) show why the DAO must
+  reads the first eight bytes of the decoded `onMessageInvocation(bytes)` argument.
+  An execution ID of zero skips sequencing and leaves `lastExecutionId` unchanged.
+  The [proposal builder](../../packages/protocol/script/layer1/governance/BuildProposal.sol)
+  wraps this argument in ABI calldata. The [ledger tests](tests/L2Staking.lean) show why the DAO must
   serialize updates. Reversing two calls changes the final value. A timeout, a failed
   delivery or a replayable execution discarded by recovery leaves a message outstanding.
   A finalized retry resolves that message alone. The DAO must also rule out dispatch under
@@ -419,6 +426,19 @@ still permit an unbacked token withdrawal through the bridge.
 - A successful first block-start call resets misses (RECOV-8-59, LIMIT-12-36). The
   [restart case](tests/L2Staking.lean) shows a discarded raise executing again in that block
   and releasing a seat with zero misses and unchanged principal.
+
+### Do separate checks cover a batch?
+
+In [`combinedRelease`](tests/Handover.lean), five independent parties have powers 30, 30,
+30, 25 and 20. One 30 is offline. With the minimum at 10, a proposed raise to 25 leaves
+85 of 115 ready. Forfeiting the 25 alone leaves 80 of 110 ready. Each passes both tests
+against the same pre-batch state. After both calls, the next full store meets the operating
+threshold of 90 but only 60 of 90 are ready. The selected candidate cannot commit.
+
+This example assumes separate assessments under STAKE-4.1-40a and FORF-4.4-20.
+Checking the raise on the state after the forfeiture rejects it. The result concerns
+decoded staking calls. The model does not prove message delivery or require a relayer
+to perform the DAO's pre-retry check.
 
 ### What can still change before handover?
 

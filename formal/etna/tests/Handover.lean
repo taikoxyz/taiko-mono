@@ -324,6 +324,28 @@ example :
     step .idle (.issue (.setMinStake (20 * unit) retry false false)) = none ∧
     step .idle (.issue (.setMinStake (9 * unit) retry false false)) = some .idle := by decide +kernel
 
+-- STAKE-4.1-40a and FORF-4.4-20. Separate checks on the same pre-batch
+-- state miss the combined effect of forfeiting the 25 and releasing the 20.
+private def combinedRelease : Option ((Nat × Nat) × (Nat × Nat) × Nat × Nat × Bool) := do
+  let s := initialStore config [30, 30, 30, 25, 20]
+  let o := readiness s [pendingForfeit]
+  let power := fun (ms : List Member) ↦
+    (PerBlockGuest.votingPower (ms.filter fun m ↦ o.ready m.key), PerBlockGuest.votingPower ms)
+  let raise := fun observed ↦ step .idle (.issue (.setMinStake (25 * unit) observed false false))
+  let projected := afterMinimum o (25 * unit)
+  let raiseOnly ← candidateMembers rules (L2StakingProtocol.snapshotWords projected).seats
+  guard ((raise o).isSome)
+  let ctx : L2Staking.Context := ⟨129, 229, config.dao, false⟩
+  let forfeited ← L2Staking.execute s adapters ctx (.forfeit 3 777 300)
+  let live := L2Staking.buildSnapshot forfeited.state 129
+  let remaining ← candidateMembers rules (L2StakingProtocol.snapshotWords live).seats
+  guard (powerChecks remaining o.ready o.controller && (raise (readiness forfeited.state [])).isNone)
+  let raised ← L2Staking.execute forfeited.state adapters ctx (.setMinStake (25 * unit))
+  let next := L2Staking.onBlockStart raised.state 256 L2Staking.systemCaller 0 0 true
+  return (power raiseOnly, power remaining, ← candidateCommit next)
+
+example : combinedRelease = some ((85, 115), (80, 110), 60, 90, false) := by decide +kernel
+
 -- RECOV-8-21.u,v. Both checks require resolution of every authorization of either kind.
 example : [pendingUpdate, pendingForfeit].all (fun pending ↦
     let unresolved := some { six with authorizations := pending :: settled }

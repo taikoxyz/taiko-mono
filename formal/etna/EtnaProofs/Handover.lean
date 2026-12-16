@@ -1,4 +1,5 @@
 import EtnaModel.Handover
+import EtnaProofs.L2Staking
 
 namespace Etna.Design.Handover
 open PerBlockCommittee
@@ -67,6 +68,22 @@ theorem powerChecks_minimum_size {members : List Member} {ready : Hash → Bool}
     (fun _ ↦ List.mem_map)
   simpa only [List.length_map] using bound
 
+private theorem passes_power {rules : Rules} {o : Observation} {snapshot : L2Staking.Snapshot}
+    (candidate : passes rules o snapshot = true) :
+    ∃ members, candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧
+    2 * votingPower members < 3 * votingPower (members.filter fun m ↦ o.ready m.key) ∧
+    (∀ m ∈ members, 3 * votingPower (members.filter fun n ↦
+      o.controller n.key == o.controller m.key) < votingPower members) ∧
+    4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length := by
+  unfold passes at candidate
+  cases read : candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats with
+  | none => simp [read] at candidate
+  | some members =>
+    rw [read, Option.any_some] at candidate
+    have parties := powerChecks_minimum_controllers candidate
+    simp only [powerChecks, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at candidate
+    exact ⟨members, rfl, candidate.1, candidate.2, parties⟩
+
 /-- At both checks the full store postdates the generation origin and every relevant
 effect on this chain. Both stored and live power must pass the readiness and control checks. -/
 theorem handover_checks {rules : Rules} {origin : Nat} {scheduling execution : Option Observation}
@@ -107,15 +124,7 @@ theorem handover_checks {rules : Rules} {origin : Nat} {scheduling execution : O
       · simpa [isForfeit] using recorded
       · simpa using recorded
     · intro snapshot hs
-      have candidate := candidates snapshot hs
-      unfold passes at candidate
-      cases read : candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats with
-      | none => simp [read] at candidate
-      | some members =>
-        rw [read, Option.any_some] at candidate
-        have parties := powerChecks_minimum_controllers candidate
-        simp only [powerChecks, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at candidate
-        exact ⟨members, rfl, candidate.1, candidate.2, parties⟩
+      exact passes_power (candidates snapshot hs)
 
 /-- Forced fallback can waive the power checks for a raise, but never the freeze
 or the exclusion of outstanding updates. -/
@@ -142,6 +151,30 @@ theorem issue_requires_clear {rules : Rules} {origin : Nat} {phase next : Phase}
     · intro raised
       exact clear.2.imp_left fun h ↦ h.resolve_left (Nat.not_le_of_lt raised)
   next => contradiction
+
+/-- A raise executed against the state the DAO checked leaves enough ready power
+and at least four controllers, unless forced fallback was confirmed. -/
+theorem raise_execution_power {rules : Rules} {origin : Nat} {phase next : Phase}
+    {value : Nat} {o : Observation} {maximum fallback : Bool}
+    {adapters : L2Staking.Adapters} {ctx : L2Staking.Context} {result : L2Staking.Result}
+    (allowed : advance rules origin phase (.issue (.setMinStake value o maximum fallback)) = some next)
+    (raise : o.state.minStake < value)
+    (executed : L2Staking.execute o.state adapters ctx (.setMinStake value) = some result) :
+    (maximum = true ∧ fallback = true) ∨
+    let snapshot := L2Staking.buildSnapshot result.state o.state.snapshot.height
+    ∃ members, candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧
+    2 * votingPower members < 3 * votingPower (members.filter fun m ↦ o.ready m.key) ∧
+    (∀ m ∈ members, 3 * votingPower (members.filter fun n ↦
+      o.controller n.key == o.controller m.key) < votingPower members) ∧
+    4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length := by
+  have clear := (issue_requires_clear allowed).2.2 value o maximum fallback rfl
+  rcases clear.2 raise with forced | checked
+  · exact Or.inl forced
+  rw [L2Staking.execute_set_min_stake] at executed
+  split at executed
+  · cases Option.some.inj executed
+    exact Or.inr (passes_power checked)
+  · contradiction
 
 /-- Once scheduling succeeds, even a sequence of successful actions cannot reopen
 issuance without a candidate commit or all three facts needed for abandonment. -/

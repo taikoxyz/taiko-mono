@@ -129,11 +129,12 @@
     "Etna.Design.L2Staking.set_min_stake_release_iff",
     "Etna.Design.Handover.handover_checks",
     "Etna.Design.Handover.issue_requires_clear",
+    "Etna.Design.Handover.raise_execution_power",
     "Etna.Design.Handover.freeze_until_commit_or_abandon",
     "Etna.Design.Amsterdam.access_indices",
     "Etna.Design.Amsterdam.validated_payload"
   ],
-  "sha256": "b9a40166bb6dc9391c9f11ae201a5ac1a8a35588ead7dcd793d0738ab9f9f527",
+  "sha256": "fea957d34bdde7bea47d2ebf2d3d638c8ff836cf14ea79d666344d8d7c8b7da1",
   "constants": {
     "Alternative.toApplicative": "external",
     "And": "external",
@@ -466,6 +467,7 @@
     "Etna.Design.Handover.powerChecks": "def:1759ae088fbef104a2c583646a1ba1d4d95734e3c8f54b3758f0955f525ba644",
     "Etna.Design.Handover.powerChecks_minimum_controllers": "theorem:d147bad329fa01f16e2c91515532da33cfd403f9e80b97375db3972d19dfed78",
     "Etna.Design.Handover.powerChecks_minimum_size": "theorem:de0e54b85ca128db8d74a37008ee8572e674c3fd3442793309d29c4fc8977a8d",
+    "Etna.Design.Handover.raise_execution_power": "theorem:7c6bfd39c111636ec348d39f57fa7c7c8642b28edd8c3bd59e7463d893548382",
     "Etna.Design.Hash": "def:5fa07f1b4581c2b5be338272086101b3fe8cfc63288c06eaf7ce397d12046cde",
     "Etna.Design.L2Staking.Action": "inductive:2fc08f7336d7585bfcfbf09cdf7093c9bbd011b0c3efb1338f55119b93206f43",
     "Etna.Design.L2Staking.Action.casesOn": "def:15fb719b086ffaca6ac09ac687547f08fca6b5f675daad5667ff550282dcfe54",

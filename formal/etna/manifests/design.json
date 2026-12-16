@@ -1473,6 +1473,18 @@
     },
     {
       "module": "EtnaProofs.Handover",
+      "declaration": "Etna.Design.Handover.raise_execution_power",
+      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase next : Phase}\n    {value : Nat} {o : Observation} {maximum fallback : Bool}\n    {adapters : L2Staking.Adapters} {ctx : L2Staking.Context} {result : L2Staking.Result}\n    (allowed : advance rules origin phase (.issue (.setMinStake value o maximum fallback)) = some next)\n    (raise : o.state.minStake < value)\n    (executed : L2Staking.execute o.state adapters ctx (.setMinStake value) = some result),\n    (maximum = true ∧ fallback = true) ∨\n    let snapshot := L2Staking.buildSnapshot result.state o.state.snapshot.height\n    ∃ members, PerBlockCommittee.candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧\n    2 * PerBlockGuest.votingPower members < 3 * PerBlockGuest.votingPower (members.filter fun m ↦ o.ready m.key) ∧\n    (∀ m ∈ members, 3 * PerBlockGuest.votingPower (members.filter fun n ↦\n      o.controller n.key == o.controller m.key) < PerBlockGuest.votingPower members) ∧\n    4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length",
+      "assumptions": [
+        "The DAO supplies the committed L2 staking state, verified readiness and common control, and confirmation of the L2 threshold and fallback signatures. The successful staking call starts from that same state."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-a030fbf567f34660"],
+      "scope": "Unless both forced fallback conditions hold, a single approved raise executed on the checked state leaves more than two thirds ready and less than one third per party with at least four controllers. Other calls, delivery and later changes to readiness are outside this result."
+    },
+    {
+      "module": "EtnaProofs.Handover",
       "declaration": "Etna.Design.Handover.freeze_until_commit_or_abandon",
       "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase : Phase}\n    {actions : List Action} (locked : phase ≠ .idle)\n    (done : actions.foldlM (advance rules origin) phase = some .idle),\n    .candidateCommit ∈ actions ∨ .abandon true true true ∈ actions",
       "assumptions": [

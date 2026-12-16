@@ -825,7 +825,7 @@
       "theorems": ["Etna.Design.L2Staking.execute_set_min_stake"]
     },
     "STAKE-4.1-40a": {
-      "reason": "Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact. The DAO cannot issue another update while an earlier message on any route remains outstanding or an earlier authorization permits fresh dispatch. This includes execution ID zero. Finality, permanent invalidation and the completeness of the history are external premises. A raise must pass both power checks on the seats that would remain unless the maximum threshold is in effect and fallback is signing. The contract still applies calls in execution order.",
+      "reason": "Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact. The DAO cannot issue another update while an earlier message on any route remains outstanding or an earlier authorization permits fresh dispatch. This includes execution ID zero. Finality, permanent invalidation and the completeness of the history are external premises. A raise must pass both power checks on the seats that would remain unless the maximum threshold is in effect and fallback is signing. A successful raise on that same state satisfies the projected bounds outside the exception. Separate checks do not establish the combined effect of a batch. The contract applies calls in execution order.",
       "theorems": [
         "Etna.Design.L2Staking.initialize_min_stake",
         "Etna.Design.L2Staking.execute_set_min_stake",
@@ -833,7 +833,8 @@
         "Etna.Design.L2Staking.reachable_min_stake",
         "Etna.Design.L2Staking.set_min_stake_release_iff",
         "Etna.Design.Handover.handover_checks",
-        "Etna.Design.Handover.issue_requires_clear"
+        "Etna.Design.Handover.issue_requires_clear",
+        "Etna.Design.Handover.raise_execution_power"
       ]
     },
     "STAKE-4.2-4": {
