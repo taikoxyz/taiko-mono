@@ -193,24 +193,45 @@ private def handoverAfterRaise (minimum : Nat) :
   guard (check rules 0 (some (readiness raised.state history)) == !released)
   return (permits, check rules 0 (some later), ← candidateCommit stored)
 
--- The third verdict omits the landed update to reproduce the old observation.
-example : handoverAfterRaise 30 = some ([true, false, true, false], false, 60, 90, false) ∧
+-- Even if the release event is omitted, the live seats expose the loss of power.
+example : handoverAfterRaise 30 = some ([true, false, false, false], false, 60, 90, false) ∧
     handoverAfterRaise 20 = some ([true, false, true, true], true, 80, 110, true) := by decide +kernel
 
 -- A top-up needs no DAO authorization. It has already executed by the second check,
 -- but it cannot change the recorded voting power until the next full store.
-private def handoverAfterTopUp (amount : Nat) : Option (Bool × Bool × Nat × Nat × Bool) := do
+private def handoverAfterTopUp (amount : Nat) (bond : Nat := 0) :
+    Option (Bool × Bool × Nat × Nat × Bool) := do
   let first := initialStore config [30, 30, 30, 20]
   let prior := L2Staking.onBlockStart first 256 L2Staking.systemCaller 0 0 true
-  let paid ← L2Staking.execute prior adapters ⟨256, 356, 1, false⟩ (.topUp 0 (amount * unit))
+  let paid ← L2Staking.execute prior adapters ⟨256, 356, bond + 1, false⟩
+    (.topUp bond (amount * unit))
   let finalCheck := L2Staking.onBlockStart paid.state 257 L2Staking.systemCaller 0 0 true
   let allowed := mayLowerThreshold rules 0 (some (readiness first []))
     (some (readiness finalCheck []))
   let stored := L2Staking.onBlockStart finalCheck 384 L2Staking.systemCaller 0 0 true
   return (allowed, check rules 0 (some (readiness stored [])), ← candidateCommit stored)
 
+-- Topping up a ready member instead leaves quorum but gives that member one third.
 example : handoverAfterTopUp 9 = some (true, true, 80, 119, true) ∧
-    handoverAfterTopUp 10 = some (true, false, 80, 120, false) := by decide +kernel
+    handoverAfterTopUp 10 = some (false, false, 80, 120, false) := by decide +kernel
+
+example : handoverAfterTopUp 10 1 = some (false, false, 90, 120, true) := by decide +kernel
+
+-- Two offline parties each stay below one third. Only their combined power blocks
+-- the first handover. A later top-up restores live quorum before the store catches up.
+private def quorumOnly : Option (Bool × Bool × Bool × Bool) := do
+  let start := initialStore config [20, 10, 20, 20, 20, 20]
+  let paid ← L2Staking.execute start adapters ⟨129, 229, 2, false⟩ (.topUp 1 (10 * unit))
+  let stored := L2Staking.onBlockStart paid.state 256 L2Staking.systemCaller 0 0 true
+  let restored ← L2Staking.execute stored adapters ⟨256, 356, 3, false⟩ (.topUp 2 unit)
+  let freshStore := L2Staking.onBlockStart restored.state 384 L2Staking.systemCaller 0 0 true
+  let observe := fun state ↦ some { readiness state [] with
+    ready := fun k ↦ k != compressedKey 2 1 && k != compressedKey 2 2 }
+  let permit := mayLowerThreshold rules 0
+  return (permit (observe paid.state) (observe freshStore), permit (observe start) (observe paid.state),
+    permit (observe start) (observe restored.state), permit (observe start) (observe freshStore))
+
+example : quorumOnly = some (false, false, false, true) := by decide +kernel
 
 private def settled : List Authorization :=
   [⟨.forfeit, .landed 255 false⟩, ⟨.setMinStake, .landed 254 true⟩,
