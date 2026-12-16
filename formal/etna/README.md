@@ -2,7 +2,7 @@
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
 `ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[#22527 at `ee42a0d5d`](https://github.com/taikoxyz/taiko-mono/commit/ee42a0d5df79e4c658473e354faf9448ac273fea).
+[#22527 at `dfdbfcebb`](https://github.com/taikoxyz/taiko-mono/commit/dfdbfcebbf117afda8540af1df7f5772b1fc3373).
 [`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
@@ -193,12 +193,13 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
 - [`Handover`](EtnaModel/Handover.lean) checks the DAO procedure in RECOV-8-20a and RECOV-8-21.
   At both checks, no `forfeit` or `setMinStake` authorization may be outstanding.
   The latest full store must strictly follow the generation's origin, every forfeiture and
-  every seat-releasing `setMinStake`. A store precedes its block's transactions. The DAO checks
-  the latest candidate before scheduling and again before execution. Each check requires more than
-  two thirds of the recorded power ready and less than one third under each party's control.
+  every seat-releasing `setMinStake`. A store precedes its block's transactions.
+  Before scheduling and again before execution the DAO checks the stored candidate and the
+  projection that `buildSnapshot` computes from the same block's live seats. Each set requires
+  more than two thirds of its power ready and less than one third under each party's control.
   [`powerChecks_minimum_controllers`](EtnaProofs/Handover.lean) proves that at least four
   distinct parties are necessary even if each controls several keys. `handover_checks` proves
-  these requirements at both stages. The adapter supplies the latest snapshot, complete
+  these requirements at both stages. The adapter supplies committed staking state, complete
   authorization history on all routes, readiness and common control. Missing observations fail.
   The contract does not enforce this policy.
 
@@ -409,27 +410,18 @@ still permit an unbacked token withdrawal through the bridge.
 
 ### What can still change before handover?
 
-A top-up already visible on L2 can change voting power at the next full store. In
-[`handoverAfterTopUp`](tests/Handover.lean), four parties hold 30, 30, 30 and 20 units.
-The first validator is offline. Scheduling at height 128 and the final check at 257 both
-see 80 of 110 ready. The offline validator's owner has already topped up after the store at 256. No DAO authorization is outstanding and no seat changes hands.
+In [`handoverAfterTopUp`](tests/Handover.lean) the store at 256 shows 80 of 110 ready.
+A top-up for the offline member in that block changes only the live seats' power at the
+second check at 257. Adding nine leaves 80 of 119 ready and permits handover. Adding ten
+gives the offline party one third of the projected power. The DAO defers. If the candidate
+were selected at 384, the ready votes could not commit at 386. Giving those ten units to
+a ready member instead leaves quorum but fails concentration. The projection includes
+observed transactions. Later changes to stake or availability can still prevent a commit.
 
-If the first anchor proving the lower threshold selects the snapshot at 384, adding nine
-units leaves 80 of 119 ready and the ready votes can commit at 386. Adding ten leaves
-exactly 80 of 120 ready and one party controls one third. Both checks would fail on that
-new snapshot. This is a decoded example of the membership risk in RECOV-8-21. Checking
-projected power from the live seats as well as the stored candidate could catch this case.
-It would not cover changes after the final check.
-
-Two points for the operating procedure remain open.
-
-- When restoring M after a deferred [Unzen switch](../../packages/protocol/docs/etna/SWITCH.md),
-  the [launch checklist](../../packages/protocol/docs/etna/ACCEPTANCE.md) mentions readiness
-  and concentration. Should it also require the full RECOV-8-21 procedure?
-- A retryable `setMinStake` can block both another update and handover. What evidence can
-  operators use to establish that an undeliverable message can never execute? The first
-  anchor move can make a message deliverable before it executes (STAKE-4.1-40a, vector
-  40a.x). LIMIT-12-34 describes both events as taking effect at the anchor move.
+The [switch procedure](../../packages/protocol/docs/etna/SWITCH.md) applies the same checks
+before restoring M after a deferred handover. An anchor can make a message deliverable before
+it executes. The model assumes verified evidence for a landed or permanently impossible
+authorization. An unresolved retry blocks handover even if the bridge has no cancellation path.
 
 ## Cut ABI and Keccak assumptions
 

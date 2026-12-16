@@ -4,32 +4,32 @@
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
     "revision": "2026-12-16",
-    "commit": "ee42a0d5df79e4c658473e354faf9448ac273fea",
-    "sha256": "c6fe3bc53b8eae515268a9ec2930de5ac118390b84531bf0fa79569787fa9523"
+    "commit": "dfdbfcebbf117afda8540af1df7f5772b1fc3373",
+    "sha256": "b0a15201fe0e9058d357d91c45c4b6492fa3da7e2d6d4c196be3c6146b8836ad"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
     "revision": "2026-12-16",
-    "commit": "ee42a0d5df79e4c658473e354faf9448ac273fea",
-    "sha256": "9a5c294f6a38c21e5a2a84774aaeab685ac02e4fee7ef5592272a5d01379e4a6"
+    "commit": "dfdbfcebbf117afda8540af1df7f5772b1fc3373",
+    "sha256": "5e6c02b32d2bfbd604935dbbf435873f4b56a1ae0719ec98b8892912b447053c"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
     "revision": "2026-12-16",
-    "commit": "ee42a0d5df79e4c658473e354faf9448ac273fea",
+    "commit": "dfdbfcebbf117afda8540af1df7f5772b1fc3373",
     "sha256": "2934587b2cd29d9a6f00f54c8f2ae5786f9034cdda39bb916801e9f0106a1969"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
     "revision": "2026-12-16",
-    "commit": "ee42a0d5df79e4c658473e354faf9448ac273fea",
-    "sha256": "2d4fe46bdd8f82832dd353a0ca26b5d7091dfa78527b29a122e7f9c665533adb"
+    "commit": "dfdbfcebbf117afda8540af1df7f5772b1fc3373",
+    "sha256": "f175f607d800811668bce2befe43057c4850def01abd4be9f72ebd58db3ae068"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
     "revision": "2026-12-16",
-    "commit": "ee42a0d5df79e4c658473e354faf9448ac273fea",
-    "sha256": "aa7bd16bacf6c408dc4f171f3555073844f54ff6431e51cb55ce56f8399e1381"
+    "commit": "dfdbfcebbf117afda8540af1df7f5772b1fc3373",
+    "sha256": "93eb62805313a4e182a7a79a50d0191d8be4c3f1fec480b588e8d756ffb12f85"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
@@ -149,7 +149,7 @@
         "CURRENT_EN-eb984017a8768d9a": [
           "Etna.Design.L2Staking.reachable_snapshot_power"
         ],
-        "CURRENT_EN-4ab186ceb16fb060": [
+        "CURRENT_EN-a27c755fd9d7900a": [
           "Etna.Design.L2Staking.reachable_min_stake",
           "Etna.Design.L2Staking.set_min_stake_release_iff"
         ]
@@ -612,10 +612,10 @@
         "Etna.Design.Handover.handover_checks",
         "Etna.Design.Handover.freeze_until_commit_or_abandon"
       ],
-      "reason": "The same freshness, authorization and freeze checks apply after a coalition incident. At least four controllers are required. Regressions cover penalties at consecutive multiples, release, the first fallback block’s parent miss and the two DAO observations. The coalition’s timing and the complete response plan remain outside the proof."
+      "reason": "The same checks on stored and live power, freshness, authorizations and the freeze apply after a coalition incident. At least four controllers are required. Regressions cover penalties at consecutive multiples, release, the first fallback block’s parent miss and the two DAO observations. The coalition’s timing and the complete response plan remain outside the proof."
     },
     "RECOV-8-21": {
-      "reason": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While the landed anchors prove the sentinel, every landed height of the new generation is signed by that fallback key set, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. The sentinel in the anchors is a premise. Both DAO checks exclude unresolved authorizations and require a full store after the generation origin, every forfeiture and each seat-releasing raise. The freeze ends only with a candidate commit or a verified abandonment. Authorization history, readiness, controller identities and delivery are external. Private top-ups can still change the next candidate.",
+      "reason": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While the landed anchors prove the sentinel, every landed height of the new generation is signed by that fallback key set, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. The sentinel in the anchors is a premise. Both DAO checks exclude unresolved authorizations and require a full store after the generation origin, every forfeiture and each seat-releasing raise. The freeze ends only with a candidate commit or a verified abandonment. Authorization history, readiness, controller identities and delivery are external. Both the stored candidate and the power projected from the same live staking state must meet strict readiness and concentration bounds at each check. Later changes remain possible.",
       "theorems": [
         "Etna.Design.Land.reachable_recoverWithFallback",
         "Etna.Design.Land.recovered_run_signed_by_fallback",

@@ -161,7 +161,8 @@ The Etna block-production and validation rules are in
   offline bonds while the fallback key set signs and waits for a full store
   after the last forfeiture or seat-releasing raise. Before scheduling and
   executing a lower threshold it checks for outstanding messages and verifies
-  readiness and concentration on the latest full store (RECOV-8-21).
+  readiness and concentration separately for the latest full store and the
+  live seats at the same L2 block (RECOV-8-21).
   When a third or more of the fallback key set
   is offline, it replaces the keys and recovers (8). A verifier
   failure is not handled by `recover`: its

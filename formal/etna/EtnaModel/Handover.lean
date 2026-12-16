@@ -32,12 +32,12 @@ def Authorization.reflected (store : Nat) (a : Authorization) : Bool :=
   | .impossible => true
   | .landed h released => (a.kind == .setMinStake && !released) || decide (h < store)
 
-/-- The adapter supplies the latest stored snapshot, the complete authorization history
+/-- The adapter supplies staking state at one committed L2 block, the authorization history
 across all delivery routes (including execution ID zero) and verified information for each key.
 Ready means online, synced to this generation and able to sign through a guarded signer.
 An unverifiable observation is represented by none at the call site. -/
 structure Observation where
-  snapshot : L2Staking.Snapshot
+  state : L2Staking.State
   authorizations : List Authorization
   ready : Hash → Bool
   controller : Hash → Nat
@@ -51,10 +51,13 @@ def powerChecks (members : List Member) (ready : Hash → Bool) (controller : Ha
 
 def check (rules : Rules) (originHeight : Nat) (observation : Option Observation) : Bool :=
   observation.any fun o ↦
-    let store := o.snapshot.lastFullStoreHeight
-    decide (originHeight < store) && o.authorizations.all (Authorization.reflected store) &&
-      (candidateMembers rules (L2StakingProtocol.snapshotWords o.snapshot).seats).any
-        (fun members ↦ powerChecks members o.ready o.controller)
+    let stored := o.state.snapshot
+    let live := L2Staking.buildSnapshot o.state stored.height
+    decide (originHeight < stored.lastFullStoreHeight) &&
+      o.authorizations.all (Authorization.reflected stored.lastFullStoreHeight) &&
+      [stored, live].all fun snapshot ↦
+        (candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats).any
+          (fun members ↦ powerChecks members o.ready o.controller)
 
 inductive Phase where
   | idle

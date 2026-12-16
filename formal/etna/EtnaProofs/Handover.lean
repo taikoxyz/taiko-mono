@@ -68,16 +68,17 @@ theorem powerChecks_minimum_size {members : List Member} {ready : Hash → Bool}
   simpa only [List.length_map] using bound
 
 /-- At both checks the full store postdates the generation origin and every relevant
-effect on this chain. The latest candidate needs at least four independent controllers. -/
+effect on this chain. Both stored and live power must pass the readiness and control checks. -/
 theorem handover_checks {rules : Rules} {origin : Nat} {scheduling execution : Option Observation}
     (allowed : mayLowerThreshold rules origin scheduling execution = true)
     {atCheck : Option Observation} (which : atCheck = scheduling ∨ atCheck = execution) :
     atCheck.isSome = true ∧ ∀ o, atCheck = some o →
-      origin < o.snapshot.lastFullStoreHeight ∧
+      origin < o.state.snapshot.lastFullStoreHeight ∧
       (∀ a ∈ o.authorizations, a.status ≠ .outstanding ∧
         ∀ h released, a.status = .landed h released → (a.kind = .forfeit ∨ released = true) →
-          h < o.snapshot.lastFullStoreHeight) ∧
-      ∃ members, candidateMembers rules (L2StakingProtocol.snapshotWords o.snapshot).seats = some members ∧
+          h < o.state.snapshot.lastFullStoreHeight) ∧
+      ∀ snapshot ∈ [o.state.snapshot, L2Staking.buildSnapshot o.state o.state.snapshot.height],
+      ∃ members, candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧
       2 * votingPower members < 3 * votingPower (members.filter fun m ↦ o.ready m.key) ∧
       (∀ m ∈ members, 3 * votingPower (members.filter fun n ↦
         o.controller n.key == o.controller m.key) < votingPower members) ∧
@@ -94,15 +95,9 @@ theorem handover_checks {rules : Rules} {origin : Nat} {scheduling execution : O
     cases equality
     simp only [check, Option.any_some, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
       at accepted
-    obtain ⟨⟨fresh, history⟩, candidate⟩ := accepted
-    cases read : candidateMembers rules (L2StakingProtocol.snapshotWords o.snapshot).seats with
-    | none => simp [read] at candidate
-    | some members =>
-      rw [read, Option.any_some] at candidate
-      have parties := powerChecks_minimum_controllers candidate
-      simp only [powerChecks, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at candidate
-      refine ⟨fresh, ?_, members, rfl, candidate.1, candidate.2, parties⟩
-      intro a ha
+    obtain ⟨⟨fresh, history⟩, candidates⟩ := accepted
+    refine ⟨fresh, ?_, ?_⟩
+    · intro a ha
       have ok := history a ha
       constructor
       · intro pending
@@ -111,6 +106,15 @@ theorem handover_checks {rules : Rules} {origin : Nat} {scheduling execution : O
         rcases effect with isForfeit | rfl
         · simpa [Authorization.reflected, landed, isForfeit] using ok
         · simpa [Authorization.reflected, landed] using ok
+    · intro snapshot hs
+      have candidate := candidates snapshot hs
+      cases read : candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats with
+      | none => simp [read] at candidate
+      | some members =>
+        rw [read, Option.any_some] at candidate
+        have parties := powerChecks_minimum_controllers candidate
+        simp only [powerChecks, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at candidate
+        exact ⟨members, rfl, candidate.1, candidate.2, parties⟩
 
 /-- A new update cannot pass while any earlier update remains outstanding, even when
 other authorizations have settled. The freeze applies to forfeitures too. -/

@@ -5,17 +5,27 @@ open Design Design.Handover Design.PerBlockCommittee
 
 private def rules : Rules := ⟨fun _ ↦ true, fun _ ↦ 0⟩
 
+private def unit : Nat := 10^23
+private def config : L2Staking.Config := ⟨6, 10 * unit, unit, 1, 1, 100, 302529, 100, 21, 20, 1000⟩
+private def adapters : L2Staking.Adapters :=
+  ⟨fun _ _ _ ↦ true, fun _ _ ↦ none, fun _ ↦ true⟩
+
+private def initialStore (cfg : L2Staking.Config) (stakes : List Nat) : L2Staking.State :=
+  let regs := stakes.zipIdx.map fun (stake, i) ↦
+    (127, L2Staking.Call.transaction 227 (i+1) (.register ⟨i+1, 2, i+1⟩ (stake * unit) 0))
+  L2Staking.runCalls adapters (L2Staking.State.empty cfg)
+    (regs ++ [(128, .blockStart 0 0 true)])
+
 private def observed (powers : List Nat) (store : Nat := 256) : Observation where
-  snapshot :=
-    { height := store + 1, lastFullStoreHeight := store, totalStake := powers.sum,
-      seats := powers.zipIdx.map (fun (p, i) ↦ some ⟨2, i, p⟩) ++
-        List.replicate (128 - powers.length) none }
+  state := L2Staking.onBlockStart
+    (initialStore { config with minStake := unit, nMax := powers.length } powers)
+    store L2Staking.systemCaller 0 0 true
   ready := fun _ ↦ true
   controller := id
   authorizations := [⟨.forfeit, .landed 255 false⟩]
 
 private def six := observed [1, 1, 1, 1, 1, 1]
-private def offlineFirstTwo (key : Hash) : Bool := decide (2 ≤ key % limit256)
+private def offlineFirstTwo (key : Hash) : Bool := decide (2 < key % limit256)
 
 -- RECOV-8-21.j to 21.l. A transaction in the store block is too late for that store.
 -- Two of eight keys can carry exactly one third of the recorded power.
@@ -25,7 +35,7 @@ private def changed : Observation :=
 private def pendingUpdate : Authorization := ⟨.setMinStake, .outstanding⟩
 private def pendingForfeit : Authorization := ⟨.forfeit, .outstanding⟩
 private def stale : Observation := { six with authorizations := [⟨.forfeit, .landed 256 false⟩] }
-private def fresh : Observation := { stale with snapshot := (observed [1, 1, 1, 1, 1, 1] 384).snapshot }
+private def fresh : Observation := { observed [1, 1, 1, 1, 1, 1] 384 with authorizations := stale.authorizations }
 
 example : check rules 128 (some stale) = false ∧
     check rules 128 (some { six with authorizations := [pendingUpdate] }) = false ∧
@@ -42,7 +52,7 @@ example : mayLowerThreshold rules 128 (some six) (some changed) = false ∧
     mayLowerThreshold rules 128 (some fresh) (some fresh) = true ∧
     mayLowerThreshold rules 128 (some six)
       (some { six with authorizations := [⟨.forfeit, .landed 257 false⟩] }) = false ∧
-    mayLowerThreshold rules 128 (some six) (some { six with ready := fun k ↦ k != compressedKey 2 0 })
+    mayLowerThreshold rules 128 (some six) (some { six with ready := fun k ↦ k != compressedKey 2 1 })
       = true := by decide +kernel
 
 -- RECOV-8-21.p and 21.q. Without a forfeiture, the generation boundary still applies.
@@ -54,17 +64,6 @@ example : check rules 256 (some noForfeit) = false ∧
     check rules 128 (some (observed [1, 1, 1, 1])) = true := by decide +kernel
 
 -- RECOV-8-20.f and 20.l. The margin at the previous full store excludes later top-ups.
-private def unit : Nat := 10^23
-private def config : L2Staking.Config := ⟨6, 10 * unit, unit, 1, 1, 100, 302529, 100, 21, 20, 1000⟩
-private def adapters : L2Staking.Adapters :=
-  ⟨fun _ _ _ ↦ true, fun _ _ ↦ none, fun _ ↦ true⟩
-
-private def initialStore (cfg : L2Staking.Config) (stakes : List Nat) : L2Staking.State :=
-  let regs := stakes.zipIdx.map fun (stake, i) ↦
-    (127, L2Staking.Call.transaction 227 (i+1) (.register ⟨i+1, 2, i+1⟩ (stake * unit) 0))
-  L2Staking.runCalls adapters (L2Staking.State.empty cfg)
-    (regs ++ [(128, .blockStart 0 0 true)])
-
 private def afterRelease (topUp : Nat) : Nat × Nat × Option (List Nat) :=
   let old := initialStore config (List.replicate 6 10)
   let changes := if topUp = 0 then []
@@ -156,7 +155,7 @@ example : nextMiss 1000000 21599 = some (990000 * 10^18, none) ∧
 -- RECOV-8-21.s,t. A store at 128 precedes the transaction at 128, even after the
 -- snapshot stamp advances. Raising to exactly 20 is the control with no release.
 private def readiness (state : L2Staking.State) (history : List Authorization) : Observation where
-  snapshot := state.snapshot
+  state := state
   authorizations := history
   ready := fun key ↦ key != compressedKey 2 1
   controller := id
