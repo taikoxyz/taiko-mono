@@ -398,7 +398,9 @@ pub fn check_header(h: &Header, e: &ExpectedHeader) -> Result<(), RuleViolation>
     check_fixed_fields(h)
 }
 
-/// Checks the header fields every Etna block carries with the same value.
+/// Checks the header fields every Etna block carries with the same value, and the Amsterdam
+/// fields: a block access list hash, whose value the EL checks, and the block number as the slot
+/// number.
 pub fn check_fixed_fields(h: &Header) -> Result<(), RuleViolation> {
     field_eq("difficulty", U256::ZERO, h.difficulty)?;
     field_eq("withdrawals_root", Some(EMPTY_ROOT_HASH), h.withdrawals_root)?;
@@ -406,8 +408,14 @@ pub fn check_fixed_fields(h: &Header) -> Result<(), RuleViolation> {
     field_eq("excess_blob_gas", Some(0), h.excess_blob_gas)?;
     field_eq("requests_hash", Some(EMPTY_REQUESTS_HASH), h.requests_hash)?;
     field_eq("ommers_hash", EMPTY_OMMER_ROOT_HASH, h.ommers_hash)?;
-    field_eq("block_access_list_hash", None, h.block_access_list_hash)?;
-    field_eq("slot_number", None, h.slot_number)?;
+    if h.block_access_list_hash.is_none() {
+        return Err(RuleViolation::header_field(
+            "block_access_list_hash",
+            &format_args!("Some(_)"),
+            &h.block_access_list_hash,
+        ));
+    }
+    field_eq("slot_number", Some(h.number), h.slot_number)?;
     field_eq("nonce", B64::ZERO, h.nonce)
 }
 
@@ -461,7 +469,8 @@ impl fmt::Write for Bounded {
     }
 }
 
-/// Builds the `engine_forkchoiceUpdated` payload attributes for `e`.
+/// Builds the `engine_forkchoiceUpdatedV4` payload attributes for `e`: the block number as the
+/// slot number and the block gas limit as the target gas limit.
 ///
 /// The EL builds from the pool unless given an explicit RLP transaction list.
 pub fn payload_attributes(
@@ -488,6 +497,8 @@ pub fn payload_attributes(
         parent_beacon_block_root: Some(e.parent_beacon_block_root),
         anchor_transaction: None,
     });
+    attrs.payload_attributes.slot_number = Some(e.number);
+    attrs.payload_attributes.target_gas_limit = Some(e.gas_limit);
     attrs.l1_origin.build_payload_args_id =
         alethia_reth_primitives::payload::builder::payload_id_taiko(
             &e.parent_hash,

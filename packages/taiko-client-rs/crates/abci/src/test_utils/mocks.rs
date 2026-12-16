@@ -9,7 +9,9 @@ use std::{
 
 use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
 use alloy_consensus::{EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH, Header};
-use alloy_eips::{BlockNumberOrTag, eip7685::EMPTY_REQUESTS_HASH};
+use alloy_eips::{
+    BlockNumberOrTag, eip7685::EMPTY_REQUESTS_HASH, eip7928::EMPTY_BLOCK_ACCESS_LIST_HASH,
+};
 use alloy_primitives::{Address, B64, B256, Bytes, U256, keccak256};
 use async_trait::async_trait;
 use etna_core::staking::StakingWords;
@@ -450,6 +452,8 @@ pub(crate) fn simple_block(parent_hash: B256, attrs: &TaikoPayloadAttributes) ->
         blob_gas_used: Some(0),
         excess_blob_gas: Some(0),
         requests_hash: Some(EMPTY_REQUESTS_HASH),
+        block_access_list_hash: Some(EMPTY_BLOCK_ACCESS_LIST_HASH),
+        slot_number: eth.slot_number,
         ommers_hash: EMPTY_OMMER_ROOT_HASH,
         nonce: B64::ZERO,
         state_root: keccak256(parent_hash),

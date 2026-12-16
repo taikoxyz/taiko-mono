@@ -56,8 +56,11 @@ asks the app's private control socket before every signature (see
   non-genesis block. Header `gasUsed` is the larger of the block's execution and state gas
   totals (EIP-8037). Execution gas includes the calldata floor and ignores refunds (EIP-7778).
   Receipts accumulate the gas charged after refunds and the calldata floor.
-  The app uses Osaka headers and payloads with `engine_forkchoiceUpdatedV3`,
-  `engine_getPayloadV5` and `engine_newPayloadV4`. CometBFT height equals the EL block number.
+  The app uses Amsterdam headers and payloads with `engine_forkchoiceUpdatedV4`,
+  `engine_getPayloadV6` and `engine_newPayloadV5`. A header's `slotNumber` is its block number,
+  and its block access list hash commits the list the EL recorded while executing the block,
+  system calls included. Blocks, proposals, stores and blobs carry only the hash. CometBFT height
+  equals the EL block number.
   Fresh Etna starts at L2 block 0 with consensus height 1. Recovered generations start consensus
   at retained height c+1.
 
@@ -221,9 +224,15 @@ Serves the ABCI++ application to a CometBFT node.
 | `--metrics.enabled` / `.addr` / `.port` | `METRICS_*`            | Prometheus metrics server (default off, `0.0.0.0:9090`)                        |
 | `-v`, `--verbosity`                     | `VERBOSITY`            | Log level, 0 = error … 4 = trace (default 2); `RUST_LOG` overrides it          |
 
-The proposer requests one pool build from alethia-reth. An empty block is valid. The builder
-limits the encoded block to 124,000 bytes and the app checks the entire proposal before returning
-it to CometBFT. Set the preparation deadline below CometBFT's propose deadline.
+The proposer requests one pool build from alethia-reth, with the block number as `slotNumber`
+and the block gas limit as `targetGasLimit`. An empty block is valid. The builder limits the
+encoded block to 124,000 bytes and the app checks the entire proposal before returning it to
+CometBFT. Set the preparation deadline below CometBFT's propose deadline.
+
+The app asks the EL to rebuild each incoming block on its parent with the exact transaction
+list. It rejects any difference in the header or transactions. Once they match, it sends the
+rebuilt payload, including the block access list, to `newPayloadV5`. Allow time for both the
+rebuild and the import within one `--engine.timeout`, even on the proposer.
 
 The four timeouts accept 1 to 3600 seconds. The L2 chain id is read from `--l2.http` and
 selects the built-in chain parameters. Only the internal devnet (chain id `167001`) has Etna PoS

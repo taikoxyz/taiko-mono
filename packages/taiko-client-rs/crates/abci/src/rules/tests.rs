@@ -82,6 +82,8 @@ fn header_for(e: &ExpectedHeader) -> Header {
         blob_gas_used: Some(0),
         excess_blob_gas: Some(0),
         requests_hash: Some(EMPTY_REQUESTS_HASH),
+        block_access_list_hash: Some(B256::repeat_byte(0x04)),
+        slot_number: Some(e.number),
         ommers_hash: EMPTY_OMMER_ROOT_HASH,
         nonce: B64::ZERO,
         state_root: B256::repeat_byte(0x01),
@@ -424,6 +426,7 @@ fn check_header_ignores_execution_results() {
         state_root: B256::repeat_byte(0xee),
         receipts_root: B256::repeat_byte(0xef),
         transactions_root: B256::repeat_byte(0xf0),
+        block_access_list_hash: Some(B256::repeat_byte(0xf1)),
         gas_used: 1,
         ..header_for(&e)
     };
@@ -433,7 +436,7 @@ fn check_header_ignores_execution_results() {
 #[test]
 fn check_header_rejects_every_single_field_mutation() {
     type Mutation = fn(&mut Header);
-    let cases: [(&str, Mutation); 18] = [
+    let cases: [(&str, Mutation); 22] = [
         ("difficulty", |h| h.difficulty = U256::from(1)),
         ("number", |h| h.number += 1),
         ("parent_hash", |h| h.parent_hash = B256::repeat_byte(0x99)),
@@ -456,6 +459,10 @@ fn check_header_rejects_every_single_field_mutation() {
         ("requests_hash", |h| h.requests_hash = Some(B256::ZERO)),
         ("ommers_hash", |h| h.ommers_hash = EMPTY_ROOT_HASH),
         ("nonce", |h| h.nonce = B64::with_last_byte(1)),
+        ("block_access_list_hash", |h| h.block_access_list_hash = None),
+        ("slot_number", |h| h.slot_number = None),
+        ("slot_number", |h| h.slot_number = h.slot_number.map(|slot| slot + 1)),
+        ("slot_number", |h| h.slot_number = Some(0)),
     ];
     let e = non_genesis_expected();
     for (field, mutate) in cases {
@@ -540,6 +547,8 @@ fn payload_attributes_mirror_the_expected_header() {
     assert_eq!(eth.suggested_fee_recipient, Address::repeat_byte(0x77));
     assert_eq!(eth.withdrawals, Some(vec![]));
     assert_eq!(eth.parent_beacon_block_root, Some(e.parent_beacon_block_root));
+    assert_eq!(eth.slot_number, Some(11), "the slot number is the L2 block number");
+    assert_eq!(eth.target_gas_limit, Some(e.gas_limit), "the target is blockMetadata.gasLimit");
 
     assert_eq!(attrs.base_fee_per_gas, U256::from(e.base_fee));
     let meta = &attrs.block_metadata;

@@ -897,6 +897,8 @@ impl Fixture {
                 blob_gas_used: Some(0),
                 excess_blob_gas: Some(0),
                 requests_hash: Some(EMPTY_REQUESTS_HASH),
+                block_access_list_hash: Some(alloy_eips::eip7928::EMPTY_BLOCK_ACCESS_LIST_HASH),
+                slot_number: Some(height),
                 ommers_hash: EMPTY_OMMER_ROOT_HASH,
                 ..Default::default()
             };

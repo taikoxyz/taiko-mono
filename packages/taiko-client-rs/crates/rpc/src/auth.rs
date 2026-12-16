@@ -10,8 +10,8 @@ use alloy::rpc::json_rpc::RpcSend;
 use alloy_primitives::{B256, Bytes, FixedBytes, U256};
 use alloy_provider::{Provider, RootProvider};
 use alloy_rpc_types_engine::{
-    ExecutionPayloadEnvelopeV2, ExecutionPayloadEnvelopeV5, ExecutionPayloadInputV2,
-    ExecutionPayloadV3, ForkchoiceState, ForkchoiceUpdated, PayloadId, PayloadStatus,
+    ExecutionPayloadEnvelopeV2, ExecutionPayloadEnvelopeV6, ExecutionPayloadInputV2,
+    ExecutionPayloadV4, ForkchoiceState, ForkchoiceUpdated, PayloadId, PayloadStatus,
 };
 use anyhow::anyhow;
 use serde_json::Value;
@@ -24,7 +24,7 @@ use crate::{
 
 /// Methods required for Etna block production and import.
 pub const REQUIRED_ENGINE_METHODS: [&str; 3] =
-    ["engine_forkchoiceUpdatedV3", "engine_getPayloadV5", "engine_newPayloadV4"];
+    ["engine_forkchoiceUpdatedV4", "engine_getPayloadV6", "engine_newPayloadV5"];
 
 /// Reports missing Etna Engine API methods.
 fn check_engine_capabilities(advertised: Vec<String>) -> Result<()> {
@@ -61,35 +61,36 @@ impl EngineClient {
         check_engine_capabilities(advertised)
     }
 
-    /// Start an Etna build or update forkchoice with null attributes.
-    pub async fn engine_forkchoice_updated_v3(
+    /// Start an Etna build or update forkchoice with null attributes; sends no custody columns.
+    pub async fn engine_forkchoice_updated_v4(
         &self,
         state: ForkchoiceState,
         attributes: Option<TaikoPayloadAttributes>,
     ) -> Result<ForkchoiceUpdated> {
         self.provider
-            .raw_request(Cow::Borrowed("engine_forkchoiceUpdatedV3"), (state, attributes))
+            .raw_request(Cow::Borrowed("engine_forkchoiceUpdatedV4"), (state, attributes))
             .await
             .map_err(Into::into)
     }
 
-    /// Retrieve the Osaka envelope. Its block value is beneficiary revenue.
-    pub async fn engine_get_payload_v5(&self, id: PayloadId) -> Result<ExecutionPayloadEnvelopeV5> {
+    /// Retrieve the Amsterdam envelope, block access list included. Its block value is
+    /// beneficiary revenue.
+    pub async fn engine_get_payload_v6(&self, id: PayloadId) -> Result<ExecutionPayloadEnvelopeV6> {
         self.provider
-            .raw_request(Cow::Borrowed("engine_getPayloadV5"), (id,))
+            .raw_request(Cow::Borrowed("engine_getPayloadV6"), (id,))
             .await
             .map_err(Into::into)
     }
 
     /// Import the payload with its build root. Etna has no blobs or execution requests.
-    pub async fn engine_new_payload_v4(
+    pub async fn engine_new_payload_v5(
         &self,
-        payload: &ExecutionPayloadV3,
+        payload: &ExecutionPayloadV4,
         parent_beacon_block_root: B256,
     ) -> Result<PayloadStatus> {
         let params = (payload, Vec::<B256>::new(), parent_beacon_block_root, Vec::<Bytes>::new());
         self.provider
-            .raw_request(Cow::Borrowed("engine_newPayloadV4"), params)
+            .raw_request(Cow::Borrowed("engine_newPayloadV5"), params)
             .await
             .map_err(Into::into)
     }
@@ -464,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn engine_capabilities_require_every_osaka_method() {
+    fn engine_capabilities_require_every_amsterdam_method() {
         assert!(check_engine_capabilities(advertised(&REQUIRED_ENGINE_METHODS)).is_ok());
         let mut superset = advertised(&REQUIRED_ENGINE_METHODS);
         superset.push("engine_getBlobsV1".to_string());
@@ -484,6 +485,6 @@ mod tests {
         let err = check_engine_capabilities(advertised(&REQUIRED_ENGINE_METHODS[..2]))
             .unwrap_err()
             .to_string();
-        assert!(err.contains(r#"["engine_newPayloadV4"]"#), "{err}");
+        assert!(err.contains(r#"["engine_newPayloadV5"]"#), "{err}");
     }
 }

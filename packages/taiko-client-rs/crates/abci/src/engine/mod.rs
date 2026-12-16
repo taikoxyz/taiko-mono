@@ -15,7 +15,7 @@ pub mod rpc_engine;
 /// Hash-pinned reads of the `EtnaStaking` candidate snapshot and key-to-seat words.
 pub mod staking;
 
-pub use convert::{block_from_payload, payload_from_block};
+pub use convert::{block_from_payload, rebuild_attributes};
 pub use rpc_engine::RpcEngine;
 
 /// The execution engine's verdict on a payload or forkchoice update.
@@ -53,7 +53,8 @@ pub trait Engine: Send + Sync + 'static {
         attrs: TaikoPayloadAttributes,
     ) -> Result<ExecutionBlock, EngineError>;
 
-    /// Executes `block` and reports the engine's verdict.
+    /// Executes `block` and reports the engine's verdict. A block carries only the hash of its
+    /// block access list, so the engine first rebuilds it from its own inputs to learn the list.
     async fn new_payload(&self, block: &ExecutionBlock) -> Result<PayloadVerdict, EngineError>;
 
     /// Moves forkchoice without a build (`B256::ZERO` = unknown); returns the verdict on `head`.
@@ -98,8 +99,8 @@ pub trait Engine: Send + Sync + 'static {
 
 /// Why an Engine API exchange or a payload conversion failed.
 ///
-/// [`EngineError::BlockHashMismatch`] through [`EngineError::NotEtnaShaped`] mean the block is
-/// malformed (a peer's block is invalid); the rest are local faults.
+/// [`EngineError::BlockHashMismatch`] through [`EngineError::UndecodableTransaction`] mean the
+/// block is malformed (a peer's block is invalid); the rest are local faults.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum EngineError {
     /// The header rebuilt from a payload does not hash to the payload's `blockHash`.
@@ -130,6 +131,9 @@ pub enum EngineError {
     /// The named header field is not what alethia-reth assembles for an Etna block.
     #[error("header field `{0}` is not Etna-shaped")]
     NotEtnaShaped(&'static str),
+    /// The transaction at this index is not one canonical EIP-2718 transaction.
+    #[error("transaction {0} does not decode")]
+    UndecodableTransaction(usize),
     /// Transport failure (unreachable, broken connection, HTTP error, non-JSON body); transient.
     #[error("engine RPC transport failed: {0}")]
     Transport(String),
@@ -249,6 +253,7 @@ mod tests {
             EngineError::Setup("jwt".into()),
             EngineError::BuildNotStarted(PayloadVerdict::Syncing),
             EngineError::NotEtnaShaped("withdrawals_root"),
+            EngineError::UndecodableTransaction(0),
             EngineError::Withdrawals(1),
             EngineError::BlobGas { blob_gas_used: 1, excess_blob_gas: 0 },
             EngineError::BaseFeeOverflow(U256::MAX),
@@ -270,7 +275,7 @@ mod v1_pruning_tests {
     #[test]
     fn v1_pruned_parent_is_definitive() {
         let err = EngineError::ErrorReply {
-            call: "engine_forkchoiceUpdatedV3".into(),
+            call: "engine_forkchoiceUpdatedV4".into(),
             code: -38100,
             message: "pruned parent".into(),
         };

@@ -158,6 +158,8 @@ pub fn pair(
                 excess_blob_gas: Some(0),
                 parent_beacon_block_root: Some(B256::repeat_byte(9)),
                 requests_hash: Some(alloy_eips::eip7685::EMPTY_REQUESTS_HASH),
+                block_access_list_hash: Some(alloy_eips::eip7928::EMPTY_BLOCK_ACCESS_LIST_HASH),
+                slot_number: Some(height),
                 ..Default::default()
             },
             transactions: vec![],

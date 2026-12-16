@@ -504,9 +504,10 @@ async fn rpc_engine_invalid_without_a_validation_error_is_a_safety_halt() {
         ProviderBuilder::default().connect_mocked_client(auth.clone()),
         "http://l2-auth.test/".into(),
     );
-    auth.push_success(
-        &serde_json::json!({ "status": "INVALID", "latestValidHash": null, "validationError": null }),
-    );
+    auth.push_success(&serde_json::json!({
+        "payloadStatus": { "status": "INVALID", "latestValidHash": null, "validationError": null },
+        "payloadId": null,
+    }));
     let mut app = App::new(
         fx.l1(),
         engine,

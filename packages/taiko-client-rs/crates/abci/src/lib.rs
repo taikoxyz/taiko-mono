@@ -59,7 +59,7 @@ pub use app::{AbciError, App, AppHashReport, AppOptions, Status};
 pub use config::{ChainParams, ChainParamsExt, ConfigError, ParamsError, SwitchConfig};
 pub use elsync::{ElSyncError, ensure_block};
 pub use engine::{
-    Engine, EngineError, PayloadVerdict, RpcEngine, block_from_payload, payload_from_block,
+    Engine, EngineError, PayloadVerdict, RpcEngine, block_from_payload, rebuild_attributes,
 };
 pub use envelope::{
     AnchorWitness, ENVELOPE_VERSION, EnvelopeError, EtnaEnvelope, ExecutionBlock, single_envelope,

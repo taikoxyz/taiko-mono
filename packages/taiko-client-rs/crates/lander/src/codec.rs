@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn v1_landed_import_rejects_oversize_and_non_unzen_execution() {
         let original = abci::EtnaEnvelope::decode(&chain(1)[0].block.data[0]).unwrap().block;
-        for mutation in 0..4 {
+        for mutation in 0..5 {
             let mut block = original.clone();
             match mutation {
                 0 => {
@@ -419,9 +419,18 @@ mod tests {
                     };
                     decode_landed(&payload, &range).unwrap();
                 }
-                1 => block.header.requests_hash = None,
-                2 => block.header.block_access_list_hash = Some(B256::ZERO),
+                // Header RLP is positional, so a fork's field drops with all later ones.
+                1 => {
+                    block.header.requests_hash = None;
+                    block.header.block_access_list_hash = None;
+                    block.header.slot_number = None;
+                }
+                2 => {
+                    block.header.block_access_list_hash = None;
+                    block.header.slot_number = None;
+                }
                 3 => block.header.blob_gas_used = Some(1),
+                4 => block.header.slot_number = Some(block.header.number + 1),
                 _ => unreachable!(),
             }
             let bytes = alloy_rlp::encode(&block);

@@ -385,7 +385,7 @@ fn execution_recovery_body(
     super::check_execution_size(&block).map_err(|error| {
         AbciError::SafetyHalt(format!("invalid durable execution block: {error}"))
     })?;
-    crate::engine::convert::payload_from_block(&block).map_err(|error| {
+    crate::engine::convert::rebuild_attributes(&block).map_err(|error| {
         AbciError::SafetyHalt(format!("invalid durable execution body: {error}"))
     })?;
     Ok(Some(block))

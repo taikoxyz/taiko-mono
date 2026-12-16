@@ -453,7 +453,7 @@ async fn trust_forkchoice_invalid_state_halts_but_transient_replies_retry() {
         target(&app, &fx, 0, fx.genesis_hash());
         app.engine().state().chain.clear();
         app.engine().state().forkchoice_script.push_back(Err(crate::EngineError::ErrorReply {
-            call: "engine_forkchoiceUpdatedV3".into(),
+            call: "engine_forkchoiceUpdatedV4".into(),
             code,
             message: "fixture refusal".into(),
         }));

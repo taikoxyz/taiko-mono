@@ -50,12 +50,22 @@ fn el_header() -> impl Strategy<Value = Header> {
     let roots =
         (hash(), hash(), any::<[u8; 20]>(), hash(), hash(), hash(), any::<[u8; 32]>(), hash());
     let values = (word(), uint(), uint(), uint(), uint(), bytes(40), any::<[u8; 8]>());
-    let forks = (0usize..=6, uint(), hash(), uint(), uint(), hash(), hash());
+    let forks = (0usize..=8, uint(), hash(), uint(), uint(), hash(), hash(), hash(), uint());
     (roots, values, forks).prop_map(
         |(
             (parent_hash, ommers_hash, beneficiary, state_root, tx_root, receipts_root, bloom, mix),
             (difficulty, number, gas_limit, gas_used, timestamp, extra, nonce),
-            (forks, base_fee, withdrawals_root, blob_gas_used, excess_blob_gas, beacon, requests),
+            (
+                forks,
+                base_fee,
+                withdrawals_root,
+                blob_gas_used,
+                excess_blob_gas,
+                beacon,
+                requests,
+                access_list,
+                slot,
+            ),
         )| Header {
             parent_hash,
             ommers_hash,
@@ -79,8 +89,8 @@ fn el_header() -> impl Strategy<Value = Header> {
             excess_blob_gas: (forks >= 4).then_some(excess_blob_gas),
             parent_beacon_block_root: (forks >= 5).then_some(beacon),
             requests_hash: (forks >= 6).then_some(requests),
-            block_access_list_hash: None,
-            slot_number: None,
+            block_access_list_hash: (forks >= 7).then_some(access_list),
+            slot_number: (forks >= 8).then_some(slot),
         },
     )
 }

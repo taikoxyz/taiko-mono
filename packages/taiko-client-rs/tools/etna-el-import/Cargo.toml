@@ -11,8 +11,8 @@ description = "Offline verification and canonical header installation for Etna a
 resolver = "2"
 
 [dependencies]
-alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", rev = "9e466e203d1d502b0e5856037b81b7558cc6fbba", default-features = false }
-alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", rev = "9e466e203d1d502b0e5856037b81b7558cc6fbba", default-features = false, features = ["net"] }
+alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", rev = "724ea1a57402a4aafa71be86bc68a5ae1738c5ce", default-features = false }
+alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", rev = "724ea1a57402a4aafa71be86bc68a5ae1738c5ce", default-features = false, features = ["net"] }
 alloy-consensus = { version = "2.4.2", features = ["serde"] }
 alloy-genesis = "2.4.2"
 alloy-primitives = { version = "1.6.1", features = ["serde"] }

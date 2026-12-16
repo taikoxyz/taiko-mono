@@ -304,7 +304,7 @@ async fn info_forkchoice_invalid_state_halts_but_transient_replies_recover() {
         let engine = MockEngine::with_chain(fx.el_chain.clone());
         engine.state().chain.clear();
         engine.state().forkchoice_script.push_back(Err(crate::EngineError::ErrorReply {
-            call: "engine_forkchoiceUpdatedV3".into(),
+            call: "engine_forkchoiceUpdatedV4".into(),
             code,
             message: "fixture refusal".into(),
         }));

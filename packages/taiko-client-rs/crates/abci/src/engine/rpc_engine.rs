@@ -14,7 +14,7 @@ use alloy_provider::{
 };
 use alloy_rlp::Decodable;
 use alloy_rpc_types_engine::{
-    ForkchoiceState, ForkchoiceUpdated, PayloadStatus, PayloadStatusEnum,
+    ExecutionPayloadV4, ForkchoiceState, ForkchoiceUpdated, PayloadStatus, PayloadStatusEnum,
 };
 use async_trait::async_trait;
 use rpc::{
@@ -27,7 +27,7 @@ use rpc::{
 use tower::{Service, ServiceExt};
 use url::Url;
 
-use super::{Engine, EngineError, PayloadVerdict, block_from_payload, payload_from_block};
+use super::{Engine, EngineError, PayloadVerdict, block_from_payload, rebuild_attributes};
 use crate::envelope::ExecutionBlock;
 
 /// Pinned Reth's explicit body-history pruning error; unrelated RPC failures are not pruning.
@@ -174,6 +174,43 @@ impl RpcEngine {
         client_error(format!("{method} at {}", self.auth_endpoint), err)
     }
 
+    /// `engine_forkchoiceUpdatedV4` with `attrs` on `parent_hash` (must answer `VALID` with a
+    /// payload id), then `engine_getPayloadV6`. Returns the payload and the attributes' root,
+    /// which the envelope does not carry.
+    async fn build_payload(
+        &self,
+        parent_hash: B256,
+        attrs: TaikoPayloadAttributes,
+    ) -> Result<(ExecutionPayloadV4, B256), EngineError> {
+        let root = attrs
+            .payload_attributes
+            .parent_beacon_block_root
+            .ok_or(EngineError::NotEtnaShaped("parent_beacon_block_root"))?;
+        let state = ForkchoiceState {
+            head_block_hash: parent_hash,
+            safe_block_hash: B256::ZERO,
+            finalized_block_hash: B256::ZERO,
+        };
+        let updated = match self.auth.engine_forkchoice_updated_v4(state, Some(attrs)).await {
+            Ok(updated) => updated,
+            Err(error) => self.repaired_reply::<ForkchoiceUpdated>(
+                "engine_forkchoiceUpdatedV4",
+                error,
+                Some("payloadStatus"),
+            )?,
+        };
+        let payload_id = match (updated.payload_status.status, updated.payload_id) {
+            (PayloadStatusEnum::Valid, Some(id)) => id,
+            (status, _) => return Err(EngineError::BuildNotStarted(verdict(status))),
+        };
+        let envelope = self
+            .auth
+            .engine_get_payload_v6(payload_id)
+            .await
+            .map_err(|e| self.auth_error("engine_getPayloadV6", e))?;
+        Ok((envelope.execution_payload, root))
+    }
+
     /// Accepts a reply alloy refused only when it is an `INVALID` status without diagnostic text
     /// ([`repair_invalid`]); otherwise returns `err` as an integrity error.
     fn repaired_reply<T: serde::de::DeserializeOwned>(
@@ -269,54 +306,46 @@ impl Engine for RpcEngine {
         })
     }
 
-    /// `engine_forkchoiceUpdatedV3` with `attrs` (must answer `VALID` with a payload id), then
-    /// `engine_getPayloadV5`, rebuilt with [`block_from_payload`].
+    /// [`RpcEngine::build_payload`], rebuilt with [`block_from_payload`]; the block access list
+    /// is dropped.
     async fn build_block(
         &self,
         parent_hash: B256,
         attrs: TaikoPayloadAttributes,
     ) -> Result<ExecutionBlock, EngineError> {
-        let root = attrs
-            .payload_attributes
-            .parent_beacon_block_root
-            .ok_or(EngineError::NotEtnaShaped("parent_beacon_block_root"))?;
-        let state = ForkchoiceState {
-            head_block_hash: parent_hash,
-            safe_block_hash: B256::ZERO,
-            finalized_block_hash: B256::ZERO,
-        };
-        let updated = match self.auth.engine_forkchoice_updated_v3(state, Some(attrs)).await {
-            Ok(updated) => updated,
-            Err(error) => self.repaired_reply::<ForkchoiceUpdated>(
-                "engine_forkchoiceUpdatedV3",
-                error,
-                Some("payloadStatus"),
-            )?,
-        };
-        let payload_id = match (updated.payload_status.status, updated.payload_id) {
-            (PayloadStatusEnum::Valid, Some(id)) => id,
-            (status, _) => return Err(EngineError::BuildNotStarted(verdict(status))),
-        };
-        let envelope = self
-            .auth
-            .engine_get_payload_v5(payload_id)
-            .await
-            .map_err(|e| self.auth_error("engine_getPayloadV5", e))?;
-        block_from_payload(&envelope.execution_payload, root)
+        let (payload, root) = self.build_payload(parent_hash, attrs).await?;
+        block_from_payload(&payload, root)
     }
 
-    /// [`payload_from_block`], then `engine_newPayloadV4` ([`repair_invalid`] applies).
+    /// Rebuilds `block` from [`rebuild_attributes`] to learn its block access list, then sends
+    /// the rebuilt payload to `engine_newPayloadV5` ([`repair_invalid`] applies). A build status
+    /// other than `VALID` is the verdict, and so is a rebuild that differs from `block`.
     async fn new_payload(&self, block: &ExecutionBlock) -> Result<PayloadVerdict, EngineError> {
-        let (payload, root) = payload_from_block(block)?;
-        match self.auth.engine_new_payload_v4(&payload, root).await {
+        let attrs = rebuild_attributes(block)?;
+        let (payload, root) = match self.build_payload(block.header.parent_hash, attrs).await {
+            Ok(built) => built,
+            Err(EngineError::BuildNotStarted(
+                status @ (PayloadVerdict::Invalid(_) | PayloadVerdict::Syncing),
+            )) => return Ok(status),
+            Err(error) => return Err(error),
+        };
+        let rebuilt = block_from_payload(&payload, root)?;
+        if rebuilt != *block {
+            return Ok(PayloadVerdict::Invalid(format!(
+                "block {} differs from its rebuild {} from the same inputs",
+                block.header.hash_slow(),
+                rebuilt.header.hash_slow()
+            )));
+        }
+        match self.auth.engine_new_payload_v5(&payload, root).await {
             Ok(status) => Ok(verdict(status.status)),
             Err(e) => self
-                .repaired_reply::<PayloadStatus>("engine_newPayloadV4", e, None)
+                .repaired_reply::<PayloadStatus>("engine_newPayloadV5", e, None)
                 .map(|status| verdict(status.status)),
         }
     }
 
-    /// `engine_forkchoiceUpdatedV3` without attributes ([`repair_invalid`] applies).
+    /// `engine_forkchoiceUpdatedV4` without attributes ([`repair_invalid`] applies).
     async fn forkchoice(
         &self,
         head: B256,
@@ -328,11 +357,11 @@ impl Engine for RpcEngine {
             safe_block_hash: safe,
             finalized_block_hash: finalized,
         };
-        match self.auth.engine_forkchoice_updated_v3(state, None).await {
+        match self.auth.engine_forkchoice_updated_v4(state, None).await {
             Ok(updated) => Ok(verdict(updated.payload_status.status)),
             Err(e) => self
                 .repaired_reply::<ForkchoiceUpdated>(
-                    "engine_forkchoiceUpdatedV3",
+                    "engine_forkchoiceUpdatedV4",
                     e,
                     Some("payloadStatus"),
                 )
@@ -567,12 +596,11 @@ mod tests {
     use crate::rules::{ExpectedHeader, payload_attributes};
     use alloy_primitives::U256;
     use alloy_provider::ProviderBuilder;
-    use alloy_rpc_types_engine::ExecutionPayloadV3;
     use alloy_transport::mock::Asserter;
     use rpc::auth::REQUIRED_ENGINE_METHODS;
     use serde_json::{Value, json};
 
-    /// alethia-reth's `engine_getPayloadV5` output for devnet block 1 (see `convert` tests).
+    /// alethia-reth's `engine_getPayloadV6` output for devnet block 1 (see `convert` tests).
     const GOLDEN: &str = include_str!("testdata/etna_block_1.json");
     /// An anvil `eth_getBlockByNumber` result, used as a generic block for header reads.
     const ANVIL: &str = include_str!("../l1/testdata/anvil_get_proof.json");
@@ -605,11 +633,16 @@ mod tests {
         serde_json::from_value(golden()["parentBeaconBlockRoot"].clone()).unwrap()
     }
 
-    fn golden_payload() -> ExecutionPayloadV3 {
+    fn golden_payload() -> ExecutionPayloadV4 {
         serde_json::from_value(golden()["executionPayload"].clone()).unwrap()
     }
 
-    /// The `engine_getPayloadV5` envelope around the golden payload.
+    /// The golden payload's execution fields.
+    fn golden_v1() -> alloy_rpc_types_engine::ExecutionPayloadV1 {
+        golden_payload().payload_inner.payload_inner.payload_inner
+    }
+
+    /// The `engine_getPayloadV6` envelope around the golden payload.
     fn golden_envelope() -> Value {
         json!({
             "executionPayload": golden()["executionPayload"],
@@ -626,7 +659,7 @@ mod tests {
 
     /// Build attributes for the golden block's height carrying `root`.
     fn attrs(root: B256) -> TaikoPayloadAttributes {
-        let p = golden_payload().payload_inner.payload_inner;
+        let p = golden_v1();
         payload_attributes(
             &ExpectedHeader {
                 number: p.block_number,
@@ -656,54 +689,174 @@ mod tests {
         json!({ "payloadStatus": status_value, "payloadId": payload_id })
     }
 
-    async fn record_rpc(result: Value) -> (Url, tokio::task::JoinHandle<Value>) {
-        answer_rpc(move |body| json!({"jsonrpc":"2.0","id":body["id"],"result":result})).await
+    /// Queues the build half of a golden `new_payload`: the FCU and the rebuilt envelope.
+    fn push_rebuild(auth: &Asserter) {
+        auth.push_success(&fcu(status("VALID", None), Some("0x0000000000000001")));
+        auth.push_success(&golden_envelope());
+    }
+
+    /// Answers one JSON-RPC request per connection with `results` in order; returns the endpoint
+    /// and the request bodies.
+    async fn record_rpcs(results: Vec<Value>) -> (Url, tokio::task::JoinHandle<Vec<Value>>) {
+        let (url, mut next) = answer_rpc_with(results.len()).await;
+        let bodies = tokio::spawn(async move {
+            let mut bodies = Vec::new();
+            for result in results {
+                let (body, reply) = next.recv().await.expect("one request per result");
+                reply.send(json!({"jsonrpc":"2.0","id":body["id"],"result":result})).unwrap();
+                bodies.push(body);
+            }
+            bodies
+        });
+        (url, bodies)
+    }
+
+    /// Serves `count` connections, one request each, answered through the returned channel.
+    async fn answer_rpc_with(
+        count: usize,
+    ) -> (Url, tokio::sync::mpsc::Receiver<(Value, tokio::sync::oneshot::Sender<Value>)>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let (requests, received) = tokio::sync::mpsc::channel(1);
+        tokio::spawn(async move {
+            for _ in 0..count {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let body = loop {
+                    let mut buf = [0u8; 4096];
+                    let n = socket.read(&mut buf).await.unwrap();
+                    assert_ne!(n, 0);
+                    request.extend_from_slice(&buf[..n]);
+                    if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&request[..end]).to_lowercase();
+                        let len = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .unwrap()
+                            .trim()
+                            .parse::<usize>()
+                            .unwrap();
+                        if request.len() >= end + 4 + len {
+                            break serde_json::from_slice::<Value>(&request[end + 4..end + 4 + len])
+                                .unwrap();
+                        }
+                    }
+                };
+                let (reply, answer) = tokio::sync::oneshot::channel::<Value>();
+                requests.send((body, reply)).await.unwrap();
+                let response = answer.await.unwrap().to_string();
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                             content-length: {}\r\nconnection: close\r\n\r\n{response}",
+                            response.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+        (url, received)
     }
 
     /// Answers one JSON-RPC request on a local port; returns the endpoint and the request body.
     async fn answer_rpc(
         answer: impl FnOnce(&Value) -> Value + Send + 'static,
     ) -> (Url, tokio::task::JoinHandle<Value>) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
-        let request = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let body = loop {
-                let mut buf = [0u8; 4096];
-                let n = socket.read(&mut buf).await.unwrap();
-                assert_ne!(n, 0);
-                request.extend_from_slice(&buf[..n]);
-                if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
-                    let head = String::from_utf8_lossy(&request[..end]).to_lowercase();
-                    let len = head
-                        .lines()
-                        .find_map(|l| l.strip_prefix("content-length:"))
-                        .unwrap()
-                        .trim()
-                        .parse::<usize>()
-                        .unwrap();
-                    if request.len() >= end + 4 + len {
-                        break serde_json::from_slice::<Value>(&request[end + 4..end + 4 + len])
-                            .unwrap();
-                    }
-                }
-            };
-            let response = answer(&body).to_string();
-            socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",response.len(),response).as_bytes()).await.unwrap();
+        let (url, mut next) = answer_rpc_with(1).await;
+        let body = tokio::spawn(async move {
+            let (body, reply) = next.recv().await.expect("one request");
+            reply.send(answer(&body)).unwrap();
             body
         });
-        (url, request)
+        (url, body)
     }
 
+    /// Import rebuilds the block on its parent from its own inputs, then sends the rebuilt
+    /// payload, block access list included, with the standard Amsterdam arguments.
     #[tokio::test]
-    async fn new_payload_sends_standard_osaka_arguments() {
-        let (url, request) = record_rpc(status("VALID", None)).await;
-        assert_eq!(over_http(&url).new_payload(&golden_block()).await, Ok(PayloadVerdict::Valid));
-        let request = request.await.unwrap();
-        assert_eq!(request["method"], "engine_newPayloadV4");
-        assert_eq!(request["params"], json!([golden()["executionPayload"], [], golden_root(), []]));
+    async fn new_payload_rebuilds_the_block_and_sends_the_amsterdam_payload() {
+        let (url, requests) = record_rpcs(vec![
+            fcu(status("VALID", None), Some("0x0000000000000007")),
+            golden_envelope(),
+            status("VALID", None),
+        ])
+        .await;
+        let block = golden_block();
+        assert_eq!(over_http(&url).new_payload(&block).await, Ok(PayloadVerdict::Valid));
+        let requests = requests.await.unwrap();
+        let [build, get, import] = &requests[..] else { panic!("three requests") };
+
+        assert_eq!(build["method"], "engine_forkchoiceUpdatedV4");
+        let p = golden_v1();
+        assert_eq!(
+            build["params"][0],
+            json!({
+                "headBlockHash": p.parent_hash,
+                "safeBlockHash": B256::ZERO,
+                "finalizedBlockHash": B256::ZERO,
+            })
+        );
+        let sent = &build["params"][1];
+        assert_eq!(sent, &serde_json::to_value(rebuild_attributes(&block).unwrap()).unwrap());
+        assert_eq!(sent["slotNumber"], json!("0x1"));
+        assert_eq!(sent["targetGasLimit"], json!(format!("{:#x}", p.gas_limit)));
+        assert_eq!(sent["parentBeaconBlockRoot"], json!(golden_root()));
+        assert!(sent["blockMetadata"]["txList"].is_string(), "a given-list build: {sent}");
+        assert_eq!(build["params"].as_array().map(Vec::len), Some(2), "no custody columns");
+
+        assert_eq!(get["method"], "engine_getPayloadV6");
+        assert_eq!(get["params"], json!(["0x0000000000000007"]));
+
+        assert_eq!(import["method"], "engine_newPayloadV5");
+        assert_eq!(import["params"], json!([golden()["executionPayload"], [], golden_root(), []]));
+        assert!(import["params"][0]["blockAccessList"].is_string());
+    }
+
+    /// A rebuild that differs from the block is the verdict: the block is not what its own
+    /// inputs execute to, so nothing is imported.
+    #[tokio::test]
+    async fn new_payload_rejects_a_block_its_rebuild_contradicts() {
+        type Mutation = fn(&mut Header);
+        let cases: [Mutation; 3] = [
+            |h| h.gas_used += 1,
+            |h| h.state_root = B256::repeat_byte(0xee),
+            |h| h.block_access_list_hash = Some(B256::repeat_byte(0xba)),
+        ];
+        for mutate in cases {
+            let m = mocked();
+            push_rebuild(&m.auth);
+            let mut block = golden_block();
+            mutate(&mut block.header);
+            let verdict = m.engine.new_payload(&block).await;
+            let Ok(PayloadVerdict::Invalid(reason)) = &verdict else { panic!("{verdict:?}") };
+            assert!(reason.contains(&golden_v1().block_hash.to_string()), "{reason}");
+        }
+    }
+
+    /// The rebuild's FCU status is the verdict when the EL cannot build on the parent.
+    #[tokio::test]
+    async fn new_payload_takes_a_failed_rebuild_status_as_the_verdict() {
+        for (reply, expected) in [
+            (fcu(status("SYNCING", None), None), Ok(PayloadVerdict::Syncing)),
+            (fcu(status("ACCEPTED", None), None), Ok(PayloadVerdict::Syncing)),
+            (
+                fcu(status("INVALID", Some("invalid parent")), None),
+                Ok(PayloadVerdict::Invalid("invalid parent".into())),
+            ),
+            (fcu(status("INVALID", None), None), Ok(PayloadVerdict::Invalid("INVALID".into()))),
+            (
+                fcu(status("VALID", None), None),
+                Err(EngineError::BuildNotStarted(PayloadVerdict::Valid)),
+            ),
+        ] {
+            let m = mocked();
+            m.auth.push_success(&reply);
+            assert_eq!(m.engine.new_payload(&golden_block()).await, expected, "{reply}");
+        }
     }
 
     /// The test word at `slot`: the slot with its top byte set, so every bit is significant.
@@ -851,7 +1004,7 @@ mod tests {
         m.auth.push_success(&["engine_forkchoiceUpdatedV2", "engine_newPayloadV2"]);
         let err = m.engine.check_capabilities().await.unwrap_err();
         assert!(
-            matches!(&err, EngineError::Setup(msg) if msg.contains("engine_getPayloadV5")),
+            matches!(&err, EngineError::Setup(msg) if msg.contains("engine_getPayloadV6")),
             "{err:?}"
         );
     }
@@ -862,12 +1015,14 @@ mod tests {
         m.auth.push_success(&fcu(status("VALID", None), Some("0x0000000000000001")));
         m.auth.push_success(&golden_envelope());
 
-        let parent = golden_payload().payload_inner.payload_inner.parent_hash;
+        let parent = golden_v1().parent_hash;
         let block = m.engine.build_block(parent, attrs(golden_root())).await.expect("block");
         assert_eq!(block, golden_block());
+        assert_eq!(block.header.hash_slow(), golden_v1().block_hash);
+        assert_eq!(block.header.slot_number, Some(1));
         assert_eq!(
-            block.header.hash_slow(),
-            golden_payload().payload_inner.payload_inner.block_hash
+            block.header.block_access_list_hash,
+            Some(alloy_primitives::keccak256(&golden_payload().block_access_list))
         );
     }
 
@@ -941,6 +1096,7 @@ mod tests {
         ];
         for (reply, verdict) in cases {
             let m = mocked();
+            push_rebuild(&m.auth);
             m.auth.push_success(&reply);
             assert_eq!(m.engine.new_payload(&golden_block()).await, Ok(verdict), "{reply}");
         }
@@ -951,11 +1107,12 @@ mod tests {
     async fn new_payload_rejects_an_unknown_status() {
         for reply in [status("INVALID_BLOCK_HASH", Some("bad hash")), Value::Null, json!({})] {
             let m = mocked();
+            push_rebuild(&m.auth);
             m.auth.push_success(&reply);
             let err = m.engine.new_payload(&golden_block()).await.unwrap_err();
             assert!(
                 matches!(&err, EngineError::BadReply(msg)
-                    if msg.contains(AUTH) && msg.contains("engine_newPayloadV4")),
+                    if msg.contains(AUTH) && msg.contains("engine_newPayloadV5")),
                 "{reply}: {err:?}"
             );
             assert!(!err.is_retryable(), "{reply}");
@@ -969,6 +1126,7 @@ mod tests {
         let absent = json!({ "status": "INVALID", "latestValidHash": B256::repeat_byte(1) });
         for reply in [null, absent] {
             let m = mocked();
+            push_rebuild(&m.auth);
             m.auth.push_success(&reply);
             assert_eq!(
                 m.engine.new_payload(&golden_block()).await,
@@ -993,10 +1151,11 @@ mod tests {
         let malformed = |status: &str| json!({ "status": status, "latestValidHash": "malformed", "validationError": null });
         for reply in [malformed("VALID"), malformed("INVALID"), malformed("SYNCING")] {
             let m = mocked();
+            push_rebuild(&m.auth);
             m.auth.push_success(&reply);
             let err = m.engine.new_payload(&golden_block()).await.unwrap_err();
             assert!(
-                matches!(&err, EngineError::BadReply(msg) if msg.contains("engine_newPayloadV4")),
+                matches!(&err, EngineError::BadReply(msg) if msg.contains("engine_newPayloadV5")),
                 "newPayload {reply}: {err:?}"
             );
             assert!(!err.is_retryable(), "newPayload {reply}");
@@ -1007,7 +1166,7 @@ mod tests {
             let err = m.engine.forkchoice(head, head, B256::ZERO).await.unwrap_err();
             assert!(
                 matches!(&err, EngineError::BadReply(msg)
-                    if msg.contains("engine_forkchoiceUpdatedV3")),
+                    if msg.contains("engine_forkchoiceUpdatedV4")),
                 "forkchoice {reply}: {err:?}"
             );
             assert!(!err.is_retryable(), "forkchoice {reply}");
@@ -1027,7 +1186,7 @@ mod tests {
         let err = m.engine.forkchoice(B256::ZERO, B256::ZERO, B256::ZERO).await.unwrap_err();
         assert!(
             matches!(&err, EngineError::ErrorReply { call, code: -38002, message }
-                if call.contains(AUTH) && call.contains("engine_forkchoiceUpdatedV3")
+                if call.contains(AUTH) && call.contains("engine_forkchoiceUpdatedV4")
                     && message == "Invalid forkchoice state"),
             "{err:?}"
         );
@@ -1035,12 +1194,31 @@ mod tests {
 
         m.auth.push(error(-32602, "Invalid params"));
         let err = m.engine.new_payload(&golden_block()).await.unwrap_err();
-        assert!(matches!(&err, EngineError::ErrorReply { code: -32602, .. }), "{err:?}");
+        assert!(
+            matches!(&err, EngineError::ErrorReply { call, code: -32602, .. }
+                if call.contains("engine_forkchoiceUpdatedV4")),
+            "{err:?}"
+        );
         assert!(!err.is_retryable(), "invalid params is a verdict");
 
+        m.auth.push_success(&fcu(status("VALID", None), Some("0x0000000000000001")));
+        m.auth.push(error(-38001, "Unknown payload"));
+        let err = m.engine.new_payload(&golden_block()).await.unwrap_err();
+        assert!(
+            matches!(&err, EngineError::ErrorReply { call, code: -38001, .. }
+                if call.contains("engine_getPayloadV6")),
+            "{err:?}"
+        );
+        assert!(!err.is_retryable(), "an unknown payload is a verdict");
+
+        push_rebuild(&m.auth);
         m.auth.push(error(-32603, "beacon consensus engine task stopped"));
         let err = m.engine.new_payload(&golden_block()).await.unwrap_err();
-        assert!(matches!(&err, EngineError::ErrorReply { code: -32603, .. }), "{err:?}");
+        assert!(
+            matches!(&err, EngineError::ErrorReply { call, code: -32603, .. }
+                if call.contains("engine_newPayloadV5")),
+            "{err:?}"
+        );
         assert!(err.is_retryable(), "an internal error is transient");
 
         m.l2.push(error(-32000, "header not found"));
@@ -1115,8 +1293,8 @@ mod tests {
             engine.header_by_number(1).await.unwrap_err(),
         ];
         for (err, method) in errors.iter().zip([
-            "engine_newPayloadV4",
-            "engine_forkchoiceUpdatedV3",
+            "engine_forkchoiceUpdatedV4",
+            "engine_forkchoiceUpdatedV4",
             "eth_getBlockByNumber",
         ]) {
             assert!(
@@ -1357,14 +1535,15 @@ mod tests {
         let err = m.engine.forkchoice(B256::ZERO, B256::ZERO, B256::ZERO).await.unwrap_err();
         assert!(
             matches!(&err, EngineError::Transport(msg)
-                if msg.contains(AUTH) && msg.contains("engine_forkchoiceUpdatedV3")),
+                if msg.contains(AUTH) && msg.contains("engine_forkchoiceUpdatedV4")),
             "{err:?}"
         );
         assert!(err.is_retryable());
 
         let err = m.engine.new_payload(&golden_block()).await.unwrap_err();
         assert!(
-            matches!(&err, EngineError::Transport(msg) if msg.contains("engine_newPayloadV4")),
+            matches!(&err, EngineError::Transport(msg)
+                if msg.contains("engine_forkchoiceUpdatedV4")),
             "{err:?}"
         );
 
@@ -1423,12 +1602,12 @@ mod tests {
             RpcEngine::new(endpoint("http"), endpoint("http"), jwt, Duration::from_secs(1))
                 .unwrap();
         let call_error = engine
-            .auth_error("engine_getPayloadV5", RpcClientError::RpcMessage("unreachable".into()));
+            .auth_error("engine_getPayloadV6", RpcClientError::RpcMessage("unreachable".into()));
         let rendered = format!("{error}\n{error:?}\n{engine:?}\n{call_error}\n{call_error:?}");
         for credential in ["user-secret", "pass-secret", "path-secret", "query-secret"] {
             assert!(!rendered.contains(credential), "Engine errors or debug exposed {credential}");
         }
         assert!(error.to_string().contains("l2.auth"));
-        assert!(call_error.to_string().contains("engine_getPayloadV5"));
+        assert!(call_error.to_string().contains("engine_getPayloadV6"));
     }
 }

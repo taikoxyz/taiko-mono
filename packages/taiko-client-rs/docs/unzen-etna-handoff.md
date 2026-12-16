@@ -7,9 +7,11 @@ and switch deployment remain separate work.
 
 ## Required deployment inputs
 
-Use alethia-reth revision `9e466e203d1d502b0e5856037b81b7558cc6fbba` or a compatible release.
-Unzen uses Osaka and the V2 Engine methods. Etna uses the Amsterdam EVM with
-`forkchoiceUpdatedV3`, `getPayloadV5` and `newPayloadV4`. Run the EL with exactly the client's
+Use alethia-reth revision `724ea1a57402a4aafa71be86bc68a5ae1738c5ce` or a compatible release.
+Unzen uses Osaka and the V2 Engine methods. Etna uses Amsterdam blocks with
+`forkchoiceUpdatedV4`, `getPayloadV6` and `newPayloadV5`. The last Unzen block S keeps its original
+header. The first Etna block at S + 1 carries the block access list hash and slot number.
+Run the EL with exactly the client's
 [Etna time](#the-els-etna-time). Existing L2 history and state stay in place.
 The Etna L2 SignalService implementation and the EIP-4788/2935 code must already be
 present, and so must the `EtnaStaking` proxy at the staking address the configuration hash
