@@ -150,9 +150,53 @@ theorem issue_requires_clear {rules : Rules} {origin : Nat} {phase next : Phase}
       simpa [same, Authorization.resolved] using clear.1 a ha
     · intro release
       have clear := ok.2
-      simp [Request.allowed, release, List.all_eq_true] at clear
+      simp [Request.allowed, Request.projectedStores, release, List.all_eq_true] at clear
       exact clear.2
   next => contradiction
+
+private theorem prefix_mem_projections (s : L2Staking.State)
+    {batches delivered remaining : List (List Change)}
+    (nonempty : delivered ≠ []) (order : batches.Perm (delivered ++ remaining)) :
+    delivered.flatten.foldl project s ∈ projections s batches.length batches := by
+  induction delivered generalizing batches s with
+  | nil => contradiction
+  | cons batch rest ih =>
+    rw [List.cons_append] at order
+    obtain ⟨before, after, rfl⟩ := List.append_of_mem (order.mem_iff.mpr List.mem_cons_self)
+    have length : (before ++ batch :: after).length = (before ++ after).length + 1 := by
+      simp [Nat.add_assoc]
+    rw [length, projections]
+    refine List.mem_flatMap.mpr ⟨(batch, before.length), ?_, ?_⟩
+    · rw [List.mk_mem_zipIdx_iff_getElem?, List.getElem?_append_right (Nat.le_refl _)]
+      simp
+    · simp only [List.flatten_cons, List.foldl_append, List.mem_cons,
+        List.eraseIdx_append_of_length_le (Nat.le_refl _), Nat.sub_self, List.eraseIdx_cons_zero]
+      by_cases empty : rest = []
+      · simp [empty]
+      · exact Or.inr (ih _ empty (List.perm_middle.symm.trans order).cons_inv)
+
+/-- For an approved raise or forfeiture, both power bounds hold after each nonempty
+prefix of whole batches in any delivery order unless forced fallback is confirmed. -/
+theorem delivery_prefix_power {rules : Rules} {origin : Nat} {phase next : Phase}
+    {request : Request} {delivered remaining : List (List Change)}
+    (allowed : advance rules origin phase (.issue request) = some next)
+    (release : request.hasRelease = true) (nonempty : delivered ≠ [])
+    (order : (request.calls :: request.observation.authorizations.filterMap fun a ↦
+      if a.resolved then none else some a.calls).Perm (delivered ++ remaining)) :
+    (request.maximumInEffect = true ∧ request.fallbackSigning = true) ∨
+    let o := request.observation
+    let state := delivered.flatten.foldl project o.state
+    let snapshot := L2Staking.buildSnapshot state o.state.snapshot.height
+    snapshot ∈ request.projectedStores ∧
+    ∃ members, candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧
+    2 * votingPower members < 3 * votingPower (members.filter fun m ↦ o.ready m.key) ∧
+    (∀ m ∈ members, 3 * votingPower (members.filter fun n ↦
+      o.controller n.key == o.controller m.key) < votingPower members) ∧
+    4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length := by
+  rcases (issue_requires_clear allowed).2.2.2 release with forced | checked
+  · exact Or.inl forced
+  · have mem := prefix_mem_projections request.observation.state nonempty order
+    exact Or.inr ⟨List.mem_map_of_mem mem, passes_power (checked _ mem)⟩
 
 /-- A raise executed against the state the DAO checked leaves enough ready power
 and at least four controllers, unless forced fallback was confirmed. -/

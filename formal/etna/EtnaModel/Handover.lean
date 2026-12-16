@@ -108,12 +108,17 @@ def Request.outcomes (q : Request) : List L2Staking.State :=
   let batches := q.calls :: pending
   projections q.observation.state batches.length batches
 
+/-- Each projected store exposes total seated stake in base units alongside
+the per-key powers. The operating threshold determines committee selection. -/
+def Request.projectedStores (q : Request) : List L2Staking.Snapshot :=
+  q.outcomes.map fun s ↦ L2Staking.buildSnapshot s q.observation.state.snapshot.height
+
 def Request.allowed (rules : Rules) (q : Request) : Bool :=
   let o := q.observation
   (!(q.calls.any Change.isUpdate) ||
     o.authorizations.all fun a ↦ !(a.calls.any Change.isUpdate) || a.resolved) &&
   (!q.hasRelease || (q.maximumInEffect && q.fallbackSigning) ||
-    q.outcomes.all fun s ↦ passes rules o (L2Staking.buildSnapshot s o.state.snapshot.height))
+    q.projectedStores.all (passes rules o))
 
 inductive Action where
   | schedule (observation : Option Observation)

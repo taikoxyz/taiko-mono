@@ -207,11 +207,15 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   `issue_requires_clear` prevents a second minimum update while an earlier one is outstanding.
   For raises and forfeitures, the DAO checks each batch before authorization, dispatch
   and retry. The adapter groups decoded calls by atomic delivery. Starting from the latest
-  committed state, `projections` applies the calls in each batch in order. `Request.allowed`
-  checks the resulting seats after each delivery, including partial delivery of pending messages.
-  This reference model assumes complete inputs and enumerates every delivery order.
-  That conservative enumeration has factorial cost in the number of independent batches.
-  Only a confirmed maximum threshold with fallback keys signing can waive the power checks.
+  committed state, `projections` applies the calls in each batch in order.
+  `Request.projectedStores` exposes the total seated stake in base units and each key's
+  rounded voting power after each delivery.
+  [`delivery_prefix_power`](EtnaProofs/Handover.lean) proves that an approved raise or forfeiture
+  passes both power checks with at least four controllers after any nonempty prefix of
+  any ordering of the proposed and unresolved batches, unless both forced fallback
+  conditions hold. It preserves the order within each batch. The model assumes complete
+  inputs and projects successful seat changes. It can include orders a route would exclude.
+  Enumerating every order has factorial cost in the number of independent batches.
   [`raise_execution_power`](EtnaProofs/Handover.lean) connects this check to a successful
   staking call on the same state. Outside the fallback exception, the remaining seats meet
   both power bounds with at least four distinct controllers. The result depends on the
@@ -441,8 +445,15 @@ threshold of 90 but only 60 of 90 are ready. The selected candidate cannot commi
 The DAO rejects both call orders, including a raise with a pending forfeiture and
 the reverse. Two independent forfeitures can leave 90 of 140 ready between deliveries
 even though the atomic pair passes with 90 of 120 ready. A full store cannot observe
-an intermediate state within one transaction. The model does not prove message delivery
-or enforce the checks on relayers.
+an intermediate state within one transaction.
+
+[`delayedRelease`](tests/Handover.lean) runs both delivery orders across the full store
+at 256. The second call executes after that store. The committee selected at 256 can
+commit at 258, but the next store selects a committee with only 60 of 90 ready at 386.
+In [`middleDelivery`](tests/Handover.lean), any one of three deliveries passes and all
+three together pass. Two ready members leaving first expose 90 of 140 ready. A one-base-unit
+top-up also checks that total stake retains the fraction that voting power rounds down.
+The model does not prove bridge delivery or enforce the DAO checks on relayers.
 
 ### What can still change before handover?
 
@@ -480,8 +491,8 @@ are inputs to the Lean checks of the outer encoding.
 
 ## Coverage
 
-The clause inventory has 81 partial and 541 deferred clauses. The [rule map](reports/current-rule-coverage.md)
-has 95 partial, 28 supporting and 429 deferred binding rules. It also lists 45 deferred
+The clause inventory has 82 partial and 540 deferred clauses. The [rule map](reports/current-rule-coverage.md)
+has 96 partial, 27 supporting and 429 deferred binding rules. It also lists 45 deferred
 assumptions and limitations and 153 retired IDs. A partial edge covers only the stated
 property or constant. Supporting theorems provide checks that fail Rule P or lack a derivation.
 Every theorem cites a clause. The seven claims in `current-coverage.json` cover bitmap decoding,

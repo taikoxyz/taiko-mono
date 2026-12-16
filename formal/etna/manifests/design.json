@@ -1468,8 +1468,24 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-0e8c410627cada1b", "CURRENT_EN-45bc61ea93f11cd2", "CURRENT_EN-f3a027c4655957b0"],
+      "sources": [
+        "CURRENT_EN-0e8c410627cada1b",
+        "CURRENT_EN-45bc61ea93f11cd2",
+        "CURRENT_EN-f3a027c4655957b0"
+      ],
       "scope": "The freeze blocks all requests. An earlier unresolved minimum update excludes a new one. Raising the minimum or forfeiting a bond requires both power checks on every modeled store outcome unless the maximum threshold and fallback signing are confirmed."
+    },
+    {
+      "module": "EtnaProofs.Handover",
+      "declaration": "Etna.Design.Handover.delivery_prefix_power",
+      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase next : Phase}\n    {request : Request} {delivered remaining : List (List Change)}\n    (allowed : advance rules origin phase (.issue request) = some next)\n    (release : request.hasRelease = true) (nonempty : delivered ≠ [])\n    (order : (request.calls :: request.observation.authorizations.filterMap fun a ↦\n      if a.resolved then none else some a.calls).Perm (delivered ++ remaining)),\n    (request.maximumInEffect = true ∧ request.fallbackSigning = true) ∨\n    let o := request.observation\n    let state := delivered.flatten.foldl project o.state\n    let snapshot := L2Staking.buildSnapshot state o.state.snapshot.height\n    snapshot ∈ request.projectedStores ∧\n    ∃ members, PerBlockCommittee.candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧\n    2 * PerBlockGuest.votingPower members < 3 * PerBlockGuest.votingPower (members.filter fun m ↦ o.ready m.key) ∧\n    (∀ m ∈ members, 3 * PerBlockGuest.votingPower (members.filter fun n ↦\n      o.controller n.key == o.controller m.key) < PerBlockGuest.votingPower members) ∧\n    4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length",
+      "assumptions": [
+        "The adapter supplies the latest committed staking state, the complete list of unresolved atomic batches with calls in execution order, verified readiness and common control, and confirmation of the maximum L2 threshold and fallback signing. Projections cover successful seat effects without intervening changes."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-0e8c410627cada1b", "CURRENT_EN-f3a027c4655957b0"],
+      "scope": "For an approved raise or forfeiture outside confirmed forced fallback, any nonempty prefix of any permutation of proposed and unresolved batches yields a projected store with strict quorum, strict concentration and at least four controllers. Atomic batches remain intact. Actual delivery and relayer behavior are external."
     },
     {
       "module": "EtnaProofs.Handover",

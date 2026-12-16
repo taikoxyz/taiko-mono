@@ -161,11 +161,12 @@ private def readiness (state : L2Staking.State) (history : List Authorization) :
   ready := fun key ↦ key != compressedKey 2 1
   controller := id
 
-private def candidateCommit (stored : L2Staking.State) : Option (Nat × Nat × Bool) := do
+private def candidateCommit (stored : L2Staking.State)
+    (ready : Hash → Bool := (readiness stored []).ready) : Option (Nat × Nat × Bool) := do
   let height := stored.snapshot.height
   let target ← decision rules height (L2StakingProtocol.snapshotWords stored.snapshot)
     ⟨90 * unit, 0⟩ [compressedKey 2 6]
-  let voters := target.filter fun m ↦ (readiness stored []).ready m.key
+  let voters := target.filter fun m ↦ ready m.key
   let blockId : PerBlockGuest.BlockId := ⟨7, 1, 8⟩
   let votes := voters.map fun m ↦ ⟨m.key, 2, height + 2, 0, some blockId, 0, []⟩
   let commit := PerBlockGuest.validCommit rules (fun _ _ ↦ true) "chain" (height + 2) 7 target
@@ -369,6 +370,52 @@ example :
     step .idle (issue o [.forfeit 5]) = some .idle ∧
     step .idle (issue pending [.forfeit 5]) = none ∧
     step .idle (issue o [.forfeit 4]) = none := by decide +kernel
+
+-- ACCEPTANCE, STAKE-4.1-40a. A second delivery in block 256 misses that
+-- block's store. The set selected at 256 can commit at 258, but the set
+-- selected at 384 lacks quorum at 386.
+private def delayedRelease (first second : L2Staking.Action) :
+    Option ((Nat × Nat × Bool) × Nat × Nat × Bool) := do
+  let s := initialStore config [30, 30, 30, 25, 20]
+  let a ← L2Staking.execute s adapters ⟨255, 355, config.dao, false⟩ first
+  let between := L2Staking.onBlockStart a.state 256 L2Staking.systemCaller 0 0 true
+  let b ← L2Staking.execute between adapters ⟨256, 356, config.dao, false⟩ second
+  let next := L2Staking.onBlockStart b.state 384 L2Staking.systemCaller 0 0 true
+  guard (b.state.snapshot.lastFullStoreHeight == 256 && next.snapshot.lastFullStoreHeight == 384)
+  return (← candidateCommit b.state, ← candidateCommit next)
+
+example :
+    let raise := L2Staking.Action.setMinStake (25 * unit)
+    let take := L2Staking.Action.forfeit 3 777 400
+    delayedRelease raise take = some ((85, 115, true), 60, 90, false) ∧
+    delayedRelease take raise = some ((80, 110, true), 60, 90, false) := by decide +kernel
+
+-- FORF-4.4-20.g,h with three messages. Every single delivery passes, as does
+-- the final state. Removing both ready twenties first exposes the only bad pair.
+private def middleDelivery : Option ((Nat × Nat × Bool) × Nat × Nat × Bool) := do
+  let initial := initialStore { config with nMax := 7 } [30, 30, 30, 30, 20, 20, 20]
+  let paid ← L2Staking.execute initial adapters ⟨129, 229, 2, false⟩ (.topUp 1 1)
+  let s := paid.state
+  let o := { readiness s [] with ready := fun k ↦ k != compressedKey 2 1 && k != compressedKey 2 7 }
+  let pending := fun id ↦ (⟨[.forfeit id], [.outstanding], true⟩ : Authorization)
+  let permit := fun earlier calls ↦
+    (step .idle (issue { o with authorizations := earlier } calls)).isSome
+  guard ([4, 5, 6].all fun id ↦ permit [] [.forfeit id])
+  guard (permit [pending 6] [.forfeit 5] && permit [] [.forfeit 4, .forfeit 5, .forfeit 6])
+  let request : Request := ⟨[.forfeit 4], { o with authorizations := [pending 6, pending 5] },
+    false, false⟩
+  guard ((step .idle (.issue request)).isNone)
+  let totals := request.projectedStores.map (·.totalStake)
+  guard (totals.contains (140 * unit + 1) && totals.contains (120 * unit + 1))
+  let ctx : L2Staking.Context := ⟨255, 355, config.dao, false⟩
+  let a ← L2Staking.execute s adapters ctx (.forfeit 4 777 400)
+  let b ← L2Staking.execute a.state adapters ctx (.forfeit 5 777 400)
+  let c ← L2Staking.execute b.state adapters ctx (.forfeit 6 777 400)
+  let commit := fun state ↦ candidateCommit
+    (L2Staking.onBlockStart state 256 L2Staking.systemCaller 0 0 true) o.ready
+  return (← commit b.state, ← commit c.state)
+
+example : middleDelivery = some ((90, 140, false), 90, 120, true) := by decide +kernel
 
 -- RECOV-8-21.u,v. Both checks require resolution of every authorization of either kind.
 example : [pendingUpdate, pendingForfeit].all (fun pending ↦

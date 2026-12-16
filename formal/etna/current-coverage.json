@@ -435,8 +435,11 @@
       "theorems": ["Etna.Design.L2Staking.reachable_call_bond_step"]
     },
     "FORF-4.4-20": {
-      "reason": "Outside confirmed forced fallback, issuing a forfeiture requires both power checks on every projected outcome of the proposed and outstanding batches. The adapter supplies the complete atomic call groups. Delivery and ordering before withdrawal remain external.",
-      "theorems": ["Etna.Design.Handover.issue_requires_clear"]
+      "reason": "Outside confirmed forced fallback, an approved forfeiture preserves strict quorum and concentration with at least four controllers after every nonempty prefix of any delivery order in the seat projection. The adapter supplies the complete atomic call groups. Delivery and ordering before withdrawal remain external.",
+      "theorems": [
+        "Etna.Design.Handover.issue_requires_clear",
+        "Etna.Design.Handover.delivery_prefix_power"
+      ]
     },
     "FORF-4.4-21": {
       "reason": "Over calls from the empty ledger at heights below 2^48 − 1 a forfeited bond has an exit and never holds a seat again. At height 2^48 − 1 the exit min(no exit, height) is the no-exit value, and a regression reseats the forfeited bond with a top-up in that block. Recovery is not modeled.",
@@ -829,7 +832,7 @@
       "theorems": ["Etna.Design.L2Staking.execute_set_min_stake"]
     },
     "STAKE-4.1-40a": {
-      "reason": "Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact. The DAO cannot issue another update while an earlier message on any route remains outstanding or an earlier authorization permits fresh dispatch. This includes execution ID zero. Finality, permanent invalidation and the completeness of the history are external premises. A raise requires both power checks on every projected outcome across proposed and outstanding batches unless the maximum threshold is in effect and fallback is signing. A successful raise on that same state satisfies the projected bounds outside the exception. The contract applies calls in execution order.",
+      "reason": "Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact. The DAO cannot issue another update while an earlier message on any route remains outstanding or an earlier authorization permits fresh dispatch. This includes execution ID zero. Finality, permanent invalidation and the completeness of the history are external premises. Unless the maximum threshold is in effect and fallback is signing, every nonempty prefix of any delivery order of the proposed raise and outstanding batches yields a projected store that passes both power checks. Each batch executes in order without an intermediate store. A successful raise on that same state satisfies the projected bounds outside the exception. The contract applies calls in execution order.",
       "theorems": [
         "Etna.Design.L2Staking.initialize_min_stake",
         "Etna.Design.L2Staking.execute_set_min_stake",
@@ -838,6 +841,7 @@
         "Etna.Design.L2Staking.set_min_stake_release_iff",
         "Etna.Design.Handover.handover_checks",
         "Etna.Design.Handover.issue_requires_clear",
+        "Etna.Design.Handover.delivery_prefix_power",
         "Etna.Design.Handover.raise_execution_power"
       ]
     },
