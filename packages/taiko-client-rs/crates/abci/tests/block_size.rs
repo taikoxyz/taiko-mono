@@ -24,8 +24,7 @@ fn sign_legacy(tx: TxLegacy) -> Result<TxEnvelope> {
     Ok(TxEnvelope::Legacy(tx.into_signed(sig)))
 }
 
-/// The EL fills a block to within its 16-byte header slack of the 124,000-byte bound, and counts
-/// legacy transactions as the client does, so the client accepts what it builds.
+/// The EL must rebuild a 124,000-byte block unchanged and trim a 124,001-byte legacy list.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn el_builds_fill_the_raw_execution_bound_and_pass_it() -> Result<()> {
@@ -56,39 +55,41 @@ async fn el_builds_fill_the_raw_execution_bound_and_pass_it() -> Result<()> {
         )
     };
 
-    // Grow one transaction until the EL leaves it out, then step back to the largest it builds.
+    // Vary the tip so a short RLP signature cannot make us alternate between two input sizes.
     let mut input_size = 123_000usize;
     let mut largest = None;
-    for _ in 0..32 {
+    for attempt in 0..32 {
         let tx = sign_tx(TxEip1559 {
             chain_id: d.params().l2_chain_id,
             nonce,
             // Leave room for the Amsterdam calldata floor of 64 gas per byte.
             gas_limit: 8_000_000,
             max_fee_per_gas: 10_000_000_000,
-            max_priority_fee_per_gas: 1_000_000_000,
+            max_priority_fee_per_gas: 1_000_000_000 + attempt,
             to: TxKind::Call(RECIPIENT),
             input: Bytes::from(vec![0; input_size]),
             ..Default::default()
         })?;
-        let block = engine.build_block(parent.parent.hash, attrs_for(&[tx])).await?;
+        let block =
+            engine.build_block(parent.parent.hash, attrs_for(std::slice::from_ref(&tx))).await?;
         let length = block.length();
         ensure!(length <= 124_000, "the EL built a {length}-byte executionBlock");
         if block.transactions.is_empty() {
             input_size -= 1;
-        } else if length + 16 >= 124_000 {
+        } else if length == 124_000 {
+            ensure!(block.transactions == [Bytes::from(tx.encoded_2718())], "changed transaction");
             largest = Some(block);
             break;
         } else {
             input_size += 124_000 - length;
         }
     }
-    let largest = largest.context("a block within 16 bytes of the bound")?;
+    let largest = largest.context("EL did not build an exact 124,000-byte block")?;
+    // Reserving gasLimit's width for gasUsed would drop this transaction on the BAL rebuild.
+    assert_eq!(largest.header.gas_used.length() + 1, largest.header.gas_limit.length());
 
-    // Eight legacy transactions sized to 124,001 bytes in the client's measure (RLP strings of the
-    // EIP-2718 bytes) are 24 bytes shorter in block-body form, inside the EL's 16-byte header
-    // slack: an EL counting block-body form would include all eight and build a block the client
-    // rejects. They are sized against a probe 24 bytes shorter, which the EL builds whole.
+    // The eight legacy transactions are 24 bytes shorter in block-body form. Counting that
+    // encoding would admit all eight even though Etna's RLP strings put the block one byte over.
     const LEGACY: u64 = 8;
     const LEGACY_INPUT: usize = 15_000;
     let legacy_txs = |last_input: usize| {
@@ -134,11 +135,13 @@ async fn el_builds_fill_the_raw_execution_bound_and_pass_it() -> Result<()> {
         header: probe.header,
         transactions: legacy.iter().map(|tx| tx.encoded_2718().into()).collect(),
     };
-    assert_eq!(offered.length(), 124_001);
+    assert!(matches!(
+        abci::app::check_execution_size(&offered),
+        Err(abci::app::Rejection::BlockSizeBound { bytes: 124_001, max: 124_000 })
+    ));
     let full = engine.build_block(parent.parent.hash, attrs_for(&legacy)).await?;
     ensure!(
-        full.transactions.len() as u64 == LEGACY - 1 &&
-            full.transactions.iter().all(|tx| tx[0] >= 0xc0),
+        full.transactions == offered.transactions[..LEGACY as usize - 1],
         "the EL must leave out only the last legacy transaction"
     );
     for block in [full, largest] {
