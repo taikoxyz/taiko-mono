@@ -7,6 +7,7 @@ This package contains the Bridge UI built with svelte and wagmi
     - [Set up environment variables](#set-up-environment-variables)
     - [Set up configurations](#set-up-configurations)
       - [Optional flags](#optional-flags)
+      - [Atomic ERC20 bridging](#atomic-erc20-bridging)
       - [Bridge recall availability](#bridge-recall-availability)
       - [Regenerate contract ABIs](#regenerate-contract-abis)
     - [Start a development server:](#start-a-development-server)
@@ -108,6 +109,31 @@ config/
 
 More could be configured manually in `scripts/exportJsonToEnv.js`
 <br>
+
+#### Atomic ERC20 bridging
+
+`PUBLIC_BRIDGE_ATOMIC_BATCH_ENABLED` is not limited to frame transactions. Once set to
+`true`, every wallet that reports EIP-5792 atomic support on the source chain takes the
+batch path, on L1 and L2 alike. That already includes EIP-7702 and ERC-4337 smart
+accounts, as well as wallets that use EIP-8141 frames. Turning it on changes the flow
+for existing smart-account users.
+
+Leave it `false` until the flow has been exercised end to end on a test network with
+an atomic-capable wallet. That run does not need to wait for frame transactions. It
+should also confirm that the wallet accepts the app's own batch `id`: a wallet that
+refuses the request for it is moved to the approval flows for the session, and batching
+never engages for it. Only the exact value `true` enables batching. When unset or
+disabled, the UI skips wallet capability checks and uses the existing ERC20 approval
+and permit flows.
+
+When enabled, the UI still spends a sufficient vault allowance directly. Otherwise,
+it batches approval and bridging only if the wallet reports atomic support on the
+source chain. The wallet chooses how to execute the batch. A wallet that then refuses
+the batch is not asked again for the session, and the approval flows take over. A
+batch the wallet has not settled after the usual wait is followed in the background
+and added to the transaction history once it confirms. Expect this for multisig
+accounts such as Safe, which keep the batch pending until the co-signers sign. Apply
+changes to the deployment's runtime environment and reload the page.
 
 #### Bridge recall availability
 

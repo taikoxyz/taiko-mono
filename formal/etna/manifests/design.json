@@ -81,7 +81,7 @@
       "assumptions": ["Decoded deployment parameters accepted by Config.valid"],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-940f282c2842edb5", "CURRENT_EN-bd0fdc0c476e613f"],
+      "sources": ["CURRENT_EN-940f282c2842edb5", "CURRENT_EN-49c4429a94c282b8"],
       "scope": "The accepted penalty interval and release threshold are ordered positive uint16 values, and the penalty rate is in 1 through 10000 basis points."
     },
     {
@@ -149,7 +149,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-22aae4729f06b4f0", "CURRENT_EN-b7db5cf4ad187665"],
+      "sources": ["CURRENT_EN-be8274c0bb9cde5d", "CURRENT_EN-b7db5cf4ad187665"],
       "scope": "bondInSeat and seatOfBond agree in both directions, every held seat is below n_max, and no bond holds two seats."
     },
     {
@@ -162,7 +162,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-22aae4729f06b4f0", "CURRENT_EN-048503b035df3d54"],
+      "sources": ["CURRENT_EN-be8274c0bb9cde5d", "CURRENT_EN-33658686bbcb5dee"],
       "scope": "A bond that holds a seat is unwithdrawn, has no exit and holds at least minStake."
     },
     {
@@ -190,7 +190,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-55c77105b653743e",
+        "CURRENT_EN-2fea552454487130",
         "CURRENT_EN-3641a96b1f1f069b",
         "CURRENT_EN-eb984017a8768d9a"
       ],
@@ -207,7 +207,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-22aae4729f06b4f0",
+        "CURRENT_EN-be8274c0bb9cde5d",
         "CURRENT_EN-569632a117833fb9",
         "CURRENT_EN-4c6772a85c3ff307"
       ],
@@ -492,7 +492,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-7c282fa5816df345", "CURRENT_EN-eb984017a8768d9a"],
+      "sources": ["CURRENT_EN-1d0039dae5351d84", "CURRENT_EN-eb984017a8768d9a"],
       "scope": "Fields that fit 8, 256 and 64 bits pack into the record’s two words and decode back to the same key and power."
     },
     {
@@ -504,7 +504,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-7c282fa5816df345", "CURRENT_EN-eb984017a8768d9a"],
+      "sources": ["CURRENT_EN-1d0039dae5351d84", "CURRENT_EN-eb984017a8768d9a"],
       "scope": "A decoded record has a prefix below 2^8 and a power below 2^64, and is the packing of them, so it has no bit outside its fields."
     },
     {
@@ -516,7 +516,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-7c282fa5816df345", "CURRENT_EN-3ae51e6da7b0077e"],
+      "sources": ["CURRENT_EN-1d0039dae5351d84", "CURRENT_EN-3ae51e6da7b0077e"],
       "scope": "A record whose second word has a bit at or above bit 72 makes the candidate unusable, wherever it lies among the records."
     },
     {
@@ -576,7 +576,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-4ab2f41de76b9c55", "CURRENT_EN-bd0fdc0c476e613f"],
+      "sources": ["CURRENT_EN-4ab2f41de76b9c55", "CURRENT_EN-49c4429a94c282b8"],
       "scope": "The delay covers U, the 128-block full-store interval, one more signing height and the evidence window."
     },
     {
@@ -672,7 +672,7 @@
       "role": "supporting",
       "sources": [
         "CURRENT_EN-50be5a3336c584b6",
-        "CURRENT_EN-986d6a5e5f323d1b",
+        "CURRENT_EN-868047212a02644f",
         "CURRENT_EN-55689b4d3597ab32",
         "CURRENT_EN-5c98867428f5164c"
       ],
@@ -884,7 +884,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-986d6a5e5f323d1b",
+        "CURRENT_EN-868047212a02644f",
         "CURRENT_EN-d1e53f04c801f945",
         "CURRENT_EN-5a9ec60d4802ed5e",
         "CURRENT_EN-2ccbaebc6cd5620b",

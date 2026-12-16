@@ -2,7 +2,7 @@
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
 `ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[the reviewed revision of #22512, `d90ee3078`](https://github.com/taikoxyz/taiko-mono/commit/d90ee307804c5bb7b52706646b5af4441f5de9ab).
+[main at `fdfe9a41a`](https://github.com/taikoxyz/taiko-mono/commit/fdfe9a41a6ff7284cfcb73f3f3da658de197775f).
 [`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 

@@ -12,25 +12,38 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 type erc20RPCMock struct {
 	decimals         uint8
 	decimalsCalls    int
 	decimalsFailures int
+	balanceOfFails   bool
+	// balanceOf is the whole-token balance that balanceOf returns.
+	balanceOf int64
+	// noCode holds the token addresses that have no contract on this chain.
+	noCode map[common.Address]bool
 }
 
-func (*erc20RPCMock) GetCode(_ context.Context, _ common.Address, _ json.RawMessage) (hexutil.Bytes, error) {
+func (m *erc20RPCMock) GetCode(_ context.Context, address common.Address, _ json.RawMessage) (hexutil.Bytes, error) {
+	if m.noCode[address] {
+		return nil, nil
+	}
 	return hexutil.Bytes{1}, nil
 }
 
 func (m *erc20RPCMock) Call(_ context.Context, args json.RawMessage, _ json.RawMessage) (hexutil.Bytes, error) {
 	var call struct {
-		Data  string `json:"data"`
-		Input string `json:"input"`
+		To    common.Address `json:"to"`
+		Data  string         `json:"data"`
+		Input string         `json:"input"`
 	}
 	if err := json.Unmarshal(args, &call); err != nil {
 		return nil, err
+	}
+	if m.noCode[call.To] {
+		return nil, nil
 	}
 	if call.Data == "" {
 		call.Data = call.Input
@@ -52,7 +65,11 @@ func (m *erc20RPCMock) Call(_ context.Context, args json.RawMessage, _ json.RawM
 		}
 		result.SetUint64(uint64(m.decimals))
 	case string(callData[:4]) == string(crypto.Keccak256([]byte("balanceOf(address)"))[:4]):
+		if m.balanceOfFails {
+			return nil, context.DeadlineExceeded
+		}
 		result.Exp(big.NewInt(10), new(big.Int).SetUint64(uint64(m.decimals)), nil)
+		result.Mul(result, big.NewInt(m.balanceOf))
 	case string(callData[:4]) == string(crypto.Keccak256([]byte("bondBalanceOf(address)"))[:4]):
 		// The mock has no bonded balance.
 	default:
@@ -66,7 +83,7 @@ func newERC20RPCClient(t *testing.T, decimals uint8) (*ethclient.Client, *erc20R
 	t.Helper()
 
 	server := rpc.NewServer()
-	mock := &erc20RPCMock{decimals: decimals}
+	mock := &erc20RPCMock{decimals: decimals, balanceOf: 1}
 	if err := server.RegisterName("eth", mock); err != nil {
 		t.Fatalf("failed to register mock RPC API: %v", err)
 	}
@@ -75,6 +92,92 @@ func newERC20RPCClient(t *testing.T, decimals uint8) (*ethclient.Client, *erc20R
 	rpcClient := rpc.DialInProc(server)
 	t.Cleanup(rpcClient.Close)
 	return ethclient.NewClient(rpcClient), mock
+}
+
+func mustCheckErc20Balance(t *testing.T, b *BalanceMonitor, client *ethclient.Client, clientLabel string, tokenAddress, holderAddress common.Address) float64 {
+	t.Helper()
+
+	balance, err := b.checkErc20Balance(context.Background(), client, clientLabel, tokenAddress, holderAddress)
+	if err != nil {
+		t.Fatalf("checkErc20Balance(%s) returned error: %v", clientLabel, err)
+	}
+	return balance
+}
+
+// TestCheckErc20BalancesKeepsGaugeOnFailedBalanceOf checks that a failed balanceOf call, from an
+// RPC error or from shutdown cancelling the context, leaves the ERC-20 gauge at its last value
+// instead of reporting a balance drop.
+func TestCheckErc20BalancesKeepsGaugeOnFailedBalanceOf(t *testing.T) {
+	for i, tt := range []struct {
+		name string
+		fail func(cancel context.CancelFunc, l1RPC *erc20RPCMock)
+	}{
+		{name: "L1 RPC error", fail: func(_ context.CancelFunc, l1RPC *erc20RPCMock) { l1RPC.balanceOfFails = true }},
+		{name: "context cancelled", fail: func(cancel context.CancelFunc, _ *erc20RPCMock) { cancel() }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			l1Client, l1RPC := newERC20RPCClient(t, 18)
+			l2Client, _ := newERC20RPCClient(t, 18)
+			t.Cleanup(l1Client.Close)
+			t.Cleanup(l2Client.Close)
+
+			b := &BalanceMonitor{
+				l1EthClient:        l1Client,
+				l2EthClient:        l2Client,
+				erc20Addresses:     []common.Address{common.HexToAddress("0x00000000000000000000000000000000000000ab")},
+				erc20DecimalsCache: make(map[tokenDecimalsKey]uint8),
+			}
+			// The gauge is global, so each case uses its own holder address.
+			holderAddress := common.BigToAddress(big.NewInt(int64(0xcd0 + i)))
+			gauge := l1Erc20BalanceGauge.WithLabelValues(holderAddress.Hex())
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			b.checkErc20Balances(ctx, holderAddress)
+			if got := testutil.ToFloat64(gauge); got != 2 {
+				t.Fatalf("expected L1 + L2 balance of 2, got %v", got)
+			}
+
+			tt.fail(cancel, l1RPC)
+			b.checkErc20Balances(ctx, holderAddress)
+			if got := testutil.ToFloat64(gauge); got != 2 {
+				t.Fatalf("expected the gauge to keep 2 after a failed balanceOf, got %v", got)
+			}
+		})
+	}
+}
+
+// TestCheckErc20BalancesCountsMissingContractAsZero checks that a token with no contract on one
+// chain counts as zero there, so the gauge of a holder with a single-chain token and a dual-chain
+// token still follows both balances on every tick.
+func TestCheckErc20BalancesCountsMissingContractAsZero(t *testing.T) {
+	l1Client, l1RPC := newERC20RPCClient(t, 18)
+	l2Client, l2RPC := newERC20RPCClient(t, 18)
+	t.Cleanup(l1Client.Close)
+	t.Cleanup(l2Client.Close)
+
+	dualChainToken := common.HexToAddress("0x00000000000000000000000000000000000000ab")
+	l1OnlyToken := common.HexToAddress("0x00000000000000000000000000000000000000ac")
+	l2RPC.noCode = map[common.Address]bool{l1OnlyToken: true}
+
+	b := &BalanceMonitor{
+		l1EthClient:        l1Client,
+		l2EthClient:        l2Client,
+		erc20Addresses:     []common.Address{dualChainToken, l1OnlyToken},
+		erc20DecimalsCache: make(map[tokenDecimalsKey]uint8),
+	}
+	holderAddress := common.HexToAddress("0x00000000000000000000000000000000000000ce")
+	gauge := l1Erc20BalanceGauge.WithLabelValues(holderAddress.Hex())
+	gauge.Set(7)
+
+	// Each L1 balance plus the dual-chain token's L2 balance; the L1-only token adds 0 on L2.
+	for tick, balanceOf := range []int64{1, 2} {
+		l1RPC.balanceOf = balanceOf
+		b.checkErc20Balances(context.Background(), holderAddress)
+		if got, want := testutil.ToFloat64(gauge), float64(2*balanceOf+1); got != want {
+			t.Fatalf("tick %d: expected an ERC-20 balance of %v, got %v", tick+1, want, got)
+		}
+	}
 }
 
 func TestCheckErc20BalanceCachesDecimalsPerChain(t *testing.T) {
@@ -87,8 +190,8 @@ func TestCheckErc20BalanceCachesDecimalsPerChain(t *testing.T) {
 	tokenAddress := common.HexToAddress("0x00000000000000000000000000000000000000ab")
 	holderAddress := common.HexToAddress("0x00000000000000000000000000000000000000cd")
 
-	l1Balance := b.checkErc20Balance(context.Background(), l1Client, "L1", tokenAddress, holderAddress)
-	l2Balance := b.checkErc20Balance(context.Background(), l2Client, "L2", tokenAddress, holderAddress)
+	l1Balance := mustCheckErc20Balance(t, b, l1Client, "L1", tokenAddress, holderAddress)
+	l2Balance := mustCheckErc20Balance(t, b, l2Client, "L2", tokenAddress, holderAddress)
 	if l1Balance != 1 || l2Balance != 1 {
 		t.Fatalf("expected normalized balances of 1 on both chains, got L1=%v L2=%v", l1Balance, l2Balance)
 	}
@@ -97,8 +200,8 @@ func TestCheckErc20BalanceCachesDecimalsPerChain(t *testing.T) {
 	}
 
 	// Rechecking each chain should use its own cached value.
-	b.checkErc20Balance(context.Background(), l1Client, "L1", tokenAddress, holderAddress)
-	b.checkErc20Balance(context.Background(), l2Client, "L2", tokenAddress, holderAddress)
+	mustCheckErc20Balance(t, b, l1Client, "L1", tokenAddress, holderAddress)
+	mustCheckErc20Balance(t, b, l2Client, "L2", tokenAddress, holderAddress)
 	if l1RPC.decimalsCalls != 1 || l2RPC.decimalsCalls != 1 {
 		t.Fatalf("expected cached decimals on subsequent checks, got L1=%d L2=%d", l1RPC.decimalsCalls, l2RPC.decimalsCalls)
 	}
@@ -124,7 +227,7 @@ func TestCheckErc20BalanceRetriesDecimalsAfterFailure(t *testing.T) {
 			holderAddress := common.HexToAddress("0x00000000000000000000000000000000000000cd")
 			cacheKey := tokenDecimalsKey{chain: "L1", address: tokenAddress}
 
-			balance := b.checkErc20Balance(context.Background(), client, "L1", tokenAddress, holderAddress)
+			balance := mustCheckErc20Balance(t, b, client, "L1", tokenAddress, holderAddress)
 			if balance != tt.fallbackBalance {
 				t.Fatalf("expected fallback balance %v, got %v", tt.fallbackBalance, balance)
 			}
@@ -135,7 +238,7 @@ func TestCheckErc20BalanceRetriesDecimalsAfterFailure(t *testing.T) {
 				t.Fatalf("expected one failed decimals call, got %d", mock.decimalsCalls)
 			}
 
-			balance = b.checkErc20Balance(context.Background(), client, "L1", tokenAddress, holderAddress)
+			balance = mustCheckErc20Balance(t, b, client, "L1", tokenAddress, holderAddress)
 			if balance != 1 {
 				t.Fatalf("expected normalized balance of 1 after recovery, got %v", balance)
 			}
@@ -146,7 +249,7 @@ func TestCheckErc20BalanceRetriesDecimalsAfterFailure(t *testing.T) {
 				t.Fatalf("expected decimals lookup to retry after failure, got %d calls", mock.decimalsCalls)
 			}
 
-			balance = b.checkErc20Balance(context.Background(), client, "L1", tokenAddress, holderAddress)
+			balance = mustCheckErc20Balance(t, b, client, "L1", tokenAddress, holderAddress)
 			if balance != 1 {
 				t.Fatalf("expected normalized balance of 1 from cached decimals, got %v", balance)
 			}

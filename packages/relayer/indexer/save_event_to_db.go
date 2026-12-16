@@ -2,10 +2,14 @@ package indexer
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math/big"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/pkg/errors"
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
 )
@@ -20,7 +24,7 @@ func (i *Indexer) saveEventToDB(
 	msgOwner string,
 	eventData []byte,
 	eventValue *big.Int,
-	emittedBlockNumber uint64,
+	raw *types.Log,
 ) (int, error) {
 	eventType, canonicalToken, amount, err := relayer.DecodeMessageData(eventData, eventValue)
 	if err != nil {
@@ -34,15 +38,9 @@ func (i *Indexer) saveEventToDB(
 		amount = eventValue
 	}
 
-	// check if we have an existing event already. this is mostly likely only true
-	// in the case of us crawling past blocks.
-	existingEvent, err := i.eventRepo.FirstByEventAndMsgHash(
-		ctx,
-		i.eventName,
-		msgHash,
-	)
+	existingEvent, err := i.findMessageEvent(ctx, msgHash, raw)
 	if err != nil {
-		return 0, errors.Wrap(err, "i.eventRepo.FirstByEventAndMsgHash")
+		return 0, errors.Wrap(err, "i.findMessageEvent")
 	}
 
 	var id int
@@ -61,7 +59,7 @@ func (i *Indexer) saveEventToDB(
 			MsgHash:        msgHash,
 			MessageOwner:   msgOwner,
 			Event:          i.eventName,
-			EmittedBlockID: emittedBlockNumber,
+			EmittedBlockID: raw.BlockNumber,
 		}
 
 		if canonicalToken != nil {
@@ -102,4 +100,56 @@ func (i *Indexer) saveEventToDB(
 	}
 
 	return id, nil
+}
+
+func (i *Indexer) findMessageEvent(ctx context.Context, msgHash string, raw *types.Log) (*relayer.Event, error) {
+	if i.eventName != relayer.EventNameMessageProcessed {
+		return i.eventRepo.FirstByEventAndMsgHash(ctx, i.eventName, msgHash)
+	}
+
+	// Fetch the legacy placeholder alongside the real hash in one indexed lookup.
+	rows, err := i.eventRepo.FindAllByEventAndMsgHash(ctx, i.eventName, msgHash, "0x")
+	if err != nil {
+		return nil, err
+	}
+
+	var legacy *relayer.Event
+
+	for _, row := range rows {
+		if row.MsgHash != "0x" {
+			return row, nil
+		}
+
+		if row.ChainID != i.srcChainId.Int64() || row.DestChainID != i.destChainId.Int64() ||
+			row.EmittedBlockID != raw.BlockNumber {
+			continue
+		}
+
+		var saved struct {
+			MsgHash [32]byte
+			Raw     struct {
+				BlockHash common.Hash
+				TxHash    common.Hash   `json:"transactionHash"`
+				Index     *hexutil.Uint `json:"logIndex"`
+			}
+		}
+
+		if json.Unmarshal(row.Data, &saved) == nil && common.Hash(saved.MsgHash).Hex() == msgHash &&
+			saved.Raw.BlockHash == raw.BlockHash && saved.Raw.TxHash == raw.TxHash &&
+			saved.Raw.Index != nil && uint(*saved.Raw.Index) == raw.Index {
+			legacy = row
+		}
+	}
+
+	if legacy == nil {
+		return nil, nil
+	}
+
+	if err := i.eventRepo.UpdateLegacyProcessedHash(ctx, legacy.ID, msgHash); err != nil {
+		return nil, err
+	}
+
+	legacy.MsgHash = msgHash
+
+	return legacy, nil
 }

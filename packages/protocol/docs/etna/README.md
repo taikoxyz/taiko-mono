@@ -101,18 +101,24 @@ The Etna block-production and validation rules are in
   Staking alone adds at most four commits for 300 blocks. Each remaining block is
   bound to those through the headers' `last_block_id` links.
 - **Execution and fees:** the EL executes every listed transaction in order
-  under the EVM gas limit. Etna headers have zero `difficulty`.
-  All L2 base fees and tips go to each block's beneficiary.
+  under the Amsterdam EVM rules. Execution gas and state gas each have the full
+  block gas limit. The larger total sets the header’s `gasUsed`. Receipts track
+  the gas charged to senders after refunds and the calldata floor. All L2 base
+  fees and tips go to each block’s beneficiary. Etna keeps the Osaka header
+  and payload formats with zero `difficulty`.
   Landing earns no protocol reward. Proposers can omit transactions indefinitely.
 - **Staking and economic security:** stake is TAIKO bridged to L2 and held by
   `EtnaStaking`, an upgradeable L2 contract the DAO owns. A bond holds one of
   n_max ≤ 128 seats while it has no exit set and at least minStake, unless
-  missed signatures released its seat (4.2); owner
+  missed signatures or a minStake raise released its seat (4.1, 4.2); owner
   top-ups and exits update live stake or seats at once. No bond is moved or
   removed to admit another. Seats go to bonds in the order their calls execute, and minStake
-  (reference 1,000,000 TAIKO) does not limit how many bonds qualify, so every
+  (reference initial value 1,000,000 TAIKO) bounds each bond's stake, not how many
+  bonds qualify, so every
   seat can be held at once; a registration or a top-up that would take a seat
-  then reverts until a seat is released (section 12, item 11). Withdrawal waits
+  then reverts until a seat is released (section 12, item 11). The DAO sets
+  minStake with `setMinStake`; a raise releases at once the seats of the bonds
+  below the new value (4.1). Withdrawal waits
   `withdrawalDelay` L2 blocks, at least U + 129 plus an evidence window, so that,
   except after a verifier-failure rollback, a landed checkpoint covers the last
   block a bond's seat let its key sign before the stake leaves (4.1).
@@ -177,7 +183,7 @@ The Etna block-production and validation rules are in
   (item 32), is established by the checklist's resource acceptance, as are the
   real-guest, signer, recovery and launch checks. Gas acceptance covers the
   staking contract's entry points with every seat occupied and the block-start
-  staking call's worst case within the 30,000,000 gas its frame has.
+  staking call's worst case within the 40,000,000 gas its frame has.
 
 These points are reading aids. SPEC.md holds the validity rules, and
 ACCEPTANCE.md holds the acceptance and launch requirements.

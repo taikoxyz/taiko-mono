@@ -19,25 +19,7 @@ Guidance for AI agents working on the Etna PoS + ZK specification (`SPEC.md`) an
 
 ## Before you commit
 
-```bash
-python3 rules/tools/check.py --base <revision-before-IDs>
-```
-
-It must print **ALL CHECKS PASSED**. The checks are: **purity** (stripping every marker reproduces `--base` after normalising table padding — prettier owns whitespace, so a byte-exact comparison would fail by design), **markers** (unique, document order, contiguous per section; suffix IDs such as `STAKE-4.2-7a` are audited, and a gap left by a `retired` row is allowed), **index** (1:1 with `INDEX.md`), **assets** (vectors and review present for every section, every live `rule` has a vector heading, every cited question exists), **links and tables**.
-
-`--base` names the revision before the IDs were attached, or the revision you are editing from. **`purity` only runs when you pass `--base`**; omitting it skips purity and runs the other four, which is the normal mode after the ID migration and after any deliberate rule amendment. [rules/README.md](rules/README.md#checking-your-work) has the full table of what each check proves.
-
-## Where things are
-
-| Path                         | What                                                                 |
-| ---------------------------- | -------------------------------------------------------------------- |
-| `SPEC.md`                    | the specification - **the authority**                                |
-| `rules/INDEX.md`             | ID → type → title → section → vectors                                |
-| `rules/vectors/<section>.md` | determined, checkable consequences; feeds `ACCEPTANCE.md` §3         |
-| `rules/review/<section>.md`  | undetermined questions; owner decides; deleted when a decision lands |
-| `rules/tools/check.py`       | the checks above                                                     |
-| `ACCEPTANCE.md`              | resource, recovery, shared-vector and launch acceptance              |
-| `ANCHORLESS.md`              | the anchorless design; no rule IDs, not checked by `check.py`        |
+Run `python3 rules/tools/check.py` as CI does. It must print **ALL CHECKS PASSED**. Only add `--base <revision-before-IDs>` when [checking an ID migration](rules/README.md#checking-your-work) against the unmarked specification.
 
 ## Adding a section
 

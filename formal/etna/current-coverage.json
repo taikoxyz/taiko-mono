@@ -3,33 +3,33 @@
   "scope": "conditional decoded specification property only",
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
-    "revision": "2026-12-12",
-    "commit": "d90ee307804c5bb7b52706646b5af4441f5de9ab",
-    "sha256": "deb025c9f689d0b05e0de8e2c012ed632b56fd8d29e8a7bd4bacab90670b7bd5"
+    "revision": "2026-12-15",
+    "commit": "fdfe9a41a6ff7284cfcb73f3f3da658de197775f",
+    "sha256": "87492dc0b9be380938ce06bcc5b6ab4bcd653199fbde5731b49068e406ab45d1"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
-    "revision": "2026-12-12",
-    "commit": "d90ee307804c5bb7b52706646b5af4441f5de9ab",
-    "sha256": "7b8327747993d1e6f7647f1d15f0d6a2cc8e968b2474591d21decb2ad28c38d2"
+    "revision": "2026-12-15",
+    "commit": "fdfe9a41a6ff7284cfcb73f3f3da658de197775f",
+    "sha256": "7a7d7c72bf0a81ee8a057c80eee1fffd09f25c7488f8f3d3bb707262dc53758b"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
-    "revision": "2026-12-12",
-    "commit": "d90ee307804c5bb7b52706646b5af4441f5de9ab",
+    "revision": "2026-12-15",
+    "commit": "fdfe9a41a6ff7284cfcb73f3f3da658de197775f",
     "sha256": "2934587b2cd29d9a6f00f54c8f2ae5786f9034cdda39bb916801e9f0106a1969"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
-    "revision": "2026-12-12",
-    "commit": "d90ee307804c5bb7b52706646b5af4441f5de9ab",
-    "sha256": "67f36639ec96321b93309672ad31c6a26d2a9be8cc408cdd7205185bbd0cbe33"
+    "revision": "2026-12-15",
+    "commit": "fdfe9a41a6ff7284cfcb73f3f3da658de197775f",
+    "sha256": "2d4fe46bdd8f82832dd353a0ca26b5d7091dfa78527b29a122e7f9c665533adb"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
-    "revision": "2026-12-12",
-    "commit": "d90ee307804c5bb7b52706646b5af4441f5de9ab",
-    "sha256": "ed76d1a6f921fd92326ca683a3d70180c8f11643a21265b0b6a358d733d27bc7"
+    "revision": "2026-12-15",
+    "commit": "fdfe9a41a6ff7284cfcb73f3f3da658de197775f",
+    "sha256": "37c4d0dc16705ffca2b1c537b0e4844903cc7b9671af9bffad7fabbe596ac0e5"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
@@ -125,7 +125,7 @@
       "description": "Over any run of modeled staking calls and block starts from the empty ledger, seats and bonds stay in one-to-one agreement below n_max, a seated bond is unwithdrawn, has no exit and holds at least minStake, no occupied seat’s miss count reaches missReleaseLimit after a block start, every snapshot power is at least 1 and fits 64 bits, a bond forfeited below height 2^48 − 1 never holds a seat again, and every token taken in is paid out or held as some bond’s principal.",
       "assumptions": ["staking_ledger"],
       "evidence": {
-        "CURRENT_EN-22aae4729f06b4f0": [
+        "CURRENT_EN-be8274c0bb9cde5d": [
           "Etna.Design.L2Staking.forfeited_never_seated",
           "Etna.Design.L2Staking.reachable_seat_bijection",
           "Etna.Design.L2Staking.reachable_seated_eligible"
@@ -133,7 +133,7 @@
         "CURRENT_EN-b7db5cf4ad187665": [
           "Etna.Design.L2Staking.reachable_seat_bijection"
         ],
-        "CURRENT_EN-55c77105b653743e": [
+        "CURRENT_EN-2fea552454487130": [
           "Etna.Design.L2Staking.reachable_snapshot_power"
         ],
         "CURRENT_EN-5634a9d2b2df6bec": [
