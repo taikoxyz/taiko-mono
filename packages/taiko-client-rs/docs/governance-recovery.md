@@ -58,18 +58,25 @@ sequences:
   governance messages to call `forfeit` only on bonds that still have a balance and have never
   been forfeited. Check the recovered state at execution. Recovery discards penalties above c.
 
-  Track `setMinStake` authorizations across all governance routes, including unsequenced
-  `DelegateController` messages with execution ID zero.
-  Before authorizing or sending another update, verify that a finalized L1 landing covers the
-  previous call or that it can never execute. Delayed messages, retries and replayable calls
-  discarded by recovery remain outstanding (STAKE-4.1-40a).
+  Track `setMinStake` and `forfeit` authorizations across all governance routes, including
+  unsequenced `DelegateController` messages with execution ID zero.
+  Before authorizing or sending another `setMinStake`, verify that a finalized L1 landing
+  covers the previous update or that it can never execute. Delayed messages, retries and
+  replayable calls discarded by recovery remain outstanding (STAKE-4.1-40a).
 
-  Before authorizing, sending or retrying a raise, project the seats that would remain at
-  the latest committed L2 block. Keep seated bonds with `effStake` at least the proposed
-  minimum and apply both power checks below to those seats. If either check fails or lacks
-  evidence, defer the raise unless `minTotalStake` is already `2^256 - 1` on L2 and the
-  fallback keys are signing. Keep that maximum until RECOV-8-21 permits handover. The
-  ordering and handover restrictions still apply.
+  Before authorizing, sending or retrying a `minStake` raise or forfeiture, simulate the
+  whole batch from the live seats at the latest committed L2 block (STAKE-4.1-40a,
+  FORF-4.4-20). Apply each call in execution order to the previous call's result. A bond
+  loses its seat if its `effStake` is below the new minimum. Include outstanding
+  actions on every route that can release seats. Consider every feasible delivery order,
+  including cases where only some independent messages execute.
+
+  For each resulting seat set a full store can observe, check total stake and apply both
+  power checks below. A full store can fall between independent messages but never inside
+  an atomic batch. If either power check fails or lacks evidence for any outcome, defer
+  unless `minTotalStake` is already `2^256 - 1` on L2 and the fallback keys are signing.
+  Keep that maximum until RECOV-8-21 permits handover. The ordering and handover
+  restrictions still apply.
 
   For a stuck update, record the authorization, each message hash and its destination status.
   An anchor can make a message deliverable. Confirm the actual `MinStakeUpdated` event in the
