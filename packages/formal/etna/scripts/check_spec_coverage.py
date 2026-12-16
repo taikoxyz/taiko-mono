@@ -24,7 +24,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = ROOT.parents[1]
+REPO = ROOT.parents[2]
 SPEC_DIR = 'packages/protocol/docs/etna'
 SPEC_PATH = SPEC_DIR+'/SPEC.md'
 ACCEPTANCE_PATH = SPEC_DIR+'/ACCEPTANCE.md'

@@ -21,7 +21,7 @@ The launch checklist uses an operating `minTotalStake` so the first usable snaps
 selects the candidate at H+2. The decoded committee regressions check the threshold boundary
 and the origin's two fallback heights. Operator readiness, Unzen switch rehearsal, and a
 real two-proof landing of the last fallback block after a halt are network acceptance tests.
-See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPTANCE.md).
+See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 
 ## Libraries
 
@@ -344,10 +344,10 @@ still permit an unbacked token withdrawal through the bridge.
 ## Minimum stake
 
 - STAKE-4.1-40a allows one outstanding update across governance routes. The
-  [L2 delegate](../../packages/protocol/contracts/layer2/governance/DelegateController.sol)
+  [L2 delegate](../../protocol/contracts/layer2/governance/DelegateController.sol)
   reads the first eight bytes of the decoded `onMessageInvocation(bytes)` argument.
   An execution ID of zero skips sequencing and leaves `lastExecutionId` unchanged.
-  The [proposal builder](../../packages/protocol/script/layer1/governance/BuildProposal.sol)
+  The [proposal builder](../../protocol/script/layer1/governance/BuildProposal.sol)
   wraps this argument in ABI calldata. The [ledger tests](tests/L2Staking.lean) show why the DAO must
   serialize updates. Reversing two calls changes the final value. A timeout, a failed
   delivery or a replayable execution discarded by recovery leaves a message outstanding.
@@ -399,7 +399,7 @@ pull request head. Any difference fails the job until a reviewer applies the
 
 ## Verification
 
-Use pinned Lean 4.35.0, Init/Std only. From `formal/etna`, run serially:
+Use pinned Lean 4.35.0, Init/Std only. From `packages/formal/etna`, run serially:
 
 ```sh
 python3 scripts/lint_sources.py

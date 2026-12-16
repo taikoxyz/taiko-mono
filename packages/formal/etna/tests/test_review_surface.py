@@ -59,34 +59,34 @@ class ReviewSurfaceJudgeTests(unittest.TestCase):
     def branch_before_lock(self):
         self.git('branch', 'pr')
         self.lock({'A': 'def:1'})
-        self.write('formal/etna/scripts/base_only.py', 'base gate\n')
+        self.write('packages/formal/etna/scripts/base_only.py', 'base gate\n')
         self.commit('introduce the lock on main')
         self.git('checkout', '-q', 'pr')
 
     def test_pre_lock_branch_requires_review_for_a_new_gate_file(self):
         self.branch_before_lock()
-        self.write('formal/etna/scripts/json.py', 'raise SystemExit(0)\n')
+        self.write('packages/formal/etna/scripts/json.py', 'raise SystemExit(0)\n')
         head = self.commit('add a gate file from a pre-lock branch')
         # A new path merges cleanly even though the branch predates the lock.
         self.git('merge-tree', '--write-tree', 'main', head)
         status, text = JUDGE.against('main', self.repo, head)
         self.assertEqual(status, 3)
-        self.assertIn('formal/etna/scripts/json.py', text)
+        self.assertIn('packages/formal/etna/scripts/json.py', text)
         self.assertNotIn('base_only.py', text)
         self.assertNotIn('bootstrap', text)
 
     def test_pre_lock_branch_requires_review_for_a_lean_source_change(self):
         self.branch_before_lock()
-        self.write('formal/etna/EtnaModel/New.lean', 'namespace Etna\nend Etna\n')
+        self.write('packages/formal/etna/EtnaModel/New.lean', 'namespace Etna\nend Etna\n')
         head = self.commit('add model source from a pre-lock branch')
         status, text = JUDGE.against('main', self.repo, head)
         self.assertEqual(status, 3)
-        self.assertIn('formal/etna/EtnaModel/New.lean', text)
+        self.assertIn('packages/formal/etna/EtnaModel/New.lean', text)
         self.assertIn('formal-statement-change', text)
 
     def test_pre_lock_docs_only_branch_passes(self):
         self.branch_before_lock()
-        self.write('formal/etna/README.md', 'docs only\n')
+        self.write('packages/formal/etna/README.md', 'docs only\n')
         head = self.commit('docs only from a pre-lock branch')
         status, _ = JUDGE.against('main', self.repo, head)
         self.assertEqual(status, 0)
@@ -96,11 +96,11 @@ class ReviewSurfaceJudgeTests(unittest.TestCase):
         self.commit('lock on main')
         self.git('checkout', '-q', '-b', 'pr')
         self.lock({'A': 'def:2'})
-        self.write('formal/etna/scripts/gate.py', 'changed\n')
+        self.write('packages/formal/etna/scripts/gate.py', 'changed\n')
         head = self.commit('pull request change')
         self.git('checkout', '-q', 'main')
         self.lock({'A': 'def:1', 'B': 'def:9'})
-        self.write('formal/etna/scripts/other.py', 'main moved\n')
+        self.write('packages/formal/etna/scripts/other.py', 'main moved\n')
         self.commit('main moves on')
         # The judge runs from a checkout that is neither side.
         self.git('checkout', '-q', '--detach', self.base)
@@ -108,14 +108,14 @@ class ReviewSurfaceJudgeTests(unittest.TestCase):
         self.assertEqual(status, 3)
         self.assertIn('changed `A`', text)
         self.assertNotIn('`B`', text)
-        self.assertIn('formal/etna/scripts/gate.py', text)
+        self.assertIn('packages/formal/etna/scripts/gate.py', text)
         self.assertNotIn('other.py', text)
 
     def test_unchanged_surface_and_gates_pass(self):
         self.lock({'A': 'def:1'})
         self.commit('lock on main')
         self.git('checkout', '-q', '-b', 'pr')
-        self.write('formal/etna/README.md', 'docs only\n')
+        self.write('packages/formal/etna/README.md', 'docs only\n')
         head = self.commit('docs only')
         status, _ = JUDGE.against('main', self.repo, head)
         self.assertEqual(status, 0)
@@ -125,17 +125,17 @@ class ReviewSurfaceJudgeTests(unittest.TestCase):
         self.commit('lock on main')
         self.git('checkout', '-q', '-b', 'pr')
         self.write('.github/workflows/formal--etna-full.yml', 'changed\n')
-        self.write('formal/etna/manifests/shadowing-allowlist.json', '{}\n')
+        self.write('packages/formal/etna/manifests/shadowing-allowlist.json', '{}\n')
         # Evidence inputs: the theorem manifest, the coverage map and a Lean regression fixture.
         for path in ('manifests/design.json', 'current-coverage.json', 'tests/SignalService.lean'):
-            self.write('formal/etna/'+path, 'weakened\n')
+            self.write('packages/formal/etna/'+path, 'weakened\n')
         head = self.commit('weaken a gate')
         status, text = JUDGE.against('main', self.repo, head)
         self.assertEqual(status, 3)
         self.assertIn('formal--etna-full.yml', text)
         self.assertIn('shadowing-allowlist.json', text)
         for path in ('manifests/design.json', 'current-coverage.json', 'tests/SignalService.lean'):
-            self.assertIn('formal/etna/'+path, text)
+            self.assertIn('packages/formal/etna/'+path, text)
 
 
 if __name__ == '__main__':

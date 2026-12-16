@@ -30,18 +30,20 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = ROOT.parents[1]
+REPO = ROOT.parents[2]
 LOCK = ROOT/'review-surface.lock.json'
-LOCK_PATH = 'formal/etna/review-surface.lock.json'
+LOCK_PATH = 'packages/formal/etna/review-surface.lock.json'
 # Files that define how evidence is judged. Changing one needs the same review as a statement.
-GATE_PATHS = ('formal/etna/scripts', ':(glob)formal/etna/tests/*.py', ':(glob)formal/etna/tests/*.lean',
-              ':(glob)formal/etna/*.py', 'formal/etna/manifests/design.json',
-              'formal/etna/manifests/shadowing-allowlist.json', 'formal/etna/current-coverage.json',
-              'formal/etna/lakefile.toml',
-              'formal/etna/lean-toolchain', 'formal/etna/lake-manifest.json',
+GATE_PATHS = ('packages/formal/etna/scripts', ':(glob)packages/formal/etna/tests/*.py',
+              ':(glob)packages/formal/etna/tests/*.lean', ':(glob)packages/formal/etna/*.py',
+              'packages/formal/etna/manifests/design.json',
+              'packages/formal/etna/manifests/shadowing-allowlist.json',
+              'packages/formal/etna/current-coverage.json', 'packages/formal/etna/lakefile.toml',
+              'packages/formal/etna/lean-toolchain', 'packages/formal/etna/lake-manifest.json',
               ':(glob).github/workflows/formal--etna*.yml')
 # Without a historical lock, source changes cannot be classified as proof-only.
-SURFACE_PATHS = (LOCK_PATH, ':(glob)formal/etna/*.lean', ':(glob)formal/etna/Etna*/**/*.lean')
+SURFACE_PATHS = (LOCK_PATH, ':(glob)packages/formal/etna/*.lean',
+                 ':(glob)packages/formal/etna/Etna*/**/*.lean')
 MODEL_ROOTS = (
     'Etna.Design.L2Staking.initializeStaking',
     'Etna.Design.L2Staking.execute',

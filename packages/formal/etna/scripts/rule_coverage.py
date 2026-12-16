@@ -15,7 +15,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = ROOT.parents[1]
+REPO = ROOT.parents[2]
 REPORT = 'reports/current-rule-coverage.md'
 SPEC_PATH = 'packages/protocol/docs/etna/SPEC.md'
 INDEX_PATH = 'packages/protocol/docs/etna/rules/INDEX.md'

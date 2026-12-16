@@ -674,7 +674,7 @@ class CoverageRoleTests(unittest.TestCase):
         # duplicate text, then require the linked occurrence ID to fail closed.
         with scratch() as tmp:
             repo = Path(tmp)
-            root = repo/'formal/etna'
+            root = repo/'packages/formal/etna'
             root.mkdir(parents=True)
             shutil.copytree(ROOT/'manifests', root/'manifests')
             shutil.copytree(COVERAGE.REPO/COVERAGE.SPEC_DIR, repo/COVERAGE.SPEC_DIR)

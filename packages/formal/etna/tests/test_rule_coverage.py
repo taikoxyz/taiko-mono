@@ -24,7 +24,7 @@ class RuleCoverageTests(unittest.TestCase):
         """Rule rows over scratch copies of the pinned docs, the manifest and an edited config."""
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            root = repo/'formal/etna'
+            root = repo/'packages/formal/etna'
             shutil.copytree(coverage.REPO/coverage.SPEC_DIR, repo/coverage.SPEC_DIR)
             shutil.copytree(ROOT/'manifests', root/'manifests')
             if edit_docs:

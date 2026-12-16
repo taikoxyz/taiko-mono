@@ -7,13 +7,13 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
-      - "formal/etna/**"
+      - "packages/formal/etna/**"
       - "testdata/etna_current_conformance/**"
       - ".github/workflows/formal--etna.yml"
   push:
     branches: [main]
     paths:
-      - "formal/etna/**"
+      - "packages/formal/etna/**"
       - "testdata/etna_current_conformance/**"
       - ".github/workflows/formal--etna.yml"
   workflow_dispatch:
@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 40
     defaults:
       run:
-        working-directory: formal/etna
+        working-directory: packages/formal/etna
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,10 +67,10 @@ jobs:
       - name: Restore the Lake build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: formal/etna/.lake
-          key: etna-lake-${{ runner.os }}-${{ env.LEAN_VERSION }}-${{ hashFiles('formal/etna/lakefile.toml', 'formal/etna/lake-manifest.json') }}-${{ hashFiles('formal/etna/Etna*.lean', 'formal/etna/Etna*/**/*.lean') }}
+          path: packages/formal/etna/.lake
+          key: etna-lake-${{ runner.os }}-${{ env.LEAN_VERSION }}-${{ hashFiles('packages/formal/etna/lakefile.toml', 'packages/formal/etna/lake-manifest.json') }}-${{ hashFiles('packages/formal/etna/Etna*.lean', 'packages/formal/etna/Etna*/**/*.lean') }}
           restore-keys: |
-            etna-lake-${{ runner.os }}-${{ env.LEAN_VERSION }}-${{ hashFiles('formal/etna/lakefile.toml', 'formal/etna/lake-manifest.json') }}-
+            etna-lake-${{ runner.os }}-${{ env.LEAN_VERSION }}-${{ hashFiles('packages/formal/etna/lakefile.toml', 'packages/formal/etna/lake-manifest.json') }}-
       - name: Build
         run: lake build
       - name: Require an unmodified tree after build

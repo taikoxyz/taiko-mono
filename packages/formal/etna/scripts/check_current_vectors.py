@@ -8,7 +8,7 @@ import tempfile
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRECTORY = ROOT.parents[1]/'testdata/etna_current_conformance'
+DIRECTORY = ROOT.parents[2]/'testdata/etna_current_conformance'
 
 
 def check():
@@ -22,7 +22,7 @@ def check():
         committed = {p.name:p.read_bytes() for p in DIRECTORY.glob('*.json')}
         if not generated or generated != committed:
             raise ValueError('testdata/etna_current_conformance differs from a fresh run; run '
-                             '`lake exe etna-vectors --write ../../testdata/etna_current_conformance` in formal/etna')
+                             '`lake exe etna-vectors --write ../../../testdata/etna_current_conformance` in packages/formal/etna')
     return len(generated)
 
 

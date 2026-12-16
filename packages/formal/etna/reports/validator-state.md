@@ -65,7 +65,7 @@ simply the member with the greatest post-increment priority.
 `testdata/etna_current_conformance/validator_state.json` holds ten genesis/commit replay
 vectors from this model, tagged COMM-4.3-13, CONS-3.1-8 and SYNC-9-5c.
 
-Run from `formal/etna`, with pinned Lean on PATH:
+Run from `packages/formal/etna`, with pinned Lean on PATH:
 
 ```sh
 lake build

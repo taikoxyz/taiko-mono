@@ -10,8 +10,8 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRECTORY = ROOT.parents[1]/'testdata/etna_current_conformance'
-SPEC = ROOT.parents[1]/'packages/protocol/docs/etna/SPEC.md'
+DIRECTORY = ROOT.parents[2]/'testdata/etna_current_conformance'
+SPEC = ROOT.parents[2]/'packages/protocol/docs/etna/SPEC.md'
 P = 2**256 - 2**32 - 977
 MAX_POWER = (2**63 - 1)//8
 

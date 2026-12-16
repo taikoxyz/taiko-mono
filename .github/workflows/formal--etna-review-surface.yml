@@ -9,7 +9,7 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
-      - "formal/etna/**"
+      - "packages/formal/etna/**"
       - ".github/workflows/formal--etna*.yml"
 
 permissions:
@@ -42,7 +42,7 @@ jobs:
             exit 1
           fi
           set +e
-          python3 -I formal/etna/scripts/review_surface.py --against "$BASE_SHA" --head "$HEAD_SHA" \
+          python3 -I packages/formal/etna/scripts/review_surface.py --against "$BASE_SHA" --head "$HEAD_SHA" \
             > "${RUNNER_TEMP}/surface.md"
           status=$?
           set -e

@@ -9,13 +9,13 @@ on:
   pull_request:
     types: [labeled, synchronize, reopened]
     paths:
-      - "formal/etna/**"
+      - "packages/formal/etna/**"
       - "testdata/etna_current_conformance/**"
       - ".github/workflows/formal--etna-full.yml"
   push:
     branches: [main]
     paths:
-      - "formal/etna/**"
+      - "packages/formal/etna/**"
       - "testdata/etna_current_conformance/**"
       - ".github/workflows/formal--etna-full.yml"
   schedule:
@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 120
     defaults:
       run:
-        working-directory: formal/etna
+        working-directory: packages/formal/etna
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

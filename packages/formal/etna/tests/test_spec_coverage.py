@@ -22,9 +22,9 @@ PINS = [(key, label) for key, label, _, _ in coverage.SOURCE_INPUTS]+[('index_so
 
 
 def fixture(tmp):
-    """A scratch repo holding copies of the pinned docs and of formal/etna's evidence files."""
+    """A scratch repo holding copies of the pinned docs and of packages/formal/etna's evidence files."""
     repo = Path(tmp)
-    root = repo/'formal/etna'
+    root = repo/'packages/formal/etna'
     root.mkdir(parents=True)
     shutil.copytree(coverage.REPO/coverage.SPEC_DIR, repo/coverage.SPEC_DIR)
     shutil.copytree(ROOT/'manifests', root/'manifests')
@@ -98,7 +98,7 @@ class PinnedSourceTests(unittest.TestCase):
 
 class SpecCoverageTests(unittest.TestCase):
     def check(self,mutate=None):
-        """Run the checker on copies: `root` is formal/etna inside a scratch repo holding the docs."""
+        """Run the checker on copies: `root` is packages/formal/etna inside a scratch repo holding the docs."""
         with tempfile.TemporaryDirectory() as tmp:
             repo, root = fixture(tmp)
             if mutate: mutate(root)
@@ -151,7 +151,7 @@ class SpecCoverageTests(unittest.TestCase):
                       'empty or duplicate theorem source list: '+SOURCED['declaration'])
 
     def test_spec_bytes_are_pinned(self):
-        self.rejected(lambda r:(r.parents[1]/coverage.SPEC_PATH).write_text('changed'),'spec digest mismatch')
+        self.rejected(lambda r:(r.parents[2]/coverage.SPEC_PATH).write_text('changed'),'spec digest mismatch')
 
     def test_claim_edge_not_in_theorem_map_is_rejected(self):
         # A partial clause and a real property theorem that does not cite it.
