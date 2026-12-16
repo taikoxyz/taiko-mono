@@ -3,33 +3,33 @@
   "scope": "conditional decoded specification property only",
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
-    "revision": "2026-12-15",
-    "commit": "fdfe9a41a6ff7284cfcb73f3f3da658de197775f",
-    "sha256": "87492dc0b9be380938ce06bcc5b6ab4bcd653199fbde5731b49068e406ab45d1"
+    "revision": "2026-12-16",
+    "commit": "ee42a0d5df79e4c658473e354faf9448ac273fea",
+    "sha256": "c6fe3bc53b8eae515268a9ec2930de5ac118390b84531bf0fa79569787fa9523"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
-    "revision": "2026-12-15",
-    "commit": "fdfe9a41a6ff7284cfcb73f3f3da658de197775f",
-    "sha256": "7a7d7c72bf0a81ee8a057c80eee1fffd09f25c7488f8f3d3bb707262dc53758b"
+    "revision": "2026-12-16",
+    "commit": "ee42a0d5df79e4c658473e354faf9448ac273fea",
+    "sha256": "9a5c294f6a38c21e5a2a84774aaeab685ac02e4fee7ef5592272a5d01379e4a6"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
-    "revision": "2026-12-15",
-    "commit": "fdfe9a41a6ff7284cfcb73f3f3da658de197775f",
+    "revision": "2026-12-16",
+    "commit": "ee42a0d5df79e4c658473e354faf9448ac273fea",
     "sha256": "2934587b2cd29d9a6f00f54c8f2ae5786f9034cdda39bb916801e9f0106a1969"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
-    "revision": "2026-12-15",
-    "commit": "fdfe9a41a6ff7284cfcb73f3f3da658de197775f",
+    "revision": "2026-12-16",
+    "commit": "ee42a0d5df79e4c658473e354faf9448ac273fea",
     "sha256": "2d4fe46bdd8f82832dd353a0ca26b5d7091dfa78527b29a122e7f9c665533adb"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
-    "revision": "2026-12-15",
-    "commit": "fdfe9a41a6ff7284cfcb73f3f3da658de197775f",
-    "sha256": "37c4d0dc16705ffca2b1c537b0e4844903cc7b9671af9bffad7fabbe596ac0e5"
+    "revision": "2026-12-16",
+    "commit": "ee42a0d5df79e4c658473e354faf9448ac273fea",
+    "sha256": "aa7bd16bacf6c408dc4f171f3555073844f54ff6431e51cb55ce56f8399e1381"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
@@ -149,7 +149,7 @@
         "CURRENT_EN-eb984017a8768d9a": [
           "Etna.Design.L2Staking.reachable_snapshot_power"
         ],
-        "CURRENT_EN-dedf65d60b79842e": [
+        "CURRENT_EN-4ab186ceb16fb060": [
           "Etna.Design.L2Staking.reachable_min_stake",
           "Etna.Design.L2Staking.set_min_stake_release_iff"
         ]

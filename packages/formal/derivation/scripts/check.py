@@ -16,7 +16,7 @@ LIBRARIES = {
     'DerivationWitnesses': {'DerivationWitnesses', 'DerivationProofs', 'DerivationStatements', 'DerivationModel'},
     'DerivationVectors': {'DerivationVectors', 'DerivationModel'},
 }
-REVISION = 'bfde89097b2ddeb867ecf57c40944123b7b8a20c'
+REVISION = 'c12c37aba1ae5a369caa69ee36dd943068232d92'
 SPEC_PATHS = ['packages/protocol/docs/Derivation.md']
 CLAIMS = {'DerivationSafety': 'derivation_safety', 'HeaderSafety': 'header_safety',
           'ForcedInclusionSafety': 'forced_inclusion_safety', 'Claims': 'claims'}

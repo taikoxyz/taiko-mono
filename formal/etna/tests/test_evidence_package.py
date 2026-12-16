@@ -18,10 +18,10 @@ class EvidencePackageTests(unittest.TestCase):
     def test_claim_pairs_have_reviewed_edges(self):
         rows = coverage.inventory()
         self.assertEqual(len([r for r in rows if r['language'] == 'current_en']),356)
-        self.assertEqual(len([r for r in rows if r['language'] == 'current_acceptance']),77)
+        self.assertEqual(len([r for r in rows if r['language'] == 'current_acceptance']),79)
         self.assertEqual(len([r for r in rows if r['language'] == 'current_anchorless']),101)
         self.assertEqual(len([r for r in rows if r['language'] == 'current_switch']),85)
-        self.assertEqual(len(rows),619)
+        self.assertEqual(len(rows),621)
         # inventory() checks each explicit claim edge and its general-property role.
 
     def test_clause_ids_survive_line_insertion(self):

@@ -357,7 +357,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-d955844763c365c0"],
+      "sources": ["CURRENT_EN-3fb3989a1476c07e"],
       "scope": "Reading width big-endian bytes back gives the value modulo 256^width, so a field that fits its width round-trips."
     },
     {
@@ -369,7 +369,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-d955844763c365c0"],
+      "sources": ["CURRENT_EN-3fb3989a1476c07e"],
       "scope": "Every byte string is the big-endian encoding, at its own length, of the value it reads as."
     },
     {
@@ -415,7 +415,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-d955844763c365c0", "CURRENT_EN-4d69b61b601ac061"],
+      "sources": ["CURRENT_EN-3fb3989a1476c07e", "CURRENT_EN-4d69b61b601ac061"],
       "scope": "Every chain_id is exactly 48 characters, all ASCII. The RFC 4648 alphabet itself is checked by the conformance vectors, not proved."
     },
     {
@@ -427,7 +427,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-d955844763c365c0", "CURRENT_EN-4d69b61b601ac061"],
+      "sources": ["CURRENT_EN-3fb3989a1476c07e", "CURRENT_EN-4d69b61b601ac061"],
       "scope": "Two digests with the same chain_id are equal in all 256 bits: the string drops no digest bit."
     },
     {
@@ -439,7 +439,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-d955844763c365c0", "CURRENT_EN-4d69b61b601ac061"],
+      "sources": ["CURRENT_EN-3fb3989a1476c07e", "CURRENT_EN-4d69b61b601ac061"],
       "scope": "Equal chain_ids come from equal L1 chain ids, L2 chain ids, Inbox addresses and generations. That votes over different chain_ids are distinct is not shown."
     },
     {
@@ -453,7 +453,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-d955844763c365c0",
+        "CURRENT_EN-3fb3989a1476c07e",
         "CURRENT_EN-4d69b61b601ac061",
         "CURRENT_EN-50be5a3336c584b6"
       ],
@@ -468,7 +468,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-d955844763c365c0", "CURRENT_EN-d0d30d5fb26d0f06"],
+      "sources": ["CURRENT_EN-3fb3989a1476c07e", "CURRENT_EN-d0d30d5fb26d0f06"],
       "scope": "extraData decodes to fields exactly when the fields fit uint48, uint48 and uint128 and encode to those 29 bytes, so decoding is strict and encoding is its inverse."
     },
     {
@@ -480,7 +480,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-d955844763c365c0"],
+      "sources": ["CURRENT_EN-3fb3989a1476c07e"],
       "scope": "Bit seat % 8 of byte 28 − seat / 8 of the encoding is bit seat of missBitmap, for every seat below 128."
     },
     {
@@ -972,7 +972,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-436f1a590d6228d9",
+        "CURRENT_EN-dfa59c65d2a629cc",
         "CURRENT_EN-878734c056159cec",
         "CURRENT_EN-343bb2508ac3f3a9"
       ],
@@ -1004,7 +1004,7 @@
       "role": "property",
       "sources": [
         "CURRENT_EN-fc045f02233caaf1",
-        "CURRENT_EN-436f1a590d6228d9",
+        "CURRENT_EN-dfa59c65d2a629cc",
         "CURRENT_EN-52d518c836e2f6a0",
         "CURRENT_EN-dd9eee0393a15160",
         "CURRENT_EN-343bb2508ac3f3a9",
@@ -1024,7 +1024,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-436f1a590d6228d9",
+        "CURRENT_EN-dfa59c65d2a629cc",
         "CURRENT_EN-dd9eee0393a15160",
         "CURRENT_EN-7f2fb0362cc5d6fa",
         "CURRENT_EN-45bb80e864aafc05",
@@ -1280,7 +1280,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-b2265ad2341b5420", "CURRENT_EN-436f1a590d6228d9"],
+      "sources": ["CURRENT_EN-a0444de0a05cfeab", "CURRENT_EN-dfa59c65d2a629cc"],
       "scope": "The DAO power checks require at least four candidate members. This is a necessary condition for the operator to lower the threshold after recovery."
     },
     {
@@ -1292,7 +1292,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-b2265ad2341b5420", "CURRENT_EN-436f1a590d6228d9"],
+      "sources": ["CURRENT_EN-a0444de0a05cfeab", "CURRENT_EN-dfa59c65d2a629cc"],
       "scope": "The strict concentration check requires at least four distinct controllers across all candidate keys. It does not establish their real-world identities."
     },
     {
@@ -1305,7 +1305,7 @@
       "bridge_level": "spec-proved",
       "role": "supporting",
       "sources": [
-        "CURRENT_EN-dedf65d60b79842e",
+        "CURRENT_EN-4ab186ceb16fb060",
         "CURRENT_EN-2fea552454487130",
         "CURRENT_EN-49c4429a94c282b8",
         "CURRENT_EN-ce95dea39108aeaa",
@@ -1324,7 +1324,7 @@
       "role": "supporting",
       "sources": [
         "CURRENT_EN-29546a37c656c078",
-        "CURRENT_EN-dedf65d60b79842e",
+        "CURRENT_EN-4ab186ceb16fb060",
         "CURRENT_EN-0c4e1ac856be3497",
         "CURRENT_EN-08d993d5e8deda81"
       ],
@@ -1340,7 +1340,7 @@
       "bridge_level": "spec-proved",
       "role": "supporting",
       "sources": [
-        "CURRENT_EN-dedf65d60b79842e",
+        "CURRENT_EN-4ab186ceb16fb060",
         "CURRENT_EN-33658686bbcb5dee",
         "CURRENT_EN-be8274c0bb9cde5d",
         "CURRENT_EN-1d0039dae5351d84",
@@ -1358,7 +1358,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-dedf65d60b79842e",
+        "CURRENT_EN-4ab186ceb16fb060",
         "CURRENT_EN-2fea552454487130",
         "CURRENT_EN-0c4e1ac856be3497",
         "CURRENT_EN-49c4429a94c282b8"
@@ -1374,7 +1374,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-7ec7de9958d31d0b"],
+      "sources": ["CURRENT_EN-364adfdd4841e150"],
       "scope": "Each accepted block bounds both gas totals, uses their maximum in the header and accumulates fees and receipt gas over the entire transaction list."
     },
     {
@@ -1386,7 +1386,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-7ec7de9958d31d0b", "CURRENT_EN-feec35c914ac71c4"],
+      "sources": ["CURRENT_EN-364adfdd4841e150", "CURRENT_EN-2f018fa331938e3e"],
       "scope": "Failure of either admission check at any position rejects the block."
     },
     {
@@ -1410,7 +1410,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-d794fbdb42671c91", "CURRENT_EN-d955844763c365c0"],
+      "sources": ["CURRENT_EN-d794fbdb42671c91", "CURRENT_EN-3fb3989a1476c07e"],
       "scope": "The first block uses 0.025 gwei. All computed fees respect the chain minimum and 1 gwei ceiling."
     },
     {
@@ -1435,7 +1435,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-dedf65d60b79842e",
+        "CURRENT_EN-4ab186ceb16fb060",
         "CURRENT_EN-be8274c0bb9cde5d",
         "CURRENT_EN-33658686bbcb5dee",
         "CURRENT_EN-b7db5cf4ad187665",

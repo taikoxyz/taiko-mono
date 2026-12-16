@@ -8,11 +8,15 @@ open PerBlockCommittee
 open PerBlockGuest (votingPower)
 
 /-- The adapter supplies the latest stored snapshot and verified information for each key.
+`lastRelease` is the height of the latest forfeiture or seat-releasing `setMinStake`, if any.
+`pending` holds while any `forfeit` or `setMinStake` message is outstanding, including a
+delayed or retriable one. The model assumes the DAO pauses both messages during handover.
 Ready means online, synced to this generation and able to sign through a guarded signer.
 An unverifiable observation is represented by none at the call site. -/
 structure Observation where
   snapshot : L2Staking.Snapshot
-  lastForfeiture : Option Nat
+  lastRelease : Option Nat
+  pending : Bool
   ready : Hash → Bool
   controller : Hash → Nat
 
@@ -23,11 +27,11 @@ def powerChecks (members : List Member) (ready : Hash → Bool) (controller : Ha
     let controlled := members.filter fun n ↦ controller n.key == controller m.key
     decide (3 * votingPower controlled < total)
 
-/-- A forfeiture is a transaction, so a full store in its own block precedes it. -/
+/-- The full store precedes any `forfeit` or `setMinStake` transaction in its block. -/
 def check (rules : Rules) (originHeight : Nat) (observation : Option Observation) : Bool :=
   observation.any fun o ↦
     let store := o.snapshot.lastFullStoreHeight
-    decide (originHeight < store) && o.lastForfeiture.all (fun h ↦ decide (h < store)) &&
+    !o.pending && decide (originHeight < store) && o.lastRelease.all (fun h ↦ decide (h < store)) &&
       (candidateMembers rules (L2StakingProtocol.snapshotWords o.snapshot).seats).any
         (fun members ↦ powerChecks members o.ready o.controller)
 

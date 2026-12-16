@@ -2,7 +2,7 @@
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
 `ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[main at `fdfe9a41a`](https://github.com/taikoxyz/taiko-mono/commit/fdfe9a41a6ff7284cfcb73f3f3da658de197775f).
+[`ee42a0d5d`](https://github.com/taikoxyz/taiko-mono/commit/ee42a0d5df79e4c658473e354faf9448ac273fea).
 [`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
@@ -175,13 +175,14 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   its candidate-signed parent, and the first block back on the candidate still uses its
   fallback-signed parent. Processing the zero bit resets the count only when the call applies.
 - [`Handover`](EtnaModel/Handover.lean) checks the DAO procedure in RECOV-8-20a and RECOV-8-21.
-  The latest full store must follow the current generation's origin and any last forfeiture.
-  A store in the forfeiture block precedes that transaction. The DAO checks the latest
-  candidate before scheduling and again before execution. Each check requires more than
+  At both checks, no `forfeit` or `setMinStake` authorization may be outstanding.
+  The latest full store must strictly follow the generation's origin, every forfeiture and
+  every seat-releasing `setMinStake`. A store precedes its block's transactions. The DAO checks
+  the latest candidate before scheduling and again before execution. Each check requires more than
   two thirds of the recorded power ready and less than one third under each party's control.
   [`powerChecks_minimum_controllers`](EtnaProofs/Handover.lean) proves that at least four
   distinct parties are necessary even if each controls several keys. The adapter supplies
-  the current chain's observations, including the last forfeiture if any, readiness and
+  the latest relevant height on the current chain, pending authorizations, readiness and
   common control. Unverified observations fail. The contract does not enforce this policy.
   [Handover tests](tests/Handover.lean) cover both equalities, changes between checks, and
   seats released on opposite sides of a full store. A top-up can restore a seat while the
@@ -363,27 +364,20 @@ multisig's origin latch and its subsequent node and guest checks are outside the
 specification treats unbacked L2 TAIKO and false landings separately. An accepted landing can
 still permit an unbacked token withdrawal through the bridge.
 
-## Open questions about minimum stake
+## Minimum stake and handover
 
-- **Which snapshot should the DAO check after a raise?** RECOV-8-21 requires a full store
-  after forfeiture. It allows both checks to use a snapshot from before a `setMinStake`
-  release. In [the handover regression](tests/Handover.lean), four independent parties hold
-  powers 30, 30, 30 and 20. One party with 30 is offline. Both checks see 80 of 110 ready.
-  A raise to 30 voting units releases the ready party with 20. The next full store still
-  meets the total threshold of 90 units. The remaining ready power is exactly 60 of 90,
-  so even all ready votes together cannot commit. Waiting for a full store after the last
-  seat-releasing raise would catch this case. Later membership changes remain possible.
-- **Can pending changes arrive out of order?** STAKE-4.1-40a applies changes in L2 execution
-  order. The [ledger regression](tests/L2Staking.lean) executes the same two updates in
-  opposite orders. The last value wins and a decrease never restores a released seat.
-  The [L2 delegate](../../packages/protocol/contracts/layer2/governance/DelegateController.sol)
-  accepts both sequenced calls and calls with execution ID zero. The model assumes delivery
-  and does not select the deployment's ordering policy.
-- **How long is a seat retained after recovery?** RECOV-8-59 and LIMIT-12-36 describe
-  miss-based releases. A DAO raise can release a seat in the first block after recovery,
-  even with zero misses, unchanged principal and no forfeiture. The
-  [restart case](tests/L2Staking.lean) distinguishes an update discarded above the
-  checkpoint from a new execution in the restarted generation.
+- In the [handover regression](tests/Handover.lean) a raise releases a ready member of power
+  20. The old snapshot shows 80 of 110 ready. RECOV-8-21 rejects it even when the raise and
+  the full store share a block. The next store meets the stake threshold but fails both power
+  checks. Exactly 60 of 90 ready cannot commit.
+- STAKE-4.1-40a allows one outstanding update across governance routes. The
+  [L2 delegate](../../packages/protocol/contracts/layer2/governance/DelegateController.sol)
+  accepts execution ID zero. The [ledger tests](tests/L2Staking.lean) show why the DAO must
+  serialize updates. Reversing two calls changes the final value. The model takes the status
+  of authorizations as input. It does not prove bridge delivery or DAO compliance.
+- A successful first block-start call resets misses (RECOV-8-59, LIMIT-12-36). The
+  [restart case](tests/L2Staking.lean) shows a discarded raise executing again in that block
+  and releasing a seat with zero misses and unchanged principal.
 
 ## Cut ABI and Keccak assumptions
 
@@ -419,7 +413,7 @@ and staking ledger invariants.
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
 model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(1,070 at this revision), excluding proofs. `python3 scripts/review_surface.py --check` fails if the
+(1,071 at this revision), excluding proofs. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

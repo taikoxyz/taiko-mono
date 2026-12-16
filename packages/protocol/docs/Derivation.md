@@ -386,6 +386,7 @@ The anchor transaction executes a carefully orchestrated sequence of operations:
 
 Etna replaces the anchor transaction with header commitments to the L1 anchor block's number and execution state root. EIP-4788 records the root. Etna block production and metadata validation follow [SPEC.md section 3](./etna/SPEC.md#3-consensus-and-blocks); the proposal-based validation flow above is not an Etna rule. The contract changes and the activation order are in [the Etna anchorless design](./etna/ANCHORLESS.md). The remaining proposal-based descriptions below await the separate rewrite noted at the start of this document.
 
+- From the first Etna block, the Amsterdam header sets `slotNumber` to the absolute L2 block number and commits to the EIP-7928 block access list in `blockAccessListHash`. Derive the list by execution, including the block-start system calls at index 0. The parent at the fork keeps its original header.
 - A block's transactions come from `metadata.transactions` as before, but nothing is prepended and no position is reserved, so the first transaction is treated like every other one. A default source manifest yields a block without transactions.
 - Transactions from the golden touch address are ordinary transactions, with ordinary balance, fee and refund handling.
 - In non-genesis blocks, `parentBeaconBlockRoot` is the nonzero `metadata.anchorStateRoot` of the L1 block at the final `anchorBlockNumber`; bytes 7..12 of `extraData` encode that number. The execution engine checks the nonzero root and 29-byte layout.

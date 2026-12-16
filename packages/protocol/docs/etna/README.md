@@ -104,8 +104,10 @@ The Etna block-production and validation rules are in
   under the Amsterdam EVM rules. Execution gas and state gas each have the full
   block gas limit. The larger total sets the header’s `gasUsed`. Receipts track
   the gas charged to senders after refunds and the calldata floor. All L2 base
-  fees and tips go to each block’s beneficiary. Etna keeps the Osaka header
-  and payload formats with zero `difficulty`.
+  fees and tips go to each block’s beneficiary. Etna blocks use the Amsterdam
+  header and payload formats with zero `difficulty`, the block number as
+  `slotNumber` and the hash of the block access list that execution rebuilds.
+  The Engine API carries the list. Comet and landing carry only its hash in the header.
   Landing earns no protocol reward. Proposers can omit transactions indefinitely.
 - **Staking and economic security:** stake is TAIKO bridged to L2 and held by
   `EtnaStaking`, an upgradeable L2 contract the DAO owns. A bond holds one of
@@ -117,8 +119,8 @@ The Etna block-production and validation rules are in
   bonds qualify, so every
   seat can be held at once; a registration or a top-up that would take a seat
   then reverts until a seat is released (section 12, item 11). The DAO sets
-  minStake with `setMinStake`; a raise releases at once the seats of the bonds
-  below the new value (4.1). Withdrawal waits
+  minStake with `setMinStake`, one outstanding update at a time. A raise
+  immediately releases seats below the new value (4.1). Withdrawal waits
   `withdrawalDelay` L2 blocks, at least U + 129 plus an evidence window, so that,
   except after a verifier-failure rollback, a landed checkpoint covers the last
   block a bond's seat let its key sign before the stake leaves (4.1).
@@ -157,7 +159,10 @@ The Etna block-production and validation rules are in
   candidate's power is offline, the DAO sets `minTotalStake` to 2^256 − 1, which
   forces the fallback key set, and recovers in one proposal, forfeits the
   offline bonds while the fallback key set signs and waits for a full store
-  reflecting the forfeitures before lowering the threshold. When a third or more of the fallback key set
+  after the last forfeiture or seat-releasing raise. Before scheduling and
+  executing a lower threshold it checks for outstanding messages and verifies
+  readiness and concentration on the latest full store (RECOV-8-21).
+  When a third or more of the fallback key set
   is offline, it replaces the keys and recovers (8). A verifier
   failure is not handled by `recover`: its
   settlement rollback runs in the same DAO upgrade that replaces the verifier.
