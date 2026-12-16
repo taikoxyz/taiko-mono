@@ -366,7 +366,7 @@ private def recovered (state : L2Staking.State) : L2Staking.State :=
 -- RECOV-8-21.p. The generation starts at 129 and no forfeiture is needed.
 private def atRecovery := recovered afterSlash
 private def observation (s : L2Staking.State) : Handover.Observation :=
-  ⟨s.snapshot, none, false, fun _ ↦ true, id⟩
+  ⟨s.snapshot, [], fun _ ↦ true, id⟩
 
 example : decision stakingRules 128 (L2StakingProtocol.snapshotWords afterSlash.snapshot)
       anchor [a] = some beforeHalt ∧

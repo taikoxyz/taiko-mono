@@ -1442,6 +1442,78 @@
         "CURRENT_EN-08d993d5e8deda81"
       ],
       "scope": "Each previously seated bond has a release event exactly when its stake is below the new minimum. Its live lookup agrees, and lowering the minimum preserves every occupied seat."
+    },
+    {
+      "module": "EtnaProofs.Handover",
+      "declaration": "Etna.Design.Handover.handover_checks",
+      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {scheduling execution : Option Observation}\n    (allowed : mayLowerThreshold rules origin scheduling execution = true)\n    {atCheck : Option Observation} (which : atCheck = scheduling ∨ atCheck = execution),\n    atCheck.isSome = true ∧ ∀ o, atCheck = some o →\n      origin < o.snapshot.lastFullStoreHeight ∧\n      (∀ a ∈ o.authorizations, a.status ≠ .outstanding ∧\n        ∀ h released, a.status = .landed h released → (a.kind = .forfeit ∨ released = true) →\n          h < o.snapshot.lastFullStoreHeight) ∧\n      ∃ members, PerBlockCommittee.candidateMembers rules (L2StakingProtocol.snapshotWords o.snapshot).seats = some members ∧\n      2 * PerBlockGuest.votingPower members < 3 * PerBlockGuest.votingPower (members.filter fun m ↦ o.ready m.key) ∧\n      (∀ m ∈ members, 3 * PerBlockGuest.votingPower (members.filter fun n ↦\n        o.controller n.key == o.controller m.key) < PerBlockGuest.votingPower members) ∧\n      4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length",
+      "assumptions": [
+        "Complete cross-route authorization history, finalized executions and proof of permanent non-executability are verified inputs. The DAO supplies the latest full store, readiness and control."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-dfa59c65d2a629cc",
+        "CURRENT_EN-a0444de0a05cfeab",
+        "CURRENT_EN-4ab186ceb16fb060"
+      ],
+      "scope": "Both DAO checks exclude outstanding authorizations. Each full store postdates the generation origin, every forfeiture and every seat release by a raise. Each snapshot requires at least four controllers."
+    },
+    {
+      "module": "EtnaProofs.Handover",
+      "declaration": "Etna.Design.Handover.issue_requires_clear",
+      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase next : Phase}\n    {kind : Kind} {earlier : List Authorization}\n    (allowed : advance rules origin phase (.issue kind earlier) = some next),\n    phase = .idle ∧ next = .idle ∧\n    (kind = .setMinStake → ∀ a ∈ earlier, a.kind = .setMinStake → a.status ≠ .outstanding)",
+      "assumptions": [
+        "Complete cross-route authorization history, finalized executions and proof of permanent non-executability are verified inputs. The DAO supplies the latest full store, readiness and control."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-4ab186ceb16fb060", "CURRENT_EN-dfa59c65d2a629cc"],
+      "scope": "A new minimum update requires an idle handover and no outstanding earlier update. The freeze also blocks a new forfeiture."
+    },
+    {
+      "module": "EtnaProofs.Handover",
+      "declaration": "Etna.Design.Handover.freeze_until_commit_or_abandon",
+      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase : Phase}\n    {actions : List Action} (locked : phase ≠ .idle)\n    (done : actions.foldlM (advance rules origin) phase = some .idle),\n    .candidateCommit ∈ actions ∨ .abandon true true true ∈ actions",
+      "assumptions": [
+        "Candidate commitment, absence of pending reductions, the maximum threshold and fallback signing are decoded observations."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-dfa59c65d2a629cc", "CURRENT_EN-a0444de0a05cfeab"],
+      "scope": "Every accepted sequence from a frozen phase back to idle contains a candidate commit or an abandonment with all three confirmations."
+    },
+    {
+      "module": "EtnaProofs.Amsterdam",
+      "declaration": "Etna.Design.Amsterdam.access_indices",
+      "type": "∀ (r : Replay),\n    r.trace.length = r.executed.length + 1 ∧\n    r.trace[0]? = some r.systemAccesses ∧\n    ∀ i : Nat, r.trace[i + 1]? = r.executed[i]?.map Executed.accesses",
+      "assumptions": [
+        "The execution adapter supplies all system and transaction accesses."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-4cebb29a876f9a1f"],
+      "scope": "Index zero holds block-start accesses, transaction i occupies index i + 1 and the trace has no post-transaction group."
+    },
+    {
+      "module": "EtnaProofs.Amsterdam",
+      "declaration": "Etna.Design.Amsterdam.validated_payload",
+      "type": "∀ {e : Engine} {parent : Parent} {gasLimit : Nat} {signed : Block}\n    {result : Gas.Result} (ok : validate e parent gasLimit signed = some result),\n    signed.header.number = parent.height + 1 ∧\n    signed.header.slotNumber = signed.header.number ∧\n    signed.header.parentHash = parent.blockHash ∧\n    signed.header.gasLimit = gasLimit ∧\n    signed.header.difficulty = 0 ∧\n    blockBytes e.headerBytes signed ≤ 124000 ∧\n    result.receipts.length = signed.transactions.length ∧\n    signed.header.gasUsed ≤ gasLimit ∧\n    ∃ r, e.getPayloadV6 ⟨parent.height + 1, gasLimit⟩ signed.transactions = some r ∧\n      r.header = signed.header ∧\n      r.executed.map Executed.transaction = signed.transactions ∧\n      (e.canonical r.trace).items ≤ gasLimit / 2000 ∧\n      r.accessListRlp = (e.canonical r.trace).rlp ∧\n      e.keccak (e.canonical r.trace).rlp = signed.header.blockAccessListHash ∧\n      e.newPayloadV5 signed r.accessListRlp = true",
+      "assumptions": [
+        "The EL supplies decoded replay, gas meters and import verdict. Canonical block access list encoding and item count, header RLP size and hashing are adapters."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-4cebb29a876f9a1f",
+        "CURRENT_EN-b4ad27e7edfa99ea",
+        "CURRENT_EN-8afb2bd8b838dec2",
+        "CURRENT_EN-770e6a7a56703c06",
+        "CURRENT_EN-2f018fa331938e3e",
+        "CURRENT_EN-f0ea92a9a234e766",
+        "CURRENT_EN-3fb3989a1476c07e"
+      ],
+      "scope": "An accepted block binds the absolute slot, parent and signed transaction sequence to the replay. Both the 124,000-byte item bound and the block-wide access limit hold even on staking failure."
     }
   ]
 }

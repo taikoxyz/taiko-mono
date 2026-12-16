@@ -265,6 +265,13 @@
         "Etna.Design.PerBlockGuest.boundary_origin"
       ]
     },
+    "CONS-3.1-11": {
+      "reason": "Block-start accesses use index zero and transactions start at one. The replay matches the signed block and supplies the committed list to import. The item cap includes system accesses. Canonical encoding, counting, hashing and actual EVM touches remain external.",
+      "theorems": [
+        "Etna.Design.Amsterdam.access_indices",
+        "Etna.Design.Amsterdam.validated_payload"
+      ]
+    },
     "CONS-3.1-16": {
       "reason": "An admission failure in either dimension rejects the entire list. For accepted lists, the header takes the larger total, receipts sum the charges through each index and blockValue sums fees and tips. The EL supplies per-transaction meters.",
       "theorems": [
@@ -287,6 +294,10 @@
         "Etna.Design.Encoding.cometChainId_binds_domain"
       ]
     },
+    "CONS-3.2-11": {
+      "reason": "Difficulty is zero. The mixHash formula is outside the model.",
+      "theorems": ["Etna.Design.Amsterdam.validated_payload"]
+    },
     "CONS-3.2-13": {
       "reason": "An accepted decoded block start passes the generation and miss bitmap decoded from this block’s extraData to an applied staking call. In a node’s run whatever the call outcomes, reverted and no-code calls included, the set that signs H + 2 is 4.3’s decision over the post-state the call left, and a regression shows a reverted call handing H + 2 to the fallback key set. Execution and state costs share a separate 40,000,000 gas frame. With transaction meters fixed, its outcome changes neither gas total, receipt charges nor blockValue. EVM execution and access lists remain external.",
       "theorems": [
@@ -295,17 +306,36 @@
         "Etna.Design.Gas.system_call_independent"
       ]
     },
+    "CONS-3.2-2": {
+      "reason": "Number and slot are the parent height plus one, and the parent hash matches. The parent is an authenticated input.",
+      "theorems": ["Etna.Design.Amsterdam.validated_payload"]
+    },
     "CONS-3.2-5": {
       "reason": "extraData decodes exactly when it is 0x64 followed by big-endian uint48, uint48 and uint128 fields, and the decoded fields re-encode to the same 29 bytes. That missBitmap is the value CONS-3.4-7a gives is evidenced under that rule.",
       "theorems": ["Etna.Design.PerBlockCommittee.decodeExtraData_iff"]
+    },
+    "CONS-3.2-7": {
+      "reason": "The signed header and the build attributes use the same supplied chain gas limit.",
+      "theorems": ["Etna.Design.Amsterdam.validated_payload"]
     },
     "CONS-3.2-8": {
       "reason": "The first block fee and both clamps hold for every decoded parent. Regressions check the adjustment against parent header gasUsed, including the first Etna block after Unzen.",
       "theorems": ["Etna.Design.Gas.next_base_fee_bounds"]
     },
+    "CONS-3.4-10": {
+      "reason": "The reconstructed header and transaction sequence match the signed block, the header commits the canonical list and the decoded import succeeds. Other roots and the envelope and blob decoders are external.",
+      "theorems": ["Etna.Design.Amsterdam.validated_payload"]
+    },
     "CONS-3.4-11": {
-      "reason": "One failed gas admission check rejects the block even after an accepted prefix. Other EL validity checks remain external.",
-      "theorems": ["Etna.Design.Gas.block_rejects_overrun"]
+      "reason": "Gas admission failure rejects the whole block. An accepted replay retains the full signed transaction list in order with one receipt per transaction. Other EL checks remain external.",
+      "theorems": [
+        "Etna.Design.Gas.block_rejects_overrun",
+        "Etna.Design.Amsterdam.validated_payload"
+      ]
+    },
+    "CONS-3.4-13": {
+      "reason": "The RLP block item including the encoded header and every transaction byte string fits in 124,000 bytes. The header length is supplied. The list itself is excluded.",
+      "theorems": ["Etna.Design.Amsterdam.validated_payload"]
     },
     "CONS-3.4-5": {
       "reason": "An accepted decoded block start requires the uint48 generation decoded from extraData to equal the chain’s generation. Within one deployment, with keccak256 collision-free, a chain_id derived per appendix A determines the generation below 2^48 it came from; that the node derives it so is the stated premise ChainIdsFrom. Comparing with the Inbox’s generation remains external.",
@@ -338,6 +368,10 @@
     "ENC-A-10c": {
       "reason": "Bit s of missBitmap is bit s mod 8 of extraData byte 28 − s/8 for every seat s below 128.",
       "theorems": ["Etna.Design.PerBlockCommittee.encodeExtraData_missBit"]
+    },
+    "ENC-A-12": {
+      "reason": "The decoded block consists of the committed header and transaction sequence. The length counts both list prefixes and wraps each EIP-2718 transaction as a byte string. The header encoder and strict wire decoder remain external.",
+      "theorems": ["Etna.Design.Amsterdam.validated_payload"]
     },
     "ENC-A-29": {
       "reason": "For a fixed height, the three ABI words bind the EL and Comet hashes when both hashes fit. The byte tests use three-word preimages. Hash binding requires the separate Keccak assumptions.",
@@ -574,18 +608,23 @@
     "RECOV-8-20a": {
       "theorems": [
         "Etna.Design.Handover.powerChecks_minimum_size",
-        "Etna.Design.Handover.powerChecks_minimum_controllers"
+        "Etna.Design.Handover.powerChecks_minimum_controllers",
+        "Etna.Design.Handover.handover_checks",
+        "Etna.Design.Handover.freeze_until_commit_or_abandon"
       ],
-      "reason": "The final handover checks require at least four distinct controllers. Regressions cover penalties at consecutive multiples, release, the first fallback block’s parent miss and the two DAO observations. The coalition’s timing and the complete response plan remain outside the proof."
+      "reason": "The same freshness, authorization and freeze checks apply after a coalition incident. At least four controllers are required. Regressions cover penalties at consecutive multiples, release, the first fallback block’s parent miss and the two DAO observations. The coalition’s timing and the complete response plan remain outside the proof."
     },
     "RECOV-8-21": {
-      "reason": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While the landed anchors prove the sentinel, every landed height of the new generation is signed by that fallback key set, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. The sentinel in the anchors is a premise. The DAO power checks require at least four distinct controllers. Regressions check the current generation’s full store with and without a forfeiture, including a zero balance and a previous partial forfeiture. Availability, operator identity and execution of the governance actions are external.",
+      "reason": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While the landed anchors prove the sentinel, every landed height of the new generation is signed by that fallback key set, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. The sentinel in the anchors is a premise. Both DAO checks exclude unresolved authorizations and require a full store after the generation origin, every forfeiture and each seat-releasing raise. The freeze ends only with a candidate commit or a verified abandonment. Authorization history, readiness, controller identities and delivery are external. Private top-ups can still change the next candidate.",
       "theorems": [
         "Etna.Design.Land.reachable_recoverWithFallback",
         "Etna.Design.Land.recovered_run_signed_by_fallback",
         "Etna.Design.Land.recovery_lands_again",
         "Etna.Design.Handover.powerChecks_minimum_size",
-        "Etna.Design.Handover.powerChecks_minimum_controllers"
+        "Etna.Design.Handover.powerChecks_minimum_controllers",
+        "Etna.Design.Handover.handover_checks",
+        "Etna.Design.Handover.issue_requires_clear",
+        "Etna.Design.Handover.freeze_until_commit_or_abandon"
       ]
     },
     "RECOV-8-22": {
@@ -786,13 +825,15 @@
       "theorems": ["Etna.Design.L2Staking.execute_set_min_stake"]
     },
     "STAKE-4.1-40a": {
-      "reason": "Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact. The model starts at L2 execution.",
+      "reason": "Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact. The separate DAO policy blocks a second update while any earlier one is outstanding, regardless of route or execution ID. The contract still applies calls in execution order.",
       "theorems": [
         "Etna.Design.L2Staking.initialize_min_stake",
         "Etna.Design.L2Staking.execute_set_min_stake",
         "Etna.Design.L2Staking.set_min_stake_effects",
         "Etna.Design.L2Staking.reachable_min_stake",
-        "Etna.Design.L2Staking.set_min_stake_release_iff"
+        "Etna.Design.L2Staking.set_min_stake_release_iff",
+        "Etna.Design.Handover.handover_checks",
+        "Etna.Design.Handover.issue_requires_clear"
       ]
     },
     "STAKE-4.2-4": {

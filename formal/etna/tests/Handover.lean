@@ -10,46 +10,46 @@ private def observed (powers : List Nat) (store : Nat := 256) : Observation wher
     { height := store + 1, lastFullStoreHeight := store, totalStake := powers.sum,
       seats := powers.zipIdx.map (fun (p, i) ↦ some ⟨2, i, p⟩) ++
         List.replicate (128 - powers.length) none }
-  lastRelease := some 255
-  pending := false
   ready := fun _ ↦ true
   controller := id
+  authorizations := [⟨.forfeit, .landed 255 false⟩]
 
 private def six := observed [1, 1, 1, 1, 1, 1]
 private def offlineFirstTwo (key : Hash) : Bool := decide (2 ≤ key % limit256)
 
--- RECOV-8-21.j to 21.l. A release in the store block is too late for that store.
+-- RECOV-8-21.j to 21.l. A transaction in the store block is too late for that store.
 -- Two of eight keys can carry exactly one third of the recorded power.
 private def changed : Observation :=
   { observed [2, 2, 1, 1, 1, 1, 2, 2] 384 with ready := offlineFirstTwo }
 
-example : check rules 128 (some { six with lastRelease := some 256 }) = false ∧
+private def pendingUpdate : Authorization := ⟨.setMinStake, .outstanding⟩
+private def pendingForfeit : Authorization := ⟨.forfeit, .outstanding⟩
+private def stale : Observation := { six with authorizations := [⟨.forfeit, .landed 256 false⟩] }
+private def fresh : Observation := { stale with snapshot := (observed [1, 1, 1, 1, 1, 1] 384).snapshot }
+
+example : check rules 128 (some stale) = false ∧
+    check rules 128 (some { six with authorizations := [pendingUpdate] }) = false ∧
     check rules 128 (some six) = true ∧ check rules 128 (some changed) = false ∧
-    check rules 128 (some { six with pending := true }) = false ∧
     check rules 128 (some { six with controller := fun k ↦ (k % limit256) / 2 }) = false := by
   decide +kernel
-
--- A newer snapshot, a stale store, an outstanding message, missing evidence or a failed
--- scheduling check can each defer handover. A later full store passes both checks again.
-private def fresh : Observation := { observed [1, 1, 1, 1, 1, 1] 384 with lastRelease := some 256 }
 
 example : mayLowerThreshold rules 128 (some six) (some changed) = false ∧
     mayLowerThreshold rules 128 (some six) none = false ∧
     mayLowerThreshold rules 128 none (some six) = false ∧
-    mayLowerThreshold rules 128 (some { six with lastRelease := some 256 }) (some six) = false ∧
-    mayLowerThreshold rules 128 (some six) (some { six with lastRelease := some 257 }) = false ∧
-    mayLowerThreshold rules 128 (some { six with pending := true }) (some six) = false ∧
-    mayLowerThreshold rules 128 (some six) (some { six with pending := true }) = false ∧
-    mayLowerThreshold rules 128 (some fresh) (some { fresh with pending := true }) = false ∧
+    mayLowerThreshold rules 128 (some stale) (some six) = false ∧
+    mayLowerThreshold rules 128 (some fresh)
+      (some { fresh with authorizations := pendingForfeit :: fresh.authorizations }) = false ∧
     mayLowerThreshold rules 128 (some fresh) (some fresh) = true ∧
+    mayLowerThreshold rules 128 (some six)
+      (some { six with authorizations := [⟨.forfeit, .landed 257 false⟩] }) = false ∧
     mayLowerThreshold rules 128 (some six) (some { six with ready := fun k ↦ k != compressedKey 2 0 })
       = true := by decide +kernel
 
--- RECOV-8-21.p and 21.q. Without a release, the generation boundary still applies.
-private def unchanged : Observation := { six with lastRelease := none }
+-- RECOV-8-21.p and 21.q. Without a forfeiture, the generation boundary still applies.
+private def noForfeit : Observation := { six with authorizations := [] }
 
-example : check rules 256 (some unchanged) = false ∧
-    mayLowerThreshold rules 255 (some unchanged) (some unchanged) = true ∧
+example : check rules 256 (some noForfeit) = false ∧
+    mayLowerThreshold rules 255 (some noForfeit) (some noForfeit) = true ∧
     check rules 128 (some (observed [1, 1, 1])) = false ∧
     check rules 128 (some (observed [1, 1, 1, 1])) = true := by decide +kernel
 
@@ -153,39 +153,101 @@ example : nextMiss 1000000 21599 = some (990000 * 10^18, none) ∧
     nextMiss 1009800 43199 = some (999702 * 10^18, none) ∧
     nextMiss 2000000 64799 = some (1980000 * 10^18, none) := by decide +kernel
 
--- RECOV-8-21 checks the stored candidate. Four independent parties hold 30, 30, 30 and 20,
--- and one with 30 is offline. A raise to 30 in the block of the full store at 128 releases
--- the ready party with 20. The DAO takes the release height from the call's events.
-private def online (key : Hash) : Bool := key != compressedKey 2 1
+-- RECOV-8-21.s,t. A store at 128 precedes the transaction at 128, even after the
+-- snapshot stamp advances. Raising to exactly 20 is the control with no release.
+private def readiness (state : L2Staking.State) (history : List Authorization) : Observation where
+  snapshot := state.snapshot
+  authorizations := history
+  ready := fun key ↦ key != compressedKey 2 1
+  controller := id
 
-private def seen (state : L2Staking.State) (lastRelease : Option Nat) (pending : Bool) :
-    Observation := ⟨state.snapshot, lastRelease, pending, online, id⟩
-
--- Permits without the raise, with the raise outstanding at execution, after it without its
--- release height as the forfeiture-only check saw it, and after it with that height.
--- The store at 256 is fresh, but only 60 of its 90 units are ready. Its check fails and
--- the ready votes cannot commit.
-private def handoverAfterRaise : Option (Option Nat × List Bool × Bool × Nat × Nat × Bool) := do
-  let scheduled := initialStore config [30, 30, 30, 20]
-  let raised ← L2Staking.execute scheduled adapters ⟨128, 228, config.dao, false⟩
-    (.setMinStake (30 * unit))
-  let release := if raised.minStakeEvents.any (· matches .seatReleased ..) then some 128 else none
-  let before := L2Staking.onBlockStart raised.state 129 L2Staking.systemCaller 0 0 true
-  let stored := L2Staking.onBlockStart before 256 L2Staking.systemCaller 0 0 true
-  let permit := mayLowerThreshold rules 0 (some (seen scheduled none false))
-  let permits := [seen scheduled none false, seen scheduled none true, seen before none false,
-    seen before release false].map fun o ↦ permit (some o)
-  let target ← decision rules 256 (L2StakingProtocol.snapshotWords stored.snapshot)
+private def candidateCommit (stored : L2Staking.State) : Option (Nat × Nat × Bool) := do
+  let height := stored.snapshot.height
+  let target ← decision rules height (L2StakingProtocol.snapshotWords stored.snapshot)
     ⟨90 * unit, 0⟩ [compressedKey 2 6]
-  let voters := target.filter fun m ↦ online m.key
+  let voters := target.filter fun m ↦ (readiness stored []).ready m.key
   let blockId : PerBlockGuest.BlockId := ⟨7, 1, 8⟩
-  let votes := voters.map fun m ↦ ⟨m.key, 2, 258, 0, some blockId, 0, []⟩
-  let commit := PerBlockGuest.validCommit rules (fun _ _ ↦ true) "chain" 258 7 target
-    ⟨258, 0, blockId, votes⟩
-  return (release, permits, check rules 0 (some (seen stored release false)),
-    PerBlockGuest.votingPower voters, PerBlockGuest.votingPower target, commit)
+  let votes := voters.map fun m ↦ ⟨m.key, 2, height + 2, 0, some blockId, 0, []⟩
+  let commit := PerBlockGuest.validCommit rules (fun _ _ ↦ true) "chain" (height + 2) 7 target
+    ⟨height + 2, 0, blockId, votes⟩
+  return (PerBlockGuest.votingPower voters, PerBlockGuest.votingPower target, commit)
 
-example : handoverAfterRaise =
-    some (some 128, [true, false, true, false], false, 60, 90, false) := by decide +kernel
+private def handoverAfterRaise (minimum : Nat) :
+    Option (List Bool × Bool × Nat × Nat × Bool) := do
+  let prior := initialStore config [30, 30, 30, 20]
+  let raised ← L2Staking.execute prior adapters ⟨128, 228, config.dao, false⟩
+    (.setMinStake (minimum * unit))
+  let released := raised.minStakeEvents.any fun
+    | .seatReleased _ _ => true
+    | _ => false
+  let history : List Authorization := [⟨.setMinStake, .landed 128 released⟩]
+  let before := L2Staking.onBlockStart raised.state 129 L2Staking.systemCaller 0 0 true
+  guard (before.snapshot.height == 129 && before.snapshot.lastFullStoreHeight == 128)
+  let permit := mayLowerThreshold rules 0 (some (readiness prior []))
+  let pending := some (readiness prior [pendingUpdate])
+  let missing := some (readiness before [])
+  let reported := some (readiness before history)
+  let stored := L2Staking.onBlockStart before 256 L2Staking.systemCaller 0 0 true
+  let later := readiness stored history
+  let permits := [some (readiness prior []), pending, missing, reported].map permit
+  guard (check rules 0 (some (readiness raised.state history)) == !released)
+  return (permits, check rules 0 (some later), ← candidateCommit stored)
+
+-- The third verdict omits the landed update to reproduce the old observation.
+example : handoverAfterRaise 30 = some ([true, false, true, false], false, 60, 90, false) ∧
+    handoverAfterRaise 20 = some ([true, false, true, true], true, 80, 110, true) := by decide +kernel
+
+-- A top-up needs no DAO authorization. It has already executed by the second check,
+-- but it cannot change the recorded voting power until the next full store.
+private def handoverAfterTopUp (amount : Nat) : Option (Bool × Bool × Nat × Nat × Bool) := do
+  let first := initialStore config [30, 30, 30, 20]
+  let prior := L2Staking.onBlockStart first 256 L2Staking.systemCaller 0 0 true
+  let paid ← L2Staking.execute prior adapters ⟨256, 356, 1, false⟩ (.topUp 0 (amount * unit))
+  let finalCheck := L2Staking.onBlockStart paid.state 257 L2Staking.systemCaller 0 0 true
+  let allowed := mayLowerThreshold rules 0 (some (readiness first []))
+    (some (readiness finalCheck []))
+  let stored := L2Staking.onBlockStart finalCheck 384 L2Staking.systemCaller 0 0 true
+  return (allowed, check rules 0 (some (readiness stored [])), ← candidateCommit stored)
+
+example : handoverAfterTopUp 9 = some (true, true, 80, 119, true) ∧
+    handoverAfterTopUp 10 = some (true, false, 80, 120, false) := by decide +kernel
+
+private def settled : List Authorization :=
+  [⟨.forfeit, .landed 255 false⟩, ⟨.setMinStake, .landed 254 true⟩,
+   ⟨.setMinStake, .impossible⟩, ⟨.setMinStake, .landed 256 false⟩]
+private def current := some { six with authorizations := settled }
+private def step := advance rules 128
+
+-- A delayed execution-ID-zero update and a discarded, replayable update are both
+-- outstanding. A pending forfeiture alone does not serialize updates (STAKE-4.1-40a.y-aa).
+example : step .idle (.issue .setMinStake (pendingUpdate :: settled)) = none ∧
+    step .idle (.issue .setMinStake (settled ++ [pendingUpdate])) = none ∧
+    step .idle (.issue .setMinStake (pendingForfeit :: settled)) = some .idle ∧
+    step .idle (.issue .setMinStake settled) = some .idle := by decide +kernel
+
+-- RECOV-8-21.u,v. Both checks require resolution of every authorization of either kind.
+example : [pendingUpdate, pendingForfeit].all (fun pending ↦
+    let unresolved := some { six with authorizations := pending :: settled }
+    !mayLowerThreshold rules 128 unresolved current &&
+    !mayLowerThreshold rules 128 current unresolved) = true ∧
+    mayLowerThreshold rules 128 current current = true ∧
+    check rules 128 (some { six with authorizations :=
+      ⟨.setMinStake, .landed 257 true⟩ :: settled }) = false := by decide +kernel
+
+-- RECOV-8-21.w. A failed recheck does not authorize new messages. Until the first
+-- candidate commit, only an abandonment with all three confirmations lifts the freeze.
+example : step .idle (.schedule current) = some .scheduled ∧
+    step .scheduled (.execute none) = none ∧
+    step .scheduled (.issue .forfeit []) = none ∧
+    step .scheduled .candidateCommit = none ∧
+    step .scheduled (.execute current) = some .lowered ∧
+    step .lowered (.issue .setMinStake []) = none ∧
+    step .lowered (.issue .forfeit []) = none ∧
+    step .lowered (.abandon false true true) = none ∧
+    step .lowered (.abandon true false true) = none ∧
+    step .lowered (.abandon true true false) = none ∧
+    step .lowered (.abandon true true true) = some .idle ∧
+    step .scheduled (.abandon true true true) = some .idle ∧
+    step .lowered .candidateCommit = some .idle := by decide +kernel
 
 end Etna.HandoverRegression

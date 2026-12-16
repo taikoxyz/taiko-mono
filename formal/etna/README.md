@@ -2,7 +2,7 @@
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
 `ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[`ee42a0d5d`](https://github.com/taikoxyz/taiko-mono/commit/ee42a0d5df79e4c658473e354faf9448ac273fea).
+[#22527 at `ee42a0d5d`](https://github.com/taikoxyz/taiko-mono/commit/ee42a0d5df79e4c658473e354faf9448ac273fea).
 [`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
@@ -36,6 +36,22 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   recomputes the encoding vectors from the specification's text.
 
 ## Models
+
+- [`Amsterdam`](EtnaModel/Amsterdam.lean) validates a decoded block against an execution
+  replay starting at S + 1. The height and slot both equal the parent height plus one,
+  including after recovery. `validated_payload` binds the signed header and ordered transaction
+  bytes to the replay, with one receipt per transaction. The list sent to `newPayloadV5`
+  must match both the list returned by `getPayloadV6` and the canonical encoding of the
+  replay's accesses. Its hash must match the signed header. The 124,000-byte RLP block
+  limit includes the header and both list prefixes. Only the hash travels in the header.
+  The EL supplies the header length, transaction meters and execution results. Canonical
+  EIP-7928 encoding and counting, Keccak, strict decoding and Engine API calls are adapters.
+
+  `access_indices` places all block-start accesses at index zero and transaction i at i + 1.
+  The trace adds no treasury credit or request-queue calls. Explicit accesses still count.
+  The item bound is `gasLimit / 2000` across the whole block. In the [access-list tests](tests/Amsterdam.lean),
+  a 42,000-gas fixture admits 21 distinct accounts and rejects 22 even when staking reverts.
+  This fixture counts accounts only. It does not measure the worst-case system access list.
 
 - [`Gas`](EtnaModel/Gas.lean) checks each transaction against both remaining budgets.
   `block_rejects_overrun` rejects the whole block if either admission check fails anywhere.
@@ -181,14 +197,24 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   the latest candidate before scheduling and again before execution. Each check requires more than
   two thirds of the recorded power ready and less than one third under each party's control.
   [`powerChecks_minimum_controllers`](EtnaProofs/Handover.lean) proves that at least four
-  distinct parties are necessary even if each controls several keys. The adapter supplies
-  the latest relevant height on the current chain, pending authorizations, readiness and
-  common control. Unverified observations fail. The contract does not enforce this policy.
+  distinct parties are necessary even if each controls several keys. `handover_checks` proves
+  these requirements at both stages. The adapter supplies the latest snapshot, complete
+  authorization history on all routes, readiness and common control. Missing observations fail.
+  The contract does not enforce this policy.
+
+  `issue_requires_clear` prevents a second minimum update while an earlier one is outstanding.
+  Once scheduling succeeds, the DAO withholds new authorizations and sends neither kind of message.
+  A failed second check leaves this freeze in place. `freeze_until_commit_or_abandon` proves
+  that reaching idle requires a candidate commit or all three confirmations for abandonment.
+  To abandon, the DAO rules out all pending reductions, confirms the maximum threshold
+  is in effect and verifies that fallback keys are signing.
+  The model takes these confirmations as inputs.
   [Handover tests](tests/Handover.lean) cover both equalities, changes between checks, and
   seats released on opposite sides of a full store. A top-up can restore a seat while the
   candidate still falls short of the threshold. [Recovery tests](tests/Accountability.lean)
   compare two restarts that discard a slash above the checkpoint. Only the bond without a
   prior forfeiture can be forfeited on the new chain.
+
 - [`NodeRun`](EtnaModel/NodeRun.lean) models a node's run of one generation: the CometBFT genesis
   at the origin o, whose sets for o + 1 and o + 2 are the origin's fallback keys at power 1, then
   for each block H its block start on the parent's post-state and the update list
@@ -366,18 +392,44 @@ still permit an unbacked token withdrawal through the bridge.
 
 ## Minimum stake and handover
 
-- In the [handover regression](tests/Handover.lean) a raise releases a ready member of power
-  20. The old snapshot shows 80 of 110 ready. RECOV-8-21 rejects it even when the raise and
-  the full store share a block. The next store meets the stake threshold but fails both power
+- In the [handover regression](tests/Handover.lean) a raise releases a ready member with 20 units
+  of power. The old snapshot shows 80 of 110 ready. RECOV-8-21 rejects it even when the
+  raise and the full store share a block. The next store meets the stake threshold but fails both power
   checks. Exactly 60 of 90 ready cannot commit.
 - STAKE-4.1-40a allows one outstanding update across governance routes. The
   [L2 delegate](../../packages/protocol/contracts/layer2/governance/DelegateController.sol)
   accepts execution ID zero. The [ledger tests](tests/L2Staking.lean) show why the DAO must
-  serialize updates. Reversing two calls changes the final value. The model takes the status
-  of authorizations as input. It does not prove bridge delivery or DAO compliance.
+  serialize updates. Reversing two calls changes the final value. A delayed, retryable or
+  discarded but replayable call remains outstanding until a finalized landing covers execution
+  or the DAO proves execution impossible. The model assumes these facts. It does not prove
+  bridge delivery or DAO compliance.
 - A successful first block-start call resets misses (RECOV-8-59, LIMIT-12-36). The
   [restart case](tests/L2Staking.lean) shows a discarded raise executing again in that block
   and releasing a seat with zero misses and unchanged principal.
+
+### What can still change before handover?
+
+A top-up already visible on L2 can change voting power at the next full store. In
+[`handoverAfterTopUp`](tests/Handover.lean), four parties hold 30, 30, 30 and 20 units.
+The first validator is offline. Scheduling at height 128 and the final check at 257 both
+see 80 of 110 ready. The offline validator's owner has already topped up after the store at 256. No DAO authorization is outstanding and no seat changes hands.
+
+If the first anchor proving the lower threshold selects the snapshot at 384, adding nine
+units leaves 80 of 119 ready and the ready votes can commit at 386. Adding ten leaves
+exactly 80 of 120 ready and one party controls one third. Both checks would fail on that
+new snapshot. This is a decoded example of the membership risk in RECOV-8-21. Checking
+projected power from the live seats as well as the stored candidate could catch this case.
+It would not cover changes after the final check.
+
+Two points for the operating procedure remain open.
+
+- When restoring M after a deferred [Unzen switch](../../packages/protocol/docs/etna/SWITCH.md),
+  the [launch checklist](../../packages/protocol/docs/etna/ACCEPTANCE.md) mentions readiness
+  and concentration. Should it also require the full RECOV-8-21 procedure?
+- A retryable `setMinStake` can block both another update and handover. What evidence can
+  operators use to establish that an undeliverable message can never execute? The first
+  anchor move can make a message deliverable before it executes (STAKE-4.1-40a, vector
+  40a.x). LIMIT-12-34 describes both events as taking effect at the anchor move.
 
 ## Cut ABI and Keccak assumptions
 
@@ -401,8 +453,8 @@ are inputs to the Lean checks of the outer encoding.
 
 ## Coverage
 
-The clause inventory has 76 partial and 543 deferred clauses. The [rule map](reports/current-rule-coverage.md)
-has 88 partial, 27 supporting and 437 deferred binding rules. It also lists 45 deferred
+The clause inventory has 81 partial and 540 deferred clauses. The [rule map](reports/current-rule-coverage.md)
+has 95 partial, 27 supporting and 430 deferred binding rules. It also lists 45 deferred
 assumptions and limitations and 153 retired IDs. A partial edge covers only the stated
 property or constant. Supporting theorems provide checks that fail Rule P or lack a derivation.
 Every theorem cites a clause. The seven claims in `current-coverage.json` cover bitmap decoding,
@@ -413,7 +465,7 @@ and staking ledger invariants.
 
 `review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
 model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use
-(1,071 at this revision), excluding proofs. `python3 scripts/review_surface.py --check` fails if the
+(1,210 at this revision), excluding proofs. `python3 scripts/review_surface.py --check` fails if the
 lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
 `pull_request_target` and compares the lock and the gate files between the merge base and the
 pull request head. Any difference fails the job until a reviewer applies the

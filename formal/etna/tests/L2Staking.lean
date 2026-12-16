@@ -356,7 +356,7 @@ example :
     execute blocked auth (atBlock 20 3) (.register keyC 27 3) = none ∧
     (balance paid 0, seatOfBond paid 0) = (some 12, none) := by decide +kernel
 
--- RECOV-8-59.k. The old generation executes the raise at c+1. Restart from c = 20.
+-- RECOV-8-59.k,l. The old generation executes the raise at c+1. Restart from c = 20.
 example :
     let discarded := runCalls auth firstMiss
       [(21, .blockStart 2 0 true), (21, .transaction 121 config.dao (.setMinStake 27))]
@@ -365,6 +365,8 @@ example :
     let kept := onBlockStart raised 21 systemCaller 3 0 true
     (discarded.minStake, seatOfBond discarded 0) = (27, none) ∧
     (restart.minStake, seatOfBond restart 0, misses restart 0) = (10, some 0, some 0) ∧
+    (bondAt replayed 0).map Bond.exitHeight = some noExit ∧
+    replayed.snapshot = restart.snapshot ∧
     (seatOfBond replayed 0, balance replayed 0, replayed.snapshot.totalStake) =
       (none, some 11, 38) ∧
     (kept.minStake, seatOfBond kept 0, kept.snapshot.totalStake) = (27, none, 27) := by

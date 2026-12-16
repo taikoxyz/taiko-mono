@@ -1,5 +1,6 @@
 import EtnaProofs.L2Staking
 import EtnaProofs.Gas
+import EtnaProofs.Amsterdam
 import EtnaProofs.PerBlockCommittee
 import EtnaProofs.Encoding
 import EtnaProofs.PerBlockGuest

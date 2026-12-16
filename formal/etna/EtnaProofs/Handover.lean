@@ -67,4 +67,98 @@ theorem powerChecks_minimum_size {members : List Member} {ready : Hash → Bool}
     (fun _ ↦ List.mem_map)
   simpa only [List.length_map] using bound
 
+/-- At both checks the full store postdates the generation origin and every relevant
+effect on this chain. The latest candidate needs at least four independent controllers. -/
+theorem handover_checks {rules : Rules} {origin : Nat} {scheduling execution : Option Observation}
+    (allowed : mayLowerThreshold rules origin scheduling execution = true)
+    {atCheck : Option Observation} (which : atCheck = scheduling ∨ atCheck = execution) :
+    atCheck.isSome = true ∧ ∀ o, atCheck = some o →
+      origin < o.snapshot.lastFullStoreHeight ∧
+      (∀ a ∈ o.authorizations, a.status ≠ .outstanding ∧
+        ∀ h released, a.status = .landed h released → (a.kind = .forfeit ∨ released = true) →
+          h < o.snapshot.lastFullStoreHeight) ∧
+      ∃ members, candidateMembers rules (L2StakingProtocol.snapshotWords o.snapshot).seats = some members ∧
+      2 * votingPower members < 3 * votingPower (members.filter fun m ↦ o.ready m.key) ∧
+      (∀ m ∈ members, 3 * votingPower (members.filter fun n ↦
+        o.controller n.key == o.controller m.key) < votingPower members) ∧
+      4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length := by
+  have accepted : check rules origin atCheck = true := by
+    cases h : check rules origin scheduling <;> cases k : check rules origin execution <;>
+      simp [mayLowerThreshold, advance, h, k] at allowed
+    rcases which with rfl | rfl <;> assumption
+  cases atCheck with
+  | none => contradiction
+  | some o =>
+    refine ⟨rfl, ?_⟩
+    rintro _ equality
+    cases equality
+    simp only [check, Option.any_some, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
+      at accepted
+    obtain ⟨⟨fresh, history⟩, candidate⟩ := accepted
+    cases read : candidateMembers rules (L2StakingProtocol.snapshotWords o.snapshot).seats with
+    | none => simp [read] at candidate
+    | some members =>
+      rw [read, Option.any_some] at candidate
+      have parties := powerChecks_minimum_controllers candidate
+      simp only [powerChecks, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at candidate
+      refine ⟨fresh, ?_, members, rfl, candidate.1, candidate.2, parties⟩
+      intro a ha
+      have ok := history a ha
+      constructor
+      · intro pending
+        simp [Authorization.reflected, pending] at ok
+      · intro h released landed effect
+        rcases effect with isForfeit | rfl
+        · simpa [Authorization.reflected, landed, isForfeit] using ok
+        · simpa [Authorization.reflected, landed] using ok
+
+/-- A new update cannot pass while any earlier update remains outstanding, even when
+other authorizations have settled. The freeze applies to forfeitures too. -/
+theorem issue_requires_clear {rules : Rules} {origin : Nat} {phase next : Phase}
+    {kind : Kind} {earlier : List Authorization}
+    (allowed : advance rules origin phase (.issue kind earlier) = some next) :
+    phase = .idle ∧ next = .idle ∧
+    (kind = .setMinStake → ∀ a ∈ earlier, a.kind = .setMinStake → a.status ≠ .outstanding) := by
+  simp only [advance] at allowed
+  split at allowed
+  next ok =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at ok
+    refine ⟨ok.1, (Option.some.inj allowed).symm, ?_⟩
+    intro update a ha same pending
+    have clear := ok.2
+    simp [update, List.all_eq_true] at clear
+    simpa [same, pending] using clear a ha
+  next => contradiction
+
+/-- Once scheduling succeeds, even a sequence of successful actions cannot reopen
+issuance without a candidate commit or all three facts needed for abandonment. -/
+theorem freeze_until_commit_or_abandon {rules : Rules} {origin : Nat} {phase : Phase}
+    {actions : List Action} (locked : phase ≠ .idle)
+    (done : actions.foldlM (advance rules origin) phase = some .idle) :
+    .candidateCommit ∈ actions ∨ .abandon true true true ∈ actions := by
+  induction actions generalizing phase with
+  | nil =>
+    change some phase = some Phase.idle at done
+    exact False.elim (locked (Option.some.inj done))
+  | cons action rest ih =>
+    rw [List.foldlM_cons] at done
+    cases step : advance rules origin phase action with
+    | none => simp [step] at done
+    | some next =>
+      simp only [step, Option.bind_eq_bind, Option.bind_some] at done
+      by_cases still : next ≠ .idle
+      · rcases ih still done with commit | abort
+        · exact Or.inl (List.mem_cons_of_mem _ commit)
+        · exact Or.inr (List.mem_cons_of_mem _ abort)
+      · have idle := Decidable.of_not_not still
+        subst next
+        cases action with
+        | candidateCommit => exact Or.inl List.mem_cons_self
+        | abandon clear maximum fallback =>
+          simp [advance] at step
+          obtain ⟨_, rfl, rfl, rfl⟩ := step
+          exact Or.inr List.mem_cons_self
+        | issue kind earlier => exact False.elim (locked (issue_requires_clear step).1)
+        | _ => simp [advance] at step
+
 end Etna.Design.Handover

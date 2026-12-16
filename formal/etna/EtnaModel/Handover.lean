@@ -7,16 +7,38 @@ namespace Etna.Design.Handover
 open PerBlockCommittee
 open PerBlockGuest (votingPower)
 
-/-- The adapter supplies the latest stored snapshot and verified information for each key.
-`lastRelease` is the height of the latest forfeiture or seat-releasing `setMinStake`, if any.
-`pending` holds while any `forfeit` or `setMinStake` message is outstanding, including a
-delayed or retriable one. The model assumes the DAO pauses both messages during handover.
+inductive Kind where
+  | setMinStake
+  | forfeit
+  deriving DecidableEq
+
+/-- Until a finalized landing covers execution or execution becomes provably impossible,
+even a retry or an execution discarded by recovery is outstanding (STAKE-4.1-40a). -/
+inductive Status where
+  | outstanding
+  | landed (height : Nat) (releasedSeat : Bool)
+  | impossible
+  deriving DecidableEq
+
+structure Authorization where
+  kind : Kind
+  status : Status
+
+/-- Full stores precede transactions. Every forfeiture requires a later store, even
+a forfeiture of a bond that no longer held a seat. -/
+def Authorization.reflected (store : Nat) (a : Authorization) : Bool :=
+  match a.status with
+  | .outstanding => false
+  | .impossible => true
+  | .landed h released => (a.kind == .setMinStake && !released) || decide (h < store)
+
+/-- The adapter supplies the latest stored snapshot, the complete authorization history
+across all delivery routes (including execution ID zero) and verified information for each key.
 Ready means online, synced to this generation and able to sign through a guarded signer.
 An unverifiable observation is represented by none at the call site. -/
 structure Observation where
   snapshot : L2Staking.Snapshot
-  lastRelease : Option Nat
-  pending : Bool
+  authorizations : List Authorization
   ready : Hash → Bool
   controller : Hash → Nat
 
@@ -27,16 +49,46 @@ def powerChecks (members : List Member) (ready : Hash → Bool) (controller : Ha
     let controlled := members.filter fun n ↦ controller n.key == controller m.key
     decide (3 * votingPower controlled < total)
 
-/-- The full store precedes any `forfeit` or `setMinStake` transaction in its block. -/
 def check (rules : Rules) (originHeight : Nat) (observation : Option Observation) : Bool :=
   observation.any fun o ↦
     let store := o.snapshot.lastFullStoreHeight
-    !o.pending && decide (originHeight < store) && o.lastRelease.all (fun h ↦ decide (h < store)) &&
+    decide (originHeight < store) && o.authorizations.all (Authorization.reflected store) &&
       (candidateMembers rules (L2StakingProtocol.snapshotWords o.snapshot).seats).any
         (fun members ↦ powerChecks members o.ready o.controller)
 
+inductive Phase where
+  | idle
+  | scheduled
+  | lowered
+  deriving DecidableEq
+
+inductive Action where
+  | schedule (observation : Option Observation)
+  | execute (observation : Option Observation)
+  | issue (kind : Kind) (earlier : List Authorization)
+  | candidateCommit
+  | abandon (reductionRuledOut maximumInEffect fallbackSigning : Bool)
+
+/-- `issue` checks either authorization or dispatch of a new call against all earlier
+authorizations. Rejected actions do not advance the DAO's phase. In particular a failed
+second check leaves the freeze in effect. -/
+def advance (rules : Rules) (originHeight : Nat) (phase : Phase) : Action → Option Phase
+  | .schedule o =>
+      if phase == .idle && check rules originHeight o then some .scheduled else none
+  | .execute o =>
+      if phase == .scheduled && check rules originHeight o then some .lowered else none
+  | .issue kind earlier =>
+      if phase == .idle && (kind == .forfeit ||
+          earlier.all fun a ↦ a.kind != .setMinStake || a.status != .outstanding) then
+        some .idle
+      else none
+  | .candidateCommit => if phase == .lowered then some .idle else none
+  | .abandon clear maximum fallback =>
+      if phase != .idle && clear && maximum && fallback then some .idle else none
+
 def mayLowerThreshold (rules : Rules) (originHeight : Nat)
     (scheduling execution : Option Observation) : Bool :=
-  check rules originHeight scheduling && check rules originHeight execution
+  let step := advance rules originHeight
+  ((step .idle (.schedule scheduling)).bind fun phase ↦ step phase (.execute execution)).isSome
 
 end Etna.Design.Handover
