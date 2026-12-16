@@ -2,7 +2,7 @@
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
 `ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[#22527 at `74678ae3f`](https://github.com/taikoxyz/taiko-mono/commit/74678ae3fd61ea05c0be04912071ae7295777acf).
+[#22527 at `7a92e47cd`](https://github.com/taikoxyz/taiko-mono/commit/7a92e47cd3ab9a7d7937449921c0259de44eeb38).
 [`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
@@ -205,10 +205,13 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   The contract does not enforce this policy.
 
   `issue_requires_clear` prevents a second minimum update while an earlier one is outstanding.
-  For a raise, `applyMinimum` and `buildSnapshot` project the seats that would remain at the
-  latest committed block. Those seats must pass both power checks unless the maximum threshold
-  is already in effect and the fallback keys are signing. The DAO checks before authorization,
-  dispatch and retry. The model takes the threshold and signing confirmations as inputs.
+  For raises and forfeitures, the DAO checks each batch before authorization, dispatch
+  and retry. The adapter groups decoded calls by atomic delivery. Starting from the latest
+  committed state, `projections` applies the calls in each batch in order. `Request.allowed`
+  checks the resulting seats after each delivery, including partial delivery of pending messages.
+  This reference model assumes complete inputs and enumerates every delivery order.
+  That conservative enumeration has factorial cost in the number of independent batches.
+  Only a confirmed maximum threshold with fallback keys signing can waive the power checks.
   [`raise_execution_power`](EtnaProofs/Handover.lean) connects this check to a successful
   staking call on the same state. Outside the fallback exception, the remaining seats meet
   both power bounds with at least four distinct controllers. The result depends on the
@@ -435,10 +438,11 @@ In [`combinedRelease`](tests/Handover.lean), five independent parties have power
 against the same pre-batch state. After both calls, the next full store meets the operating
 threshold of 90 but only 60 of 90 are ready. The selected candidate cannot commit.
 
-This example assumes separate assessments under STAKE-4.1-40a and FORF-4.4-20.
-Checking the raise on the state after the forfeiture rejects it. The result concerns
-decoded staking calls. The model does not prove message delivery or require a relayer
-to perform the DAO's pre-retry check.
+The DAO rejects both call orders, including a raise with a pending forfeiture and
+the reverse. Two independent forfeitures can leave 90 of 140 ready between deliveries
+even though the atomic pair passes with 90 of 120 ready. A full store cannot observe
+an intermediate state within one transaction. The model does not prove message delivery
+or enforce the checks on relayers.
 
 ### What can still change before handover?
 
@@ -477,7 +481,7 @@ are inputs to the Lean checks of the outer encoding.
 ## Coverage
 
 The clause inventory has 81 partial and 541 deferred clauses. The [rule map](reports/current-rule-coverage.md)
-has 95 partial, 27 supporting and 430 deferred binding rules. It also lists 45 deferred
+has 95 partial, 28 supporting and 429 deferred binding rules. It also lists 45 deferred
 assumptions and limitations and 153 retired IDs. A partial edge covers only the stated
 property or constant. Supporting theorems provide checks that fail Rule P or lack a derivation.
 Every theorem cites a clause. The seven claims in `current-coverage.json` cover bitmap decoding,

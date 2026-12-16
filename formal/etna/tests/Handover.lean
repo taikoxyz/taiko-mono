@@ -22,7 +22,7 @@ private def observed (powers : List Nat) (store : Nat := 256) : Observation wher
     store L2Staking.systemCaller 0 0 true
   ready := fun _ ↦ true
   controller := id
-  authorizations := [⟨.forfeit, [.landed 255 false], true⟩]
+  authorizations := [⟨[.forfeit 3], [.landed 255 false], true⟩]
 
 private def six := observed [1, 1, 1, 1, 1, 1]
 private def offlineFirstTwo (key : Hash) : Bool := decide (2 < key % limit256)
@@ -32,10 +32,10 @@ private def offlineFirstTwo (key : Hash) : Bool := decide (2 < key % limit256)
 private def changed : Observation :=
   { observed [2, 2, 1, 1, 1, 1, 2, 2] 384 with ready := offlineFirstTwo }
 
-private def pendingUpdate : Authorization := ⟨.setMinStake, [.outstanding], true⟩
-private def pendingForfeit : Authorization := ⟨.forfeit, [.outstanding], true⟩
+private def pendingUpdate : Authorization := ⟨[.setMinStake (25 * unit)], [.outstanding], true⟩
+private def pendingForfeit : Authorization := ⟨[.forfeit 3], [.outstanding], true⟩
 private def stale : Observation :=
-  { six with authorizations := [⟨.forfeit, [.landed 256 false], true⟩] }
+  { six with authorizations := [⟨[.forfeit 3], [.landed 256 false], true⟩] }
 private def fresh : Observation := { observed [1, 1, 1, 1, 1, 1] 384 with authorizations := stale.authorizations }
 
 example : check rules 128 (some stale) = false ∧
@@ -52,7 +52,7 @@ example : mayLowerThreshold rules 128 (some six) (some changed) = false ∧
       (some { fresh with authorizations := pendingForfeit :: fresh.authorizations }) = false ∧
     mayLowerThreshold rules 128 (some fresh) (some fresh) = true ∧
     mayLowerThreshold rules 128 (some six)
-      (some { six with authorizations := [⟨.forfeit, [.landed 257 false], true⟩] }) = false ∧
+      (some { six with authorizations := [⟨[.forfeit 3], [.landed 257 false], true⟩] }) = false ∧
     mayLowerThreshold rules 128 (some six) (some { six with ready := fun k ↦ k != compressedKey 2 1 })
       = true := by decide +kernel
 
@@ -180,7 +180,7 @@ private def handoverAfterRaise (minimum : Nat) :
   let released := raised.minStakeEvents.any fun
     | .seatReleased _ _ => true
     | _ => false
-  let history : List Authorization := [⟨.setMinStake, [.landed 128 released], true⟩]
+  let history : List Authorization := [⟨[.setMinStake (minimum * unit)], [.landed 128 released], true⟩]
   let before := L2Staking.onBlockStart raised.state 129 L2Staking.systemCaller 0 0 true
   guard (before.snapshot.height == 129 && before.snapshot.lastFullStoreHeight == 128)
   let permit := mayLowerThreshold rules 0 (some (readiness prior []))
@@ -282,13 +282,16 @@ private def fractionalPower : Option (Bool × Bool) := do
 example : fractionalPower = some (false, true) := by decide +kernel
 
 private def settled : List Authorization :=
-  [⟨.forfeit, [.landed 255 false], true⟩, ⟨.setMinStake, [.landed 254 true], true⟩,
-   ⟨.setMinStake, [.impossible], true⟩, ⟨.setMinStake, [.landed 256 false], true⟩]
+  [⟨[.forfeit 3], [.landed 255 false], true⟩, ⟨[.setMinStake (25 * unit)], [.landed 254 true], true⟩,
+   ⟨[.setMinStake (25 * unit)], [.impossible], true⟩, ⟨[.setMinStake (25 * unit)], [.landed 256 false], true⟩]
 private def current := some { six with authorizations := settled }
 private def step := advance rules 128
 
+private def issue (o : Observation) (calls : List Change) : Action :=
+  .issue ⟨calls, o, false, false⟩
+
 private def update (earlier : List Authorization) : Action :=
-  .issue (.setMinStake unit { six with authorizations := earlier } false false)
+  issue { six with authorizations := earlier } [.setMinStake unit]
 
 -- A pending forfeiture alone does not serialize updates (STAKE-4.1-40a.y-aa).
 example : step .idle (update (pendingUpdate :: settled)) = none ∧
@@ -300,51 +303,72 @@ example : step .idle (update (pendingUpdate :: settled)) = none ∧
 -- still has 80/110 ready, but only 60/90 would remain after raising to 30.
 private def beforeRaise := readiness (initialStore config [30, 30, 30, 20]) []
 
-example : step .idle (.issue (.setMinStake (20 * unit) beforeRaise false false)) = some .idle ∧
-    step .idle (.issue (.setMinStake (30 * unit) beforeRaise false false)) = none ∧
-    step .idle (.issue (.setMinStake (30 * unit) { beforeRaise with ready := fun _ ↦ true }
-      false false)) = none := by decide +kernel
+example : step .idle (issue beforeRaise [.setMinStake (20 * unit)]) = some .idle ∧
+    step .idle (issue beforeRaise [.setMinStake (30 * unit)]) = none ∧
+    step .idle (issue { beforeRaise with ready := fun _ ↦ true }
+      [.setMinStake (30 * unit)]) = none := by decide +kernel
 
 private def forced (o : Observation) (maximum fallback : Bool) : Action :=
-  .issue (.setMinStake (30 * unit) o maximum fallback)
+  .issue ⟨[.setMinStake (30 * unit)], o, maximum, fallback⟩
 
 example : step .idle (forced beforeRaise true false) = none ∧
     step .idle (forced beforeRaise false true) = none ∧
     step .idle (forced beforeRaise true true) = some .idle ∧
     step .idle (forced { beforeRaise with authorizations := [pendingUpdate] } true true) = none ∧
     step .idle (forced { beforeRaise with authorizations :=
-      [⟨.setMinStake, [], false⟩] } true true) = none ∧
+      [⟨[.setMinStake (25 * unit)], [], false⟩] } true true) = none ∧
     step .scheduled (forced beforeRaise true true) = none := by decide +kernel
 
 -- STAKE-4.1-40a.ai. The same raise fails on retry when a second signer goes offline.
 example :
     let o := readiness (initialStore config (List.replicate 6 20)) []
     let retry := { o with ready := fun k ↦ o.ready k && k != compressedKey 2 2 }
-    step .idle (.issue (.setMinStake (20 * unit) o false false)) = some .idle ∧
-    step .idle (.issue (.setMinStake (20 * unit) retry false false)) = none ∧
-    step .idle (.issue (.setMinStake (9 * unit) retry false false)) = some .idle := by decide +kernel
+    step .idle (issue o [.setMinStake (20 * unit)]) = some .idle ∧
+    step .idle (issue retry [.setMinStake (20 * unit)]) = none ∧
+    step .idle (issue retry [.setMinStake (9 * unit)]) = some .idle := by decide +kernel
 
--- STAKE-4.1-40a and FORF-4.4-20. Separate checks on the same pre-batch
--- state miss the combined effect of forfeiting the 25 and releasing the 20.
+-- STAKE-4.1-40a.aj to 40a.al and FORF-4.4-20.f. Force the rejected batch through the
+-- ledger to check what a full store would select.
 private def combinedRelease : Option ((Nat × Nat) × (Nat × Nat) × Nat × Nat × Bool) := do
   let s := initialStore config [30, 30, 30, 25, 20]
-  let o := readiness s [pendingForfeit]
+  let o := readiness s []
   let power := fun (ms : List Member) ↦
     (PerBlockGuest.votingPower (ms.filter fun m ↦ o.ready m.key), PerBlockGuest.votingPower ms)
-  let raise := fun observed ↦ step .idle (.issue (.setMinStake (25 * unit) observed false false))
-  let projected := afterMinimum o (25 * unit)
+  let raise := Change.setMinStake (25 * unit)
+  let take := Change.forfeit 3
+  let permit := fun obs calls ↦ (step .idle (issue obs calls)).isSome
+  guard (permit o [raise] && permit o [take])
+  guard (!permit o [raise, take] && !permit o [take, raise])
+  guard (!permit (readiness s [pendingForfeit]) [raise])
+  guard (!permit (readiness s [pendingUpdate]) [take])
+  guard (permit (readiness s [⟨[take], [.impossible], true⟩]) [raise])
+  guard ((step .idle (.issue ⟨[take, raise], o, true, true⟩)).isSome)
+  let projected := L2Staking.buildSnapshot (project s raise) 129
   let raiseOnly ← candidateMembers rules (L2StakingProtocol.snapshotWords projected).seats
-  guard ((raise o).isSome)
   let ctx : L2Staking.Context := ⟨129, 229, config.dao, false⟩
   let forfeited ← L2Staking.execute s adapters ctx (.forfeit 3 777 300)
   let live := L2Staking.buildSnapshot forfeited.state 129
   let remaining ← candidateMembers rules (L2StakingProtocol.snapshotWords live).seats
-  guard (powerChecks remaining o.ready o.controller && (raise (readiness forfeited.state [])).isNone)
+  guard (powerChecks remaining o.ready o.controller && !permit (readiness forfeited.state []) [raise])
   let raised ← L2Staking.execute forfeited.state adapters ctx (.setMinStake (25 * unit))
   let next := L2Staking.onBlockStart raised.state 256 L2Staking.systemCaller 0 0 true
   return (power raiseOnly, power remaining, ← candidateCommit next)
 
 example : combinedRelease = some ((85, 115), (80, 110), 60, 90, false) := by decide +kernel
+
+-- FORF-4.4-20.g,h. A store between messages can see 90/140 ready. The atomic
+-- batch leaves 90/120 ready and never exposes the intermediate state.
+example :
+    let initial := initialStore config [30, 30, 30, 30, 20, 20]
+    let o := { readiness initial [] with
+      ready := fun k ↦ k != compressedKey 2 1 && k != compressedKey 2 6 }
+    let pending := { o with authorizations := [⟨[.forfeit 4], [.outstanding], true⟩] }
+    let compatible := { o with authorizations := [⟨[.forfeit 5], [.outstanding], true⟩] }
+    step .idle (issue compatible [.setMinStake (20 * unit)]) = some .idle ∧
+    step .idle (issue o [.forfeit 4, .forfeit 5]) = some .idle ∧
+    step .idle (issue o [.forfeit 5]) = some .idle ∧
+    step .idle (issue pending [.forfeit 5]) = none ∧
+    step .idle (issue o [.forfeit 4]) = none := by decide +kernel
 
 -- RECOV-8-21.u,v. Both checks require resolution of every authorization of either kind.
 example : [pendingUpdate, pendingForfeit].all (fun pending ↦
@@ -353,12 +377,12 @@ example : [pendingUpdate, pendingForfeit].all (fun pending ↦
     !mayLowerThreshold rules 128 current unresolved) = true ∧
     mayLowerThreshold rules 128 current current = true ∧
     check rules 128 (some { six with authorizations :=
-      ⟨.setMinStake, [.landed 257 true], true⟩ :: settled }) = false := by decide +kernel
+      ⟨[.setMinStake (25 * unit)], [.landed 257 true], true⟩ :: settled }) = false := by decide +kernel
 
 -- STAKE-4.1-40a.ab–ad and RECOV-8-21.ac. The switch was deferred at S = 128.
 -- A successful retry can clear issuance while handover still needs a newer store.
 private def routeChecks (routes : List Status) (closed : Bool) : Bool × Bool × Bool :=
-  let history : List Authorization := [⟨.setMinStake, routes, closed⟩]
+  let history : List Authorization := [⟨[.setMinStake (25 * unit)], routes, closed⟩]
   let snapshot := some { six with authorizations := history }
   let issue := (step .idle (update history)).isSome
   (issue, mayLowerThreshold rules 128 snapshot current,
@@ -380,11 +404,11 @@ example :
 -- candidate commit, only an abandonment with all three confirmations lifts the freeze.
 example : step .idle (.schedule current) = some .scheduled ∧
     step .scheduled (.execute none) = none ∧
-    step .scheduled (.issue .forfeit) = none ∧
+    step .scheduled (issue six [.forfeit 3]) = none ∧
     step .scheduled .candidateCommit = none ∧
     step .scheduled (.execute current) = some .lowered ∧
     step .lowered (update []) = none ∧
-    step .lowered (.issue .forfeit) = none ∧
+    step .lowered (issue six [.forfeit 3]) = none ∧
     step .lowered (.abandon false true true) = none ∧
     step .lowered (.abandon true false true) = none ∧
     step .lowered (.abandon true true false) = none ∧

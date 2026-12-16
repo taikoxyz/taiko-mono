@@ -4,32 +4,32 @@
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
     "revision": "2026-12-16",
-    "commit": "74678ae3fd61ea05c0be04912071ae7295777acf",
-    "sha256": "2b84d01d96446db37b043bd63057a42ff7ce34110976a45e160a57126d8612d5"
+    "commit": "7a92e47cd3ab9a7d7937449921c0259de44eeb38",
+    "sha256": "60771b24b27ae083bbfaf22f3a2a5e980de8fac7f261430d76338944d4c30f51"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
     "revision": "2026-12-16",
-    "commit": "74678ae3fd61ea05c0be04912071ae7295777acf",
-    "sha256": "6960d02bbfbd0b94e32f3dae5d5f20a2ba9eb8b0e01fddb11de17b019c904a12"
+    "commit": "7a92e47cd3ab9a7d7937449921c0259de44eeb38",
+    "sha256": "ade9647ac615278fdd2e9aed0e4fa2fa1b09da28eb5720a6a17205cbd8109e61"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
     "revision": "2026-12-16",
-    "commit": "74678ae3fd61ea05c0be04912071ae7295777acf",
+    "commit": "7a92e47cd3ab9a7d7937449921c0259de44eeb38",
     "sha256": "2934587b2cd29d9a6f00f54c8f2ae5786f9034cdda39bb916801e9f0106a1969"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
     "revision": "2026-12-16",
-    "commit": "74678ae3fd61ea05c0be04912071ae7295777acf",
+    "commit": "7a92e47cd3ab9a7d7937449921c0259de44eeb38",
     "sha256": "f175f607d800811668bce2befe43057c4850def01abd4be9f72ebd58db3ae068"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
     "revision": "2026-12-16",
-    "commit": "74678ae3fd61ea05c0be04912071ae7295777acf",
-    "sha256": "c7e3c10d2067358d487b2771f5f31089c8020feb2a5a1c56980aab88ef03ea2b"
+    "commit": "7a92e47cd3ab9a7d7937449921c0259de44eeb38",
+    "sha256": "b345ee29b29a13442676e717fe7604c8a1cca67e34aa2c939f7bc1ad78906eed"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
@@ -149,7 +149,7 @@
         "CURRENT_EN-eb984017a8768d9a": [
           "Etna.Design.L2Staking.reachable_snapshot_power"
         ],
-        "CURRENT_EN-a030fbf567f34660": [
+        "CURRENT_EN-0e8c410627cada1b": [
           "Etna.Design.L2Staking.reachable_min_stake",
           "Etna.Design.L2Staking.set_min_stake_release_iff"
         ]
@@ -433,6 +433,10 @@
     "FORF-4.4-12": {
       "reason": "Along any modeled call from a reachable ledger the forfeiture flag is never reset, by withdrawal or otherwise. The verifier-failure rollback and governance recovery are not modeled.",
       "theorems": ["Etna.Design.L2Staking.reachable_call_bond_step"]
+    },
+    "FORF-4.4-20": {
+      "reason": "Outside confirmed forced fallback, issuing a forfeiture requires both power checks on every projected outcome of the proposed and outstanding batches. The adapter supplies the complete atomic call groups. Delivery and ordering before withdrawal remain external.",
+      "theorems": ["Etna.Design.Handover.issue_requires_clear"]
     },
     "FORF-4.4-21": {
       "reason": "Over calls from the empty ledger at heights below 2^48 − 1 a forfeited bond has an exit and never holds a seat again. At height 2^48 − 1 the exit min(no exit, height) is the no-exit value, and a regression reseats the forfeited bond with a top-up in that block. Recovery is not modeled.",
@@ -825,7 +829,7 @@
       "theorems": ["Etna.Design.L2Staking.execute_set_min_stake"]
     },
     "STAKE-4.1-40a": {
-      "reason": "Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact. The DAO cannot issue another update while an earlier message on any route remains outstanding or an earlier authorization permits fresh dispatch. This includes execution ID zero. Finality, permanent invalidation and the completeness of the history are external premises. A raise must pass both power checks on the seats that would remain unless the maximum threshold is in effect and fallback is signing. A successful raise on that same state satisfies the projected bounds outside the exception. Separate checks do not establish the combined effect of a batch. The contract applies calls in execution order.",
+      "reason": "Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact. The DAO cannot issue another update while an earlier message on any route remains outstanding or an earlier authorization permits fresh dispatch. This includes execution ID zero. Finality, permanent invalidation and the completeness of the history are external premises. A raise requires both power checks on every projected outcome across proposed and outstanding batches unless the maximum threshold is in effect and fallback is signing. A successful raise on that same state satisfies the projected bounds outside the exception. The contract applies calls in execution order.",
       "theorems": [
         "Etna.Design.L2Staking.initialize_min_stake",
         "Etna.Design.L2Staking.execute_set_min_stake",

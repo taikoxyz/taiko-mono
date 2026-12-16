@@ -92,7 +92,7 @@ theorem handover_checks {rules : Rules} {origin : Nat} {scheduling execution : O
     atCheck.isSome = true ∧ ∀ o, atCheck = some o →
       origin < o.state.snapshot.lastFullStoreHeight ∧
       (∀ a ∈ o.authorizations, a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes ∧
-        ∀ h released, .landed h released ∈ a.routes → (a.kind = .forfeit ∨ released = true) →
+        ∀ h released, .landed h released ∈ a.routes → (a.calls.all Change.isUpdate = false ∨ released = true) →
           h < o.state.snapshot.lastFullStoreHeight) ∧
       ∀ snapshot ∈ [o.state.snapshot, L2Staking.buildSnapshot o.state o.state.snapshot.height],
       ∃ members, candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧
@@ -126,30 +126,32 @@ theorem handover_checks {rules : Rules} {origin : Nat} {scheduling execution : O
     · intro snapshot hs
       exact passes_power (candidates snapshot hs)
 
-/-- Forced fallback can waive the power checks for a raise, but never the freeze
-or the exclusion of outstanding updates. -/
+/-- Forced fallback can waive the power checks for a raise or forfeiture. The freeze
+and the exclusion of outstanding updates still apply. -/
 theorem issue_requires_clear {rules : Rules} {origin : Nat} {phase next : Phase}
     {request : Request} (allowed : advance rules origin phase (.issue request) = some next) :
     phase = .idle ∧ next = .idle ∧
-    ∀ value o maximum fallback, request = .setMinStake value o maximum fallback →
-      (∀ a ∈ o.authorizations, a.kind = .setMinStake →
+    (request.calls.any Change.isUpdate = true →
+      ∀ a ∈ request.observation.authorizations, a.calls.any Change.isUpdate = true →
         a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes) ∧
-      (o.state.minStake < value → (maximum = true ∧ fallback = true) ∨
-        passes rules o (afterMinimum o value) = true) := by
+    (request.hasRelease = true →
+      (request.maximumInEffect = true ∧ request.fallbackSigning = true) ∨
+      ∀ s ∈ request.outcomes, passes rules request.observation
+        (L2Staking.buildSnapshot s request.observation.state.snapshot.height) = true) := by
   simp only [advance] at allowed
   split at allowed
   next ok =>
     simp only [Bool.and_eq_true, beq_iff_eq] at ok
-    refine ⟨ok.1, (Option.some.inj allowed).symm, ?_⟩
-    rintro value o maximum fallback rfl
-    have clear := ok.2
-    simp only [Request.allowed, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true,
-      decide_eq_true_eq] at clear
-    constructor
-    · intro a ha same
+    refine ⟨ok.1, (Option.some.inj allowed).symm, ?_, ?_⟩
+    · intro update a ha same
+      have clear := ok.2
+      simp only [Request.allowed, update, Bool.not_true, Bool.false_or, Bool.and_eq_true,
+        List.all_eq_true] at clear
       simpa [same, Authorization.resolved] using clear.1 a ha
-    · intro raised
-      exact clear.2.imp_left fun h ↦ h.resolve_left (Nat.not_le_of_lt raised)
+    · intro release
+      have clear := ok.2
+      simp [Request.allowed, release, List.all_eq_true] at clear
+      exact clear.2
   next => contradiction
 
 /-- A raise executed against the state the DAO checked leaves enough ready power
@@ -157,7 +159,7 @@ and at least four controllers, unless forced fallback was confirmed. -/
 theorem raise_execution_power {rules : Rules} {origin : Nat} {phase next : Phase}
     {value : Nat} {o : Observation} {maximum fallback : Bool}
     {adapters : L2Staking.Adapters} {ctx : L2Staking.Context} {result : L2Staking.Result}
-    (allowed : advance rules origin phase (.issue (.setMinStake value o maximum fallback)) = some next)
+    (allowed : advance rules origin phase (.issue ⟨[.setMinStake value], o, maximum, fallback⟩) = some next)
     (raise : o.state.minStake < value)
     (executed : L2Staking.execute o.state adapters ctx (.setMinStake value) = some result) :
     (maximum = true ∧ fallback = true) ∨
@@ -167,13 +169,16 @@ theorem raise_execution_power {rules : Rules} {origin : Nat} {phase next : Phase
     (∀ m ∈ members, 3 * votingPower (members.filter fun n ↦
       o.controller n.key == o.controller m.key) < votingPower members) ∧
     4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length := by
-  have clear := (issue_requires_clear allowed).2.2 value o maximum fallback rfl
-  rcases clear.2 raise with forced | checked
+  have clear := (issue_requires_clear allowed).2.2.2
+  rcases clear (by simp [Request.hasRelease, raise]) with forced | checked
   · exact Or.inl forced
   rw [L2Staking.execute_set_min_stake] at executed
   split at executed
   · cases Option.some.inj executed
-    exact Or.inr (passes_power checked)
+    apply Or.inr
+    apply passes_power
+    apply checked
+    simp [Request.outcomes, projections, List.zipIdx, project]
   · contradiction
 
 /-- Once scheduling succeeds, even a sequence of successful actions cannot reopen
