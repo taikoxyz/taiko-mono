@@ -972,7 +972,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-e2dee2f51f506f4f",
+        "CURRENT_EN-45bc61ea93f11cd2",
         "CURRENT_EN-878734c056159cec",
         "CURRENT_EN-343bb2508ac3f3a9"
       ],
@@ -1004,7 +1004,7 @@
       "role": "property",
       "sources": [
         "CURRENT_EN-fc045f02233caaf1",
-        "CURRENT_EN-e2dee2f51f506f4f",
+        "CURRENT_EN-45bc61ea93f11cd2",
         "CURRENT_EN-52d518c836e2f6a0",
         "CURRENT_EN-dd9eee0393a15160",
         "CURRENT_EN-343bb2508ac3f3a9",
@@ -1024,7 +1024,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-e2dee2f51f506f4f",
+        "CURRENT_EN-45bc61ea93f11cd2",
         "CURRENT_EN-dd9eee0393a15160",
         "CURRENT_EN-7f2fb0362cc5d6fa",
         "CURRENT_EN-45bb80e864aafc05",
@@ -1280,7 +1280,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-a0444de0a05cfeab", "CURRENT_EN-e2dee2f51f506f4f"],
+      "sources": ["CURRENT_EN-a0444de0a05cfeab", "CURRENT_EN-45bc61ea93f11cd2"],
       "scope": "The DAO power checks require at least four candidate members. This is a necessary condition for the operator to lower the threshold after recovery."
     },
     {
@@ -1292,7 +1292,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-a0444de0a05cfeab", "CURRENT_EN-e2dee2f51f506f4f"],
+      "sources": ["CURRENT_EN-a0444de0a05cfeab", "CURRENT_EN-45bc61ea93f11cd2"],
       "scope": "The strict concentration check requires at least four distinct controllers across all candidate keys. It does not establish their real-world identities."
     },
     {
@@ -1305,7 +1305,7 @@
       "bridge_level": "spec-proved",
       "role": "supporting",
       "sources": [
-        "CURRENT_EN-a27c755fd9d7900a",
+        "CURRENT_EN-a030fbf567f34660",
         "CURRENT_EN-2fea552454487130",
         "CURRENT_EN-49c4429a94c282b8",
         "CURRENT_EN-ce95dea39108aeaa",
@@ -1324,7 +1324,7 @@
       "role": "supporting",
       "sources": [
         "CURRENT_EN-29546a37c656c078",
-        "CURRENT_EN-a27c755fd9d7900a",
+        "CURRENT_EN-a030fbf567f34660",
         "CURRENT_EN-0c4e1ac856be3497",
         "CURRENT_EN-08d993d5e8deda81"
       ],
@@ -1340,7 +1340,7 @@
       "bridge_level": "spec-proved",
       "role": "supporting",
       "sources": [
-        "CURRENT_EN-a27c755fd9d7900a",
+        "CURRENT_EN-a030fbf567f34660",
         "CURRENT_EN-33658686bbcb5dee",
         "CURRENT_EN-be8274c0bb9cde5d",
         "CURRENT_EN-1d0039dae5351d84",
@@ -1358,7 +1358,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-a27c755fd9d7900a",
+        "CURRENT_EN-a030fbf567f34660",
         "CURRENT_EN-2fea552454487130",
         "CURRENT_EN-0c4e1ac856be3497",
         "CURRENT_EN-49c4429a94c282b8"
@@ -1435,7 +1435,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-a27c755fd9d7900a",
+        "CURRENT_EN-a030fbf567f34660",
         "CURRENT_EN-be8274c0bb9cde5d",
         "CURRENT_EN-33658686bbcb5dee",
         "CURRENT_EN-b7db5cf4ad187665",
@@ -1448,28 +1448,28 @@
       "declaration": "Etna.Design.Handover.handover_checks",
       "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {scheduling execution : Option Observation}\n    (allowed : mayLowerThreshold rules origin scheduling execution = true)\n    {atCheck : Option Observation} (which : atCheck = scheduling ∨ atCheck = execution),\n    atCheck.isSome = true ∧ ∀ o, atCheck = some o →\n      origin < o.state.snapshot.lastFullStoreHeight ∧\n      (∀ a ∈ o.authorizations, a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes ∧\n        ∀ h released, .landed h released ∈ a.routes → (a.kind = .forfeit ∨ released = true) →\n          h < o.state.snapshot.lastFullStoreHeight) ∧\n      ∀ snapshot ∈ [o.state.snapshot, L2Staking.buildSnapshot o.state o.state.snapshot.height],\n      ∃ members, PerBlockCommittee.candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats = some members ∧\n      2 * PerBlockGuest.votingPower members < 3 * PerBlockGuest.votingPower (members.filter fun m ↦ o.ready m.key) ∧\n      (∀ m ∈ members, 3 * PerBlockGuest.votingPower (members.filter fun n ↦\n        o.controller n.key == o.controller m.key) < PerBlockGuest.votingPower members) ∧\n      4 ≤ (members.map fun m ↦ o.controller m.key).eraseDups.length",
       "assumptions": [
-        "The adapter verifies the complete history of authorizations and messages across routes, finalized execution or permanent invalidation, and whether fresh dispatch is possible. The DAO supplies the latest committed staking state, readiness and control for both sets of keys."
+        "The adapter verifies all authorizations, messages across routes, finalized execution or permanent invalidation, and whether fresh dispatch is possible. It supplies current staking state, readiness, common control and confirmation of the active threshold and signing set. The DAO supplies the latest committed staking state, readiness and control for both sets of keys."
       ],
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-e2dee2f51f506f4f",
+        "CURRENT_EN-45bc61ea93f11cd2",
         "CURRENT_EN-a0444de0a05cfeab",
-        "CURRENT_EN-a27c755fd9d7900a"
+        "CURRENT_EN-a030fbf567f34660"
       ],
       "scope": "At both checks every message has resolved and fresh dispatch is ruled out. The full store follows the origin, every forfeiture and each seat-releasing raise. Stored and live power each meet strict readiness and concentration bounds with at least four controllers."
     },
     {
       "module": "EtnaProofs.Handover",
       "declaration": "Etna.Design.Handover.issue_requires_clear",
-      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase next : Phase}\n    {kind : Kind} {earlier : List Authorization}\n    (allowed : advance rules origin phase (.issue kind earlier) = some next),\n    phase = .idle ∧ next = .idle ∧\n    (kind = .setMinStake → ∀ a ∈ earlier, a.kind = .setMinStake →\n      a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes)",
+      "type": "∀ {rules : PerBlockCommittee.Rules} {origin : Nat} {phase next : Phase}\n    {request : Request} (allowed : advance rules origin phase (.issue request) = some next),\n    phase = .idle ∧ next = .idle ∧\n    ∀ value o maximum fallback, request = .setMinStake value o maximum fallback →\n      (∀ a ∈ o.authorizations, a.kind = .setMinStake →\n        a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes) ∧\n      (o.state.minStake < value → (maximum = true ∧ fallback = true) ∨\n        passes rules o (afterMinimum o value) = true)",
       "assumptions": [
-        "The adapter verifies the complete history of authorizations and messages across routes, finalized execution or permanent invalidation, and whether fresh dispatch is possible."
+        "The adapter verifies all authorizations, messages across routes, finalized execution or permanent invalidation, and whether fresh dispatch is possible. It supplies current staking state, readiness, common control and confirmation of the active threshold and signing set."
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-a27c755fd9d7900a", "CURRENT_EN-e2dee2f51f506f4f"],
-      "scope": "A new minimum update requires an idle handover, no outstanding messages on any earlier minimum update and no way to dispatch one again. The freeze also blocks a new forfeiture."
+      "sources": ["CURRENT_EN-a030fbf567f34660", "CURRENT_EN-45bc61ea93f11cd2"],
+      "scope": "A new minimum update requires an idle phase, no outstanding messages on earlier updates and no possibility of fresh dispatch under their authorizations. The freeze also blocks forfeitures. A raise requires the projected seats to pass both power checks or confirmation of both forced fallback conditions."
     },
     {
       "module": "EtnaProofs.Handover",
@@ -1480,7 +1480,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-e2dee2f51f506f4f", "CURRENT_EN-a0444de0a05cfeab"],
+      "sources": ["CURRENT_EN-45bc61ea93f11cd2", "CURRENT_EN-a0444de0a05cfeab"],
       "scope": "Every accepted sequence from a frozen phase back to idle contains a candidate commit or an abandonment with all three confirmations."
     },
     {

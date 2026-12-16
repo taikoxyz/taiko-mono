@@ -1,7 +1,7 @@
 import EtnaModel.L2StakingProtocol
 import EtnaModel.PerBlockGuest
 
-/-! DAO checks before lowering minTotalStake (RECOV-8-20a, RECOV-8-21).
+/-! DAO checks for minimum stake changes and handover (STAKE-4.1-40a, RECOV-8-20a, RECOV-8-21).
 These checks govern the operator. They do not change the contract or committee selection. -/
 namespace Etna.Design.Handover
 open PerBlockCommittee
@@ -54,15 +54,17 @@ def powerChecks (members : List Member) (ready : Hash → Bool) (controller : Ha
     let controlled := members.filter fun n ↦ controller n.key == controller m.key
     decide (3 * votingPower controlled < total)
 
+def passes (rules : Rules) (o : Observation) (snapshot : L2Staking.Snapshot) : Bool :=
+  (candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats).any
+    (fun members ↦ powerChecks members o.ready o.controller)
+
 def check (rules : Rules) (originHeight : Nat) (observation : Option Observation) : Bool :=
   observation.any fun o ↦
     let stored := o.state.snapshot
     let live := L2Staking.buildSnapshot o.state stored.height
     decide (originHeight < stored.lastFullStoreHeight) &&
       o.authorizations.all (Authorization.reflected stored.lastFullStoreHeight) &&
-      [stored, live].all fun snapshot ↦
-        (candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats).any
-          (fun members ↦ powerChecks members o.ready o.controller)
+      [stored, live].all (passes rules o)
 
 inductive Phase where
   | idle
@@ -70,26 +72,36 @@ inductive Phase where
   | lowered
   deriving DecidableEq
 
+inductive Request where
+  | forfeit
+  | setMinStake (value : Nat) (o : Observation) (maximumInEffect fallbackSigning : Bool)
+
+def afterMinimum (o : Observation) (value : Nat) : L2Staking.Snapshot :=
+  L2Staking.buildSnapshot (L2Staking.applyMinimum o.state value).state o.state.snapshot.height
+
+def Request.allowed (rules : Rules) : Request → Bool
+  | .forfeit => true
+  | .setMinStake value o maximum fallback =>
+      (o.authorizations.all fun a ↦ a.kind != .setMinStake || a.resolved) &&
+        (decide (value ≤ o.state.minStake) || (maximum && fallback) ||
+          passes rules o (afterMinimum o value))
+
 inductive Action where
   | schedule (observation : Option Observation)
   | execute (observation : Option Observation)
-  | issue (kind : Kind) (earlier : List Authorization)
+  | issue (request : Request)
   | candidateCommit
   | abandon (reductionRuledOut maximumInEffect fallbackSigning : Bool)
 
-/-- `issue` checks either authorization or dispatch of a new call against all earlier
-authorizations. Rejected actions do not advance the DAO's phase. In particular a failed
-second check leaves the freeze in effect. -/
+/-- At authorization, dispatch or retry, the observation lists earlier authorizations,
+excluding the request itself. A rejected action leaves the phase unchanged. -/
 def advance (rules : Rules) (originHeight : Nat) (phase : Phase) : Action → Option Phase
   | .schedule o =>
       if phase == .idle && check rules originHeight o then some .scheduled else none
   | .execute o =>
       if phase == .scheduled && check rules originHeight o then some .lowered else none
-  | .issue kind earlier =>
-      if phase == .idle && (kind == .forfeit ||
-          earlier.all fun a ↦ a.kind != .setMinStake || a.resolved) then
-        some .idle
-      else none
+  | .issue request =>
+      if phase == .idle && request.allowed rules then some .idle else none
   | .candidateCommit => if phase == .lowered then some .idle else none
   | .abandon clear maximum fallback =>
       if phase != .idle && clear && maximum && fallback then some .idle else none

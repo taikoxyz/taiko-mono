@@ -4,32 +4,32 @@
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
     "revision": "2026-12-16",
-    "commit": "dfdbfcebbf117afda8540af1df7f5772b1fc3373",
-    "sha256": "b0a15201fe0e9058d357d91c45c4b6492fa3da7e2d6d4c196be3c6146b8836ad"
+    "commit": "74678ae3fd61ea05c0be04912071ae7295777acf",
+    "sha256": "2b84d01d96446db37b043bd63057a42ff7ce34110976a45e160a57126d8612d5"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
     "revision": "2026-12-16",
-    "commit": "dfdbfcebbf117afda8540af1df7f5772b1fc3373",
-    "sha256": "5e6c02b32d2bfbd604935dbbf435873f4b56a1ae0719ec98b8892912b447053c"
+    "commit": "74678ae3fd61ea05c0be04912071ae7295777acf",
+    "sha256": "6960d02bbfbd0b94e32f3dae5d5f20a2ba9eb8b0e01fddb11de17b019c904a12"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
     "revision": "2026-12-16",
-    "commit": "dfdbfcebbf117afda8540af1df7f5772b1fc3373",
+    "commit": "74678ae3fd61ea05c0be04912071ae7295777acf",
     "sha256": "2934587b2cd29d9a6f00f54c8f2ae5786f9034cdda39bb916801e9f0106a1969"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
     "revision": "2026-12-16",
-    "commit": "dfdbfcebbf117afda8540af1df7f5772b1fc3373",
+    "commit": "74678ae3fd61ea05c0be04912071ae7295777acf",
     "sha256": "f175f607d800811668bce2befe43057c4850def01abd4be9f72ebd58db3ae068"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
     "revision": "2026-12-16",
-    "commit": "dfdbfcebbf117afda8540af1df7f5772b1fc3373",
-    "sha256": "93eb62805313a4e182a7a79a50d0191d8be4c3f1fec480b588e8d756ffb12f85"
+    "commit": "74678ae3fd61ea05c0be04912071ae7295777acf",
+    "sha256": "c7e3c10d2067358d487b2771f5f31089c8020feb2a5a1c56980aab88ef03ea2b"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
@@ -149,7 +149,7 @@
         "CURRENT_EN-eb984017a8768d9a": [
           "Etna.Design.L2Staking.reachable_snapshot_power"
         ],
-        "CURRENT_EN-a27c755fd9d7900a": [
+        "CURRENT_EN-a030fbf567f34660": [
           "Etna.Design.L2Staking.reachable_min_stake",
           "Etna.Design.L2Staking.set_min_stake_release_iff"
         ]
@@ -825,7 +825,7 @@
       "theorems": ["Etna.Design.L2Staking.execute_set_min_stake"]
     },
     "STAKE-4.1-40a": {
-      "reason": "Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact. The DAO cannot issue another update while an earlier message on any route remains outstanding or an earlier authorization permits fresh dispatch. This includes execution ID zero. Finality, permanent invalidation and the completeness of the history are external premises. The contract still applies calls in execution order.",
+      "reason": "Initialization and subsequent updates keep the minimum in range. A successful change releases exactly the underfunded seats without setting exits, reports releases in seat order and leaves the stored snapshot intact. The DAO cannot issue another update while an earlier message on any route remains outstanding or an earlier authorization permits fresh dispatch. This includes execution ID zero. Finality, permanent invalidation and the completeness of the history are external premises. A raise must pass both power checks on the seats that would remain unless the maximum threshold is in effect and fallback is signing. The contract still applies calls in execution order.",
       "theorems": [
         "Etna.Design.L2Staking.initialize_min_stake",
         "Etna.Design.L2Staking.execute_set_min_stake",

@@ -287,12 +287,42 @@ private def settled : List Authorization :=
 private def current := some { six with authorizations := settled }
 private def step := advance rules 128
 
--- A delayed execution-ID-zero update and a discarded, replayable update are both
--- outstanding. A pending forfeiture alone does not serialize updates (STAKE-4.1-40a.y-aa).
-example : step .idle (.issue .setMinStake (pendingUpdate :: settled)) = none ∧
-    step .idle (.issue .setMinStake (settled ++ [pendingUpdate])) = none ∧
-    step .idle (.issue .setMinStake (pendingForfeit :: settled)) = some .idle ∧
-    step .idle (.issue .setMinStake settled) = some .idle := by decide +kernel
+private def update (earlier : List Authorization) : Action :=
+  .issue (.setMinStake unit { six with authorizations := earlier } false false)
+
+-- A pending forfeiture alone does not serialize updates (STAKE-4.1-40a.y-aa).
+example : step .idle (update (pendingUpdate :: settled)) = none ∧
+    step .idle (update (settled ++ [pendingUpdate])) = none ∧
+    step .idle (update (pendingForfeit :: settled)) = some .idle ∧
+    step .idle (update settled) = some .idle := by decide +kernel
+
+-- STAKE-4.1-40a.ae-ah. The DAO is idle after handover. The stored candidate
+-- still has 80/110 ready, but only 60/90 would remain after raising to 30.
+private def beforeRaise := readiness (initialStore config [30, 30, 30, 20]) []
+
+example : step .idle (.issue (.setMinStake (20 * unit) beforeRaise false false)) = some .idle ∧
+    step .idle (.issue (.setMinStake (30 * unit) beforeRaise false false)) = none ∧
+    step .idle (.issue (.setMinStake (30 * unit) { beforeRaise with ready := fun _ ↦ true }
+      false false)) = none := by decide +kernel
+
+private def forced (o : Observation) (maximum fallback : Bool) : Action :=
+  .issue (.setMinStake (30 * unit) o maximum fallback)
+
+example : step .idle (forced beforeRaise true false) = none ∧
+    step .idle (forced beforeRaise false true) = none ∧
+    step .idle (forced beforeRaise true true) = some .idle ∧
+    step .idle (forced { beforeRaise with authorizations := [pendingUpdate] } true true) = none ∧
+    step .idle (forced { beforeRaise with authorizations :=
+      [⟨.setMinStake, [], false⟩] } true true) = none ∧
+    step .scheduled (forced beforeRaise true true) = none := by decide +kernel
+
+-- STAKE-4.1-40a.ai. The same raise fails on retry when a second signer goes offline.
+example :
+    let o := readiness (initialStore config (List.replicate 6 20)) []
+    let retry := { o with ready := fun k ↦ o.ready k && k != compressedKey 2 2 }
+    step .idle (.issue (.setMinStake (20 * unit) o false false)) = some .idle ∧
+    step .idle (.issue (.setMinStake (20 * unit) retry false false)) = none ∧
+    step .idle (.issue (.setMinStake (9 * unit) retry false false)) = some .idle := by decide +kernel
 
 -- RECOV-8-21.u,v. Both checks require resolution of every authorization of either kind.
 example : [pendingUpdate, pendingForfeit].all (fun pending ↦
@@ -308,7 +338,7 @@ example : [pendingUpdate, pendingForfeit].all (fun pending ↦
 private def routeChecks (routes : List Status) (closed : Bool) : Bool × Bool × Bool :=
   let history : List Authorization := [⟨.setMinStake, routes, closed⟩]
   let snapshot := some { six with authorizations := history }
-  let issue := (step .idle (.issue .setMinStake history)).isSome
+  let issue := (step .idle (update history)).isSome
   (issue, mayLowerThreshold rules 128 snapshot current,
     mayLowerThreshold rules 128 current snapshot)
 
@@ -328,11 +358,11 @@ example :
 -- candidate commit, only an abandonment with all three confirmations lifts the freeze.
 example : step .idle (.schedule current) = some .scheduled ∧
     step .scheduled (.execute none) = none ∧
-    step .scheduled (.issue .forfeit []) = none ∧
+    step .scheduled (.issue .forfeit) = none ∧
     step .scheduled .candidateCommit = none ∧
     step .scheduled (.execute current) = some .lowered ∧
-    step .lowered (.issue .setMinStake []) = none ∧
-    step .lowered (.issue .forfeit []) = none ∧
+    step .lowered (update []) = none ∧
+    step .lowered (.issue .forfeit) = none ∧
     step .lowered (.abandon false true true) = none ∧
     step .lowered (.abandon true false true) = none ∧
     step .lowered (.abandon true true false) = none ∧

@@ -108,6 +108,7 @@ theorem handover_checks {rules : Rules} {origin : Nat} {scheduling execution : O
       · simpa using recorded
     · intro snapshot hs
       have candidate := candidates snapshot hs
+      unfold passes at candidate
       cases read : candidateMembers rules (L2StakingProtocol.snapshotWords snapshot).seats with
       | none => simp [read] at candidate
       | some members =>
@@ -116,23 +117,30 @@ theorem handover_checks {rules : Rules} {origin : Nat} {scheduling execution : O
         simp only [powerChecks, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at candidate
         exact ⟨members, rfl, candidate.1, candidate.2, parties⟩
 
-/-- A new update cannot pass while any earlier update remains outstanding, even when
-other authorizations have settled. The freeze applies to forfeitures too. -/
+/-- Forced fallback can waive the power checks for a raise, but never the freeze
+or the exclusion of outstanding updates. -/
 theorem issue_requires_clear {rules : Rules} {origin : Nat} {phase next : Phase}
-    {kind : Kind} {earlier : List Authorization}
-    (allowed : advance rules origin phase (.issue kind earlier) = some next) :
+    {request : Request} (allowed : advance rules origin phase (.issue request) = some next) :
     phase = .idle ∧ next = .idle ∧
-    (kind = .setMinStake → ∀ a ∈ earlier, a.kind = .setMinStake →
-      a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes) := by
+    ∀ value o maximum fallback, request = .setMinStake value o maximum fallback →
+      (∀ a ∈ o.authorizations, a.kind = .setMinStake →
+        a.dispatchRuledOut = true ∧ .outstanding ∉ a.routes) ∧
+      (o.state.minStake < value → (maximum = true ∧ fallback = true) ∨
+        passes rules o (afterMinimum o value) = true) := by
   simp only [advance] at allowed
   split at allowed
   next ok =>
     simp only [Bool.and_eq_true, beq_iff_eq] at ok
     refine ⟨ok.1, (Option.some.inj allowed).symm, ?_⟩
-    intro update a ha same
+    rintro value o maximum fallback rfl
     have clear := ok.2
-    simp [update, List.all_eq_true] at clear
-    simpa [same, Authorization.resolved] using clear a ha
+    simp only [Request.allowed, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true,
+      decide_eq_true_eq] at clear
+    constructor
+    · intro a ha same
+      simpa [same, Authorization.resolved] using clear.1 a ha
+    · intro raised
+      exact clear.2.imp_left fun h ↦ h.resolve_left (Nat.not_le_of_lt raised)
   next => contradiction
 
 /-- Once scheduling succeeds, even a sequence of successful actions cannot reopen
@@ -163,7 +171,7 @@ theorem freeze_until_commit_or_abandon {rules : Rules} {origin : Nat} {phase : P
           simp [advance] at step
           obtain ⟨_, rfl, rfl, rfl⟩ := step
           exact Or.inr List.mem_cons_self
-        | issue kind earlier => exact False.elim (locked (issue_requires_clear step).1)
+        | issue request => exact False.elim (locked (issue_requires_clear step).1)
         | _ => simp [advance] at step
 
 end Etna.Design.Handover

@@ -2,7 +2,7 @@
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
 `ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[#22527 at `dfdbfcebb`](https://github.com/taikoxyz/taiko-mono/commit/dfdbfcebbf117afda8540af1df7f5772b1fc3373).
+[#22527 at `74678ae3f`](https://github.com/taikoxyz/taiko-mono/commit/74678ae3fd61ea05c0be04912071ae7295777acf).
 [`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
@@ -205,6 +205,10 @@ See [the launch and recovery checklist](../../packages/protocol/docs/etna/ACCEPT
   The contract does not enforce this policy.
 
   `issue_requires_clear` prevents a second minimum update while an earlier one is outstanding.
+  For a raise, `applyMinimum` and `buildSnapshot` project the seats that would remain at the
+  latest committed block. Those seats must pass both power checks unless the maximum threshold
+  is already in effect and the fallback keys are signing. The DAO checks before authorization,
+  dispatch and retry. The model takes the threshold and signing confirmations as inputs.
   Once scheduling succeeds, the DAO withholds new authorizations and sends neither kind of message.
   A failed second check leaves this freeze in place. `freeze_until_commit_or_abandon` proves
   that reaching idle requires a candidate commit or all three confirmations for abandonment.
@@ -402,6 +406,8 @@ still permit an unbacked token withdrawal through the bridge.
   slash all leave 80 of 110 ready in the stored candidate. The live seats have only 60 of 90
   ready, so both checks reject the handover even without a DAO release event. If a new key
   fills the seat at the same stake, its readiness and controller can still change the result.
+  Outside handover the DAO blocks that raise before the seat is lost. The regression
+  executes it anyway to check the resulting committee at the next full store.
 - STAKE-4.1-40a allows one outstanding update across governance routes. The
   [L2 delegate](../../packages/protocol/contracts/layer2/governance/DelegateController.sol)
   accepts execution ID zero. The [ledger tests](tests/L2Staking.lean) show why the DAO must
