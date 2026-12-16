@@ -179,13 +179,15 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 
 ## ENC-A-12
 
-| Vector      | Setup                                                                   | Expected                                                               |
-| ----------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| 12.a accept | `block = [elHeader, [tx, ...]]`; each transaction is an RLP byte string | matches                                                                |
-| 12.b accept | a legacy transaction is included as an RLP byte string                  | stated ("legacy included")                                             |
-| 12.c reject | a transaction is encoded as an RLP list of its fields                   | violates ENC-A-12 (byte string); proposal invalid (ENC-A-16)           |
-| 12.d reject | a typed transaction has its EIP-2718 type byte stripped                 | violates ENC-A-12 (its EIP-2718 encoding); proposal invalid (ENC-A-16) |
-| 12.e reject | `block` has three items, or its second item is not a list               | violates ENC-A-12; proposal invalid (ENC-A-16)                         |
+| Vector      | Setup                                                                                                                                    | Expected                                                               |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 12.a accept | `block = [elHeader, [tx, ...]]`; each transaction is an RLP byte string                                                                  | matches                                                                |
+| 12.b accept | a legacy transaction is included as an RLP byte string                                                                                   | stated ("legacy included")                                             |
+| 12.c reject | a transaction is encoded as an RLP list of its fields                                                                                    | violates ENC-A-12 (byte string); proposal invalid (ENC-A-16)           |
+| 12.d reject | a typed transaction has its EIP-2718 type byte stripped                                                                                  | violates ENC-A-12 (its EIP-2718 encoding); proposal invalid (ENC-A-16) |
+| 12.e reject | `block` has three items, or its second item is not a list                                                                                | violates ENC-A-12; proposal invalid (ENC-A-16)                         |
+| 12.f accept | `elHeader` is the Amsterdam header's RLP with `slotNumber` and `blockAccessListHash`, and `block` holds only it and the transaction list | matches                                                                |
+| 12.g reject | `block` adds the block access list as a third item                                                                                       | violates ENC-A-12 (never an item); proposal invalid (ENC-A-16)         |
 
 ## ENC-A-13
 
