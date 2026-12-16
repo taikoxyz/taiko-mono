@@ -119,8 +119,8 @@ The Etna block-production and validation rules are in
   bonds qualify, so every
   seat can be held at once; a registration or a top-up that would take a seat
   then reverts until a seat is released (section 12, item 11). The DAO sets
-  minStake with `setMinStake`; a raise releases at once the seats of the bonds
-  below the new value (4.1). Withdrawal waits
+  minStake with `setMinStake`, one outstanding update at a time. A raise
+  immediately releases seats below the new value (4.1). Withdrawal waits
   `withdrawalDelay` L2 blocks, at least U + 129 plus an evidence window, so that,
   except after a verifier-failure rollback, a landed checkpoint covers the last
   block a bond's seat let its key sign before the stake leaves (4.1).
@@ -159,7 +159,10 @@ The Etna block-production and validation rules are in
   candidate's power is offline, the DAO sets `minTotalStake` to 2^256 − 1, which
   forces the fallback key set, and recovers in one proposal, forfeits the
   offline bonds while the fallback key set signs and waits for a full store
-  reflecting the forfeitures before lowering the threshold. When a third or more of the fallback key set
+  after the last forfeiture or seat-releasing raise. Before scheduling and
+  executing a lower threshold it checks for outstanding messages and verifies
+  readiness and concentration on the latest full store (RECOV-8-21).
+  When a third or more of the fallback key set
   is offline, it replaces the keys and recovers (8). A verifier
   failure is not handled by `recover`: its
   settlement rollback runs in the same DAO upgrade that replaces the verifier.
