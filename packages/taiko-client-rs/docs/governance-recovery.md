@@ -58,20 +58,34 @@ sequences:
   governance messages to call `forfeit` only on bonds that still have a balance and have never
   been forfeited. Check the recovered state at execution. Recovery discards penalties above c.
 
-  Wait for a full store in the new generation, in a block after the last forfeiture if any.
-  Check the latest stored candidate before scheduling a lower `minTotalStake` and again just
-  before execution. More than two thirds of its power must be online, in sync and ready to sign
-  with guarded signers. Count all keys of each party together. Each party must hold less than
-  one third, so at least four parties are needed. Keep the maximum threshold if either check
-  fails or cannot be verified. The DAO performs both checks (RECOV-8-21).
+  Track `setMinStake` authorizations across all governance routes, including execution ID zero.
+  Before authorizing or sending another update, verify that a finalized L1 landing covers the
+  previous call or that it can never execute. Delayed messages, retries and replayable calls
+  discarded by recovery remain outstanding (STAKE-4.1-40a).
+
+  Before scheduling a lower `minTotalStake` and again just before execution, the DAO checks
+  all of the following (RECOV-8-21). Keep the maximum if any check fails or lacks evidence.
+
+  - No `forfeit` or `setMinStake` authorization remains outstanding.
+  - The latest `lastFullStoreHeight` strictly exceeds the generation's origin and the heights
+    of all forfeitures and seat releases by `setMinStake`. Check `SeatReleased` events in the
+    update transaction. A store precedes transactions in its block. `snapshotHeight` alone
+    can advance without a full store.
+  - More than two thirds of the stored power is online, synced and ready to sign with guarded
+    signers. Each party controls less than one third across all its keys.
+
+  Withhold new `forfeit` and `setMinStake` authorizations and messages from the first successful
+  check through the first candidate commit. To abandon the handover, rule out execution of any
+  pending reduction and confirm that the maximum threshold is in effect with fallback keys signing.
 
   A lower threshold can let an old snapshot sign again. Without the override,
   the candidate from c's live seats signs c+3 whenever it is
   usable. The new generation's first block, c+1, has no LastCommit, so its `missBitmap` is 0.
   When that block's block-start call runs the staking contract's code and succeeds, every
-  occupied seat's miss count is zero after it (RECOV-8-59): an offline member then keeps its
-  seat until it has missed `missReleaseLimit` further blocks in a row,
-  unless a penalty leaves it below `minStake` or the DAO forfeits it first. If that call fails,
+  occupied seat's miss count is zero after it (RECOV-8-59). Release for misses then takes
+  `missReleaseLimit` further consecutive misses or a penalty that leaves the bond below `minStake`.
+  An exit, double-sign slash, forfeiture or `setMinStake` raise above the bond's effective stake
+  can release the seat even in c+1 with no misses. If that first block-start call fails,
   or the staking contract's address holds no code, it counts no miss and resets no count, and
   neither does any later block-start call until one runs that code and succeeds: a seat that
   keeps its bond keeps the count that c's L2 state holds, while a seat that a bond takes in a
