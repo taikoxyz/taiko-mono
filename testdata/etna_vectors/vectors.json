@@ -2567,7 +2567,7 @@
       },
       {
         "name": "fallback_genesis_to_candidate",
-        "description": "Generation 0 as Etna derives it from S = 0: the genesis is the origin's fallback key set, c1..c4 at power 1 each, which signs 1 and 2. FinalizeBlock(1) switches to a usable candidate (c5 at 30, c6 at 20, c7 at 10) with one list that also removes every fallback key, so the candidate signs from 3. A stake change re-weights c6 to 25 at 4 (signing from 6) and an exit removes c7 at 6 (from 8). At 8 the candidate is no longer usable, and one list replaces it with the fallback key set at power 1, which signs from 10.",
+        "description": "Generation 0 as Etna derives it from S = 0: the genesis is the generation record's fallback key set, c1..c4 at power 1 each, which signs 1 and 2. FinalizeBlock(1) switches to a usable candidate (c5 at 30, c6 at 20, c7 at 10) with one list that also removes every fallback key, so the candidate signs from 3. A stake change re-weights c6 to 25 at 4 (signing from 6) and an exit removes c7 at 6 (from 8). At 8 the candidate is no longer usable, and one list replaces it with the fallback key set at power 1, which signs from 10.",
         "generation": "0",
         "start_height": "0",
         "end_height": "10",
@@ -2850,8 +2850,8 @@
         ]
       },
       {
-        "name": "recovery_origin_keys",
-        "description": "Generation 1 from governance recovery at c = 10 (8.4): a new genesis at 10 with initial height 11, whose validators are the new origin's fallback keys, c8 and c9 at power 1; they sign 11 and 12. FinalizeBlock(11) replaces them with a usable candidate, c5 at 30, in one list, and the candidate signs from 13.",
+        "name": "recovery_generation_keys",
+        "description": "Generation 1 from governance recovery at c = 10 (8.4): a new genesis at 10 with initial height 11, whose validators are the new generation record's fallback keys, c8 and c9 at power 1; they sign 11 and 12. FinalizeBlock(11) replaces them with a usable candidate, c5 at 30, in one list, and the candidate signs from 13.",
         "generation": "1",
         "start_height": "10",
         "end_height": "14",
@@ -4207,7 +4207,7 @@
       }
     ]
   },
-  "origin_words": [
+  "generation_words": [
     {
       "generation": "0",
       "start_height": "0",
@@ -4240,7 +4240,7 @@
         "min_total_stake": "279",
         "max_anchor_age": "282",
         "landings": "285",
-        "origins": "290",
+        "generations": "290",
         "recovery_nonce": "292",
         "rules_schedule": "293"
       },
@@ -4323,7 +4323,7 @@
           ]
         }
       ],
-      "origin_slots": [
+      "generation_slots": [
         {
           "generation": "0",
           "slots": [
@@ -12541,11 +12541,11 @@
       "selector": "0x78e3ee62",
       "calldata": "0x78e3ee6200000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000065540d20"
     },
-    "set_origin": {
+    "set_etna_genesis": {
       "contract": "inbox",
-      "signature": "setOrigin(uint48)",
-      "selector": "0x8309e0b4",
-      "calldata": "0x8309e0b400000000000000000000000000000000000000000000000000000000000003e8"
+      "signature": "setEtnaGenesis(uint48)",
+      "selector": "0xec32aa71",
+      "calldata": "0xec32aa7100000000000000000000000000000000000000000000000000000000000003e8"
     },
     "set_fallback_keys": {
       "contract": "inbox",

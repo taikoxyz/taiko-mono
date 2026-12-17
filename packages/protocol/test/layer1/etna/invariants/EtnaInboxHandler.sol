@@ -82,7 +82,7 @@ contract EtnaInboxHandler is CommonBase {
     uint256 internal constant ALREADY_SETTLED = 1;
     uint256 internal constant OUT_OF_RANGE = 2;
     uint256 internal constant TOO_LONG = 3;
-    uint256 internal constant MISSING_ORIGIN = 4;
+    uint256 internal constant MISSING_PARENT_LANDING = 4;
     uint256 internal constant LEAF_COUNT = 5;
     uint256 internal constant FRONTIER_LEAF = 6;
     uint256 internal constant REFERENCE = 7;
@@ -140,7 +140,7 @@ contract EtnaInboxHandler is CommonBase {
 
     uint48 public ghostGeneration;
     uint256 public ghostRecoveryNonce;
-    mapping(uint256 generation => IEtnaInbox.Origin) internal _origins;
+    mapping(uint256 generation => IEtnaInbox.Generation) internal _generations;
     /// @dev Slot 282, which only an Inbox upgrade rewrites.
     uint48 public ghostMaxAnchorAge;
 
@@ -162,7 +162,7 @@ contract EtnaInboxHandler is CommonBase {
     // Constructor
     // ---------------------------------------------------------------
 
-    /// @dev Must run in the block of the Inbox's `init`: generation 0's origin is this block.
+    /// @dev Must run in the block of the Inbox's `init`: it is generation 0's L1 start block.
     constructor(Deployment memory _deployment) {
         inbox = _deployment.inbox;
         signalService = _deployment.signalService;
@@ -189,7 +189,7 @@ contract EtnaInboxHandler is CommonBase {
             cometHash: 0,
             stateRoot: _deployment.genesisStateRoot
         });
-        _origins[0] = IEtnaInbox.Origin({
+        _generations[0] = IEtnaInbox.Generation({
             startHeight: 0,
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,
@@ -202,12 +202,12 @@ contract EtnaInboxHandler is CommonBase {
     // Fuzzed actions
     // ---------------------------------------------------------------
 
-    /// @notice Lands the honest chain from an origin of the current generation; about one call
+    /// @notice Lands the honest chain from a parent of the current generation; about one call
     /// in three is broken in exactly one way instead.
     function land(uint256 _seed) external {
         LandAttempt memory attempt;
         attempt.c = _checkpoints[_checkpoints.length - 1];
-        attempt.startHeight = _origins[ghostGeneration].startHeight;
+        attempt.startHeight = _generations[ghostGeneration].startHeight;
         attempt.lander = _landers[_rand(_seed, "lander") % _landers.length];
         attempt.defect =
             _rand(_seed, "mode") % 3 == 0 ? 1 + _rand(_seed, "defect") % (LAND_MODES - 1) : VALID;
@@ -347,8 +347,12 @@ contract EtnaInboxHandler is CommonBase {
         return _cuts[_height];
     }
 
-    function originAt(uint256 _generation) external view returns (IEtnaInbox.Origin memory) {
-        return _origins[_generation];
+    function generationAt(uint256 _generation)
+        external
+        view
+        returns (IEtnaInbox.Generation memory)
+    {
+        return _generations[_generation];
     }
 
     function ghostFallbackKeys() external view returns (IEtnaInbox.FallbackKey[] memory) {
@@ -362,8 +366,8 @@ contract EtnaInboxHandler is CommonBase {
     /// @dev Draws the honest landing.
     function _shapeLanding(LandAttempt memory _attempt, uint256 _seed) internal {
         uint256 c = _attempt.c;
-        uint256 p = _pickOrigin(
-            _rand(_seed, "origin"), c, _attempt.startHeight, _attempt.defect == FRONTIER_LEAF
+        uint256 p = _pickParent(
+            _rand(_seed, "parent"), c, _attempt.startHeight, _attempt.defect == FRONTIER_LEAF
         );
         uint256 h = c + 1 + _rand(_seed, "height") % (p + maxSpan - c);
 
@@ -392,9 +396,9 @@ contract EtnaInboxHandler is CommonBase {
         _attempt.blobHashes = _blobHashes(1 + _rand(_seed, "blobs") % MAX_BLOBS, _seed);
     }
 
-    /// @dev An origin of the current generation within `maxSpan` of `c + 1`. Every checkpoint at
-    /// or above the start height is the origin or was landed in the current generation.
-    function _pickOrigin(
+    /// @dev A parent of the current generation within `maxSpan` of `c + 1`. Every checkpoint at
+    /// or above the start height is the generation start or was landed in the current generation.
+    function _pickParent(
         uint256 _seed,
         uint256 _c,
         uint256 _startHeight,
@@ -487,9 +491,9 @@ contract EtnaInboxHandler is CommonBase {
         } else if (defect == TOO_LONG) {
             input.lastHeight = input.parentHeight + maxSpan + 1 + _seed % 3;
             selector = IEtnaInbox.BatchTooLarge.selector;
-        } else if (defect == MISSING_ORIGIN) {
-            if (!_breakOrigin(_attempt, _seed)) return false;
-            selector = IEtnaInbox.MissingOrigin.selector;
+        } else if (defect == MISSING_PARENT_LANDING) {
+            if (!_breakParent(_attempt, _seed)) return false;
+            selector = IEtnaInbox.MissingParentLanding.selector;
         } else if (defect == LEAF_COUNT) {
             _breakLeafCount(_attempt, _seed);
             selector = IEtnaInbox.LeafCountMismatch.selector;
@@ -533,7 +537,7 @@ contract EtnaInboxHandler is CommonBase {
     }
 
     /// @dev Moves p to a reachable current-generation height with no record; false if none.
-    function _breakOrigin(
+    function _breakParent(
         LandAttempt memory _attempt,
         uint256 _seed
     )
@@ -741,7 +745,7 @@ contract EtnaInboxHandler is CommonBase {
 
     function _recordRecovery(RecoveryAttempt memory _attempt) internal {
         uint48 generation = ghostGeneration + 1;
-        _origins[generation] = IEtnaInbox.Origin({
+        _generations[generation] = IEtnaInbox.Generation({
             startHeight: _attempt.expectedC,
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,

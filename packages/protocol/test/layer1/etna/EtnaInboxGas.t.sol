@@ -229,7 +229,9 @@ abstract contract EtnaFallbackRecoveryGasBase is EtnaInboxGasBase, EtnaTxGasCapB
         EtnaInbox inbox = _inbox();
         assertEq(inbox.recoveryGeneration(), 1, "recovered");
         assertEq(inbox.fallbackKeysHash(), keysHash, "the 128 keys");
-        assertEq(inbox.origins(1).fallbackKeysHash, keysHash, "the new origin records them");
+        assertEq(
+            inbox.generations(1).fallbackKeysHash, keysHash, "the new generation record holds them"
+        );
     }
 }
 
@@ -357,6 +359,6 @@ contract EtnaInboxInit128KeysGasTest is EtnaInboxTestBase, EtnaTxGasCapBase {
         _assertFitsTxGasCapThroughTheDao("init_128_keys", data, gasUsed);
         EtnaInbox inbox = EtnaInbox(inboxProxy);
         assertEq(inbox.fallbackKeysHash(), keysHash, "the 128 keys");
-        assertEq(inbox.origins(0).fallbackKeysHash, keysHash, "the start write records them");
+        assertEq(inbox.generations(0).fallbackKeysHash, keysHash, "the start write records them");
     }
 }

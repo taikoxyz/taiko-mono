@@ -27,7 +27,8 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         vm.warp(_LEAN_R_TIMESTAMP);
     }
 
-    /// @dev Above the recovery origin generation 1 rebuilds a different chain (1100 + x, 1200 + x).
+    /// @dev Above the generation start, generation 1 rebuilds a different chain (1100 + x,
+    /// 1200 + x).
     function _cut(uint256 _x) internal pure override returns (bytes32 el_, bytes32 comet_) {
         if (_x <= _RECOVERY_C) return super._cut(_x);
         return (bytes32(1100 + _x), bytes32(1200 + _x));
@@ -37,10 +38,10 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     // The transition
     // ---------------------------------------------------------------
 
-    function test_recover_IncrementsGenerationAndWritesOrigin() external {
+    function test_recover_IncrementsGenerationAndWritesItsRecord() external {
         _land(0, 6);
         _land(6, 12);
-        IEtnaInbox.Origin memory origin0 = _inbox().origins(0);
+        IEtnaInbox.Generation memory record0 = _inbox().generations(0);
         vm.roll(50);
         vm.warp(1000);
 
@@ -48,18 +49,18 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
 
         assertEq(_inbox().recoveryGeneration(), 1, "generation");
         assertEq(_inboxWord(RECOVERY_GENERATION_SLOT), bytes32(uint256(1)), "slot 268");
-        _assertDefaultOrigin(1, 12, 50, 1000);
+        _assertDefaultGeneration(1, 12, 50, 1000);
         assertEq(_inbox().generationStartHeight(), 12, "generationStartHeight");
-        _assertOrigin(
+        _assertGeneration(
             0,
-            origin0.startHeight,
-            origin0.l1BlockNumber,
-            origin0.l1Timestamp,
-            origin0.fallbackKeysHash,
+            record0.startHeight,
+            record0.l1BlockNumber,
+            record0.l1Timestamp,
+            record0.fallbackKeysHash,
             MAX_ANCHOR_AGE
         );
-        assertEq(origin0.fallbackKeysHash, DEFAULT_FALLBACK_KEYS_HASH, "origins(0) holds [K1]");
-        _assertOrigin(2, 0, 0, 0, 0, 0);
+        assertEq(record0.fallbackKeysHash, DEFAULT_FALLBACK_KEYS_HASH, "generations(0) holds [K1]");
+        _assertGeneration(2, 0, 0, 0, 0, 0);
     }
 
     function test_recover_PreservesSettledState() external {
@@ -86,7 +87,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
                 uint256 slot = uint256(s.slot);
                 assertTrue(
                     slot == RECOVERY_GENERATION_SLOT || slot == RECOVERY_NONCE_SLOT
-                        || (slot >= _originSlot(1) && slot <= _originSlot(1) + 4)
+                        || (slot >= _generationSlot(1) && slot <= _generationSlot(1) + 4)
                         || slot == RULES_SCHEDULE_SLOT,
                     string.concat("unexpected Inbox write to slot ", vm.toString(s.slot))
                 );
@@ -141,13 +142,13 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _expectRecoverRevert(0, 12, mismatch);
 
         _recover(0, 6);
-        _assertDefaultOrigin(1, 6, _LEAN_R, _LEAN_R_TIMESTAMP);
+        _assertDefaultGeneration(1, 6, _LEAN_R, _LEAN_R_TIMESTAMP);
     }
 
     function test_recover_acceptsAnyExpectedC() external {
         _land(0, 7);
         _recover(0, 7);
-        _assertDefaultOrigin(1, 7, _LEAN_R, _LEAN_R_TIMESTAMP);
+        _assertDefaultGeneration(1, 7, _LEAN_R, _LEAN_R_TIMESTAMP);
         assertEq(_inbox().generationStartHeight(), 7, "start height");
 
         _land(7, 8);
@@ -156,7 +157,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
 
     function test_recover_ReplayNeedsNewGeneration() external {
         _recover(0, 0);
-        _assertDefaultOrigin(1, 0, _LEAN_R, _LEAN_R_TIMESTAMP);
+        _assertDefaultGeneration(1, 0, _LEAN_R, _LEAN_R_TIMESTAMP);
 
         vm.roll(_LEAN_R2);
         vm.warp(_LEAN_R2_TIMESTAMP);
@@ -164,13 +165,13 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
 
         _recover(1, 0);
         assertEq(_inbox().recoveryGeneration(), 2, "generation 2");
-        _assertDefaultOrigin(2, 0, _LEAN_R2, _LEAN_R2_TIMESTAMP);
-        _assertDefaultOrigin(1, 0, _LEAN_R, _LEAN_R_TIMESTAMP);
+        _assertDefaultGeneration(2, 0, _LEAN_R2, _LEAN_R2_TIMESTAMP);
+        _assertDefaultGeneration(1, 0, _LEAN_R, _LEAN_R_TIMESTAMP);
         assertEq(_inbox().generationStartHeight(), 0, "same start height");
     }
 
     // ---------------------------------------------------------------
-    // 48-bit limits and the written origin
+    // 48-bit limits and the written generation record
     // ---------------------------------------------------------------
 
     function test_recover_RevertWhen_GenerationWouldOverflow() external {
@@ -179,26 +180,26 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
 
         _recover(last - 1, 0);
         assertEq(_inbox().recoveryGeneration(), last, "generation 2^48 - 1");
-        _assertDefaultOrigin(last, 0, _LEAN_R, _LEAN_R_TIMESTAMP);
+        _assertDefaultGeneration(last, 0, _LEAN_R, _LEAN_R_TIMESTAMP);
 
         bytes4 overflow = IEtnaInbox.ValueOverflow.selector;
         _expectRecoverRevert(last, 0, overflow);
-        _assertOrigin(_TWO_POW_48, 0, 0, 0, 0, 0);
+        _assertGeneration(_TWO_POW_48, 0, 0, 0, 0, 0);
     }
 
-    /// @dev Simulates an upgrade that wrote the next origin without advancing the
+    /// @dev Simulates an upgrade that wrote the next generation record without advancing the
     /// generation.
-    function test_recover_RevertWhen_NextOriginAlreadyWritten() external {
-        uint256 slot = _originSlot(1);
+    function test_recover_RevertWhen_NextGenerationAlreadyWritten() external {
+        uint256 slot = _generationSlot(1);
         _storeInboxWord(slot, bytes32(uint256(6)));
         _storeInboxWord(slot + 1, bytes32(uint256(7)));
         _storeInboxWord(slot + 2, bytes32(uint256(8)));
         _storeInboxWord(slot + 3, bytes32(uint256(9)));
         _storeInboxWord(slot + 4, bytes32(uint256(10)));
 
-        _expectRecoverRevert(0, 0, IEtnaInbox.OriginAlreadyWritten.selector);
+        _expectRecoverRevert(0, 0, IEtnaInbox.GenerationAlreadyWritten.selector);
         assertEq(_inbox().recoveryGeneration(), 0, "generation kept");
-        _assertOrigin(1, 6, 7, 8, bytes32(uint256(9)), 10);
+        _assertGeneration(1, 6, 7, 8, bytes32(uint256(9)), 10);
     }
 
     function test_recover_RevertWhen_TimestampOverflows48Bits() external {
@@ -207,7 +208,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
 
         vm.warp(_TWO_POW_48 - 1);
         _recover(0, 0);
-        _assertDefaultOrigin(1, 0, _LEAN_R, _TWO_POW_48 - 1);
+        _assertDefaultGeneration(1, 0, _LEAN_R, _TWO_POW_48 - 1);
     }
 
     function test_recover_RevertWhen_L1BlockOverflows48Bits() external {
@@ -216,7 +217,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
 
         vm.roll(_TWO_POW_48 - 1);
         _recover(0, 0);
-        _assertDefaultOrigin(1, 0, _TWO_POW_48 - 1, _LEAN_R_TIMESTAMP);
+        _assertDefaultGeneration(1, 0, _TWO_POW_48 - 1, _LEAN_R_TIMESTAMP);
     }
 
     function test_recover_RevertWhen_NotInitialized() external {
@@ -231,7 +232,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
             assertEq(_inboxWord(slot), 0, string.concat("slot ", vm.toString(slot)));
         }
         for (uint256 w; w < 5; ++w) {
-            assertEq(_inboxWord(_originSlot(1) + w), 0, "origins(1)");
+            assertEq(_inboxWord(_generationSlot(1) + w), 0, "generations(1)");
         }
     }
 
@@ -271,7 +272,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     // Landing across generations
     // ---------------------------------------------------------------
 
-    function test_land_AfterRecoveryStartsAtTheGenerationOrigin() external {
+    function test_land_AfterRecoveryStartsAtTheGenerationStart() external {
         _land(0, 6);
         _land(6, 12);
         IEtnaInbox.LandInput memory input = _input(12, 18);
@@ -310,13 +311,13 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
 
     /// @dev The leaf at c = 18 is checked against the generation-1 record, so the discarded
     /// generation-0 leaf is rejected.
-    function test_land_AfterRecoveryOverlapsFromTheGenerationOrigin() external {
+    function test_land_AfterRecoveryOverlapsFromTheGenerationStart() external {
         _land(0, 6);
         _land(6, 12);
         _recover(0, 12);
         _land(12, 18);
-        IEtnaInbox.Landing memory origin = _inbox().landings(12);
-        assertEq(origin.generation, 0, "origin record from generation 0");
+        IEtnaInbox.Landing memory parent = _inbox().landings(12);
+        assertEq(parent.generation, 0, "parent landing from generation 0");
         assertEq(_inbox().landings(18).generation, 1, "checkpoint record from generation 1");
 
         IEtnaInbox.LandInput memory input = _input(12, 24);
@@ -334,7 +335,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _expectLandRevert(_input(6, 24), _leaves(6, 24), IEtnaInbox.InvalidRange.selector);
         _expectLandRevert(_input(0, 24), _leaves(0, 24), IEtnaInbox.InvalidRange.selector);
 
-        landVerifier.setExpectedStatementHash(_statement(input, origin, _cutHash(input, leaves)));
+        landVerifier.setExpectedStatementHash(_statement(input, parent, _cutHash(input, leaves)));
         _land(input, leaves);
         _assertLanding(24, _record(18, 1, 24));
         _assertCheckpoint(24, bytes32(uint256(1124)));
@@ -361,18 +362,18 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         assertEq(_land(input, leaves), generation1Statement, "generation-1 proof");
     }
 
-    function test_land_RecoveryOriginRecordIsUntouched() external {
+    function test_land_RecoveryStartLandingIsUntouched() external {
         _land(0, 6);
         _land(6, 12);
-        IEtnaInbox.Landing memory atOrigin = _record(6, 0, 12);
-        assertEq(atOrigin.cometHash, bytes32(uint256(212)), "generation-0 Comet hash");
-        _assertLanding(12, atOrigin);
+        IEtnaInbox.Landing memory atStart = _record(6, 0, 12);
+        assertEq(atStart.cometHash, bytes32(uint256(212)), "generation-0 Comet hash");
+        _assertLanding(12, atStart);
 
         _recover(0, 12);
-        _assertLanding(12, atOrigin);
+        _assertLanding(12, atStart);
 
         _land(12, 18);
-        _assertLanding(12, atOrigin);
+        _assertLanding(12, atStart);
         _assertLanding(18, _record(12, 1, 18));
         _assertLanding(6, _record(0, 0, 6));
         ICheckpointStore.Checkpoint memory saved = signalService.getCheckpoint(12);
@@ -442,13 +443,14 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         words_[n++] = _inboxWord(LAST_CHECKPOINT_HEIGHT_SLOT);
         words_[n++] = _inboxWord(LAST_CHECKPOINT_HASH_SLOT);
         for (uint256 w; w < 5; ++w) {
-            words_[n++] = _inboxWord(_originSlot(generation) + w);
-            words_[n++] = _inboxWord(_originSlot(generation + 1) + w);
+            words_[n++] = _inboxWord(_generationSlot(generation) + w);
+            words_[n++] = _inboxWord(_generationSlot(generation + 1) + w);
             words_[n++] = _inboxWord(_landingSlot(c) + w);
         }
     }
 
-    /// @dev Slots 258-284 except the generation, landings and checkpoints at 0, 6, 12, origins(0).
+    /// @dev Slots 258-284 except the generation, landings and checkpoints at 0, 6, 12,
+    /// generations(0).
     function _settledWords() private view returns (bytes32[] memory words_) {
         words_ = new bytes32[](26 + 9 + 9 + 5);
         uint256 n;
@@ -467,13 +469,13 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
             words_[n++] = saved.stateRoot;
         }
         for (uint256 w; w < 5; ++w) {
-            words_[n++] = _inboxWord(_originSlot(0) + w);
+            words_[n++] = _inboxWord(_generationSlot(0) + w);
         }
         assertEq(n, words_.length, "settled words");
     }
 
-    /// @dev `_assertOrigin` of a record written while slots 278 and 282 held the base's values.
-    function _assertDefaultOrigin(
+    /// @dev `_assertGeneration` of a record written while slots 278 and 282 held the base's values.
+    function _assertDefaultGeneration(
         uint256 _generation,
         uint256 _startHeight,
         uint256 _l1BlockNumber,
@@ -482,7 +484,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         private
         view
     {
-        _assertOrigin(
+        _assertGeneration(
             _generation,
             _startHeight,
             _l1BlockNumber,
@@ -493,7 +495,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     }
 
     /// @dev Checks the getter and all five words of the slot 290 record.
-    function _assertOrigin(
+    function _assertGeneration(
         uint256 _generation,
         uint256 _startHeight,
         uint256 _l1BlockNumber,
@@ -504,13 +506,13 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         private
         view
     {
-        IEtnaInbox.Origin memory origin = _inbox().origins(_generation);
-        assertEq(origin.startHeight, _startHeight, "origin startHeight");
-        assertEq(origin.l1BlockNumber, _l1BlockNumber, "origin l1BlockNumber");
-        assertEq(origin.l1Timestamp, _l1Timestamp, "origin l1Timestamp");
-        assertEq(origin.fallbackKeysHash, _fallbackKeysHash, "origin fallbackKeysHash");
-        assertEq(origin.maxAnchorAge, _maxAnchorAge, "origin maxAnchorAge");
-        uint256 slot = _originSlot(_generation);
+        IEtnaInbox.Generation memory record = _inbox().generations(_generation);
+        assertEq(record.startHeight, _startHeight, "generation startHeight");
+        assertEq(record.l1BlockNumber, _l1BlockNumber, "generation l1BlockNumber");
+        assertEq(record.l1Timestamp, _l1Timestamp, "generation l1Timestamp");
+        assertEq(record.fallbackKeysHash, _fallbackKeysHash, "generation fallbackKeysHash");
+        assertEq(record.maxAnchorAge, _maxAnchorAge, "generation maxAnchorAge");
+        uint256 slot = _generationSlot(_generation);
         assertEq(uint256(_inboxWord(slot)), _startHeight, "slot 290 word 1");
         assertEq(uint256(_inboxWord(slot + 1)), _l1BlockNumber, "slot 290 word 2");
         assertEq(uint256(_inboxWord(slot + 2)), _l1Timestamp, "slot 290 word 3");

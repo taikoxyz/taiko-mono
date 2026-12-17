@@ -201,18 +201,19 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
             bytes32(0),
             "start fourth word"
         );
-        IEtnaInbox.Origin memory origin = inbox.origins(0);
-        assertEq(origin.startHeight, 0, "origins(0).startHeight");
-        assertEq(origin.l1BlockNumber, l1Block, "origins(0).l1BlockNumber");
-        assertEq(origin.l1Timestamp, block.timestamp, "origins(0).l1Timestamp");
-        assertEq(origin.fallbackKeysHash, keysHash, "origins(0).fallbackKeysHash");
-        assertEq(origin.maxAnchorAge, 7200, "origins(0).maxAnchorAge");
+        IEtnaInbox.Generation memory record = inbox.generations(0);
+        assertEq(record.startHeight, 0, "generations(0).startHeight");
+        assertEq(record.l1BlockNumber, l1Block, "generations(0).l1BlockNumber");
+        assertEq(record.l1Timestamp, block.timestamp, "generations(0).l1Timestamp");
+        assertEq(record.fallbackKeysHash, keysHash, "generations(0).fallbackKeysHash");
+        assertEq(record.maxAnchorAge, 7200, "generations(0).maxAnchorAge");
         assertEq(
             vm.load(
-                inboxProxy, bytes32(uint256(keccak256(abi.encode(uint256(0), ORIGINS_SLOT))) + 4)
+                inboxProxy,
+                bytes32(uint256(keccak256(abi.encode(uint256(0), GENERATIONS_SLOT))) + 4)
             ),
             bytes32(_load(MAX_ANCHOR_AGE_SLOT)),
-            "origins(0) word 5 is the slot 282 word"
+            "generations(0) word 5 is the slot 282 word"
         );
         assertEq(inbox.generationStartHeight(), 0, "generationStartHeight");
         assertTrue(inbox.isInitialized(), "isInitialized");
@@ -258,7 +259,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         _assertRejectsEther(
             abi.encodeCall(IEtnaInbox.recover, (0, 0, 0, type(uint256).max, 0)), "recover"
         );
-        _assertRejectsEther(abi.encodeCall(IEtnaInbox.setOrigin, (1)), "setOrigin");
+        _assertRejectsEther(abi.encodeCall(IEtnaInbox.setEtnaGenesis, (1)), "setEtnaGenesis");
         _assertRejectsEther(abi.encodeCall(IEtnaInbox.scheduleRules, (0, 1, 0)), "scheduleRules");
         _assertRejectsEther(abi.encodeCall(IEtnaInbox.scheduleStop, (0, 0)), "scheduleStop");
         _assertRejectsEther("", "plain transfer");
@@ -324,7 +325,9 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         vm.roll(_TWO_POW_48 - 1);
         _upgradeAndInit(inboxImpl, _defaultInitParams());
         assertEq(IEtnaInbox(inboxProxy).genesis().l1Block, _TWO_POW_48 - 1, "L1_0");
-        assertEq(IEtnaInbox(inboxProxy).origins(0).l1BlockNumber, _TWO_POW_48 - 1, "origin");
+        assertEq(
+            IEtnaInbox(inboxProxy).generations(0).l1BlockNumber, _TWO_POW_48 - 1, "generations(0)"
+        );
     }
 
     function test_init_RevertWhen_TimestampOverflows48Bits() external {
@@ -334,7 +337,9 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
 
         vm.warp(_TWO_POW_48 - 1);
         _upgradeAndInit(inboxImpl, _defaultInitParams());
-        assertEq(IEtnaInbox(inboxProxy).origins(0).l1Timestamp, _TWO_POW_48 - 1, "origin");
+        assertEq(
+            IEtnaInbox(inboxProxy).generations(0).l1Timestamp, _TWO_POW_48 - 1, "generations(0)"
+        );
     }
 
     function test_init_RollsBackIfSignalCheckpointCannotBeSaved() external {
@@ -354,7 +359,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(_load(FALLBACK_KEYS_HASH_SLOT), 0, "278");
         assertEq(_load(MIN_TOTAL_STAKE_SLOT), 0, "279");
         assertEq(IEtnaInbox(inboxProxy).landings(0).elHash, 0, "landings(0)");
-        assertEq(IEtnaInbox(inboxProxy).origins(0).l1BlockNumber, 0, "origins(0)");
+        assertEq(IEtnaInbox(inboxProxy).generations(0).l1BlockNumber, 0, "generations(0)");
         assertEq(uint8(_load(0)), 1, "initializer version");
 
         _upgradeAndInit(inboxImpl, _defaultInitParams());

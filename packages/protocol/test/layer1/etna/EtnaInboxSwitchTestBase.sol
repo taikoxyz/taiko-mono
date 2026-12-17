@@ -17,7 +17,7 @@ abstract contract EtnaInboxSwitchTestBase is EtnaLandTestBase {
 
     uint48 internal constant FORK_TIME = 1_000_000;
 
-    address internal constant ORIGIN_MULTISIG = address(0x5AFE);
+    address internal constant GENESIS_SETTER = address(0x5AFE);
 
     /// @dev `ETNA_FORK_TIME - PROPOSE_MARGIN` with a 12 s margin.
     uint48 internal constant PROPOSE_CUTOFF = FORK_TIME - 12;
@@ -41,8 +41,8 @@ abstract contract EtnaInboxSwitchTestBase is EtnaLandTestBase {
 
     function _switchConfig() internal view returns (IEtnaInbox.Config memory config_) {
         config_ = _defaultConfig();
-        (config_.unzenInbox, config_.etnaForkTime, config_.originMultisig) =
-            (address(unzen), FORK_TIME, ORIGIN_MULTISIG);
+        (config_.unzenInbox, config_.etnaForkTime, config_.genesisSetter) =
+            (address(unzen), FORK_TIME, GENESIS_SETTER);
     }
 
     function _switchInitParams() internal pure returns (IEtnaInbox.InitParams memory params_) {
@@ -61,8 +61,8 @@ abstract contract EtnaInboxSwitchTestBase is EtnaLandTestBase {
     function _writeStart() internal {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
-        vm.prank(ORIGIN_MULTISIG);
-        _inbox().setOrigin(uint48(S));
+        vm.prank(GENESIS_SETTER);
+        _inbox().setEtnaGenesis(uint48(S));
     }
 
     /// @dev Closes Unzen proposals and finalizes 1 to 7 up to S. Only before the start write,

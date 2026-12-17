@@ -10,7 +10,7 @@ L1, in this directory:
   governance `recover`, the DAO fallback key set and `minTotalStake`, the rules schedule and Inbox
   slots 258–293.
 - `iface/IUnzenProposeCutoff.sol`: the `proposeCutoff()` getter the upgraded Unzen Inbox exposes
-  and `setOrigin` reads.
+  and `setEtnaGenesis` reads.
 - `impl/EtnaInboxBootstrap.sol`: the Inbox proxy's first implementation; it only sets the owner, so
   the proxy address exists before the L2 `EtnaStaking` that fixes it.
 
@@ -40,14 +40,14 @@ L2 and shared, under `contracts/`:
 - The events: `FallbackKeysUpdated(bytes32 indexed fallbackKeysHash, FallbackKey[] keys)` and
   `MinTotalStakeUpdated(uint256 value)`, which `init` emits in that order, as the setters would;
   `Landed` carries `VERSION = 1`; `Recovered` carries the new generation, c, R's number and
-  timestamp and the new origin's fallback key hash.
+  timestamp and the new generation record's fallback key hash.
 - Both setters require initialization, take the Inbox lock, ignore pause and are nonpayable.
-- `originMultisig` is an Inbox immutable that the config hash does not commit, so a new Inbox
+- `genesisSetter` is an Inbox immutable that the config hash does not commit, so a new Inbox
   implementation can replace it before the start write.
 - U and the `EtnaStaking` address are Inbox immutables with views, so `init` computes the config
   hash from them instead of taking it as an input, and a value outside their bounds cannot be
   stored.
-- The first three fields of a slot 290 origin record are each below 2^48.
+- The first three fields of a slot 290 generation record are each below 2^48.
 - `onBlockStart` adds up the penalties of one call and sends them to `slashSink` in one transfer,
   made last. A failing transfer reverts the whole call. Each success updates the snapshot height.
   The first call of a generation and every 128th block also copy the live seats and stake. A failed
@@ -79,7 +79,7 @@ L2 and shared, under `contracts/`:
 `script/layer1/etna/DeployEtnaDevnet.s.sol` deploys a new network in the owner-initialized order: the
 Inbox proxy on its bootstrap with the L1 `EtnaSignalService` (`usesBeaconRoots` false), then the L2
 genesis with `EtnaStaking` fixing that proxy, then the owner's `upgradeToAndCall` with `init`. The
-Inbox has zero `unzenInbox`, `etnaForkTime` and `originMultisig`; its NatSpec lists every
+Inbox has zero `unzenInbox`, `etnaForkTime` and `genesisSetter`; its NatSpec lists every
 environment variable. Run from `packages/protocol`:
 
 ```bash

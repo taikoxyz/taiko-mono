@@ -150,10 +150,10 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // maxAnchorAge from the origin record
+    // maxAnchorAge from the generation record
     // ---------------------------------------------------------------
 
-    function test_schedule_KeepsTheOriginRecordMaxAnchorAgeAfterSlot282IsRewritten() external {
+    function test_schedule_KeepsTheGenerationRecordMaxAnchorAgeAfterSlot282IsRewritten() external {
         // Longer: the record's M admits what 3M would refuse.
         _rewriteSlot282(3 * _M);
         _scheduleRules(1, _NOW + _M, [uint256(0), 1, _NOW + _M, 0]);
@@ -170,7 +170,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         _plant([uint256(0), 0, 0, _NOW + _M]);
         _expectScheduleStopRevert(0, IEtnaInbox.StopLocked.selector);
 
-        assertEq(_inbox().origins(0).maxAnchorAge, _M, "record keeps its maxAnchorAge");
+        assertEq(_inbox().generations(0).maxAnchorAge, _M, "record keeps its maxAnchorAge");
         assertEq(_inbox().maxAnchorAge(), 1152, "slot 282 holds the rewrite");
     }
 
@@ -181,23 +181,25 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
 
         _recover(0, [uint256(0), 0, 0, 0]);
         _g = 1;
-        assertEq(_inbox().origins(1).maxAnchorAge, m1, "origins(1) maxAnchorAge");
+        assertEq(_inbox().generations(1).maxAnchorAge, m1, "generations(1) maxAnchorAge");
         assertEq(
-            _inboxWord(_originSlot(1) + 4),
+            _inboxWord(_generationSlot(1) + 4),
             _inboxWord(MAX_ANCHOR_AGE_SLOT),
-            "origins(1) word 5 is slot 282 at the recovery"
+            "generations(1) word 5 is slot 282 at the recovery"
         );
         assertEq(
-            uint256(_inboxWord(_originSlot(0) + 4)),
+            uint256(_inboxWord(_generationSlot(0) + 4)),
             MAX_ANCHOR_AGE,
-            "origins(0) keeps the word of the start write"
+            "generations(0) keeps the word of the start write"
         );
         _expectScheduleStopRevert(_NOW + m1 - 1, IEtnaInbox.InvalidStop.selector);
         _scheduleStop(_NOW + m1, [uint256(0), 0, 0, _NOW + m1]);
 
         _rewriteSlot282(_M);
         assertEq(
-            uint256(_inboxWord(_originSlot(1) + 4)), m1, "origins(1) keeps the word of the recovery"
+            uint256(_inboxWord(_generationSlot(1) + 4)),
+            m1,
+            "generations(1) keeps the word of the recovery"
         );
         _plant([uint256(0), 0, 0, 0]);
         _expectScheduleStopRevert(_NOW + _M, IEtnaInbox.InvalidStop.selector);

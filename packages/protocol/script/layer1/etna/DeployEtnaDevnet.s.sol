@@ -156,7 +156,7 @@ contract DeployEtnaDevnet is Script {
             maxBatchBlocks: _envUint64("MAX_BATCH_BLOCKS"),
             unzenInbox: address(0),
             etnaForkTime: 0,
-            originMultisig: address(0),
+            genesisSetter: address(0),
             unsettledLimit: _unsettledLimit()
         });
     }

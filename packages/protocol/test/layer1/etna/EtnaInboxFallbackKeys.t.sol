@@ -266,42 +266,42 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         bytes32 hash = _fallbackKeysHash(params.fallbackKeys);
         assertEq(_inbox().fallbackKeysHash(), hash, "hash");
         _assertStoredList(params.fallbackKeys);
-        assertEq(_inbox().origins(0).fallbackKeysHash, hash, "origins(0)");
+        assertEq(_inbox().generations(0).fallbackKeysHash, hash, "generations(0)");
     }
 
     // ---------------------------------------------------------------
-    // The origin record's fourth word
+    // The generation record's fourth word
     // ---------------------------------------------------------------
 
     function test_recover_RecordsTheFallbackKeysHashAtExecution() external {
         bytes32 hash = _recoverAfterSettingK2();
 
         assertEq(hash, _fallbackKeysHash(_list(2)), "hash of [K2]");
-        IEtnaInbox.Origin memory origin = _inbox().origins(1);
-        assertEq(origin.startHeight, 0, "origins(1).startHeight");
-        assertEq(origin.l1BlockNumber, block.number, "origins(1).l1BlockNumber");
-        assertEq(origin.l1Timestamp, block.timestamp, "origins(1).l1Timestamp");
-        assertEq(origin.fallbackKeysHash, hash, "origins(1).fallbackKeysHash");
-        assertEq(_originWord(1, 3), hash, "origins(1) fourth word");
-        assertEq(_inbox().origins(0).fallbackKeysHash, _HASH_K1, "origins(0) keeps [K1]");
+        IEtnaInbox.Generation memory record = _inbox().generations(1);
+        assertEq(record.startHeight, 0, "generations(1).startHeight");
+        assertEq(record.l1BlockNumber, block.number, "generations(1).l1BlockNumber");
+        assertEq(record.l1Timestamp, block.timestamp, "generations(1).l1Timestamp");
+        assertEq(record.fallbackKeysHash, hash, "generations(1).fallbackKeysHash");
+        assertEq(_generationWord(1, 3), hash, "generations(1) fourth word");
+        assertEq(_inbox().generations(0).fallbackKeysHash, _HASH_K1, "generations(0) keeps [K1]");
     }
 
-    function test_origin_UnchangedByLaterSetFallbackKeys() external {
+    function test_generation_UnchangedByLaterSetFallbackKeys() external {
         _recoverAfterSettingK2();
         bytes32[8] memory before;
         for (uint256 w; w < 4; ++w) {
-            before[w] = _originWord(0, w);
-            before[4 + w] = _originWord(1, w);
+            before[w] = _generationWord(0, w);
+            before[4 + w] = _generationWord(1, w);
         }
 
         _inbox().setFallbackKeys(_list(3));
 
         assertEq(_inbox().fallbackKeysHash(), _fallbackKeysHash(_list(3)), "slot 278 moved on");
         for (uint256 w; w < 4; ++w) {
-            assertEq(_originWord(0, w), before[w], "origins(0) unchanged");
-            assertEq(_originWord(1, w), before[4 + w], "origins(1) unchanged");
+            assertEq(_generationWord(0, w), before[w], "generations(0) unchanged");
+            assertEq(_generationWord(1, w), before[4 + w], "generations(1) unchanged");
         }
-        assertEq(_inbox().origins(1).fallbackKeysHash, _fallbackKeysHash(_list(2)), "[K2] kept");
+        assertEq(_inbox().generations(1).fallbackKeysHash, _fallbackKeysHash(_list(2)), "[K2] kept");
     }
 
     // ---------------------------------------------------------------
@@ -396,9 +396,17 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(_actual.ckX, _x, "X");
     }
 
-    function _originWord(uint256 _generation, uint256 _word) private view returns (bytes32) {
+    function _generationWord(
+        uint256 _generation,
+        uint256 _word
+    )
+        private
+        view
+        returns (bytes32)
+    {
         return vm.load(
-            inboxProxy, bytes32(uint256(keccak256(abi.encode(_generation, ORIGINS_SLOT))) + _word)
+            inboxProxy,
+            bytes32(uint256(keccak256(abi.encode(_generation, GENERATIONS_SLOT))) + _word)
         );
     }
 

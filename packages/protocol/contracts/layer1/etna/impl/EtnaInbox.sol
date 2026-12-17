@@ -113,7 +113,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     uint48 public immutable override etnaForkTime;
 
     /// @inheritdoc IEtnaInbox
-    address public immutable override originMultisig;
+    address public immutable override genesisSetter;
 
     /// @inheritdoc IEtnaInbox
     uint64 public immutable override unsettledLimit;
@@ -171,7 +171,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     uint256[4] private __reserved286;
 
     /// @dev Slot 290.
-    mapping(uint256 generation => Origin origin) private _origins;
+    mapping(uint256 generation => Generation record) private _generations;
 
     /// @dev Slot 291: reserved.
     uint256 private __reserved291;
@@ -194,7 +194,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         bool switching = _config.unzenInbox != address(0);
         require(
             (_config.etnaForkTime != 0) == switching
-                && (_config.originMultisig != address(0)) == switching
+                && (_config.genesisSetter != address(0)) == switching
                 && (!switching || _config.unzenInbox.code.length != 0),
             InvalidSwitchConfig()
         );
@@ -218,7 +218,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         maxBatchBlocks = _config.maxBatchBlocks;
         unzenInbox = _config.unzenInbox;
         etnaForkTime = _config.etnaForkTime;
-        originMultisig = _config.originMultisig;
+        genesisSetter = _config.genesisSetter;
         unsettledLimit = _config.unsettledLimit;
     }
 
@@ -257,8 +257,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    function setOrigin(uint48 _s) external nonReentrant {
-        require(msg.sender == originMultisig, NotOriginMultisig());
+    function setEtnaGenesis(uint48 _s) external nonReentrant {
+        require(msg.sender == genesisSetter, NotGenesisSetter());
         require(_initStatus == INITIALIZED_STATUS, NotInitialized());
         require(_genesis.startBlockHash == 0, StartAlreadyWritten());
         require(unzenInbox != address(0) && etnaForkTime != 0, NotSwitching());
@@ -304,7 +304,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         uint48 generation = _recoveryGeneration;
         uint256 c = _lastCheckpoint.height;
 
-        Landing memory origin = _checkRangeAndOrigin(_input, c, generation);
+        Landing memory parent = _checkRangeAndParent(_input, c, generation);
         _checkLeaves(_input, _leaves, c);
 
         bytes32 cutHash = keccak256(
@@ -317,7 +317,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             )
         );
         _proofVerifier.verifyProof(
-            0, _hashLandStatement(_input, origin, generation, cutHash), _proof
+            0, _hashLandStatement(_input, parent, generation, cutHash), _proof
         );
 
         _settle(_input, c, generation, cutHash);
@@ -344,7 +344,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         bytes32 keysHash = _fallbackKeysHash;
         _recoveryGeneration = newGeneration;
         _recoveryNonce = nextNonce;
-        _origins[newGeneration] = Origin({
+        _generations[newGeneration] = Generation({
             startHeight: c,
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,
@@ -499,14 +499,14 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    function origins(uint256 _generation) external view returns (Origin memory) {
-        return _origins[_generation];
+    function generations(uint256 _generation) external view returns (Generation memory) {
+        return _generations[_generation];
     }
 
     /// @inheritdoc IEtnaInbox
     function generationStartHeight() external view returns (uint256) {
         require(_genesis.startBlockHash != 0, StartNotWritten());
-        return _origins[_recoveryGeneration].startHeight;
+        return _generations[_recoveryGeneration].startHeight;
     }
 
     /// @inheritdoc IEtnaInbox
@@ -547,27 +547,27 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @param _input The landing inputs.
     /// @param _c The checkpoint height.
     /// @param _generation The recovery generation.
-    /// @return origin_ The landing record at p.
-    function _checkRangeAndOrigin(
+    /// @return parent_ The landing record at p.
+    function _checkRangeAndParent(
         LandInput calldata _input,
         uint256 _c,
         uint48 _generation
     )
         private
         view
-        returns (Landing memory origin_)
+        returns (Landing memory parent_)
     {
         uint256 p = _input.parentHeight;
         uint256 h = _input.lastHeight;
-        uint256 startHeight = _origins[_generation].startHeight;
+        uint256 startHeight = _generations[_generation].startHeight;
 
         require(_c < h, AlreadySettled());
         require(startHeight <= p && p <= _c && h < _HEIGHT_LIMIT, InvalidRange());
         require(h - p <= maxBatchBlocks, BatchTooLarge());
 
-        origin_ = _landings[p];
-        require(origin_.elHash != 0, MissingOrigin());
-        require(origin_.generation == _generation || p == startHeight, ForeignGeneration());
+        parent_ = _landings[p];
+        require(parent_.elHash != 0, MissingParentLanding());
+        require(parent_.generation == _generation || p == startHeight, ForeignGeneration());
     }
 
     /// @dev Checks the leaf count and, when `c` lies inside `(p, h)`, the leaf at `c` against
@@ -607,7 +607,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             startBlockHash: _blockHash,
             startStateRoot: _stateRoot
         });
-        _origins[0] = Origin({
+        _generations[0] = Generation({
             startHeight: _height,
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,
@@ -647,8 +647,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(block.timestamp <= _validUntil, AuthorizationExpired());
         require(generation < type(uint48).max, ValueOverflow());
         newGeneration_ = generation + 1;
-        // An origin record is written once.
-        require(_origins[newGeneration_].l1BlockNumber == 0, OriginAlreadyWritten());
+        // A generation record is written once.
+        require(_generations[newGeneration_].l1BlockNumber == 0, GenerationAlreadyWritten());
         require(
             block.number <= type(uint48).max && block.timestamp <= type(uint48).max, ValueOverflow()
         );
@@ -681,13 +681,13 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @dev Builds the landing statement the proof must verify, and returns its hash.
     /// @param _input The landing inputs.
-    /// @param _origin The landing record at p.
+    /// @param _parent The landing record at p.
     /// @param _generation The recovery generation.
     /// @param _cutHash The cut hash.
     /// @return The statement hash.
     function _hashLandStatement(
         LandInput calldata _input,
-        Landing memory _origin,
+        Landing memory _parent,
         uint48 _generation,
         bytes32 _cutHash
     )
@@ -702,8 +702,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         statement.inbox = address(this);
         statement.generation = _generation;
         statement.parentHeight = _input.parentHeight;
-        statement.parentHash = _origin.elHash;
-        statement.parentCometHash = _origin.cometHash;
+        statement.parentHash = _parent.elHash;
+        statement.parentCometHash = _parent.cometHash;
         statement.configHash = _configHash;
         statement.lastHeight = _input.lastHeight;
         statement.lastBlockHash = _input.lastBlockHash;
@@ -839,6 +839,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @return The maximum anchor age in seconds.
     function _scheduleMaxAnchorAge() private view returns (uint256) {
         if (_genesis.startBlockHash == 0) return _maxAnchorAge;
-        return _origins[_recoveryGeneration].maxAnchorAge;
+        return _generations[_recoveryGeneration].maxAnchorAge;
     }
 }

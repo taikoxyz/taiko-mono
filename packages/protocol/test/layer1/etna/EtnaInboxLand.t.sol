@@ -221,7 +221,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertEq(saved.stateRoot, bytes32(uint256(306)), "signal state root");
     }
 
-    function test_land_StatementBindsOriginNotCheckpoint() external {
+    function test_land_StatementBindsParentNotCheckpoint() external {
         _land(0, 6);
         IEtnaInbox.LandInput memory input = _input(0, 12);
         bytes32[] memory leaves = _leaves(0, 12);
@@ -229,12 +229,12 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertEq(leaves[5], _leaf(6), "the leaf at 6");
 
         bytes32 cutHash = _cutHash(input, leaves);
-        bytes32 fromOrigin = _statement(input, _inbox().landings(0), cutHash);
+        bytes32 fromParent = _statement(input, _inbox().landings(0), cutHash);
         bytes32 fromCheckpoint = _statement(input, _inbox().landings(6), cutHash);
-        assertNotEq(fromOrigin, fromCheckpoint, "origin and checkpoint differ");
-        landVerifier.setExpectedStatementHash(fromOrigin);
+        assertNotEq(fromParent, fromCheckpoint, "parent and checkpoint differ");
+        landVerifier.setExpectedStatementHash(fromParent);
 
-        assertEq(_land(input, leaves), fromOrigin, "statement over landings(0)");
+        assertEq(_land(input, leaves), fromParent, "statement over landings(0)");
         _assertLanding(12, _record(6, 0, 12));
         _assertCheckpoint(12, bytes32(uint256(112)));
         _assertLanding(6, _record(0, 0, 6));
@@ -251,7 +251,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _expectLandRevert(_input(0, 12), _leaves(0, 12), IEtnaInbox.AlreadySettled.selector);
         _expectLandRevert(_input(0, 6), none, IEtnaInbox.AlreadySettled.selector);
         _expectLandRevert(_input(6, 12), none, IEtnaInbox.AlreadySettled.selector);
-        // A settled target is reported as such even from an origin above it.
+        // A settled target is reported as such even from a parent above it.
         _expectLandRevert(_input(18, 12), none, IEtnaInbox.AlreadySettled.selector);
         _assertCheckpoint(12, bytes32(uint256(112)));
     }
@@ -359,13 +359,13 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // Origin record
+    // Parent landing
     // ---------------------------------------------------------------
 
-    function test_land_RevertWhen_OriginMissing() external {
+    function test_land_RevertWhen_ParentLandingMissing() external {
         _land(0, 12);
         assertEq(_inbox().landings(6).elHash, 0, "no record at 6");
-        _expectLandRevert(_input(6, 18), _leaves(6, 18), IEtnaInbox.MissingOrigin.selector);
+        _expectLandRevert(_input(6, 18), _leaves(6, 18), IEtnaInbox.MissingParentLanding.selector);
     }
 
     /// @dev Unreachable through `land` and `recover`, so the state is planted.
@@ -543,16 +543,16 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         bytes32[] memory leaves = _leaves(0, 6);
         IEtnaInbox.LandInput memory input = _input(0, 6);
         bytes32 cutHash = _cutHash(input, leaves);
-        IEtnaInbox.Landing memory origin = _inbox().landings(0);
+        IEtnaInbox.Landing memory parent = _inbox().landings(0);
 
         _setBlobCount(3);
-        bytes32 inOrder = _statement(input, origin, cutHash);
+        bytes32 inOrder = _statement(input, parent, cutHash);
         bytes32[] memory reversed = new bytes32[](3);
         (reversed[0], reversed[1], reversed[2]) = (_blobHash(2), _blobHash(1), _blobHash(0));
         blobHashes = reversed;
-        assertNotEq(_statement(input, origin, cutHash), inOrder, "order bound");
+        assertNotEq(_statement(input, parent, cutHash), inOrder, "order bound");
         _setBlobCount(2);
-        assertNotEq(_statement(input, origin, cutHash), inOrder, "third blob bound");
+        assertNotEq(_statement(input, parent, cutHash), inOrder, "third blob bound");
 
         landVerifier.setExpectedStatementHash(inOrder);
         _expectLandRevert(input, leaves, MockLandProofVerifier.ProofRejected.selector);
@@ -586,7 +586,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertFalse(_inbox().isInitialized(), "not initialized");
 
         vm.blobhashes(blobHashes);
-        vm.expectRevert(IEtnaInbox.MissingOrigin.selector);
+        vm.expectRevert(IEtnaInbox.MissingParentLanding.selector);
         vm.prank(Bob);
         _inbox().land(_input(0, 6), new bytes32[](0), PROOF);
 

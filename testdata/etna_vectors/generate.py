@@ -722,10 +722,10 @@ STATEMENT_CASES = (
 
 
 def land_statements(config, cut_vectors):
-    """Landing statements (17 static words) with origin and terminal values from `cut_at`."""
+    """Landing statements (17 static words) with parent and terminal values from `cut_at`."""
     out = []
     for name, generation, p, h in STATEMENT_CASES:
-        origin, last = cut_at(p), cut_at(h)
+        parent, last = cut_at(p), cut_at(h)
         inputs = {
             "tag": "TAIKO_ETNA_LAND_V1",
             "l1_chain_id": DEPLOYMENT["l1_chain_id"],
@@ -733,8 +733,8 @@ def land_statements(config, cut_vectors):
             "inbox": DEPLOYMENT["inbox"],
             "generation": generation,
             "parent_height": p,
-            "parent_hash": origin["block_hash"],
-            "parent_comet_hash": origin["comet_hash"],
+            "parent_hash": parent["block_hash"],
+            "parent_comet_hash": parent["comet_hash"],
             "config_hash": config["hash"],
             "last_height": h,
             "last_block_hash": last["block_hash"],
@@ -1326,13 +1326,13 @@ VAL_CHAINS = (
     {
         "name": "fallback_genesis_to_candidate",
         "description": (
-            "Generation 0 as Etna derives it from S = 0: the genesis is the origin's fallback "
-            "key set, c1..c4 at power 1 each, which signs 1 and 2. FinalizeBlock(1) switches to "
-            "a usable candidate (c5 at 30, c6 at 20, c7 at 10) with one list that also removes "
-            "every fallback key, so the candidate signs from 3. A stake change re-weights c6 to "
-            "25 at 4 (signing from 6) and an exit removes c7 at 6 (from 8). At 8 the candidate "
-            "is no longer usable, and one list replaces it with the fallback key set at power 1, "
-            "which signs from 10."
+            "Generation 0 as Etna derives it from S = 0: the genesis is the generation record's "
+            "fallback key set, c1..c4 at power 1 each, which signs 1 and 2. FinalizeBlock(1) "
+            "switches to a usable candidate (c5 at 30, c6 at 20, c7 at 10) with one list that also "
+            "removes every fallback key, so the candidate signs from 3. A stake change re-weights "
+            "c6 to 25 at 4 (signing from 6) and an exit removes c7 at 6 (from 8). At 8 the "
+            "candidate is no longer usable, and one list replaces it with the fallback key set at "
+            "power 1, which signs from 10."
         ),
         "generation": 0,
         "start": 0,
@@ -1350,11 +1350,11 @@ VAL_CHAINS = (
         ),
     },
     {
-        "name": "recovery_origin_keys",
+        "name": "recovery_generation_keys",
         "description": (
             "Generation 1 from governance recovery at c = 10 (8.4): a new genesis at 10 with "
-            "initial height 11, whose validators are the new origin's fallback keys, c8 and c9 "
-            "at power 1; they sign 11 and 12. FinalizeBlock(11) replaces them with a usable "
+            "initial height 11, whose validators are the new generation record's fallback keys, c8 "
+            "and c9 at power 1; they sign 11 and 12. FinalizeBlock(11) replaces them with a usable "
             "candidate, c5 at 30, in one list, and the candidate signs from 13."
         ),
         "generation": 1,
@@ -1733,8 +1733,8 @@ def packed_words():
     return decimals(out)
 
 
-def origin_words():
-    """Slot 290 origins copy maxAnchorAge from slot 282 when written."""
+def generation_words():
+    """Slot 290 generation records copy maxAnchorAge from slot 282 when written."""
     fields = ("generation", "start_height", "l1_block_number", "l1_timestamp",
               "fallback_keys_hash", "max_anchor_age")
     cases = (
@@ -1757,7 +1757,7 @@ INBOX_SLOTS = {
     "min_total_stake": 279,
     "max_anchor_age": 282,
     "landings": 285,
-    "origins": 290,
+    "generations": 290,
     "recovery_nonce": 292,
     "rules_schedule": 293,
 }
@@ -1785,8 +1785,8 @@ def layout():
             {"height": h, "slots": mapping_slots(h, INBOX_SLOTS["landings"], 3)}
             for h in (0, 6, 18)
         ],
-        "origin_slots": [
-            {"generation": g, "slots": mapping_slots(g, INBOX_SLOTS["origins"], 5)}
+        "generation_slots": [
+            {"generation": g, "slots": mapping_slots(g, INBOX_SLOTS["generations"], 5)}
             for g in (0, 1)
         ],
     }
@@ -2362,7 +2362,7 @@ def governance_abi(key_list, digests, slash_abi):
             "scheduleStop(uint48,uint48)",
             [EXPECTED_GENERATION, 1_700_007_200],
         ),
-        "set_origin": ("inbox", "setOrigin(uint48)", [START[0]]),
+        "set_etna_genesis": ("inbox", "setEtnaGenesis(uint48)", [START[0]]),
         "set_fallback_keys": (
             "inbox",
             "setFallbackKeys((uint8,bytes32)[])",
@@ -3129,7 +3129,7 @@ def main():
         "votes": vote_vectors,
         "extra_data": extra_rows,
         "packed_words": packed_words(),
-        "origin_words": origin_words(),
+        "generation_words": generation_words(),
         "layout": layout(),
         "fallback_keys": fallback_keys(),
         "staking_layout": staking_layout(key_list),

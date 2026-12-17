@@ -124,14 +124,14 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
 
     function _statement(
         IEtnaInbox.LandInput memory _in,
-        IEtnaInbox.Landing memory _origin,
+        IEtnaInbox.Landing memory _parent,
         bytes32 _cutHashValue
     )
         internal
         view
         returns (bytes32)
     {
-        bytes memory preimage = _statementPreimage(_in, _origin, _cutHashValue);
+        bytes memory preimage = _statementPreimage(_in, _parent, _cutHashValue);
         assertEq(preimage.length, 544, "17 statement words");
         return keccak256(preimage);
     }
@@ -140,7 +140,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     /// and L2 chain id.
     function _statementPreimage(
         IEtnaInbox.LandInput memory _in,
-        IEtnaInbox.Landing memory _origin,
+        IEtnaInbox.Landing memory _parent,
         bytes32 _cutHashValue
     )
         internal
@@ -155,7 +155,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
                 configHash: _inbox().configHash()
             }),
             _in,
-            _origin,
+            _parent,
             l1ReferenceBlockHash,
             blobHashes,
             _cutHashValue
@@ -279,9 +279,9 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         return uint256(keccak256(abi.encode(_height, LANDINGS_SLOT)));
     }
 
-    /// @dev The first of the five slot 290 words of `origins[_generation]`.
-    function _originSlot(uint256 _generation) internal pure returns (uint256) {
-        return uint256(keccak256(abi.encode(_generation, ORIGINS_SLOT)));
+    /// @dev The first of the five slot 290 words of `generations[_generation]`.
+    function _generationSlot(uint256 _generation) internal pure returns (uint256) {
+        return uint256(keccak256(abi.encode(_generation, GENERATIONS_SLOT)));
     }
 
     function _landingWord1(
@@ -305,7 +305,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     /// @dev As a recovery at `_startHeight` would, except the fallback key hash no landing reads.
     function _plantGeneration(uint256 _generation, uint256 _startHeight) internal {
         _storeInboxWord(RECOVERY_GENERATION_SLOT, bytes32(_generation));
-        uint256 slot = _originSlot(_generation);
+        uint256 slot = _generationSlot(_generation);
         _storeInboxWord(slot, bytes32(_startHeight));
         _storeInboxWord(slot + 1, bytes32(block.number));
         _storeInboxWord(slot + 2, bytes32(block.timestamp));

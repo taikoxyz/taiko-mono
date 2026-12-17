@@ -29,7 +29,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
             assertEq(_inboxWord(_landingSlot(0) + w), 0, "landings(0)");
         }
         for (uint256 w; w < 5; ++w) {
-            assertEq(_inboxWord(_originSlot(0) + w), 0, "origins(0)");
+            assertEq(_inboxWord(_generationSlot(0) + w), 0, "generations(0)");
         }
         _assertStart(0, 0);
         vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
@@ -37,7 +37,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         vm.expectRevert(IEtnaInbox.StartNotWritten.selector);
         _inbox().generationStartHeight();
 
-        _expectLandRevert(_input(0, 6), _leaves(0, 6), IEtnaInbox.MissingOrigin.selector);
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), IEtnaInbox.MissingParentLanding.selector);
         vm.expectRevert(IEtnaInbox.StartNotWritten.selector);
         _inbox().recover(0, 0, 0, type(uint256).max, 0);
 
@@ -74,17 +74,17 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         new EtnaInbox(config);
 
         config = _switchConfig();
-        config.originMultisig = address(0);
+        config.genesisSetter = address(0);
         vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
         new EtnaInbox(config);
 
         config = _defaultConfig();
-        config.originMultisig = ORIGIN_MULTISIG;
+        config.genesisSetter = GENESIS_SETTER;
         vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
         new EtnaInbox(config);
 
-        assertEq(new EtnaInbox(_switchConfig()).originMultisig(), ORIGIN_MULTISIG, "switching");
-        assertEq(new EtnaInbox(_defaultConfig()).originMultisig(), address(0), "new network");
+        assertEq(new EtnaInbox(_switchConfig()).genesisSetter(), GENESIS_SETTER, "switching");
+        assertEq(new EtnaInbox(_defaultConfig()).genesisSetter(), address(0), "new network");
 
         config = _switchConfig();
         config.unzenInbox = address(0xC0DE);
@@ -93,10 +93,10 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     }
 
     // ---------------------------------------------------------------
-    // setOrigin
+    // setEtnaGenesis
     // ---------------------------------------------------------------
 
-    function test_setOrigin_LatchesTheFinalizedUnzenTip() external {
+    function test_setEtnaGenesis_LatchesTheFinalizedUnzenTip() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
         _assertSignalCheckpoint(S, _startStateRoot());
@@ -113,18 +113,18 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         );
         vm.expectEmit(inboxProxy);
         emit IEtnaInbox.StartWritten(S, _startHash(), _startStateRoot());
-        vm.prank(ORIGIN_MULTISIG);
-        _inbox().setOrigin(uint48(S));
+        vm.prank(GENESIS_SETTER);
+        _inbox().setEtnaGenesis(uint48(S));
 
         assertEq(uint256(_inboxWord(GENESIS_PACKED_SLOT)), S | b << 48, "272");
         assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), _startHash(), "273");
         assertEq(_inboxWord(GENESIS_STATE_ROOT_SLOT), _startStateRoot(), "274");
-        IEtnaInbox.Origin memory origin = _inbox().origins(0);
-        assertEq(origin.startHeight, S, "origin height");
-        assertEq(origin.l1BlockNumber, b, "L1_0");
-        assertEq(origin.l1Timestamp, FORK_TIME, "origin timestamp");
-        assertEq(origin.fallbackKeysHash, _inboxWord(FALLBACK_KEYS_HASH_SLOT), "origin word 4");
-        assertEq(_inboxWord(_originSlot(0) + 3), DEFAULT_FALLBACK_KEYS_HASH, "slot 278 at S");
+        IEtnaInbox.Generation memory record = _inbox().generations(0);
+        assertEq(record.startHeight, S, "generation startHeight");
+        assertEq(record.l1BlockNumber, b, "L1_0");
+        assertEq(record.l1Timestamp, FORK_TIME, "generation l1Timestamp");
+        assertEq(record.fallbackKeysHash, _inboxWord(FALLBACK_KEYS_HASH_SLOT), "generation word 4");
+        assertEq(_inboxWord(_generationSlot(0) + 3), DEFAULT_FALLBACK_KEYS_HASH, "slot 278 at S");
         assertEq(_inbox().generationStartHeight(), S, "generationStartHeight");
         _assertCheckpoint(S, _startHash());
         _assertLanding(S, _record(S, 0, S));
@@ -133,27 +133,27 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     }
 
     /// @dev The caller is checked first, before the fork time and initialization.
-    function test_setOrigin_RevertWhen_CallerIsNotTheOriginMultisig() external {
+    function test_setEtnaGenesis_RevertWhen_CallerIsNotTheGenesisSetter() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
-        _expectSetOriginRevertFrom(Carol, S, IEtnaInbox.NotOriginMultisig.selector);
-        _expectSetOriginRevertFrom(address(this), S, IEtnaInbox.NotOriginMultisig.selector);
-        _expectSetOriginRevertFrom(address(unzen), S, IEtnaInbox.NotOriginMultisig.selector);
+        _expectSetEtnaGenesisRevertFrom(Carol, S, IEtnaInbox.NotGenesisSetter.selector);
+        _expectSetEtnaGenesisRevertFrom(address(this), S, IEtnaInbox.NotGenesisSetter.selector);
+        _expectSetEtnaGenesisRevertFrom(address(unzen), S, IEtnaInbox.NotGenesisSetter.selector);
         vm.warp(FORK_TIME - 1);
-        _expectSetOriginRevertFrom(Carol, S, IEtnaInbox.NotOriginMultisig.selector);
+        _expectSetEtnaGenesisRevertFrom(Carol, S, IEtnaInbox.NotGenesisSetter.selector);
 
         vm.warp(FORK_TIME);
-        vm.prank(ORIGIN_MULTISIG);
-        _inbox().setOrigin(uint48(S));
+        vm.prank(GENESIS_SETTER);
+        _inbox().setEtnaGenesis(uint48(S));
         _assertStart(S, _startHash());
 
         _deployFreshInbox(_switchConfig(), _switchInitParams(), false);
         _inbox().upgradeTo(address(inboxImpl));
-        _expectSetOriginRevertFrom(Carol, S, IEtnaInbox.NotOriginMultisig.selector);
+        _expectSetEtnaGenesisRevertFrom(Carol, S, IEtnaInbox.NotGenesisSetter.selector);
     }
 
     /// @dev Slot 278 is read at the start write, not at `init`.
-    function test_setOrigin_RecordsTheFallbackKeysHashAtTheStartWrite() external {
+    function test_setEtnaGenesis_RecordsTheFallbackKeysHashAtTheStartWrite() external {
         IEtnaInbox.FallbackKey[] memory keys = _sortedKeys(3);
         _inbox().setFallbackKeys(keys);
         bytes32 keysHash = _fallbackKeysHash(keys);
@@ -161,23 +161,27 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
 
         _writeStart();
 
-        assertEq(_inbox().origins(0).fallbackKeysHash, keysHash, "origins(0).fallbackKeysHash");
-        assertEq(_inboxWord(_originSlot(0) + 3), keysHash, "origin word 4");
+        assertEq(
+            _inbox().generations(0).fallbackKeysHash, keysHash, "generations(0).fallbackKeysHash"
+        );
+        assertEq(_inboxWord(_generationSlot(0) + 3), keysHash, "generation word 4");
     }
 
     /// @dev Slot 282 is copied at the start write, not at `init`.
-    function test_setOrigin_RecordsTheSlot282WordAtTheStartWrite() external {
+    function test_setEtnaGenesis_RecordsTheSlot282WordAtTheStartWrite() external {
         _rewriteSlot282(3 * MAX_ANCHOR_AGE);
         bytes32 word = _inboxWord(MAX_ANCHOR_AGE_SLOT);
         assertTrue(uint256(word) != MAX_ANCHOR_AGE, "a rewritten word");
 
         _writeStart();
 
-        assertEq(_inbox().origins(0).maxAnchorAge, 3 * MAX_ANCHOR_AGE, "origins(0) maxAnchorAge");
-        assertEq(_inboxWord(_originSlot(0) + 4), word, "origin word 5");
+        assertEq(
+            _inbox().generations(0).maxAnchorAge, 3 * MAX_ANCHOR_AGE, "generations(0) maxAnchorAge"
+        );
+        assertEq(_inboxWord(_generationSlot(0) + 4), word, "generation word 5");
     }
 
-    /// @dev Before the start write no origin record exists to read.
+    /// @dev Before the start write no generation record exists to read.
     function test_schedule_ReadsSlot282OnlyWhileTheStartIsUnwritten() external {
         uint256 m = MAX_ANCHOR_AGE;
         _assertStopLead(block.timestamp + m);
@@ -187,94 +191,94 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertRulesLead(block.timestamp + 3 * m);
 
         _writeStart();
-        assertEq(_inbox().origins(0).maxAnchorAge, 3 * m, "copied");
+        assertEq(_inbox().generations(0).maxAnchorAge, 3 * m, "copied");
         _rewriteSlot282(m);
         _assertStopLead(FORK_TIME + 3 * m);
         _assertRulesLead(FORK_TIME + 3 * m);
     }
 
-    function test_setOrigin_RevertWhen_BeforeTheForkTime() external {
+    function test_setEtnaGenesis_RevertWhen_BeforeTheForkTime() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME - 1);
-        _expectSetOriginRevert(S, IEtnaInbox.BeforeEtnaForkTime.selector);
+        _expectSetEtnaGenesisRevert(S, IEtnaInbox.BeforeEtnaForkTime.selector);
     }
 
-    function test_setOrigin_RevertWhen_ProposalsAreNotClosed() external {
+    function test_setEtnaGenesis_RevertWhen_ProposalsAreNotClosed() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
 
         unzen.setProposeCutoffReverts(true);
-        _expectSetOriginRevert(S, MockUnzenInbox.ProposeCutoffUnavailable.selector);
+        _expectSetEtnaGenesisRevert(S, MockUnzenInbox.ProposeCutoffUnavailable.selector);
         unzen.setProposeCutoffReverts(false);
 
         unzen.setProposeCutoff(0);
-        _expectSetOriginRevert(S, IEtnaInbox.ProposalsNotClosed.selector);
+        _expectSetEtnaGenesisRevert(S, IEtnaInbox.ProposalsNotClosed.selector);
 
         unzen.setProposeCutoff(FORK_TIME + 1);
-        _expectSetOriginRevert(S, IEtnaInbox.ProposalsNotClosed.selector);
+        _expectSetEtnaGenesisRevert(S, IEtnaInbox.ProposalsNotClosed.selector);
     }
 
-    function test_setOrigin_CutoffReachedExactly() external {
+    function test_setEtnaGenesis_CutoffReachedExactly() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME + 100);
         unzen.setProposeCutoff(FORK_TIME + 100);
-        vm.prank(ORIGIN_MULTISIG);
-        _inbox().setOrigin(uint48(S));
+        vm.prank(GENESIS_SETTER);
+        _inbox().setEtnaGenesis(uint48(S));
         _assertStart(S, _startHash());
     }
 
-    function test_setOrigin_RevertWhen_RepeatedUninitializedOrNotSwitching() external {
+    function test_setEtnaGenesis_RevertWhen_RepeatedUninitializedOrNotSwitching() external {
         _writeStart();
-        _expectSetOriginRevert(S, IEtnaInbox.StartAlreadyWritten.selector);
+        _expectSetEtnaGenesisRevert(S, IEtnaInbox.StartAlreadyWritten.selector);
 
         _deployFreshInbox(_switchConfig(), _switchInitParams(), false);
         _inbox().upgradeTo(address(inboxImpl));
         vm.warp(FORK_TIME);
-        _expectSetOriginRevert(S, IEtnaInbox.NotInitialized.selector);
+        _expectSetEtnaGenesisRevert(S, IEtnaInbox.NotInitialized.selector);
 
-        // A new network has no origin multisig; even the zero address finds the latch closed.
+        // A new network has no genesis setter; even the zero address finds the latch closed.
         _deployFreshInbox(true);
-        _expectSetOriginRevert(S, IEtnaInbox.NotOriginMultisig.selector);
-        _expectSetOriginRevertFrom(address(0), S, IEtnaInbox.StartAlreadyWritten.selector);
+        _expectSetEtnaGenesisRevert(S, IEtnaInbox.NotGenesisSetter.selector);
+        _expectSetEtnaGenesisRevertFrom(address(0), S, IEtnaInbox.StartAlreadyWritten.selector);
         _storeInboxWord(GENESIS_BLOCK_HASH_SLOT, 0);
-        _expectSetOriginRevert(S, IEtnaInbox.NotOriginMultisig.selector);
-        _expectSetOriginRevertFrom(address(0), S, IEtnaInbox.NotSwitching.selector);
+        _expectSetEtnaGenesisRevert(S, IEtnaInbox.NotGenesisSetter.selector);
+        _expectSetEtnaGenesisRevertFrom(address(0), S, IEtnaInbox.NotSwitching.selector);
     }
 
-    function test_setOrigin_HeightBoundaries() external {
+    function test_setEtnaGenesis_HeightBoundaries() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
-        _expectSetOriginRevert(0, IEtnaInbox.InvalidStart.selector);
+        _expectSetEtnaGenesisRevert(0, IEtnaInbox.InvalidStart.selector);
 
-        (bool ok,) = inboxProxy.call(abi.encodeWithSignature("setOrigin(uint48)", _TWO_POW_48));
+        (bool ok,) = inboxProxy.call(abi.encodeWithSignature("setEtnaGenesis(uint48)", _TWO_POW_48));
         assertFalse(ok, "2^48 does not decode");
         _assertStart(0, 0);
 
         bytes32 tip = bytes32(uint256(0x7e));
         unzen.setCoreState(8, 7, tip);
         _forwardUnzenCheckpoint(_TWO_POW_48 - 1, tip, bytes32(uint256(0x7f)));
-        vm.prank(ORIGIN_MULTISIG);
-        _inbox().setOrigin(type(uint48).max);
+        vm.prank(GENESIS_SETTER);
+        _inbox().setEtnaGenesis(type(uint48).max);
         _assertStart(_TWO_POW_48 - 1, tip);
     }
 
-    function test_setOrigin_RevertWhen_UnzenIsNotFinalized() external {
+    function test_setEtnaGenesis_RevertWhen_UnzenIsNotFinalized() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
         unzen.setCoreState(9, 7, _startHash());
-        _expectSetOriginRevert(S, IEtnaInbox.UnzenNotFinalized.selector);
+        _expectSetEtnaGenesisRevert(S, IEtnaInbox.UnzenNotFinalized.selector);
 
         bytes32 tip = bytes32(uint256(0x7e));
         unzen.setCoreState(9, 8, tip);
         _forwardUnzenCheckpoint(S + 3, tip, bytes32(uint256(0x7f)));
-        vm.prank(ORIGIN_MULTISIG);
-        _inbox().setOrigin(uint48(S + 3));
+        vm.prank(GENESIS_SETTER);
+        _inbox().setEtnaGenesis(uint48(S + 3));
         _assertStart(S + 3, tip);
     }
 
     /// @dev L1 does not tie the finalized hash to a height, so a wrong S latches; nodes and
     /// guests reject the mismatch later.
-    function test_setOrigin_LatchesAnEarlierCheckpointedHeightOnce() external {
+    function test_setEtnaGenesis_LatchesAnEarlierCheckpointedHeightOnce() external {
         _finalizeUnzen();
         bytes32 earlierRoot = _stateRoot(S - 1);
         _forwardUnzenCheckpoint(S - 1, bytes32(100 + S - 1), earlierRoot);
@@ -282,23 +286,23 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
 
         vm.expectEmit(inboxProxy);
         emit IEtnaInbox.StartWritten(S - 1, _startHash(), earlierRoot);
-        vm.prank(ORIGIN_MULTISIG);
-        _inbox().setOrigin(uint48(S - 1));
+        vm.prank(GENESIS_SETTER);
+        _inbox().setEtnaGenesis(uint48(S - 1));
         _assertStart(S - 1, _startHash());
         assertEq(_inboxWord(GENESIS_STATE_ROOT_SLOT), earlierRoot, "274");
         assertEq(_inbox().generationStartHeight(), S - 1, "generationStartHeight");
 
-        _expectSetOriginRevert(S, IEtnaInbox.StartAlreadyWritten.selector);
-        _expectSetOriginRevert(S - 1, IEtnaInbox.StartAlreadyWritten.selector);
+        _expectSetEtnaGenesisRevert(S, IEtnaInbox.StartAlreadyWritten.selector);
+        _expectSetEtnaGenesisRevert(S - 1, IEtnaInbox.StartAlreadyWritten.selector);
     }
 
-    function test_setOrigin_RevertWhen_TheCheckpointOrTheFinalizedHashIsMissing() external {
+    function test_setEtnaGenesis_RevertWhen_TheCheckpointOrTheFinalizedHashIsMissing() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
 
-        _expectSetOriginRevert(S + 1, SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
+        _expectSetEtnaGenesisRevert(S + 1, SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
         unzen.setCoreState(8, 7, 0);
-        _expectSetOriginRevert(S, IEtnaInbox.UnzenTipHashZero.selector);
+        _expectSetEtnaGenesisRevert(S, IEtnaInbox.UnzenTipHashZero.selector);
 
         // The SignalService rejects saving a zero state root, so it is mocked.
         unzen.setCoreState(8, 7, _startHash());
@@ -309,7 +313,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
                 ICheckpointStore.Checkpoint({ blockNumber: uint48(S), blockHash: 0, stateRoot: 0 })
             )
         );
-        _expectSetOriginRevert(S, IEtnaInbox.InvalidStart.selector);
+        _expectSetEtnaGenesisRevert(S, IEtnaInbox.InvalidStart.selector);
         vm.clearMockedCalls();
     }
 
@@ -415,12 +419,12 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    function _expectSetOriginRevert(uint256 _s, bytes4 _selector) private {
-        _expectSetOriginRevertFrom(ORIGIN_MULTISIG, _s, _selector);
+    function _expectSetEtnaGenesisRevert(uint256 _s, bytes4 _selector) private {
+        _expectSetEtnaGenesisRevertFrom(GENESIS_SETTER, _s, _selector);
     }
 
-    /// @dev Expects `_caller`'s `setOrigin(_s)` to revert with `_selector`, writing no start.
-    function _expectSetOriginRevertFrom(
+    /// @dev Expects `_caller`'s `setEtnaGenesis(_s)` to revert with `_selector`, writing no start.
+    function _expectSetEtnaGenesisRevertFrom(
         address _caller,
         uint256 _s,
         bytes4 _selector
@@ -431,15 +435,15 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
             _inboxWord(GENESIS_PACKED_SLOT),
             _inboxWord(GENESIS_BLOCK_HASH_SLOT),
             _inboxWord(LAST_CHECKPOINT_HEIGHT_SLOT),
-            _inboxWord(_originSlot(0) + 1)
+            _inboxWord(_generationSlot(0) + 1)
         ];
         vm.expectRevert(_selector);
         vm.prank(_caller);
-        _inbox().setOrigin(uint48(_s));
+        _inbox().setEtnaGenesis(uint48(_s));
         assertEq(_inboxWord(GENESIS_PACKED_SLOT), before[0], "272 unchanged");
         assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), before[1], "273 unchanged");
         assertEq(_inboxWord(LAST_CHECKPOINT_HEIGHT_SLOT), before[2], "270 unchanged");
-        assertEq(_inboxWord(_originSlot(0) + 1), before[3], "origins(0) unchanged");
+        assertEq(_inboxWord(_generationSlot(0) + 1), before[3], "generations(0) unchanged");
     }
 
     /// @dev Checks a root-only SignalService checkpoint.

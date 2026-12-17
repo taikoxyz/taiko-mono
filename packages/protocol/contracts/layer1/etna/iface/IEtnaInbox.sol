@@ -22,8 +22,8 @@ interface IEtnaInbox {
         address unzenInbox;
         /// @notice `ETNA_FORK_TIME` in L1 Unix seconds; zero on a new network.
         uint48 etnaForkTime;
-        /// @notice The multisig that alone may call `setOrigin`; zero on a new network.
-        address originMultisig;
+        /// @notice The multisig that alone may call `setEtnaGenesis`; zero on a new network.
+        address genesisSetter;
         /// @notice `U`, the maximum number of unsettled L2 blocks, in [1, 262,144].
         uint64 unsettledLimit;
     }
@@ -50,7 +50,7 @@ interface IEtnaInbox {
 
     /// @notice The public inputs of `land`.
     struct LandInput {
-        /// @notice `p`: the proof origin, a retained checkpoint at or below `c`.
+        /// @notice `p`: the proof's parent, a retained checkpoint at or below `c`.
         uint256 parentHeight;
         /// @notice `h`: the terminal height, above `c`.
         uint256 lastHeight;
@@ -93,7 +93,7 @@ interface IEtnaInbox {
 
     /// @notice The landing record of a height (slot 285); never pruned.
     struct Landing {
-        /// @notice The checkpoint `c` the landing settled on, not the proof origin.
+        /// @notice The checkpoint `c` the landing settled on, not the proof's parent.
         uint48 parentHeight;
         uint48 generation;
         /// @notice The EL block hash; never zero once written.
@@ -102,8 +102,8 @@ interface IEtnaInbox {
         bytes32 cometHash;
     }
 
-    /// @notice The per-generation origin record (slot 290). Written once.
-    struct Origin {
+    /// @notice A generation's record (slot 290). Written once.
+    struct Generation {
         /// @notice The checkpoint height the generation starts from.
         uint256 startHeight;
         /// @notice `R` for a recovery generation, `L1_0` for generation 0.
@@ -125,7 +125,7 @@ interface IEtnaInbox {
     /// @param unsettledLimit `U`.
     event EtnaInitialized(bytes32 configHash, address etnaStaking, uint256 unsettledLimit);
 
-    /// @notice Emitted once, by the start write (`init` or `setOrigin`).
+    /// @notice Emitted once, by the start write (`init` or `setEtnaGenesis`).
     /// @param height The Etna start S.
     /// @param blockHash The EL block hash of S.
     /// @param stateRoot The state root of S.
@@ -145,7 +145,7 @@ interface IEtnaInbox {
     event RulesScheduleUpdated(uint256 value);
 
     /// @notice Emitted when `land` settles `(c, h]` with a proof covering `(p, h]`.
-    /// @param parentHeight `p`, the proof origin.
+    /// @param parentHeight `p`, the proof's parent.
     /// @param checkpointHeight `c`, the checkpoint the landing settled on.
     /// @param lastHeight `h`, the new checkpoint.
     /// @param cutHash The hash over the cut leaves of the heights strictly inside `(p, h)`.
@@ -168,7 +168,7 @@ interface IEtnaInbox {
     /// @param checkpointHeight `c`, the checkpoint the generation starts from.
     /// @param l1BlockNumber The number of the execution block `R`.
     /// @param l1Timestamp The timestamp of `R`.
-    /// @param fallbackKeysHash The fallback key hash the new origin record holds.
+    /// @param fallbackKeysHash The fallback key hash the new generation record holds.
     event Recovered(
         uint48 indexed newGeneration,
         uint256 checkpointHeight,
@@ -183,15 +183,15 @@ interface IEtnaInbox {
 
     /// @notice Initializes the Inbox.
     /// @dev Only the owner, by upgrading from the bootstrap implementation. On a new network it
-    /// also performs the start write with S = 0; on a switching network `setOrigin` does.
+    /// also performs the start write with S = 0; on a switching network `setEtnaGenesis` does.
     /// @param _params The initialization inputs.
     function init(InitParams calldata _params) external;
 
     /// @notice Writes the Etna start S on a switching network.
-    /// @dev Only `originMultisig()`. L1 does not check S against the Unzen finalized tip; nodes and
+    /// @dev Only `genesisSetter()`. L1 does not check S against the Unzen finalized tip; nodes and
     /// guests reject a mismatch. Reverts on a new network.
     /// @param _s The Etna start S, the last Unzen block.
-    function setOrigin(uint48 _s) external;
+    function setEtnaGenesis(uint48 _s) external;
 
     /// @notice Lands a proven batch: settles `(c, h]` with a proof covering `(p, h]`.
     /// @dev Permissionless. `c` is read at execution.
@@ -302,7 +302,7 @@ interface IEtnaInbox {
     function minTotalStake() external view returns (uint256);
 
     /// @notice Returns the maximum anchor age in seconds (slot 282).
-    /// @dev The value the next origin record copies; a generation uses its own record's value.
+    /// @dev The value the next generation record copies; a generation uses its own record's value.
     /// @return The maximum anchor age; zero before initialization.
     function maxAnchorAge() external view returns (uint48);
 
@@ -311,12 +311,12 @@ interface IEtnaInbox {
     /// @return The record; all zero if no landing ended at `_height`.
     function landings(uint256 _height) external view returns (Landing memory);
 
-    /// @notice Returns the per-generation origin record (slot 290).
+    /// @notice Returns a generation's record (slot 290).
     /// @param _generation The recovery generation.
-    /// @return The origin; all zero if the generation has not started.
-    function origins(uint256 _generation) external view returns (Origin memory);
+    /// @return The generation record; all zero if the generation has not started.
+    function generations(uint256 _generation) external view returns (Generation memory);
 
-    /// @notice Returns `origins(recoveryGeneration()).startHeight`.
+    /// @notice Returns `generations(recoveryGeneration()).startHeight`.
     /// @dev Reverts with `StartNotWritten` before the start write.
     /// @return The start height.
     function generationStartHeight() external view returns (uint256);
@@ -345,13 +345,13 @@ interface IEtnaInbox {
     /// @return The Unzen Inbox proxy.
     function unzenInbox() external view returns (address);
 
-    /// @notice Returns `ETNA_FORK_TIME`, the earliest time of `setOrigin`; zero on a new network.
+    /// @notice Returns `ETNA_FORK_TIME`, the earliest `setEtnaGenesis` time; zero on a new network.
     /// @return The fork time in L1 Unix seconds.
     function etnaForkTime() external view returns (uint48);
 
-    /// @notice Returns the multisig that alone may call `setOrigin`; zero on a new network.
-    /// @return The origin multisig.
-    function originMultisig() external view returns (address);
+    /// @notice Returns the multisig that alone may call `setEtnaGenesis`; zero on a new network.
+    /// @return The genesis setter.
+    function genesisSetter() external view returns (address);
 
     /// @notice Returns `U`, the maximum number of unsettled L2 blocks.
     /// @return The limit, in [1, 262,144].
@@ -364,7 +364,7 @@ interface IEtnaInbox {
     error NotInitialized();
     error StartNotWritten();
     error StartAlreadyWritten();
-    error OriginAlreadyWritten();
+    error GenerationAlreadyWritten();
     error BeforeEtnaForkTime();
     error InvalidStart();
     error NotSwitching();
@@ -372,7 +372,7 @@ interface IEtnaInbox {
     error InvalidUnsettledLimit();
     error ProposalsNotClosed();
     error UnzenNotFinalized();
-    error NotOriginMultisig();
+    error NotGenesisSetter();
     error UnzenTipHashZero();
     error ForwardingClosed();
     error InvalidRules();
@@ -389,7 +389,7 @@ interface IEtnaInbox {
     error AlreadySettled();
     error InvalidRange();
     error BatchTooLarge();
-    error MissingOrigin();
+    error MissingParentLanding();
     error ForeignGeneration();
     error LeafCountMismatch();
     error FrontierLeafMismatch();

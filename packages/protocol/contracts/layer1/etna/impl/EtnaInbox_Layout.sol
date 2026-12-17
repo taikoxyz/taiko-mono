@@ -34,7 +34,7 @@ pragma solidity ^0.8.26;
 //   __reserved283                  | uint256[2]                                         | Slot: 283  | Offset: 0    | Bytes: 64  
 //   _landings                      | mapping(uint256 => struct IEtnaInbox.Landing)      | Slot: 285  | Offset: 0    | Bytes: 32  
 //   __reserved286                  | uint256[4]                                         | Slot: 286  | Offset: 0    | Bytes: 128 
-//   _origins                       | mapping(uint256 => struct IEtnaInbox.Origin)       | Slot: 290  | Offset: 0    | Bytes: 32  
+//   _generations                   | mapping(uint256 => struct IEtnaInbox.Generation)   | Slot: 290  | Offset: 0    | Bytes: 32  
 //   __reserved291                  | uint256                                            | Slot: 291  | Offset: 0    | Bytes: 32  
 //   _recoveryNonce                 | uint256                                            | Slot: 292  | Offset: 0    | Bytes: 32  
 //   _rulesSchedule                 | struct IEtnaInbox.RulesSchedule                    | Slot: 293  | Offset: 0    | Bytes: 32  

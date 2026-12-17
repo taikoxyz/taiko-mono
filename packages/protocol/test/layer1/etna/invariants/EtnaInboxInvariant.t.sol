@@ -124,20 +124,21 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         }
     }
 
-    /// @notice 3. One generation per recovery; origins are written once and start at most at c.
-    function invariant_generationsAndOriginsAreWriteOnce() external view {
+    /// @notice 3. One generation per recovery; generation records are written once and start at
+    /// most at c.
+    function invariant_generationRecordsAreWriteOnce() external view {
         _assertModelHeld();
         uint48 generation = inbox.recoveryGeneration();
         assertEq(generation, handler.recoveries(), "one generation per recovery");
         assertEq(generation, handler.ghostGeneration(), "the model's generation");
         assertEq(uint256(_word(RECOVERY_GENERATION_SLOT)), generation, "slot 268");
         for (uint256 g; g <= generation; ++g) {
-            _assertOrigin(g, handler.originAt(g));
+            _assertGeneration(g, handler.generationAt(g));
         }
-        IEtnaInbox.Origin memory unwritten;
-        _assertOrigin(uint256(generation) + 1, unwritten);
+        IEtnaInbox.Generation memory unwritten;
+        _assertGeneration(uint256(generation) + 1, unwritten);
 
-        IEtnaInbox.Origin memory current = handler.originAt(generation);
+        IEtnaInbox.Generation memory current = handler.generationAt(generation);
         assertEq(inbox.generationStartHeight(), current.startHeight, "generationStartHeight");
         assertLe(inbox.generationStartHeight(), inbox.lastCheckpoint().height, "start <= c");
     }
@@ -201,20 +202,20 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(_word(slot + 3), 0, "no slot 285 word 4");
     }
 
-    function _assertOrigin(
+    function _assertGeneration(
         uint256 _generation,
-        IEtnaInbox.Origin memory _expected
+        IEtnaInbox.Generation memory _expected
     )
         internal
         view
     {
-        IEtnaInbox.Origin memory origin = inbox.origins(_generation);
-        assertEq(origin.startHeight, _expected.startHeight, "origin startHeight");
-        assertEq(origin.l1BlockNumber, _expected.l1BlockNumber, "origin l1BlockNumber");
-        assertEq(origin.l1Timestamp, _expected.l1Timestamp, "origin l1Timestamp");
-        assertEq(origin.fallbackKeysHash, _expected.fallbackKeysHash, "origin fallbackKeysHash");
-        assertEq(origin.maxAnchorAge, _expected.maxAnchorAge, "origin maxAnchorAge");
-        uint256 slot = uint256(keccak256(abi.encode(_generation, ORIGINS_SLOT)));
+        IEtnaInbox.Generation memory record = inbox.generations(_generation);
+        assertEq(record.startHeight, _expected.startHeight, "generation startHeight");
+        assertEq(record.l1BlockNumber, _expected.l1BlockNumber, "generation l1BlockNumber");
+        assertEq(record.l1Timestamp, _expected.l1Timestamp, "generation l1Timestamp");
+        assertEq(record.fallbackKeysHash, _expected.fallbackKeysHash, "generation fallbackKeysHash");
+        assertEq(record.maxAnchorAge, _expected.maxAnchorAge, "generation maxAnchorAge");
+        uint256 slot = uint256(keccak256(abi.encode(_generation, GENERATIONS_SLOT)));
         assertEq(uint256(_word(slot)), _expected.startHeight, "slot 290 word 1");
         assertEq(uint256(_word(slot + 1)), _expected.l1BlockNumber, "slot 290 word 2");
         assertEq(uint256(_word(slot + 2)), _expected.l1Timestamp, "slot 290 word 3");

@@ -70,7 +70,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
     uint256 internal constant LANDINGS_SLOT = 285;
     uint256 internal constant RESERVED_SLOT_286 = 286;
     uint256 internal constant RESERVED_SLOT_289 = 289;
-    uint256 internal constant ORIGINS_SLOT = 290;
+    uint256 internal constant GENERATIONS_SLOT = 290;
     uint256 internal constant RESERVED_SLOT_291 = 291;
     uint256 internal constant RECOVERY_NONCE_SLOT = 292;
     uint256 internal constant RULES_SCHEDULE_SLOT = 293;
@@ -186,7 +186,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
             maxBatchBlocks: MAX_BATCH_BLOCKS,
             unzenInbox: address(0),
             etnaForkTime: 0,
-            originMultisig: address(0),
+            genesisSetter: address(0),
             unsettledLimit: UNSETTLED_LIMIT
         });
     }

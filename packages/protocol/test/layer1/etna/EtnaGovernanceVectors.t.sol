@@ -63,10 +63,10 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         );
         LibEtnaVectorAbi.assertCall(
             j,
-            ".governance_abi.set_origin",
+            ".governance_abi.set_etna_genesis",
             "inbox",
-            IEtnaInbox.setOrigin.selector,
-            abi.encodeCall(IEtnaInbox.setOrigin, (1000))
+            IEtnaInbox.setEtnaGenesis.selector,
+            abi.encodeCall(IEtnaInbox.setEtnaGenesis, (1000))
         );
         LibEtnaVectorAbi.assertCall(
             j,

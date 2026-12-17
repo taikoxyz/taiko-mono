@@ -48,11 +48,11 @@ library LibEtnaLandStatement {
         );
     }
 
-    /// @dev The 17-word (544-byte) preimage; parent hashes come from `_origin`.
+    /// @dev The 17-word (544-byte) preimage; parent hashes come from `_parent`.
     function statement(
         Context memory _ctx,
         IEtnaInbox.LandInput memory _in,
-        IEtnaInbox.Landing memory _origin,
+        IEtnaInbox.Landing memory _parent,
         bytes32 _referenceHash,
         bytes32[] memory _blobHashes,
         bytes32 _cutHash
@@ -63,7 +63,7 @@ library LibEtnaLandStatement {
     {
         return bytes.concat(
             _words0To5(_ctx, _in),
-            _words6To12(_ctx, _in, _origin),
+            _words6To12(_ctx, _in, _parent),
             _words13To16(_in, _referenceHash, _blobHashes, _cutHash)
         );
     }
@@ -89,15 +89,15 @@ library LibEtnaLandStatement {
     function _words6To12(
         Context memory _ctx,
         IEtnaInbox.LandInput memory _in,
-        IEtnaInbox.Landing memory _origin
+        IEtnaInbox.Landing memory _parent
     )
         private
         pure
         returns (bytes memory)
     {
         return abi.encode(
-            _origin.elHash,
-            _origin.cometHash,
+            _parent.elHash,
+            _parent.cometHash,
             _ctx.configHash,
             _in.lastHeight,
             _in.lastBlockHash,
