@@ -935,7 +935,7 @@ CONS-3.4.
   30 s.
 - Checkpoint ancestry (CONS-3.4-16): `ProcessProposal` counts a conflict as `checkpoint_conflict` or
   `checkpoint_above_parent` in `abci_process_rejected_total`, logged at ERROR.
-- Anchor interval (CONS-3.3-4): a move at a multiple of 1,024 takes the newest finalized
+- Anchor interval (CONS-3.3-4): a move at a multiple of 64 takes the newest finalized
   block the own L1 first showed at least `--anchor.hold` seconds ago (default 12, one L1 slot)
   and keeps the parent's anchor when there is none, so validators slightly behind do not reject
   the proposal. The hold counts from the first read that showed the block, which the checkpoint

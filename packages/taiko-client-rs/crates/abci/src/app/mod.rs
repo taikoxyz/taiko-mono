@@ -99,8 +99,9 @@ pub const MIN_LIST_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Bounded because each round can add one; an evicted verdict only costs a cold re-validation.
 pub const MAX_VERDICTS: usize = 4;
 
-/// The height interval at which the proposer moves its anchor (CONS-3.3-4).
-pub const ANCHOR_INTERVAL: u64 = 1024;
+/// The height interval at which the proposer moves its anchor to a newer finalized L1 block
+/// (CONS-3.3-4).
+pub const ANCHOR_INTERVAL: u64 = 64;
 
 /// Deadlines of the app's external calls, and the proposer's anchor policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

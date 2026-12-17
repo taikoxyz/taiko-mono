@@ -287,37 +287,45 @@ async fn interval_app(
     let state = fx.anchor_state(app.l1(), anchor);
     jump(&mut app, last, state);
     app.opts.anchor_interval = AppOptions::default().anchor_interval;
-    assert_eq!(app.opts.anchor_interval, 1024, "the binary's interval (CONS-3.3-4)");
+    assert_eq!(app.opts.anchor_interval, 64, "the binary's interval (CONS-3.3-4)");
     app
 }
 
-/// CONS-3.3-4 4.a/4.h/4.n and 4.l/4.m: the interval is no validity rule.
+/// CONS-3.3-4 4.a/4.h/4.n/4.o/4.q and 4.l/4.m: heights 63, 64 and 65 tell the interval of 64
+/// from a longer one, and the interval is no validity rule.
 #[tokio::test]
-async fn proposer_moves_the_anchor_once_per_1024_blocks() {
+async fn proposer_moves_the_anchor_once_per_64_blocks() {
     let fx = wide_fixture();
     let l1_0 = fx.genesis.l1_0;
 
+    // 4.q at height 63
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = interval_app(&fx, dir.path(), 62, l1_0, &fx.inbox).await;
+    fx.advance_l1(app.l1(), 70, &fx.inbox);
+    let env = propose(&mut app).await;
+    assert!(env.anchor.is_none(), "height 63 keeps the parent's anchor");
+
     // 4.n
     let dir = tempfile::tempdir().unwrap();
-    let mut app = interval_app(&fx, dir.path(), 2047, l1_0, &fx.inbox).await;
+    let mut app = interval_app(&fx, dir.path(), 63, l1_0, &fx.inbox).await;
     let env = propose(&mut app).await;
     assert!(env.anchor.is_none());
-    // 4.a
+    // 4.a/4.o
     let header = fx.advance_l1(app.l1(), 70, &fx.inbox);
     let env = propose(&mut app).await;
     assert_eq!(env.anchor.as_ref().map(|w| &w.l1_header), Some(&header));
     assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
 
-    // 4.h
+    // 4.h/4.q at height 65
     let dir = tempfile::tempdir().unwrap();
-    let mut app = interval_app(&fx, dir.path(), 2048, l1_0, &fx.inbox).await;
+    let mut app = interval_app(&fx, dir.path(), 64, l1_0, &fx.inbox).await;
     fx.advance_l1(app.l1(), 70, &fx.inbox);
     for _ in 0..2 {
         let env = propose(&mut app).await;
         assert!(env.anchor.is_none(), "the parent's anchor still serves the block");
         assert_eq!(decode_extra_data(&env.block.header.extra_data).unwrap().anchor, l1_0);
         let other = tempfile::tempdir().unwrap();
-        let mut validator = interval_app(&fx, other.path(), 2048, l1_0, &fx.inbox).await;
+        let mut validator = interval_app(&fx, other.path(), 64, l1_0, &fx.inbox).await;
         fx.advance_l1(validator.l1(), 70, &fx.inbox);
         assert_eq!(judge(&mut validator, &env).await.0, response::ProcessProposal::Accept);
     }

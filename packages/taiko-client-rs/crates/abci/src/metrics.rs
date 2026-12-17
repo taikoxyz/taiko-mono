@@ -95,8 +95,9 @@ impl AbciMetrics {
         &METRICS.min_total_stake
     }
 
-    /// `abci_l1_finality_lag`: own L1 finalized number minus the committed anchor's. Several
-    /// hundred is normal: the anchor moves once per 1,024 blocks (CONS-3.3-4).
+    /// `abci_l1_finality_lag`: own L1 finalized number minus the committed anchor's. Up to 32 is
+    /// normal: L1 finalizes 32 blocks at a time, and the anchor catches up at the next multiple of
+    /// 64 (CONS-3.3-4).
     pub fn l1_finality_lag() -> &'static IntGauge {
         &METRICS.l1_finality_lag
     }

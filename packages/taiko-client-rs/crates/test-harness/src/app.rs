@@ -236,7 +236,7 @@ fn run(
     runtime.shutdown_timeout(SHUTDOWN_TIMEOUT);
 }
 
-/// The defaults with an anchor interval of 1 instead of 1,024 (CONS-3.3-4), so short scenarios
+/// The defaults with an anchor interval of 1 instead of 64 (CONS-3.3-4), so short scenarios
 /// see L1 changes on L2 within seconds; the interval is proposer policy only.
 fn test_options() -> AppOptions {
     AppOptions { anchor_interval: 1, ..AppOptions::default() }

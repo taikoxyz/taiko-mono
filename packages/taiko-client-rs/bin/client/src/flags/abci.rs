@@ -97,13 +97,14 @@ pub struct AbciArgs {
         help = "How long after its own L1 node first shows a block as finalized the proposer \
                 waits before moving the anchor to it, so validators slightly behind accept the \
                 proposal, in seconds (0-3600; 0 moves to the newest finalized block at once). \
-                The anchor moves once per 1,024 blocks, or sooner when it stops serving the block"
+                The anchor moves at the first multiple of 64 blocks after a newer L1 block is \
+                finalized, or sooner when it stops serving the block"
     )]
     pub anchor_hold_secs: u64,
 }
 
 impl AbciArgs {
-    /// The app's call deadlines and anchor hold; the anchor interval stays 1,024 (CONS-3.3-4).
+    /// The app's call deadlines and anchor hold; the anchor interval stays 64 (CONS-3.3-4).
     pub fn app_options(&self) -> AppOptions {
         AppOptions {
             l1_timeout: Duration::from_secs(self.l1_timeout_secs),
@@ -237,7 +238,7 @@ mod tests {
                 elsync_timeout: Duration::from_secs(60),
                 prepare_timeout: Duration::from_secs(1),
                 anchor_hold: Duration::from_secs(3),
-                anchor_interval: 1024,
+                anchor_interval: 64,
             }
         );
     }
@@ -275,7 +276,7 @@ mod tests {
                 elsync_timeout: Duration::from_secs(9),
                 prepare_timeout: Duration::from_secs(1),
                 anchor_hold: Duration::ZERO,
-                anchor_interval: 1024,
+                anchor_interval: 64,
             }
         );
         assert_eq!(cmd.common_flags.l1_http_endpoint.as_str(), "http://localhost:8545/");
@@ -345,7 +346,7 @@ mod tests {
                 elsync_timeout: hour,
                 prepare_timeout: hour,
                 anchor_hold: hour,
-                anchor_interval: 1024,
+                anchor_interval: 64,
             }
         );
     }
