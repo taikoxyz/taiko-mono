@@ -373,7 +373,7 @@ _29a.l checks only the byte encoding of the entries as given; whether that order
 | 29b.b reject | the app returns `blockHash(x)` alone as `app_hash`                                                                                                     | violates ENC-A-29b (and CONS-3.1-8)                                            |
 | 29b.c reject | `blockHash(x)` is paired with `valStateHash(x - 1)` or `valStateHash(x + 1)`                                                                           | violates ENC-A-29b (both at height x)                                          |
 | 29b.d accept | header x + 1 carries appHash(x) as its AppHash                                                                                                         | matches                                                                        |
-| 29b.e accept | x = o, a generation's start height: InitChain returns appHash(o), from the origin's EL hash and the genesis validator state of ENC-A-29a               | matches                                                                        |
+| 29b.e accept | x = o, a generation's start height: InitChain returns appHash(o), from the start's EL hash and the genesis validator state of ENC-A-29a                | matches                                                                        |
 | 29b.f reject | the tag word is omitted, or the tag is `ETNA_APP_HASH_V2`                                                                                              | violates ENC-A-29b (and ENC-A-1)                                               |
 | 29b.g accept | x = 6; blockHash(6) = `0x1111111111111111111111111111111111111111111111111111111111111111`; valStateHash(6) is 29a.l's value; the encoding is 96 bytes | appHash = `0x381ceb5a317bd34b0b19b9972191a994c384b4873a3694cfd46cb155c7d8b451` |
 
@@ -477,7 +477,7 @@ _Reproduce 36a.b with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 | Vector       | Setup                                                                               | Expected                                                               |
 | ------------ | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | 36b.a accept | the fallback key set of 36a.b signs H + 2                                           | two validators, K1 and K2, each with voting power 1; total power 2     |
-| 36b.b accept | o + 1 and o + 2 of a generation whose origin record holds the hash of 36a.a         | K1 alone signs, with voting power 1 (COMM-4.3-9)                       |
+| 36b.b accept | o + 1 and o + 2 of a generation whose generation record holds the hash of 36a.a     | K1 alone signs, with voting power 1 (COMM-4.3-9)                       |
 | 36b.c reject | a fallback key signs with the power of a bond registered to the same key            | violates ENC-A-36b and COMM-4.3-8b                                     |
 | 36b.d accept | K1's validator address                                                              | `0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf`, its secp256k1eth address |
 | 36b.e reject | a fallback key's validator address is computed from its 33-byte compressed encoding | violates ENC-A-36b and CONS-3.1-3                                      |
