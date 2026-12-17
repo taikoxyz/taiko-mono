@@ -170,7 +170,7 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
         assertFalse(bond.holdsSeat, "no seat");
         _assertBondForKey(EtnaTestKeys.ckAddr(_K1), true, bondId, "key registration kept");
         assertFalse(staking.forfeited(bondId), "forfeiture flag kept");
-        assertEq(staking.bondCount(), 1, "id stays issued");
+        assertEq(_bondCount(), 1, "id stays issued");
 
         vm.expectRevert(IEtnaStaking.BondWithdrawn.selector);
         vm.prank(Bob);

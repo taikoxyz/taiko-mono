@@ -103,7 +103,7 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
         vm.expectRevert(IEtnaStaking.StakeTooLow.selector);
         vm.prank(Alice);
         staking.register(publicKey, 1e27, pop);
-        assertEq(staking.bondCount(), 3, "no bond issued");
+        assertEq(_bondCount(), 3, "no bond issued");
     }
 
     // ---------------------------------------------------------------

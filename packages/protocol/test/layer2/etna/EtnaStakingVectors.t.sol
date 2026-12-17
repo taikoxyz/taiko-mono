@@ -125,7 +125,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             vm.prank(owner);
             staking.register(publicKey, _MIN_STAKE, pop);
         }
-        assertEq(staking.bondCount(), 0, "no bond issued");
+        assertEq(_bondCount(), 0, "no bond issued");
 
         string memory control = ".register_digests[0].";
         assertEq(_bytes(j, control, "key"), _bytes(j, ".keys[0].", "public_key"), "key a1");
@@ -284,7 +284,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             vm.prank(SYSTEM_CALLER);
             (bool ok,) = address(staking).call(data);
             assertTrue(ok, "the call succeeds");
-            assertEq(staking.lastGeneration(), generation, "generation stored");
+            assertEq(_lastGeneration(), generation, "generation stored");
         }
     }
 
@@ -877,7 +877,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             string.concat(_name, ": snapshotHeight")
         );
         assertEq(_uint(_j, e, "snapshot_height"), block.number, _name);
-        assertEq(staking.lastGeneration(), _uint(_j, e, "last_generation"), _name);
+        assertEq(_lastGeneration(), _uint(_j, e, "last_generation"), _name);
     }
 
     function _assertCaseMissCounts(

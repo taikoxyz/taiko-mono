@@ -293,10 +293,6 @@ interface IEtnaStaking {
     /// @return The digest.
     function registerDigest(address _owner) external view returns (bytes32);
 
-    /// @notice Returns the number of bonds issued, which is the next bond id.
-    /// @return The bond count.
-    function bondCount() external view returns (uint256);
-
     /// @notice Returns a bond's record.
     /// @param _bondId The bond id.
     /// @return The bond; all zero for an id never issued.
@@ -311,10 +307,6 @@ interface IEtnaStaking {
     /// @param _seat The seat.
     /// @return The miss count.
     function missCount(uint8 _seat) external view returns (uint16);
-
-    /// @notice Returns the generation `onBlockStart` last stored.
-    /// @return The generation; zero before the first call.
-    function lastGeneration() external view returns (uint48);
 
     /// @notice Returns the staking token.
     /// @return The token address.

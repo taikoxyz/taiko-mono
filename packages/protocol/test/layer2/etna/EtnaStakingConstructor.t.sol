@@ -30,8 +30,8 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
             staking.SYSTEM_CALLER(), 0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE, "system caller"
         );
         assertEq(staking.MAX_SEATS(), 128, "seat records");
-        assertEq(staking.bondCount(), 0, "no bond issued");
-        assertEq(staking.lastGeneration(), 0, "no generation stored");
+        assertEq(_bondCount(), 0, "no bond issued");
+        assertEq(_lastGeneration(), 0, "no generation stored");
     }
 
     function test_constructor_RevertWhen_NMaxOutOfRange() external {

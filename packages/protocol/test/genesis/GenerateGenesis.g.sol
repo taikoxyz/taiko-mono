@@ -487,8 +487,8 @@ contract TestGenerateEtnaGenesis is GenerateGenesisTestBase {
         for (uint256 i; i <= 258; ++i) {
             assertEq(vm.load(address(staking), bytes32(uint256(T) + i)), bytes32(0));
         }
-        assertEq(staking.bondCount(), 0);
-        assertEq(staking.lastGeneration(), 0);
+        assertEq(uint256(vm.load(address(staking), bytes32(uint256(T) + 261))), 0);
+        assertEq(uint48(uint256(vm.load(address(staking), bytes32(uint256(T) + 398))) >> 128), 0);
 
         // The implementation is predeployed as its constructor leaves it: never initializable.
         vm.expectRevert("Initializable: contract is already initialized");
@@ -526,7 +526,7 @@ contract TestGenerateEtnaGenesis is GenerateGenesisTestBase {
         vm.stopPrank();
 
         assertEq(bondId, 0);
-        assertEq(staking.bondCount(), 1);
+        assertEq(uint256(vm.load(address(staking), bytes32(uint256(T) + 261))), 1);
         assertEq(btoken.balanceOf(address(staking)), minStake);
         (bool holdsSeat, uint8 seat) = staking.seatOfBond(bondId);
         assertTrue(holdsSeat);

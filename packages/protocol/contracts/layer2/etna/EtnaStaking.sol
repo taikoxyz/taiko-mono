@@ -414,11 +414,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @inheritdoc IEtnaStaking
-    function bondCount() external view returns (uint256) {
-        return _stakingStorage().bondCount;
-    }
-
-    /// @inheritdoc IEtnaStaking
     function bondAt(uint256 _bondId) external view returns (Bond memory) {
         return _stakingStorage().bonds[_bondId];
     }
@@ -431,11 +426,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @inheritdoc IEtnaStaking
     function missCount(uint8 _seat) external view returns (uint16) {
         return _seat < MAX_SEATS ? _stakingStorage().missCounts[_seat] : 0;
-    }
-
-    /// @inheritdoc IEtnaStaking
-    function lastGeneration() external view returns (uint48) {
-        return _stakingStorage().lastGeneration;
     }
 
     /// @inheritdoc IEtnaStaking

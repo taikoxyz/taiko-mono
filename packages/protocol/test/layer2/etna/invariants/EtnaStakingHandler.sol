@@ -32,6 +32,10 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
 
     uint256 internal constant BPS = 10_000;
 
+    /// @dev The ERC-7201 base slot T of `taiko.etna.staking`.
+    bytes32 internal constant T =
+        0x5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19e00;
+
     // ---------------------------------------------------------------
     // Configuration
     // ---------------------------------------------------------------
@@ -329,7 +333,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
             if (token.balanceOf(slashSink) - sinkBefore != penalties) {
                 _violate("blockStart: wrong penalties");
             }
-            if (staking.lastGeneration() != _generation) {
+            if (_lastGeneration() != _generation) {
                 _violate("blockStart: generation not stored");
             }
             _checkBlockStart(seated, counts, stakes, released);
@@ -460,7 +464,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         view
         returns (IEtnaStaking.Vote memory a_, IEtnaStaking.Vote memory b_)
     {
-        uint48 generation = staking.lastGeneration();
+        uint48 generation = _lastGeneration();
         bytes memory chainId = LibCometVote.chainId(
             LibCometVote.chainDomain(
                 staking.l1ChainId(), block.chainid, staking.inbox(), generation
@@ -601,6 +605,12 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         } else if (_reason.length != 4 || bytes4(_reason) != _expected) {
             _violate(string.concat(_action, ": rejected with the wrong error"));
         }
+    }
+
+    /// @dev Returns the generation `onBlockStart` last stored, bits 128 to 175 of the word at
+    /// T + 398.
+    function _lastGeneration() internal view returns (uint48) {
+        return uint48(uint256(vm.load(address(staking), bytes32(uint256(T) + 398))) >> 128);
     }
 
     function _rand(uint256 _seed, uint256 _index) internal pure returns (uint256) {

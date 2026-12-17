@@ -187,7 +187,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         _requestExit(1);
         uint256 validUntil = block.timestamp + 1 days;
         _blockStart(10, 0);
-        assertEq(staking.lastGeneration(), 10, "generation changed");
+        assertEq(_lastGeneration(), 10, "generation changed");
 
         vm.startPrank(STAKING_OWNER);
         staking.forfeit(0, _INCIDENT, validUntil);
@@ -260,7 +260,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(SLASH_SINK), _PENALTY + _SLASH_TO_SINK, "paid once each");
         assertEq(staking.bondAt(3).effStake, MIN_STAKE, "bond 3 untouched");
         assertFalse(staking.forfeited(3), "bond 3 not forfeited");
-        assertEq(staking.bondCount(), 4, "no bond issued");
+        assertEq(_bondCount(), 4, "no bond issued");
     }
 
     function test_forfeit_RevertWhen_TokenTransferFails() external {

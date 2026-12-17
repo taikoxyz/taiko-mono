@@ -51,7 +51,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
     function invariant_tokenBalanceEqualsUnwithdrawnStake() external view {
         _assertNoViolation();
         uint256 total;
-        for (uint256 bondId; bondId < staking.bondCount(); ++bondId) {
+        for (uint256 bondId; bondId < _bondCount(); ++bondId) {
             IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
             if (bond.withdrawn) assertEq(bond.effStake, 0, "a withdrawn bond keeps no stake");
             total += bond.effStake;
@@ -64,7 +64,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
     /// @notice A bond holds a seat exactly when the seat conditions hold and no release is pending.
     function invariant_seatHeldIffConditionsHoldAndNoReleaseSinceTopUp() external view {
         _assertNoViolation();
-        uint256 count = staking.bondCount();
+        uint256 count = _bondCount();
         assertEq(count, handler.bondTotal(), "one bond id per registration");
         for (uint256 bondId; bondId < count; ++bondId) {
             IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
@@ -106,7 +106,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         );
 
         uint256 seatedBonds;
-        for (uint256 bondId; bondId < staking.bondCount(); ++bondId) {
+        for (uint256 bondId; bondId < _bondCount(); ++bondId) {
             (bool holdsSeat, uint8 seat) = staking.seatOfBond(bondId);
             if (!holdsSeat) continue;
             ++seatedBonds;
@@ -178,7 +178,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
     /// @notice Exit heights only move earlier, never past the current block once set.
     function invariant_exitHeightOnlyDecreases() external view {
         _assertNoViolation();
-        for (uint256 bondId; bondId < staking.bondCount(); ++bondId) {
+        for (uint256 bondId; bondId < _bondCount(); ++bondId) {
             uint48 exitHeight = staking.bondAt(bondId).exitHeight;
             assertEq(exitHeight, handler.seenExitHeight(bondId), "the last seen exit height");
             if (exitHeight != NO_EXIT) assertLe(exitHeight, block.number, "an exit in the past");
@@ -188,7 +188,7 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
     /// @notice Forfeiture flags are set once and stay set; a forfeited bond holds no seat.
     function invariant_forfeitedNeverCleared() external view {
         _assertNoViolation();
-        uint256 count = staking.bondCount();
+        uint256 count = _bondCount();
         for (uint256 bondId; bondId < count; ++bondId) {
             bool flagged = staking.forfeited(bondId);
             assertEq(flagged, handler.ghostForfeited(bondId), "the forfeiture flag");

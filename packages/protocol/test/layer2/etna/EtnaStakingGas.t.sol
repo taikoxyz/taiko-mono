@@ -367,7 +367,7 @@ contract EtnaStakingRegisterNoEmptySeatGasTest is EtnaStakingOperationGasBase {
             IEtnaStaking.NoEmptySeat.selector
         );
 
-        assertEq(staking.bondCount(), N_MAX, "no bond issued");
+        assertEq(_bondCount(), N_MAX, "no bond issued");
         assertEq(token.balanceOf(Carol), MIN_STAKE, "nothing pulled");
     }
 }

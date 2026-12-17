@@ -62,14 +62,14 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         assertFalse(bond.withdrawn, "not withdrawn");
         assertEq(token.balanceOf(address(staking)), amount, "stake held");
         assertEq(token.balanceOf(Bob), 0, "stake pulled");
-        assertEq(staking.bondCount(), 1, "bond count");
+        assertEq(_bondCount(), 1, "bond count");
     }
 
     function test_register_IdsCountUpFrom0() external {
         assertEq(_register(_K1, Bob, MIN_STAKE), 0, "first");
         assertEq(_register(_K2, Bob, MIN_STAKE), 1, "second");
         assertEq(_register(_K3, Carol, MIN_STAKE), 2, "third");
-        assertEq(staking.bondCount(), 3, "bond count");
+        assertEq(_bondCount(), 3, "bond count");
         for (uint8 seat; seat < 3; ++seat) {
             _assertBondInSeat(seat, true, seat, "seat of each id");
         }
@@ -85,7 +85,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         _assertRegisterReverts(Bob, publicKey, 0, pop, stakeTooLow, "zero");
         // The stake is checked before the key and the proof of possession.
         _assertRegisterReverts(Bob, hex"04", MIN_STAKE - 1, "", stakeTooLow, "checked first");
-        assertEq(staking.bondCount(), 0, "no bond issued");
+        assertEq(_bondCount(), 0, "no bond issued");
 
         vm.prank(Bob);
         assertEq(staking.register(publicKey, MIN_STAKE, pop), 0, "the minimum is enough");
@@ -116,7 +116,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
             keyAlreadyUsed,
             "bond 0's key"
         );
-        assertEq(staking.bondCount(), 2, "no bond issued");
+        assertEq(_bondCount(), 2, "no bond issued");
         _assertBondForKey(EtnaTestKeys.ckAddr(_K2), true, bondId, "the key keeps its bond");
     }
 
@@ -153,7 +153,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
             "key checked first"
         );
 
-        assertEq(staking.bondCount(), 4, "no bond issued");
+        assertEq(_bondCount(), 4, "no bond issued");
         _assertBondForKey(EtnaTestKeys.ckAddr(_K5), false, 0, "key unused");
         for (uint8 seat; seat < 4; ++seat) {
             _assertBondInSeat(seat, true, seat, "seats kept");
@@ -212,7 +212,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
             );
         }
         _assertSeatsInOrder(_REF_N_MAX, "seats 0 to 127");
-        assertEq(staking.bondCount(), _REF_N_MAX, "bond count");
+        assertEq(_bondCount(), _REF_N_MAX, "bond count");
         assertEq(token.balanceOf(address(staking)), _REF_N_MAX * _REF_MIN_STAKE, "stake held");
     }
 
@@ -231,7 +231,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
             "ten times minStake"
         );
 
-        assertEq(staking.bondCount(), _REF_N_MAX, "no bond issued");
+        assertEq(_bondCount(), _REF_N_MAX, "no bond issued");
         _assertBondForKey(EtnaTestKeys.ckAddr(pk), false, 0, "key unused");
         assertEq(token.balanceOf(Carol), amount, "nothing pulled");
         _assertSeatsInOrder(_REF_N_MAX, "no seated bond moved");
@@ -263,7 +263,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
             "the later, larger call"
         );
 
-        assertEq(staking.bondCount(), _REF_N_MAX + 1, "only the first call's bond");
+        assertEq(_bondCount(), _REF_N_MAX + 1, "only the first call's bond");
         assertEq(token.balanceOf(David), amount, "nothing pulled");
         _assertSeatOfBond(7, false, 0, "the exited bond");
         for (uint256 seat; seat < _REF_N_MAX; ++seat) {
@@ -320,7 +320,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         bytes4 invalidPublicKey = LibEtnaKeys.InvalidPublicKey.selector;
         _assertRegisterReverts(Bob, hex"02", MIN_STAKE, "", invalidPublicKey, "before the PoP");
 
-        assertEq(staking.bondCount(), 0, "no bond issued");
+        assertEq(_bondCount(), 0, "no bond issued");
         _assertBondInSeat(0, false, 0, "seat 0 empty");
     }
 
@@ -397,7 +397,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
 
         _register(_K1, Bob, MIN_STAKE);
         _register(_K2, Bob, MIN_STAKE);
-        uint256 next = staking.bondCount();
+        uint256 next = _bondCount();
         _assertUnknownBondWithoutWrites(next, "the next id");
         _assertUnknownBondWithoutWrites(2 ** 200, "2^200");
 
@@ -489,7 +489,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         (uint8 prefix, bytes32 x) = EtnaTestKeys.fallbackKey(_pk);
         bytes memory publicKey = EtnaTestKeys.publicKey(_pk);
         bytes memory pop = EtnaVoteKeys.popSig(_pk, staking, _owner);
-        uint256 next = staking.bondCount();
+        uint256 next = _bondCount();
         vm.expectEmit(address(staking));
         emit IEtnaStaking.Registered(
             next, _owner, EtnaTestKeys.ckAddr(_pk), prefix, x, _amount, _seat

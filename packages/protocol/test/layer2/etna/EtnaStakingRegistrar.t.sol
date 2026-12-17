@@ -114,7 +114,7 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         vm.expectRevert(IEtnaStaking.KeyNotAllowed.selector);
         vm.prank(Bob);
         staking.register(publicKey, _M, pop);
-        assertEq(staking.bondCount(), 0, "no bond issued");
+        assertEq(_bondCount(), 0, "no bond issued");
         _assertBondForKey(EtnaTestKeys.ckAddr(_K1), false, 0, "the key stays unused");
         assertEq(token.balanceOf(Bob), _M, "nothing pulled");
     }

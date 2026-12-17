@@ -141,6 +141,17 @@ abstract contract EtnaStakingTestBase is CommonTest {
         return vm.load(address(staking), keccak256(abi.encode(_ckAddr, uint256(T) + 2)));
     }
 
+    /// @dev Returns the bond count, the word at T + 261.
+    function _bondCount() internal view returns (uint256) {
+        return uint256(vm.load(address(staking), bytes32(uint256(T) + 261)));
+    }
+
+    /// @dev Returns the generation `onBlockStart` last stored, bits 128 to 175 of the word at
+    /// T + 398.
+    function _lastGeneration() internal view returns (uint48) {
+        return uint48(uint256(vm.load(address(staking), bytes32(uint256(T) + 398))) >> 128);
+    }
+
     function _requestExit(uint256 _bondId) internal {
         vm.prank(staking.bondAt(_bondId).owner);
         staking.requestExit(_bondId);

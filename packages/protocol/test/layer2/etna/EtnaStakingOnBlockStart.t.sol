@@ -40,20 +40,20 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
             vm.prank(callers[i]);
             staking.onBlockStart(1, 0);
         }
-        assertEq(staking.lastGeneration(), 0, "no generation stored");
+        assertEq(_lastGeneration(), 0, "no generation stored");
         assertEq(_word(0), 0, "no snapshot written");
     }
 
     function test_onBlockStart_StoresGenerationWithoutMonotonicity() external {
         _register(_K1, Bob, _M);
         _blockStart(3, 0);
-        assertEq(staking.lastGeneration(), 3, "first");
+        assertEq(_lastGeneration(), 3, "first");
         _blockStart(1, 0);
-        assertEq(staking.lastGeneration(), 1, "a lower generation is stored as given");
+        assertEq(_lastGeneration(), 1, "a lower generation is stored as given");
         _blockStart(type(uint48).max, 0);
-        assertEq(staking.lastGeneration(), type(uint48).max, "the largest generation");
+        assertEq(_lastGeneration(), type(uint48).max, "the largest generation");
         _blockStart(0, 0);
-        assertEq(staking.lastGeneration(), 0, "zero");
+        assertEq(_lastGeneration(), 0, "zero");
         assertEq(uint128(_word(398)), 1, "occupancy bitmap");
         _assertBondInSeat(0, true, 0, "seat kept");
     }
@@ -611,7 +611,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         _blockStart(2, 1 << 1);
         assertEq(staking.missCount(1), 4, "the count continues from 3");
         _assertSeatOfBond(b, true, 1, "B keeps seat 1");
-        assertEq(staking.lastGeneration(), 2, "the new generation");
+        assertEq(_lastGeneration(), 2, "the new generation");
     }
 
     function test_onBlockStart_ClearBitAfterAFailedCallResetsTheCount() external {
@@ -650,7 +650,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         bytes memory revertData = _assertBlockStartFailsWithoutChange(2, 0, 3000);
         assertEq(revertData.length, 0, "out of gas");
         assertEq(staking.missCount(1), 3, "the failed call keeps count 3");
-        assertEq(staking.lastGeneration(), 1, "the failed call stores no generation");
+        assertEq(_lastGeneration(), 1, "the failed call stores no generation");
     }
 
     /// @dev Seats K1, K9 and K3 in seats 0, 2 and 5; the bonds of seats 1, 3 and 4 exit.

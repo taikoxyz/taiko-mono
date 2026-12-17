@@ -67,7 +67,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         _assertSlashTakesAll(0, _CK_A, MIN_STAKE, _BOUNTY, 50);
         _assertSlashTakesAll(127, _CK_B, lastStake, 2_343_750 ether, 50);
         _assertSlashTakesAll(1, _FILLER_KEYS + 1, MIN_STAKE, _BOUNTY, 40);
-        assertEq(staking.bondCount(), 128, "no bond issued or removed");
+        assertEq(_bondCount(), 128, "no bond issued or removed");
     }
 
     /// @dev The bounty is computed over the whole stake, the top-up included.
@@ -323,7 +323,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
     /// @dev The generation check precedes the bond and signature checks.
     function test_slash_RevertWhen_GenerationAboveLastStored() external {
         bytes4 futureGeneration = IEtnaStaking.FutureGeneration.selector;
-        assertEq(staking.lastGeneration(), 0, "no call yet");
+        assertEq(_lastGeneration(), 0, "no call yet");
         _assertSlashReverts(
             0,
             _signed(_CK_A, _vote(_BLOCK_A, 1)),
@@ -504,7 +504,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         _assertSlashReverts(
             2, _vote(_BLOCK_A, 0), _vote(_BLOCK_B, 0), unknownBond, "unissued, unsigned"
         );
-        assertEq(staking.bondCount(), 2, "no bond issued");
+        assertEq(_bondCount(), 2, "no bond issued");
     }
 
     /// @dev Timestamps have no bound; V and S are left to recovery (see the bad-V/high-S test).
