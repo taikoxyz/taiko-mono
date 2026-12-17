@@ -268,10 +268,12 @@ string constant WITHDRAW_GAS = "EtnaStakingWithdrawGasTest";
 string constant SLASH_GAS = "EtnaStakingSlashGasTest";
 string constant FORFEIT_GAS = "EtnaStakingForfeitGasTest";
 string constant SET_MIN_STAKE_GAS = "EtnaStakingSetMinStakeGasTest";
+string constant SET_KEY_ALLOWED_GAS = "EtnaStakingSetKeyAllowedGasTest";
 
 /// @title EtnaStakingOperationGasBase
 /// @notice Gas snapshots of the staking transactions with cold storage and all 128 seats held
-/// by bonds 0 to 127 of m each, all owned by Bob.
+/// by bonds 0 to 127 of m each, all owned by Bob. As on mainnet, a registrar admits validators;
+/// it allowed every key the tests use.
 /// @dev The measured test is a separate transaction that touches no contract before the call
 /// (`cool` would leave the account warm). A snapshot is the frame's gas before refunds, without
 /// intrinsic and calldata gas.
@@ -286,12 +288,22 @@ abstract contract EtnaStakingOperationGasBase is EtnaStakingTestBase {
 
     bytes32 internal constant INCIDENT = keccak256("incident");
 
+    address internal constant REGISTRAR = address(0x5E57);
+
     bytes internal registerData;
+
+    function _config() internal view override returns (IEtnaStaking.Config memory cfg_) {
+        cfg_ = super._config();
+        cfg_.registrar = REGISTRAR;
+    }
 
     function _seatEveryBond(uint256 _missLimit) internal {
         IEtnaStaking.Config memory cfg = _config();
         cfg.missLimit = _missLimit;
         staking = _deploy(cfg);
+        for (uint256 pk = 1; pk <= NEXT_KEY; ++pk) {
+            _allowKey(pk);
+        }
         for (uint256 pk = 1; pk <= N_MAX; ++pk) {
             _register(pk, Bob, MIN_STAKE);
         }
@@ -691,6 +703,25 @@ contract EtnaStakingSetMinStakeGasTest is EtnaStakingOperationGasBase {
             _assertBondInSeat(seat, false, 0, "seat released");
             assertEq(staking.missCount(seat), 0, "count reset");
         }
+    }
+}
+
+// ---------------------------------------------------------------
+// setKeyAllowed
+// ---------------------------------------------------------------
+
+/// @title EtnaStakingSetKeyAllowedGasTest
+/// @notice The registrar allows a key never allowed before.
+contract EtnaStakingSetKeyAllowedGasTest is EtnaStakingOperationGasBase {
+    function test_gas_setKeyAllowed_AllowsANewKey() external {
+        address ckAddr = EtnaTestKeys.ckAddr(NEW_KEY);
+        _measure(
+            SET_KEY_ALLOWED_GAS,
+            "set_key_allowed_allows_new_key",
+            REGISTRAR,
+            abi.encodeCall(IEtnaStaking.setKeyAllowed, (ckAddr, true))
+        );
+        assertTrue(staking.keyAllowed(ckAddr), "allowed");
     }
 }
 

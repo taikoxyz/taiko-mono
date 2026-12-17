@@ -24,6 +24,7 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         assertEq(staking.slashBountyBps(), SLASH_BOUNTY_BPS, "slash bounty bps");
         assertEq(staking.slashSink(), SLASH_SINK, "slash sink");
         assertEq(staking.forfeitBps(), FORFEIT_BPS, "forfeit bps");
+        assertEq(staking.registrar(), address(0), "registrar");
         assertEq(staking.NO_EXIT(), 2 ** 48 - 1, "no-exit value");
         assertEq(
             staking.SYSTEM_CALLER(), 0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE, "system caller"
@@ -145,6 +146,14 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         cfg = _config();
         cfg.l1ChainId = 0;
         _assertInvalidConfig(cfg, "l1 chain id");
+    }
+
+    /// @dev Zero leaves seat-taking open, so no registrar value is invalid.
+    function test_constructor_AcceptsAZeroOrNonzeroRegistrar() external {
+        IEtnaStaking.Config memory cfg = _config();
+        assertEq(new EtnaStaking(cfg).registrar(), address(0), "zero");
+        cfg.registrar = Alice;
+        assertEq(new EtnaStaking(cfg).registrar(), Alice, "nonzero");
     }
 
     /// @dev A token refusing transfers to itself would make every slash and penalty revert.

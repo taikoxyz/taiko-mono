@@ -37,6 +37,9 @@ interface IEtnaStaking {
         address slashSink;
         /// @notice In [1, 10,000].
         uint256 forfeitBps;
+        /// @notice Manages the consensus-key allowlist through `setKeyAllowed`; zero leaves
+        /// seat-taking open to every key.
+        address registrar;
     }
 
     /// @notice A CometBFT vote submitted as double-sign evidence (spec 4.1, appendix A).
@@ -171,12 +174,18 @@ interface IEtnaStaking {
     /// @param value The new `minStake`.
     event MinStakeUpdated(uint256 value);
 
+    /// @notice Emitted when the registrar allows or disallows a consensus key.
+    /// @param ckAddr The consensus key's address.
+    /// @param allowed Whether the key may take a seat.
+    event KeyAllowedSet(address indexed ckAddr, bool allowed);
+
     // ---------------------------------------------------------------
     // External Functions
     // ---------------------------------------------------------------
 
     /// @notice Registers a consensus key with a stake pulled from the caller, who becomes the bond
     /// owner; the new bond takes the lowest empty seat (spec 4.1).
+    /// @dev With a nonzero `registrar`, only a key it allowed can register.
     /// @param _publicKey The 33-byte SEC1 compressed consensus key.
     /// @param _amount The stake, approved by the caller.
     /// @param _popSig The key's 65-byte signature over `registerDigest(msg.sender)`.
@@ -190,7 +199,8 @@ interface IEtnaStaking {
         returns (uint256 bondId_);
 
     /// @notice Adds stake to a bond's effStake at once (spec 4.1).
-    /// @dev Only the bond owner, with no exit set. A seatless bond reaching minStake takes a seat.
+    /// @dev Only the bond owner, with no exit set. A seatless bond reaching minStake takes a seat;
+    /// with a nonzero `registrar`, only if its key is allowed.
     /// @param _bondId The bond id.
     /// @param _amount The positive TAIKO base units approved to this contract.
     function topUp(uint256 _bondId, uint256 _amount) external;
@@ -228,11 +238,19 @@ interface IEtnaStaking {
     /// @notice Sets `minStake` and releases, in ascending seat order, the seat of every seated bond
     /// whose effStake is below the new value.
     /// @dev Only the owner, the DAO on L2; applies at once. As after a missed-signature release, a
-    /// released bond has no exit set and can take a seat again through `topUp`. Lowering the value
-    /// seats nobody. 2^256 - 1 releases every seat and stops registration. The candidate snapshot
-    /// changes only at the next full store.
+    /// released bond has no exit set and can take a seat again through `topUp`, as long as its key
+    /// may take a seat. Lowering the value seats nobody. 2^256 - 1 releases every seat and stops
+    /// registration. The candidate snapshot changes only at the next full store.
     /// @param _minStake The new minimum stake in token base units; at least `vpUnit`.
     function setMinStake(uint256 _minStake) external;
+
+    /// @notice Allows or disallows a consensus key to take a seat.
+    /// @dev Only `registrar`, so nobody while it is zero. Moves no seat and sets no exit: a
+    /// disallowed key keeps a seat it holds, but cannot take one through `register` or `topUp`
+    /// until allowed again.
+    /// @param _ckAddr The consensus key's address, keccak256(ckX ‖ ckY)[12:].
+    /// @param _allowed Whether the key may take a seat.
+    function setKeyAllowed(address _ckAddr, bool _allowed) external;
 
     /// @notice The block-start call: counts missed signatures, applies their penalties and
     /// releases, updates the snapshot height and refreshes the candidate when due (spec 4.2).
@@ -314,6 +332,11 @@ interface IEtnaStaking {
     /// @return The minimum stake in token base units.
     function minStake() external view returns (uint256);
 
+    /// @notice Returns whether `registrar` allowed a consensus key to take a seat.
+    /// @param _ckAddr The consensus key's address.
+    /// @return The stored flag, which is ignored while `registrar` is zero.
+    function keyAllowed(address _ckAddr) external view returns (bool);
+
     /// @notice Returns the token base units per unit of voting power.
     /// @return The voting power unit.
     function vpUnit() external view returns (uint256);
@@ -350,6 +373,10 @@ interface IEtnaStaking {
     /// @return The forfeiture rate.
     function forfeitBps() external view returns (uint256);
 
+    /// @notice Returns the address that manages the consensus-key allowlist.
+    /// @return The registrar; zero if every key may take a seat.
+    function registrar() external view returns (address);
+
     // ---------------------------------------------------------------
     // Errors
     // ---------------------------------------------------------------
@@ -358,6 +385,7 @@ interface IEtnaStaking {
     error SlashSinkIsToken();
     error StakeTooLow();
     error KeyAlreadyUsed();
+    error KeyNotAllowed();
     error NoEmptySeat();
     error UnknownBond();
     error NotBondOwner();
@@ -376,4 +404,5 @@ interface IEtnaStaking {
     error AlreadyForfeited();
     error AuthorizationExpired();
     error NotSystemCaller();
+    error NotRegistrar();
 }

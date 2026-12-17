@@ -18,8 +18,8 @@ L2 and shared, under `contracts/`:
 
 - `layer2/etna/iface/IEtnaStaking.sol`, `layer2/etna/EtnaStaking.sol`: bonds, seats, the
   block-start call `onBlockStart`, double-sign slashing and DAO forfeiture (4.1, 4.2, 4.4), the
-  owner's `minStake` setter and the staking storage of appendix B. The interface has no imports, so
-  clients can copy it.
+  owner's `minStake` setter, the registrar's consensus-key allowlist and the staking storage of
+  appendix B. The interface has no imports, so clients can copy it.
 - `layer2/etna/libs/LibCometVote.sol`: `chainDomain`, the 48-byte CometBFT `chain_id` and the
   CometBFT v0.40.1 vote sign bytes that double-sign evidence is checked against (3.1, 4.1,
   appendix A).
@@ -61,8 +61,8 @@ L2 and shared, under `contracts/`:
   stock CometBFT would not sign.
 - The staking storage that appendix B does not name (bond records, the key-to-bond lookup, the bond
   count, the seat table, the miss counts, the occupancy bitmap, the last generation, the last full
-  store height, the forfeiture flags, `minStake` at T + 400 and `cleanSeats` at T + 401) follows the
-  named words in the same namespace.
+  store height, the forfeiture flags, `minStake` at T + 400, `cleanSeats` at T + 401 and the key
+  allowlist at T + 402) follows the named words in the same namespace.
 - `cleanSeats` marks the snapshot records that still match their live seats, and a full store
   rewrites only the others. A seat or stake change clears that seat's bit, and `_authorizeUpgrade`
   clears every bit, so the first due full store after an upgrade refreshes every power. An upgrade
@@ -120,15 +120,17 @@ SignalService the `EtnaSignalService`; every block after genesis is an Etna bloc
 EIP-4788 root, so it then accepts no checkpoint; the golden touch key is public, and `false` would
 keep the checkpoint store open and never read EIP-4788), `remoteSignalService` to SIGNAL_SERVICE,
 and the `etna` block. It holds INBOX_PROXY as `inbox`, the L1 TAIKO token as `l1TaikoToken`, the
-staking owner (the DAO's execution address on L2), the slash sink, every staking parameter as a
-decimal string, `unsettledLimit` (U) and `evidenceWindowBlocks`. The example uses the reference
-values `minStake` 1,000,000 TAIKO (10^24 base units), `vpUnit` 10^9 and `nMax` 128, `slashBountyBps`
-and `forfeitBps` 1,000, U 151,200, a 151,200-block evidence window and `withdrawalDelay` 302,529 L2
-blocks, U + 129 + the window. Its `missLimit` 3,600, `missSlashBps` 1,000 and `missReleaseLimit`
-10,800, which the shared vectors also use, are not the specification's references, 21,600 (about one
-day at 4 s blocks), 100 and 64,800 (about three days). A predeploy runs no constructor or `init`,
-so the generator patches the staking immutables into the implementation's code and writes the owner
-and `minStake` into the proxy's storage; the DAO can change `minStake` later with `setMinStake`.
+staking owner (the DAO's execution address on L2), the slash sink, the registrar that admits
+validator keys (a multisig on mainnet; the zero address leaves seat-taking open to every key), every
+staking parameter as a decimal string, `unsettledLimit` (U) and `evidenceWindowBlocks`. The example
+uses the reference values `minStake` 1,000,000 TAIKO (10^24 base units), `vpUnit` 10^9 and `nMax`
+128, `slashBountyBps` and `forfeitBps` 1,000, U 151,200, a 151,200-block evidence window and
+`withdrawalDelay` 302,529 L2 blocks, U + 129 + the window. Its `missLimit` 3,600, `missSlashBps`
+1,000 and `missReleaseLimit` 10,800, which the shared vectors also use, are not the specification's
+references, 21,600 (about one day at 4 s blocks), 100 and 64,800 (about three days). A predeploy
+runs no constructor or `init`, so the generator patches the staking immutables into the
+implementation's code and writes the owner and `minStake` into the proxy's storage; the DAO can
+change `minStake` later with `setMinStake`.
 Then run `GENESIS_CONFIG=<config> pnpm genesis:gen` and build the genesis from the base JSON:
 
 ```bash

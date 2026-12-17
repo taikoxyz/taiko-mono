@@ -56,6 +56,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint256 minStake;
         /// @dev Bit s is set only if record s still describes the live seat. Zero on upgrade.
         uint128 cleanSeats;
+        mapping(address ckAddr => bool allowed) allowedKeys;
     }
 
     // ---------------------------------------------------------------
@@ -136,6 +137,9 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @inheritdoc IEtnaStaking
     uint256 public immutable override forfeitBps;
 
+    /// @inheritdoc IEtnaStaking
+    address public immutable override registrar;
+
     // ---------------------------------------------------------------
     // Constructor
     // ---------------------------------------------------------------
@@ -175,6 +179,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         slashBountyBps = _config.slashBountyBps;
         slashSink = _config.slashSink;
         forfeitBps = _config.forfeitBps;
+        registrar = _config.registrar;
     }
 
     // ---------------------------------------------------------------
@@ -342,6 +347,13 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @inheritdoc IEtnaStaking
+    function setKeyAllowed(address _ckAddr, bool _allowed) external {
+        require(msg.sender == registrar, NotRegistrar());
+        _stakingStorage().allowedKeys[_ckAddr] = _allowed;
+        emit KeyAllowedSet(_ckAddr, _allowed);
+    }
+
+    /// @inheritdoc IEtnaStaking
     function onBlockStart(uint48 _generation, uint128 _missBitmap) external nonReentrant {
         require(msg.sender == SYSTEM_CALLER, NotSystemCaller());
         StakingStorage storage $ = _stakingStorage();
@@ -425,6 +437,11 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @inheritdoc IEtnaStaking
     function minStake() external view returns (uint256) {
         return _stakingStorage().minStake;
+    }
+
+    /// @inheritdoc IEtnaStaking
+    function keyAllowed(address _ckAddr) external view returns (bool) {
+        return _stakingStorage().allowedKeys[_ckAddr];
     }
 
     /// @inheritdoc IEtnaStaking
@@ -535,6 +552,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         private
         returns (uint8 seat_)
     {
+        require(registrar == address(0) || $.allowedKeys[_ckAddr], KeyNotAllowed());
         uint256 occupied = $.occupied;
         uint256 empty = ~occupied & ((uint256(1) << nMax) - 1);
         require(empty != 0, NoEmptySeat());

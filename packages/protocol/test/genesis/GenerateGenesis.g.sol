@@ -481,6 +481,7 @@ contract TestGenerateEtnaGenesis is GenerateGenesisTestBase {
         assertEq(staking.slashBountyBps(), etnaUint("slashBountyBps"));
         assertEq(staking.slashSink(), configJSON.readAddress(".etna.slashSink"));
         assertEq(staking.forfeitBps(), etnaUint("forfeitBps"));
+        assertEq(staking.registrar(), configJSON.readAddress(".etna.registrar"));
 
         // T, T + 1, the key-to-seat mapping's slot and the 128 snapshot records are all zero.
         for (uint256 i; i <= 258; ++i) {
@@ -515,6 +516,9 @@ contract TestGenerateEtnaGenesis is GenerateGenesisTestBase {
         uint256 minStake = staking.minStake();
         bytes memory publicKey = EtnaTestKeys.publicKey(1);
         bytes memory pop = EtnaVoteKeys.popSig(1, staking, seed);
+        // The example configuration's registrar admits the key.
+        vm.prank(staking.registrar());
+        staking.setKeyAllowed(EtnaTestKeys.ckAddr(1), true);
 
         vm.startPrank(seed);
         btoken.approve(address(staking), minStake);

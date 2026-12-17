@@ -21,6 +21,9 @@ export interface EtnaConfig {
     slashBountyBps: string;
     slashSink: string;
     forfeitBps: string;
+    // Manages EtnaStaking's consensus-key allowlist; the zero address leaves seat-taking open to
+    // every key.
+    registrar: string;
     // Must be true for a premint, and is refused on chains 167000, 167009 and 167013.
     devnet: boolean;
     // L2 TAIKO minted at genesis that no L1 TAIKO backs, as address-amount pairs.

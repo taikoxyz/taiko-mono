@@ -32,6 +32,8 @@ module.exports = Object.assign({}, base, {
     slashBountyBps: "1000",
     slashSink: base.contractOwner,
     forfeitBps: "1000",
+    // Admits validator keys, as a multisig does on mainnet.
+    registrar: base.contractOwner,
     devnet: true,
     premint: base.seedAccounts.map((seedAccount) => ({
       [Object.keys(seedAccount)[0]]: PREMINT_PER_SEED_ACCOUNT,

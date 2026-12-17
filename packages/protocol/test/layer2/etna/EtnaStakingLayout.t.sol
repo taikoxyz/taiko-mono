@@ -103,6 +103,24 @@ contract EtnaStakingLayoutTest is EtnaStakingTestBase {
         assertEq(staking.minStake(), VP_UNIT, "the view reads the word");
     }
 
+    /// @dev The allowlist flag of a key sits at keccak256(abi.encode(ckAddr, T + 402)).
+    function test_layout_AllowedKeysAtTPlus402() external {
+        IEtnaStaking.Config memory cfg = _config();
+        cfg.registrar = Alice;
+        staking = _deploy(cfg);
+        address ckAddr = EtnaTestKeys.ckAddr(_K1);
+        bytes32 slot = keccak256(abi.encode(ckAddr, uint256(T) + 402));
+
+        _allowKey(_K1);
+        assertEq(_word(uint256(slot)), 1, "allowed");
+        vm.prank(Alice);
+        staking.setKeyAllowed(ckAddr, false);
+        assertEq(_word(uint256(slot)), 0, "disallowed");
+
+        vm.store(address(staking), slot, bytes32(uint256(1)));
+        assertTrue(staking.keyAllowed(ckAddr), "the view reads the word");
+    }
+
     function _assertBondWords(
         uint256 _bondId,
         address _owner,

@@ -33,6 +33,7 @@ const STAKING_IMMUTABLES = [
     "slashBountyBps",
     "slashSink",
     "forfeitBps",
+    "registrar",
 ];
 
 // solc's storage layout omits ERC-7201 structs, so the offset of `StakingStorage.minStake` is
@@ -53,6 +54,7 @@ interface EtnaParams {
     l1TaikoToken: string;
     stakingOwner: string;
     slashSink: string;
+    registrar: string;
     minStake: ethers.BigNumber;
     vpUnit: ethers.BigNumber;
     nMax: ethers.BigNumber;
@@ -84,6 +86,7 @@ export function checkEtnaConfig(config: Config): EtnaParams {
         l1TaikoToken: nonZeroAddress(etna.l1TaikoToken, "etna.l1TaikoToken"),
         stakingOwner: nonZeroAddress(etna.stakingOwner, "etna.stakingOwner"),
         slashSink: nonZeroAddress(etna.slashSink, "etna.slashSink"),
+        registrar: address(etna.registrar, "etna.registrar"),
         addresses: {},
     };
     for (const name of [
@@ -255,6 +258,7 @@ export async function deployEtna(
         slashBountyBps: params.slashBountyBps,
         slashSink: params.slashSink,
         forfeitBps: params.forfeitBps,
+        registrar: params.registrar,
     };
     const stakingCode = patchImmutables("EtnaStaking", [
         { id: uupsReferences.__self.id, value: addresses.EtnaStakingImpl },
@@ -452,6 +456,15 @@ function inRange(
             `genesis config: ${label} ${value} is not in [${min}, ${max}]`,
         );
     }
+}
+
+function address(value: any, label: string): string {
+    if (!ethers.utils.isAddress(value)) {
+        throw new Error(
+            `genesis config: ${label} must be an address; zero for none`,
+        );
+    }
+    return ethers.utils.getAddress(value);
 }
 
 function nonZeroAddress(value: any, label: string): string {

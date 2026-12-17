@@ -66,7 +66,8 @@ abstract contract EtnaStakingTestBase is CommonTest {
             withdrawalDelay: WITHDRAWAL_DELAY,
             slashBountyBps: SLASH_BOUNTY_BPS,
             slashSink: SLASH_SINK,
-            forfeitBps: FORFEIT_BPS
+            forfeitBps: FORFEIT_BPS,
+            registrar: address(0)
         });
     }
 
@@ -102,6 +103,13 @@ abstract contract EtnaStakingTestBase is CommonTest {
     function _setMinStake(uint256 _value) internal {
         vm.prank(STAKING_OWNER);
         staking.setMinStake(_value);
+    }
+
+    /// @dev Allows the key of `_pk` from the staking registrar.
+    function _allowKey(uint256 _pk) internal {
+        address ckAddr = EtnaTestKeys.ckAddr(_pk);
+        vm.prank(staking.registrar());
+        staking.setKeyAllowed(ckAddr, true);
     }
 
     /// @dev Mints `_amount` to `_staker`, who approves `staking` for any amount.

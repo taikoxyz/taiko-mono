@@ -222,6 +222,8 @@ expectGeneratorRejects "etna.minStake 999999999 is below etna.vpUnit 1000000000"
   'config.etna.minStake = "999999999";'
 expectGeneratorRejects "etna.stakingOwner must be a non-zero address" \
   'delete config.etna.stakingOwner;'
+# The registrar may be zero, but the key is required.
+expectGeneratorRejects "etna.registrar must be an address" 'delete config.etna.registrar;'
 
 # Generates the alloc of the example Etna configuration with the test's L1 addresses.
 cat > "$WORK/etna_config.js" <<EOF
